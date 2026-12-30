@@ -9,6 +9,20 @@ export const RESULT_KINDS = Object.keys(RESULT_LABEL) as ResultKind[];
 
 const extensions = new Map(FILE_RULES.flatMap(rule => rule.extensions.map(ext => [ext, rule.saved] as const)));
 
+/** Only identify known formats. Gutenberg uses one EPUB endpoint per public book number. */
+export function fileLabel(row: SearchResult): string | null {
+  const direct = directAddRoute(row);
+  if (!direct) return null;
+  const path = direct.params.source.split(/[?#]/, 1)[0];
+  const book = row.providerId === 'gutenberg' && /\/ebooks\/(\d+)\.epub3\.images$/i.exec(path);
+  if (book) return `EPUB · Book ${book[1]}`;
+  for (const filename of [row.name, path]) {
+    const ext = /\.([a-z0-9]+)$/i.exec(filename)?.[1]?.toLowerCase();
+    if (ext && extensions.has(ext)) return ext.toUpperCase();
+  }
+  return 'File';
+}
+
 /** Direct filenames can carry stronger evidence than a category or a word in the title. */
 export function directMediaKind(name: string, category?: string): MediaKind {
   const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();

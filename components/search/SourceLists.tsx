@@ -129,6 +129,9 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
               error={draft.name.trim() && draft.ids.length && !next ? 'Choose a different name.' : undefined}
             />
             <Text style={styles.help}>Choose at least one source. Only sources that are on will be searched.</Text>
+            {hidden.length ? (
+              <Button label={`Remove unavailable sources (${hidden.length})`} variant="ghost" onPress={() => setDraft({ ...draft, ids: draft.ids.filter(id => !hidden.includes(id)) })} />
+            ) : null}
             <NamedChoices items={choices} placeholder="Filter sources">
               {rows => (
                 <View style={styles.wrap}>
@@ -148,9 +151,6 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
                 </View>
               )}
             </NamedChoices>
-            {hidden.length ? (
-              <Button label={`Remove unavailable sources (${hidden.length})`} variant="ghost" onPress={() => setDraft({ ...draft, ids: draft.ids.filter(id => !hidden.includes(id)) })} />
-            ) : null}
             {draft.previous ? <Button label="Delete list" variant="ghostDanger" onPress={() => { setFailed(false); setDeleting(true); }} /> : null}
           </View>
         ) : (

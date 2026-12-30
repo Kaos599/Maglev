@@ -15,7 +15,7 @@ import { readLists } from '../../utils/prefs/sourceLists';
 import { canWatchSources, listSources, searchCategories, sourceKey, type SourceList } from '../../utils/search/sourceLists';
 import { enabledWebIds, getWebSources, useWebSources } from '../../utils/prefs/webSources';
 import { NamedChoices } from '../../components/search/NamedChoices';
-import { kindCounts, matchesKind, RESULT_LABEL, type ResultKind } from '../../components/search/resultKinds';
+import { fileLabel, kindCounts, matchesKind, RESULT_LABEL, type ResultKind } from '../../components/search/resultKinds';
 import { ResultRow } from '../../components/search/ResultRow';
 import { SKELETON_FIRST_COUNT, SKELETON_MORE_COUNT, SkeletonRows } from '../../components/search/SkeletonRows';
 import { seenRowCount, stableOrder } from '../../components/search/stableOrder';
@@ -799,7 +799,7 @@ function SearchScreen() {
       ) : (
       <ResultRow
         name={item.name}
-        direct={matchesKind(item, 'file')}
+        fileType={fileLabel(item)}
         hasPage={matchesKind(item, 'page')}
         category={item.category}
         sizeBytes={item.sizeBytes}
@@ -934,8 +934,8 @@ function SearchScreen() {
       update?.results.length ? (
         <EmptyBlock
           icon="filter"
-          title="No matches for these filters"
-          body="Try a different result type, source or size."
+          title={empty.search.filtered.title}
+          body={empty.search.filtered.body}
           primary={{ label: 'Change filters', onPress: () => openFilters() }}
         />
       ) : update && answered === 0 ? (
@@ -1230,7 +1230,7 @@ function SearchScreen() {
           preview
             ? {
                 name: preview.name,
-                direct: matchesKind(preview, 'file'),
+                fileType: fileLabel(preview),
                 sizeBytes: preview.sizeBytes,
                 seeders: preview.seeders,
                 leechers: preview.leechers,

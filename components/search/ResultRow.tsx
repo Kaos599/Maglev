@@ -13,7 +13,7 @@ import { sharingBadge } from './sharing';
 
 export interface ResultRowProps {
   name: string;
-  direct: boolean;
+  fileType: string | null;
   hasPage: boolean;
   /** The search category the result came from, when known. */
   category?: string;
@@ -48,17 +48,18 @@ const KIND_ICON: Record<MediaKind, PixelIconName> = {
   unknown: 'file',
 };
 
-function ResultRowImpl({ name, direct, hasPage, category, sizeBytes, seeders, leechers, age, via, risky, added, busy, onAdd, onOpen, onFollow }: ResultRowProps) {
+function ResultRowImpl({ name, fileType, hasPage, category, sizeBytes, seeders, leechers, age, via, risky, added, busy, onAdd, onOpen, onFollow }: ResultRowProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [{ resultNameLines }] = useSearchPrefs();
   // Large text: the counts and the source wrap to a next line instead of running under the Add button.
   const narrow = useNarrowText();
   const size = sizeBytes ? formatBytes(sizeBytes) : '—';
+  const direct = fileType !== null;
   const kind = direct ? directMediaKind(name, category) : mediaKind({ name, category });
   const seedWords = seeders === undefined ? 'seeders unknown' : `${seeders.toLocaleString('en-US')} seeding`;
   const leechWords = leechers === undefined ? 'downloaders unknown' : `${leechers.toLocaleString('en-US')} downloading`;
-  const action = direct ? 'File' : 'Torrent';
+  const action = fileType ?? 'Torrent';
   const label = `${action}, ${MEDIA_WORD[kind]}, ${size}${direct ? '' : `, ${seedWords}, ${leechWords}`}${age ? `, uploaded ${age}` : ''}, via ${via}${hasPage ? ', source page available' : ''}`;
   const badge = direct ? null : sharingBadge(seeders);
   // The whole card lights up while a finger is on it (same colour as a pressed ListRow), and stays lit while held.

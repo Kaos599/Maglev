@@ -363,6 +363,7 @@ export const empty = {
   },
   search: {
     unavailable: { title: 'Search unavailable', body: 'Check your connection and try again.' },
+    filtered: { title: 'No matches for these filters', body: 'Try a different result type, source or size.' },
     listEmpty: { title: 'No sources for this search', body: 'Choose another list or category, or turn on sources in this list.' },
     sourcesChanged: { title: 'Search sources changed', body: 'Search again to use the current sources.' },
     noSource: { title: 'No source covers this category', body: 'Turn on a source that searches it.' },

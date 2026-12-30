@@ -50,7 +50,12 @@ async function main() {
   check('hideDead still drops a dead torrent', !sharing.passesResultFilter(magnetRow({ seeders: 0 }), { hideDead: true, minBytes: 0 }));
   check('size range keeps a direct result of unknown size', sharing.passesResultFilter(d, { hideDead: false, minBytes: 100, maxBytes: 200 }));
 
-  const { matchesKind, kindCounts } = await import('../components/search/resultKinds.ts');
+  const { matchesKind, kindCounts, fileLabel } = await import('../components/search/resultKinds.ts');
+  check('edition number distinguishes Gutenberg books in the same format', fileLabel(d) === 'EPUB · Book 1342');
+  check('recognized filename wins', fileLabel(directRow({ name: 'book.Txt', directUrl: 'https://example.org/book.pdf' })) === 'TXT');
+  check('recognize URL path extension only', fileLabel(directRow({ directUrl: 'https://example.org/book.Pdf?name=test.zip' })) === 'PDF');
+  check('unknown URL format stays generic', fileLabel(directRow({ directUrl: 'https://example.org/file.php#test.zip' })) === 'File');
+  check('a torrent never gets a file label', fileLabel(magnetRow()) === null);
   const rows = [d, magnetRow({category: 'movies', detailUrl: 'https://example.org/title'}),
     directRow({category: 'other', name: 'demo.mp4'}), magnetRow({magnet: '', detailUrl: 'https://example.org/book'})];
   const counts = kindCounts(rows);
