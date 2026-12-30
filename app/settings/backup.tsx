@@ -412,7 +412,9 @@ export default function BackupSettings() {
               accessory={<Toggle accessibilityLabel="Hourly backups" value={!!schedule?.enabled}
                 disabled={changing || step.kind === 'busy' || !schedule?.options} onValueChange={on => void saveSchedule(on)} />} />
           </Card>
-          <Caption>Android may delay backups until you’re online. Restore encrypted copies here before uninstalling or clearing app data. Export manually to move to another device.</Caption>
+          <Caption>Maglev keeps the first verified backup as a safeguard in its original folder. Later backups replace only the latest hourly copy.</Caption>
+          {schedule?.safeguard ? <Caption>{`Safeguard saved ${relativeTime(schedule.safeguard.verifiedAt)}. Use Restore from backup and choose ${schedule.safeguard.fileName || 'the original backup'}${schedule.safeguard.folderName ? ' in ' + schedule.safeguard.folderName : ''}.`}</Caption> : null}
+          <Caption>Android may delay backups until you’re online. Only this installation can open these encrypted copies. Restore before uninstalling or clearing app data. Export manually to move to another device.</Caption>
           {schedule?.options ? <Caption>{'Selected: ' + hourlyContents(schedule.options)}</Caption> : null}
           <Dialog visible={!!contentsChanged && !!reviewHourly} title={copy.confirmHourly} onClose={dismissReview}
             actions={<ButtonPair>
@@ -421,7 +423,7 @@ export default function BackupSettings() {
             </ButtonPair>}>
             <Text style={s.lead}>{hourlyContents(proposed)}</Text>
           </Dialog>
-          {schedule?.retained ? <Caption>Maglev left an unfinished or changed file in your folder. Keep your last working copy. Automatic backups can continue.</Caption> : null}
+          {schedule?.retained ? <Caption>Maglev skipped cleanup. Check your backup folder for extra files. Keep your last working copy. Automatic backups can continue.</Caption> : null}
           {!schedule?.running && (schedule?.failed || schedule?.cleanup) ? <Caption>Backup unfinished. Choose the same folder again to renew access. Keep the previous copy until the next backup succeeds.</Caption> : null}
           <Caption>{copy.secrets}</Caption>
           <Caption>{copy.notIncluded}</Caption>

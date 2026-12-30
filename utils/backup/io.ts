@@ -12,7 +12,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File } from 'expo-file-system';
 import * as SQLite from 'expo-sqlite';
 import Storage from 'expo-sqlite/kv-store';
-import { maglevEngine, settingsStore, defaultSettings, migrateSettings, SETTINGS_SCHEMA_VERSION, type MaglevSettings, type FeedRule, type ScheduleConfig, type ScheduleRule } from 'maglev-engine';
+import { maglevEngine, settingsStore, defaultSettings, migrateSettings, SETTINGS_SCHEMA_VERSION, type MaglevSettings, type FeedRule } from 'maglev-engine';
 import { kvGet, kvSet } from '../prefs/kv';
 import * as SecureStore from 'expo-secure-store';
 import { searchPrefsForRestore, normalizeSearchPrefs, publishSearchPrefs } from '../prefs/search';
@@ -43,7 +43,7 @@ import { TransferReadError, backupFileName, buildBackup, downloadMediaKind, expo
 import { parseBackup, type ParseResult } from './migrate';
 import { downloadPathKey, pendingVideoKeys, restoreBackup, restoreVideoQuality, videoKindKey, type RemovedSecret, type RestoreResult } from './import';
 import { shareFileQueryId } from '../linkRecognised';
-import { BROWSER_RESTORE_KEYS, PREF_KEYS, SETTINGS_STORE_KEY, canonicalBrowserBackupPrefs, hasUrlSecret, isBackupWebUrl, isPortableDownloadUrl, isPortableSetting, isPlainObject, scrubDownloadUrl, scrubUrl, type Backup, type PrefKey, type RestorePart } from './format';
+import { checkedSearchSources, PORTABLE_SEARCH, feedRules, sources, scheduleSnapshot, restorableSchedule, BROWSER_RESTORE_KEYS, PREF_KEYS, SETTINGS_STORE_KEY, canonicalBrowserBackupPrefs, hasUrlSecret, isBackupWebUrl, isPortableDownloadUrl, isPortableSetting, isPlainObject, scrubDownloadUrl, scrubUrl, type Backup, type PrefKey, type RestorePart } from './format';
 
 const LAST_BACKUP_KEY = 'maglev.backup.lastAt.v1';
 
@@ -87,6 +87,8 @@ function hasUnknownLocalFields(saved: unknown, normalized: unknown, portablePath
   }
   if (!isPlainObject(saved)) return !Object.is(saved, normalized);
   return !isPlainObject(normalized) || Object.keys(saved).some((key) => {
+    // Cleared optional fields disappear when the settings store writes JSON.
+    if (saved[key] === undefined) return false;
     const path = portablePath === undefined ? undefined : portablePath ? `${portablePath}.${key}` : key;
     if (path !== undefined && !isPortableSetting(path)) return false;
     return !(key in normalized) || hasUnknownLocalFields(saved[key], normalized[key], path);
@@ -116,7 +118,10 @@ function checkedSettings(scheduled = false) {
   const port = Constants.expoConfig?.extra?.defaultListenPort;
   const listenPort = Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
   const expected = raw === undefined ? defaultSettings(listenPort) : migrateSettings(raw, listenPort);
-  if (JSON.stringify(expected) !== JSON.stringify(current)) throw new Error('Settings changed or unavailable');
+  // Proxy fields may be entered in either order. Compare both directions to catch missing and extra choices.
+  if (hasUnknownLocalFields(expected, current) || hasUnknownLocalFields(current, expected)) {
+    throw new Error('Settings changed or unavailable');
+  }
   // Setup follows onboarding, which persists settings. A missing row here cannot prove a fresh install.
   if (scheduled && (raw === undefined || settingsWouldLoseFields(raw, current, true))) {
     throw new Error('Incomplete local settings');
@@ -226,16 +231,7 @@ export async function collectBackup(opts: ExportOptions = {}): Promise<Backup> {
     appVersion: Constants.expoConfig?.version ?? '',
     now: () => Date.now(),
     settings: selected.has('settings') ? checkedSettings(opts.scheduled).current : null,
-    readPref: (key) => {
-      const value = readPref(key);
-      // scrubPref strips URL credentials. Keep the fact that the address was
-      // incomplete through export and parsing, without preserving any secret.
-      if (key === PREF_KEYS.search && isPlainObject(value) && Array.isArray(value.torznab)) {
-        return { ...value, torznab: value.torznab.map((row) =>
-          isPlainObject(row) && hasUrlSecret(row.url) ? { ...row, needsLink: true } : row) };
-      }
-      return value;
-    },
+    readPref,
     readHistory: readNormalHistory,
     torrents,
     downloads,
@@ -350,25 +346,6 @@ export async function pickBackup(): Promise<ReadOutcome> {
   }
 }
 
-type SavedSource = Feed & { needsLink?: boolean; categories?: unknown };
-
-function sources(value: unknown): SavedSource[] {
-  if (!Array.isArray(value)) throw new Error('Missing source list');
-  const ids = new Set<string>();
-  const urls = new Set<string>();
-  for (const row of value) {
-    if (!isPlainObject(row) || typeof row.id !== 'string' || !row.id.trim() ||
-        typeof row.name !== 'string' || typeof row.url !== 'string' || !/^https?:\/\//i.test(row.url)) {
-      throw new Error('Invalid source');
-    }
-    const url = new URL(scrubUrl(row.url)).href;
-    if (ids.has(row.id) || urls.has(url)) throw new Error('Ambiguous sources');
-    ids.add(row.id);
-    urls.add(url);
-  }
-  return value;
-}
-
 function indexSources<T extends Feed>(list: T[]) {
   return {
     byId: new Map(list.map((s) => [s.id, s])),
@@ -391,27 +368,13 @@ function checkSearchRestrictions(raw: Record<string, unknown>, normalized: Retur
   for (const [id, categories] of Object.entries(raw.useFor)) checkCategories(categories, normalized.useFor[id]);
 }
 
-const PORTABLE_SEARCH = ['sort', 'limit', 'waitSeconds', 'hideDead', 'resultNameLines'] as const;
-
 /** Keep local policy and existing sources. Fill unset display choices and add unambiguous providers. */
 async function mergeSearch(value: unknown, requireAll: boolean): Promise<void> {
   if (!isPlainObject(value)) throw new Error('Invalid search preferences');
-  const saved = sources(value.torznab === undefined ? [] : value.torznab);
-  if (value.enabled !== undefined && (!Array.isArray(value.enabled) || value.enabled.some((id) => typeof id !== 'string'))) {
-    throw new Error('Invalid search choices');
-  }
+  const { saved, reserved } = checkedSearchSources(value, requireAll);
   // A saved explicit sort is a choice, even in a file without the migration flag.
   const incoming = normalizeSearchPrefs({ ...value, sortMigrated: true }, []);
   if (incoming.torznab.length !== saved.length) throw new Error('Invalid search sources');
-  saved.forEach((row, index) => {
-    if (row.needsLink || hasUrlSecret(row.url)) throw new Error('Incomplete search address');
-    if (requireAll || row.categories !== undefined) checkCategories(row.categories, incoming.torznab[index].categories);
-  });
-  const reserved = new Set(saved.map((s) => s.id));
-  for (const id of [...(incoming.enabled ?? []), ...Object.keys(incoming.useFor ?? {})]) {
-    if (id.startsWith('torznab:') && !reserved.has(id.slice('torznab:'.length))) throw new Error('Missing search source');
-  }
-  checkSearchRestrictions(value, incoming);
   const stored = Storage && readPref(PREF_KEYS.search);
   const normalized = isPlainObject(stored) ? normalizeSearchPrefs(stored, []) : undefined;
   if (normalized && isPlainObject(stored)) {
@@ -465,9 +428,7 @@ async function mergeSearch(value: unknown, requireAll: boolean): Promise<void> {
       if (requireAll || saved.length === 1) throw new Error('Conflicting search source');
       continue;
     }
-    if (!/^[A-Za-z0-9._-]+$/.test(source.id)) throw new Error('Invalid search source identity');
     const original = `torznab:${source.id}`;
-    if (active.has(original) && source.categories?.includes('adult')) throw new Error('Adult source needs a local choice');
     if (same) {
       // Previous files have no redaction flag. A shared endpoint alone is
       // insufficient. Accept only the same source or a replay of our remap.
@@ -512,24 +473,6 @@ async function mergeSearch(value: unknown, requireAll: boolean): Promise<void> {
   const next = { ...current, ...patch, torznab: merged, enabled, useFor };
   commitPreference(PREF_KEYS.search, stored, next);
   publishSearchPrefs(next);
-}
-
-function feedRules(value: unknown): FeedRule[] {
-  if (!isPlainObject(value) || !Array.isArray(value.rules)) throw new Error('Invalid feed rules');
-  const ids = new Set<string>();
-  return value.rules.map((r) => {
-    if (!isPlainObject(r) || typeof r.id !== 'string' || !r.id.trim() || ids.has(r.id) ||
-        !Array.isArray(r.feedIds) || !r.feedIds.every((id) => typeof id === 'string' && id.length > 0) ||
-        typeof r.name !== 'string' || typeof r.include !== 'string' || typeof r.exclude !== 'string' ||
-        (r.episodes !== 'all' && r.episodes !== 'new_only') || typeof r.startPaused !== 'boolean' || typeof r.enabled !== 'boolean') {
-      throw new Error('Invalid feed rule');
-    }
-    ids.add(r.id);
-    return {
-      id: r.id, name: r.name, feedIds: r.feedIds, include: r.include, exclude: r.exclude,
-      episodes: r.episodes, startPaused: r.startPaused, enabled: r.enabled,
-    };
-  });
 }
 
 /** Resolve every rule against the file's own list before changing either store. */
@@ -632,28 +575,6 @@ function commitPreference(key: string, stored: unknown, next: unknown): void {
   if (Storage.getItemSync(key) !== encoded) throw new Error('Preferences were not saved');
 }
 
-/** Mirror the schedule store's wire shape before publication. Never silently discard a rule. */
-function scheduleSnapshot(raw: unknown, current: ScheduleConfig): ScheduleConfig {
-  if (!isPlainObject(raw)) throw new Error('Invalid schedule');
-  const { enabled = current.enabled, rules = current.rules } = raw;
-  if (typeof enabled !== 'boolean' || !Array.isArray(rules)) throw new Error('Invalid schedule');
-  const clock = /^([01]\d|2[0-3]):[0-5]\d$/;
-  const normalized = rules.map((rule): ScheduleRule => {
-    if (!isPlainObject(rule)) throw new Error('Invalid schedule rule');
-    const { id, days, start, end, action, downBps = 0, upBps = 0 } = rule;
-    if (typeof id !== 'string' || !id || typeof start !== 'string' || !clock.test(start) ||
-        typeof end !== 'string' || !clock.test(end) || !Array.isArray(days) ||
-        days.some((d) => !Number.isInteger(d) || d < 0 || d > 6) ||
-        (action !== 'limit' && action !== 'pause')) throw new Error('Invalid schedule rule');
-    const next: ScheduleRule = { id, days: [...new Set<number>(days)].sort(), start, end, action };
-    if (action === 'pause') return next;
-    if (typeof downBps !== 'number' || !Number.isSafeInteger(downBps) || downBps < 0 ||
-        typeof upBps !== 'number' || !Number.isSafeInteger(upBps) || upBps < 0) throw new Error('Invalid schedule speed');
-    return { ...next, downBps, upBps };
-  });
-  return { enabled, rules: normalized };
-}
-
 /** A rejected push leaves the durable schedule available for startup retry. */
 async function restoreSchedule(value: unknown): Promise<void> {
   const key = PREF_KEYS.schedule;
@@ -661,9 +582,7 @@ async function restoreSchedule(value: unknown): Promise<void> {
   const previous = scheduleSnapshot(stored ?? {}, { enabled: false, rules: [] });
   const next = updateSchedule((current) => {
     if (JSON.stringify(current) !== JSON.stringify(previous)) throw new Error('Schedule changed');
-    const candidate = scheduleSnapshot(value, current);
-    // Android silently skips dayless rules, even in an otherwise accepted schedule.
-    if (candidate.rules.some((rule) => !rule.days.length)) throw new Error('Schedule rule has no days');
+    const candidate = restorableSchedule(value, current);
     commitPreference(key, stored, candidate);
     return candidate;
   });
