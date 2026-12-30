@@ -101,6 +101,33 @@ class PageScanIdentityTest {
         assertEquals(url, tracker.drain().single().url)
     }
 
+    @Test fun promotingTextToDashClearsResponseLength() {
+        val url = "https://media.invalid/manifest.txt"
+        val tracker = FoundTracker()
+        val text = PageScan.classifyDownload(url, "text/plain")!!
+        assertTrue(tracker.add(FoundClassifier.item(url, text, "download", page, "", size = 512L)!!))
+        assertEquals(512L, tracker.drain().single().size)
+        val dash = PageScan.classifyDownload(url, "application/dash+xml")!!
+        assertTrue(tracker.add(FoundClassifier.item(url, dash, "download", page, "")!!))
+        val promoted = tracker.drain().single()
+        assertEquals("dash", promoted.stream)
+        assertNull(promoted.size)
+    }
+
+    @Test fun playlistResponseLengthIsNotMediaSize() {
+        val mime = "application/dash+xml"
+        for (path in listOf("playlist", "playlist.txt", "playlist.mpd")) {
+            val url = "https://media.invalid/$path?quality=hd"
+            val type = PageScan.classifyDownload(url, mime)!!
+            assertEquals("dash", type.stream)
+            assertNull(FoundClassifier.item(url, type, "download", page, "", size = 512L)!!.size)
+        }
+        val file = "https://media.invalid/movie.mp4"
+        val type = PageScan.classifyDownload(file, mime)!!
+        assertNull(type.stream)
+        assertEquals(512L, FoundClassifier.item(file, type, "download", page, "", size = 512L)!!.size)
+    }
+
     @Test fun downloadTypeFindsDisguisedHlsWithoutChangingKnownFiles() {
         val mime = "application/vnd.apple.mpegurl"
         for (url in listOf(main, "https://media.invalid/playlist.txt?sig=a%2Fb&range=0-9", "https://media.invalid/playlist?sig=a%2Fb&range=0-9")) {

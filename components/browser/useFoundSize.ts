@@ -31,7 +31,8 @@ function sizeKey(item: Pick<FoundItem, 'stream' | 'url' | 'referer' | 'noReferer
 
 /** Whether asking the server can tell this file's size. A video site's page is HTML, never the file: its size would be wrong. */
 function askable(item: FoundItem): boolean {
-  return !item.provisional && !(item.size != null && item.size > 0) && isProbeable(item.url) && !isVideoSiteUrl(item.url) && !isEmbeddedVideoPage(item.url);
+  // A DASH size estimate consumes a full manifest read before the user selects a stream.
+  return item.stream !== 'dash' && !item.provisional && !(item.size != null && item.size > 0) && isProbeable(item.url) && !isVideoSiteUrl(item.url) && !isEmbeddedVideoPage(item.url);
 }
 
 // Both answers take several looks at the address, and a list of hundreds needs them for every file each time sizes come
@@ -98,10 +99,11 @@ export function holdLookups(): () => void {
 }
 
 /**
- * Asks for a size once: a HEAD (or ranged GET) for a direct file, or the stream probe for HLS and DASH. Undefined when
+ * Asks for a size once: a HEAD (or ranged GET) for a direct file, or the stream probe for HLS. Undefined when
  * the server asked for a break: see restLeft. Unknown, without a request, when it only ever refuses.
  */
 export function lookUpSize(item: FoundItem, userAgent: string, probeStream: ProbeStream, wanted: () => boolean): Promise<FoundSize | undefined> {
+  if (item.stream === 'dash') return Promise.resolve(UNKNOWN);
   if (opening) return opening.then(() => lookUpSize(item, userAgent, probeStream, wanted));
   const resting = rests;
   return prober.run<FoundSize | undefined>(
@@ -205,7 +207,7 @@ export function knownPageOf(item: FoundItem): boolean {
 /** The size to count for a row right now: the engine's own, else an answer a row already probed. Null when unknown. */
 export function knownSizeOf(item: FoundItem): number | null {
   if (item.size != null && item.size > 0) return item.size;
-  if (item.provisional) return null;
+  if (item.provisional || item.stream === 'dash') return null;
   const cached = prober.peek<FoundSize>(factsOf(item).key);
   return cached?.size != null && cached.size > 0 ? cached.size : null;
 }

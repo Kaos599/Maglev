@@ -1065,7 +1065,7 @@ export const addMenu = {
 } as const;
 
 /** The refusal shown inside the in-app browser, where "open the page in Maglev's browser" would send people in a circle. */
-export const BROWSER_LINK_REFUSED = 'The site refused this video. Play it for a moment, then try again.';
+export const BROWSER_LINK_REFUSED = 'The site refused this link. Try a new link from the video page.';
 /** The same refusal for a file in the browser sheet, where playing a video does nothing. */
 export const BROWSER_FILE_REFUSED = 'The site refused this download. Reload the page, then tap the file again.';
 
