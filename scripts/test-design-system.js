@@ -582,7 +582,6 @@ function judgeFooterList(allow, found) {
 
   // A main button alone in a sheet leaves no way out where the thumb is. These close the sheet themselves.
   const LONE_ALLOW = {
-    'components/browser/PrivateModeDialog.tsx': 'Retry is the only safe action after private WebViews have detached and cookie cleanup failed',
     'app/add-links.tsx': 'Done closes the options, which apply as they change',
     'app/download-options.tsx': 'Done closes the language list, which applies as it changes',
     'components/assistant/CapabilitiesSheet.tsx': 'Got it closes a text',
