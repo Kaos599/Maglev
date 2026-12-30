@@ -323,6 +323,7 @@ pub fn ok_envelope<T: Serialize>(payload: &T) -> String {
 }
 
 /// The download list is already JSON. Move its rows directly into the app response.
+#[cfg(any(feature = "jni-bridge", test))]
 pub(crate) fn value_envelope(result: Result<Value, EngineError>) -> String {
     match result {
         Ok(value) => encode_success(value),
