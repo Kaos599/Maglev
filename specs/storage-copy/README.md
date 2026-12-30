@@ -1,5 +1,17 @@
 # Copy to a picked folder
 
+`CopyTurns` models five finished transfers competing for two slots. A round
+lasts 65 seconds. The first four destinations fail on each attempt and become
+eligible again after 60 seconds. `CopyOwners.turns` keeps waiting keys ahead
+of returning retries across both lists in `EngineHost.pollLocked`. Each
+successful claim consumes its turn. A conflicting cleanup skips that key
+for this poll, and retirement drops it. A new process rebuilds the order
+from eligible rows. `CopyTurns-fixed` starves the fifth transfer and
+`CopyTurns-timeout` reports a failure solely from waiting.
+A separate staged row may lack its delivery generation. After 45 seconds
+without that history the row offers recovery. Eligibility clears the timer
+even when no slot is free. `CopyTurns-ignore` misses this recovery.
+
 CancelledDocument models a link copy finishing after its row is removed. Keep
 leaves the document. Delete retains an unresolved record after failure or
 restart. Either can lose ownership proof; a provider may then reassign the URI
