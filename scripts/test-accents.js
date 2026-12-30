@@ -173,6 +173,8 @@ const hueGap = (a, b) => {
 
   console.log('selected chip');
   const chipSrc = read('components/ui/Chip.tsx');
+  check('idle and pressed chips use the regular outline', ['idle', 'pressed'].every(state =>
+    chipSrc.split(state + ': {').at(1)?.split('}')[0].trim().endsWith('borderColor: c.border')));
   check('selected chip keeps the tinted fill and accent border', /selected:\s*\{\s*backgroundColor:\s*alpha\(c\.accent,\s*0\.15\),\s*borderColor:\s*c\.accent\s*\}/.test(chipSrc));
   check('chip label and count use plain text, never accentText on the tint', !/accentText/.test(chipSrc) && !/countSelected/.test(chipSrc));
 
