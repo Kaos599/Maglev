@@ -1,6 +1,6 @@
 # Stream preview
 
-Tap a stream to preview it without saving. Leaving the screen must stop playback.
+Tap a stream to preview it without saving. A live HLS result uses Play live. A finite result can also be saved separately. Leaving the screen must stop playback.
 
 ```sh
 node scripts/check-models.js specs/stream-preview
@@ -26,7 +26,9 @@ stateDiagram-v2
 
 | Rule | In plain words |
 |---|---|
-| TypeOK | Only the screens above and Boolean flags exist. |
+| TypeOK | The screen and ownership flags are well formed. |
+| NoLiveSave | Only a finite playlist can enter the download flow. |
+| NoBlockedLaunch | A blocked source cannot own a player. |
 | ExplicitOnly | A player requires a tap. |
 | Released | Only a visible preview owns a player. |
 
@@ -38,6 +40,8 @@ StreamPreview.cfg checks a foreground player that closes on stop.
 
 | Action | Code |
 |---|---|
+| Choose | The picker associates a probe result with the current selection |
+| Save | A separate action on a finite result in StreamSheet |
 | Tap | MaglevEngineModule.previewStream |
 | Dismiss | MaglevEngineModule.streamPreviewToken retires the pending tap |
 | Launch | StreamPreviewActivity.open consumes a token before starting the player |

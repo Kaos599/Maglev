@@ -1354,7 +1354,7 @@ export default function AddDownloadScreen() {
       <View style={styles.gap}>
         <Button label="Get info" size="lg" fullWidth disabled={!canSubmit} onPress={() => void submit(text)} />
       </View>
-      <StreamSheet item={streamItem} allowLan={streamAllowLan} onAdded={noteAdded} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => Clipboard.setStringAsync(u).then(() => true, () => false)} />
+      <StreamSheet item={streamItem} allowLivePlayback={!privatePage && !videoPrefs.privateBrowsing} allowLan={streamAllowLan} onAdded={noteAdded} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => Clipboard.setStringAsync(u).then(() => true, () => false)} />
     </Screen>
   );
 }

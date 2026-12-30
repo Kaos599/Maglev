@@ -63,8 +63,61 @@ class PreviewPolicyTest {
         assertFalse(PreviewPolicy.directRoute(null))
     }
 
-    @Test fun liveManifestsAreRejectedBeforeMedia3ProcessesThem() {
-        assertThrows(IOException::class.java) { PreviewPolicy.requireVod(live = true) }
-        PreviewPolicy.requireVod(live = false)
+    @Test fun dynamicDashIsRejectedBeforeMedia3ProcessesIt() {
+        assertThrows(IOException::class.java) { PreviewPolicy.requireStaticDash(dynamic = true) }
+        PreviewPolicy.requireStaticDash(dynamic = false)
+    }
+
+    @Test fun livePolicySpansMasterAlternateTracksAndFinalRefresh() {
+        val key = """#EXT-X-KEY:METHOD=AES-128,URI="key.bin""""
+        val live = HlsPreviewSession()
+        live.check(emptyList(), live = true, drm = false)
+        live.check(listOf("#EXT-X-ENDLIST"), live = false, drm = false)
+        assertThrows(IOException::class.java) { live.check(listOf(key, "#EXT-X-ENDLIST"), live = false, drm = false) }
+
+        val master = HlsPreviewSession()
+        master.check(listOf(key.replace("X-KEY", "X-SESSION-KEY")), live = false, drm = false)
+        assertThrows(IOException::class.java) { master.check(emptyList(), live = true, drm = false) }
+        assertThrows(IOException::class.java) {
+            live.check(emptyList(), live = false, drm = false, inheritedKey = true)
+        }
+        val finite = HlsPreviewSession()
+        finite.check(listOf(key), live = false, drm = false)
+    }
+
+    @Test fun clearHlsCanReloadAndEndWithoutChangingPlayers() {
+        val session = HlsPreviewSession()
+        session.check(listOf("#EXT-X-STREAM-INF:BANDWIDTH=123"), live = false, drm = false)
+        session.check(listOf("#EXT-X-MEDIA-SEQUENCE:9"), live = true, drm = false)
+        session.check(listOf("#EXT-X-KEY:METHOD=NONE"), live = true, drm = false)
+        session.check(listOf("#EXT-X-ENDLIST"), live = false, drm = false)
+    }
+
+    @Test fun wholeSegmentKeysRemainAvailableOnlyForFiniteHls() {
+        val key = """#EXT-X-KEY:METHOD=AES-128,URI="key.bin""""
+        HlsPreviewSession().check(listOf(key), live = false, drm = false)
+        assertThrows(IOException::class.java) { HlsPreviewSession().check(listOf(key), live = true, drm = false) }
+    }
+
+    @Test fun finiteKeysUseAttributesNotUriText() {
+        val key = """#EXT-X-KEY:URI="a,KEYFORMAT=foo",METHOD=AES-128,KEYFORMAT="identity""""
+        HlsPreviewSession().check(listOf(key), live = false, drm = false)
+        for (tag in listOf(
+            """#EXT-X-KEY:METHOD=SAMPLE-AES,URI="a,METHOD=AES-128"""",
+            """#EXT-X-KEY:METHOD=AES-128,KEYFORMAT="other",KEYFORMAT="identity"""",
+            """#EXT-X-KEY:METHOD=AES-128,METHOD=SAMPLE-AES""",
+            """#EXT-X-KEY:URI="a,METHOD=AES-128""""
+        )) assertThrows(IOException::class.java) { HlsPreviewSession().check(listOf(tag), live = false, drm = false) }
+    }
+
+    @Test fun protectionOnAMasterOrLaterRefreshStopsPlayback() {
+        for (live in listOf(false, true)) {
+            assertThrows(IOException::class.java) { HlsPreviewSession().check(emptyList(), live, drm = true) }
+            for (tag in listOf(
+                "#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES",
+                "#EXT-X-KEY:METHOD=SAMPLE-AES-CTR",
+                """#EXT-X-KEY:METHOD=AES-128,KEYFORMAT="com.apple.streamingkeydelivery""""
+            )) assertThrows(IOException::class.java) { HlsPreviewSession().check(listOf(tag), live, drm = false) }
+        }
     }
 }

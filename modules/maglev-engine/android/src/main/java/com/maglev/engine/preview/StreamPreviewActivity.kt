@@ -100,9 +100,9 @@ class StreamPreviewActivity : Activity() {
             val media = when (policy.kind) {
                 // Dynamic MPDs can start a separate SNTP client outside the checked HTTP transport.
                 "dash" -> DashMediaSource.Factory(data).setManifestParser { uri, input ->
-                    DashManifestParser().parse(uri, input).also { PreviewPolicy.requireVod(it.dynamic) }
+                    DashManifestParser().parse(uri, input).also { PreviewPolicy.requireStaticDash(it.dynamic) }
                 }.createMediaSource(item)
-                else -> HlsMediaSource.Factory(data).setPlaylistParserFactory(VodPlaylists).createMediaSource(item)
+                else -> HlsMediaSource.Factory(data).setPlaylistParserFactory(PreviewPlaylists()).createMediaSource(item)
             }
             val playback = ExoPlayer.Builder(this).build()
             player = playback
@@ -112,8 +112,20 @@ class StreamPreviewActivity : Activity() {
                     if (player === playback) surface.keepScreenOn = isPlaying
                 }
 
+                private var recoveredLiveWindow = false
+
                 override fun onPlayerError(error: PlaybackException) {
-                    if (player === playback) showError()
+                    if (player !== playback) return
+                    // A paused viewer may resume after the server has discarded the segment.
+                    if (policy.kind == "hls" && !recoveredLiveWindow &&
+                        error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
+                    ) {
+                        recoveredLiveWindow = true
+                        playback.seekToDefaultPosition()
+                        playback.prepare()
+                    } else {
+                        showError()
+                    }
                 }
             })
             playback.setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -189,7 +201,8 @@ class StreamPreviewActivity : Activity() {
 
 /** HLS may begin with a master playlist. Check every selected media playlist too. */
 @UnstableApi
-private object VodPlaylists : HlsPlaylistParserFactory {
+private class PreviewPlaylists : HlsPlaylistParserFactory {
+    private val session = HlsPreviewSession()
     private val delegate = DefaultHlsPlaylistParserFactory()
 
     override fun createPlaylistParser() = checked(delegate.createPlaylistParser())
@@ -199,8 +212,17 @@ private object VodPlaylists : HlsPlaylistParserFactory {
 
     private fun checked(parser: ParsingLoadable.Parser<HlsPlaylist>) =
         ParsingLoadable.Parser<HlsPlaylist> { uri, input ->
-            parser.parse(uri, input).also {
-                PreviewPolicy.requireVod(it is HlsMediaPlaylist && !it.hasEndTag)
+            parser.parse(uri, input).also { playlist ->
+                val media = playlist as? HlsMediaPlaylist
+                val master = playlist as? HlsMultivariantPlaylist
+                session.check(
+                    playlist.tags,
+                    live = media != null && !media.hasEndTag,
+                    drm = media?.protectionSchemes != null || !master?.sessionKeyDrmInitData.isNullOrEmpty(),
+                    // A delta update can inherit segments without repeating their key tags.
+                    inheritedKey = media != null && (media.segments.any { it.fullSegmentEncryptionKeyUri != null } ||
+                        media.trailingParts.any { it.fullSegmentEncryptionKeyUri != null }),
+                )
             }
         }
 }

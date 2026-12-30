@@ -1672,6 +1672,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // Only a deliberate tray selection can enable probe diagnostics. A delayed handoff has no tab consent.
   const canExplainMedia = earlyVisit.visible && !earlyVisit.privateTab && !earlyVisit.privateMode && !earlyVisit.signingIn &&
     !!page?.documentId && !page.private && !page.session;
+  const canPlayLive = canExplainMedia && streamItem?.selectedTab === activeId && streamItem?.selectedDocument === page?.documentId;
   const openTrayStream = (item: FoundItem) => {
     setStreamItem(selectStream(item, activeId, page, canExplainMedia ? activeId : undefined));
   };
@@ -2359,6 +2360,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
       <StreamSheet
         mediaDiagnostics={streamItem?.diagnosticTab === activeId && canExplainMedia}
+        allowLivePlayback={canPlayLive}
         item={streamItem}
         pageTitle={streamItem?.page?.title}
         pageUrl={streamItem?.page?.url}

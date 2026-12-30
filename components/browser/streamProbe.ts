@@ -130,5 +130,7 @@ export async function probeStreamWithAgents(
   const second = await probeWith(fresh.url, fresh.userAgent || ua, stopped);
   if (isStale()) return null;
   if (!second) return failed;
+  // A live playlist is a playback result even though it cannot be saved as a finite movie.
+  if (!second.res.ok && second.res.code === 'STREAM_LIVE' && !pageLeft()) return second;
   return second.res.ok || isRefused(second.res) ? second : failed;
 }
