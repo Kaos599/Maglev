@@ -298,10 +298,14 @@ keep the name already tied to their partial file. The model checks that both
 inspection and reservation use the same proposal, including a dotted stem
 and the post position. The transfer tests check the HTTP response and saved bytes.
 
-FullPhoto models one visible Download options tile with a missing or failed
-thumbnail. A press on Load full photo opens one enlarged view. Visibility
-and eligibility gate that press. An Instagram album loses eligibility if any entry or the parent declares a restriction. A change from Enlarge to Load full photo cancels any press already in progress. A checkbox press changes only the tick.
-A failed request stays failed until dismissal. Closing, replacing the read or
-losing permission discards the view. FullPhotoAuto rejects a request without
-a press. test-video-sites.js checks the provider and privacy gates and that
-the grid continues to mount only small previews.
+FullPhoto models a Download options tile. A visible tile prefers its
+thumbnail. If the thumbnail is missing or fails, the grid automatically
+loads a display-sized copy from an eligible Instagram original. The parent
+and all entries must allow it. Private, account, proxy, VPN-only and blocked
+Wi-Fi-only reads cannot use the fallback. Leaving the foreground, blurring
+the route or losing the connection revokes eligibility. Returning requires
+a fresh Wi-Fi check when enabled and allows failed pictures to retry.
+Changing the column count remounts the viewport with no visible positions.
+Scrolling away removes the image.
+A press enlarges the displayed source independently of the checkbox.
+FullPhotoAuto rejects mounting the original outside the viewport.

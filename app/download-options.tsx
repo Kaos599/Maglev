@@ -1,6 +1,6 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { AppState, FlatList, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
 import { useLeaveScreen } from '../utils/useLeaveScreen';
 import { consumeTrustedShare, maglevEngine, sanitizeFileName, type SignInMode, type SignInUse } from 'maglev-engine';
@@ -41,7 +41,7 @@ import { startFailedNotice } from '../utils/startFailedNotice';
 import { queuedNotice } from '../utils/queueNotice';
 import {
   OPTIONS_COPY as C, activeModeOf, allQueueQuality, answerIsFresh, clockText, containerName, fullPhotoLinks, modeChoices, modeOptions, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, bulkOff, postEntries, postId, postItemTiles, postChangedSince, postPickKey, postVideoOrigin, reconcilePostOff, splitSubtitles,
-  subtitleSummary, youllGet, type DownloadMode, type PostItemTile,
+  subtitleSummary, tilePicture, youllGet, type DownloadMode, type PostItemTile,
 } from '../utils/downloadOptions';
 import {
   MP3_BITRATES, OPUS_NOTE, audioLadder, audioOptionFor, audioSaveOf, effectiveFormat, fallbackNote, formatsOffered, mp3AboveSource, mp3Kbps,
@@ -151,7 +151,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
 
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { onMeteredNetwork } = useEngineState();
+  const { onMeteredNetwork, networkOnline } = useEngineState();
   const { probeStream, startDownload, showNotice, restartEngine } = useEngineActions();
   const { settings } = useSettings();
   // The Video sites defaults are where this screen starts; every change below is for this download only.
@@ -278,9 +278,32 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const itemsArriving = useArrivalClock(itemMode);
   // The preview grid's tiles, kept while nothing they show changes: typing a file name does not rebuild them.
   const itemTiles = useMemo(() => postItemTiles(photos, activeMode === 'all' ? videoItems : [], itemOff), [photos, videoItems, itemOff, activeMode]);
+  const focused = useIsFocused();
+  const [foreground, setForeground] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    setForeground(AppState.currentState === 'active');
+    return () => sub.remove();
+  }, []);
+  const active = focused && foreground && networkOnline;
+  // The engine initially reports unknown networks as unmetered. Require a positive
+  // check before loading original photos under Wi-Fi only.
+  const checkWifi = active && settings.network.wifiOnly && !onMeteredNetwork && info?.site === 'Instagram' && photos.length > 0;
+  const [unmetered, setUnmetered] = useState(false);
+  useEffect(() => {
+    let current = true;
+    setUnmetered(false);
+    if (checkWifi) {
+      void maglevEngine.getNetworkState().then(state => {
+        if (current) setUnmetered(state.ok && state.connected && !state.metered);
+      }).catch(() => {});
+    }
+    return () => { current = false; };
+  }, [checkWifi]);
   const fullLinks = useMemo(() => fullPhotoLinks(raw, photos, {
+    active, wifiOnly: settings.network.wifiOnly, unmetered: checkWifi && unmetered,
     privateOpen, account: accountOn || !!signInUse?.used || accountExpired, proxy: settings.network.proxy.enabled, vpnOnly: settings.network.vpnOnly,
-  }), [raw, photos, privateOpen, accountOn, signInUse, accountExpired, settings.network.proxy.enabled, settings.network.vpnOnly]);
+  }), [raw, photos, active, privateOpen, accountOn, signInUse, accountExpired, settings.network.proxy.enabled, settings.network.vpnOnly, settings.network.wifiOnly, checkWifi, unmetered]);
   const revoked = !!preview?.full && fullLinks.get(preview.position) !== preview.preview;
   useEffect(() => {
     if (revoked) setPreview(null);
@@ -1170,6 +1193,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
         <View ref={kbRef} style={[styles.fill, { paddingBottom: kbInset }]}>
           <PostGrid
+            key={columns}
             columns={columns}
             fullLinks={fullLinks}
             tiles={single ? EMPTY_POST_TILES : tiles}
@@ -1463,7 +1487,6 @@ function PostGrid({ columns, fullLinks, tiles, header, footer, disabled, private
   ), [arriving, columns, disabled, fullLinks, onPreview, onToggle, privateOpen, styles, visibleItems]);
   return (
     <FlatList
-      key={`items-${columns}`}
       data={tiles}
       keyExtractor={postTileKey}
       numColumns={columns}
@@ -1497,31 +1520,34 @@ const PostTile = memo(function PostTile({ tile, fullUrl, visible, privateOpen, d
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [failed, setFailed] = useState<string | null>(null);
   const uri = privateOpen || tile.preview === failed ? null : tile.preview;
-  const original = visible && !uri && tile.kind === 'photo' && !privateOpen ? fullUrl : undefined;
+  const [failedOriginal, setFailedOriginal] = useState<string | null>(null);
+  useEffect(() => {
+    if (!fullUrl) setFailedOriginal(null);
+  }, [fullUrl]);
+  const original = !uri && tile.kind === 'photo' && !privateOpen ? fullUrl : undefined;
+  const picture = tilePicture(visible, uri, original, failedOriginal);
   return (
     <View style={[styles.tile, tile.checked && styles.tileOn]}>
-      {/* A thumbnail failure during a press must cancel it before the action can load an original. */}
       <PressableScale
-        key={uri ? `preview:${uri}` : `full:${original}`}
+        key={picture ?? undefined}
         style={styles.tilePicture}
-        disabled={disabled || !(uri || original)}
+        disabled={disabled || !picture}
         accessibilityRole="button"
-        accessibilityLabel={uri ? photoCopy.enlarge(tile.name) : original ? `${photoCopy.loadFull}, ${tile.name}` : photoCopy.noPreview}
+        accessibilityLabel={picture ? photoCopy.enlarge(tile.name) : photoCopy.noPreview}
         onPress={() => onPreview(original ? { ...tile, preview: original, full: true } : tile)}
       >
-        {visible && uri ? (
+        {picture ? (
           <Image
-            source={{ uri }}
+            source={{ uri: picture }}
             style={styles.tileImage}
             resizeMode="cover"
             resizeMethod="resize"
-            onError={() => setFailed(uri)}
+            onError={() => uri ? setFailed(uri) : setFailedOriginal(picture)}
             accessibilityIgnoresInvertColors
             accessible={false}
           />
         ) : null}
-        {original ? <Text style={styles.loadFull}>{photoCopy.loadFull}</Text> : null}
-        {!uri && !original && tile.kind === 'photo' ? <Text style={styles.tileDetail}>{photoCopy.noPreview}</Text> : null}
+        {visible && !picture && tile.kind === 'photo' ? <Text style={styles.tileDetail}>{photoCopy.noPreview}</Text> : null}
         {tile.kind === 'video' ? (
           <View style={styles.tilePlay} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
             <View style={styles.tilePlayBadge}>
@@ -1610,7 +1636,6 @@ const makeStyles = perTheme((c: ThemeColors) =>
     tileImage: { width: '100%', height: '100%' },
     enlarged: { width: '100%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center' },
     pictureStatus: { ...type.body, position: 'absolute', textAlign: 'center', color: c.text },
-    loadFull: { ...type.bodyStrong, textAlign: 'center', paddingHorizontal: spacing.sm, color: c.accentText },
     tileTick: { width: 24, height: 24, borderRadius: radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
     tileTickOn: { backgroundColor: c.accent, borderColor: c.accent },
     tileTickOff: { backgroundColor: c.overlay, borderColor: c.borderStrong },

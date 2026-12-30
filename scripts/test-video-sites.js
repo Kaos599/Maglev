@@ -1029,8 +1029,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     })) };
     const publicPhotos = V.photosOf(publicPost);
     const fullLinks = (changes = {}, access = {}, photos = publicPhotos) => DO.fullPhotoLinks({ ...publicPost, ...changes }, photos,
-      { privateOpen: false, account: false, proxy: false, vpnOnly: false, ...access });
-    check('Instagram full photos: one original per position, never an automatic thumbnail',
+      { privateOpen: false, account: false, proxy: false, vpnOnly: false, wifiOnly: false, unmetered: false, active: true, ...access });
+    check('Instagram full photos: one eligible fallback per position, separate from thumbnails',
       DO.postItemTiles(publicPhotos).every((tile, i) => !tile.preview && fullLinks().get(tile.position) === publicPhotos[i].url));
     check('Instagram full photos: no private, account, nonpublic, proxy, VPN-only or other provider reads',
       [{ privateOpen: true }, { account: true }, { proxy: true }, { vpnOnly: true }].every(access => !fullLinks({}, access).size) &&
@@ -1041,10 +1041,27 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       ['cdninstagram.com', 's.cdninstagram.com.example.org', 'a@x.fbcdn.net', 'localhost', 'x.fbcdn.net:8080',
         'a.fbcdn.net@localhost', '127.0.0.1', 'a.fbcdn.net\\@example.org'].every(host => !onHost(host)) &&
       !fullLinks({}, {}, [{ ...publicPhotos[0], url: 'http://s.cdninstagram.com/1.jpg' }]).size);
-    check('Instagram full photos: only on visible tile press after missing or failed thumbnail, separate from selection',
-      gridSrc.includes("visible && !uri && tile.kind === 'photo'") && gridSrc.includes('photoCopy.loadFull') &&
-      gridSrc.includes('key={uri ? `preview:${uri}` : `full:${original}`}') &&
-      gridSrc.includes('settings.network.vpnOnly') && gridSrc.includes('fullLinks.get(item.position)') && gridSrc.includes('settings.network.proxy.enabled') &&
+    check('Instagram full photos: an inactive route blocks even a confirmed unmetered original',
+      !fullLinks({}, { active: false, unmetered: true }).size &&
+      !fullLinks({}, { active: false, unmetered: true, wifiOnly: true }).size);
+    check('Instagram grid: remount visibility state on column changes and recheck Wi-Fi when active again',
+      /<PostGrid\s+key=\{columns\}/.test(gridSrc) && gridSrc.includes('const focused = useIsFocused()') &&
+      gridSrc.includes("AppState.addEventListener('change'") && gridSrc.includes('focused && foreground && networkOnline') &&
+      gridSrc.includes('if (!fullUrl) setFailedOriginal(null)') && gridSrc.includes('maglevEngine.getNetworkState()'));
+    check('Instagram full photos: Wi-Fi only requires a confirmed unmetered connection',
+      !fullLinks({}, { wifiOnly: true }).size && fullLinks({}, { wifiOnly: true, unmetered: true }).size === 3);
+    check('Instagram grid: visible tiles prefer a thumbnail, fall back automatically and stop after failure',
+      DO.tilePicture(true, 'thumb', 'full', null) === 'thumb' &&
+      DO.tilePicture(true, null, 'full', null) === 'full' &&
+      DO.tilePicture(true, null, 'full', 'full') === null &&
+      DO.tilePicture(true, null, 'renewed', 'full') === 'renewed' &&
+      DO.tilePicture(true, null, undefined, null) === null &&
+      DO.tilePicture(false, null, 'full', null) === null && DO.tilePicture(false, 'thumb', 'full', null) === null);
+    check('Instagram grid: wire the automatic source to the resized image and enlarge independently of selection',
+      gridSrc.includes('tilePicture(visible, uri, original, failedOriginal)') && gridSrc.includes('source={{ uri: picture }}') &&
+      gridSrc.includes('settings.network.wifiOnly') && gridSrc.includes('settings.network.vpnOnly') &&
+      gridSrc.includes('fullLinks.get(item.position)') && gridSrc.includes('settings.network.proxy.enabled') &&
+      gridSrc.includes('setFailedOriginal(picture)') && !gridSrc.includes('photoCopy.loadFull') &&
       gridSrc.includes('full: true') && gridSrc.includes('photoCopy.loadFailed') && gridSrc.includes('resizeMethod="resize"'));
     const igSmall = { ...igFull, url: igFull.url.replace('stp=x', 'stp=small'), width: 240, height: 300 };
     const igPreview = (...sizes) => V.photosOf({ extractor_key: 'Instagram',

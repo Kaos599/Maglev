@@ -1,21 +1,27 @@
 --------------------------- MODULE FullPhoto ---------------------------
-CONSTANT Automatic
-VARIABLES eligible, visible, missing, pressed, phase, checked
-vars == <<eligible, visible, missing, pressed, phase, checked>>
-Init == /\ eligible \in BOOLEAN /\ visible \in BOOLEAN /\ missing \in BOOLEAN
-        /\ pressed = FALSE /\ phase = "closed" /\ checked = TRUE
-Open == /\ phase = "closed" /\ eligible /\ visible /\ missing
-        /\ pressed' = ~Automatic /\ phase' = "loading"
-        /\ UNCHANGED <<eligible, visible, missing, checked>>
-Finish == /\ phase = "loading" /\ phase' \in {"shown", "failed"}
-          /\ UNCHANGED <<eligible, visible, missing, pressed, checked>>
-Toggle == /\ phase = "closed" /\ checked' = ~checked
-          /\ UNCHANGED <<eligible, visible, missing, pressed, phase>>
-Dismiss == /\ phase' = "closed" /\ pressed' = FALSE
-           /\ eligible' \in BOOLEAN /\ visible' \in BOOLEAN /\ missing' \in BOOLEAN
-           /\ UNCHANGED checked
-Next == Open \/ Finish \/ Toggle \/ Dismiss
+CONSTANT Eager
+VARIABLES visible, eligible, thumbnail, failed, checked, enlarged
+vars == <<visible, eligible, thumbnail, failed, checked, enlarged>>
+Original == (visible \/ Eager) /\ eligible /\ ~thumbnail /\ ~failed
+Showing == (visible /\ thumbnail) \/ Original
+Init == /\ visible = TRUE /\ eligible \in BOOLEAN /\ thumbnail \in BOOLEAN
+        /\ failed = FALSE /\ checked = TRUE /\ enlarged = FALSE
+Scroll == /\ ~enlarged /\ visible' = ~visible
+          /\ UNCHANGED <<eligible, thumbnail, failed, checked, enlarged>>
+Block == /\ eligible /\ eligible' = FALSE /\ enlarged' = FALSE
+         /\ UNCHANGED <<visible, thumbnail, failed, checked>>
+Return == /\ ~eligible /\ eligible' = TRUE /\ failed' = FALSE
+          /\ UNCHANGED <<visible, thumbnail, checked, enlarged>>
+Error == /\ Showing /\ ~enlarged /\ thumbnail' = FALSE
+         /\ failed' = Original
+         /\ UNCHANGED <<visible, eligible, checked, enlarged>>
+Inspect == /\ Showing /\ enlarged' = ~enlarged
+           /\ UNCHANGED <<visible, eligible, thumbnail, failed, checked>>
+Toggle == /\ ~enlarged /\ checked' = ~checked
+          /\ UNCHANGED <<visible, eligible, thumbnail, failed, enlarged>>
+Next == Scroll \/ Block \/ Return \/ Error \/ Inspect \/ Toggle
 Spec == Init /\ [][Next]_vars
-OnlyOnPress == phase # "closed" => eligible /\ visible /\ missing /\ pressed
-NoRetry == [][phase = "failed" => phase' \in {"failed","closed"}]_vars
+OnlyVisible == Original => visible /\ eligible /\ ~thumbnail /\ ~failed
+Fallback == visible /\ eligible /\ ~thumbnail /\ ~failed => Original
+InspectShown == enlarged => Showing
 ========================================================================

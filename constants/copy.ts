@@ -1658,7 +1658,6 @@ export const photoCopy = {
   pickAll: 'Select all',
   enlarge: (name: string) => `Enlarge ${name}`,
   noPreview: 'No preview',
-  loadFull: 'Load full photo',
   loadingPhoto: 'Loading photo…',
   loadFailed: "Couldn't load this photo. Close and tap it again to retry.",
   unknownVideo: "This video is unavailable.",

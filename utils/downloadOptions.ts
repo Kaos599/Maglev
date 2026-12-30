@@ -229,17 +229,20 @@ export function clockText(sec: number): string {
   return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
 
-/**
- * Original files eligible for a separate, explicit press. Keep these out of the grid's
- * preview field, including when the provider supplied no small rendition.
- */
+/** Only mount visible pictures. Once both sources fail, wait for a new URL. */
+export function tilePicture(visible: boolean, thumbnail: string | null, original: string | undefined, failedOriginal: string | null): string | null {
+  if (!visible) return null;
+  return thumbnail ?? (original && original !== failedOriginal ? original : null);
+}
+
+/** Eligible Instagram originals, separate from the thumbnail and download selection. */
 export function fullPhotoLinks(
   raw: unknown,
   photos: readonly VideoSitePhoto[],
-  access: { privateOpen: boolean; account: boolean; proxy: boolean; vpnOnly: boolean },
+  access: { active: boolean; privateOpen: boolean; account: boolean; proxy: boolean; vpnOnly: boolean; wifiOnly: boolean; unmetered: boolean },
 ): ReadonlyMap<number, string> {
   const links = new Map<number, string>();
-  if (access.privateOpen || access.account || access.proxy || access.vpnOnly || !raw || typeof raw !== 'object') return links;
+  if (!access.active || access.privateOpen || access.account || access.proxy || access.vpnOnly || (access.wifiOnly && !access.unmetered) || !raw || typeof raw !== 'object') return links;
   const post = raw as Record<string, unknown>;
   if (post.extractor_key !== 'Instagram' || post.maglev_public_album !== true || lyricsPrivateOf(post)) return links;
   for (const photo of photos) {
