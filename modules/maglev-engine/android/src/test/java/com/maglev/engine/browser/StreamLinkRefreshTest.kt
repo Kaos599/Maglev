@@ -98,6 +98,24 @@ class StreamLinkRefreshTest {
         assertEquals(renewed, StreamLinkRefresh.findFresh(path, "'$renewed'"))
     }
 
+    @Test fun completeDecoderCallsCanRenewTheSelectedSignature() {
+        val old = "https://cdn.test/film42/master.m3u8?sig=aaaaaaaaaaaaaaaa&expires=1700000000&q=720"
+        val fresh = old.replace("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb").replace("1700", "1800")
+        val encoded = java.net.URLEncoder.encode(fresh, "UTF-8")
+        val base64 = java.util.Base64.getEncoder().encodeToString(fresh.toByteArray())
+        assertEquals(fresh, StreamLinkRefresh.findFresh(old, """decodeURIComponent("$encoded")"""))
+        assertEquals(fresh, StreamLinkRefresh.findFresh(old, "atob('$base64')"))
+        assertNull(StreamLinkRefresh.findFresh(old, """decodeURIComponent("$encoded" + tail)"""))
+        assertNull(StreamLinkRefresh.findFresh(old, """decoder.decodeURIComponent("$encoded")"""))
+    }
+
+    @Test fun encodedAndPlainRenewalsMustAgree() {
+        val old = "https://cdn.test/film42/master.m3u8?sig=aaaaaaaaaaaaaaaa&expires=1700000000&q=720"
+        val fresh = old.replace("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb").replace("1700", "1800")
+        val other = java.net.URLEncoder.encode(fresh.replace("1800", "1900"), "UTF-8")
+        assertNull(StreamLinkRefresh.findFresh(old, """'$fresh' decodeURIComponent("$other")"""))
+    }
+
     @Test fun encodedAndDoubleQuotedLinksHaveToIdentifyTheSameMedia() {
         val selected = "https://cdn.test/movie/index.m3u8"
         assertEquals(selected, StreamLinkRefresh.findFresh(selected, "'https%3A%2F%2Fcdn.test%2Fmovie%2Findex.m3u8'"))

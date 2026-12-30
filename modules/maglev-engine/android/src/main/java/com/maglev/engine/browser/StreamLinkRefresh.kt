@@ -213,14 +213,9 @@ object StreamLinkRefresh {
         fun scan(page: String): String? {
             if (hostOf(selected) == null || originOnly(selected)) return null
             for (text in listOf(page) + PackedScript.unpackAll(page)) {
-                if (containsEncodedUrl(text, selected)) {
-                    if (initial == null) return found
-                    exact = true
-                }
                 val plain = unescape(text)
                 val links = urlRe.findAll(plain).map { it.value }
-                // Calls require a complete literal and an exact match. A standalone
-                // quoted URL can also identify a newly signed selection.
+                // Decoder calls are checked separately so incomplete expressions cannot count as literals.
                 val decoded = encoded.findAll(plain).filter { plain.getOrNull(it.range.first - 1) != '(' }.take(16).mapNotNull {
                     val value = it.groupValues[1]
                     try {
@@ -228,7 +223,7 @@ object StreamLinkRefresh {
                         else kotlin.io.encoding.Base64.decode(value).decodeToString()
                     } catch (_: IllegalArgumentException) { null }
                 }
-                for (url in links + decoded) {
+                for (url in links + decoded + decodedCalls(text)) {
                     val bare = url.substringBefore('#')
                     if (bare == selected) {
                         if (initial == null) return found
@@ -252,9 +247,9 @@ object StreamLinkRefresh {
         return selection.scan(page) ?: selection.result()
     }
 
+    /** Complete decoder calls contribute to the same renewal and ambiguity checks as plain URLs. */
     @OptIn(ExperimentalEncodingApi::class)
-    private fun containsEncodedUrl(text: String, selected: String): Boolean {
-        if (!selected.startsWith("https://", ignoreCase = true) && !selected.startsWith("http://", ignoreCase = true)) return false
+    private fun decodedCalls(text: String): Sequence<String> = sequence {
         for (call in literalCall.findAll(text)) {
             val quote = text[call.range.last]
             val start = call.range.last + 1
@@ -276,9 +271,8 @@ object StreamLinkRefresh {
             } catch (_: java.nio.charset.CharacterCodingException) {
                 continue
             }
-            if (decoded?.substringBefore('#') == selected) return true
+            if (decoded != null && (decoded.startsWith("https://", true) || decoded.startsWith("http://", true))) yield(decoded)
         }
-        return false
     }
 
     /** Percent decoding with strict UTF-8, leaving literal plus signs as JavaScript does. */
