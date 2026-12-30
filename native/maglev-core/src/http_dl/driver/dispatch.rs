@@ -54,15 +54,6 @@ impl Downloads {
         self.resume_bound(&folder, size, held, others, guard, target.as_ref())
     }
 
-    /// Staged downloads need room for the complete copy as well as the bytes still to write.
-    /// Hold admission through the check and its state transition.
-    pub(super) fn copy_start_blocked(&self, id: &str) -> bool {
-        let staged = self.update(id, |r, _| {
-            r.delivery_tree.is_some() || self.target_bytes(Path::new(&r.folder)).is_some()
-        }).unwrap_or(false);
-        staged && self.resume_admission(id).held
-    }
-
     /// The resume admission's lock (see the `admission` field). Never taken while holding the download list's lock.
     pub(crate) fn admission(&self) -> parking_lot::MutexGuard<'_, ()> {
         self.admission.lock()
@@ -281,6 +272,8 @@ impl Downloads {
         };
         let mut rows = Vec::new();
         let mut queued: Vec<&DlRecord> = Vec::new();
+        // The queue pump admits in order. A later slot must not reserve space ahead of the head.
+        let starting_head = exclude.and_then(|id| inner.records.get(id)).is_some_and(|r| r.state == State::Queued);
         for r in inner.records.values().filter(|r| Some(r.id.as_str()) != exclude) {
             if matches!(r.state, State::Finished | State::Verifying) {
                 let copy = self.pending_copy_drive(&format!("dl:{}", r.id), Path::new(&r.folder), r.delivery_tree.as_deref());
@@ -289,7 +282,7 @@ impl Downloads {
                 }
             } else if writes_on_its_own(r.state, r.status, retrying.contains(&r.id)) {
                 rows.push(need(r));
-            } else if r.state == State::Queued && effective_blocked(r.allowed_anyway, &blocked).is_empty() {
+            } else if !starting_head && r.state == State::Queued && effective_blocked(r.allowed_anyway, &blocked).is_empty() {
                 // A queued one a rule still blocks is paused for it by the governance pass, not started.
                 queued.push(r);
             } else if matches!(r.state, State::Paused(_)) && r.paused_tag.as_deref() == Some(crate::engine::STARTUP_HOLD) {

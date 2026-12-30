@@ -934,7 +934,7 @@ async function main() {
     /if \(original\.action == null && original\.data != null\) original\.action = Intent\.ACTION_VIEW/.test(act));
   check('no system monospace', !/Typeface\.MONOSPACE|"monospace"/.test(read(ENGINE_KT + 'share/QuickShareCard.kt')));
 
-  // The video card: an audio-only page saves as audio, the switch needs both kinds, and Download anyway reaches the job.
+  // The video card: an audio-only page saves as audio, the switch needs both kinds, and Add anyway reaches the job.
   const flow = read(ENGINE_KT + 'share/QuickVideoFlow.kt');
   const jobs = read(ENGINE_KT + 'videosites/VideoJobs.kt');
   const sites = read(ENGINE_KT + 'videosites/VideoSites.kt');
@@ -985,7 +985,7 @@ async function main() {
     flow.includes('EngineHost.freeSpace()["fatCard"] == true') &&
     flow.includes('low(row?.estBytes, row?.outputBytes)') && flow.includes('low(audioChoice?.needBytes, audioChoice?.outputBytes)') &&
     /fun download\(anyway: Boolean = false, queued: Boolean = false\) \{\s*if \(!downloadEnabled\(\)\) return/.test(flow));
-  check('video card: Download anyway passes anyway to the job, which saves it and skips only the temporary shortage, as a queued job does',
+  check('video card: Add anyway passes anyway to the job, which saves it and skips only the temporary shortage, as a queued job does',
     /CardAction\.DOWNLOAD_ANYWAY -> v\.download\(anyway = true\)/.test(act)
       && /if \(anyway\) j\.put\("anyway", true\)/.test(jobs) && /val checkRoom = !j\.optBoolean\("anyway"\) && !j\.optBoolean\("queued"\)/.test(jobs)
       && /val low = QuickShareAdd.lowSpace\(need, output\)\s*if \(low != null && \(low.tooBigForCard \|\| checkRoom\)\)/.test(jobs));
@@ -1011,7 +1011,7 @@ async function main() {
     /setOnClickListener \{ if \(it\.isEnabled\) onAction\(b\.action\) \}/.test(cardKt));
   check('card: targets are 48 dp and the sides follow the reading direction',
     !/minHeight = dp\(44\)|dp\(44\), 1f/.test(cardKt) && !/leftMargin|rightMargin|setPadding\(dp\(8\), 0, 0, 0\)/.test(cardKt));
-  check('card: on a nearly full phone Free up space is the main button and Download anyway is above it',
+  check('card: on a nearly full phone Free up space is the main button and Add anyway is above it',
     /val free = CardButton\(CardAction\.FREE_UP_SPACE[\s\S]*?primary = if \(low\.tooBigForCard\) anyway else free,\s*secondary = if \(low\.tooBigForCard\) free else anyway/.test(act) &&
     /queueButton\(\) \+ more \+ VButton\(CardAction\.DOWNLOAD_ANYWAY/.test(flow));
   check('video card: Change, Add to queue, then More options sit above Close and Download',

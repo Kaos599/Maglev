@@ -86,9 +86,7 @@ impl Downloads {
                 // The hold is read, acted on and cleared under one lock, so a resume can't land between the read and
                 // the pause and be lost (`resume` takes the same lock).
                 let _start = self.start_lock.lock();
-                let (start_paused, space_ok) = self
-                    .update(&id, |r, _| (r.start_paused || held, fits(r.size, r.held, free_space(Path::new(&r.folder)))))
-                    .unwrap_or((false, true));
+                let start_paused = held || self.update(&id, |r, _| r.start_paused).unwrap_or(false);
                 // The slot is checked and taken under one lock, so two starts can't both pass the cap.
                 let (state, _) = {
                     let slot_free = self.has_free_slot(&self.inner.lock());
@@ -98,7 +96,7 @@ impl Downloads {
                         // itself once there is room, and start a download the user asked to keep waiting.
                         Event::ProbeOk { slot_free: false, gov_allows: true, space_ok: true }
                     } else {
-                        let space_ok = space_ok && !self.copy_start_blocked(&id);
+                        let space_ok = !self.resume_admission(&id).held;
                         Event::ProbeOk { slot_free, gov_allows, space_ok }
                     };
                     self.admit_probe(&id, ev, body)
@@ -353,7 +351,7 @@ impl Downloads {
             }
             // A restored or deferred download may already own a slot when its probe learns the size.
             let _admission = self.admission();
-            if self.copy_start_blocked(&id) {
+            if self.resume_admission(&id).held {
                 self.dispatch_if(&id, None, None, |r, _| (r.state == State::Downloading).then_some(Event::Enospc));
                 return;
             }
@@ -620,7 +618,7 @@ impl Downloads {
                         // Some servers reveal the size only on the request that sends the file.
                         let _admission = self.admission();
                         self.update(&id, |rec, _| rec.size = Some(learned));
-                        if self.copy_start_blocked(&id) {
+                        if self.resume_admission(&id).held {
                             self.dispatch_if(&id, None, None, |r, _| (r.state == State::Downloading).then_some(Event::Enospc));
                             return;
                         }

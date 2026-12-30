@@ -9,7 +9,7 @@ object QuickShareText {
     const val SIZE_UNKNOWN = "Size unknown"
     const val SAVES_TO = "Saves to"
     const val DOWNLOAD = "Download"
-    const val DOWNLOAD_ANYWAY = "Download anyway"
+    const val DOWNLOAD_ANYWAY = "Add anyway"
     const val OPEN_IN_MAGLEV = "Open in Maglev"
     const val FREE_UP_SPACE = "Free up space"
     const val FIND_VIDEOS = "Find media on this page"
