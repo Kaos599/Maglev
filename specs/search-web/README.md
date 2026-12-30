@@ -36,3 +36,13 @@ OpenWebsite uses the explicit destination picker on Search. The model covers dis
 The offline checks in `scripts/test-search-web.js` cover parsing, transport and URLs.
 
 Run `node scripts/check-models.js specs/search-web --jobs 2`.
+
+## File import
+
+WebImport starts with the picker idle. Reading a file can only lead to an offline
+preview or back to idle. Closing the sheet cancels pending results. Confirm saves
+the entire reviewed group off in one write. A failed save leaves the preview
+open. The existing WebSources model covers enabling each site later.
+
+- NoEarlyWrite keeps preview and cancellation free of writes.
+- AllReviewed requires a complete, confirmed list before publication.

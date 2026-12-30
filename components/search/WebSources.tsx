@@ -1,10 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as DocumentPicker from 'expo-document-picker';
 import { StyleSheet, Text, View } from 'react-native';
 import { spacing, type, type ThemeColors } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { addWebSource, removeWebSource, retryWebSources, toggleWebSource, useWebSources, webSourcesUnavailable } from '../../utils/prefs/webSources';
+import {
+  addWebSource, importWebSources, previewWebSources, removeWebSource, retryWebSources,
+  toggleWebSource, useWebSources, webSourcesUnavailable, type WebDefinition,
+} from '../../utils/prefs/webSources';
 import { testProvider } from '../../utils/search/aggregate';
 import { createWebProbe, readsWebFiles, validWebAddress, type WebSource } from '../../utils/search/web';
+import { readWebFile } from '../../utils/search/webFile';
 import { NamedChoices } from './NamedChoices';
 import { Caption, Card } from '../settings/SettingsParts';
 import { Button, ButtonPair, ListRow, SegmentedControl, Sheet, TextField, Toggle } from '../ui';
@@ -13,6 +18,7 @@ import { Button, ButtonPair, ListRow, SegmentedControl, Sheet, TextField, Toggle
 function Source({ source }: { source: WebSource }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const destination = `${source.name}, ${new URL(source.url).hostname}`;
   const [deleting, setDeleting] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -48,7 +54,7 @@ function Source({ source }: { source: WebSource }) {
       <View style={styles.source}>
         <View style={styles.row}>
           <Text style={styles.name}>{source.name}</Text>
-          <Toggle value={source.enabled} accessibilityLabel={source.kind === 'website' ? `Show ${source.name} in website search` : `Search ${source.name}`} onValueChange={change} />
+          <Toggle value={source.enabled} accessibilityLabel={source.kind === 'website' ? `Show ${destination} in website search` : `Search ${destination}`} onValueChange={change} />
         </View>
         <Text style={styles.address}>{source.url}</Text>
         <Caption>{source.kind === 'directory'
@@ -85,12 +91,61 @@ export function WebSources({ title }: { title: string }) {
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [error, setError] = useState('');
+  const [imported, setImported] = useState('');
+  const [reading, setReading] = useState(false);
+  const [preview, setPreview] = useState<WebDefinition[]>([]);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+  const close = () => {
+    request.current?.abort();
+    request.current = null;
+    setReading(false);
+    setImported('');
+    setPreview([]);
+    setError('');
+    setAdding(false);
+    setOpen(false);
+  };
+  const pick = async () => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setImported('');
+    setReading(true);
+    setError('');
+    try {
+      const file = await DocumentPicker.getDocumentAsync({
+        type: ['application/json', 'text/plain', 'application/octet-stream'], copyToCacheDirectory: false, multiple: false,
+      }).catch(() => { throw new Error('Could not open the file picker. Try again.'); });
+      if (controller.signal.aborted || file.canceled) return;
+      const text = await readWebFile(file.assets[0].uri);
+      if (!controller.signal.aborted) setPreview(previewWebSources(text));
+    } catch (reason) {
+      if (!controller.signal.aborted) setError((reason as Error).message);
+    } finally {
+      if (!controller.signal.aborted) {
+        request.current = null;
+        setReading(false);
+      }
+    }
+  };
+  const confirm = () => {
+    try {
+      importWebSources(preview);
+      setImported(preview.length === 1 ? 'Imported 1 source.' : `Imported ${preview.length} sources.`);
+      setPreview([]);
+      setError('');
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+  };
   const valid = validWebAddress(kind, url.trim());
   const start = () => {
     setName('');
     setUrl('');
     setKind('directory');
     setError('');
+    setImported('');
     setAdding(true);
   };
   const save = () => {
@@ -106,17 +161,40 @@ export function WebSources({ title }: { title: string }) {
       <Card>
         <ListRow icon="plus" iconTone="accent" title="Web sources" pressableRef={trigger} subtitle="Add a file source or website shortcut"
           value={rows.length ? `${rows.filter(source => source.enabled).length} on` : undefined}
-          onPress={() => { if (!rows.length && !webSourcesUnavailable()) start(); setOpen(true); }} />
+          onPress={() => setOpen(true)} />
       </Card>
-      <Sheet visible={open} title={adding ? 'Add web source' : title} returnFocusRef={trigger}
-        onClose={() => { setOpen(false); setAdding(false); }}>
+      <Sheet visible={open} title={adding ? 'Add web source' : preview.length ? 'Review sources' : title} returnFocusRef={trigger}
+        footer={imported ? <Text style={styles.notice} accessibilityLiveRegion="polite">{imported}</Text> : null}
+        onClose={close}>
         <View style={styles.stack}>
           {webSourcesUnavailable() ? (
             <>
               <Caption tone="warning">Could not read your saved web sources. Maglev will skip them until it can read them again.</Caption>
               <ButtonPair>
                 <Button label="Try again" onPress={retryWebSources} />
-                <Button label="Close" variant="secondary" onPress={() => { setAdding(false); setOpen(false); }} />
+                <Button label="Close" variant="secondary" onPress={close} />
+              </ButtonPair>
+            </>
+          ) : preview.length ? (
+            <>
+              <Caption>Check each address before importing. All sources start off. Turn on only the ones you trust.</Caption>
+              {preview.map(source => (
+                <Card key={source.url}>
+                  <View style={styles.source}>
+                    <Text style={styles.previewName}>{source.name}</Text>
+                    <Text style={styles.address}>{source.url}</Text>
+                    <Caption>{source.kind === 'directory'
+                      ? 'Directory. Maglev matches file names on your phone.'
+                      : source.kind === 'search'
+                        ? 'File search. When enabled, this site receives your searches.'
+                        : 'Website. Your search goes here only when you choose this site.'}</Caption>
+                  </View>
+                </Card>
+              ))}
+              {error ? <Caption tone="warning">{error}</Caption> : null}
+              <ButtonPair>
+                <Button label={preview.length === 1 ? 'Import 1 source' : `Import ${preview.length} sources`} onPress={confirm} />
+                <Button label="Cancel" variant="secondary" onPress={() => { setPreview([]); setError(''); }} />
               </ButtonPair>
             </>
           ) : adding ? (
@@ -134,13 +212,17 @@ export function WebSources({ title }: { title: string }) {
               {error ? <Caption tone="warning">{error}</Caption> : null}
               <ButtonPair>
                 <Button label="Add source" disabled={!valid || !name.trim()} onPress={save} />
-                <Button label="Cancel" variant="secondary" onPress={() => { setAdding(false); if (!rows.length) setOpen(false); }} />
+                <Button label="Cancel" variant="secondary" onPress={() => { setAdding(false); setError(''); }} />
               </ButtonPair>
             </>
           ) : (
             <>
               <Caption>File sources work in All and Other. Website shortcuts appear under Search a website. Watches skip both.</Caption>
-              <Button label="Add web source" icon="plus" variant="secondary" onPress={start} />
+              <ButtonPair keepOrder>
+                <Button label="Add web source" icon="plus" variant="secondary" disabled={reading} onPress={start} />
+                <Button label="Import JSON" variant="secondary" loading={reading} onPress={pick} />
+              </ButtonPair>
+              {error ? <Caption tone="warning">{error}</Caption> : null}
               <NamedChoices items={rows} placeholder="Find a web source">
                 {matches => matches.map(source => <Source key={source.id} source={source} />)}
               </NamedChoices>
@@ -157,6 +239,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   source: { gap: spacing.sm, padding: spacing.md },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   name: { color: colors.text, ...type.heading, fontSize: type.size.md, flex: 1 },
+  previewName: { color: colors.text, ...type.heading, fontSize: type.size.md },
   address: { color: colors.textMuted, ...type.mono, fontSize: type.size.sm },
   notice: { color: colors.text, ...type.body, fontSize: type.size.sm },
 });

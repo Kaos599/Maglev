@@ -12,10 +12,29 @@ The dev registry declares 46 built-ins, six enabled by default and eight marked 
 | Jackett or Prowlarr | Connect a server and key | Their server | Existing |
 | Public directory | Paste a static HTTPS page listing files | Fetch one page and filter filenames locally | Local draft |
 | Site search | Paste a search URL with one query slot, such as `https://example.org/find?q={query}` | The enabled site receives the encoded query | Local draft |
-| Ordinary website or video search | Save a site search shortcut | Open results in the browser only when tapped | Proposed next |
+| Ordinary website or video search | Save a site search shortcut | Open results in the browser only when tapped | Local draft |
 | Structured catalog | Import a versioned JSON description and test a sample | Only the domains shown before activation | Later |
 
 The draft accepts one HTML page up to 1 MiB and examines at most 5,000 links. It returns recognized same-host HTTPS file paths, excluding installers and links that require query parameters. It rejects redirects, login flows, custom scripts and cross-host file links. This will miss signed URLs, CDNs and pages rendered by JavaScript. Show a browser action for those sites instead of guessing a file. A directory sees the page request even when it never receives the search words. The host checks inspect written addresses and do not establish the final DNS destination.
+
+## Import web sources
+
+In **Settings → Search sources → Web sources**, choose **Import JSON** and select a local UTF-8 file up to 32 KB. Check the full addresses and what each site receives. Cancel leaves saved sources unchanged. Confirming adds the entire list with each switch off. Turn on only the sites you trust.
+
+```json
+{
+  "version": 1,
+  "sources": [
+    { "kind": "directory", "name": "Public files", "url": "https://example.org/files/" },
+    { "kind": "search", "name": "Books", "url": "https://example.org/books?q={query}" },
+    { "kind": "website", "name": "Videos", "url": "https://example.org/videos?search={query}" }
+  ]
+}
+```
+
+Replace these examples with public addresses. A directory has no search parameters. File searches and website shortcuts take one parameter with the exact value `{query}`. No scripts, login details, headers or switches belong in the file. Only the fields shown above are accepted. Up to 12 web sources fit on a phone. A duplicate address, invalid entry or insufficient room stops the entire import. File selection and review make no requests to the listed sites.
+
+The [Expo file handle](https://docs.expo.dev/versions/latest/sdk/filesystem/#filehandle) reads at most the limit plus one byte and closes after each attempt. Providers that do not offer a readable local file can be used by saving a local copy first.
 
 ## Interaction
 

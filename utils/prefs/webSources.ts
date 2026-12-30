@@ -70,6 +70,62 @@ export function addWebSource({ kind, name, url }: Pick<WebSource, 'kind' | 'name
   save([next, ...rows]);
 }
 
+export type WebDefinition = Pick<WebSource, 'kind' | 'name' | 'url'>;
+
+function checkedDefinitions(input: unknown): WebDefinition[] {
+  const existing = getWebSources();
+  if (unavailable) throw new Error('Reopen Web sources and try again.');
+  if (!Array.isArray(input) || !input.length || input.length > MAX_SOURCES) {
+    throw new Error('Choose a file with 1 to 12 web sources.');
+  }
+  if (input.length + existing.length > MAX_SOURCES) {
+    throw new Error('You can save up to 12 web sources. Remove a source or choose a smaller list.');
+  }
+  const addresses = new Set(existing.map(row => new URL(row.url).href));
+  return input.map((row, i) => {
+    const { name, url, kind } = row ?? {};
+    if (!row || Object.keys(row).length !== 3 ||
+        !validSource({ name, url, kind, id: 'web:preview', enabled: false }) ||
+        /[\u200b-\u200f\u2028\u2029\ufffd]/.test(name + url)) {
+      throw new Error(`Check source ${i + 1}. Use only a name, a kind and a public HTTPS address.`);
+    }
+    const { hostname, href: address } = new URL(url);
+    if (hostname.length > 253 || hostname.split('.').some(label =>
+      !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))) {
+      throw new Error(`Check the site address in source ${i + 1}.`);
+    }
+    if (addresses.has(address)) throw new Error(`Source ${i + 1} is already in the list or saved.`);
+    addresses.add(address);
+    return { kind, name: name.trim(), url };
+  });
+}
+
+/** Decode a local list without saving anything or contacting any listed site. */
+export function previewWebSources(text: string): WebDefinition[] {
+  let list;
+  try {
+    list = JSON.parse(text);
+  } catch {
+    throw new Error('Choose a Maglev web sources JSON file.');
+  }
+  if (list?.version !== 1 || Object.keys(list).length !== 2) {
+    throw new Error('Choose a version 1 Maglev web sources file.');
+  }
+  return checkedDefinitions(list.sources);
+}
+
+/** Recheck capacity and duplicates against current storage at confirmation. */
+export function importWebSources(definitions: WebDefinition[]): void {
+  const rows = checkedDefinitions(definitions);
+  const existing = getWebSources();
+  const prefix = 'web:' + Date.now().toString(36) + '-';
+  const added = rows.map((row, i) => ({ ...row, id: prefix + i, enabled: false }));
+  if (added.some(row => existing.some(source => source.id === row.id))) {
+    throw new Error('Could not add these sources. Try again.');
+  }
+  save([...added, ...existing]);
+}
+
 /** Change consent for this address only. */
 export function toggleWebSource(id: string, enabled: boolean): void {
   save(getWebSources().map(s => s.id === id ? { ...s, enabled } : s));
