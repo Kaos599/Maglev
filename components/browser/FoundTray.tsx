@@ -324,9 +324,8 @@ export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playi
         return;
       }
       const dl = transfers.get(item.id);
-      if (item.stream === 'hls') onPickStream(item);
+      if (item.stream) onPickStream(item);
       else if (dl && onOpenTransfer) onOpenTransfer(dl);
-      else if (item.stream) onPickStream(item);
       else onPick(item);
     },
     hold: (item: FoundItem) => {

@@ -3,14 +3,28 @@ const assert = require('node:assert/strict');
 const { createApp } = require('./lib/render-screen');
 
 async function main() {
-  const requests = [];
+  const requests = [], previews = [];
+  let generation = 0, queued = null;
   const canary = 'https://secret.invalid/private?token=do-not-show';
   const failure = { ok: false, code: 'STREAM_UNSUPPORTED', mediaStage: 'quality', mediaReason: 'nested', debugMessage: canary };
   let response = failure;
   const app = createApp({
     extraSlots: ['headerActions', 'titleSlot'],
-    engine: { probeStream: async (_, options) => { requests.push(options.mediaDiagnostics); return response; } },
-    stubs: { 'components/browser/FoundDownload': { streamHeaders: async () => ({}), privateRefusalText: async () => null } },
+    engine: { getNetworkState: async () => ({ ok: true, connected: true, metered: true }), probeStream: async (_, options) => { requests.push(options.mediaDiagnostics); return response; } },
+    stubs: {
+      'components/browser/FoundDownload': { streamHeaders: async () => ({ Cookie: 'browser-only' }), privateRefusalText: async () => null },
+      'expo-modules-core': {
+        Platform: { OS: 'android' }, requireNativeViewManager: () => 'View',
+        requireOptionalNativeModule: name => name === 'MaglevDebug' ? { debugLevel: () => 1 } : name === 'MaglevEngine' ? {
+          streamPreviewToken: () => ++generation,
+          previewStream: async (...args) => {
+            previews.push(args);
+            if (queued) await queued;
+            if (args[1] === 'dash') throw Error(canary);
+          },
+        } : null,
+      },
+    },
   });
   const { React } = app;
   const { FoundTray } = app.use('components/browser/FoundTray');
@@ -94,6 +108,81 @@ async function main() {
     await app.run(() => finish(failure));
     assert(!button(why), 'a pending answer cannot restore a revoked explanation');
     assert.equal(requests.length, count);
+    const { selectStream } = app.use('components/browser/foundFilter');
+    const page = { url: 'https://example.invalid/watch', documentId: 'watch', userAgent: 'mobile' };
+    const preview = () => button('Preview stream');
+    assert(!preview(), 'a failed probe cannot start playback');
+    for (const kind of ['hls', 'dash']) {
+      response = { ok: true, kind, variants: [{ id: 'hi', height: 720, bandwidth: 600000, audio: 'muxed' }], audioTracks: [] };
+      const movie = selectStream({ ...video, pageUrl: page.url, id: kind, stream: kind, url: canary + '&signature=%2B%2F' }, 't', page, 't');
+      assert.equal(movie.diagnosticTab, 't');
+      const before = previews.length;
+      await app.show(sheet(movie));
+      assert.equal(previews.length, before, 'successful probes never auto-play');
+      assert(preview(), 'a public manifest offers playback');
+      const play = preview().onPress;
+      await app.run(() => { play(); play(); });
+      assert.deepEqual(previews.slice(before), [[movie.url, kind, generation]], 'only the signed link, kind and launch token reach the player, once');
+      assert(!app.text.includes(canary));
+      if (kind === 'dash') assert.match(app.text, /Couldn’t open the preview/);
+      const start = app.find('MorphButton', p => p.label === 'Start');
+      assert(start && !start.disabled, 'download stays available after launch or failure');
+      await app.show(sheet(movie, { pageLeft: true }));
+      assert(!preview());
+      await app.run(play);
+      assert.equal(previews.length, before + 1, 'stale presses are ignored');
+      for (const props of [{ private: true }, { session: 'saved-session' }, { url: 'http://example.invalid/movie.mpd' },
+        { url: 'https://user:password@example.invalid/movie.mpd' }]) {
+        await app.show(sheet({ ...movie, ...props }));
+        assert(!preview());
+      }
+      await app.show(sheet(movie, { mediaDiagnostics: false }));
+      assert(!preview(), 'no ordinary Found page owns this sheet');
+    }
+    await app.show(sheet({ ...video, url: 'http://127.0.0.1:9012/movie.mpd' }, { allowLan: true }));
+    assert(preview(), 'PR builds can exercise playback against the loopback fixture');
+    await app.show(sheet({ ...video, url: 'https://192.168.1.1/movie.mpd' }));
+    assert(!preview(), 'LAN links cannot enter the public player');
+    await app.show(sheet(video));
+    assert(preview());
+    assert.match(app.text, /Preview uses mobile data/);
+    for (const exit of ['Cancel', 'Back', 'page', 'unmount']) {
+      await app.show(sheet({ ...video, id: exit }));
+      let done;
+      queued = new Promise(resolve => { done = resolve; });
+      await app.run(preview().onPress);
+      const ticket = generation;
+      assert(app.find('MorphButton', p => p.label === 'Start').disabled);
+      if (exit === 'Cancel') await app.run(button('Cancel').onPress);
+      if (exit === 'Back') await app.run(app.find('Modal', p => p.visible).onRequestClose);
+      if (exit === 'page') await app.show(sheet({ ...video, id: exit }, { pageLeft: true }));
+      if (exit === 'unmount') await app.show(null);
+      assert.notEqual(generation, ticket, exit + ' retires the queued launch before it can open');
+      await app.run(done);
+    }
+    await app.show(sheet(video));
+    let expire;
+    const schedule = global.setTimeout;
+    queued = new Promise(resolve => { finish = resolve; });
+    try {
+      global.setTimeout = (fn, ms, ...args) => {
+        if (ms !== 8000) return schedule(fn, ms, ...args);
+        expire = fn;
+      };
+      await app.run(preview().onPress);
+    } finally {
+      global.setTimeout = schedule;
+    }
+    const stalled = generation;
+    await app.run(expire);
+    assert.notEqual(generation, stalled, 'a timeout revokes the pending launch');
+    assert(!app.find('MorphButton', p => p.label === 'Start').disabled, 'a stalled player cannot block downloads');
+    await app.run(finish);
+    queued = null;
+    await app.show(sheet(video));
+    const { settingsStore } = app.use('modules/maglev-engine/src/MaglevSettingsStore');
+    await app.run(() => { settingsStore.updateSettings({ network: { proxy: { enabled: true } } }); });
+    assert(!preview(), 'a configured proxy hides direct playback');
     const { explainStreamFailure } = app.use('constants/mediaDiagnostics');
     const reasons = {
       empty: /no playable entries/, nested: /another quality list/, changed_init: /join them/, page: /web page/,

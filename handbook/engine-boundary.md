@@ -272,6 +272,12 @@ Design, copy and file lifecycle: [specs/video-sites-cookies](../specs/video-site
 
 A read with your account picks its source itself (Maglev's browser when it's signed in to the site, else the imported file when it covers the site, else whatever the browser has for the site), takes the site's cookies (only cookies whose domain is the site or a subdomain), writes them to an app-private 0600 file recorded in a ledger first, passes it with `--cookies`, and deletes it when the read ends; every start and every new file sweeps `run/`, deleting each file that is not a live record of this run (a yt-dlp process can write its file back late) ([model](../specs/video-sites-cookies/)).
 
+### Stream preview
+
+`streamPreviewToken(): number` synchronously issues a one-use token and invalidates previous pending launches. Call it on tap, and again when a pending sheet closes or loses ownership. `previewStream(url: string, kind: 'dash' | 'hls', token: number): Promise<void>` opens a private Android player after a tap. The promise resolves on launch. Playback errors appear in the player. Leaving the screen releases playback. Reopening requires a fresh tap. This creates no download or service.
+
+Kotlin rejects an unknown kind, URL credentials or a non-public HTTPS source with `INVALID_SOURCE`, a configured or unreadable proxy with `UNSUPPORTED`, and an expired token, missing resumed screen or launch failure with `NOT_READY`. Only PR builds with debug hooks accept an HTTP fixture on 127.0.0.1, confined to its original port. Public manifests and their media use HTTPS without redirects, browser cookies, authorization headers or DRM licenses. Only direct system routes and non-local DNS answers are allowed for public streams. Dynamic DASH and unfinished HLS playlists are rejected before playback.
+
 ### Storage, files, permissions
 
 `shareFiles(id, files: {index, path, length}[])` and `shareDownloads(files: {id, name}[])` hand the entire selection to Android. The first accepts files within one torrent. The second accepts finished individual downloads, including existing ZIPs. The supplied paths and names are comparisons only. Resolve the files from fresh native records, using the recorded location after a move or a copy to a picked folder. Never scan a directory or expand an archive.

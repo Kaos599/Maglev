@@ -654,6 +654,10 @@ class MaglevEngineModule : Module() {
         AsyncFunction("cancelTakeOver") { id: String, promise: Promise ->
             io(promise) { EngineHost.cancelTakeOver(id) }
         }
+        Function("streamPreviewToken") { com.maglev.engine.preview.StreamPreviewActivity.tokens.next() }
+        AsyncFunction("previewStream") { url: String, kind: String, token: Int, promise: Promise ->
+            com.maglev.engine.preview.StreamPreviewActivity.open(appContext.currentActivity, url, kind, token, promise)
+        }
         AsyncFunction("openStream") { url: String, mime: String, title: String, promise: Promise ->
             io(promise) { EngineHost.openStream(url, mime, title) }
         }

@@ -1010,6 +1010,9 @@ export const savedFoldersCopy = {
 /** Labels on the browser's stream sheet. Not linted as notices; they are short field names. */
 export const streamSheet = {
   title: 'Video stream',
+  preview: 'Preview stream',
+  previewData: 'Preview uses mobile data, even if downloads wait for Wi-Fi.',
+  previewFailed: 'Couldn’t open the preview. Try again or start the download.',
   captions: 'Save subtitles only',
   reading: 'Reading the stream',
   quality: 'Quality',
