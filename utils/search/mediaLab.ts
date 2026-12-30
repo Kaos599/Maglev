@@ -1,6 +1,8 @@
+import type { MediaSearchApi as MediaApi, MediaProvider as Provider } from '../../modules/maglev-engine/src/MaglevEngine.types';
+export type { MediaApi };
+
 export const mediaNames = { youtube: 'YouTube', soundcloud: 'SoundCloud', bilibili: 'Bilibili', all: 'All media' };
 export type MediaScope = keyof typeof mediaNames;
-type Provider = Exclude<MediaScope, 'all'>;
 export type MediaItem = {
   provider: Provider;
   url: string;
@@ -11,11 +13,6 @@ export type MediaItem = {
 };
 export type MediaUpdate = { items: MediaItem[]; pending: number; errors: string[]; hasMore?: boolean };
 export type MediaSearchHandle = (() => void) & { more(): void };
-export interface MediaApi {
-  mediaLabSearch(provider: Provider, query: string, requestId: string, page: number): Promise<string>;
-  mediaLabCancel(requestId: string): Promise<void> | void;
-}
-
 const canonical = {
   youtube: /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/,
   soundcloud: /^https:\/\/soundcloud\.com\/[\w-]+\/[\w-]+$/,
