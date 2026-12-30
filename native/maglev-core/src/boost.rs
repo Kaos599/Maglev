@@ -379,11 +379,24 @@ pub enum RelayUse {
     Peers,
 }
 
+// Process totals include peers. The separate failure streak drives policy and excludes peers.
+static MOBILE_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+static MOBILE_FAILURES: AtomicU64 = AtomicU64::new(0);
+static MOBILE_CONNECTED: AtomicU64 = AtomicU64::new(0);
+static MOBILE_RECEIVED_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// Count only terminal errors, excluding cancellation and retries on another address.
+fn failed_dial(error: io::Error) -> io::Error {
+    MOBILE_FAILURES.fetch_add(1, Ordering::Relaxed);
+    error
+}
+
 /// Opens a TCP connection on mobile data: register first (refused without a handle), then resolve on the mobile
 /// network, make the socket, mark it for the network and connect. A cancel at any await ends it. Failures count toward
 /// "mobile data isn't reaching the server" only for `RelayUse::Downloads`.
 pub async fn connect_on(host: &str, port: u16, usage: RelayUse) -> io::Result<(TcpStream, Ticket)> {
     let t = register().ok_or_else(|| refused("boost is off"))?;
+    MOBILE_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
     let counted = usage == RelayUse::Downloads;
     let handle = t.handle;
     let cancel = t.cancel.clone();
@@ -394,7 +407,7 @@ pub async fn connect_on(host: &str, port: u16, usage: RelayUse) -> io::Result<(T
             let lookup = tokio::task::spawn_blocking(move || net::resolve(handle, &host_owned, port));
             let found = tokio::select! {
                 _ = cancel.cancelled() => return Err(refused("boost stopped")),
-                r = lookup => r.map_err(|_| refused("lookup stopped"))?,
+                r = lookup => r.map_err(|_| failed_dial(refused("lookup stopped")))?,
             };
             match found {
                 Ok(a) => a,
@@ -402,7 +415,7 @@ pub async fn connect_on(host: &str, port: u16, usage: RelayUse) -> io::Result<(T
                     if counted {
                         note_connect_failure(handle, FailKind::Dns, &e);
                     }
-                    return Err(e);
+                    return Err(failed_dial(e));
                 }
             }
         }
@@ -410,7 +423,8 @@ pub async fn connect_on(host: &str, port: u16, usage: RelayUse) -> io::Result<(T
     let mut last = refused("no address");
     let mut tried = false;
     for addr in addrs.into_iter().filter(|a| public(a.ip())).take(2) {
-        let sock = if addr.is_ipv4() { tokio::net::TcpSocket::new_v4()? } else { tokio::net::TcpSocket::new_v6()? };
+        let sock = if addr.is_ipv4() { tokio::net::TcpSocket::new_v4() } else { tokio::net::TcpSocket::new_v6() }
+            .map_err(failed_dial)?;
         #[cfg(unix)]
         {
             use std::os::fd::AsRawFd;
@@ -421,7 +435,7 @@ pub async fn connect_on(host: &str, port: u16, usage: RelayUse) -> io::Result<(T
                     count_connect_failure(handle);
                 }
                 bind_result(handle, false);
-                return Err(e);
+                return Err(failed_dial(e));
             }
         }
         bind_result(handle, true);
@@ -438,6 +452,7 @@ pub async fn connect_on(host: &str, port: u16, usage: RelayUse) -> io::Result<(T
             r = tokio::time::timeout(CONNECT_TIMEOUT, sock.connect(addr)) => match r {
                 Ok(Ok(s)) => {
                     let _ = s.set_nodelay(true);
+                    MOBILE_CONNECTED.fetch_add(1, Ordering::Relaxed);
                     return Ok((s, t));
                 }
                 Ok(Err(e)) => {
@@ -460,7 +475,7 @@ pub async fn connect_on(host: &str, port: u16, usage: RelayUse) -> io::Result<(T
         // the line's: logged under its own kind and never counted.
         log_connect_failure(FailKind::NoAddress, &last);
     }
-    Err(last)
+    Err(failed_dial(last))
 }
 
 // ---- the count -------------------------------------------------------------------------------------------------
@@ -935,6 +950,11 @@ pub fn status_json() -> serde_json::Value {
         "limit_bytes": if limit == NO_LIMIT { 0 } else { limit },
         "period": period.word(),
         "mobile_bps": bps,
+        "mobile_attempts": MOBILE_ATTEMPTS.load(Ordering::Relaxed),
+        "mobile_failures": MOBILE_FAILURES.load(Ordering::Relaxed),
+        "mobile_connected": MOBILE_CONNECTED.load(Ordering::Relaxed),
+        "mobile_bytes": MOBILE_BYTES.load(Ordering::Relaxed),
+        "mobile_received_bytes": MOBILE_RECEIVED_BYTES.load(Ordering::Relaxed),
         "mobile_conns": conns,
         "bind_failed": bind_failed,
         "bind_errno": LAST_BIND_ERRNO.load(Ordering::Relaxed),
@@ -1147,6 +1167,7 @@ where
         }
         MOBILE_BYTES.fetch_add(n as u64, Ordering::Relaxed);
         if downstream {
+            MOBILE_RECEIVED_BYTES.fetch_add(n as u64, Ordering::Relaxed);
             connect_works();
         }
         if w.write_all(&buf[..n]).await.is_err() {
@@ -1579,6 +1600,7 @@ mod tests {
         set_network(9);
         let (_held, port) = refusing_port();
         assert_eq!(status_json()["mobile_failing"], false);
+        let before = status_json();
         // Torrent peers refuse all the time on a line that works: they never count.
         for _ in 0..5 {
             assert!(connect_on("127.0.0.1", port, RelayUse::Peers).await.is_err());
@@ -1589,6 +1611,11 @@ mod tests {
             assert!(connect_on("127.0.0.1", port, RelayUse::Downloads).await.is_err());
         }
         assert_eq!(status_json()["mobile_failing"], true);
+        let after = status_json();
+        for key in ["mobile_attempts", "mobile_failures"] {
+            assert_eq!(after[key], before[key].as_u64().unwrap() + 8);
+        }
+        assert_eq!(after["mobile_connected"], before["mobile_connected"]);
         assert_eq!(lost_pause(Duration::from_secs(5)), FAILING_PAUSE);
         // A mobile byte ends the run of failures.
         connect_works();
@@ -1614,6 +1641,7 @@ mod tests {
     #[test]
     fn relay_carries_bytes_with_the_password_and_refuses_without() {
         let _g = test_lock();
+        let before = status_json();
         let d = tmpdir("relay");
         fresh(&d, 100 * 1024 * 1024);
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
@@ -1655,6 +1683,13 @@ mod tests {
             s.read_to_end(&mut got).await.unwrap();
             assert_eq!(got, b"hello from the far side");
             assert!(COUNT.lock().used >= 23);
+            let after = status_json();
+            for key in ["mobile_attempts", "mobile_connected"] {
+                assert_eq!(after[key], before[key].as_u64().unwrap() + 1);
+            }
+            for key in ["mobile_bytes", "mobile_received_bytes"] {
+                assert_eq!(after[key], before[key].as_u64().unwrap() + got.len() as u64);
+            }
 
             // A wrong password is refused.
             let mut s = TcpStream::connect(addr).await.unwrap();

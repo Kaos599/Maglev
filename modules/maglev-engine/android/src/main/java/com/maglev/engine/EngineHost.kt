@@ -4657,7 +4657,8 @@ object EngineHost {
         return try {
             // The engine may not be up; the file is still useful without the settings part.
             val cfg = try { NativeCore.nativeGetEffectiveConfig() } catch (_: Throwable) { "" }
-            DebugLog.export(c, cfg)
+            val boostDiagnostics = runCatching { boost?.diagnostics() }.getOrNull()
+            DebugLog.export(c, cfg, boostDiagnostics)
         } catch (e: Exception) {
             Log.w(TAG, "debug log failed: ${e.javaClass.simpleName}")
             Json.failure("INTERNAL", "Couldn't make the debug log.")

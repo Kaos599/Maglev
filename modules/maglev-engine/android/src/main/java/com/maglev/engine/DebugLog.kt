@@ -92,13 +92,15 @@ object DebugLog {
     private const val DIR = "debug"
     private const val LOGCAT_TIMEOUT_MS = 5000L
 
-    fun export(c: Context, effectiveConfigJson: String): Map<String, Any?> {
+    fun export(c: Context, effectiveConfigJson: String, boostDiagnostics: Map<String, Any>?): Map<String, Any?> {
         val dir = File(c.cacheDir, DIR)
         if (!dir.isDirectory && !dir.mkdirs()) return Json.failure("INTERNAL", "Couldn't make the debug log.")
 
         val head = StringBuilder()
         head.append(header(c)).append("\n\n== Settings (secrets removed) ==\n")
         head.append(configText(effectiveConfigJson))
+        head.append("\n\n== Boost ==\n")
+        head.append(boostDiagnostics?.let { JSONObject(it).toString(2) } ?: "(Boost status unavailable)")
         // The updater's last events (utils/update/audit.ts, update/UpdateAudit.kt): why an update did or didn't arrive.
         head.append("\n\n== Updates ==\n").append(updatesText(c))
         head.append("\n\n== Log (last ").append(MAX_LOGCAT_LINES).append(" lines) ==\n")
