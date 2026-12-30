@@ -51,10 +51,10 @@ async function main() {
   check('takes no props', /PartsSection\(\s*\)\s*\{/.test(parts));
   check('uses the Parts per download label', parts.includes('label="Parts per download"'));
   check('uses SliderSetting', /SliderSetting/.test(parts) && /from '\.\/SliderSetting'/.test(parts));
-  check('offers Auto and every manual count in order', /<ChipGroup/.test(parts) && /DOWNLOAD_PART_CHOICES\.map/.test(parts) && P.DOWNLOAD_PART_CHOICES.map(P.segmentCount).join() === '0,1,2,4,8,16,32,64,128,256');
+  check('offers Auto and every manual count in order', /<SliderSetting\s+label="Parts per download"/.test(parts) && !/<ChipGroup/.test(parts) && /DOWNLOAD_PART_CHOICES\.map/.test(parts) && P.DOWNLOAD_PART_CHOICES.map(P.segmentCount).join() === '0,1,2,4,8,16,32,64,128,256');
   check('link part controls omit the speed explanations', !/More can be faster|Faster on a fast connection/.test(parts));
   check('both link part controls are caption-free', !/\bcaption\s*=/.test(parts));
-  check('writes through the pref hook updater', /useLinkDownloadPrefs\(\)/.test(parts) && /update\(\{ downloadParts \}\)/.test(parts));
+  check('writes through the pref hook updater', /useLinkDownloadPrefs\(\)/.test(parts) && /update\(\{ downloadParts: DOWNLOAD_PART_CHOICES\[index\] \}\)/.test(parts));
   check('no hex colours outside constants', !/#[0-9a-fA-F]{3,8}\b/.test(parts));
 
   console.log('add-download');
@@ -120,7 +120,10 @@ async function main() {
   check('changing chunks leaves parts alone', (P.updateLinkDownloadPrefs({ downloadParts: 256, streamChunks: 9 }), P.getLinkDownloadPrefs().downloadParts === 256 && P.getLinkDownloadPrefs().streamChunks === 9));
   P.updateLinkDownloadPrefs({ downloadParts: 8, streamChunks: 6 });
   check('PartsSection offers the chunk choices with a plain label only', /stops=\{STREAM_CHUNK_CHOICES\}/.test(parts) && parts.includes('label="Video stream parts at once"') && /update\(\{ streamChunks: v as StreamChunks \}\)/.test(parts) && !/Uses more memory/.test(parts));
-  check('the file part choices wrap and keep full-size targets', /minChipWidth=\{touch\.min\}/.test(parts) && /chips: \{[^}]*flexWrap: 'wrap'/.test(read('components/settings/SettingsParts.tsx')));
+  const track = read('components/ui/StepSlider.tsx');
+  check('the parts slider keeps a full touch target and screen reader controls',
+    /<StepSlider/.test(read('components/settings/SliderSetting.tsx')) && /const height = touch.min/.test(track) &&
+    /accessibilityRole="adjustable"/.test(track) && track.includes("name: 'increment'") && track.includes("name: 'decrement'"));
   check('the chunk setting is pushed to Kotlin', /setStreamChunks\(p\.streamChunks\)/.test(read('context/SettingsContext.tsx')));
   check('Kotlin gives streams and joined pairs the chunk setting', /containsKey\("stream"\) \|\| opts\.containsKey\("parts"\)[\s\S]{0,160}QuickSharePrefs\.streamChunks\(c\)/.test(host));
   check('Kotlin reads 6 before the app has pushed one and takes 1 to 12', /DEFAULT_STREAM_CHUNKS = 6/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')) && /STREAM_CHUNKS_RANGE = 1\.\.12/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')));

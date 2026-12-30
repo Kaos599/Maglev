@@ -30,11 +30,6 @@ export default function DownloadsSettings() {
           }
         />
         <ClipboardSetting />
-        <ListRow
-          title="Default trackers"
-          subtitle="Add trackers to new public torrents."
-          onPress={() => router.push('/settings/default-trackers' as never)}
-        />
       </Card>
       <SectionHeader title="Link downloads" />
       <PartsSection />
@@ -50,6 +45,14 @@ export default function DownloadsSettings() {
           title="Resume after restart"
           subtitle="Continue downloads after the phone restarts or Maglev updates."
           accessory={<Toggle value={p.resumeAfterRestart} onValueChange={(v) => set({ resumeAfterRestart: v })} accessibilityLabel="Resume after restart" />}
+        />
+      </Card>
+      <SectionHeader title="Torrents" />
+      <Card>
+        <ListRow
+          title="Default trackers"
+          subtitle="Add trackers to new public torrents."
+          onPress={() => router.push('/settings/default-trackers' as never)}
         />
       </Card>
     </SettingsPage>

@@ -53,20 +53,26 @@ async function main() {
   const { PartsRow } = app.use('components/add/PartsRow');
   const live = app.use('utils/prefs/linkDownloads');
   const slider = label => app.find('StepSlider', s => s.label === label);
-  const chip = label => app.find('Chip', c => c.label === String(label));
-  const choose = label => app.run(() => chip(label).onPress());
+  const parts = () => slider('Parts per download');
+  const choose = choice => app.run(() => parts().onChange(['auto', ...manual].indexOf(choice)));
   const latest = call => app.calls.filter(([method]) => method === call).at(-1)?.[1];
   try {
     await app.mount(app.React.createElement(PartsSection));
     assert.equal(latest('setDownloadParts'), 8);
-    assert.equal(chip(8).selected, true);
-    await choose('Auto (experimental)');
+    assert.ok(parts(), 'Parts per download uses the settings slider');
+    assert.equal(app.find('Chip'), undefined);
+    assert.equal(parts().steps, 10);
+    assert.equal(parts().index, 4);
+    assert.equal(parts().valueText(4), '8');
+    assert.deepEqual(parts().stopLabels.filter(Boolean), ['Auto', '4', '32', '256']);
+    await choose('auto');
     assert.equal(latest('setDownloadParts'), 0);
     assert.equal(governance.at(-1).downloadParts, 0);
     await bridge.addDownload('https://example.org/file', live.partsSegments());
     assert.deepEqual(adds, [{ segments: 0 }]);
     assert.equal(latest('setStreamChunks'), 6);
-    assert.equal(chip('Auto (experimental)').selected, true);
+    assert.equal(parts().index, 0);
+    assert.equal(parts().valueText(0), 'Auto (experimental)');
     await app.run(() => slider('Video stream parts at once').onChange(2));
     assert.equal(latest('setStreamChunks'), 9);
     assert.equal(governance.at(-1).downloadParts, 0);
@@ -74,8 +80,8 @@ async function main() {
     assert.equal(live.getLinkDownloadPrefs().downloadParts, 'auto');
     for (const n of manual) {
       await choose(n);
-      assert.equal(chip(n).selected, true);
-      assert.equal(chip('Auto (experimental)').selected, false);
+      assert.equal(parts().index, manual.indexOf(n) + 1);
+      assert.equal(parts().valueText(parts().index), String(n));
       assert.equal(governance.at(-1).downloadParts, n);
       assert.equal(governance.at(-1).streamChunks, 9);
       await bridge.addDownload('https://example.org/file', live.partsSegments());
@@ -114,11 +120,12 @@ async function main() {
   const large = createApp({ fontScale: 2 });
   try {
     await large.mount(large.React.createElement(large.use('components/settings/PartsSection').PartsSection));
-    for (const label of ['Auto (experimental)', '64', '128', '256']) {
-      const control = () => large.find('Chip', c => c.label === label);
-      assert.equal(control().role, 'radio');
-      await large.run(() => control().onPress());
-      assert.equal(control().selected, true);
+    const control = () => large.find('StepSlider', s => s.label === 'Parts per download');
+    assert.equal(control().stopLabels, undefined, 'large text uses the current value without crowded labels');
+    for (const index of [0, 7, 8, 9]) {
+      await large.run(() => control().onChange(index));
+      assert.equal(control().index, index);
+      assert.equal(control().valueText(index), index === 0 ? 'Auto (experimental)' : String(manual[index - 1]));
     }
   } finally {
     await large.unmount();
