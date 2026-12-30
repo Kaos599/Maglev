@@ -72,7 +72,7 @@
     "home.how.title": "Maglev چطور کار می‌کند",
     "home.how.lede": "ببینید Maglev برای ذخیره فایل‌ها از چه ابزارهایی استفاده می‌کند.",
     "home.compare.title": "مقایسه Maglev",
-    "home.compare.lede": "بر اساس وب‌سایت هر برنامه در ⁦{{DATE}}⁩. «نه» شامل امکاناتی است که وب‌سایت به آن‌ها اشاره نمی‌کند.",
+    "home.compare.lede": "بر اساس وب‌سایت هر برنامه در ⁦{{DATE}}⁩.",
     "home.compare.full": "دیدن مقایسه کامل",
     "home.compare.switching": "از برنامه دیگری می‌آیید؟",
     "home.compare.caption": "مقایسه Maglev با ⁦{{APPS}}⁩",
