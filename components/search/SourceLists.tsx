@@ -4,10 +4,10 @@ import { spacing, type, type ThemeColors } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { readLists, writeLists } from '../../utils/prefs/sourceLists';
 import { deleteList, LIST_NAME_LIMIT, saveList, type SourceList } from '../../utils/search/sourceLists';
-import { Card } from '../settings/SettingsParts';
+import { FocusAnchor, rowKey } from '../settings/settingsFocus';
 import { NamedChoices } from './NamedChoices';
 import { notifyListEdit } from './listEdits';
-import { Button, ButtonPair, Chip, ListRow, Sheet, TextField } from '../ui';
+import { Button, ButtonPair, Chip, Sheet, TextField } from '../ui';
 import type { ProviderInfo } from './meta';
 
 interface Props {
@@ -67,17 +67,10 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
   const hidden = draft?.ids.filter(id => !providers.has(id) || (!adult && providers.get(id)?.nsfw)) ?? [];
   return (
     <>
-      <Card>
-        <ListRow
-          title="Source lists"
-          subtitle="Group sources to use in Search filters"
-          pressableRef={trigger}
-          onPress={() => {
-            setLists(readLists());
-            setOpen(true);
-          }}
-        />
-      </Card>
+      <FocusAnchor anchorKey={rowKey('Source lists')}>
+        <Button label="Lists" accessibilityLabel={title} icon="bookmark" stacked variant="ghost" buttonRef={trigger}
+          onPress={() => { setLists(readLists()); setOpen(true); }} />
+      </FocusAnchor>
       <Sheet
         visible={open}
         returnFocusRef={trigger}

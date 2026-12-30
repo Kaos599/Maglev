@@ -1,0 +1,71 @@
+const assert = require('node:assert/strict');
+async function main() {
+  const { searchMedia, mediaDuration, mediaItems } = await import('../utils/search/mediaLab.ts');
+  const song = { id:'abc', title:'Song', url:'https://soundcloud.com/a/b', duration:63 };
+  const clip = { id:'dQw4w9WgXcQ', title:'Clip', url:'https://www.youtube.com/watch?v=dQw4w9WgXcQ' };
+  const bad = ['https://youtube.com.evil/watch?v=dQw4w9WgXcQ', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&x=1', 'file:///tmp', song.url];
+  assert.deepEqual(mediaItems('youtube',[...bad.map(url=>({...clip,url})),clip,clip,null]).map(i=>i.title), ['Clip']);
+  assert.equal(mediaDuration(63),'1:03');
+  assert.equal(mediaDuration(3661),'1:01:01');
+  assert.equal(mediaDuration(-1),'');
+  const calls=[], cancelled=[], events=[];
+  const api = {
+    mediaLabSearch: (p,q,id,page) => new Promise(resolve=>calls.push({p,q,id,page,resolve})),
+    mediaLabCancel: id=>cancelled.push(id),
+  };
+  const cancel = searchMedia(api,'all',' sound ',e=>events.push(e));
+  assert.deepEqual(calls.map(c=>c.p),['youtube','soundcloud']);
+  assert.equal(calls[0].q,'sound');
+  assert.notEqual(calls[0].id,calls[1].id);
+  calls[1].resolve(JSON.stringify({items:[song]}));
+  await new Promise(setImmediate);
+  assert.equal(events[0].items[0].title,'Song');
+  assert.equal(events[0].pending,1);
+  calls[0].resolve('invalid');
+  await new Promise(setImmediate);
+  assert.equal(events[1].items[0].title,'Song');
+  assert.equal(events[1].pending,0);
+  assert.equal(events[1].errors.length,1);
+  cancel();
+  const stop = searchMedia(api,'bilibili','abc',e=>events.push(e));
+  stop();stop();
+  calls[2].resolve('{"items":[]}');
+  await new Promise(setImmediate);
+  assert.equal(events.length,2);
+  assert.deepEqual(cancelled,[calls[2].id]);
+  const pages = [];
+  const handle = searchMedia(api, 'all', 'NASA', event => pages.push(event));
+  handle.more();
+  assert.deepEqual(calls.slice(3).map(c => c.page), [0, 0]);
+  const reply = async (index, result) => {
+    calls[index].resolve(JSON.stringify(result));
+    await new Promise(setImmediate);
+  };
+  await reply(3, {items: [clip], hasMore: true});
+  await reply(4, {items: [song], hasMore: false});
+  assert.equal(pages.at(-1).hasMore, true);
+  handle.more();
+  handle.more();
+  assert.equal(pages.at(-1).pending, 1);
+  assert.deepEqual(calls.slice(5).map(c => [c.p, c.page]), [['youtube', 1]]);
+  await reply(5, {error: 'Timed out'});
+  assert.equal(pages.at(-1).items.length, 2);
+  assert.equal(pages.at(-1).errors.length, 1);
+  assert.equal(pages.at(-1).hasMore, true);
+  handle.more();
+  handle();
+  handle.more();
+  assert.deepEqual(calls.slice(6).map(c => c.page), [1, 1]);
+  const beforeLate = pages.length;
+  await reply(6, {items: [clip], hasMore: true});
+  assert.equal(pages.length, beforeLate);
+  const another = {...clip, url:'https://www.youtube.com/watch?v=abcdefghijk', title:'Second'};
+  await reply(7, {items: [clip, another], hasMore: false});
+  assert.deepEqual(pages.at(-1).items.map(i => i.title), ['Clip', 'Song', 'Second']);
+  assert.equal(pages.at(-1).errors.length, 0);
+  assert.equal(pages.at(-1).hasMore, false);
+  handle.more();
+  assert.equal(calls.length, 8);
+  console.log('Media search scope, partial failure, cancellation and canonical links passed.');
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

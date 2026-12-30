@@ -617,7 +617,15 @@ search-jackett:
 search-lists:
   summary: Group sources for a search. Choose a list in Sort and filter. Only sources that are on can answer.
 search-manage:
-  summary: Opens Web sources, Connect Jackett or Prowlarr, Source lists and Search options.
+  summary: Choose a web source, import a file or connect a Jackett or Prowlarr server.
+search-add-directory:
+  summary: Read a public directory and match file names on your phone.
+search-add-files:
+  summary: Search a web page for direct file links.
+search-add-website:
+  summary: Open a website search in the browser when you select the shortcut.
+search-add-import:
+  summary: Review a JSON file of web sources before saving. Imported sources start off.
 search-options:
   summary: Show or hide settings for adult sources, warnings, search and result names.
 search-web:

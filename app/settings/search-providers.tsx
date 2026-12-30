@@ -3,7 +3,7 @@ import { AccessibilityInfo, Keyboard, StyleSheet, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { spacing } from '../../constants/theme';
-import { IconButton, Sheet, EmptyBlock, ListRow, SectionHeader, SegmentedControl, TextField, Toggle } from '../../components/ui';
+import { Button, IconButton, Sheet, EmptyBlock, ListRow, SectionHeader, SegmentedControl, TextField, Toggle } from '../../components/ui';
 import { Caption, Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { ProviderRow } from '../../components/search-providers/ProviderRow';
 import { ProviderSheet, TestOutcome } from '../../components/search-providers/ProviderSheet';
@@ -22,10 +22,9 @@ import { openBrowser } from '../../utils/browser/openBrowser';
 import { returnFocusTo } from '../../utils/lastPressed';
 import { CATEGORY_ORDER, type Category } from '../../utils/search/types';
 import { providerCovers } from '../../utils/search/providerFilter';
-import { useNamedPage } from '../../components/search/NamedChoices';
 import { SourceLists } from '../../components/search/SourceLists';
 import { enabledWebIds, useWebSources } from '../../utils/prefs/webSources';
-import { WebSources } from '../../components/search/WebSources';
+import { SavedWebRows, WebSources } from '../../components/search/WebSources';
 
 const WAITS = [
   { value: 5, label: '5 s' },
@@ -66,9 +65,15 @@ export default function SearchProvidersSettings() {
   const [category, setCategory] = useState<Category>('all');
   const [group, setGroup] = useState<'on' | 'off' | 'risky'>('on');
   const [query, setQuery] = useState('');
-  const { focus } = useLocalSearchParams<{ focus?: string }>();
-  const [managing, setManaging] = useState(!!focus && focus !== 'search-category');
-  const [showOptions, setShowOptions] = useState(!!focus && !['search-web', 'search-jackett', 'search-lists', 'search-options', 'search-manage', 'search-category'].includes(focus));
+  const { focus, add } = useLocalSearchParams<{ focus?: string; add?: string }>();
+  const [panel, setPanel] = useState<'add' | 'options' | null>(() => {
+    if (add === '1' || focus === 'search-jackett' || focus === 'search-web' || focus?.startsWith('search-add-')) return 'add';
+    return focus && !['search-lists', 'search-manage', 'search-category'].includes(focus) ? 'options' : null;
+  });
+  const togglePanel = (next: 'add' | 'options') => {
+    Keyboard.dismiss();
+    setPanel(current => current === next ? null : next);
+  };
   const [filterOpen, setFilterOpen] = useState(false);
   const filterRef = useRef<View>(null);
   const [torznabOpen, setTorznabOpen] = useState(false);
@@ -82,7 +87,7 @@ export default function SearchProvidersSettings() {
   // The source whose check is open, and the page it opens on: kept from the tap, so nothing reloads it meanwhile.
   const [solving, setSolving] = useState<{ id: string; page: string } | null>(null);
   // When the check closes, TalkBack focus goes back to the source's "?" button, or, once it answered and moved under On,
-  // to its row there. The On tab remains available if paging or a filter hides the row.
+  // to its row there. The On tab remains available if a filter hides the row.
   const checked = useRef<string | null>(null);
   if (solving) checked.current = solving.id;
   const checkBtns = useRef(new Map<string, any>());
@@ -119,10 +124,16 @@ export default function SearchProvidersSettings() {
   // The category filter narrows On and Off; sources needing a check always show.
   const covers = (p: ProviderInfo) => providerCovers(p, category);
   const riskyList = all.filter((p) => !!p.unsafeReason && (prefs.adult || !p.nsfw));
-  const { rows: shownOn, controls: onPages } = useNamedPage(onList.filter(covers), query, category);
-  const { rows: shownOff, controls: offPages } = useNamedPage(offList.filter(covers), query, category);
-  const { rows: shownRisky, controls: riskyPages } = useNamedPage(riskyList.filter(covers), query, category);
-  const { rows: shownChecks, controls: checkPages } = useNamedPage(checkList, query);
+  const needle = query.trim().toLocaleLowerCase();
+  const matching = <T extends { name: string }>(rows: readonly T[]) =>
+    needle ? rows.filter(row => row.name.toLocaleLowerCase().includes(needle)) : rows;
+  const shownOn = matching(onList.filter(covers));
+  const shownOff = matching(offList.filter(covers));
+  const shownRisky = matching(riskyList.filter(covers));
+  const shownChecks = matching(checkList);
+  const webMatches = matching(web.filter(site => category === 'all' || (category === 'other' && site.kind !== 'website')));
+  const webOn = webMatches.filter(site => site.enabled);
+  const webOff = webMatches.filter(site => !site.enabled);
 
   const setEnabled = useCallback(
     (id: string, on: boolean) =>
@@ -254,9 +265,11 @@ export default function SearchProvidersSettings() {
   const note = (p: ProviderInfo): { text: string; tone: 'normal' | 'warning' | 'danger' } => {
     if (p.turnedOff) return { text: p.turnedOff.note ? listsCopy.providers.turnedOffWithNote(p.turnedOff.note) : listsCopy.providers.turnedOff, tone: 'warning' };
     const t = tests[p.id];
-    if (t && !t.ok) return { text: `${coverage(p)} · not responding`, tone: 'danger' };
+    const sourceType = p.custom ? 'Torznab' : p.id === 'gutenberg' || p.id === 'librivox' ? 'Files' : 'Torrents';
+    const summary = `${sourceType} · ${coverage(p)}`;
+    if (t && !t.ok) return { text: `${summary} · not responding`, tone: 'danger' };
     if (p.unsafeReason) return { text: p.unsafeReason, tone: 'warning' };
-    return { text: t?.ok ? `${coverage(p)} · ${formatSeconds(t.ms)}` : coverage(p), tone: 'normal' };
+    return { text: t?.ok ? `${summary} · ${formatSeconds(t.ms)}` : summary, tone: 'normal' };
   };
 
   const solvingProvider = solving ? byId.get(solving.id) : undefined;
@@ -267,96 +280,104 @@ export default function SearchProvidersSettings() {
     <SettingsPage title="Search sources">
       <Stack.Screen options={{ headerShown: false }} />
       <View style={styles.section}>
-        <Card>
-          <ListRow title="Manage sources" value={managing ? 'Hide' : undefined}
-            accessibilityHint={managing ? 'Hide source settings' : 'Add web sources, connect a server, edit lists or change search options'}
-            onPress={() => setManaging(value => !value)} />
-        </Card>
-        {managing ? (
-          <>
-            <WebSources title="Web sources" />
-            <Card>
-              <ListRow icon="plus" title="Connect Jackett or Prowlarr" subtitle="Search any tracker your server supports, including private ones" onPress={() => setTorznabOpen(true)} />
-            </Card>
+        <View style={styles.actions}>
+          <View style={styles.field}>
+            <FocusAnchor anchorKey={rowKey('Add sources')}>
+              <Button label={panel === 'add' ? 'Close' : 'Add'} accessibilityLabel={panel === 'add' ? 'Close add sources' : 'Add sources'}
+                icon={panel === 'add' ? 'close' : 'plus'} stacked variant="ghost" onPress={() => togglePanel('add')} />
+            </FocusAnchor>
+          </View>
+          <View style={styles.field}>
             <SourceLists title="Source lists" providers={listProviders} enabled={[...prefs.enabled, ...enabledWebIds(web)]} adult={prefs.adult} />
-            <Card><ListRow title="Search options" subtitle={showOptions ? "Hide options" : "Adult sources, warnings and search behaviour"} onPress={() => setShowOptions((v) => !v)} /></Card>
-            {showOptions ? (
-              <>
-                <View style={styles.section}>
-                  <SectionHeader title="What sources to show" />
-                  <Card>
-                    <ListRow
-                      title="Show adult sources"
-                      subtitle={prefs.adult ? 'Adult sources are listed under Off' : 'Hidden until you turn this on'}
-                      accessory={<Toggle value={prefs.adult} accessibilityLabel="Show adult sources" onValueChange={(adult) => {
-                        if (!adult && category === 'adult') setCategory('all');
-                        update({ adult });
-                      }} />}
-                    />
-                    {prefs.adult ? (
-                      <ListRow
-                        title="Include adult results in All"
-                        subtitle="Off keeps adult results under the Adult chip only."
-                        accessory={<Toggle value={prefs.adultInAll} onValueChange={(adultInAll) => update({ adultInAll })} accessibilityLabel="Include adult results in All" />}
-                      />
-                    ) : null}
-                    <ListRow
-                      title="Warn about risky sources"
-                      subtitle="Mark results from sources known for fake or harmful uploads."
-                      accessory={<Toggle value={prefs.warnUnsafe} onValueChange={(warnUnsafe) => update({ warnUnsafe })} accessibilityLabel="Warn about risky sources" />}
-                    />
-                    {prefs.clearances.length > 0 || hasRefusals() ? (
-                      <ListRow
-                        icon="trash"
-                        title="Clear robot-check passes"
-                        subtitle={sourceCheckCopy.clear(prefs.clearances.length)}
-                        onPress={() => {
-                          const hosts = clearSiteChecks();
-                          setPassedHere(new Set());
-                          void clearCookies(hosts.map((h) => `https://${h.host}/`));
-                        }}
-                      />
-                    ) : null}
-                  </Card>
-                </View>
+          </View>
+          <View style={styles.field}>
+            <FocusAnchor anchorKey={rowKey('Search options')}>
+              <Button label={panel === 'options' ? 'Close' : 'Options'} accessibilityLabel={panel === 'options' ? 'Search options, close' : 'Search options'}
+                icon={panel === 'options' ? 'close' : 'settings'} stacked variant="ghost" onPress={() => togglePanel('options')} />
+            </FocusAnchor>
+          </View>
+        </View>
+        {panel === 'add' ? (
+          <Card>
+            <WebSources title="Web sources" />
+            <ListRow icon="network" title="Connect Jackett or Prowlarr" onPress={() => setTorznabOpen(true)} />
+          </Card>
+        ) : null}
+        {panel === 'options' ? (
+          <>
+            <View style={styles.section}>
+              <SectionHeader title="What sources to show" />
+              <Card>
+                <ListRow
+                  title="Show adult sources"
+                  subtitle={prefs.adult ? 'Adult sources are listed under Off' : 'Hidden until you turn this on'}
+                  accessory={<Toggle value={prefs.adult} accessibilityLabel="Show adult sources" onValueChange={(adult) => {
+                    if (!adult && category === 'adult') setCategory('all');
+                    update({ adult });
+                  }} />}
+                />
+                {prefs.adult ? (
+                  <ListRow
+                    title="Include adult results in All"
+                    subtitle="Off keeps adult results under the Adult chip only."
+                    accessory={<Toggle value={prefs.adultInAll} onValueChange={(adultInAll) => update({ adultInAll })} accessibilityLabel="Include adult results in All" />}
+                  />
+                ) : null}
+                <ListRow
+                  title="Warn about risky sources"
+                  subtitle="Mark results from sources known for fake or harmful uploads."
+                  accessory={<Toggle value={prefs.warnUnsafe} onValueChange={(warnUnsafe) => update({ warnUnsafe })} accessibilityLabel="Warn about risky sources" />}
+                />
+                {prefs.clearances.length > 0 || hasRefusals() ? (
+                  <ListRow
+                    icon="trash"
+                    title="Clear robot-check passes"
+                    subtitle={sourceCheckCopy.clear(prefs.clearances.length)}
+                    onPress={() => {
+                      const hosts = clearSiteChecks();
+                      setPassedHere(new Set());
+                      void clearCookies(hosts.map((h) => `https://${h.host}/`));
+                    }}
+                  />
+                ) : null}
+              </Card>
+            </View>
 
-                <View style={styles.section}>
-                  <SectionHeader title="How search behaves" />
-                  <Card>
-                    <ChipGroup
-                      label="Wait for slow sources"
-                      options={WAITS}
-                      value={prefs.waitSeconds}
-                      onChange={(waitSeconds) => update({ waitSeconds })}
-                    />
-                    <ChipGroup label="Results per source" options={LIMITS} value={prefs.limit} onChange={(limit) => update({ limit })} />
-                    <ListRow
-                      title="Hide dead torrents"
-                      subtitle="Results no one is sharing"
-                      accessory={<Toggle value={prefs.hideDead} onValueChange={(hideDead) => update({ hideDead })} accessibilityLabel="Hide dead torrents" />}
-                    />
-                    <ListRow
-                      title="Trusted uploaders only"
-                      subtitle="Hide Pirate Bay uploads from ordinary members"
-                      accessory={<Toggle value={prefs.trustedUploadersOnly} onValueChange={(trustedUploadersOnly) => update({ trustedUploadersOnly })} accessibilityLabel="Trusted uploaders only" />}
-                    />
-                  </Card>
-                </View>
+            <View style={styles.section}>
+              <SectionHeader title="How search behaves" />
+              <Card>
+                <ChipGroup
+                  label="Wait for slow sources"
+                  options={WAITS}
+                  value={prefs.waitSeconds}
+                  onChange={(waitSeconds) => update({ waitSeconds })}
+                />
+                <ChipGroup label="Results per source" options={LIMITS} value={prefs.limit} onChange={(limit) => update({ limit })} />
+                <ListRow
+                  title="Hide dead torrents"
+                  subtitle="Results no one is sharing"
+                  accessory={<Toggle value={prefs.hideDead} onValueChange={(hideDead) => update({ hideDead })} accessibilityLabel="Hide dead torrents" />}
+                />
+                <ListRow
+                  title="Trusted uploaders only"
+                  subtitle="Hide Pirate Bay uploads from ordinary members"
+                  accessory={<Toggle value={prefs.trustedUploadersOnly} onValueChange={(trustedUploadersOnly) => update({ trustedUploadersOnly })} accessibilityLabel="Trusted uploaders only" />}
+                />
+              </Card>
+            </View>
 
-                <View style={styles.section}>
-                  <SectionHeader title="Results" />
-                  <Card>
-                    <ChipGroup
-                      label="Result name lines"
-                      options={RESULT_NAME_LINES}
-                      value={prefs.resultNameLines}
-                      onChange={(resultNameLines) => update({ resultNameLines })}
-                    />
-                  </Card>
-                  <Caption>How many lines a long result name can use in Search.</Caption>
-                </View>
-              </>
-            ) : null}
+            <View style={styles.section}>
+              <SectionHeader title="Results" />
+              <Card>
+                <ChipGroup
+                  label="Result name lines"
+                  options={RESULT_NAME_LINES}
+                  value={prefs.resultNameLines}
+                  onChange={(resultNameLines) => update({ resultNameLines })}
+                />
+              </Card>
+              <Caption>How many lines a long result name can use in Search.</Caption>
+            </View>
           </>
         ) : null}
         <View style={styles.searchRow}>
@@ -376,9 +397,9 @@ export default function SearchProvidersSettings() {
           value={group}
           onChange={setGroup}
           options={[
-            { value: 'on', label: 'On', count: onList.length + checkList.length, pressableRef: onGroupRef },
-            { value: 'off', label: 'Off', count: offList.length },
-            { value: 'risky', label: 'Risky', count: riskyList.length },
+            { value: 'on', label: 'On', count: shownOn.length + shownChecks.length + webOn.length, pressableRef: onGroupRef },
+            { value: 'off', label: 'Off', count: shownOff.length + webOff.length },
+            { value: 'risky', label: 'Risky', count: shownRisky.length },
           ]}
         />
       </View>
@@ -386,7 +407,6 @@ export default function SearchProvidersSettings() {
       {group === 'on' && shownChecks.length > 0 ? (
         <View style={styles.section}>
           <SectionHeader title="Needs a quick check" />
-          {checkPages}
           <Card>
             {shownChecks.map((p, i) => (
               <ProviderRow
@@ -408,8 +428,9 @@ export default function SearchProvidersSettings() {
         </View>
       ) : null}
 
-      {group === 'on' && (shownOn.length > 0 || shownChecks.length === 0) ? <View style={styles.section}>
-        {onPages}
+      {group !== 'risky' ? <SavedWebRows rows={group === 'on' ? webOn : webOff} /> : null}
+
+      {group === 'on' && (shownOn.length > 0 || (shownChecks.length === 0 && webOn.length === 0)) ? <View style={styles.section}>
         <Card>
           {shownOn.length === 0 && shownChecks.length === 0 ? (
             query.trim() ? <EmptyBlock icon="search" title={empty.settingsSourcesMissing.title} body={empty.settingsSourcesMissing.body} /> : onList.length === 0 && checkList.length === 0 ? (
@@ -436,9 +457,8 @@ export default function SearchProvidersSettings() {
         </Card>
       </View> : null}
 
-      {group === 'off' ? (
+      {group === 'off' && (shownOff.length > 0 || webOff.length === 0) ? (
         <View style={styles.section}>
-          {offPages}
           <Card>
             {shownOff.length === 0 ? <EmptyBlock icon="search" title={empty.settingsSourcesMissing.title} body={empty.settingsSourcesMissing.body} /> : null}
             {shownOff.map((p, i) => {
@@ -463,7 +483,6 @@ export default function SearchProvidersSettings() {
 
       {group === 'risky' ? (
         <View style={styles.section}>
-          {riskyPages}
           <Card>
             {shownRisky.length === 0 ? <EmptyBlock icon="search" title={empty.settingsRiskyMissing.title} body={empty.settingsRiskyMissing.body} /> : null}
             {shownRisky.map((p, i) => {
@@ -525,6 +544,7 @@ export default function SearchProvidersSettings() {
 }
 
 const styles = StyleSheet.create({
+  actions: { flexDirection: 'row', gap: spacing.sm },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   field: { flex: 1 },
   section: { gap: spacing.sm },

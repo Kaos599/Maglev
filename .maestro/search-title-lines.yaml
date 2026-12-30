@@ -22,7 +22,6 @@ name: search-title-lines
 - extendedWaitUntil:
     visible: "Search sources"                       # page title (the Settings list is gone, so this is not the row)
     timeout: 10000
-- tapOn: "Manage sources"
 - scrollUntilVisible:
     element: "Search options.*"
     direction: DOWN
@@ -47,7 +46,6 @@ name: search-title-lines
     file: subflows/open-settings-row.yaml
     env:
       ROW: "Search sources"
-- tapOn: "Manage sources"
 - scrollUntilVisible:
     element: "Search options.*"
     direction: DOWN
@@ -72,7 +70,6 @@ name: search-title-lines
     file: subflows/open-settings-row.yaml
     env:
       ROW: "Search sources"
-- tapOn: "Manage sources"
 - scrollUntilVisible:
     element: "Search options.*"
     direction: DOWN
@@ -97,7 +94,6 @@ name: search-title-lines
     file: subflows/open-settings-row.yaml
     env:
       ROW: "Search sources"
-- tapOn: "Manage sources"
 - scrollUntilVisible:
     element: "Search options.*"
     direction: DOWN

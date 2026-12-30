@@ -7,7 +7,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { PixelIcon } from '../../components/PixelIcon';
-import { Button, ButtonPair, Chip, EmptyBlock, IconButton, PressableScale, Screen, EDGES_NO_BOTTOM, SectionHeader, Sheet, TextField, type TextFieldRef } from '../../components/ui';
+import { Button, ButtonPair, Chip, EmptyBlock, IconButton, PressableScale, Screen, EDGES_NO_BOTTOM, SectionHeader, Sheet, type TextFieldRef } from '../../components/ui';
 import { useListsVersion } from '../../utils/lists/hooks';
 import { getListsVersion } from '../../utils/lists/store';
 import { afterListEdit, subscribeListEdits } from '../../components/search/listEdits';
@@ -27,6 +27,8 @@ import { noteAddedFrom } from '../../utils/search/addedFrom';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
 import { debridOn, effectiveDefault, peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
 import { useTabPrefs } from '../../components/tabs/tabPrefsStore';
+import type { MediaScope } from '../../utils/search/mediaLab';
+import { MediaLab, SearchBar } from '../../components/search/MediaLab';
 import { UntilOpened } from '../../components/tabs/UntilOpened';
 import { useOpenFeeds } from '../../components/tabs/useOpenFeeds';
 import { SORT_LABEL, SortFilterSheet, type SortKey } from '../../components/search/SortFilterSheet';
@@ -109,7 +111,7 @@ function sourcesChanged(key: string): boolean {
 
 function SearchScreen() {
   const { colors } = useTheme();
-  const { fontScale, width } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { settings } = useSettings();
@@ -120,8 +122,16 @@ function SearchScreen() {
   const savedWeb = useWebSources();
   const listsVersion = useListsVersion();
   const providerKey = sourceKey(prefs, savedWeb, listsVersion);
-  const [input, setInput] = useState({ text: '', authorized: providerKey, fromWatch: false });
+  const [input, setInput] = useState<{ text: string; authorized: string; fromWatch: boolean; draft?: boolean }>({ text: '', authorized: providerKey, fromWatch: false });
+  const [media, setMedia] = useState<MediaScope | null>(null);
   const query = input.text;
+  // Carry text across the picker, but never send a media query to file sources on a switch.
+  const draftQuery = (text: string) => setInput({ text, authorized: '', fromWatch: false, draft: true });
+  const select = (scope: MediaScope | 'files') => {
+    setMedia(scope === 'files' ? null : scope);
+    draftQuery(query);
+    setFocused(false);
+  };
   const setQuery = (text: string) => setInput({ text, authorized: providerKey, fromWatch: false });
   const needsSubmit = query.trim().length >= MIN_QUERY && input.authorized !== providerKey;
   const webSources = useMemo(() => input.fromWatch ? [] : savedWeb, [input.fromWatch, savedWeb]);
@@ -133,6 +143,7 @@ function SearchScreen() {
     if (typeof qParam !== 'string' || !qParam.trim()) return;
     setSortOpen(false);
     setResultKind('all');
+    setMedia(null);
     if (cParam === 'adult' && !prefs.adult) {
       setQuery('');
       router.setParams({ q: undefined, c: undefined });
@@ -259,6 +270,12 @@ function SearchScreen() {
   tabFocusedRef.current = tabFocused;
   const reqId = useRef(0);
   const controller = useRef<AbortController | null>(null);
+  const pendingDispatch = useRef<AbortController | null>(null);
+  const pauseDraft = () => {
+    if (!pendingDispatch.current) return;
+    pendingDispatch.current.abort();
+    draftQuery(query);
+  };
   // Stable order while sources answer (components/search/stableOrder.ts): the keys last shown, and
   // how far down the user has seen (bottom edge of the screen, in px of list content).
   const shownKeys = useRef<string[]>([]);
@@ -268,7 +285,7 @@ function SearchScreen() {
   // Bumped when the user picks a sort (even the same one): rank every row again from the top.
   const [rankTick, setRankTick] = useState(0);
 
-  const trimmed = query.trim();
+  const trimmed = media ? '' : query.trim();
   const providers = useMemo(() => providerMap(prefs, savedWeb), [prefs, savedWeb, listsVersion]);
 
   const extra = useMemo(() => buildExtraProviders(prefs.torznab, webSources), [prefs.torznab, webSources]);
@@ -314,8 +331,10 @@ function SearchScreen() {
     setSearching(true);
     const ctl = new AbortController();
     controller.current = ctl;
+    pendingDispatch.current = ctl;
     const debounce = setTimeout(() => {
       if (ctl.signal.aborted || sourcesChanged(providerKey)) return;
+      pendingDispatch.current = null;
       if (spoken.current.start !== mine) {
         spoken.current.start = mine;
         announce(`Searching ${plural(eligible.length, 'source', 'sources')}`);
@@ -347,6 +366,7 @@ function SearchScreen() {
     }, DEBOUNCE_MS);
     return () => {
       clearTimeout(debounce);
+      pendingDispatch.current = null;
       ctl.abort();
     };
     // searchKey stands in for the prefs fields a search depends on.
@@ -826,6 +846,7 @@ function SearchScreen() {
     else showNotice({ message: noticeLine(r.error) });
   }, [trimmed, category, showNotice, watchable]);
 
+  const addSources = useCallback(() => router.push({ pathname: '/settings/search-providers', params: { add: '1' } }), [router]);
   const openProviders = useCallback(() => router.push('/settings/search-providers' as never), [router]);
 
   const idle = trimmed.length < MIN_QUERY;
@@ -864,7 +885,7 @@ function SearchScreen() {
     sourceFilter && nameOf(sourceFilter),
     resultKind !== 'all' && RESULT_LABEL[resultKind],
   ].filter(Boolean).join(' · ');
-  const compactHeader = width / fontScale < (browserTabShown ? 320 : 400);
+
 
   const enabledCount = activeList ? eligible.length : enabled.length;
   const offCount = useMemo(() => activeList ? 0 : countOffSources([...providers.values()], enabled, prefs.adult), [activeList, providers, enabled, prefs.adult]);
@@ -882,9 +903,9 @@ function SearchScreen() {
     body = (
       <EmptyBlock
         icon="search"
-        title={empty.search.sourcesChanged.title}
-        body={empty.search.sourcesChanged.body}
-        primary={{ label: 'Search again', onPress: () => setQuery(query) }}
+        title={input.draft ? 'Search files and torrents' : empty.search.sourcesChanged.title}
+        body={input.draft ? undefined : empty.search.sourcesChanged.body}
+        primary={{ label: input.draft ? 'Search' : 'Search again', onPress: () => setQuery(query) }}
       />
     );
   } else if (idle) {
@@ -896,6 +917,7 @@ function SearchScreen() {
           title={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).title}
           body={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).body}
           primary={{ label: 'Change sources', onPress: openProviders }}
+          secondary={{ label: SEARCH_ADD_SOURCES, onPress: addSources }}
         />
       ) : (
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.idle}>
@@ -903,7 +925,7 @@ function SearchScreen() {
             icon="search"
             title={prompt.title}
             body={prompt.body}
-            primary={offCount > 0 ? { label: SEARCH_ADD_SOURCES, onPress: openProviders } : undefined}
+            primary={{ label: SEARCH_ADD_SOURCES, onPress: addSources }}
           />
           <View style={styles.disclaimerRow}>
             <PixelIcon name="shield" size={16} color={colors.textMuted} />
@@ -1072,97 +1094,86 @@ function SearchScreen() {
               <Text style={styles.browserText}>Browser</Text>
             </PressableScale>
           ) : null}
-          {compactHeader || needsCheckOn ? (
-            <IconButton
-              icon="grid"
-              dot={needsCheckOn}
-              onPress={openProviders}
-              accessibilityLabel={`Sources, ${enabled.length} on${needsCheckOn ? ', some need a quick check' : ''}`}
-            />
-          ) : (
-            <PressableScale onPress={openProviders} style={styles.browserBtn} accessibilityRole="button" accessibilityLabel={`Sources, ${enabled.length} on`}>
-              <PixelIcon name="grid" size={16} color={colors.text} />
-              <Text style={styles.browserText}>Sources</Text>
-            </PressableScale>
-          )}
           <IconButton
-            icon="filter"
-            selected={!!filterSummary || hasSizeFilter(sizeFilter) || !hideNoShare}
-            pressableRef={filterBtnRef}
-            onPress={() => openFilters()}
-            accessibilityLabel={filterSummary ? `Filters, ${filterSummary}` : 'Filters'}
+            icon="grid"
+            size={20}
+            dot={needsCheckOn}
+            onPress={openProviders}
+            accessibilityLabel={`Sources, ${enabled.length} on${needsCheckOn ? ', some need a quick check' : ''}`}
           />
+          {!media && (
+            <IconButton
+              icon="filter"
+              selected={!!filterSummary || hasSizeFilter(sizeFilter) || !hideNoShare}
+              pressableRef={filterBtnRef}
+              onPress={() => openFilters()}
+              accessibilityLabel={filterSummary ? `Filters, ${filterSummary}` : 'Filters'}
+            />
+          )}
         </>
       }
     >
-      <View style={styles.pad}>
-        <TextField
-          leadingIcon="search"
-          clearable
-          clearLabel="Clear search"
-          size="lg"
-          value={query}
-          onChangeText={setQuery}
-          onSubmitEditing={() => {
-            setQuery(query);
-            remember(query);
-            setRetryTick((n) => n + 1);
-          }}
-          placeholder="Search files and torrents"
-          autoCapitalize="none"
-          autoCorrect={false}
-          returnKeyType="search"
-          accessibilityLabel="Search files and torrents"
-          ref={inputRef}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-        />
-        <Reveal visible={showRecents}>
-          {/* A scroll view with handled taps: a tap on a row registers before the field loses focus. */}
-          <ScrollView keyboardShouldPersistTaps="handled" scrollEnabled={false} style={styles.recentsWrap}>
-            <View style={styles.recentsCard} accessibilityLabel="Recent searches">
-              <View style={styles.recentsHead}>
-                <Text style={styles.sectionLabel} accessibilityRole="header">
-                  Recent
-                </Text>
-                <Button label="Clear" variant="ghost" onPress={clearRecents} accessibilityLabel="Clear recent searches" />
-              </View>
-              {recents.map((r) => (
-                <View key={r} style={styles.recentRow}>
-                  <PressableScale
-                    pressableRef={(n) => {
-                      if (n) recentRows.current.set(r, n);
-                      else recentRows.current.delete(r);
-                    }}
-                    containerStyle={styles.recentMain}
-                    style={styles.recentMainInner}
-                    onPress={() => {
-                      setQuery(r);
-                      remember(r);
-                      inputRef.current?.blur();
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Search ${r}`}
-                  >
-                    <PixelIcon name="clock" size={16} color={colors.textMuted} />
-                    <Text style={styles.recentText} numberOfLines={1}>
-                      {r}
+      {media ? (
+        <MediaLab key={media} scope={media} query={query} onChange={draftQuery} onSelect={select} />
+      ) : (
+        <>
+          <View style={styles.pad}>
+            <SearchBar scope="files" query={query} onSelect={select} onChange={setQuery}
+              inputRef={inputRef} onOpenPicker={pauseDraft} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+              onSubmit={() => {
+                setQuery(query);
+                remember(query);
+                setRetryTick((n) => n + 1);
+              }}
+            />
+            <Reveal visible={showRecents}>
+              {/* A scroll view with handled taps: a tap on a row registers before the field loses focus. */}
+              <ScrollView keyboardShouldPersistTaps="handled" scrollEnabled={false} style={styles.recentsWrap}>
+                <View style={styles.recentsCard} accessibilityLabel="Recent searches">
+                  <View style={styles.recentsHead}>
+                    <Text style={styles.sectionLabel} accessibilityRole="header">
+                      Recent
                     </Text>
-                  </PressableScale>
-                  <IconButton icon="close" size={16} onPress={() => removeRecent(r)} accessibilityLabel={`Remove ${r} from recent searches`} />
+                    <Button label="Clear" variant="ghost" onPress={clearRecents} accessibilityLabel="Clear recent searches" />
+                  </View>
+                  {recents.map((r) => (
+                    <View key={r} style={styles.recentRow}>
+                      <PressableScale
+                        pressableRef={(n) => {
+                          if (n) recentRows.current.set(r, n);
+                          else recentRows.current.delete(r);
+                        }}
+                        containerStyle={styles.recentMain}
+                        style={styles.recentMainInner}
+                        onPress={() => {
+                          setQuery(r);
+                          remember(r);
+                          inputRef.current?.blur();
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Search ${r}`}
+                      >
+                        <PixelIcon name="clock" size={16} color={colors.textMuted} />
+                        <Text style={styles.recentText} numberOfLines={1}>
+                          {r}
+                        </Text>
+                      </PressableScale>
+                      <IconButton icon="close" size={16} onPress={() => removeRecent(r)} accessibilityLabel={`Remove ${r} from recent searches`} />
+                    </View>
+                  ))}
                 </View>
-              ))}
-            </View>
-          </ScrollView>
-        </Reveal>
-      </View>
-      {trimmed.length >= MIN_QUERY && !input.fromWatch ? (
-        <View style={styles.pad}><WebsiteSearch query={trimmed} sources={savedWeb} router={router} /></View>
-      ) : null}
-      {filterSummary ? (
-        <Text style={styles.filterSummary} numberOfLines={1}>{filterSummary}</Text>
-      ) : null}
-      <View style={styles.body}>{body}</View>
+              </ScrollView>
+            </Reveal>
+          </View>
+          {trimmed.length >= MIN_QUERY && !input.fromWatch ? (
+            <View style={styles.pad}><WebsiteSearch query={trimmed} sources={savedWeb} router={router} /></View>
+          ) : null}
+          {filterSummary ? (
+            <Text style={styles.filterSummary} numberOfLines={1}>{filterSummary}</Text>
+          ) : null}
+          <View style={styles.body}>{body}</View>
+        </>
+      )}
       {solving && solvingProvider?.cloudflare ? (
         <CloudflareSolverSheet
           visible

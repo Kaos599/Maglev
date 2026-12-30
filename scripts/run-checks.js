@@ -259,6 +259,9 @@ test-media-diagnostics|browser|Media explanations leave out private and identify
 test-ext-selectors|search|Ext keeps the right results when page attributes move.
 test-list-recipes|lists,search|Only validated source selectors reach a known search provider.
 test-adaptive-prefs|settings,downloads|Automatic connections require an explicit choice and survive a restart.
+test-lab-add|search|One-use media download handoff and provider URL checks.
+test-media-lab|search|Media result parsing, paging, cancellation and provider failures.
+test-search-picker|search|Search scope switching, media cards and download actions.
 test-search|search|Search core: parsing, ranking and merging on mocked fetch.
 test-search-general|search|General torrent providers parse recorded pages.
 test-search-dht|search|DHT and meta providers parse recorded pages.

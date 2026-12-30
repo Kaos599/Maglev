@@ -54,7 +54,6 @@ name: settings-screens
     file: subflows/open-settings-row.yaml
     env:
       ROW: "Search sources"
-- tapOn: "Manage sources"
 - scrollUntilVisible:
     element: "Search options.*"
     direction: DOWN

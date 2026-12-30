@@ -311,6 +311,29 @@ class VideoSitesTest {
         assertEquals(VideoSites.FAILED, VideoSites.classify(null).code)
     }
 
+    @Test fun soundCloudDirectMp3UsesTheActualHttpsScheme() {
+        val url = "https://cf-media.sndcdn.com/sample.mp3?part=one%2Ftwo"
+        val direct = JSONObject("""{"format_id":"http_mp3_0_0","ext":"mp3","protocol":"http","acodec":"mp3","vcodec":"none"}""")
+            .put("url", url)
+        val stream = JSONObject(direct.toString()).put("protocol", "m3u8_native").put("url", "https://cf-hls-media.sndcdn.com/test.m3u8")
+        fun read(f: JSONObject) = VideoSites.trim(JSONObject().put("extractor_key", "Soundcloud")
+            .put("formats", JSONArray().put(stream).put(f)))
+        val out = read(direct)
+        assertNull(VideoSites.checkReadable(out))
+        assertEquals("m3u8_native", out.getJSONArray("formats").getJSONObject(0).getString("protocol"))
+        assertEquals("https", out.getJSONArray("formats").getJSONObject(1).getString("protocol"))
+        val option = VideoSiteInfo.build(out).options.single()
+        assertTrue(option.audioOnly)
+        assertEquals("mp3", option.ext)
+        assertNull(option.stream)
+        assertEquals(url, option.video.url)
+        for ((key, value) in listOf("url" to url.replace("https:", "http:"), "url" to "https://sndcdn.com.example/test.mp3",
+            "url" to "https://cf-media.sndcdn.com/test.m3u8", "has_drm" to true, "fragments" to JSONArray(), "manifest_url" to url)) {
+            val other = JSONObject(direct.toString()).put(key, value)
+            assertEquals("http", read(other).getJSONArray("formats").getJSONObject(1).getString("protocol"))
+        }
+    }
+
     @Test fun trimKeepsOnlyWhatTheAppNeeds() {
         val raw = JSONObject(
             """{"title":"T","thumbnail":null,"duration":5,"uploader":"x","description":"long text",

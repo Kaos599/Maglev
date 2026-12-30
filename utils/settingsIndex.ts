@@ -2186,7 +2186,7 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "search-manage",
-    "Manage sources",
+    "Add sources",
     "search-providers",
     "Search sources",
     ["manage search sources", "add sources", "source settings"],
@@ -2205,6 +2205,10 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Search sources",
     ["file directory", "direct downloads", "ddl", "search url", "website", "import json", "import sources"],
   ),
+  e("search-add-directory", "Directory", "search-providers", "Search sources", ["folder", "download directory"], "Add sources"),
+  e("search-add-files", "File search", "search-providers", "Search sources", ["direct links", "file index"], "Add sources"),
+  e("search-add-website", "Website shortcut", "search-providers", "Search sources", ["search template"], "Add sources"),
+  e("search-add-import", "Import JSON", "search-providers", "Search sources", ["import sources", "provider file"], "Add sources"),
   e(
     "search-options",
     "Search options",
@@ -2227,7 +2231,7 @@ const ALL_SETTINGS: SettingEntry[] = [
       "own server",
       "tracker",
     ],
-    "Manage sources",
+    "Add sources",
   ),
 
   // Speed & queue

@@ -101,7 +101,27 @@ const { readFileSync } = require('node:fs');
   assert.equal(namedPage(large, '', 8).pages, 32);
   assert.deepEqual(namedPage(large, '', 8, 31).rows, large.slice(248));
   assert.deepEqual(namedPage(large.slice(0, 7), '', 8, 31).rows, large.slice(0, 7));
-  for (const name of ['onList', 'offList', 'riskyList', 'checkList']) assert.ok(settings.includes('useNamedPage(' + name));
+  assert.doesNotMatch(settings, /useNamedPage|PageControls/, 'all source tabs scroll without pagers');
+  for (const name of ['onList', 'offList', 'riskyList', 'checkList']) assert.ok(settings.includes('matching(' + name));
+  const { createApp } = require('./lib/render-screen');
+  const app = createApp({ params: { add: '1' } });
+  await app.mount(app.React.createElement(app.use('app/settings/search-providers').default));
+  for (const name of ['Project Gutenberg', 'LibriVox']) {
+    assert.ok(app.find('PressableScale', p => p.accessibilityLabel?.startsWith(name + ',') && p.accessibilityLabel.includes('Files · Books')));
+  }
+  const sourceChoices = () => app.all('ListRow').map(row => row.title);
+  assert.deepEqual(sourceChoices(), ['Directory', 'File search', 'Website shortcut', 'Import JSON', 'Connect Jackett or Prowlarr']);
+  for (const [label, kind] of [['Directory', 'directory'], ['File search', 'search'], ['Website shortcut', 'website']]) {
+    await app.run(() => app.find('ListRow', row => row.title === label).onPress());
+    assert.equal(app.find('SegmentedControl', row => row.accessibilityLabel === 'Source type').value, kind);
+    await app.run(() => app.find('Sheet', sheet => sheet.visible && sheet.title === 'Add web source').onClose());
+  }
+  await app.run(() => app.find('Button', b => b.label === 'Options').onPress());
+  assert.ok(sourceChoices().includes('Show adult sources'));
+  assert.ok(!sourceChoices().includes('Import JSON'));
+  await app.run(() => app.find('Button', b => b.label === 'Lists').onPress());
+  assert.ok(app.find('Sheet', sheet => sheet.visible && sheet.title === 'Source lists'));
+  await app.unmount();
   assert.equal(namedPage(large, 'missing', 8).rows.length, 0);
   assert.equal(screen.match(/setSortOpen\(true\)/g)?.length, 1);
   assert.ok(screen.includes('subscribeListEdits') && screen.includes("authorized: ''"));
