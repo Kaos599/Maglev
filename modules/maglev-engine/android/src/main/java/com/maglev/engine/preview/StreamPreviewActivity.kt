@@ -32,10 +32,8 @@ import com.maglev.engine.debug.PrDebugHooks
 import expo.modules.kotlin.Promise
 import okhttp3.Dns
 import okhttp3.OkHttpClient
-import java.io.IOException
 import java.net.InetAddress
 import java.net.Proxy
-import java.net.ProxySelector
 import java.net.UnknownHostException
 
 /** One foreground preview, with no download, persisted position or browser session. */
@@ -100,9 +98,9 @@ class StreamPreviewActivity : Activity() {
             val media = when (policy.kind) {
                 // Dynamic MPDs can start a separate SNTP client outside the checked HTTP transport.
                 "dash" -> DashMediaSource.Factory(data).setManifestParser { uri, input ->
-                    DashManifestParser().parse(uri, input).also { PreviewPolicy.requireVod(it.dynamic) }
+                    DashManifestParser().parse(uri, input).also { PreviewPolicy.requireStaticDash(it.dynamic) }
                 }.createMediaSource(item)
-                else -> HlsMediaSource.Factory(data).setPlaylistParserFactory(VodPlaylists).createMediaSource(item)
+                else -> HlsMediaSource.Factory(data).setPlaylistParserFactory(PreviewPlaylists()).createMediaSource(item)
             }
             val playback = ExoPlayer.Builder(this).build()
             player = playback
@@ -112,8 +110,20 @@ class StreamPreviewActivity : Activity() {
                     if (player === playback) surface.keepScreenOn = isPlaying
                 }
 
+                private var recoveredLiveWindow = false
+
                 override fun onPlayerError(error: PlaybackException) {
-                    if (player === playback) showError()
+                    if (player !== playback) return
+                    // A paused viewer may resume after the server has discarded the segment.
+                    if (policy.kind == "hls" && !recoveredLiveWindow &&
+                        error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW
+                    ) {
+                        recoveredLiveWindow = true
+                        playback.seekToDefaultPosition()
+                        playback.prepare()
+                    } else {
+                        showError()
+                    }
                 }
             })
             playback.setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -125,22 +135,13 @@ class StreamPreviewActivity : Activity() {
         }
     }
 
-    /** Use HTTP alone, never Media3's general file/content source. Redirects would evade the request checks. */
+    /** Keep every request, including redirected segments, on the guarded HTTP transport. */
     private fun client(policy: PreviewPolicy) = OkHttpClient.Builder()
         .followRedirects(false)
+        .followSslRedirects(false)
         // Pin the route after the interceptor checks it. A system proxy could resolve the host itself.
         .proxy(Proxy.NO_PROXY)
-        .addInterceptor { chain ->
-            val request = chain.request()
-            if (!policy.allows(request.url) || !PreviewPolicy.direct(EngineHost::pageProxy)) throw IOException()
-            val routes = try {
-                ProxySelector.getDefault()?.select(request.url.toUri())
-            } catch (_: Exception) {
-                throw IOException()
-            }
-            if (!PreviewPolicy.directRoute(routes)) throw IOException()
-            chain.proceed(request)
-        }
+        .addInterceptor(PreviewRedirects(policy, EngineHost::pageProxy))
         .dns(object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
                 val addresses = Dns.SYSTEM.lookup(hostname)
@@ -189,7 +190,8 @@ class StreamPreviewActivity : Activity() {
 
 /** HLS may begin with a master playlist. Check every selected media playlist too. */
 @UnstableApi
-private object VodPlaylists : HlsPlaylistParserFactory {
+private class PreviewPlaylists : HlsPlaylistParserFactory {
+    private val session = HlsPreviewSession()
     private val delegate = DefaultHlsPlaylistParserFactory()
 
     override fun createPlaylistParser() = checked(delegate.createPlaylistParser())
@@ -199,8 +201,17 @@ private object VodPlaylists : HlsPlaylistParserFactory {
 
     private fun checked(parser: ParsingLoadable.Parser<HlsPlaylist>) =
         ParsingLoadable.Parser<HlsPlaylist> { uri, input ->
-            parser.parse(uri, input).also {
-                PreviewPolicy.requireVod(it is HlsMediaPlaylist && !it.hasEndTag)
+            parser.parse(uri, input).also { playlist ->
+                val media = playlist as? HlsMediaPlaylist
+                val master = playlist as? HlsMultivariantPlaylist
+                session.check(
+                    playlist.tags,
+                    live = media != null && !media.hasEndTag,
+                    drm = media?.protectionSchemes != null || !master?.sessionKeyDrmInitData.isNullOrEmpty(),
+                    // A delta update can inherit segments without repeating their key tags.
+                    inheritedKey = media != null && (media.segments.any { it.fullSegmentEncryptionKeyUri != null } ||
+                        media.trailingParts.any { it.fullSegmentEncryptionKeyUri != null }),
+                )
             }
         }
 }

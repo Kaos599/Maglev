@@ -1515,9 +1515,9 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const notify = useCallback((message: string) => showNotice({ message }, 2500), [showNotice]);
   // A video manifest from the media menu goes through the same stream sheet as a found one.
   // The request's referer (an iframe player) and user agent go with it: the host may check them, as the first probe did.
-  const openStreamFor = useCallback((url: string, kind: 'hls' | 'dash', from: { pageUrl: string; pageTitle: string; referer?: string | null; noReferer?: boolean; userAgent?: string; allowLan?: boolean; isPrivate?: boolean; session?: string | null }, tab = activeIdRef.current) => {
+  const openStreamFor = useCallback((url: string, kind: 'hls' | 'dash' | null, from: { pageUrl: string; pageTitle: string; referer?: string | null; noReferer?: boolean; userAgent?: string; allowLan?: boolean; isPrivate?: boolean; session?: string | null }, tab = activeIdRef.current) => {
     setStreamItem({ ...selectStream({
-      id: `media:${url}`, url, kind: 'video', mime: null, ext: kind === 'hls' ? 'm3u8' : 'mpd', name: nameFromUrl(url), size: null,
+      id: `media:${url}`, url, kind: 'video', mime: null, ext: kind === 'hls' ? 'm3u8' : kind === 'dash' ? 'mpd' : null, name: nameFromUrl(url), size: null,
       width: null, height: null, source: 'page', stream: kind, pageUrl: from.pageUrl, pageTitle: from.pageTitle,
       ...(from.referer ? { referer: from.referer } : {}), ...(from.noReferer ? { noReferer: true } : {}), ...(from.userAgent ? { userAgent: from.userAgent } : {}), private: from.isPrivate, session: from.session,
     }, tab, getData(tab).page), allowLan: from.allowLan });
@@ -1672,6 +1672,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // Only a deliberate tray selection can enable probe diagnostics. A delayed handoff has no tab consent.
   const canExplainMedia = earlyVisit.visible && !earlyVisit.privateTab && !earlyVisit.privateMode && !earlyVisit.signingIn &&
     !!page?.documentId && !page.private && !page.session;
+  const canPlayLive = canExplainMedia && streamItem?.selectedTab === activeId && streamItem?.selectedDocument === page?.documentId;
   const openTrayStream = (item: FoundItem) => {
     setStreamItem(selectStream(item, activeId, page, canExplainMedia ? activeId : undefined));
   };
@@ -2359,6 +2360,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
       <StreamSheet
         mediaDiagnostics={streamItem?.diagnosticTab === activeId && canExplainMedia}
+        allowLivePlayback={canPlayLive}
         item={streamItem}
         pageTitle={streamItem?.page?.title}
         pageUrl={streamItem?.page?.url}

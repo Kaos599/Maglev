@@ -34,6 +34,11 @@ async function testFoundIdentity() {
   const stream = item('stream', 'https://media.invalid/manifest');
   assert.equal(dedupeByUrl([plain, stream]).length, 2, 'a file tracking key cannot hide a different HLS request');
   const unnamed = item('file', 'https://media.invalid/export', { kind: 'other', ext: null, stream: null, name: 'export' });
+  for (const stream of ['dash', 'hls']) {
+    const text = { ...unnamed, ext: 'txt', size: 512 };
+    const playlist = { ...text, kind: 'video', stream, size: null };
+    assert.equal(mergeFound([text], [playlist])[0].size, null, 'promotion discards the earlier text response length');
+  }
   const named = { ...unnamed, kind: 'document', ext: 'pdf', name: 'Manual.pdf', declaredName: true };
   assert.deepEqual(mergeFound([unnamed], [named]), [named], 'a later native filename hint enriches the existing row');
   assert.equal(isInstaller({ ext: 'pdf', name: 'setup.apks' }), true, 'a known path ending cannot suppress a filename warning');

@@ -836,6 +836,9 @@ async function main() {
       /accept == StreamSniff.INSPECTION_ACCEPT/.test(viewKt) && /noReferer = seen != null && referer == null/.test(viewKt));
     check('media an element loaded with no Referer gets none made up later',
       /referer = seen\.referer, userAgent = ua, noReferer = seen\.referer == null/.test(viewKt.slice(viewKt.indexOf('fun onMediaLoaded'))));
+    check('a live browser handoff belongs to the current public tab and document',
+      /const canPlayLive = canExplainMedia && streamItem\?\.selectedTab === activeId && streamItem\?\.selectedDocument === page\?\.documentId;/.test(read('app/browser.tsx')) &&
+      /allowLivePlayback=\{canPlayLive\}/.test(read('app/browser.tsx')));
     check('only a stream selected from an ordinary tab opts into probe diagnostics',
       /mediaDiagnostics=\{streamItem\?\.diagnosticTab === activeId && canExplainMedia\}/.test(read('app/browser.tsx')));
     const engine = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');

@@ -50,7 +50,7 @@ function previewSource(url: string, allowLan: boolean): boolean {
   }
 }
 
-type Phase = 'probing' | 'ready' | 'error' | 'adding';
+type Phase = 'probing' | 'live' | 'ready' | 'error' | 'adding';
 
 const STREAM_BANNERS = {
   STREAM_PROTECTED: banners.browser.streamProtected.title,
@@ -68,6 +68,8 @@ interface Props {
   pageUrl?: string;
   /** The user approved this local-network address in Add a link. The probe and the download both need it. */
   allowLan?: boolean;
+  /** A public link or current public browser selection can play live without opting into diagnostics. */
+  allowLivePlayback?: boolean;
   mediaDiagnostics?: boolean;
   /** Another page replaced the one the stream came from. The sheet stays, but nothing more is tried on its own. */
   pageLeft?: boolean;
@@ -86,7 +88,7 @@ interface Props {
 }
 
 /** Pick a quality (and audio language) of an HLS or DASH stream, then Start. */
-export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, mediaDiagnostics: diagnosticsAllowed = false, pageLeft = false, onClose, onStarted, onAdded, onCopyLink, relink = null, onRelinkDone, onView }: Props) {
+export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, allowLivePlayback = false, mediaDiagnostics: diagnosticsAllowed = false, pageLeft = false, onClose, onStarted, onAdded, onCopyLink, relink = null, onRelinkDone, onView }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { onMeteredNetwork } = useEngineState();
@@ -133,8 +135,13 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
 
   // Read when each request goes out. A change to either must not start another read or clear the quality that was picked.
   const [detail, setDetail] = useState<string | null>(null);
-  const permitted = diagnosticsAllowed && !!item && !item.private && !item.session && !pageLeft;
+  const ordinary = !!item && !item.private && !item.session && !pageLeft;
+  const permitted = diagnosticsAllowed && ordinary;
   const scope = useMemo(() => permitted ? {} : null, [permitted, selectionOwner]);
+  const canPlay = ordinary && (phase === 'live' ? allowLivePlayback : diagnosticsAllowed) && !settings.network.proxy.enabled && !relink;
+  const playbackScope = useMemo(() => canPlay ? {} : null, [canPlay, selectionOwner]);
+  const playbackNow = useRef(playbackScope);
+  playbackNow.current = playbackScope;
   const diagnosticsNow = useRef(scope);
   diagnosticsNow.current = scope;
   const pageLeftNow = useRef(pageLeft);
@@ -225,6 +232,11 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         setPhase('ready');
         return;
       }
+      if (res.code === 'STREAM_LIVE' && item.stream === 'hls') {
+        accepted.current = { url: outcome.url, userAgent: outcome.userAgent };
+        setPhase('live');
+        return;
+      }
       const secret = await privateRefusalText({ isPrivate: item.private === true, session: item.session }, res);
       if (mine !== token.current) return;
       if (requested && diagnosticsNow.current === requested) setDetail(explainStreamFailure(res));
@@ -253,7 +265,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       unsubscribe();
       retire();
     };
-  }, [navigation, scope, referer, tries, settings.network.proxy.enabled, allowLan, relink?.download.id]);
+  }, [navigation, playbackScope, referer, tries, allowLan, relink?.download.id]);
   useLayoutEffect(() => { setDetail(null); }, [scope, tries, referer]);
 
   // A replacement hand-off must remain usable while an earlier refresh settles.
@@ -312,10 +324,10 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   const privateOption = it.private ? { privateTab: true } : {};
 
   // A download waiting for a link from this page. The engine reads the stream again for the quality it saves.
-  const waiting = relink && it.stream && phase === 'ready' && takesStream(relink.download, it.stream) ? relink.download : null;
+  const waiting = relink && probe && phase === 'ready' && takesStream(relink.download, probe.kind) ? relink.download : null;
   // A matching name cannot recover an old positional HLS choice. Keep its picker reachable.
   const sameStream = waiting != null && looksLikeSameStream(waiting, name)
-    && !(it.stream === 'hls' && (waiting.downloaded > 0 || (waiting.stream?.segmentsDone ?? 0) > 0));
+    && !(probe?.kind === 'hls' && (waiting.downloaded > 0 || (waiting.stream?.segmentsDone ?? 0) > 0));
   const actionToken = token.current;
   const selectionChanged = () => actionToken !== token.current;
   // Both buttons can be pressed before the sheet renders its loading state.
@@ -331,7 +343,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   // A probe default is only a suggestion. A fresh owner or probe cannot inherit a radio press.
   const rememberChoice = (choice: StreamSelection | null) => {
     if (selectionChanged() || relinking || (actionAttempt.current && !actionAttempt.current.isStale())) return false;
-    if (waiting && it.stream === 'hls' && onRelinkDone) {
+    if (waiting && probe?.kind === 'hls' && onRelinkDone) {
       if (waiting.id !== relinkNow.current.id || onRelinkDone !== relinkNow.current.done || !onRelinkDone.isCurrent()) return false;
       explicitPick.current = { token: actionToken, id: waiting.id, done: onRelinkDone, choice };
     }
@@ -467,11 +479,12 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     );
   }
 
-  // The same visible, ordinary Found page that owns diagnostics also owns the preview tap.
-  const previewUrl = scope && previewStream && !settings.network.proxy.enabled && !relink && phase === 'ready' &&
-    probe?.variants.length && accepted.current && previewSource(accepted.current.url, allowLan) ? accepted.current.url : null;
+  const live = phase === 'live';
+  const playbackKind = live ? 'hls' : phase === 'ready' && probe?.variants.length ? probe.kind : null;
+  const previewUrl = playbackScope && previewStream && playbackKind && accepted.current &&
+    previewSource(accepted.current.url, allowLan) ? accepted.current.url : null;
   const play = async () => {
-    if (!previewUrl || !previewStream || !probe || diagnosticsNow.current !== scope || getBrowserPrefs().privateBrowsing ||
+    if (!previewUrl || !previewStream || !playbackKind || playbackNow.current !== playbackScope || getBrowserPrefs().privateBrowsing ||
         AppState.currentState !== 'active' || !navigation.isFocused()) return;
     const release = claimAction(selectionChanged);
     if (!release) return;
@@ -483,7 +496,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       clearTimeout(deadline);
       release();
       setOpening(false);
-      if ((result === 'failed' || result === 'timeout') && !selectionChanged() && diagnosticsNow.current === scope) setPreviewFailure(actionToken);
+      if ((result === 'failed' || result === 'timeout') && !selectionChanged() && playbackNow.current === playbackScope) setPreviewFailure(actionToken);
       // Expo may still have the launch queued. Revoke it synchronously before closing the sheet.
       if (result === 'cancelled' || result === 'timeout') previewStream?.nextToken();
     };
@@ -491,7 +504,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     pendingPreview.current = retire;
     const deadline = setTimeout(() => finish('timeout'), 8000);
     try {
-      await previewStream.open(previewUrl, probe.kind, previewStream.nextToken());
+      await previewStream.open(previewUrl, playbackKind, previewStream.nextToken());
       finish('opened');
     } catch {
       finish('failed');
@@ -508,15 +521,16 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
           </View>
         ) : null}
 
+        {live ? <NoteRow text={previewUrl ? streamSheet.liveNote : banners.browser.streamLive.title} /> : null}
+        {previewUrl ? (
+          <>
+            <Button label={live ? streamSheet.playLive : streamSheet.preview} icon="play" variant="secondary" fullWidth loading={opening} onPress={() => void play()} />
+            {onMeteredNetwork ? <NoteRow text={live ? streamSheet.liveData : streamSheet.previewData} /> : null}
+            {previewFailure === actionToken ? <Banner tone="danger" title={live ? streamSheet.liveFailed : streamSheet.previewFailed} /> : null}
+          </>
+        ) : null}
         {probe && phase !== 'probing' && phase !== 'error' ? (
           <>
-            {previewUrl ? (
-              <>
-                <Button label={streamSheet.preview} icon="play" variant="secondary" fullWidth loading={opening} onPress={() => void play()} />
-                {onMeteredNetwork ? <NoteRow text={streamSheet.previewData} /> : null}
-                {previewFailure === actionToken ? <Banner tone="danger" title={streamSheet.previewFailed} /> : null}
-              </>
-            ) : null}
             <Text style={styles.label}>{streamSheet.quality}</Text>
             <View style={styles.cards} accessibilityRole="radiogroup">
               {probe.variants.map((v) => (
@@ -620,9 +634,9 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             disabled={adding}
           />
           {/* A full phone allows this one too: it downloads nothing by itself. */}
-          {waiting ? <Button label={RELINK.useFor(waiting.name)} icon="link" variant="secondary" size="lg" fullWidth loading={relinking} disabled={relinking || (it.stream === 'hls' && variant != null && !selection)} onPress={() => void giveLink()} /> : null}
+          {waiting ? <Button label={RELINK.useFor(waiting.name)} icon="link" variant="secondary" size="lg" fullWidth loading={relinking} disabled={relinking || (probe?.kind === 'hls' && variant != null && !selection)} onPress={() => void giveLink()} /> : null}
           {/* Add to queue downloads nothing, so a full phone still allows it. */}
-          {phase === 'error' ? null : (
+          {live || phase === 'error' ? null : (
             <Button
               label={queueCopy.addToQueue}
               variant="secondary"
@@ -633,7 +647,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               onPress={() => void start(true)}
             />
           )}
-          {phase === 'error' && !canRetry ? (
+          {live || (phase === 'error' && !canRetry) ? (
             <Button label="Close" fullWidth onPress={closeSheet} />
           ) : (
             <ButtonPair>

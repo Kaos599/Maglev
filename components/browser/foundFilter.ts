@@ -130,7 +130,7 @@ export function mergeFound(
       const installer = item.installer && !prev.installer;
       if (confirm || promote || shown || named || newType || explicit || installer || playerTitle !== prev.playerTitle || !!noReferer !== !!prev.noReferer || referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
         const base = promote
-          ? { ...prev, url: item.url, kind: item.kind, ext: item.ext, stream: item.stream, mime: item.mime ?? prev.mime, source: item.source, name: foundStreamItemName(item) }
+          ? { ...prev, url: item.url, kind: item.kind, ext: item.ext, stream: item.stream, size: null, mime: item.mime ?? prev.mime, source: item.source, name: foundStreamItemName(item) }
           : shown
             ? { ...prev, source: item.source, width: item.width ?? prev.width, height: item.height ?? prev.height }
             : prev;

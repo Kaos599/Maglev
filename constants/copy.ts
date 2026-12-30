@@ -1016,6 +1016,10 @@ export const savedFoldersCopy = {
 export const streamSheet = {
   title: 'Video stream',
   preview: 'Preview stream',
+  playLive: 'Play live',
+  liveNote: 'This stream is live. You can watch it here, but you can’t save it as a video.',
+  liveFailed: 'Couldn’t open the live stream. Try again or watch it on the site.',
+  liveData: 'Live playback uses mobile data until you leave the player.',
   previewData: 'Preview uses mobile data, even if downloads wait for Wi-Fi.',
   previewFailed: 'Couldn’t open the preview. Try again or start the download.',
   captions: 'Save subtitles only',

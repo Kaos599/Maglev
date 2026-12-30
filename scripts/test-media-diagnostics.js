@@ -8,14 +8,23 @@ async function main() {
   const canary = 'https://secret.invalid/private?token=do-not-show';
   const failure = { ok: false, code: 'STREAM_UNSUPPORTED', mediaStage: 'quality', mediaReason: 'nested', debugMessage: canary };
   let response = failure;
+  const expired = 'https://example.invalid/channel/live.m3u8?exp=1700000000&sig=aaaaaaaaaaaaaaaa';
+  const renewed = 'https://example.invalid/channel/live.m3u8?exp=1800000000&sig=bbbbbbbbbbbbbbbb';
+  let refreshed = renewed;
   const app = createApp({
+    params: { url: 'https://example.invalid/live.m3u8', from: 'add-torrent' },
     extraSlots: ['headerActions', 'titleSlot'],
-    engine: { getNetworkState: async () => ({ ok: true, connected: true, metered: true }), probeStream: async (_, options) => { requests.push(options.mediaDiagnostics); return response; } },
+    engine: { getNetworkState: async () => ({ ok: true, connected: true, metered: true }), resolveFreshStreamLink: async () => ({ ok: true, url: refreshed, userAgent: 'test' }),
+      probeStream: async (url, options) => {
+        requests.push(options.mediaDiagnostics);
+        return url === expired ? { ok: false, code: 'LINK_REFUSED', httpStatus: 403 } : response;
+      } },
     stubs: {
       'components/browser/FoundDownload': { streamHeaders: async () => ({ Cookie: 'browser-only' }), privateRefusalText: async () => null },
       'expo-modules-core': {
         Platform: { OS: 'android' }, requireNativeViewManager: () => 'View',
         requireOptionalNativeModule: name => name === 'MaglevDebug' ? { debugLevel: () => 1 } : name === 'MaglevEngine' ? {
+          getLinkHeaders: async () => ({}),
           streamPreviewToken: () => ++generation,
           previewStream: async (...args) => {
             previews.push(args);
@@ -57,7 +66,7 @@ async function main() {
     assert.deepEqual(requests, []);
 
     const { StreamSheet } = app.use('components/browser/StreamSheet');
-    const sheet = (item, props = {}) => React.createElement(StreamSheet, { item, mediaDiagnostics: true, userAgent: 'test', onClose: () => {}, ...props });
+    const sheet = (item, props = {}) => React.createElement(StreamSheet, { item, allowLivePlayback: props.mediaDiagnostics !== false, mediaDiagnostics: true, userAgent: 'test', onClose: () => {}, ...props });
     await app.show(sheet(video));
     assert.deepEqual(requests, [true]);
     assert(button(why), 'failed playlist offers an explanation');
@@ -180,8 +189,55 @@ async function main() {
     await app.run(finish);
     queued = null;
     await app.show(sheet(video));
+    const live = () => button('Play live');
+    const station = { ...video, id: 'live', url: canary + '&signature=%2B%2F' };
+    response = { ok: false, code: 'STREAM_LIVE' };
+    const beforeLive = previews.length;
+    await app.show(sheet(station));
+    assert(live(), 'confirmed HLS broadcasts offer native playback');
+    assert(!preview() && !button('Add to queue') && !app.find('MorphButton', p => p.label === 'Start'));
+    assert(!button(why) && !app.text.includes(canary));
+    assert.equal(previews.length, beforeLive, 'no autoplay');
+    const launch = live().onPress;
+    await app.run(() => { launch(); launch(); });
+    assert.deepEqual(previews.slice(beforeLive), [[station.url, 'hls', generation]]);
+    await app.show(sheet(station, { pageLeft: true }));
+    assert(!live());
+    await app.run(launch);
+    assert.equal(previews.length, beforeLive + 1);
+    for (const props of [{ private: true }, { session: 'private-session' }, { stream: 'dash' }, { stream: null, ext: null },
+      { url: 'https://192.168.1.1/live.m3u8' }, { url: 'http://example.invalid/live.m3u8' }]) {
+      await app.show(sheet({ ...station, ...props }));
+      assert(!live());
+    }
+    await app.show(sheet(station, { mediaDiagnostics: false }));
+    assert(!live(), 'an inactive Found page cannot open playback');
+    const handoff = { mediaDiagnostics: false, allowLivePlayback: true };
+    const selected = { ...station, url: expired, pageUrl: 'https://example.invalid/player' };
+    refreshed = renewed.replace('/channel/', '/other/');
+    await app.show(sheet(selected, handoff));
+    assert(!live(), 'a different channel cannot replace the selection');
+    refreshed = renewed;
+    await app.show(sheet({ ...selected, id: 'renew' }, handoff));
+    assert(live(), 'the same public channel can play after a refresh');
+    assert.equal(requests.at(-1), false, 'a browser handoff does not opt in to diagnostics');
+    await app.run(live().onPress);
+    assert.deepEqual(previews.at(-1), [renewed, 'hls', generation]);
+    await app.show(React.createElement(app.use('app/add-download').default));
+    await app.run(() => {});
+    assert(live(), 'a pasted public live URL can play without a Found page');
+    assert.equal(requests.at(-1), false, 'pasted URLs never enable browser diagnostics');
+    await app.run(live().onPress);
+    assert.deepEqual(previews.at(-1), ['https://example.invalid/live.m3u8', 'hls', generation]);
+    await app.show(sheet(station));
+    const stale = live().onPress;
     const { settingsStore } = app.use('modules/maglev-engine/src/MaglevSettingsStore');
     await app.run(() => { settingsStore.updateSettings({ network: { proxy: { enabled: true } } }); });
+    assert(!live(), 'a configured proxy hides live playback');
+    await app.run(stale);
+    assert.equal(previews.length, beforeLive + 3, 'a proxy change also blocks a stale tap');
+    response = { ok: true, kind: 'hls', variants: [{ id: 'hi', height: 720, bandwidth: 600000, audio: 'muxed' }], audioTracks: [] };
+    await app.show(sheet(video));
     assert(!preview(), 'a configured proxy hides direct playback');
     const { explainStreamFailure } = app.use('constants/mediaDiagnostics');
     const reasons = {

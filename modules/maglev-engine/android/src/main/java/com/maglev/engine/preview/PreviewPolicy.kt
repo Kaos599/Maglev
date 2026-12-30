@@ -27,8 +27,8 @@ internal class PreviewTokens {
 /** Every playlist, key and segment follows the same network rules as the first manifest. */
 internal class PreviewPolicy private constructor(val source: HttpUrl, val kind: String, private val fixture: Boolean) {
     companion object {
-        fun requireVod(live: Boolean) {
-            if (live) throw IOException("Live preview unavailable")
+        fun requireStaticDash(dynamic: Boolean) {
+            if (dynamic) throw IOException("Dynamic DASH preview unavailable")
         }
 
         fun directRoute(routes: List<Proxy>?): Boolean =
@@ -58,5 +58,54 @@ internal class PreviewPolicy private constructor(val source: HttpUrl, val kind: 
     /** Check the actual addresses used to connect, including mixed public and private DNS answers. */
     fun publicAddresses(addresses: List<InetAddress>): Boolean = addresses.all {
         if (fixture) it.hostAddress == "127.0.0.1" else !it.isMulticastAddress && !LocalHost.isLanHost(it.hostAddress)
+    }
+}
+
+/** A final ENDLIST or an alternate track cannot drop the clear-only rule for a live presentation. */
+internal class HlsPreviewSession {
+    private var sawLive = false
+    private var sawKey = false
+
+    /** Unknown key formats can be ignored by the parser. Check the original tags on every refresh. */
+    @Synchronized
+    fun check(tags: List<String>, live: Boolean, drm: Boolean, inheritedKey: Boolean = false) {
+        sawLive = sawLive || live
+        sawKey = sawKey || inheritedKey
+        if (drm) throw IOException("Protected playlist")
+        for (tag in tags) {
+            if (!tag.startsWith("#EXT-X-KEY") && !tag.startsWith("#EXT-X-SESSION-KEY")) continue
+            if (tag == "#EXT-X-KEY:METHOD=NONE") continue
+            sawKey = true
+            if (!isWholeSegmentKey(tag)) throw IOException("Unsupported playlist key")
+        }
+        if (sawLive && sawKey) throw IOException("Encrypted live playlist")
+    }
+
+    /** Quoted URIs can contain commas and text resembling another key attribute. */
+    private fun isWholeSegmentKey(tag: String): Boolean {
+        var start = tag.indexOf(':') + 1
+        if (start == 0) return false
+        var quoted = false
+        var method = false
+        var format = false
+        for (i in start..tag.length) {
+            if (i < tag.length) {
+                if (tag[i] == '"') quoted = !quoted
+                if (quoted || tag[i] != ',') continue
+            }
+            val field = tag.substring(start, i)
+            when (field.substringBefore('=')) {
+                "METHOD" -> {
+                    if (method || field != "METHOD=AES-128") return false
+                    method = true
+                }
+                "KEYFORMAT" -> {
+                    if (format || field != "KEYFORMAT=\"identity\"") return false
+                    format = true
+                }
+            }
+            start = i + 1
+        }
+        return method && !quoted
     }
 }
