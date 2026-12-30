@@ -18,7 +18,13 @@ async function main() {
   const restarted = await import('../utils/prefs/linkDownloads.ts?after-auto');
   assert.deepEqual(restarted.getLinkDownloadPrefs(), { downloadParts: 'auto', streamChunks: 9 });
   assert.deepEqual(restarted.partsSegments(), { segments: 0 });
-  const manual = [1, 2, 4, 8, 16, 32, 64, 128, 256];
+  const manual = [1, 2, 4, 8, 16, 32];
+  for (const old of [64, 128, 256]) {
+    kv.kvSet(key, JSON.stringify({ downloadParts: old, streamChunks: 12 }));
+    const migrated = await import('../utils/prefs/linkDownloads.ts?migrate-' + old);
+    assert.deepEqual(migrated.getLinkDownloadPrefs(), { downloadParts: 32, streamChunks: 12 });
+    assert.deepEqual(migrated.partsSegments(), { segments: 32 });
+  }
   for (const n of manual) {
     restarted.updateLinkDownloadPrefs({ downloadParts: n });
     assert.deepEqual(restarted.partsSegments(), { segments: n });
@@ -58,13 +64,15 @@ async function main() {
   const latest = call => app.calls.filter(([method]) => method === call).at(-1)?.[1];
   try {
     await app.mount(app.React.createElement(PartsSection));
-    assert.equal(latest('setDownloadParts'), 8);
+    assert.equal(latest('setDownloadParts'), 0);
     assert.ok(parts(), 'Parts per download uses the settings slider');
     assert.equal(app.find('Chip'), undefined);
-    assert.equal(parts().steps, 10);
-    assert.equal(parts().index, 4);
+    assert.equal(parts().steps, 7);
+    assert.equal(parts().index, 0);
     assert.equal(parts().valueText(4), '8');
-    assert.deepEqual(parts().stopLabels.filter(Boolean), ['Auto', '4', '32', '256']);
+    assert.deepEqual(parts().stopLabels.filter(Boolean), ['Auto', '1', '2', '4', '8', '16', '32']);
+    await choose(8);
+    assert.equal(latest('setDownloadParts'), 8);
     await choose('auto');
     assert.equal(latest('setDownloadParts'), 0);
     assert.equal(governance.at(-1).downloadParts, 0);
@@ -72,7 +80,7 @@ async function main() {
     assert.deepEqual(adds, [{ segments: 0 }]);
     assert.equal(latest('setStreamChunks'), 6);
     assert.equal(parts().index, 0);
-    assert.equal(parts().valueText(0), 'Auto (experimental)');
+    assert.equal(parts().valueText(0), 'Auto');
     await app.run(() => slider('Video stream parts at once').onChange(2));
     assert.equal(latest('setStreamChunks'), 9);
     assert.equal(governance.at(-1).downloadParts, 0);
@@ -97,6 +105,7 @@ async function main() {
     });
     await app.show(row());
     await app.run(() => app.find('PressableScale').onPress());
+    for (const large of [64, 128, 256]) assert.equal(app.find('Chip', c => c.label === String(large)), undefined);
     await app.run(() => app.find('Chip', c => c.label.startsWith('Auto')).onPress());
     assert.equal(picked, 'auto');
     assert.equal(live.segmentCount(picked), 0);
@@ -121,16 +130,16 @@ async function main() {
   try {
     await large.mount(large.React.createElement(large.use('components/settings/PartsSection').PartsSection));
     const control = () => large.find('StepSlider', s => s.label === 'Parts per download');
-    assert.equal(control().stopLabels, undefined, 'large text uses the current value without crowded labels');
-    for (const index of [0, 7, 8, 9]) {
+    assert.deepEqual(control().stopLabels, [], 'large text uses the current value without crowded labels');
+    for (const index of [0, 4, 5, 6]) {
       await large.run(() => control().onChange(index));
       assert.equal(control().index, index);
-      assert.equal(control().valueText(index), index === 0 ? 'Auto (experimental)' : String(manual[index - 1]));
+      assert.equal(control().valueText(index), index === 0 ? 'Auto' : String(manual[index - 1]));
     }
   } finally {
     await large.unmount();
   }
-  console.log('PASS Auto persists only by explicit choice, controls send the right counts, overrides and stream settings remain independent');
+  console.log('PASS Auto is the fresh default, controls send the right counts, overrides and stream settings remain independent');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

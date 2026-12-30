@@ -119,6 +119,12 @@ async function main() {
   const module_ = read(ENGINE_KT + 'MaglevEngineModule.kt');
   check('setGovernance saves quick share prefs', /QuickSharePrefs\.save\(/.test(module_));
   const prefs = read(ENGINE_KT + 'share/QuickSharePrefs.kt');
+  check('Quick Share caps both a pushed and a saved legacy Parts setting before starting links',
+    prefs.includes('validDownloadParts(rules["downloadParts"])') && prefs.includes('validDownloadParts(saved) ?: DEFAULT_DOWNLOAD_PARTS'));
+  check('null playlist and pair options do not bypass plain link limits',
+    read(ENGINE_KT + 'EngineHost.kt').includes('if (opts["stream"] == null && opts["parts"] == null)'));
+  check('a new direct link with its own old range count goes through the same cap',
+    read(ENGINE_KT + 'EngineHost.kt').includes('QuickSharePrefs.validDownloadParts(opts["segments"])'));
   check('Kotlin reads add_without_asking, default false', /add_without_asking/.test(prefs) && /getBoolean\(KEY_ADD_WITHOUT_ASKING, false\)/.test(prefs));
   check('prefs read the keys JS sends', /"quickAdd"/.test(prefs) && /"appearanceMode"/.test(prefs));
   // --- debrid: where a shared magnet goes (no peers before the user chose) ---

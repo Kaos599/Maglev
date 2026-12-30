@@ -31,7 +31,7 @@ _Maglev for Android 全部 39 个设置界面与 245 个选项的完整索引，
 | Resume after restart | When downloads finish | 手机重启或 Maglev 更新后继续下载。默认：开启。 |
 | Start shared links right away | Adding downloads | 立即开始分享的磁力链接、种子文件和文件链接中的所有文件，不显示卡片。默认：关闭。从文件管理器打开的种子文件仍会询问要哪些文件，网页仍会显示卡片。 |
 | Ask about copied links | Adding downloads | 打开 Maglev 时询问是否下载剪贴板中的链接。默认：开启。Maglev 读取剪贴板时，Android 会显示提示。 |
-| Parts per download | Link downloads | 设置链接下载使用多少个连接。默认：8。更多分段可能更快；有些服务器会拒绝过多连接，此时 Maglev 会只使用一个。 |
+| Parts per download | Link downloads | 全新安装时，Auto 会自动调整连接数。手动最多可选 32 个分段。更新后保留原设置，上限为 32。之前未设置则仍为 8。 |
 | Video stream parts at once | Link downloads | 设置同时获取多少个视频流分块。默认：6。在快速连接下更多分块可能更快，但会占用更多内存。 |
 | Retry failed downloads | Link downloads | 设置失败的链接下载在自动重试前等待多久，范围为 1 到 1440 分钟，或关闭。默认：5 分钟。只有因连接不良或服务器繁忙而失败的下载会重试。 |
 | Retry with no limit | Link downloads | 失败下载在通常的三次尝试后继续以相同间隔重试，而不是停止。默认：关闭。仅在 Retry failed downloads 不为关闭时显示。 |

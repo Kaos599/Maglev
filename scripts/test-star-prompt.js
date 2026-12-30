@@ -105,7 +105,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   }).outputText;
   async function setup(initial, label = 'Finish setup', choose) {
     const buttons = new Map(), state = [], writes = [], effects = [];
-    let toggle, at = 0, finished = false, first = true;
+    let toggle, at = 0, finished = false, first = true, markedFresh = false;
     const react = {
       createElement: (_, props) => {
         if (props?.label) buttons.set(props.label, props);
@@ -124,7 +124,11 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
         newsState: async () => { if (initial.error) throw Error("unavailable"); return initial; },
         setNewsEnabled: async enabled => { writes.push(enabled); if (initial.writeError) throw Error("save failed"); return { enabled: enabled && !initial.locked, locked: initial.locked }; },
       } },
-      '../context/SettingsContext': { useSettings: () => ({ settings: {}, updateSettings: () => { finished = true; } }) },
+      '../utils/prefs/autoPartsUpgrade': { markFreshPartsInstall() { markedFresh = true; } },
+      '../context/SettingsContext': { useSettings: () => ({ settings: {}, updateSettings: () => {
+        check('fresh installation marked before completing ' + label, markedFresh);
+        finished = true;
+      } }) },
       '../context/EngineContext': { useEngineState: () => ({}), useEngineActions: () => ({}) },
       '../context/ThemeContext': { useTheme: () => ({}) }, '../constants/copy': copy,
       '../constants/haptics': { haptic() {} }, 'expo-constants': { default: {} },
