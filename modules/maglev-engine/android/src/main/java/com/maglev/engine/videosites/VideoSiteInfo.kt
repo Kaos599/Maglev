@@ -168,7 +168,35 @@ object VideoSiteInfo {
     private val instagramPreview = Regex("""https://(?:[\w-]+\.)*(?:cdninstagram\.com|fbcdn\.net)/[^\\\s]+""", RegexOption.IGNORE_CASE)
     private val instagramImage = Regex("""https://(?:[\w-]+\.)*cdninstagram\.com/.+\.(?:jpe?g|webp|png|avif)""", RegexOption.IGNORE_CASE)
 
-    private class PhotoSize(val url: String, val w: Int, val h: Int) {
+    /** Only Instagram CDN addresses can supply a carousel photo or video preview. */
+    internal fun isInstagramPreview(url: String): Boolean = instagramPreview.matches(url)
+
+    private val instagramResize = Regex("""(?:^|&)stp=[^&?]*_s([1-9]\d{0,4})x([1-9]\d{0,4})(?=[_&]|$)""")
+
+    private fun instagramResizeOf(url: String): Pair<Int, Int>? {
+        val query = url.substringBefore('#').substringAfter('?', "")
+        val (w, h) = instagramResize.find(query)?.destructured ?: return null
+        return w.toInt() to h.toInt()
+    }
+
+    /** A resize can supply missing comparison dimensions while the chosen download keeps its measured size. */
+    private fun previewReference(best: PhotoSize, resize: Pair<Int, Int>?): PhotoSize {
+        val (w, h) = resize ?: return best
+        if ((best.w != 0 && best.w != w) || (best.h != 0 && best.h != h)) return best
+        return best.copy(w = w, h = h)
+    }
+
+    /** Only a smaller explicit resize on the same file can stand in for a size the thumbnail omits. */
+    private fun resizedInstagramPhoto(candidate: PhotoSize, reference: PhotoSize, full: Pair<Int, Int>?): PhotoSize {
+        val link = candidate.url.substringBefore('#').substringBefore('?')
+        val original = reference.url.substringBefore('#').substringBefore('?')
+        if (link != original) return candidate
+        val (w, h) = instagramResizeOf(candidate.url) ?: return candidate
+        if (full != null && (w >= full.first || h >= full.second)) return candidate
+        return if (w < reference.w && h < reference.h) candidate.copy(w = w, h = h) else candidate
+    }
+
+    private data class PhotoSize(val source: JSONObject, val url: String, val w: Int, val h: Int) {
         val side: Int get() = maxOf(w, h)
     }
 
@@ -185,15 +213,19 @@ object VideoSiteInfo {
      * largest: a tall picture is shown as wide as the screen, and a long side says least about that. Not simply the largest,
      * which as a PNG can be too heavy to load. A size with a side missing never counts.
      */
-    private fun wholeOf(best: PhotoSize, smaller: List<PhotoSize>): String? {
-        val known = smaller.filter { it.w > 0 && it.h > 0 && best.w > 0 && best.h > 0 }
-        val near = known.minByOrNull { stretch(it, best) } ?: return null
+    private fun wholeOf(best: PhotoSize, smaller: List<PhotoSize>): PhotoSize? {
+        val near = nearestShape(best, smaller) ?: return null
         if (!sameShape(near, best)) {
-            val cut = known.filter { sameShape(it, near) }.sortedBy { it.side }
-            return (cut.firstOrNull { minOf(it.w, it.h) >= CUT_WIDTH } ?: cut.last()).url
+            val cut = smaller.filter { sameShape(it, near) }.sortedBy { it.side }
+            return cut.firstOrNull { minOf(it.w, it.h) >= CUT_WIDTH } ?: cut.last()
         }
-        val uncut = known.filter { sameShape(it, best) }.sortedBy { it.side }
-        return (uncut.firstOrNull { it.side >= WHOLE_SIDE } ?: uncut.lastOrNull())?.url
+        val uncut = smaller.filter { sameShape(it, best) }.sortedBy { it.side }
+        return uncut.firstOrNull { it.side >= WHOLE_SIDE } ?: uncut.lastOrNull()
+    }
+
+    private fun nearestShape(best: PhotoSize, smaller: List<PhotoSize>): PhotoSize? {
+        if (best.w == 0 || best.h == 0) return null
+        return smaller.filter { it.w > 0 && it.h > 0 }.minByOrNull { stretch(it, best) }
     }
 
     /** How far apart two shapes are: 1 for the same one. Every side is known. */
@@ -222,6 +254,67 @@ object VideoSiteInfo {
         return if (ext == "jpeg") "jpg" else ext
     }
 
+    /** Preserve the download chosen from the same bounded tail as before, but search every size for previews. */
+    internal fun instagramCandidates(sizes: List<JSONObject>, limit: Int): List<JSONObject> {
+        val list = sizes.map { photoSize(it) }
+        val best = originalOf(list.takeLast(limit))
+        // An incomplete original can lose a width tie to a size outside the old window.
+        val eligible = if (best.w == 0 || best.h == 0) list.filter { originalOf(listOf(it, best)) === best } else list
+        val resize = instagramResizeOf(best.url)
+        val reference = previewReference(best, resize)
+        val smaller = smallerSizes(eligible, best, "Instagram", reference, resize)
+        // The closest shape can determine which larger cut-out is picked even when it isn't shown itself.
+        val kept = setOf(previewOf(smaller)?.source, nearestShape(reference, smaller)?.source, wholeOf(reference, smaller)?.source)
+        return smaller.map { it.source }.filter { it in kept }.distinct() + best.source
+    }
+
+    private fun photoSize(c: JSONObject) = PhotoSize(
+        c, c.optString("url", "").trim(), c.optInt("width", 0).coerceAtLeast(0), c.optInt("height", 0).coerceAtLeast(0),
+    )
+
+    private fun originalOf(list: List<PhotoSize>): PhotoSize {
+        var best = list.last()
+        for (c in list) {
+            val area = c.w.toLong() * c.h
+            val top = best.w.toLong() * best.h
+            if (area > top || (area == top && area > 0 && photoExtOf(c.url) == "jpg" && photoExtOf(best.url) != "jpg")) best = c
+        }
+        // Renditions of one photo can omit an axis. Compare only a known dimension, never the URL order.
+        val widest = list.maxBy { it.w }
+        val tallest = list.maxBy { it.h }
+        return when {
+            // With no complete sizes, follow yt-dlp's width then height priority.
+            best.w == 0 || best.h == 0 -> when {
+                widest.w > 0 -> widest
+                tallest.h > 0 -> tallest
+                else -> best
+            }
+            widest.h == 0 && widest.w > best.w -> widest
+            tallest.w == 0 && tallest.h > best.h -> tallest
+            else -> best
+        }
+    }
+
+    private fun smallerSizes(
+        list: List<PhotoSize>, best: PhotoSize, site: String, reference: PhotoSize, resize: Pair<Int, Int>?,
+    ): List<PhotoSize> {
+        // Keep query-only size variants. Only the fragment is absent from an HTTP request.
+        val instagram = site.startsWith("Instagram", ignoreCase = true)
+        return list.mapNotNull { candidate ->
+            if (site == "Bluesky" || candidate.url.substringBefore('#') == best.url.substringBefore('#') ||
+                (instagram && !isInstagramPreview(candidate.url))) return@mapNotNull null
+            val infer = instagram && candidate.w == 0 && candidate.h == 0
+            val c = if (infer) resizedInstagramPhoto(candidate, reference, resize) else candidate
+            val top = if (infer) reference else best
+            c.takeIf {
+                (c.w in 1 until top.w && (top.h == 0 || c.h <= top.h)) ||
+                    (c.h in 1 until top.h && (top.w == 0 || c.w <= top.w))
+            }
+        }.sortedBy { it.w }
+    }
+
+    private fun previewOf(smaller: List<PhotoSize>) = smaller.firstOrNull { it.w >= 150 } ?: smaller.lastOrNull()
+
     /**
      * The post's photos from the trimmed read's `images`: per photo the largest size (width × height; a jpg wins a tie,
      * since every gallery shows it; with no sizes at all, the last link as a fallback). As `photosOf` in
@@ -239,44 +332,20 @@ object VideoSiteInfo {
             val list = ArrayList<PhotoSize>()
             for (j in 0 until cands.length()) {
                 val c = cands.optJSONObject(j) ?: continue
-                val u = if (c.isNull("url")) "" else c.optString("url", "").trim()
-                if (!u.startsWith("https://", ignoreCase = true)) continue
-                list += PhotoSize(u, c.optInt("width", 0).coerceAtLeast(0), c.optInt("height", 0).coerceAtLeast(0))
+                val size = photoSize(c)
+                if (size.url.startsWith("https://", ignoreCase = true)) list += size
             }
             if (list.isEmpty()) continue
-            var best = list.last()
-            for (c in list) {
-                val area = c.w.toLong() * c.h
-                val top = best.w.toLong() * best.h
-                if (area > top || (area == top && area > 0 && photoExtOf(c.url) == "jpg" && photoExtOf(best.url) != "jpg")) best = c
-            }
-            // Renditions of one photo can omit an axis. Compare only a known dimension, never the URL order.
-            val widest = list.maxBy { it.w }
-            val tallest = list.maxBy { it.h }
-            best = when {
-                // With no complete sizes, follow yt-dlp's width then height priority.
-                best.w == 0 || best.h == 0 -> when {
-                    widest.w > 0 -> widest
-                    tallest.h > 0 -> tallest
-                    else -> best
-                }
-                widest.h == 0 && widest.w > best.w -> widest
-                tallest.w == 0 && tallest.h > best.h -> tallest
-                else -> best
-            }
-            // Keep query-only size variants. Only the fragment is absent from an HTTP request.
             val site = r.optString("extractor_key")
-            val smaller = list.filter { c ->
-                site != "Bluesky" && c.url.substringBefore('#') != best.url.substringBefore('#') &&
-                    (!site.startsWith("Instagram", ignoreCase = true) || instagramPreview.matches(c.url)) &&
-                    ((c.w in 1 until best.w && (best.h == 0 || c.h <= best.h)) ||
-                        (c.h in 1 until best.h && (best.w == 0 || c.w <= best.w)))
-            }.sortedBy { it.w }
+            val best = originalOf(list)
+            val resize = if (site.startsWith("Instagram", ignoreCase = true)) instagramResizeOf(best.url) else null
+            val reference = previewReference(best, resize)
+            val smaller = smallerSizes(list, best, site, reference, resize)
             val mediaId = (img.opt("media_id") as? String)?.trim()
-            val preview = smaller.firstOrNull { it.w >= 150 }?.url ?: smaller.lastOrNull()?.url
+            val preview = previewOf(smaller)?.url
                 ?: providerPreview(site, best.url, img.opt("preview") as? String, mediaId)
             // X lists the original alone. Its small rendition is 680 pixels long at most, its medium one 1200. Both are uncut.
-            val whole = wholeOf(best, smaller) ?: if (xOriginal.matches(best.url)) best.url.removeSuffix("orig") + "medium" else preview
+            val whole = wholeOf(reference, smaller)?.url ?: if (xOriginal.matches(best.url)) best.url.removeSuffix("orig") + "medium" else preview
             out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview, mediaId, whole)
         }
         return out.sortedBy { it.position }

@@ -2224,6 +2224,19 @@ object VideoSites {
     internal fun photoTitle(title: String): String =
         title.replace(Regex("^(.+) video (#\\S+)$"), "$1 photo $2").replace(Regex("^Video by "), "Photo by ")
 
+    /** A selected public video cannot vouch for the rest of an Instagram album. */
+    private fun publicAlbum(raw: JSONObject, entries: JSONArray?): Boolean {
+        fun allowsOriginal(item: JSONObject): Boolean =
+            item.isNull("availability") || (item.opt("availability") as? String)?.trim().equals("public", ignoreCase = true)
+        if (!allowsOriginal(raw)) return false
+        if (entries == null) return true
+        for (i in 0 until entries.length()) {
+            val entry = entries.optJSONObject(i) ?: return false
+            if (!allowsOriginal(entry)) return false
+        }
+        return true
+    }
+
     /**
      * Keeps only what the app needs: title, thumbnail, duration, site, live state, the formats' addresses, codecs,
      * sizes and headers, and the subtitle languages (`{language: [ext]}`, no links in the saved answer).
@@ -2270,6 +2283,12 @@ object VideoSites {
         if (images == null && picked != null && entries != null) out.put("playlist_count", entries.length())
         if (images != null) {
             out.put("images", images)
+            // A carousel entry may not repeat the post's extractor, which determines the preview rules.
+            val instagram = raw.optString("extractor_key").startsWith("Instagram", ignoreCase = true)
+            if (instagram) {
+                out.put("extractor_key", raw.getString("extractor_key"))
+                if (publicAlbum(raw, entries)) out.put("maglev_public_album", true)
+            }
             if (raw.optString("extractor_key").startsWith("Pinterest") && !raw.isNull("title")) out.put("title", raw.getString("title"))
             // A post of photos and videos: where each video is, so "All" can save every item in its place.
             if (picked != null && entries != null) {
@@ -2283,8 +2302,9 @@ object VideoSites {
                     val v = JSONObject().put("position", i + 1)
                     if (!savable) v.put("unavailable", true)
                     if (!entry.isNull("id")) v.put("media_id", entry.optString("id"))
-                    val thumb = if (entry.isNull("thumbnail")) "" else entry.optString("thumbnail", "")
-                    if (thumb.startsWith("https://", ignoreCase = true)) v.put("thumbnail", thumb)
+                    val thumb = if (instagram) suppliedThumbnail(entry, VideoSiteInfo::isInstagramPreview)
+                        else (entry.opt("thumbnail") as? String)?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                    if (thumb != null) v.put("thumbnail", thumb)
                     if (d > 0) v.put("duration", d)
                     videos.put(v)
                 }
@@ -2362,7 +2382,11 @@ object VideoSites {
             }
             if (sizes.isEmpty()) return
             // yt-dlp sorts by preference, width, height, id and URL. A tie needn't mean better quality.
-            val image = JSONObject().put("position", position).put("candidates", JSONArray(sizes.takeLast(MAX_IMAGE_SIZES)))
+            val image = JSONObject().put("position", position)
+            val candidates = if (sizes.size > MAX_IMAGE_SIZES && key.startsWith("Instagram", ignoreCase = true)) {
+                VideoSiteInfo.instagramCandidates(sizes, MAX_IMAGE_SIZES)
+            } else sizes.takeLast(MAX_IMAGE_SIZES)
+            image.put("candidates", JSONArray(candidates))
             val id = if (item.isNull("id")) "" else item.optString("id").trim()
             val provider = if (key.startsWith("Pinterest", ignoreCase = true)) "Pinterest" else "Instagram"
             if (id.isNotEmpty()) image.put("media_id", "$provider:$id")
@@ -2562,7 +2586,16 @@ object VideoSites {
      * [link] is the row's own link from [entryLink].
      */
     private fun entryThumbnail(e: JSONObject, id: String, link: String): String? {
-        fun https(u: String?): String? = u?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
+        suppliedThumbnail(e)?.let { return it }
+        val extractor = if (e.isNull("ie_key")) "" else e.optString("ie_key", "")
+        val ytId = VideoHosts.youTubeId(link)
+            ?: id.takeIf { extractor.equals("Youtube", ignoreCase = true) && YOUTUBE_ID.matches(it) }
+        return ytId?.let { "https://i.ytimg.com/vi/$it/mqdefault.jpg" }
+    }
+
+    /** Only this item's own HTTPS thumbnail or list of covers. */
+    private fun suppliedThumbnail(e: JSONObject, allowed: (String) -> Boolean = { true }): String? {
+        fun https(u: String?): String? = u?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) && allowed(it) }
         https(if (e.isNull("thumbnail")) null else e.optString("thumbnail", ""))?.let { return it }
         val list = e.optJSONArray("thumbnails")
         if (list != null) {
@@ -2583,10 +2616,7 @@ object VideoSites {
             }
             (enough ?: under ?: last)?.let { return it }
         }
-        val extractor = if (e.isNull("ie_key")) "" else e.optString("ie_key", "")
-        val ytId = VideoHosts.youTubeId(link)
-            ?: id.takeIf { extractor.equals("Youtube", ignoreCase = true) && YOUTUBE_ID.matches(it) }
-        return ytId?.let { "https://i.ytimg.com/vi/$it/mqdefault.jpg" }
+        return null
     }
 
     /**

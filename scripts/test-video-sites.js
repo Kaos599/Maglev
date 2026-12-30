@@ -909,7 +909,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('grid: no original for a missing thumbnail or a fragment-only change', grid[2].preview === null &&
       DO.postItemTiles([{ ...info.photos[0], preview: info.photos[0].url + '#preview' }])[0].preview === null);
     check('grid: a broken thumbnail cannot open an empty preview', read('app/download-options.tsx').includes('tile.preview === failed'));
-    check('grid: separate preview button and checkbox, Select all', CP.photoCopy.pickAll === 'Select all' && read('app/download-options.tsx').includes('onPress={() => onPreview(tile)}') && read('app/download-options.tsx').includes('onPress={() => onToggle(tile.position, !tile.checked)}'));
+    check('grid: separate preview button and checkbox, Select all', CP.photoCopy.pickAll === 'Select all' && read('app/download-options.tsx').includes('onPress={() => onPreview(original ? { ...tile, preview: original, full: true } : tile)}') && read('app/download-options.tsx').includes('onPress={() => onToggle(tile.position, !tile.checked)}'));
     const six = V.buildVideoSiteInfo({ title: 'Garden', formats: [], images: Array.from({ length: 6 }, (_, i) => ({
       position: i + 1, candidates: [ig(`small${i}.jpg`, 160, 160), ig(`full${i}.jpg`, 1600, 1600)],
     })) });
@@ -1029,6 +1029,45 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('mixed posts: the same video identity reaches both queues', DO.postEntries(clip('clip'), board, 'Garden', true)[0].id === 'video-3@67905ad3cc2dd52b1f5f6a6d2814de0396618b29b4238b9af5207aeb69936e6d' &&
       DO.postPickKey('all', clip('clip')) !== DO.postPickKey('all', clip('other')));
     const igFull = ig('same.jpg', 1080, 1350);
+    const publicPost = { extractor_key: 'Instagram', maglev_public_album: true, images: [1, 2, 3].map(position => ({
+      position, candidates: [ig(position + '.jpg', 1080, 1350)],
+    })) };
+    const publicPhotos = V.photosOf(publicPost);
+    const fullLinks = (changes = {}, access = {}, photos = publicPhotos) => DO.fullPhotoLinks({ ...publicPost, ...changes }, photos,
+      { privateOpen: false, account: false, proxy: false, vpnOnly: false, wifiOnly: false, unmetered: false, active: true, ...access });
+    check('Instagram full photos: one eligible fallback per position, separate from thumbnails',
+      DO.postItemTiles(publicPhotos).every((tile, i) => !tile.preview && fullLinks().get(tile.position) === publicPhotos[i].url));
+    check('Instagram full photos: no private, account, nonpublic, proxy, VPN-only or other provider reads',
+      [{ privateOpen: true }, { account: true }, { proxy: true }, { vpnOnly: true }].every(access => !fullLinks({}, access).size) &&
+      [{ maglev_public_album: undefined }, { maglev_public_album: false }, { extractor_key: 'Pinterest' }, { availability: 'private' }, { maglev_read_with_account: true }].every(raw => !fullLinks(raw).size));
+    const onHost = host => fullLinks({}, {}, [{ ...publicPhotos[0], url: 'https://' + host + '/1.jpg' }]).size;
+    check('Instagram full photos: only HTTPS CDN subdomains without credentials, ports or host confusion',
+      onHost('scontent.xx.fbcdn.net') === 1 &&
+      ['cdninstagram.com', 's.cdninstagram.com.example.org', 'a@x.fbcdn.net', 'localhost', 'x.fbcdn.net:8080',
+        'a.fbcdn.net@localhost', '127.0.0.1', 'a.fbcdn.net\\@example.org'].every(host => !onHost(host)) &&
+      !fullLinks({}, {}, [{ ...publicPhotos[0], url: 'http://s.cdninstagram.com/1.jpg' }]).size);
+    check('Instagram full photos: an inactive route blocks even a confirmed unmetered original',
+      !fullLinks({}, { active: false, unmetered: true }).size &&
+      !fullLinks({}, { active: false, unmetered: true, wifiOnly: true }).size);
+    check('Instagram grid: remount visibility state on column changes and recheck Wi-Fi when active again',
+      /<PostGrid\s+key=\{columns\}/.test(gridSrc) && gridSrc.includes('const focused = useIsFocused()') &&
+      gridSrc.includes("AppState.addEventListener('change'") && gridSrc.includes('focused && foreground && networkOnline') &&
+      gridSrc.includes('if (!fullUrl) setFailedOriginal(null)') && gridSrc.includes('maglevEngine.getNetworkState()'));
+    check('Instagram full photos: Wi-Fi only requires a confirmed unmetered connection',
+      !fullLinks({}, { wifiOnly: true }).size && fullLinks({}, { wifiOnly: true, unmetered: true }).size === 3);
+    check('Instagram grid: visible tiles prefer a thumbnail, fall back automatically and stop after failure',
+      DO.tilePicture(true, 'thumb', 'full', null) === 'thumb' &&
+      DO.tilePicture(true, null, 'full', null) === 'full' &&
+      DO.tilePicture(true, null, 'full', 'full') === null &&
+      DO.tilePicture(true, null, 'renewed', 'full') === 'renewed' &&
+      DO.tilePicture(true, null, undefined, null) === null &&
+      DO.tilePicture(false, null, 'full', null) === null && DO.tilePicture(false, 'thumb', 'full', null) === null);
+    check('Instagram grid: wire the automatic source to the resized image and enlarge independently of selection',
+      gridSrc.includes('tilePicture(visible, uri, original, failedOriginal)') && gridSrc.includes('source={{ uri: picture }}') &&
+      gridSrc.includes('settings.network.wifiOnly') && gridSrc.includes('settings.network.vpnOnly') &&
+      gridSrc.includes('fullLinks.get(item.position)') && gridSrc.includes('settings.network.proxy.enabled') &&
+      gridSrc.includes('setFailedOriginal(picture)') && !gridSrc.includes('photoCopy.loadFull') &&
+      gridSrc.includes('full: true') && gridSrc.includes('photoCopy.loadFailed') && gridSrc.includes('resizeMethod="resize"'));
     const igSmall = { ...igFull, url: igFull.url.replace('stp=x', 'stp=small'), width: 240, height: 300 };
     const igPreview = (...sizes) => V.photosOf({ extractor_key: 'Instagram',
       images: [{position: 1, candidates: [...sizes, igFull]}] })[0];
@@ -1059,6 +1098,30 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       [1080, undefined].every(width => igPreview({ ...igSmall, width }).preview === igSmall.url));
     check('Instagram: skip fragment aliases and keep looking for a distinct preview',
       igPreview({ ...igSmall, width: 160, url: igFull.url + '#small' }, igSmall).preview === igSmall.url);
+    const resized = igFull.url.replace('stp=x', 'stp=dst-jpg_s320x320_e35');
+    check('Instagram: a signed thumbnail with an explicit resize survives missing dimensions in either order',
+      [[{ url: resized }, igFull], [igFull, { url: resized }]].every(pair =>
+        photoOf(...pair).url === igFull.url && photoOf(...pair).preview === resized));
+    const markedOriginal = { ...igFull, url: resized.replace('320x320', '1080x1080') };
+    const mediumResize = { url: resized.replace('320x320', '640x640') };
+    check('Instagram: rank explicit resizes by size when both addresses carry a resize',
+      [[{ url: resized }, mediumResize], [mediumResize, { url: resized }]].every(pair =>
+        photoOf(...pair, markedOriginal).preview === resized && photoOf(...pair, markedOriginal).url === markedOriginal.url));
+    check('Instagram: explicit resizes identify a preview without filling in the chosen download dimensions',
+      [undefined, 1080].every(width => {
+        const chosen = photoOf({ url: resized }, { url: markedOriginal.url, width });
+        return chosen.url === markedOriginal.url && chosen.preview === resized &&
+          chosen.width === (width ?? null) && chosen.height === null;
+      }) && photoOf({ url: markedOriginal.url }, { url: resized }).preview === null);
+    check('Instagram: parsed sizes compete with measured previews and respect the original resize',
+      photoOf({ url: resized }, ig('larger.jpg', 640, 640), igFull).preview === resized &&
+      photoOf(mediumResize, { ...igFull, url: resized }).preview === null);
+    check('Instagram: ignore unrelated, oversized, fragment-only and signature-only resize hints',
+      [resized.replace('same.jpg', 'other.jpg'), resized.replace('320x320', '1440x1440'),
+        igFull.url + '#&stp=dst-jpg_s150x150', resized.replace('stp=', 'other='),
+        resized.replace('?stp=', '?ref=x?stp='),
+        resized.replace('cdninstagram.com', 'cdninstagram.com.example.org')].every(url => igPreview({ url }).preview === null) &&
+        photoOf({ url: resized.replace('oe=1', 'oe=2') }, { ...igFull, url: resized }).preview === null);
     check('Instagram: no guess for a changed signature, missing size or non-provider host',
       [{...igFull, url: igSmall.url}, {url: igSmall.url}, {...igSmall, url:'https://127.0.0.1/image.jpg'}]
         .every(c => igPreview(c).preview === null));
@@ -1413,7 +1476,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       flow.includes('pictureSize(bounds.outWidth, bounds.outHeight, box)') && /private fun showWhole[\s\S]*?tile\.whole\?\.let \{ link ->\s*PreviewCell<Bitmap>\(link/.test(picker) && !picker.includes('identity') &&
       /if \(shape == Shape\.PAGE\) tile\.whole else tile\.preview/.test(picker) && tilesOf.includes('photoPreview(it.url, it.preview)') && tilesOf.includes('photoPreview(it.url, it.whole)'));
     check('kotlin: with no size of the original\'s shape, the longest of the nearest shape is shown, not the list thumbnail',
-      /val near = known\.minByOrNull[^\n]*\?: return null\s*if \(!sameShape\(near, best\)\) \{\s*val cut = known\.filter \{ sameShape\(it, near\) \}\.sortedBy \{ it\.side \}\s*return \(cut\.firstOrNull \{ minOf\(it\.w, it\.h\) >= CUT_WIDTH \} \?: cut\.last\(\)\)\.url/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
+      /val near = nearestShape\(best, smaller\) \?: return null\s*if \(!sameShape\(near, best\)\) \{\s*val cut = smaller\.filter \{ sameShape\(it, near\) \}\.sortedBy \{ it\.side \}\s*return cut\.firstOrNull \{ minOf\(it\.w, it\.h\) >= CUT_WIDTH \} \?: cut\.last\(\)/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
     check('kotlin card: the row of small pictures does not wait for the large ones beside the page in the middle',
       /listOfNotNull\(whole\) \+ pages\.take\(1\) \+ outwards\(small, at\) \+ pages\.drop\(1\)/.test(read(`${KT}share/PostPreviews.kt`)));
     {
