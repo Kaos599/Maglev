@@ -482,7 +482,7 @@ function toolCallsDone(s: TurnState, calls: AssistantToolCall[], truncated: bool
       }
       proposals += 1;
       if (isDestructive) destructive += 1;
-      const cardId = s.config.registry.issue('card', `${s.history.length}:${id}`);
+      const cardId = s.config.registry.issueCard();
       const target = targetOf(call.arguments);
       if (target !== undefined) {
         // A newer card for the same target replaces the older one. The older card leaves pendingCards only when it

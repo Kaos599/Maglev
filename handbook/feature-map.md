@@ -75,6 +75,8 @@ Paths are shortened: `KT/` is `modules/maglev-engine/android/src/main/java/com/m
 | Actions the assistant proposes | `app/(tabs)/assistant.tsx` | `utils/assistant/cardMachine.ts`, `utils/assistant/planMachine.ts`, `utils/assistant/toolRunner.ts` | `CardKind`: `proposed`, `confirming`, `executing`, `done`, `failed`, `expired`, `dismissed`. `PlanKind`: `proposed`, `running`, `done`, `halted`, `expired`, `dismissed`. | none | `test:assistant` (`test-assistant-card`, `test-assistant-plan`, `test-assistant-safety`) |
 | Provider and key setup | `app/settings/assistant.tsx` | `utils/assistant/providerMachine.ts`, `utils/prefs/assistantApp.ts` | `ProviderState.kind`: `noKey`, `editing`, `testing`, `ready`, `invalid`, `awaitingCode`, `exchanging` (`providerMachine.ts`). | none | `test:assistant` (`test-assistant-provider`, `test-assistant-probe`) |
 
+Chat Retry belongs to the latest error row. Provider heartbeats do not extend the reply timeout. A finish reason can still be followed by usage, and the app finishes the reply if the provider leaves the stream open past the timeout. Restoring a chat skips malformed saved rows and expires saved results and open proposals. Each new proposal has its own ID, including proposals made after Retry.
+
 ## App
 
 | Feature | Screens | Main code | States | Model | Checks |
