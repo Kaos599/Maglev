@@ -557,7 +557,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       /peek\.thumbnail && !privatePage && failedThumb/.test(add) && (add.match(/<Image\b/g) || []).length === 1 &&
       choose.includes('const privatePage = privateOpen || privatePageUrl === url;') &&
       /<RowThumb uri=\{privatePage \? null : item\.thumbnail\}/.test(choose) && (choose.match(/<Image\b/g) || []).length === 1 &&
-      /const thumbUri = privateOpen \? null :/.test(options) && /tile=\{privateOpen \? \{ \.\.\.item, preview: null \} : item\}/.test(options) &&
+      /const thumbUri = privateOpen \? null :/.test(options) && /<PostGrid[\s\S]*?privateOpen=\{privateOpen\}/.test(options) && /<PostTile[\s\S]*?privateOpen=\{privateOpen\}/.test(options) &&
+      /const uri = privateOpen \|\| tile\.preview === failed \? null : tile\.preview/.test(options) &&
       /preview\?\.preview && !privateOpen \?/.test(options) && (options.match(/<Image\b/g) || []).length === 3);
 
     // A link pasted while a private view is open gets no session on the first check, and none on the quality sheet after it.

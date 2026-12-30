@@ -111,7 +111,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     playlistSites.includes('acct == null && !read.memoryOnly && !keepsCookies && !read.killing') &&
     playlistSites.includes('read.publishCaptions = captionLinks.stage(read.url, raw)') &&
     /read\.cache\.release\(last = read\.holders\.isEmpty\(\)\)[\s\S]*?if \(write != null\) \{\s*read\.publishCaptions/.test(playlistSites) &&
-    /if \(mode == SIGN_IN_AUTO && pageProxy\(\) == null\) \{\s*val files = captionLinks\.save/.test(playlistSites) &&
+    /if \(requestedMode == SIGN_IN_AUTO && pageProxy\(\) == null\) \{\s*if \(VideoHosts\.youTubeId\(clean\) != null\) \{\s*fetchRecentCaptions[\s\S]*?\} else \{\s*val files = captionLinks\.save/.test(playlistSites) &&
     /captionLinks\.save\(clean, languages, dir\)[\s\S]*?if \(files != null\) return files[\s\S]*?ensureReadReady/.test(playlistSites));
 
   const V = await import('../utils/videoSites.ts');
@@ -904,7 +904,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('grid: no original for a missing thumbnail or a fragment-only change', grid[2].preview === null &&
       DO.postItemTiles([{ ...info.photos[0], preview: info.photos[0].url + '#preview' }])[0].preview === null);
     check('grid: a broken thumbnail cannot open an empty preview', read('app/download-options.tsx').includes('tile.preview === failed'));
-    check('grid: separate preview button and checkbox, Select all', CP.photoCopy.pickAll === 'Select all' && read('app/download-options.tsx').includes('onPreview={() => setPreview(item)}'));
+    check('grid: separate preview button and checkbox, Select all', CP.photoCopy.pickAll === 'Select all' && read('app/download-options.tsx').includes('onPress={() => onPreview(tile)}') && read('app/download-options.tsx').includes('onPress={() => onToggle(tile.position, !tile.checked)}'));
     const six = V.buildVideoSiteInfo({ title: 'Garden', formats: [], images: Array.from({ length: 6 }, (_, i) => ({
       position: i + 1, candidates: [ig(`small${i}.jpg`, 160, 160), ig(`full${i}.jpg`, 1600, 1600)],
     })) });
@@ -1684,7 +1684,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('long-press on a YouTube video offers Download this video for the page, no dead-end note', ytMenu.note === null && ytMenu.items[0]?.id === 'download-page-video' && ytMenu.items[0]?.url === ytHit.pageUrl);
   const otherMenu = mh.buildMediaMenu({ ...ytHit, pageUrl: 'https://example.com/v' });
   check('other blob videos offer Found without an unsupported warning', otherMenu.note === null && otherMenu.items.some(i => i.id === 'show-found') && !otherMenu.items.some((i) => i.id === 'download-page-video'));
-  check('browser sends the page to the add sheet', /onDownloadPage=\{\(u\) => router\.push\(\{ pathname: '\/add-download', params: \{ url: u, foundOn: page\?\.url \?\? '', \.\.\.privateParam\(page\?\.private\) \} \}\)\}/.test(read('app/browser.tsx')));
+  check('browser sends the page to the add sheet', /onDownloadPage=\{\(u\) => afterDownloadSheet\(\(\) => router\.push\(\{ pathname: '\/add-download', params: \{ url: u, foundOn: page\?\.url \?\? '', \.\.\.privateParam\(page\?\.private\) \} \}\)\)\}/.test(read('app/browser.tsx')));
   {
     const br = read('app/browser.tsx');
     check('browser warms one video page\'s read after 2 s, plain, capped per site, and leaves with the page',
@@ -2837,7 +2837,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('queue retry: the plain retry starts with the queue\'s own quality, folder, sign-in mode and site', /quality: queue\.quality \?\?/.test(queueView) && queueView.includes('queue.folder') && queueView.includes("queue.signIn ?? 'auto'") && queueView.includes('usedSite: queue.usedSite'));
   check('queue retry: the queue screen offers Try these with my account and Stop using my account through the bridge', queueView.includes('videoQueueRetryWithAccount(id)') && queueView.includes('videoQueueStopAccount(id)') && queueView.includes('signInCopy.queueTryWithAccount') && queueView.includes('listStoppedLine(queue)'));
   check('queue retry: the queue list sends quality, signIn and folder', /"quality" to q\.optString\("quality"/.test(read(`${ktDir}videosites/PlaylistQueue.kt`)) && /"folder" to/.test(read(`${ktDir}videosites/PlaylistQueue.kt`)));
-  check('queue screen: a failed read is asked again before the list is called gone', /if \(!res\.ok\) \{[\s\S]*?READ_RETRIES[\s\S]*?setTimeout/.test(queueView));
+  check('queue screen: a failed read is asked again before the list is called gone', /if \(!res\?\.ok\) \{[\s\S]*?READ_RETRIES[\s\S]*?setTimeout/.test(queueView));
   check('launch: /choose-videos waits for the engine like the other launch targets', /ENGINE_FIRST_ROUTE = [^\n]*choose-videos/.test(read('app/_layout.tsx')));
   check('queue screen: with large text on a narrow phone, Try again sits under the video instead of squeezing its title', /canRetryOne && !narrow && styles\.resultRowInline/.test(queueView) && /narrow \? undefined : styles\.resultText/.test(queueView));
   check('picker: a screen reader hears a video\'s length, or that it is unavailable, on its checkbox', /accessibilityLabel=\{[^\n]*item\.unavailable \? C\.unavailable : dur/.test(chooseScreen));

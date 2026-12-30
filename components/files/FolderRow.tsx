@@ -146,7 +146,7 @@ const makeStyles = (c: ThemeColors) =>
       marginBottom: spacing.sm,
       paddingLeft: spacing.xs,
     },
-    cardSkipped: { backgroundColor: 'transparent', borderStyle: 'dashed', opacity: 0.6 },
+    cardSkipped: { backgroundColor: 'transparent', borderStyle: 'dashed' },
     cardSelected: { borderColor: c.accent },
     row: { flexDirection: 'row', alignItems: 'center', minHeight: 56 },
     press: {

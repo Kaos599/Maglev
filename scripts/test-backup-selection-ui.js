@@ -28,7 +28,7 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
   let focusSetup, focusCleanup;
   const listeners = new Set();
   let poll;
-  const calls = { exports: [], restores: [], picks: 0, starts: [] };
+  const calls = { exports: [], restores: [], picks: 0, starts: [], haptics: [] };
   let startResult = { started: 0, torrentsNotStarted: 0, pending: emptyPending, queuesMissing: 0 };
   let saveResult = { cancelled: true }, pickResult = { cancelled: true }, applyResult = {
     settingsApplied: true, prefsApplied: [format.PREF_KEYS.bookmarks],
@@ -83,6 +83,7 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
     '../../components/settings/SettingsParts': { Caption: 'Caption', Card: 'Card', SettingsPage: 'SettingsPage' },
     '../../components/settings/settingsFocus': { FocusAnchor: 'FocusAnchor', rowKey: (x) => `row:${x.toLowerCase()}` },
     '../../constants/copy': { backupCopy: copy },
+    '../../constants/haptics': { haptic: (verb) => calls.haptics.push(verb) },
     '../../modules/maglev-engine/src/sortFolders': { DEFAULT_SORT_FOLDERS: {} },
     '../../utils/feeds': { relativeTime: () => 'now' },
     '../../utils/backup/io': {
@@ -875,6 +876,7 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
   s.change(copy.parts.history, true);
   await s.press(s.button(copy.restoreAction));
   assert(s.find('Banner', (p) => p.title === copy.settingsConfirm.title), 'settings require confirmation');
+  assert.deepEqual(s.calls.haptics, ['warn'], 'settings replacement warns before confirmation');
   const staleConfirm = s.button(copy.settingsConfirm.action).props.onPress;
   s.change(copy.parts.history, false);
   assert(!s.find('Banner', (p) => p.title === copy.settingsConfirm.title), 'changing selection clears confirmation');

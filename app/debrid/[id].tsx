@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, FlatList, Linking, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, FlatList, Linking, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { maglevEngine, type DebridJob, type DebridJobFile, type DownloadSnapshot } from 'maglev-engine';
@@ -83,6 +83,8 @@ export default function DebridScreen() {
   const [addingTo, setAddingTo] = useState<string | null>(null);
   const remaining = useMemo(() => (job ? remainingDebridFiles(job) : []), [job]);
   const adding = addingTo === job?.id && remaining.length > 0;
+  const { height, fontScale } = useWindowDimensions();
+  const shortScreen = height < 330 * Math.max(1, fontScale);
   const choosing = job?.phase === 'choose' || adding;
   const choices = useMemo(() => adding ? remaining : job?.files.map((f, index) => ({ ...f, index })), [adding, remaining, job]);
   const treeFiles = useMemo<TreeFile[]>(() => (choices ?? []).map((f) => ({ index: f.index, path: f.path, length: f.size ?? 0 })), [choices]);
@@ -224,7 +226,7 @@ export default function DebridScreen() {
   // A finished one-file job reads like the other pages: Open, then Share | Open folder side by side. Several files:
   // Open folder is the main button.
   const doneOne = job.phase === 'done' && row.children.length === 1 && row.children[0].state === 'finished' && !row.children[0].fileMissing;
-  const buttons = all.filter((a) => a.kind !== 'remove' && a.kind !== 'chooseFiles' && a.kind !== 'pause' && a.kind !== 'resume' && !(doneOne && a.kind === 'share'));
+  const buttons = all.filter((a) => a.kind !== 'remove' && a.kind !== 'chooseFiles' && (!choosing || shortScreen || a.kind !== 'downloadAll') && a.kind !== 'pause' && a.kind !== 'resume' && !(doneOne && a.kind === 'share'));
   const headerAction = all.find((a) => a.kind === 'pause' || a.kind === 'resume') ?? null;
   const archiveLine = job.phase === 'done' ? debridArchiveLine(job) : null;
   const childById = new Map<string, DownloadSnapshot>(row.children.map((d) => [d.id, d]));
@@ -241,6 +243,17 @@ export default function DebridScreen() {
       <IconButton icon="more" accessibilityLabel="More options" pressableRef={moreRef} onPress={() => setMoreOpen(true)} />
     </>
   );
+
+  const startSelection = choosing && job.files.length > 0 ? (
+    <Button
+      label={job.phase === 'choose' && picked.size === listed.length ? debridActionLabel('downloadAll', svc) : copy.chooseStart(picked.size, formatBytes(pickedBytes))}
+      size="lg"
+      fullWidth
+      loading={busy}
+      disabled={picked.size === 0}
+      onPress={() => void startChosen()}
+    />
+  ) : null;
 
   return (
     <Screen onBack={goBack} actions={headerActions} testID="debrid-page">
@@ -294,18 +307,7 @@ export default function DebridScreen() {
             <Text style={styles.hint}>{copy.noFiles}</Text>
           )
         }
-        ListFooterComponent={
-          choosing && job.files.length > 0 ? (
-            <Button
-              label={copy.chooseStart(picked.size, formatBytes(pickedBytes))}
-              size="lg"
-              fullWidth
-              loading={busy}
-              disabled={picked.size === 0}
-              onPress={() => void startChosen()}
-            />
-          ) : undefined
-        }
+        ListFooterComponent={shortScreen ? startSelection ?? undefined : undefined}
         ListHeaderComponent={
           <View>
             <View style={styles.nameRow}>
@@ -383,6 +385,8 @@ export default function DebridScreen() {
         }
       />
 
+      {!shortScreen && startSelection ? <View style={styles.selectionFooter}>{startSelection}</View> : null}
+
       <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title={job.name || 'Torrent'} returnFocusRef={moreRef}>
         {job.phase === 'done' || job.retainedSelection ? (
           <ListRow title={copy.manageCopy(svc)} icon="cloud" onPress={() => {
@@ -444,6 +448,7 @@ const makeStyles = (c: ThemeColors) =>
     nameRow: { paddingTop: spacing.xs, marginBottom: spacing.md, gap: spacing.xs },
     viaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
     via: { ...type.body, fontSize: type.size.md, color: c.textMuted },
+    selectionFooter: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border, backgroundColor: c.bg },
     stack: { gap: spacing.sm },
     fileGap: { marginBottom: spacing.sm },
     hint: { ...type.body, fontSize: type.size.md, color: c.textMuted },

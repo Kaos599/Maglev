@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
+import { perTheme } from "../constants/perTheme";
 import { useTheme } from "../context/ThemeContext";
 import type { TransferTelemetry } from "../context/EngineContext";
 import { ThemeColors, alpha, isFinishTransition, motion, radius, spacing, touch, type } from "../constants/theme";
@@ -126,7 +127,7 @@ function TransferCardImpl({
   const { colors } = useTheme();
   const { settings } = useSettings();
   const rootName = rootFolderLeaf(settings.downloadFolder?.displayName ?? friendlySavePath(t.outputFolder ?? ''));
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const styles = makeStyles(colors);
   const m = useMotion();
   // The time left only changes label when it moves more than 10% or crosses a step.
   // Keyed by id: FlashList recycles cards, and the hysteresis must not carry one torrent's label to another.
@@ -399,7 +400,7 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
 
 export const TransferCard = memo(TransferCardImpl, sameCard);
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: {
       minHeight: CARD_HEIGHT,
@@ -444,4 +445,4 @@ const makeStyles = (c: ThemeColors) =>
       gap: spacing.sm,
     },
     name: { ...type.mono, fontSize: type.size.md, lineHeight: NAME_LINE, color: c.text, flex: 1 },
-  });
+  }));

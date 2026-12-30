@@ -51,20 +51,20 @@ interface View_ {
 function useStatsSlice(sr: SliceRange): { slice: Slice | null; failed: boolean; live: LiveCounts; now: number } {
   const [slice, setSlice] = useState<Slice | null>(null);
   // Today's bytes and seconds the recorder has counted but not written yet, so today moves while a download runs.
-  const [live, setLive] = useState<LiveCounts>(getLiveCounts);
+  const [live, setLive] = useState<LiveCounts>(() => liveThrough(sr, getLiveCounts()));
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     let alive = true;
     let unsub: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    setLive(keepLive(getLiveCounts()));
+    setLive(keepLive(liveThrough(sr, getLiveCounts())));
     let liveTimer: ReturnType<typeof setTimeout> | undefined;
     const unsubLive = subscribeLive(() => {
       if (liveTimer) return;
       liveTimer = setTimeout(() => {
         liveTimer = undefined;
-        if (alive) setLive(keepLive(getLiveCounts()));
+        if (alive) setLive(keepLive(liveThrough(sr, getLiveCounts())));
       }, 500);
     });
     getStatsStore()
@@ -101,7 +101,19 @@ function useStatsSlice(sr: SliceRange): { slice: Slice | null; failed: boolean; 
 }
 
 /** The same counts keep their object, so a second with nothing new to show draws nothing. */
-const keepLive = (next: LiveCounts) => (prev: LiveCounts) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+const keepLive = (next: LiveCounts) => (prev: LiveCounts) => {
+  if (JSON.stringify(prev.days) !== JSON.stringify(next.days)) return next;
+  return prev.running === next.running ? prev : { days: prev.days, running: next.running };
+};
+
+/** A past range and its comparison only need pending counts through the range's last day. */
+function liveThrough(range: SliceRange, live: LiveCounts): LiveCounts {
+  if (range.kind === 'all' || range.end >= dayNumber(dayKey(Date.now()))) return live;
+  return {
+    days: Object.fromEntries(Object.entries(live.days).filter(([day]) => dayNumber(day) <= range.end)),
+    running: false,
+  };
+}
 
 const isSection = (v: unknown): v is SectionKey => typeof v === 'string' && (SECTION_KEYS as readonly string[]).includes(v);
 
@@ -146,12 +158,13 @@ function StatsBody() {
     router.setParams({ sheet: undefined });
   }, [params.sheet, router]);
 
-  const sr: SliceRange = shown.range ? asSliceRange(shown.range) : allRange(today0);
+  const sr = useMemo(() => shown.range ? asSliceRange(shown.range) : allRange(today0), [shown.range, today0]);
   const { slice: loaded, failed, live, now } = useStatsSlice(sr);
   useStartCountUp(loaded != null || failed);
   const today = useMemo(() => dayNumber(dayKey(now)), [now]);
-  const slice = loaded ?? emptySlice(sr);
-  const cards = useMemo(() => cardsOf(slice, { today, live }), [slice, today, live]);
+  const slice = useMemo(() => loaded ?? emptySlice(sr), [loaded, sr]);
+  const liveDays = live.days;
+  const cards = useMemo(() => cardsOf(slice, { today, live: { days: liveDays, running: false } }), [slice, today, liveDays]);
   const firstDay = slice.firstDay;
   const offer = useTicketOffer(slice.dailyAll, now);
   // A deep link may ask for the sheet before the year's days are in. Once they are and there is nothing to share, drop the

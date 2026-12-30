@@ -19,7 +19,7 @@ pub mod plan;
 pub use plan::StreamProbe;
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -190,14 +190,14 @@ pub struct ByteBudget {
     most: u64,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Default)]
 struct BudgetSeg {
     /// Its size as far as it is known (a byte range, the reply's `Content-Length`, or how much of it there was).
     size: Option<u64>,
     /// What it took; 0 until its body may be read.
     held: u64,
     /// The bytes of its body that have come in so far.
-    got: u64,
+    got: Option<Arc<AtomicU64>>,
     /// Its request is open, and there was no room for its body or for more of it.
     waits: bool,
 }
@@ -276,19 +276,22 @@ impl ByteBudget {
         }
     }
 
-    /// `bytes` more of segment `seq`'s body have come in.
-    pub fn came(&self, seq: usize, bytes: u64) {
-        self.change(seq, |s| s.got += bytes);
+    /// Counts bytes for the current request. A retry opens a fresh counter.
+    pub(super) fn progress(&self, seq: usize) -> Option<Arc<AtomicU64>> {
+        // A retry can reclaim its reserved place before another open. Allocate only when the body starts.
+        let mut all = self.memory.inner.lock();
+        let seg = all.streams.get_mut(&self.id)?.get_mut(&seq)?;
+        Some(seg.got.get_or_insert_with(Default::default).clone())
     }
 
     /// How much of segment `seq`'s body has come in, 0 before its request.
     pub fn got(&self, seq: usize) -> u64 {
-        self.read(seq).map_or(0, |s| s.got)
+        self.read(seq, |s| s.got.as_ref().map_or(0, |got| got.load(Ordering::Relaxed))).unwrap_or(0)
     }
 
     /// Segment `seq` only waits for room: its request is open, and nothing is read before earlier segments are written.
     pub fn waits(&self, seq: usize) -> bool {
-        self.read(seq).is_some_and(|s| s.waits)
+        self.read(seq, |s| s.waits).unwrap_or(false)
     }
 
     /// Segment `seq` was refused, or its request ended without all of it: its bytes are free, and it is asked for again
@@ -312,8 +315,8 @@ impl ByteBudget {
         self.memory.inner.lock().streams.get(&self.id).map_or(0, |segs| segs.values().map(|s| s.held).sum())
     }
 
-    fn read(&self, seq: usize) -> Option<BudgetSeg> {
-        self.memory.inner.lock().streams.get(&self.id)?.get(&seq).copied()
+    fn read<T>(&self, seq: usize, f: impl FnOnce(&BudgetSeg) -> T) -> Option<T> {
+        self.memory.inner.lock().streams.get(&self.id)?.get(&seq).map(f)
     }
 
     fn change(&self, seq: usize, f: impl FnOnce(&mut BudgetSeg)) {
@@ -1144,10 +1147,34 @@ mod tests {
         b.release(0);
         // A body that broke gives its bytes back, and what is known of its size stays.
         assert!(b.try_take(1, 8 * MIB));
-        b.came(1, 5);
+        b.progress(1).unwrap().store(5, Ordering::Relaxed);
+        assert_eq!(b.got(1), 5);
         b.ask_again(1);
         assert_eq!((b.held(), b.got(1)), (8 * MIB, 0));
         assert!(!b.try_take(3, 8 * MIB));
+    }
+
+    #[test]
+    fn stale_progress_does_not_count_for_a_retry_or_reopened_segment() {
+        let budget = ByteBudget::new(16 * MIB);
+        budget.open(0, None);
+        let first = budget.progress(0).unwrap();
+        first.store(7, Ordering::Relaxed);
+        assert_eq!(budget.got(0), 7);
+
+        budget.ask_again(0);
+        first.store(20, Ordering::Relaxed);
+        assert_eq!(budget.got(0), 0);
+        budget.open(0, None);
+        let retry = budget.progress(0).unwrap();
+        retry.store(3, Ordering::Relaxed);
+        first.store(40, Ordering::Relaxed);
+        assert_eq!(budget.got(0), 3);
+
+        budget.release(0);
+        budget.open(0, None);
+        retry.store(50, Ordering::Relaxed);
+        assert_eq!(budget.got(0), 0);
     }
 
     // Three streams on a phone that is low on memory: with a memory for each they held three times 96 MiB.

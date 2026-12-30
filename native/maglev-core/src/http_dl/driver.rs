@@ -2230,7 +2230,7 @@ impl Downloads {
 
 // ---- probe request ------------------------------------------------------------------------------------------------
 
-/// `GET` with `Range: bytes=0-0`. Only the start of a web page is read, to name a check; dropping the response closes
+/// `GET` with `Range: bytes=0-0`. A bounded prefix identifies a check or a mislabeled playlist; dropping the response closes
 /// the connection.
 async fn probe_request(
     client: &Client,
@@ -2241,9 +2241,15 @@ async fn probe_request(
     probe_with_body(client, url, auth, hdrs, false).await.map(|(reply, _)| reply)
 }
 
-/// Only a full, untouched 200 can replace a fresh single-stream GET.
+/// Only a full 200 can replace a fresh single-stream GET. Keep its original
+/// length because reading a manifest prefix changes the remaining size hint.
 /// Keep this local to the probe task until admission has been decided.
-type ProbeBody = Option<Box<reqwest::Response>>;
+struct WholeProbe {
+    response: reqwest::Response,
+    original_length: Option<u64>,
+}
+
+type ProbeBody = Option<Box<WholeProbe>>;
 
 async fn probe_with_body(
     client: &Client,
@@ -2265,6 +2271,10 @@ async fn probe_with_body(
     let mut headers = read_headers(resp.headers());
     let final_url = resp.url().to_string();
     session::mark_check(&mut resp, status, &mut headers).await;
+    let original_length = resp.content_length();
+    if session::probe_manifest(&mut resp, &headers).await {
+        return Err(ProbeFail::Playlist);
+    }
     match classify_probe(status, &headers, &final_url) {
         ProbeVerdict::Ok(info) => {
             let name = with_type_extension(
@@ -2277,7 +2287,7 @@ async fn probe_with_body(
                 && !resp.headers().contains_key(reqwest::header::CONTENT_RANGE)
                 && !resp.headers().contains_key(reqwest::header::CONTENT_ENCODING)
                 && !headers.content_type.as_deref().unwrap_or_default().to_ascii_lowercase().starts_with("multipart/"))
-                .then(|| Box::new(resp));
+                .then(|| Box::new(WholeProbe { response: resp, original_length }));
             let reply = ProbeReply {
                 info, ranges_ok, name, target: target_key(&final_url),
                 final_url: display_url(&final_url), content_type: headers.content_type,

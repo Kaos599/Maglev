@@ -20,6 +20,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CosmeticBridgeTest {
+    @Test fun worldRepliesReuseImmutableVariantsWithinTheExistingCacheBudget() {
+        val cache = CosmeticCache(8, 2048)
+        val address = "https://example.com/page"
+        val json = """{"css":[".ad"],"generichide":false,"exceptions":[".keep"],"script":"noop"}"""
+        val answer = UrlAnswer(json, stylesGiven = true, notYet = false, worldKey = 1L to address)
+        val normal = CosmeticBridge.worldInit(answer, startScript = true, borrowed = false, cache)
+        assertSame(normal, CosmeticBridge.worldInit(answer, startScript = true, borrowed = false, cache))
+        assertEquals("""[".keep"]""", normal.exceptions)
+        assertFalse(JSONObject(normal.json).has("css"))
+        assertFalse(JSONObject(normal.json).has("exceptionKey"))
+        val borrowed = CosmeticBridge.worldInit(answer, startScript = true, borrowed = true, cache)
+        assertTrue(JSONObject(borrowed.json).has("css"))
+        assertEquals(normal.length + borrowed.length, cache.chars())
+        val updated = UrlAnswer(json, stylesGiven = true, notYet = false, worldKey = 2L to address)
+        assertFalse(normal === CosmeticBridge.worldInit(updated, startScript = true, borrowed = false, cache))
+        assertEquals(1, cache.size())
+    }
+
+    @Test fun worldIdEnvelopePreservesEscapedSelectorBodiesAndEmptyReplies() {
+        val body = JSONObject().put("selectors", JSONArray().put("[title=\"test\"]")).toString()
+        val reply = JSONObject(CosmeticBridge.worldIdsReply(body, 17))
+        assertEquals("ids", reply.getString("t"))
+        assertEquals(17, reply.getInt("n"))
+        assertEquals("[title=\"test\"]", reply.getJSONArray("selectors").getString(0))
+        assertEquals(2, JSONObject(CosmeticBridge.worldIdsReply(CosmeticBridge.EMPTY, 0)).length())
+        assertTrue(JSONObject(CosmeticBridge.worldIdsReply(CosmeticBridge.ASK_AGAIN, 0)).getBoolean("again"))
+    }
+
     @Test
     fun worldExceptionsAreBoundedAndStayWithTheirWebView() {
         val cache = WorldExceptions()
@@ -255,6 +283,26 @@ class CosmeticBridgeTest {
         val flood = Array(CosmeticBridge.MAX_SCRIPT_CALLS + 6) { "removeClass" }
         val cut = JSONObject(bridge.shape(JSONObject().put("script_calls", calls(*flood)), asker))
         assertEquals(CosmeticBridge.MAX_SCRIPT_CALLS, cut.getJSONArray("script_calls").length())
+    }
+
+    @Test fun cosmeticCacheKeyPreservesEncodedPathBoundaries() {
+        val bridge = CosmeticBridge(page = { error("unexpected page lookup") })
+        val escaped = bridge.keyOf("https", "shop.example", "/a%2Fb")
+        val nested = bridge.keyOf("https", "shop.example", "/a/b")
+        assertEquals("https://shop.example/a%2Fb", escaped)
+        assertEquals("https://shop.example/a/b", nested)
+    }
+
+    @Test fun combinedSizeCapKeepsCompleteCssAndExceptionsWhenOnlyTheScriptOverflows() {
+        val page = BridgePage("shop.example", "https", privatePage = false) { true }
+        val bridge = CosmeticBridge(page = { page })
+        val selectors = JSONArray().put("x".repeat(CosmeticBridge.MAX_REPLY_CHARS - 200))
+        val exceptions = JSONArray().put(".allowed")
+        val raw = JSONObject().put("hide", selectors).put("exceptions", exceptions).put("script", "s".repeat(500))
+        val reply = JSONObject(bridge.shape(raw, page))
+        assertEquals(selectors.toString(), reply.getJSONArray("css").toString())
+        assertEquals(exceptions.toString(), reply.getJSONArray("exceptions").toString())
+        assertFalse(reply.has("script"))
     }
 
     @Test fun shapedCallsKeepEscapedDataAndRespectReplyLimit() {

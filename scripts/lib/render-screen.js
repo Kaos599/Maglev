@@ -252,10 +252,10 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
   const fake = {
     engineStatus: { kind: 'ready' }, defaultStoragePath: '/storage/emulated/0/Download/Maglev', restartRequired: false, configWarning: null, isNativeMode: () => true,
     start: async () => ({ kind: 'ready' }), getPermissionStatus: async () => null, getStorageStatus: async () => null,
-    listTorrents: async () => ({ ok: true, torrents: rows.torrents, downloads: rows.downloads, debridJobs: [] }),
+    listTorrents: async () => ({ ok: true, torrents: rows.torrents, downloads: rows.downloads, debridJobs: rows.debridJobs }),
     ...engine,
   };
-  const rows = { torrents: [], downloads: [] };
+  const rows = { torrents: [], downloads: [], debridJobs: [] };
   const calls = [];
   const maglevEngine = new Proxy(fake, {
     get(t, k) {
@@ -329,7 +329,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
     async tick(next) {
       Object.assign(rows, next);
       await act(async () => {
-        heard.onTelemetry?.forEach((fn) => fn({ torrents: rows.torrents, downloads: rows.downloads, debridJobs: [] }));
+        heard.onTelemetry?.forEach((fn) => fn({ torrents: rows.torrents, downloads: rows.downloads, debridJobs: rows.debridJobs }));
       });
     },
     /** The router brings the screen to the front, or puts another one over it. */

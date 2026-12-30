@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
 import { useLeaveScreen } from '../utils/useLeaveScreen';
@@ -10,11 +10,13 @@ import { useEngineActions, useEngineFact, useEngineState, type EngineTelemetryVa
 import { useSettings } from '../context/SettingsContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
-import { audioCopy, empty, mobileDataLine, notices, photoCopy, queueCopy, videoReadErrorTitle } from '../constants/copy';
+import { perTheme } from '../constants/perTheme';
+import { audioCopy, downloadOptionsNotice, empty, mobileDataLine, notices, photoCopy, queueCopy, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
-import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
+import { ArrivalSlide, useArrivalClock } from '../components/ui/ArrivalSlide';
 import { Banner, Button, ButtonPair, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, SegmentedControl, SelectionRow, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
 import { PixelIcon } from '../components/PixelIcon';
+import { MIN_PINNED_HEIGHT } from '../components/ui/Screen';
 import { useKeyboardInset } from '../components/assistant/useKeyboardInset';
 import { noteStarted, visitOf } from '../components/browser/foundButtonMarks';
 import { ChipGroup } from '../components/settings/SettingsParts';
@@ -143,6 +145,10 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const { colors } = useTheme();
   // Edge-to-edge Android does not resize for the keyboard, so lift the list and the Download button by what it covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
+  const { height, fontScale } = useWindowDimensions();
+  const pinActions = height - kbInset >= MIN_PINNED_HEIGHT;
+  const stackExt = fontScale >= 1.295;
+
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { onMeteredNetwork } = useEngineState();
@@ -177,13 +183,13 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const requestedPost = useRef('');
   const quietChoice = useRef<ReturnType<typeof optionSoundIdentity>>(null);
   const requestedTrack = useRef<ReturnType<typeof optionSoundIdentity>>(null);
-  const [visibleItems, setVisibleItems] = useState<Set<number>>(() => new Set());
-  const showItems = useCallback(({ viewableItems }: { viewableItems: { item: PostItemTile }[] }) => {
-    setVisibleItems(new Set(viewableItems.map(({ item }) => item.position)));
-  }, []);
   const [preview, setPreview] = useState<PostItemTile | null>(null);
   const [reviewSingle, setReviewSingle] = useState(false);
   const [itemOff, setItemOff] = useState<number[]>([]);
+  const togglePostTile = useCallback((position: number, next: boolean) => {
+    setItemOff((off) => (next ? off.filter((x) => x !== position) : [...off, position]));
+  }, []);
+
   // The switch was tapped on this screen: until then a post with photos and videos stays on All, whatever Save as says.
   const [modeTouched, setModeTouched] = useState(false);
   const modeRef = useRef({ mode, touched: modeTouched, pickKey, visible: null as ReturnType<typeof optionSoundIdentity> });
@@ -269,7 +275,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   // Two tiles a row, or one when large text leaves too little room for two.
   const narrow = useNarrowText();
   // The tiles slide in as the list arrives, like the files of a torrent.
-  const itemsArriving = useArrival(itemMode);
+  const itemsArriving = useArrivalClock(itemMode);
   // The preview grid's tiles, kept while nothing they show changes: typing a file name does not rebuild them.
   const itemTiles = useMemo(() => postItemTiles(photos, activeMode === 'all' ? videoItems : [], itemOff), [photos, videoItems, itemOff, activeMode]);
   // Explicitly switching to Photo picks the sole image unless a refreshed set needs review.
@@ -746,7 +752,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
     if (activeMode === 'video' && tier && !selectedTier) {
       setTier(null);
       setAddStopped(false);
-      setAddError(`${C.qualityChanged} Tap Download or Add to queue again to confirm.`);
+      setAddError(`${C.qualityChanged} ${downloadOptionsNotice.confirmAgain}`);
       return;
     }
     addingRef.current = true;
@@ -881,7 +887,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       const notice = rateChanged || (qualityChanged && asked?.key === sound?.key) || (sound && asked && !sound.label && !asked.label)
         ? C.qualityChanged
         : sound?.label ? `The sound track is now ${sound.label}.` : "We couldn't confirm the sound track.";
-      setAddError(`${notice} Tap Download or Add to queue again to confirm.`);
+      setAddError(`${notice} ${downloadOptionsNotice.confirmAgain}`);
       return;
     }
     if (!picked && !itemMode) return;
@@ -1032,7 +1038,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
         actionBeside
       />
     ) : (
-      <Banner tone="danger" title={addError} />
+      <Banner tone="danger" title={downloadOptionsNotice.title} body={addError} />
     )
   ) : null;
 
@@ -1126,68 +1132,52 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
           multiline
           minLines={1}
           // Only the extension: the numbered names are explained under the field, and a longer suffix got cut off beside a wrapped name.
-          trailing={<Text style={styles.ext}>{dotExt(firstExt)}</Text>}
+          trailing={stackExt ? undefined : <Text style={styles.ext}>{dotExt(firstExt)}</Text>}
           error={nameError ?? undefined}
           accessibilityLabel="File name"
         />
+        {stackExt ? <Text style={styles.meta}>{`File extension: ${dotExt(firstExt)}`}</Text> : null}
         {single ? null : <Text style={styles.meta}>{all ? photoCopy.itemNamesHint : photoCopy.namesHint(firstExt)}</Text>}
         {all ? <Text style={styles.meta}>{photoCopy.allOneByOne(allQueueQuality(videoPrefs.streamQuality))}</Text> : null}
         {destBlock}
         {addErrorBlock}
       </View>
     );
+    const actions = (
+      <View style={styles.footer}>
+        <Text style={styles.footerSize} accessibilityLiveRegion="polite">{summary}</Text>
+        <ButtonPair>
+          <Button
+            label={C.download}
+            size="lg"
+            fullWidth
+            loading={adding || startAfterRead}
+            disabled={adding || nameProblem !== null || itemCount === 0 || save.blocked}
+            onPress={() => void download()}
+          />
+          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
+      </View>
+    );
     return (
       <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
         <View ref={kbRef} style={[styles.fill, { paddingBottom: kbInset }]}>
-          <FlatList
-            key={`items-${columns}`}
-            data={single ? [] : tiles}
-            keyExtractor={(t) => `${t.kind}-${t.position}`}
-            numColumns={columns}
-            columnWrapperStyle={columns > 1 ? styles.gridRow : undefined}
-            contentContainerStyle={styles.gridContent}
-            ListHeaderComponent={listHeader}
-            ListFooterComponent={listFooter}
-            extraData={adding}
-            keyboardShouldPersistTaps="handled"
-            // FlatList prepares rows ahead of the viewport. Only visible rows request images.
-            onViewableItemsChanged={showItems}
-            viewabilityConfig={{ itemVisiblePercentThreshold: 1 }}
-            initialNumToRender={4}
-            maxToRenderPerBatch={4}
-            windowSize={5}
-            renderItem={({ item, index }) => (
-              <View style={[styles.tileCell, columns > 1 && styles.tileCellHalf]}>
-                <ArrivalSlide index={itemsArriving ? index : undefined}>
-                  <PostTile
-                    tile={privateOpen ? { ...item, preview: null } : item}
-                    visible={visibleItems.has(item.position)}
-                    onPreview={() => setPreview(item)}
-                    disabled={adding}
-                    onToggle={(next) => setItemOff((off) => (next ? off.filter((x) => x !== item.position) : [...off, item.position]))}
-                  />
-                </ArrivalSlide>
-              </View>
-            )}
+          <PostGrid
+            columns={columns}
+            tiles={single ? EMPTY_POST_TILES : tiles}
+            header={listHeader}
+            footer={pinActions ? listFooter : <>{listFooter}{actions}</>}
+            disabled={adding}
+            privateOpen={privateOpen}
+            arriving={itemsArriving}
+            onPreview={setPreview}
+            onToggle={togglePostTile}
           />
 
           <Sheet visible={!!preview} title={preview?.name ?? ''} onClose={() => setPreview(null)}>
             {preview?.preview && !privateOpen ? <Image source={{ uri: preview.preview }} style={styles.enlarged} resizeMode="contain" accessible={false} /> : null}
           </Sheet>
-          <View style={styles.footer}>
-            <Text style={styles.footerSize} accessibilityLiveRegion="polite">{summary}</Text>
-            <ButtonPair>
-              <Button
-                label={C.download}
-                size="lg"
-                fullWidth
-                loading={adding || startAfterRead}
-                disabled={adding || nameProblem !== null || itemCount === 0 || save.blocked}
-                onPress={() => void download()}
-              />
-              <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
-            </ButtonPair>
-          </View>
+          {pinActions ? actions : null}
         </View>
       </Screen>
     );
@@ -1223,6 +1213,20 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   });
   const meta = [siteName, info.durationSec ? clockText(info.durationSec) : null].filter(Boolean).join(' · ');
   const blocked = adding || doesntFit || nameProblem !== null || needsLanguage || save.blocked;
+  const actions = (
+      <View style={styles.footer}>
+        <Text style={styles.footerSize} accessibilityLiveRegion="polite">{!audioMode && picked.audio ? summary : `${C.youllGet} ${summary}`}</Text>
+        {/* A batch of photos or a whole post goes through the playlist queue, which has its own list. A full phone still
+            allows this: it downloads nothing. */}
+        {itemMode || kbInset > 0 ? null : (
+          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={(adding || startAfterRead) && queuedAdd} disabled={((adding || startAfterRead) && !queuedAdd) || nameProblem !== null || needsLanguage || save.blocked} onPress={() => void download(true)} />
+        )}
+        <ButtonPair>
+          <MorphButton label={C.download} morphed={(adding || startAfterRead) && !queuedAdd} disabled={blocked || ((adding || startAfterRead) && queuedAdd)} onPress={() => void download()} />
+          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
+      </View>
+  );
   return (
     <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
       <View ref={kbRef} style={[styles.fill, { paddingBottom: kbInset }]}>
@@ -1339,29 +1343,20 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
           mono
           multiline
           minLines={1}
-          trailing={<Text style={styles.ext}>{dotExt(outExtShown)}</Text>}
+          trailing={stackExt ? undefined : <Text style={styles.ext}>{dotExt(outExtShown)}</Text>}
           error={nameError ?? undefined}
           accessibilityLabel="File name"
         />
+        {stackExt ? <Text style={styles.meta}>{`File extension: ${dotExt(outExtShown)}`}</Text> : null}
         {destBlock}
 
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
         {addErrorBlock}
+        {pinActions ? null : actions}
       </ScrollView>
 
-      <View style={styles.footer}>
-        <Text style={styles.footerSize} accessibilityLiveRegion="polite">{!audioMode && picked.audio ? summary : `${C.youllGet} ${summary}`}</Text>
-        {/* A batch of photos or a whole post goes through the playlist queue, which has its own list. A full phone still
-            allows this: it downloads nothing. */}
-        {itemMode || kbInset > 0 ? null : (
-          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={(adding || startAfterRead) && queuedAdd} disabled={((adding || startAfterRead) && !queuedAdd) || nameProblem !== null || needsLanguage || save.blocked} onPress={() => void download(true)} />
-        )}
-        <ButtonPair>
-          <MorphButton label={C.download} morphed={(adding || startAfterRead) && !queuedAdd} disabled={blocked || ((adding || startAfterRead) && queuedAdd)} onPress={() => void download()} />
-          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
-        </ButtonPair>
-      </View>
+      {pinActions ? actions : null}
       </View>
 
       <Sheet visible={langOpen} onClose={() => setLangOpen(false)} title={C.soundLanguage}>
@@ -1390,18 +1385,78 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   );
 }
 
+const POST_VIEWABILITY = { itemVisiblePercentThreshold: 1 };
+const EMPTY_POST_TILES: PostItemTile[] = [];
+const postTileKey = (tile: PostItemTile) => `${tile.kind}-${tile.position}`;
+
+/** Viewport changes belong to the grid, so scrolling leaves the rest of Download options alone. */
+function PostGrid({ columns, tiles, header, footer, disabled, privateOpen, arriving, onPreview, onToggle }: {
+  columns: number;
+  tiles: PostItemTile[];
+  header: React.ReactElement;
+  footer: React.ReactElement;
+  disabled: boolean;
+  privateOpen: boolean;
+  arriving: () => boolean;
+  onPreview: (tile: PostItemTile) => void;
+  onToggle: (position: number, next: boolean) => void;
+}) {
+  const { colors } = useTheme();
+  const styles = makeStyles(colors);
+  const [visibleItems, setVisibleItems] = useState<Set<number>>(() => new Set());
+  const showItems = useCallback(({ viewableItems }: { viewableItems: { item: PostItemTile }[] }) => {
+    const next = new Set(viewableItems.map(({ item }) => item.position));
+    setVisibleItems((previous) => next.size === previous.size && [...next].every((position) => previous.has(position)) ? previous : next);
+  }, []);
+  const renderTile = useCallback(({ item, index }: { item: PostItemTile; index: number }) => (
+    <View style={[styles.tileCell, columns > 1 && styles.tileCellHalf]}>
+      <ArrivalSlide index={arriving() ? index : undefined}>
+        <PostTile
+          tile={item}
+          visible={visibleItems.has(item.position)}
+          privateOpen={privateOpen}
+          disabled={disabled}
+          onPreview={onPreview}
+          onToggle={onToggle}
+        />
+      </ArrivalSlide>
+    </View>
+  ), [arriving, columns, disabled, onPreview, onToggle, privateOpen, styles, visibleItems]);
+  return (
+    <FlatList
+      key={`items-${columns}`}
+      data={tiles}
+      keyExtractor={postTileKey}
+      numColumns={columns}
+      columnWrapperStyle={columns > 1 ? styles.gridRow : undefined}
+      contentContainerStyle={styles.gridContent}
+      ListHeaderComponent={header}
+      ListFooterComponent={footer}
+      keyboardShouldPersistTaps="handled"
+      // FlatList prepares rows ahead of the viewport. Only visible rows request images.
+      onViewableItemsChanged={showItems}
+      viewabilityConfig={POST_VIEWABILITY}
+      initialNumToRender={4}
+      maxToRenderPerBatch={4}
+      windowSize={5}
+      renderItem={renderTile}
+    />
+  );
+}
+
 /** Keep inspection separate from the checkbox so opening a picture never changes the queue. */
-function PostTile({ tile, visible, disabled, onToggle, onPreview }: {
+const PostTile = memo(function PostTile({ tile, visible, privateOpen, disabled, onToggle, onPreview }: {
   visible: boolean;
   tile: PostItemTile;
+  privateOpen: boolean;
   disabled: boolean;
-  onToggle: (next: boolean) => void;
-  onPreview: () => void;
+  onToggle: (position: number, next: boolean) => void;
+  onPreview: (tile: PostItemTile) => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [failed, setFailed] = useState<string | null>(null);
-  const uri = tile.preview === failed ? null : tile.preview;
+  const uri = privateOpen || tile.preview === failed ? null : tile.preview;
   return (
     <View style={[styles.tile, tile.checked && styles.tileOn]}>
       <PressableScale
@@ -1409,7 +1464,7 @@ function PostTile({ tile, visible, disabled, onToggle, onPreview }: {
         disabled={disabled || !uri}
         accessibilityRole="button"
         accessibilityLabel={uri ? photoCopy.enlarge(tile.name) : photoCopy.noPreview}
-        onPress={onPreview}
+        onPress={() => onPreview(tile)}
       >
         {visible && uri ? (
           <Image
@@ -1432,7 +1487,7 @@ function PostTile({ tile, visible, disabled, onToggle, onPreview }: {
         ) : null}
       </PressableScale>
       <PressableScale
-        onPress={() => onToggle(!tile.checked)}
+        onPress={() => onToggle(tile.position, !tile.checked)}
         disabled={disabled || !tile.selectable}
         haptic="select"
         accessibilityRole="checkbox"
@@ -1448,7 +1503,7 @@ function PostTile({ tile, visible, disabled, onToggle, onPreview }: {
       </PressableScale>
     </View>
   );
-}
+});
 
 function SubtitleRow({ language, note, checked, onChange, styles }: {
   language: string;
@@ -1471,7 +1526,7 @@ function SubtitleRow({ language, note, checked, onChange, styles }: {
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     fill: { flex: 1 },
     content: { padding: spacing.lg, gap: spacing.md },
@@ -1518,4 +1573,4 @@ const makeStyles = (c: ThemeColors) =>
     tileText: { padding: spacing.md, gap: spacing.xs },
     tileName: { ...type.bodyStrong, fontSize: type.size.md, color: c.text },
     tileDetail: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-  });
+  }));

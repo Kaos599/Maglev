@@ -285,6 +285,50 @@ fn inspect_counts_rules_bad_lines_and_changes() {
     assert_eq!(hosts.rules, 2);
 }
 
+#[test]
+fn inspect_counts_unique_active_rules_and_every_bad_new_line() {
+    let old = "\
+!#if env_mobile
+||same.example^
+!#else
+||added.example^
+!#endif
+||old.example^
+||old.example^
+||bad.example^$unknownoption
+";
+    let new = "\
+  ||same.example^
+||same.example^
+!#if env_firefox
+||old.example^
+!#else
+||added.example^
+||added.example^
+||bad.example^$unknownoption
+||bad.example^$unknownoption
+!#endif
+";
+    assert_eq!(inspect_texts(new, "standard", Some(old)), Inspect {
+        rules: 2, bad_lines: 2, added: 1, removed: 1,
+    });
+    assert_eq!(inspect_texts(new, "standard", Some(new)), Inspect {
+        rules: 2, bad_lines: 2, added: 0, removed: 0,
+    });
+    assert_eq!(inspect_texts(new, "standard", Some("")), Inspect {
+        rules: 2, bad_lines: 2, added: 2, removed: 0,
+    });
+}
+
+#[test]
+fn inspect_compares_hosts_rule_lines_with_their_inline_comments() {
+    let old = "0.0.0.0 host.example # previous\r\n0.0.0.0 same.example\r\n";
+    let new = "0.0.0.0 host.example # current\n  0.0.0.0 same.example  \n";
+    assert_eq!(inspect_texts(new, "hosts", Some(old)), Inspect {
+        rules: 2, bad_lines: 0, added: 1, removed: 1,
+    });
+}
+
 /// Everything that touches the one engine in use runs in this single test, so parallel tests never race it.
 #[test]
 fn compile_keeps_then_load_swaps_and_drop_frees() {

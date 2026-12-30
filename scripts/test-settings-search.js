@@ -133,13 +133,13 @@ async function main() {
       useCallback: f => f, useMemo: f => f(), useState: x => [x, () => {}],
     };
     const names = new Proxy({}, { get: (_, name) => name });
-    const pending = service => ({ phase: 'cancelled', privateDiscovery: true, stillOnService: true, service });
+    const pending = service => ({ id: `pending-${service}`, phase: 'cancelled', privateDiscovery: true, stillOnService: true, service });
     for (const enabled of [null, false, true]) for (const warning of [false, true]) {
       const jobs = warning ? [pending('torbox'), pending('premiumize')] : [{ ...pending('torbox'), stillOnService: false }];
       const modules = {
         react: { ...react, default: react }, 'react-native': { StyleSheet: { create: x => x }, Text: 'Text' },
         'expo-router': { Stack: { Screen: 'Screen' }, useFocusEffect() {} }, 'maglev-engine': {},
-        EngineContext: { useEngineTelemetry: () => ({ debridJobs: jobs }), useEngineActions: () => ({}) },
+        EngineContext: { useEngineFact: pick => pick({ debridJobs: jobs }), useEngineActions: () => ({}) },
         SettingsContext: { useSettings: () => ({ settings: { debrid: { enabled }, network: {} } }) },
         ThemeContext: { useTheme: () => ({ colors: {} }) }, theme: { type: { size: {} }, spacing: {} },
         debridSettingsCopy: { debridSettingsCopy: copy }, ui: names, SettingsParts: names, DebridAccountSheet: names,
@@ -190,7 +190,7 @@ async function main() {
   check('stop using my data finds the Wi-Fi only switch', searchSettings('stop using my data').slice(0, 3).some((e) => e.id === 'network-wifi-only'));
   check('manual tracker update outranks automatic checks', searchSettings('update trackers')[0]?.id === 'updates-sources');
   check('password undo falls back to its section when the conditional row is absent', pickAnchor(SETTINGS_INDEX.find((e) => e.id === 'passwords-undo') ?? { title: '' }, [sectionKey('Saved in Maglev')]) === sectionKey('Saved in Maglev'));
-  check('nested password and reminder targets exist on their actual pages', read('app/settings/browser-privacy.tsx').includes('title="Clear browsing data"') && read('components/browser/ClearHistorySheet.tsx').includes('data.passwords') && read('app/settings/notifications.tsx').includes('title="Reminders"'));
+  check('nested password and reminder targets exist on their actual pages', read('app/settings/browser-privacy.tsx').includes('title="Clear browsing data"') && read('components/browser/ClearHistorySheet.tsx').includes('data.passwords') && read('app/settings/notifications.tsx').includes('title={remindersCopy.settingsTitle}') && read('constants/copy.ts').includes("settingsTitle: 'Reminders'"));
 
   for (const q of ['reminders', 'news', 'reddit', 'star', 'sponsor', 'tips', 'release notes']) {
     check(q + ' finds the Reminders switch', searchSettings(q).some(e => e.page === 'notifications' && e.title === 'Reminders'));

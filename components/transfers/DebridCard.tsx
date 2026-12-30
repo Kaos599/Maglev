@@ -1,5 +1,6 @@
 import React, { memo, useMemo, useRef } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { perTheme } from '../../constants/perTheme';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, touch, type } from '../../constants/theme';
 import { formatEta } from '../../utils/rates';
@@ -36,7 +37,7 @@ export interface DebridCardProps {
 /** Same card as a link download: name, one bar, one status line, one button. A job never seeds, so there is no upload. */
 function DebridCardImpl({ row, onPress, onAction, selectionMode = false, selected = false, onLongPress, onRemove, swipeEnabled = false, showFileIcon = true, nameLines = DEFAULT_NAME_LINES }: DebridCardProps) {
   const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const styles = makeStyles(colors);
   const heights = useMemo(() => cardMinHeights(nameLines), [nameLines]);
   const { job } = row;
   const totals = debridTotals(job, row.children);
@@ -171,7 +172,7 @@ function same(a: DebridCardProps, b: DebridCardProps): boolean {
 
 export const DebridCard = memo(DebridCardImpl, same);
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: {
       minHeight: CARD_HEIGHT,
@@ -195,4 +196,4 @@ const makeStyles = (c: ThemeColors) =>
     actionAnchor: { position: 'absolute', right: spacing.sm, top: '50%', marginTop: -touch.min / 2, width: touch.min, height: touch.min },
     cardSelected: { borderColor: c.accent, backgroundColor: alpha(c.accent, 0.08) },
     name: { ...type.mono, fontSize: type.size.md, lineHeight: NAME_LINE, color: c.text, flex: 1 },
-  });
+  }));

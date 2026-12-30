@@ -215,7 +215,7 @@ internal class NewsCompletions(
  * The same transfer ID can return while a provider is still writing its old copy.
  * Serialize only marker updates and retirement. Provider I/O stays outside the monitor.
  */
-internal class CopyOwners {
+internal class CopyOwners(private val maxActive: Int = Int.MAX_VALUE) {
     class Work(val key: String, val snapshot: NewsCompletions.Snapshot?, internal val targets: Set<String>) {
         internal val finished = CompletableDeferred<Unit>()
         @Volatile var retired = false
@@ -362,7 +362,7 @@ internal class CopyOwners {
     @Synchronized fun start(
         poll: Any, key: String, snapshot: NewsCompletions.Snapshot?, targets: Set<String> = emptySet(),
     ): Work? {
-        if (epoch !== poll || key in this || cleanups.any { overlaps(it.targets, targets) }) return null
+        if (epoch !== poll || active.size >= maxActive || key in this || cleanups.any { overlaps(it.targets, targets) }) return null
         return Work(key, snapshot, targets).also { active[key] = it }
     }
 

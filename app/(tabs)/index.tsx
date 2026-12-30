@@ -1156,7 +1156,7 @@ export default function TransfersScreen() {
         finishedCount={finishedCount}
         onClearFinished={() => {
           setSortOpen(false);
-          openClearFinished();
+          afterSheetCloses(openClearFinished);
         }}
       />
       <DeleteSheet visible={!!deleteChoice} count={deleteChoice ? deleteChoice.targets.length + deleteChoice.debrid.length : 0} bytes={deleteChoice?.bytes ?? 0} noFiles={deleteChoice?.noFiles} keepOnly={deleteChoice?.keepOnly} onClose={() => setDeleteChoice(null)} onConfirm={confirmDelete} />

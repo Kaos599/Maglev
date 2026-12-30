@@ -40,7 +40,7 @@ if (exists('components/search/sharing.ts')) {
   check('max size filter drops big files, keeps unknown sizes', s.passesResultFilter({ seeders: 5, sizeBytes: 200 }, { hideDead: false, minBytes: 0, maxBytes: 100 }) === false && s.passesResultFilter({ seeders: 5 }, { hideDead: false, minBytes: 0, maxBytes: 100 }) === true);
 }
 check('row shows the zero-seeder badge', /sharingBadge/.test(row));
-check('row is dimmed for low sharing', /isLowShare/.test(row) && /opacity/.test(row));
+check('row identifies low sharing without dimming the text', /sharingBadge\(seeders\)/.test(row) && !/styles\.dim/.test(row));
 check('whole row opens the preview (onOpen)', /onOpen/.test(row) && /Pressable/.test(row));
 check('row keeps the quick add', /Add \$\{name\}/.test(row) && /onAdd/.test(row));
 check('row label says sharing, not seeds', !/seeds/.test(row.replace(/\/\*[\s\S]*?\*\//g, '')));

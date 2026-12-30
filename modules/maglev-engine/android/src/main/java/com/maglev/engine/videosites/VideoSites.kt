@@ -26,6 +26,7 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.InputStream
 import java.util.zip.ZipInputStream
+import okhttp3.Call
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -634,11 +635,11 @@ object VideoSites {
         @Volatile var finished = false
         @Volatile var killing = false
         var publishCaptions: (() -> Unit)? = null
-        @Volatile var captionCall: okhttp3.Call? = null
         /** An `auto` read that must not go on with your account any more ([leaveAccountOut]). */
         @Volatile var accountOut = false
         /** Disconnects this read's photo or Spotlight lookup (a Stop must not wait for it). */
         val photoStop = PhotoReader.Stop()
+        @Volatile var captionCall: Call? = null
         /** The page yt-dlp is given when it isn't [url]: where a Snapchat short link leads. Null reads [url]. */
         @Volatile var target: String? = null
     }
@@ -1570,13 +1571,13 @@ object VideoSites {
         // Some sites (TikTok) only serve a link with the cookies its page set: the downloader gets them from here. Only a
         // read that is answered takes one of the kept reads, so failed reads never push out a good read's cookies.
         val keepsCookies = ReadCookies.noteRead(cookies)
-        if (acct == null && !read.memoryOnly && !keepsCookies && !read.killing && !raw.has("entries")) {
+        if (acct == null && !read.memoryOnly && !keepsCookies && !read.killing && !raw.has("entries") && VideoHosts.youTubeId(read.url) == null) {
             read.publishCaptions = captionLinks.stage(read.url, raw)
         }
         val text = trimmed.toString()
         // A tweet's answer is cached by photosOr once its photos are looked for: caching it now would hand a video-only answer to a second reader meanwhile.
         // An answer whose links need the read's cookies is never cached (see [Answer]).
-        if (acct == null && !holdsForPhotos(read.url)) cacheAnswer(context, read, text, keepsCookies)
+        if (acct == null && !holdsForPhotos(read.url)) cacheAnswer(context, read, text, keepsCookies, raw)
         return Answer(text, use, keepsCookies)
     }
 
@@ -1829,6 +1830,7 @@ object VideoSites {
             sharedPlaylist = null
         }
         listAnswers.clear()
+        recentCaptions.clear()
         captionLinks.clear()
         playerCache.clear(playerCacheDir(context))
         try {
@@ -1840,7 +1842,9 @@ object VideoSites {
     }
 
     /** All plain answers, including photo and Spotlight fallbacks, follow the same storage rule. */
-    private fun cacheAnswer(context: Context, read: Read, text: String, keepsCookies: Boolean = false) {
+    private fun cacheAnswer(
+        context: Context, read: Read, text: String, keepsCookies: Boolean = false, raw: JSONObject? = null,
+    ) {
         if (read.killing || read.accountOut) return
         if (read.memoryOnly && read.mode != SIGN_IN_OFF) return
         if (read.mode == SIGN_IN_OFF) {
@@ -1849,7 +1853,13 @@ object VideoSites {
                 else offAnswers[read.url] = CachedRead(text, System.currentTimeMillis())
             }
         } else {
-            read.cache.stage { if (!keepsCookies) store(context, read.url, text) }
+            val at = ReadTiming.now()
+            val tracks = if (raw == null || keepsCookies || raw.has("entries")) emptyMap()
+                else VideoHosts.youTubeId(read.url)?.let { RecentCaptions.tracksOf(raw, it) }.orEmpty()
+            read.cache.stage {
+                if (!keepsCookies) store(context, read.url, text)
+                if (tracks.isNotEmpty()) recentCaptions.keep(read.url, at, tracks)
+            }
         }
     }
 
@@ -2612,11 +2622,54 @@ object VideoSites {
 
     private val captionLinks = CaptionLinks()
 
+    private val recentCaptions = RecentCaptions(ReadTiming::now)
+
+    /** A miss keeps the existing policy and extractor. A Stop cancels the HTTP call and forbids publication. */
+    private fun fetchRecentCaptions(read: Read, languages: List<String>, dir: File, onRunning: (() -> Unit)?): List<File>? {
+        val staged = ArrayList<Pair<File, File>>()
+        return try {
+            val targets = recentCaptions.readTracks(read.url, languages) { language, url, remaining ->
+                val call = RecentCaptions.request(url)
+                call.timeout().timeout(remaining, java.util.concurrent.TimeUnit.MILLISECONDS)
+                synchronized(readsLock) {
+                    if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+                    read.captionCall = call
+                }
+                val bytes = try {
+                    if (staged.isEmpty()) onRunning?.invoke()
+                    RecentCaptions.fetch(call)
+                } finally {
+                    read.captionCall = null
+                } ?: return@readTracks null
+                val tmp = File.createTempFile("caption-", ".tmp", dir)
+                val target = File(dir, "sub.$language.vtt")
+                staged.add(tmp to target)
+                tmp.writeBytes(bytes)
+                target
+            } ?: return null
+            synchronized(readsLock) {
+                if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+                if (targets.any { it.exists() }) return null
+                for ((index, pair) in staged.withIndex()) {
+                    if (!pair.first.renameTo(pair.second)) {
+                        for (i in 0 until index) staged[i].second.delete()
+                        return null
+                    }
+                }
+                targets
+            }
+        } catch (_: java.io.IOException) {
+            null
+        } finally {
+            for ((file, _) in staged) file.delete()
+        }
+    }
+
     /**
-     * Tries fresh public links first, then asks yt-dlp for [languages] on a miss or expiry.
-     * Returns the files written, or an empty list when the site gave none. Throws [VideoSitesException].
-     * [signIn] is `auto` or `off`: like a read, the call starts without your account and uses it only when the site asks
-     * and is listed. [onRunning] starts the caption deadline when the direct request or extractor starts.
+     * Saves the site's subtitles for [languages] into [dir]. A recent public YouTube read can supply every requested VTT.
+     * A miss calls yt-dlp and uses your account only when the site asks and [signIn] permits it. Returns the files
+     * written or an empty list when the site gave none. [onRunning] runs right before the direct request or, on the
+     * fallback, after yt-dlp is ready and holds its file lock, just before starting its process.
      */
     fun fetchSubtitles(
         context: Context, url: String, languages: List<String>, dir: java.io.File, holder: String = newHolder(), signIn: String? = null,
@@ -2627,8 +2680,8 @@ object VideoSites {
             synchronized(readsLock) { claimLocked(holder) }
             return emptyList()
         }
-        dir.mkdirs()
-        val mode = if (modeOf(signIn) == SIGN_IN_ON) SIGN_IN_AUTO else modeOf(signIn)
+        val requestedMode = modeOf(signIn)
+        val mode = if (requestedMode == SIGN_IN_ON) SIGN_IN_AUTO else requestedMode
         val read = Read(clean, "maglev-read-${readSeq.incrementAndGet()}", "", mode, null, fresh = true)
         synchronized(readsLock) {
             claimLocked(holder)
@@ -2637,18 +2690,27 @@ object VideoSites {
         }
         limitRead(holder, null)
         try {
-            // The direct caption client has no page proxy. Let the extractor route these reads.
-            if (mode == SIGN_IN_AUTO && pageProxy() == null) {
-                val files = captionLinks.save(clean, languages, dir) { url ->
-                    onRunning?.invoke()
-                    captionLinks.request(url) { call ->
-                        read.captionCall = call
-                        !read.killing
-                    }
-                }
-                read.captionCall = null
+            synchronized(readsLock) {
                 if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-                if (files != null) return files
+                dir.mkdirs()
+            }
+            // Direct clients cannot route a configured page proxy. Keep private and
+            // explicitly signed-in requests on the extractor path as well.
+            if (requestedMode == SIGN_IN_AUTO && pageProxy() == null) {
+                if (VideoHosts.youTubeId(clean) != null) {
+                    fetchRecentCaptions(read, languages, dir, onRunning)?.let { return it }
+                } else {
+                    val files = captionLinks.save(clean, languages, dir) { url ->
+                        onRunning?.invoke()
+                        captionLinks.request(url) { call ->
+                            read.captionCall = call
+                            !read.killing
+                        }
+                    }
+                    read.captionCall = null
+                    if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+                    if (files != null) return files
+                }
             }
             ensureReadReady(context) { read.killing }
             val once = { acct: Account? ->

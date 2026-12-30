@@ -3846,7 +3846,14 @@ fn snapshots_order_ties_and_keep_session_details_private() {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum ProbeCase { Fresh, Paused, Queued, Truncated, OneByte }
+enum ProbeCase { Fresh, Inspected, Paused, Queued, Truncated, OneByte }
+
+fn inspected_payload(size: usize) -> Vec<u8> {
+    let mut bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+    // This looks like the beginning of a playlist until the next read.
+    bytes[..6].copy_from_slice(b"#EXTM3");
+    bytes
+}
 
 async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
     let paused = case == ProbeCase::Paused;
@@ -3883,8 +3890,15 @@ async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
                 let header = format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {declared}\r\nAccept-Ranges: none\r\nConnection: close\r\n\r\n");
                 if socket.write_all(header.as_bytes()).await.is_ok() {
                     let len = if first && truncated { SIZE / 2 } else { declared };
-                    let byte = if first { 0x31 } else { 0x72 };
-                    let _ = socket.write_all(&vec![byte; len]).await;
+                    if first && case == ProbeCase::Inspected {
+                        let bytes = inspected_payload(len);
+                        let _ = socket.write_all(&bytes[..6]).await;
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                        let _ = socket.write_all(&bytes[6..]).await;
+                    } else {
+                        let byte = if first { 0x31 } else { 0x72 };
+                        let _ = socket.write_all(&vec![byte; len]).await;
+                    }
                     let _ = socket.shutdown().await;
                 }
             });
@@ -3929,15 +3943,21 @@ async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
         assert!(!dir.join("probe.bin").exists());
         d.set_max_active(2);
     }
-    let fresh = case != ProbeCase::Fresh;
+    let fresh = !matches!(case, ProbeCase::Fresh | ProbeCase::Inspected);
     if one_byte {
         // A normal GET that contradicts the probe must retain the size check.
         wait_for(State::Error(DlError::FileChanged)).await;
         assert!(!dir.join("probe.bin").exists());
     } else {
         wait_for(State::Finished).await;
-        let expected = if fresh { 0x72 } else { 0x31 };
-        assert_eq!(std::fs::read(dir.join("probe.bin")).unwrap(), vec![expected; SIZE]);
+        let expected = match case {
+            ProbeCase::Inspected => inspected_payload(SIZE),
+            ProbeCase::Fresh => vec![0x31; SIZE],
+            _ => vec![0x72; SIZE],
+        };
+        let actual = std::fs::read(dir.join("probe.bin")).unwrap();
+        assert_eq!(actual.len(), expected.len());
+        assert_eq!(actual.iter().zip(expected).position(|(a, b)| *a != b), None, "first differing byte");
     }
     let seen = requests.lock().unwrap();
     assert_eq!(seen.len(), if fresh { 2 } else { 1 }, "{seen:?}");
@@ -3952,6 +3972,11 @@ async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_add_reuses_the_whole_probe_response_from_a_server_that_ignores_range() {
     ignored_range_probe_download("auto-probe-whole", ProbeCase::Fresh).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_add_replays_a_split_manifest_prefix_once() {
+    ignored_range_probe_download("auto-probe-inspected", ProbeCase::Inspected).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

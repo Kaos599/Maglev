@@ -1,3 +1,4 @@
+import { haptic } from '../../constants/haptics';
 import { periodic, syncPeriodic, type Schedule } from '../../utils/backup/periodic';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { AppState, StyleSheet, Text } from 'react-native';
@@ -192,13 +193,13 @@ export default function BackupSettings() {
           body: omitted ? `${fileName}\n${copy.exportOmittedDownloads(omitted)}` : fileName,
         });
       } else {
-        const body = res.partialFile ? `A partial file${res.partialFileName ? ` (${res.partialFileName})` : ''} may remain in the chosen folder. It may contain readable data; remove it if you do not want to keep it.`
+        const body = res.partialFile ? copy.partialFile(res.partialFileName)
           : res.reason === 'empty' ? copy.exportEmpty : res.reason === 'transfers' ? copy.exportTransfersFailed
-          : res.folder ? "Couldn't write to that folder. Pick another folder or try again." : "Couldn't prepare the selected data. Try again.";
+          : res.folder ? copy.exportFolderFailed : copy.exportPrepareFailed;
         setMessage({ tone: 'danger', text: copy.exportFailed, body });
       }
     } catch {
-      setMessage({ tone: 'danger', text: copy.exportFailed, body: 'Try again and check the selected data and folder.' });
+      setMessage({ tone: 'danger', text: copy.exportFailed, body: copy.exportRetry });
     } finally {
       exportGeneration.current++;
       working.current = false;
@@ -222,7 +223,7 @@ export default function BackupSettings() {
       }
       if (!res.result.ok) {
         setStep({ kind: 'idle' });
-        return setMessage({ tone: 'danger', text: res.result.message });
+        return setMessage({ tone: 'danger', text: copy.readFailed, body: res.result.message });
       }
       const backup = res.result.backup;
       setStep({
@@ -254,7 +255,7 @@ export default function BackupSettings() {
       setStep({ kind: 'done', result, startResult: null, parts, failedParts, generation });
     } catch {
       setStep({ kind: 'idle' });
-      setMessage({ tone: 'danger', text: copy.restoreFailed, body: 'Some selected data may already have been restored. Check it before trying again.' });
+      setMessage({ tone: 'danger', text: copy.restoreFailed, body: copy.restoreRetry });
     } finally {
       working.current = false;
     }
@@ -273,7 +274,10 @@ export default function BackupSettings() {
     const parts = st.parts.filter((part) => available.has(part));
     const stats = st.stats && hasStats(st.backup);
     if (!parts.length && !stats) return;
-    if (parts.includes('settings') && !st.confirming) return setStep({ ...st, parts, stats, confirming: true });
+    if (parts.includes('settings') && !st.confirming) {
+      haptic('warn');
+      return setStep({ ...st, parts, stats, confirming: true });
+    }
     void doRestore(st.backup, parts, stats);
   };
 
@@ -337,7 +341,7 @@ export default function BackupSettings() {
         ? { ...current, startResult } : current);
     } catch {
       if (focused.current && st.generation === restoreGeneration.current) {
-        setMessage({ tone: 'danger', text: "Couldn't start all downloads", body: 'Some may already have started. Check them before trying again.' });
+        setMessage({ tone: 'danger', text: copy.startFailed, body: copy.startRetry });
       }
     } finally {
       startInFlight.current = false;
@@ -507,7 +511,7 @@ function Done({ st, starting, onStart, onClose }: { st: Extract<Step, { kind: 'd
   const linkFailures = retry?.addedDownloads.length ?? 0;
   return (
     <>
-      <Banner tone={incomplete ? 'warning' : 'success'} title={incomplete ? 'Restore incomplete' : copy.doneTitle} />
+      <Banner tone={incomplete ? 'warning' : 'success'} title={incomplete ? copy.incomplete : copy.doneTitle} />
       {lines.map((l) => (
         <Text key={l} style={s.lead}>
           {l}
@@ -518,17 +522,19 @@ function Done({ st, starting, onStart, onClose }: { st: Extract<Step, { kind: 'd
       {st.startResult !== null ? <Caption>{copy.started(st.startResult.started)}</Caption> : null}
       {st.startResult && (st.startResult.torrentsNotStarted + st.startResult.torrentsMissing) > 0
         ? <Caption>{copy.restoredTorrentsNotStarted(st.startResult.torrentsNotStarted + st.startResult.torrentsMissing)}</Caption> : null}
-      {held > 0 ? <Caption>{`Waiting for space at Start all: ${held}.`}</Caption> : null}
-      {linkFailures > 0 ? <Caption>{`Downloads that couldn’t start: ${linkFailures}.`}</Caption> : null}
-      {st.startResult?.individualResume ? <Caption>Check restored downloads in Transfers. Resume them individually if needed.</Caption> : null}
-      {!!st.startResult?.downloadsMissing ? <Caption>{`Downloads no longer available: ${st.startResult.downloadsMissing}.`}</Caption> : null}
-      {!!st.startResult?.queuesMissing ? <Caption>{`Queues no longer available: ${st.startResult.queuesMissing}.`}</Caption> : null}
-      {retry && retry.addedQueueIds.length > 0 ? <Caption>{`Queues that couldn’t start: ${retry.addedQueueIds.length}.`}</Caption> : null}
+      {held > 0 ? <Caption>{copy.held(held)}</Caption> : null}
+      {linkFailures > 0 ? <Caption>{copy.linkFailures(linkFailures)}</Caption> : null}
+      {st.startResult?.individualResume ? <Caption>{copy.individualResume}</Caption> : null}
+      {!!st.startResult?.downloadsMissing ? <Caption>{copy.downloadsMissing(st.startResult.downloadsMissing)}</Caption> : null}
+      {!!st.startResult?.queuesMissing ? <Caption>{copy.queuesMissing(st.startResult.queuesMissing)}</Caption> : null}
+      {retry && retry.addedQueueIds.length > 0 ? <Caption>{copy.queuesFailed(retry.addedQueueIds.length)}</Caption> : null}
       {st.startResult === null && !addedAny && r.torrentsAdded > 0 ? <Caption>{copy.restoredTorrentsNotStarted(r.torrentsAdded)}</Caption> : null}
-      <ButtonPair>
-        {addedAny ? <Button label={st.startResult ? 'Try again' : copy.startAll} fullWidth disabled={starting} onPress={onStart} /> : null}
-        <Button label={copy.done} variant="secondary" fullWidth onPress={onClose} />
-      </ButtonPair>
+      {addedAny ? (
+        <ButtonPair>
+          <Button label={st.startResult ? 'Try again' : copy.startAll} fullWidth disabled={starting} onPress={onStart} />
+          <Button label={copy.done} variant="secondary" fullWidth onPress={onClose} />
+        </ButtonPair>
+      ) : <Button label={copy.done} fullWidth onPress={onClose} />}
     </>
   );
 }

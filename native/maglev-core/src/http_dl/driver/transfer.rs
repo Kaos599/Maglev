@@ -506,7 +506,7 @@ impl Downloads {
             };
             let received = match body.take() {
                 Some(_) if !self.owns_transfer(&id, tokio::task::id()) => return,
-                Some(whole) if held == 0 && !share && !ranged && !chunked && total == whole.content_length() => Ok(*whole),
+                Some(whole) if held == 0 && !share && !ranged && !chunked && total == whole.original_length => Ok(whole.response),
                 unused => {
                     drop(unused);
                     send_following(&client, builder, &picker).await
@@ -1238,11 +1238,17 @@ impl Downloads {
         let mut side = Sidecar::new(&url, &name, total, validator).with_origin(origin);
         let side_path = sidecar_path(&folder, &name);
         let mut last_space = Instant::now();
+        // Feed a retained probe through the ordinary limiter, ownership and write checks.
+        let mut inspected = resp.extensions_mut().remove::<session::ProbePrefix>()
+            .into_iter().flat_map(|p| p.0).filter(|b| !b.is_empty());
         // The stall rule: the client's read timeout alone lets a server that sends one byte
         // every 40 s hold a slot forever, so the clock is read here too. `clock` lives across reconnects.
         loop {
             // SPEED_QUIET, not STALL_TICK: a body that goes quiet must stop showing its last speed.
-            let next = tokio::time::timeout(SPEED_QUIET, resp.chunk()).await;
+            let next = match inspected.next() {
+                Some(bytes) => Ok(Ok(Some(bytes))),
+                None => tokio::time::timeout(SPEED_QUIET, resp.chunk()).await,
+            };
             if stopped() {
                 return Streamed::Stopped;
             }

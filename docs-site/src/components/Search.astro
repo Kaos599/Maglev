@@ -1,0 +1,30 @@
+---
+import Search from '@astrojs/starlight/components/Search.astro';
+---
+
+<Search {...Astro.props} />
+
+<script>
+  const button = document.querySelector<HTMLButtonElement>('site-search button[data-open-modal]');
+  // Starlight substitutes the platform key in its inline script before this module runs.
+  const shortcut = button?.querySelector('kbd')?.textContent?.trim();
+  const label = button?.querySelector('span')?.textContent?.trim();
+  if (button && label && shortcut) button.setAttribute('aria-label', `${label} ${shortcut}`);
+
+  const search = document.querySelector('#starlight__search');
+  if (search) {
+    // Pagefind replaces its message node on each search. Keep a stable live region
+    // inside the modal and announce only the localized status, never the result list.
+    const status = document.createElement('span');
+    status.className = 'sr-only';
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-atomic', 'true');
+    search.after(status);
+    const announce = () => {
+      const message = search.querySelector('.pagefind-ui__message')?.textContent?.trim() ?? '';
+      if (status.textContent !== message) status.textContent = message;
+    };
+    new MutationObserver(announce).observe(search, { childList: true, subtree: true, characterData: true });
+    announce();
+  }
+</script>

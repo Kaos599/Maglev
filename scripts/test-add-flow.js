@@ -237,6 +237,7 @@ async function recognised() {
 
 // Run the screen's resolve and add handlers with controlled native answers.
 async function repairFlow() {
+  const { quickShareCopy, addFlowCopy } = await import('../constants/copy.ts');
   const { addErrorNotice, addErrorSnackbar } = await import('../utils/addErrorNotice.ts');
   const { privateFileHash } = await import('../utils/search/magnet.ts');
   const preview = addTorrent.slice(addTorrent.indexOf('const adding = phase'), addTorrent.indexOf('const boxState ='));
@@ -250,18 +251,18 @@ async function repairFlow() {
   for (const repickQueue of [false, true]) {
     const calls = [];
     const close = () => calls.push('close');
-    const render = new Function('React', 'Screen', 'EmptyBlock', 'Button', 'meta', 'quickShareCopy', 'close', 'styles',
+    const render = new Function('React', 'Screen', 'EmptyBlock', 'Button', 'meta', 'quickShareCopy', 'addFlowCopy', 'close', 'styles',
       'riskyBanner', 'addFailureBanner', 'adding', 'doAdd', 'repickQueue', outputText + '\nreturn render();');
     const screen = render({ createElement: (type, props, ...children) => ({ type, props, children }) },
       'Screen', 'EmptyBlock', 'Button', { name: 'Saved', infoHash: 'match', canRepair: true },
-      { repair: 'Restore', repairNote: 'Your folder and file choices stay the same.' }, close, {},
+      quickShareCopy, addFlowCopy, close, {},
       null, null, false, (...args) => calls.push(args), repickQueue);
     const detail = screen.children.find(node => node?.type === 'EmptyBlock').props.body;
     const action = screen.children.find(node => node?.type === 'Button').props;
     check('rendering repair does not submit an add', calls.length === 0);
     check(repickQueue ? 'queue repick discloses that Restore may resume and does not queue a new torrent' : 'direct Restore keeps its existing action',
       repickQueue ? /may resume/i.test(detail) && /won.t add.*queue/i.test(detail) && /allow resume/i.test(action.label) :
-        action.label === 'Restore' && detail === 'Your folder and file choices stay the same.');
+        action.label === quickShareCopy.repair && detail === 'Your folder and file choices stay the same.');
     action.onPress();
     check('only the explicit repair action submits the preview hash', JSON.stringify(calls) === '[[true,false,"match"]]');
   }

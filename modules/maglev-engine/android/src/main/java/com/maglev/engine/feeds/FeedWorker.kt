@@ -11,6 +11,12 @@ import com.maglev.engine.service.Notifications
 import com.maglev.engine.util.OwnNetwork
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /**
  * Fetches feeds, matches rules and queues adds. Runs with the app closed.
@@ -57,50 +63,63 @@ class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
     }
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val c = applicationContext
         val cfg = FeedStore.config(c)
-        if (!cfg.enabled) return Result.success()
+        if (!cfg.enabled) return@withContext Result.success()
         var error: String? = null
         val queued = ArrayList<PendingAdd>()
         // Episodes already added or queued, per rule. Kept in memory for this run only: an episode is
         // persisted as seen by FeedStore.remove after its add succeeds.
         val queuedBefore = FeedStore.pending(c)
         val episodes = HashMap<String, MutableSet<String>>()
-        for (feed in cfg.feeds) {
+        val seenUpdates = LinkedHashMap<String, List<String>>()
+        val rules = cfg.rules.filter { it.enabled }.map { it to FeedRuleMatcher.compile(it) }
+        readFeedPairs(cfg.feeds, { feed ->
             try {
-                val bytes = fetch(feed.url)
-                val items = bytes?.let { parse(it) }
+                fetch(feed.url)?.let(::parse)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "feed ${feed.id} could not be read", e)
+                null
+            }
+        }) { feed, items ->
+            try {
                 if (items == null) {
                     error = "Could not read ${feed.name}."
-                    continue
+                } else {
+                    queued.addAll(process(c, feed, items, queuedBefore, episodes, seenUpdates, rules))
                 }
-                queued.addAll(process(c, cfg, feed, items, queuedBefore, episodes))
+            } catch (e: CancellationException) {
+                throw e
             } catch (t: Throwable) {
                 Log.w(TAG, "feed ${feed.id} failed", t)
                 error = "Could not read ${feed.name}."
             }
         }
+        ensureActive()
+        FeedStore.commitPoll(c, queued, seenUpdates)
         FeedStore.recordRun(c, error, 0)
-        FeedStore.enqueue(c, queued)
-        if (FeedStore.pending(c).isNotEmpty()) startDrain(c, queued)
-        return Result.success()
+        if (FeedStore.pending(c).isNotEmpty()) startDrain(c)
+        Result.success()
     }
 
     /** Applies the seen-set and the rules to one feed. Returns the new matches. */
     private fun process(
         c: Context,
-        cfg: FeedConfig,
         feed: FeedSource,
         items: List<FeedItem>,
         queuedBefore: List<PendingAdd>,
         episodes: MutableMap<String, MutableSet<String>>,
+        seenUpdates: MutableMap<String, List<String>>,
+        compiledRules: List<Pair<FeedRule, (String, Collection<String>) -> Boolean>>,
     ): List<PendingAdd> {
-        val seen = FeedStore.seen(c, feed.id)
+        val seen = (seenUpdates[feed.id] ?: FeedStore.seen(c, feed.id))?.toMutableList()
         val keys = items.map { FeedStore.seenKey(feed.id, it) }
         if (seen == null) {
             // First fetch of a feed: remember everything, add nothing.
-            FeedStore.saveSeen(c, feed.id, keys)
+            seenUpdates[feed.id] = keys.takeLast(FeedStore.SEEN_CAP)
             return emptyList()
         }
         val seenSet = HashSet(seen)
@@ -108,7 +127,7 @@ class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         // Only the item's literal host is read here: looking its name up could reach past the user's proxy, so the drain,
         // which knows the proxy, judges names.
         val ownFeed = OwnNetwork.isOwnLink(feed.url, true)
-        val rules = cfg.rules.filter { it.enabled && (it.feedIds.isEmpty() || it.feedIds.contains(feed.id)) }
+        val rules = compiledRules.filter { (rule, _) -> rule.feedIds.isEmpty() || rule.feedIds.contains(feed.id) }
         val out = ArrayList<PendingAdd>()
         // Feeds list newest first. Walk oldest first so "new_only" keeps the earliest release of an episode.
         for (i in items.indices.reversed()) {
@@ -117,21 +136,38 @@ class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             if (seenSet.contains(key)) continue
             seen.add(key)
             val source = item.source?.takeUnless { !ownFeed && OwnNetwork.isOwnLink(it, false) } ?: continue
-            for (rule in rules) {
+            for ((rule, matches) in rules) {
                 val eps = episodes.getOrPut(rule.id) { FeedStore.seenEpisodes(c, rule.id).apply { addAll(FeedEpisodes.inFlight(queuedBefore, rule.id)) } }
-                if (!FeedRuleMatcher.matches(rule, item.title, eps)) continue
+                if (!matches(item.title, eps)) continue
                 FeedRuleMatcher.episodeIdentity(item.title)?.let { eps.add(it) }
                 out.add(PendingAdd(feed.id, rule.id, rule.name, item.title, source, rule.startPaused))
                 break
             }
         }
-        FeedStore.saveSeen(c, feed.id, seen)
+        seenUpdates[feed.id] = seen.takeLast(FeedStore.SEEN_CAP)
         return out
     }
 
     /** Background-start rule: a refused start becomes a "Tap to download." notification per rule. */
-    private fun startDrain(c: Context, justQueued: List<PendingAdd>) {
+    private fun startDrain(c: Context) {
         if (BackgroundStart.start(c, MaglevTorrentService.ACTION_DRAIN_FEED_ADDS)) return
         Notifications.notifyFeedMatches(c, FeedStore.pending(c))
+    }
+}
+
+/** Only reads overlap. Matching and seen keys still follow configured feed order. */
+internal suspend fun readFeedPairs(
+    feeds: List<FeedSource>,
+    read: suspend (FeedSource) -> List<FeedItem>?,
+    consume: (FeedSource, List<FeedItem>?) -> Unit,
+) = coroutineScope {
+    for (pair in feeds.chunked(2)) {
+        ensureActive()
+        val reads = pair.map { feed -> async { read(feed) } }
+        for ((index, feed) in pair.withIndex()) {
+            val items = reads[index].await()
+            ensureActive()
+            consume(feed, items)
+        }
     }
 }

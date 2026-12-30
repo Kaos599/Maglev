@@ -733,15 +733,17 @@ fn write_count(dir: &Path, key: &str, used: u64) -> io::Result<()> {
 
 /// `period` and `used` are the current period, as before; `others` is the rest of the window.
 fn write_counts(dir: &Path, key: &str, used: u64, others: &BTreeMap<String, u64>) -> io::Result<()> {
-    let tmp = dir.join(format!("{COUNT_FILE}.tmp"));
-    let body = serde_json::json!({ "period": key, "used": used, "others": others }).to_string();
-    {
-        let mut f = std::fs::File::create(&tmp)?;
-        io::Write::write_all(&mut f, body.as_bytes())?;
-        f.sync_all()?;
-    }
-    std::fs::rename(&tmp, dir.join(COUNT_FILE))?;
-    Ok(())
+    crate::persistence::on_disk(|| {
+        let tmp = dir.join(format!("{COUNT_FILE}.tmp"));
+        let body = serde_json::json!({ "period": key, "used": used, "others": others }).to_string();
+        {
+            let mut f = std::fs::File::create(&tmp)?;
+            io::Write::write_all(&mut f, body.as_bytes())?;
+            f.sync_all()?;
+        }
+        std::fs::rename(&tmp, dir.join(COUNT_FILE))?;
+        Ok(())
+    })
 }
 
 /// Reads the count from the engine's state folder. Called on every engine start; a second call with the same folder
@@ -1027,6 +1029,8 @@ pub fn relay_url(rt: &tokio::runtime::Handle, usage: RelayUse) -> Option<String>
         let Ok(listener) = TcpListener::from_std(std_listener) else { return };
         loop {
             let Ok((s, _)) = listener.accept().await else { continue };
+            // The loopback handshake exchanges several short messages before relaying data.
+            let _ = s.set_nodelay(true);
             let r = r2.clone();
             tokio::spawn(async move {
                 let _ = serve(s, &r).await;

@@ -71,6 +71,20 @@ async function main() {
   collect(notices, ['notices'], 'notice', items);
   collect(banners, ['banners'], 'banner', items);
   collect(empty, ['empty'], 'empty', items);
+  // These titles and bodies reach the screen through conditional props and callbacks.
+  collect(copy.quickShareCopy.repairNote, ['quickShareCopy', 'repairNote'], 'empty.body', items);
+  for (const [key, value] of Object.entries(copy.addFlowCopy)) {
+    if (key === 'repairQueueNote') {
+      collect(value, ['addFlowCopy', key], 'empty.body', items);
+    } else if (key === 'duplicate') {
+      const titles = new Set(['fileExists', 'inTransfers', 'actionFailed', 'verifyFailed', 'replace']);
+      for (const [name, text] of Object.entries(value)) {
+        collect(text, ['addFlowCopy', key, name], titles.has(name) ? 'banner.title' : 'banner.body', items);
+      }
+    } else {
+      collect(value, ['addFlowCopy', key], key === 'transfersChanged' ? 'banner.body' : 'banner.title', items);
+    }
+  }
   // Font setting descriptions follow the banner body rules (16 words, ends with a period).
   for (const o of copy.fontStyleCopy.options) collect(o.description, ['fontStyleCopy', o.value], 'banner.body', items);
   // In-app updates: notices and hints follow the notice and banner body rules.

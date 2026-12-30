@@ -170,7 +170,7 @@ const makeStyles = (c: ThemeColors) =>
     card: {
       backgroundColor: c.surface,
       borderWidth: 1,
-      borderColor: c.border,
+      borderColor: c.borderStrong,
       borderRadius: radius.lg,
       overflow: 'hidden',
     },

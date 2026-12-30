@@ -26,7 +26,7 @@ const row = (o) => ({
 
 /** The background job itself (task.ts), with the native packages and the search stack stubbed. */
 async function jobAtStart() {
-  const job = { saved: new Map(), registered: new Map(), fail: true, calls: 0, delay: null };
+  const job = { saved: new Map(), registered: new Map(), fail: true, calls: 0, delay: null, keyReads: 0, keys: [], torznab: [{ id: 'private-provider' }] };
   globalThis.__job = job;
   const stubs = {
     './search/magnet': 'export const defaultTrackers = () => [];',
@@ -50,18 +50,18 @@ async function jobAtStart() {
         if (__job.registered.size === 0) __job.delay = null;
       }`,
     'expo-task-manager': `
-      export const defineTask = () => {};
+      export const defineTask = (name, fn) => { if (name === "maglev-watch-check") __job.run = fn; };
       export const isTaskRegisteredAsync = async name => __job.registered.has(name);
       export const getTaskOptionsAsync = async name => __job.registered.get(name) ?? null;`,
     'expo-modules-core': 'export const requireOptionalNativeModule = () => ({ trackerDefaults: () => __job.data, saveTrackerDefaults: s => { __job.data = s; return true; } });',
-    'expo-sqlite/kv-store': 'export default { getItemSync: (k) => __job.saved.get(k) ?? null, setItemSync: (k, v) => { __job.saved.set(k, v); } };',
+    'expo-sqlite/kv-store': 'export default { getItemSync: (k) => __job.saved.get(k) ?? null, setItemSync: (k, v) => { __job.saved.set(k, typeof v === "function" ? v(__job.saved.get(k) ?? null) : v); } };',
     react: 'export const useSyncExternalStore = () => null;',
     'maglev-engine': 'export const maglevEngine = { noteNewsUse: async () => {} };',
-    './native': 'export const postWatchNotification = 0, watchNetwork = 0, cancelWatchNotification = () => {};',
-    '../../components/search/extra': 'export const loadExtraProviders = 0;',
-    '../../components/search/meta': 'export const providerMap = 0;',
-    '../prefs/search': 'export const getSearchPrefs = 0;',
-    '../search/aggregate': 'export const searchAll = 0;',
+    './native': 'export const postWatchNotification = async () => true, watchNetwork = async () => ({ connected: true, unmetered: true, globalWifiOnly: false }), cancelWatchNotification = () => {};',
+    '../../components/search/extra': 'export const loadExtraProviders = async (providers, key) => Promise.all(providers.map(p => key(p.id)));',
+    '../../components/search/meta': 'export const providerMap = () => new Map();',
+    '../prefs/search': 'export const getSearchPrefs = () => ({ enabled: [], torznab: __job.torznab }); export const getTorznabApiKey = async () => String(++__job.keyReads);',
+    '../search/aggregate': '__job.loaded = true; export const searchAll = async (q, c, opts) => { __job.keys.push(opts.extraProviders[0]); if (__job.changeSources) { __job.changeSources = false; __job.torznab = [{ id: "replacement" }]; } return { sources: [{ state: "empty" }], results: [] }; };',
     '../search/safety': 'export const riskySources = 0;',
   };
   require('node:module').registerHooks({
@@ -83,6 +83,24 @@ async function jobAtStart() {
   await task.syncWatchTask?.();
   check('and removes a job that has nothing left to watch', job.registered.size === 0);
   check('the app syncs the job when it starts', /void syncWatchTask\(\);/.test(require('fs').readFileSync(require('path').join(__dirname, '../app/_layout.tsx'), 'utf8')));
+  check('task registration does not evaluate the search catalog', !job.loaded && typeof job.run === 'function');
+  const fill = () => {
+    job.saved.clear();
+    store.addWatchToStore({ query: 'First title', category: 'movies', intervalHours: 1 });
+    store.addWatchToStore({ query: 'Second title', category: 'movies', intervalHours: 1 });
+  };
+  fill();
+  await job.run();
+  check('two due watches share one credential read', job.keyReads === 1 && job.keys.join() === '1,1', job.keys);
+  fill();
+  await job.run();
+  check('a new background cycle reads credentials again', job.keyReads === 2 && job.keys.join() === '1,1,2,2', job.keys);
+  fill();
+  store.addWatchToStore({ query: 'Third title', category: 'movies', intervalHours: 1 });
+  job.changeSources = true;
+  await job.run();
+  check('replacing the source list drops the previous credentials', job.keyReads === 4 && job.keys.slice(-3).join() === '3,3,4', job.keys);
+
 
   const { changeTrackers } = await import('../utils/trackers.ts');
   const tracker = 'maglev-tracker-refresh';
@@ -336,6 +354,33 @@ async function main() {
       notify: async (p) => { w.notes.push(p); return true; },
     };
     return w;
+  }
+  {
+    const w = cycleWorld({ list: Array.from({ length: 5 }, (_, i) => mkId('w_' + i, { query: 'Show ' + i })) });
+    let active = 0, peak = 0, writes = 0;
+    w.deps.search = async () => {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return [a];
+    };
+    w.deps.save = (next) => { writes++; w.list = next; };
+    const r = await runWatchCycle(w.deps);
+    check('at most two simultaneous watches and one write per pair', peak === 2 && writes === 3 && r.checked === 5, r);
+  }
+  {
+    const w = cycleWorld({ list: [mkId('w_1'), mkId('w_2'), mkId('w_3')] });
+    let elapsed = 0;
+    w.deps.now = () => NOW + elapsed;
+    w.deps.budgetMs = 1;
+    w.deps.search = async () => {
+      elapsed += 2;
+      w.list[0] = { ...w.list[0], paused: true };
+      return [a];
+    };
+    const r = await runWatchCycle(w.deps);
+    check('a pause during search is kept and an expired budget excludes the next pair',
+      r.checked === 1 && r.skipped === 1 && !w.list[0].lastCheckedAt && !w.list[2].lastCheckedAt && elapsed === 4, r);
   }
   {
     const w = cycleWorld();

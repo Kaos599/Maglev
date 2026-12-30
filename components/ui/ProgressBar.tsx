@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, LayoutChangeEvent, StyleSheet, View } from 'react-native';
 import Reanimated, { SharedValue, cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
@@ -48,11 +48,12 @@ export interface ProgressBarProps {
   flow?: BarFlow | null;
 }
 
-export function ProgressBar({ progress = 0, tone = 'download', indeterminate = false, accessibilityLabel, decorative = false, testID, resetKey, flow = null }: ProgressBarProps) {
+export const ProgressBar = memo(function ProgressBar({ progress = 0, tone = 'download', indeterminate = false, accessibilityLabel, decorative = false, testID, resetKey, flow = null }: ProgressBarProps) {
   const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const styles = makeStyles(colors);
   const [w, setW] = useState(0);
-  const clock = useRef(new Animated.Value(0)).current;
+  const onLayout = useCallback((e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width), []);
+  const clock = useMemo(() => indeterminate ? new Animated.Value(0) : null, [indeterminate]);
   const reduceMotion = useReduceMotion();
   const motion = useContext(ProgressMotionContext);
   const [settled, setSettled] = useState(false);
@@ -81,7 +82,7 @@ export function ProgressBar({ progress = 0, tone = 'download', indeterminate = f
   const sweeping = indeterminate && motion.active && !reduceMotion && !settled;
   const sweeps = motion.sweeps;
   useEffect(() => {
-    if (!sweeping || w === 0) return;
+    if (!clock || !sweeping || w === 0) return;
     clock.setValue(0);
     const loop = Animated.loop(
       Animated.timing(clock, { toValue: 1, duration: motionTokens.loop.sweep, easing: Easing.linear, useNativeDriver: true }),
@@ -95,11 +96,11 @@ export function ProgressBar({ progress = 0, tone = 'download', indeterminate = f
 
   // Each segment eases across its own stretch of the cycle, then waits off the track for the other.
   const primaryX = useMemo(
-    () => clock.interpolate({ inputRange: [0, 0.6, 1], outputRange: [-primaryW, w, w], easing: SWEEP_EASING }),
+    () => clock?.interpolate({ inputRange: [0, 0.6, 1], outputRange: [-primaryW, w, w], easing: SWEEP_EASING }) ?? 0,
     [clock, primaryW, w],
   );
   const secondaryX = useMemo(
-    () => clock.interpolate({ inputRange: [0, 0.25, 0.85, 1], outputRange: [-secondaryW, -secondaryW, w, w], easing: SWEEP_EASING }),
+    () => clock?.interpolate({ inputRange: [0, 0.25, 0.85, 1], outputRange: [-secondaryW, -secondaryW, w, w], easing: SWEEP_EASING }) ?? 0,
     [clock, secondaryW, w],
   );
 
@@ -107,7 +108,7 @@ export function ProgressBar({ progress = 0, tone = 'download', indeterminate = f
     <View
       style={styles.track}
       testID={testID}
-      onLayout={(e: LayoutChangeEvent) => setW(e.nativeEvent.layout.width)}
+      onLayout={onLayout}
       accessibilityRole={decorative ? undefined : 'progressbar'}
       accessibilityLabel={decorative ? undefined : accessibilityLabel}
       importantForAccessibility={decorative ? 'no-hide-descendants' : undefined}
@@ -137,7 +138,7 @@ export function ProgressBar({ progress = 0, tone = 'download', indeterminate = f
       {w > 0 ? <FlowBolt edge={edge} width={w} /> : null}
     </View>
   );
-}
+});
 
 /** A 12 px bolt right after the fill's leading edge. It follows the fill's own shared value, so it glides with it. */
 function FlowBolt({ edge, width }: { edge: SharedValue<number>; width: number }) {

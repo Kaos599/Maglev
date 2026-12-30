@@ -347,8 +347,8 @@ object VideoJobs {
                 Log.w(TAG, "job failed: ${(t as? VideoSites.VideoSitesException)?.code ?: t.javaClass.simpleName}")
                 fail(c, id, VideoSites.FAILED)
             } finally {
-                running.remove(id)
                 readSlots.release(id)
+                running.remove(id)
                 EngineHost.pollNow()
             }
             // A Try again that landed while this thread was leaving had its `kick` refused (the id still counted as
@@ -399,13 +399,17 @@ object VideoJobs {
     /** Waits for a read slot. False when the job moved on while it waited (Undo or Cancel). */
     private fun awaitReadSlot(c: Context, id: String): Boolean {
         var limit = readLimit()
-        var waited = 0
+        var refreshAt = android.os.SystemClock.elapsedRealtime() + 10_000
         while (true) {
-            if (readSlots.acquire(id, limit)) return true
+            if (EngineHost.videoHeld(c, id)) return false
             if (synchronized(VideoWork.lock) { VideoWork.load(c, id)?.optString("state") } != "waiting") return false
-            Thread.sleep(1000)
-            // The setting can change while a job waits.
-            if (++waited % 10 == 0) limit = readLimit()
+            if (readSlots.awaitAvailable(id, limit)) return true
+            // Timeout still observes cancellations and setting changes without a slot release.
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now >= refreshAt) {
+                limit = readLimit()
+                refreshAt = now + 10_000
+            }
         }
     }
 

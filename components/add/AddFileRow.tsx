@@ -86,7 +86,7 @@ const makeStyles = (c: ThemeColors) =>
       marginBottom: spacing.sm,
       paddingLeft: spacing.xs,
     },
-    rowSkipped: { backgroundColor: 'transparent', borderStyle: 'dashed', opacity: 0.6 },
+    rowSkipped: { backgroundColor: 'transparent', borderStyle: 'dashed' },
     press: {
       flex: 1,
       minHeight: touch.min,

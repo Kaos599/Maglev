@@ -80,7 +80,10 @@ export function audioLabel(t: StreamAudioTrack, index: number): string {
 
 /** Keep probe order and original IDs. An empty HLS group shares no tracks. */
 export function audioTracksFor(v: StreamVariant | null | undefined, tracks: readonly StreamAudioTrack[]): readonly StreamAudioTrack[] {
-  if (!v?.audioTrackIds) return tracks;
+  // A visible switch to a muxed picture must clear the previous language, even if the
+  // manifest names the same audio group. A stale pick at submission is still rejected.
+  if (!v || v.audio !== 'separate') return [];
+  if (!v.audioTrackIds) return tracks;
   const ids = new Set(v.audioTrackIds);
   return tracks.filter((t) => ids.has(t.id));
 }

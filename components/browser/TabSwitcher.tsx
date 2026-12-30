@@ -23,7 +23,7 @@ import {
   type TabGroup,
   type TabsState,
 } from '../../utils/browser/tabs';
-import { EmptyBlock, IconButton, ListRow, PressableScale, SegmentedControl, Sheet, TextField } from '../ui';
+import { Button, ButtonPair, EmptyBlock, IconButton, ListRow, PressableScale, SegmentedControl, Sheet, TextField } from '../ui';
 import { afterSheetCloses } from './FloatingSheet';
 import { overlayComing, returnFocusTo } from '../../utils/lastPressed';
 import { GroupDot, colourName, groupTitle } from './groupParts';
@@ -492,10 +492,9 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
       />
       <Sheet visible={menu === 'options' || confirming} onClose={() => setMenu(null)} returnFocusRef={menuRef}
         title={confirming ? question : browserTabs.switcher.menuLabel}
-        subtitle={confirming ? detail : undefined}>
-        {confirming ? <>
-          <ListRow title={S.cancel} onPress={() => setMenu(null)} />
-          <ListRow icon="trash" title={closeLabel} destructive onPress={() => {
+        subtitle={confirming ? detail : undefined}
+        footer={confirming ? <ButtonPair>
+          <Button icon="trash" label={closeLabel} variant="dangerFilled" guardKey={target} fullWidth onPress={() => {
             setMenu(null);
             haptic('warn');
             onCloseAll(section, () => {
@@ -504,7 +503,9 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
             });
             setQuery('');
           }} />
-        </> : <>
+          <Button label={S.cancel} variant="secondary" fullWidth onPress={() => setMenu(null)} />
+        </ButtonPair> : undefined}>
+        {!confirming ? <>
           <ListRow icon="plus" title={S.newTab} onPress={() => { setMenu(null); newLooseTab(); }} />
           <ListRow icon="grid-3x2" title={G.newGroup} onPress={() => {
             setMenu(null);
@@ -514,8 +515,8 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
           {!library && canClose && state.tabs.some(tab => canGroup(tab.id)) && (
             <ListRow icon="select" title={S.selectTabs} onPress={beginSelection} />
           )}
-          {canClose && <ListRow icon="trash" title={closeLabel} destructive onPress={() => setMenu({ target })} />}
-        </>}
+          {canClose && <ListRow icon="trash" title={closeLabel} destructive onPress={() => { haptic('warn'); setMenu({ target }); }} />}
+        </> : null}
       </Sheet>
       {menuGroup && <GroupMenu visible group={menuGroup} tabs={savedGroup?.tabs ?? groupTabs(state, menuGroup.id)}
         library={library} recent={!!savedGroup} onOpen={() => openGroup(menuGroup.id, !!savedGroup)}

@@ -56,6 +56,33 @@ const toName = (s: string | number) => String(s);
 // ---------------------------------------------------------------------------------------------
 // Notices
 // ---------------------------------------------------------------------------------------------
+export const addFlowCopy = {
+  repairQueueNote: 'Your folder and file choices stay. Previously active downloads may resume. This won’t add queue entries.',
+  downloadFailed: "Couldn't start the download",
+  transfersChanged: 'Transfers changed. Check the file again.',
+  mobileData: 'Using mobile data',
+  selectFile: 'Select a file to start',
+  duplicate: {
+    fileExists: 'File already exists',
+    inTransfers: 'Already in Transfers',
+    actionFailed: 'Check the existing download',
+    openFailed: "Couldn't open the file. Check the folder again.",
+    resumeFailed: "Couldn't resume. Check the link and the transfer.",
+    finishFailed: "Couldn't finish. Check Transfers and try again.",
+    unchecked: 'Network settings prevent checking this link. Keep both uses the name from the link.',
+    choose: (name: string) => `${name} · edit the name above or keep both to number the new file.`,
+    verifyFailed: "Couldn't verify the same file",
+    progressKept: 'Your saved progress is unchanged.',
+    replace: 'Replace the existing download?',
+    replaceBody: (name: string) => `${name} will restart from zero. Saved progress will be discarded.`,
+  },
+} as const;
+
+export const downloadOptionsNotice = {
+  title: "Check the download options",
+  confirmAgain: "Tap Download or Add to queue again to confirm.",
+} as const;
+
 export const notices = {
   statsForgotten: 'Stats history forgotten.',
   statsForgetFailed: "Stats history couldn't be forgotten. Try again.",
@@ -1351,6 +1378,21 @@ export const sortByTypeCopy = {
 
 // ---- backup (Settings > Backup and restore) ----
 export const backupCopy = {
+  partialFile: (name?: string | null) => `A partial file${name ? ` (${name})` : ''} may remain in the folder with readable data. Remove it if you don't want to keep it.`,
+  exportFolderFailed: "Couldn't write to that folder. Pick another folder or try again.",
+  exportPrepareFailed: "Couldn't prepare the selected data. Try again.",
+  exportRetry: "Try again and check the selected data and folder.",
+  restoreRetry: "Some data may already have been restored. Check before trying again.",
+  startFailed: "Couldn't start all downloads",
+  startRetry: "Some may already have started. Check them before trying again.",
+  incomplete: "Restore incomplete",
+  held: (count: number) => `Waiting for space at Start all: ${count}.`,
+  linkFailures: (count: number) => `Downloads that couldn’t start: ${count}.`,
+  individualResume: "Check restored downloads in Transfers. Resume them individually if needed.",
+  downloadsMissing: (count: number) => `Downloads no longer available: ${count}.`,
+  queuesMissing: (count: number) => `Queues no longer available: ${count}.`,
+  queuesFailed: (count: number) => `Queues that couldn’t start: ${count}.`,
+
   title: 'Backup and restore',
   /** The name of the queue a restore hands its video downloads to. */
   restoredQueueTitle: 'Restored downloads',
@@ -2030,6 +2072,12 @@ export const longNameCopy = {
 // endregion long names
 
 export const remindersCopy = {
+  settingsTitle: 'Reminders',
+  checking: 'Checking reminders…',
+  problemTitle: 'Check reminder settings',
+  openSettings: 'Open reminder settings',
+  settingsFailed: 'Couldn’t open Android settings. Try again.',
+
   title: 'Want occasional reminders?',
   choose: 'Occasional reminders',
   body: 'Tips, updates and ways to support Maglev. At most once every 14 days. Download alerts stay the same.',
@@ -2875,6 +2923,7 @@ export const notificationsCopy = {
   stopConfirmTitle: 'Stop Maglev?',
   stopConfirmBody: 'Downloads stay stopped until you open Maglev again.',
   stopConfirmAction: 'Stop',
+  stopFailureTitle: "Couldn’t stop Maglev",
   stopFailed: "Couldn't stop Maglev. Try again.",
   stopRetry: 'Try again',
 } as const;

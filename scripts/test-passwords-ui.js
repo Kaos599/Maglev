@@ -984,6 +984,7 @@ function check(name, fn) {
     const request = { id: 'h1', origin: 'https://a.example', realm: 'Media', reuse: true, inCharge: 'maglev', privateMode: false };
     const p = open('components/browser/HttpAuthDialog.tsx', { passwordsForSite: async () => ({ ok: true, names: [], canSave: true }) }, { name: 'HttpAuthDialog', props: { visible: true, request, browser, close: () => {} } });
     await settle();
+    assert(p.one('Sheet').scroll && p.one('Sheet').footer, 'auth form scrolls with a pinned footer');
     const word = () => p.one('PasswordField').value;
     p.one('NameField').onChangeText('anna');
     p.one('PasswordField').onChangeText('typed-1');
@@ -998,7 +999,7 @@ function check(name, fn) {
     await settle();
     p.app.go('active');
     await settle();
-    assert.deepEqual([word(), p.one('Dialog').visible], ['typed-2', true], 'the unlock screen of an older phone');
+    assert.deepEqual([word(), p.one('Sheet').visible], ['typed-2', true], 'the unlock screen of an older phone');
     p.app.go('background');
     assert.equal(word(), '', 'and the next leave counts again');
   });
@@ -1355,14 +1356,24 @@ function check(name, fn) {
     const engine = { downloads: [d], debridJobs: [] }, actions = { ...does }, settings = { appearance: {}, notifications: {} };
     const none = () => null;
     const spoken = [], app = phone('active'), time = { now: 0 };
-    let blur;
+    let blur, heldRows;
+    let focused = true;
     const given = {
       'react-native': { StyleSheet: { create: (x) => x }, Text: 'Text', View: 'View', AppState: app, useWindowDimensions: () => ({ fontScale: 1 }), AccessibilityInfo: { announceForAccessibility: (t) => spoken.push(t) } },
       front: { backInFront: (from) => backInFront(from, () => time.now) },
-      'expo-router': { useLocalSearchParams: () => ({ id: 'd1' }), useRouter: () => actions, useFocusEffect: (fn) => { blur ??= fn(); } }, 'expo-clipboard': { getStringAsync: async () => '' }, bridge: { passwordsApi: api }, errors: { signInLine },
+      'expo-router': {
+        useLocalSearchParams: () => ({ id: 'd1' }), useRouter: () => actions, useIsFocused: () => focused,
+        useFocusEffect: (fn) => { blur ??= fn(); },
+      }, 'expo-clipboard': { getStringAsync: async () => '' }, bridge: { passwordsApi: api }, errors: { signInLine },
       'maglev-engine': { isDownloadLink: (t) => /^https?:/.test(t), normalizeIncoming: (t) => t.trim() }, videoSiteRefresh: { pastedLinkUse: () => 'file', pasteNeedsRead: () => false },
       ThemeContext: { useTheme: () => ({ colors: style }) }, theme: { spacing: style, type: style }, format: { formatSpeed: String },
-      EngineContext: { useEngineActions: () => actions, useEngineTelemetry: () => engine }, SettingsContext: { useSettings: () => ({ settings }) },
+      EngineContext: {
+        useEngineActions: () => actions,
+        useEngineTelemetryWhile: (active) => {
+          if (active || !heldRows) heldRows = { ...engine };
+          return heldRows;
+        },
+      }, SettingsContext: { useSettings: () => ({ settings }) },
       sortDestination: { friendlySavePath: String, rootFolderLeaf: String }, SettingsParts: { friendlyPath: String, formatLimit: String },
       useFollowToggle: { useFollowToggle: () => [false, none] }, StatusLine: { toneColor: none }, useStatusOpts: { useFlowClock: () => ({}) },
       useDownloadActions: { useDownloadActions: () => actions }, rowModel: { downloadRowFacts: () => ({ show: false }) }, useSubtitleEntry: { useSubtitleAvailability: none },
@@ -1374,7 +1385,7 @@ function check(name, fn) {
       ...p.all('Text').flatMap((n) => n.props.children), ...p.all('ProgressBadge').map((n) => n.props.label),
       ...['ProgressCard', 'LongName'].flatMap((x) => p.all(x).map((n) => n.props.accessibilityLabel)),
     ].filter((t) => typeof t === 'string');
-    return { ...p, lines, spoken, app, time, leave: () => blur(), becomes: (now) => { engine.downloads = [{ ...d, ...now }]; } };
+    return { ...p, lines, spoken, app, time, leave: () => { focused = false; blur(); }, becomes: (now) => { engine.downloads = [{ ...d, ...now }]; } };
   };
   await later('while a saved name is on the page of a download, no line on it asks for a new link', async () => {
     const p = downloadPage();

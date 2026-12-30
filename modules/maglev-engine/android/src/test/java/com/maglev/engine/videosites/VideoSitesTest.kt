@@ -19,6 +19,28 @@ import org.junit.rules.TemporaryFolder
 import org.junit.Test
 
 class VideoSitesTest {
+    @Test fun transfersReusesOnlyUnchangedQueueProjections() {
+        val dir = workTmp.newFolder("projection")
+        val store = WorkStore(syncFd = {})
+        val queue = JSONObject().put("id", "queue").put("kind", "queue").put("state", "running")
+            .put("entries", JSONArray()).put("createdAt", 2).put("accountGrantRun", "run1")
+        val job = JSONObject().put("id", "job").put("kind", "job").put("state", "waiting").put("createdAt", 1)
+        store.putMemory(dir, queue)
+        store.putMemory(dir, job)
+        val initial = store.listRows(dir)
+        assertEquals(listOf("job", "queue"), initial.map { it.id })
+        assertTrue(initial[1] === store.listRows(dir)[1])
+        assertEquals(mapOf("queue" to "run1"), store.liveAccountRuns(dir, setOf("job", "queue"), setOf("running")))
+        store.putMemory(dir, queue.put("state", "stopped").put("accountGrantRun", "run2"))
+        val updated = store.listRows(dir)
+        assertTrue(initial[0] === updated[0])
+        assertEquals("running", initial[1].state)
+        assertEquals("stopped", updated[1].state)
+        assertTrue(store.liveAccountRuns(dir, setOf("queue"), setOf("running")).isEmpty())
+        store.delete(dir, "queue")
+        assertEquals(listOf("job"), store.listRows(dir).map { it.id })
+    }
+
     @Test fun privatePlaylistErrorsPreserveTheSignInDetails() {
         val ordinary = VideoSites.VideoSitesException("SITE_NEEDS_LOGIN", "Sign in", "example.org", "browser")
         val hidden = VideoSites.VideoSitesException("SITE_NEEDS_LOGIN", "Sign in", "example.org", "browser", privateRead = true)

@@ -309,6 +309,12 @@ console.log('PASS Back during header drag keeps the exit animation until unmount
   assert.deepEqual([long.title.numberOfLines, long.title.adjustsFontSizeToFit, long.subtitle.numberOfLines, long.subtitle.adjustsFontSizeToFit], [1, true, 2, true]);
   const other = header('2 selected', undefined);
   assert.deepEqual([other.room, other.title.numberOfLines, other.subtitle.numberOfLines, other.subtitle.adjustsFontSizeToFit], [undefined, undefined, undefined, undefined]);
+  const stacked = sheet('docked', 32, 0, false, undefined, { steadyHeader: true, fixedHeight: true, stackHeaderActions: true, headerActions: 'header-controls' });
+  const title = stacked.find(n => n?.children?.length === 1 && n.children[0] === 'Title');
+  assert.equal(title.accessibilityRole, 'header');
+  assert.equal(title.numberOfLines, undefined, 'stacked titles wrap without shrinking');
+  assert.equal(title.adjustsFontSizeToFit, undefined);
+  assert.ok(stacked.findIndex(n => n === title) < stacked.indexOf('header-controls'), 'header actions follow the title');
   // Little room: the sheet takes the height there is, and only the one-line title keeps its place above the content.
   const tightSheet = (tight, keyboard = 0) => {
     const all = sheet('docked', 32, keyboard, false, undefined, { steadyHeader: true, fixedHeight: true, tight });

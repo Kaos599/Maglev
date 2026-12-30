@@ -1,8 +1,9 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { useAnimatedReaction, useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
 import ReanimatedSwipeable, { SwipeDirection, type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { scheduleOnRN } from 'react-native-worklets';
+import { perTheme } from '../../constants/perTheme';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type, touch } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
@@ -28,7 +29,7 @@ export function closeOpenSwipe(): void {
   openRow = null;
 }
 
-function Panel({
+const Panel = memo(function Panel({
   translation,
   sign,
   fill,
@@ -46,7 +47,7 @@ function Panel({
   align: 'flex-start' | 'flex-end';
 }) {
   const { colors } = useTheme();
-  const s = useMemo(() => makeStyles(colors), [colors]);
+  const s = makeStyles(colors);
   const { fontScale } = useWindowDimensions();
   // One tick as the drag crosses the trigger distance, in either direction.
   useAnimatedReaction(
@@ -69,7 +70,7 @@ function Panel({
       </Animated.View>
     </View>
   );
-}
+});
 
 export interface SwipeRowProps {
   /** Row identity: a recycled row snaps shut when it shows another item. */
@@ -91,6 +92,13 @@ export interface SwipeRowProps {
 function SwipeRowImpl({ id, right, left, enabled, onRight, onLeft, children }: SwipeRowProps) {
   const { colors } = useTheme();
   const ref = useRef<SwipeableMethods>(null);
+  const rightKind = right?.kind;
+  const rightLabel = right?.label;
+  // Gesture setup only follows the offered actions. A release uses the most recently committed row.
+  const actions = useRef({ id, enabled, rightKind, left, onRight, onLeft });
+  useLayoutEffect(() => {
+    actions.current = { id, enabled, rightKind, left, onRight, onLeft };
+  }, [id, enabled, rightKind, left, onRight, onLeft]);
 
   useEffect(() => {
     ref.current?.reset();
@@ -104,18 +112,18 @@ function SwipeRowImpl({ id, right, left, enabled, onRight, onLeft, children }: S
 
   const renderRight = useCallback(
     (_p: SharedValue<number>, translation: SharedValue<number>) =>
-      right ? (
+      rightKind && rightLabel != null ? (
         <Panel
           translation={translation}
           sign={1}
-          fill={right.kind === 'pause' ? colors.download : colors.accent}
-          ink={right.kind === 'pause' ? colors.bg : colors.onAccent}
-          icon={right.kind === 'pause' ? 'pause' : 'play'}
-          label={right.label}
+          fill={rightKind === 'pause' ? colors.download : colors.accent}
+          ink={rightKind === 'pause' ? colors.bg : colors.onAccent}
+          icon={rightKind === 'pause' ? 'pause' : 'play'}
+          label={rightLabel}
           align="flex-start"
         />
       ) : null,
-    [right, colors],
+    [rightKind, rightLabel, colors],
   );
   const renderLeft = useCallback(
     (_p: SharedValue<number>, translation: SharedValue<number>) => (
@@ -126,13 +134,15 @@ function SwipeRowImpl({ id, right, left, enabled, onRight, onLeft, children }: S
 
   const onWillOpen = useCallback(
     (direction: SwipeDirection.LEFT | SwipeDirection.RIGHT) => {
+      const current = actions.current;
+      if (current.id !== id || !current.enabled) return;
       // RIGHT = the row slid right (left panel showing) = Pause or Resume.
       if (direction === SwipeDirection.RIGHT) {
-        if (right) onRight(right.kind);
-      } else if (left) onLeft();
+        if (rightKind && current.rightKind === rightKind) current.onRight(rightKind);
+      } else if (left && current.left) current.onLeft();
       ref.current?.close();
     },
-    [right, left, onRight, onLeft],
+    [id, rightKind, left],
   );
   const onStartDrag = useCallback(() => {
     if (openRow && openRow !== ref.current) closeOpenSwipe();
@@ -163,7 +173,7 @@ function SwipeRowImpl({ id, right, left, enabled, onRight, onLeft, children }: S
 export const SwipeRow = memo(SwipeRowImpl);
 
 // Rebuilt with the theme: the font style applies live and `type` reads it when the styles are made.
-const makeStyles = (_c: ThemeColors) =>
+const makeStyles = perTheme((_c: ThemeColors) =>
   StyleSheet.create({
     panel: { height: '100%' },
     panelLeft: { paddingLeft: spacing.lg },
@@ -171,4 +181,4 @@ const makeStyles = (_c: ThemeColors) =>
     fill: { flex: 1, justifyContent: 'center', borderRadius: radius.lg, paddingHorizontal: spacing.md },
     content: { alignItems: 'center', gap: spacing.xs, minWidth: touch.min },
     label: { ...type.mono, fontSize: type.size.sm, lineHeight: 16 },
-  });
+  }));

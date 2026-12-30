@@ -212,6 +212,7 @@ async fn fetch_vec_in(
     cap: u64,
     budget: Option<(&super::ByteBudget, usize)>,
 ) -> Result<Vec<u8>, FetchFail> {
+    let progress = budget.and_then(|(b, seq)| b.progress(seq));
     let mut resp = open(ctx, url, range).await?;
     let labelled_page = is_page_response(&resp);
     let too_big = || if labelled_page { FetchFail::Page } else { FetchFail::TooBig };
@@ -242,7 +243,9 @@ async fn fetch_vec_in(
                 b.take(seq, now).await;
                 counted = now;
             }
-            b.came(seq, chunk.len() as u64);
+            if let Some(progress) = &progress {
+                progress.store(now, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         out.extend_from_slice(&chunk);
     }

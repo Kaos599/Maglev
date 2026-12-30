@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
-import { useRouter } from 'expo-router';
+import { AppState, FlatList, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
+import { useIsFocused, useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
 import { useLeaveScreen } from '../utils/useLeaveScreen';
 import { maglevEngine, type SignInMode, type SignInUse, type VideoQueue } from 'maglev-engine';
@@ -51,7 +51,7 @@ export default function ChooseVideosScreen() {
   }, [router, leave]);
   const queueId = typeof params.queue === 'string' ? params.queue : '';
   const url = typeof params.url === 'string' ? params.url.trim() : '';
-  if (queueId) return <QueueView id={queueId} onClose={close} />;
+  if (queueId) return <QueueView key={queueId} id={queueId} onClose={close} />;
   // One way to leave for the whole screen, so Back and a playlist that has started can't both close it.
   const ticket = params.playlistRead;
   const playlistRead = typeof ticket === 'string' && /^playlist-share-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(ticket)
@@ -85,6 +85,7 @@ function PickerView({ url, playlistRead, privateOpen, onClose, leave, inFront }:
   // A music site's album or set is songs: the words say so there, and stay "videos" on video sites.
   const C = playlistCopy(isMusicLink(url));
   const { colors } = useTheme();
+  const narrow = useNarrowText();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { showNotice } = useEngineActions();
@@ -464,12 +465,28 @@ function PickerView({ url, playlistRead, privateOpen, onClose, leave, inFront }:
         <Button label={C.pickRange} variant="secondary" onPress={() => { setFrom(''); setTo(''); setRangeOpen(true); }} />
       </View>
       <ChipGroup label={C.qualityLabel} options={QUALITY_OPTIONS} value={chosen} onChange={(q) => { haptic('select'); setQuality(q); }} />
+      <View style={styles.pickerExtras}>
+        {accountSite ? (
+          <>
+            <ListRow
+              title={signInCopy.queueUseAccount(count)}
+              accessory={<Toggle value={useAccount} onValueChange={setUseAccount} accessibilityLabel={signInCopy.queueUseAccount(count)} disabled={starting} />}
+            />
+            <ListRow
+              title={signInCopy.queueNextTime(accountSite)}
+              accessory={<Toggle value={alsoNextTime} onValueChange={setAlsoNextTime} accessibilityLabel={signInCopy.queueNextTime(accountSite)} disabled={starting} />}
+            />
+            {accountSite === 'youtube.com' ? <Text style={styles.meta}>{signInCopy.ytRisk}</Text> : null}
+          </>
+        ) : null}
+        {count > C.addLimit ? <Text style={styles.meta}>{C.capNote(C.addLimit, count)}</Text> : null}
+      </View>
     </View>
   );
 
   const footer = more ? (
     <View style={styles.moreWrap}>
-      {moreFailed ? <Text style={styles.meta}>{videoSiteErrorMessage('SITE_FAILED', null, isPostLink(url), isMusicLink(url))}</Text> : null}
+      {moreFailed ? <Text style={styles.meta} accessibilityLiveRegion="polite">{videoSiteErrorMessage('SITE_FAILED', null, isPostLink(url), isMusicLink(url))}</Text> : null}
       <Button label={loadingMore ? C.loadingMore : C.loadMore} variant="secondary" disabled={loadingMore} fullWidth onPress={() => void loadMore()} />
     </View>
   ) : undefined;
@@ -496,9 +513,9 @@ function PickerView({ url, playlistRead, privateOpen, onClose, leave, inFront }:
                 importantForAccessibility="no"
                 accessibilityElementsHidden
               >
-                <RowThumb uri={privatePage ? null : item.thumbnail} style={styles.thumb} />
+                <RowThumb uri={privatePage ? null : item.thumbnail} style={narrow ? styles.thumbCompact : styles.thumb} />
                 <View style={styles.rowText}>
-                  <Text style={[styles.rowTitle, item.unavailable && styles.rowMuted]} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
+                  <Text style={[styles.rowTitle, item.unavailable && styles.rowMuted]} numberOfLines={narrow ? undefined : 2}>{`${index + 1}. ${item.title}`}</Text>
                   {item.unavailable ? <Text style={styles.rowMeta}>{C.unavailable}</Text> : dur ? <Text style={styles.rowMeta}>{dur}</Text> : null}
                 </View>
               </PressableScale>
@@ -508,21 +525,7 @@ function PickerView({ url, playlistRead, privateOpen, onClose, leave, inFront }:
         }}
       />
       <View style={styles.bottom}>
-        {accountSite ? (
-          <>
-            <ListRow
-              title={signInCopy.queueUseAccount(count)}
-              accessory={<Toggle value={useAccount} onValueChange={setUseAccount} accessibilityLabel={signInCopy.queueUseAccount(count)} disabled={starting} />}
-            />
-            <ListRow
-              title={signInCopy.queueNextTime(accountSite)}
-              accessory={<Toggle value={alsoNextTime} onValueChange={setAlsoNextTime} accessibilityLabel={signInCopy.queueNextTime(accountSite)} disabled={starting} />}
-            />
-            {accountSite === 'youtube.com' ? <Text style={styles.meta}>{signInCopy.ytRisk}</Text> : null}
-          </>
-        ) : null}
-        {count > C.addLimit ? <Text style={styles.meta}>{C.capNote(C.addLimit, count)}</Text> : null}
-        {startError ? <Text style={styles.error} accessibilityRole="alert">{startError}</Text> : null}
+        {startError ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{startError}</Text> : null}
         <Text style={styles.picked}>{count === 0 ? C.pickAtLeastOne : C.toDownload(Math.min(count, C.addLimit))}</Text>
         <ButtonPair>
           <MorphButton label={C.download} morphed={starting} disabled={count === 0} onPress={() => void start()} />
@@ -562,6 +565,8 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const { showNotice } = useEngineActions();
   const router = useRouter();
   const [prefs] = useBrowserPrefs();
+  const focused = useIsFocused();
+  const lastSnapshot = useRef<string | null>(null);
   const [queue, setQueue] = useState<VideoQueue | null>(null);
   const [gone, setGone] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -586,15 +591,18 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   useEffect(() => { if (!settled) footerPositioned.current = false; }, [settled]);
 
   useEffect(() => {
+    if (!focused) return;
     let alive = true;
+    let active = AppState.currentState === 'active';
     let generation = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failedReads = 0;
     const tick = async () => {
+      if (!active) return;
       const mine = ++generation;
-      const res = await maglevEngine.videoWorkList();
+      const res = await maglevEngine.videoWorkList().catch(() => null);
       if (!alive || mine !== generation) return;
-      if (!res.ok) {
+      if (!res?.ok) {
         // A read that failed (the engine is still starting after a launch from the notification) says nothing about the
         // queue, so it is asked again before the screen claims the list is gone.
         failedReads += 1;
@@ -610,6 +618,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
           onClose();
           return;
         }
+        lastSnapshot.current = null;
         setQueue(null);
         setGone(true);
         return;
@@ -617,11 +626,16 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       // The list carries a batch's counts only; its entries come from the one-queue call.
       let shown = found;
       if (found.batch) {
-        const full = await maglevEngine.linkQueueGet(id);
+        const full = await maglevEngine.linkQueueGet(id).catch(() => null);
         if (!alive || mine !== generation) return;
-        if (full.ok) shown = { ...found, entries: full.queue.entries };
+        if (full?.ok) shown = { ...found, entries: full.queue.entries };
       }
-      setQueue(shown);
+      setGone(false);
+      const snapshot = JSON.stringify(shown);
+      if (snapshot !== lastSnapshot.current) {
+        lastSnapshot.current = snapshot;
+        setQueue(shown);
+      }
       // A completed cleanup can still change an ended queue.
       if (found.state === 'running' || found.state === 'waitingNetwork' || found.state === 'undoing' || found.cleanupPending) timer = setTimeout(() => void tick(), POLL_MS);
     };
@@ -629,13 +643,22 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       if (timer) clearTimeout(timer);
       void tick();
     };
-    void tick();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (active === (state === 'active')) return;
+      active = state === 'active';
+      generation++;
+      if (timer) clearTimeout(timer);
+      if (active) void tick();
+    });
+    if (active) void tick();
     return () => {
+      subscription.remove();
+      reload.current = () => {};
       alive = false;
       generation++;
       if (timer) clearTimeout(timer);
     };
-  }, [id, onClose]);
+  }, [focused, id, onClose]);
 
   const tryWithAccount = async () => {
     if (busy || stopInFlight.current) return;
@@ -877,11 +900,11 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
             {queue.omittedVideos ? <Text style={styles.meta}>{C.omittedVideos(queue.omittedVideos)}</Text> : null}
             {stoppedLine ? <Text style={styles.meta}>{stoppedLine}</Text> : null}
             {needAccount > 0 && !running ? <Text style={styles.meta}>{signInCopy.queueNeedAccount(needAccount)}</Text> : null}
-            {refused ? <Text style={styles.error}>{signInCopy.queueRetryFailed}</Text> : null}
-            {undoRefused ? <Text style={styles.error}>{BC.undoRetryFailed}</Text> : null}
-            {stopFailed ? <Text style={styles.error} accessibilityRole="alert">{C.stopFailed} {C.tryAgain}.</Text> : null}
-            {cleanupPending && !stopFailed ? <Text style={styles.error} accessibilityRole="alert">{C.cleanupFailed}</Text> : null}
-            {accountStopFailed ? <Text style={styles.error} accessibilityRole="alert">{C.accountStopFailed} {C.tryAgain}.</Text> : null}
+            {refused ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{signInCopy.queueRetryFailed}</Text> : null}
+            {undoRefused ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{BC.undoRetryFailed}</Text> : null}
+            {stopFailed ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{C.stopFailed} {C.tryAgain}.</Text> : null}
+            {cleanupPending && !stopFailed ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{C.cleanupFailed}</Text> : null}
+            {accountStopFailed ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{C.accountStopFailed} {C.tryAgain}.</Text> : null}
             {accountStopFailed || canStopAdding || canRetryStop ? (
               <View style={styles.headerActions}>
                 <ButtonPair keepOrder>
@@ -923,7 +946,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
           {reopen ? <Button label={C.chooseAgain} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => router.push({ pathname: '/download-options', params: reopen })} /> : null}
           {!undoIncomplete && !reopen && canTryWithAccount(queue) ? <Button label={signInCopy.queueTryWithAccount} variant="secondary" size="lg" fullWidth disabled={busy || stopping} onPress={() => void tryWithAccount()} /> : null}
           {undoIncomplete && queue.undoRetryable ? <Button label={cleanupPending ? BC.undo : C.tryAgain} variant="secondary" size="lg" fullWidth disabled={busy || stopping} onPress={() => void retryUndo()} /> : null}
-          {noRoom ? <Text style={styles.error} accessibilityRole="alert">{notices.engine.retryNoSpace}</Text> : null}
+          {noRoom ? <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">{notices.engine.retryNoSpace}</Text> : null}
           <QueueActions
             canRetry={retryable > 0}
             canRemove={keepsWaiting(queue) && !queuePaused(queue) && !queue.cleanupPending && !queue.undoRetryable}
@@ -982,6 +1005,8 @@ const makeStyles = (c: ThemeColors) =>
     rowPress: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm, paddingRight: spacing.lg, minHeight: touch.min },
     rowText: { flex: 1, justifyContent: 'center' },
     thumb: { width: 96, height: 54, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
+    thumbCompact: { width: 48, height: 27, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
+    pickerExtras: { gap: spacing.sm },
     rowTitle: { ...type.mono, fontSize: type.size.md, color: c.text },
     rowMuted: { color: c.textMuted },
     rowMeta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.xs },

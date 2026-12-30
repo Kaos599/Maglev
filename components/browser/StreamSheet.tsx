@@ -179,7 +179,13 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         () => mine !== token.current,
         () => pageLeftNow.current && !alreadyLeft,
       );
-      if (!outcome || mine !== token.current) return;
+      if (mine !== token.current) return;
+      if (!outcome) {
+        setMessage(mediaHelp.unreadable);
+        setCanRetry(true);
+        setPhase('error');
+        return;
+      }
       const res = outcome.res;
       if (res.ok) {
         accepted.current = { url: outcome.url, userAgent: outcome.userAgent };

@@ -1704,7 +1704,7 @@ impl Downloads {
 
         let mut written = order.written(runs);
         let mut next = written + window.0.len();
-        let mut biggest_seen: u64 = 0;
+        let mut biggest_seen = vec![0; runs.len()];
         let [wifi_lanes, mobile_lanes] = lanes;
         wifi_lanes.use_client(wifi_ctx.client.clone());
         let mobile_client = boost.as_ref().filter(|m| !m.off).and_then(|_| self.boost_client(c.id));
@@ -1798,7 +1798,7 @@ impl Downloads {
                 window.0[i].asked = Instant::now();
             }
             while failed.is_none() && refused.is_none() && next < total && window.open_wifi() < room.now {
-                let weight = stream::segment_weight(item(next).range, biggest_seen);
+                let weight = stream::segment_weight(item(next).range, biggest_seen[order.position(next).0]);
                 let flying = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight);
                 let arrived = window.0.iter().filter(|f| !f.mobile).filter_map(Flight::arrived);
                 if !stream::may_open_next(flying, arrived, weight, chunks, budget.cap(), ahead) {
@@ -1835,7 +1835,7 @@ impl Downloads {
                     && window.0.iter().filter(|f| f.mobile).count() < m.cap
                     && !boost::skip_host(&host_lower(&item(next).url))
                 {
-                    let weight = stream::segment_weight(item(next).range, biggest_seen);
+                    let weight = stream::segment_weight(item(next).range, biggest_seen[order.position(next).0]);
                     let (l, cx) = mobile_lanes.context(&m.ctx, window, true, m.cap.max(1));
                     let handle = self.spawn_piece(cx, &item(next).url, item(next).range, next, budget);
                     window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: true, result: None, lane: l, asked: Instant::now() });
@@ -1891,10 +1891,10 @@ impl Downloads {
                 Ok(Err(f)) => return end_of_fail(f),
                 Ok(Ok(b)) => b,
             };
-            biggest_seen = biggest_seen.max(bytes.len() as u64);
+            let (ti, idx) = order.position(written);
+            biggest_seen[ti] = biggest_seen[ti].max(bytes.len() as u64);
 
             // Decrypt (HLS AES-128). The key is fetched once per link and kept in memory only.
-            let (ti, idx) = order.position(written);
             debug_assert_eq!(runs[ti].done, idx);
             let data = match &c.tracks[ti].items[idx].key {
                 None => bytes,
@@ -2065,6 +2065,78 @@ mod tests {
     }
 
     #[test]
+    fn audio_can_start_beside_video_after_a_large_video_segment() {
+        const MIB: u64 = 1024 * 1024;
+        let (rt, dir, d, file) = super::super::tests::gap_download("paired_segment_weights");
+        let ctx = d.req_ctx("dl_a").unwrap();
+        rt.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let segment = |path| stream::Segment::plain(format!("{origin}/{path}"));
+            let tracks = [
+                TrackPlan { role: stream::TrackRole::Video, items: vec![segment("v0"), segment("v1")], fmp4: true },
+                TrackPlan { role: stream::TrackRole::Audio, items: vec![segment("a0"), segment("a1")], fmp4: true },
+            ];
+            let video_started = Arc::new(tokio::sync::Semaphore::new(0));
+            let audio_started = Arc::new(tokio::sync::Semaphore::new(0));
+            let server = tokio::spawn(async move {
+                let mut requests = Vec::new();
+                for _ in 0..4 {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let (video, audio) = (video_started.clone(), audio_started.clone());
+                    requests.push(tokio::spawn(async move {
+                        let mut request = Vec::new();
+                        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                            let mut buf = [0u8; 1024];
+                            let n = socket.read(&mut buf).await.unwrap();
+                            assert!(n > 0);
+                            request.extend_from_slice(&buf[..n]);
+                        }
+                        let path = request.split(|&b| b == b' ').nth(1).unwrap();
+                        let size = match path {
+                            b"/v0" => 12 * MIB,
+                            b"/a0" => {
+                                video.acquire().await.unwrap().forget();
+                                1
+                            }
+                            b"/v1" => {
+                                video.add_permits(1);
+                                audio.acquire().await.unwrap().forget();
+                                1
+                            }
+                            b"/a1" => {
+                                audio.add_permits(1);
+                                1
+                            }
+                            _ => panic!("unexpected request"),
+                        };
+                        socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+                        socket.write_all(&vec![0; size as usize]).await.unwrap();
+                    }));
+                }
+                for request in requests {
+                    request.await.unwrap();
+                }
+            });
+            let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: &origin, est: None, tracks: &tracks };
+            let mut runs = [file, File::create(dir.join("sound.part")).unwrap()].into_iter()
+                .map(|f| TrackRun { needs_sync: true, file: Arc::new(f), done: 0, bytes: 0, last_len: 0 }).collect::<Vec<_>>();
+            let order = TrackOrder::new(0, &tracks, &runs);
+            assert_eq!(order.len(), 4);
+            // The next video estimate is 12 MiB. Only the 8 MiB audio estimate fits beside it.
+            let end = tokio::time::timeout(Duration::from_secs(10), d.run_track(
+                &c, &order, &mut runs, &mut HashMap::new(), &mut StallClock::new(Instant::now()), &mut None,
+                2, &mut Window(VecDeque::new()), &Arc::new(stream::ByteBudget::new(22 * MIB)), &mut Room::new(2), &mut Default::default(),
+            )).await.expect("audio must start while the second video request is open");
+            assert!(matches!(end, TrackEnd::Done));
+            assert_eq!((runs[0].bytes, runs[1].bytes), (12 * MIB + 1, 2));
+            server.await.unwrap();
+        });
+        rt.shutdown_background();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn another_origin_cannot_clear_audio_retry_after() {
         let (rt, dir, d, file) = super::super::tests::gap_download("audio_retry_after");
         let Ok(ctx) = d.req_ctx("dl_a") else { panic!("no request context") };
@@ -2223,7 +2295,7 @@ mod tests {
             let mut w = Window(VecDeque::from([front]));
             let (budget, mut room, t0) = (stream::ByteBudget::new(1024), Room::new(4), Instant::now());
             budget.open(0, None);
-            budget.came(0, got);
+            budget.progress(0).unwrap().store(got, Ordering::Relaxed);
             room.refused(1, t0, Some(Duration::from_secs(600)), t0);
             rt.block_on(w.give_back(0, &budget, &mut room));
             assert_eq!(room.rest_left(Instant::now()).is_some(), rests, "{got} bytes came");
@@ -3569,7 +3641,7 @@ index.m3u8
         let budget = stream::ByteBudget::new(1024);
         for (seq, bytes) in [(4, 1), (5, 10), (6, 100), (7, 1000)] {
             budget.open(seq, None);
-            budget.came(seq, bytes);
+            budget.progress(seq).unwrap().store(bytes, Ordering::Relaxed);
         }
         assert_eq!(w.got_behind(&budget), 1010);
     }

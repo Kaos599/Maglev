@@ -5,6 +5,7 @@ import * as Clipboard from 'expo-clipboard';
 import type { FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type, touch } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { haptic } from '../../constants/haptics';
 import { mediaHelp } from '../../constants/mediaDiagnostics';
 import { MediaDetails } from './MediaDetails';
@@ -17,6 +18,7 @@ import { debugActionsOn } from '../../utils/debug/uiTrace';
 import { Button, ButtonPair, EmptyBlock, IconButton, PressableScale, Sheet, TextField } from '../ui';
 import { LoadingDots } from '../ui/Button';
 import { useMotion } from '../ui/useMotion';
+import { useNarrowText } from '../ui/useNarrowText';
 import { ConnectionTestPanel } from './ConnectionTestPanel';
 import { FoundChips, FoundLine, type FoundLineProps } from './FoundChips';
 import { FoundFilterSheet } from './FoundFilterSheet';
@@ -112,6 +114,7 @@ function useKeyboardUp(): boolean {
 export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playingIds = NONE_PLAYING, refused, onClose, onPick, onPickStream, onRemove, onRemoveMany, onClear, onScanAgain, allImages = false, onAllImages, onDownloadSelected, onQueueSelected, note = null, onNoteEnd, onNoteAction, onNoteSeen, undo = null, onUndo, onUndoDismiss, onNoteDismiss, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const narrow = useNarrowText();
   const { height, fontScale } = useWindowDimensions();
   const keyboardUp = useKeyboardUp();
   const [prefs] = useBrowserPrefs();
@@ -567,8 +570,9 @@ export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playi
             </View>
           ) : undefined
         }
+        stackHeaderActions={narrow}
         headerActions={
-          <View style={styles.actions}>
+          <View style={[styles.actions, narrow && styles.actionsStacked]}>
             {testing ? null : !selecting ? (
               <IconButton icon="retry" accessibilityLabel={foundTray.scanAgainLabel} onPress={scanAgain} disabled={scanning} />
             ) : !queueRow ? (
@@ -681,7 +685,7 @@ export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playi
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     body: { flexGrow: 1, flexShrink: 1 },
     top: { flexShrink: 0, gap: spacing.xs, paddingBottom: spacing.xs },
@@ -690,6 +694,7 @@ const makeStyles = (c: ThemeColors) =>
     hint: { ...type.body, fontSize: type.size.md, color: c.textMuted },
     none: { flexGrow: 1, flexShrink: 1 },
     actions: { flexDirection: 'row' },
+    actionsStacked: { flexWrap: 'wrap', justifyContent: 'flex-end' },
     searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     searchField: { flex: 1, minWidth: 0 },
     looking: { minHeight: 160, alignItems: 'center', justifyContent: 'center', gap: spacing.md },
@@ -700,4 +705,4 @@ const makeStyles = (c: ThemeColors) =>
     reasons: { gap: spacing.xs, paddingBottom: spacing.xs },
     // The sheet's side padding is given back, so the line above the buttons runs from edge to edge.
     footer: { gap: spacing.sm, marginHorizontal: -spacing.xl, marginTop: -spacing.md, paddingHorizontal: spacing.xl, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: c.border },
-  });
+  }));
