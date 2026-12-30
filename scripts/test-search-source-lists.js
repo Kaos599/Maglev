@@ -77,7 +77,10 @@ const { readFileSync } = require('node:fs');
   assert.equal(canWatchSources(null, books, 'adult', books), false);
   const screen = readFileSync(require.resolve('../app/(tabs)/search.tsx'), 'utf8');
   const editor = readFileSync(require.resolve('../components/search/SourceLists.tsx'), 'utf8');
-  assert.match(editor, /footer=\{[\s\S]*Save and use/);
+  const settings = readFileSync(require.resolve('../app/settings/search-providers.tsx'), 'utf8');
+  const sheet = readFileSync(require.resolve('../components/search/SortFilterSheet.tsx'), 'utf8');
+  assert.ok(settings.includes('<SourceLists title="Source lists"'), 'list editing belongs in Search sources');
+  assert.match(editor, /footer=\{[\s\S]*label="Save"/);
   assert.match(editor, /Filter sources/);
   assert.match(screen, /if \(needsSubmit \|\| trimmed.length < MIN_QUERY\)/);
   assert.match(screen, /if \(!watchable\) return/);
@@ -88,8 +91,32 @@ const { readFileSync } = require('node:fs');
   assert.match(screen, /providerMap\(prefs, savedWeb\)/);
   assert.match(screen, /cParam === 'adult' && !prefs.adult/);
   assert.doesNotMatch(screen, /categories.includes\(prefs.lastCategory\) \?/);
-  assert.match(screen, /<SourceLists\b/);
+  assert.doesNotMatch(screen, /<SourceLists\b|styles\.catRow/);
+  assert.match(screen, /<SortFilterSheet[\s\S]*scope=\{[\s\S]*accessibilityLabel="Category"/);
+  assert.ok(sheet.indexOf('{scope}') > 0 && sheet.indexOf('{scope}') < sheet.indexOf('<SectionHeader title="Sort by"'));
+  assert.equal(screen.match(/setSortOpen\(true\)/g)?.length, 1);
+  assert.ok(screen.includes('subscribeListEdits') && screen.includes("authorized: ''"));
+  assert.ok(screen.includes("setDraft") && sheet.includes('label="Apply"'));
+  assert.doesNotMatch(screen.slice(screen.indexOf('scope={'), screen.indexOf('sort={draft.sort}')), /setActiveList|updatePrefs/);
+  assert.match(screen, /setSourceFilter\(null\), \[trimmed, category, scopeKey\]/);
+  const { subscribeListEdits, notifyListEdit, afterListEdit } = await import('../components/search/listEdits.ts');
+  const edits = [];
+  const unsubscribe = subscribeListEdits((previous, next) => edits.push([previous, next]));
+  notifyListEdit(one.name, two);
+  notifyListEdit(two.name, null);
+  unsubscribe();
+  notifyListEdit(two.name, one);
+  assert.deepEqual(edits, [[one.name, two], [two.name, null]]);
   assert.match(screen, /searchAll\(trimmed, category, \{\s*\.\.\.current,\s*enabled: listSources\(/);
   assert.doesNotMatch(screen, /updatePrefs\(\{\s*enabled/);
+  const input = { text: 'reading', authorized: 'was-enabled', fromWatch: false };
+  const changed = { name: 'Books', ids: ['new'] };
+  assert.equal(afterListEdit(null, one.name, changed, input), null);
+  assert.equal(afterListEdit(one, two.name, changed, input), null);
+  for (const next of [changed, { ...changed, name: 'Renamed' }, null]) {
+    assert.deepEqual(afterListEdit(one, one.name, next, input), {
+      list: next, input: { text: next ? input.text : '', authorized: '', fromWatch: false },
+    });
+  }
   console.log('PASS search source lists, persistence, source eligibility and dispatch');
 })().catch(error => { console.error(error); process.exitCode = 1; });

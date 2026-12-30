@@ -615,6 +615,12 @@ search-hide-dead:
 search-jackett:
   summary: Adds a Jackett or Prowlarr server you already run as a Torznab source,
     so you can search the trackers it supports, private ones included.
+search-lists:
+  summary: Group sources for a search. Choose a list in Sort and filter. Only sources that are on can answer.
+search-options:
+  summary: Show or hide settings for adult sources, warnings, search and result names.
+search-web:
+  summary: Add a public file directory or a site search URL. Test the page and turn it on when you want to use it.
 search-name-lines:
   summary: How many lines a long result name can use in Search; Full name shows
     all of it.

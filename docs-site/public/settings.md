@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 41 Settings screens and 273 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 41 Settings screens and 274 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 273 options across 41 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 274 options across 41 screens.
 
 ## About
 
@@ -350,9 +350,10 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Hide dead torrents | How search behaves | Leaves out results no one is sharing. Default: On. |
 | Show sources for | Show sources for | Filters the On and Off lists to the sources for one kind of content, such as Movies or TV. Default: All. |
 | Result name lines | Results | How many lines a long result name can use in Search; Full name shows all of it. Default: 2 lines. |
-| Web sources | General | No note yet. |
-| Search options | General | No note yet. |
-| Connect Jackett or Prowlarr | Your own indexer | Adds a Jackett or Prowlarr server you already run as a Torznab source, so you can search the trackers it supports, private ones included. |
+| Source lists | General | Group sources for a search. Choose a list in Sort and filter. Only sources that are on can answer. |
+| Web sources | General | Add a public file directory or a site search URL. Test the page and turn it on when you want to use it. |
+| Search options | General | Show or hide settings for adult sources, warnings, search and result names. |
+| Connect Jackett or Prowlarr | Manage sources | Adds a Jackett or Prowlarr server you already run as a Torznab source, so you can search the trackers it supports, private ones included. |
 
 ## Settings
 

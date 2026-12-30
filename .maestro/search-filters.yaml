@@ -14,47 +14,48 @@ name: search-filters
 - extendedWaitUntil:
     visible: "Add .*"                               # from components/search/ResultRow.tsx:109 (Add button label "Add <name>")
     timeout: 90000
-# Category chips: radiogroup "Category" (search.tsx:789), chip labels from components/search/meta.ts:6-15
-- tapOn:                                            # from components/search/meta.ts:7 (CATEGORY_LABEL.movies); search.tsx:792 chip
-    text: "Movies"
-    optional: true
+- tapOn: "Filters.*"
+- assertVisible: "Sort and filter"
+- tapOn: "Movies"
+- tapOn: "Apply"
 - extendedWaitUntil:
-    visible: "(Stopped · )?[0-9]+ results?"         # from app/(tabs)/search.tsx:673 (search restarts on category change)
+    visible: "(Stopped · )?[0-9]+ results?"
     timeout: 90000
-- tapOn: "All"                                      # from components/search/meta.ts:6 (CATEGORY_LABEL.all); search.tsx:792 chip
+- tapOn: "Filters.*"
+- tapOn:
+    text: "All"
+    index: 0
+- tapOn: "Apply"
 - extendedWaitUntil:
-    visible: "(Stopped · )?[0-9]+ results?"         # from app/(tabs)/search.tsx:673
+    visible: "(Stopped · )?[0-9]+ results?"
     timeout: 90000
-# Sort: the button label is "Sort: <current sort>" (search.tsx:689), opens the "Sort and filter" sheet (search.tsx:815)
-- tapOn: "Sort: .*"                                 # from app/(tabs)/search.tsx:689 (accessibilityLabel "Sort: ...")
-- extendedWaitUntil:
-    visible: "Sort and filter"                      # from app/(tabs)/search.tsx:815 (Sheet title)
-    timeout: 10000
-- tapOn: "Newest"                                   # sheet row; choosing a row does NOT close the sheet (SortFilterSheet), it has a Done button
-- tapOn: "Done"
-- extendedWaitUntil:
-    visible: "Sort: Newest"                         # from app/(tabs)/search.tsx:689 (label reflects the choice)
-    timeout: 10000
-- assertVisible: "Add .*"                           # from components/search/ResultRow.tsx:109: results stay visible after the sort
-- assertVisible: "(Stopped · )?[0-9]+ results?"     # from app/(tabs)/search.tsx:673: count still shown
-- tapOn: "Sort: .*"                                 # from app/(tabs)/search.tsx:689
-- extendedWaitUntil:
-    visible: "Sort and filter"                      # from app/(tabs)/search.tsx:815
-    timeout: 10000
-- tapOn: "Largest"                                  # sheet row
-- tapOn: "Done"
-- extendedWaitUntil:
-    visible: "Sort: Largest"                        # from app/(tabs)/search.tsx:689
-    timeout: 10000
-- assertVisible: "Add .*"                           # from components/search/ResultRow.tsx:109
-- assertVisible: "(Stopped · )?[0-9]+ results?"     # from app/(tabs)/search.tsx:673
-# Restore the default sort ("Most shared", search.tsx:66) so the next run starts clean.
-- tapOn: "Sort: .*"                                 # from app/(tabs)/search.tsx:689
-- extendedWaitUntil:
-    visible: "Sort and filter"
-    timeout: 10000
-- tapOn: "Most shared"                              # sheet row
-- tapOn: "Done"
-- extendedWaitUntil:
-    visible: "Sort: Most shared"                    # from app/(tabs)/search.tsx:689
-    timeout: 10000
+- tapOn: "Filters.*"
+- assertVisible: "Sort and filter"
+- scrollUntilVisible:
+    element: "Newest"
+    direction: DOWN
+- tapOn: "Newest"
+- tapOn: "Apply"
+- assertVisible: "Filters, Newest"
+- assertVisible: "Add .*"
+- assertVisible: "(Stopped · )?[0-9]+ results?"
+- tapOn: "Filters.*"
+- assertVisible: "Sort and filter"
+- scrollUntilVisible:
+    element: "Largest"
+    direction: DOWN
+- tapOn: "Largest"
+- tapOn: "Apply"
+- assertVisible: "Filters, Largest"
+- assertVisible: "Add .*"
+- assertVisible: "(Stopped · )?[0-9]+ results?"
+- tapOn: "Filters.*"
+- assertVisible: "Sort and filter"
+- scrollUntilVisible:
+    element: "Best match"
+    direction: DOWN
+- tapOn: "Best match"
+- tapOn: "Apply"
+- assertVisible: "Filters"
+- assertVisible: "Add .*"
+- assertVisible: "(Stopped · )?[0-9]+ results?"

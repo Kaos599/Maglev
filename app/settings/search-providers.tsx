@@ -8,7 +8,7 @@ import { Caption, Card, ChipGroup, SettingsPage } from '../../components/setting
 import { ProviderRow } from '../../components/search-providers/ProviderRow';
 import { ProviderSheet, TestOutcome } from '../../components/search-providers/ProviderSheet';
 import { TorznabDraft, TorznabSheet } from '../../components/search-providers/TorznabSheet';
-import { CATEGORY_LABEL, ProviderInfo, TORZNAB_PREFIX, allProviderInfo, coverage, formatSeconds } from '../../components/search/meta';
+import { CATEGORY_LABEL, ProviderInfo, TORZNAB_PREFIX, allProviderInfo, providerMap, coverage, formatSeconds } from '../../components/search/meta';
 import { loadExtraProviders } from '../../components/search/extra';
 import { clearCookies } from 'maglev-engine';
 import { SearchPrefs, clearSiteChecks, deleteTorznabApiKey, setTorznabApiKey, useSearchPrefs } from '../../utils/prefs/search';
@@ -22,6 +22,8 @@ import { openBrowser } from '../../utils/browser/openBrowser';
 import { returnFocusTo } from '../../utils/lastPressed';
 import { CATEGORY_ORDER, type Category } from '../../utils/search/types';
 import { providerCovers } from '../../utils/search/providerFilter';
+import { SourceLists } from '../../components/search/SourceLists';
+import { enabledWebIds, useWebSources } from '../../utils/prefs/webSources';
 import { WebSources } from '../../components/search/WebSources';
 
 const WAITS = [
@@ -95,6 +97,8 @@ export default function SearchProvidersSettings() {
 
   // A new source list changes mirrors, warnings and which sources are turned off.
   const listsVersion = useListsVersion();
+  const web = useWebSources();
+  const listProviders = useMemo(() => providerMap(prefs, web), [prefs, web, listsVersion]);
   const all = useMemo(() => allProviderInfo(prefs), [prefs, listsVersion]);
   const byId = useMemo(() => new Map(all.map((p) => [p.id, p])), [all]);
   // Sources that last sat behind a Cloudflare check get their own section on top and are not listed twice.
@@ -261,11 +265,12 @@ export default function SearchProvidersSettings() {
       <Caption>Maglev asks every source you turn on at the same time. Open a source to set which one wins when two return the same torrent.</Caption>
 
       <View style={styles.section}>
-        <SectionHeader title="Your own indexer" />
+        <SectionHeader title="Manage sources" />
         <Card>
           <ListRow icon="plus" title="Connect Jackett or Prowlarr" subtitle="Search any tracker your server supports, including private ones" onPress={() => setTorznabOpen(true)} />
         </Card>
         <WebSources title="Web sources" />
+        <SourceLists title="Source lists" providers={listProviders} enabled={[...prefs.enabled, ...enabledWebIds(web)]} adult={prefs.adult} />
         <TextField leadingIcon="search" clearable clearLabel="Clear source search" value={query} onChangeText={setQuery} placeholder="Find a source" accessibilityLabel="Find a source" autoCapitalize="none" autoCorrect={false} />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow} accessibilityRole="radiogroup" accessibilityLabel="Source groups">
           <Chip label="On" count={onList.length + checkList.length} role="radio" selected={group === 'on'} onPress={() => setGroup('on')} />

@@ -6,26 +6,26 @@ sidebar:
 ---
 
 <div class="maglev-tldr">
-  <strong>Quick answer:</strong> Type a title in the <strong>Search</strong> tab. Maglev asks every source you turned on and merges the results.
+  <strong>Quick answer:</strong> Type a title in the <strong>Search</strong> tab. Maglev searches the enabled sources that match your filters.
 </div>
-
-<figure class="maglev-shot">
-  <img src="/maglev/docs/screens/search-01-empty.webp" alt="The Search tab: the name field, All, Movies, TV, Anime and Music chips, and Search 6 sources at once with Add sources." width="540" height="1200" loading="lazy" />
-</figure>
 
 The **Search** tab searches the torrent sources you enabled in **Settings → Search sources**.
 
 ## Search and filter
 
-Type a title and search. Above the results you see how many were found and a line about the sources.
+Tap the filter icon at the top of **Search** to open **Sort and filter**. Choose a category or source list, then tap **Apply**. You can do this before typing a title. Above the results you can see how many sources answered.
+
+To make a list, go to **Settings → Search sources → Source lists → New list**. Give it a name, choose sources and tap **Save**. Go back to **Sort and filter** to pick it. Only sources in the list that are on and cover your category can answer. If none match, try a different category or turn on a source in that list.
+
+Once you have results, the **Source** filter shows matches from a single source. You can also change the order and size range.
 
 - **Best match** (the default) puts results that contain every word you typed first, then the most shared.
 - **Most shared** sorts by seeders.
 - The size slider hides results that are too small or too big, and **Custom size** takes an exact range such as 1.5 GB to 4 GB.
 - **Hide torrents no one is sharing** removes results with zero seeders.
-- **Reset** restores the default sort.
+- **Reset** selects all enabled sources, all categories and the default result filters. Tap **Apply** to use these choices or **Cancel** to keep your current search.
 
-Tap a result to open **Add torrent** with its file list, or use its menu to copy or share the magnet without adding it.
+Open a torrent to choose its files in **Add torrent**. A direct file opens the download screen.
 
 ## Sources
 
@@ -34,6 +34,10 @@ Tap a result to open **Add torrent** with its file list, or use its menu to copy
 - A source that fails repeatedly rests for a few minutes and stops slowing the search.
 - **Clear robot-check passes** forgets the "I'm not a robot" checks a site remembered.
 - Free books from Project Gutenberg and audiobooks from LibriVox are sources too. They open as normal file downloads, not torrents.
+
+## Public file directories and site search
+
+In **Settings → Search sources → Web sources**, add a public directory to match filenames on your phone. Maglev requests the page and keeps your search words on your phone. A site search URL with `{query}` sends your search words to the site. New web sources start off. Use **Test** to check a page before turning it on.
 
 ## Jackett and Prowlarr
 

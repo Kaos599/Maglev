@@ -1,17 +1,16 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { radius, spacing, touch, type, type ThemeColors } from '../../constants/theme';
+import { spacing, type, type ThemeColors } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { readLists, writeLists } from '../../utils/prefs/sourceLists';
 import { deleteList, LIST_NAME_LIMIT, saveList, type SourceList } from '../../utils/search/sourceLists';
-import { PixelIcon } from '../PixelIcon';
-import { Button, ButtonPair, Chip, IconButton, PressableScale, Sheet, TextField } from '../ui';
+import { Card } from '../settings/SettingsParts';
+import { notifyListEdit } from './listEdits';
+import { Button, ButtonPair, Chip, ListRow, Sheet, TextField } from '../ui';
 import type { ProviderInfo } from './meta';
 
 interface Props {
-  active: SourceList | null;
-  onPick: (list: SourceList | null) => void;
-  onDeleteActive: () => void;
+  title: string;
   providers: Map<string, ProviderInfo>;
   enabled: string[];
   adult: boolean;
@@ -22,7 +21,7 @@ interface Draft extends SourceList {
 }
 
 /** A saved list narrows only this Search screen. Closing the editor discards its draft. */
-export function SourceLists({ active, onPick, onDeleteActive, providers, enabled, adult }: Props) {
+export function SourceLists({ title, providers, enabled, adult }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const trigger = useRef<View>(null);
@@ -40,10 +39,6 @@ export function SourceLists({ active, onPick, onDeleteActive, providers, enabled
     setDraft(null);
     setDeleting(false);
   };
-  const pick = (list: SourceList | null) => {
-    onPick(list);
-    close();
-  };
   const commit = (rows: SourceList[]) => {
     try {
       writeLists(rows);
@@ -57,33 +52,32 @@ export function SourceLists({ active, onPick, onDeleteActive, providers, enabled
   const save = () => {
     if (!draft || !next) return;
     if (!commit(next)) return;
-    pick(next.find(list => list.name === draft.name.trim())!);
+    if (draft.previous) notifyListEdit(draft.previous, next.find(list => list.name === draft.name.trim())!);
+    close();
   };
   const remove = () => {
     if (!draft?.previous || !lists) return;
     const remaining = deleteList(lists, draft.previous);
     if (!commit(remaining)) return;
-    if (active?.name === draft.previous) onDeleteActive();
+    notifyListEdit(draft.previous, null);
     close();
   };
   const needle = filter.trim().toLowerCase();
   const choices = [...providers.values()].filter(p => (adult || !p.nsfw) && p.name.toLowerCase().includes(needle));
   const hidden = draft?.ids.filter(id => !providers.has(id) || (!adult && providers.get(id)?.nsfw)) ?? [];
   return (
-    <View style={styles.picker}>
-      <PressableScale
-        pressableRef={trigger}
-        accessibilityRole="button"
-        accessibilityLabel={`Source lists, ${active?.name ?? 'All sources'}`}
-        onPress={() => {
-          setLists(readLists());
-          setOpen(true);
-        }}
-        style={[styles.trigger, active && styles.active]}
-      >
-        <Text numberOfLines={1} style={styles.name}>{active?.name ?? 'Lists'}</Text>
-        <PixelIcon name="chevron-down" size={16} color={active ? colors.accentText : colors.textMuted} />
-      </PressableScale>
+    <>
+      <Card>
+        <ListRow
+          title="Source lists"
+          subtitle="Group sources to use in Search filters"
+          pressableRef={trigger}
+          onPress={() => {
+            setLists(readLists());
+            setOpen(true);
+          }}
+        />
+      </Card>
       <Sheet
         visible={open}
         returnFocusRef={trigger}
@@ -101,7 +95,7 @@ export function SourceLists({ active, onPick, onDeleteActive, providers, enabled
           <View style={styles.stack}>
             {failed ? <Text accessibilityRole="alert" style={styles.error}>Couldn't save the list. Check your storage and try again.</Text> : null}
             <ButtonPair>
-              <Button label="Save and use" disabled={!next} onPress={save} />
+              <Button label="Save" disabled={!next} onPress={save} />
               <Button label="Cancel" variant="secondary" onPress={() => {
                 setDraft(null);
                 setFilter('');
@@ -110,7 +104,7 @@ export function SourceLists({ active, onPick, onDeleteActive, providers, enabled
             </ButtonPair>
           </View>
         ) : undefined}
-        title={deleting ? 'Delete list?' : draft ? draft.previous ? 'Edit list' : 'New list' : 'Source lists'}
+        title={deleting ? 'Delete list?' : draft ? draft.previous ? 'Edit list' : 'New list' : title}
         subtitle={deleting ? draft?.previous ?? '' : "Only sources that are on can answer. Lists don't change your watches."}
       >
         {!lists ? (
@@ -136,7 +130,7 @@ export function SourceLists({ active, onPick, onDeleteActive, providers, enabled
               onChangeText={name => setDraft({ ...draft, name })}
               error={draft.name.trim() && draft.ids.length && !next ? 'Choose a different name.' : undefined}
             />
-            <Text style={styles.help}>Choose at least one source. Turn sources on or off in Settings.</Text>
+            <Text style={styles.help}>Choose at least one source. Only sources that are on will be searched.</Text>
             <TextField onSurface leadingIcon="search" clearable placeholder="Filter sources" value={filter} onChangeText={setFilter} />
             {!choices.length ? <Text style={styles.help}>No matching sources</Text> : null}
             <View style={styles.wrap}>
@@ -161,19 +155,16 @@ export function SourceLists({ active, onPick, onDeleteActive, providers, enabled
           </View>
         ) : (
           <View style={styles.stack}>
-            <View accessibilityRole="radiogroup" accessibilityLabel="Source list" style={styles.stack}>
-              <View style={styles.row}>
-                <Chip role="radio" label="All sources" selected={!active} onPress={() => pick(null)} />
-              </View>
-              {lists.map(list => (
-                <View key={list.name} style={styles.row}>
-                  <View style={styles.choice}>
-                    <Chip role="radio" label={list.name} selected={list.name === active?.name} onPress={() => pick(list)} />
-                  </View>
-                  <IconButton icon="pencil" accessibilityLabel={`Edit ${list.name}`} onPress={() => setDraft({ ...list, previous: list.name })} />
-                </View>
-              ))}
-            </View>
+            {lists.map(list => (
+              <Button
+                key={list.name}
+                icon="pencil"
+                label={list.name}
+                accessibilityLabel={`Edit ${list.name}`}
+                variant="secondary"
+                onPress={() => setDraft({ ...list, previous: list.name })}
+              />
+            ))}
             <ButtonPair>
               <Button label="New list" onPress={() => setDraft({ name: '', previous: null, ids: [] })} />
               <Button label="Close" variant="secondary" onPress={close} />
@@ -181,20 +172,14 @@ export function SourceLists({ active, onPick, onDeleteActive, providers, enabled
           </View>
         )}
       </Sheet>
-    </View>
+    </>
   );
 }
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    picker: { maxWidth: '40%' },
-    trigger: { minHeight: touch.min, minWidth: touch.min, borderWidth: 1, borderColor: c.border, borderRadius: radius.pill, backgroundColor: c.surface, paddingHorizontal: spacing.md, gap: spacing.xs, alignItems: 'center', flexDirection: 'row' },
-    active: { borderColor: c.accent },
-    name: { ...type.bodyStrong, fontSize: type.size.base, color: c.text, flexShrink: 1 },
     error: { ...type.body, fontSize: type.size.base, color: c.danger },
     help: { ...type.body, fontSize: type.size.base, color: c.textMuted },
     stack: { gap: spacing.md },
-    row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-    choice: { flexShrink: 1 },
     wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   });

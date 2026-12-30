@@ -1,8 +1,8 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Button, Chip, ListRow, RangeSlider, SectionHeader, Sheet, Toggle } from '../ui';
+import { Button, ButtonPair, Chip, ListRow, RangeSlider, SectionHeader, Sheet, Toggle } from '../ui';
 import { customSizeCopy } from '../../constants/copy';
 import { CustomSizeSheet } from './CustomSizeSheet';
 import { SIZE_STOPS, hasSizeFilter, sizeLabel, stopLabel, stopsFor, toFilter, type SizeFilter } from './sizeRange';
@@ -23,9 +23,14 @@ export interface SortFilterSheetProps {
   visible: boolean;
   onClose: () => void;
   returnFocusRef?: React.RefObject<any>;
+  /** Which sources to ask, separate from filters on the returned results. */
+  scope: React.ReactNode;
+  onApply: () => void;
+  scopeChanged: boolean;
+  scopeActive: boolean;
   sort: SortKey;
   onSortChange: (sort: SortKey) => void;
-  /** Sources that answered, with result counts. The Source section shows only when there is more than one. */
+  /** Keep a selected source visible even when none of its results survive a refresh. */
   sources: { id: string; name: string; count: number }[];
   sourceFilter: string | null;
   onSourceChange: (id: string | null) => void;
@@ -35,9 +40,9 @@ export interface SortFilterSheetProps {
   hideNoShare: boolean;
   onHideNoShareChange: (next: boolean) => void;
   /** Results left after the filters, and results before them. */
-  shownCount: number;
+  shownCount: number | null;
   totalCount: number;
-  /** Puts every control in this sheet back to its default: sort, source, size and the no-one-sharing switch. */
+  /** Stage default values. Only Apply can change the current search. */
   onReset: () => void;
 }
 
@@ -46,6 +51,10 @@ export function SortFilterSheet({
   visible,
   onClose,
   returnFocusRef,
+  scope,
+  onApply,
+  scopeChanged,
+  scopeActive,
   sort,
   onSortChange,
   sources,
@@ -62,15 +71,19 @@ export function SortFilterSheet({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [customOpen, setCustomOpen] = useState(false);
+  useEffect(() => {
+    if (!visible) setCustomOpen(false);
+  }, [visible]);
   const customBtnRef = useRef<any>(null);
   // Reset shows only when something differs from the defaults: best match, all sources, any size, no-one-sharing hidden.
-  const dirty = sort !== 'best' || sourceFilter !== null || hasSizeFilter(sizeFilter) || !hideNoShare;
+  const dirty = scopeActive || sort !== 'best' || sourceFilter !== null || hasSizeFilter(sizeFilter) || !hideNoShare;
   const thumbs = useMemo(() => stopsFor(sizeFilter), [sizeFilter]);
 
   return (
     <>
       <Sheet visible={visible} onClose={onClose} title="Sort and filter" returnFocusRef={returnFocusRef} scroll={false}>
         <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          {scope}
           <SectionHeader title="Sort by" />
           <View accessibilityRole="radiogroup" accessibilityLabel="Sort by">
             {SORT_ORDER.map((s) => (
@@ -84,7 +97,7 @@ export function SortFilterSheet({
             ))}
           </View>
 
-          {sources.length > 1 ? (
+          {!scopeChanged && (sources.length > 1 || sourceFilter !== null) ? (
             <View style={styles.section}>
               <SectionHeader title="Source" />
               <Text style={styles.caption}>Show results from one source.</Text>
@@ -127,9 +140,14 @@ export function SortFilterSheet({
         </ScrollView>
 
         <View style={styles.footer}>
-          <Text style={styles.count} accessibilityLiveRegion="polite">{`Showing ${shownCount} of ${totalCount} results`}</Text>
-          {dirty ? <Button label="Reset" variant="secondary" fullWidth onPress={onReset} /> : null}
-          <Button label="Done" variant="primary" fullWidth onPress={onClose} />
+          {shownCount !== null && totalCount > 0 ? (
+            <Text style={styles.count} accessibilityLiveRegion="polite">{`Showing ${shownCount} of ${totalCount} results`}</Text>
+          ) : null}
+          {dirty ? <Button label="Reset" variant="ghost" fullWidth onPress={onReset} /> : null}
+          <ButtonPair>
+            <Button label="Apply" onPress={onApply} />
+            <Button label="Cancel" variant="secondary" onPress={onClose} />
+          </ButtonPair>
         </View>
       </Sheet>
       <CustomSizeSheet

@@ -1,11 +1,13 @@
 -------------------------- MODULE SourceLists --------------------------
 CONSTANTS Sources, Names, Fallback
-VARIABLES lists, active, eligible, asked, ready, watched
-vars == <<lists, active, eligible, asked, ready, watched>>
+VARIABLES lists, active, eligible, asked, ready, watched, draft
+vars == <<lists, active, eligible, asked, ready, watched, draft>>
 
 Background == eligible \ {"web", "adult"}
 Watchable == active = "all" /\ eligible = Background
+Choices == [list: Names \cup {"all"}, available: SUBSET Sources]
 TypeOK ==
+  /\ draft \in Choices \cup {"closed"}
   /\ ready \in BOOLEAN /\ watched \in BOOLEAN
   /\ lists \in [Names -> SUBSET Sources]
   /\ active \in Names \cup {"all"}
@@ -14,6 +16,7 @@ TypeOK ==
   /\ IF active = "all" THEN TRUE ELSE lists[active] # {}
 
 Init ==
+  /\ draft = "closed"
   /\ ready = TRUE
   /\ watched = FALSE
   /\ lists = [n \in Names |-> {}]
@@ -22,31 +25,47 @@ Init ==
   /\ asked = {}
 
 Save(n, ids) ==
+  /\ draft = "closed"
+  /\ UNCHANGED draft
   /\ ids # {}
   /\ lists' = [lists EXCEPT ![n] = ids]
-  /\ active' = n
+  /\ UNCHANGED active
   /\ asked' = {}
   /\ watched' = FALSE
-  /\ UNCHANGED ready
+  /\ ready' = (ready /\ active # n)
   /\ UNCHANGED eligible
 
 Delete(n) ==
+  /\ draft = "closed"
+  /\ UNCHANGED draft
   /\ lists' = [lists EXCEPT ![n] = {}]
   /\ active' = IF active = n THEN "all" ELSE active
   /\ asked' = {}
   /\ watched' = FALSE
-  /\ UNCHANGED ready
+  /\ ready' = (ready /\ active # n)
   /\ UNCHANGED eligible
 
-Pick(n) ==
-  /\ IF n = "all" THEN TRUE ELSE lists[n] # {}
-  /\ active' = n
+Stage(choice) ==
+  /\ IF choice.list = "all" THEN TRUE ELSE lists[choice.list] # {}
+  /\ draft' = choice
+  /\ UNCHANGED <<active, eligible, asked, watched, ready, lists>>
+
+Dismiss ==
+  /\ draft # "closed"
+  /\ draft' = "closed"
+  /\ UNCHANGED <<active, eligible, asked, watched, ready, lists>>
+
+Apply ==
+  /\ draft # "closed"
+  /\ active' = draft.list
+  /\ eligible' = draft.available
+  /\ draft' = "closed"
   /\ asked' = {}
   /\ watched' = FALSE
-  /\ UNCHANGED ready
-  /\ UNCHANGED <<lists, eligible>>
+  /\ UNCHANGED <<lists, ready>>
 
 ChangeSources ==
+  /\ draft' = "closed"
   /\ eligible' \in SUBSET Sources
   /\ asked' = {}
   /\ watched' = FALSE
@@ -54,10 +73,12 @@ ChangeSources ==
   /\ UNCHANGED <<lists, active>>
 
 Submit ==
+  /\ UNCHANGED draft
   /\ ready' = TRUE
   /\ UNCHANGED <<lists, active, eligible, asked, watched>>
 
 Watch ==
+  /\ UNCHANGED draft
   /\ ready /\ Watchable /\ asked # {}
   /\ watched' = TRUE
   /\ UNCHANGED <<lists, active, eligible, asked, ready>>
@@ -65,13 +86,15 @@ Watch ==
 Search ==
   LET subset == IF active = "all" THEN eligible ELSE eligible \cap lists[active]
   IN /\ ready
-     /\ UNCHANGED <<ready, watched>>
+     /\ UNCHANGED <<ready, watched, draft>>
      /\ asked' = IF Fallback /\ subset = {} THEN eligible ELSE subset
      /\ UNCHANGED <<lists, active, eligible>>
 
 Next ==
   \/ \E n \in Names : (\E ids \in SUBSET Sources : Save(n, ids)) \/ Delete(n)
-  \/ \E n \in Names \cup {"all"} : Pick(n)
+  \/ \E choice \in Choices : Stage(choice)
+  \/ Dismiss
+  \/ Apply
   \/ ChangeSources
   \/ Submit
   \/ Watch

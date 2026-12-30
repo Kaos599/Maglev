@@ -2183,6 +2183,13 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Results",
   ),
   e(
+    "search-lists",
+    "Source lists",
+    "search-providers",
+    "Search sources",
+    ["group sources", "search filters", "edit lists", "new list"],
+  ),
+  e(
     "search-web",
     "Web sources",
     "search-providers",
@@ -2211,7 +2218,7 @@ const ALL_SETTINGS: SettingEntry[] = [
       "own server",
       "tracker",
     ],
-    "Your own indexer",
+    "Manage sources",
   ),
 
   // Speed & queue

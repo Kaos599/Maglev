@@ -7,10 +7,11 @@ import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { PixelIcon } from '../../components/PixelIcon';
-import { Button, ButtonPair, Chip, EmptyBlock, IconButton, PressableScale, Screen, EDGES_NO_BOTTOM, Sheet, TextField, type TextFieldRef } from '../../components/ui';
+import { Button, ButtonPair, Chip, EmptyBlock, IconButton, PressableScale, Screen, EDGES_NO_BOTTOM, SectionHeader, Sheet, TextField, type TextFieldRef } from '../../components/ui';
 import { useListsVersion } from '../../utils/lists/hooks';
 import { getListsVersion } from '../../utils/lists/store';
-import { SourceLists } from '../../components/search/SourceLists';
+import { afterListEdit, subscribeListEdits } from '../../components/search/listEdits';
+import { readLists } from '../../utils/prefs/sourceLists';
 import { canWatchSources, listSources, searchCategories, sourceKey, type SourceList } from '../../utils/search/sourceLists';
 import { enabledWebIds, getWebSources, useWebSources } from '../../utils/prefs/webSources';
 import { ResultRow } from '../../components/search/ResultRow';
@@ -52,6 +53,16 @@ import { Reveal } from '../../components/motion';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import { noteOrigin } from '../../utils/stats/sourceStore';
 
+interface SearchFilters {
+  list: SourceList | null;
+  category: Category;
+  source: string | null;
+  sort: SortKey;
+  size: SizeFilter;
+  hideDead: boolean;
+}
+
+const DEFAULT_FILTERS: SearchFilters = { list: null, category: 'all', source: null, sort: 'best', size: {}, hideDead: true };
 const DEBOUNCE_MS = 400;
 const MIN_QUERY = 2;
 /** The top row must hold its place this long, while sources still answer, before its file list is read. */
@@ -94,12 +105,13 @@ function sourcesChanged(key: string): boolean {
 
 function SearchScreen() {
   const { colors } = useTheme();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { settings } = useSettings();
   const [prefs, updatePrefs] = useSearchPrefs();
 
+  const [sortOpen, setSortOpen] = useState(false);
   const [activeList, setActiveList] = useState<SourceList | null>(null);
   const savedWeb = useWebSources();
   const listsVersion = useListsVersion();
@@ -115,6 +127,7 @@ function SearchScreen() {
   const { q: qParam, c: cParam } = useLocalSearchParams<{ q?: string; c?: string }>();
   useEffect(() => {
     if (typeof qParam !== 'string' || !qParam.trim()) return;
+    setSortOpen(false);
     if (cParam === 'adult' && !prefs.adult) {
       setQuery('');
       router.setParams({ q: undefined, c: undefined });
@@ -153,12 +166,33 @@ function SearchScreen() {
     latestUpdate.current?.results.find((row) => row.infoHash === infoHash), []);
   const [failed, setFailed] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
-  const [sortOpen, setSortOpen] = useState(false);
-  // One switch with Settings > Search sources > Hide dead torrents: the sheet shows and changes the saved setting.
+  const category = prefs.lastCategory === 'adult' && !prefs.adult ? 'all' : prefs.lastCategory;
   const hideNoShare = prefs.hideDead;
-  const setHideNoShare = useCallback((hideDead: boolean) => updatePrefs({ hideDead }), [updatePrefs]);
-  // Session-only: it lives in this screen, which the tab bar keeps alive, so it survives tab switches and new searches.
   const [sizeFilter, setSizeFilter] = useState<SizeFilter>({});
+  const [draft, setDraft] = useState(DEFAULT_FILTERS);
+  const scopeChanged = draft.list?.name !== activeList?.name || draft.category !== category;
+  const [savedLists, setSavedLists] = useState<SourceList[] | null>([]);
+  const openFilters = () => {
+    inputRef.current?.blur();
+    setSavedLists(readLists());
+    setDraft({ list: activeList, category, sort: prefs.sort, size: sizeFilter, source: sourceFilter, hideDead: hideNoShare });
+    setSortOpen(true);
+  };
+  const applyFilters = () => {
+    setActiveList(draft.list);
+    setSizeFilter(draft.size);
+    setSourceFilter(scopeChanged ? null : draft.source);
+    updatePrefs({ lastCategory: draft.category, sort: draft.sort, hideDead: draft.hideDead });
+    setRankTick(n => n + 1);
+    setSortOpen(false);
+  };
+  useEffect(() => subscribeListEdits((previous, next) => {
+    const change = afterListEdit(activeList, previous, next, input);
+    if (!change) return;
+    setInput(change.input);
+    setActiveList(change.list);
+    setSortOpen(false);
+  }), [activeList, input]);
   const [previewHash, setPreviewHash] = useState<string | null>(null);
   const previewIntent = useRef<{ hash: string } | null>(null);
   const openPreview = useCallback((hash: string | null) => {
@@ -224,10 +258,10 @@ function SearchScreen() {
 
   const extra = useMemo(() => buildExtraProviders(prefs.torznab, webSources), [prefs.torznab, webSources]);
   const enabled = useMemo(() => [...prefs.enabled, ...enabledWebIds(webSources)], [prefs.enabled, webSources]);
-  const editorEnabled = useMemo(() => [...prefs.enabled, ...enabledWebIds(savedWeb)], [prefs.enabled, savedWeb]);
   const engPrefs = useMemo(() => ({ ...prefs, enabled, extraProviders: extra }), [prefs, enabled, extra]);
 
-  const category = prefs.lastCategory === 'adult' && !prefs.adult ? 'all' : prefs.lastCategory;
+  // Discard proposals based on old source permissions.
+  useEffect(() => setSortOpen(false), [providerKey]);
   const categories = useMemo(() => searchCategories(availableCategories(engPrefs), category), [engPrefs, category, listsVersion]);
 
   // Keep the category when switching lists. A disjoint choice must not silently search All.
@@ -239,6 +273,9 @@ function SearchScreen() {
     ...prefs, adult: false, extraProviders: buildExtraProviders(prefs.torznab),
   }), [prefs, category, listsVersion]);
   const watchable = !needsSubmit && canWatchSources(activeList, eligible, category, background);
+
+  // Hiding unseeded torrents may re-fetch the same search. Keep the selected result source on that refresh.
+  useEffect(() => setSourceFilter(null), [trimmed, category, scopeKey]);
 
   // Anything that changes what a search asks for restarts it. Sort and recents do not.
   const searchKey = JSON.stringify([prefs.enabled, prefs.useFor, prefs.mirrorOverride, prefs.adult, prefs.adultInAll, prefs.waitSeconds, prefs.limit, prefs.hideDead, prefs.trustedUploadersOnly, prefs.torznab]);
@@ -253,7 +290,6 @@ function SearchScreen() {
     publishUpdate(null);
     setFailed(false);
     setStopped(false);
-    setSourceFilter(null);
     if (needsSubmit || trimmed.length < MIN_QUERY) {
       // Reverting settings must not reactivate a query the user has not resubmitted.
       if (needsSubmit) setInput(prev => prev.authorized ? { ...prev, authorized: '' } : prev);
@@ -489,6 +525,13 @@ function SearchScreen() {
   // Rows the user has had on screen keep their slots while later sources answer; new rows are ranked
   // below them. A new sort, source filter or search ranks everything again (and the list starts at the top).
   const rankKey = `${prefs.sort}|${sourceFilter ?? ''}|${rankTick}|${hideNoShare}|${sizeFilter.minBytes ?? ''}-${sizeFilter.maxBytes ?? ''}`;
+  // A different scope or newly visible unseeded torrents require fresh answers before we can show a count.
+  const draftCount = useMemo(() => {
+    if (!sortOpen || scopeChanged || (hideNoShare && !draft.hideDead)) return null;
+    return update?.results.filter(r =>
+      (!draft.source || r.sources.includes(draft.source)) && passesResultFilter(r, { hideDead: draft.hideDead, ...draft.size }),
+    ).length ?? 0;
+  }, [sortOpen, scopeChanged, hideNoShare, draft, update]);
   const lastRankKey = useRef(rankKey);
   const shown = useMemo(() => {
     const base = update?.results ?? [];
@@ -565,8 +608,9 @@ function SearchScreen() {
   const sourceCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const r of update?.results ?? []) for (const id of r.sources) counts.set(id, (counts.get(id) ?? 0) + 1);
+    if (sourceFilter && !counts.has(sourceFilter)) counts.set(sourceFilter, 0);
     return [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  }, [update]);
+  }, [update, sourceFilter]);
 
   const challenged = useMemo(() => sources.filter((s) => s.state === 'challenge' && providers.get(s.providerId)?.cloudflare), [sources, providers]);
   const showFix = shouldShowFixHint(Date.now(), prefs.fixHintDismissedAt, challenged.length);
@@ -797,7 +841,13 @@ function SearchScreen() {
     announce('Recent searches cleared');
     focusView(inputRef.current);
   }, []);
-  const hasResults = (update?.results.length ?? 0) > 0;
+  const filterSummary = [
+    activeList?.name,
+    category !== 'all' && CATEGORY_LABEL[category],
+    sourceFilter && nameOf(sourceFilter),
+    prefs.sort !== 'best' && SORT_LABEL[prefs.sort],
+  ].filter(Boolean).join(' · ');
+  const compactHeader = width / fontScale < (browserTabShown ? 320 : 400);
 
   const enabledCount = activeList ? eligible.length : enabled.length;
   const offCount = useMemo(() => activeList ? 0 : countOffSources([...providers.values()], enabled, prefs.adult), [activeList, providers, enabled, prefs.adult]);
@@ -808,7 +858,7 @@ function SearchScreen() {
         icon="search"
         title={empty.search.listEmpty.title}
         body={empty.search.listEmpty.body}
-        primary={{ label: 'Change sources', onPress: openProviders }}
+        primary={{ label: 'Change filters', onPress: openFilters }}
       />
     );
   } else if (needsSubmit && eligible.length > 0) {
@@ -925,7 +975,7 @@ function SearchScreen() {
             </>
           ) : (
             <View style={styles.summaryRow}>
-              {/* At large text the counts ask for a real width, so Watch and Sort move to their own row and the counts stay whole. */}
+              {/* At large text the counts ask for a real width, so Watch moves to its own row and the counts stay whole. */}
               <View style={[styles.summaryText, fontScale > 1.15 && { flexBasis: 110 * fontScale }]}>
                 <Text style={styles.count} numberOfLines={1}>{`${stopped ? 'Stopped · ' : ''}${shown.length} ${shown.length === 1 ? 'result' : 'results'}`}</Text>
                 {srcLine ? (
@@ -954,16 +1004,6 @@ function SearchScreen() {
                     variant="ghost"
                     onPress={watchThisSearch}
                     accessibilityLabel={watchCopy.watchHint}
-                  />
-                ) : null}
-                {hasResults ? (
-                  <Button
-                    label={SORT_LABEL[prefs.sort]}
-                    icon="sort"
-                    variant="ghost"
-                    buttonRef={sortBtnRef}
-                    onPress={() => setSortOpen(true)}
-                    accessibilityLabel={`Sort: ${SORT_LABEL[prefs.sort]}`}
                   />
                 ) : null}
               </View>
@@ -998,11 +1038,25 @@ function SearchScreen() {
               <Text style={styles.browserText}>Browser</Text>
             </PressableScale>
           ) : null}
+          {compactHeader || needsCheckOn ? (
+            <IconButton
+              icon="grid"
+              dot={needsCheckOn}
+              onPress={openProviders}
+              accessibilityLabel={`Sources, ${enabled.length} on${needsCheckOn ? ', some need a quick check' : ''}`}
+            />
+          ) : (
+            <PressableScale onPress={openProviders} style={styles.browserBtn} accessibilityRole="button" accessibilityLabel={`Sources, ${enabled.length} on`}>
+              <PixelIcon name="grid" size={16} color={colors.text} />
+              <Text style={styles.browserText}>Sources</Text>
+            </PressableScale>
+          )}
           <IconButton
             icon="filter"
-            dot={needsCheckOn}
-            onPress={openProviders}
-            accessibilityLabel={`Sources, ${enabled.length} on${needsCheckOn ? ', some need a quick check' : ''}`}
+            selected={!!filterSummary || hasSizeFilter(sizeFilter) || !hideNoShare}
+            pressableRef={sortBtnRef}
+            onPress={openFilters}
+            accessibilityLabel={filterSummary ? `Filters, ${filterSummary}` : 'Filters'}
           />
         </>
       }
@@ -1068,27 +1122,9 @@ function SearchScreen() {
           </ScrollView>
         </Reveal>
       </View>
-      <View style={styles.catRow}>
-        <SourceLists
-          active={activeList}
-          onPick={setActiveList}
-          onDeleteActive={() => {
-            // Deleting a list must not send its query to additional sources.
-            setQuery('');
-            setActiveList(null);
-          }}
-          providers={providers}
-          enabled={editorEnabled}
-          adult={prefs.adult}
-        />
-        <View style={styles.catScroll} accessibilityRole="radiogroup" accessibilityLabel="Category">
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-            {categories.map((c) => (
-              <Chip key={c} role="radio" label={CATEGORY_LABEL[c]} selected={c === category} onPress={() => updatePrefs({ lastCategory: c })} />
-            ))}
-          </ScrollView>
-        </View>
-      </View>
+      {filterSummary ? (
+        <Text style={styles.filterSummary} numberOfLines={1}>{filterSummary}</Text>
+      ) : null}
       <View style={styles.body}>{body}</View>
       {solving && solvingProvider?.cloudflare ? (
         <CloudflareSolverSheet
@@ -1110,26 +1146,42 @@ function SearchScreen() {
         visible={sortOpen}
         onClose={() => setSortOpen(false)}
         returnFocusRef={sortBtnRef}
-        sort={prefs.sort}
-        onSortChange={(s) => {
-          updatePrefs({ sort: s });
-          setRankTick((n) => n + 1);
-        }}
+        onApply={applyFilters}
+        scopeChanged={scopeChanged}
+        scopeActive={!!draft.list || draft.category !== 'all'}
+        scope={
+          <>
+            <SectionHeader title="Source list" />
+            {savedLists?.length ? (
+              <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel="Source list">
+                <Chip role="radio" label="All sources" selected={!draft.list} onPress={() => setDraft({ ...draft, list: null })} />
+                {savedLists.map(list => (
+                  <Chip key={list.name} role="radio" label={list.name} selected={list.name === draft.list?.name} onPress={() => setDraft({ ...draft, list })} />
+                ))}
+              </View>
+            ) : (
+              <Text style={styles.scopeHint}>{savedLists ? 'Group sources in Sources → Source lists.' : "Couldn't read your lists. Try opening Filters again."}</Text>
+            )}
+            <SectionHeader title="Category" />
+            <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel="Category">
+              {categories.map((c) => (
+                <Chip key={c} role="radio" label={CATEGORY_LABEL[c]} selected={c === draft.category} onPress={() => setDraft({ ...draft, category: c })} />
+              ))}
+            </View>
+          </>
+        }
+        sort={draft.sort}
+        onSortChange={sort => setDraft({ ...draft, sort })}
         sources={sourceCounts.map(([id, count]) => ({ id, name: nameOf(id), count }))}
-        sourceFilter={sourceFilter}
-        onSourceChange={setSourceFilter}
-        sizeFilter={sizeFilter}
-        onSizeFilterChange={setSizeFilter}
-        hideNoShare={hideNoShare}
-        onHideNoShareChange={setHideNoShare}
-        shownCount={shown.length}
+        sourceFilter={draft.source}
+        onSourceChange={source => setDraft({ ...draft, source })}
+        sizeFilter={draft.size}
+        onSizeFilterChange={size => setDraft({ ...draft, size })}
+        hideNoShare={draft.hideDead}
+        onHideNoShareChange={hideDead => setDraft({ ...draft, hideDead })}
+        shownCount={draftCount}
         totalCount={update?.results.length ?? 0}
-        onReset={() => {
-          setSourceFilter(null);
-          setSizeFilter({});
-          updatePrefs({ sort: 'best', hideDead: true });
-          setRankTick((n) => n + 1);
-        }}
+        onReset={() => setDraft(DEFAULT_FILTERS)}
       />
       <ResultPreviewSheet
         key={previewKey.current}
@@ -1186,10 +1238,9 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     pad: { paddingHorizontal: spacing.lg },
     confirmActions: { gap: spacing.sm },
-    filterRow: { marginTop: spacing.md },
-    catRow: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.md, marginBottom: spacing.sm, paddingLeft: spacing.lg, gap: spacing.sm },
-    catScroll: { flex: 1 },
-    chips: { paddingRight: spacing.lg, gap: spacing.sm },
+    filterSummary: { ...type.bodyStrong, fontSize: type.size.md, color: c.accentText, marginTop: spacing.sm, paddingHorizontal: spacing.lg },
+    scopeHint: { ...type.body, fontSize: type.size.md, color: c.textMuted, paddingHorizontal: spacing.lg, marginBottom: spacing.sm },
+    choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg, marginBottom: spacing.sm },
     idle: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.xxxl, gap: spacing.xxl },
     recentsWrap: { flexGrow: 0, marginTop: spacing.sm },
     recentsCard: { borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface, paddingBottom: spacing.xs },

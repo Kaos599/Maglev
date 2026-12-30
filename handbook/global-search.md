@@ -22,7 +22,7 @@ The draft accepts one HTML page up to 1 MiB and examines at most 5,000 links. It
 | Current friction | Local experiment | Further decision |
 |---|---|---|
 | Long On and Off lists ahead of the indexer action | Add sources at the top, find by name, switch On, Off or Risky, then narrow by category | Put custom and built-in sources in the same searchable manager as the collection grows |
-| Repeatedly toggling sources | Lists beside category chips. Intersect list members with enabled, available and permitted sources | Offer recent lists and per-list ordering only if useful |
+| Repeatedly toggling sources | Choose a source list and category in Sort and filter. Edit lists in Search sources. Intersect list members with enabled, available and permitted sources | Offer recent lists and per-list ordering only if useful |
 | Torrent terminology on mixed results | Direct files already open the file flow | Rename the field to Search files and torrents. Offer All, Files, Torrents and Pages when those types exist |
 | Different kinds of result compete for attention | Current results already use FlashList | Show name, host, kind, known size and one action. Show seed counts only for torrents. Put source errors behind one expandable count |
 
