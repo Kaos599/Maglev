@@ -485,7 +485,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       setOpening(false);
       if ((result === 'failed' || result === 'timeout') && !selectionChanged() && diagnosticsNow.current === scope) setPreviewFailure(actionToken);
       // Expo may still have the launch queued. Revoke it synchronously before closing the sheet.
-      if (result === 'cancelled' || result === 'timeout') previewStream.nextToken();
+      if (result === 'cancelled' || result === 'timeout') previewStream?.nextToken();
     };
     const retire = () => finish('cancelled');
     pendingPreview.current = retire;
