@@ -3044,6 +3044,8 @@ mod tests {
         refused: AtomicUsize,
         /// When the first part was asked for.
         first_part: Mutex<Option<Instant>>,
+        /// First part accepted after the initial one in `BusyAfterFirst`.
+        retry_accepted_at: Mutex<Option<Instant>>,
         /// `TailBreaks`: the tail's first body has been cut.
         tail_broke: std::sync::atomic::AtomicBool,
         /// `SilentFirst`: the request after the silent body has been refused.
@@ -3294,6 +3296,11 @@ mod tests {
             Mode::BusyAfterFirst(secs) if part => {
                 let mut first = st.first_part.lock();
                 let busy = first.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
+                // The first response can send its headers after a concurrent refusal. Timestamp
+                // the next accepted request here so the first response cannot look like a retry.
+                if first.is_some() && !busy {
+                    st.retry_accepted_at.lock().get_or_insert_with(Instant::now);
+                }
                 first.get_or_insert_with(Instant::now);
                 busy.then_some(secs)
             }
@@ -5132,7 +5139,7 @@ mod tests {
         let refused = stats.refused.load(Ordering::SeqCst);
         assert!((1..=2).contains(&refused), "the server refused {refused}");
         let last = stats.refused_at.lock().expect("a part was refused");
-        let next = stats.windows.lock().iter().map(|w| w.2).filter(|t| *t > last).min().expect("it was served later");
+        let next = stats.retry_accepted_at.lock().expect("it was served later");
         assert!(next - last >= Duration::from_secs(5), "asked again after {:?}", next - last);
         assert!(d.inner.lock().records.values().all(|r| !r.split_off));
         let _ = std::fs::remove_dir_all(&dir);
