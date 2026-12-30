@@ -233,6 +233,11 @@ impl Downloads {
                 // A name another transfer of this list holds is never adopted.
                 let found = if duplicates::reserved_name(&taken_by_others, &wanted) { Inspect::Fresh } else { found };
                 Downloads::apply_inspect(rec, found, &wanted, taken)?;
+                // A deferred probe already has a download slot and skips ProbeOk.
+                if publication::pending_adoption(rec) {
+                    let held = rec.held;
+                    inner.live.entry(id.to_string()).or_default().acct = Some(held);
+                }
             }
         }
         Ok(())
@@ -363,7 +368,10 @@ impl Downloads {
         // read is retried or ends on its error, and no part ever asks the share link's page for bytes. A file address
         // that is refused is read again; once bytes have moved on the new address, a later refusal reads it again too
         // (a long download outlives several signatures). A refusal straight after a read is judged as on any link.
-        let share = share_link::is_share_link(&self.update(&id, |r, _| r.url.clone()).unwrap_or_default());
+        let Some((url, mut credited)) = self.update(&id, |r, _| {
+            (r.url.clone(), publication::pending_adoption(r).then_some(r.held))
+        }) else { return };
+        let share = share_link::is_share_link(&url);
         // The share link was just read again and no byte has moved since.
         let mut read_again = false;
         // Reads of the share link that a refused part asked for in this transfer. A host that refuses one part for
@@ -388,6 +396,19 @@ impl Downloads {
             if !tokio::task::block_in_place(|| self.start_kept_copy(&id)) {
                 self.dispatch(&id, Event::ValidatorChanged);
                 return;
+            }
+            // A file can disappear while queued. Recheck the budget if claiming
+            // the file lost the prefix that the initial admission counted.
+            if let Some(prefix) = credited.take() {
+                let owner = tokio::task::id();
+                if self.update(&id, |r, _| r.held < prefix) == Some(true) {
+                    let _admission = self.admission();
+                    if self.resume_admission(&id).held {
+                        self.dispatch_if(&id, None, None, |r, live| owns_task(r, live, owner).then_some(Event::Enospc));
+                        return;
+                    }
+                }
+                if !self.owns_transfer(&id, owner) { return; }
             }
             // Several connections when the file allows it (and the download has not fallen back). A fallback comes
             // back here with the sidecar already cut down to the contiguous prefix, so the single connection resumes

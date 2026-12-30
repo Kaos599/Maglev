@@ -123,6 +123,11 @@ pub(super) fn whose(r: &super::DlRecord, path: &Path) -> Whose {
     if super::card_is_out(Path::new(&r.folder)) { Whose::CannotTell(super::Event::StorageGone) } else { answer }
 }
 
+/// Inspection identified an existing partial, but the writer has not opened it yet.
+pub(super) fn pending_adoption(r: &super::DlRecord) -> bool {
+    r.adopted && r.stream.is_none() && r.part_identity.is_some() && !r.part_created && !r.part_migrated
+}
+
 fn look(r: &super::DlRecord, path: &Path) -> Whose {
     let folder = Path::new(&r.folder);
     let refused = |e: &io::Error| Whose::CannotTell(super::storage_event(e));
@@ -148,6 +153,17 @@ fn look(r: &super::DlRecord, path: &Path) -> Whose {
     // A drive can be renumbered on its own, so only the file's own number counts.
     let same = r.part_identity.is_some_and(|saved| saved.1 == id.1);
     let record = record.filter(|sc| checkpoint_matches(r, &file, sc, true));
+    // An identity observed during the probe grants no ownership by itself. Keep the
+    // original file untouched if the proof or the layout changed before the first write.
+    if pending_adoption(r) {
+        let Some(sc) = &record else { return Whose::NotOwn };
+        if !same || path != super::part_path(folder, &r.name) || sc.tail.is_none()
+            || sc.total != r.size || r.held == 0 || sc.resume_offset() != r.held
+            || !super::same_target(r, super::target_key(&sc.url))
+        {
+            return Whose::NotOwn;
+        }
+    }
     let held = record.as_ref().map_or(0, |sc| sc.held());
     let full = r.size == Some(len);
     let unnumbered = r.part_identity.is_none();
@@ -700,6 +716,8 @@ impl super::Downloads {
     /// Persist the descriptor identity before any caller can size or write it.
     pub(super) fn open_download_part(&self, id: &str, path: &Path, fresh: bool) -> Result<File, super::Event> {
         let row = self.update(id, |r, _| r.clone()).ok_or(super::Event::ValidatorChanged)?;
+        // If the part vanished after the claim, only its suffix has space reserved.
+        if fresh && pending_adoption(&row) { return Err(super::Event::ValidatorChanged); }
         let expected = row.part_identity;
         let map_error = |e: io::Error| {
             if matches!(e.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound | ErrorKind::InvalidData) {
