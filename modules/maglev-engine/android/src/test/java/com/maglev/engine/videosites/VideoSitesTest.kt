@@ -1552,6 +1552,27 @@ class VideoSitesTest {
         assertFalse(stateLockHeldInAdd)
     }
 
+    @Test fun changedRouteDuringCoverFetchLeavesTheEntryForAnotherRead() {
+        val dir = workDir()
+        val store = WorkStore(syncFd = { })
+        val lock = Any()
+        val cp = SyncCheckpoint(clockMs = { 0L })
+        val id = "queue-route"
+        store.save(dir, makeQueue(id, batch = false, entryCount = 1, kind = "video"), sync = true)
+        assertTrue(PlaylistQueue.claimWithStore(store, dir, lock, cp, id, "e0", there = null))
+        var proxy = "socks5h://a.test:1080"
+        val routes = VideoRoutes { proxy }
+        val first = routes.current().id
+        proxy = "socks5h://b.test:1080"
+        assertNull(PlaylistQueue.commitWithStore(store, dir, lock, cp, id, "e0", isHeld = { false }) {
+            if (!routes.matches(first)) return@commitWithStore null
+            error("stale answer reached add")
+        })
+        val entries = store.load(dir, id)!!.getJSONArray("entries")
+        assertEquals("adding", entries.getJSONObject(0).getString("result"))
+        assertEquals(0, PlaylistQueue.nextIndex(entries, false))
+    }
+
     @Test fun restartAfterUnsyncedAddingAdoptsDownloadWithoutDuplicating() {
         val dir = workDir()
         val syncs = AtomicInteger(0)

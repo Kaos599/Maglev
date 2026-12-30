@@ -19,6 +19,24 @@ check('credentials, incomplete settings and unsupported proxy types block the br
 check('WebView gets a single SOCKS5 route', browserProxyAddress(proxy) === 'socks5://proxy.test:1080');
 
 const A = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+const sites = read(A + 'videosites/VideoSites.kt');
+const jobs = read(A + 'videosites/VideoJobs.kt');
+check('fresh reads join only the same video route and reject stale handoffs',
+  sites.includes('route.key(joinKey(') && sites.includes('read.route !== route') &&
+  sites.includes('requireCurrent(read.route)') && sites.includes('cached.answer.routeId == read.route.id'));
+check('both disk caches and private memory use the originating route',
+  sites.includes('digest(route.key(url))') && sites.includes('digest(route.key(url +') &&
+  sites.includes('offAnswers[read.route.key(read.url)]') && sites.includes('it.answer.routeId == route.id'));
+check('pending jobs refresh answers after a proxy change',
+  jobs.includes('!VideoSites.routeMatches(j.optString("answerRoute"))'));
+const queue = read(A + 'videosites/PlaylistQueue.kt');
+check('playlist checks the completed read-ahead answer and retries before adding on a different route',
+  /pending\?\.answer\?\.get\(\)\?\.getOrThrow\(\)\?\.also \{ answer ->\s*if \(!VideoSites\.routeMatches\(answer\.routeId\)\) return/.test(queue) &&
+  /CoverFetch\.fetch[\s\S]*?full = commit[\s\S]*?if \(!VideoSites\.routeMatches\(read\.routeId\)\) return@commit null\s*val res/.test(queue) &&
+  queue.includes('val res = add(fresh) ?: return@synchronized null') &&
+  /if \(!VideoSites\.routeMatches\(routeId\)\) return\s*val res = EngineHost\.addDownload\(photo.url/.test(queue));
+check('Quick jobs requeue stale formats after cover fetch under the add lock',
+  /CoverFetch\.fetch[\s\S]*?synchronized\(VideoWork.lock\)[\s\S]*?if \(!VideoSites.routeMatches\(j.optString\("answerRoute"\)\)\) return reread\(\)\s*val added = if/.test(jobs));
 const native = read(A + 'NativeCore.kt');
 const host = read(A + 'EngineHost.kt');
 const hostCode = host.replace(/^[ \t]*\/\/[^\n]*\n/gm, '');

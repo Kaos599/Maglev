@@ -88,6 +88,7 @@ class QuickVideoFlow(
             /** You tapped Try again with my account and this read used it. */
             val accountSite: String? = null,
             val privateRead: Boolean = false,
+            val answerRoute: String?,
         ) : Result() {
             val withAccount: Boolean get() = !accountSite.isNullOrBlank()
         }
@@ -454,7 +455,7 @@ class QuickVideoFlow(
             val noSession = keepPrivate || runCatching { LinkSignIn.heldBack(app) }.getOrDefault(true)
             val id = VideoJobs.create(
                 app, link, title, q, cardHolder, answer, at, anyway = anyway, queued = queued, videoOnly = videoOnly, audioOnly = audioOnly, file = file, askFile = askFile, noSession = noSession, account = account,
-                postGeneration = generation,
+                postGeneration = generation, answerRoute = v?.answerRoute,
             )
             ui.post {
                 val pending = answerDuringSave
@@ -678,7 +679,7 @@ class QuickVideoFlow(
         return Result.Video(
             json, info, trimmed, low(row?.estBytes, row?.outputBytes), low(audioChoice?.needBytes, audioChoice?.outputBytes), askFat,
             audioChoice?.plan, askSite, accountSite = if (asked && answer.signIn.used) answer.signIn.site else null,
-            privateRead = held,
+            privateRead = held, answerRoute = answer.routeId,
         )
     }
 
