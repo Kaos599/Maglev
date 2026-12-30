@@ -1,6 +1,7 @@
 package com.maglev.engine.feeds
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.maglev.engine.util.Json
 import org.json.JSONArray
 
@@ -15,30 +16,32 @@ object FeedStore {
     private const val KEY_LAST_RUN = "lastRunAt"
     private const val KEY_LAST_ERROR = "lastError"
     private const val KEY_ADDED = "addedTotal"
-    const val SEEN_CAP = 1000
+    internal const val SEEN_CAP = 1000
 
     private val lock = Any()
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun config(c: Context): FeedConfig = try {
-        val t = prefs(c).getString(KEY_CONFIG, null)
+    fun config(c: Context): FeedConfig = config(prefs(c))
+
+    private fun config(p: SharedPreferences): FeedConfig = try {
+        val t = p.getString(KEY_CONFIG, null)
         if (t == null) FeedConfig.DISABLED else FeedConfig.fromMap(Json.parseObject(t))
     } catch (e: Exception) {
         FeedConfig.DISABLED
     }
 
     /** Stores the raw JS config as given, so nothing is lost between versions. */
-    fun setConfig(c: Context, raw: Map<String, Any?>): FeedConfig {
+    fun setConfig(c: Context, raw: Map<String, Any?>): FeedConfig = synchronized(lock) {
         prefs(c).edit().putString(KEY_CONFIG, Json.toJson(raw)).apply()
-        return FeedConfig.fromMap(raw)
+        FeedConfig.fromMap(raw)
     }
 
     // region seen items. Ordered JSON array of keys, newest last, capped.
 
     /** Null means the feed was never fetched (first fetch marks everything as seen). */
-    fun seen(c: Context, feedId: String): MutableList<String>? {
-        val t = prefs(c).getString("seen_$feedId", null) ?: return null
+    private fun seen(p: SharedPreferences, feedId: String): List<String>? {
+        val t = p.getString("seen_$feedId", null) ?: return null
         return try {
             val a = JSONArray(t)
             MutableList(a.length()) { a.getString(it) }
@@ -47,12 +50,10 @@ object FeedStore {
         }
     }
 
-    fun seenKey(feedId: String, item: FeedItem) = feedId + "|" + item.guid
+    private fun seenEpisodes(p: SharedPreferences, ruleId: String): MutableSet<String> =
+        HashSet(p.getStringSet("eps_$ruleId", emptySet()) ?: emptySet())
 
-    fun seenEpisodes(c: Context, ruleId: String): MutableSet<String> =
-        HashSet(prefs(c).getStringSet("eps_$ruleId", emptySet()) ?: emptySet())
-
-    fun saveSeenEpisodes(c: Context, ruleId: String, eps: Set<String>) {
+    private fun saveSeenEpisodes(c: Context, ruleId: String, eps: Set<String>) {
         prefs(c).edit().putStringSet("eps_$ruleId", HashSet(eps)).apply()
     }
 
@@ -60,10 +61,10 @@ object FeedStore {
 
     // region pending queue
 
-    fun pending(c: Context): List<PendingAdd> = synchronized(lock) { readPending(c) }
+    fun pending(c: Context): List<PendingAdd> = synchronized(lock) { readPending(prefs(c)) }
 
-    private fun readPending(c: Context): List<PendingAdd> = try {
-        val a = JSONArray(prefs(c).getString(KEY_PENDING, "[]"))
+    private fun readPending(p: SharedPreferences): List<PendingAdd> = try {
+        val a = JSONArray(p.getString(KEY_PENDING, "[]"))
         (0 until a.length()).map {
             val o = a.getJSONObject(it)
             PendingAdd(
@@ -86,14 +87,81 @@ object FeedStore {
         return a.toString()
     }
 
-    /** An item cannot be marked seen unless any matching add is queued in the same preference write. */
-    fun commitPoll(c: Context, items: List<PendingAdd>, seenByFeed: Map<String, List<String>>) {
-        synchronized(lock) {
-            val edit = prefs(c).edit()
-            if (items.isNotEmpty()) edit.putString(KEY_PENDING, pendingJson(readPending(c) + items))
-            for ((feedId, keys) in seenByFeed) edit.putString("seen_$feedId", JSONArray(keys).toString())
-            edit.apply()
+    internal fun beginPoll(c: Context): FeedPoll = beginPoll(prefs(c))
+
+    internal fun beginPoll(p: SharedPreferences): FeedPoll {
+        val (cfg, firstReads) = synchronized(lock) {
+            val cfg = config(p)
+            cfg to cfg.feeds.filterNot { p.contains("seen_${it.id}") }.map { it.id }.toSet()
         }
+        return FeedPoll(cfg, firstReads)
+    }
+
+    internal fun commitPoll(c: Context, poll: FeedPoll, reads: List<FeedObservation>, checkActive: () -> Unit) =
+        commitPoll(prefs(c), poll, reads, checkActive)
+
+    /** Publish matches and seen keys against current settings. Returns whether a drain is needed. */
+    internal fun commitPoll(
+        p: SharedPreferences,
+        poll: FeedPoll,
+        reads: List<FeedObservation>,
+        checkActive: () -> Unit,
+    ): Boolean = synchronized(lock) {
+        checkActive()
+        val cfg = config(p)
+        if (!cfg.enabled || cfg.rules != poll.config.rules) return@synchronized false
+        val currentFeeds = cfg.feeds.associateBy { it.id }
+        val pending = readPending(p)
+        val episodes = HashMap<String, MutableSet<String>>()
+        val queued = ArrayList<PendingAdd>()
+        val seenByFeed = LinkedHashMap<String, Set<String>>()
+        var error: String? = null
+        var checkedCurrentFeed = false
+        for ((requested, keys, candidates) in reads) {
+            checkActive()
+            val feed = currentFeeds[requested.id]?.takeIf { it.url == requested.url } ?: continue
+            checkedCurrentFeed = true
+            if (keys == null) {
+                error = "Could not read ${feed.name}."
+                continue
+            }
+            val prior = seenByFeed[feed.id] ?: seen(p, feed.id)?.toSet().orEmpty()
+            if (poll.isFirstRead(feed)) {
+                // Another first read may have finished first. Preserve its baseline and put its keys last.
+                seenByFeed[feed.id] = (keys.filterNot { it in prior } + prior).toSet()
+                continue
+            }
+            val queuedKeys = HashSet<String>()
+            for (candidate in candidates) {
+                if (candidate.key in prior || candidate.key in queuedKeys) continue
+                for (rule in candidate.rules) {
+                    val eps = episodes.getOrPut(rule.id) {
+                        seenEpisodes(p, rule.id).apply { addAll(FeedEpisodes.inFlight(pending, rule.id)) }
+                    }
+                    val episode = candidate.episode
+                    if (rule.episodes == "new_only" && episode != null &&
+                        (episode in eps || episode.substringAfterLast('|') in eps)
+                    ) continue
+                    if (episode != null) eps.add(episode)
+                    queuedKeys.add(candidate.key)
+                    queued.add(PendingAdd(feed.id, rule.id, rule.name, candidate.title, candidate.source, rule.startPaused))
+                    break
+                }
+            }
+            seenByFeed[feed.id] = prior + keys
+        }
+
+        if (!checkedCurrentFeed && (reads.isNotEmpty() || cfg.feeds.isNotEmpty())) return@synchronized false
+
+        val edit = p.edit()
+        if (queued.isNotEmpty()) edit.putString(KEY_PENDING, pendingJson(pending + queued))
+        for ((feedId, keys) in seenByFeed) {
+            edit.putString("seen_$feedId", JSONArray(keys.toList().takeLast(SEEN_CAP)).toString())
+        }
+        edit.putLong(KEY_LAST_RUN, System.currentTimeMillis()).putString(KEY_LAST_ERROR, error)
+        checkActive()
+        edit.apply()
+        pending.isNotEmpty() || queued.isNotEmpty()
     }
 
     /**
@@ -105,24 +173,21 @@ object FeedStore {
         if (done.isEmpty()) return
         synchronized(lock) {
             val sources = done.map { it.ruleId + "|" + it.source }.toSet()
-            val left = readPending(c).filterNot { sources.contains(it.ruleId + "|" + it.source) }
+            val p = prefs(c)
+            val left = readPending(p).filterNot { sources.contains(it.ruleId + "|" + it.source) }
             prefs(c).edit().putString(KEY_PENDING, pendingJson(left)).apply()
-            for ((ruleId, eps) in FeedEpisodes.byRule(done)) saveSeenEpisodes(c, ruleId, seenEpisodes(c, ruleId) + eps)
+            for ((ruleId, eps) in FeedEpisodes.byRule(done)) saveSeenEpisodes(c, ruleId, seenEpisodes(p, ruleId) + eps)
         }
     }
 
     // endregion
 
-    fun recordRun(c: Context, error: String?, added: Int) {
-        val p = prefs(c)
-        p.edit().putLong(KEY_LAST_RUN, System.currentTimeMillis()).putString(KEY_LAST_ERROR, error)
-            .putInt(KEY_ADDED, p.getInt(KEY_ADDED, 0) + added).apply()
-    }
-
     fun addedDone(c: Context, n: Int) {
         if (n <= 0) return
-        val p = prefs(c)
-        p.edit().putInt(KEY_ADDED, p.getInt(KEY_ADDED, 0) + n).apply()
+        synchronized(lock) {
+            val p = prefs(c)
+            p.edit().putInt(KEY_ADDED, p.getInt(KEY_ADDED, 0) + n).apply()
+        }
     }
 
     fun status(c: Context): Map<String, Any?> {
