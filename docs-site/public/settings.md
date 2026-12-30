@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 41 Settings screens and 276 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 41 Settings screens and 277 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 276 options across 41 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 277 options across 41 screens.
 
 ## About
 
@@ -350,10 +350,11 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Results per source | How search behaves | The most results taken from each source in one search. Default: 50. |
 | Trusted uploaders only | How search behaves | Hides Pirate Bay uploads from ordinary members. Default: On. |
 | Hide dead torrents | How search behaves | Leaves out results no one is sharing. Default: On. |
-| Show sources for | Show sources for | Filters the On and Off lists to the sources for one kind of content, such as Movies or TV. Default: All. |
+| Show sources for | Show sources for | Tap the filter beside Find a source to narrow On, Off and Risky by category. Sources awaiting a quick check stay visible. Default: All. |
 | Result name lines | Results | How many lines a long result name can use in Search; Full name shows all of it. Default: 2 lines. |
+| Manage sources | General | Opens Web sources, Connect Jackett or Prowlarr, Source lists and Search options. |
 | Source lists | General | Group sources for a search. Choose a list in Sort and filter. Only sources that are on can answer. |
-| Web sources | General | Add a public file directory or a site search URL. Test the page and turn it on when you want to use it. |
+| Web sources | General | Add a public directory, file search or website shortcut. Import JSON lets you review a local list before saving it. Each new source starts off. |
 | Search options | General | Show or hide settings for adult sources, warnings, search and result names. |
 | Connect Jackett or Prowlarr | Manage sources | Adds a Jackett or Prowlarr server you already run as a Torznab source, so you can search the trackers it supports, private ones included. |
 

@@ -152,7 +152,14 @@ function check(name, cond, extra) {
     /value: 'on', label: 'On', count: onList.length \+ checkList.length/.test(sp) &&
     /value: 'off', label: 'Off', count: offList.length/.test(sp) && /value: 'risky', label: 'Risky', count: riskyList.length/.test(sp));
   check('sources: add either kind before the list', ['Connect Jackett or Prowlarr', 'Web sources'].every(title => sp.includes(title) && sp.indexOf(title) < sp.indexOf('Needs a quick check')));
-  check('sources: needs-a-check section on top', /Needs a quick check/.test(sp) && /sourceCheckCopy\.tap/.test(sp) && copy.sourceCheckCopy.tap === 'Tap ? to open the site once' && sp.indexOf('Needs a quick check') < sp.indexOf('What sources to show'));
+  check('sources: needs-a-check section on top', /Needs a quick check/.test(sp) && /sourceCheckCopy\.tap/.test(sp) && copy.sourceCheckCopy.tap === 'Tap ? to open the site once' && sp.indexOf('Needs a quick check') < sp.indexOf('shownOn.map'));
+  const beforeRows = sp.slice(sp.indexOf('accessibilityLabel="Source groups"'), sp.indexOf('shownOn.map'));
+  check('sources: counted tabs lead straight to rows without setup or duplicate headings',
+    !/Search options|Show sources for|<SectionHeader title=\{.On/.test(beforeRows) &&
+    !/<SectionHeader title="(?:Off|Risky)"|<ScrollView horizontal/.test(sp));
+  check('sources: management is collapsed by default and search links expand the relevant settings',
+    sp.includes('title="Manage sources"') && sp.includes('{managing ?') && sp.includes("focus !== 'search-category'") &&
+    sp.includes("rowKey('Show sources for')") && sp.includes('returnFocusRef={filterRef}'));
   check('sources: opens the solver', /CloudflareSolverSheet/.test(sp) && /solverUrl=\{solving\.page\}/.test(sp));
   const onSolved = sp.slice(sp.indexOf('onSolved={'), sp.indexOf('/>', sp.indexOf('onSolved={')));
   check('sources: a passed check asks the source, and only an answer takes the mark away', /askAfterCheck\(/.test(onSolved) && !/needsCheck/.test(onSolved) && /if \(r\.ok\) update\(\(p\) => \(\{ needsCheck:/.test(sp));

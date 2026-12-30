@@ -2185,6 +2185,13 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Results",
   ),
   e(
+    "search-manage",
+    "Manage sources",
+    "search-providers",
+    "Search sources",
+    ["manage search sources", "add sources", "source settings"],
+  ),
+  e(
     "search-lists",
     "Source lists",
     "search-providers",
