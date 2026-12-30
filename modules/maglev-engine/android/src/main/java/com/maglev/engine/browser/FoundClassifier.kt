@@ -346,7 +346,7 @@ object FoundClassifier {
         val keepAddress = c.stream != null || explicitDownload || '%' in pathOf(url).substringAfterLast('/')
         return FoundItem(
             id = idOf(identity), url = if (keepAddress) url else n, kind = c.kind, mime = mime, ext = c.ext, name = name?.takeIf { it.isNotBlank() } ?: nameOf(n),
-            size = size, width = width, height = height, source = source, stream = c.stream,
+            size = if (c.stream == null) size else null, width = width, height = height, source = source, stream = c.stream,
             pageUrl = pageUrl, pageTitle = pageTitle, playerTitle = playerTitle,
             referer = httpHeaderUrl(referer),
             userAgent = userAgent?.trim()?.takeIf { it.isNotEmpty() },
@@ -554,7 +554,7 @@ class FoundTracker(
             if (!promote && !shown && !named && !newType && !explicit && installer == prev.installer && provisional == prev.provisional && playerTitle == prev.playerTitle &&
                 nextNoReferer == prev.noReferer && nextReferer == prev.referer && asked == prev.asked &&
                 list == prev.userAgents && nextUserAgent == prev.userAgent) return returns
-            val base = if (promote) prev.copy(url = item.url, kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source)
+            val base = if (promote) prev.copy(url = item.url, size = null, kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source)
                 else if (shown) prev.copy(source = item.source, width = item.width ?: prev.width, height = item.height ?: prev.height)
                 else if (newType) prev.copy(kind = item.kind, ext = item.ext, mime = item.mime ?: prev.mime)
                 else prev

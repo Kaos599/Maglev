@@ -45,7 +45,7 @@ async function main() {
   check('sign-in caption is unchanged', /sign in/.test(copy.downloadCaption(auth) || ''));
   check('why-it-stopped block', copy.linkProblem(refused).title === 'Site refused' && copy.linkProblem(refused).body === REFUSED);
   check('probe body is exact', copy.probeErrorView('LINK_REFUSED', 'x', 403).body === PROBE);
-  check('in the browser sheet the refusal does not send people to the browser', copy.probeErrorView('LINK_REFUSED', 'x', 403, 'sheet').body === "The site refused this video. Play it for a moment, then try again.");
+  check('in the browser sheet the refusal does not send people to the browser', copy.probeErrorView('LINK_REFUSED', 'x', 403, 'sheet').body === "The site refused this link. Try a new link from the video page.");
   check('in the browser sheet for a file the refusal says to reload, not to play', copy.probeErrorView('LINK_REFUSED', 'x', 403, 'file').body === 'The site refused this download. Reload the page, then tap the file again.');
   check('header-like keys (RetryOrigin) are not split on the way to Rust', /isUpperCase\(\)\) k else camelToSnake/.test(read(KT + 'util/Json.kt')));
   // Kotlin splits a key to snake_case unless it starts with a capital (a header name), so no setting key may.

@@ -64,6 +64,18 @@ async function testFoundIdentity() {
   }, { url: selected, pageUrl: 'https://page.invalid/watch', isPrivate: false, userAgents: ['ua'], settingsUa: 'ua' });
   assert.deepEqual(probes, [selected], 'a different signed query is never probed as the selected stream');
   assert.equal(outcome.url, selected, 'refusal keeps the selected address');
+  for (const ext of ['mpd', 'm3u8']) {
+    const url = 'https://cdn.test/title/main.' + ext;
+    let attempts = 0;
+    const latest = { ok: false, code: 'STREAM_UNSUPPORTED', mediaStage: 'root', mediaReason: 'unsupported' };
+    const result = await probeStreamWithAgents({
+      headersFor: async () => ({}),
+      probeStream: async () => ++attempts === 1 ? { ok: false, code: 'LINK_REFUSED', httpStatus: 403 } : latest,
+      cookieFor: async () => null,
+      resolveFreshStreamLink: async () => ({ ok: true, url, userAgent: 'ua' }),
+    }, { url, pageUrl: 'https://page.invalid/watch', isPrivate: false, userAgents: ['ua'], settingsUa: 'ua' });
+    assert.equal(result.res, latest, 'an earlier refusal cannot mask the latest manifest result');
+  }
   const signed = 'https://cdn.test/title42/main.m3u8?q=720&expires=1700000000&sig=aaaaaaaaaaaaaaaa';
   const rotated = signed.replace('1700', '1800').replace('aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb');
   for (const candidate of [rotated, rotated.replace('720', '1080'), rotated.replace('title42', 'title43'),
@@ -87,6 +99,11 @@ async function testFoundIdentity() {
   assert.match(callback, /"url" to url\b/, 'the download event uses the original request');
   assert.match(callback, /FoundClassifier\.item\(url, c, "download"/, 'the found item receives the original request');
   assert.match(callback, /PageScan\.classifyDownload\(url, cleanMime\)/, 'the callback classifies disguised HLS without overriding known files');
+  const browser = path.join(__dirname, '../modules/maglev-engine/android/src/main/java/com/maglev/engine/browser');
+  const scan = fs.readFileSync(path.join(browser, 'PageScan.kt'), 'utf8');
+  const classifier = fs.readFileSync(path.join(browser, 'FoundClassifier.kt'), 'utf8');
+  assert(scan.slice(scan.indexOf('internal fun classifyDownload'), scan.indexOf('fun toItem(')).includes('it.stream != null'), 'download fallback accepts both playlist types');
+  assert(classifier.includes('size = if (c.stream == null) size else null'), 'manifest length is not the video length');
   console.log('browser found identity: passed');
 }
 

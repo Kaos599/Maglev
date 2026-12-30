@@ -130,5 +130,6 @@ export async function probeStreamWithAgents(
   const second = await probeWith(fresh.url, fresh.userAgent || ua, stopped);
   if (isStale()) return null;
   if (!second) return failed;
-  return second.res.ok || isRefused(second.res) ? second : failed;
+  // The new result belongs to the same selection, even if the playlist now fails during parsing.
+  return second;
 }
