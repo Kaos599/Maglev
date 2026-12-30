@@ -1,0 +1,111 @@
+{
+  "guides": [
+    {
+      "slug": "tiktok-downloader-android",
+      "published": "2026-12-30",
+      "short": "TikTok",
+      "title": "TikTok Video Downloader for Android with Maglev",
+      "description": "Download TikTok videos on Android with Maglev. Share or paste a link, choose a quality, and save the video to your phone. Free, open source, no ads.",
+      "h1": "TikTok video downloader for Android",
+      "answer": "Maglev is a free, open source TikTok video downloader for Android. Share or paste a TikTok video link, review the qualities Maglev can read, and tap Download. The file appears in Download/Maglev. If TikTok requires an account or blocks a request, sign in through Maglev's browser or try again later.",
+      "stepsTitle": "How to download a TikTok video on Android",
+      "steps": [
+        [
+          "Install Maglev",
+          "Install Maglev from [GitHub releases](https://github.com/Kaos599/Maglev/releases/latest) or add it to Obtainium. It needs Android 7 or later."
+        ],
+        [
+          "Share or paste the video link",
+          "In TikTok, share a video link to Maglev. You can also copy the link, open Maglev, tap + and paste it."
+        ],
+        [
+          "Choose a quality and download",
+          "Maglev reads the link and lists the qualities available for that video. Pick one and tap Download. Find the saved file in Download/Maglev."
+        ]
+      ],
+      "extra": {
+        "heading": "If TikTok asks you to sign in",
+        "body": [
+          "Open Settings → Video sites → Sites that use your account, choose TikTok and sign in through Maglev's browser, then retry the link. Account sign-in is optional and stays on your phone. For other social links, see the [social media downloader guide](social-media-downloader-android) and the [video and audio guide](docs/guides/video-and-audio)."
+        ]
+      },
+      "limits": [
+        "TikTok can change access or ask for an account, so a link may not be readable every time.",
+        "Live streams and DRM-protected video cannot be saved.",
+        "A saved media address can expire before the transfer starts. Share the original TikTok post again to check for a fresh link."
+      ],
+      "faq": [
+        [
+          "Why does a TikTok link open the wrong page?",
+          "Copy the link from the video itself. Open it in Maglev’s browser and check the creator and clip before you download."
+        ],
+        [
+          "Can I download an entire TikTok profile?",
+          "Use the Share button on an individual video. A profile link alone does not tell Maglev which clip to download."
+        ],
+        [
+          "Do I need to sign in to TikTok?",
+          "Not for every link. If TikTok requires your account, sign in from Settings → Video sites → Sites that use your account in Maglev, then retry."
+        ],
+        [
+          "Where does Maglev save TikTok videos?",
+          "Maglev saves downloads in Download/Maglev by default. You can change the download folder in Settings."
+        ]
+      ]
+    },
+    {
+      "slug": "reddit-video-downloader-android",
+      "published": "2026-12-30",
+      "short": "Reddit",
+      "title": "Reddit Video Downloader for Android with Maglev",
+      "description": "Save Reddit videos on Android with Maglev. Share or paste a post link, choose Video and download an available clip to your phone. Free and open source.",
+      "h1": "Reddit video downloader for Android",
+      "answer": "Maglev can read video links from Reddit posts on Android. Share or paste a post link, choose Video when the post offers more than one kind of media, then pick an available quality and download. Some Reddit posts ask you to sign in or show a check page, so results vary by post.",
+      "stepsTitle": "How to download a Reddit video on Android",
+      "steps": [
+        [
+          "Install Maglev",
+          "Get Maglev from [GitHub releases](https://github.com/Kaos599/Maglev/releases/latest) or add it to Obtainium. Maglev needs Android 7 or later."
+        ],
+        [
+          "Share or paste the Reddit post",
+          "Use Reddit's Share option to send the post link to Maglev. Or copy the link, tap + in Maglev and paste it."
+        ],
+        [
+          "Select Video and download",
+          "If the post offers several kinds of media, choose Video. Pick a quality Maglev lists and tap Download. The saved file is in Download/Maglev."
+        ]
+      ],
+      "extra": {
+        "heading": "When a Reddit post links to another site",
+        "body": [
+          "A Reddit post can embed a player from somewhere else. If the post offers no video, open the original site and share the video page directly. Its own privacy and sign-in rules apply.",
+          "Reddit can require sign-in or show a check page. Add your account under Settings → Video sites → Sites that use your account, then retry. See the [social media downloader guide](social-media-downloader-android), [sign-in guide](docs/guides/sign-in) and [video and audio guide](docs/guides/video-and-audio) for details."
+        ]
+      },
+      "limits": [
+        "Some Reddit posts require an account or show a check page. Maglev may not be able to read those links until you sign in, and some may remain unavailable.",
+        "This guide covers video downloads. It does not promise that Reddit post photos or galleries can be saved.",
+        "Live streams and DRM-protected video cannot be saved."
+      ],
+      "faq": [
+        [
+          "Can Maglev download videos from Reddit?",
+          "Maglev supports Reddit video links. Share or paste a post link and choose Video if the post offers multiple media types. Reddit sign-in checks can prevent some posts from being read."
+        ],
+        [
+          "Which link should I copy from a Reddit thread?",
+          "Use Share on the original post. A link to a single comment may open the discussion without a video."
+        ],
+        [
+          "Why does Reddit ask me to sign in?",
+          "Reddit sometimes requires an account or shows a check page. Sign in through Settings → Video sites → Sites that use your account, then try the link again."
+        ],
+        [
+          "Where are Reddit videos saved?",
+          "Maglev saves downloaded videos in Download/Maglev by default. Choose another folder in Settings if you prefer."
+        ]
+      ]
+    }
+  ]
+}

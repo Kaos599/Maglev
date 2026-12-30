@@ -1,6 +1,7 @@
 {
   "checkedOn": "2026-12-02",
-  "method": "Values come from each app's official pages (its website, GitHub or GitLab README and source strings, F-Droid listing or Google Play listing) as checked on this date. A feature those pages do not list is marked No. For the no-ads, no-tracking and no-purchases rows, a store listing that carries no \"Contains ads\", Tracking or in-app purchases label counts as Yes.",
+  "updated": "2026-12-30",
+  "method": "We checked each app’s website, source files and store listings where available. The table describes documented features. Speed measurements appear in the separate benchmark guide.",
   "apps": [
     {
       "id": "maglev",
@@ -128,14 +129,14 @@
       "help": "Saves videos from YouTube and other video platforms directly from a page link.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "Yes",
         "ytdlnis": "Yes",
         "newpipe": "Partial",
-        "flud": "No",
+        "flud": "Not listed",
         "1dm": "No",
-        "adm": "No",
+        "adm": "Not listed",
         "fdm": "No"
       },
       "notes": {
@@ -154,15 +155,15 @@
       "help": "Choose the resolution or download only the audio track before starting.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "Yes",
         "ytdlnis": "Yes",
         "newpipe": "Yes",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Shows up to 8 video qualities, up to 4K, plus Audio only. Lets you pick the sound language when a video has dubs, and joins video and sound parts automatically.",
@@ -177,15 +178,15 @@
       "help": "Re-encodes extracted audio into MP3 or M4A, or picks preferred audio codecs and bitrates.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "Yes",
         "ytdlnis": "Yes",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Audio only lists the site's sound files by bitrate with their sizes and saves the best one as it is (Opus as a tagged .opus, AAC as .m4a), as Opus or M4A, or converts it to MP3 on the phone with title, artist and cover. MP3 can be variable bit rate or 96 to 320 kbps.",
@@ -200,15 +201,15 @@
       "help": "Fetches a whole playlist or channel and lets you pick or bulk-edit items.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "Yes",
         "ytdlnis": "Yes",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "A playlist link opens Choose videos with every video ticked, reads 100 at a time and adds the ticked ones in the background, with a notification for how each one went.",
@@ -224,15 +225,15 @@
       "help": "Writes title, artist, chapters and thumbnail cover art into the saved file.",
       "values": {
         "maglev": "Partial",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "Yes",
         "ytdlnis": "Yes",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "An MP3 or Opus file gets title, uploader and cover art as tags. Video files and M4A audio are saved without embedded metadata, and no chapters are written.",
@@ -247,15 +248,15 @@
       "help": "Downloads captions offered by YouTube or the video site and embeds or saves them with the video.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "Yes",
         "ytdlnis": "Yes",
         "newpipe": "Yes",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Download options can save the site's own subtitles, each language as its own file next to the video. It also searches 21 free subtitle sources, plus OpenSubtitles.com with your own free key, for saved videos and torrents.",
@@ -271,15 +272,15 @@
       "help": "Uses SponsorBlock to skip or mark sponsor, intro and outro segments in saved videos.",
       "values": {
         "maglev": "No",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "Yes",
         "ytdlnis": "Yes",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "seal": "Strings list SponsorBlock segment removal/marking by category (https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml).",
@@ -293,15 +294,15 @@
       "help": "Trims timestamps, crops frames or splits a video into separate chapter files in the app.",
       "values": {
         "maglev": "No",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "Partial",
         "ytdlnis": "Yes",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "seal": "Strings list splitting a video into chapters (split_video in https://github.com/JunkFood02/Seal/blob/main/app/src/main/res/values/strings.xml), not timestamp cutting or cropping.",
@@ -315,15 +316,15 @@
       "help": "Signs in inside the app or imports cookies.txt so yt-dlp can fetch private or age-gated videos.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "Yes",
         "ytdlnis": "Yes",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Sign in to a site in Maglev's browser and Maglev uses that sign-in for the videos that need it, only on the sites you list. A cookies.txt file from a computer works too, kept encrypted on the phone.",
@@ -338,15 +339,15 @@
       "help": "Lets you write, save and run raw yt-dlp flags or shell commands.",
       "values": {
         "maglev": "No",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "Yes",
         "ytdlnis": "Yes",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "seal": "README lists executing and managing custom yt-dlp command templates (with import/export).",
@@ -360,15 +361,15 @@
       "help": "Searches 22 external subtitle sources for a video you already downloaded or a video inside a torrent.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "No",
         "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
         "1dm": "Not listed",
-        "adm": "No",
-        "fdm": "No"
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Searches 21 free sources with no account (Gestdown and Subf2m on by default, 19 regional switches) plus OpenSubtitles.com with your own free API key, matches by file fingerprint on Subtis, Napisy24 and OpenSubtitles, supports season one-tap matching, and can run automatically for new videos.",
@@ -384,12 +385,12 @@
       "help": "Downloads any file directly from an HTTP or HTTPS web address.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
         "1dm": "Yes",
         "adm": "Yes",
         "fdm": "Yes"
@@ -405,12 +406,12 @@
       "help": "Splits a file into concurrent connections to download faster.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "Partial",
         "ytdlnis": "Partial",
-        "newpipe": "No",
-        "flud": "No",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
         "1dm": "Yes",
         "adm": "Yes",
         "fdm": "Yes"
@@ -431,12 +432,12 @@
       "help": "Stops a download and picks it up later, even after a restart, with automatic retries.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
         "ytdlnis": "Partial",
-        "newpipe": "No",
-        "flud": "No",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
         "1dm": "Partial",
         "adm": "Yes",
         "fdm": "Yes"
@@ -454,14 +455,14 @@
       "help": "Replaces a timed-out server URL and resumes without restarting from zero.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
         "1dm": "Yes",
-        "adm": "No",
+        "adm": "Not listed",
         "fdm": "Yes"
       },
       "notes": {
@@ -476,19 +477,19 @@
       "label": "Import a list of links from a .txt file",
       "help": "Loads many URLs from a text file into the queue at once.",
       "values": {
-        "maglev": "No",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
+        "maglev": "Yes",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
         "ytdlnis": "Yes",
-        "newpipe": "No",
-        "flud": "No",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
         "1dm": "Yes",
         "adm": "Yes",
-        "fdm": "No"
+        "fdm": "Not listed"
       },
       "notes": {
-        "maglev": "Takes several .torrent files at once. It does not import a .txt list of URLs.",
+        "maglev": "Maglev can import a .txt file of links. Review the links and choose which ones to add.",
         "ytdlnis": "README lists feeding a .txt file of links, playlists or search queries.",
         "1dm": "Play listing lists importing and exporting download links via text files.",
         "adm": "Play listing lists importing a list of links from a text file."
@@ -501,15 +502,15 @@
       "help": "Downloads keep going when you leave the app, with a progress notification.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
+        "libretorrent": "Not listed",
         "biglybt": "Yes",
         "seal": "Yes",
         "ytdlnis": "Yes",
-        "newpipe": "No",
-        "flud": "No",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
         "1dm": "Yes",
         "adm": "Yes",
-        "fdm": "No"
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Foreground service with Pause all, Resume all and Shut down actions, plus a live status chip on Android 16 and later.",
@@ -526,15 +527,15 @@
       "help": "Jumps from a finished download straight to its folder in your file manager.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Finished items offer Open, Share and Open folder.",
@@ -549,15 +550,15 @@
       "help": "Shows the file size and confirms before adding on mobile data.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Add screens, Search and Feeds display file sizes and ask before starting on mobile data."
@@ -570,15 +571,15 @@
       "help": "Browse general websites inside the app, with bookmarks and history.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "Partial",
         "ytdlnis": "Partial",
-        "newpipe": "No",
-        "flud": "No",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
         "1dm": "Yes",
         "adm": "Yes",
-        "fdm": "No"
+        "fdm": "Partial"
       },
       "notes": {
         "maglev": "Full multi-tab WebView browser with bookmarks, searchable history, Private browsing, Dark pages and a start page.",
@@ -594,15 +595,15 @@
       "help": "Stops ads and trackers in the built-in browser before they load.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
         "1dm": "Yes",
-        "adm": "No",
-        "fdm": "No"
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Blocks ads and trackers with full filter lists (EasyList, EasyPrivacy and uBlock Origin lists), plus every uBlock Origin list, lists for your language, custom lists and per-site exceptions.",
@@ -617,15 +618,15 @@
       "help": "Keeps several pages open at once and switches between them.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
         "1dm": "Yes",
         "adm": "Yes",
-        "fdm": "No"
+        "fdm": "Not listed"
       },
       "notes": {}
     },
@@ -636,15 +637,15 @@
       "help": "Holds pop-ups and redirects you didn't tap for until you allow or block them.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "1dm": "Play listing describes an adblock browser and custom DNS, without mentioning pop-up or redirect prompts."
@@ -657,15 +658,15 @@
       "help": "Blocks known mining domains and tries HTTPS before falling back to HTTP.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "1dm": "Play listing does not mention crypto-mining filters or automatic HTTPS upgrades.",
@@ -679,15 +680,15 @@
       "help": "Refreshes blocklists daily on Wi-Fi without an app update.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Refreshes daily on Wi-Fi, each list from its own site, with the list of lists from a CDN.",
@@ -701,15 +702,15 @@
       "help": "Searches for words on the page open in the built-in browser.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {}
     },
@@ -720,12 +721,12 @@
       "help": "Lists videos and files a page plays or links to, so you can save them with page cookies.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
         "1dm": "Yes",
         "adm": "Partial",
         "fdm": "No"
@@ -743,15 +744,15 @@
       "help": "Downloads segmented .m3u8 streams from web pages and joins them into one file.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
         "1dm": "Partial",
-        "adm": "No",
-        "fdm": "No"
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "1dm": "Play listing says it supports HTTP Live Streaming websites, without naming DASH or AES-128.",
@@ -766,15 +767,15 @@
       "help": "Downloads segmented .mpd streams from web pages and joins video and audio.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {}
     },
@@ -785,15 +786,15 @@
       "help": "Saves streams encrypted with standard AES-128 (never DRM).",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {}
     },
@@ -804,15 +805,15 @@
       "help": "Choose video resolution and audio track language on browser HLS/DASH streams.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "Partial",
         "ytdlnis": "Partial",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "seal": "Picks formats on yt-dlp sites, not browser HLS/DASH streams.",
@@ -826,15 +827,15 @@
       "help": "Saves a broadcast while it is still running.",
       "values": {
         "maglev": "Not yet",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Maglev refuses live streams today and tells you why."
@@ -849,9 +850,9 @@
         "maglev": "Yes",
         "libretorrent": "Yes",
         "biglybt": "Yes",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
         "flud": "Yes",
         "1dm": "Yes",
         "adm": "Yes",
@@ -867,10 +868,10 @@
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
         "flud": "Yes",
         "1dm": "Yes",
         "adm": "Yes",
@@ -889,11 +890,11 @@
         "maglev": "Yes",
         "libretorrent": "Yes",
         "biglybt": "Yes",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
         "flud": "Yes",
-        "1dm": "No",
+        "1dm": "Not listed",
         "adm": "Yes",
         "fdm": "Yes"
       },
@@ -907,14 +908,14 @@
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
         "flud": "Partial",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "flud": "Lists sequential downloading (fetching pieces in order from the start), without naming built-in video playback."
@@ -928,14 +929,14 @@
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
         "flud": "Yes",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "libretorrent": "README lists moving files while downloading and auto-moving completed downloads.",
@@ -950,14 +951,14 @@
       "values": {
         "maglev": "No",
         "libretorrent": "Yes",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "libretorrent": "README lists creating torrents with many and big files."
@@ -972,13 +973,13 @@
         "maglev": "No",
         "libretorrent": "Yes",
         "biglybt": "Yes",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Supports BitTorrent v1 and hybrid torrents via librqbit; v2-only magnets are rejected.",
@@ -994,14 +995,14 @@
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
         "flud": "Yes",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Settings > Network > Advanced accepts a blocklist file.",
@@ -1017,14 +1018,14 @@
       "values": {
         "maglev": "Partial",
         "libretorrent": "Yes",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
         "flud": "Yes",
         "1dm": "Yes",
-        "adm": "No",
-        "fdm": "No"
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Supports SOCKS5 proxies (peer and web traffic only) in Settings > Network > Advanced; HTTP proxies are not supported.",
@@ -1042,13 +1043,13 @@
         "maglev": "Yes",
         "libretorrent": "Yes",
         "biglybt": "Yes",
-        "seal": "No",
+        "seal": "Not listed",
         "ytdlnis": "Partial",
-        "newpipe": "No",
+        "newpipe": "Not listed",
         "flud": "Yes",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "ytdlnis": "Watches playlists and channels for new uploads; not described as RSS."
@@ -1061,15 +1062,15 @@
       "help": "One search box that asks 40+ public torrent sources at once.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {}
     },
@@ -1080,15 +1081,15 @@
       "help": "Merges duplicate torrents across sources and warns on sources known for fake uploads.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {}
     },
@@ -1099,15 +1100,15 @@
       "help": "Filters search results by slider or exact KB/MB/GB/TB range.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {}
     },
@@ -1118,15 +1119,15 @@
       "help": "Connects your own indexer to Search with its API key in secure storage.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {}
     },
@@ -1137,15 +1138,15 @@
       "help": "Follows a show or search query in the background and alerts or downloads new matches.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {}
     },
@@ -1157,10 +1158,10 @@
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
-        "biglybt": "No",
+        "biglybt": "Not listed",
         "seal": "Yes",
         "ytdlnis": "Yes",
-        "newpipe": "No",
+        "newpipe": "Not listed",
         "flud": "Yes",
         "1dm": "Yes",
         "adm": "Yes",
@@ -1180,11 +1181,11 @@
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
-        "biglybt": "No",
+        "biglybt": "Not listed",
         "seal": "Yes",
         "ytdlnis": "Yes",
-        "newpipe": "No",
-        "flud": "No",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
         "1dm": "Yes",
         "adm": "Yes",
         "fdm": "Partial"
@@ -1202,11 +1203,11 @@
       "values": {
         "maglev": "Yes",
         "libretorrent": "Yes",
-        "biglybt": "No",
-        "seal": "No",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
         "ytdlnis": "Yes",
-        "newpipe": "No",
-        "flud": "No",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
         "1dm": "Yes",
         "adm": "Yes",
         "fdm": "Yes"
@@ -1220,15 +1221,15 @@
       "help": "Stops downloads whenever no VPN connection is active.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
         "flud": "Yes",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Settings > Network has Only download over a VPN.",
@@ -1243,14 +1244,14 @@
       "values": {
         "maglev": "Yes",
         "libretorrent": "Partial",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
         "adm": "Yes",
-        "fdm": "No"
+        "fdm": "Not listed"
       },
       "notes": {
         "libretorrent": "README mentions battery settings without details.",
@@ -1264,15 +1265,15 @@
       "help": "A toggle tile in Android's Quick Settings panel.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "adm": "ADM has a home-screen widget instead of a Quick Settings tile."
@@ -1287,13 +1288,13 @@
         "maglev": "No",
         "libretorrent": "Yes",
         "biglybt": "Yes",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
         "flud": "Yes",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Phone portrait UI only; runs on tablets and Chromebooks without a split-pane or TV layout.",
@@ -1309,15 +1310,15 @@
       "help": "A chat helper that searches, checks storage and waits for your confirmation.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
-        "seal": "No",
-        "ytdlnis": "No",
-        "newpipe": "No",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
+        "seal": "Not listed",
+        "ytdlnis": "Not listed",
+        "newpipe": "Not listed",
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Optional and off by default. Uses your own key for OpenRouter, OpenAI, Anthropic, Groq, Google Gemini, or a local/custom server."
@@ -1334,11 +1335,11 @@
         "biglybt": "Yes",
         "seal": "Yes",
         "ytdlnis": "Yes",
-        "newpipe": "No",
+        "newpipe": "Not listed",
         "flud": "Yes",
         "1dm": "Yes",
         "adm": "Yes",
-        "fdm": "No"
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "OLED, Dim, Light and System themes, 8 accents, Clean/Retro/Mono fonts and 20 launcher icons.",
@@ -1354,15 +1355,15 @@
       "help": "Checks for a new version and downloads updates when installed from GitHub.",
       "values": {
         "maglev": "Yes",
-        "libretorrent": "No",
-        "biglybt": "No",
+        "libretorrent": "Not listed",
+        "biglybt": "Not listed",
         "seal": "Yes",
         "ytdlnis": "Yes",
         "newpipe": "Partial",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Daily background check with signed release info, hash verification, resumable downloads and github.com fallback.",
@@ -1379,14 +1380,14 @@
       "values": {
         "maglev": "Yes",
         "libretorrent": "Partial",
-        "biglybt": "No",
+        "biglybt": "Not listed",
         "seal": "Partial",
         "ytdlnis": "Yes",
         "newpipe": "Partial",
-        "flud": "No",
+        "flud": "Not listed",
         "1dm": "Partial",
         "adm": "Yes",
-        "fdm": "No"
+        "fdm": "Not listed"
       },
       "notes": {
         "maglev": "Exports settings, search sources, feeds, bookmarks, torrents, downloads and optional stats (never API keys).",
@@ -1434,10 +1435,10 @@
         "seal": "Yes",
         "ytdlnis": "Yes",
         "newpipe": "Yes",
-        "flud": "No",
-        "1dm": "No",
-        "adm": "No",
-        "fdm": "No"
+        "flud": "Not listed",
+        "1dm": "Not listed",
+        "adm": "Not listed",
+        "fdm": "Not listed"
       },
       "notes": {
         "biglybt": "GPL v2 or later.",
@@ -1592,7 +1593,7 @@
         "heading": "Compared with download managers (1DM+, ADM, FDM)",
         "body": [
           "1DM+, ADM and FDM are mature closed-source download managers for HTTP links and torrents. 1DM+ (paid, ad free) offers up to 32-part acceleration, batch .txt link import, an ad-block browser with userscripts, custom DNS and an overlay PiP player. ADM offers 16-part downloads, connection profiles, batch .txt import and a home-screen widget (with ads/IAP). FDM focuses on multi-section links, torrents and traffic balancing with no ads and no data collected.",
-          "Maglev uses up to 32 parts for links and does not import .txt link lists. It adds open-source GPL-3.0 code, yt-dlp video links, DASH and AES-128 HLS stream capture, 40+ source torrent search, RSS feeds and 22-source subtitle lookup."
+          "Maglev can import a .txt file of links. Review the links and choose which ones to add."
         ]
       },
       {
@@ -1700,7 +1701,7 @@
         {
           "heading": "Where YTDLnis is stronger",
           "body": [
-            "YTDLnis is packed with yt-dlp and media-editing tools that Maglev does not have. YTDLnis bulk-edits playlists, processes .txt files of links or queries, watches channels and playlists, cuts and crops videos, splits by chapters, removes or marks SponsorBlock segments, embeds or burns in site subtitles, embeds metadata and cropped thumbnails, fetches synced lyrics from lrclib.net, signs in with cookies and YouTube PO tokens, includes a full bash terminal with Python/FFmpeg/aria2c, runs custom command templates, and integrates with Tasker.",
+            "YTDLnis offers a broad set of yt-dlp and media-editing tools. YTDLnis bulk-edits playlists, processes .txt files of links or queries, watches channels and playlists, cuts and crops videos, splits by chapters, removes or marks SponsorBlock segments, embeds or burns in site subtitles, embeds metadata and cropped thumbnails, fetches synced lyrics from lrclib.net, signs in with cookies and YouTube PO tokens, includes a full bash terminal with Python/FFmpeg/aria2c, runs custom command templates, and integrates with Tasker.",
             "YTDLnis is also on F-Droid and IzzyOnDroid. Maglev installs from GitHub Releases, Obtainium or the Orion Store."
           ]
         },
@@ -1728,7 +1729,7 @@
       ],
       "faq": [
         {
-          "q": "What does YTDLnis have that Maglev does not?",
+          "q": "What features does YTDLnis offer?",
           "a": "YTDLnis supports playlists, .txt link lists, audio conversion, video cutting and cropping, chapter splitting, SponsorBlock, synced lyrics from lrclib.net, cookies sign-in, a built-in bash terminal, custom yt-dlp templates, Tasker intents, and F-Droid/IzzyOnDroid builds."
         },
         {
@@ -1906,7 +1907,7 @@
       ],
       "faq": [
         {
-          "q": "What does 1DM+ have that Maglev doesn't?",
+          "q": "What features does 1DM+ offer?",
           "a": "1DM+ supports .txt link-list import/export, userscripts, page translation, custom DNS, PiP overlay playback and Google Play distribution."
         },
         {
@@ -1961,7 +1962,7 @@
       ],
       "faq": [
         {
-          "q": "What does ADM have that Maglev doesn't?",
+          "q": "What features does ADM offer?",
           "a": "ADM supports .txt link-list import, per-type download folders, a home-screen widget, a floating overlay bar and Google Play updates."
         },
         {

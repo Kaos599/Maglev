@@ -369,6 +369,16 @@ section { padding: 56px 0; }
 .cta-card .ctas { margin-top: 18px; }
 
 
+.cmp.guide-table { min-width: 100%; }
+.cmp.guide-table td { white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.cmp.guide-table th[scope="row"], .cmp.guide-table thead th:first-child { min-width: 100px; }
+@media (max-width: 600px) {
+  .cmp.guide-table:has(th:nth-child(5)) { font-size: .8125rem; }
+  .cmp.guide-table:has(th:nth-child(5)) :is(th, td) { min-width: 0; padding: 11px 5px; }
+  .cmp.guide-table:has(th:nth-child(5)) th { white-space: normal; overflow-wrap: anywhere; }
+  .cmp.guide-table:has(th:nth-child(5)) td { white-space: nowrap; }
+}
+
 /* Install */
 .steps { display: grid; gap: 16px; margin: 32px 0 0; padding: 0; list-style: none; }
 @media (min-width: 900px) { .steps { grid-template-columns: repeat(3, 1fr); } }

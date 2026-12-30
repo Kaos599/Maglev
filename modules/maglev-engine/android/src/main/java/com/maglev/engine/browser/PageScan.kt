@@ -715,7 +715,7 @@ $after
     internal fun classifyDownload(url: String, mime: String?): Classified? {
         val named = FoundClassifier.classifyPage(url)
         if (named == null || named.ext == "txt") {
-            val playlist = FoundClassifier.classifyByMime(url, mime)?.takeIf { it.stream == "hls" }
+            val playlist = FoundClassifier.classifyByMime(url, mime)?.takeIf { it.stream != null }
             if (playlist != null) return playlist
         }
         return named

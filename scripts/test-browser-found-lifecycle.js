@@ -450,9 +450,16 @@ async function provisionalRows(mk) {
     check(stream + ' cached quality and size stay hidden until confirmation',
       result.height === null && result.size === null && hook.knownSizeOf(idle) === null);
     calls.length = 0;
-    hook.useFoundSize(confirmed, 'ua', probe);
+    const row = hook.useFoundSize(confirmed, 'ua', probe);
     await lookup;
-    check(stream + ' confirmation alone enables the normal stream probe', calls.join() === 'queue,headers,stream');
+    if (stream === 'dash') {
+      check('DASH waits for a tap without a pending size or a cached estimate', calls.length === 0 &&
+        !row.pending && row.size === null && hook.knownSizeOf(confirmed) === null && hook.sizeSettled(confirmed));
+      await hook.lookUpSize(confirmed, 'ua', probe, () => true);
+      check('background list lookups never read a DASH manifest', calls.length === 0);
+    } else {
+      check('HLS confirmation still enables the normal stream probe', calls.join() === 'queue,headers,stream');
+    }
     calls.length = 0;
     previous = undefined;
     hook.useFoundSize(mk('embed', { url: 'https://www.dailymotion.com/video/x8', ext: null }), 'ua', probe);
