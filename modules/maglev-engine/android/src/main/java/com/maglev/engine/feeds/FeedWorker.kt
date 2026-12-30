@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Fetches feeds, matches rules and queues adds. Runs with the app closed.
- * Never throws: a bad feed sets lastError and the other feeds still run.
+ * A failed read sets lastError while the other feeds still run.
  */
 class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
@@ -65,87 +65,32 @@ class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val c = applicationContext
-        val cfg = FeedStore.config(c)
+        val poll = FeedStore.beginPoll(c)
+        val cfg = poll.config
         if (!cfg.enabled) return@withContext Result.success()
-        var error: String? = null
-        val queued = ArrayList<PendingAdd>()
-        // Episodes already added or queued, per rule. Kept in memory for this run only: an episode is
-        // persisted as seen by FeedStore.remove after its add succeeds.
-        val queuedBefore = FeedStore.pending(c)
-        val episodes = HashMap<String, MutableSet<String>>()
-        val seenUpdates = LinkedHashMap<String, List<String>>()
-        val rules = cfg.rules.filter { it.enabled }.map { it to FeedRuleMatcher.compile(it) }
+        val reads = ArrayList<FeedObservation>()
         readFeedPairs(cfg.feeds, { feed ->
-            try {
-                fetch(feed.url)?.let(::parse)
+            fetch(feed.url)?.let(::parse)
+        }) { feed, items ->
+            val observation = try {
+                // Resolve the feed host outside the store lock. Only literal item hosts are
+                // checked here so DNS for a download cannot reach past the user's proxy.
+                val ownFeed = items != null && !poll.isFirstRead(feed) && OwnNetwork.isOwnLink(feed.url, true)
+                poll.observe(feed, items) { ownFeed || !OwnNetwork.isOwnLink(it, false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "feed ${feed.id} could not be read", e)
-                null
+                Log.w(TAG, "feed ${feed.id} failed", e)
+                FeedObservation(feed, null, emptyList())
+            } catch (e: StackOverflowError) {
+                // Regex matching can exhaust the stack on a long title.
+                Log.w(TAG, "feed ${feed.id} title could not be matched", e)
+                FeedObservation(feed, null, emptyList())
             }
-        }) { feed, items ->
-            try {
-                if (items == null) {
-                    error = "Could not read ${feed.name}."
-                } else {
-                    queued.addAll(process(c, feed, items, queuedBefore, episodes, seenUpdates, rules))
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                Log.w(TAG, "feed ${feed.id} failed", t)
-                error = "Could not read ${feed.name}."
-            }
+            reads.add(observation)
         }
-        ensureActive()
-        FeedStore.commitPoll(c, queued, seenUpdates)
-        FeedStore.recordRun(c, error, 0)
-        if (FeedStore.pending(c).isNotEmpty()) startDrain(c)
+        if (FeedStore.commitPoll(c, poll, reads) { ensureActive() }) startDrain(c)
         Result.success()
-    }
-
-    /** Applies the seen-set and the rules to one feed. Returns the new matches. */
-    private fun process(
-        c: Context,
-        feed: FeedSource,
-        items: List<FeedItem>,
-        queuedBefore: List<PendingAdd>,
-        episodes: MutableMap<String, MutableSet<String>>,
-        seenUpdates: MutableMap<String, List<String>>,
-        compiledRules: List<Pair<FeedRule, (String, Collection<String>) -> Boolean>>,
-    ): List<PendingAdd> {
-        val seen = (seenUpdates[feed.id] ?: FeedStore.seen(c, feed.id))?.toMutableList()
-        val keys = items.map { FeedStore.seenKey(feed.id, it) }
-        if (seen == null) {
-            // First fetch of a feed: remember everything, add nothing.
-            seenUpdates[feed.id] = keys.takeLast(FeedStore.SEEN_CAP)
-            return emptyList()
-        }
-        val seenSet = HashSet(seen)
-        // A feed on the own network is the user's own; an outside feed may not point the downloader at the own network.
-        // Only the item's literal host is read here: looking its name up could reach past the user's proxy, so the drain,
-        // which knows the proxy, judges names.
-        val ownFeed = OwnNetwork.isOwnLink(feed.url, true)
-        val rules = compiledRules.filter { (rule, _) -> rule.feedIds.isEmpty() || rule.feedIds.contains(feed.id) }
-        val out = ArrayList<PendingAdd>()
-        // Feeds list newest first. Walk oldest first so "new_only" keeps the earliest release of an episode.
-        for (i in items.indices.reversed()) {
-            val item = items[i]
-            val key = keys[i]
-            if (seenSet.contains(key)) continue
-            seen.add(key)
-            val source = item.source?.takeUnless { !ownFeed && OwnNetwork.isOwnLink(it, false) } ?: continue
-            for ((rule, matches) in rules) {
-                val eps = episodes.getOrPut(rule.id) { FeedStore.seenEpisodes(c, rule.id).apply { addAll(FeedEpisodes.inFlight(queuedBefore, rule.id)) } }
-                if (!matches(item.title, eps)) continue
-                FeedRuleMatcher.episodeIdentity(item.title)?.let { eps.add(it) }
-                out.add(PendingAdd(feed.id, rule.id, rule.name, item.title, source, rule.startPaused))
-                break
-            }
-        }
-        seenUpdates[feed.id] = seen.takeLast(FeedStore.SEEN_CAP)
-        return out
     }
 
     /** Background-start rule: a refused start becomes a "Tap to download." notification per rule. */

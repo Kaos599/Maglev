@@ -83,11 +83,10 @@ object FeedRuleMatcher {
 
     /** Keep parsed include and exclude rules for the life of one feed run. */
     internal fun compile(rule: FeedRule): (String, Collection<String>) -> Boolean {
-        val include = parse(rule.include)
-        val exclude = parse(rule.exclude)
+        val matchesTitle = compileTitle(rule)
         val newEpisodes = rule.episodes == "new_only"
         return match@{ title, seenEpisodes ->
-            if (!includeOk(include, title) || excludeHit(exclude, title)) return@match false
+            if (!matchesTitle(title)) return@match false
             if (newEpisodes) {
                 val key = episodeKey(title)
                 if (key != null && (seenEpisodes.contains(key) || seenEpisodes.contains("${showName(title)}|$key"))) {
@@ -96,6 +95,13 @@ object FeedRuleMatcher {
             }
             true
         }
+    }
+
+    /** Compiles the title filters independently of the episode state that is read at commit time. */
+    internal fun compileTitle(rule: FeedRule): (String) -> Boolean {
+        val include = parse(rule.include)
+        val exclude = parse(rule.exclude)
+        return { title -> includeOk(include, title) && !excludeHit(exclude, title) }
     }
 
     /** A `/.../` string is a case-insensitive regex. Null for plain words or an invalid regex (never matches). */
