@@ -720,6 +720,17 @@ impl Drop for PartsGuard {
     }
 }
 
+/// A fallback can win while a sibling's refusal is waiting to be collected.
+/// Keep that range's deadline for the transition to a single request.
+async fn stop_parts(set: &mut JoinSet<(usize, SegEnd)>, deferred: &mut Vec<(usize, Instant)>) {
+    set.abort_all();
+    while let Some(joined) = set.join_next().await {
+        if let Ok((idx, SegEnd::Refused { retry_after: Some(delay), .. })) = joined {
+            deferred.push((idx, Instant::now() + delay));
+        }
+    }
+}
+
 /// What a segment task reports.
 enum SegEnd {
     Done,
@@ -1581,8 +1592,7 @@ impl Downloads {
                 room.served(Instant::now());
             }
             // Every segment task is over before anything else happens: no late write can land after this.
-            set.abort_all();
-            while set.join_next().await.is_some() {}
+            stop_parts(&mut set, &mut deferred).await;
             drop(set);
             let outcome = match saves.join_next().await {
                 Some(Ok((saved, None))) => { side = saved; outcome }
@@ -2953,6 +2963,26 @@ mod tests {
             );
         }
         assert_eq!(judge_part(429, &Headers::default(), 0, 9, 10, "v"), PartReply::Refused { retry_after: None });
+    }
+
+    #[tokio::test]
+    async fn completed_refusal_survives_sibling_fallback() {
+        let mut set = JoinSet::new();
+        let delay = Duration::from_secs(2);
+        let asked = Instant::now();
+        let completed = set.spawn(async move { (1, SegEnd::Refused { asked, retry_after: Some(delay) }) });
+        set.spawn(std::future::pending());
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !completed.is_finished() { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        let mut deferred = vec![(0, asked)];
+        let before = Instant::now();
+        stop_parts(&mut set, &mut deferred).await;
+        assert!(set.is_empty());
+        assert_eq!(deferred.len(), 2);
+        assert_eq!(deferred[0], (0, asked));
+        assert_eq!(deferred[1].0, 1);
+        assert!(deferred[1].1 >= before + delay);
     }
 
     // ---- a small HTTP server on localhost ----
