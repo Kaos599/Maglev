@@ -71,6 +71,8 @@ object PrivateMarker {
      */
     fun mark(c: Context): String = synchronized(SignInFiles.lock) {
         val s = stateLocked(c)
+        // A late callback from the previous session must never clear the next one's shared jar.
+        check(!cleanupInFlight && (count > 0 || !s.dirty))
         save(c, State(s.epoch + 1, true))
         count++
         session ?: "$SESSION${s.epoch + 1}".also { session = it }
@@ -138,7 +140,7 @@ object PrivateMarker {
             if (sessionChanged) runCleanup(c)
         }
         try {
-            BrowserData.clear(c, null, cookies = true, cache = false, onCookieFailure = { finish(false) }) { finish(true) }
+            BrowserData.clear(c, null, cookies = true, cache = true, onCookieFailure = { finish(false) }) { finish(true) }
         } catch (t: Throwable) {
             finish(false)
             throw t

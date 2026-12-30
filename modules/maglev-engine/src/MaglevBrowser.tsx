@@ -63,7 +63,7 @@ export type FoundItem = {
 
 export type BrowserClearOptions = { cookies: boolean; cache: boolean };
 
-export type BrowserRefusalReason = 'popup' | 'scheme' | 'ssl' | 'permission' | 'local' | 'notFound' | 'redirectNotFound';
+export type BrowserRefusalReason = 'popup' | 'scheme' | 'ssl' | 'permission' | 'local' | 'notFound' | 'redirectNotFound' | 'privateCleanup';
 
 export type BrowserPageEvent = {
   /** Changes even on a same-address reload. Older native views omit it. */

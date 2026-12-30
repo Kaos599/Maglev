@@ -9,7 +9,7 @@ Other(m) == IF m = "regular" THEN "private" ELSE "regular"
 TypeOK ==
   /\ mode \in Modes
   /\ view \in {"tabs", "groups"}
-  /\ phase \in {"open", "ask", "reset", "failed", "ready"}
+  /\ phase \in {"open", "ask", "reset", "failed", "ready", "restore", "recovering", "blocked"}
   /\ owner \in Modes \cup {"none"}
   /\ target \in Modes \cup {"none"}
 
@@ -17,14 +17,33 @@ OnlyCurrentRows ==
   IF phase \in {"open", "ask"} THEN owner = mode ELSE owner = "none"
 
 WaitForReset ==
-  IF phase = "open" THEN target = "none" ELSE target = Other(mode)
+  IF phase \in {"open", "restore", "recovering", "blocked"} THEN target = "none" ELSE target = Other(mode)
 
 Init ==
   /\ mode \in Modes
-  /\ owner = mode
+  /\ owner = "none"
   /\ view = "tabs"
-  /\ phase = "open"
+  /\ phase = "restore"
   /\ target = "none"
+
+Recover ==
+  /\ phase \in {"restore", "blocked"}
+  /\ phase' = "recovering"
+  /\ UNCHANGED <<mode, view, owner, target>>
+
+RecoveryResult ==
+  /\ phase = "recovering"
+  /\ phase' \in {"blocked", "open"}
+  /\ owner' = IF phase' = "open" THEN mode ELSE "none"
+  /\ UNCHANGED <<mode, view, target>>
+
+Refused ==
+  /\ phase \in {"open", "ask"}
+  /\ mode = "private"
+  /\ phase' = "blocked"
+  /\ owner' = "none"
+  /\ target' = "none"
+  /\ UNCHANGED <<mode, view>>
 
 ChangeView ==
   /\ phase = "open"
@@ -68,6 +87,6 @@ OpenDestination ==
   /\ target' = "none"
   /\ view' = "tabs"
 
-Next == ChangeView \/ Ask \/ Cancel \/ Confirm \/ ResetResult \/ Retry \/ OpenDestination
+Next == Recover \/ Refused \/ RecoveryResult \/ ChangeView \/ Ask \/ Cancel \/ Confirm \/ ResetResult \/ Retry \/ OpenDestination
 Spec == Init /\ [][Next]_vars
 =========================================================================

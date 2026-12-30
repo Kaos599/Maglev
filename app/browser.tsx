@@ -100,7 +100,7 @@ import { withAsked } from '../components/browser/foundStreams';
 import { playingIds } from '../components/browser/nowPlaying';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
 import { tabStore } from '../utils/browser/tabStore';
-import { beforeSiteChoice, endPrivateSiteChoices, keepHosts, privateSession } from '../utils/browser/privateSession';
+import { beforeSiteChoice, endPrivateSiteChoices, keepHosts } from '../utils/browser/privateSession';
 import { clearNormalSite, clearPrivateSite } from '../utils/browser/privateHosts';
 import { buildMediaMenu, hasMenu, parseMediaHit, type MediaHit } from '../utils/browser/mediaHit';
 import { flushTabs, recordVisit } from '../utils/history';
@@ -1098,7 +1098,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     ),
   );
 
-  // Private browsing: turning Private browsing off wipes private cookies and cache immediately, even while the Browse tab stays mounted.
+  // Forget private screen state even while the Browse tab stays mounted.
   const prevPrivateRef = useRef(prefs.privateBrowsing);
   useEffect(() => {
     if (prevPrivateRef.current !== prefs.privateBrowsing) {
@@ -1111,7 +1111,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       setFolderFor(null);
     }
     if (prevPrivateRef.current && !prefs.privateBrowsing) {
-      void privateSession.wipe();
       endPrivateSiteChoices();
       clearFoundSizes();
       forgetStartedPages();
@@ -1119,7 +1118,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     prevPrivateRef.current = prefs.privateBrowsing;
   }, [prefs.privateBrowsing]);
 
-  // Private browsing: really leaving the browser wipes the cookies of the hosts seen. Moving between the Browse tab and
+  // Private browsing: restore temporary preferences after leaving the browser. Moving between the Browse tab and
   // other tabs is not leaving (the tab screen stays mounted and its private tabs stay open), so this runs on unmount
   // only, and only when no other browser screen is still mounted after a short wait (the Browse tab and the /browser
   // route share one tab set). A session that is never left this way is wiped at the next app start (_layout.tsx).
@@ -1129,7 +1128,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       mountedScreens -= 1;
       setTimeout(() => {
         if (mountedScreens === 0) {
-          void privateSession.wipe();
           endPrivateSiteChoices();
           clearFoundSizes();
           forgetStartedPages();
@@ -1272,8 +1270,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // A new document drops the highlights with it, so the find bar closes.
       if (newDocument && id === findTab.current) closeFind();
       if (newDocument && id === activeIdRef.current) setUndo(null);
-      // Private browsing: remember the host so its cookies are wiped when the browser is left (privateHosts.ts).
-      if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
       if (e.loading === false && e.url && pendingBegin.current.delete(id)) beginSignInNote(id);
       if (e.loading === false && e.url && !e.loadFailed) session.looked(id, e.documentId);
       // A sign-in tab's pages (a login form, a consent screen) are not browsing history.
@@ -1292,7 +1288,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       }
     },
     onFound: (id, e) => {
-      if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) for (const it of e.items) privateSession.note(it.url);
       patch(id, (d) => void (d.found = withAsked(mergeFound(d.found, e.items, e.removedIds, d.lastUrl, d.page?.documentId, e.documentId), e.items, d.page?.documentId, e.documentId)));
       const data = getData(id);
       if (e.documentId && e.documentId === data.page?.documentId && (e.removedIds?.length || e.items.some(item => item.playerTitle))) {
@@ -1334,7 +1329,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     },
     onDownloadRequest: (id, e) => {
       session.looked(id);
-      if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
       const d = getData(id);
       // The navigation became a download: the page is not loading any more.
       patch(id, (x) => void (x.page = x.page && x.page.loading ? { ...x.page, loading: false } : x.page));
@@ -1375,6 +1369,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     },
     onMagnet: (_id, e) => toAddTorrent(e.uri),
     onRefused: (id, e) => {
+      if (e.reason === 'privateCleanup') {
+        modeChange.refused();
+        return;
+      }
       if (e.reason === 'ssl' || e.reason === 'local') {
         patch(id, (d) => void (d.refused = e.reason as 'ssl' | 'local'));
         return;

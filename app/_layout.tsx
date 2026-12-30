@@ -16,7 +16,7 @@ import { ShareHandoff } from '../components/ShareHandoff';
 import { AfterFirstPaint, lazyHost } from '../components/AfterFirstPaint';
 import { syncScheduleToNative } from '../utils/prefs/schedule';
 import { syncFeedAutomationToNative } from '../utils/prefs/feedAutomation';
-import { endPrivateSiteChoices, privateSession } from '../utils/browser/privateSession';
+import { endPrivateSiteChoices, forgetLegacyPrivateHosts } from '../utils/browser/privateSession';
 import { afterFirstFrame } from '../utils/afterFirstFrame';
 import { installGlobalHandler, setCurrentRoute } from '../utils/crashLog';
 import { watchRollup } from '../utils/stats';
@@ -160,8 +160,7 @@ const AppScreens = React.memo(function AppScreens({ engineFirst }: { engineFirst
     [],
   );
   useEffect(() => {
-    // A private session that was killed leaves its host list behind: wipe those cookies now.
-    void privateSession.wipe();
+    forgetLegacyPrivateHosts();
     // Site choices from that session go back as they were too.
     endPrivateSiteChoices();
   }, []);

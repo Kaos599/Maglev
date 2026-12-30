@@ -1292,6 +1292,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /** Called after all props of an update are set. Loads the url prop when it changed. */
     fun applyProps() {
         if (destroyed) return
+        // A restored document would also start requests. Wait for the previous shared jar to finish clearing.
+        if (privateRefused) {
+            refuse("", "privateCleanup")
+            return
+        }
         enableSiteIconsIfAllowed()
         requestThumbnail()
         val u = pendingUrl ?: return
