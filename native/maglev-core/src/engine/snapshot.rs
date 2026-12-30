@@ -445,14 +445,7 @@ impl MaglevEngine {
         drop(meta);
         out.sort_by(|a, b| a.added_at.cmp(&b.added_at).then_with(|| a.id.cmp(&b.id)));
         let downloads = self.downloads.snapshots();
-        Ok(serde_json::json!({
-            "torrents": out,
-            "streaming": stream_active(),
-            "downloads": downloads,
-            "debrid_jobs": debrid_jobs,
-            "debrid_jobs_unread": self.debrid.unread(),
-            "debrid_accounts": debrid_accounts,
-        }))
+        Ok(list_value(out, stream_active(), downloads, debrid_jobs, self.debrid.unread(), debrid_accounts))
     }
 
     pub fn detail(&self, id: &str) -> Result<Detail, EngineError> {
@@ -757,4 +750,66 @@ fn held_files(p: &PendingAdd) -> Vec<FileDetail> {
             }
         })
         .collect()
+}
+
+/// Package the six fields exposed to the app after releasing the engine locks.
+fn list_value(
+    torrents: Vec<Snapshot>,
+    streaming: bool,
+    downloads: Vec<serde_json::Value>,
+    debrid_jobs: Vec<serde_json::Value>,
+    debrid_jobs_unread: usize,
+    debrid_accounts: Vec<serde_json::Value>,
+) -> serde_json::Value {
+    use serde_json::Value;
+
+    // Only torrents still need serialization. Feeding the other three arrays to
+    // json! serializes each existing Value again, rebuilding every nested row.
+    Value::Object(serde_json::Map::from_iter([
+        ("torrents".into(), serde_json::json!(torrents)),
+        ("streaming".into(), Value::Bool(streaming)),
+        ("downloads".into(), Value::Array(downloads)),
+        ("debrid_jobs".into(), Value::Array(debrid_jobs)),
+        ("debrid_jobs_unread".into(), Value::from(debrid_jobs_unread)),
+        ("debrid_accounts".into(), Value::Array(debrid_accounts)),
+    ]))
+}
+
+#[cfg(test)]
+mod list_value_tests {
+    use super::list_value;
+    use serde_json::json;
+
+    #[test]
+    fn list_value_keeps_the_wire_format() {
+        assert_eq!(list_value(vec![], false, vec![], vec![], 0, vec![]), json!({
+            "torrents": [], "streaming": false, "downloads": [], "debrid_jobs": [],
+            "debrid_jobs_unread": 0, "debrid_accounts": []
+        }));
+        let rows = vec![json!({"id": "dl_1", "error": null}), json!({"id": "dl_2", "size": 8589934592_u64})];
+        let jobs = vec![json!({"id": "job", "files": ["a", "b"]})];
+        let accounts = vec![json!({"enabled": true})];
+        let expected = json!({
+            "torrents": [], "streaming": true, "downloads": rows, "debrid_jobs": jobs,
+            "debrid_jobs_unread": 1, "debrid_accounts": accounts
+        });
+        let actual = list_value(vec![], true, rows, jobs, 1, accounts);
+        assert_eq!(actual.to_string(), expected.to_string());
+    }
+
+    #[test]
+    fn list_value_moves_owned_rows() {
+        let rows = vec![json!({"name": "sample.bin"})];
+        let jobs = vec![json!({"id": "job"})];
+        let accounts = vec![json!({"enabled": false})];
+        let allocations = [
+            ("downloads", rows.as_ptr()),
+            ("debrid_jobs", jobs.as_ptr()),
+            ("debrid_accounts", accounts.as_ptr()),
+        ];
+        let actual = list_value(vec![], false, rows, jobs, 0, accounts);
+        for (key, original) in allocations {
+            assert_eq!(actual[key].as_array().unwrap().as_ptr(), original, "{key} was rebuilt");
+        }
+    }
 }

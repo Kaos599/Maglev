@@ -439,7 +439,7 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeListTorrents(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    let out = guarded(|| with_engine(|e| result_envelope(e.list())));
+    let out = guarded(|| with_engine(|e| crate::error::value_envelope(e.list())));
     reply(&mut env, &out)
 }
 

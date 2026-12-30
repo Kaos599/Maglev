@@ -316,20 +316,33 @@ pub fn panic_envelope() -> String {
 /// `{"ok":true}` with the fields of `payload` merged in. A payload that is not a
 /// JSON object is stored under `"value"`.
 pub fn ok_envelope<T: Serialize>(payload: &T) -> String {
+    match serde_json::to_value(payload) {
+        Ok(value) => encode_success(value),
+        Err(_) => EngineError::internal("Couldn't encode the engine's answer").to_json(),
+    }
+}
+
+/// The download list is already JSON. Move its rows directly into the app response.
+pub(crate) fn value_envelope(result: Result<Value, EngineError>) -> String {
+    match result {
+        Ok(value) => encode_success(value),
+        Err(error) => error.to_json(),
+    }
+}
+
+/// Keep the normal envelope's key order and collision behavior for all callers.
+fn encode_success(payload: Value) -> String {
     let mut m = Map::new();
     m.insert("ok".into(), Value::Bool(true));
-    match serde_json::to_value(payload) {
-        Ok(Value::Object(obj)) => {
+    match payload {
+        Value::Object(obj) => {
             for (k, v) in obj {
                 m.insert(k, v);
             }
         }
-        Ok(Value::Null) => {}
-        Ok(other) => {
+        Value::Null => {}
+        other => {
             m.insert("value".into(), other);
-        }
-        Err(_) => {
-            return EngineError::internal("Couldn't encode the engine's answer").to_json();
         }
     }
     Value::Object(m).to_string()
@@ -442,6 +455,18 @@ pub fn classify_add_error(raw: &str) -> EngineError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_envelope_matches_original_json_byte_for_byte() {
+        for value in [
+            Value::Null, json!(7), json!([]), json!({"ok":false}),
+            json!({"downloads": [{"size": 8589934592_u64, "name":"檔案", "detail":null}],"torrents":[]}),
+        ] {
+            assert_eq!(result_envelope(Ok(value.clone())), value_envelope(Ok(value)));
+        }
+        let err = || EngineError::internal("list unavailable");
+        assert_eq!(result_envelope::<Value>(Err(err())), value_envelope(Err(err())));
+    }
 
     #[test]
     fn enospc_maps_to_disk_full() {
