@@ -10,7 +10,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, motion, spacing, touch, type } from '../constants/theme';
 import { empty, statsCopy as C } from '../constants/copy';
-import { Chip, EmptyBlock, IconButton, Screen, SegmentedControl } from '../components/ui';
+import { EmptyBlock, IconButton, Screen, SegmentedControl } from '../components/ui';
 import { useMotion } from '../components/ui/useMotion';
 import { CountUpProvider, useStartCountUp } from '../components/stats/CountUp';
 import { SECTION_KEYS, type SectionKey, type StatsKind } from '../components/stats/cards';
@@ -29,6 +29,8 @@ import { allRange, asSliceRange, cardsOf, type Slice, type SliceRange } from '..
 import { canStepRange, rangeOf, stepRange, switchRangeKind, type StatsRange } from '../utils/stats/insights';
 import { rangeTitle } from '../utils/stats/format';
 import { dayKey, dayNumber } from '../utils/stats/time';
+
+const SECTIONS = SECTION_KEYS.map((value) => ({ value, label: C.sections[value] }));
 
 const KINDS = [
   { value: 'week', label: C.ranges.week },
@@ -266,13 +268,9 @@ function StatsBody() {
   );
   const sectionBar = useMemo(
     () => (
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips} accessibilityLabel={C.sectionBarLabel}>
-        {SECTION_KEYS.map((k) => (
-          <Chip key={k} label={C.sections[k]} role="tab" selected={section === k} onPress={() => pickSection(k)} />
-        ))}
-      </ScrollView>
+      <SegmentedControl variant="underline" options={SECTIONS} value={section} onChange={pickSection} accessibilityLabel={C.sectionBarLabel} />
     ),
-    [s, section, pickSection],
+    [section, pickSection],
   );
   const canShare = offer.ready && !off;
   const sheets = useMemo(
@@ -369,8 +367,7 @@ const makeStyles = (c: ThemeColors) =>
     flip: { transform: [{ scaleX: -1 }] },
     navGap: { width: touch.min, height: touch.min },
     rl: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text, fontVariant: ['tabular-nums'] },
-    bar: { backgroundColor: c.bg, marginHorizontal: -spacing.lg, paddingVertical: spacing.xs },
-    chips: { gap: spacing.sm, paddingHorizontal: spacing.lg },
+    bar: { backgroundColor: c.bg, marginHorizontal: -spacing.lg, paddingHorizontal: spacing.lg, paddingVertical: spacing.xs },
     foot: { ...type.body, fontSize: type.size.sm, color: c.textMuted, paddingTop: spacing.lg, paddingHorizontal: spacing.xs },
   });
 

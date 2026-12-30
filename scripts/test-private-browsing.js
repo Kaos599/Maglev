@@ -545,6 +545,21 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     check('fresh links for a private download are read without your account', /const signIn = privateReadMode\(null, d\.stats\?\.noSite === true && d\.stats\.account !== true\);[\s\S]*videoSitesResolve\(readUrl, undefined, true, signIn\)/.test(read('components/transfers/useVideoSiteRefresh.ts')));
 
     const eng = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+    const isolation = /AsyncFunction\("browserPrivateIsolation"\)[\s\S]*?\n        \}/.exec(read(eng + 'MaglevEngineModule.kt'))?.[0] ?? '';
+    check('regular tabs can return only after private profile views close and the shared cookie jar is clean',
+      /"profiles" to PrivateProfiles\.supported\(\)/.test(isolation) &&
+      /"ready" to \(!PrivateProfiles\.anyOpen\(\) && !PrivateMarker\.isDirty\(c\)\)/.test(isolation));
+    check('only an explicit retry with no private profiles open asks for another shared-jar cleanup',
+      /retryCleanup: Boolean\?/.test(isolation) &&
+      /if \(retryCleanup == true && !PrivateProfiles\.anyOpen\(\)\) PrivateMarker\.runCleanup\(c\)/.test(isolation));
+    const marker = read(eng + 'videosites/signin/PrivateMarker.kt');
+    const browserData = read(eng + 'browser/BrowserData.kt');
+    check('shared-jar cleanup is single-flight and a failed attempt leaves the marker dirty',
+      /s\.dirty && count == 0 && !cleanupInFlight/.test(marker) &&
+      /onCookieFailure = \{ finish\(false\) \}/.test(marker) &&
+      /success && !clearLocked\(c, token\)/.test(marker) &&
+      /finally \{\s*cleanupInFlight = false/.test(marker) &&
+      /onCookieFailure \?: done/.test(browserData));
     check('a pasted or shared link gets no session while a private tab is open',
       /fun anyOpen\(\): Boolean = synchronized\(lock\) \{ open > 0 \}/.test(read(eng + 'browser/PrivateProfiles.kt')) &&
       /privateNow: Boolean = PrivateProfiles\.anyOpen\(\)/.test(read(eng + 'share/LinkSignIn.kt')) &&

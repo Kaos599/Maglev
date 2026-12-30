@@ -9,9 +9,9 @@ import { ThemeColors, spacing, type } from '../../constants/theme';
 import { Button, IconButton, ListRow, RadioCard, StepSlider, Toggle } from '../../components/ui';
 import { SearchEngineSheet } from '../../components/settings/SearchEngineSheet';
 import { useEngineActions } from '../../context/EngineContext';
-import { Caption, Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
+import { Caption, Card, ChipGroup, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
-import { TEXT_ZOOM_DEFAULT, TEXT_ZOOM_MAX, TEXT_ZOOM_MIN, TEXT_ZOOM_STEP, useBrowserPrefs } from '../../utils/prefs/browser';
+import { TOOLBAR_SHORTCUTS, TEXT_ZOOM_DEFAULT, TEXT_ZOOM_MAX, TEXT_ZOOM_MIN, TEXT_ZOOM_STEP, useBrowserPrefs } from '../../utils/prefs/browser';
 import { MAX_CUSTOM_ENGINES, SEARCH_ENGINES, SEARCH_TEMPLATES, customEngineId, hostOf, resolveEngine, type CustomEngine } from '../../utils/browserUrl';
 
 const UNDO_MS = 5000;
@@ -194,6 +194,10 @@ export default function BrowserGeneralSettings() {
         </Card>
       </Section>
 
+      <Section title="Toolbar">
+        <ChipGroup label={copy.toolbarPosition} options={[{ value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }]} value={prefs.toolbarPosition} onChange={(toolbarPosition) => setPrefs({ toolbarPosition })} />
+        <ChipGroup label={copy.toolbarShortcut} options={TOOLBAR_SHORTCUTS.map((value) => ({ value, label: ({ back: 'Back', forward: 'Forward', home: 'Home', newTab: 'New tab', found: 'Found' })[value] }))} value={prefs.toolbarShortcut} onChange={(toolbarShortcut) => setPrefs({ toolbarShortcut })} />
+      </Section>
       <Section title={h.pages}>
         <Card>
           <ListRow

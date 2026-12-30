@@ -195,6 +195,9 @@ test-bundle-slim|build|The mock engine is folded out of release bundles.
 test-transfers-hooks|transfers|Transfers screens read only the engine slices they show.
 test-stream-headers|engine|Stream downloads send Referer, Origin, user agent and cookies, and Rust applies them to every request.
 test-network-change|engine|A default-network change reaches Rust.
+test-underline|ui|Section tabs reveal the active label and keep accessible counts.
+test-private-selector|browser|Private browsing waits for cleanup before restoring regular tabs.
+test-browser-toolbar|browser|Browser toolbar position and shortcuts follow saved choices.
 test-design-system|ui|Code follows DESIGN.md and DESIGN.md follows code.
 test-textfield|ui|The TextField component keeps its source contract.
 test-session-hand-off|downloads,browser|A download a site stopped goes on after you do its check or sign in on its page: one try per changed session, never from a private tab.

@@ -314,19 +314,23 @@ async function main() {
     const mk = (opts = {}) => {
       const log = { saved: [], deleted: 0, loads: 0 };
       let saveHistory = opts.saveHistory ?? true;
+      let privateBrowsing = false;
+      const ephemeral = new Set();
       let wipe = 0;
       const prefLs = new Set();
       const store = createTabStore();
       store.bind({
-        load: async () => { log.loads++; return opts.saved ?? { tabs: [], activeId: null }; },
+        load: async () => { log.loads++; return opts.load ? opts.load() : opts.saved ?? { tabs: [], activeId: null }; },
         scheduleSave: (rows, activeId) => log.saved.push({ rows, activeId }),
         flush: async () => {},
-        deleteSaved: async () => { log.deleted++; },
+        deleteSaved: async () => { log.deleted++; await opts.deleteSaved?.(); },
         saveHistory: () => saveHistory,
+        isPrivate: () => privateBrowsing,
+        isEphemeral: (id) => ephemeral.has(id),
         subscribePrefs: (fn) => { prefLs.add(fn); return () => prefLs.delete(fn); },
         wipeCount: async () => wipe,
       });
-      return { store, log, setSave: (v) => { saveHistory = v; prefLs.forEach((f) => f()); }, setWipe: (v) => { wipe = v; } };
+      return { store, log, ephemeral, setPrivate: (v) => { privateBrowsing = v; prefLs.forEach((f) => f()); }, setSave: (v) => { saveHistory = v; prefLs.forEach((f) => f()); }, setWipe: (v) => { wipe = v; } };
     };
     const m = mk();
     await m.store.ensureRestored();
@@ -385,6 +389,7 @@ async function main() {
     on.store.open({ url: 'https://y.test/' });
     check('and later changes are not written', on.log.saved.length === before && on.store.getState().tabs.length === 2);
     on.setSave(true);
+    await on.store.flush();
     check('turning it on again saves the current tabs', on.log.saved.length === before + 1 && on.log.saved[before].rows.length === 2);
     on.setSave(true);
     check('a pref change that leaves it unchanged does nothing', on.log.deleted === 1 && on.log.saved.length === before + 1);
@@ -402,6 +407,72 @@ async function main() {
     w.store.open({ url: 'https://again.test/' });
     await w.store.checkWipe();
     check('and the count is remembered', w.store.getState().tabs.length === 1);
+
+    const parked = mk();
+    await parked.store.ensureRestored();
+    await parked.store.checkWipe();
+    const regular = parked.store.open({ url: 'https://parked.test/' }).id;
+    const group = parked.store.addToNewGroup(regular, { name: 'Reading', color: 'blue' });
+    const signIn = parked.store.open({ url: 'https://signin.test/' }).id;
+    parked.ephemeral.add(signIn);
+    const child = parked.store.open({ url: 'https://child.test/', opener: signIn, group: group.groupId }).id;
+    const closed = parked.store.open({ url: 'https://closed.test/' }).id;
+    const regularUndo = parked.store.close(closed);
+    parked.store.select(signIn);
+    parked.setPrivate(true);
+    check('entering private shows one fresh private start page', T.startPageOnly(parked.store.getState())?.private === true &&
+      parked.store.getState().groups.length === 0);
+    const writesBefore = parked.log.saved.length;
+    const privateTab = parked.store.open({ url: 'https://private.test/' }).id;
+    const privateUndo = parked.store.close(privateTab);
+    check('private changes do not write saved rows', parked.log.saved.length === writesBefore);
+    parked.setPrivate(false);
+    const returned = parked.store.getState();
+    check('leaving private restores regular tabs and their group without sign-in tabs', eq(ids(returned), [regular, child]) &&
+      eq(T.groupTabs(returned, group.groupId).map((t) => t.id), [regular, child]) &&
+      T.getGroup(returned, group.groupId)?.name === 'Reading');
+    check('restored tabs do not refer to sign-in tabs and one regular tab opens', T.getTab(returned, child)?.opener === null &&
+      T.liveTabs(returned).length === 1 && T.getTab(returned, returned.activeId)?.state === 'live');
+    check('mode switches invalidate undo from both sides', !parked.store.undo(privateUndo) && !parked.store.undo(regularUndo));
+    parked.setPrivate(true);
+    parked.setWipe(1);
+    await parked.store.checkWipe();
+    parked.setPrivate(false);
+    check('native wipe invalidates parked tabs', T.startPageOnly(parked.store.getState())?.private === false);
+
+    parked.store.open({ url: 'https://cleared.test/' });
+    parked.setPrivate(true);
+    parked.store.clearRecent();
+    parked.setPrivate(false);
+    check('history deletion invalidates parked tabs', T.startPageOnly(parked.store.getState())?.private === false);
+
+    let finishLoad;
+    const startup = mk({ load: () => new Promise((resolve) => { finishLoad = resolve; }) });
+    const restore = startup.store.ensureRestored();
+    startup.setPrivate(true);
+    startup.setPrivate(false);
+    finishLoad({ tabs: [{ id: 'old', url: 'https://old.test/', title: '', position: 0, opener: null, lastActive: 1 }], activeId: 'old' });
+    await restore;
+    check('a load begun before mode changes cannot restore old tabs', T.startPageOnly(startup.store.getState())?.private === false);
+
+    const mixed = mk();
+    await mixed.store.ensureRestored();
+    mixed.store.open({ url: 'https://mixed-private.test/', private: true });
+    check('a private tab is never written even if global private browsing is off', mixed.log.saved.at(-1)?.rows.length === 0);
+
+    let finishDelete;
+    const pending = mk({ deleteSaved: () => new Promise((resolve) => { finishDelete = resolve; }) });
+    await pending.store.ensureRestored();
+    const savedRegular = pending.store.open({ url: 'https://saved-regular.test/' }).id;
+    pending.setPrivate(true);
+    pending.setPrivate(false);
+    check('restoring memory does not wait for saved row deletion', pending.store.getState().activeId === savedRegular);
+    check('saving restored tabs waits for the previous deletion', pending.log.saved.length === 1);
+    finishDelete();
+    await pending.store.flush();
+    check('restored regular rows reach disk after deletion', pending.log.saved.at(-1)?.activeId === savedRegular &&
+      pending.log.saved.length === 2);
+
   }
 
 
@@ -439,7 +510,7 @@ async function main() {
     const priv = T.openTab(g, { url: 'https://p.test/', private: true }, env(6));
     check('a private tab is never offered a normal group', T.pickerGroups(priv.state, priv.id).length === 0 && T.addToGroup(priv.state, priv.id, work).undo === null);
     const pg = T.addToNewGroup(priv.state, priv.id, {}, env(7));
-    check('a group made around a private tab is private and never saved', T.getGroup(pg.state, pg.groupId).private === true && T.toRows(pg.state).groups.every((x) => x.id !== pg.groupId) && T.toRows(pg.state).rows.find((r) => r.id === priv.id).group === null);
+    check('a group made around a private tab is private and never saved', T.getGroup(pg.state, pg.groupId).private === true && T.toRows(pg.state).groups.every((x) => x.id !== pg.groupId) && T.toRows(pg.state).rows.every((r) => r.id !== priv.id));
 
     const del = T.deleteGroup(g, work, env(8));
     check('Delete group closes its tabs and the group', !T.getGroup(del.state, work) && !T.getTab(del.state, made.id));

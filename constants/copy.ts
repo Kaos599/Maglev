@@ -627,7 +627,10 @@ export const browserTabs = {
   tabButtonMany: ':D',
   switcher: {
     title: 'Tabs',
-    view: 'Show tabs or groups',
+    view: 'Tabs, groups and private browsing',
+    groups: 'Groups',
+    private: 'Private',
+    closeSearch: 'Close search',
     openCount: (n: number) => `Open (${n})`,
     groupCount: (n: number) => `Groups (${n})`,
     searchTabs: 'Search open tabs',

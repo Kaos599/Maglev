@@ -1,0 +1,8 @@
+components/browser/TabSwitcher.tsx
+utils/browser/tabStore.ts
+utils/prefs/browser.ts
+app/browser.tsx
+components/browser/PrivateModeDialog.tsx
+components/browser/useTabs.ts
+utils/browser/modeChange.ts
+app/settings/browser-privacy.tsx

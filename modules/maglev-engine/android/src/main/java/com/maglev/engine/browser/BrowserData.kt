@@ -10,6 +10,7 @@ import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewFeature
 import com.maglev.engine.EngineHost
 import com.maglev.engine.videosites.signin.SignInStore
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.launch
 
 /**
@@ -18,23 +19,31 @@ import kotlinx.coroutines.launch
  *
  * Every cookie clear also drops every "signed in here" record of the sign-in feature (`SignInStore.dropAllHere`): the
  * jar those records vouched for is empty. The private-browsing cleanup on phones without profiles runs through here
- * (`PrivateMarker.runCleanup` passes [clear] as its removal), so its callback is where the marker is cleared.
+ * (`PrivateMarker.runCleanup` calls [clear]), so its success callback is where the marker is cleared.
  */
 object BrowserData {
     /**
      * Runs on the main thread (WebView APIs require it) and calls [done] when finished.
      * [cookies] covers cookies and web storage (the Cloudflare checks' sign-ins go too); [cache] covers the WebView cache
      * and form data. [view] is the live WebView when the browser screen is open; otherwise a short-lived one clears the
-     * shared cache.
+     * shared cache. [onCookieFailure] lets the private marker stay set if the cookie jar could not be cleared.
      */
-    fun clear(context: Context, view: WebView?, cookies: Boolean, cache: Boolean, done: () -> Unit) {
+    fun clear(
+        context: Context,
+        view: WebView?,
+        cookies: Boolean,
+        cache: Boolean,
+        onCookieFailure: (() -> Unit)? = null,
+        done: () -> Unit
+    ) {
         MediaHosts.clear()
         val run = Runnable {
-            var finished = false
-            fun finish() {
-                if (finished) return
-                finished = true
-                done()
+            val finished = AtomicBoolean(false)
+            fun finish(cookieClearSucceeded: Boolean = true) {
+                if (finished.compareAndSet(false, true)) {
+                    val callback = if (cookieClearSucceeded) done else onCookieFailure ?: done
+                    callback()
+                }
             }
             // No working WebView: it holds nothing to clear, and every call below would throw. The "signed in here"
             // records still go, as they would with any cookie clear.
@@ -47,7 +56,7 @@ object BrowserData {
                             SignInStore.dropAllHere(context.applicationContext)
                         } catch (_: Throwable) {
                         }
-                        finish()
+                        finish(cookieClearSucceeded = false)
                     }
                 }
                 return@Runnable
@@ -87,7 +96,12 @@ object BrowserData {
                         }
                     }
                     cm.removeAllCookies {
-                        cm.flush()
+                        try {
+                            cm.flush()
+                        } catch (_: Throwable) {
+                            finish(cookieClearSucceeded = false)
+                            return@removeAllCookies
+                        }
                         // WebView keeps an accepted HTTP sign-in in memory until the app's process ends, and no cookie call
                         // reaches it. This one does; it empties the page cache too. An older WebView keeps the sign-in.
                         // https://developer.android.com/reference/androidx/webkit/WebStorageCompat
@@ -106,7 +120,7 @@ object BrowserData {
                     finish()
                 }
             } catch (_: Throwable) {
-                finish()
+                finish(cookieClearSucceeded = false)
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) run.run() else Handler(Looper.getMainLooper()).post(run)

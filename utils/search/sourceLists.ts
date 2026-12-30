@@ -1,6 +1,6 @@
 import type { SearchPrefs } from '../prefs/search';
 import type { Category } from './types';
-import type { WebSource } from './web';
+import { readsWebFiles, type WebSource } from './web.ts';
 
 /** A saved list refers to sources by ID only. It never owns their settings or credentials. */
 export interface SourceList {
@@ -58,7 +58,7 @@ export function sourceKey(
   listsVersion: number,
 ): string {
   return JSON.stringify([listsVersion, prefs.enabled, prefs.torznab, prefs.useFor, prefs.mirrorOverride, prefs.adult, prefs.adultInAll,
-    web.filter(site => site.enabled).map(site => [site.id, site.kind, site.url])]);
+    web.filter(site => site.enabled && readsWebFiles(site)).map(site => [site.id, site.kind, site.url])]);
 }
 
 /** Keep an unavailable category selected so losing its final source cannot widen a query. */

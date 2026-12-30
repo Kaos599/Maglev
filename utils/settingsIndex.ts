@@ -996,6 +996,8 @@ const ALL_SETTINGS: SettingEntry[] = [
     ["allow", "whitelist", "ads", "exception", "blocking off", "sites allowed to show ads", "turn off blocking"],
     "Ads",
   ),
+  e("browser-toolbar-position", "Address bar position", "browser-general", "Browser · General", ["toolbar", "top", "bottom"], "Toolbar"),
+  e("browser-toolbar-shortcut", "Toolbar shortcut", "browser-general", "Browser · General", ["pin", "back", "forward", "home", "new tab", "found"], "Toolbar"),
   e(
     "browser-engine-duckduckgo",
     "DuckDuckGo",

@@ -1024,8 +1024,8 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public signInRemoveCookies(): Promise<EngineResult<{}>> {
     return this.signInCall('signInRemoveCookies');
   }
-  public browserPrivateIsolation(): Promise<EngineResult<{ profiles: boolean }>> {
-    return this.signInCall('browserPrivateIsolation');
+  public browserPrivateIsolation(retryCleanup?: boolean): Promise<EngineResult<{ profiles: boolean; ready: boolean }>> {
+    return this.signInCall('browserPrivateIsolation', retryCleanup ?? null);
   }
   public videoQueueRetryWithAccount(id: string): Promise<EngineResult<{}>> {
     return this.signInCall('videoQueueRetryWithAccount', id);

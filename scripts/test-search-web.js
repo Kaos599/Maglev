@@ -80,6 +80,25 @@ async function main() {
   });
   assert.deepEqual(await extra.loadExtraProviders([]), []);
   assert.equal((await extra.loadExtraProviders([], undefined, [site, { ...search, enabled: false }])).length, 1);
+  const shortcut = { ...site, kind: 'website', id: 'web:website', url: 'https://files.example/find?q={query}' };
+  const beforeShortcuts = calls.length;
+  assert.equal(web.validWebAddress('website', shortcut.url), true);
+  assert.equal(web.validWebAddress('website', 'https://localhost/search?q={query}'), false);
+  assert.deepEqual(await extra.loadExtraProviders([], undefined, [shortcut]), []);
+  assert.deepEqual(extra.buildExtraProviders([], [shortcut]), []);
+  const targets = web.websiteSearchTargets([site, search, shortcut, { ...shortcut, id: 'web:off', enabled: false }]);
+  assert.deepEqual(targets.map(({ id, host }) => [id, host]), [[shortcut.id, 'files.example'], ['youtube', 'www.youtube.com']]);
+  assert.deepEqual(web.websiteSearchAction(targets[0], ' a +&/# '), {
+    kind: 'page', destination: 'browser', url: 'https://files.example/find?q=a%20%2B%26%2F%23',
+  });
+  assert.deepEqual(web.websiteSearchAction(targets[1], 'public films'), {
+    kind: 'page', destination: 'youtube', url: 'https://www.youtube.com/results?search_query=public%20films',
+  });
+  assert.equal(web.websiteSearchAction(targets[0], '  '), null);
+  assert.equal(web.websiteSearchAction(targets[0], '\ud800'), null);
+  assert.throws(() => web.createWebProvider(shortcut));
+  assert.throws(() => web.createWebProbe(shortcut));
+  assert.equal(calls.length, beforeShortcuts);
   const keyReads = [];
   await extra.loadExtraProviders([{id: 'private-index', name: 'Index', categories: [], url: 'https://index.example'}], async id => {
     keyReads.push(id);
@@ -126,6 +145,10 @@ async function main() {
   assert.deepEqual(store().getWebSources(), []);
   saved = JSON.stringify([{ ...site, url: 'https://localhost/' }, { ...search, enabled: 'yes' }, null]);
   assert.deepEqual(store().getWebSources(), []);
+  saved = JSON.stringify([shortcut]);
+  const websitePrefs = store();
+  assert.deepEqual(websitePrefs.getWebSources(), [shortcut]);
+  assert.deepEqual(websitePrefs.enabledWebIds(websitePrefs.getWebSources()), []);
   saved = JSON.stringify([site]);
   unreadable = true;
   const recovery = store();

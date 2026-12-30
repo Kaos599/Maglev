@@ -147,7 +147,10 @@ function check(name, cond, extra) {
 
   console.log('\n[settings: search sources]');
   const sp = read('app/settings/search-providers.tsx');
-  check('sources: filter names and switch between On, Off and Risky', /accessibilityLabel="Find a source"/.test(sp) && /Source groups/.test(sp) && ['on','off','risky'].every(group => sp.includes("setGroup('" + group + "')")));
+  check('sources: filter names and switch between counted source tabs',
+    /accessibilityLabel="Find a source"/.test(sp) && /<SegmentedControl\s+variant="underline"[^>]*accessibilityLabel="Source groups"[^>]*value=\{group\}[^>]*onChange=\{setGroup\}/.test(sp) &&
+    /value: 'on', label: 'On', count: onList.length \+ checkList.length/.test(sp) &&
+    /value: 'off', label: 'Off', count: offList.length/.test(sp) && /value: 'risky', label: 'Risky', count: riskyList.length/.test(sp));
   check('sources: add either kind before the list', ['Connect Jackett or Prowlarr', 'Web sources'].every(title => sp.includes(title) && sp.indexOf(title) < sp.indexOf('Needs a quick check')));
   check('sources: needs-a-check section on top', /Needs a quick check/.test(sp) && /sourceCheckCopy\.tap/.test(sp) && copy.sourceCheckCopy.tap === 'Tap ? to open the site once' && sp.indexOf('Needs a quick check') < sp.indexOf('What sources to show'));
   check('sources: opens the solver', /CloudflareSolverSheet/.test(sp) && /solverUrl=\{solving\.page\}/.test(sp));

@@ -7,7 +7,7 @@ import type { SearchProvider, SearchResult } from './types.ts';
 
 export interface WebSource {
   id: string;
-  kind: 'directory' | 'search';
+  kind: 'directory' | 'search' | 'website';
   name: string;
   url: string;
   enabled: boolean;
@@ -29,6 +29,48 @@ export function validWebAddress(kind: WebSource['kind'], raw: string): boolean {
     return !isOwnNetworkLink(raw) && !UNCLEAR.test(decodeURIComponent(url.pathname));
   } catch {
     return false;
+  }
+}
+
+/** A browser shortcut is never eligible for a provider request. */
+export function readsWebFiles(source: WebSource): boolean {
+  return source.kind !== 'website';
+}
+
+export interface WebsiteSearchTarget {
+  id: string;
+  name: string;
+  host: string;
+  template: string;
+  destination: 'browser' | 'youtube';
+}
+
+export interface WebsiteSearchAction {
+  kind: 'page';
+  destination: WebsiteSearchTarget['destination'];
+  url: string;
+}
+
+/** Populate the destination picker from saved preferences without opening any site. */
+export function websiteSearchTargets(sources: readonly WebSource[]): WebsiteSearchTarget[] {
+  return [
+    ...sources.filter(s => s.enabled && s.kind === 'website' && validWebAddress(s.kind, s.url)).map(s => ({
+      id: s.id, name: s.name, host: new URL(s.url).host, template: s.url, destination: 'browser' as const,
+    })),
+    { id: 'youtube', name: 'YouTube', host: 'www.youtube.com',
+      template: 'https://www.youtube.com/results?search_query={query}', destination: 'youtube' },
+  ];
+}
+
+/** Resolve the page action when the user selects a destination. */
+export function websiteSearchAction(target: WebsiteSearchTarget, query: string): WebsiteSearchAction | null {
+  const term = query.trim();
+  if (!term || !validWebAddress('website', target.template)) return null;
+  try {
+    const url = new URL(target.template.replace('{query}', encodeURIComponent(term))).href;
+    return { kind: 'page', destination: target.destination, url };
+  } catch {
+    return null;
   }
 }
 
@@ -159,7 +201,7 @@ export function createWebProbe(source: WebSource): SearchProvider {
 }
 
 function webProvider(source: WebSource, matchFilename: boolean): SearchProvider {
-  if (!validWebAddress(source.kind, source.url)) throw new ProviderError('parse', 'Check the web address.');
+  if (!readsWebFiles(source) || !validWebAddress(source.kind, source.url)) throw new ProviderError('parse', 'Check the web address.');
   const homepage = 'https://' + new URL(source.url).host;
   return {
     id: source.id, name: source.name, abbr: source.kind === 'directory' ? 'FD' : 'WS',

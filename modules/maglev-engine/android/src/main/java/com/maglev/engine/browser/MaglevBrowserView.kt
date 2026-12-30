@@ -1017,7 +1017,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             try {
                 if (PrivateMarker.unmark(context)) {
                     // The last private view is gone: every cookie goes, then the marker clears (`PrivateMarker.runCleanup`).
-                    PrivateMarker.runCleanup(context) { done -> BrowserData.clear(context, null, true, false) { done() } }
+                    PrivateMarker.runCleanup(context)
                 }
             } catch (t: Throwable) {
                 Log.w(PRIVACY_TAG, "private cleanup not started: ${t.javaClass.simpleName}")
