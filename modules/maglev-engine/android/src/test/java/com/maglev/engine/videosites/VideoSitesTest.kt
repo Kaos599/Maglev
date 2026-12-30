@@ -759,6 +759,29 @@ class VideoSitesTest {
 
     private fun thumbs(vararg w: Int) = org.json.JSONArray(w.map { JSONObject().put("url", "https://scontent.cdninstagram.com/v/p$it.jpg").put("width", it).put("height", it) })
 
+    @Test fun instagramFullPhotoChecksThePostAndEveryEntryBeforeSelectingOneVideo() {
+        val raw = JSONObject("""{"extractor_key":"Instagram","entries":[
+            {"availability":"public","formats":[{"url":"https://scontent.cdninstagram.com/v/video.mp4","protocol":"https"}]},
+            {"id":"photo","thumbnails":[{"url":"https://scontent.cdninstagram.com/v/one.jpg","width":1080,"height":1350}]},
+            {"id":"other","thumbnails":[{"url":"https://scontent.cdninstagram.com/v/two.jpg","width":1080,"height":1350}]}
+        ]}""")
+        val entries = raw.getJSONArray("entries")
+        assertTrue(VideoSites.trim(raw).getBoolean("maglev_public_album"))
+        for (source in listOf(raw, entries.getJSONObject(1), entries.getJSONObject(2))) {
+            for (restriction in listOf("private", "unlisted", "needs_auth", "subscriber_only", "premium_only", "removed")) {
+                source.put("availability", restriction)
+                val out = VideoSites.trim(raw, 1)
+                assertFalse(out.has("maglev_public_album"))
+                assertEquals("public", out.getString("availability"))
+                assertEquals(2, out.getJSONArray("images").length())
+            }
+            source.put("availability", "public")
+        }
+        assertTrue(VideoSites.trim(raw).getBoolean("maglev_public_album"))
+        raw.put("extractor_key", "Pinterest")
+        assertFalse(VideoSites.trim(raw).has("maglev_public_album"))
+    }
+
     @Test fun anInstagramCarouselKeepsItsPhotosByPlace() {
         val video = JSONObject().put("id", "v").put("title", "Video by someone")
             .put("formats", org.json.JSONArray(listOf(JSONObject().put("url", "https://scontent.cdninstagram.com/v/a.mp4").put("protocol", "https"))))

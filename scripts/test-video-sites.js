@@ -904,7 +904,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('grid: no original for a missing thumbnail or a fragment-only change', grid[2].preview === null &&
       DO.postItemTiles([{ ...info.photos[0], preview: info.photos[0].url + '#preview' }])[0].preview === null);
     check('grid: a broken thumbnail cannot open an empty preview', read('app/download-options.tsx').includes('tile.preview === failed'));
-    check('grid: separate preview button and checkbox, Select all', CP.photoCopy.pickAll === 'Select all' && read('app/download-options.tsx').includes('onPress={() => onPreview(tile)}') && read('app/download-options.tsx').includes('onPress={() => onToggle(tile.position, !tile.checked)}'));
+    check('grid: separate preview button and checkbox, Select all', CP.photoCopy.pickAll === 'Select all' && read('app/download-options.tsx').includes('onPress={() => onPreview(original ? { ...tile, preview: original, full: true } : tile)}') && read('app/download-options.tsx').includes('onPress={() => onToggle(tile.position, !tile.checked)}'));
     const six = V.buildVideoSiteInfo({ title: 'Garden', formats: [], images: Array.from({ length: 6 }, (_, i) => ({
       position: i + 1, candidates: [ig(`small${i}.jpg`, 160, 160), ig(`full${i}.jpg`, 1600, 1600)],
     })) });
@@ -1024,6 +1024,28 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('mixed posts: the same video identity reaches both queues', DO.postEntries(clip('clip'), board, 'Garden', true)[0].id === 'video-3@67905ad3cc2dd52b1f5f6a6d2814de0396618b29b4238b9af5207aeb69936e6d' &&
       DO.postPickKey('all', clip('clip')) !== DO.postPickKey('all', clip('other')));
     const igFull = ig('same.jpg', 1080, 1350);
+    const publicPost = { extractor_key: 'Instagram', maglev_public_album: true, images: [1, 2, 3].map(position => ({
+      position, candidates: [ig(position + '.jpg', 1080, 1350)],
+    })) };
+    const publicPhotos = V.photosOf(publicPost);
+    const fullLinks = (changes = {}, access = {}, photos = publicPhotos) => DO.fullPhotoLinks({ ...publicPost, ...changes }, photos,
+      { privateOpen: false, account: false, proxy: false, vpnOnly: false, ...access });
+    check('Instagram full photos: one original per position, never an automatic thumbnail',
+      DO.postItemTiles(publicPhotos).every((tile, i) => !tile.preview && fullLinks().get(tile.position) === publicPhotos[i].url));
+    check('Instagram full photos: no private, account, nonpublic, proxy, VPN-only or other provider reads',
+      [{ privateOpen: true }, { account: true }, { proxy: true }, { vpnOnly: true }].every(access => !fullLinks({}, access).size) &&
+      [{ maglev_public_album: undefined }, { maglev_public_album: false }, { extractor_key: 'Pinterest' }, { availability: 'private' }, { maglev_read_with_account: true }].every(raw => !fullLinks(raw).size));
+    const onHost = host => fullLinks({}, {}, [{ ...publicPhotos[0], url: 'https://' + host + '/1.jpg' }]).size;
+    check('Instagram full photos: only HTTPS CDN subdomains without credentials, ports or host confusion',
+      onHost('scontent.xx.fbcdn.net') === 1 &&
+      ['cdninstagram.com', 's.cdninstagram.com.example.org', 'a@x.fbcdn.net', 'localhost', 'x.fbcdn.net:8080',
+        'a.fbcdn.net@localhost', '127.0.0.1', 'a.fbcdn.net\\@example.org'].every(host => !onHost(host)) &&
+      !fullLinks({}, {}, [{ ...publicPhotos[0], url: 'http://s.cdninstagram.com/1.jpg' }]).size);
+    check('Instagram full photos: only on visible tile press after missing or failed thumbnail, separate from selection',
+      gridSrc.includes("visible && !uri && tile.kind === 'photo'") && gridSrc.includes('photoCopy.loadFull') &&
+      gridSrc.includes('key={uri ? `preview:${uri}` : `full:${original}`}') &&
+      gridSrc.includes('settings.network.vpnOnly') && gridSrc.includes('fullLinks.get(item.position)') && gridSrc.includes('settings.network.proxy.enabled') &&
+      gridSrc.includes('full: true') && gridSrc.includes('photoCopy.loadFailed') && gridSrc.includes('resizeMethod="resize"'));
     const igSmall = { ...igFull, url: igFull.url.replace('stp=x', 'stp=small'), width: 240, height: 300 };
     const igPreview = (...sizes) => V.photosOf({ extractor_key: 'Instagram',
       images: [{position: 1, candidates: [...sizes, igFull]}] })[0];

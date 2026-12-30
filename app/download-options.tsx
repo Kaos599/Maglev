@@ -40,7 +40,7 @@ import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import { startFailedNotice } from '../utils/startFailedNotice';
 import { queuedNotice } from '../utils/queueNotice';
 import {
-  OPTIONS_COPY as C, activeModeOf, allQueueQuality, answerIsFresh, clockText, containerName, modeChoices, modeOptions, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, bulkOff, postEntries, postId, postItemTiles, postChangedSince, postPickKey, postVideoOrigin, reconcilePostOff, splitSubtitles,
+  OPTIONS_COPY as C, activeModeOf, allQueueQuality, answerIsFresh, clockText, containerName, fullPhotoLinks, modeChoices, modeOptions, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, bulkOff, postEntries, postId, postItemTiles, postChangedSince, postPickKey, postVideoOrigin, reconcilePostOff, splitSubtitles,
   subtitleSummary, youllGet, type DownloadMode, type PostItemTile,
 } from '../utils/downloadOptions';
 import {
@@ -183,7 +183,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const requestedPost = useRef('');
   const quietChoice = useRef<ReturnType<typeof optionSoundIdentity>>(null);
   const requestedTrack = useRef<ReturnType<typeof optionSoundIdentity>>(null);
-  const [preview, setPreview] = useState<PostItemTile | null>(null);
+  const [preview, setPreview] = useState<PictureRequest | null>(null);
   const [reviewSingle, setReviewSingle] = useState(false);
   const [itemOff, setItemOff] = useState<number[]>([]);
   const togglePostTile = useCallback((position: number, next: boolean) => {
@@ -278,6 +278,13 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const itemsArriving = useArrivalClock(itemMode);
   // The preview grid's tiles, kept while nothing they show changes: typing a file name does not rebuild them.
   const itemTiles = useMemo(() => postItemTiles(photos, activeMode === 'all' ? videoItems : [], itemOff), [photos, videoItems, itemOff, activeMode]);
+  const fullLinks = useMemo(() => fullPhotoLinks(raw, photos, {
+    privateOpen, account: accountOn || !!signInUse?.used || accountExpired, proxy: settings.network.proxy.enabled, vpnOnly: settings.network.vpnOnly,
+  }), [raw, photos, privateOpen, accountOn, signInUse, accountExpired, settings.network.proxy.enabled, settings.network.vpnOnly]);
+  const revoked = !!preview?.full && fullLinks.get(preview.position) !== preview.preview;
+  useEffect(() => {
+    if (revoked) setPreview(null);
+  }, [revoked]);
   // Explicitly switching to Photo picks the sole image unless a refreshed set needs review.
   const photoPicks = !reviewSingle && photos.length === 1 && activeMode === 'photo' ? photos : photos.filter((p) => !itemOff.includes(p.position));
   const videoPicks = itemTiles.filter(t => t.kind === 'video' && t.checked);
@@ -1164,6 +1171,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
         <View ref={kbRef} style={[styles.fill, { paddingBottom: kbInset }]}>
           <PostGrid
             columns={columns}
+            fullLinks={fullLinks}
             tiles={single ? EMPTY_POST_TILES : tiles}
             header={listHeader}
             footer={pinActions ? listFooter : <>{listFooter}{actions}</>}
@@ -1174,8 +1182,8 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
             onToggle={togglePostTile}
           />
 
-          <Sheet visible={!!preview} title={preview?.name ?? ''} onClose={() => setPreview(null)}>
-            {preview?.preview && !privateOpen ? <Image source={{ uri: preview.preview }} style={styles.enlarged} resizeMode="contain" accessible={false} /> : null}
+          <Sheet visible={!!preview && !revoked} title={preview?.name ?? ''} onClose={() => setPreview(null)}>
+            {preview?.preview && !privateOpen ? (!revoked && <EnlargedPhoto uri={preview.preview} />) : null}
           </Sheet>
           {pinActions ? actions : null}
         </View>
@@ -1386,19 +1394,49 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
 }
 
 const POST_VIEWABILITY = { itemVisiblePercentThreshold: 1 };
+type PictureRequest = PostItemTile & { full?: true };
+
+/** A failed load stays visible until dismissal. A new press mounts a fresh request. */
+function EnlargedPhoto({ uri }: { uri: string }) {
+  const { colors } = useTheme();
+  const styles = makeStyles(colors);
+  const [phase, setPhase] = useState<'loading' | 'shown' | 'failed'>('loading');
+  return (
+    <View style={styles.enlarged}>
+      {phase !== 'failed' ? (
+        <Image
+          source={{ uri }}
+          style={styles.tileImage}
+          resizeMode="contain"
+          resizeMethod="resize"
+          onLoad={() => setPhase('shown')}
+          onError={() => setPhase('failed')}
+          accessible={false}
+        />
+      ) : null}
+      {phase !== 'shown' ? (
+        <Text accessibilityLiveRegion="polite" style={styles.pictureStatus}>
+          {phase === 'loading' ? photoCopy.loadingPhoto : photoCopy.loadFailed}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 const EMPTY_POST_TILES: PostItemTile[] = [];
 const postTileKey = (tile: PostItemTile) => `${tile.kind}-${tile.position}`;
 
 /** Viewport changes belong to the grid, so scrolling leaves the rest of Download options alone. */
-function PostGrid({ columns, tiles, header, footer, disabled, privateOpen, arriving, onPreview, onToggle }: {
+function PostGrid({ columns, fullLinks, tiles, header, footer, disabled, privateOpen, arriving, onPreview, onToggle }: {
   columns: number;
+  fullLinks: ReadonlyMap<number, string>;
   tiles: PostItemTile[];
   header: React.ReactElement;
   footer: React.ReactElement;
   disabled: boolean;
   privateOpen: boolean;
   arriving: () => boolean;
-  onPreview: (tile: PostItemTile) => void;
+  onPreview: (tile: PictureRequest) => void;
   onToggle: (position: number, next: boolean) => void;
 }) {
   const { colors } = useTheme();
@@ -1413,6 +1451,7 @@ function PostGrid({ columns, tiles, header, footer, disabled, privateOpen, arriv
       <ArrivalSlide index={arriving() ? index : undefined}>
         <PostTile
           tile={item}
+          fullUrl={fullLinks.get(item.position)}
           visible={visibleItems.has(item.position)}
           privateOpen={privateOpen}
           disabled={disabled}
@@ -1421,7 +1460,7 @@ function PostGrid({ columns, tiles, header, footer, disabled, privateOpen, arriv
         />
       </ArrivalSlide>
     </View>
-  ), [arriving, columns, disabled, onPreview, onToggle, privateOpen, styles, visibleItems]);
+  ), [arriving, columns, disabled, fullLinks, onPreview, onToggle, privateOpen, styles, visibleItems]);
   return (
     <FlatList
       key={`items-${columns}`}
@@ -1445,26 +1484,30 @@ function PostGrid({ columns, tiles, header, footer, disabled, privateOpen, arriv
 }
 
 /** Keep inspection separate from the checkbox so opening a picture never changes the queue. */
-const PostTile = memo(function PostTile({ tile, visible, privateOpen, disabled, onToggle, onPreview }: {
+const PostTile = memo(function PostTile({ tile, fullUrl, visible, privateOpen, disabled, onToggle, onPreview }: {
   visible: boolean;
+  fullUrl?: string;
   tile: PostItemTile;
   privateOpen: boolean;
   disabled: boolean;
   onToggle: (position: number, next: boolean) => void;
-  onPreview: (tile: PostItemTile) => void;
+  onPreview: (tile: PictureRequest) => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [failed, setFailed] = useState<string | null>(null);
   const uri = privateOpen || tile.preview === failed ? null : tile.preview;
+  const original = visible && !uri && tile.kind === 'photo' && !privateOpen ? fullUrl : undefined;
   return (
     <View style={[styles.tile, tile.checked && styles.tileOn]}>
+      {/* A thumbnail failure during a press must cancel it before the action can load an original. */}
       <PressableScale
+        key={uri ? `preview:${uri}` : `full:${original}`}
         style={styles.tilePicture}
-        disabled={disabled || !uri}
+        disabled={disabled || !(uri || original)}
         accessibilityRole="button"
-        accessibilityLabel={uri ? photoCopy.enlarge(tile.name) : photoCopy.noPreview}
-        onPress={() => onPreview(tile)}
+        accessibilityLabel={uri ? photoCopy.enlarge(tile.name) : original ? `${photoCopy.loadFull}, ${tile.name}` : photoCopy.noPreview}
+        onPress={() => onPreview(original ? { ...tile, preview: original, full: true } : tile)}
       >
         {visible && uri ? (
           <Image
@@ -1477,7 +1520,8 @@ const PostTile = memo(function PostTile({ tile, visible, privateOpen, disabled, 
             accessible={false}
           />
         ) : null}
-        {!uri && tile.kind === 'photo' ? <Text style={styles.tileDetail}>{photoCopy.noPreview}</Text> : null}
+        {original ? <Text style={styles.loadFull}>{photoCopy.loadFull}</Text> : null}
+        {!uri && !original && tile.kind === 'photo' ? <Text style={styles.tileDetail}>{photoCopy.noPreview}</Text> : null}
         {tile.kind === 'video' ? (
           <View style={styles.tilePlay} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
             <View style={styles.tilePlayBadge}>
@@ -1564,7 +1608,9 @@ const makeStyles = perTheme((c: ThemeColors) =>
     tileOn: { borderColor: c.accent, backgroundColor: alpha(c.accent, 0.08) },
     tilePicture: { alignItems: 'center', justifyContent: 'center', width: '100%', aspectRatio: 4 / 3, backgroundColor: c.bg },
     tileImage: { width: '100%', height: '100%' },
-    enlarged: { width: '100%', aspectRatio: 1 },
+    enlarged: { width: '100%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center' },
+    pictureStatus: { ...type.body, position: 'absolute', textAlign: 'center', color: c.text },
+    loadFull: { ...type.bodyStrong, textAlign: 'center', paddingHorizontal: spacing.sm, color: c.accent },
     tileTick: { width: 24, height: 24, borderRadius: radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
     tileTickOn: { backgroundColor: c.accent, borderColor: c.accent },
     tileTickOff: { backgroundColor: c.overlay, borderColor: c.borderStrong },

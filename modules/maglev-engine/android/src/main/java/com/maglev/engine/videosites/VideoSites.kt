@@ -2173,6 +2173,19 @@ object VideoSites {
     internal fun photoTitle(title: String): String =
         title.replace(Regex("^(.+) video (#\\S+)$"), "$1 photo $2").replace(Regex("^Video by "), "Photo by ")
 
+    /** A selected public video cannot vouch for the rest of an Instagram album. */
+    private fun publicAlbum(raw: JSONObject, entries: JSONArray?): Boolean {
+        fun allowsOriginal(item: JSONObject): Boolean =
+            item.isNull("availability") || (item.opt("availability") as? String)?.trim().equals("public", ignoreCase = true)
+        if (!allowsOriginal(raw)) return false
+        if (entries == null) return true
+        for (i in 0 until entries.length()) {
+            val entry = entries.optJSONObject(i) ?: return false
+            if (!allowsOriginal(entry)) return false
+        }
+        return true
+    }
+
     /**
      * Keeps only what the app needs: title, thumbnail, duration, site, live state, the formats' addresses, codecs,
      * sizes and headers, and the subtitle languages (`{language: [ext]}`, no links in the saved answer).
@@ -2221,7 +2234,10 @@ object VideoSites {
             out.put("images", images)
             // A carousel entry may not repeat the post's extractor, which determines the preview rules.
             val instagram = raw.optString("extractor_key").startsWith("Instagram", ignoreCase = true)
-            if (instagram) out.put("extractor_key", raw.getString("extractor_key"))
+            if (instagram) {
+                out.put("extractor_key", raw.getString("extractor_key"))
+                if (publicAlbum(raw, entries)) out.put("maglev_public_album", true)
+            }
             if (raw.optString("extractor_key").startsWith("Pinterest") && !raw.isNull("title")) out.put("title", raw.getString("title"))
             // A post of photos and videos: where each video is, so "All" can save every item in its place.
             if (picked != null && entries != null) {

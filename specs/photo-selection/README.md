@@ -297,3 +297,11 @@ An unknown type, unmarked name or old record keeps its extension. Resumes
 keep the name already tied to their partial file. The model checks that both
 inspection and reservation use the same proposal, including a dotted stem
 and the post position. The transfer tests check the HTTP response and saved bytes.
+
+FullPhoto models one visible Download options tile with a missing or failed
+thumbnail. A press on Load full photo opens one enlarged view. Visibility
+and eligibility gate that press. An Instagram album loses eligibility if any entry or the parent declares a restriction. A change from Enlarge to Load full photo cancels any press already in progress. A checkbox press changes only the tick.
+A failed request stays failed until dismissal. Closing, replacing the read or
+losing permission discards the view. FullPhotoAuto rejects a request without
+a press. test-video-sites.js checks the provider and privacy gates and that
+the grid continues to mount only small previews.

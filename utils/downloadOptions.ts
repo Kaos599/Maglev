@@ -2,7 +2,7 @@ import { sha256Hex } from './search/sha256.ts';
 import { sizeLabel } from '../constants/format.ts';
 import { photoCopy } from '../constants/copy.ts';
 import type { AudioFormatPref } from './audioLadder.ts';
-import { languageName, linkKind, readingLine, photoIdentity, photoPage, photoPosition, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo, type VideoSiteSubtitle } from './videoSites.ts';
+import { languageName, linkKind, lyricsPrivateOf, readingLine, photoIdentity, photoPage, photoPosition, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo, type VideoSiteSubtitle } from './videoSites.ts';
 
 /**
  * What one download is: the picture and sound, the sound alone, a post's photos, or every item of a post with photos
@@ -227,6 +227,27 @@ export function clockText(sec: number): string {
   const s = Math.floor(sec % 60);
   const two = (n: number) => String(n).padStart(2, '0');
   return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+}
+
+/**
+ * Original files eligible for a separate, explicit press. Keep these out of the grid's
+ * preview field, including when the provider supplied no small rendition.
+ */
+export function fullPhotoLinks(
+  raw: unknown,
+  photos: readonly VideoSitePhoto[],
+  access: { privateOpen: boolean; account: boolean; proxy: boolean; vpnOnly: boolean },
+): ReadonlyMap<number, string> {
+  const links = new Map<number, string>();
+  if (access.privateOpen || access.account || access.proxy || access.vpnOnly || !raw || typeof raw !== 'object') return links;
+  const post = raw as Record<string, unknown>;
+  if (post.extractor_key !== 'Instagram' || post.maglev_public_album !== true || lyricsPrivateOf(post)) return links;
+  for (const photo of photos) {
+    if (/^https:\/\/(?:[a-z0-9-]+\.)+(?:cdninstagram\.com|fbcdn\.net)\/[^\\\s?#]+\.(?:jpe?g|png|webp|avif)(?:\?[^\\\s#]*)?$/i.test(photo.url)) {
+      links.set(photo.position, photo.url);
+    }
+  }
+  return links;
 }
 
 /** One tile of a post's preview grid: a photo or a video, in its place, with what the tile says and shows. */
