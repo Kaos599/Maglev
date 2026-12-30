@@ -163,6 +163,16 @@ export default function BrowserGeneralSettings() {
         </Card>
       </Section>
 
+      <Section title={h.layout}>
+        <Card>
+          <ListRow
+            title={copy.addressBarAtBottom}
+            subtitle={copy.addressBarAtBottomSubtitle}
+            accessory={<Toggle value={prefs.addressBarAtBottom} onValueChange={(addressBarAtBottom) => setPrefs({ addressBarAtBottom })} accessibilityLabel={copy.addressBarAtBottom} />}
+          />
+        </Card>
+      </Section>
+
       <Section title={h.otherApps} caption={copy.openLinksCaption}>
         <Card>
           <ListRow

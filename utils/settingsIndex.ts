@@ -2800,6 +2800,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Pages",
   ),
   e(
+    "browser-address-bar-bottom",
+    "Address bar at the bottom",
+    "browser-general",
+    "Browser · General",
+    ["address bar", "bottom", "layout", "url", "omnibox", "bar", "move", "position", "tabs", "navigation"],
+    "Layout",
+  ),
+  e(
     "browser-start-frequent",
     "Show often visited sites",
     "browser-start",

@@ -20,6 +20,7 @@ const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/
 const gradle = read('modules/maglev-engine/android/build.gradle');
 const prefs = read('utils/prefs/browser.ts');
 const settings = read('app/settings/browser-general.tsx');
+const settingsCopy = read('constants/browserSettingsCopy.ts');
 const index = read('utils/settingsIndex.ts');
 const copy = read('constants/copy.ts');
 
@@ -63,6 +64,13 @@ check('backup normalizes Dark pages before applying browser preferences',
   /const incoming = normalizeBrowserPrefs\(\{\s*\.\.\.proposed,/.test(backupBrowser) &&
   /for \(const field of BROWSER_RESTORE_KEYS\)/.test(backupBrowser) &&
   /BROWSER_RESTORE_KEYS = \[[^\]]*'darkPages'/.test(read('utils/backup/format.ts')));
+
+// ---- address bar at the bottom ----
+check('pref: Address bar at the bottom defaults off and only true turns it on', /addressBarAtBottom: boolean;/.test(prefs) && /addressBarAtBottom: false,/.test(prefs) && /addressBarAtBottom: o\.addressBarAtBottom === true,/.test(prefs));
+check('settings: a Layout section with the Address bar at the bottom row', /layout: 'Layout'/.test(settingsCopy) && /addressBarAtBottom: 'Address bar at the bottom'/.test(settingsCopy) && /<Section title=\{h\.layout\}>[\s\S]*?copy\.addressBarAtBottom[\s\S]*?Toggle value=\{prefs\.addressBarAtBottom\}/.test(settings));
+check('settings index: Address bar at the bottom with keywords', /"browser-address-bar-bottom",\s*"Address bar at the bottom",\s*"browser-general",\s*"Browser · General",[\s\S]*?"Layout"/.test(index));
+check('screen: the address bar renders at the top only while the pref is off, and at the bottom only while it is on', /\{prefs\.addressBarAtBottom \? null : \([\s\S]*?\{renderAddressBar\(\)\}[\s\S]*?\)\}\s*<View style=\{styles\.progress\}/.test(scr) && /\{prefs\.addressBarAtBottom \? \(\s*<View collapsable=\{false\} \{\.\.\.behindSwitcher\}>\s*\{renderAddressBar\(\)\}\s*<\/View>\s*\) : null\}/.test(scr));
+check('backup restores Address bar at the bottom', /BROWSER_RESTORE_KEYS = \[[^\]]*'addressBarAtBottom'/.test(read('utils/backup/format.ts')));
 
 // ---- clear this site's data ----
 check('the site clear keeps saved sign-ins and says so', !/savedSignIns/.test(scr) && /clearSiteSignIns/.test(scr));

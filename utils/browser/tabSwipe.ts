@@ -41,7 +41,7 @@ export function neighbourIndex(dx: number, index: number, count: number): number
   return i >= 0 && i < count ? i : null;
 }
 
-/** Vertical swipe on the bar. The bar is at the top of the screen, so only a downward swipe counts. */
+/** Vertical swipe on the bar. Positive dy is a drag toward the middle of the screen, so only that direction counts. */
 export function decideVertical(dy: number, vy: number): 'switcher' | 'none' {
   if (!Number.isFinite(dy) || !Number.isFinite(vy)) return 'none';
   return dy >= SWIPE_DOWN_DISTANCE_DP || (dy >= SWIPE_MIN_FLICK_DP && vy >= SWIPE_DOWN_VELOCITY) ? 'switcher' : 'none';

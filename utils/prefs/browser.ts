@@ -75,6 +75,11 @@ export interface BrowserPrefs {
   saveHistory: boolean;
   /** Offer history matches under the address bar. */
   suggestFromHistory: boolean;
+  /**
+   * Show the address bar at the bottom of the browser, just above the tab bar. Off keeps it at the top. UI only;
+   * read by app/browser.tsx.
+   */
+  addressBarAtBottom: boolean;
   /** Empty the history when Maglev closes, and again on the next start. */
   clearHistoryOnClose: boolean;
   /** What to do with pop-ups and redirects the user didn't tap for. */
@@ -216,6 +221,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     customEngines: [],
     saveHistory: true,
     suggestFromHistory: true,
+    addressBarAtBottom: false,
     clearHistoryOnClose: false,
     popupPolicy: 'ask',
     popupAllowHosts: [],
@@ -319,6 +325,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     customEngines,
     saveHistory: o.saveHistory !== false,
     suggestFromHistory: o.suggestFromHistory !== false,
+    addressBarAtBottom: o.addressBarAtBottom === true,
     clearHistoryOnClose: o.clearHistoryOnClose === true,
     popupPolicy: POPUP_POLICIES.includes(o.popupPolicy as PopupPolicy) ? (o.popupPolicy as PopupPolicy) : 'ask',
     popupAllowHosts: normalizeSiteList(o.popupAllowHosts),
