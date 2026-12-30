@@ -32,10 +32,8 @@ import com.maglev.engine.debug.PrDebugHooks
 import expo.modules.kotlin.Promise
 import okhttp3.Dns
 import okhttp3.OkHttpClient
-import java.io.IOException
 import java.net.InetAddress
 import java.net.Proxy
-import java.net.ProxySelector
 import java.net.UnknownHostException
 
 /** One foreground preview, with no download, persisted position or browser session. */
@@ -137,22 +135,13 @@ class StreamPreviewActivity : Activity() {
         }
     }
 
-    /** Use HTTP alone, never Media3's general file/content source. Redirects would evade the request checks. */
+    /** Keep every request, including redirected segments, on the guarded HTTP transport. */
     private fun client(policy: PreviewPolicy) = OkHttpClient.Builder()
         .followRedirects(false)
+        .followSslRedirects(false)
         // Pin the route after the interceptor checks it. A system proxy could resolve the host itself.
         .proxy(Proxy.NO_PROXY)
-        .addInterceptor { chain ->
-            val request = chain.request()
-            if (!policy.allows(request.url) || !PreviewPolicy.direct(EngineHost::pageProxy)) throw IOException()
-            val routes = try {
-                ProxySelector.getDefault()?.select(request.url.toUri())
-            } catch (_: Exception) {
-                throw IOException()
-            }
-            if (!PreviewPolicy.directRoute(routes)) throw IOException()
-            chain.proceed(request)
-        }
+        .addInterceptor(PreviewRedirects(policy, EngineHost::pageProxy))
         .dns(object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
                 val addresses = Dns.SYSTEM.lookup(hostname)

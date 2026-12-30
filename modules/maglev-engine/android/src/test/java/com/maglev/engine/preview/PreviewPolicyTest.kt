@@ -39,6 +39,15 @@ class PreviewPolicyTest {
         assertFalse(requireNotNull(PreviewPolicy.create(url, "dash", true)).allows(fixture.toHttpUrl()))
     }
 
+    @Test fun aCdnMustResolveOnlyToPublicAddresses() {
+        val policy = requireNotNull(PreviewPolicy.create(url, "hls", false))
+        val public = InetAddress.getByName("8.8.8.8")
+        assertTrue(policy.publicAddresses(listOf(public)))
+        for (address in listOf("127.0.0.1", "10.0.0.1", "169.254.1.1", "::1", "fd00::1", "224.0.0.1")) {
+            assertFalse(address, policy.publicAddresses(listOf(public, InetAddress.getByName(address))))
+        }
+    }
+
     @Test fun proxyMustBeKnownOff() {
         assertTrue(PreviewPolicy.direct { null })
         assertFalse(PreviewPolicy.direct { "socks5://proxy.example" })

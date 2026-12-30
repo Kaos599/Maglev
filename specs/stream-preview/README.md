@@ -51,3 +51,7 @@ StreamPreview.cfg checks a foreground player that closes on stop.
 ## What the model leaves out
 
 Buffering, pausing, resuming and reaching the end all keep one player on screen. The model covers ownership. Kotlin tests check URL and proxy policy separately.
+
+## Redirects
+
+PreviewRedirects.cfg follows one manifest or media request. Check covers the source, direct route and proxy decision. Receive hands a final response to Media3 or holds a redirect. Redirect closes the intermediate response, discards sensitive headers and either stops or sends a fresh target through Check. Invalid locations and loops take the refusal branch. The Kotlin tests cover URL resolution and concrete header values. The model checks the hop limit and response ownership.
