@@ -131,6 +131,27 @@ internal object BoostPolicy {
         }
     }
 
+    /** Only known numeric and boolean fields may leave the engine in the Boost report. */
+    fun diagnostics(state: String, stats: Map<String, Any?>): Map<String, Any> = buildMap {
+        put("state", state)
+        put("blocker", when (state) {
+            IDLE, WAITING, UNAVAILABLE, BOOSTING, MOBILE_FAILING -> "none"
+            else -> state
+        })
+        put("nativeAvailable", stats["ok"] == true)
+        if (stats["ok"] != true) return@buildMap
+        put("connectionAndByteTotalsSince", "process start")
+        for (key in listOf("handle_set", "wanted", "cap_hit", "bind_failed", "mobile_failing")) {
+            (stats[key] as? Boolean)?.let { put(key, it) }
+        }
+        for (key in listOf(
+            "mobile_bps", "mobile_conns", "bind_errno", "used_bytes", "limit_bytes",
+            "mobile_attempts", "mobile_failures", "mobile_connected", "mobile_bytes", "mobile_received_bytes",
+        )) {
+            (stats[key] as? Number)?.let { put(key, it.toLong()) }
+        }
+    }
+
     /** Decimal units, as the limit chips read: 312 MB, 1 GB, 1.5 GB. */
     fun size(bytes: Long): String {
         if (bytes >= 999_500_000L) {
@@ -482,6 +503,23 @@ class BoostController(
                 "hotTempC" to heat.celsius?.takeIf { state == BoostPolicy.HOT },
             )
         }
+    }
+
+    /** Read the last Android decision without triggering network requests or changing Boost policy. */
+    fun diagnostics(): Map<String, Any> = synchronized(lock) {
+        val stats = if (engineUp && NativeCore.loaded) {
+            runCatching { Json.parseObject(NativeCore.nativeBoostStatus()) }.getOrDefault(emptyMap())
+        } else emptyMap()
+        BoostPolicy.diagnostics(state, stats) + mapOf(
+            "enabled" to prefs.enabled,
+            "engineUp" to engineUp,
+            "wifiOrEthernet" to defaultWifi,
+            "requestActive" to (callback != null),
+            "requestFailed" to requestFailed,
+            "cellularAvailable" to (cellNet != null),
+            "cellularUsable" to cellUsable,
+            "controllerBindFailed" to bindFailed,
+        )
     }
 
     /** The notification's sub-text, or null. */

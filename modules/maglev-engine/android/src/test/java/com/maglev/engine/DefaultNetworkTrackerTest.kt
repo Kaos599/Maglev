@@ -55,6 +55,26 @@ class DefaultNetworkTrackerTest {
 
     private val running = BoostInputs(enabled = true, wanted = true, onWifi = true)
 
+    @Test fun boostDiagnosticsDistinguishZeroTrafficFromUnavailableAndNeverCopyRawFields() {
+        val stats = mapOf(
+            "ok" to true, "handle_set" to true, "mobile_attempts" to 4L, "mobile_failures" to 3L,
+            "mobile_connected" to 1L, "mobile_bytes" to 5_000_000_000L, "mobile_received_bytes" to 0L,
+            "message" to "private", "handle" to 1234, "mobile_bps" to "private",
+        )
+        val result = BoostPolicy.diagnostics("boosting", stats)
+        assertEquals("boosting", result["state"])
+        assertEquals("none", result["blocker"])
+        for (key in listOf("handle_set", "mobile_attempts", "mobile_failures", "mobile_connected", "mobile_bytes", "mobile_received_bytes")) {
+            assertEquals(stats[key], result[key])
+        }
+        assertFalse(result.containsKey("handle"))
+        assertFalse(result.toString().contains("private"))
+        val missing = BoostPolicy.diagnostics("vpn", stats + ("ok" to false))
+        assertEquals("vpn", missing["blocker"])
+        assertEquals(false, missing["nativeAvailable"])
+        assertFalse(missing.containsKey("mobile_bytes"))
+    }
+
     @Test fun boostRunsWhenNothingBlocksIt() {
         assertTrue(BoostPolicy.wants(running))
         assertEquals("waiting", BoostPolicy.state(running, handleSet = false, unavailable = false))
