@@ -65,7 +65,8 @@ object BrowserData {
                 if (cookies) {
                     try {
                         WebStorage.getInstance().deleteAllData()
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        if (onCookieFailure != null) throw e
                     }
                 }
                 if (cache) {
@@ -74,9 +75,12 @@ object BrowserData {
                         view.clearFormData()
                     } else {
                         val tmp = WebView(context.applicationContext)
-                        tmp.clearCache(true)
-                        tmp.clearFormData()
-                        tmp.destroy()
+                        try {
+                            tmp.clearCache(true)
+                            tmp.clearFormData()
+                        } finally {
+                            tmp.destroy()
+                        }
                     }
                 }
                 if (cookies) {
@@ -95,9 +99,15 @@ object BrowserData {
                             finish()
                         }
                     }
+                    // The callback says whether anything was removed. An already empty jar also reports false.
+                    // https://developer.android.com/reference/android/webkit/CookieManager
                     cm.removeAllCookies {
                         try {
                             cm.flush()
+                            if (onCookieFailure != null && cm.hasCookies()) {
+                                finish(cookieClearSucceeded = false)
+                                return@removeAllCookies
+                            }
                         } catch (_: Throwable) {
                             finish(cookieClearSucceeded = false)
                             return@removeAllCookies
@@ -113,7 +123,7 @@ object BrowserData {
                             }
                         } catch (t: Throwable) {
                             WebViewSupport.noteBroken(t)
-                            dropRecords()
+                            if (onCookieFailure != null) finish(cookieClearSucceeded = false) else dropRecords()
                         }
                     }
                 } else {
@@ -123,6 +133,10 @@ object BrowserData {
                 finish(cookieClearSucceeded = false)
             }
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) run.run() else Handler(Looper.getMainLooper()).post(run)
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            run.run()
+        } else if (!Handler(Looper.getMainLooper()).post(run)) {
+            onCookieFailure?.invoke() ?: done()
+        }
     }
 }

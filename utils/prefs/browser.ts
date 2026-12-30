@@ -97,8 +97,8 @@ export interface BrowserPrefs {
   /** Page text size in percent. Always one of the values `normalizeTextZoom` returns. */
   browserTextZoom: number;
   /**
-   * Private browsing: no history written or suggested, tabs kept in memory only, and cookies of the sites visited
-   * wiped when the browser is left (utils/browser/privateSession.ts). UI only; never reaches the engine.
+   * Private tabs stay in memory and skip history and suggestions. Android isolates their WebView profile
+   * or clears the shared jar when the final private view closes.
    */
   privateBrowsing: boolean;
   /**
