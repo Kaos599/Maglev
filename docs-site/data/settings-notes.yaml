@@ -603,8 +603,7 @@ search-adult-in-all:
     them under the Adult chip only.
   default: Off
 search-category:
-  summary: Filters the On and Off lists to the sources for one kind of content,
-    such as Movies or TV.
+  summary: Tap the filter beside Find a source to narrow On, Off and Risky by category. Sources awaiting a quick check stay visible.
   default: All
 search-clear-checks:
   summary: Forgets the robot-check passes saved for each site, so you are asked
@@ -617,10 +616,12 @@ search-jackett:
     so you can search the trackers it supports, private ones included.
 search-lists:
   summary: Group sources for a search. Choose a list in Sort and filter. Only sources that are on can answer.
+search-manage:
+  summary: Opens Web sources, Connect Jackett or Prowlarr, Source lists and Search options.
 search-options:
   summary: Show or hide settings for adult sources, warnings, search and result names.
 search-web:
-  summary: Add a public file directory or a site search URL. Test the page and turn it on when you want to use it.
+  summary: Add a public directory, file search or website shortcut. Import JSON lets you review a local list before saving it. Each new source starts off.
 search-name-lines:
   summary: How many lines a long result name can use in Search; Full name shows
     all of it.

@@ -18,10 +18,10 @@ const check = (name, ok) => {
   check('a general source shows under every filter', providerCovers({ categories: ['all'] }, 'games'));
 
   const sp = read('app/settings/search-providers.tsx');
-  check('settings: category chips as a radio group', /accessibilityRole="radiogroup" accessibilityLabel="Show sources for"/.test(sp) && /role="radio"/.test(sp));
+  check('settings: category sheet as a radio group', /accessibilityRole="radiogroup" accessibilityLabel="Show sources for"/.test(sp) && sp.includes('<ListRow key={c} title={CATEGORY_LABEL[c]} selected={category === c}') && sp.includes('setCategory(c); setFilterOpen(false)'));
   check('settings: On and Off lists are filtered', /shownOn\.map/.test(sp) && /shownOff\.map/.test(sp));
   check('settings: needs-a-check list is not filtered', /checkList\.map/.test(sp) && !/checkList[^\n]*providerCovers/.test(sp));
-  check('settings: adult chip only when adult sources are shown', /c !== 'adult' \|\| prefs\.adult/.test(sp));
+  check('settings: adult filter only when adult sources are shown', /c !== 'adult' \|\| prefs\.adult/.test(sp));
 
   const st = read('app/(tabs)/settings.tsx');
   check('App group order is About, Updates, Stats (0.26)', /appRows[^=]*=\s*\[\s*\{[^}]*title: 'About'[\s\S]*?title: 'Updates'/.test(st));

@@ -54,7 +54,12 @@ name: settings-screens
     file: subflows/open-settings-row.yaml
     env:
       ROW: "Search sources"
-- tapOn: "Search options"
+- tapOn: "Manage sources"
+- scrollUntilVisible:
+    element: "Search options.*"
+    direction: DOWN
+    timeout: 20000
+- tapOn: "Search options.*"
 - scrollUntilVisible:
     element: "Show adult sources"
     direction: DOWN

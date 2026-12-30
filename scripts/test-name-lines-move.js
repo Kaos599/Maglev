@@ -45,7 +45,7 @@ check('options: full name is 0', /value: 0, label: 'Full name'/.test(sp));
 // ---- placement: Results comes right after How search behaves, and before Show sources for
 const howAt = sp.indexOf('<SectionHeader title="How search behaves" />');
 const resultsAt = sp.indexOf('<SectionHeader title="Results" />');
-const nextAt = sp.indexOf('<SectionHeader title="Show sources for" />');
+const nextAt = sp.indexOf('<Sheet title="Show sources for"');
 check('Results follows How search behaves', howAt !== -1 && resultsAt > howAt);
 check('Results comes before Show sources for', resultsAt !== -1 && nextAt > resultsAt);
 

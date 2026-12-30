@@ -19,7 +19,7 @@ The draft accepts one HTML page up to 1 MiB and examines at most 5,000 links. It
 
 ## Import web sources
 
-In **Settings → Search sources → Web sources**, choose **Import JSON** and select a local UTF-8 file up to 32 KB. Check the full addresses and what each site receives. Cancel leaves saved sources unchanged. Confirming adds the entire list with each switch off. Turn on only the sites you trust.
+In **Settings → Search sources → Manage sources → Web sources**, choose **Import JSON** and select a local UTF-8 file up to 32 KB. Check the full addresses and what each site receives. Cancel leaves saved sources unchanged. Confirming adds the entire list with each switch off. Turn on only the sites you trust.
 
 ```json
 {
@@ -40,7 +40,7 @@ The [Expo file handle](https://docs.expo.dev/versions/latest/sdk/filesystem/#fil
 
 | Current friction | Local experiment | Further decision |
 |---|---|---|
-| Long On and Off lists ahead of the indexer action | Add web sources at the top. Search names, choose On, Off or Risky, then narrow by category. Eight entries mount per page after filtering | Put custom and built-in sources in the same searchable manager as the collection grows |
+| Long On and Off lists ahead of the indexer action | Manage sources groups setup and search options. Filter beside Find a source narrows the list by category. On, Off and Risky show totals above their rows. Eight entries mount per page after filtering | Put custom and built-in sources in the same searchable manager as the collection grows |
 | Repeatedly toggling sources | Choose a source list and category in Sort and filter. Edit lists in Search sources. Intersect list members with enabled, available and permitted sources | Offer recent lists and per-list ordering only if useful |
 | Torrent terminology on mixed results | Search files and torrents. Result filters include Files, Torrents, Videos and With page. Videos can be files or torrents. With page includes rows with a source page | Offer standalone Pages only when a provider can return them |
 | Different kinds of result compete for attention | Results use FlashList. Rows show file or torrent, source, media icon and size. Only torrents show peer counts. Tap the current sort beside Watch to reorder | Consider showing host names when source names conflict |
