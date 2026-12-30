@@ -1,0 +1,5 @@
+app/(tabs)/search.tsx
+components/search/WebSources.tsx
+components/search/extra.ts
+utils/prefs/webSources.ts
+utils/search/web.ts

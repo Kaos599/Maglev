@@ -29,10 +29,11 @@ async function liveDeps(): Promise<CycleDeps> {
    * "Trusted uploaders only" drops the same uploads here as in Search.
    */
   async function searchOnce(query: string, category: Watch['category'], prefs: SearchPrefs, loadKey: typeof getTorznabApiKey) {
+    if (category === 'adult') throw new Error('Adult searches cannot run in the background.');
     const providers = providerMap(prefs);
     const extraProviders = await loadExtraProviders(prefs.torznab, loadKey);
     const ac = new AbortController();
-    const update = await searchAll(query, category === 'adult' ? 'all' : category, {
+    const update = await searchAll(query, category, {
       ...prefs,
       adult: false,
       enabled: prefs.enabled.filter((id) => !providers.get(id)?.nsfw),

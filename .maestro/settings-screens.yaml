@@ -54,7 +54,10 @@ name: settings-screens
     file: subflows/open-settings-row.yaml
     env:
       ROW: "Search sources"
-- assertVisible: "Show adult sources"
+- tapOn: "Search options"
+- scrollUntilVisible:
+    element: "Show adult sources"
+    direction: DOWN
 - takeScreenshot: settings-search-sources
 - tapOn: "Go back"
 - runFlow:

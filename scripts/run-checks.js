@@ -260,6 +260,8 @@ test-search-general|search|General torrent providers parse recorded pages.
 test-search-dht|search|DHT and meta providers parse recorded pages.
 test-search-anime|search|Anime providers parse recorded captures.
 test-search-niche|search|Games, books and regional providers parse recorded pages.
+test-search-source-lists|search|Named lists narrow enabled sources without widening an empty selection.
+test-search-web|search|Opt-in directory and site searches, URL validation and direct-file parsing.
 test-search-direct|search|Direct-file results (not torrents).
 test-search-outage|search|A 503 is an outage, not a bot check; failed sources are counted and listed.
 test-sources-books|search|Gutenberg and LibriVox providers.

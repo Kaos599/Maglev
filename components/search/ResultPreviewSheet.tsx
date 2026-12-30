@@ -13,6 +13,7 @@ import { sharingHint, sharingWords } from './sharing';
 
 export interface ResultPreview {
   name: string;
+  fileType: string | null;
   sizeBytes?: number;
   seeders?: number;
   leechers?: number;
@@ -121,11 +122,12 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
   if (result) kept.current = { result, linkKind };
   const { result: shown, linkKind: shownKind } = kept.current;
   const noun = shownKind === 'file' ? 'link' : 'magnet link';
-  const hint = shown ? sharingHint(shown.seeders) : null;
+  const hint = shown && !shown.fileType ? sharingHint(shown.seeders) : null;
   const lines: [string, string][] = shown
     ? [
+        ['Type', shown.fileType ?? 'Torrent'],
         ['Size', shown.sizeBytes ? formatBytes(shown.sizeBytes) : 'Unknown'],
-        ['People', sharingWords(shown.seeders, shown.leechers)],
+        ...(!shown.fileType ? [['People', sharingWords(shown.seeders, shown.leechers)] as [string, string]] : []),
         ['Source', shown.via],
         ['Added', shown.age ? `${shown.age} ago` : 'Unknown'],
       ]

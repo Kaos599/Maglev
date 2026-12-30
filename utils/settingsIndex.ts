@@ -2183,6 +2183,27 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Results",
   ),
   e(
+    "search-lists",
+    "Source lists",
+    "search-providers",
+    "Search sources",
+    ["group sources", "search filters", "edit lists", "new list"],
+  ),
+  e(
+    "search-web",
+    "Web sources",
+    "search-providers",
+    "Search sources",
+    ["file directory", "direct downloads", "ddl", "search url", "website"],
+  ),
+  e(
+    "search-options",
+    "Search options",
+    "search-providers",
+    "Search sources",
+    ["search preferences", "source warnings", "search behavior"],
+  ),
+  e(
     "search-jackett",
     "Connect Jackett or Prowlarr",
     "search-providers",
@@ -2197,7 +2218,7 @@ const ALL_SETTINGS: SettingEntry[] = [
       "own server",
       "tracker",
     ],
-    "Your own indexer",
+    "Manage sources",
   ),
 
   // Speed & queue
