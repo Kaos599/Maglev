@@ -33,7 +33,7 @@ object ReadCookies {
      */
     data class HostCookie(val host: String, val cookie: String, val secure: Boolean = false)
 
-    private class Entry(val links: Map<String, List<HostCookie>>, val at: Long)
+    private class Entry(val routeId: String, val links: Map<String, List<HostCookie>>, val at: Long)
 
     private var nextRead = 0L
     private val byRead = object : LinkedHashMap<Long, Entry>(16, 0.75f, true) {
@@ -45,7 +45,7 @@ object ReadCookies {
      * Returns true when any link had cookies Maglev can send: such a read must not be served from a cache, since the
      * cookies live here and only here.
      */
-    fun noteRead(fields: Map<String, String>, nowMs: Long = System.currentTimeMillis()): Boolean {
+    fun noteRead(fields: Map<String, String>, nowMs: Long = System.currentTimeMillis(), routeId: String = ""): Boolean {
         val links = HashMap<String, List<HostCookie>>()
         for ((link, field) in fields) {
             if (field.isBlank()) continue
@@ -53,16 +53,16 @@ object ReadCookies {
             if (cookies.isNotEmpty()) links[link] = cookies
         }
         if (links.isEmpty()) return false
-        synchronized(byRead) { byRead[nextRead++] = Entry(links, nowMs) }
+        synchronized(byRead) { byRead[nextRead++] = Entry(routeId, links, nowMs) }
         return true
     }
 
     /** The cookies noted for [link] by the newest read that listed it, or none (never read, too old, or Android closed Maglev since). */
-    fun forLink(link: String, nowMs: Long = System.currentTimeMillis()): List<HostCookie> {
+    fun forLink(link: String, nowMs: Long = System.currentTimeMillis(), routeId: String = ""): List<HostCookie> {
         synchronized(byRead) {
             byRead.entries.removeAll { nowMs - it.value.at > TTL_MS }
             // The newest read wins (its key is the highest): a read again of the same page brings the session's fresh cookies.
-            val key = byRead.entries.filter { it.value.links.containsKey(link) }.maxOfOrNull { it.key } ?: return emptyList()
+            val key = byRead.entries.filter { it.value.routeId == routeId && it.value.links.containsKey(link) }.maxOfOrNull { it.key } ?: return emptyList()
             // The lookup (`get`) marks the read as used, so a full map drops a read nobody asked for first.
             return byRead[key]?.links?.get(link) ?: emptyList()
         }
@@ -78,7 +78,13 @@ object ReadCookies {
      * first: Rust takes the longest matching host, and the first entry on a tie, and the link was signed for the
      * session that read it, not for the browser's.
      */
-    fun addTo(opts: MutableMap<String, Any?>, url: String, nowMs: Long = System.currentTimeMillis()) {
+    fun addTo(opts: MutableMap<String, Any?>, url: String) {
+        if (opts["from_read"] != true) return
+        val routeId = VideoSites.currentRouteId() ?: return
+        addTo(opts, url, System.currentTimeMillis(), routeId)
+    }
+
+    internal fun addTo(opts: MutableMap<String, Any?>, url: String, nowMs: Long, routeId: String = "") {
         if (opts["from_read"] != true) return
         val links = ArrayList<String>()
         links += url
@@ -90,7 +96,7 @@ object ReadCookies {
         // Rust keys `Cookies` by host, not by link, so one header serves both links; a site that signs each link for its
         // own value of one cookie name would need per-link cookies in the engine, which no site Maglev reads needs today.
         val secure = HashSet<String>()
-        for (l in links) for (c in forLink(l, nowMs)) {
+        for (l in links) for (c in forLink(l, nowMs, routeId)) {
             ours[c.host] = ours[c.host]?.let { joinCookies(it, c.cookie) } ?: c.cookie
             if (c.secure) secure += c.host
         }

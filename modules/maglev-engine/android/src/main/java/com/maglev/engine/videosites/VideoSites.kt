@@ -76,7 +76,10 @@ object VideoSites {
      * cookies, now in [ReadCookies] (memory only). Such an answer is never cached: a later read served from the cache
      * would hand out links whose cookies are gone, and the site would refuse them.
      */
-    class Answer(val json: String, val signIn: SignInUse, val keepsCookies: Boolean = false, val cachedAt: Long? = null)
+    class Answer(
+        val json: String, val signIn: SignInUse, val keepsCookies: Boolean = false, val cachedAt: Long? = null,
+        internal val routeId: String? = null,
+    )
 
     private const val COMPLETED_PRIVATE_PREFIX = "options-private-completed-"
 
@@ -612,6 +615,7 @@ object VideoSites {
      * the read is killed only when the last holder lets go.
      */
     private class Read(
+        val route: VideoRoute,
         val url: String,
         val processId: String,
         /** The join key (see [joinKey]); empty for a read that is never joined. */
@@ -866,7 +870,8 @@ object VideoSites {
         } else {
             "-"
         }
-        val key = joinKey(clean, mode, queueId, startSource) + (if (memoryOnly) "\u0000private" else "") +
+        val route = routeFor(holder, takeOver)
+        val key = route.key(joinKey(clean, mode, queueId, startSource)) + (if (memoryOnly) "\u0000private" else "") +
             (accountGeneration?.let { "\u0000account-$it" } ?: "") +
             (accountRetrySite?.let { "\u0000retry-$it" } ?: "")
         // Only a post's own link: a video in it is read by its place, once.
@@ -896,19 +901,23 @@ object VideoSites {
                 }
                 // A hold already on a live read (the card's read handed to a job before the job began) is that read's: a
                 // second read would overwrite the holder's entry and leave the first one nobody can cancel.
-                val handed = (takeOver != null && handOverLocked(takeOver, holder)) ||
+                var handed = (takeOver != null && handOverLocked(takeOver, holder)) ||
                     readsByHolder[holder]?.let { !it.finished && !it.killing } == true ||
                     readsByHolder[holder]?.let { !it.killing && (it.answer != null || holder in it.explicitHolders) } == true
                 // A read taken over is joined as it is; otherwise a fresh cache entry answers before any running read.
                 // A read with your account has its own cache (`signin/reads/`), looked in where its source is known.
+                if (handed && readsByHolder[holder]?.route !== route) {
+                    cancel(holder)
+                    handed = false
+                }
                 val completedAnswer = grant?.answer
-                hit = if (completedAnswer != null) {
+                hit = if (completedAnswer != null && completedAnswer.routeId == route.id) {
                     privateReadAt.set(grant.readAt)
-                    Answer(completedAnswer.json, completedAnswer.signIn.copy(explicit = true, postGeneration = grant.postGeneration), completedAnswer.keepsCookies)
+                    Answer(completedAnswer.json, completedAnswer.signIn.copy(explicit = true, postGeneration = grant.postGeneration), completedAnswer.keepsCookies, routeId = route.id)
                 } else if (!handed && !restartWithAccount && !fresh && mode != SIGN_IN_ON) {
                     if (memoryOnly && mode != SIGN_IN_OFF) {
-                        listTicket?.let { listAnswers.find(it, System.currentTimeMillis()) }?.let { privateReadAt.set(it.readAt); it.answer }
-                    } else cachedAnswer(context, clean, mode)
+                        listTicket?.let { listAnswers.find(it, System.currentTimeMillis()) }?.takeIf { it.answer.routeId == route.id }?.let { privateReadAt.set(it.readAt); it.answer }
+                    } else cachedAnswer(context, clean, mode, route)
                 } else null
                 val running = when {
                     handed -> readsByHolder[holder]
@@ -916,7 +925,7 @@ object VideoSites {
                     else -> readsByKey[key]?.takeIf { !it.killing && !it.finished }
                 }
                 if (hit != null) {
-                    read = Read(clean, "maglev-read-cache")
+                    read = Read(route, clean, "maglev-read-cache")
                     starts = false
                 } else if (running != null) {
                     read = running
@@ -931,7 +940,7 @@ object VideoSites {
                         accountGeneration != null && mode == SIGN_IN_ON -> Need.Handoff(accountGeneration)
                         else -> null
                     }
-                    read = Read(clean, id, readKey, if (restartWithAccount) SIGN_IN_ON else mode, queueId, fresh || restartWithAccount,
+                    read = Read(route, clean, id, readKey, if (restartWithAccount) SIGN_IN_ON else mode, queueId, fresh || restartWithAccount,
                         postGeneration = inherited?.postGeneration ?: cardAccountRequests[holder]?.postGeneration ?: SignInGrants.postGeneration(),
                         inheritedAccount = inherited, accountRetrySite = accountRetrySite)
                     if (memoryOnly) read.cache.makePrivate()
@@ -953,6 +962,7 @@ object VideoSites {
         if (hit != null) {
             synchronized(readsLock) { cardAccountRequests.remove(holder) }
             if (!memoryOnly) logReadTime(clean, began, "cache")
+            requireCurrent(route)
             return hit
         }
         try {
@@ -974,6 +984,8 @@ object VideoSites {
                 false
             }
             if (!held) throw VideoSitesException(CANCELLED, "Stopped.")
+            if (read.route !== route) throw routeChanged()
+            requireCurrent(read.route)
             read.error?.let { throw it }
             val answer = read.answer ?: throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
             if (memoryOnly) privateReadAt.set(System.currentTimeMillis())
@@ -986,7 +998,7 @@ object VideoSites {
             }
             listTicket?.let { listAnswers.keep(it, answer, System.currentTimeMillis()) }
             if (answer.signIn.used && (explicitGeneration != null || (memoryOnly && mode == SIGN_IN_ON))) {
-                return Answer(answer.json, answer.signIn.copy(explicit = explicitGeneration != null, postGeneration = read.postGeneration), answer.keepsCookies, answer.cachedAt)
+                return Answer(answer.json, answer.signIn.copy(explicit = explicitGeneration != null, postGeneration = read.postGeneration), answer.keepsCookies, answer.cachedAt, read.route.id)
             }
             return answer
         } finally {
@@ -1039,7 +1051,33 @@ object VideoSites {
         throw VideoSitesException(NETWORK, "Check your proxy settings and try again.")
     }
 
-    private fun pageProxy(): String? = proxySetup { EngineHost.pageProxy() }
+    private val routes = VideoRoutes { EngineHost.pageProxy() }
+
+    internal fun currentRouteId(): String? = try {
+        routes.current().id
+    } catch (_: java.io.IOException) {
+        null
+    }
+
+    internal fun routeMatches(id: String?) = routes.matches(id)
+
+    private fun routeChanged() = VideoSitesException(NETWORK, "The proxy changed. Try again.")
+
+    private fun routeFor(holder: String, takeOver: String? = null): VideoRoute = try {
+        proxySetup { routes.current() }
+    } catch (e: VideoSitesException) {
+        cancel(holder)
+        synchronized(readsLock) { cancelledEarly.remove(holder) }
+        if (takeOver != null) cancel(takeOver)
+        throw e
+    }
+
+    /** Check at network dispatch and delivery, including reads that waited on another holder. */
+    private fun requireCurrent(route: VideoRoute) {
+        if (proxySetup { routes.current() } !== route) throw routeChanged()
+    }
+
+    private fun pageProxy(): String? = proxySetup { routes.current().address }
 
     /** Records one answer for every remaining holder. */
     private fun run(context: Context, read: Read) {
@@ -1050,13 +1088,14 @@ object VideoSites {
             ensureReadReady(context) { read.killing } // never downloads here: a read must not wait on yt-dlp's download (VideoSitesUpdater does that)
             ReadTiming.mark(id, host, "init", began)
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+            requireCurrent(read.route)
             if (VideoHosts.isSnapchat(read.url) && pageProxy() == null) {
                 val page = snapchatPage(read)
                 if (page != null) {
                     val text = trim(page).toString()
                     if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
                     cacheAnswer(context, read, text)
-                    read.answer = Answer(text, SignInUse(false, SignInSites.siteOf(read.url) ?: "", null, false))
+                    read.answer = Answer(text, SignInUse(false, SignInSites.siteOf(read.url) ?: "", null, false), routeId = read.route.id)
                     return
                 }
             }
@@ -1233,7 +1272,7 @@ object VideoSites {
         if (read.killing || read.accountOut) throw VideoSitesException(CANCELLED, "Stopped.")
         val source = pickSource(context, site)
         if (!read.memoryOnly && !read.fresh) {
-            cachedAccount(context, read.url, source, site)?.let { cached ->
+            cachedAccount(context, read.url, source, site, read.route)?.let { cached ->
                 if (read.killing || read.accountOut) throw VideoSitesException(CANCELLED, "Stopped.")
                 if (SignInGrants.allows(context, site, need)) return cached
                 throw VideoSitesException(SignInCodes.NEEDS_LOGIN, SignInCodes.NEEDS_LOGIN, site)
@@ -1241,7 +1280,7 @@ object VideoSites {
         }
         val answer = withAccountFile(context, read, site, need, source, body)
         if (!read.killing && !read.accountOut && !read.memoryOnly && !answer.keepsCookies) {
-            read.cache.stage { storeAccount(context, read.url, source, site, answer.json) }
+            read.cache.stage { storeAccount(context, read.url, source, site, answer.json, read.route) }
         }
         return answer
     }
@@ -1342,7 +1381,8 @@ object VideoSites {
         // A kill that landed before the process started: don't start it. The kill loop covers the gap after this check.
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         val request = YoutubeDLRequest(read.target ?: read.url)
-        val proxy = pageProxy()
+        requireCurrent(read.route)
+        val proxy = read.route.address
         if (proxy != null) request.addOption("--proxy", proxy.replaceFirst("socks5://", "socks5h://"))
         build(request)
         if (acct != null) request.addOption("--cookies", acct.path)
@@ -1371,11 +1411,12 @@ object VideoSites {
                     // Leaving the page can race the swap lock, engine probe or start callback.
                     if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
                     // The wrapper enables its extractor cache only when given this option.
-                    val dir = if (youtube && acct == null && !read.memoryOnly &&
+                    val dir = if (youtube && acct == null && !read.memoryOnly && proxy == null &&
                         !runCatching { LinkSignIn.heldBack(context) }.getOrDefault(true) && playerCache.acquire()
                     ) playerCacheDir(context) else null
                     try {
                         if (dir != null) request.addOption("--cache-dir", dir.absolutePath)
+                        requireCurrent(read.route)
                         YoutubeDL.execute(request, read.processId, null)
                     } finally {
                         if (dir != null) playerCache.release(dir)
@@ -1389,6 +1430,8 @@ object VideoSites {
             throw VideoSitesException(RESTORE_PENDING, "Restart Maglev to restore the previous video reader. Then open the link again.")
         } catch (e: YoutubeDL.CanceledException) {
             throw VideoSitesException(CANCELLED, "Stopped.")
+        } catch (e: VideoSitesException) {
+            throw e
         } catch (t: Throwable) {
             if (proxy != null && !read.killing && listOf("socks", "proxy", "connection refused", "unreachable", "timed out")
                     .any { t.message.orEmpty().contains(it, ignoreCase = true) }) {
@@ -1413,6 +1456,7 @@ object VideoSites {
         }
         if (logRun) logFirstEngineRun(resp.err, acct)
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+        requireCurrent(read.route)
         return finish(resp, acct)
     }
 
@@ -1459,6 +1503,7 @@ object VideoSites {
      * to the video read, so All is offered. The photo answer is cached like any read.
      */
     private fun photosOr(context: Context, read: Read, signedIn: Boolean, ytdlp: () -> Answer): Answer {
+        requireCurrent(read.route)
         if (pageProxy() != null) return ytdlp()
         val site = PhotoReader.siteOf(read.url) ?: return ytdlp()
         // An explicit gallery is a public photo page. Do not request Reddit's account-only JSON.
@@ -1469,7 +1514,7 @@ object VideoSites {
             if (photos == null && read.photoStop.refused) throw VideoSitesException(BLOCKS_READER, BLOCKS_READER_MESSAGE)
             val text = photos?.toString() ?: throw VideoSitesException(NO_VIDEO, "Couldn't read this gallery.")
             cacheAnswer(context, read, text)
-            return Answer(text, SignInUse(false, "", null, false))
+            return Answer(text, SignInUse(false, "", null, false), routeId = read.route.id)
         }
         // Tumblr can turn an account away from a post whose photos its public page still shows, so those are looked for too.
         val answer = try {
@@ -1484,7 +1529,7 @@ object VideoSites {
             if (photos == null) throw if (read.photoStop.refused) refusedPhotos(site, e, signedIn) else e
             val text = photos.toString()
             cacheAnswer(context, read, text)
-            return Answer(text, SignInUse(false, SignInSites.siteOf(read.url) ?: "", null, false))
+            return Answer(text, SignInUse(false, SignInSites.siteOf(read.url) ?: "", null, false), routeId = read.route.id)
         }
         // A video picked by its place is that video alone.
         if (!PhotoReader.mixes(read.url) || VideoHosts.photoPosition(read.url) != null) return answer
@@ -1497,7 +1542,7 @@ object VideoSites {
         }
         val text = PhotoReader.mixInto(JSONObject(answer.json), photos).toString()
         if (!answer.signIn.used && !answer.keepsCookies) cacheAnswer(context, read, text)
-        return Answer(text, answer.signIn, answer.keepsCookies, answer.cachedAt)
+        return Answer(text, answer.signIn, answer.keepsCookies, answer.cachedAt, read.route.id)
     }
 
     /**
@@ -1570,15 +1615,15 @@ object VideoSites {
         if (acct != null) trimmed.put(READ_WITH_ACCOUNT, true)
         // Some sites (TikTok) only serve a link with the cookies its page set: the downloader gets them from here. Only a
         // read that is answered takes one of the kept reads, so failed reads never push out a good read's cookies.
-        val keepsCookies = ReadCookies.noteRead(cookies)
+        val keepsCookies = ReadCookies.noteRead(cookies, routeId = read.route.id)
         if (acct == null && !read.memoryOnly && !keepsCookies && !read.killing && !raw.has("entries") && VideoHosts.youTubeId(read.url) == null) {
-            read.publishCaptions = captionLinks.stage(read.url, raw)
+            if (read.route.address == null) read.publishCaptions = captionLinks.stage(read.url, raw)
         }
         val text = trimmed.toString()
         // A tweet's answer is cached by photosOr once its photos are looked for: caching it now would hand a video-only answer to a second reader meanwhile.
         // An answer whose links need the read's cookies is never cached (see [Answer]).
         if (acct == null && !holdsForPhotos(read.url)) cacheAnswer(context, read, text, keepsCookies, raw)
-        return Answer(text, use, keepsCookies)
+        return Answer(text, use, keepsCookies, routeId = read.route.id)
     }
 
     /** `signIn` for an answer: unused, or used with the source and YouTube's stale flag (recorded here too). */
@@ -1617,13 +1662,13 @@ object VideoSites {
     private val privateReadAt = ThreadLocal<Long>()
 
     /** Called under readsLock. A handoff keeps the original expiry, even across a second visit to Options. */
-    private fun cachedAnswer(context: Context, url: String, mode: String): Answer? {
+    private fun cachedAnswer(context: Context, url: String, mode: String, route: VideoRoute): Answer? {
         val entry = if (mode == SIGN_IN_OFF) {
             val now = System.currentTimeMillis()
             offAnswers.entries.removeAll { now - it.value.at !in 0 until FRESH_MS }
-            (offAnswers[url] ?: return null).also { privateReadAt.set(it.at) }
-        } else cachedEntry(context, url) ?: return null
-        return Answer(entry.json, SignInUse(false, SignInSites.siteOf(url) ?: "", null, false), cachedAt = entry.at)
+            (offAnswers[route.key(url)] ?: return null).also { privateReadAt.set(it.at) }
+        } else cachedEntry(context, url, route) ?: return null
+        return Answer(entry.json, SignInUse(false, SignInSites.siteOf(url) ?: "", null, false), cachedAt = entry.at, routeId = route.id)
     }
 
     /**
@@ -1759,14 +1804,14 @@ object VideoSites {
         return d.joinToString("") { "%02x".format(it) }.take(32) + ".json"
     }
 
-    private fun cacheFile(context: Context, url: String): java.io.File = java.io.File(cacheDir(context), digest(url))
+    private fun cacheFile(context: Context, url: String, route: VideoRoute): java.io.File = java.io.File(cacheDir(context), digest(route.key(url)))
 
     /**
      * A read with your account is cached apart, in `signin/reads/`, keyed on what was actually used (`url`, the source):
      * `files/video-reads/` holds only reads without it, and never what an account's page showed.
      */
-    private fun accountCacheFile(context: Context, url: String, source: SignInSource): java.io.File =
-        java.io.File(SignInFiles.readsDir(context), digest(url + "\u0000" + source.wire))
+    private fun accountCacheFile(context: Context, url: String, source: SignInSource, route: VideoRoute): java.io.File =
+        java.io.File(SignInFiles.readsDir(context), digest(route.key(url + "\u0000" + source.wire)))
 
     private val playerCache = PlayerCache()
     private fun playerCacheDir(context: Context) = java.io.File(context.cacheDir, "youtube-player")
@@ -1775,28 +1820,33 @@ object VideoSites {
     private val accountReads = VideoReadCache()
 
     /** The cached read of [url] when it is less than [FRESH_MS] old, else null. Also sweeps entries over 30 minutes old. */
-    fun cached(context: Context, url: String): String? = cachedEntry(context, url)?.json
+    fun cached(context: Context, url: String): String? = try {
+        val route = routes.current()
+        cachedEntry(context, url, route)?.json?.takeIf { routes.current() === route }
+    } catch (_: java.io.IOException) {
+        null
+    }
 
-    private fun cachedEntry(context: Context, url: String): CachedRead? = try {
+    private fun cachedEntry(context: Context, url: String, route: VideoRoute): CachedRead? = try {
         val now = System.currentTimeMillis()
         publicReads.sweep(cacheDir(context), now)
-        val f = cacheFile(context, url)
+        val f = cacheFile(context, url, route)
         if (f.isFile) CachedRead.from(JSONObject(f.readText()), url, now) else null
     } catch (t: Throwable) {
         null
     }
 
     /** The cached read of [url] made with your account from [source], when it is less than [FRESH_MS] old. */
-    private fun cachedAccount(context: Context, url: String, source: SignInSource, site: String): Answer? = try {
+    private fun cachedAccount(context: Context, url: String, source: SignInSource, site: String, route: VideoRoute): Answer? = try {
         val now = System.currentTimeMillis()
         accountReads.sweep(SignInFiles.readsDir(context), now)
-        val f = accountCacheFile(context, url, source)
+        val f = accountCacheFile(context, url, source, route)
         if (!f.isFile) {
             null
         } else {
             val o = JSONObject(f.readText())
             CachedRead.from(o, url, now)?.let {
-                Answer(it.json, SignInUse(true, o.optString("site").ifEmpty { site }, source.wire, false), cachedAt = it.at)
+                Answer(it.json, SignInUse(true, o.optString("site").ifEmpty { site }, source.wire, false), cachedAt = it.at, routeId = route.id)
             }
         }
     } catch (t: Throwable) {
@@ -1812,7 +1862,8 @@ object VideoSites {
             null
         }
         val files = try {
-            listOf(cacheFile(context, url)) + SignInSource.values().map { accountCacheFile(context, url, it) }
+            val route = routes.current()
+            listOf(cacheFile(context, url, route)) + SignInSource.values().map { accountCacheFile(context, url, it, route) }
         } catch (t: Throwable) {
             emptyList()
         }
@@ -1849,32 +1900,32 @@ object VideoSites {
         if (read.memoryOnly && read.mode != SIGN_IN_OFF) return
         if (read.mode == SIGN_IN_OFF) {
             synchronized(readsLock) {
-                if (keepsCookies) offAnswers.remove(read.url)
-                else offAnswers[read.url] = CachedRead(text, System.currentTimeMillis())
+                if (keepsCookies) offAnswers.remove(read.route.key(read.url))
+                else offAnswers[read.route.key(read.url)] = CachedRead(text, System.currentTimeMillis())
             }
         } else {
             val at = ReadTiming.now()
             val tracks = if (raw == null || keepsCookies || raw.has("entries")) emptyMap()
                 else VideoHosts.youTubeId(read.url)?.let { RecentCaptions.tracksOf(raw, it) }.orEmpty()
             read.cache.stage {
-                if (!keepsCookies) store(context, read.url, text)
-                if (tracks.isNotEmpty()) recentCaptions.keep(read.url, at, tracks)
+                if (!keepsCookies) store(context, read.url, text, read.route)
+                if (read.route.address == null && tracks.isNotEmpty()) recentCaptions.keep(read.url, at, tracks)
             }
         }
     }
 
-    private fun store(context: Context, url: String, json: String) {
+    private fun store(context: Context, url: String, json: String, route: VideoRoute) {
         try {
-            publicReads.write(cacheFile(context, url), JSONObject().put("url", url).put("readAt", System.currentTimeMillis()).put("json", json).toString())
+            publicReads.write(cacheFile(context, url, route), JSONObject().put("url", url).put("readAt", System.currentTimeMillis()).put("json", json).toString())
         } catch (t: Throwable) {
             // A cache miss only costs a second read.
         }
     }
 
-    private fun storeAccount(context: Context, url: String, source: SignInSource, site: String, json: String) {
+    private fun storeAccount(context: Context, url: String, source: SignInSource, site: String, json: String, route: VideoRoute) {
         try {
             accountReads.write(
-                accountCacheFile(context, url, source),
+                accountCacheFile(context, url, source, route),
                 JSONObject().put("url", url).put("readAt", System.currentTimeMillis()).put("site", site).put("json", json).toString(),
             )
         } catch (t: Throwable) {
@@ -2434,16 +2485,19 @@ object VideoSites {
         val ticket = first == 1 && queueId == null && holder.startsWith("playlist-share-")
         val mode = if (privateRead && requestedMode == SIGN_IN_AUTO) SIGN_IN_OFF else requestedMode
         val share = ticket && !privateRead && mode == SIGN_IN_AUTO
-        val read = Read(clean, "maglev-read-${readSeq.incrementAndGet()}", "", mode, queueId, fresh = true)
+        val read = Read(routeFor(holder), clean, "maglev-read-${readSeq.incrementAndGet()}", "", mode, queueId, fresh = true)
         if (privateRead) read.cache.makePrivate()
         synchronized(readsLock) {
             claimLocked(holder)
             val cached = sharedPlaylist
             if (ticket && cached?.holder == holder) {
                 sharedPlaylist = null
-                if (share && cached.url == clean &&
+                if (share && cached.url == clean && cached.answer.routeId == read.route.id &&
                     android.os.SystemClock.elapsedRealtime() - cached.at in 0 until PLAYLIST_HANDOFF_MS
-                ) return cached.answer
+                ) {
+                    requireCurrent(read.route)
+                    return cached.answer
+                }
             }
             read.holders += holder
             readsByHolder[holder] = read
@@ -2476,7 +2530,7 @@ object VideoSites {
                             throw VideoSitesException(PLAYLIST_EMPTY, "It's empty, or every video in it is private or removed.")
                         }
                         val choice = if (read.mode == SIGN_IN_ON && use.used) use.copy(postGeneration = read.postGeneration) else use
-                        Answer(out.toString(), choice)
+                        Answer(out.toString(), choice, routeId = read.route.id)
                     },
                 )
             }
@@ -2484,7 +2538,7 @@ object VideoSites {
                 context, read,
                 plain = { once(null) },
                 account = { site, need -> viaAccountUncached(context, read, site, need) { acct -> once(acct) } },
-            )
+            ).also { requireCurrent(read.route) }
         } finally {
             synchronized(readsLock) {
                 read.finished = true
@@ -2682,7 +2736,7 @@ object VideoSites {
         }
         val requestedMode = modeOf(signIn)
         val mode = if (requestedMode == SIGN_IN_ON) SIGN_IN_AUTO else requestedMode
-        val read = Read(clean, "maglev-read-${readSeq.incrementAndGet()}", "", mode, null, fresh = true)
+        val read = Read(routeFor(holder), clean, "maglev-read-${readSeq.incrementAndGet()}", "", mode, null, fresh = true)
         synchronized(readsLock) {
             claimLocked(holder)
             read.holders += holder

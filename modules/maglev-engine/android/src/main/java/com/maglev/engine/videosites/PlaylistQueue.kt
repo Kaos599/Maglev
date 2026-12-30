@@ -1497,7 +1497,7 @@ object PlaylistQueue {
         knownId: String? = null,
         isTorrent: Boolean = false,
         snap: Map<String, Any?>? = null,
-        add: (JSONObject) -> Map<String, Any?>,
+        add: (JSONObject) -> Map<String, Any?>?,
     ): Boolean? = commitWithStore(
         store = VideoWork.store,
         dir = VideoWork.dirOf(c),
@@ -1525,14 +1525,15 @@ object PlaylistQueue {
         isTorrent: Boolean = false,
         snap: Map<String, Any?>? = null,
         isHeld: (String) -> Boolean,
-        add: (JSONObject) -> Map<String, Any?>,
+        add: (JSONObject) -> Map<String, Any?>?,
     ): Boolean? = synchronized(lock) {
         val fresh = store.load(dir, qid) ?: return@synchronized null
         if (fresh.optString("state") != "running") return@synchronized null
+        // A null add leaves the entry at adding for the next pass, including a route change during cover fetch.
         // Stop Maglev, tapped while this entry was read: the entry stays at `adding` and is looked up, then added,
         // when you resume the queue.
         if (isHeld(qid)) return@synchronized null
-        val res = add(fresh)
+        val res = add(fresh) ?: return@synchronized null
         val x = entries(fresh).firstOrNull { it.optString("id") == eid } ?: return@synchronized null
         val batch = fresh.optBoolean("batch")
         val full = settle(
@@ -1787,7 +1788,7 @@ object PlaylistQueue {
     private class Ahead(
         val queue: String, val run: String, val entry: String, val url: String, val holder: String,
         val answer: Future<Result<VideoSites.Answer>>, val timeout: AtomicBoolean,
-        val generation: Long, val consent: String,
+        val generation: Long, val consent: String, val routeId: String,
     )
 
     private val reader = Executors.newSingleThreadExecutor { r -> Thread(r, "maglev-next-video").apply { isDaemon = true } }
@@ -1820,6 +1821,7 @@ object PlaylistQueue {
         val eid = next.getString("id")
         val mode = q.optString("signIn", VideoSites.SIGN_IN_AUTO)
         val site = next.optString("accountRetrySite").ifEmpty { null }
+        val routeId = VideoSites.currentRouteId() ?: return
         val token = VideoSites.newHolder()
         val timeout = AtomicBoolean()
         synchronized(addLock) {
@@ -1838,7 +1840,7 @@ object PlaylistQueue {
                     VideoJobs.readSlots.release(token)
                 }
             }
-            ahead = Ahead(qid, run, eid, url, token, result, timeout, generation, consent)
+            ahead = Ahead(qid, run, eid, url, token, result, timeout, generation, consent, routeId)
         }
     }
 
@@ -1885,7 +1887,7 @@ object PlaylistQueue {
         // the page is read afresh (not from the read cache), so adding the list again gets that video back.
         val failedCopy = !isPhoto(q, e) && Json.list(iterSnap["downloads"]).any { d -> d["state"] == "error" && VideoWork.pageLinkMatches(d["page_url"] as? String, url) }
         val pending = ahead?.takeIf { it.queue == qid && it.run == q.optString("cleanupRun") && it.entry == eid &&
-            it.url == url && !failedCopy && it.generation == SignInFiles.readCacheGeneration() && it.consent == SignInGrants.postGeneration() }
+            it.url == url && !failedCopy && VideoSites.routeMatches(it.routeId) && it.generation == SignInFiles.readCacheGeneration() && it.consent == SignInGrants.postGeneration() }
         var budget = 0
         if (pending == null) {
             if (ahead != null) discardAhead()
@@ -1917,6 +1919,7 @@ object PlaylistQueue {
             // A photo reads its post without the place, so the read cache answers every photo of one post after the first.
             val readUrl = if (isPhoto(q, e)) VideoHosts.postLink(url) else url
             pending?.answer?.get()?.getOrThrow()?.also { answer ->
+                if (!VideoSites.routeMatches(answer.routeId)) return
                 // Consent can end while the queue is still adding the previous entry. Leave this
                 // entry at reading and repeat under the current policy if its account is gone.
                 if (answer.signIn.used && (pending.generation != SignInFiles.readCacheGeneration() ||
@@ -1924,6 +1927,7 @@ object PlaylistQueue {
             } ?: VideoSites.read(c, readUrl, holder, failedCopy, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid,
                 privateRead = q.optBoolean("noSite"), accountRetrySite = e.optString("accountRetrySite").ifEmpty { null })
         } catch (x: VideoSites.VideoSitesException) {
+            if (pending != null && !VideoSites.routeMatches(pending.routeId)) return
             // The probe sends a link that names a file here only when that file is JSON or a script ([ReaderSites.afterCheck]).
             // Before the page was really read, that isn't saved as the media: the entry fails and Try again asks once more.
             val unread = file && (timedOut.get() || ReaderSites.notRead(x.code))
@@ -1970,7 +1974,7 @@ object PlaylistQueue {
                 return
             }
         }
-        if (isPhoto(q, e)) { addPhoto(c, q, e, info, hidden, account); return }
+        if (isPhoto(q, e)) { addPhoto(c, q, e, info, hidden, account, read.routeId); return }
         // A song (a JioSaavn album's entries) has no picture to pick a height for: it saves as Audio whatever the chip says,
         // as the Quick card does for a sound-only read.
         val postVideo = if (!batch && e.optString("kind") == "video") PostMediaAdmission(url, eid) else null
@@ -2039,6 +2043,7 @@ object PlaylistQueue {
                 }
                 // The hold is read from the copy loaded under the lock, so a Start all that landed meanwhile is seen.
                 val add = extra + mediaAddOptions(fresh)
+                if (!VideoSites.routeMatches(read.routeId)) return@commit null
                 val res: Map<String, Any?> = if (audio != null) {
                     AudioAdd.add(info, audio, url, folder, cover, tag, add + trackExtra(q, info, e), noSite = hidden, account = account)
                 } else {
@@ -2296,7 +2301,7 @@ object PlaylistQueue {
      * added as a plain file that keeps the entry's link as its page, with the selection mark for refresh. The same
      * steps as a video entry: "adding" on disk first, then the add under the lock Stop takes, only while the queue runs.
      */
-    private fun addPhoto(c: Context, q: JSONObject, e: JSONObject, info: VideoSiteInfo.Info?, hidden: Boolean, account: Boolean) {
+    private fun addPhoto(c: Context, q: JSONObject, e: JSONObject, info: VideoSiteInfo.Info?, hidden: Boolean, account: Boolean, routeId: String?) {
         val qid = q.getString("id")
         val eid = e.getString("id")
         val url = e.getString("url")
@@ -2323,6 +2328,7 @@ object PlaylistQueue {
             // Held by Stop Maglev, as in `commit`.
             if (EngineHost.videoAddHeld(c, qid)) return
             val folder = q.optString("folder").ifEmpty { null }
+            if (!VideoSites.routeMatches(routeId)) return
             val res = EngineHost.addDownload(photo.url, VideoSiteInfo.photoAddOptions(photo, url, name, folder, noSite = hidden, account = account) + ("origin" to BatchRules.mark(qid, eid)) + playlistExtra(q, e) + mediaAddOptions(fresh))
             val x = entries(fresh).first { it.optString("id") == eid }
             when {

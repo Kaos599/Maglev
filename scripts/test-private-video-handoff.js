@@ -240,7 +240,7 @@ const checks = {
     const card = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt');
     assert(queue.includes('privateRead = q.optBoolean("noSite")'));
     assert(sites.includes('Need.Grant(read.queueId, grantOnly = read.memoryOnly)'));
-    assert(/if \(memoryOnly && mode != SIGN_IN_OFF\) \{\s*listTicket\?\.let \{ listAnswers\.find\([\s\S]{0,140}\} else cachedAnswer\(context, clean, mode\)/.test(sites));
+    assert(/if \(memoryOnly && mode != SIGN_IN_OFF\) \{\s*listTicket\?\.let \{ listAnswers\.find\([\s\S]{0,200}\} else cachedAnswer\(context, clean, mode, route\)/.test(sites));
     assert(card.includes('SignInGrants.postGeneration()') && card.includes('postGeneration = generation'));
     assert(jobs.includes('privateJobPost(j, post)') && jobs.includes('postReadSite = answer.signIn.site'));
     const submit = card.slice(card.indexOf('private fun downloadItems('), card.indexOf('fun moreOptions('));
@@ -274,7 +274,7 @@ const checks = {
   },
   'off reads leave no URL on disk or host in timing logs'() {
     assert.equal((sites.match(/\bstore\(context, /g) ?? []).length, 1);
-    assert(/private fun cacheAnswer\([^]+?read.mode == SIGN_IN_OFF[^]+?read\.cache\.stage \{\s+if \(!keepsCookies\) store\(context, read.url, text\)/.test(sites));
+    assert(/private fun cacheAnswer\([^]+?read.mode == SIGN_IN_OFF[^]+?read\.cache\.stage \{\s+if \(!keepsCookies\) store\(context, read.url, text, read\.route\)/.test(sites));
     assert(!sites.includes('val host = VideoHosts.hostOf(read.url)'));
     assert(sites.includes('!read.memoryOnly && !answer.keepsCookies') && sites.includes('!read.memoryOnly && !read.fresh'));
     assert(sites.includes('if (!memoryOnly) logReadTime(clean, began, "cache")'));
