@@ -1281,7 +1281,10 @@ impl Downloads {
             let mut guard = self.inner.lock();
             let inner = &mut *guard;
             for (id, rec) in inner.records.iter_mut() {
-                let live = inner.live.entry(id.clone()).or_default();
+                let live = match inner.live.get_mut(id) {
+                    Some(live) => live,
+                    None => inner.live.entry(id.clone()).or_default(),
+                };
                 any |= account_one(rec, live, elapsed, metered);
             }
         }
