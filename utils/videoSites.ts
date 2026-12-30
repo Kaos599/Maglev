@@ -145,7 +145,9 @@ export function isVideoPageUrl(url: string): boolean {
 export interface VideoSitePart {
   /** Local evidence for a pending tap. The link itself may expire between reads. */
   soundIdentity?: { language: string; rank: number | null; isDescription: boolean };
-  /** Different identified languages share this HLS address at the same height. */
+  /** Reader evidence for matching a picture on the subsequent master playlist probe. */
+  streamPicture?: { codec: string; height: number | null; width: number | null; bandwidth: number | null };
+  /** Different identified languages share this playlist address at the same height. */
   sharedStreamSoundConflict?: true;
   url: string;
   headers: Record<string, string>;
@@ -772,8 +774,8 @@ export function hdrPictureJoins(f: { vcodec?: string | null; dynamic_range?: str
  * since many phones decode the 8-bit kind in hardware and the 10-bit one not at all. As Kotlin `VideoSiteInfo.decodeLevel`.
  */
 export function decodeLevelOf(vcodec: string | null | undefined, support: PlaybackSupport | null | undefined): CodecSupport {
-  if (!support) return 'unknown';
-  const c = (vcodec ?? '').trim().toLowerCase();
+  if (!support || typeof vcodec !== 'string') return 'unknown';
+  const c = vcodec.trim().toLowerCase();
   const parts = c.split('.');
   let key: keyof PlaybackSupport;
   if (parts[0] === 'avc1' || parts[0] === 'avc3' || c === 'h264') key = 'avc';
@@ -804,8 +806,13 @@ function hdrCodecRank(vcodec: string | null | undefined): number {
 }
 
 /** Normalize the reader and playlist language tags for exact comparisons. */
+function languageTag(value: unknown): string {
+  return typeof value === 'string' ? value.trim().toLowerCase().replace(/_/g, '-') : '';
+}
+
+/** Unknown language markers cannot identify a specific sound track. */
 export function normalizedSoundLanguage(value: unknown): string | undefined {
-  const language = typeof value === 'string' ? value.trim().toLowerCase().replace(/_/g, '-') : '';
+  const language = languageTag(value);
   return language && !/^(und|mul|zxx|unknown)(-|$)/.test(language) ? language : undefined;
 }
 
@@ -848,7 +855,7 @@ function part(f: RawFormat): VideoSitePart {
 
 function streamSoundKey(f: RawFormat): string | null {
   const kind = kindOf(f);
-  if (streamKindOf(f) !== 'hls' || kind === 'video') return null;
+  if (!streamKindOf(f) || kind === 'video') return null;
   return JSON.stringify([streamUrlOf(f), kind, kind === 'audio' ? null : num(f.height)]);
 }
 
@@ -870,7 +877,13 @@ function streamSoundConflicts(streams: readonly Cand[]): Set<string> {
 /** The part of a stream format: its playlist, with the headers yt-dlp says the player sends. */
 function streamPart(f: RawFormat, conflicts: ReadonlySet<string>): VideoSitePart {
   const key = streamSoundKey(f);
+  const rate = num(f.tbr);
+  const streamPicture = kindOf(f) === 'single' ? {
+    codec: typeof f.vcodec === 'string' ? f.vcodec.trim().toLowerCase() : '',
+    height: num(f.height), width: num(f.width), bandwidth: rate ? Math.round(rate * 1000) : null,
+  } : undefined;
   return {
+    streamPicture,
     url: streamUrlOf(f) as string,
     headers: { ...(f.http_headers ?? {}) },
     size: null,
@@ -951,7 +964,7 @@ const isDescriptionTrack = (f: RawFormat): boolean => /descri/i.test(f.format_no
 
 /** A sound track's key: its language code (or its rank when it has none), and `#ad` for audio description. */
 function trackKeyOf(c: Cand): string {
-  const lang = (c.fmt.language ?? '').trim().toLowerCase();
+  const lang = languageTag(c.fmt.language);
   const base = lang || (rankOf(c) !== null ? `rank${rankOf(c)}` : 'default');
   return isDescriptionTrack(c.fmt) ? `${base}#ad` : base;
 }
@@ -1192,8 +1205,8 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     ?? referenceAudio.find((c) => isTop(c, topRank));
   const sameSound = (a: Cand, b: Cand): boolean => {
     if (isDescriptionTrack(a.fmt) !== isDescriptionTrack(b.fmt)) return false;
-    const aLang = (a.fmt.language ?? '').trim().toLowerCase();
-    const bLang = (b.fmt.language ?? '').trim().toLowerCase();
+    const aLang = languageTag(a.fmt.language);
+    const bLang = languageTag(b.fmt.language);
     if (aLang || bLang) return !!aLang && aLang === bLang;
     return rankOf(a) === rankOf(b);
   };
@@ -1216,7 +1229,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     const rank = ranked ? rankOf(first) : null;
     audioTracks.push({
       key,
-      language: ranked ? ((first.fmt.language ?? '').trim() || null) : null,
+      language: ranked ? ((first.fmt.language ?? '').trim().replace(/_/g, '-') || null) : null,
       rank,
       isOriginal: rank === 10,
       isDescription: isDescriptionTrack(first.fmt),
@@ -1253,12 +1266,12 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
   // chosen language is kept, so a dubbed single file can't stand in for the original at its height (and the
   // original's can't stand in for a dub you picked).
   const chosenRank = selectedLead ? rankOf(selectedLead) : null;
-  const chosenLang = (selectedLead?.fmt.language ?? '').trim().toLowerCase();
+  const chosenLang = languageTag(selectedLead?.fmt.language);
   const explicit = !!pick.track;
   const targetDescription = selectedLead ? isDescriptionTrack(selectedLead.fmt) : false;
   const matchesSound = (c: Cand): boolean => {
     if (explicit && !selectedLead) return false;
-    const lang = (c.fmt.language ?? '').trim().toLowerCase();
+    const lang = languageTag(c.fmt.language);
     const rank = rankOf(c);
     if (isDescriptionTrack(c.fmt) !== targetDescription) return false;
     if (chosenLang && lang) return lang === chosenLang;
@@ -1268,7 +1281,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     return !explicit || (!!lang && lang === chosenLang);
   };
   const knownMatch = (c: Cand): boolean => {
-    const language = (c.fmt.language ?? '').trim().toLowerCase();
+    const language = languageTag(c.fmt.language);
     return chosenLang ? language === chosenLang : chosenRank !== null && rankOf(c) === chosenRank;
   };
   const singleFiles = all.filter((c) => kindOf(c.fmt) === 'single' && (c.fmt.ext === 'mp4' || c.fmt.ext === 'm4v'));
@@ -1283,6 +1296,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     .slice(0, MAX_QUALITIES);
 
   const options: VideoSiteOption[] = [];
+  const plays = (c: Cand | null): boolean => c !== null && decodeLevelOf(c.fmt.vcodec, support) !== 'none';
   for (const h of ordered) {
     // Only the pictures this phone plays best compete: hardware before software, and no decoder at all only when
     // nothing at this height has one. Among those, H.264 plays everywhere and joins fastest; VP9 and AV1 only win at
@@ -1290,7 +1304,6 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     const here = bestPlaying(videos.filter((c) => shortEdge(c.fmt) === h), support);
     const plain = here.filter((c) => mimeForCodec(c.fmt.vcodec) === 'video/avc');
     const joined = best(plain.length ? plain : here);
-    const plays = (c: Cand | null): boolean => c !== null && decodeLevelOf(c.fmt.vcodec, support) !== 'none';
     // A single file wins its height, unless the phone can't play it and the joined picture there plays.
     const playableSingles = bestPlaying(singles.filter((c) => shortEdge(c.fmt) === h), support);
     const knownSingles = playableSingles.filter(knownMatch);
@@ -1429,8 +1442,11 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     for (const h of heights) {
       const atHeight = pictures.filter((x) => shortEdge(x.fmt) === h);
       const known = atHeight.filter(knownMatch);
-      const c = best(known.length ? known : atHeight);
-      if (!c) continue;
+      // With no separate audio rows the bitrate winner still determines which dub this row represents.
+      const pool = known.length ? known : atHeight;
+      const lead = best(pool);
+      if (!lead) continue;
+      const c = best(bestPlaying(pool.filter(x => sameSound(x, lead)), support)) ?? lead;
       const est = streamSizeOf(c.fmt, duration);
       rows.push({
         id: String(c.fmt.format_id ?? `stream-${c.index}`),
@@ -1443,6 +1459,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
         video: streamPart(c.fmt, conflicts),
         audio: null,
         stream: streamKindOf(c.fmt) as 'hls' | 'dash',
+        ...(plays(c) ? {} : { wontPlay: true }),
       });
     }
     options.unshift(...rows);

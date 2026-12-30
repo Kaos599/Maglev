@@ -27,25 +27,55 @@ object VideoStreams {
     private fun tallest(list: List<Map<String, Any?>>): Map<String, Any?>? =
         list.maxWithOrNull(compareBy<Map<String, Any?>>({ d(it["height"]) }, { d(it["bandwidth"]) }))
 
+    /** A fully specified codec must keep its profile. A generic AV1 row was ranked as 8-bit. */
+    private fun codecMatches(reader: String, probe: String): Boolean {
+        if (reader == probe) return true
+        if ('.' in reader) return false
+        val parts = probe.split('.')
+        return when (reader) {
+            "h264", "avc1", "avc3" -> parts[0] == "avc1" || parts[0] == "avc3" || probe == "h264"
+            "av1", "av01" -> probe == "av1" || (parts[0] == "av01" && (parts.size == 1 || parts.getOrNull(3) == "08"))
+            else -> probe.startsWith(reader + ".")
+        }
+    }
+
+    /** A media playlist has no choices. A master must identify the reader's picture unambiguously. */
+    private fun matchedPicture(variants: List<Map<String, Any?>>, picture: VideoSiteInfo.StreamPicture): Map<String, Any?>? {
+        val only = variants.singleOrNull()
+        if (picture.kind == "hls" && only != null && only["audio"] == "muxed" && only["height"] == null && only["codecs"] == null && d(only["bandwidth"]) == 0.0) return only
+        val matches = variants.filter { v ->
+            if (v["audio"] == "none") return@filter false
+            if (picture.height != null && d(v["height"]) != picture.height.toDouble()) return@filter false
+            if (picture.width != null && v["width"] != null && d(v["width"]) != picture.width.toDouble()) return@filter false
+            if (picture.codec.isEmpty()) return@filter !isAudioOnly(v)
+            (v["codecs"] as? String)?.lowercase()?.split(',')?.any { codecMatches(picture.codec, it.trim()) } == true
+        }
+        return matches.singleOrNull() ?: matches.singleOrNull { d(it["bandwidth"]).toLong() == picture.bandwidth }
+    }
+
     /**
      * The `options.stream` for a probe's answer, or null when no variant or required audio track matches.
-     * Pick the tallest picture at or below [height], or the shortest if all are taller. For [audioOnly],
-     * prefer sound-only variants and pick the highest bandwidth. Mixed groups defer to a verified external default or stop.
-     * Other separate audio takes the first track
-     * in probe order that belongs to the chosen variant. DASH and older HLS probes share all tracks.
+     * Match the reader picture and named audio on [part]. Without a reader picture, use [height] as
+     * a preference. For [audioOnly], prefer sound-only variants and pick the highest bandwidth.
+     * Without a language, mixed groups require a verified default and ordinary groups use probe order.
      */
     internal fun selection(
         probe: Map<String, Any?>,
         height: Int?,
         audioOnly: Boolean,
-        soundConflict: VideoSiteInfo.StreamSoundConflict? = null,
+        part: VideoSiteInfo.Part? = null,
     ): Map<String, Any?>? {
         @Suppress("UNCHECKED_CAST")
         val variants = (probe["variants"] as? List<Map<String, Any?>>).orEmpty()
         if (variants.isEmpty()) return null
+        val picture = part?.streamPicture
         val picked = (if (audioOnly) {
             val sounds = variants.filter { isAudioOnly(it) }
             (if (sounds.isNotEmpty()) sounds else variants).maxByOrNull { d(it["bandwidth"]) }
+        } else if (picture != null) {
+            if (picture.kind != probe["kind"]) return null
+            val eligible = variants.filter { selectionWithSound(probe, it, part) != null }
+            matchedPicture(eligible, picture)
         } else {
             val sized = variants.filter { it["height"] != null }
             if (height == null || sized.isEmpty()) {
@@ -55,19 +85,32 @@ object VideoStreams {
                 if (under.isNotEmpty()) tallest(under) else sized.minByOrNull { d(it["height"]) }
             }
         }) ?: return null
-        val sel = linkedMapOf<String, Any?>("kind" to probe["kind"], "variantId" to picked["id"])
-        if (soundConflict != null && (probe["kind"] != "hls" || picked["audio"] != "separate")) return null
+        if (variants.count { it["id"] == picked["id"] } != 1) return null
+        return selectionWithSound(probe, picked, part)
+    }
+
+    /** Check each picture's audio group before breaking a tie on bitrate. */
+    private fun selectionWithSound(
+        probe: Map<String, Any?>,
+        picked: Map<String, Any?>,
+        part: VideoSiteInfo.Part?,
+    ): Map<String, Any?>? {
+        val soundConflict = part?.streamSoundConflict
+        val variantId = (picked["id"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val sel = linkedMapOf<String, Any?>("kind" to probe["kind"], "variantId" to variantId)
+        if (soundConflict != null && picked["audio"] != "separate") return null
         if (picked["audio"] == "separate") {
             @Suppress("UNCHECKED_CAST")
             val tracks = (probe["audio_tracks"] as? List<Map<String, Any?>>) ?: (probe["audioTracks"] as? List<Map<String, Any?>>).orEmpty()
-            if (soundConflict != null) {
-                val language = soundConflict.selectedLanguage ?: return null
-                val ids = (picked["audio_track_ids"] ?: picked["audioTrackIds"]) as? List<*> ?: return null
-                val scoped = ids.toHashSet()
+            if (soundConflict != null || part?.language != null) {
+                val language = soundConflict?.selectedLanguage ?: part?.language ?: return null
+                val ids = (picked["audio_track_ids"] ?: picked["audioTrackIds"]) as? List<*>
+                if (probe["kind"] == "hls" && ids == null) return null
+                val scoped = ids?.toHashSet()
                 // A default or a track from another variant cannot prove the reader's selected language.
-                val track = tracks.singleOrNull { it["id"] in scoped && VideoSiteInfo.identifiedLanguage(it["lang"]) == language }
+                val track = tracks.singleOrNull { (scoped == null || it["id"] in scoped) && VideoSiteInfo.identifiedLanguage(it["lang"]) == language }
                 val id = (track?.get("id") as? String)?.takeIf { it.isNotBlank() } ?: return null
-                if (ids.count { it == id } != 1 || tracks.count { it["id"] == id } != 1) return null
+                if ((ids != null && ids.count { it == id } != 1) || tracks.count { it["id"] == id } != 1) return null
                 return sel + ("audioId" to id)
             }
             if (probe["kind"] == "hls" && ("mixed_audio" in picked || "mixedAudio" in picked)) {
@@ -96,7 +139,7 @@ object VideoStreams {
      * [extra] goes into the options after them (an MP3's format, bitrate, title, artist and cover).
      */
     fun add(info: VideoSiteInfo.Info, option: VideoSiteInfo.Option, pageUrl: String, folder: String?, extra: Map<String, Any?> = emptyMap(), batch: String? = null, format: String? = null, noSite: Boolean = false, account: Boolean = false): Map<String, Any?> =
-        addStream(VideoSiteInfo.addOptions(info, option, pageUrl, folder, batch, format, noSite = noSite, account = account) + extra, option.video.url, option.height, option.audioOnly, option.video.streamSoundConflict)
+        addStream(VideoSiteInfo.addOptions(info, option, pageUrl, folder, batch, format, noSite = noSite, account = account) + extra, option.video.url, option.height, option.audioOnly, option.video)
 
     /**
      * The same for a playlist at [streamUrl] with the finished [opts]: the Audio plan's stream source comes in here, since
@@ -107,7 +150,7 @@ object VideoStreams {
         streamUrl: String,
         height: Int?,
         audioOnly: Boolean,
-        soundConflict: VideoSiteInfo.StreamSoundConflict? = null,
+        part: VideoSiteInfo.Part? = null,
     ): Map<String, Any?> {
         val probe = EngineHost.probeStream(streamUrl, mapOf("headers" to opts["headers"]), PROBE_MS)
         // The background job and the queue word a failure by its read code, so a locked or unreadable playlist takes the
@@ -119,7 +162,7 @@ object VideoStreams {
                 else -> probe
             }
         }
-        val stream = selection(probe, height, audioOnly, soundConflict)
+        val stream = selection(probe, height, audioOnly, part)
             ?: return mapOf("ok" to false, "code" to "SITE_NO_FORMAT", "message" to "Maglev can't save this kind of stream yet.")
         // A sound row is saved as an `.m4a`: the engine copies the sound out of the saved stream (as `startVideoSiteStream` asks).
         val withSound = if (audioOnly) opts + ("extractAudio" to true) else opts
@@ -172,7 +215,7 @@ internal object AudioAdd {
         if (plan != null) {
             val opts = AudioLadder.addOptions(info, plan, pageUrl, folder, coverPath, batch, noSite, account) + extra
             val source = plan.source
-            return if (source.stream != null) VideoStreams.addStream(opts, source.part.url, null, true, source.part.streamSoundConflict)
+            return if (source.stream != null) VideoStreams.addStream(opts, source.part.url, null, true, source.part)
             else EngineHost.addDownload(source.part.url, opts)
         }
         val row = choice.row ?: return mapOf("ok" to false, "code" to "SITE_NO_FORMAT")
@@ -193,7 +236,7 @@ internal object AudioAdd {
         mp3.putAll(AudioLadder.tagOptions(info, coverPath))
         // The caller's options go last, as on the other routes (a playlist's track number is only sent when the read has none).
         mp3.putAll(extra)
-        return if (row.stream != null) VideoStreams.addStream(base + mp3, row.video.url, row.height, true, row.video.streamSoundConflict)
+        return if (row.stream != null) VideoStreams.addStream(base + mp3, row.video.url, row.height, true, row.video)
         else EngineHost.addDownload(row.video.url, base + mp3)
     }
 }

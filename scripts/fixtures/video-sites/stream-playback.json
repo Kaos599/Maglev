@@ -1,0 +1,7 @@
+{
+  "formats": [
+    { "format_id": "high", "height": 1080, "vcodec": "av01.0.08M.08", "acodec": "mp4a.40.2", "tbr": 4000, "protocol": "m3u8_native", "url": "https://media.test/high.m3u8" },
+    { "format_id": "fast", "height": 720, "vcodec": "av01.0.05M.08", "acodec": "mp4a.40.2", "tbr": 3000, "protocol": "m3u8_native", "url": "https://media.test/fast.m3u8" },
+    { "format_id": "compatible", "height": 720, "vcodec": "avc1.64001f", "acodec": "mp4a.40.2", "tbr": 1500, "protocol": "m3u8_native", "url": "https://media.test/compatible.m3u8" }
+  ]
+}
