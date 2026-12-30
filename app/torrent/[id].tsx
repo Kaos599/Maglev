@@ -1428,7 +1428,7 @@ export default function TorrentDetailScreen() {
       </View>
 
       <View style={styles.tabs}>
-        <SegmentedControl options={TABS} value={tab} onChange={setTab} accessibilityLabel="Detail section" />
+        <SegmentedControl variant="underline" options={TABS} value={tab} onChange={setTab} accessibilityLabel="Detail section" />
       </View>
       {tab === 'files' && files.length > 1 ? (
         <View style={styles.filterBlock} onLayout={(e) => { filterBlockY.current = e.nativeEvent.layout.y; }}>

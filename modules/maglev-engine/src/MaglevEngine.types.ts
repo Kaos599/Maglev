@@ -2030,8 +2030,8 @@ export interface MaglevEngineApi {
   /** Imports a Netscape cookies.txt (a content URI), replacing any earlier file. Errors are `COOKIES_FILE_*`. */
   signInImportCookies(contentUri: string): Promise<EngineResult<{ sites: string[]; cookies: number; skipped: number }>>;
   signInRemoveCookies(): Promise<EngineResult<{}>>;
-  /** True when private browser views get their own profile (private cookies never reach the normal jar). */
-  browserPrivateIsolation(): Promise<EngineResult<{ profiles: boolean }>>;
+  /** Reports profile support and whether private views have closed and the shared cookie jar is clean. */
+  browserPrivateIsolation(retryCleanup?: boolean): Promise<EngineResult<{ profiles: boolean; ready: boolean }>>;
   /** The yt-dlp version the app downloaded itself, or null while the bundled one is in use. */
   videoSitesVersion(): Promise<string | null>;
   /** The yt-dlp version in use (null while the bundled one is) and when it was last checked (epoch ms, null if never). */

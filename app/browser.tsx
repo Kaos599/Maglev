@@ -46,6 +46,7 @@ import { FilesButton, announceFound, useFoundButtonHeight } from '../components/
 import { PageSlot, TabWebView, type PageSlotName, type TabHandlers } from '../components/browser/TabWebView';
 import { TabPlaceholder } from '../components/browser/TabPlaceholder';
 import { NoWebView } from '../components/browser/NoWebView';
+import { modeChange, PrivateModeDialog, useModePhase } from '../components/browser/PrivateModeDialog';
 import { TabSwitcher } from '../components/browser/TabSwitcher';
 import { GroupStrip } from '../components/browser/GroupStrip';
 import { useGroupActions } from '../components/browser/useGroupActions';
@@ -99,7 +100,7 @@ import { withAsked } from '../components/browser/foundStreams';
 import { playingIds } from '../components/browser/nowPlaying';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
 import { tabStore } from '../utils/browser/tabStore';
-import { beforeSiteChoice, endPrivateSiteChoices, keepHosts, privateSession } from '../utils/browser/privateSession';
+import { beforeSiteChoice, endPrivateSiteChoices, keepHosts } from '../utils/browser/privateSession';
 import { clearNormalSite, clearPrivateSite } from '../utils/browser/privateHosts';
 import { buildMediaMenu, hasMenu, parseMediaHit, type MediaHit } from '../utils/browser/mediaHit';
 import { flushTabs, recordVisit } from '../utils/history';
@@ -257,9 +258,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const { showNotice, probeUrl, startDownload, resumeDownload, refreshDownloadUrl } = useEngineActions();
   const foundButtonHeight = useFoundButtonHeight();
   const [prefs] = useBrowserPrefs();
+  const modePhase = useModePhase();
   const tabs = useTabs();
   const tabsState = tabs.state;
   const ready = tabsState != null;
+  const acceptHandoff = modePhase === 'open';
 
   // The Browse tab and the /browser stack route can both exist and share one tab set. Only the focused
   // instance mounts native views (it takes the owner token on focus), and a blurred or backgrounded browser pauses them.
@@ -474,6 +477,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const nowPlaying = trayOpen && data.playing?.documentId === page?.documentId ? data.playing : null;
   const playing = useMemo(() => playingIds(foundAll, found, nowPlaying), [foundAll, found, nowPlaying]);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuSection, setMenuSection] = useState<'root' | 'tools' | 'site' | 'library'>('root');
   const bookmarks = useBookmarks();
   const [bookmarkEditOpen, setBookmarkEditOpen] = useState(false);
   /** The page just saved, while its folder is being chosen (the tab may have moved on). */
@@ -551,7 +555,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const pageCovered = !!data.crashed || (hasPage && (!!blockedPage || !!loadError));
   // A one-line "Maglev found N files" note, once per page, until the tray opens or a few seconds pass. With the
   // Found button on screen, which shows the count, screen readers hear the sentence and nothing is drawn.
-  const note = pageCovered ? null : foundNote(prefs);
+  const note = pageCovered ? null : foundNote({ ...prefs, showFilesButton: prefs.showFilesButton || prefs.toolbarShortcut === 'found' });
   const [hintTab, setHintTab] = useState<string | null>(null);
   const hintShown = note === 'shown' && hintTab === activeId && data.hint === 'shown' && foundCount > 0 && !trayOpen;
   const pageLoading = page?.loading === true;
@@ -835,11 +839,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     [showNotice],
   );
   const session = useSessionHandOff({
-    open: params.open,
+    open: acceptHandoff ? params.open : undefined,
     download: sessionId,
     why: params.why,
     tabIds: tabsState ? tabsState.tabs.map((t) => t.id) : [],
-    focused,
+    focused: focused && (acceptHandoff || modePhase === 'ask'),
     closePage: tabs.closeSession,
     refreshDownloadUrl,
     onTapFailed: tapFailed,
@@ -853,7 +857,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // same address handed over twice loads twice.
   const handled = useRef<string | null>(null);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !acceptHandoff) return;
     if (typeof params.url !== 'string' || !params.url.trim()) return;
     const key = `${params.url}|${params.open ?? ''}|${params.signInRead ?? ''}`;
     if (key === handled.current) return;
@@ -890,15 +894,15 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const r = openTabChecked({ url: t.url });
       if (fromLink && r.id) linkTabs.current.add(r.id);
     }
-  }, [ready, params.url, params.open, params.source, params.newTab, params.signInFor, params.signInRead, params.why, sessionId, endSession, prefs.searchEngine, prefs.customEngines, prefs.httpsFirst, open, openTabChecked, toAddTorrent, tabs.ref, showNotice, view]);
+  }, [ready, acceptHandoff, params.url, params.open, params.source, params.newTab, params.signInFor, params.signInRead, params.why, sessionId, endSession, prefs.searchEngine, prefs.customEngines, prefs.httpsFirst, open, openTabChecked, toAddTorrent, tabs.ref, showNotice, view]);
 
   // "Get a new link from the page": the download waiting for a link from this page, in memory only.
   const relink = useRelinkHandOff({
-    open: params.open,
+    open: acceptHandoff ? params.open : undefined,
     relinkId: params.relink,
     relinkResume: params.relinkResume,
     tabIds: tabsState ? tabsState.tabs.map((t) => t.id) : [],
-    focused,
+    focused: focused && (acceptHandoff || modePhase === 'ask'),
     resumeDownload,
   });
 
@@ -1094,11 +1098,19 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     ),
   );
 
-  // Private browsing: turning Private browsing off wipes private cookies and cache immediately, even while the Browse tab stays mounted.
+  // Forget private screen state even while the Browse tab stays mounted.
   const prevPrivateRef = useRef(prefs.privateBrowsing);
   useEffect(() => {
+    if (prevPrivateRef.current !== prefs.privateBrowsing) {
+      setSwitcherGroup(null);
+      setEditing(false);
+      setDraft('');
+      setTrayOpen(false);
+      setMenuOpen(false);
+      setBookmarkEditOpen(false);
+      setFolderFor(null);
+    }
     if (prevPrivateRef.current && !prefs.privateBrowsing) {
-      void privateSession.wipe();
       endPrivateSiteChoices();
       clearFoundSizes();
       forgetStartedPages();
@@ -1106,7 +1118,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     prevPrivateRef.current = prefs.privateBrowsing;
   }, [prefs.privateBrowsing]);
 
-  // Private browsing: really leaving the browser wipes the cookies of the hosts seen. Moving between the Browse tab and
+  // Private browsing: restore temporary preferences after leaving the browser. Moving between the Browse tab and
   // other tabs is not leaving (the tab screen stays mounted and its private tabs stay open), so this runs on unmount
   // only, and only when no other browser screen is still mounted after a short wait (the Browse tab and the /browser
   // route share one tab set). A session that is never left this way is wiped at the next app start (_layout.tsx).
@@ -1116,7 +1128,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       mountedScreens -= 1;
       setTimeout(() => {
         if (mountedScreens === 0) {
-          void privateSession.wipe();
           endPrivateSiteChoices();
           clearFoundSizes();
           forgetStartedPages();
@@ -1259,8 +1270,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // A new document drops the highlights with it, so the find bar closes.
       if (newDocument && id === findTab.current) closeFind();
       if (newDocument && id === activeIdRef.current) setUndo(null);
-      // Private browsing: remember the host so its cookies are wiped when the browser is left (privateHosts.ts).
-      if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
       if (e.loading === false && e.url && pendingBegin.current.delete(id)) beginSignInNote(id);
       if (e.loading === false && e.url && !e.loadFailed) session.looked(id, e.documentId);
       // A sign-in tab's pages (a login form, a consent screen) are not browsing history.
@@ -1279,7 +1288,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       }
     },
     onFound: (id, e) => {
-      if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) for (const it of e.items) privateSession.note(it.url);
       patch(id, (d) => void (d.found = withAsked(mergeFound(d.found, e.items, e.removedIds, d.lastUrl, d.page?.documentId, e.documentId), e.items, d.page?.documentId, e.documentId)));
       const data = getData(id);
       if (e.documentId && e.documentId === data.page?.documentId && (e.removedIds?.length || e.items.some(item => item.playerTitle))) {
@@ -1321,7 +1329,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     },
     onDownloadRequest: (id, e) => {
       session.looked(id);
-      if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
       const d = getData(id);
       // The navigation became a download: the page is not loading any more.
       patch(id, (x) => void (x.page = x.page && x.page.loading ? { ...x.page, loading: false } : x.page));
@@ -1362,6 +1369,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     },
     onMagnet: (_id, e) => toAddTorrent(e.uri),
     onRefused: (id, e) => {
+      if (e.reason === 'privateCleanup') {
+        modeChange.refused();
+        return;
+      }
       if (e.reason === 'ssl' || e.reason === 'local') {
         patch(id, (d) => void (d.refused = e.reason as 'ssl' | 'local'));
         return;
@@ -1973,8 +1984,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     }
   }
 
-  return (
-    <SafeAreaView style={styles.root} edges={inTab ? ['top', 'left', 'right'] : ['top', 'left', 'right', 'bottom']}>
+  const toolbar = (
+    <>
       {/* Not collapsable: the props that hide it come and go, and the header must not be re-parented by that mid-swipe. */}
       <View collapsable={false} {...behindSwitcher}>
       {findOpen ? (
@@ -1996,7 +2007,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         <IconButton icon="back" size={24} color={colors.text} accessibilityLabel={addressCopy.back} onPress={leaveEditing} />
         <View style={[styles.address, styles.addressEditing]}>
           {prefs.privateBrowsing ? (
-            <PixelIcon name="shield" size={16} color={colors.accentText} accessibilityLabel={historyCopy.settings.privateIndicator} />
+            <PixelIcon name="shield" size={16} color={colors.text} accessibilityLabel={historyCopy.settings.privateIndicator} />
           ) : null}
           <View style={styles.addressInput}>
             <TextField
@@ -2054,6 +2065,29 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         offset={swipeX}
         pageWidth={pageWidth}
         onOpenSwitcher={openSwitcher}
+        leading={
+          <Pressable
+            onPress={() => {
+              switch (prefs.toolbarShortcut) {
+                case 'back': view()?.goBack(); break;
+                case 'forward': view()?.goForward(); break;
+                case 'home': blankTab(activeId); break;
+                case 'newTab': newTab(); break;
+                case 'found': setTrayOpen(true); break;
+              }
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={prefs.toolbarShortcut === 'newTab' ? 'New tab' : prefs.toolbarShortcut === 'found' ? `Found ${foundCount}` : prefs.toolbarShortcut[0].toUpperCase() + prefs.toolbarShortcut.slice(1)}
+            accessibilityState={{ disabled: !ready || (prefs.toolbarShortcut === 'back' && !page?.canGoBack) || (prefs.toolbarShortcut === 'forward' && !page?.canGoForward) }}
+            disabled={!ready || (prefs.toolbarShortcut === 'back' && !page?.canGoBack) || (prefs.toolbarShortcut === 'forward' && !page?.canGoForward)}
+            style={styles.tabButton}
+          >
+            <PixelIcon name={prefs.toolbarShortcut === 'newTab' ? 'plus' : prefs.toolbarShortcut === 'found' ? 'download' : prefs.toolbarShortcut === 'home' ? 'browser' : prefs.toolbarShortcut} size={20} color={colors.text} />
+            {prefs.toolbarShortcut === 'found' && foundCount > 0 ? (
+              <Text style={styles.shortcutCount} accessibilityElementsHidden importantForAccessibility="no">{foundCount > 99 ? '99+' : foundCount}</Text>
+            ) : null}
+          </Pressable>
+        }
         trailing={
           <>
             <Pressable
@@ -2064,18 +2098,19 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               buttonRef={tabButtonRef}
               onLongPress={newTab}
               accessibilityRole="button"
-              accessibilityLabel={browserTabs.tabButtonLabel(tabCount)}
+              accessibilityLabel={`${prefs.privateBrowsing ? 'Private, ' : ''}${browserTabs.tabButtonLabel(tabCount)}`}
               disabled={!ready}
               style={styles.tabButton}
             >
               <View style={styles.tabBox}>
+                {prefs.privateBrowsing ? <View style={styles.privateTabMark}><PixelIcon name="shield" size={16} color={colors.text} /></View> : null}
                 <Text style={styles.tabCount} numberOfLines={1}>
                   {tabCount > 99 ? browserTabs.tabButtonMany : tabCount}
                 </Text>
               </View>
             </Pressable>
             <Pressable
-              onPress={() => setMenuOpen(true)}
+              onPress={() => { setMenuSection('root'); setMenuOpen(true); }}
               accessibilityRole="button"
               accessibilityLabel="More"
               disabled={!ready}
@@ -2086,9 +2121,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           </>
         }>
         <View style={styles.address}>
-          {prefs.privateBrowsing ? (
-            <PixelIcon name="shield" size={16} color={colors.accentText} accessibilityLabel={historyCopy.settings.privateIndicator} />
-          ) : null}
           {page?.url && findBookmark(bookmarks, page.url) ? (
             <PressableScale
               onPress={() => {
@@ -2132,6 +2164,16 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         </AddressSwipe>
       )}
       </View>
+    </>
+  );
+
+  // Keep the dialog window mounted while Android detaches the old session's WebViews.
+  const showSession = acceptHandoff || modePhase === 'ask';
+
+  return (
+    <SafeAreaView style={styles.root} edges={inTab ? ['top', 'left', 'right'] : ['top', 'left', 'right', 'bottom']}>
+      {showSession && <>
+      {prefs.toolbarPosition === 'top' || editing || findOpen ? toolbar : null}
       <View style={styles.progress} {...behindSwitcher}>{loading ? <ProgressBar progress={(page?.progress ?? 0) / 100} indeterminate={!page || page.progress <= 0} resetKey={activeId} /> : null}</View>
 
       {relink.handOff ? <RelinkDownloadsWatcher key={relink.handOff.open} id={relink.handOff.id} downloadRef={relink.downloadRef} onDownload={relink.onDownload} /> : null}
@@ -2270,7 +2312,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             <FilesButton
               found={foundCount}
               pageUrl={page?.url ?? ''}
-              showButton={prefs.showFilesButton}
+              showButton={prefs.showFilesButton && prefs.toolbarShortcut !== 'found'}
               spot={prefs.filesButtonSpot}
               onMove={(filesButtonSpot) => updateBrowserPrefs({ filesButtonSpot })}
               onOpen={() => setTrayOpen(true)}
@@ -2318,6 +2360,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {isOwner && group && tabsState ? (
         <GroupStrip
           group={group}
+          seamless={prefs.toolbarPosition === 'bottom'}
           tabs={strip}
           showIcons={prefs.showSiteIcons}
           icons={stripIcons}
@@ -2340,6 +2383,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           onNewTab={() => newTabIn(group.id)}
         />
       ) : null}
+      {prefs.toolbarPosition === 'bottom' && !editing && !findOpen ? toolbar : null}
       {isOwner && sessionPage?.phase === 'taken' ? <SessionTray id={sessionPage.id} onBack={() => backToDownload(sessionPage.id)} /> : null}
       {isOwner && activeSignInSite && !sessionDownloadOf(activeId) ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
@@ -2400,11 +2444,15 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       />
       <PopupCard prompt={prompt} onAllowOnce={popupOpen} onBlock={popupBlock} onAlwaysAllow={popupAlways} onDismiss={popupDismiss} />
 
-      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={hasPage ? historyCopy.menuTitlePage : historyCopy.menuTitleBlank} hideTitle>
+      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={menuSection === 'root' ? (hasPage ? historyCopy.menuTitlePage : historyCopy.menuTitleBlank) : ({ tools: 'Page tools', site: 'Site controls', library: 'Library' } as const)[menuSection]} hideTitle={menuSection === 'root'} onBack={() => {
+        if (menuSection === 'root') return false;
+        setMenuSection('root');
+        return true;
+      }}>
+        {menuSection !== 'root' ? <ListRow icon="back" title="Back" onPress={() => setMenuSection('root')} /> : null}
+        {menuSection === 'root' ? (<>
         <IconActionRow
           actions={[
-            // Back is not here: the phone's own Back already goes back in the page. Found sits at the right end, so the list is
-            // one tap away even with the floating button hidden or moved.
             {
               key: 'bookmark',
               icon: 'bookmark',
@@ -2483,6 +2531,25 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             ) : null}
             <ListRow icon="search" title={findCopy.menuRow} onPress={openFind} />
             <ListRow
+              icon="interface"
+              title={pageMenuCopy.desktopSite}
+              accessory={<Toggle value={desktop} onValueChange={setDesktop} accessibilityLabel={pageMenuCopy.desktopSite} />}
+            />
+          </>
+        ) : null}
+        {page?.canGoBack ? <ListRow icon="back" title="Back" onPress={() => {
+          setMenuOpen(false);
+          patch(activeId, (d) => { d.blockedRedirects = undefined; });
+          view()?.goBack();
+        }} /> : null}
+        <ListRow icon="browser" title="Home" onPress={() => { setMenuOpen(false); blankTab(activeId); }} />
+        <ListRow icon="plus" title="New tab" onPress={() => { setMenuOpen(false); newTab(); }} />
+        {hasPage ? <ListRow icon="file-doc" title="Page tools" onPress={() => setMenuSection('tools')} /> : null}
+        {hasPage ? <ListRow icon="shield" title="Site controls" onPress={() => setMenuSection('site')} /> : null}
+        <ListRow icon="bookmark" title="Library" onPress={() => setMenuSection('library')} />
+        </>) : null}
+        {menuSection === 'tools' && hasPage ? (<>
+            <ListRow
               icon="file-doc"
               title={pageMenuCopy.savePdf}
               {...savePageRow({ webPage: isWebPage, loading, failed: !!data.blockedPage || !!data.loadError })}
@@ -2504,11 +2571,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                 }}
               />
             ) : null}
-            <ListRow
-              icon="interface"
-              title={pageMenuCopy.desktopSite}
-              accessory={<Toggle value={desktop} onValueChange={setDesktop} accessibilityLabel={pageMenuCopy.desktopSite} />}
-            />
+          </>) : null}
+        {menuSection === 'site' && hasPage ? (<>
             {cookieSwitch ? (
               <ListRow
                 icon="browser"
@@ -2538,6 +2602,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             ) : null}
           </>
         ) : null}
+        {menuSection === 'library' ? (<>
         <ListRow
           icon="bookmark"
           title={bookmarkCopy.menuRow}
@@ -2581,6 +2646,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             }}
           />
         )}
+        </>) : null}
       </Sheet>
 
       <SiteSettingsSheet
@@ -2639,6 +2705,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
       {switcherOpen && tabsState ? (
         <TabSwitcher
+          key={prefs.privateBrowsing ? 'private' : 'regular'}
+          onPrivateChange={modeChange.ask}
           state={tabsState}
           entries={switcherEntries(tabsState)}
           previewDocuments={previewDocuments}
@@ -2662,6 +2730,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       ) : null}
       <BookmarkSheet visible={bookmarkEditOpen} onClose={() => setBookmarkEditOpen(false)} url={page?.url ?? ''} title={page?.title ?? ''} />
       <BookmarkSheet visible={folderFor != null} onClose={() => setFolderFor(null)} url={folderFor?.url ?? ''} title={folderFor?.title ?? ''} />
+      </>}
+      {focused && <PrivateModeDialog />}
     </SafeAreaView>
   );
 }
@@ -2704,6 +2774,8 @@ const makeStyles = (c: ThemeColors) =>
       borderWidth: 2,
       borderColor: c.textMuted,
     },
+    shortcutCount: { position: 'absolute', right: 0, top: 0, ...type.monoBold, fontSize: type.size.xs, color: c.text, backgroundColor: c.bg },
+    privateTabMark: { position: 'absolute', right: -8, top: -8, backgroundColor: c.bg },
     tabCount: { ...type.monoBold, fontSize: type.size.xs, lineHeight: 16, color: c.text },
     progress: { height: 3, overflow: 'hidden' },
     dialogBody: { ...type.body, color: c.textMuted },

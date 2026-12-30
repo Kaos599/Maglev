@@ -1017,7 +1017,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             try {
                 if (PrivateMarker.unmark(context)) {
                     // The last private view is gone: every cookie goes, then the marker clears (`PrivateMarker.runCleanup`).
-                    PrivateMarker.runCleanup(context) { done -> BrowserData.clear(context, null, true, false) { done() } }
+                    PrivateMarker.runCleanup(context)
                 }
             } catch (t: Throwable) {
                 Log.w(PRIVACY_TAG, "private cleanup not started: ${t.javaClass.simpleName}")
@@ -1292,6 +1292,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /** Called after all props of an update are set. Loads the url prop when it changed. */
     fun applyProps() {
         if (destroyed) return
+        // A restored document would also start requests. Wait for the previous shared jar to finish clearing.
+        if (privateRefused) {
+            refuse("", "privateCleanup")
+            return
+        }
         enableSiteIconsIfAllowed()
         requestThumbnail()
         val u = pendingUrl ?: return

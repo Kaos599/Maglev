@@ -44,6 +44,7 @@ import com.maglev.engine.update.UpdateAudit
 import com.maglev.engine.update.UpdatePicker
 import com.maglev.engine.update.UpdateStore
 import com.maglev.engine.videosites.VideoSites
+import com.maglev.engine.videosites.signin.PrivateMarker
 import com.maglev.engine.videosites.signin.SignInCodes
 import com.maglev.engine.videosites.signin.SignInCookies
 import com.maglev.engine.videosites.signin.SignInException
@@ -1366,8 +1367,14 @@ class MaglevEngineModule : Module() {
         }
 
         // True when private views get their own profile: the TS per-host wipe is skipped then (private cookies never reach the Default jar).
-        AsyncFunction("browserPrivateIsolation") { promise: Promise ->
-            signInWork(promise) { _ -> mapOf("profiles" to PrivateProfiles.supported()) }
+        AsyncFunction("browserPrivateIsolation") { retryCleanup: Boolean?, promise: Promise ->
+            signInWork(promise) { c ->
+                if (retryCleanup == true && !PrivateProfiles.anyOpen()) PrivateMarker.runCleanup(c)
+                mapOf(
+                    "profiles" to PrivateProfiles.supported(),
+                    "ready" to (!PrivateProfiles.anyOpen() && !PrivateMarker.isDirty(c))
+                )
+            }
         }
     }
 

@@ -32,12 +32,16 @@ async function run() {
   const emptied = closeAll(state, { now: 1 }).state;
   const blank = emptied.tabs[0];
   let undo;
-  const props = { backRef, onCloseAll: (scope, callback) => { closed.push(scope); undo = callback; }, state, activeId: 'one', entries: switcherEntries(state), groups: {}, canGroup: () => true,
+  const requests = [];
+  const props = { backRef, onPrivateChange: value => requests.push(value), onCloseAll: (scope, callback) => { closed.push(scope); undo = callback; }, state, activeId: 'one', entries: switcherEntries(state), groups: {}, canGroup: () => true,
     onSelect: id => events.push(['select', id]), onNewTab: id => events.push(['add', id]), onDismiss: () => events.push(['dismiss']) };
   const section = () => app.find('SegmentedControl');
   const field = () => app.find('TextField');
   const rows = () => app.find('FlatList').data.map(e => e.kind === 'tab' ? e.tab.id : e.group.id);
-  const search = query => app.run(() => field().onChangeText(query));
+  const search = async query => {
+    if (!field()) await app.run(() => app.find('IconButton', p => p.icon === 'search').onPress());
+    await app.run(() => field().onChangeText(query));
+  };
   const trip = () => app.find('PressableScale', p => p.accessibilityLabel?.startsWith('Trip, group'));
   // A user-created blank is a real tab. Closing it must leave no card, even across remounts.
   const single = createTabsState({ now: 1 });
@@ -49,14 +53,14 @@ async function run() {
   await app.run(() => app.find('IconButton', p => p.accessibilityLabel === 'Close New tab').onPress());
   await app.show(showTabs(result.state));
   assert.deepEqual(rows(), []);
-  assert.equal(section().options[0].label, 'Open (0)');
+  assert.match(section().options[0].accessibilityLabel, /Open \(0\)/);
   assert.equal(app.find('EmptyBlock').title, 'No open tabs');
   const emptyRows = toRows(result.state);
   assert.deepEqual(emptyRows.rows, []);
   await app.show(showTabs(restoreTabs(emptyRows.rows, null, { now: 3 })));
   assert.deepEqual(rows(), []);
   await app.show(showTabs(result.state));
-  await app.run(() => app.find('IconButton', p => p.accessibilityLabel === 'New tab').onPress());
+  await app.run(() => app.find('EmptyBlock').primary.onPress());
   assert.equal(reuse, result.undo.replacement);
   const claimed = selectTab(result.state, reuse.id, { now: 4 });
   await app.show(showTabs(claimed));
@@ -66,6 +70,19 @@ async function run() {
   assert.deepEqual(rows(), [single.activeId]);
   await app.show(h(TabSwitcher, props));
   assert.equal(section()?.value, 'tabs');
+  assert.equal(section().variant, 'underline');
+  assert.deepEqual(section().options.map(o => o.label), ['Tabs', 'Groups', 'Private']);
+  assert(!field());
+  await app.run(() => section().onChange('private'));
+  assert.deepEqual(requests, [true]);
+  assert.equal(section().value, 'tabs', 'stay in regular mode until confirmation');
+  await search('train');
+  assert(!section() && field().autoFocus);
+  await app.run(() => backRef.current());
+  assert(!field() && section());
+  assert.deepEqual(events, []);
+  await app.run(() => app.find('PressableScale', p => p.accessibilityLabel === 'New tab').onPress());
+  assert.deepEqual(events.pop(), ['add', undefined]);
   assert.deepEqual(rows(), ['b', 'a', 'free']);
   assert.equal(app.find('FlatList').numColumns, 2);
   const press = (name, match) => app.run(() => {
@@ -96,7 +113,7 @@ async function run() {
 
   await app.show(h(TabSwitcher, { ...props, state: emptied, entries: switcherEntries(emptied), onNewTab: useBlank }));
   assert.deepEqual(rows(), []);
-  assert.equal(section().options[0].label, 'Open (0)');
+  assert.match(section().options[0].accessibilityLabel, /Open \(0\)/);
   assert.equal(app.find('EmptyBlock').title, 'No open tabs');
   await app.run(() => app.find('EmptyBlock').primary.onPress());
   assert.equal(reuse, blank, 'New tab reuses the untouched placeholder');
@@ -139,7 +156,9 @@ async function run() {
   assert(!groupCard.props.style?.height || groupCard.props.style.height >= 94, 'compact mosaic fits the group row');
   await search('  tRAin ');
   assert.deepEqual(rows(), ['a']);
+  await press('IconButton', p => p.icon === 'back');
   await app.run(() => section().onChange('groups'));
+  await search('train');
   assert.deepEqual(rows(), ['a']);
   assert.equal(app.find('FlatList').numColumns, 1);
   await search('outside');
@@ -156,10 +175,10 @@ async function run() {
   assert(app.find('ButtonPair'), 'confirmation uses the shared action pair');
   assert(app.find('Button', p => p.label === 'Cancel' && p.variant === 'secondary'));
   await confirm('Close all groups');
-  assert.equal(field().value, '');
+  assert(!field());
   await app.run(() => section().onChange('tabs'));
   await app.run(() => undo());
-  assert.equal(section().value, 'groups');
+  assert.equal(field().placeholder, 'Search groups and their tabs');
   assert.equal(field().value, 'outside');
   assert.deepEqual(closed, ['tabs', 'groups'], 'search with no matches still acts on the whole library');
   await search('path?private');
@@ -174,10 +193,10 @@ async function run() {
   assert(app.find('FlatList').accessibilityElementsHidden);
   assert.equal(app.find('FlatList').style?.display, 'none', 'covered cards must leave the keyboard tab order');
   const hiddenTools = app.all('View').filter(p => p.accessibilityElementsHidden && Array.isArray(p.style) && p.style.some(s => s?.display === 'none'));
-  assert.equal(hiddenTools.length, 2, 'the covered header and search controls must also leave the keyboard tab order');
+  assert.equal(hiddenTools.length, 1, 'the covered header and search controls must also leave the keyboard tab order');
   await app.show(h(TabSwitcher, { ...props }));
   await app.run(() => backRef.current());
-  assert.equal(section().value, 'groups');
+  assert.equal(field().placeholder, 'Search groups and their tabs');
   assert.equal(field().value, 'ONE.test');
   assert.equal(app.find('FlatList').style?.display, undefined, 'Back restores keyboard access');
   await search('trip');
@@ -187,7 +206,7 @@ async function run() {
   assert.deepEqual(events, [['add', 'a'], ['select', 'two']]);
   const changed = { ...state, groups: [], tabs: [state.tabs[0]], activeId: 'free' };
   await app.show(h(TabSwitcher, { ...props, state: changed, entries: switcherEntries(changed), activeId: 'free' }));
-  assert.equal(section().value, 'groups');
+  assert.equal(field().placeholder, 'Search groups and their tabs');
   assert.equal(app.all('GestureDetector').length, 0);
   await search('');
   assert(app.find('EmptyBlock').primary, 'empty library offers a way to create a group');
@@ -207,7 +226,7 @@ async function run() {
   await press('IconButton', p => p.accessibilityLabel === 'Close group Trip');
   assert.deepEqual(events.at(-1), ['closeGroup', 'a']);
   await app.run(() => section().onChange('groups'));
-  assert.equal(section().options[1].label, 'Groups (2)');
+  assert.equal(section().options[1].accessibilityLabel, 'Groups (2)');
   await app.show(h(TabSwitcher, { ...props, key: 'shelf', state: changed, entries: switcherEntries(changed), groups: actions }));
   assert.deepEqual(rows(), ['saved']);
   assert.equal(app.find('FlatList').ListHeaderComponent.props.title, 'No groups open');
@@ -228,6 +247,17 @@ async function run() {
   prefs.privateBrowsing = true;
   await app.show(h(TabSwitcher, { ...props, key: 'shelf', groups: actions }));
   assert.deepEqual(rows(), []);
+  await app.show(h(TabSwitcher, { ...props, key: 'private', state: emptied, entries: [], groups: actions }));
+  assert.equal(section().value, 'private');
+  await app.run(() => section().onChange('groups'));
+  assert.equal(section().value, 'groups');
+  assert.deepEqual(rows(), [], 'private groups never show regular recently closed groups');
+  await app.run(() => section().onChange('private'));
+  assert.equal(section().value, 'private');
+  assert.deepEqual(requests, [true], 'returning from private groups keeps the current session');
+  await app.run(() => section().onChange('tabs'));
+  assert.deepEqual(requests, [true, false]);
+  assert.equal(section().value, 'private', 'requesting regular tabs waits for confirmation');
   await app.unmount();
   console.log('Tabs, group library, search, reopening and back navigation passed');
 }

@@ -52,6 +52,7 @@ async function run() {
   const pick = title => press('PressableScale', 'Select ' + title);
   const selected = () => app.all('PressableScale').filter(p => p.accessibilityState?.checked).map(p => p.accessibilityLabel).sort();
   await app.mount(screen());
+  await icon('Search open tabs');
   await app.run(() => app.find('TextField').onChangeText('News'));
   await start();
   assert(card('Map') && card('News') && !card('Login'), 'all tabs outside search except sign-in');

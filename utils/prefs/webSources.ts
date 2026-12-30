@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { validWebAddress, type WebSource } from '../search/web.ts';
+import { readsWebFiles, validWebAddress, type WebSource } from '../search/web.ts';
 import { kvGetDurable, kvSetDurable } from './kv.ts';
 
 const KEY = 'maglev.search.web.v1';
@@ -9,7 +9,7 @@ let snapshot: WebSource[] | undefined;
 let unavailable = false;
 
 function validSource(row: WebSource): boolean {
-  return !!row && (row.kind === 'directory' || row.kind === 'search') &&
+  return !!row && (row.kind === 'directory' || row.kind === 'search' || row.kind === 'website') &&
     typeof row.id === 'string' && /^web:[a-z0-9-]{1,64}$/.test(row.id) && typeof row.enabled === 'boolean' &&
     typeof row.name === 'string' && row.name.trim().length > 0 && row.name.length <= 60 &&
     !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(row.name) &&
@@ -82,7 +82,7 @@ export function removeWebSource(id: string): void {
 
 /** Only the interactive Search screen includes these IDs in its provider selection. */
 export function enabledWebIds(rows: readonly WebSource[]): string[] {
-  return rows.filter(s => s.enabled).map(s => s.id);
+  return rows.filter(s => s.enabled && readsWebFiles(s)).map(s => s.id);
 }
 
 function subscribe(listener: () => void): () => void {

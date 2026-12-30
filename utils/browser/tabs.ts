@@ -565,22 +565,39 @@ export function backTarget(s: TabsState, tabId: string, canGoBack: boolean): Bac
   return 'leave';
 }
 
-/** The rows to save. Addresses that aren't http(s) (a blank tab) save as ''. Private groups are never saved. */
-export function toRows(s: TabsState): { rows: TabRow[]; activeId: string; groups: GroupRow[] } {
-  const saved = groupsOf(s).filter((g) => !g.private);
-  const ids = new Set(saved.map((g) => g.id));
+/** Keeps the regular session and removes references to tabs that cannot leave the active session. */
+export function regularTabs(s: TabsState, isEphemeral?: (id: string) => boolean): TabsState | null {
+  if (startPageOnly(s)) return null;
+  const tabs = s.tabs.filter((t) => !t.private && !isEphemeral?.(t.id));
+  if (!tabs.length) return null;
+  const ids = new Set(tabs.map((t) => t.id));
+  const activeId = ids.has(s.activeId) ? s.activeId : tabs.reduce((a, t) => t.lastActive > a.lastActive ? t : a).id;
+  return settleGroups({
+    tabs: tabs.map((t) => ({
+      ...t,
+      opener: t.opener && ids.has(t.opener) ? t.opener : null,
+      state: t.id === activeId ? 'live' : 'asleep',
+    })),
+    activeId,
+    groups: groupsOf(s).filter((g) => !g.private),
+  }).state;
+}
+
+/** The regular rows to save. Addresses that aren't http(s) (a blank tab) save as ''. */
+export function toRows(s: TabsState, isEphemeral?: (id: string) => boolean): { rows: TabRow[]; activeId: string | null; groups: GroupRow[] } {
+  const regular = regularTabs(s, isEphemeral);
   return {
-    rows: startPageOnly(s) ? [] : s.tabs.map((t, position) => ({
+    rows: regular?.tabs.map((t, position) => ({
       id: t.id,
       url: /^https?:\/\//i.test(t.url) ? t.url : '',
       title: t.title,
       position,
       opener: t.opener,
       lastActive: t.lastActive,
-      group: t.group && ids.has(t.group) ? t.group : null,
-    })),
-    activeId: s.activeId,
-    groups: saved.map((g, position) => ({ id: g.id, name: g.name, color: g.color, position })),
+      group: t.group,
+    })) ?? [],
+    activeId: regular?.activeId ?? null,
+    groups: regular?.groups.map((g, position) => ({ id: g.id, name: g.name, color: g.color, position })) ?? [],
   };
 }
 

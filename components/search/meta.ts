@@ -1,4 +1,4 @@
-import { createWebProvider, type WebSource } from '../../utils/search/web';
+import { createWebProvider, readsWebFiles, type WebSource } from '../../utils/search/web';
 import { PROVIDERS } from '../../utils/search/aggregate';
 import type { Category, SearchProvider } from '../../utils/search/types';
 import type { SearchPrefs } from '../../utils/prefs/search';
@@ -52,7 +52,7 @@ export function allProviderInfo(prefs: SearchPrefs): ProviderInfo[] {
 
 export function providerMap(prefs: SearchPrefs, web: WebSource[] = []): Map<string, ProviderInfo> {
   const rows = allProviderInfo(prefs);
-  for (const source of web) rows.push({ ...createWebProvider(source), custom: true });
+  for (const source of web.filter(readsWebFiles)) rows.push({ ...createWebProvider(source), custom: true });
   return new Map(rows.map((p) => [p.id, p]));
 }
 

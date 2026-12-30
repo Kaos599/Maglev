@@ -1,7 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { LayoutChangeEvent, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { I18nManager, LayoutChangeEvent, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, alpha, radius, type, touch } from '../../constants/theme';
+import { ThemeColors, alpha, radius, spacing, type, touch } from '../../constants/theme';
 import { perTheme } from '../../constants/perTheme';
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
@@ -10,6 +10,10 @@ export interface SegmentOption<T extends string> {
   value: T;
   label: string;
   accessibilityLabel?: string;
+  /** Optional count beside an underlined section label. */
+  count?: number;
+  /** Restore accessibility focus when a sheet closes. */
+  pressableRef?: React.Ref<React.ComponentRef<typeof View>>;
   /** A 20 dp Pixelarticons icon before the label. */
   icon?: PixelIconName;
   /**
@@ -20,7 +24,9 @@ export interface SegmentOption<T extends string> {
 }
 
 export interface SegmentedControlProps<T extends string> {
-  /** 2 to 5 options. When a label does not fit its segment, the options stack in full-width rows of at least 44 dp. */
+  /** Text-only section tabs scroll when needed. Omit for a choice between settings. */
+  variant?: 'underline';
+  /** 2 to 5 options in the default control. When a label does not fit its segment, the options stack in full-width rows of at least 44 dp. */
   options: readonly SegmentOption<T>[];
   value: T;
   onChange: (value: T) => void;
@@ -30,7 +36,75 @@ export interface SegmentedControlProps<T extends string> {
   testID?: string;
 }
 
-export function SegmentedControl<T extends string>({
+export function SegmentedControl<T extends string>(props: SegmentedControlProps<T>) {
+  return props.variant === 'underline' ? <UnderlineTabs {...props} /> : <ChoiceSegments {...props} />;
+}
+
+/** Keep measured positions in physical coordinates, including on Android with mirrored labels. */
+function UnderlineTabs<T extends string>({ options, value, onChange, accessibilityLabel, testID }: SegmentedControlProps<T>) {
+  const { colors } = useTheme();
+  const styles = makeStyles(colors);
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const viewport = useRef(0);
+  const content = useRef(0);
+  const positions = useRef(new Map<T, { x: number; width: number }>());
+  const reveal = useCallback(() => {
+    const item = positions.current.get(value);
+    const width = viewport.current;
+    if (!item || !width || !content.current) return;
+    const extra = item.width - width;
+    const target = item.x + (extra <= 0 ? extra / 2 : I18nManager.isRTL ? extra : 0);
+    const x = Math.max(0, Math.min(target, content.current - width));
+    scroll.current?.scrollTo({ x, animated: false });
+  }, [value]);
+  useLayoutEffect(reveal, [reveal]);
+
+  return (
+    <ScrollView
+      ref={scroll}
+      horizontal
+      testID={testID}
+      accessibilityRole="tablist"
+      accessibilityLabel={accessibilityLabel}
+      showsHorizontalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      style={styles.tabScroll}
+      contentContainerStyle={styles.tabRow}
+      onLayout={e => { viewport.current = e.nativeEvent.layout.width; reveal(); }}
+      onContentSizeChange={width => { content.current = width; reveal(); }}
+    >
+      {options.map(o => {
+        const selected = value === o.value;
+        return (
+          <PressableScale
+            key={o.value}
+            pressableRef={o.pressableRef}
+            accessibilityRole="tab"
+            accessibilityLabel={o.accessibilityLabel ?? (o.count == null ? o.label : `${o.label}, ${o.count}`)}
+            accessibilityState={{ selected }}
+            onPress={() => !selected && onChange(o.value)}
+            haptic={selected ? false : 'select'}
+            focusRingOffset={-2}
+            containerStyle={styles.tabOuter}
+            style={pressed => [styles.tabFace, pressed && styles.pressed]}
+            onLayout={e => {
+              positions.current.set(o.value, e.nativeEvent.layout);
+              if (selected) reveal();
+            }}
+          >
+            <Text style={[styles.tabLabel, { color: selected ? colors.text : colors.textMuted }]}>
+              {o.label}{o.count == null ? null : <Text style={styles.tabCount}>{` ${o.count}`}</Text>}
+            </Text>
+            {selected ? <View style={styles.underline} /> : null}
+          </PressableScale>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+/** Radio choices stack when their labels no longer fit. */
+function ChoiceSegments<T extends string>({
   options,
   value,
   onChange,
@@ -118,6 +192,13 @@ export function SegmentedControl<T extends string>({
 
 const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
+    tabScroll: { direction: 'ltr', flexGrow: 0, minHeight: touch.min },
+    tabRow: { direction: 'ltr', flexDirection: I18nManager.isRTL ? 'row-reverse' : 'row', flexGrow: 1 },
+    tabOuter: { flexGrow: 1, minWidth: touch.min, minHeight: touch.min, direction: I18nManager.isRTL ? 'rtl' : 'ltr' },
+    tabFace: { justifyContent: 'center', alignItems: 'center', paddingHorizontal: spacing.sm, paddingVertical: spacing.sm },
+    tabLabel: { ...type.bodyStrong, fontSize: type.size.base },
+    tabCount: { ...type.mono, fontSize: type.size.sm },
+    underline: { position: 'absolute', bottom: 0, left: spacing.sm, right: spacing.sm, height: 2, backgroundColor: c.accent },
     wrap: {
       flexDirection: 'row',
       minHeight: touch.min,

@@ -1,16 +1,11 @@
-/**
- * The process-wide private browsing session (see privateHosts.ts for what it does and cannot do).
- * Real pieces bound here: the kv store, the WebView cookie jar, the cache clear and Search's hosts.
- */
-import { clearBrowserData, clearCookies, maglevEngine } from 'maglev-engine';
-import { kvGet, kvSet } from '../prefs/kv';
+import { kvGet, kvRemove, kvSet } from '../prefs/kv';
 import { getBrowserPrefs, updateBrowserPrefs } from '../prefs/browser';
-import { createPrivateSession, searchKeepHosts } from './privateHosts';
+import { PRIVATE_HOSTS_KEY, searchKeepHosts } from './privateHosts';
 import { noteBefore, parseSiteChoices, PRIVATE_SITE_CHOICES_KEY, restoreLists, type SiteChoiceRecord } from './privateSiteChoices';
 
 /** Hosts to leave alone when expiring cookies: Search's sources and site checks. */
 export function keepHosts(): string[] {
-  // Most launches have no private cookies to expire. Load the catalog only for an actual wipe.
+  // Load the catalog only when the user clears a site.
   const { getSearchPrefs } = require('../prefs/search') as typeof import('../prefs/search');
   const { PROVIDERS } = require('../search/aggregate') as typeof import('../search/aggregate');
   const p = getSearchPrefs();
@@ -23,19 +18,13 @@ export function keepHosts(): string[] {
   });
 }
 
-export const privateSession = createPrivateSession({
-  kvGet,
-  kvSet,
-  clearCookies,
-  clearCache: async () => {
-    await clearBrowserData({ cookies: false, cache: true });
-  },
-  keepHosts,
-  profilesIsolate: async () => {
-    const r = await maglevEngine.browserPrivateIsolation();
-    return r.ok && r.profiles;
-  },
-});
+/**
+ * Older builds recorded private hosts. Android owns cleanup for the actual session, even after a restart.
+ * Expiring those hosts in the current default jar could sign the person out of unrelated regular tabs.
+ */
+export function forgetLegacyPrivateHosts(): void {
+  if (kvGet(PRIVATE_HOSTS_KEY) != null) kvRemove(PRIVATE_HOSTS_KEY);
+}
 
 let siteChoices: SiteChoiceRecord | null = null;
 

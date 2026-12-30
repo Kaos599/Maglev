@@ -70,6 +70,8 @@ export const browserSettingsCopy = {
     httpsFirstSubtitle: 'Opens the secure version of a site first, and falls back to http if it fails.',
   },
   general: {
+    toolbarPosition: 'Address bar position',
+    toolbarShortcut: 'Toolbar shortcut',
     desktopSite: 'Desktop site by default',
     desktopSiteSubtitle: 'Ask sites for their desktop version by default.',
     engineCaption: 'Used when you type words instead of an address.',

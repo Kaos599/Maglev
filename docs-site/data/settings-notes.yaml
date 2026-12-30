@@ -907,3 +907,10 @@ watch-risky-sources:
 whats-new-latest:
   summary: The release notes for the version you have installed, one card per
     heading. Open it after an update to see what changed.
+
+browser-toolbar-position:
+  summary: Put the address bar at the top or bottom. Editing an address and finding text use the top of the screen.
+  default: Top
+browser-toolbar-shortcut:
+  summary: Pin Back, Forward, Home, New tab or Found beside the address. Pinning Found hides its floating button.
+  default: New tab

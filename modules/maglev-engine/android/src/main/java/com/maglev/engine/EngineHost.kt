@@ -707,9 +707,7 @@ object EngineHost {
         // Not on the startup path: the probe and the profile sweep run once when the main thread is idle.
         com.maglev.engine.browser.WebViewSupport.warmWhenIdle()
         try {
-            com.maglev.engine.videosites.signin.PrivateMarker.runCleanup(c) { done ->
-                com.maglev.engine.browser.BrowserData.clear(c, null, true, false) { done() }
-            }
+            com.maglev.engine.videosites.signin.PrivateMarker.runCleanup(c)
         } catch (t: Throwable) {
             Log.w(TAG, "private cleanup skipped: ${t.javaClass.simpleName}")
         }

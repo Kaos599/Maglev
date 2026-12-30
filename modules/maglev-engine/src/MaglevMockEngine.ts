@@ -1288,7 +1288,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public signInRemoveCookies(): Promise<EngineResult<{}>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
-  public browserPrivateIsolation(): Promise<EngineResult<{ profiles: boolean }>> {
+  public browserPrivateIsolation(_retryCleanup?: boolean): Promise<EngineResult<{ profiles: boolean; ready: boolean }>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
   public videoQueueRetryWithAccount(_id: string): Promise<EngineResult<{}>> {

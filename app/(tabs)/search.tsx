@@ -16,6 +16,7 @@ import { canWatchSources, listSources, searchCategories, sourceKey, type SourceL
 import { enabledWebIds, getWebSources, useWebSources } from '../../utils/prefs/webSources';
 import { NamedChoices } from '../../components/search/NamedChoices';
 import { fileLabel, kindCounts, matchesKind, RESULT_LABEL, type ResultKind } from '../../components/search/resultKinds';
+import { WebsiteSearch } from '../../components/search/WebsiteSearch';
 import { ResultRow } from '../../components/search/ResultRow';
 import { SKELETON_FIRST_COUNT, SKELETON_MORE_COUNT, SkeletonRows } from '../../components/search/SkeletonRows';
 import { seenRowCount, stableOrder } from '../../components/search/stableOrder';
@@ -1155,6 +1156,9 @@ function SearchScreen() {
           </ScrollView>
         </Reveal>
       </View>
+      {trimmed.length >= MIN_QUERY && !input.fromWatch ? (
+        <View style={styles.pad}><WebsiteSearch query={trimmed} sources={savedWeb} router={router} /></View>
+      ) : null}
       {filterSummary ? (
         <Text style={styles.filterSummary} numberOfLines={1}>{filterSummary}</Text>
       ) : null}

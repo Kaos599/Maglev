@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { spacing, type, type ThemeColors } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { addWebSource, enabledWebIds, removeWebSource, retryWebSources, toggleWebSource, useWebSources, webSourcesUnavailable } from '../../utils/prefs/webSources';
+import { addWebSource, removeWebSource, retryWebSources, toggleWebSource, useWebSources, webSourcesUnavailable } from '../../utils/prefs/webSources';
 import { testProvider } from '../../utils/search/aggregate';
-import { createWebProbe, validWebAddress, type WebSource } from '../../utils/search/web';
+import { createWebProbe, readsWebFiles, validWebAddress, type WebSource } from '../../utils/search/web';
 import { NamedChoices } from './NamedChoices';
 import { Caption, Card } from '../settings/SettingsParts';
 import { Button, ButtonPair, ListRow, SegmentedControl, Sheet, TextField, Toggle } from '../ui';
@@ -19,6 +19,7 @@ function Source({ source }: { source: WebSource }) {
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   const test = async () => {
+    if (!readsWebFiles(source)) return;
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
@@ -47,12 +48,14 @@ function Source({ source }: { source: WebSource }) {
       <View style={styles.source}>
         <View style={styles.row}>
           <Text style={styles.name}>{source.name}</Text>
-          <Toggle value={source.enabled} accessibilityLabel={`Search ${source.name}`} onValueChange={change} />
+          <Toggle value={source.enabled} accessibilityLabel={source.kind === 'website' ? `Show ${source.name} in website search` : `Search ${source.name}`} onValueChange={change} />
         </View>
         <Text style={styles.address}>{source.url}</Text>
         <Caption>{source.kind === 'directory'
           ? 'Maglev reads this directory and matches names on your phone. Test looks for “ubuntu” locally.'
-          : 'Turning this on sends your searches to this site. Test sends “ubuntu” once.'}</Caption>
+          : source.kind === 'search'
+            ? 'Turning this on sends your searches to this site. Test sends “ubuntu” once.'
+            : 'This site only receives your query when you choose it under Search a website.'}</Caption>
         {message ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text> : null}
         {deleting ? (
           <ButtonPair>
@@ -61,7 +64,7 @@ function Source({ source }: { source: WebSource }) {
           </ButtonPair>
         ) : (
           <ButtonPair keepOrder>
-            <Button label="Test" loading={busy} variant="secondary" onPress={test} />
+            {readsWebFiles(source) ? <Button label="Test" loading={busy} variant="secondary" onPress={test} /> : null}
             <Button label="Remove" variant="ghostDanger" onPress={() => setDeleting(true)} />
           </ButtonPair>
         )}
@@ -101,8 +104,8 @@ export function WebSources({ title }: { title: string }) {
   return (
     <>
       <Card>
-        <ListRow icon="plus" iconTone="accent" title="Web sources" pressableRef={trigger} subtitle="Add a file directory or search page"
-          value={rows.length ? `${enabledWebIds(rows).length} on` : undefined}
+        <ListRow icon="plus" iconTone="accent" title="Web sources" pressableRef={trigger} subtitle="Add a file source or website shortcut"
+          value={rows.length ? `${rows.filter(source => source.enabled).length} on` : undefined}
           onPress={() => { if (!rows.length && !webSourcesUnavailable()) start(); setOpen(true); }} />
       </Card>
       <Sheet visible={open} title={adding ? 'Add web source' : title} returnFocusRef={trigger}
@@ -119,13 +122,15 @@ export function WebSources({ title }: { title: string }) {
           ) : adding ? (
             <>
               <SegmentedControl<WebSource['kind']> value={kind} onChange={setKind} accessibilityLabel="Source type"
-                options={[{ value: 'directory', label: 'Directory' }, { value: 'search', label: 'Search page' }]} />
+                options={[{ value: 'directory', label: 'Directory' }, { value: 'search', label: 'File search' }, { value: 'website', label: 'Website' }]} />
               <TextField label="Name" onSurface value={name} onChangeText={setName} maxLength={60} placeholder="My library" />
               <TextField label="Address" mono onSurface keyboardType="url" value={url} onChangeText={setUrl} maxLength={2048}
                 placeholder={kind === 'directory' ? 'https://example.org/files/' : 'https://example.org/search?q={query}'}
                 error={url && !valid ? (kind === 'directory' ? 'Use a public HTTPS page without search parameters.' : 'Use a public HTTPS page with one parameter, like ?q={query}.') : undefined}
                 help={kind === 'directory' ? 'Search file names on your phone.' : 'Use {query} where the site expects your search words.'} />
-              <Caption>Use a public page with direct links to files on the same site. Leave out private links and passwords. New sources start off.</Caption>
+              <Caption>{kind === 'website'
+                ? 'Open this search in the browser from Search a website. New sources start off.'
+                : 'Use a public page with direct links to files on the same site. Leave out private links and passwords. New sources start off.'}</Caption>
               {error ? <Caption tone="warning">{error}</Caption> : null}
               <ButtonPair>
                 <Button label="Add source" disabled={!valid || !name.trim()} onPress={save} />
@@ -134,7 +139,7 @@ export function WebSources({ title }: { title: string }) {
             </>
           ) : (
             <>
-              <Caption>Web sources work in All and Other on the Search screen. Watches skip them.</Caption>
+              <Caption>File sources work in All and Other. Website shortcuts appear under Search a website. Watches skip both.</Caption>
               <Button label="Add web source" icon="plus" variant="secondary" onPress={start} />
               <NamedChoices items={rows} placeholder="Find a web source">
                 {matches => matches.map(source => <Source key={source.id} source={source} />)}

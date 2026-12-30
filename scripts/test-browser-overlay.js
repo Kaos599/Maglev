@@ -40,7 +40,7 @@ console.log('address and layers');
 
 console.log('files button');
 const fb = read('components/browser/FilesButton.tsx');
-check('the overlay draws the Found button with the remembered spot and the setting', /<FilesButton\b/.test(scr) && /showButton=\{prefs\.showFilesButton\}/.test(scr) && /spot=\{prefs\.filesButtonSpot\}/.test(scr) && /updateBrowserPrefs\(\{ filesButtonSpot \}\)/.test(scr));
+check('the overlay draws the Found button with its remembered spot unless Found is pinned', /<FilesButton\b/.test(scr) && /showButton=\{prefs\.showFilesButton && prefs\.toolbarShortcut !== 'found'\}/.test(scr) && /spot=\{prefs\.filesButtonSpot\}/.test(scr) && /updateBrowserPrefs\(\{ filesButtonSpot \}\)/.test(scr));
 check('the button is dragged with a pan and opened with a tap', /usePanGesture\(/.test(fb) && /useTapGesture\(/.test(fb) && /useExclusiveGestures\(pan, tap\)/.test(fb));
 check('a hold of 400 ms picks it up; a swipe before that never moves it, also one that covers exactly the touch slop', /activateAfterLongPress: HOLD_MS,\s*minDistance: NEVER_DP,/.test(fb) && /HOLD_MS = 400/.test(fb) && !/activeOffset/.test(fb));
 check('held: a tint', /styles\.lifted/.test(fb));
@@ -102,8 +102,8 @@ const menuStart = scr.indexOf('<IconActionRow');
 const menuRow = scr.slice(menuStart, scr.indexOf('/>', scr.indexOf(']}', menuStart)));
 check('menu icon row: Bookmark, Reload, Share, Block ads, Found in that order; no Back or Forward', ['bookmark', 'reload', 'share', 'ads', 'files'].every((k, n, a) => menuRow.includes(`key: '${k}'`) && (n === 0 || menuRow.indexOf(`key: '${a[n - 1]}'`) < menuRow.indexOf(`key: '${k}'`))) && !/key: 'back'|key: 'forward'/.test(menuRow));
 const cookieRow = /<ListRow\s+icon="browser"\s+title=\{pageMenuCopy\.siteCookies\}[\s\S]*?\/>\s*\) : null\}/.exec(scr)?.[0] ?? '';
-check('Allow cookies from other sites sits right after Desktop site and says which site it is for',
-  /title=\{pageMenuCopy\.desktopSite\}[\s\S]{0,260}\{cookieSwitch \? \(\s*<ListRow\s+icon="browser"\s+title=\{pageMenuCopy\.siteCookies\}/.test(scr) && /siteCookiesOn\(cookieSite\)/.test(cookieRow) && /siteCookiesOff/.test(cookieRow));
+check('Allow cookies from other sites is in Site controls and says which site it is for',
+  /menuSection === 'site' && hasPage[\s\S]*?title=\{pageMenuCopy\.siteCookies\}/.test(scr) && /siteCookiesOn\(cookieSite\)/.test(cookieRow) && /siteCookiesOff/.test(cookieRow));
 check('that switch is hidden where it would do nothing: every site allowed, or a tab opened for a sign-in or a check',
   /const cookieSwitch = [^;]*isWebPage[^;]*prefs\.blockThirdPartyCookies && !isOpenedUp\(activeId\)/.test(scr));
 {

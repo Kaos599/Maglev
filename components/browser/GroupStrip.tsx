@@ -24,6 +24,7 @@ const FADE_STOPS = [1, 0.8, 0.45, 0.12, 0];
 
 export interface GroupStripProps {
   group: TabGroup;
+  seamless?: boolean;
   /** The group's tabs, in group order. */
   tabs: Tab[];
   activeId: string;
@@ -50,7 +51,7 @@ const chipText = (t: Tab): string => {
  * so it is gone the moment the tab on screen is not in a group.
  */
 export function GroupStrip({
-  group, tabs, activeId, icons, showIcons, activeButtonRef, onClose, onSelect, onOpenGroup, onNewTab,
+  group, tabs, activeId, icons, showIcons, seamless, activeButtonRef, onClose, onSelect, onOpenGroup, onNewTab,
 }: GroupStripProps) {
   const { colors } = useTheme();
   const groupColor = colors.groups[group.color];
@@ -124,7 +125,7 @@ export function GroupStrip({
   }
 
   return (
-    <View ref={showIcons ? bar : undefined} collapsable={false} style={[s.bar, showIcons && s.iconBar]} testID="group-strip">
+    <View ref={showIcons ? bar : undefined} collapsable={false} style={[s.bar, showIcons && s.iconBar, seamless && s.seamless]} testID="group-strip">
       <PressableScale
         onPress={() => {
           haptic('select');
@@ -286,6 +287,7 @@ const makeStyles = (c: ThemeColors) =>
       borderTopColor: c.border,
       paddingLeft: spacing.xs,
     },
+    seamless: { borderTopWidth: 0 },
     iconBar: { height: ICON_TARGET + spacing.sm, paddingLeft: 0, paddingEnd: spacing.xs },
     overview: { width: ICON_TARGET, height: ICON_TARGET, alignItems: 'center', justifyContent: 'center' },
     up: { transform: [{ rotate: '180deg' }] },

@@ -110,7 +110,7 @@ check('newest first, a group as one card, through switcherEntries', /entries=\{s
 check('rows show title (host or New tab fallback), host and a close X', /browserTabs\.switcher\.blankTitle/.test(preview) && /hostOf\(tab\.url\)/.test(preview) && /icon="close"/.test(preview));
 check('the X says Close {title}', /browserTabs\.switcher\.closeTabLabel\(title\)/.test(preview) && /<TabPreviewCard/.test(sw));
 check('the active row is highlighted', /rowActive/.test(sw) && /item\.id === activeId/.test(sw));
-check('the header has New tab and a menu with Close all tabs', /browserTabs\.switcher\.newTab/.test(sw) && /browserTabs\.switcher\.menuLabel/.test(sw) && /browserTabs\.switcher\.closeAll/.test(sw));
+check('the switcher has a New tab button and a menu with Close all tabs', /<FloatingActionButton[\s\S]{0,130}S\.newTab/.test(sw) && /browserTabs\.switcher\.menuLabel/.test(sw) && /browserTabs\.switcher\.closeAll/.test(sw));
 check('closing one or all offers Undo for 5 s', /UNDO_MS = 5000/.test(scr) && /browserTabs\.closedTab/.test(scr) && /browserTabs\.closedAll/.test(scr) && /actionLabel: browserTabs\.undo/.test(scr) && /tabs\.undo\(u\)/.test(scr));
 check('the X and menu targets are IconButtons (44 px)', /<IconButton[\s\S]{0,60}icon="close"/.test(sw) && /<IconButton icon="more"/.test(sw));
 
@@ -144,6 +144,8 @@ const back = scr.slice(scr.indexOf('const handleBack'), scr.indexOf('useFocusEff
 check('goBack, close-and-switch to the opener, or leave', /next === 'goBack'/.test(back) && /next === 'leave'\) \{[\s\S]*?return false/.test(back) && /tabs\.close\(activeId, \{ offerUndo: false \}\)/.test(back));
 check('order: address bar, switcher, menu, pop-up card, then the tab', ['editing', 'switcherOpen', 'linkTarget', 'prompt', 'backTarget'].map((k) => back.indexOf(k)).every((v, i, a) => v >= 0 && (i === 0 || v > a[i - 1])));
 
+check('menu groups secondary actions and handles Back', /menuSection === 'root'/.test(scr) && /setMenuSection\('tools'\)/.test(scr) && /setMenuSection\('site'\)/.test(scr) && /setMenuSection\('library'\)/.test(scr) && /onBack=\{\(\) => \{[\s\S]*?setMenuSection\('root'\)/.test(scr) && /menuSection === 'root'[\s\S]*?findCopy\.menuRow[\s\S]*?pageMenuCopy\.desktopSite/.test(scr));
+
 console.log('This page menu');
 const site = read('components/browser/SiteSettingsSheet.tsx');
 check('Site settings sheet: Pop-ups and redirects sits under the Ads toggle', site.indexOf('c.adsToggle') > 0 && site.indexOf('c.popupsSection') > site.indexOf('c.adsToggle') && /onToggleAds=\{toggleAds\}/.test(scr));
@@ -168,8 +170,8 @@ check('in the tab bar the screen skips the bottom inset (the tab bar already pad
 // History from a blank tab
 const recent = read('components/browser/StartPage.tsx'); // the Recent list now lives in StartPage (RecentHistory.tsx is gone)
 check('⋮ is enabled on a blank tab (gated on ready, not on a page)', /accessibilityLabel="More"[\s\S]{0,40}disabled=\{!ready\}/.test(scr) && !/accessibilityLabel="More"[\s\S]{0,40}disabled=\{!hasPage\}/.test(scr));
-check('with no page the sheet is titled Browser', /title=\{hasPage \? historyCopy\.menuTitlePage : historyCopy\.menuTitleBlank\}/.test(scr) && /menuTitleBlank: 'Browser'/.test(read('constants/copy.ts')));
-check('page-only rows sit behind hasPage; Bookmarks, History and Browser settings do not', /\{hasPage \? \(\s*<>[\s\S]*?findCopy\.menuRow[\s\S]*?pageMenuCopy\.desktopSite[\s\S]*?pageMenuCopy\.siteSettings[\s\S]*?<\/>\s*\) : null\}\s*<ListRow\s+icon="bookmark"[\s\S]*?<ListRow\s+icon="clock"/.test(scr));
+check('with no page the sheet is titled Browser', /hasPage \? historyCopy\.menuTitlePage : historyCopy\.menuTitleBlank/.test(scr) && /menuTitleBlank: 'Browser'/.test(read('constants/copy.ts')));
+check('page tools and site controls require a page; library remains available on a blank tab', /hasPage \? <ListRow icon="file-doc" title="Page tools"/.test(scr) && /hasPage \? <ListRow icon="shield" title="Site controls"/.test(scr) && /<ListRow icon="bookmark" title="Library"/.test(scr) && /menuSection === 'library'[\s\S]*?bookmarkCopy\.menuRow[\s\S]*?historyCopy\.menuRow[\s\S]*?pageMenuCopy\.browserSettings/.test(scr));
 check('a blank tab shows the start page (Recent folded in, with its own empty state)', /<StartPage[\s\S]{0,200}onOpen=/.test(scr) && /<EmptyBlock icon="bookmark"/.test(recent));
 check('Recent lists 6 from history, refreshes on change, and links to the History screen', /listHistory\(\{ limit: HISTORY_SAMPLE \}\)/.test(recent) && /START_RECENT_LIMIT = 6/.test(recent) && /useHistoryVersion\(\)/.test(recent) && /\/browser-history/.test(recent) && /bookmarkCopy\.seeAll/.test(recent));
 check('Recent shows nothing when Save history is off or the store fails', /saveHistory/.test(recent) && /\(\) => live && setRows\(\[\]\)/.test(recent));

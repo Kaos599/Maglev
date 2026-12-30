@@ -3,7 +3,7 @@ import { AccessibilityInfo, ScrollView, StyleSheet, Text, View } from 'react-nat
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Chip, EmptyBlock, ListRow, SectionHeader, TextField, Toggle } from '../../components/ui';
+import { Chip, EmptyBlock, ListRow, SectionHeader, SegmentedControl, TextField, Toggle } from '../../components/ui';
 import { Caption, Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { ProviderRow } from '../../components/search-providers/ProviderRow';
 import { ProviderSheet, TestOutcome } from '../../components/search-providers/ProviderSheet';
@@ -81,7 +81,7 @@ export default function SearchProvidersSettings() {
   // The source whose check is open, and the page it opens on: kept from the tap, so nothing reloads it meanwhile.
   const [solving, setSolving] = useState<{ id: string; page: string } | null>(null);
   // When the check closes, TalkBack focus goes back to the source's "?" button, or, once it answered and moved under On,
-  // to its row there. The On chip remains available if paging or a filter hides the row.
+  // to its row there. The On tab remains available if paging or a filter hides the row.
   const checked = useRef<string | null>(null);
   if (solving) checked.current = solving.id;
   const checkBtns = useRef(new Map<string, any>());
@@ -275,11 +275,17 @@ export default function SearchProvidersSettings() {
         </Card>
         <SourceLists title="Source lists" providers={listProviders} enabled={[...prefs.enabled, ...enabledWebIds(web)]} adult={prefs.adult} />
         <TextField leadingIcon="search" clearable clearLabel="Clear source search" value={query} onChangeText={setQuery} placeholder="Find a source" accessibilityLabel="Find a source" autoCapitalize="none" autoCorrect={false} />
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow} accessibilityRole="radiogroup" accessibilityLabel="Source groups">
-          <Chip label="On" pressableRef={onGroupRef} count={onList.length + checkList.length} role="radio" selected={group === 'on'} onPress={() => setGroup('on')} />
-          <Chip label="Off" count={offList.length} role="radio" selected={group === 'off'} onPress={() => setGroup('off')} />
-          <Chip label="Risky" count={riskyList.length} role="radio" selected={group === 'risky'} onPress={() => setGroup('risky')} />
-        </ScrollView>
+        <SegmentedControl
+          variant="underline"
+          accessibilityLabel="Source groups"
+          value={group}
+          onChange={setGroup}
+          options={[
+            { value: 'on', label: 'On', count: onList.length + checkList.length, pressableRef: onGroupRef },
+            { value: 'off', label: 'Off', count: offList.length },
+            { value: 'risky', label: 'Risky', count: riskyList.length },
+          ]}
+        />
       </View>
 
       {group === 'on' && shownChecks.length > 0 ? (
