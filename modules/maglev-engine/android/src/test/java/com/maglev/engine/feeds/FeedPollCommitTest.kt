@@ -28,7 +28,7 @@ class FeedPollCommitTest {
         commit(prefs, listOf(after)) {}
 
         assertEquals(1, JSONArray(prefs.values["pending"] as String).length())
-        assertEquals(listOf("a|old", "a|fresh"), JSONArray(prefs.values["seen_a"] as String).toList())
+        assertEquals(listOf("a|old", "a|fresh"), JSONArray(prefs.values["seen_a"] as String).let { array -> List(array.length()) { array.getString(it) } })
     }
 
     @Test fun overlappingFirstReadsOnlySeedTheBaseline() {
@@ -40,7 +40,7 @@ class FeedPollCommitTest {
         commit(prefs, listOf(Read(a, listOf(middle, old))), scheduled) {}
 
         assertEquals(null, prefs.values["pending"])
-        assertEquals(listOf("a|old", "a|middle", "a|fresh"), JSONArray(prefs.values["seen_a"] as String).toList())
+        assertEquals(listOf("a|old", "a|middle", "a|fresh"), JSONArray(prefs.values["seen_a"] as String).let { array -> List(array.length()) { array.getString(it) } })
     }
 
     @Test fun baselineKeepsTheNewestGuids() {
@@ -74,7 +74,7 @@ class FeedPollCommitTest {
         commit(prefs, listOf(Read(a, rows))) {}
 
         assertEquals(1, JSONArray(prefs.values["pending"] as String).length())
-        assertEquals(listOf("a|old", "a|fresh"), JSONArray(prefs.values["seen_a"] as String).toList())
+        assertEquals(listOf("a|old", "a|fresh"), JSONArray(prefs.values["seen_a"] as String).let { array -> List(array.length()) { array.getString(it) } })
     }
 
     @Test fun removedFeedResultLeavesTheCurrentFeedErrorIntact() {
