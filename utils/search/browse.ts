@@ -159,6 +159,7 @@ interface BrowseContext {
   signal: AbortSignal;
   /** True when baseUrl is a mirror the user typed: requests built on it may reach the own network. */
   userBase: boolean;
+  trustedOnly?: boolean;
 }
 
 interface BrowseSource {
@@ -212,7 +213,7 @@ const tpb: BrowseSource = {
     const lists = await Promise.all(codes.map(async (code) => {
       const url = joinUrl(ctx.baseUrl, `/precompiled/data_top100${recent ? '_48h' : ''}_${code}.json`);
       const text = await httpText(url, { signal: ctx.signal, allowOwnStart: ctx.userBase, accept: 'application/json' });
-      return parseTpb(text, parseCtx(ctx.baseUrl, kind));
+      return parseTpb(text, { ...parseCtx(ctx.baseUrl, kind), trustedOnly: ctx.trustedOnly });
     }));
     return lists.flat();
   },
@@ -297,7 +298,7 @@ async function runSource(
     let lastErr: unknown;
     for (let i = 0; i < attempts; i++) {
       try {
-        return await src.fetch(kind, order, period, { baseUrl: bases[i], signal: controller.signal, userBase: override !== undefined && override !== '' });
+        return await src.fetch(kind, order, period, { baseUrl: bases[i], signal: controller.signal, userBase: override !== undefined && override !== '', trustedOnly: opts.trustedUploadersOnly });
       } catch (e) {
         lastErr = e;
         if (controller.signal.aborted) throw e;

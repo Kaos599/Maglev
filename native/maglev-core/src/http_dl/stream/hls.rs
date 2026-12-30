@@ -127,10 +127,11 @@ pub fn iv_from_sequence(seq: u64) -> [u8; 16] {
 
 /// `len` or `len@offset`.
 fn parse_byterange(s: &str) -> Option<(u64, Option<u64>)> {
-    match s.trim().split_once('@') {
-        Some((l, o)) => Some((l.trim().parse().ok()?, Some(o.trim().parse().ok()?))),
-        None => Some((s.trim().parse().ok()?, None)),
-    }
+    let (length, offset) = match s.trim().split_once('@') {
+        Some((l, o)) => (l.trim().parse().ok()?, Some(o.trim().parse().ok()?)),
+        None => (s.trim().parse().ok()?, None),
+    };
+    (length > 0).then_some((length, offset))
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -265,7 +266,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
     let mut map: Option<(String, Option<(u64, u64)>, Option<KeyState>)> = None;
     let mut pending_dur = 0.0_f64;
     let mut pending_range: Option<(u64, Option<u64>)> = None;
-    // The resource and end offset of the previous byte range, for a range with no offset.
+    // The resource and inclusive end of the previous byte range, for a range with no offset.
     let mut last_range_end: Option<(String, u64)> = None;
     let mut endlist = false;
     let mut duration = 0.0_f64;
@@ -286,7 +287,9 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
             let range = match attr(&attrs, "BYTERANGE") {
                 Some(r) => {
                     let (len, off) = parse_byterange(r).ok_or(StreamError::Unsupported)?;
-                    Some((off.unwrap_or(0), len))
+                    let off = off.unwrap_or(0);
+                    off.checked_add(len - 1).ok_or(StreamError::Unsupported)?;
+                    Some((off, len))
                 }
                 None => None,
             };
@@ -301,7 +304,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
             }
             if map.as_ref() != Some(&next) {
                 map = Some(next);
-                map_key_seq = Some(media_seq + segments.len() as u64);
+                map_key_seq = Some(media_seq.checked_add(segments.len() as u64).ok_or(StreamError::Unsupported)?);
             }
         } else if let Some(rest) = l.strip_prefix("#EXTINF:") {
             let d = rest.split(',').next().unwrap_or("").trim();
@@ -324,17 +327,20 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
                 return Err(StreamError::Unsupported);
             }
             let url = resolve_url(base, l).ok_or(StreamError::Unsupported)?;
-            let seq = media_seq + segments.len() as u64;
+            let seq = media_seq.checked_add(segments.len() as u64).ok_or(StreamError::Unsupported)?;
             let range = match pending_range.take() {
                 Some((len, Some(off))) => Some((off, len)),
                 Some((len, None)) => match &last_range_end {
-                    Some((u, end)) if *u == url => Some((*end, len)),
+                    Some((u, end)) if *u == url => {
+                        Some((end.checked_add(1).ok_or(StreamError::Unsupported)?, len))
+                    }
                     _ => return Err(StreamError::Unsupported),
                 },
                 None => None,
             };
             if let Some((off, len)) = range {
-                last_range_end = Some((url.clone(), off + len));
+                let end = off.checked_add(len - 1).ok_or(StreamError::Unsupported)?;
+                last_range_end = Some((url.clone(), end));
             }
             let seg_key = key.as_ref().map(|k| SegKey { uri: k.uri.clone(), iv: k.iv.unwrap_or_else(|| iv_from_sequence(seq)) });
             segments.push(Segment { url, range, key: seg_key, whole_file: false });
@@ -457,6 +463,30 @@ https://other.test/360.m3u8\n";
         assert_eq!(m.init.as_ref().unwrap().range, Some((0, 720)));
         assert_eq!(m.segments[0].range, Some((720, 1000)));
         assert_eq!(m.segments[1].range, Some((1720, 500)));
+    }
+
+    #[test]
+    fn media_sequences_must_fit_u64() {
+        let head = format!("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:{}\n", u64::MAX);
+        let one = format!("{head}a.ts\n#EXT-X-ENDLIST");
+        assert_eq!(media(&one).unwrap().segments.len(), 1);
+        let two = format!("{head}a.ts\nb.ts\n#EXT-X-ENDLIST");
+        assert_eq!(media(&two), Err(StreamError::Unsupported));
+    }
+
+    #[test]
+    fn byte_ranges_must_have_representable_inclusive_ends() {
+        let max = u64::MAX;
+        let one = format!("#EXTM3U\n#EXT-X-BYTERANGE:1@{max}\na.ts\n#EXT-X-ENDLIST");
+        assert_eq!(media(&one).unwrap().segments[0].range, Some((max, 1)));
+        for tags in [
+            format!("#EXT-X-BYTERANGE:2@{max}\na.ts"),
+            format!("#EXT-X-BYTERANGE:1@{max}\na.ts\n#EXT-X-BYTERANGE:1\na.ts"),
+            format!("#EXT-X-MAP:URI=\"init.mp4\",BYTERANGE=\"2@{max}\"\na.m4s"),
+            "#EXT-X-BYTERANGE:0@0\na.ts".to_string(),
+        ] {
+            assert_eq!(media(&format!("#EXTM3U\n{tags}\n#EXT-X-ENDLIST")), Err(StreamError::Unsupported));
+        }
     }
 
     #[test]

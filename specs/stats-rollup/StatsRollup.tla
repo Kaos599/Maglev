@@ -176,13 +176,13 @@ Export ==
 \* Chosen: a row is added only when its id is not a row here and its month is
 \* not folded here (a folded month is closed to restores); a
 \* month's total is added only when this phone has no total and no rows for
-\* that month (the phone wins a month both have).
+\* that month (including rows added in this restore).
 \* "importById" is today's rule: rows by id only, months by month only.
 Import ==
   /\ up /\ txn = "none" /\ bak.has
   /\ LET newRec == IF DESIGN = "importById" THEN {d \in bak.rec : d \notin rec}
                    ELSE {d \in bak.rec : d \notin rec /\ fmonth[d] \notin fmonths}
-         phoneRowMonths == {fmonth[d] : d \in rec}
+         phoneRowMonths == {fmonth[d] : d \in rec \cup newRec}
          newMonths == IF DESIGN = "importById" THEN bak.fmonths \ fmonths
                       ELSE {m \in bak.fmonths : m \notin fmonths /\ m \notin phoneRowMonths}
          newFold == {d \in bak.folded : fmonth[d] \in newMonths}

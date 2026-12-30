@@ -60,10 +60,20 @@ internal object PeriodicBackup {
         val revision = state.optLong("revision")
         if (args.has("expectedRevision")) check(args.getLong("expectedRevision") == revision)
         state.put("revision", revision + 1).put("enabled", args.getBoolean("enabled"))
+        // A revoked attempt is not a failure. Keep any warning from an earlier failed attempt.
+        state.remove("attempt")
         if (args.has("folder")) {
             state.put("folder", args.getString("folder")).put("name", args.getString("name"))
                 .put("options", args.getJSONObject("options"))
         }
+    }
+
+    /** Resolve only the current attempt, including one left behind by process death. */
+    internal fun finishAttempt(state: JSONObject, saved: Boolean, revision: Long): Boolean {
+        if (!state.optBoolean("attempt") || state.optLong("revision") != revision) return false
+        state.remove("attempt")
+        state.put("failed", !saved)
+        return true
     }
 
     /** A document may be reachable through more than one tree grant. */
@@ -148,6 +158,7 @@ internal object PeriodicBackup {
         }
         // After deletion a provider can reject the child URI. Check its original tree even if setup changed.
         fun absent() = Docs.getDocumentId(uri) !in childrenOf(uri)
+        if (!running && finishAttempt(state, false, revision)) save()
         when (command) {
             "decrypt" -> return JSONObject.quote(decrypt(args.getString("text")))
             "configure" -> {
@@ -157,16 +168,13 @@ internal object PeriodicBackup {
             "claim" -> {
                 val hour = System.currentTimeMillis() / 3600000L
                 if (!enabled || running || hour <= state.optLong("hour")) return "null"
-                state.put("hour", hour).put("failed", true)
+                state.put("hour", hour).put("attempt", true)
                 save()
                 running = true
             }
             "release" -> {
                 running = false
-                if (args.optBoolean("saved") && enabled && args.optLong("revision") == revision) {
-                    state.put("failed", false)
-                    save()
-                }
+                if (finishAttempt(state, args.optBoolean("saved"), args.optLong("revision"))) save()
             }
             "load" -> Unit
             "create" -> {
@@ -260,6 +268,7 @@ internal object PeriodicBackup {
             else -> error("Unknown backup command")
         }
         // Only this process knows whether a claim is live. Never persist it across a crash.
+        state.remove("attempt")
         return state.put("running", running).toString()
     }
 }

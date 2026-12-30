@@ -1054,14 +1054,14 @@ object StreamSniff {
     var NOT_LIST = /\.(?:m3u8|mpd|js|mjs|css|json|html?|wasm|woff2?|ttf|otf|ico|mp4|m4s|m4a|ts|aac|mp3|vtt|srt|ttml|dfxp)$/i;
     function send(o){ try { post.call(h, stringify.call(J, o)); } catch (e) {} }
     var owner = '', observer = null, detached = false, first = true, earlyBlob = false;
-    function report(u, t, generation){
+    function report(u, t, generation, timingOnly){
       if (!generation || generation !== owner) return;
       if (t === 'application/pdf') {
         if (!reported[u] && docs < 20) { reported[u] = true; docs++; send({ t: 'c', u: u, n: generation }); }
         return;
       }
       if (playing && TYPES[t]) playing.heard(u, t);
-      if (TYPES[t] && t !== 'application/dash+xml') track(u);
+      if (!timingOnly && TYPES[t] && t !== 'application/dash+xml') track(u);
       if (!TYPES[t] || reported[u] || n >= $MAX_PER_FRAME) return;
       reported[u] = true;
       n++;
@@ -1494,10 +1494,10 @@ object StreamSniff {
         var options = c ? { signal: c.signal } : {};
         // Both paths are inspections. Neither should replace the player's original request metadata.
         options.referrerPolicy = 'no-referrer';
+        options.credentials = 'omit';
+        options.redirect = 'error';
         options.headers = { Accept: '$INSPECTION_ACCEPT' };
         if (job.body) {
-          options.credentials = 'omit';
-          options.redirect = 'error';
           options.cache = 'force-cache';
           // A main playlist with many sounds and subtitles is longer than what proves a playlist.
           if (!job.list) options.headers.Range = job.large ? 'bytes=0-16383' : 'bytes=0-4095';
@@ -1557,7 +1557,12 @@ object StreamSniff {
           continue;
         }
         if (e.initiatorType === 'video' || e.initiatorType === 'audio') {
-          loaded(u, e.initiatorType, t, generation);
+          // The player already received this playlist. A CDN can serve it as generic data,
+          // even when only the player's original request can get that response.
+          var playlistType = listType(u);
+          if (playlistType && publicUrl(u) && e.responseStatus >= 200 && e.responseStatus < 300 &&
+              (!t || t === 'text/plain' || /^(application|binary)\/octet-stream$/.test(t))) report(u, playlistType, generation, true);
+          else loaded(u, e.initiatorType, t, generation);
           continue;
         }
         if (seen[u] || (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest')) continue;

@@ -193,12 +193,13 @@ async function main() {
   const activity = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt'), 'utf8');
   check('quick share keeps the torrent total separate from its largest file',
     share.includes('Admission.largestFile(files)') && activity.includes('QuickShareAdd.lowSpace(it, checked.largestFile)') &&
-    share.includes('EngineHost.admitNew(needBytes, largestFile, folder)'));
-  // Feed matches and the share card ask the same rule as the app: EngineHost.admitNew, which judges a staged-to-card
+    share.includes('lowSpace(EngineHost.admissionSnapshot(folder), needBytes, largestFile)') &&
+    share.includes('snapshot?.check(needBytes, largestFile)'));
+  // Feed matches and the share card ask the same rule as the app: EngineHost.admissionSnapshot, which judges a staged-to-card
   // folder's card against what is still to be copied there, from the list with Kotlin's copy flags.
   check('EngineHost.admitNew: staging factor, card share and copy flags', /Admission\.stagingFactorOf\(space\)/.test(feed) && /Admission\.cardOwedFromList\(/.test(feed) && /Admission\.spaceFor\(/.test(feed) && /val list = listTorrents\(\)/.test(feed));
   for (const [name, src] of [['EngineHost.feedFits', feed], ['QuickShareAdd.lowSpace', share]]) {
-    check(`${name}: admission goes through EngineHost.admitNew`, /admitNew\(/.test(src) && !/if \(staged\) 2 else 1/.test(src));
+    check(`${name}: admission uses the same budget`, src.includes('admissionSnapshot(folder)') && feed.includes('Admission.admit(free, pending, factor, selection)') && !/if \(staged\) 2 else 1/.test(src));
   }
   const hook = fs.readFileSync(path.join(__dirname, '..', 'utils', 'useDownloadAdmission.ts'), 'utf8');
   check('a closed sheet does not follow the live rows', /useEngineFactWhile\(active, ask\)/.test(hook) && !/useEngineTelemetry\w*\(|useEngineFact\(/.test(hook));

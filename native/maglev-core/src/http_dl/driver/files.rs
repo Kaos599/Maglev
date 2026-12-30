@@ -6,9 +6,14 @@ use std::io::Read;
 
 // ---- files --------------------------------------------------------------------------------------------------------
 
-/// Renames the part file to its final name (a free one if that is taken) and removes the sidecar.
+#[cfg(test)]
 pub(super) fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
-    finish_files_with(rec, hard_link, |_, _| {})
+    finish_files_reserved(rec, &duplicates::ReservedNames::new())
+}
+
+/// Renames the part file to a free final name and removes the sidecar.
+pub(super) fn finish_files_reserved(rec: &mut DlRecord, reserved: &duplicates::ReservedNames) -> Result<(), String> {
+    finish_files_with(rec, reserved, hard_link, |_, _| {})
 }
 
 /// What is left of a finish that stopped after the part was moved into the folder made for that.
@@ -196,6 +201,7 @@ fn settle_note(rec: &DlRecord, note: &Path) {
 
 fn finish_files_with(
     rec: &mut DlRecord,
+    reserved: &duplicates::ReservedNames,
     link: impl FnOnce(&Path, &Path) -> io::Result<()>,
     mut before_publish: impl FnMut(&Path, &Path),
 ) -> Result<(), String> {
@@ -221,12 +227,17 @@ fn finish_files_with(
         rec.mux_needed = false;
         rec.mux_progress = None;
         rec.ts_fallback = None;
+        rec.ts_fallback_identity = None;
         rec.size = Some(len);
         rec.held = len;
         return Ok(());
     }
     let old = rec.name.clone();
     let part = part_path(&folder, &old);
+    let choose = |wanted: &str| duplicates::available_name(wanted, |n| {
+        duplicates::name_taken(&folder, n, reserved, Some(&old))
+    });
+    let occupied = || io::Error::new(io::ErrorKind::AlreadyExists, "The download name is still taken. Try again.");
     // A finish that was cut off left the whole file in its own folder, and another file has the part's name; or it was
     // closed after the last rename. Neither goes by the part's name.
     if rec.stream.is_none() && rec.part_identity.is_some() {
@@ -239,7 +250,7 @@ fn finish_files_with(
             let pinned = dir.join("part");
             let wanted = with_sniffed_extension(&old, publication::read_regular(&pinned).ok().as_ref());
             for _ in 0..5 {
-                let name = unique_name(&wanted, |n| final_path(&folder, n).symlink_metadata().is_ok());
+                let name = choose(&wanted).ok_or_else(|| occupied().to_string())?;
                 match take_name(rec, &pinned, &name) {
                     Ok(()) => {
                         let _ = std::fs::remove_dir(dir);
@@ -267,17 +278,27 @@ fn finish_files_with(
             // A memory card can give a file another inode number while it downloads. What the saved record describes is
             // still published, under its new identity and with no right to delete it.
             let now = publication::identity(&file).map_err(|e| e.to_string())?;
-            if rec.part_identity.is_some_and(|id| id != now) && matches!(publication::whose(rec, &part), publication::Whose::Own(_)) {
+            if !rec.remux_to_mp4
+                && rec.part_identity.is_some_and(|id| id != now)
+                && matches!(publication::whose(rec, &part), publication::Whose::Own(_))
+            {
                 rec.part_identity = Some(now);
                 rec.part_created = false;
                 rec.part_migrated = true;
             }
-            let identity = checked_identity(&file, rec.part_identity).map_err(|e| e.to_string())?;
+            let identity = if rec.remux_to_mp4 {
+                checked_ts_identity(rec, &file)
+            } else {
+                checked_identity(&file, rec.part_identity)
+            }.map_err(|e| e.to_string())?;
             let name = publish_part(rec, &part, identity, link, |pinned, linked| {
                 for _ in 0..5 {
-                    let name = unique_name(&wanted, |n| final_path(&folder, n).symlink_metadata().is_ok());
+                    let name = choose(&wanted).ok_or_else(occupied)?;
                     let dest = final_path(&folder, &name);
                     before_publish(&part, &dest);
+                    if duplicates::name_taken(&folder, &name, reserved, Some(&old)) {
+                        continue;
+                    }
                     let installed = if linked {
                         hard_link(pinned, &dest)
                     } else if pinned == part {
@@ -295,19 +316,46 @@ fn finish_files_with(
                         Err(e) => return Err(e),
                     }
                 }
-                Err(io::Error::new(io::ErrorKind::AlreadyExists, "The download name is still taken. Try again."))
+                Err(occupied())
             })?;
             (name, file)
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound && rec.remux_to_mp4 && rec.ts_fallback.is_some() => {
             // A saved .ts name can already be in place when Android closed after the rename.
-            let file = publication::read_regular(&final_path(&folder, &wanted)).map_err(|e| e.to_string())?;
-            checked_identity(&file, rec.part_identity).map_err(|e| e.to_string())?;
-            (wanted, file)
+            let name = recover_ts_name(rec).ok_or("The downloaded stream is missing")?;
+            let file = publication::read_regular(&final_path(&folder, &name)).map_err(|e| e.to_string())?;
+            checked_ts_identity(rec, &file).map_err(|e| e.to_string())?;
+            (name, file)
         }
         Err(e) => return Err(e.to_string()),
     };
     finished_as(rec, &old, name)
+}
+
+/// A stopped fallback may have published beside its saved name after a late
+/// collision. Find that file by the identity saved before trying either name.
+pub(super) fn recover_ts_name(rec: &DlRecord) -> Option<String> {
+    let wanted = rec.ts_fallback.as_deref().filter(|n| plain_name(n))?;
+    let folder = Path::new(&rec.folder);
+    let expected = rec.ts_fallback_identity.or(rec.part_identity);
+    let matches = |name: &str| publication::read_regular(&final_path(folder, name))
+        .and_then(|file| checked_ts_identity(rec, &file)).is_ok();
+    if matches(wanted) {
+        return Some(wanted.to_owned());
+    }
+    // Older records can only refer to the exact name they saved.
+    expected?;
+    let (stem, ext) = match wanted.rfind('.') {
+        Some(i) if i > 0 => wanted.split_at(i),
+        _ => (wanted, ""),
+    };
+    let prefix = format!("{stem} (");
+    let suffix = format!("){ext}");
+    std::fs::read_dir(folder).ok()?.flatten().find_map(|entry| {
+        let name = entry.file_name().into_string().ok()?;
+        let counter = name.strip_prefix(&prefix)?.strip_suffix(&suffix)?;
+        (counter.parse::<u32>().is_ok() && matches(&name)).then_some(name)
+    })
 }
 
 /// The file has its final name: the saved record goes and the row describes the file that is there.
@@ -317,6 +365,7 @@ fn finished_as(rec: &mut DlRecord, old: &str, name: String) -> Result<(), String
     let _ = std::fs::remove_file(sidecar_path(Path::new(&rec.folder), old));
     rec.remux_to_mp4 = false;
     rec.ts_fallback = None;
+    rec.ts_fallback_identity = None;
     // A stream's size was an estimate until now.
     if rec.stream.is_some() { rec.size = Some(len); }
     if rec.stream.is_none() { rec.tail = publication::tail(&file, &[(0, len)]); }
@@ -339,6 +388,16 @@ fn checked_identity(file: &File, expected: Option<publication::Identity>) -> io:
         return Err(io::Error::new(io::ErrorKind::InvalidData, "The downloaded part changed. Try again."));
     }
     Ok(actual)
+}
+
+/// The fallback may add an identity for an unnumbered stream, but cannot
+/// replace either identity already trusted by the download.
+pub(super) fn checked_ts_identity(rec: &DlRecord, file: &File) -> io::Result<publication::Identity> {
+    let identity = checked_identity(file, rec.part_identity)?;
+    if rec.ts_fallback_identity.is_some_and(|expected| expected != identity) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "The downloaded part changed. Try again."));
+    }
+    Ok(identity)
 }
 
 /// Verify a captured directory entry. A check on the public part name alone cannot authorize a later move.
@@ -654,7 +713,7 @@ mod tests {
     fn final_publication_keeps_a_competitor_that_arrives_after_name_selection() {
         let (folder, mut rec) = record("competitor");
         let mut inserted = false;
-        let result = finish_files_with(&mut rec, |from, to| std::fs::hard_link(from, to), |_, chosen| {
+        let result = finish_files_with(&mut rec, &duplicates::ReservedNames::new(), |from, to| std::fs::hard_link(from, to), |_, chosen| {
             if !inserted {
                 std::fs::OpenOptions::new().write(true).create_new(true).open(chosen)
                     .unwrap().write_all(b"competitor").unwrap();
@@ -696,7 +755,7 @@ mod tests {
     #[test]
     fn final_publication_never_publishes_a_part_swapped_during_handoff() {
         let (folder, mut rec) = record("late-swap");
-        let result = finish_files_with(&mut rec, |from, to| std::fs::hard_link(from, to), |part, _| {
+        let result = finish_files_with(&mut rec, &duplicates::ReservedNames::new(), |from, to| std::fs::hard_link(from, to), |part, _| {
             std::fs::rename(part, folder.join("original")).unwrap();
             std::fs::write(part, b"other data").unwrap();
         });
@@ -1131,7 +1190,7 @@ mod tests {
     #[test]
     fn final_recovery_finishes_unrecorded_streams_without_hard_links() {
         let (folder, mut rec) = unrecorded_stream("unrecorded-stream");
-        let result = finish_files_with(&mut rec, no_hard_links, |source, _| {
+        let result = finish_files_with(&mut rec, &duplicates::ReservedNames::new(), no_hard_links, |source, _| {
             assert_eq!(std::fs::read(source).unwrap(), b"downloaded");
         });
         let published = std::fs::read(folder.join("report.bin")).ok();
@@ -1150,7 +1209,7 @@ mod tests {
         rec.remux_to_mp4 = true;
         rec.ts_fallback = Some("report.ts".into());
         let mut inserted = false;
-        let result = finish_files_with(&mut rec, no_hard_links, |source, dest| {
+        let result = finish_files_with(&mut rec, &duplicates::ReservedNames::new(), no_hard_links, |source, dest| {
             assert_eq!(std::fs::read(source).unwrap(), b"downloaded");
             if !inserted {
                 std::fs::OpenOptions::new().write(true).create_new(true).open(dest)
@@ -1173,7 +1232,7 @@ mod tests {
     fn final_recovery_rechecks_an_unrecorded_stream_before_direct_rename() {
         let (folder, mut rec) = unrecorded_stream("unrecorded-substitute");
         let mut swapped = false;
-        let result = finish_files_with(&mut rec, no_hard_links, |source, _| {
+        let result = finish_files_with(&mut rec, &duplicates::ReservedNames::new(), no_hard_links, |source, _| {
             std::fs::rename(source, folder.join("original")).unwrap();
             std::fs::write(source, b"substitute").unwrap();
             swapped = true;
@@ -1193,7 +1252,7 @@ mod tests {
         let (folder, mut rec) = record("recover-unknown");
         rec.part_identity = None;
         let part = part_path(&folder, &rec.name);
-        let result = finish_files_with(&mut rec, no_hard_links, |_, _| panic!("plain part must stay in place"));
+        let result = finish_files_with(&mut rec, &duplicates::ReservedNames::new(), no_hard_links, |_, _| panic!("plain part must stay in place"));
         let retained = std::fs::read(&part).ok();
         std::fs::remove_dir_all(folder).unwrap();
 

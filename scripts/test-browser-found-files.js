@@ -438,6 +438,20 @@ async function main() {
             hit.hits.length === 1 && hit.calls.length === 1 && init.mode === 'same-origin' &&
             init.cache === 'only-if-cached' && init.credentials === 'same-origin');
         }
+        const timingStreams = [
+          ['https://cdn.test/player.m3u8', 'application/octet-stream', 'video'],
+          ['https://cdn.test/player.mpd', '', 'video'],
+          ['https://cdn.test/next.m3u8', 'text/plain', 'audio'],
+          ['https://cdn.test/denied.m3u8', '', 'audio', undefined, { responseStatus: 403 }],
+          ['https://cdn.test/login.m3u8', 'text/html', 'video'],
+          ['https://cdn.test/unknown.mpd', '', 'video', undefined, { responseStatus: 0 }],
+          ['https://media.lan/player.m3u8', '', 'video'],
+          ['http://cdn.test/player.mpd', '', 'video'],
+          ['https://cdn.test:8080/player.m3u8', '', 'video'],
+        ];
+        const playbackTiming = await masked(world, timingStreams, [], checkBody);
+        check(world + ' successful media requests identify explicit playlist URLs without replaying them',
+          playbackTiming.hits.map(m => m.u).join() === timingStreams.slice(0, 3).map(r => r[0]).join() && !playbackTiming.calls.length);
         const local = 'http://192.168.1.4:8080';
         const missed = await masked(world, [[local + '/list', 'text/plain']], [], () => new Response('', {status: 504}), false, false, null, local + '/watch');
         check(world + ' no network fallback on LAN cache miss', missed.calls.length === 1 && !missed.hits.length);
@@ -483,6 +497,9 @@ async function main() {
         }
         const legacyHeaders = await masked(world, [txt], [], checkBody, false, true);
         check(world + ' legacy checks preserve missing referrers', legacyHeaders.calls[0]?.init.referrerPolicy === 'no-referrer');
+        check(world + ' legacy network checks also omit credentials and refuse redirects',
+          legacyHeaders.calls.length > 0 && legacyHeaders.calls.every(({ init }) => init.credentials === 'omit' && init.redirect === 'error'));
+
         const early = await masked(world, [css], [], checkBody, 'early');
         check(world + ' the first document keeps a blob signaled before binding', early.hits.length === 1);
         for (const badBody of ['#EXTM3U\n#EXT-X-TARGETDURATION:4\n', '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10\n',

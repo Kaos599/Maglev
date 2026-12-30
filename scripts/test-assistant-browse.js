@@ -242,6 +242,18 @@ async function main() {
     await B.browseAll('movies', 'popular', 'year', ALL_ON);
     check('popular over a year uses the all-time TPB list', log.some((l) => /data_top100_201\.json/.test(l.url)) && !log.some((l) => /48h/.test(l.url)), log.map((l) => l.url));
 
+    resetHealth();
+    globalThis.fetch = fakeFetch([['precompiled/data_top100_48h_205.json', () => JSON.stringify([
+      tpbRow({ id: 91, hash: hex(0x591), cat: 205, name: 'Trusted S01E01', size: MB, seeders: 10, at: NOW }),
+      { ...tpbRow({ id: 92, hash: hex(0x592), cat: 205, name: 'Untrusted S01E01', size: MB, seeders: 10, at: NOW }), status: 'member' },
+    ])], ...ROUTES], []);
+    for (const order of ['new', 'popular']) {
+      const trusted = await B.browseAll('tv', order, 'week', { ...ALL_ON, enabled: ['tpb'], trustedUploadersOnly: true });
+      const all = await B.browseAll('tv', order, 'week', { ...ALL_ON, enabled: ['tpb'], trustedUploadersOnly: false });
+      check(`${order}: trusted-only filters TPB browse rows`, trusted.results.some(r => r.name.startsWith('Trusted')) && !trusted.results.some(r => r.name.startsWith('Untrusted')));
+      check(`${order}: disabling trusted-only keeps both TPB rows`, all.results.some(r => r.name.startsWith('Trusted')) && all.results.some(r => r.name.startsWith('Untrusted')));
+    }
+    globalThis.fetch = fakeFetch(ROUTES, log);
     log.length = 0;
     await B.browseAll('tv', 'new', 'week', ALL_ON);
     check('tv asks Knaben and TPB (205 and 208)', log.some((l) => /knaben/.test(l.url)) && log.some((l) => /48h_205/.test(l.url)) && log.some((l) => /48h_208/.test(l.url)) && !log.some((l) => /yts|accel|nyaa/.test(l.url)), log.map((l) => l.url));

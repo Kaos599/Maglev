@@ -965,7 +965,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
 
 /** What a failed link in Add multiple links says: its check's own reason, or null to fall back to the one-link message. */
 function batchFailureLabel(code?: string | null): string | null {
-  if (code === 'NOT_A_FILE' || code === 'NOT_A_FILE_NO_VIDEO') return BC.notAFile;
+  if (code === 'NOT_A_FILE_NO_VIDEO') return BC.notAFile;
   return code ? (BC.failures as Record<string, string>)[code] ?? null : null;
 }
 

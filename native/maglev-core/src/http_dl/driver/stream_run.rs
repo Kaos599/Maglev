@@ -664,12 +664,9 @@ impl Downloads {
 
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
-        let taken_by_others: Vec<String> = inner
-            .records
-            .values()
-            .filter(|r| r.id != id && !r.name.is_empty())
-            .map(|r| format!("{}\u{0}{}", r.folder, r.name))
-            .collect();
+        let taken_by_others = inner.records.get(id).filter(|r| r.name.is_empty())
+            .map(|r| self.reserved_names(inner, Path::new(&r.folder), Some(id)))
+            .unwrap_or_default();
         if let Some(rec) = inner.records.get_mut(id) {
             rec.size = est;
             rec.validator = None;
@@ -680,17 +677,10 @@ impl Downloads {
             }
             if rec.name.is_empty() {
                 let folder = PathBuf::from(&rec.folder);
-                let key = rec.folder.clone();
-                let free = |n: &str| {
-                    final_path(&folder, n).exists()
-                        || part_path(&folder, n).exists()
-                        || folder.join(format!("{n}.video.part")).exists()
-                        || folder.join(format!("{n}.audio.part")).exists()
-                        || taken_by_others.contains(&format!("{key}\u{0}{n}"))
-                };
+                let taken = |n: &str| duplicates::name_taken(&folder, n, &taken_by_others, None);
                 // A name another transfer of this list holds is never adopted.
-                let found = if taken_by_others.contains(&format!("{key}\u{0}{wanted}")) { Inspect::Fresh } else { found };
-                Downloads::apply_inspect(rec, found, &wanted, free);
+                let found = if duplicates::reserved_name(&taken_by_others, &wanted) { Inspect::Fresh } else { found };
+                Downloads::apply_inspect(rec, found, &wanted, taken)?;
                 // The held parts are counted in bytes on disk, so progress, the space check and the stats baseline agree
                 // with what a Continue restores.
                 if rec.existing.as_ref().is_some_and(|e| e.kind == crate::http_dl::existing::Kind::Part) {
@@ -803,32 +793,34 @@ impl Downloads {
     ///
     /// Two steps, because the rename and the save of the list can't be one: first the `.ts` name is chosen and saved
     /// while the download still waits, then `<name>.part` is renamed to it and the download finishes under one lock.
-    /// Android closing Maglev between the rename and the next save leaves the saved wait with the part gone; the next
-    /// start rewraps again, finds no part, reports a failure, and lands here, where the saved name points at the file
-    /// already in place. False when this download is not a rewrap, or when neither its part nor that file is there
-    /// (then it fails like a join with a missing part).
+    /// If Android closes Maglev between the rename and the next save, the saved identity
+    /// locates the published file even when a late collision changed its name.
     fn keep_as_ts(self: &Arc<Self>, id: &str, message: Option<&str>) -> bool {
         let waiting = |r: &DlRecord| r.remux_to_mp4 && r.mux_needed && r.state == State::Verifying;
-        let chose = self
-            .update(id, |r, _| {
-                if !waiting(r) {
-                    return false;
-                }
-                if r.ts_fallback.is_none() {
-                    let folder = PathBuf::from(&r.folder);
-                    let original = if r.fragmented_input { r.name.clone() } else { ts_name(&r.name) };
-                    r.ts_fallback = Some(unique_name(&original, |n| final_path(&folder, n).exists()));
-                }
-                true
-            })
-            .unwrap_or(false);
-        if !chose {
+        {
+            let mut inner = self.inner.lock();
+            let Some(r) = inner.records.get(id).filter(|r| waiting(r)) else { return false };
+            let folder = Path::new(&r.folder);
+            if let Ok(part) = publication::read_regular(&part_path(folder, &r.name)) {
+                let Ok(identity) = files::checked_ts_identity(r, &part) else { return false };
+                let reserved = self.reserved_names(&inner, folder, Some(id));
+                let original = if r.fragmented_input { r.name.clone() } else { ts_name(&r.name) };
+                let Some(name) = duplicates::available_name(&original, |n| {
+                    duplicates::name_taken(folder, n, &reserved, Some(&r.name))
+                }) else { return false };
+                let Some(r) = inner.records.get_mut(id) else { return false };
+                r.ts_fallback = Some(name);
+                r.ts_fallback_identity.get_or_insert(identity);
+            } else if files::recover_ts_name(r).is_none() {
+                return false;
+            }
+        }
+        if !self.save() {
             return false;
         }
-        self.save();
         self.dispatch_if(id, None, None, |r, _| {
             let folder = PathBuf::from(&r.folder);
-            let renamed_before = r.ts_fallback.as_deref().is_some_and(|n| final_path(&folder, n).is_file());
+            let renamed_before = files::recover_ts_name(r).is_some();
             if !waiting(r) || !(part_path(&folder, &r.name).is_file() || renamed_before) {
                 return None;
             }
@@ -988,6 +980,9 @@ impl Downloads {
             }
             if !same {
                 delete_partial(rec);
+                rec.part_identity = None;
+                rec.ts_fallback = None;
+                rec.ts_fallback_identity = None;
                 rec.held = 0;
                 if let Some(s) = rec.stream.as_mut() {
                     s.segments_done = 0;
@@ -2687,6 +2682,57 @@ mod tests {
     }
 
     #[test]
+    fn failed_rewrap_skips_an_active_name_and_companion_files() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-occupied");
+        std::fs::write(d.join("Film 1080p.mp4.part"), b"transport stream").unwrap();
+        std::fs::write(d.join("Film 1080p (1).ts.part"), b"other partial").unwrap();
+        std::fs::write(d.join("Film 1080p (2).ts.maglev-dl.json"), b"other checkpoint").unwrap();
+        let active = DlRecord { name: "Film 1080p.ts".into(), state: State::Queued, ..waiting_record("dl_other", &d) };
+        let m = manager_with(&rt, &d, vec![rewrap_record("dl_r", &d), active]);
+        m.finish_mux("dl_r", false, None).unwrap();
+
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
+        assert_eq!(std::fs::read(d.join("Film 1080p (3).ts")).unwrap(), b"transport stream");
+        assert!(!d.join("Film 1080p.ts").exists());
+        assert_eq!(std::fs::read(d.join("Film 1080p (1).ts.part")).unwrap(), b"other partial");
+        assert_eq!(std::fs::read(d.join("Film 1080p (2).ts.maglev-dl.json")).unwrap(), b"other checkpoint");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_rewrap_rejects_a_part_that_replaced_its_saved_file() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        for fallback_already_saved in [false, true] {
+            let d = dir("rewrap-substituted");
+            let part = d.join("Film 1080p.mp4.part");
+            let original = d.join("original.part");
+            std::fs::write(&original, b"transport stream").unwrap();
+            std::fs::write(&part, b"substitute").unwrap();
+            let identity = publication::identity(&std::fs::File::open(&original).unwrap()).unwrap();
+            let m = manager_with(&rt, &d, vec![rewrap_record("dl_r", &d)]);
+            m.update("dl_r", |r, _| {
+                if fallback_already_saved {
+                    r.ts_fallback = Some("Film 1080p.ts".into());
+                    r.ts_fallback_identity = Some(identity);
+                } else {
+                    r.part_identity = Some(identity);
+                }
+            }).unwrap();
+
+            m.finish_mux("dl_r", false, None).unwrap();
+
+            assert_eq!(m.state_of("dl_r"), Some(State::Error(DlError::MuxFailed)));
+            assert_eq!(m.update("dl_r", |r, _| (r.part_identity, r.ts_fallback_identity)),
+                Some(((!fallback_already_saved).then_some(identity), fallback_already_saved.then_some(identity))));
+            assert_eq!(std::fs::read(&part).unwrap(), b"substitute");
+            assert_eq!(std::fs::read(&original).unwrap(), b"transport stream");
+            assert!(!d.join("Film 1080p.ts").exists());
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+    }
+
+    #[test]
     fn a_rewrap_whose_download_is_gone_fails_like_a_join() {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let d = dir("rewrap-gone");
@@ -2713,6 +2759,30 @@ mod tests {
         assert!(snap[0]["error"].is_null());
         assert_eq!(std::fs::read(d.join("Film 1080p.ts")).unwrap(), b"transport stream");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_restarted_fallback_recovers_its_numbered_output_after_a_late_collision() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-killed-numbered");
+        let wanted = "Film 1080p.ts";
+        let published = "Film 1080p (1).ts";
+        std::fs::write(d.join(wanted), b"competitor").unwrap();
+        std::fs::write(d.join(published), b"transport stream").unwrap();
+        let identity = publication::identity(&std::fs::File::open(d.join(published)).unwrap()).unwrap();
+        let rec = DlRecord {
+            ts_fallback: Some(wanted.into()),
+            ts_fallback_identity: Some(identity),
+            ..rewrap_record("dl_r", &d)
+        };
+        let m = manager_with(&rt, &d, vec![rec]);
+        m.finish_mux("dl_r", false, None).unwrap();
+
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
+        assert_eq!(m.snapshots()[0]["name"], published);
+        assert_eq!(std::fs::read(d.join(wanted)).unwrap(), b"competitor");
+        assert_eq!(std::fs::read(d.join(published)).unwrap(), b"transport stream");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

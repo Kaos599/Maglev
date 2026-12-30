@@ -592,12 +592,21 @@ impl Downloads {
         mut body: ProbeBody,
         prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
     ) -> Option<(State, Vec<Effect>, bool, bool)> {
+        let (before, ev) = {
+            let rec = inner.records.get_mut(id)?;
+            let live = inner.live.entry(id.to_string()).or_default();
+            let ev = prepare(rec, live)?;
+            live.sidecar_changed();
+            (rec.state, ev)
+        };
+        let (next, effects) = step(before, ev);
+        let reserved = if effects.contains(&Effect::RenamePart) {
+            self.reserved_names(inner, Path::new(&inner.records.get(id)?.folder), Some(id))
+        } else {
+            duplicates::ReservedNames::new()
+        };
         let rec = inner.records.get_mut(id)?;
         let live = inner.live.entry(id.to_string()).or_default();
-        let ev = prepare(rec, live)?;
-        live.sidecar_changed();
-        let before = rec.state;
-        let (next, effects) = step(before, ev);
         // Audio-extraction downloads always hold in Verifying with mux_needed = true until Kotlin finishes or removes them.
         if rec.extract_audio && next == State::Verifying {
             rec.mux_needed = true;
@@ -693,7 +702,7 @@ impl Downloads {
                 Effect::Notice(Notice::ServerSentWholeFile) => rec.notice = Some(WHOLE_FILE_NOTICE.to_string()),
                 Effect::Notice(Notice::DiskFull) => rec.notice = None,
                 Effect::RenamePart => {
-                    if let Err(msg) = finish_files(rec) {
+                    if let Err(msg) = files::finish_files_reserved(rec, &reserved) {
                         warn!("could not finish the download: {msg}");
                         rec.state = State::Error(DlError::Permission);
                         rec.error = Some(DlErrInfo {

@@ -1,7 +1,35 @@
 //! Interactive adds reserve their proposed name under the same lock as insertion.
 use super::*;
 use crate::http_dl::sidecar::{PART_SUFFIX, SIDECAR_SUFFIX};
-use std::{collections::hash_map::RandomState, hash::BuildHasher, sync::OnceLock};
+use std::collections::{hash_map::RandomState, HashSet};
+use std::hash::BuildHasher;
+use std::sync::OnceLock;
+
+const COMPANIONS: &[&str] = &[PART_SUFFIX, SIDECAR_SUFFIX, ".video.part", ".audio.part", ".mux.tmp", ".tag.mux.tmp"];
+
+pub(super) type ReservedNames = HashSet<String>;
+
+/// A new name needs free work paths. A row finishing at its original name
+/// already owns the part and checkpoint there.
+pub(super) fn name_taken(dir: &Path, name: &str, reserved: &ReservedNames, own_name: Option<&str>) -> bool {
+    if reserved_name(reserved, name) || !absent(&dir.join(name)) {
+        return true;
+    }
+    COMPANIONS.iter().any(|suffix| {
+        let owned = own_name == Some(name) && [PART_SUFFIX, SIDECAR_SUFFIX].contains(suffix);
+        !owned && !absent(&dir.join(format!("{name}{suffix}")))
+    })
+}
+
+pub(super) fn reserved_name(reserved: &ReservedNames, name: &str) -> bool {
+    let held = |path: &str| reserved.contains(&path.to_lowercase());
+    held(name) || COMPANIONS.iter().any(|suffix| held(&format!("{name}{suffix}")))
+}
+
+pub(super) fn available_name(name: &str, taken: impl Fn(&str) -> bool) -> Option<String> {
+    let free = unique_name(name, &taken);
+    (!taken(&free)).then_some(free)
+}
 
 fn name_of(r: &DlRecord) -> &str {
     if r.name.is_empty() { r.requested_name.as_deref().unwrap_or("") } else { &r.name }
@@ -120,9 +148,27 @@ impl Downloads {
         folder == dir
     }
 
+    /// Build this index under the same lock that assigns the new name. A fallback
+    /// stored before publication also reserves its target across a restart.
+    pub(super) fn reserved_names(&self, inner: &Inner, dir: &Path, skip: Option<&str>) -> ReservedNames {
+        let mut names = ReservedNames::new();
+        for r in inner.records.values().filter(|r| r.state != State::Gone && Some(r.id.as_str()) != skip) {
+            let name = name_of(r);
+            let in_folder = Path::new(&r.folder) == dir || self.holds_name(r, dir, name);
+            if !in_folder {
+                continue;
+            }
+            for name in [Some(name), r.ts_fallback.as_deref()].into_iter().flatten().filter(|n| !n.is_empty()) {
+                names.insert(name.to_lowercase());
+                names.extend(COMPANIONS.iter().map(|suffix| format!("{name}{suffix}").to_lowercase()));
+            }
+        }
+        names
+    }
+
     /// A second transfer may reserve a work path as its own final name before writing anything.
     fn work_names_free(&self, inner: &Inner, dir: &Path, name: &str) -> bool {
-        [PART_SUFFIX, SIDECAR_SUFFIX].iter().all(|suffix| {
+        COMPANIONS.iter().all(|suffix| {
             let work = format!("{name}{suffix}");
             absent(&dir.join(&work)) && !inner.records.values().any(|r| self.holds_name(r, dir, &work))
         })
@@ -227,20 +273,16 @@ impl Downloads {
         let dir = Path::new(&r.folder);
         if r.held == 0 { return self.work_names_free(inner, dir, name_of(r)); }
         !r.name.is_empty() && regular(&part_path(dir, &r.name))
-            && [PART_SUFFIX, SIDECAR_SUFFIX].iter().all(|suffix| {
+            && COMPANIONS.iter().all(|suffix| {
                 let work = format!("{}{suffix}", r.name);
                 !inner.records.values().any(|other| self.holds_name(other, dir, &work))
             }) && Self::sidecar_matches(r)
     }
 
-    /// Reuse the same three-path check after a queued copy's first probe and at writer admission.
+    /// Recheck the name and its companion files after probing and at writer admission.
     pub(super) fn keep_name(&self, inner: &Inner, dir: &Path, name: &str, skip: Option<&str>) -> Option<String> {
-        let taken = |n: &str| {
-            !absent(&dir.join(n)) || inner.records.values().any(|r| Some(r.id.as_str()) != skip && self.holds_name(r, dir, n))
-                || !self.work_names_free(inner, dir, n)
-        };
-        let free = unique_name(name, taken);
-        (!taken(&free)).then_some(free)
+        let reserved = self.reserved_names(inner, dir, skip);
+        available_name(name, |n| name_taken(dir, n, &reserved, None))
     }
 
     /// A URL match loses priority if a file or another transfer claims the requested name.

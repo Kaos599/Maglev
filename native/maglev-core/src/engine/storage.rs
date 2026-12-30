@@ -73,11 +73,8 @@ impl MaglevEngine {
         check_destination(&dest, &old_folder, &new_folder, own_folder)?;
 
         // Only files that exist move. A destination file with the same name is never overwritten.
-        let moves: Vec<crate::relocate::FileMove> = plan_moves(&old_folder, &new_folder, &rels)
-            .into_iter()
-            .filter(|m| m.from.is_file())
-            .collect();
-        if moves.iter().any(|m| m.to.exists()) {
+        let moves = plan_moves(&old_folder, &new_folder, &rels);
+        if moves.iter().any(|m| m.to.symlink_metadata().is_ok()) {
             return Err(EngineError::new(
                 ErrorCode::Unsupported,
                 "That folder already has files with the same names",

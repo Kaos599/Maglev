@@ -222,7 +222,7 @@ impl Downloads {
 
     /// Stores what the probe found on the record (the lock is held by the caller). Picks the name: the wanted one for a
     /// part to continue or a file to ask about, a free one otherwise.
-    pub(super) fn apply_inspect(rec: &mut DlRecord, found: Inspect, wanted: &str, free: impl Fn(&str) -> bool) {
+    pub(super) fn apply_inspect(rec: &mut DlRecord, found: Inspect, wanted: &str, taken: impl Fn(&str) -> bool) -> Result<(), ProbeFail> {
         match found {
             Inspect::Adopt => {
                 rec.name = wanted.to_string();
@@ -237,12 +237,13 @@ impl Downloads {
                 rec.existing = Some(e);
             }
             other => {
-                rec.name = unique_name(wanted, free);
+                rec.name = duplicates::available_name(wanted, taken).ok_or(ProbeFail::Enospc)?;
                 if matches!(other, Inspect::Different) {
                     rec.notice = Some(different_notice(wanted, &rec.name));
                 }
             }
         }
+        Ok(())
     }
 
     /// The user's answer for a download that waits on a file already in the folder.
@@ -308,24 +309,23 @@ impl Downloads {
                 self.resolve_existing(id, "again_beside")
             }
             (Kind::Finished, "again") | (Kind::Part, "again_beside") => {
-                let taken: Vec<String> = {
-                    let inner = self.inner.lock();
-                    inner.records.values().filter(|r| r.id != id).map(|r| format!("{}\u{0}{}", r.folder, r.name)).collect()
-                };
-                let key = folder.to_string_lossy().into_owned();
-                let fresh = unique_name(&name, |n| {
-                    final_path(&folder, n).exists()
-                        || part_path(&folder, n).exists()
-                        || folder.join(format!("{n}.video.part")).exists()
-                        || taken.contains(&format!("{key}\u{0}{n}"))
-                });
-                self.update(id, |r, _| {
+                {
+                    let mut inner = self.inner.lock();
+                    let Some(r) = inner.records.get(id) else { return Err(EngineError::not_found()) };
+                    if r.existing.as_ref() != Some(&ex) || r.name != name || Path::new(&r.folder) != folder {
+                        return Err(EngineError::new(ErrorCode::InvalidState, "This download isn't waiting on that file"));
+                    }
+                    let reserved = self.reserved_names(&inner, &folder, Some(id));
+                    let fresh = duplicates::available_name(&name, |n| {
+                        n == name || duplicates::name_taken(&folder, n, &reserved, None)
+                    }).ok_or_else(|| EngineError::new(ErrorCode::Unsupported, "Pick another name for this download"))?;
+                    let r = inner.records.get_mut(id).ok_or_else(EngineError::not_found)?;
                     r.name = fresh;
                     r.existing = None;
                     r.adopted = false;
                     r.held = 0;
                     r.notice = None;
-                });
+                }
                 self.save();
                 self.release_hold(id)?;
                 Ok(())

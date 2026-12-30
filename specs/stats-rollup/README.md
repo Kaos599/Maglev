@@ -60,7 +60,7 @@ stateDiagram-v2
 | `RecordFinish` | `createRecorder().commit` → `store.commitPlan` (new): rows, day counts and baseline in one transaction. |
 | `SplitInsert`, `SplitDailyAndBase` | Today's `store.recordFinished`, then `addDaily`, then `baselineIO.save` (rejected). |
 | `FoldBegin`, `FoldCommit` | `store.foldOld`: one transaction per month, inside `store.serial`. |
-| `Export`, `Import` | `store.exportSection`, `store.importSection`. |
+| `Export`, `Import` | `store.exportSection`, `store.importSection`. A folded month already on the phone blocks incoming details in that month. Retained details, including those just restored, block an incoming folded summary for that month because the summary carries no download IDs. Daily totals merge independently. |
 | `Forget` | `recorder.forget` → `store.forget` (Forget history): on the recorder's queue, then `serial`; drops `latest` and pending counts. |
 | `Export` | One read transaction inside `serial`, so it never sees half a fold. |
 | `Crash`, `Restart`, `MonthPasses` | Android and the calendar do these. No Maglev code runs. |

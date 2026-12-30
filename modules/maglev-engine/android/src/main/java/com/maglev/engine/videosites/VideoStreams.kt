@@ -70,20 +70,27 @@ object VideoStreams {
         if (variants.isEmpty()) return null
         val picture = part?.streamPicture
         val picked = (if (audioOnly) {
-            val sounds = variants.filter { isAudioOnly(it) }
-            (if (sounds.isNotEmpty()) sounds else variants).maxByOrNull { d(it["bandwidth"]) }
+            val eligible = variants.filter { it["audio"] != "none" && selectionWithSound(probe, it, part) != null }
+            val sounds = eligible.filter { isAudioOnly(it) }
+            (if (sounds.isNotEmpty()) sounds else eligible).maxByOrNull { d(it["bandwidth"]) }
         } else if (picture != null) {
             if (picture.kind != probe["kind"]) return null
             val eligible = variants.filter { selectionWithSound(probe, it, part) != null }
             matchedPicture(eligible, picture)
         } else {
-            val sized = variants.filter { it["height"] != null }
-            if (height == null || sized.isEmpty()) {
-                tallest(variants)
+            // A sound-only rendition cannot replace a picture whose sound group is unavailable.
+            val pictures = variants.filterNot(::isAudioOnly).ifEmpty { variants }
+            val eligible = pictures.filter { selectionWithSound(probe, it, part) != null }
+            val sized = eligible.filter { it["height"] != null }
+            val preferred = if (height == null || sized.isEmpty()) {
+                tallest(eligible)
             } else {
                 val under = sized.filter { d(it["height"]) <= height }
                 if (under.isNotEmpty()) tallest(under) else sized.minByOrNull { d(it["height"]) }
-            }
+            } ?: return null
+            if (preferred["audio"] == "none") {
+                tallest(eligible.filter { it["height"] == preferred["height"] && it["audio"] != "none" }) ?: preferred
+            } else preferred
         }) ?: return null
         if (variants.count { it["id"] == picked["id"] } != 1) return null
         return selectionWithSound(probe, picked, part)
@@ -124,9 +131,9 @@ object VideoStreams {
             sel["audioId"] = if (probe["kind"] == "hls" && ("audio_track_ids" in picked || "audioTrackIds" in picked)) {
                 val ids = (picked["audio_track_ids"] ?: picked["audioTrackIds"]) as? List<*> ?: return null
                 val group = ids.toHashSet()
-                tracks.firstNotNullOfOrNull { track -> (track["id"] as? String)?.takeIf { it in group } } ?: return null
+                tracks.firstNotNullOfOrNull { track -> (track["id"] as? String)?.takeIf { it.isNotBlank() && it in group } } ?: return null
             } else {
-                tracks.firstOrNull()?.get("id")
+                (tracks.firstOrNull()?.get("id") as? String)?.takeIf { it.isNotBlank() } ?: return null
             }
         }
         return sel

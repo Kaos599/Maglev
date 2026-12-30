@@ -2438,6 +2438,23 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   };
   check('stream start: 720p takes the 720p variant', S.chooseStreamSelection(master, { height: 720, audioOnly: false }).variantId === 'v2');
   check('stream start: the tallest at or below the height; when all are taller, the shortest', S.chooseStreamSelection(master, { height: 1440, audioOnly: false }).variantId === 'v1' && S.chooseStreamSelection(master, { height: 480, audioOnly: false }).variantId === 'v2');
+  const batchPicture = (...variants) => S.chooseStreamSelection({ ...master, variants }, { height: 720, audioOnly: false });
+  const silent720 = { ...master.variants[1], id: 'silent', bandwidth: 4000000, audio: 'none' };
+  const broken720 = { ...silent720, id: 'broken', audio: 'separate', audioTrackIds: ['missing'] };
+  check('implicit batch picture prefers the playable same-height rendition over silent and missing sound', [silent720, broken720].every(v =>
+    batchPicture(v, master.variants[1])?.variantId === 'v2' && batchPicture(master.variants[1], v)?.variantId === 'v2'));
+  check('silent video remains a picture even when a separate audio-only variant exists',
+    batchPicture(silent720, master.variants[2])?.variantId === 'silent' && batchPicture(broken720, master.variants[2]) === null);
+  check('an audible picture above the preferred height cannot override a silent one within it',
+    batchPicture(silent720, master.variants[0])?.variantId === 'silent');
+  const audioPick = (...variants) => S.chooseStreamSelection({ ...master, variants }, { height: null, audioOnly: true });
+  const silent = { ...master.variants[0], audio: 'none' };
+  const absent = { ...master.variants[0], audioTrackIds: ['missing'] };
+  check('audio extraction skips silent pictures and missing audio groups', [silent, absent].every(v =>
+    audioPick(v) === null && audioPick(v, master.variants[1])?.variantId === 'v2'));
+  check('audio extraction cannot guess an absent DASH audio track', S.chooseStreamSelection({
+    ...master, kind: 'dash', variants: [master.variants[0]], audioTracks: [],
+  }, { height: null, audioOnly: true }) === null);
   check('stream start: Audio only takes the variant with no picture', S.chooseStreamSelection(master, { height: null, audioOnly: true }).variantId === 'v3');
   check('stream start: a separate sound takes the first track', S.chooseStreamSelection(master, { height: 1080, audioOnly: false }).audioId === 'a0');
   const media = { kind: 'hls', title: null, durationSec: 100, audioTracks: [], variants: [{ id: 'v0', height: null, width: null, bandwidth: 0, codecs: null, estBytes: null, audio: 'muxed' }] };

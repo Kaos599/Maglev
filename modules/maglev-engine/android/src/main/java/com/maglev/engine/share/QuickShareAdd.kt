@@ -329,7 +329,11 @@ object QuickShareAdd {
     fun lowSpace(needBytes: Long, largestFile: Long? = needBytes, folder: String? = null): LowSpace? {
         // Judged against what the storage rule keeps free (StorageGuard), or the card offers Download for a transfer
         // that is paused as Storage full the moment it starts; staged to an SD card, the card is judged on its own.
-        val (out, pending, tooBig) = EngineHost.admitNew(needBytes, largestFile, folder) ?: return null
+        return lowSpace(EngineHost.admissionSnapshot(folder), needBytes, largestFile)
+    }
+
+    fun lowSpace(snapshot: EngineHost.AdmissionSnapshot?, needBytes: Long, largestFile: Long?): LowSpace? {
+        val (out, pending, tooBig) = snapshot?.check(needBytes, largestFile) ?: return null
         // A FAT32 card can't hold it at all: freeing space would not help, so the card says why instead.
         if (tooBig) return LowSpace(0L, false, tooBigForCard = true)
         if (out.result != Admission.Result.DoesntFit) return null

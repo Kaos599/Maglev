@@ -21,11 +21,6 @@ pub(super) fn proposed_name(rec: &DlRecord, fallback: &str, content_type: Option
     name.to_owned()
 }
 
-/// Only an unnamed row needs this index. Equal names in different folders are independent.
-pub(super) fn reserved_names(records: &BTreeMap<String, DlRecord>, folder: &str) -> std::collections::HashSet<String> {
-    records.values().filter(|r| !r.name.is_empty() && r.folder == folder).map(|r| r.name.clone()).collect()
-}
-
 /// The machine event for a share link read that failed while downloading (the network and busy cases retry).
 fn share_read_event(d: &Downloads, id: &str, f: ProbeFail) -> Event {
     match f {
@@ -220,7 +215,7 @@ impl Downloads {
         let taken_by_others = wanted.as_ref()
             .and_then(|_| inner.records.get(id))
             .filter(|rec| kept.is_none() && rec.name.is_empty())
-            .map(|rec| reserved_names(&inner.records, &rec.folder))
+            .map(|rec| self.reserved_names(inner, Path::new(&rec.folder), Some(id)))
             .unwrap_or_default();
         if let Some(rec) = inner.records.get_mut(id) {
             rec.size = reply.info.size;
@@ -234,15 +229,10 @@ impl Downloads {
             // Reserve exactly the name inspected above. A resumed transfer keeps its existing part.
             } else if let Some(wanted) = wanted.filter(|_| rec.name.is_empty()) {
                 let folder = PathBuf::from(&rec.folder);
-                let free = |n: &str| {
-                    final_path(&folder, n).exists()
-                        || part_path(&folder, n).exists()
-                        || !duplicates::absent(&sidecar_path(&folder, n))
-                        || taken_by_others.contains(n)
-                };
+                let taken = |n: &str| duplicates::name_taken(&folder, n, &taken_by_others, None);
                 // A name another transfer of this list holds is never adopted.
-                let found = if taken_by_others.contains(&wanted) { Inspect::Fresh } else { found };
-                Downloads::apply_inspect(rec, found, &wanted, free);
+                let found = if duplicates::reserved_name(&taken_by_others, &wanted) { Inspect::Fresh } else { found };
+                Downloads::apply_inspect(rec, found, &wanted, taken)?;
             }
         }
         Ok(())
