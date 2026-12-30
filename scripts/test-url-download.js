@@ -182,7 +182,8 @@ async function main() {
   check('Auto accepts zero', (await m.add('https://x.test/auto.bin', { segments: 0 })).ok === true);
   check('negative parts are invalid', (await m.add('https://x.test/a.bin', { segments: -1 })).code === 'INVALID_ARGUMENT');
   check('segments 257 is INVALID_ARGUMENT', (await m.add('https://x.test/a.bin', { segments: 257 })).code === 'INVALID_ARGUMENT');
-  check('segments 256 is accepted', (await m.add('https://x.test/b.bin', { segments: 256 })).ok === true);
+  check('segments 32 is accepted', (await m.probeUrl('https://x.test/current.bin', { segments: 32 })).ok === true);
+  check('legacy segments 256 is accepted', (await m.add('https://x.test/b.bin', { segments: 256 })).ok === true);
   check('a checksum is UNSUPPORTED', (await m.add('https://x.test/a.bin', { expectedHash: { alg: 'sha256', hex: 'ab' } })).code === 'UNSUPPORTED');
   check('probe 404 is HTTP_STATUS with the status', eq(
     (({ code, httpStatus }) => ({ code, httpStatus }))(await m.probeUrl('https://x.test/404/a.bin', {})),

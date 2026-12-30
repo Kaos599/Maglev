@@ -31,7 +31,7 @@ Maglev의 **Settings** 탭 맨 위 검색 상자를 이용하면 원하는 옵�
 | Resume after restart | When downloads finish | 휴대폰이 재시작되거나 Maglev가 업데이트된 뒤 다운로드를 이어갑니다. 기본값: On. |
 | Start shared links right away | Adding downloads | 공유된 마그넷 링크, 토렌트 파일, 파일 링크를 카드 없이 모든 파일과 함께 바로 시작합니다. 기본값: Off. 파일 관리자에서 연 토렌트 파일은 여전히 어떤 파일을 받을지 묻고, 웹 페이지는 여전히 카드를 표시합니다. |
 | Ask about copied links | Adding downloads | Maglev를 열 때 클립보드에 있는 링크를 다운로드할지 묻습니다. 기본값: On. Maglev가 클립보드를 읽으면 Android가 안내를 표시합니다. |
-| Parts per download | Link downloads | 링크 다운로드가 사용하는 연결 수를 정합니다. 기본값: 8. 부분을 늘리면 더 빠를 수 있지만 일부 서버는 동시 연결을 거부하며, 그러면 Maglev가 하나를 사용합니다. |
+| Parts per download | Link downloads | 새로 설치하면 Auto가 연결 수를 조절합니다. 수동으로 최대 32개까지 선택할 수 있습니다. 업데이트 시 이전 값을 최대 32개까지 유지하며, 선택한 적이 없으면 8개를 유지합니다. |
 | Video stream parts at once | Link downloads | 동영상 스트림의 조각을 동시에 몇 개 가져올지 정합니다. 기본값: 6. 빠른 연결에서는 더 빠를 수 있고 메모리를 더 씁니다. |
 | Retry failed downloads | Link downloads | 실패한 링크 다운로드가 스스로 다시 시도하기 전까지 기다릴 시간을 1~1440분 또는 Off로 정합니다. 기본값: 5 min. 잘못된 연결이나 바쁜 서버 때문에 실패한 다운로드만 다시 시도합니다. |
 | Retry with no limit | Link downloads | 실패한 다운로드를 세 번 시도 후 멈추지 않고 같은 간격으로 계속 재시도합니다. 기본값: Off. Retry failed downloads가 Off가 아닐 때만 표시됩니다. |

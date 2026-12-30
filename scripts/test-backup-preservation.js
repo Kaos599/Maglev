@@ -1258,6 +1258,7 @@ test('R3.7 a running feed worker must not automatically poll an imported endpoin
 function ordinary(f) {
   const m = f.mocks;
   m['../prefs/update'] = compile('utils/prefs/update.ts')(m);
+  m['./autoPartsUpgrade.ts'] = compile('utils/prefs/autoPartsUpgrade.ts')(m);
   m['../prefs/linkDownloads'] = compile('utils/prefs/linkDownloads.ts')(m);
   m['../prefs/transfers'] = compile('utils/prefs/transfers.ts')(m);
   m['../prefs/lists'] = compile('utils/prefs/lists.ts')({...m,'./browser.ts':{DEFAULT_BLOCKLIST_URL:'https://list.invalid'}});
@@ -1285,7 +1286,12 @@ test('restoring Auto applies the explicit choice and rejects a stored wire value
   assert.deepEqual(f.read(K.linkDownloads), { downloadParts: 'auto', streamChunks: 9 });
   assert.deepEqual((await put(4)).prefsApplied, [K.linkDownloads]);
   assert.deepEqual(f.read(K.linkDownloads), { downloadParts: 4, streamChunks: 9 });
-  assert.deepEqual(changes, [0, 4]);
+  for (const count of [64, 128, 256]) {
+    assert.deepEqual((await put(count)).prefsApplied, [K.linkDownloads]);
+    assert.deepEqual(f.read(K.linkDownloads), { downloadParts: 32, streamChunks: 9 });
+    assert.deepEqual((await put(4)).prefsApplied, [K.linkDownloads]);
+  }
+  assert.deepEqual(changes, [0, 4, 32, 4, 32, 4, 32, 4]);
 });
 
 test('restoring a sort updates the mounted Transfers preference', async t => {

@@ -14,6 +14,7 @@ import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { remindersCopy, notices, onboarding as copy } from '../constants/copy';
 import { haptic } from '../constants/haptics';
 import Constants from 'expo-constants';
+import { markFreshPartsInstall } from '../utils/prefs/autoPartsUpgrade';
 import { setLastSeenVersion } from '../utils/prefs/highlights';
 
 /** The reminder store gets this long to answer. After that the save counts as failed, so no step stays locked. */
@@ -87,6 +88,7 @@ export default function OnboardingScreen() {
 
   // A first install never sees the new-feature sheet: remember the installed version.
   const markHighlightsSeen = useCallback(() => {
+    markFreshPartsInstall();
     const v = Constants.expoConfig?.version;
     if (v) setLastSeenVersion(v);
   }, []);

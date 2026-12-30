@@ -917,7 +917,7 @@ export interface GovernanceConfig {
    * it when a download with `videoTags` is added and when its video is joined.
    */
   embedInVideo?: boolean;
-  /** Parts setting (1 to 256): the range count for a download added with no `segments`. Saved for Kotlin. */
+  /** Parts setting (0 for Auto or 1 to 32): the range count for a download added with no `segments`. Saved for Kotlin. */
   downloadParts?: number;
   /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */
   streamChunks?: number;
@@ -1358,7 +1358,7 @@ export interface DownloadOptions {
   paused?: boolean;
   /** Add to queue: adds it paused and marks it `notStarted` until it is started. Kotlin reads it, Rust never sees it. */
   queued?: boolean;
-  /** 0 for Auto or 1 to 256 ranges, with up to 32 primary requests and 4 Boost requests at once. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
+  /** 0 for Auto or 1 to 32 ranges, with up to 32 primary requests and 4 Boost requests at once. Left out, the engine uses the Parts setting Kotlin was last given (Auto on a fresh install). */
   segments?: number;
   headers?: {
     Cookie?: string;

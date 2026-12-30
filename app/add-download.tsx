@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChipGroup } from '../components/settings/SettingsParts';
+import { AutoPartsDialog } from '../components/add/AutoPartsDialog';
 import { PartsRow } from '../components/add/PartsRow';
 import { DownloadParts, partsDecidedByFile, segmentCount, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
 import { Image, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
@@ -1302,6 +1303,9 @@ export default function AddDownloadScreen() {
         <SaveToCard save={save} disabled={adding} />
         {subs.show ? <SubtitlesAutoRow on={subs.on} onChange={subs.setOn} disabled={adding} /> : null}
         {subs.node}
+        {!adding && !asking && !duplicate.checking && !privatePage && !linkHeadersRef.current.privateTab &&
+          space.free !== null && !doesntFit && !nameInvalid && !save.blocked && !addError && partsOverride === null &&
+          partsDecidedByFile(probe) === null ? <AutoPartsDialog parts={linkPrefs.downloadParts} /> : null}
         <PartsRow defaultParts={linkPrefs.downloadParts} picked={partsOverride} onPick={setPartsOverride} decided={partsDecidedByFile(probe)} disabled={adding} />
         {mobileNote ?<Banner tone="info" title={addFlowCopy.mobileData} body={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />

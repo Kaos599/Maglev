@@ -5433,12 +5433,13 @@ object EngineHost {
         // A link download that names no count (the Quick card, playlists, the browser batch, feeds) uses the Parts
         // setting. Only link downloads read `segments` (torrents ignore it), so the default belongs here.
         // A stream or a joined pair is fetched in chunks by the stream code, which takes no count of connections.
-        if (c != null && !opts.containsKey("segments") && !opts.containsKey("stream") && !opts.containsKey("parts")) {
-            opts["segments"] = com.maglev.engine.share.QuickSharePrefs.downloadParts(c)
-        }
-        // A stream or a joined pair has no connections to split. It is fetched in chunks, and the Video stream chunks
-        // setting says how many at once.
-        if (c != null && !opts.containsKey("stream_chunks") && (opts.containsKey("stream") || opts.containsKey("parts"))) {
+        if (opts["stream"] == null && opts["parts"] == null) {
+            if (opts["segments"] == null) {
+                opts["segments"] = com.maglev.engine.share.QuickSharePrefs.downloadParts(c)
+            } else {
+                com.maglev.engine.share.QuickSharePrefs.validDownloadParts(opts["segments"])?.let { opts["segments"] = it }
+            }
+        } else if (c != null && opts["stream_chunks"] == null) {
             opts["stream_chunks"] = com.maglev.engine.share.QuickSharePrefs.streamChunks(c)
         }
         // A sound file's cover is copied to a file of this download's own: the caller may hand over the shared

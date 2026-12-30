@@ -1,21 +1,24 @@
 /**
  * Link download prefs: how many byte ranges a plain-file link download uses, and how many chunks of a
  * video stream are fetched at once.
- * The engine accepts Auto or 1 to 256 parts with up to 32 primary requests at once. Servers without range support use one part.
+ * New downloads accept Auto or 1 to 32 parts. Servers without range support use one part.
  * Persisted in the kv store and read through a hook, like utils/prefs/lists.ts.
  */
 import { useSyncExternalStore } from 'react';
 import { kvGet, kvSet } from './kv.ts';
+import { existingPartsInstall, markAutoPartsChosen } from './autoPartsUpgrade.ts';
 
-export const PART_CHOICES = [1, 2, 4, 8, 16, 32, 64, 128, 256] as const;
+export const PART_CHOICES = [1, 2, 4, 8, 16, 32] as const;
 export const DOWNLOAD_PART_CHOICES = ['auto', ...PART_CHOICES] as const;
 export type DownloadParts = (typeof DOWNLOAD_PART_CHOICES)[number];
 
-/**
- * Eight for anyone who never picked a count. Only an explicit choice is stored, so an absent value reads as this
- * default and a stored 4 stays 4.
- */
-export const DEFAULT_DOWNLOAD_PARTS: DownloadParts = 8;
+export const DEFAULT_DOWNLOAD_PARTS: DownloadParts = 'auto';
+const LEGACY_DEFAULT: DownloadParts = 8;
+
+/** Only counts that appeared in previous pickers may be migrated from a backup. */
+export function legacyPartsChoice(raw: unknown): boolean {
+  return raw === 64 || raw === 128 || raw === 256;
+}
 
 /**
  * Why a file gets one connection whatever the Parts value is, or null when the person's choice still counts.
@@ -41,7 +44,7 @@ export type StreamChunks = (typeof STREAM_CHUNK_CHOICES)[number];
 export const DEFAULT_STREAM_CHUNKS: StreamChunks = 6;
 
 export interface LinkDownloadPrefs {
-  /** Parts per download (links, video sites, the browser, playlists): Auto or powers of two from 1 to 256. */
+  /** Parts per download (links, video sites, the browser, playlists): Auto or powers of two from 1 to 32. */
   downloadParts: DownloadParts;
   /** Chunks of a video stream (HLS, DASH, or a joined video and sound pair) fetched at once: 3, 6, 9 or 12. */
   streamChunks: StreamChunks;
@@ -49,9 +52,11 @@ export interface LinkDownloadPrefs {
 
 const KEY = 'maglev.linkDownloads.prefs.v1';
 
-/** A saved zero is invalid. Only the explicit 'auto' preference opts into automatic connections. */
+/** An absent choice follows the install. Malformed data, including wire zero, retains the legacy fallback. */
 export function normalizeDownloadParts(raw: unknown): DownloadParts {
-  return (DOWNLOAD_PART_CHOICES as readonly unknown[]).includes(raw) ? (raw as DownloadParts) : DEFAULT_DOWNLOAD_PARTS;
+  if (raw === undefined) return existingPartsInstall() ? LEGACY_DEFAULT : DEFAULT_DOWNLOAD_PARTS;
+  if (legacyPartsChoice(raw)) return 32;
+  return (DOWNLOAD_PART_CHOICES as readonly unknown[]).includes(raw) ? (raw as DownloadParts) : LEGACY_DEFAULT;
 }
 
 /** Anything that is not one of the allowed chunk counts becomes the default. */
@@ -86,7 +91,7 @@ export function getLinkDownloadPrefs(): LinkDownloadPrefs {
     const raw = kvGet(KEY);
     if (raw) parsed = JSON.parse(raw);
   } catch {
-    // Unreadable: use defaults for this session.
+    parsed = { downloadParts: LEGACY_DEFAULT };
   }
   cache = normalizeLinkDownloadPrefs(parsed);
   return cache;
@@ -100,6 +105,7 @@ export function updateLinkDownloadPrefs(
   cache = normalizeLinkDownloadPrefs({ ...prev, ...patch });
   try {
     kvSet(KEY, JSON.stringify(cache));
+    if (patch.downloadParts === 'auto' || (prev.downloadParts === 'auto' && patch.downloadParts !== undefined)) markAutoPartsChosen();
   } catch {
     // Kept in memory only.
   }
