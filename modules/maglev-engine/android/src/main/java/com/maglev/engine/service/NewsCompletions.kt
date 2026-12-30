@@ -359,10 +359,34 @@ internal class CopyOwners(private val maxActive: Int = Int.MAX_VALUE) {
         }.getOrDefault("*")
     }
 
+    private val waiting = linkedSetOf<String>()
+    private val missingSince = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Only an otherwise eligible row missing its delivery generation starts this clock. */
+    @Synchronized fun missingHistory(poll: Any, key: String, now: Long) {
+        if (epoch === poll && key !in this) missingSince.putIfAbsent(key, now)
+    }
+
+    /** Telemetry reads without taking the owner lock under a receipt lock. */
+    fun historyUnavailable(key: String, now: Long): Boolean =
+        missingSince[key]?.let { now - it >= 45_000L && key !in this } ?: false
+
+
+    /** Keep only the order between polls. Eligibility, targets and receipts come from this poll. */
+    @Synchronized fun turns(poll: Any, eligible: Set<String>): List<String> {
+        if (epoch !== poll) return emptyList()
+        eligible.forEach { missingSince.remove(it) }
+        waiting.retainAll(eligible)
+        waiting.addAll(eligible)
+        return waiting.toList()
+    }
+
     @Synchronized fun start(
         poll: Any, key: String, snapshot: NewsCompletions.Snapshot?, targets: Set<String> = emptySet(),
     ): Work? {
         if (epoch !== poll || active.size >= maxActive || key in this || cleanups.any { overlaps(it.targets, targets) }) return null
+        missingSince.remove(key)
+        waiting.remove(key)
         return Work(key, snapshot, targets).also { active[key] = it }
     }
 
@@ -392,6 +416,8 @@ internal class CopyOwners(private val maxActive: Int = Int.MAX_VALUE) {
         synchronized(pendingRemovals) {
             pendingRemovals.forEach { if (it.key == key) it.retired = true }
         }
+        missingSince.remove(key)
+        waiting.remove(key)
         active[key]?.let {
             if (!it.retired) it.deleteTarget = delete
             it.retired = true

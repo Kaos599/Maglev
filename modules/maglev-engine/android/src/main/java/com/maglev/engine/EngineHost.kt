@@ -164,8 +164,6 @@ object EngineHost {
     private const val COPY_RETRY_MS = 60_000L
     /** The biggest file a FAT32 card can hold (4 GiB less one byte). */
     private const val FAT32_MAX_FILE = 0xFFFF_FFFFL
-    /** How long a finished staged download may wait for its copy to start before the row says the copy failed. */
-    private const val COPY_START_GRACE_MS = 45_000L
     /** Prefix of link-download ids in the copy markers and sets, so they never collide with torrent ids. */
     private const val DL_PREFIX = "dl:"
     /**
@@ -481,8 +479,6 @@ object EngineHost {
      * tried again every [COPY_RETRY_MS]: each try would write up to 4 GB to the card for nothing. Another folder tries.
      */
     private val copyGaveUp = ConcurrentHashMap<String, String>()
-    /** When a finished staged download was first seen waiting for a copy that has not started. */
-    private val copyPendingSince = ConcurrentHashMap<String, Long>()
     private val safSweepStarted = AtomicBoolean(false)
 
     /**
@@ -1472,9 +1468,15 @@ object EngineHost {
                 !initialized || copying.isNotEmpty() || newsLoad == NewsLoad.UNKNOWN || videoBusy(c)
             }
         }
-        val copies = copyStagedTorrents(torrents, copyPoll) + copyStagedDownloads(downloads, copyPoll)
-        copyObserved = copyObserved || copies.isNotEmpty()
+        val candidates = copyStagedTorrents(torrents, copyPoll) + copyStagedDownloads(downloads, copyPoll)
+        val copies = ArrayList<Job>(MAX_STAGED_COPIES)
         try {
+            if (candidates.isNotEmpty()) copyObserved = true
+            // A missing receipt poll cannot tell us which rows have left the queue.
+            if (stagedNews != null) for (key in copying.turns(copyPoll, candidates.keys)) {
+                if (copying.size >= MAX_STAGED_COPIES) break
+                candidates.getValue(key)()?.let(copies::add)
+            }
             val notice = if (copying.isNotEmpty() && summary.active == 0 && items.isEmpty()) {
                 baseNotice.copy(text = DownloadNoticeText.CHILD_FINISHING, publicText = DownloadNoticeText.CHILD_FINISHING)
             } else baseNotice
@@ -1547,17 +1549,6 @@ object EngineHost {
         return out
     }
 
-    /** True when the copy of [key] is not running and cannot begin (no name) or has not begun within [COPY_START_GRACE_MS]. */
-    private fun copyCannotStart(key: String, name: String?): Boolean {
-        if (name.isNullOrBlank()) return true
-        if (copying.contains(key)) {
-            copyPendingSince.remove(key)
-            return false
-        }
-        val since = copyPendingSince.getOrPut(key) { SystemClock.elapsedRealtime() }
-        return SystemClock.elapsedRealtime() - since > COPY_START_GRACE_MS
-    }
-
     /** Pruning ends link refresh, but a staged copy still needs its original directory receipts. */
     private fun debridBatchId(row: Map<String, Any?>): String? =
         (row["debrid_job_id"] ?: row["debrid_batch_id"]) as? String
@@ -1580,7 +1571,6 @@ object EngineHost {
         if (missingDownloads.isEmpty() && !hasFb && !hasMoved && copyFailures.isEmpty() &&
             downloads.none { it["delivery_tree"] != null || staged(it["folder"] as? String) } &&
             torrents.none { staged(it["output_folder"] as? String) }) {
-            copyPendingSince.clear()
             return res
         }
         val published by lazy { c?.let { StorageManager.publishedPaths(it) }.orEmpty() }
@@ -1612,10 +1602,8 @@ object EngineHost {
                 // seconds the copy takes, and then flips to "Couldn't save" when the copy fails.
                 val awaitingCopy = stagedHere && !failedBefore && d["state"] == "finished" && id != null && c != null && stagingTree != null &&
                     (d["folder"] as? String)?.let { StorageManager.isStagingPath(c, it) && !StorageManager.isCopied(c, DL_PREFIX + id, it, stagingTree) } == true
-                // A copy that never starts (no name to copy, or no attempt within the grace time) would read "Finishing"
-                // for ever, so it shows the copy-failed state and its recovery instead.
-                val stuck = awaitingCopy && copyCannotStart(DL_PREFIX + id!!, d["name"] as? String)
-                if (!awaitingCopy && id != null) copyPendingSince.remove(DL_PREFIX + id)
+                val stuck = awaitingCopy && ((d["name"] as? String).isNullOrBlank() ||
+                    copying.historyUnavailable(DL_PREFIX + id, SystemClock.elapsedRealtime()))
                 val lostDestination = stagedHere && d["state"] == "finished" && id != null && stagingTree == null &&
                     StorageManager.destinationLost(DL_PREFIX + id, d["folder"] as? String, stagingTree, published)
                 val copyFailed = failedBefore || stuck || lostDestination
@@ -1654,11 +1642,12 @@ object EngineHost {
                 val stagedHere = staged(t["output_folder"] as? String)
                 val lostDestination = stagedHere && isFinished(t) && id != null && stagingTree == null &&
                     StorageManager.destinationLost(id, t["output_folder"] as? String, stagingTree, published)
-                val copyFailed = lostDestination || (id != null && (copyFailures.showFailure(id, copying.contains(id)) || gaveUp(c, id, stagingTree)))
-                // Finished in app storage, its copy into the chosen folder still to come: the space check counts it
-                // against that folder's drive (Admission.cardOwedFromList).
-                val copyPending = !copyFailed && id != null && stagingTree != null && isFinished(t) &&
+                val awaitingCopy = id != null && stagingTree != null && isFinished(t) &&
                     (t["output_folder"] as? String)?.let { StorageManager.isStagingPath(c, it) && !StorageManager.isCopied(c, id, it, stagingTree) } == true
+                val copyFailed = lostDestination || (id != null && (copyFailures.showFailure(id, copying.contains(id)) ||
+                    gaveUp(c, id, stagingTree) || (awaitingCopy && copying.historyUnavailable(id, SystemClock.elapsedRealtime()))))
+                // Count outstanding staged bytes against the destination until delivery.
+                val copyPending = !copyFailed && awaitingCopy
                 if (stagedHere || fb || copyFailed || copyPending) {
                     LinkedHashMap(t).also {
                         if (stagedHere) it["copy_target_path"] = targetPath(stagingTree)
@@ -5976,7 +5965,6 @@ object EngineHost {
                 // Its MP3 cover picture goes too, not only after a finished conversion.
                 c?.let { Mp3Converter.deleteCover(it, coverByDownload.remove(id)) }
                 forgetCopyFailure(key)
-                copyPendingSince.remove(key)
                 mediaScanned.remove(key)
                 missingDownloads.remove(id)
                 joinTries.end(id)
@@ -6372,9 +6360,9 @@ object EngineHost {
     }
 
     /** Copies finished staging torrents into the user's tree. Idempotent, retried after failures. */
-    private fun copyStagedTorrents(torrents: List<Map<String, Any?>>, copyPoll: Any): List<Job> {
-        val c = ctx ?: return emptyList()
-        val jobs = ArrayList<Job>()
+    private fun copyStagedTorrents(torrents: List<Map<String, Any?>>, copyPoll: Any): Map<String, () -> Job?> {
+        val c = ctx ?: return emptyMap()
+        val jobs = linkedMapOf<String, () -> Job?>()
         startSafTempSweep(c)
         for (t in torrents) {
             val id = t["id"] as? String ?: continue
@@ -6400,21 +6388,24 @@ object EngineHost {
             if (copyFailures.waiting(id, SystemClock.elapsedRealtime())) continue
             if (gaveUp(c, id, treeStr)) continue
             if (generations?.known(id) != true) {
+                copying.missingHistory(copyPoll, id, SystemClock.elapsedRealtime())
                 copyObserved = true
                 continue
             }
             val tree = Uri.parse(treeStr)
-            val work = copying.start(copyPoll, id, generations, copyTargets(folder, treeStr) + "row:$id") ?: continue
-            News.activity(c, true)
-            jobs += ioScope.launch(start = CoroutineStart.LAZY) {
-                try {
+            jobs[id] = claim@{
+                val work = copying.start(copyPoll, id, generations, copyTargets(folder, treeStr) + "row:$id") ?: return@claim null
+                News.activity(c, true)
+                ioScope.launch(start = CoroutineStart.LAZY) {
                     // The previous worker may have committed between lookup and reservation.
                     if (StorageManager.publishedTree(c, id, folder) != null) return@launch
                     admitting { copyOne(c, tree, id, folder, sortedInto, work) }
-                } finally {
-                    val stale = synchronized(selectionLock) { selectionVersion.remove(id) == null }
-                    copying.finish(work)
-                    if (stale || StorageManager.isCopied(c, id, folder, treeStr)) pollNow()
+                }.also { worker ->
+                    worker.invokeOnCompletion {
+                        val stale = synchronized(selectionLock) { selectionVersion.remove(id) == null }
+                        copying.finish(work)
+                        if (stale || StorageManager.isCopied(c, id, folder, treeStr)) pollNow()
+                    }
                 }
             }
         }
@@ -6649,15 +6640,15 @@ object EngineHost {
      * Same rules as torrents: idempotent through the copied marker, retried every [COPY_RETRY_MS] after a failure,
      * errors shown through [storageStatus]. The staged file and its leftovers go once the copy is verified by size.
      */
-    private fun copyStagedDownloads(downloads: List<Map<String, Any?>>, copyPoll: Any): List<Job> {
-        val c = ctx ?: return emptyList()
-        val jobs = ArrayList<Job>()
+    private fun copyStagedDownloads(downloads: List<Map<String, Any?>>, copyPoll: Any): Map<String, () -> Job?> {
+        val c = ctx ?: return emptyMap()
+        val jobs = linkedMapOf<String, () -> Job?>()
         startSafTempSweep(c)
         for (d in downloads) {
             if (d["state"] != "finished") continue
             val id = d["id"] as? String ?: continue
             val folder = d["folder"] as? String ?: continue
-            val name = d["name"] as? String ?: continue
+            val name = (d["name"] as? String)?.takeIf { it.isNotBlank() } ?: continue
             val sortedInto = (d["sorted_into"] as? String)?.takeIf { it.isNotBlank() }
             val key = DL_PREFIX + id
             if (!StorageManager.isStagingPath(c, folder)) continue
@@ -6680,18 +6671,19 @@ object EngineHost {
             if (copyFailures.waiting(key, SystemClock.elapsedRealtime())) continue
             if (gaveUp(c, key, treeStr)) continue
             if (generations?.known(id) != true) {
+                copying.missingHistory(copyPoll, key, SystemClock.elapsedRealtime())
                 copyObserved = true
                 continue
             }
             val previousRoot = job?.takeIf { StorageManager.batchBinding(c, it) == null }
                 ?.let { batch -> priorBatchRoots(c, downloads.filter { debridBatchId(it) == batch })[batch]?.second }
             val tree = Uri.parse(treeStr)
-            val work = copying.start(copyPoll, key, generations, copyTargets(folder, treeStr) + "row:$key") ?: continue
-            News.activity(c, true)
-            val claimed = CopyProgress(treeStr, nextCopyAttempt.incrementAndGet())
-            copyProgress[key] = claimed
-            jobs += ioScope.launch(start = CoroutineStart.LAZY) {
-                try {
+            jobs[key] = claim@{
+                val work = copying.start(copyPoll, key, generations, copyTargets(folder, treeStr) + "row:$key") ?: return@claim null
+                News.activity(c, true)
+                val claimed = CopyProgress(treeStr, nextCopyAttempt.incrementAndGet())
+                copyProgress[key] = claimed
+                ioScope.launch(start = CoroutineStart.LAZY) {
                     // The previous worker may have committed between lookup and reservation.
                     if (StorageManager.publishedTree(c, key, folder) != null) return@launch
                     admitting {
@@ -6700,16 +6692,18 @@ object EngineHost {
                             requireTree, job, previousRoot, claimed, work,
                         )
                     }
-                } finally {
-                    copyProgress.remove(key)
-                    try {
-                        synchronized(downloadReceiptLock) {
-                            if (work.retired && !work.deleteTarget) StorageManager.clearPendingFinal(c, key)
+                }.also { worker ->
+                    worker.invokeOnCompletion {
+                        copyProgress.remove(key)
+                        try {
+                            synchronized(downloadReceiptLock) {
+                                if (work.retired && !work.deleteTarget) StorageManager.clearPendingFinal(c, key)
+                            }
+                        } finally {
+                            copying.finish(work)
                         }
-                    } finally {
-                        copying.finish(work)
+                        if (work.retired || StorageManager.isCopied(c, key, folder, treeStr)) pollNow()
                     }
-                    if (work.retired || StorageManager.isCopied(c, key, folder, treeStr)) pollNow()
                 }
             }
         }
