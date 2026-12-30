@@ -1570,7 +1570,7 @@ class VideoSitesTest {
         })
         val entries = store.load(dir, id)!!.getJSONArray("entries")
         assertEquals("adding", entries.getJSONObject(0).getString("result"))
-        assertEquals(0, PlaylistQueue.nextIndex(entries, false))
+        assertEquals(0, BatchRules.nextIndex(entries, false))
     }
 
     @Test fun restartAfterUnsyncedAddingAdoptsDownloadWithoutDuplicating() {
