@@ -541,11 +541,11 @@ export default function AddDownloadScreen() {
         return;
       }
       setProbe(null);
-      // The server says the link is a playlist (its link has no .m3u8 or .mpd): the stream sheet takes it.
+      // IS_STREAM identifies a playlist, but does not tell live DASH from live HLS.
       if ((res.code ?? '').toUpperCase() === 'IS_STREAM') {
         setStreamItem(selectStream({
-          id: input, url: input, kind: 'video', mime: null, ext: 'm3u8',
-          name: '', size: null, width: null, height: null, source: 'page', stream: 'hls', pageUrl: '', pageTitle: '',
+          id: input, url: input, kind: 'video', mime: null, ext: null,
+          name: '', size: null, width: null, height: null, source: 'page', stream: null, pageUrl: '', pageTitle: '',
           private: privateLink,
         }, '', null));
         setPhase('input');

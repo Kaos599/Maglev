@@ -324,10 +324,10 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   const privateOption = it.private ? { privateTab: true } : {};
 
   // A download waiting for a link from this page. The engine reads the stream again for the quality it saves.
-  const waiting = relink && it.stream && phase === 'ready' && takesStream(relink.download, it.stream) ? relink.download : null;
+  const waiting = relink && probe && phase === 'ready' && takesStream(relink.download, probe.kind) ? relink.download : null;
   // A matching name cannot recover an old positional HLS choice. Keep its picker reachable.
   const sameStream = waiting != null && looksLikeSameStream(waiting, name)
-    && !(it.stream === 'hls' && (waiting.downloaded > 0 || (waiting.stream?.segmentsDone ?? 0) > 0));
+    && !(probe?.kind === 'hls' && (waiting.downloaded > 0 || (waiting.stream?.segmentsDone ?? 0) > 0));
   const actionToken = token.current;
   const selectionChanged = () => actionToken !== token.current;
   // Both buttons can be pressed before the sheet renders its loading state.
@@ -343,7 +343,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   // A probe default is only a suggestion. A fresh owner or probe cannot inherit a radio press.
   const rememberChoice = (choice: StreamSelection | null) => {
     if (selectionChanged() || relinking || (actionAttempt.current && !actionAttempt.current.isStale())) return false;
-    if (waiting && it.stream === 'hls' && onRelinkDone) {
+    if (waiting && probe?.kind === 'hls' && onRelinkDone) {
       if (waiting.id !== relinkNow.current.id || onRelinkDone !== relinkNow.current.done || !onRelinkDone.isCurrent()) return false;
       explicitPick.current = { token: actionToken, id: waiting.id, done: onRelinkDone, choice };
     }
@@ -634,7 +634,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             disabled={adding}
           />
           {/* A full phone allows this one too: it downloads nothing by itself. */}
-          {waiting ? <Button label={RELINK.useFor(waiting.name)} icon="link" variant="secondary" size="lg" fullWidth loading={relinking} disabled={relinking || (it.stream === 'hls' && variant != null && !selection)} onPress={() => void giveLink()} /> : null}
+          {waiting ? <Button label={RELINK.useFor(waiting.name)} icon="link" variant="secondary" size="lg" fullWidth loading={relinking} disabled={relinking || (probe?.kind === 'hls' && variant != null && !selection)} onPress={() => void giveLink()} /> : null}
           {/* Add to queue downloads nothing, so a full phone still allows it. */}
           {live || phase === 'error' ? null : (
             <Button

@@ -205,7 +205,7 @@ async function main() {
     assert(!live());
     await app.run(launch);
     assert.equal(previews.length, beforeLive + 1);
-    for (const props of [{ private: true }, { session: 'private-session' }, { stream: 'dash' },
+    for (const props of [{ private: true }, { session: 'private-session' }, { stream: 'dash' }, { stream: null, ext: null },
       { url: 'https://192.168.1.1/live.m3u8' }, { url: 'http://example.invalid/live.m3u8' }]) {
       await app.show(sheet({ ...station, ...props }));
       assert(!live());

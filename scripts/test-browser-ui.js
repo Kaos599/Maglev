@@ -236,6 +236,7 @@ async function main() {
     sheet = await show(target);
     sheet['Allow this device']?.();
     await show(target);
+    check('a playlist without type evidence is not assumed to be HLS', streams[0]?.[1] === null);
     check('a playlist takes the permission to the stream sheet', streams.length === 1 && streams[0][2] === true &&
       /onStream=\{\(t, kind, allowLan\)[\s\S]*?openStreamFor\([^\n]*allowLan/.test(read('app/browser.tsx')) &&
       /<StreamSheet\s[^>]*allowLan=\{streamItem\?\.allowLan\}/.test(read('app/browser.tsx')));
