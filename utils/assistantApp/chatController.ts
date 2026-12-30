@@ -325,7 +325,9 @@ export function createChatController(deps: ChatDeps): ChatController {
       const restoredItems = restoreItems(saved.items);
       let maxId = 0;
       for (const i of restoredItems) {
-        const n = Number(i.id.replace(/^[a-z]+/, ''));
+        if (i.kind === 'card') runner.registry.reserve(i.id);
+        if (i.kind === 'results') for (const result of i.results) runner.registry.reserve(result.handle);
+        const n = /^[a-z][1-9][0-9]{0,8}$/.test(i.id) ? Number(i.id.slice(1)) : 0;
         if (Number.isFinite(n) && n > maxId) maxId = n;
       }
       nextId = maxId + 1;
@@ -739,10 +741,10 @@ export function createChatController(deps: ChatDeps): ChatController {
     void run
       .catch((): ToolRunOutput => ({ content: toolErrorContent('tool_failed', 'That did not work.') }))
       .then((out) => {
+        // Abandoned by Stop, Clear, timeout or a newer batch: the call ID may already belong to a new tool.
+        if (batch !== mine || ac.signal.aborted || !mine || !mine.pending.has(callId)) return;
         toolAborts.delete(callId);
         clearToolTimer(callId);
-        // Abandoned by Stop, Clear, timeout or a newer batch: the machine already has its answer.
-        if (batch !== mine || ac.signal.aborted || !mine || !mine.pending.has(callId)) return;
         settleProgress(callId, contentFailed(out.content), out.detail);
         if (out.results && out.results.length > 0) push({ kind: 'results', id: newId('s'), results: out.results as ResultCardView[] });
         if (out.question) push({ kind: 'question', id: newId('q'), question: out.question.question, options: out.question.options });
@@ -1007,12 +1009,15 @@ export function createChatController(deps: ChatDeps): ChatController {
   function dismiss(cardId: string): void {
     dispatch({ type: 'Dismiss', cardId });
   }
-  function retryLast(): void {
+  function retryLast(errorId: string): void {
     // Only a turn that ended in an error with Retry can be re-run.
     const tail = items[items.length - 1];
-    if (!tail || tail.kind !== 'error' || tail.action !== 'retry') return;
+    if (!tail || tail.kind !== 'error' || tail.action !== 'retry' || tail.id !== errorId) return;
     const p = getPrefs();
-    dispatch({ type: 'Retry', enabled: p.enabled, warningAccepted: p.warningAcceptedAt !== null, hasKey: hasKey() });
+    const keyReady = hasKey();
+    // A cold start may restore the chat before secure storage returns its saved key.
+    if (!keyReady && p.keyRef !== null) return;
+    dispatch({ type: 'Retry', enabled: p.enabled, warningAccepted: p.warningAcceptedAt !== null, hasKey: keyReady });
   }
   /** One function for the life of the chat, like the others here: a handler made per snapshot would redraw every card. */
   function sourceFor(handle: string): string | undefined {

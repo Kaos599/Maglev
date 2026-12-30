@@ -182,9 +182,9 @@ export interface AssistantChat {
   dismiss(cardId: string): void;
   /**
    * Retry after an error: run the last question again. Adds no second user message and removes the old error.
-   * Does nothing when no turn failed.
+   * The error ID must match the latest row so an old button cannot retry a different question.
    */
-  retry(): void;
+  retry(errorId: string): void;
   /** "Ask about this" on a result card: sends a canned question naming the handle to the model. The bubble shows the result's title, never the handle. */
   askAbout(handle: string): void;
   /** "Choose files" on a result card: the magnet or .torrent URL to open in the Add sheet, if known. */
