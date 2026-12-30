@@ -8,10 +8,13 @@ import { MEDIA_WORD, mediaKind, type MediaKind } from '../../utils/search/mediaT
 import { IconButton, LoadingDots, PressableScale, useNarrowText } from '../ui';
 import { haptic } from '../../constants/haptics';
 import { useSearchPrefs } from '../../utils/prefs/search';
+import { directMediaKind } from './resultKinds';
 import { sharingBadge } from './sharing';
 
 export interface ResultRowProps {
   name: string;
+  direct: boolean;
+  hasPage: boolean;
   /** The search category the result came from, when known. */
   category?: string;
   sizeBytes?: number;
@@ -45,18 +48,19 @@ const KIND_ICON: Record<MediaKind, PixelIconName> = {
   unknown: 'file',
 };
 
-function ResultRowImpl({ name, category, sizeBytes, seeders, leechers, age, via, risky, added, busy, onAdd, onOpen, onFollow }: ResultRowProps) {
+function ResultRowImpl({ name, direct, hasPage, category, sizeBytes, seeders, leechers, age, via, risky, added, busy, onAdd, onOpen, onFollow }: ResultRowProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [{ resultNameLines }] = useSearchPrefs();
   // Large text: the counts and the source wrap to a next line instead of running under the Add button.
   const narrow = useNarrowText();
   const size = sizeBytes ? formatBytes(sizeBytes) : '—';
-  const kind = mediaKind({ name, category });
+  const kind = direct ? directMediaKind(name, category) : mediaKind({ name, category });
   const seedWords = seeders === undefined ? 'seeders unknown' : `${seeders.toLocaleString('en-US')} seeding`;
   const leechWords = leechers === undefined ? 'downloaders unknown' : `${leechers.toLocaleString('en-US')} downloading`;
-  const label = `${MEDIA_WORD[kind]}, ${size}, ${seedWords}, ${leechWords}${age ? `, uploaded ${age}` : ''}, via ${via}`;
-  const badge = sharingBadge(seeders);
+  const action = direct ? 'File' : 'Torrent';
+  const label = `${action}, ${MEDIA_WORD[kind]}, ${size}${direct ? '' : `, ${seedWords}, ${leechWords}`}${age ? `, uploaded ${age}` : ''}, via ${via}${hasPage ? ', source page available' : ''}`;
+  const badge = direct ? null : sharingBadge(seeders);
   // The whole card lights up while a finger is on it (same colour as a pressed ListRow), and stays lit while held.
   const [pressed, setPressed] = useState(false);
   return (
@@ -81,16 +85,20 @@ function ResultRowImpl({ name, category, sizeBytes, seeders, leechers, age, via,
           <Text style={styles.name} numberOfLines={resultNameLines === 0 ? undefined : resultNameLines}>
             {name}
           </Text>
-          <View style={[styles.meta, narrow && styles.metaWrap]}>
-            <Text style={styles.metaText}>{size}</Text>
-            <View style={styles.stat}>
-              <PixelIcon name="upload" size={16} color={colors.accentText} />
-              <Text style={styles.metaText}>{count(seeders)}</Text>
-            </View>
-            <View style={styles.stat}>
-              <PixelIcon name="download" size={16} color={colors.textMuted} />
-              <Text style={styles.metaText}>{count(leechers)}</Text>
-            </View>
+          <View style={[styles.meta, styles.metaWrap]}>
+            <Text style={styles.metaText}>{action} · {size}</Text>
+            {!direct ? (
+              <>
+                <View style={styles.stat}>
+                  <PixelIcon name="upload" size={16} color={colors.accentText} />
+                  <Text style={styles.metaText}>{count(seeders)}</Text>
+                </View>
+                <View style={styles.stat}>
+                  <PixelIcon name="download" size={16} color={colors.textMuted} />
+                  <Text style={styles.metaText}>{count(leechers)}</Text>
+                </View>
+              </>
+            ) : null}
           </View>
           <View style={[styles.meta, narrow && styles.metaWrap]}>
             {age ? (
@@ -99,8 +107,9 @@ function ResultRowImpl({ name, category, sizeBytes, seeders, leechers, age, via,
                 <Text style={styles.age}>{age}</Text>
               </View>
             ) : null}
+            {hasPage ? <PixelIcon name="network" size={16} color={colors.textMuted} /> : null}
             <Text style={[styles.age, styles.via]} numberOfLines={1}>
-              {age && !narrow ? '· ' : ''}
+              {age && !narrow && !hasPage ? '· ' : ''}
               {via}
             </Text>
           </View>

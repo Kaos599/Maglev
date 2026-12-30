@@ -35,11 +35,15 @@ check('footer count line', comp.includes('Showing ') && comp.includes(' results'
 check('Apply and Cancel are the only exits in the button pair', comp.includes('label="Apply" onPress={onApply}') && comp.includes('label="Cancel" variant="secondary" onPress={onClose}'));
 const panel = search.slice(search.indexOf('<SortFilterSheet'), search.indexOf('<ResultPreviewSheet'));
 check('the sheet never mutates committed search values', !/updatePrefs|setSizeFilter|setSourceFilter|setActiveList/.test(panel));
-for (const key of ['sort','source','size','hideDead','category','list']) {
+for (const key of ['sort','source','size','hideDead','category','list','kind']) {
   check('sheet stages ' + key, panel.includes('draft.' + key));
 }
+check('sort shortcut opens the staged sheet at Sort', search.includes('openFilters(true)') && comp.includes('sortFirst'));
+check('the draft and committed lists both honor result type', search.includes('typeCounts?.[draft.kind]') && search.includes('matchesKind(r, resultKind)'));
 check('Reset stages defaults', panel.includes('onReset={() => setDraft(DEFAULT_FILTERS)}'));
 check('new watch and assistant queries discard an open draft', /qParam.trim\(\)\) return;\s+setSortOpen\(false\)/.test(search));
+const watch = search.split('if (fromWatch) {')[1]?.split('router.setParams')[0];
+check('a watch clears size and source even when it opens the same query', watch?.includes('setSizeFilter({})') && watch.includes('setSourceFilter(null)'));
 check('Reset button', comp.includes('label="Reset"') && comp.includes('ghost'));
 check('Reset only when not default', /showReset|isDirty|dirty/.test(comp));
 check('search.tsx resets the size filter to none', /setSizeFilter\(\{\}\)/.test(search));

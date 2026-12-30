@@ -1,0 +1,42 @@
+import { directAddRoute } from '../../utils/search/aggregate.ts';
+import { FILE_RULES } from '../../constants/fileRegistry.ts';
+import { mediaKind, type MediaKind } from '../../utils/search/mediaType.ts';
+import type { SearchResult } from '../../utils/search/types';
+
+export const RESULT_LABEL = { all: 'All', file: 'Files', torrent: 'Torrents', video: 'Videos', page: 'With page' };
+export type ResultKind = keyof typeof RESULT_LABEL;
+export const RESULT_KINDS = Object.keys(RESULT_LABEL) as ResultKind[];
+
+const extensions = new Map(FILE_RULES.flatMap(rule => rule.extensions.map(ext => [ext, rule.saved] as const)));
+
+/** Direct filenames can carry stronger evidence than a category or a word in the title. */
+export function directMediaKind(name: string, category?: string): MediaKind {
+  const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
+  const kind = extension && extensions.get(extension);
+  if (!kind) return mediaKind({ name, category });
+  if (kind === 'doc') return 'book';
+  if (kind === 'disc' || kind === 'other') return 'unknown';
+  return kind;
+}
+
+/** A video or a source page is an attribute of a result, independent of its download action. */
+export function matchesKind(row: SearchResult, kind: ResultKind): boolean {
+  switch (kind) {
+    case 'all': return true;
+    case 'file': return !!directAddRoute(row);
+    case 'torrent': return !directAddRoute(row);
+    case 'video': return (directAddRoute(row) ? directMediaKind(row.name, row.category) : mediaKind(row)) === 'video';
+    case 'page': return !!row.detailUrl;
+  }
+}
+
+/** Count only the results already received, never fetching a page or resolving a magnet. */
+export function kindCounts(rows: readonly SearchResult[]): Record<ResultKind, number> {
+  const counts = { all: rows.length, file: 0, torrent: 0, video: 0, page: 0 };
+  for (const row of rows) {
+    counts[matchesKind(row, 'file') ? 'file' : 'torrent']++;
+    if (matchesKind(row, 'video')) counts.video++;
+    if (matchesKind(row, 'page')) counts.page++;
+  }
+  return counts;
+}

@@ -50,6 +50,21 @@ async function main() {
   check('hideDead still drops a dead torrent', !sharing.passesResultFilter(magnetRow({ seeders: 0 }), { hideDead: true, minBytes: 0 }));
   check('size range keeps a direct result of unknown size', sharing.passesResultFilter(d, { hideDead: false, minBytes: 100, maxBytes: 200 }));
 
+  const { matchesKind, kindCounts } = await import('../components/search/resultKinds.ts');
+  const rows = [d, magnetRow({category: 'movies', detailUrl: 'https://example.org/title'}),
+    directRow({category: 'other', name: 'demo.mp4'}), magnetRow({magnet: '', detailUrl: 'https://example.org/book'})];
+  const counts = kindCounts(rows);
+  check('file and torrent actions are distinct, media and detail filters overlap', counts.all === 4 && counts.file === 2 &&
+    counts.torrent === 2 && counts.video === 2 && counts.page === 2);
+  check('files without detail links are not browser pages', !matchesKind(d, 'page'));
+  check('a deferred magnet is still a torrent', matchesKind(rows[3], 'torrent'));
+  check('a private tracker never turns into a file', !matchesKind(directRow({trackerPolicy: 'private'}), 'file'));
+  check('a video can also be a direct file', matchesKind(rows[2], 'video') && matchesKind(rows[2], 'file'));
+
+  const { FILE_RULES } = await import('../constants/fileRegistry.ts');
+  const extensions = FILE_RULES.filter(r => r.saved === 'video').flatMap(r => r.extensions);
+  check('direct video filenames follow the file registry', extensions.every(ext => matchesKind(directRow({category: 'other', name: 'clip.' + ext}), 'video')));
+  check('a document name containing 720p remains a file', !matchesKind(directRow({category: 'other', name: 'notes.720p.pdf'}), 'video'));
   const sorted = agg.sortResults(merged, 'seeders');
   check('sorts with unknown seeders (magnet row first, direct last)', sorted[0].infoHash === HASH && sorted[1].infoHash === 'gutenberg:1342');
   check('sorts by name without throwing', agg.sortResults(merged, 'name').length === 2);

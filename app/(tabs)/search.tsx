@@ -14,6 +14,8 @@ import { afterListEdit, subscribeListEdits } from '../../components/search/listE
 import { readLists } from '../../utils/prefs/sourceLists';
 import { canWatchSources, listSources, searchCategories, sourceKey, type SourceList } from '../../utils/search/sourceLists';
 import { enabledWebIds, getWebSources, useWebSources } from '../../utils/prefs/webSources';
+import { NamedChoices } from '../../components/search/NamedChoices';
+import { kindCounts, matchesKind, RESULT_LABEL, type ResultKind } from '../../components/search/resultKinds';
 import { ResultRow } from '../../components/search/ResultRow';
 import { SKELETON_FIRST_COUNT, SKELETON_MORE_COUNT, SkeletonRows } from '../../components/search/SkeletonRows';
 import { seenRowCount, stableOrder } from '../../components/search/stableOrder';
@@ -54,6 +56,7 @@ import { openBrowser } from '../../utils/browser/openBrowser';
 import { noteOrigin } from '../../utils/stats/sourceStore';
 
 interface SearchFilters {
+  kind: ResultKind;
   list: SourceList | null;
   category: Category;
   source: string | null;
@@ -62,7 +65,7 @@ interface SearchFilters {
   hideDead: boolean;
 }
 
-const DEFAULT_FILTERS: SearchFilters = { list: null, category: 'all', source: null, sort: 'best', size: {}, hideDead: true };
+const DEFAULT_FILTERS: SearchFilters = { kind: 'all', list: null, category: 'all', source: null, sort: 'best', size: {}, hideDead: true };
 const DEBOUNCE_MS = 400;
 const MIN_QUERY = 2;
 /** The top row must hold its place this long, while sources still answer, before its file list is read. */
@@ -128,6 +131,7 @@ function SearchScreen() {
   useEffect(() => {
     if (typeof qParam !== 'string' || !qParam.trim()) return;
     setSortOpen(false);
+    setResultKind('all');
     if (cParam === 'adult' && !prefs.adult) {
       setQuery('');
       router.setParams({ q: undefined, c: undefined });
@@ -137,6 +141,8 @@ function SearchScreen() {
     setInput({ text: qParam, authorized: providerKey, fromWatch });
     if (fromWatch) {
       setActiveList(null);
+      setSizeFilter({});
+      setSourceFilter(null);
       updatePrefs({ lastCategory: cParam as Category });
     }
     router.setParams({ q: undefined, c: undefined });
@@ -165,6 +171,8 @@ function SearchScreen() {
   const currentResult = useCallback((infoHash: string) =>
     latestUpdate.current?.results.find((row) => row.infoHash === infoHash), []);
   const [failed, setFailed] = useState(false);
+  const [resultKind, setResultKind] = useState<ResultKind>('all');
+  const [sortFirst, setSortFirst] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
   const category = prefs.lastCategory === 'adult' && !prefs.adult ? 'all' : prefs.lastCategory;
   const hideNoShare = prefs.hideDead;
@@ -172,13 +180,15 @@ function SearchScreen() {
   const [draft, setDraft] = useState(DEFAULT_FILTERS);
   const scopeChanged = draft.list?.name !== activeList?.name || draft.category !== category;
   const [savedLists, setSavedLists] = useState<SourceList[] | null>([]);
-  const openFilters = () => {
+  const openFilters = (fromSort = false) => {
+    setSortFirst(fromSort);
     inputRef.current?.blur();
     setSavedLists(readLists());
-    setDraft({ list: activeList, category, sort: prefs.sort, size: sizeFilter, source: sourceFilter, hideDead: hideNoShare });
+    setDraft({ kind: resultKind, list: activeList, category, sort: prefs.sort, size: sizeFilter, source: sourceFilter, hideDead: hideNoShare });
     setSortOpen(true);
   };
   const applyFilters = () => {
+    setResultKind(draft.kind);
     setActiveList(draft.list);
     setSizeFilter(draft.size);
     setSourceFilter(scopeChanged ? null : draft.source);
@@ -227,7 +237,11 @@ function SearchScreen() {
   const refusalsVersion = useRefusalsVersion();
   const [focused, setFocused] = useState(false);
   const inputRef = useRef<TextFieldRef>(null);
-  const sortBtnRef = useRef<any>(null);
+  const filterBtnRef = useRef<any>(null);
+  const resultSortRef = useRef<any>(null);
+  const sortBtnRef = useMemo(() => ({
+    get current() { return (sortFirst && resultSortRef.current) || filterBtnRef.current; },
+  }), [sortFirst]);
   const fixBtnRef = useRef<any>(null);
   const recentRows = useRef(new Map<string, any>());
   // Per search (request id): which spoken updates have been made, so each is said once.
@@ -272,7 +286,7 @@ function SearchScreen() {
   const background = useMemo(() => eligibleProviders(category, {
     ...prefs, adult: false, extraProviders: buildExtraProviders(prefs.torznab),
   }), [prefs, category, listsVersion]);
-  const watchable = !needsSubmit && canWatchSources(activeList, eligible, category, background);
+  const watchable = resultKind === 'all' && !needsSubmit && canWatchSources(activeList, eligible, category, background);
 
   // Hiding unseeded torrents may re-fetch the same search. Keep the selected result source on that refresh.
   useEffect(() => setSourceFilter(null), [trimmed, category, scopeKey]);
@@ -524,23 +538,23 @@ function SearchScreen() {
 
   // Rows the user has had on screen keep their slots while later sources answer; new rows are ranked
   // below them. A new sort, source filter or search ranks everything again (and the list starts at the top).
-  const rankKey = `${prefs.sort}|${sourceFilter ?? ''}|${rankTick}|${hideNoShare}|${sizeFilter.minBytes ?? ''}-${sizeFilter.maxBytes ?? ''}`;
+  const rankKey = `${resultKind}|${prefs.sort}|${sourceFilter ?? ''}|${rankTick}|${hideNoShare}|${sizeFilter.minBytes ?? ''}-${sizeFilter.maxBytes ?? ''}`;
   // A different scope or newly visible unseeded torrents require fresh answers before we can show a count.
-  const draftCount = useMemo(() => {
-    if (!sortOpen || scopeChanged || (hideNoShare && !draft.hideDead)) return null;
-    return update?.results.filter(r =>
-      (!draft.source || r.sources.includes(draft.source)) && passesResultFilter(r, { hideDead: draft.hideDead, ...draft.size }),
-    ).length ?? 0;
-  }, [sortOpen, scopeChanged, hideNoShare, draft, update]);
+  const typeCounts = useMemo(() => {
+    if (!sortOpen || scopeChanged || !update || (hideNoShare && !draft.hideDead)) return null;
+    return kindCounts(update.results.filter(row =>
+      (!draft.source || row.sources.includes(draft.source)) && passesResultFilter(row, { hideDead: draft.hideDead, ...draft.size }),
+    ));
+  }, [sortOpen, scopeChanged, update, hideNoShare, draft]);
   const lastRankKey = useRef(rankKey);
   const shown = useMemo(() => {
     const base = update?.results ?? [];
     const bySource = sourceFilter ? base.filter((r) => r.sources.includes(sourceFilter)) : base;
-    const filtered = bySource.filter((r) => passesResultFilter(r, { hideDead: hideNoShare, ...sizeFilter }));
+    const filtered = bySource.filter((r) => matchesKind(r, resultKind) && passesResultFilter(r, { hideDead: hideNoShare, ...sizeFilter }));
     const ranked = sortResults(filtered, prefs.sort, trimmed);
     if (lastRankKey.current !== rankKey) return ranked;
     return stableOrder(shownKeys.current, ranked, seenRowCount(highWater.current), keyOfResult);
-  }, [update, sourceFilter, prefs.sort, trimmed, rankKey, hideNoShare, sizeFilter]);
+  }, [update, resultKind, sourceFilter, prefs.sort, trimmed, rankKey, hideNoShare, sizeFilter]);
   useEffect(() => {
     if (lastRankKey.current !== rankKey) {
       lastRankKey.current = rankKey;
@@ -785,6 +799,8 @@ function SearchScreen() {
       ) : (
       <ResultRow
         name={item.name}
+        direct={matchesKind(item, 'file')}
+        hasPage={matchesKind(item, 'page')}
         category={item.category}
         sizeBytes={item.sizeBytes}
         seeders={item.seeders}
@@ -845,7 +861,7 @@ function SearchScreen() {
     activeList?.name,
     category !== 'all' && CATEGORY_LABEL[category],
     sourceFilter && nameOf(sourceFilter),
-    prefs.sort !== 'best' && SORT_LABEL[prefs.sort],
+    resultKind !== 'all' && RESULT_LABEL[resultKind],
   ].filter(Boolean).join(' · ');
   const compactHeader = width / fontScale < (browserTabShown ? 320 : 400);
 
@@ -858,7 +874,7 @@ function SearchScreen() {
         icon="search"
         title={empty.search.listEmpty.title}
         body={empty.search.listEmpty.body}
-        primary={{ label: 'Change filters', onPress: openFilters }}
+        primary={{ label: 'Change filters', onPress: () => openFilters() }}
       />
     );
   } else if (needsSubmit && eligible.length > 0) {
@@ -915,7 +931,14 @@ function SearchScreen() {
     );
   } else {
     const emptyResults =
-      update && answered === 0 ? (
+      update?.results.length ? (
+        <EmptyBlock
+          icon="filter"
+          title="No matches for these filters"
+          body="Try a different result type, source or size."
+          primary={{ label: 'Change filters', onPress: () => openFilters() }}
+        />
+      ) : update && answered === 0 ? (
         <EmptyBlock
           icon="warning"
           error
@@ -1006,6 +1029,16 @@ function SearchScreen() {
                     accessibilityLabel={watchCopy.watchHint}
                   />
                 ) : null}
+                {update?.results.length ? (
+                  <Button
+                    label={SORT_LABEL[prefs.sort]}
+                    icon="sort"
+                    variant="ghost"
+                    buttonRef={resultSortRef}
+                    onPress={() => openFilters(true)}
+                    accessibilityLabel={`Sort: ${SORT_LABEL[prefs.sort]}`}
+                  />
+                ) : null}
               </View>
             </View>
           )}
@@ -1054,8 +1087,8 @@ function SearchScreen() {
           <IconButton
             icon="filter"
             selected={!!filterSummary || hasSizeFilter(sizeFilter) || !hideNoShare}
-            pressableRef={sortBtnRef}
-            onPress={openFilters}
+            pressableRef={filterBtnRef}
+            onPress={() => openFilters()}
             accessibilityLabel={filterSummary ? `Filters, ${filterSummary}` : 'Filters'}
           />
         </>
@@ -1074,11 +1107,11 @@ function SearchScreen() {
             remember(query);
             setRetryTick((n) => n + 1);
           }}
-          placeholder="Name, show, file…"
+          placeholder="Search files and torrents"
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="search"
-          accessibilityLabel="Search torrents"
+          accessibilityLabel="Search files and torrents"
           ref={inputRef}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
@@ -1146,6 +1179,10 @@ function SearchScreen() {
         visible={sortOpen}
         onClose={() => setSortOpen(false)}
         returnFocusRef={sortBtnRef}
+        sortFirst={sortFirst}
+        kind={draft.kind}
+        counts={typeCounts}
+        onKindChange={kind => setDraft({ ...draft, kind })}
         onApply={applyFilters}
         scopeChanged={scopeChanged}
         scopeActive={!!draft.list || draft.category !== 'all'}
@@ -1153,12 +1190,16 @@ function SearchScreen() {
           <>
             <SectionHeader title="Source list" />
             {savedLists?.length ? (
-              <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel="Source list">
-                <Chip role="radio" label="All sources" selected={!draft.list} onPress={() => setDraft({ ...draft, list: null })} />
-                {savedLists.map(list => (
-                  <Chip key={list.name} role="radio" label={list.name} selected={list.name === draft.list?.name} onPress={() => setDraft({ ...draft, list })} />
-                ))}
-              </View>
+              <NamedChoices items={savedLists} placeholder="Find a list" selected={draft.list?.name}>
+                {rows => (
+                  <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel="Source list">
+                    <Chip role="radio" label="All sources" selected={!draft.list} onPress={() => setDraft({ ...draft, list: null })} />
+                    {rows.map(list => (
+                      <Chip key={list.name} role="radio" label={list.name} selected={list.name === draft.list?.name} onPress={() => setDraft({ ...draft, list })} />
+                    ))}
+                  </View>
+                )}
+              </NamedChoices>
             ) : (
               <Text style={styles.scopeHint}>{savedLists ? 'Group sources in Sources → Source lists.' : "Couldn't read your lists. Try opening Filters again."}</Text>
             )}
@@ -1179,7 +1220,7 @@ function SearchScreen() {
         onSizeFilterChange={size => setDraft({ ...draft, size })}
         hideNoShare={draft.hideDead}
         onHideNoShareChange={hideDead => setDraft({ ...draft, hideDead })}
-        shownCount={draftCount}
+        shownCount={typeCounts?.[draft.kind] ?? null}
         totalCount={update?.results.length ?? 0}
         onReset={() => setDraft(DEFAULT_FILTERS)}
       />
@@ -1189,6 +1230,7 @@ function SearchScreen() {
           preview
             ? {
                 name: preview.name,
+                direct: matchesKind(preview, 'file'),
                 sizeBytes: preview.sizeBytes,
                 seeders: preview.seeders,
                 leechers: preview.leechers,

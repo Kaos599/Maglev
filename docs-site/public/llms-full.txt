@@ -1797,7 +1797,12 @@ Tap the filter icon at the top of **Search** to open **Sort and filter**. Choose
 
 To make a list, go to **Settings → Search sources → Source lists → New list**. Give it a name, choose sources and tap **Save**. Go back to **Sort and filter** to pick it. Only sources in the list that are on and cover your category can answer. If none match, try a different category or turn on a source in that list.
 
-Once you have results, the **Source** filter shows matches from a single source. You can also change the order and size range.
+Once you have results, tap the current sort above the list to change the order. The **Source** filter shows matches from a single source.
+
+- **Files** and **Torrents** separate direct downloads from torrents. Only torrents show peer counts.
+- **Videos** includes both files and torrents. Maglev uses the file extension when available for direct files, and the category or title for torrents.
+- **With page** shows results that have a source page. Tap a result, then **Open page** to view it in the browser.
+- **Watch** is available when the background search can use the same sources and the result type is **All**.
 
 - **Best match** (the default) puts results that contain every word you typed first, then the most shared.
 - **Most shared** sorts by seeders.
@@ -1808,6 +1813,8 @@ Once you have results, the **Source** filter shows matches from a single source.
 Open a torrent to choose its files in **Add torrent**. A direct file opens the download screen.
 
 ## Sources
+
+Use **Find a source** to search the full group by name. Tap **On**, **Off** or **Risky** to switch groups. Long lists show eight entries at a time. The arrows switch pages.
 
 - **Show adult sources** keeps 18+ sources hidden until you turn it on. Their results then appear under the **Adult** chip; **Include adult results in All** mixes them into normal results.
 - **Warn about risky sources** marks results from sources known for bad uploads.

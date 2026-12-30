@@ -5,6 +5,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { readLists, writeLists } from '../../utils/prefs/sourceLists';
 import { deleteList, LIST_NAME_LIMIT, saveList, type SourceList } from '../../utils/search/sourceLists';
 import { Card } from '../settings/SettingsParts';
+import { NamedChoices } from './NamedChoices';
 import { notifyListEdit } from './listEdits';
 import { Button, ButtonPair, Chip, ListRow, Sheet, TextField } from '../ui';
 import type { ProviderInfo } from './meta';
@@ -27,7 +28,6 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
   const trigger = useRef<View>(null);
   const [open, setOpen] = useState(false);
   const [lists, setLists] = useState<SourceList[] | null>(null);
-  const [filter, setFilter] = useState('');
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -35,7 +35,6 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
   const close = () => {
     setOpen(false);
     setFailed(false);
-    setFilter('');
     setDraft(null);
     setDeleting(false);
   };
@@ -62,8 +61,9 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
     notifyListEdit(draft.previous, null);
     close();
   };
-  const needle = filter.trim().toLowerCase();
-  const choices = [...providers.values()].filter(p => (adult || !p.nsfw) && p.name.toLowerCase().includes(needle));
+  const choices = useMemo(() => [...providers.values()].filter(p => adult || !p.nsfw), [providers, adult]);
+  const checkedIds = new Set(draft?.ids);
+  const on = new Set(enabled);
   const hidden = draft?.ids.filter(id => !providers.has(id) || (!adult && providers.get(id)?.nsfw)) ?? [];
   return (
     <>
@@ -84,7 +84,6 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
         onClose={close}
         onBack={() => {
           setFailed(false);
-          setFilter('');
           if (deleting) setDeleting(false);
           else if (draft) setDraft(null);
           else return false;
@@ -98,7 +97,6 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
               <Button label="Save" disabled={!next} onPress={save} />
               <Button label="Cancel" variant="secondary" onPress={() => {
                 setDraft(null);
-                setFilter('');
                 setFailed(false);
               }} />
             </ButtonPair>
@@ -131,23 +129,25 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
               error={draft.name.trim() && draft.ids.length && !next ? 'Choose a different name.' : undefined}
             />
             <Text style={styles.help}>Choose at least one source. Only sources that are on will be searched.</Text>
-            <TextField onSurface leadingIcon="search" clearable placeholder="Filter sources" value={filter} onChangeText={setFilter} />
-            {!choices.length ? <Text style={styles.help}>No matching sources</Text> : null}
-            <View style={styles.wrap}>
-              {choices.map(p => {
-                const checked = draft.ids.includes(p.id);
-                const label = enabled.includes(p.id) && !p.turnedOff ? p.name : `${p.name} (off)`;
-                return (
-                  <Chip
-                    key={p.id}
-                    role="checkbox"
-                    label={label}
-                    selected={checked}
-                    onPress={() => setDraft({ ...draft, ids: checked ? draft.ids.filter(id => id !== p.id) : [...draft.ids, p.id] })}
-                  />
-                );
-              })}
-            </View>
+            <NamedChoices items={choices} placeholder="Filter sources">
+              {rows => (
+                <View style={styles.wrap}>
+                  {rows.map(p => {
+                    const checked = checkedIds.has(p.id);
+                    const label = on.has(p.id) && !p.turnedOff ? p.name : `${p.name} (off)`;
+                    return (
+                      <Chip
+                        key={p.id}
+                        role="checkbox"
+                        label={label}
+                        selected={checked}
+                        onPress={() => setDraft({ ...draft, ids: checked ? draft.ids.filter(id => id !== p.id) : [...draft.ids, p.id] })}
+                      />
+                    );
+                  })}
+                </View>
+              )}
+            </NamedChoices>
             {hidden.length ? (
               <Button label={`Remove unavailable sources (${hidden.length})`} variant="ghost" onPress={() => setDraft({ ...draft, ids: draft.ids.filter(id => !hidden.includes(id)) })} />
             ) : null}
@@ -155,16 +155,18 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
           </View>
         ) : (
           <View style={styles.stack}>
-            {lists.map(list => (
-              <Button
-                key={list.name}
-                icon="pencil"
-                label={list.name}
-                accessibilityLabel={`Edit ${list.name}`}
-                variant="secondary"
-                onPress={() => setDraft({ ...list, previous: list.name })}
-              />
-            ))}
+            <NamedChoices items={lists} placeholder="Find a list">
+              {rows => rows.map(list => (
+                <Button
+                  key={list.name}
+                  icon="pencil"
+                  label={list.name}
+                  accessibilityLabel={`Edit ${list.name}`}
+                  variant="secondary"
+                  onPress={() => setDraft({ ...list, previous: list.name })}
+                />
+              ))}
+            </NamedChoices>
             <ButtonPair>
               <Button label="New list" onPress={() => setDraft({ name: '', previous: null, ids: [] })} />
               <Button label="Close" variant="secondary" onPress={close} />
@@ -180,6 +182,6 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     error: { ...type.body, fontSize: type.size.base, color: c.danger },
     help: { ...type.body, fontSize: type.size.base, color: c.textMuted },
-    stack: { gap: spacing.md },
+    stack: { gap: spacing.md, paddingHorizontal: spacing.sm },
     wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   });

@@ -21,10 +21,10 @@ The draft accepts one HTML page up to 1 MiB and examines at most 5,000 links. It
 
 | Current friction | Local experiment | Further decision |
 |---|---|---|
-| Long On and Off lists ahead of the indexer action | Add sources at the top, find by name, switch On, Off or Risky, then narrow by category | Put custom and built-in sources in the same searchable manager as the collection grows |
+| Long On and Off lists ahead of the indexer action | Add web sources at the top. Search names, choose On, Off or Risky, then narrow by category. Eight entries mount per page after filtering | Put custom and built-in sources in the same searchable manager as the collection grows |
 | Repeatedly toggling sources | Choose a source list and category in Sort and filter. Edit lists in Search sources. Intersect list members with enabled, available and permitted sources | Offer recent lists and per-list ordering only if useful |
-| Torrent terminology on mixed results | Direct files already open the file flow | Rename the field to Search files and torrents. Offer All, Files, Torrents and Pages when those types exist |
-| Different kinds of result compete for attention | Current results already use FlashList | Show name, host, kind, known size and one action. Show seed counts only for torrents. Put source errors behind one expandable count |
+| Torrent terminology on mixed results | Search files and torrents. Result filters include Files, Torrents, Videos and With page. Videos can be files or torrents. With page includes rows with a source page | Offer standalone Pages only when a provider can return them |
+| Different kinds of result compete for attention | Results use FlashList. Rows show file or torrent, source, media icon and size. Only torrents show peer counts. Tap the current sort beside Watch to reorder | Consider showing host names when source names conflict |
 
 Keep the three kinds of result distinct. A direct file opens the download sheet. A torrent opens file selection. A page opens the browser. Do not merge unrelated files because their names match. Keep private torrents separate. Use a stable source ID and item ID for file identity. Avoid putting search terms, credentials or full signed URLs in diagnostics.
 

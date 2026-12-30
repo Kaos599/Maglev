@@ -30,7 +30,7 @@ stateDiagram-v2
 | Action | Code |
 | --- | --- |
 | Save, Delete | components/search/SourceLists.tsx commits the draft via utils/prefs/sourceLists.ts. Edits happen under Search sources. Cancelling has no effect. |
-| Stage, Dismiss, Apply | app/(tabs)/search.tsx keeps all filters, including Reset, local until Apply. Only the list and category change which sources can receive the query. A new watch or assistant query dismisses any open draft. The model represents each category by its set of available sources. Closing without applying keeps the current scope. Opening a watch excludes web sources from the query while keeping them in the editor. |
+| Stage, Dismiss, Apply | app/(tabs)/search.tsx keeps all filters, including Reset, local until Apply. Only the list and category change which sources can receive the query. Result kind, sort and name searches are local projections and leave the model variables unchanged. The result kind filter can suppress Watch because a background watch cannot reproduce that filter. A new watch or assistant query dismisses any open draft. The model represents each category by its set of available sources. Closing without applying keeps the current scope. Opening a watch excludes web sources from the query while keeping them in the editor. |
 | ChangeSources | Search cancels the request, keeps the category and waits for fresh input. |
 | Submit | Editing or submitting the query authorizes the current sources. |
 | Watch | Search hides Watch for a saved list, Adult category or different background recipients. The background task rejects older Adult watches before reading keys. |

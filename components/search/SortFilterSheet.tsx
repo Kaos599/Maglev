@@ -4,6 +4,8 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { Button, ButtonPair, Chip, ListRow, RangeSlider, SectionHeader, Sheet, Toggle } from '../ui';
 import { customSizeCopy } from '../../constants/copy';
+import { NamedChoices } from './NamedChoices';
+import { RESULT_KINDS, RESULT_LABEL, type ResultKind } from './resultKinds';
 import { CustomSizeSheet } from './CustomSizeSheet';
 import { SIZE_STOPS, hasSizeFilter, sizeLabel, stopLabel, stopsFor, toFilter, type SizeFilter } from './sizeRange';
 
@@ -28,6 +30,10 @@ export interface SortFilterSheetProps {
   onApply: () => void;
   scopeChanged: boolean;
   scopeActive: boolean;
+  sortFirst: boolean;
+  kind: ResultKind;
+  counts: Record<ResultKind, number> | null;
+  onKindChange: (kind: ResultKind) => void;
   sort: SortKey;
   onSortChange: (sort: SortKey) => void;
   /** Keep a selected source visible even when none of its results survive a refresh. */
@@ -55,6 +61,10 @@ export function SortFilterSheet({
   onApply,
   scopeChanged,
   scopeActive,
+  sortFirst,
+  kind,
+  counts,
+  onKindChange,
   sort,
   onSortChange,
   sources,
@@ -76,37 +86,53 @@ export function SortFilterSheet({
   }, [visible]);
   const customBtnRef = useRef<any>(null);
   // Reset shows only when something differs from the defaults: best match, all sources, any size, no-one-sharing hidden.
-  const dirty = scopeActive || sort !== 'best' || sourceFilter !== null || hasSizeFilter(sizeFilter) || !hideNoShare;
+  const dirty = scopeActive || kind !== 'all' || sort !== 'best' || sourceFilter !== null || hasSizeFilter(sizeFilter) || !hideNoShare;
   const thumbs = useMemo(() => stopsFor(sizeFilter), [sizeFilter]);
+
+  const sortOptions = (
+    <>
+      <SectionHeader title="Sort by" />
+      <View accessibilityRole="radiogroup" accessibilityLabel="Sort by">
+        {SORT_ORDER.map((s) => (
+          <ListRow
+            key={s}
+            title={SORT_LABEL[s]}
+            subtitle={SORT_CAPTION[s]}
+            selected={sort === s}
+            onPress={() => onSortChange(s)}
+          />
+        ))}
+      </View>
+    </>
+  );
 
   return (
     <>
       <Sheet visible={visible} onClose={onClose} title="Sort and filter" returnFocusRef={returnFocusRef} scroll={false}>
         <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          {scope}
-          <SectionHeader title="Sort by" />
-          <View accessibilityRole="radiogroup" accessibilityLabel="Sort by">
-            {SORT_ORDER.map((s) => (
-              <ListRow
-                key={s}
-                title={SORT_LABEL[s]}
-                subtitle={SORT_CAPTION[s]}
-                selected={sort === s}
-                onPress={() => onSortChange(s)}
-              />
+          {sortFirst && sortOptions}
+          {!sortFirst && scope}
+          <SectionHeader title="Result type" />
+          <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Result type">
+            {RESULT_KINDS.map(key => (
+              <Chip key={key} role="radio" label={RESULT_LABEL[key]} count={counts?.[key]} selected={key === kind} onPress={() => onKindChange(key)} />
             ))}
           </View>
-
+          {sortFirst ? scope : sortOptions}
           {!scopeChanged && (sources.length > 1 || sourceFilter !== null) ? (
             <View style={styles.section}>
               <SectionHeader title="Source" />
               <Text style={styles.caption}>Show results from one source.</Text>
-              <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Source">
-                <Chip role="radio" label="All" selected={sourceFilter === null} onPress={() => onSourceChange(null)} />
-                {sources.map((s) => (
-                  <Chip key={s.id} role="radio" label={s.name} count={s.count} selected={sourceFilter === s.id} onPress={() => onSourceChange(s.id)} />
-                ))}
-              </View>
+              <NamedChoices items={sources} placeholder="Find a source" selected={sources.find(s => s.id === sourceFilter)?.name}>
+                {rows => (
+                  <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Source">
+                    <Chip role="radio" label="All" selected={sourceFilter === null} onPress={() => onSourceChange(null)} />
+                    {rows.map(s => (
+                      <Chip key={s.id} role="radio" label={s.name} count={s.count} selected={sourceFilter === s.id} onPress={() => onSourceChange(s.id)} />
+                    ))}
+                  </View>
+                )}
+              </NamedChoices>
             </View>
           ) : null}
 

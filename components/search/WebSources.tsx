@@ -5,6 +5,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { addWebSource, enabledWebIds, removeWebSource, retryWebSources, toggleWebSource, useWebSources, webSourcesUnavailable } from '../../utils/prefs/webSources';
 import { testProvider } from '../../utils/search/aggregate';
 import { createWebProbe, validWebAddress, type WebSource } from '../../utils/search/web';
+import { NamedChoices } from './NamedChoices';
 import { Caption, Card } from '../settings/SettingsParts';
 import { Button, ButtonPair, ListRow, SegmentedControl, Sheet, TextField, Toggle } from '../ui';
 
@@ -100,7 +101,7 @@ export function WebSources({ title }: { title: string }) {
   return (
     <>
       <Card>
-        <ListRow title="Web sources" pressableRef={trigger} subtitle="Find direct downloads on public pages"
+        <ListRow icon="plus" iconTone="accent" title="Web sources" pressableRef={trigger} subtitle="Add a file directory or search page"
           value={rows.length ? `${enabledWebIds(rows).length} on` : undefined}
           onPress={() => { if (!rows.length && !webSourcesUnavailable()) start(); setOpen(true); }} />
       </Card>
@@ -135,7 +136,9 @@ export function WebSources({ title }: { title: string }) {
             <>
               <Caption>Web sources work in All and Other on the Search screen. Watches skip them.</Caption>
               <Button label="Add web source" icon="plus" variant="secondary" onPress={start} />
-              {rows.map(source => <Source key={source.id} source={source} />)}
+              <NamedChoices items={rows} placeholder="Find a web source">
+                {matches => matches.map(source => <Source key={source.id} source={source} />)}
+              </NamedChoices>
             </>
           )}
         </View>

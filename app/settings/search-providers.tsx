@@ -22,6 +22,7 @@ import { openBrowser } from '../../utils/browser/openBrowser';
 import { returnFocusTo } from '../../utils/lastPressed';
 import { CATEGORY_ORDER, type Category } from '../../utils/search/types';
 import { providerCovers } from '../../utils/search/providerFilter';
+import { useNamedPage } from '../../components/search/NamedChoices';
 import { SourceLists } from '../../components/search/SourceLists';
 import { enabledWebIds, useWebSources } from '../../utils/prefs/webSources';
 import { WebSources } from '../../components/search/WebSources';
@@ -80,16 +81,17 @@ export default function SearchProvidersSettings() {
   // The source whose check is open, and the page it opens on: kept from the tap, so nothing reloads it meanwhile.
   const [solving, setSolving] = useState<{ id: string; page: string } | null>(null);
   // When the check closes, TalkBack focus goes back to the source's "?" button, or, once it answered and moved under On,
-  // to its row there. Both are read when focus moves, after the list has re-rendered.
+  // to its row there. The On chip remains available if paging or a filter hides the row.
   const checked = useRef<string | null>(null);
   if (solving) checked.current = solving.id;
   const checkBtns = useRef(new Map<string, any>());
+  const onGroupRef = useRef(null);
   const onRows = useRef(new Map<string, any>());
   const checkReturnRef = useMemo(
     () => ({
       get current() {
         const id = checked.current ?? '';
-        return checkBtns.current.get(id) ?? onRows.current.get(id) ?? null;
+        return checkBtns.current.get(id) ?? onRows.current.get(id) ?? onGroupRef.current;
       },
     }),
     [],
@@ -102,23 +104,24 @@ export default function SearchProvidersSettings() {
   const all = useMemo(() => allProviderInfo(prefs), [prefs, listsVersion]);
   const byId = useMemo(() => new Map(all.map((p) => [p.id, p])), [all]);
   // Sources that last sat behind a Cloudflare check get their own section on top and are not listed twice.
+  const position = useMemo(() => new Map(prefs.enabled.map((id, i) => [id, i + 1])), [prefs.enabled]);
   const checkList = useMemo(
-    () => prefs.needsCheck.filter((id) => prefs.enabled.includes(id) && !byId.get(id)?.turnedOff).map((id) => byId.get(id)).filter((p): p is ProviderInfo => !!p?.cloudflare),
-    [prefs.needsCheck, prefs.enabled, byId],
+    () => prefs.needsCheck.filter((id) => position.has(id) && !byId.get(id)?.turnedOff).map((id) => byId.get(id)).filter((p): p is ProviderInfo => !!p?.cloudflare),
+    [prefs.needsCheck, position, byId],
   );
   const checkIds = useMemo(() => new Set(checkList.map((p) => p.id)), [checkList]);
   const onList = useMemo(() => prefs.enabled.filter((id) => !checkIds.has(id)).map((id) => byId.get(id)).filter((p): p is ProviderInfo => !!p && !p.turnedOff), [prefs.enabled, byId, checkIds]);
   const offList = useMemo(
-    () => all.filter((p) => (!prefs.enabled.includes(p.id) || !!p.turnedOff) && (prefs.adult || !p.nsfw)),
-    [all, prefs.enabled, prefs.adult],
+    () => all.filter((p) => (!position.has(p.id) || !!p.turnedOff) && (prefs.adult || !p.nsfw)),
+    [all, position, prefs.adult],
   );
   // The category filter narrows On and Off; sources needing a check always show.
-  const matches = (p: ProviderInfo) => providerCovers(p, category) && p.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
-  const shownOn = onList.filter(matches);
-  const shownOff = offList.filter(matches);
+  const covers = (p: ProviderInfo) => providerCovers(p, category);
   const riskyList = all.filter((p) => !!p.unsafeReason && (prefs.adult || !p.nsfw));
-  const shownRisky = riskyList.filter(matches);
-  const shownChecks = checkList.filter((p) => p.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const { rows: shownOn, controls: onPages } = useNamedPage(onList.filter(covers), query, category);
+  const { rows: shownOff, controls: offPages } = useNamedPage(offList.filter(covers), query, category);
+  const { rows: shownRisky, controls: riskyPages } = useNamedPage(riskyList.filter(covers), query, category);
+  const { rows: shownChecks, controls: checkPages } = useNamedPage(checkList, query);
 
   const setEnabled = useCallback(
     (id: string, on: boolean) =>
@@ -266,14 +269,14 @@ export default function SearchProvidersSettings() {
 
       <View style={styles.section}>
         <SectionHeader title="Manage sources" />
+        <WebSources title="Web sources" />
         <Card>
           <ListRow icon="plus" title="Connect Jackett or Prowlarr" subtitle="Search any tracker your server supports, including private ones" onPress={() => setTorznabOpen(true)} />
         </Card>
-        <WebSources title="Web sources" />
         <SourceLists title="Source lists" providers={listProviders} enabled={[...prefs.enabled, ...enabledWebIds(web)]} adult={prefs.adult} />
         <TextField leadingIcon="search" clearable clearLabel="Clear source search" value={query} onChangeText={setQuery} placeholder="Find a source" accessibilityLabel="Find a source" autoCapitalize="none" autoCorrect={false} />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow} accessibilityRole="radiogroup" accessibilityLabel="Source groups">
-          <Chip label="On" count={onList.length + checkList.length} role="radio" selected={group === 'on'} onPress={() => setGroup('on')} />
+          <Chip label="On" pressableRef={onGroupRef} count={onList.length + checkList.length} role="radio" selected={group === 'on'} onPress={() => setGroup('on')} />
           <Chip label="Off" count={offList.length} role="radio" selected={group === 'off'} onPress={() => setGroup('off')} />
           <Chip label="Risky" count={riskyList.length} role="radio" selected={group === 'risky'} onPress={() => setGroup('risky')} />
         </ScrollView>
@@ -282,6 +285,7 @@ export default function SearchProvidersSettings() {
       {group === 'on' && shownChecks.length > 0 ? (
         <View style={styles.section}>
           <SectionHeader title="Needs a quick check" />
+          {checkPages}
           <Card>
             {shownChecks.map((p, i) => (
               <ProviderRow
@@ -389,6 +393,7 @@ export default function SearchProvidersSettings() {
 
       {group === 'on' ? <View style={styles.section}>
         <SectionHeader title={`On · ${onList.length + checkList.length}`} />
+        {onPages}
         <Card>
           {shownOn.length === 0 && shownChecks.length === 0 ? (
             query.trim() ? <EmptyBlock icon="search" title={empty.settingsSourcesMissing.title} body={empty.settingsSourcesMissing.body} /> : onList.length === 0 && checkList.length === 0 ? (
@@ -402,7 +407,7 @@ export default function SearchProvidersSettings() {
                 key={p.id}
                 provider={p}
                 enabled
-                position={prefs.enabled.indexOf(p.id) + 1}
+                position={position.get(p.id)}
                 note={n.text}
                 noteTone={n.tone}
                 first={i === 0}
@@ -418,6 +423,7 @@ export default function SearchProvidersSettings() {
       {group === 'off' ? (
         <View style={styles.section}>
           <SectionHeader title="Off" />
+          {offPages}
           <Card>
             {shownOff.length === 0 ? <EmptyBlock icon="search" title={empty.settingsSourcesMissing.title} body={empty.settingsSourcesMissing.body} /> : null}
             {shownOff.map((p, i) => {
@@ -443,6 +449,7 @@ export default function SearchProvidersSettings() {
       {group === 'risky' ? (
         <View style={styles.section}>
           <SectionHeader title="Risky" />
+          {riskyPages}
           <Card>
             {shownRisky.length === 0 ? <EmptyBlock icon="search" title={empty.settingsRiskyMissing.title} body={empty.settingsRiskyMissing.body} /> : null}
             {shownRisky.map((p, i) => {
