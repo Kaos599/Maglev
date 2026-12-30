@@ -45,6 +45,7 @@ impl AudioSet {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DashRep {
     pub id: String,
+    pub adaptation_id: Option<String>,
     pub representation_id: String,
     pub lang: Option<String>,
     pub bandwidth: u64,
@@ -338,6 +339,7 @@ fn build_rep(
     };
     Ok(DashRep {
         id,
+        adaptation_id: adapt.attribute("id").map(str::to_owned),
         representation_id: rep_id.to_owned(),
         lang: inherited(&nodes[..2], "lang").map(str::to_string),
         bandwidth,
@@ -350,6 +352,29 @@ fn build_rep(
 }
 
 impl DashRep {
+    /// Hash only the addresses used by a template. A relative segment path discards the manifest query.
+    pub(super) fn anonymous_source(&self) -> Option<String> {
+        if !self.representation_id.is_empty() { return None; }
+        let source = match &self.src {
+            SegSource::Template(t) => {
+                let address = |s: &str| resolve_url(&t.base, s).unwrap_or_else(|| s.to_owned());
+                let paths = (t.init.as_deref().map(address), address(&t.media));
+                let timing = (t.start, t.timescale, t.presentation_time_offset, t.duration, &t.timeline);
+                format!("Template({paths:?}, {timing:?})")
+            }
+            other => format!("{other:?}"),
+        };
+        Some(super::plan::identity("ds1", &source))
+    }
+
+    /// Bind anonymous video to its source as equal dimensions and bitrate can describe different pictures.
+    pub(super) fn video_identity(&self) -> String {
+        let source = self.anonymous_source();
+        let picture = (&self.adaptation_id, &self.representation_id, &self.lang, &self.codecs,
+                       self.width, self.height, self.bandwidth, source);
+        super::plan::identity("dv1", &format!("{picture:?}"))
+    }
+
     /// The segments of this representation (`STREAM_UNSUPPORTED` when there would be too many or none).
     pub fn plan(&self) -> Result<MediaPlan, StreamError> {
         match &self.src {
