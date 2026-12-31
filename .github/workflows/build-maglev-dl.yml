@@ -66,6 +66,7 @@ jobs:
           npm ci --legacy-peer-deps
           node scripts/build-filter-lists.js
           node scripts/build-filter-resources.js
+          npm run typecheck
 
       - name: Generate Android project
         run: npx expo prebuild --platform android --clean --no-install
