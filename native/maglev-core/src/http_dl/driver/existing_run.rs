@@ -579,6 +579,7 @@ impl Downloads {
                 }
             }
         };
+        let Some(data) = track.with_init(saved.done - 1, data) else { return false };
         let caption;
         let slice = if matches!(track.role, stream::TrackRole::Vtt | stream::TrackRole::Ttml) {
             let Some(text) = stream::captions::text(track.role, saved.done - 1, &data) else { return false };

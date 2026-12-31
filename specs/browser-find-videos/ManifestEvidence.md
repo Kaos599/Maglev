@@ -7,6 +7,33 @@ a blob or with no fallback budget left. Its existing message and URL checks
 remain in force. `explicit` records whether that path reported in this generation.
 `shown` holds only reports from the new body check, before downstream tray limits.
 
+## Response evidence
+
+A successful player request with an explicit playlist path and a compatible generic
+type uses the existing KnownMime transition. Use the original address, including
+its query. Classification needs no second request. Existing authorized grouping
+can still inspect related script playlists. Accept public HTTPS or the frame's
+exact HTTP(S) origin. Preserve passive worker reports on HTTP(S) when older
+WebViews lack response status. An explicit zero does not prove success.
+
+For authorized Observe and Answer, an exact service worker cache match is a
+local response. Reject conflicting unencoded lengths. Never retry a cache miss through a controlling worker. The same
+body limits, generation checks and proof requirements apply. Whole-file checks
+can use a same-origin HTTP cache hit, including on a local player. A nonpublic
+cache miss cannot fall back to the network.
+
+## Player declarations and partial responses
+
+The main page can also supply a declared source through Shaka UI or Video.js.
+Require a playing blob, a matching local element, an explicit stream format
+and an observed successful fetch or XHR for the exact URL. These declarations
+use the existing page-source path. They grant no additional inspection rights.
+Do not report player hints for media with keys.
+
+For a partial playlist inspection the visible Content-Range must begin at
+zero and agree with known lengths. An interior chunk cannot prove a playlist.
+A partial final line cannot establish a complete variant URI.
+
 ## Candidate lifetime
 
 * `Observe(g,u)` admits a distinct eligible HTTPS XHR or fetch URL observed

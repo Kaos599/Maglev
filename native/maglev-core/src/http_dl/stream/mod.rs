@@ -1,4 +1,4 @@
-//! Saving HLS and DASH streams.
+//! Saving HLS, DASH and Smooth Streaming VOD.
 //!
 //! - `hls`: the m3u8 parser (hand written, line based).
 //! - `dash`: the MPD reader (`roxmltree`).
@@ -15,6 +15,8 @@ pub mod dash;
 pub mod fetch;
 pub mod hls;
 pub mod plan;
+mod smooth;
+mod smooth_init;
 
 pub use plan::StreamProbe;
 
@@ -338,6 +340,7 @@ impl Drop for ByteBudget {
 pub enum StreamKind {
     Hls,
     Dash,
+    Smooth,
     /// Two plain files (video and audio) from a video site. Not a playlist.
     Parts,
 }
@@ -483,6 +486,8 @@ pub enum TrackRole {
     Main,
     /// A standalone audio representation has no picture to rewrap.
     SoundOnly,
+    /// A standalone WebM must bypass MP4 rewrapping.
+    WebM,
     Vtt,
     Ttml,
     Video,
@@ -491,10 +496,28 @@ pub enum TrackRole {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackPlan {
+    /// PIFF supplies decoder setup in the manifest instead of a separate init file.
+    pub(crate) smooth: Option<smooth_init::Init>,
+    /// Number of leading initialization items, excluded from media progress.
+    pub init_items: usize,
     pub role: TrackRole,
     /// The init segment (when there is one) first.
     pub items: Vec<Segment>,
     pub fmp4: bool,
+}
+
+impl TrackPlan {
+    /// Recovery must compare the exact bytes written, including generated headers.
+    pub(crate) fn with_init(&self, index: usize, mut body: Vec<u8>) -> Option<Vec<u8>> {
+        match (&self.smooth, index) {
+            (Some(init), 0) => smooth_init::prepend(init, body),
+            (Some(_), _) => {
+                smooth_init::normalize(&mut body)?;
+                Some(body)
+            }
+            _ => Some(body),
+        }
+    }
 }
 
 /// A stream ready to download: what to fetch, in which files.
@@ -539,10 +562,11 @@ impl Resolved {
         kind == StreamKind::Hls && self.extension() == "ts"
     }
 
-    /// `ts` only for a single MPEG-TS track; everything else ends up as `mp4`.
+    /// Preserve standalone text and WebM containers. Joined media is MP4.
     pub fn extension(&self) -> &'static str {
         if let [track] = &self.tracks[..] {
             match track.role {
+                TrackRole::WebM => return "webm",
                 TrackRole::Vtt => return "vtt",
                 TrackRole::Ttml => return "ttml",
                 _ => {}
@@ -602,8 +626,8 @@ pub fn parts_resolved(video_url: &str, parts: &PartsSpec) -> Resolved {
         tagged_aac_audio_only: false,
         audio_language: None,
         tracks: vec![
-            TrackPlan { role: TrackRole::Video, items: part_items(video_url, parts.video.size), fmp4: true },
-            TrackPlan { role: TrackRole::Audio, items: part_items(&parts.audio.url, parts.audio.size), fmp4: true },
+            TrackPlan { smooth: None, init_items: 0, role: TrackRole::Video, items: part_items(video_url, parts.video.size), fmp4: true },
+            TrackPlan { smooth: None, init_items: 0, role: TrackRole::Audio, items: part_items(&parts.audio.url, parts.audio.size), fmp4: true },
         ],
         duration_sec: 0.0,
         est_bytes,
@@ -645,16 +669,28 @@ impl From<StreamError> for ResolveFail {
 pub enum Detected {
     Hls,
     Dash,
+    Smooth,
 }
 
-/// HLS starts with `#EXTM3U`; a DASH manifest has an `<MPD` element near the top.
+/// Require a playlist header or an XML manifest root after any declaration and comments.
 pub fn detect(text: &str) -> Result<Detected, StreamError> {
     let t = text.trim_start_matches('\u{feff}').trim_start();
     if t.starts_with("#EXTM3U") {
         return Ok(Detected::Hls);
     }
-    if t.starts_with('<') && t.get(..t.len().min(4096)).map(|h| h.contains("<MPD")).unwrap_or(false) {
-        return Ok(Detected::Dash);
+    let mut root = t;
+    if let Some(xml) = root.strip_prefix("<?xml") {
+        let Some((_, rest)) = xml.split_once("?>") else { return Err(StreamError::Unsupported) };
+        root = rest.trim_start();
+    }
+    while let Some(comment) = root.strip_prefix("<!--") {
+        let Some((_, rest)) = comment.split_once("-->") else { return Err(StreamError::Unsupported) };
+        root = rest.trim_start();
+    }
+    for (tag, kind) in [("<MPD", Detected::Dash), ("<SmoothStreamingMedia", Detected::Smooth)] {
+        if root.strip_prefix(tag).is_some_and(|s| s.starts_with('>') || s.starts_with(char::is_whitespace)) {
+            return Ok(kind);
+        }
     }
     Err(StreamError::Unsupported)
 }
@@ -676,7 +712,7 @@ async fn verify_maps(ctx: &fetch::ReqCtx, plan: &MediaPlan) -> Result<(), Resolv
     let init = fetch::fetch_vec(ctx, &first.url, first.range, LIMIT).await?;
     if init.is_empty() { return Err(StreamError::ChangedInit.into()); }
     for map in &plan.later_maps {
-        if fetch::fetch_vec(ctx, &map.url, map.range, LIMIT).await? != init {
+        if !hls::same_init(&init, &fetch::fetch_vec(ctx, &map.url, map.range, LIMIT).await?) {
             return Err(StreamError::ChangedInit.into());
         }
     }
@@ -691,7 +727,7 @@ async fn fetch_media(ctx: &fetch::ReqCtx, url: &str) -> Result<MediaPlan, Resolv
 }
 
 fn track_of(role: TrackRole, plan: &MediaPlan) -> TrackPlan {
-    TrackPlan { role, items: plan.items(), fmp4: plan.fmp4 }
+    TrackPlan { smooth: None, init_items: usize::from(plan.init.is_some()), role, items: plan.items(), fmp4: plan.fmp4 }
 }
 
 /// A master may still advertise an unavailable quality. Only try other advertised
@@ -705,7 +741,11 @@ async fn probe_master(ctx: &fetch::ReqCtx, mut master: hls::Master, interactive:
                 if interactive {
                     master.audio.retain(|a| master.variants.iter().any(|v| v.audio_group.as_ref() == Some(&a.group)));
                 }
-                return Ok(plan::probe_hls_master(&master, media.duration_sec, interactive));
+                let probe = plan::probe_hls_master(&master, media.duration_sec, interactive);
+                if probe.variants.is_empty() && probe.subtitle_tracks.is_empty() {
+                    return Err(StreamError::Unsupported.into());
+                }
+                return Ok(probe);
             }
             Err(error @ ResolveFail::Fetch(fetch::FetchFail::Status(403 | 404 | 410, _))) if interactive => {
                 first_error.get_or_insert(error);
@@ -728,13 +768,21 @@ pub async fn probe(ctx: &fetch::ReqCtx, url: &str, interactive: bool) -> Result<
 
     let (text, final_url) = fetch::fetch_text(ctx, url).await.map_err(root)?;
     match detect(&text).map_err(root)? {
+        Detected::Smooth => smooth::probe(&text, &final_url).map_err(root),
         Detected::Hls => match hls::parse(&text, &final_url).map_err(root)? {
             hls::Doc::Master(m) => probe_master(ctx, m, interactive).await.map_err(|e| (MediaStage::Quality, e)),
-            hls::Doc::Media(p) => Ok(plan::probe_hls_media(&p, &final_url)),
+            hls::Doc::Media(p) => {
+                verify_maps(ctx, &p).await.map_err(root)?;
+                Ok(plan::probe_hls_media(&p, &final_url))
+            }
         },
         Detected::Dash => {
             let d = dash::parse(&text, &final_url).map_err(root)?;
-            Ok(plan::probe_dash(&d))
+            let probe = plan::probe_dash(&d);
+            if probe.variants.is_empty() && probe.subtitle_tracks.is_empty() {
+                return Err(root(StreamError::Unsupported));
+            }
+            Ok(probe)
         }
     }
 }
@@ -762,11 +810,13 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
     let want = match found {
         Detected::Hls => StreamKind::Hls,
         Detected::Dash => StreamKind::Dash,
+        Detected::Smooth => StreamKind::Smooth,
     };
     if want != spec.kind {
         return Err(StreamError::Unsupported.into());
     }
     match found {
+        Detected::Smooth => Ok(smooth::resolve(&text, &final_url, spec)?),
         Detected::Hls => match hls::parse(&text, &final_url)? {
             hls::Doc::Master(m) => {
                 if spec.variant_id.starts_with("sub1") {
@@ -836,10 +886,10 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
             let d = dash::parse(&text, &final_url)?;
             if spec.variant_id.starts_with("sub1") {
                 let c = captions::select(&d.subtitles, spec, audio_only)?;
-                return Ok(captions::resolve(c, vec![Segment::plain(c.uri.clone())], d.duration_sec));
+                return Ok(captions::resolve(c, c.dash_items(), d.duration_sec));
             }
             let (video, audio) = plan::select_dash(&d, spec)?;
-            if !audio_only && audio.is_some_and(|a| incompatible_join_audio(a.codecs.as_deref())) {
+            if !audio_only && audio.is_some_and(|a| a.webm || incompatible_join_audio(a.codecs.as_deref())) {
                 return Err(StreamError::Unsupported.into());
             }
             let vp = video.plan()?;
@@ -854,6 +904,7 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
                         est = Some(v + x);
                     }
                 }
+                None if video.webm => tracks.push(track_of(TrackRole::WebM, &vp)),
                 None if d.video.is_empty() => tracks.push(track_of(TrackRole::SoundOnly, &vp)),
                 None => tracks.push(track_of(TrackRole::Main, &vp)),
             }
@@ -1367,7 +1418,10 @@ mod tests {
     }
 
     #[test]
-    fn detects_the_two_kinds() {
+    fn detects_manifest_roots_only() {
+        assert_eq!(detect("<!-- header --><SmoothStreamingMedia Version='2'>"), Ok(Detected::Smooth));
+        assert_eq!(detect("<html><SmoothStreamingMedia></SmoothStreamingMedia></html>"), Err(StreamError::Unsupported));
+        assert_eq!(detect("<MPData>"), Err(StreamError::Unsupported));
         assert_eq!(detect("#EXTM3U\n#EXTINF:1,\na.ts"), Ok(Detected::Hls));
         assert_eq!(detect("\u{feff}#EXTM3U\n"), Ok(Detected::Hls));
         assert_eq!(detect("<?xml version=\"1.0\"?>\n<MPD type=\"static\"></MPD>"), Ok(Detected::Dash));
@@ -1402,9 +1456,12 @@ mod tests {
     #[test]
     fn extension_follows_the_tracks() {
         let seg = Segment::plain("https://a.test/a".into());
-        let t = |role, fmp4| TrackPlan { role, items: vec![seg.clone()], fmp4 };
+        let t = |role, fmp4| TrackPlan { smooth: None, init_items: 0, role, items: vec![seg.clone()], fmp4 };
         let one_ts = Resolved { tagged_aac_audio_only: false, audio_language: None, tracks: vec![t(TrackRole::Main, false)], duration_sec: 1.0, est_bytes: None, height: None };
         assert_eq!(one_ts.extension(), "ts");
+        let webm = Resolved { tracks: vec![t(TrackRole::WebM, true)], ..one_ts.clone() };
+        assert_eq!(webm.extension(), "webm");
+        assert!(!webm.remuxable_ts(StreamKind::Dash));
         assert!(!one_ts.mux_needed());
         let one_mp4 = Resolved { tracks: vec![t(TrackRole::Main, true)], ..one_ts.clone() };
         assert_eq!(one_mp4.extension(), "mp4");
@@ -1436,7 +1493,7 @@ mod tests {
         let main = Resolved {
             tagged_aac_audio_only: false,
             audio_language: None,
-            tracks: vec![TrackPlan { role: TrackRole::Main, items: vec![Segment::plain("https://a.test/a.ts".into())], fmp4: false }],
+            tracks: vec![TrackPlan { smooth: None, init_items: 0, role: TrackRole::Main, items: vec![Segment::plain("https://a.test/a.ts".into())], fmp4: false }],
             duration_sec: 1.0,
             est_bytes: None,
             height: None,
@@ -1452,14 +1509,14 @@ mod tests {
         assert!(!fmp4.remuxable_ts(StreamKind::Hls));
         let mut separate = main;
         separate.tracks[0].role = TrackRole::Video;
-        separate.tracks.push(TrackPlan { role: TrackRole::Audio, items: vec![], fmp4: false });
+        separate.tracks.push(TrackPlan { smooth: None, init_items: 0, role: TrackRole::Audio, items: vec![], fmp4: false });
         assert!(!separate.remuxable_ts(StreamKind::Hls));
     }
 
     #[test]
     fn an_audio_save_keeps_only_the_sound_as_the_one_part_file() {
         let seg = Segment::plain("https://a.test/a".into());
-        let t = |role, fmp4| TrackPlan { role, items: vec![seg.clone(), seg.clone()], fmp4 };
+        let t = |role, fmp4| TrackPlan { smooth: None, init_items: 0, role, items: vec![seg.clone(), seg.clone()], fmp4 };
         let split = Resolved {
             tagged_aac_audio_only: false,
             audio_language: Some("fr".into()),

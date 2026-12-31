@@ -408,19 +408,25 @@ impl Downloads {
         if prepare(&mut next, live).is_none() {
             return Ok(false);
         }
-        // NeedsLink -> Queued only rebinds the URL. Add to queue also takes UserPause, with no task in between.
-        next.state = step(next.state, Event::NewLink { matches: true }).0;
-        next.error = None;
-        next.page_on_resume = false;
-        next.unproven_whole = false;
-        next.resume_paused = false;
-        next.wait_for = None;
-        next.asks_password = false;
-        next.paused_tag = None;
-        if next.start_paused {
+        // A verified user-paused replacement updates only the link. Preserve the
+        // pause owner and queue position without a transient runnable state.
+        if next.state == State::Paused(PauseReason::User) {
             next.start_paused = false;
-            next.state = step(next.state, Event::UserPause).0;
-            next.paused_tag = Some("user".to_string());
+        } else {
+            // NeedsLink -> Queued only rebinds the URL. Add to queue also takes UserPause, with no task in between.
+            next.state = step(next.state, Event::NewLink { matches: true }).0;
+            next.error = None;
+            next.page_on_resume = false;
+            next.unproven_whole = false;
+            next.resume_paused = false;
+            next.wait_for = None;
+            next.asks_password = false;
+            next.paused_tag = None;
+            if next.start_paused {
+                next.start_paused = false;
+                next.state = step(next.state, Event::UserPause).0;
+                next.paused_tag = Some("user".to_string());
+            }
         }
         let records = inner.records.values().map(|row| persisted(if row.id == id { &next } else { row })).collect();
         if !self.write_snapshot(records, &inner.news) {

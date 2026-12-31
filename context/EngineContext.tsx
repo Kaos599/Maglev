@@ -262,7 +262,7 @@ interface EngineContextType {
   /** Qualities, audio tracks and size estimates of an HLS or DASH link. Nothing is stored. */
   probeStream: (url: string, options?: DownloadOptions) => Promise<EngineResult<StreamProbe>>;
   /** Reads a found stream's player page once with one User-Agent and returns a fresh link to the same playlist. Never throws. */
-  resolveFreshStreamLink: (frameUrl: string, foundUrl: string, userAgent: string, options?: { cookie?: string | null; referer?: string | null }) => Promise<EngineResult<{ url: string; userAgent: string }>>;
+  resolveFreshStreamLink: (frameUrl: string, foundUrl: string, userAgent: string, options?: { cookie?: string | null; referer?: string | null }) => Promise<EngineResult<{ url: string; userAgent: string; referer?: string }>>;
   startDownload: (url: string, options?: DownloadOptions) => Promise<EngineResult<{ id: string }>>;
   pauseDownload: (id: string) => Promise<boolean>;
   resumeDownload: (id: string) => Promise<boolean>;

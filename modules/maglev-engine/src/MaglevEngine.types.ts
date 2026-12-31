@@ -1267,7 +1267,7 @@ export interface AddDebridOptions {
 }
 
 /** The adaptive stream format of a saved link. */
-export type StreamKind = 'hls' | 'dash';
+export type StreamKind = 'hls' | 'dash' | 'smooth';
 
 export interface DownloadStream {
   kind: StreamKind | 'parts';
@@ -1299,6 +1299,7 @@ export interface StreamVariant {
 }
 
 export interface StreamAudioTrack {
+  codecs?: string | null;
   id: string;
   lang: string | null;
   name: string | null;
@@ -1907,7 +1908,7 @@ export interface MaglevEngineApi {
     userAgent: string,
     options: { cookie?: string | null; referer?: string | null },
     timeoutMs: number,
-  ): Promise<EngineResult<{ url: string; userAgent: string }>>;
+  ): Promise<EngineResult<{ url: string; userAgent: string; referer?: string }>>;
   /**
    * The page's files as trimmed yt-dlp JSON text. Never throws. With a `readId`, `videoSitesCancel(readId)` kills the
    * read, which then resolves `CANCELLED`. A fresh cached read of the link, or one still running, is reused; `fresh`

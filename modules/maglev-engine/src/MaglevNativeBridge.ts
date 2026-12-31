@@ -898,10 +898,10 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     userAgent: string,
     options: { cookie?: string | null; referer?: string | null } = {},
     timeoutMs = 12_000,
-  ): Promise<EngineResult<{ url: string; userAgent: string }>> {
+  ): Promise<EngineResult<{ url: string; userAgent: string; referer?: string }>> {
     if (NativeModule) return this.callNative('resolveFreshStreamLink', frameUrl, foundUrl, userAgent, options.cookie ?? null, options.referer ?? null, timeoutMs);
     const sim = simulatorIfAllowed();
-    if (!sim) return Promise.resolve(unavailable("Maglev can't read that page here.", 'NOT_FOUND') as EngineResult<{ url: string; userAgent: string }>);
+    if (!sim) return Promise.resolve(unavailable("Maglev can't read that page here.", 'NOT_FOUND') as EngineResult<{ url: string; userAgent: string; referer?: string }>);
     return sim.resolveFreshStreamLink(frameUrl, foundUrl, userAgent, options, timeoutMs);
   }
   public addDownload(url: string, options: DownloadOptions = {}): Promise<EngineResult<{ id: string; transferInstance?: string }>> {

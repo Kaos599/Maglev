@@ -65,7 +65,7 @@ pub(super) async fn verify(
         // An fMP4 track may start with an initialization map. A map alone
         // doesn't identify any of the media which would follow.
         let budget = memory.budget(MAX_SEGMENT_BYTES);
-        let ok = continuity::verify(&mut file, pos, track.items.len(), usize::from(track.fmp4), |i| {
+        let ok = continuity::verify(&mut file, pos, track.items.len(), track.init_items, |i| {
             // The previous item has been compared and dropped before the next fetch.
             if i > 0 { budget.release(i - 1); }
             let budget = &budget;
@@ -82,7 +82,7 @@ pub(super) async fn verify(
                     let trim = data.len() - strip_ts_prefix(&data).len();
                     data.drain(..trim);
                 }
-                Ok(data)
+                track.with_init(i, data).ok_or(FetchFail::Short)
             }
         }).await?;
         runs.push((track.role, before, TrackRun {

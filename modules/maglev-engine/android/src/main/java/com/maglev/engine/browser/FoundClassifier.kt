@@ -67,13 +67,13 @@ object FoundClassifier {
     private val audio = setOf("mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "wma", "m4b", "aiff", "ape", "caf", "mka", "wv")
     private val image = setOf("jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "svg", "heic")
     private val document = setOf("pdf", "epub", "mobi", "djvu", "azw3", "cbz", "cbr", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "txt", "rtf", "csv", "md", "nfo", "fb2", "xlsm", "ppsx")
-    private val other = setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "lz", "lz4", "cab", "bz", "gzip", "lzma", "zipx", "srt", "vtt", "ttml", "dfxp", "ass", "sub", "torrent", "apk", "exe", "msi", "msix", "appx", "dmg", "pkg", "deb", "rpm", "flatpak", "ipa", "bat", "cmd", "scr", "xapk", "aab", "apkm", "apks", "iso", "gguf", "parquet", "stl", "3mf")
+    private val other = setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "lz", "lz4", "cab", "bz", "gzip", "lzma", "zipx", "srt", "vtt", "ttml", "dfxp", "ass", "ssa", "sub", "torrent", "apk", "exe", "msi", "msix", "appx", "dmg", "pkg", "deb", "rpm", "flatpak", "ipa", "bat", "cmd", "scr", "xapk", "aab", "apkm", "apks", "iso", "gguf", "parquet", "stl", "3mf")
     private val hls = setOf("m3u8")
     private val dash = setOf("mpd")
     val installers = setOf("apk", "exe", "msi", "msix", "appx", "dmg", "pkg", "deb", "rpm", "flatpak", "ipa", "bat", "cmd", "scr", "xapk", "aab", "apkm", "apks")
     // End generated extension sets.
 
-    internal val captions = setOf("srt", "vtt", "ttml", "dfxp", "ass", "sub")
+    internal val captions = setOf("srt", "vtt", "ttml", "dfxp", "ass", "ssa", "sub")
 
     const val MAX_ITEMS = 500
 
@@ -227,6 +227,11 @@ object FoundClassifier {
      */
     fun classifyNetwork(url: String, accept: String? = null, hasRange: Boolean = false, hlsSeen: Boolean = false): Classified? {
         if (normalize(url) == null) return null
+        if (url.contains(".ism", ignoreCase = true)) {
+            val path = pathOf(url)
+            if (smoothManifest.containsMatchIn(path)) return smooth
+            if (smoothFragment.containsMatchIn(path)) return null
+        }
         val ext = extensionOf(url)
         val c = byExtension(ext)
         if (c != null) {
@@ -252,12 +257,29 @@ object FoundClassifier {
     /**
      * An address the page lists as loaded by a [media] element ("video" or "audio"). Only one without an ending the
      * browser knows: [classifyNetwork] already judged the rest by their request. Once a playlist was seen on the page
-     * ([hlsSeen]) an unnamed load is most likely a piece of it.
+     * ([hlsSeen]) require an independent GET for the entire resource.
      */
-    fun classifyLoaded(url: String, media: String, hlsSeen: Boolean): Classified? {
-        if (hlsSeen || normalize(url) == null) return null
+    fun classifyLoaded(url: String, media: String, hlsSeen: Boolean, wholeGet: Boolean = false): Classified? {
+        if (normalize(url) == null || (hlsSeen && (!wholeGet || !StreamPieces.independent(url)))) return null
+        if (smoothFragment.containsMatchIn(pathOf(url))) return null
         val ext = extensionOf(url)
         return if (byExtension(ext) == null) Classified(media, ext, null, false) else null
+    }
+
+    /** An explicitly loaded track can lack an extension. Never relabel an existing file. */
+    fun classifyCaption(url: String, mime: String?): Classified? {
+        if (normalize(url) == null) return null
+        if (extensionOf(url) != null) return classifyPage(url)?.takeIf { it.ext in captions }
+        val ext = when (mime?.substringBefore(';')?.trim()?.lowercase()) {
+            "text/vtt" -> "vtt"
+            "application/ttml+xml" -> "ttml"
+            "application/dfxp+xml" -> "dfxp"
+            "application/x-subrip", "text/srt" -> "srt"
+            "text/x-ssa" -> "ssa"
+            "text/x-ass" -> "ass"
+            else -> return null
+        }
+        return Classified("other", ext, null, false)
     }
 
     private val wholeTypes = mapOf(
@@ -275,18 +297,22 @@ object FoundClassifier {
         return Classified(mime.substringBefore('/'), ext, null, false)
     }
 
+    private val smoothManifest = Regex("\\.isml?/manifest$", RegexOption.IGNORE_CASE)
+    private val smoothFragment = Regex("""\.isml?/(?:qualitylevels\([^/]+\)/)?fragments\(""", RegexOption.IGNORE_CASE)
+    private val smooth = Classified("video", "ism", "smooth", false)
     private val hlsMimes = setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl")
 
     /**
      * A response the page's own player fetched, judged by its `Content-Type` instead of its address. Players on
      * streaming sites load playlists from addresses ending in `.txt`, `.jpg` or nothing at all, but the server still
-     * names the type honestly. Only HLS and DASH playlists count: the engine reads a playlist by its content, so the
+     * names the type honestly. The engine reads HLS, DASH and Smooth Streaming playlists by content, so the
      * fake extension doesn't matter, and the item takes the playlist's real one.
      */
     fun classifyByMime(url: String, mime: String?): Classified? {
         if (normalize(url) == null) return null
         val m = mime?.substringBefore(';')?.trim()?.lowercase() ?: return null
         return when (m) {
+            "application/vnd.ms-sstr+xml" -> smooth
             in hlsMimes -> Classified("video", "m3u8", "hls", false)
             "application/dash+xml" -> Classified("video", "mpd", "dash", false)
             else -> null
@@ -305,6 +331,11 @@ object FoundClassifier {
      */
     fun classifyPage(url: String, hint: String? = null): Classified? {
         if (normalize(url) == null) return null
+        if (url.contains(".ism", ignoreCase = true)) {
+            val path = pathOf(url)
+            if (smoothManifest.containsMatchIn(path)) return smooth
+            if (smoothFragment.containsMatchIn(path)) return null
+        }
         val ext = extensionOf(url)
         val c = byExtension(ext)
         if (c != null) return c
@@ -343,7 +374,7 @@ object FoundClassifier {
         val n = normalize(url) ?: return null
         // A file may prove to be HLS. Its id can remember the exact request without keeping a second URL.
         val identity = requestAddress(url) ?: return null
-        val keepAddress = c.stream != null || explicitDownload || '%' in pathOf(url).substringAfterLast('/')
+        val keepAddress = c.stream != null || c.ext in captions || explicitDownload || '%' in pathOf(url).substringAfterLast('/')
         return FoundItem(
             id = idOf(identity), url = if (keepAddress) url else n, kind = c.kind, mime = mime, ext = c.ext, name = name?.takeIf { it.isNotBlank() } ?: nameOf(n),
             size = if (c.stream == null) size else null, width = width, height = height, source = source, stream = c.stream,
@@ -383,6 +414,16 @@ internal object StreamPieces {
     private val initWord = Regex("(?:^|[^a-z])init(?![a-z])")
     private val pieceWord = Regex("(?:^|[^a-z])(?:seg|segment|frag|fragment|chunk)(?![a-z])")
     private const val MAX_RUNS = 6
+    private val directEndings = setOf(null, "php", "asp", "aspx", "jsp", "cgi", "bin", "dat")
+    private val segmentField = Regex("[?&](?:range|bytes|segment|seg|frag|chunk|part|_hls_[a-z]+)=", RegexOption.IGNORE_CASE)
+
+    /** A Range header alone cannot distinguish a file from a numbered segment. */
+    fun independent(url: String): Boolean {
+        val stem = place(url)?.stem ?: return false
+        return stem.isNotEmpty() && !digits.containsMatchIn(stem) && !initWord.containsMatchIn(stem) &&
+            !pieceWord.containsMatchIn(stem) && !segmentField.containsMatchIn(url) &&
+            FoundClassifier.extensionOf(url) in directEndings
+    }
 
     private fun place(url: String): Place? {
         val key = FoundClassifier.streamKey(url) ?: return null
@@ -701,7 +742,7 @@ class FoundTracker(
         // the response arrived between the previous drain and drainRemoved.
         for (item in out) {
             val wasFile = sentAsFile.put(item.id, item.stream == null)
-            if (wasFile == true && item.stream == "hls") removed.add(item.id)
+            if (wasFile == true && item.stream != null) removed.add(item.id)
         }
         return out
     }
@@ -781,7 +822,7 @@ class RecentRequestHeaders(cap: Int = 256, rangedCap: Int = 64) {
         val key = FoundClassifier.requestAddress(url)?.let(FoundClassifier::boundedKey) ?: return
         // A player asks for a live playlist again and again. Its first request is the one that says what came first.
         val first = map[key]?.asked ?: ranged[key]?.asked ?: asked
-        val all = whole || ranged[key]?.whole == true
+        val all = (whole && byGet) || ranged[key]?.whole == true
         val headers = SeenHeaders(referer?.trim()?.takeIf { it.isNotEmpty() }, userAgent?.trim()?.takeIf { it.isNotEmpty() }, first, all, byGet || map[key]?.byGet == true)
         map[key] = headers
         if (hasRange) ranged[key] = headers

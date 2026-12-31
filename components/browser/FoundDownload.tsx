@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { getCookies, getDownloadCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type SortPreviewRequest, type UrlProbe } from 'maglev-engine';
+import { getCookies, getDownloadCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type StreamKind, type SortPreviewRequest, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { isEngineStopped } from '../../utils/addErrorNotice';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
@@ -106,7 +106,7 @@ export function FoundDownloadSheet({
   target: DownloadTarget | null;
   onClose: () => void;
   /** The link turned out to be a video playlist: the caller opens the stream sheet for it. `allowLan`: the user allowed its device here. */
-  onStream?: (target: DownloadTarget, kind: 'hls' | 'dash' | null, allowLan: boolean) => void;
+  onStream?: (target: DownloadTarget, kind: StreamKind | null, allowLan: boolean) => void;
   /** Opens the new download in Transfers (the View action on the notice). */
   onView?: (id: string) => void;
   relink?: RelinkTarget | null;
@@ -252,10 +252,10 @@ export function FoundDownloadSheet({
   // Every hook runs before the early return: the sheet renders with no target first, and a hook that only ran once a
   // file was tapped changed the hook count between renders, which React treats as a crash.
   if (!t) return null;
-  const offerRelink = relink != null && phase === 'ready' && looksLikeSameFile(relink.download, { name: probe?.name ?? t.name, size });
+  const offerRelink = relink != null && !relink.download.stream && phase === 'ready' && looksLikeSameFile(relink.download, { name: probe?.name ?? t.name, size });
 
   const applyFoundLink = async (restart: boolean) => {
-    if (!relink) return;
+    if (!relink || relink.download.stream) return;
     const d = relink.download;
     setRelinking(true);
     setMessage(null);
