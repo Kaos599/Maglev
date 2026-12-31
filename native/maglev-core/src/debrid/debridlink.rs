@@ -37,6 +37,8 @@ fn parse_value(reply: &HttpReply) -> Result<Value, DebridError> {
         DebridCode::Limit
     } else if error.contains("flooddetected") || reply.status == 429 || reply.status >= 500 {
         DebridCode::Unavailable
+    } else if error.contains("already") || error.contains("duplicate") {
+        DebridCode::AlreadyOnService
     } else if error.contains("notorrent") || error.contains("invalid") {
         DebridCode::InvalidSource
     } else {
@@ -81,6 +83,7 @@ pub struct ListedFile {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedTorrent {
     pub id: String,
+    pub hash: Option<String>,
     pub name: String,
     pub progress: u8,
     pub files: Vec<ListedFile>,
@@ -93,6 +96,7 @@ pub fn parse_list(reply: &HttpReply) -> Result<Vec<ListedTorrent>, DebridError> 
         let id = row.get("id").map(|id| match id {
             Value::String(s) => s.clone(), other => other.to_string()
         })?;
+        let hash = row.get("hash").or_else(|| row.get("infoHash")).and_then(Value::as_str).map(str::to_ascii_lowercase);
         let name = row.get("name").and_then(Value::as_str).unwrap_or(&id).to_owned();
         let progress = row.get("downloadPercent").and_then(Value::as_f64).unwrap_or(0.0)
             .clamp(0.0, 100.0).round() as u8;
@@ -110,7 +114,7 @@ pub fn parse_list(reply: &HttpReply) -> Result<Vec<ListedTorrent>, DebridError> 
                     download_url: url,
                 })
             }).collect();
-        Some(ListedTorrent { id, name, progress, files })
+        Some(ListedTorrent { id, hash, name, progress, files })
     }).collect())
 }
 
