@@ -98,7 +98,21 @@ async function main() {
   check('assistant names Speed and sharing', /speed: 'Speed and sharing'/.test(read('utils/assistant/toolRunner.ts')));
 
   // Search index.
-  const { SETTINGS_INDEX } = await import(path.join(root, 'utils/settingsIndex.ts'));
+  const { migrateSettings, settingsStore } = await import('../modules/maglev-engine/src/MaglevSettingsStore.ts');
+  const autoCheck = (storage) => migrateSettings({ settings: { storage } }).storage.autoCheckDownloads;
+  check('automatic checks are off for new, old, and malformed preferences',
+    settingsStore.getSettings().storage.autoCheckDownloads === false && autoCheck({}) === false && autoCheck({ autoCheckDownloads: 'true' }) === false);
+  settingsStore.updateSettings({ storage: { ...settingsStore.getSettings().storage, autoCheckDownloads: true } });
+  check('the file check opt-in survives a settings round trip', autoCheck(settingsStore.getSettings().storage) === true);
+  settingsStore.resetToDefaults();
+  const finishing = dl.slice(dpos[2], dpos[3]);
+  check('the finishing switch reads and updates automatic checks and warns about cost',
+    finishing.includes('value={settings.storage.autoCheckDownloads}') && finishing.includes('...prev.storage, autoCheckDownloads:') &&
+    finishing.includes('slow') && finishing.includes('VirusTotal'));
+  const { SETTINGS_INDEX, searchSettings } = await import(path.join(root, 'utils/settingsIndex.ts'));
+  for (const query of ['checksum', 'SHA-256', 'VirusTotal', 'file check']) {
+    check(query + ' finds the automatic file check setting', searchSettings(query)[0]?.id === 'downloads-auto-check');
+  }
   const byId = new Map(SETTINGS_INDEX.map((e) => [e.id, e]));
   check('every index entry points at an existing page', SETTINGS_INDEX.every((e) => e.route || exists(`app/settings/${e.page}.tsx`)), SETTINGS_INDEX.filter((e) => !e.route && !exists(`app/settings/${e.page}.tsx`)).map((e) => e.id).join());
   const needSection = SETTINGS_INDEX.filter((e) => ['speed', 'downloads'].includes(e.page) && !(e.section && e.section.length));
@@ -109,6 +123,7 @@ async function main() {
   const moved = {
     'downloads-add-without-asking': 'Adding downloads',
     'downloads-offer-links': 'Adding downloads',
+    'downloads-auto-check': 'When downloads finish',
     'downloads-default-trackers': 'Torrents',
     'downloads-parts': 'Link downloads',
     'downloads-retry': 'Link downloads',

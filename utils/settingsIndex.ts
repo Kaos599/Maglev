@@ -1925,6 +1925,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Video support",
   ),
   e(
+    "downloads-auto-check",
+    "Check files automatically",
+    "downloads",
+    "Adding and finishing",
+    ["file check", "checksum", "sha256", "sha-256", "hash", "integrity", "verify", "virustotal", "virus total", "malware", "local"],
+    "When downloads finish",
+  ),
+  e(
     "downloads-close-when-done",
     "Close when done",
     "downloads",

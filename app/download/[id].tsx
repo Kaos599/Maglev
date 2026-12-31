@@ -8,6 +8,7 @@ import { removalTarget } from '../../utils/transferRemoval';
 import { useEngineActions, useEngineTelemetryWhile } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatSpeed } from '../../constants/format';
+import { FileCheck } from '../../components/FileCheck';
 import { SpeedChart } from '../../components/SpeedChart';
 import { InfoRow, InfoRows } from '../../components/detail/InfoRow';
 import { haptic } from '../../constants/haptics';
@@ -663,6 +664,8 @@ export default function DownloadScreen() {
           </>
         ) : null}
       </View>
+
+      {fileThere && !d.copyPending && !d.copyFailed ? <FileCheck key={d.transferInstance ?? d.id} download={d} /> : null}
 
       {/* Stats. Compact leaves the boxes and the Timing row out; Detailed shows them. */}
       {!compact ? (

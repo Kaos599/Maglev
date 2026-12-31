@@ -6,7 +6,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.media.MediaScannerConnection
 import android.content.Intent
+import android.os.ParcelFileDescriptor
 import android.os.StatFs
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructStat
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.os.SystemClock
@@ -93,6 +97,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import java.io.File
@@ -7036,6 +7042,82 @@ object EngineHost {
         }
         return shareOwned(c, epoch, copyTargets(folder, deliveryTree) + "row:$id", selection)
     }
+
+    private val fileCheckLock = Mutex()
+
+    /** A large batch can finish together. Read one file at a time without holding the transfer dispatcher. */
+    suspend fun checkDownload(id: String): Map<String, Any?> = fileCheckLock.withLock {
+        val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        fun current(): Map<String, Any?>? {
+            val result = call { NativeCore.nativeListTorrents() }
+            if (!isOk(result)) return null
+            return Json.list(withFileMissing(result)["downloads"]).firstOrNull { it["id"] == id }
+        }
+        val row = current() ?: return Json.failure("NOT_FOUND", "Download unavailable")
+        if (row["state"] != "finished" || row["copy_pending"] == true || row["copy_failed"] == true) {
+            return Json.failure("INVALID_STATE", "Wait until the file is saved")
+        }
+        val expected = (row["size"] as? Number)?.toLong() ?: -1L
+        if (expected < 0 || row["file_missing"] == true) return Json.failure("NOT_FOUND", "File unavailable")
+        val key = DL_PREFIX + id
+        val moved = StorageManager.movedTo(c, key)
+        val saved = if (moved == null) StorageManager.copiedUri(c, key) else null
+        try {
+            val result = if (saved != null) {
+                val uri = Uri.parse(saved)
+                if (uri.scheme != "content" || !DocumentsContract.isDocumentUri(c, uri)) throw SecurityException()
+                val tree = DocumentsContract.buildTreeDocumentUri(
+                    requireNotNull(uri.authority), DocumentsContract.getTreeDocumentId(uri),
+                )
+                if (!SafStorageManager.hasPersistedPermission(c, tree)) throw SecurityException()
+                val fd = c.contentResolver.openFileDescriptor(uri, "r") ?: throw java.io.FileNotFoundException()
+                readCheckedFile(fd, expected, null)
+            } else {
+                val folder = row["folder"] as? String ?: throw java.io.FileNotFoundException()
+                val name = row["name"] as? String ?: throw java.io.FileNotFoundException()
+                if (!File(folder).isAbsolute || !ShareSelection.isRelativePath(name) || '/' in name) throw SecurityException()
+                val local = File(File(folder).canonicalFile, name)
+                if (moved != null && File(moved).canonicalFile != local) throw java.io.FileNotFoundException()
+                if (local != local.canonicalFile || !local.isFile) throw java.io.FileNotFoundException()
+                // Refuse a symlink or pipe swapped in between the path check and open.
+                val raw = Os.open(local.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
+                val fd = try { ParcelFileDescriptor.dup(raw) } finally { Os.close(raw) }
+                readCheckedFile(fd, expected, local)
+            }
+            // Removal and recovery take precedence over hashing, even during a long read.
+            val now = current()
+            if (now == null || now["file_missing"] == true ||
+                listOf("state", "transfer_instance", "folder", "name", "size", "copy_pending", "copy_failed").any { row[it] != now[it] } ||
+                moved != StorageManager.movedTo(c, key) || (moved == null && saved != StorageManager.copiedUri(c, key))
+            ) return Json.failure("FILE_CHANGED", "File changed during check")
+            linkedMapOf("ok" to true, "sha256" to result.sha256, "bytes" to result.bytes, "kind" to result.kind)
+        } catch (_: SecurityException) {
+            Json.failure("PERMISSION", "Folder access unavailable")
+        } catch (_: java.io.FileNotFoundException) {
+            Json.failure("NOT_FOUND", "Saved file unavailable")
+        } catch (_: Exception) {
+            Json.failure("FILE_UNREADABLE", "Could not read the complete file")
+        }
+    }
+
+    /** A provider may return a pipe. For regular files also check identity and timestamps at both ends. */
+    private fun readCheckedFile(fd: ParcelFileDescriptor, expected: Long, local: File?): FileCheck.Result =
+        ParcelFileDescriptor.AutoCloseInputStream(fd).use { input ->
+            val before = Os.fstat(fd.fileDescriptor)
+            fun matches(stat: StructStat): Boolean =
+                stat.st_dev == before.st_dev && stat.st_ino == before.st_ino &&
+                    stat.st_size == expected && stat.st_mtime == before.st_mtime && stat.st_ctime == before.st_ctime &&
+                    (android.os.Build.VERSION.SDK_INT < 27 || stat.st_ctim.tv_nsec == before.st_ctim.tv_nsec)
+            fun stable(): Boolean =
+                if (OsConstants.S_ISREG(before.st_mode)) {
+                    matches(Os.fstat(fd.fileDescriptor)) && (local == null || matches(Os.lstat(local.path)))
+                } else local == null && OsConstants.S_ISFIFO(before.st_mode)
+            if (!stable()) throw java.io.IOException("Unexpected file")
+            val result = FileCheck.read(input, expected)
+            fd.checkError()
+            if (!stable()) throw java.io.IOException("File changed")
+            result
+        }
 
     /**
      * Opens a finished link download with the app the phone picks. Same file resolution as
