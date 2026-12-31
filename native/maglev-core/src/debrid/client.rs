@@ -1347,3 +1347,52 @@ mod tests {
         assert_eq!(net.count("realdebrid.info"), 4);
     }
 }
+
+
+#[cfg(test)]
+mod debridlink_tests {
+    use super::fake::Fake;
+    use super::*;
+    use crate::debrid::tokens::Tokens;
+
+    const LIST: &str = r#"{"success":true,"value":[{"id":42,"hash":"0123456789abcdef","name":"Example","downloadPercent":100,"files":[{"id":7,"name":"video.mkv","size":1234,"downloadUrl":"https://cdn.invalid/video.mkv"}]}]}"#;
+
+    #[tokio::test]
+    async fn debridlink_add_and_status_use_seedbox_list() {
+        let net = Arc::new(Fake::default());
+        net.on("debridlink.add", r#"{"success":true,"value":{"id":42}}"#);
+        net.on("debridlink.list", LIST);
+        let client = Client::new(net.clone());
+        let key = Token::new("private-key");
+        let added = client.add(Service::DebridLink, &key, &Source::Magnet("magnet:?xt=urn:btih:0123456789abcdef".into()),
+            "0123456789abcdef", false, &|| true, || true).await.unwrap();
+        let AddOutcome::Added(copy) = added else { panic!("expected a new Debrid-Link copy") };
+        assert_eq!(copy.id, "42");
+        let status = client.status(Service::DebridLink, &key, &copy.id).await.unwrap();
+        let Status::Ready { files, .. } = status else { panic!("expected ready files") };
+        assert_eq!(files[0].path, "video.mkv");
+        assert_eq!(net.count("debridlink.add"), 1);
+        assert_eq!(net.count("debridlink.list"), 1);
+    }
+
+    #[tokio::test]
+    async fn debridlink_link_is_read_fresh_from_the_seedbox_list() {
+        let net = Arc::new(Fake::default());
+        net.on("debridlink.list", LIST);
+        let client = Client::new(net.clone());
+        let key = Token::new("private-key");
+        let file = ServiceFile { id: "7".into(), path: "video.mkv".into(), size: 1234 };
+        assert_eq!(client.link(Service::DebridLink, &key, "42", &file).await.unwrap(),
+            Link::Url("https://cdn.invalid/video.mkv".into()));
+    }
+
+    #[tokio::test]
+    async fn debridlink_removal_never_deletes_the_cloud_seedbox_copy() {
+        let net = Arc::new(Fake::default());
+        let client = Client::new(net.clone());
+        let key = Token::new("private-key");
+        let tokens = Tokens::default();
+        client.remove(Service::DebridLink, &key, "42", None, &tokens, &|| true, || true).await.unwrap();
+        assert_eq!(net.count("debridlink.remove"), 0);
+    }
+}
