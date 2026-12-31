@@ -331,6 +331,7 @@ export function debridRemoveNote(job: { service: DebridService; phase: string; a
 
 /** Service sites the detail screen can open ("It's still on TorBox"). Plain pages, no account data. */
 export const DEBRID_SITES: Record<DebridService, string> = {
+  debridlink: 'https://debrid-link.com',
   torbox: 'https://torbox.app',
   alldebrid: 'https://alldebrid.com',
   realdebrid: 'https://real-debrid.com',
