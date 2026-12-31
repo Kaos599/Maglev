@@ -26,7 +26,7 @@ const DEFAULT_POLL_SEC = 5;
  * Services with no sign-in to offer from here, only a pasted API key: Offcloud has none on its website for apps, and
  * Premiumize's OAuth device code needs a registered client id Maglev doesn't have yet.
  */
-const KEY_ONLY: ReadonlySet<DebridService> = new Set<DebridService>(['offcloud', 'premiumize']);
+const KEY_ONLY: ReadonlySet<DebridService> = new Set<DebridService>(['debridlink', 'offcloud', 'premiumize']);
 
 /**
  * One debrid account: connect (sign in on the service's site with a short code or PIN, or paste a key), see the account,
