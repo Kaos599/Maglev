@@ -34,7 +34,8 @@ internal class LegacyPlaylists<F : Any> {
             if (url.length > 2048) continue
             val uri = runCatching { URI(url) }.getOrNull() ?: continue
             if (uri.host == null || uri.rawUserInfo != null ||
-                uri.rawPath.orEmpty().substringAfterLast('.', "").lowercase() !in setOf("m3u8", "mpd")) continue
+                (uri.rawPath.orEmpty().substringAfterLast('.', "").lowercase() !in setOf("m3u8", "mpd") &&
+                    !FoundClassifier.watchPlaylist(url))) continue
             val key = frame to (FoundClassifier.normalize(url) ?: continue)
             val slot = slots[key] ?: run {
                 if (slots.size >= 32 || slots.keys.count { it.first == frame } >= 8) null

@@ -478,9 +478,9 @@ export default function AddDownloadScreen() {
         return;
       }
       // An .m3u8 or .mpd link is a stream: offer the same quality sheet the browser uses.
-      // When the probe says it is not a stream, carry on as a plain file.
+      // Extensionless endpoints may serve an ordinary file or DASH. Let probeUrl inspect their content first.
       const streamKind = streamKindOfLink(input);
-      if (streamKind) {
+      if (streamKind && /\.(?:m3u8|mpd)$/i.test(input.split(/[?#]/, 1)[0])) {
         const sp = await probeStream(input, { listStreamQualities: true, passiveProbe: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
         if (mine !== token.current) return;
         if (!sp.ok && isEngineStopped(sp)) { setStoppedProbe(sp); setPhase('error'); return; }

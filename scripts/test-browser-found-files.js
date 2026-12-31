@@ -31,7 +31,15 @@ async function main() {
   await require('./test-browser-found-identity.js')();
   const f = await import('../components/browser/foundFilter.ts');
   const s = await import('../utils/foundSize.ts');
+  const { streamKindOfLink } = await import('../components/browser/streamChoice.ts');
   const d = await import('../components/browser/defaultName.ts');
+  for (const path of ['https://a.test/watch/m3u8?x=1', '/api/WATCH/M3U8/#x', 'watch/m3u8']) {
+    check('watch path is a playlist candidate ' + path, streamKindOfLink(path) === 'hls' && d.playlistKind('application/octet-stream', path) === 'hls');
+    check('specific response type overrides a watch path ' + path, d.playlistKind('text/html', path) === null && d.playlistKind('video/mp4', path) === null && d.playlistKind('application/dash+xml', path) === 'dash');
+  }
+  for (const path of ['https://watch/m3u8', '/x?next=/watch/m3u8', '/watch/m3u8/no', '/notwatch/m3u8', 'ftp://x/watch/m3u8']) {
+    check('watch decoy ignored ' + path, streamKindOfLink(path) === null && d.playlistKind(null, path) === null);
+  }
   const { formatBytes } = await import('../constants/format.ts');
 
   console.log('size label');
@@ -186,6 +194,11 @@ async function main() {
           check('legacy DOM ignores top and isolated grants without rebinding', !blocked.watching() && !blocked.reads() && blocked.bindings() === 1);
         }
         {
+          const watch = frame();
+          watch.players.push(player('VIDEO', { src: '/watch/m3u8?film=1' }, ['/watch/m3u8/end', '/page?next=/watch/m3u8']));
+          watch.bind(declare);
+          const rows = watch.reports().at(-1)?.items;
+          check('legacy child accepts an exact watch endpoint', rows?.length === 1 && rows[0].url.endsWith('/watch/m3u8?film=1'));
           const late = frame();
           const attrs = { src: '/reel.m3u8', title: 'Video Player' };
           late.players.push(player('VIDEO', attrs));
@@ -438,6 +451,20 @@ async function main() {
             hit.hits.length === 1 && hit.calls.length === 1 && init.mode === 'same-origin' &&
             init.cache === 'only-if-cached' && init.credentials === 'same-origin');
         }
+        const watch = 'https://cdn.test/watch/m3u8';
+        const watched = await masked(world, [
+          [watch + '?a', 'application/octet-stream', 'fetch'],
+          [watch + '?b', 'text/plain', 'xmlhttprequest'],
+          [watch + '?c', 'text/html', 'video'],
+          [watch + '?d', '', 'video', undefined, { responseStatus: 404 }],
+          [watch + '?e', 'application/dash+xml', 'video'],
+        ], [], checkBody);
+        check(world + ' watch hints need a successful generic response or playlist MIME',
+          watched.hits.map(row => row.u.slice(-1)).join() === 'a,b,e' && watched.hits[2].m === 'application/dash+xml');
+        const oldWatch = await masked(world, [[watch, '', 'xmlhttprequest']], [],
+          () => new Response('<MPD/>', { headers: { 'content-type': 'application/dash+xml' } }), false, true);
+        check(world + ' old WebViews inspect headers before assuming a watch endpoint is HLS',
+          oldWatch.hits.length === 1 && oldWatch.hits[0].m === 'application/dash+xml');
         const timingStreams = [
           ['https://cdn.test/player.m3u8', 'application/octet-stream', 'video'],
           ['https://cdn.test/player.mpd', '', 'video'],
@@ -1318,6 +1345,8 @@ async function main() {
         urls(inScript(String.raw`{"u":"https:\u002F\u002Fcdn.test\u002Fa.m3u8?x=1\u0026y=2"}`)) === 'https://cdn.test/a.m3u8?x=1&y=2'
         && urls(inScript(String.raw`u='https:\x2F\x2Fcdn.test\x2Fb.mp4'`)) === 'https://cdn.test/b.mp4'
         && urls(inScript(String.raw`push([1,"{\"hls\":\"https:\\/\\/cdn.test\\/c.m3u8\"}"])`)) === 'https://cdn.test/c.m3u8');
+      check('inline sources resolve watch endpoints and ignore nested path decoys',
+        urls(inScript(String.raw`["watch/m3u8","https:\/\/cdn.test\/watch\/m3u8?t=1","/a?next=/watch/m3u8","/watch/m3u8/x"]`)) === 'https://blog.test/watch/m3u8,https://cdn.test/watch/m3u8?t=1');
       check('a WebM address in a script is a video', urls(inScript('u="https://cdn.test/a.webm"')) === 'https://cdn.test/a.webm');
       check('a template is not an address', inScript('u="{base}/x.mp4",v="/a/{id}.mp4",w="/a/b.mp4?t={token}"').length === 0);
       for (const [text, mime] of [['{file:"https://cdn.test/9921",type:"hls"}', HLS], ['{"type":"application/x-mpegURL","src":"/9921"}', HLS], ["{src:'/9921',type:'application/dash+xml'}", DASH]]) {

@@ -44,7 +44,7 @@ function replay(links, rules) {
     if (url.username || url.password) return result('invalid');
     if (url.href.length > 2048) return result('too-long');
     const ext = decodedExtension(url.pathname.split('/').at(-1));
-    const rule = types.get(ext);
+    const rule = types.get(/\/watch\/m3u8\/?$/i.test(url.pathname) ? 'm3u8' : ext);
     if (rule) {
       row.type = rule.browser ?? rule.saved;
       row.installer = rule.installer === true;

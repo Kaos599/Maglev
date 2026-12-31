@@ -4,8 +4,8 @@
 //! - `STREAM_PROTECTED`: any `#EXT-X-KEY` that is not `METHOD=NONE` or plain `METHOD=AES-128` (`SAMPLE-AES`,
 //!   `SAMPLE-AES-CTR`, a `KEYFORMAT` other than `identity`, a key link that is not http(s)).
 //! - `STREAM_LIVE`: a media playlist without `#EXT-X-ENDLIST`.
-//! - `STREAM_UNSUPPORTED`: more than 20,000 segments, no segments, an invalid `IV`, `#EXT-X-I-FRAMES-ONLY`, a
-//!   `#EXT-X-BYTERANGE` with no offset and nothing before it.
+//! - `STREAM_UNSUPPORTED`: more than 20,000 segments, no segments, an invalid `IV`, `#EXT-X-I-FRAMES-ONLY`,
+//!   malformed ranges, mixed playlists or an incomplete recording (gaps, deltas or orphan parts).
 //!
 //! A key link is only resolved here; it is never fetched by the parser.
 
@@ -44,6 +44,8 @@ pub struct AudioEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Master {
+    /// A stable rendition ID is meaningful only in the presentation that declared it.
+    pub presentation_url: String,
     pub variants: Vec<Variant>,
     pub audio: Vec<AudioEntry>,
     pub subtitles: Vec<super::captions::Caption>,
@@ -102,8 +104,10 @@ pub fn parse_attrs(s: &str) -> Vec<(String, String)> {
 // Attribute order is immaterial only when every name is unique: the reader uses the first duplicate.
 fn identity_attrs(attrs: &[(String, String)], omit: &[&str]) -> Vec<(String, String)> {
     let mut out: Vec<_> = attrs.iter().filter(|(key, _)| !omit.contains(&key.as_str())).cloned().collect();
-    let repeated = out.iter().enumerate().any(|(i, (key, _))| out[..i].iter().any(|(previous, _)| previous == key));
-    if !repeated { out.sort(); }
+    let mut seen = std::collections::HashSet::new();
+    if out.iter().all(|(name, _)| seen.insert(name)) {
+        out.sort();
+    }
     out
 }
 
@@ -150,7 +154,7 @@ fn parse_key(attrs: &[(String, String)], base: &str) -> Result<Option<KeyState>,
                     return Err(StreamError::Protected);
                 }
             }
-            let raw = attr(attrs, "URI").ok_or(StreamError::Unsupported)?;
+            let raw = attr(attrs, "URI").filter(|u| !u.trim().is_empty()).ok_or(StreamError::Unsupported)?;
             let abs = resolve_url(base, raw).ok_or(StreamError::Unsupported)?;
             if !is_http(&abs) {
                 return Err(StreamError::Protected);
@@ -167,9 +171,10 @@ fn parse_key(attrs: &[(String, String)], base: &str) -> Result<Option<KeyState>,
     }
 }
 
-fn is_fmp4_name(url: &str) -> bool {
-    let path = url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
-    [".m4s", ".mp4", ".m4a", ".m4v", ".cmfv", ".cmfa", ".cmf"].iter().any(|e| path.ends_with(e))
+/// Check the file suffix independent of a signed query or fragment.
+fn has_extension(url: &str, extensions: &[&str]) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or("");
+    path.rsplit_once('.').is_some_and(|(_, ext)| extensions.iter().any(|e| ext.eq_ignore_ascii_case(e)))
 }
 
 fn data_lines(text: &str) -> Vec<&str> {
@@ -180,13 +185,30 @@ fn data_lines(text: &str) -> Vec<&str> {
 /// against it.
 pub fn parse(text: &str, base: &str) -> Result<Doc, StreamError> {
     let lines = data_lines(text);
-    if lines.first().map(|l| l.starts_with("#EXTM3U")) != Some(true) {
+    if lines.first() != Some(&"#EXTM3U") {
         return Err(StreamError::Unsupported);
     }
-    if lines.iter().any(|l| l.starts_with("#EXT-X-STREAM-INF")) {
-        return parse_master(&lines, base).map(Doc::Master);
+    let mut master = false;
+    let mut media = false;
+    for line in &lines[1..] {
+        let tag = line.split_once(':').map_or(*line, |(name, _)| name);
+        match tag {
+            "#EXTM3U" => return Err(StreamError::Unsupported),
+            "#EXT-X-STREAM-INF" | "#EXT-X-MEDIA" | "#EXT-X-I-FRAME-STREAM-INF" | "#EXT-X-SESSION-DATA"
+            | "#EXT-X-SESSION-KEY" | "#EXT-X-CONTENT-STEERING" => master = true,
+            "#EXTINF" | "#EXT-X-BYTERANGE" | "#EXT-X-DISCONTINUITY" | "#EXT-X-KEY" | "#EXT-X-MAP"
+            | "#EXT-X-PROGRAM-DATE-TIME" | "#EXT-X-DATERANGE" | "#EXT-X-TARGETDURATION" | "#EXT-X-MEDIA-SEQUENCE"
+            | "#EXT-X-DISCONTINUITY-SEQUENCE" | "#EXT-X-ENDLIST" | "#EXT-X-PLAYLIST-TYPE" | "#EXT-X-I-FRAMES-ONLY"
+            | "#EXT-X-GAP" | "#EXT-X-SKIP" | "#EXT-X-PART" | "#EXT-X-PART-INF" | "#EXT-X-SERVER-CONTROL"
+            | "#EXT-X-PRELOAD-HINT" | "#EXT-X-RENDITION-REPORT" => media = true,
+            _ => {}
+        }
     }
-    parse_media(&lines, base).map(Doc::Media)
+    match (master, media) {
+        (true, true) => Err(StreamError::Unsupported),
+        (true, false) => parse_master(&lines, base).map(Doc::Master),
+        (false, _) => parse_media(&lines, base).map(Doc::Media),
+    }
 }
 
 fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
@@ -198,12 +220,12 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
         let l = lines[i];
         if let Some(rest) = l.strip_prefix("#EXT-X-STREAM-INF:") {
             let attrs = parse_attrs(rest);
-            // The link is the next line that is not a tag or comment.
+            // Comments can intervene, but skipping another declaration would bind the wrong URI.
             let mut j = i + 1;
-            while j < lines.len() && lines[j].starts_with('#') {
+            while j < lines.len() && lines[j].starts_with('#') && !lines[j].starts_with("#EXT") {
                 j += 1;
             }
-            let Some(raw) = lines.get(j) else { break };
+            let raw = lines.get(j).filter(|line| !line.starts_with('#')).ok_or(StreamError::Unsupported)?;
             let uri = resolve_url(base, raw).ok_or(StreamError::Unsupported)?;
             let (width, height) = match attr(&attrs, "RESOLUTION").and_then(|r| r.split_once(['x', 'X'])) {
                 Some((w, h)) => (w.trim().parse().ok(), h.trim().parse().ok()),
@@ -213,7 +235,7 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
             variants.push(Variant {
                 index: variants.len(),
                 uri,
-                bandwidth: attr(&attrs, "BANDWIDTH").and_then(|v| v.parse().ok()).unwrap_or(0),
+                bandwidth: attr(&attrs, "BANDWIDTH").and_then(|v| v.parse().ok()).ok_or(StreamError::Unsupported)?,
                 avg_bandwidth: attr(&attrs, "AVERAGE-BANDWIDTH").and_then(|v| v.parse().ok()),
                 width,
                 height,
@@ -226,6 +248,9 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
             }
             i = j + 1;
             continue;
+        }
+        if !l.starts_with('#') || l == "#EXT-X-STREAM-INF" {
+            return Err(StreamError::Unsupported);
         }
         if let Some(rest) = l.strip_prefix("#EXT-X-MEDIA:") {
             let attrs = parse_attrs(rest);
@@ -257,14 +282,17 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
     if variants.is_empty() {
         return Err(StreamError::Empty);
     }
-    Ok(Master { variants, audio, subtitles })
+    Ok(Master { presentation_url: base.to_owned(), variants, audio, subtitles })
 }
 
 fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
     let mut media_seq: u64 = 0;
     let mut key: Option<KeyState> = None;
     let mut map: Option<(String, Option<(u64, u64)>, Option<KeyState>)> = None;
-    let mut pending_dur = 0.0_f64;
+    let mut pending_dur: Option<f64> = None;
+    let mut seen_sequence = false;
+    let mut incomplete = false;
+    let mut pending_parts = false;
     let mut pending_range: Option<(u64, Option<u64>)> = None;
     // The resource and inclusive end of the previous byte range, for a range with no offset.
     let mut last_range_end: Option<(String, u64)> = None;
@@ -277,12 +305,16 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
 
     for l in lines {
         if let Some(rest) = l.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
+            if seen_sequence || !segments.is_empty() {
+                return Err(StreamError::Unsupported);
+            }
+            seen_sequence = true;
             media_seq = rest.trim().parse().map_err(|_| StreamError::Unsupported)?;
         } else if let Some(rest) = l.strip_prefix("#EXT-X-KEY:") {
             key = parse_key(&parse_attrs(rest), base)?;
         } else if let Some(rest) = l.strip_prefix("#EXT-X-MAP:") {
             let attrs = parse_attrs(rest);
-            let raw = attr(&attrs, "URI").ok_or(StreamError::Unsupported)?;
+            let raw = attr(&attrs, "URI").filter(|u| !u.trim().is_empty()).ok_or(StreamError::Unsupported)?;
             let uri = resolve_url(base, raw).ok_or(StreamError::Unsupported)?;
             let range = match attr(&attrs, "BYTERANGE") {
                 Some(r) => {
@@ -308,19 +340,31 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
             }
         } else if let Some(rest) = l.strip_prefix("#EXTINF:") {
             let d = rest.split(',').next().unwrap_or("").trim();
-            pending_dur = d.parse().unwrap_or(0.0);
+            let seconds: f64 = d.parse().map_err(|_| StreamError::Unsupported)?;
+            if pending_dur.is_some() || !seconds.is_finite() || seconds < 0.0 {
+                return Err(StreamError::Unsupported);
+            }
+            pending_dur = Some(seconds);
         } else if let Some(rest) = l.strip_prefix("#EXT-X-BYTERANGE:") {
+            if pending_range.is_some() {
+                return Err(StreamError::Unsupported);
+            }
             pending_range = Some(parse_byterange(rest).ok_or(StreamError::Unsupported)?);
+        } else if *l == "#EXT-X-GAP" || l.starts_with("#EXT-X-GAP:") || l.starts_with("#EXT-X-SKIP:") {
+            // A standalone export has neither the missing segment nor the skipped playlist history.
+            incomplete = true;
+        } else if l.starts_with("#EXT-X-PART:") {
+            pending_parts = true;
         } else if *l == "#EXT-X-DISCONTINUITY" {
             discontinuity = true;
             last_range_end = None;
-        } else if l.starts_with("#EXT-X-ENDLIST") {
+        } else if *l == "#EXT-X-ENDLIST" && !endlist {
             endlist = true;
-        } else if l.starts_with("#EXT-X-I-FRAMES-ONLY") {
+        } else if matches!(*l, "#EXT-X-I-FRAMES-ONLY" | "#EXT-X-ENDLIST" | "#EXT-X-BYTERANGE" | "#EXTINF"
+            | "#EXT-X-SKIP" | "#EXT-X-PART" | "#EXT-X-MEDIA-SEQUENCE" | "#EXT-X-MAP" | "#EXT-X-KEY") {
             return Err(StreamError::Unsupported);
         } else if l.starts_with('#') {
-            // #EXT-X-DISCONTINUITY, #EXT-X-TARGETDURATION, #EXT-X-VERSION, comments: nothing to do.
-            // TS segments are simply concatenated across a discontinuity.
+            // Ignore comments and unrecognized extension tags.
         } else {
             discontinuity = false;
             if segments.len() >= MAX_SEGMENTS {
@@ -341,12 +385,21 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
             if let Some((off, len)) = range {
                 let end = off.checked_add(len - 1).ok_or(StreamError::Unsupported)?;
                 last_range_end = Some((url.clone(), end));
+            } else {
+                last_range_end = None;
             }
             let seg_key = key.as_ref().map(|k| SegKey { uri: k.uri.clone(), iv: k.iv.unwrap_or_else(|| iv_from_sequence(seq)) });
             segments.push(Segment { url, range, key: seg_key, whole_file: false });
-            duration += pending_dur;
-            pending_dur = 0.0;
+            duration += pending_dur.take().unwrap_or_default();
+            // Save only the complete parent segment, never its low-latency parts a second time.
+            pending_parts = false;
         }
+    }
+    if !endlist && (pending_parts || incomplete) {
+        return Err(StreamError::Live);
+    }
+    if pending_parts || incomplete || pending_dur.is_some() || pending_range.is_some() || !duration.is_finite() {
+        return Err(StreamError::Unsupported);
     }
     if segments.is_empty() {
         return Err(StreamError::Empty);
@@ -364,7 +417,11 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
         }
         None => None,
     };
-    let fmp4 = init.is_some() || segments.first().map(|s| is_fmp4_name(&s.url)).unwrap_or(false);
+    // A bare CMAF fragment lacks the track description needed to decode a saved file.
+    if init.is_none() && segments.iter().any(|s| has_extension(&s.url, &["m4s", "cmfv", "cmfa"])) {
+        return Err(StreamError::Unsupported);
+    }
+    let fmp4 = init.is_some() || has_extension(&segments[0].url, &["mp4", "m4a", "m4v", "cmf"]);
     Ok(MediaPlan { init, later_maps, segments, duration_sec: duration, fmp4 })
 }
 
@@ -431,6 +488,17 @@ https://other.test/360.m3u8\n";
     }
 
     #[test]
+    fn bare_fragments_require_initialization_for_export_only() {
+        for file in ["one.m4s", "one.CMFV?t=1", "one.cmfa#fragment", "one.ts\n#EXTINF:1,\ntwo.m4s"] {
+            let text = format!("#EXTM3U\n#EXTINF:1,\n{file}");
+            assert_eq!(media(&text), Err(StreamError::Live));
+            assert_eq!(media(&format!("{text}\n#EXT-X-ENDLIST")), Err(StreamError::Unsupported));
+        }
+        let complete = media("#EXTM3U\n#EXTINF:1,\nfull.mp4?name=one.m4s\n#EXT-X-ENDLIST").unwrap();
+        assert!(complete.fmp4);
+    }
+
+    #[test]
     fn media_playlist_with_map_and_endlist() {
         let text = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MEDIA-SEQUENCE:10\n#EXT-X-MAP:URI=\"init.mp4\"\n\
 #EXTINF:4.0,\nseg10.m4s\n#EXTINF:3.5,\nhttps://cdn2.test/seg11.m4s\n#EXT-X-ENDLIST\n";
@@ -493,6 +561,65 @@ https://other.test/360.m3u8\n";
     fn byterange_without_offset_and_no_previous_is_unsupported() {
         let text = "#EXTM3U\n#EXTINF:2,\n#EXT-X-BYTERANGE:500\nf.ts\n#EXT-X-ENDLIST";
         assert_eq!(media(text), Err(StreamError::Unsupported));
+    }
+
+    #[test]
+    fn implicit_offsets_require_the_immediately_preceding_range() {
+        for middle in ["a.ts", "b.ts", "#EXT-X-BYTERANGE:4@0\nb.ts"] {
+            let text = format!("#EXTM3U\n#EXT-X-BYTERANGE:4@0\na.ts\n{middle}\n#EXT-X-BYTERANGE:4\na.ts\n#EXT-X-ENDLIST");
+            assert_eq!(media(&text), Err(StreamError::Unsupported), "{middle}");
+        }
+    }
+
+    #[test]
+    fn variant_tags_cannot_steal_a_later_uri_or_mix_with_media() {
+        let variant = "#EXT-X-STREAM-INF:BANDWIDTH=1";
+        for tail in [
+            "#EXT-X-STREAM-INF:BANDWIDTH=2",
+            "#EXT-X-STREAM-INF:\nb.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=invalid\nb.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=2\n#EXT-X-STREAM-INF:BANDWIDTH=3\nb.m3u8",
+            "#EXTINF:2,\na.ts",
+            "#EXT-X-ENDLIST",
+            "extra.m3u8",
+        ] {
+            let text = format!("#EXTM3U\n{variant}\na.m3u8\n{tail}");
+            assert_eq!(parse(&text, BASE), Err(StreamError::Unsupported), "{tail}");
+        }
+    }
+
+    #[test]
+    fn incomplete_media_is_never_reported_as_a_complete_download() {
+        assert_eq!(media("#EXTM3Ujunk\na.ts\n#EXT-X-ENDLIST"), Err(StreamError::Unsupported));
+        assert_eq!(media("#EXTM3U\na.ts\n#EXT-X-ENDLIST-OTHER"), Err(StreamError::Live));
+        for tail in [
+            "#EXT-X-MAP:URI=\"\"\nb.ts",
+            "#EXT-X-GAP\nb.ts",
+            "#EXT-X-GAP:YES\nb.ts",
+            "#EXT-X-SKIP:SKIPPED-SEGMENTS=4",
+            "#EXT-X-PART:DURATION=1,URI=\"p1.ts\"",
+            "#EXTINF:2,",
+            "#EXTINF:NaN,\nb.ts",
+            "#EXTINF:2,\n#EXTINF:4,\nb.ts",
+            "#EXT-X-BYTERANGE:2@0",
+            "#EXT-X-BYTERANGE:2@0\n#EXT-X-BYTERANGE:3@0\nb.ts",
+            "#EXT-X-MEDIA-SEQUENCE:2\nb.ts",
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\"",
+            "#EXT-X-ENDLIST",
+        ] {
+            let text = format!("#EXTM3U\n#EXTINF:2,\na.ts\n{tail}\n#EXT-X-ENDLIST");
+            assert_eq!(media(&text), Err(StreamError::Unsupported), "{tail}");
+        }
+    }
+
+    #[test]
+    fn complete_parent_supersedes_parts_and_live_input_remains_live() {
+        let parts = "#EXTM3U\n#EXT-X-PART:DURATION=1,URI=\"p1.ts\"";
+        assert_eq!(media(parts), Err(StreamError::Live));
+        let complete = media(&format!("{parts}\n#EXTINF:2,\nfull.ts\n#EXT-X-ENDLIST")).unwrap();
+        assert_eq!(complete.segments.len(), 1);
+        assert!(complete.segments[0].url.ends_with("/full.ts"));
+        assert_eq!(media("#EXTM3U\n#EXT-X-SKIP:SKIPPED-SEGMENTS=4\na.ts"), Err(StreamError::Live));
     }
 
     #[test]

@@ -72,7 +72,20 @@ internal class HlsPreviewSession {
         sawLive = sawLive || live
         sawKey = sawKey || inheritedKey
         if (drm) throw IOException("Protected playlist")
+        var masterTags = false
+        var mediaTags = false
         for (tag in tags) {
+            when {
+                tag.startsWith("#EXT-X-ENDLIST") && tag != "#EXT-X-ENDLIST" ->
+                    throw IOException("Invalid playlist ending")
+                live && tag == "#EXT-X-PLAYLIST-TYPE:VOD" ->
+                    throw IOException("Incomplete video playlist")
+                tag.startsWith("#EXT-X-STREAM-INF:") || tag.startsWith("#EXT-X-MEDIA:") ||
+                    tag.startsWith("#EXT-X-I-FRAME-STREAM-INF:") -> masterTags = true
+                tag.startsWith("#EXTINF:") || tag.startsWith("#EXT-X-TARGETDURATION:") ||
+                    tag.startsWith("#EXT-X-PART:") || tag == "#EXT-X-ENDLIST" -> mediaTags = true
+            }
+            if (masterTags && mediaTags) throw IOException("Mixed playlist types")
             if (!tag.startsWith("#EXT-X-KEY") && !tag.startsWith("#EXT-X-SESSION-KEY")) continue
             if (tag == "#EXT-X-KEY:METHOD=NONE") continue
             sawKey = true
