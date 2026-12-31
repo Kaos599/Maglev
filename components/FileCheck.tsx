@@ -94,7 +94,7 @@ function CheckDetails({ result, onRecheck }: { result: { sha256: string; bytes: 
           </ButtonPair>
         }
       >
-        <Text style={styles.body}>Your browser will send the SHA-256 checksum to VirusTotal. It can identify the file and may appear in browser history. The file stays on your device.</Text>
+        <Text style={styles.body}>Your browser sends the SHA-256 checksum to VirusTotal, which may share it with its community. The checksum can identify this file and appear in browser history. The file stays on your device.</Text>
         <Text style={styles.body}>A missing report or zero detections doesn’t mean the file is safe.</Text>
       </Dialog>
     </>

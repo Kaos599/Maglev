@@ -25,6 +25,7 @@ async function main() {
   assert.match(card, /useFileCheck\(download\)/);
   assert.match(card, /<Dialog[\s\S]*visible=\{confirming === result.sha256\}[\s\S]*onPress=\{openReport\}/);
   assert.match(card, /if \(!url \|\| confirming !== result.sha256\) return;[\s\S]*Linking.openURL\(url\)/);
+  assert.match(card, /may share it with its community/);
   assert.doesNotMatch(card, /fetch\(|getStringAsync\(/);
   console.log('File check UI and publisher checksums passed');
 }
