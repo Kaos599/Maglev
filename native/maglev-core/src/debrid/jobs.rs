@@ -1754,7 +1754,7 @@ impl DebridJobs {
             Ok(AddOutcome::Added(c)) => {
                 self.ok_call(&job.id, &tok);
                 // Premiumize's answer never says whether the transfer is new, so Maglev doesn't take it off again.
-                self.on_added(&job.id, c, svc != Service::Premiumize, creator, &tok);
+                self.on_added(&job.id, c, svc != Service::Premiumize && svc != Service::DebridLink, creator, &tok);
             }
             Ok(AddOutcome::Existing(c)) => {
                 self.ok_call(&job.id, &tok);
