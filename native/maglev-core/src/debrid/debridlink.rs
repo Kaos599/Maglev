@@ -33,9 +33,9 @@ fn parse_value(reply: &HttpReply) -> Result<Value, DebridError> {
         DebridCode::SignIn
     } else if error.contains("torrenttoobig") {
         DebridCode::TooLarge
-    } else if error.contains("maxlink") || error.contains("maxdata") || error.contains("limit") {
+    } else if error.contains("maxlink") || error.contains("maxdata") || error.contains("maxtorrent") || error.contains("limit") {
         DebridCode::Limit
-    } else if error.contains("flooddetected") || reply.status == 429 || reply.status >= 500 {
+    } else if error.contains("flooddetected") || error.contains("freeserveroverload") || reply.status == 429 || reply.status >= 500 {
         DebridCode::Unavailable
     } else if error.contains("already") || error.contains("duplicate") {
         DebridCode::AlreadyOnService
