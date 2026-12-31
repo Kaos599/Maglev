@@ -33,7 +33,7 @@ export const DEBRID_NAMES: Record<DebridService, string> = {
  * Every service is marked Experimental: each needs a paid plan with that service, and none has been proven across
  * account types. TorBox's Free plan is refused every app call, which only a real account showed.
  */
-export const DEBRID_EXPERIMENTAL: ReadonlySet<DebridService> = new Set<DebridService>(['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize']);
+export const DEBRID_EXPERIMENTAL: ReadonlySet<DebridService> = new Set<DebridService>(['debridlink', 'torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize']);
 
 export const isExperimentalService = (service: DebridService): boolean => DEBRID_EXPERIMENTAL.has(service);
 
