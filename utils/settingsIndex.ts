@@ -723,8 +723,8 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
 
   // Backup
-  e("backup-backup-folder-and-contents", "Backup folder and contents", "backup", "Backup and restore", ["periodic backup selection"]),
-  e("backup-hourly-backups", "Hourly backups", "backup", "Backup and restore", ["automatic scheduled backups"]),
+  e("backup-backup-folder-and-contents", "Backup folder and contents", "backup", "Backup and restore", ["periodic backup selection", "backup location", "review selection", "what to back up"]),
+  e("backup-hourly-backups", "Hourly backups", "backup", "Backup and restore", ["automatic scheduled backups", "periodic backups", "backup frequency", "safeguard", "backup rotation", "first backup"], undefined, { lead: ["periodic backups", "automatic backups"] }),
   e(
     "backup-export",
     "Export backup",
@@ -997,7 +997,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Ads",
   ),
   e("browser-toolbar-position", "Address bar position", "browser-general", "Browser · General", ["toolbar", "top", "bottom"], "Toolbar"),
-  e("browser-toolbar-shortcut", "Toolbar shortcut", "browser-general", "Browser · General", ["pin", "back", "forward", "home", "new tab", "found"], "Toolbar"),
+  e("browser-toolbar-shortcut", "Toolbar shortcut", "browser-general", "Browser · General", ["pin", "back", "forward", "home", "new tab", "found", "toolbar actions", "home button", "address bar shortcut"], "Toolbar"),
   e(
     "browser-engine-duckduckgo",
     "DuckDuckGo",
@@ -1147,8 +1147,9 @@ const ALL_SETTINGS: SettingEntry[] = [
       "automatic redirects",
       "site settings",
       "redirect block list",
+      "site permissions", "site controls",
     ],
-    "Pop-ups and redirects",
+    "Pop-ups and redirects", { lead: ["site controls", "site permissions"] },
   ),
   e(
     "browser-redirect-toggle",
@@ -1224,7 +1225,7 @@ const ALL_SETTINGS: SettingEntry[] = [
       "private window",
       "no history",
     ],
-    "History", { lead: ["incognito"] },
+    "History", { lead: ["incognito", "private tab", "private tabs"] },
   ),
   e(
     "browser-keep-private-site-choices",
@@ -2189,14 +2190,16 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Add sources",
     "search-providers",
     "Search sources",
-    ["manage search sources", "add sources", "source settings"],
+    ["manage search sources", "add sources", "source settings", "new source", "add provider"],
+    undefined, { lead: ["search sources", "new source", "search providers", "source management", "torrent search"] },
   ),
   e(
     "search-lists",
     "Source lists",
     "search-providers",
     "Search sources",
-    ["group sources", "search filters", "edit lists", "new list"],
+    ["group sources", "search filters", "edit lists", "new list", "custom source list"],
+    undefined, { lead: ["custom list", "custom source list"] },
   ),
   e(
     "search-web",
@@ -2205,10 +2208,19 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Search sources",
     ["file directory", "direct downloads", "ddl", "search url", "website", "import json", "import sources"],
   ),
-  e("search-add-directory", "Directory", "search-providers", "Search sources", ["folder", "download directory"], "Add sources"),
+  e("search-add-directory", "Directory", "search-providers", "Search sources", ["folder", "download directory", "public directory", "open directory"], "Add sources"),
   e("search-add-files", "File search", "search-providers", "Search sources", ["direct links", "file index"], "Add sources"),
   e("search-add-website", "Website shortcut", "search-providers", "Search sources", ["search template"], "Add sources"),
   e("search-add-import", "Import JSON", "search-providers", "Search sources", ["import sources", "provider file"], "Add sources"),
+  e(
+    "search-provider-picker",
+    "Search provider picker",
+    "search-providers",
+    "Search sources",
+    ["youtube", "soundcloud", "bilibili", "video search", "audio search", "media search", "classic search", "switch providers",
+      "provider selector", "provider toggle", "show picker", "hide picker", "enable picker", "disable picker", "old search"],
+    "Search options", { lead: ["old search"] },
+  ),
   e(
     "search-options",
     "Search options",
@@ -2654,8 +2666,8 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Parts per download",
     "downloads",
     "Adding and finishing",
-    ["parts", "threads", "split", "segments", "connections", "faster", "speed", "link", "auto", "automatic", "adaptive", "32"],
-    "Link downloads",
+    ["parts", "threads", "split", "segments", "connections", "faster", "speed", "link", "auto", "automatic", "adaptive", "32", "default parts"],
+    "Link downloads", { lead: ["default parts"] },
   ),
   e(
     "downloads-stream-chunks",
@@ -2679,6 +2691,7 @@ const ALL_SETTINGS: SettingEntry[] = [
       "attempts",
       "error",
       "auto retry",
+      "retry interval",
       "custom",
       "minutes",
       "wait",
@@ -2855,7 +2868,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-blocking",
     "Browser · Ads and pop-ups",
     ["block list", "blocklist", "filter lists", "easylist", "ublock", "hosts", "trackers", "lists", "update", "filter"],
-    "Ads",
+    "Ads", { lead: ["block lists", "blocklists", "browser filter lists"] },
   ),
   e(
     "browser-hide-small",
@@ -3291,7 +3304,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Browser",
     ["password", "passwords", "login", "logins", "sign in", "sign-ins", "saved sign-ins", "credentials", "username", "autofill", "fill in", "password manager", "bitwarden", "1password", "google passwords", "fingerprint", "basic auth"],
     "Privacy and safety",
-    { lead: ['passwords', 'password', 'login', 'autofill', 'bitwarden'] },
+    { lead: ['browser password', 'browser passwords', 'passwords', 'password', 'login', 'autofill', 'bitwarden'] },
   ),
   e(
     "passwords-charge",
@@ -3395,7 +3408,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser",
     "Browser",
     ["search engine", "text size", "zoom", "dark pages", "desktop site", "tab groups", "settings"],
-    "Browsing",
+    "Browsing", { lead: ["browser", "browser settings"] },
   ),
   e(
     "browser-hub-start",
@@ -3403,7 +3416,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser",
     "Browser",
     ["home", "new tab", "frequent", "bookmarks", "recent", "tiles"],
-    "Browsing",
+    "Browsing", { lead: ["browser home"] },
   ),
   e(
     "browser-hub-privacy",
@@ -3428,6 +3441,7 @@ const ALL_SETTINGS: SettingEntry[] = [
       "blocking",
     ],
     "Privacy and safety",
+    { lead: ["pop up blocker", "popup blocker"] },
   ),
   e(
     "browser-hub-more",

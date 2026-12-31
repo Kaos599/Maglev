@@ -934,7 +934,7 @@ test('reject malformed source categories before any source or portable setting i
 
 test('a fresh store accepts portable search choices and keeps all policy, site and consent defaults', async (t) => {
   const { search, read, restore } = fixture(t);
-  const portable = { sort: 'seeders', limit: 25, waitSeconds: 15, hideDead: false, resultNameLines: 3 };
+  const portable = { sort: 'seeders', limit: 25, waitSeconds: 15, hideDead: false, providerPicker: false, resultNameLines: 3 };
   const saved = { ...portable, adult: true, adultInAll: true, lastCategory: 'adult', warnUnsafe: false,
     trustedUploadersOnly: false, watchRiskySources: true, enabled: ['adult-site'], recents: ['remote'],
     mirrorOverride: { demo: 'https://remote.example/' }, clearances: [{ host: 'demo', userAgent: 'agent' }] };

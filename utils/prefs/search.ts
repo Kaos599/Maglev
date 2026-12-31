@@ -34,6 +34,7 @@ export interface SearchPrefs {
   watchRiskySources: boolean;
   waitSeconds: 5 | 8 | 15;
   limit: 25 | 50 | 100;
+  providerPicker: boolean;
   hideDead: boolean;
   /** Lines of a result name before the ellipsis. 0 shows the full name. UI only; never reaches the engine. */
   resultNameLines: 0 | 1 | 2 | 3;
@@ -90,6 +91,7 @@ function defaults(): SearchPrefs {
     watchRiskySources: false,
     waitSeconds: 8,
     limit: 50,
+    providerPicker: true,
     hideDead: true,
     resultNameLines: 2,
     sort: 'best',
@@ -181,6 +183,7 @@ export function normalizeSearchPrefs(raw: unknown, legacyRecents: string[]): Sea
     watchRiskySources: o.watchRiskySources === true,
     waitSeconds: o.waitSeconds === 5 || o.waitSeconds === 15 ? o.waitSeconds : 8,
     limit: o.limit === 25 || o.limit === 100 ? o.limit : 50,
+    providerPicker: o.providerPicker !== false,
     hideDead: o.hideDead !== false,
     resultNameLines: o.resultNameLines === 0 || o.resultNameLines === 1 || o.resultNameLines === 3 ? o.resultNameLines : 2,
     sort,

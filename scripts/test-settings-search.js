@@ -78,6 +78,11 @@ async function main() {
     check(`page "${p}" has at least one entry`, indexedPages.has(p));
   }
 
+  const missingTitles = SETTINGS_INDEX.filter(entry =>
+    !searchSettings(entry.title).slice(0, 3).some(result => result.id === entry.id));
+  check('every visible title returns its own setting in the first three results', !missingTitles.length,
+    missingTitles.map(entry => entry.id).join(', '));
+
   // Changed since v1.7: each query lands on the actual row that opens or contains the action.
   const { pickAnchor, rowKey, sectionKey } = await import(pathToFileURL(path.join(root, 'components/settings/settingsFocusMatch.ts')).href);
   const changed = [
@@ -102,6 +107,7 @@ async function main() {
     ['premiumize paste api key', 'debrid-premiumize', 'debrid', 'Premiumize'],
     ['check debrid copies', 'debrid-services', 'debrid', 'Debrid services'],
     ['found button corner', 'browser-files-button-place', 'browser-more', 'Found button place'],
+    ['provider picker', 'search-provider-picker', 'search-providers', 'Search provider picker'],
     ['file directory', 'search-web', 'search-providers', 'Web sources'],
     ['search options', 'search-options', 'search-providers', 'Search options'],
     ['clear robot check passes', 'search-clear-checks', 'search-providers', 'Clear robot-check passes'],
@@ -114,6 +120,31 @@ async function main() {
     const results = searchSettings(query);
     check(`changed setting: ${query} finds ${id} in the top 3`, results.slice(0, 3).some((e) => e.id === id), results.slice(0, 3).map((e) => e.id).join(', '));
     check(`changed setting: ${id} targets the visible row`, !!entry && entry.page === page && entry.title === title && pickAnchor(entry, [rowKey(title)]) === rowKey(title));
+  }
+  for (const [id, phrases] of [
+    ['search-provider-picker', ['youtube search', 'soundcloud search', 'bilibili', 'media search', 'classic search', 'switch providers', 'old search', 'disable picker', 'enable picker', 'show picker', 'hide picker', 'provider selector', 'provider toggle']],
+    ['search-manage', ['search sources', 'new source', 'search providers', 'source management', 'torrent search']],
+    ['search-lists', ['custom list', 'custom source list']],
+    ['search-add-directory', ['public directory']],
+    ['browser-hub-general', ['browser', 'browser settings']],
+    ['browser-hub-start', ['browser home']],
+    ['browser-hub-blocking', ['pop up blocker']],
+    ['browser-passwords', ['browser password']],
+    ['browser-site-list', ['site permissions', 'site controls']],
+    ['browser-toolbar-position', ['bottom address bar']],
+    ['browser-toolbar-shortcut', ['toolbar actions', 'home button']],
+    ['browser-private-browsing', ['private tabs']],
+    ['browser-block-lists', ['block lists', 'browser filter lists']],
+    ['backup-hourly-backups', ['periodic backups', 'backup frequency']],
+    ['downloads-parts', ['default parts', 'auto parts']],
+    ['downloads-retry', ['retry interval']],
+    ['backup-part-search', ['backup search sources']],
+    ['backup-part-browser', ['backup browser settings']],
+  ]) {
+    for (const phrase of phrases) {
+      const first = searchSettings(phrase)[0]?.id;
+      check(phrase + ' opens ' + id, first === id, first ?? 'no matches');
+    }
   }
   for (const query of ['ratio', 'ratio limit', 'sharing ratio', 'sharing ratio limit', 'ratio sharing', 'sharing ratios', 'seeding ratio limit']) {
     check(query + ' targets the ratio chips, never the duration chips', searchSettings(query)[0]?.id === 'speed-upload-until-shared');

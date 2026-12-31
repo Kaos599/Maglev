@@ -7,6 +7,7 @@ import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { Button, EmptyBlock, IconButton, PressableScale, TextField } from '../ui';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { Card } from '../settings/SettingsParts';
+import { FocusAnchor, rowKey } from '../settings/settingsFocus';
 
 /** The hosts that contain the query, ignoring case and surrounding spaces. An empty query keeps every host. */
 export function filterHosts(hosts: readonly string[], query: string, matches?: (host: string, q: string) => boolean): string[] {
@@ -45,24 +46,28 @@ export function HostList({ hosts, empty, removeLabel, onRemove, action, subtitle
   const [query, setQuery] = useState('');
   const shown = useMemo(() => filterHosts(hosts, query, matches), [hosts, query, matches]);
 
-  if (hosts.length === 0) return <EmptyBlock icon={empty.icon} title={empty.title} body={empty.body} />;
-
   return (
     <>
-      <TextField
-        leadingIcon="search"
-        clearable
-        clearLabel="Clear search"
-        size="lg"
-        value={query}
-        onChangeText={setQuery}
-        placeholder={browserSettingsCopy.sites.search}
-        autoCapitalize="none"
-        autoCorrect={false}
-        returnKeyType="search"
-        accessibilityLabel={browserSettingsCopy.sites.search}
-      />
-      {shown.length === 0 ? (
+      <FocusAnchor anchorKey={rowKey(browserSettingsCopy.sites.search)}>
+        {hosts.length === 0 ? (
+          <EmptyBlock icon={empty.icon} title={empty.title} body={empty.body} />
+        ) : (
+          <TextField
+            leadingIcon="search"
+            clearable
+            clearLabel="Clear search"
+            size="lg"
+            value={query}
+            onChangeText={setQuery}
+            placeholder={browserSettingsCopy.sites.search}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+            accessibilityLabel={browserSettingsCopy.sites.search}
+          />
+        )}
+      </FocusAnchor>
+      {hosts.length === 0 ? null : shown.length === 0 ? (
         <EmptyBlock icon="search" title={browserSettingsCopy.sites.noMatch} body={browserSettingsCopy.sites.noMatchBody} />
       ) : (
         <Card>

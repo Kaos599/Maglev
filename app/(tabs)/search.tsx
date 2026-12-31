@@ -123,7 +123,11 @@ function SearchScreen() {
   const listsVersion = useListsVersion();
   const providerKey = sourceKey(prefs, savedWeb, listsVersion);
   const [input, setInput] = useState<{ text: string; authorized: string; fromWatch: boolean; draft?: boolean }>({ text: '', authorized: providerKey, fromWatch: false });
-  const [media, setMedia] = useState<MediaScope | null>(null);
+  const [selectedMedia, setMedia] = useState<MediaScope | null>(null);
+  const media = prefs.providerPicker ? selectedMedia : null;
+  useEffect(() => {
+    if (!prefs.providerPicker) setMedia(null);
+  }, [prefs.providerPicker]);
   const query = input.text;
   // Carry text across the picker, but never send a media query to file sources on a switch.
   const draftQuery = (text: string) => setInput({ text, authorized: '', fromWatch: false, draft: true });
@@ -1118,7 +1122,7 @@ function SearchScreen() {
       ) : (
         <>
           <View style={styles.pad}>
-            <SearchBar scope="files" query={query} onSelect={select} onChange={setQuery}
+            <SearchBar key={prefs.providerPicker ? 'picker' : 'classic'} pickerEnabled={prefs.providerPicker} scope="files" query={query} onSelect={select} onChange={setQuery}
               inputRef={inputRef} onOpenPicker={pauseDraft} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
               onSubmit={() => {
                 setQuery(query);

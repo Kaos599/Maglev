@@ -1,8 +1,9 @@
 import React from 'react';
 import { Stack } from 'expo-router';
-import { empty } from '../../constants/copy';
+import { empty, siteSheetCopy } from '../../constants/copy';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { Caption, SettingsPage } from '../../components/settings/SettingsParts';
+import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { HostList } from '../../components/browser/HostList';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 
@@ -16,7 +17,9 @@ export default function BrowserAdSites() {
   return (
     <SettingsPage title={browserSettingsCopy.blocking.adSites}>
       <Stack.Screen options={{ headerShown: false }} />
-      <Caption>{browserSettingsCopy.blocking.adSitesCaption}</Caption>
+      <FocusAnchor anchorKey={rowKey(siteSheetCopy.adsToggle)}>
+        <Caption>{browserSettingsCopy.blocking.adSitesCaption} {browserSettingsCopy.blocking.hint}</Caption>
+      </FocusAnchor>
       <HostList
         hosts={prefs.allowAdsHosts}
         empty={{ icon: 'shield', title: empty.browser.noAllowedSites.title, body: empty.browser.noAllowedSites.body }}

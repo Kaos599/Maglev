@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Keyboard, StyleSheet, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
@@ -66,10 +66,12 @@ export default function SearchProvidersSettings() {
   const [group, setGroup] = useState<'on' | 'off' | 'risky'>('on');
   const [query, setQuery] = useState('');
   const { focus, add } = useLocalSearchParams<{ focus?: string; add?: string }>();
-  const [panel, setPanel] = useState<'add' | 'options' | null>(() => {
-    if (add === '1' || focus === 'search-jackett' || focus === 'search-web' || focus?.startsWith('search-add-')) return 'add';
-    return focus && !['search-lists', 'search-manage', 'search-category'].includes(focus) ? 'options' : null;
-  });
+  const initialPanel = add === '1' || focus === 'search-jackett' || focus === 'search-web' || focus?.startsWith('search-add-')
+    ? 'add' : focus && !['search-lists', 'search-manage', 'search-category'].includes(focus) ? 'options' : null;
+  const [panel, setPanel] = useState<'add' | 'options' | null>(initialPanel);
+  useEffect(() => {
+    if (focus || add === '1') setPanel(initialPanel);
+  }, [focus, add, initialPanel]);
   const togglePanel = (next: 'add' | 'options') => {
     Keyboard.dismiss();
     setPanel(current => current === next ? null : next);
@@ -346,6 +348,11 @@ export default function SearchProvidersSettings() {
             <View style={styles.section}>
               <SectionHeader title="How search behaves" />
               <Card>
+                <ListRow
+                  title="Search provider picker"
+                  subtitle="Switch between files and torrents, YouTube, SoundCloud and Bilibili in the search bar."
+                  accessory={<Toggle value={prefs.providerPicker} onValueChange={(providerPicker) => update({ providerPicker })} accessibilityLabel="Search provider picker" />}
+                />
                 <ChipGroup
                   label="Wait for slow sources"
                   options={WAITS}

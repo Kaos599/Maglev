@@ -158,6 +158,7 @@ test-logo-light|ui|The logo is near-black on light themes and unchanged on dark.
 test-settings-regroup|settings|Settings groups, the Downloads page, Power rows, search index in step.
 test-whats-new-layout|ui|What's new renders titled sections with one row per change.
 test-default-sources|search|Default search sources, and a turned-off source stays off.
+test-browser-settings-anchors|settings|Browser search highlights site controls, filter updates and empty site lists.
 test-settings-focus|settings|Tapping a settings search result scrolls to and highlights the row.
 test-accents|ui,settings|Eight accent colours reach WCAG contrast in every mode.
 test-site-download|build|The website's smart Download button and generated page.

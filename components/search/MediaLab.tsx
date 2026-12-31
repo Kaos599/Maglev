@@ -21,6 +21,7 @@ const summary = (item: MediaItem) => [mediaNames[item.provider], mediaDuration(i
 type Destination = MediaScope | 'files';
 interface SearchBarProps {
   scope: Destination;
+  pickerEnabled?: boolean;
   onSelect: (scope: Destination) => void;
   query: string;
   onChange: (value: string) => void;
@@ -33,7 +34,7 @@ interface SearchBarProps {
 }
 
 /** The same destination picker and field for file, torrent and media searches. */
-export function SearchBar({ scope, onSelect, query, onChange, onSubmit, onStop, onOpenPicker, inputRef, onFocus, onBlur }: SearchBarProps) {
+export function SearchBar({ scope, pickerEnabled = true, onSelect, query, onChange, onSubmit, onStop, onOpenPicker, inputRef, onFocus, onBlur }: SearchBarProps) {
   const compact = useNarrowText();
   const { colors } = useTheme();
   const s = useMemo(() => styles(colors), [colors]);
@@ -41,6 +42,14 @@ export function SearchBar({ scope, onSelect, query, onChange, onSubmit, onStop, 
   const [editing, setEditing] = useState(false);
   const self = useRef<TextFieldRef>(null);
   const ref = inputRef ?? self;
+  if (!pickerEnabled) {
+    return (
+      <TextField ref={ref} leadingIcon="search" clearable clearLabel="Clear search" size="lg"
+        value={query} onChangeText={onChange} onSubmitEditing={onSubmit} onFocus={onFocus} onBlur={onBlur}
+        placeholder="Search files and torrents" accessibilityLabel="Search files and torrents"
+        autoCapitalize="none" autoCorrect={false} returnKeyType="search" />
+    );
+  }
   const files = scope === 'files';
   const label = files ? 'Files and torrents' : mediaNames[scope];
   const choose = (id: Destination) => {

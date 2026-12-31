@@ -5,9 +5,11 @@ Two submissions cover a request that finishes after its replacement, including a
 | Action | Implementation |
 |---|---|
 | Submit | `app/(tabs)/search.tsx` hosts `components/search/MediaLab.tsx`. Only an explicit submission with a query starts work for selected providers. |
-| Invalidate | Edits, provider changes, Stop, blur and unmount invalidate the active request IDs. `MediaLabSearch.kt` cancels matching work. Late replies can still arrive. |
+| Invalidate | Edits, provider changes, Stop, blur and unmount (including switching off the search provider picker) invalidate the active request IDs. `MediaLabSearch.kt` cancels matching work. Late replies can still arrive. |
 | Reply | `utils/search/mediaLab.ts` and the screen accept results only for the current search. Each provider settles independently. |
 | Add | A tap on a valid current result opens Add a link. No search action starts a download or inspects formats. |
+
+The picker is enabled by default. Disabling it unmounts media search, drops the selected provider and closes the picker. The query remains an unsubmitted draft. Only an explicit file search or an edit can send it to file sources. Switching back on starts in files and never resubmits a query.
 
 ExplicitSearch limits work to submitted requests. CurrentOnly rejects stale updates. KeepSuccesses and FailuresAreLocal preserve each provider's outcome independently. ExplicitAdd ties each handoff to a user action on a valid result. The handoff history exists only in the model.
 
