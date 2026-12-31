@@ -175,6 +175,7 @@ fn made_by_this_add(was_listed: bool, listed_ms: u64, left_ms: u64) -> bool {
 impl Client {
     pub fn new(transport: Arc<dyn Transport>) -> Client {
         let mut m = HashMap::new();
+        m.insert(Service::DebridLink, Limiter::new(&[(1, 1_000)]));
         m.insert(Service::TorBox, Limiter::torbox_calls());
         m.insert(Service::AllDebrid, Limiter::alldebrid_calls());
         m.insert(Service::RealDebrid, Limiter::realdebrid_calls());
@@ -546,6 +547,7 @@ impl Client {
     /// Read balances and plan from the same response for both key verification and refresh.
     pub async fn account_details(&self, svc: Service, key: &Token) -> Result<(AccountInfo, super::AccountLimits), DebridError> {
         let info = match svc {
+            Service::DebridLink => debridlink::parse_account(&self.call(&debridlink::account(key.expose())).await?),
             Service::TorBox => torbox::parse_account(&self.call(&torbox::account(key.expose())).await?),
             Service::AllDebrid => alldebrid::parse_account(&self.call(&alldebrid::account(key.expose())).await?),
             Service::RealDebrid => self.rd(key, realdebrid::account, realdebrid::parse_account).await,
@@ -565,6 +567,7 @@ impl Client {
     /// have no such call any more; Offcloud's is not documented well enough to trust): `Unknown`, and no call is made.
     pub async fn look(&self, svc: Service, key: &Token, hash: &str) -> Result<(Cached, Option<Vec<ServiceFile>>), DebridError> {
         match svc {
+            Service::DebridLink => Ok((Cached::Unknown, None)),
             Service::TorBox => torbox::parse_check_cached(&self.call(&torbox::check_cached(key.expose(), hash)).await?, hash),
             Service::Premiumize => {
                 let magnet = premiumize::magnet_for_hash(hash);
@@ -578,6 +581,7 @@ impl Client {
     /// Find a copy by hash in the account's list.
     pub async fn find_copy(&self, svc: Service, key: &Token, hash: &str) -> Result<Option<Copy>, DebridError> {
         match svc {
+            Service::DebridLink => Ok(None),
             Service::TorBox => {
                 const PAGE: u32 = 1000;
                 let mut offset = 0;
@@ -645,6 +649,10 @@ impl Client {
     /// every hash, and answer `None` here.
     pub async fn known_copy(&self, svc: Service, key: &Token, id: &str) -> Result<Option<Copy>, DebridError> {
         let found = match svc {
+            Service::DebridLink => {
+                let rows = debridlink::parse_list(&self.call(&debridlink::list(key.expose())).await?)?;
+                rows.into_iter().find(|t| t.id == id).map(|t| Copy { id: t.id, ready: t.progress >= 100 && !t.files.is_empty(), name: t.name, size: t.files.iter().map(|f| f.size).sum() }).ok_or_else(|| DebridError::new(svc, DebridCode::Gone, None, None))
+            }
             Service::RealDebrid => self.rd_info(key, id).await.map(|t| {
                 let ready = realdebrid::phase_of(&t.status) == realdebrid::Phase::Ready;
                 Copy { id: t.id, ready, name: t.name, size: t.size }
@@ -713,6 +721,16 @@ impl Client {
             current()
         };
         match svc {
+            Service::DebridLink => {
+                if only_if_cached { return Ok(AddOutcome::NotCached); }
+                let magnet = match source {
+                    Source::Magnet(m) => m.clone(),
+                    Source::File { bytes, .. } => offcloud::magnet_for_torrent(hash, bytes)?,
+                };
+                let reply = self.call_if(&debridlink::add(key.expose(), &magnet), &reserve).await?;
+                let id = debridlink::parse_added(&reply)?;
+                Ok(AddOutcome::Added(Copy { id, ready: false, name: String::new(), size: 0 }))
+            }
             Service::TorBox => {
                 let src = match source {
                     Source::Magnet(m) => torbox::AddSource::Magnet(m),
@@ -828,6 +846,19 @@ impl Client {
     pub async fn status(&self, svc: Service, key: &Token, id: &str) -> Result<Status, DebridError> {
         let bad_id = || DebridError::new(svc, DebridCode::Gone, None, None);
         match svc {
+            Service::DebridLink => {
+                let rows = debridlink::parse_list(&self.call(&debridlink::list(key.expose())).await?)?;
+                let t = rows.into_iter().find(|t| t.id == id).ok_or_else(bad_id)?;
+                let size = t.files.iter().map(|f| f.size).sum();
+                if t.progress >= 100 && !t.files.is_empty() {
+                    let files = debridlink::service_files(&t.files);
+                    Ok(Status::Ready { files, name: t.name, size, held_back: 0 })
+                } else if t.progress >= 100 {
+                    Ok(Status::Working { progress: Some(100.0), no_peers: false, name: t.name, size })
+                } else {
+                    Ok(Status::Working { progress: Some(t.progress as f64), no_peers: false, name: t.name, size })
+                }
+            }
             Service::TorBox => {
                 let n: i64 = id.parse().map_err(|_| bad_id())?;
                 let t = torbox::parse_torrent_one(&self.call(&torbox::my_list_one(key.expose(), n)).await?)?;
@@ -973,6 +1004,12 @@ impl Client {
 
     pub async fn link(&self, svc: Service, key: &Token, copy_id: &str, file: &ServiceFile) -> Result<Link, DebridError> {
         match svc {
+            Service::DebridLink => {
+                let rows = debridlink::parse_list(&self.call(&debridlink::list(key.expose())).await?)?;
+                let t = rows.into_iter().find(|t| t.id == copy_id).ok_or_else(|| DebridError::new(svc, DebridCode::Gone, None, None))?;
+                t.files.into_iter().find(|f| f.id == file.id || f.path == file.path)
+                    .map(|f| Link::Url(f.download_url)).ok_or_else(|| DebridError::new(svc, DebridCode::Gone, None, None))
+            }
             Service::TorBox => {
                 let (t, f): (i64, i64) = match (copy_id.parse(), file.id.parse()) {
                     (Ok(t), Ok(f)) => (t, f),
@@ -1034,6 +1071,10 @@ impl Client {
         current: &(dyn Fn() -> bool + Sync), allow_premiumize: impl FnOnce() -> bool,
     ) -> Result<(), DebridError> {
         let num = || copy_id.parse::<i64>().map_err(|_| DebridError::new(svc, DebridCode::Gone, None, None));
+        if svc == Service::DebridLink {
+            // Deliberately retain the Debrid-Link seedbox copy. Maglev DL must never delete cloud torrents.
+            return Ok(());
+        }
         let r = match svc {
             Service::TorBox => {
                 let n = num()?;
