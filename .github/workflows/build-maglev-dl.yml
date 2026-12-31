@@ -3,6 +3,8 @@ name: Build Maglev DL APK
 on:
   push:
     branches: [feature/debridlink-provider]
+  pull_request:
+    branches: [dl-ci-base]
   workflow_dispatch:
 
 permissions:
