@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use super::errors::{DebridCode, DebridError};
 use super::http::{self, HttpReply, Limiter, RequestSpec};
 use super::tokens::{Token, Tokens};
-use super::{alldebrid, offcloud, premiumize, realdebrid, torbox, AccountInfo, Cached, Service, ServiceFile};
+use super::{alldebrid, debridlink, offcloud, premiumize, realdebrid, torbox, AccountInfo, Cached, Service, ServiceFile};
 
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
