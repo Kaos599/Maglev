@@ -10,6 +10,7 @@
 
 pub mod alldebrid;
 pub mod client;
+pub mod debridlink;
 pub mod errors;
 pub mod host;
 pub mod http;
