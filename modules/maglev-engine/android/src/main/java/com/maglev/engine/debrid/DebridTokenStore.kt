@@ -23,6 +23,7 @@ import javax.crypto.spec.GCMParameterSpec
  * Only TorBox has been tried on a real account; the app marks the others Experimental.
  */
 enum class DebridService(val wire: String, val label: String) {
+    DEBRIDLINK("debridlink", "Debrid-Link"),
     TORBOX("torbox", "TorBox"),
     ALLDEBRID("alldebrid", "AllDebrid"),
     REALDEBRID("realdebrid", "Real-Debrid"),
