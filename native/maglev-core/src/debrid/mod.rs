@@ -46,6 +46,7 @@ pub(crate) fn note_unknown_status(service: Service, word: &str) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Service {
+    DebridLink,
     TorBox,
     AllDebrid,
     RealDebrid,
@@ -59,6 +60,7 @@ impl Service {
 
     pub fn as_str(&self) -> &'static str {
         match self {
+            Service::DebridLink => "debridlink",
             Service::TorBox => "torbox",
             Service::AllDebrid => "alldebrid",
             Service::RealDebrid => "realdebrid",
@@ -70,6 +72,7 @@ impl Service {
     /// The name people see in messages.
     pub fn display(&self) -> &'static str {
         match self {
+            Service::DebridLink => "Debrid-Link",
             Service::TorBox => "TorBox",
             Service::AllDebrid => "AllDebrid",
             Service::RealDebrid => "Real-Debrid",
