@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 41 Settings screens and 281 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 41 Settings screens and 282 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 281 options across 41 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 282 options across 41 screens.
 
 ## About
 
@@ -359,6 +359,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | File search | Add sources | Search a web page for direct file links. |
 | Website shortcut | Add sources | Open a website search in the browser when you select the shortcut. |
 | Import JSON | Add sources | Review a JSON file of web sources before saving. Imported sources start off. |
+| Search provider picker | Search options | Show the provider menu beside the search box. Turn it off to search files and torrents only. Default: On. |
 | Search options | General | Show or hide settings for adult sources, warnings, search and result names. |
 | Connect Jackett or Prowlarr | Add sources | Adds a Jackett or Prowlarr server you already run as a Torznab source, so you can search the trackers it supports, private ones included. |
 

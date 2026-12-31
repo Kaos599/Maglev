@@ -1179,6 +1179,8 @@ Use Maglev's built-in Android browser to open pages, detect videos, audio, and d
 
 Maglev's **Browser** tab is a browser built around downloading: it blocks ads and trackers by default and watches pages for videos, streams and files you can save.
 
+To find a browser option, open **⋮ → Browser settings** and type in **Search browser settings**. Try “private tabs” or “toolbar shortcut”. Results include browser options and saved password settings. Use the main **Settings** tab to search the whole app.
+
 ## Open and move around
 
 Type an address or search words in the bar, or tap it to pick a bookmarked or recent page. It tries HTTPS first and falls back to HTTP only when the site does not answer.
@@ -1793,6 +1795,8 @@ Pick YouTube or SoundCloud, search files and torrents, or connect Jackett or Pro
 **Quick answer:** Type a title in the **Search** tab. Maglev searches the enabled sources that match your filters.
 
 ## Choose where to search
+
+The **Search provider picker** is on by default. To keep a plain search box for files and torrents, turn it off in **Settings → Search sources → Options**. Turning it off cancels a media search and keeps the words you typed. Submit them again to search your file and torrent sources.
 
 Tap **All** on the left of the search box to choose a destination before typing. **Files and torrents** uses the sources you enabled in **Settings → Search sources**. Choose **YouTube** or **SoundCloud** to search one service, or **All media** to send your search to both. Changing the destination keeps your words in the box.
 
@@ -3030,9 +3034,9 @@ One row lists the ways to support the app. Maglev is free and has no ads.
 
 URL: https://harshdayal.dev/maglev/docs/settings
 
-Complete index of all 41 Settings screens and 281 options in Maglev for Android, with plain-English explanations and defaults.
+Complete index of all 41 Settings screens and 282 options in Maglev for Android, with plain-English explanations and defaults.
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 281 options across 41 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 282 options across 41 screens.
 
 ## About
 
@@ -3389,6 +3393,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | File search | Add sources | Search a web page for direct file links. |
 | Website shortcut | Add sources | Open a website search in the browser when you select the shortcut. |
 | Import JSON | Add sources | Review a JSON file of web sources before saving. Imported sources start off. |
+| Search provider picker | Search options | Show the provider menu beside the search box. Turn it off to search files and torrents only. Default: On. |
 | Search options | General | Show or hide settings for adult sources, warnings, search and result names. |
 | Connect Jackett or Prowlarr | Add sources | Adds a Jackett or Prowlarr server you already run as a Torznab source, so you can search the trackers it supports, private ones included. |
 

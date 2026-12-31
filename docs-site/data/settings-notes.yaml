@@ -626,6 +626,9 @@ search-add-website:
   summary: Open a website search in the browser when you select the shortcut.
 search-add-import:
   summary: Review a JSON file of web sources before saving. Imported sources start off.
+search-provider-picker:
+  summary: Show the provider menu beside the search box. Turn it off to search files and torrents only.
+  default: "On"
 search-options:
   summary: Show or hide settings for adult sources, warnings, search and result names.
 search-web:

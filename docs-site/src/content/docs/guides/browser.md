@@ -15,6 +15,8 @@ sidebar:
 
 Maglev's **Browser** tab is a browser built around downloading: it blocks ads and trackers by default and watches pages for videos, streams and files you can save.
 
+To find a browser option, open **⋮ → Browser settings** and type in **Search browser settings**. Try “private tabs” or “toolbar shortcut”. Results include browser options and saved password settings. Use the main **Settings** tab to search the whole app.
+
 ## Open and move around
 
 Type an address or search words in the bar, or tap it to pick a bookmarked or recent page. It tries HTTPS first and falls back to HTTP only when the site does not answer.

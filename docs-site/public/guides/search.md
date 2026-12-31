@@ -6,6 +6,8 @@ _Pick YouTube or SoundCloud, search files and torrents, or connect Jackett or Pr
 
 ## Choose where to search
 
+The **Search provider picker** is on by default. To keep a plain search box for files and torrents, turn it off in **Settings → Search sources → Options**. Turning it off cancels a media search and keeps the words you typed. Submit them again to search your file and torrent sources.
+
 Tap **All** on the left of the search box to choose a destination before typing. **Files and torrents** uses the sources you enabled in **Settings → Search sources**. Choose **YouTube** or **SoundCloud** to search one service, or **All media** to send your search to both. Changing the destination keeps your words in the box.
 
 For media, tap the arrow to search. Each service returns up to ten results at first. Tap **Load more** below the last result for up to twenty more from each service. Tap a result to see its artwork and details. The download arrow opens the available formats. Choose a quality before starting the download.
