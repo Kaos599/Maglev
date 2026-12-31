@@ -1086,6 +1086,7 @@ impl Client {
             }
             Service::RealDebrid => self.rd_if(key, |b| realdebrid::delete(b, copy_id), realdebrid::parse_ok, current).await,
             Service::Offcloud => self.oc_call_if(offcloud::remove(key.expose(), copy_id), key, current).await.and_then(|r| offcloud::parse_ok(&r)),
+            Service::DebridLink => Ok(()),
             Service::Premiumize => {
                 // The mutable account label may come from a later sign-in. Only the create
                 // receipt and a fresh account/info answer for this exact key authorize removal.
