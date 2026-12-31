@@ -886,17 +886,6 @@ impl Downloads {
         }).unwrap_or(Ok(()))
     }
 
-    /// Whether the copy to the picked folder still has room when a whole answer gives the file a new size.
-    fn copy_refuses(&self, id: &str, row: &DlRecord, size: Option<u64>) -> bool {
-        let folder = Path::new(&row.folder);
-        if size.is_none() || size == row.size || (row.delivery_tree.is_none() && self.target_bytes(folder).is_none()) {
-            return false;
-        }
-        let target = self.download_target(row.delivery_tree.as_deref());
-        let others = self.others_need(folder, Some(id), target.as_ref());
-        self.resume_bound(folder, size, row.held, others, false, target.as_ref()).held
-    }
-
     /// Publish zero before the kept prefix is overwritten: a crash after the part is sized must never turn zero-filled
     /// bytes into an apparently resumable range. Both offsets are staged outside the list lock, and published only for
     /// the task that checked the response. The list is saved between the sidecar and the resize, since a kept copy's
@@ -927,17 +916,30 @@ impl Downloads {
                 Some(Event::ValidatorChanged)
             } else if size.is_some_and(|s| too_big_for_card(s, card_fat(&folder))) {
                 Some(Event::FileTooLarge)
-            } else if !fits(Some(size.unwrap_or(len)), reusable, self.space_of(&folder).map(|s| s.free))
-                || self.copy_refuses(id, &row, size)
-            {
+            } else if self.writer_admission(
+                id, &folder, Some(size.unwrap_or_else(|| row.size.unwrap_or(0).max(len))), reusable, row.delivery_tree.as_deref(),
+            ).held {
                 Some(Event::Enospc)
             } else {
                 None
             };
-            if let Some(event) = rejection {
-                self.dispatch_if(id, None, None, |rec, live| {
-                    (live.side_epoch == ticket && owns_task(rec, live, owner)).then_some(event)
-                });
+            // Keep a newly learned length even on a storage pause so the next poll
+            // cannot immediately release it. Never change a stale task's successor.
+            let mut admitted = false;
+            self.dispatch_if(id, None, None, |rec, live| {
+                if live.side_epoch != ticket || !owns_task(rec, live, owner) {
+                    return None;
+                }
+                if matches!(rejection, None | Some(Event::Enospc)) && rec.size.is_none() {
+                    rec.size = size;
+                }
+                if size.is_none() && matches!(rejection, Some(Event::Enospc)) {
+                    live.restart_floor = Some(len);
+                }
+                admitted = rejection.is_none();
+                rejection
+            });
+            if !admitted {
                 return Ok(false);
             }
         }

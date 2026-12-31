@@ -157,3 +157,14 @@ Each step taps right as the tick acts, so try each a few times. The tick runs ev
 10. **A failed move.** Move a torrent to a folder that runs out of space part way (a nearly full SD card). The files go back, the torrent shows the error, and Resume starts it again from the old folder.
 11. **Kill during a move.** `adb shell am kill com.maglev` in the middle of a move, then open Maglev. The torrent is listed and not stuck on Moving. Files the copy had already moved show as missing files with a choice of what to do; nothing starts writing until you choose. Note what it shows.
 12. **Queue slot.** With one download allowed at a time and two torrents queued, move the one that is downloading. The next one may start during the move and go back to waiting when the move ends. Both finish.
+
+### Storage learned after the slot opens
+
+`LateAdmission.tla` checks the storage rule when a download already owns a slot.
+`Learn` corresponds to `restart_whole` in `transfer.rs` and `admit_stream` in
+`stream_run.rs`. The reserve, other writers and any copy destination leave a
+budget for this transfer. A storage pause must keep the original checkpoint.
+`Poll` corresponds to `govern.rs` using `Inner::write_budget` in `dispatch.rs`.
+For a chunked answer, the minimum required for its first write stays in memory
+until the next attempt, separate from the unknown total length. Dropping this
+minimum lets the same free-space reading restart a transfer it just refused.

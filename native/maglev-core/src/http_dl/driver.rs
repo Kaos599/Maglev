@@ -117,7 +117,7 @@ const NO_RESUME_NOTICE: &str = "This server can't resume. Starting over.";
 /// Governance tag Kotlin sends while the phone has no validated network. It pauses URL downloads only.
 const OFFLINE_TAG: &str = "offline";
 /// The text `attempt.error` carries out of the redirect policy; `is_local_redirect` looks for it.
-const LOCAL_REDIRECT_MSG: &str = "redirect to a device on the local network";
+pub(super) const LOCAL_REDIRECT_MSG: &str = "redirect to a device on the local network";
 const BLOCKED_MSG: &str = "Blocked by your Wi-Fi-only or VPN setting.";
 const AUTH_AGAIN_COPY: &str = "Sign in again: paste the link again.";
 const REFUSED_COPY: &str = "The site refused this link. Open its page again, then retry.";
@@ -248,6 +248,8 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
 /// Runtime only: credentials, request headers, the task and the speed meter.
 #[derive(Default)]
 struct Live {
+    /// Minimum storage to retry a rejected chunked restart. Never a file length or a resume offset.
+    restart_floor: Option<u64>,
     /// Single-use handoff to the immediately following stream transfer. Never persisted or kept while queued.
     probed_stream: Option<(Instant, String, StreamSpec, super::stream::Resolved)>,
     /// A failed write must not let the next manual action skip saving a revoked restore receipt.
@@ -1983,7 +1985,7 @@ pub(super) fn build_client(proxy: Option<&str>, scope: LanScope) -> Result<Clien
 /// HTTPS negotiates the first request and tries HTTP/1.1 on refusal (see `http_dl::client`).
 pub(super) fn build_client_with(proxy: Option<&str>, scope: LanScope, loopback_direct: bool) -> Result<Client, String> {
     let proxy = proxy.map(str::to_string);
-    Client::build(move |proto| build_one(proxy.as_deref(), scope.clone(), loopback_direct, proto))
+    Client::scoped(scope.clone(), move |proto| build_one(proxy.as_deref(), scope.clone(), loopback_direct, proto))
 }
 
 /// One protocol's client: `Proto::H1` speaks only HTTP/1.1; `Proto::H2` offers `h2` and `http/1.1` (ALPN) and lets

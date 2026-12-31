@@ -359,7 +359,7 @@ object StreamLinkRefresh {
                 (EngineHost.pageProxy() == null && OwnNetwork.isOwn(host, resolve = true))
             require(own || !hopOwn)
             own = hopOwn
-            val conn = EngineHost.openPage(u)
+            val conn = EngineHost.openPage(u, allowOwn = hopOwn)
             try {
                 conn.connectTimeout = CONNECT_MS
                 conn.readTimeout = readMs

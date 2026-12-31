@@ -2758,11 +2758,11 @@ object EngineHost {
         return address
     }
 
-    internal fun openPage(url: java.net.URL): java.net.HttpURLConnection {
+    internal fun openPage(url: java.net.URL, allowOwn: Boolean = false): java.net.HttpURLConnection {
         val (socks, error) = TorrentFetcher.socksFrom(pageProxy())
         // This helper cannot safely install a process-wide Authenticator for concurrent page reads.
         if (error != null || socks?.login != null) throw java.io.IOException("Proxy unavailable")
-        return (if (socks == null) url.openConnection() else url.openConnection(socks.proxy)) as java.net.HttpURLConnection
+        return OwnNetwork.connection(url, socks?.proxy, allowOwn)
     }
 
     private fun isLocalUri(source: String): Boolean =
@@ -5018,7 +5018,7 @@ object EngineHost {
                     // were already left out by FeedWorker; a name is looked up only with no proxy to reach past.
                     // A match whose feed was removed since has nothing to compare with and is added as before.
                     if (feedUrl != null && direct && !OwnNetwork.isOwnLink(p.source, false) && OwnNetwork.isOwnLink(p.source, true) &&
-                        !OwnNetwork.isOwnLink(feedUrl, true)
+                        !OwnNetwork.isOwnLink(feedUrl, false)
                     ) {
                         Log.w(TAG, "feed match skipped: an outside feed pointed at the own network")
                         done.add(p)

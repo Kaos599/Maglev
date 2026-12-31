@@ -2,6 +2,17 @@
 
 use super::*;
 
+impl Inner {
+    /// A chunked restart discards the old prefix. Until the writer gets another
+    /// turn, reserve at least its refused first chunk without changing file facts.
+    pub(super) fn write_budget(&self, row: &DlRecord) -> (Option<u64>, u64) {
+        match self.live.get(&row.id).and_then(|l| l.restart_floor) {
+            Some(bytes) => (Some(row.size.unwrap_or(0).max(bytes)), 0),
+            None => (row.size, row.held),
+        }
+    }
+}
+
 impl Downloads {
     // ---- state changes ------------------------------------------------------------------------------------------
 
@@ -43,15 +54,24 @@ impl Downloads {
     /// folder's volume, the one the guard reads too. While the guard's `storage_full` tag holds, the guard's release
     /// level counts instead, so the two agree. The caller holds `admission()` until it has written the outcome.
     pub(super) fn resume_admission(&self, id: &str) -> Admitted {
-        let Some((folder, size, held, binding)) = self.inner.lock().records.get(id).map(|r| {
-            (PathBuf::from(&r.folder), r.size, r.held, r.delivery_tree.clone())
-        }) else {
-            return Admitted::GO;
+        let (folder, size, held, binding) = {
+            let inner = self.inner.lock();
+            let Some(row) = inner.records.get(id) else { return Admitted::GO };
+            let (size, held) = inner.write_budget(row);
+            (PathBuf::from(&row.folder), size, held, row.delivery_tree.clone())
         };
+        self.writer_admission(id, &folder, size, held, binding.as_deref())
+    }
+
+    /// Also used before restarting over an existing file. Only bytes the writer
+    /// will reuse count against the local need, never against the published copy.
+    pub(super) fn writer_admission(
+        &self, id: &str, folder: &Path, size: Option<u64>, held: u64, binding: Option<&str>,
+    ) -> Admitted {
         let guard = self.blocked.lock().iter().any(|t| t == crate::scheduler::TAG_STORAGE_FULL);
-        let target = self.download_target(binding.as_deref());
-        let others = self.others_need(&folder, Some(id), target.as_ref());
-        self.resume_bound(&folder, size, held, others, guard, target.as_ref())
+        let target = self.download_target(binding);
+        let others = self.others_need(folder, Some(id), target.as_ref());
+        self.resume_bound(folder, size, held, others, guard, target.as_ref())
     }
 
     /// The resume admission's lock (see the `admission` field). Never taken while holding the download list's lock.
@@ -255,7 +275,8 @@ impl Downloads {
         let need = |r: &DlRecord| {
             let folder = PathBuf::from(&r.folder);
             let pinned = self.download_target(r.delivery_tree.as_deref());
-            let size = r.size.unwrap_or(0);
+            let (size, held) = inner.write_budget(r);
+            let size = size.unwrap_or(0);
             // Keep charging a legacy staged file to its delivery drive even when the default writes directly.
             let pending_drive = match pinned {
                 Some((drive, _)) => Some(drive),
@@ -266,7 +287,7 @@ impl Downloads {
             Writer {
                 pending_drive,
                 folder,
-                remaining: size.saturating_sub(r.held),
+                remaining: size.saturating_sub(held),
                 total,
             }
         };
@@ -619,6 +640,9 @@ impl Downloads {
         account_leave(rec, live, before, self.metered.load(Ordering::Relaxed));
 
         self.set_record_state(rec, next, tag);
+        if !matches!(next, State::Paused(_) | State::Queued) {
+            live.restart_floor = None;
+        }
         if next == State::Finished {
             rec.allowed_anyway = false;
         }

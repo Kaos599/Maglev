@@ -73,9 +73,8 @@ class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             fetch(feed.url)?.let(::parse)
         }) { feed, items ->
             val observation = try {
-                // Resolve the feed host outside the store lock. Only literal item hosts are
-                // checked here so DNS for a download cannot reach past the user's proxy.
-                val ownFeed = items != null && !poll.isFirstRead(feed) && OwnNetwork.isOwnLink(feed.url, true)
+                // A public feed cannot grant itself local access by changing its DNS answer.
+                val ownFeed = items != null && !poll.isFirstRead(feed) && OwnNetwork.isOwnLink(feed.url, false)
                 poll.observe(feed, items) { ownFeed || !OwnNetwork.isOwnLink(it, false) }
             } catch (e: CancellationException) {
                 throw e
