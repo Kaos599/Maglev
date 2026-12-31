@@ -54,11 +54,13 @@ pub struct Account {
 }
 pub fn parse_account(reply: &Value) -> Result<Account, String> {
     let v = value(reply)?;
-    let account_id = v.get("id").or_else(|| v.get("username")).or_else(|| v.get("email"))
-        .and_then(Value::as_str).or_else(|| v.get("id").and_then(Value::as_i64).map(|_| ""))
-        .map(str::to_owned)
-        .or_else(|| v.get("id").and_then(Value::as_i64).map(|n| n.to_string()))
-        .ok_or_else(|| "Debrid-Link account response had no account identifier".to_owned())?;
+    let account_id = match v.get("id") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => v.get("username").or_else(|| v.get("email")).and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| "Debrid-Link account response had no account identifier".to_owned())?,
+    };
     let name = v.get("username").or_else(|| v.get("email")).and_then(Value::as_str)
         .unwrap_or(&account_id).to_owned();
     let account_type = v.get("accountType").and_then(Value::as_i64).unwrap_or(-1);
