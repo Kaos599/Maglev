@@ -688,9 +688,8 @@ object EngineHost {
      * What sign-in for video sites needs at every start (specs/video-sites-cookies):
      * - `SignInFiles.sweep` deletes every cookies file of an earlier run and every file in `run/` no live record owns;
      * - `SignInGrants.sweep` keeps admitted live grants, parks completed ones, and drops orphan grants;
-     * - once the main thread is idle (`WebViewSupport.warmWhenIdle`): `CookieManager` is created once, so a headless read on
-     *   a worker thread rarely needs the main thread to start WebView (`WebViewSupport.probe`, which also records whether this
-     *   phone has a working WebView at all); only when that worked are the private profiles of earlier sessions deleted;
+     * - the idle WebView check loads the provider when earlier private profiles may need deleting.
+     *   A worker asking for cookies can also trigger the first load on the main thread.
      * - on a phone without profiles, a marker left set by a private session that never cleaned up runs the full cookie cleanup now.
      * Each step is its own try: one failing never keeps the engine from starting.
      */
@@ -710,7 +709,7 @@ object EngineHost {
             Log.w(TAG, "link share sweep skipped: ${t.javaClass.simpleName}")
         }
         // Not on the startup path: the probe and the profile sweep run once when the main thread is idle.
-        com.maglev.engine.browser.WebViewSupport.warmWhenIdle()
+        com.maglev.engine.browser.WebViewSupport.warmWhenIdle(c)
         try {
             com.maglev.engine.videosites.signin.PrivateMarker.runCleanup(c)
         } catch (t: Throwable) {

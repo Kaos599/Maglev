@@ -125,7 +125,7 @@ object FilterStore {
     private val lock = java.lang.Object()
     private var app: Context? = null
     private var started = false
-    /** The first engine's load or compile has been started (see [warmAtStart]). */
+    /** The first engine's load or compile has been started (see [prepare]). */
     private var loadStarted = false
     private var epoch = 0L
     private var active: Gen? = null
@@ -216,13 +216,8 @@ object FilterStore {
         if (blocking) quickFixesSoon()
     }
 
-    /**
-     * What the app's start and its status calls use: reads the switches, and starts the engine as [warm] does except on
-     * a phone with no working WebView (there is no browser to block for) or with little memory
-     * (`WebViewSupport.lowMemory`). There the engine, with every list it holds, comes into memory only when the browser
-     * first opens ([warm] from the browser view and [awaitPage]), not at every start.
-     */
-    fun warmAtStart(context: Context) {
+    /** Settings shows live rule counts. On low-memory phones leave the engine for the browser or a manual update. */
+    fun warmForSettings(context: Context) {
         val c = context.applicationContext
         val load = com.maglev.engine.browser.WebViewSupport.available(c) && !com.maglev.engine.browser.WebViewSupport.lowMemory(c)
         prepare(context, load, deferred = true)
@@ -544,7 +539,8 @@ object FilterStore {
         catalogLists: Map<String, Pair<String, String>> = emptyMap(),
         quietIds: Collection<String> = emptyList(),
     ) {
-        warmAtStart(context)
+        // JS sends the switches at every launch, including a session spent entirely in Downloads.
+        prepare(context, load = false, deferred = false)
         synchronized(lock) {
             custom = customLists.filter { (_, u) -> u.startsWith("https://", ignoreCase = true) }
             // Only an entry that FilterCatalog accepts (its id of the catalog's shape, https, a known format) counts.
@@ -1923,8 +1919,7 @@ object FilterStore {
             "reverted" to reverted,
             "revertCount" to revertCount,
             "lastUpdate" to lastUpdate,
-            // No engine was started: on a phone without a working WebView or with little memory it loads when the
-            // browser first opens (warmAtStart).
+            // The switches are known but the browser, Settings and updates have yet to request the engine.
             "loadsWithBrowser" to (a == null && started && !loadStarted),
         )
     }

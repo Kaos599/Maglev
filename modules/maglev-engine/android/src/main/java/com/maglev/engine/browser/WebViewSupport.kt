@@ -16,6 +16,7 @@ import android.webkit.WebView
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Whether this phone has a WebView Maglev can use, and safe ways to reach the WebView's cookie jar and user agent.
@@ -59,21 +60,22 @@ object WebViewSupport {
 
     private val warmScheduled = AtomicBoolean(false)
 
-    /** Told the settled answer once [warmWhenIdle] has probed (the module sends it to JS as `onWebViewChanged`). */
+    /** Told the availability answer once [warmWhenIdle] has checked (the module sends it to JS as `onWebViewChanged`). */
     @Volatile var settledListener: ((Boolean) -> Unit)? = null
 
     private val afterWarm = ArrayList<(Boolean) -> Unit>()
     private var warmDone: Boolean? = null
 
     /**
-     * Runs [block] on the main thread with the probe's answer once [warmWhenIdle] has settled it (at once, posted, when it
-     * already has). For work that needs a working WebView but must not be what loads it at start.
+     * Runs [block] on the main thread with a real load result after the idle check. PR inspection needs
+     * the provider loaded even when a release build could leave it cold.
      */
     fun whenWarm(block: (Boolean) -> Unit) {
+        val notify: (Boolean) -> Unit = { ok -> block(ok && probe()) }
         val now = synchronized(afterWarm) {
-            warmDone ?: run { afterWarm.add(block); null }
+            warmDone ?: run { afterWarm.add(notify); null }
         }
-        if (now != null) Handler(Looper.getMainLooper()).post { block(now) }
+        if (now != null) Handler(Looper.getMainLooper()).post { notify(now) }
     }
     private const val CHROME = "com.android.chrome"
     private const val WEBVIEW = "com.google.android.webview"
@@ -84,6 +86,31 @@ object WebViewSupport {
 
     /** True once a WebView class was seen broken for the life of this process (see the class comment). Never cleared. */
     @Volatile private var broken = false
+
+    private val pendingSweep = AtomicReference<Runnable?>(null)
+
+    /** The first working cookie jar may be made by a worker after a provider is enabled. */
+    private fun recordLoaded() {
+        known = true
+        finishPendingSweep()
+    }
+
+    /** Either the load or the idle callback may arrive first. Only one claims the cleanup. */
+    private fun finishPendingSweep() {
+        if (pendingSweep.get() == null || !loadedNow()) return
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Handler(Looper.getMainLooper()).post { finishPendingSweep() }
+            return
+        }
+        // A view may have failed while the main thread was busy. Keep cleanup pending until the next load.
+        val sweep = pendingSweep.getAndSet(null) ?: return
+        try {
+            sweep.run()
+        } catch (t: Throwable) {
+            noteBroken(t)
+            Log.w(TAG, "private profile cleanup skipped: ${t.javaClass.simpleName}")
+        }
+    }
 
     /** True when the WebView already loaded in this process. Asks nothing. */
     fun loadedNow(): Boolean = known == true && !broken
@@ -225,21 +252,28 @@ object WebViewSupport {
     fun usable(): Boolean = !broken && (known ?: hasProvider())
 
     /**
-     * Settles the WebView answer once, when the main thread is idle a moment after start, instead of in the first
-     * frames: loading the WebView provider can block the main thread for hundreds of milliseconds on a slow or full
-     * phone. Then, only when it loaded, deletes the private profiles of earlier processes ([PrivateProfiles.sweep]).
-     * Safe to call from anywhere, any number of times: only the first call schedules. Anything that needs the answer
-     * sooner asks [probe], [loaded], [available] or [cookieManager], which settle it on demand and are kept by [known],
-     * so this run then finds nothing left to do.
+     * Checks availability once when the main thread is idle. Only load the provider if Android cannot name it
+     * without a probe or if a private profile may need cleanup. Other calls can load it on demand.
      */
-    fun warmWhenIdle() {
+    fun warmWhenIdle(context: Context?) {
         if (!warmScheduled.compareAndSet(false, true)) return
+        val app = context?.applicationContext
         Handler(Looper.getMainLooper()).postDelayed({
             Looper.myQueue().addIdleHandler {
                 var ok = false
                 try {
-                    ok = probe()
-                    if (ok) PrivateProfiles.sweep()
+                    if (known == null && !unprobedLegacy() && PrivateProfiles.confirmedEmpty(app)) {
+                        // Android names the provider without loading Chromium. Keep known unset until first use.
+                        ok = usable()
+                    } else {
+                        ok = probe()
+                        if (ok) PrivateProfiles.sweep(app)
+                        else {
+                            pendingSweep.set(Runnable { PrivateProfiles.sweep(app) })
+                            finishPendingSweep()
+                        }
+                        ok = loadedNow()
+                    }
                 } catch (t: Throwable) {
                     noteBroken(t)
                     Log.w(TAG, "webview warm-up skipped: ${t.javaClass.simpleName}")
@@ -265,9 +299,9 @@ object WebViewSupport {
         val t0 = android.os.SystemClock.elapsedRealtime()
         return try {
             CookieManager.getInstance()
-            known = true
+            recordLoaded()
             Log.i("MaglevStartup", "WebView probe took ${android.os.SystemClock.elapsedRealtime() - t0} ms")
-            true
+            loadedNow()
         } catch (t: Throwable) {
             Log.w(TAG, "WebView didn't load: ${t.javaClass.simpleName}")
             noteBroken(t)
@@ -289,8 +323,8 @@ object WebViewSupport {
         if (!hasProvider()) return false
         return try {
             CookieManager.getInstance()
-            known = true
-            true
+            recordLoaded()
+            loadedNow()
         } catch (t: Throwable) {
             Log.w(TAG, "WebView still doesn't load: ${t.javaClass.simpleName}")
             noteBroken(t)
@@ -368,7 +402,7 @@ object WebViewSupport {
         }
         if (known == false || (known == null && !hasProvider())) return null
         return try {
-            CookieManager.getInstance().also { known = true }
+            CookieManager.getInstance().also { recordLoaded() }.takeIf { loadedNow() }
         } catch (t: Throwable) {
             // Like [probe]: any throw here is the provider failing to load.
             noteBroken(t)
@@ -396,10 +430,8 @@ object WebViewSupport {
     }
 
     /**
-     * True on a phone where loading the browser's filter engine at every start costs too much memory: Android calls it
-     * a low-RAM device, or it has under 2.25 GB: a 2 GB phone. Phones sold as 3 GB report about 2.7 to 2.9 GB and load
-     * it at start. There the engine loads when the browser first opens, and video streams hold less in memory
-     * (`nativeSetLowMemory`).
+     * Android calls this a low-RAM device or it has under 2.25 GB. On these phones Settings and automatic updates
+     * leave the filters for the browser to load, and video streams hold less in memory (`nativeSetLowMemory`).
      */
     fun lowMemory(c: Context): Boolean = try {
         val am = c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager

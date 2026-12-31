@@ -964,6 +964,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 privateSession = null
             }
         } else if (PrivateProfiles.supportedAfterBuild()) {
+            if (!PrivateProfiles.invalidateEmpty(context)) {
+                privateRefused = true
+                return
+            }
             val name = PrivateProfiles.viewOpened()
             try {
                 WebViewCompat.setProfile(w, name)
