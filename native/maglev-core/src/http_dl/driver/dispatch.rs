@@ -428,7 +428,22 @@ impl Downloads {
         live.opening = !probe;
         let (me, id, turn) = (self.clone(), id.to_string(), live.turn.clone());
         let jh = self.handle.spawn(async move {
-            let held = turn.lock().await;
+            // A previous split can leave a Retry-After on this network. A pause can
+            // cancel this wait too, so keep the deadline in Live and release the turn while asleep.
+            let held = loop {
+                let held = turn.lock().await;
+                let wait = me.update(&id, |rec, live| {
+                    let (source, deadline) = live.split_deadline.as_ref()?;
+                    if !deadline.pending() {
+                        live.split_deadline = None;
+                        return None;
+                    }
+                    (*source == target_key(&rec.url)).then(|| deadline.clone())
+                });
+                let Some(Some(deadline)) = wait else { break held };
+                drop(held);
+                deadline.wait().await;
+            };
             // The transfer reads its offset from the sidecar, so a stop that isn't in it yet goes there first. The run
             // before this one may have opened its part after `opening` was set above, and said so. It has ended now, and
             // this one has opened nothing yet.
