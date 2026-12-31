@@ -1122,7 +1122,7 @@ export interface DownloadSnapshot {
 // ---------------------------------------------------------------------------
 
 /** All five are labelled Experimental in the app, and each needs a paid plan with that service. */
-export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud' | 'premiumize';
+export type DebridService = 'debridlink' | 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud' | 'premiumize';
 
 /**
  * `sign_in`: the service refused the saved key, so the account needs "Sign in again". `checking`: an older version saved
