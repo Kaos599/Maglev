@@ -3776,6 +3776,7 @@ mod tests {
                     j.retained_copies = vec![super::super::machine::RetainedCopy { account_id: Some("303".into()), service_id: Some("42".into()), spent: false }];
                 });
                 let endpoint = match svc {
+                    Service::DebridLink => unreachable!("Debrid-Link seedbox copies are retained"),
                     Service::TorBox => "torbox.controltorrent",
                     Service::AllDebrid => "alldebrid.magnet_delete",
                     Service::Offcloud => "offcloud.remove",
