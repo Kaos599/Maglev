@@ -1,0 +1,101 @@
+name: Build Maglev DL APK
+
+on:
+  push:
+    branches: [feature/debridlink-provider]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-android:
+    name: Build Android Rust library
+    uses: ./.github/workflows/_rust-android.yml
+    with:
+      abis: arm64-v8a
+      cache-so: false
+      save-cache: false
+
+  apk:
+    name: Build separate Maglev DL APK
+    needs: rust-android
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      MAGLEV_ABIS: arm64-v8a
+      MAGLEV_APP_VARIANT: dl
+      MAGLEV_DEBUG_LEVEL: off
+      MAGLEV_KEYSTORE_PATH: ${{ github.workspace }}/android-test-key/maglev-test.jks
+      MAGLEV_KEYSTORE_PASSWORD: maglev-test
+      MAGLEV_KEY_ALIAS: maglev-test
+      MAGLEV_KEY_PASSWORD: maglev-test
+      GRADLE_OPTS: "-Xmx4g -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false"
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Accept Android SDK licenses and install NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses 2>/dev/null || true
+          (set +o pipefail; yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.1.12297006")
+
+      - name: Download native Rust library
+        uses: actions/download-artifact@v8
+        with:
+          pattern: jniLibs-*
+          merge-multiple: true
+          path: modules/maglev-engine/android/src/main/jniLibs
+
+      - name: Verify native library
+        run: test -s modules/maglev-engine/android/src/main/jniLibs/arm64-v8a/libmaglev_core.so
+
+      - name: Install JavaScript dependencies and generate app resources
+        run: |
+          npm ci --legacy-peer-deps
+          node scripts/build-filter-lists.js
+          node scripts/build-filter-resources.js
+
+      - name: Generate Android project
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Build Maglev DL
+        run: |
+          cd android
+          chmod +x gradlew
+          bash ../scripts/ci/gradle-retry.sh assembleRelease --stacktrace
+
+      - name: Verify package name and APK signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          TEST_CERT=$(keytool -exportcert -keystore "$MAGLEV_KEYSTORE_PATH" -storepass "$MAGLEV_KEYSTORE_PASSWORD" -alias "$MAGLEV_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            CERTS=$("$APKSIGNER" verify --print-certs "$apk")
+            GOT=$(echo "$CERTS" | sed -n 's/^.*certificate SHA-256 digest: //p' | sort -u | paste -sd' ' -)
+            PKG=$("$AAPT2" dump packagename "$apk")
+            echo "$(basename "$apk"): $PKG"
+            [ "$PKG" = "com.maglev.dl" ] || { echo "::error::Expected com.maglev.dl, got $PKG"; exit 1; }
+            [ "$GOT" = "$TEST_CERT" ] || { echo "::error::APK is not signed with the repository test key"; exit 1; }
+          done
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: Maglev-DL-Android-arm64
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
