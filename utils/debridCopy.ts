@@ -21,6 +21,7 @@ export interface DebridErrorCopy {
 }
 
 export const DEBRID_NAMES: Record<DebridService, string> = {
+  debridlink: 'Debrid-Link',
   torbox: 'TorBox',
   alldebrid: 'AllDebrid',
   realdebrid: 'Real-Debrid',
