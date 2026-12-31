@@ -641,3 +641,8 @@ The loops in `src/peer_connection.rs` charge each incoming message and outgoing 
 This keeps buffered reads cooperative without an unconditional yield on every message.
 The writer combines up to 16 immediately available block requests in one write. It stops
 at the first other command and handles it next. Upload checks and keepalive deadlines are unchanged.
+
+## IPv6 proxy addresses
+
+In `src/stream_connect.rs`, parse SOCKS5 and SOCKS5H URL hosts before handing them to the socket resolver.
+An IPv6 literal retains brackets in a URL and loses them in the separate host and port tuple.

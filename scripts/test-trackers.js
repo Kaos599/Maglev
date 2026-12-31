@@ -115,6 +115,15 @@ async function main() {
   check('one invalid address rejects the entire import', !t.parseTrackerImport('udp://ok.example:1234/a\n<html>failed'));
   check('oversized imports are refused', !t.parseTrackerImport('#'.repeat(524289) + '\nhttps://example.com/a'));
   const magnets = await import('../utils/search/magnet.ts');
+  const nativeDir = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+  const files = require('node:fs');
+  const cold = files.existsSync(nativeDir + 'TrackerDefaults.kt') ? files.readFileSync(nativeDir + 'TrackerDefaults.kt', 'utf8') : '';
+  check('Quick Share uses the same startup defaults as the settings screen before the first save',
+    JSON.stringify([...cold.matchAll(/"(udp:\/\/[^"]+)"/g)].map(match => match[1])) === JSON.stringify(magnets.DEFAULT_TRACKERS)
+    && files.readFileSync(nativeDir + 'EngineHost.kt', 'utf8').includes('TrackerDefaults.forAdd('));
+  const screen = files.readFileSync('app/settings/default-trackers.tsx', 'utf8');
+  check('tracker errors offer an actionable alert and tracker inputs use the address font',
+    /<Banner tone="danger"/.test(screen) && screen.includes('onAction=') && (screen.match(/<InputSheet inputKind=/g) || []).length === 2);
   check('a supplied tracker stays on the magnet',
     magnets.buildMagnet('a'.repeat(40), 'File', ['https://example.com/a']).split('&tr=').length === 2);
   const pasted = t.checkTrackerText('udp://a.example.com:1337/announce\r\n\r\nhttp://b.example.com/announce\n');

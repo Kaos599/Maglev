@@ -452,6 +452,14 @@ export const empty = {
  */
 /** Torrent page, Trackers tab: the count beside Add tracker, over the list. */
 export const trackerListCopy = {
+  sources: 'Tracker sources',
+  retry: 'Retry',
+  edit: 'Edit address',
+  scheduleFailed: 'List saved. Check background permissions to schedule updates.',
+  saveFailed: 'Couldn’t save your trackers. Check available storage and try again.',
+  refreshFailed: 'Couldn’t update. Your previous list is still in use.',
+  importFailed: 'Couldn’t import the list. Check the address and try again.',
+  invalidSource: 'Enter an HTTPS address.',
   count: (n: number) => (n === 1 ? '1 tracker' : `${n} trackers`),
 } as const;
 
@@ -590,6 +598,10 @@ export const historyCopy = {
 } as const;
 
 export const proxyUnavailable = {
+  browser: 'Browser',
+  checking: 'Checking the browser connection…',
+  timedOut: 'Android is still applying your browser settings. If this continues, restart Maglev after your downloads finish.',
+  retry: 'Retry',
   title: 'Browser proxy unavailable',
   connection: 'Check that your SOCKS5 proxy is running and the address is correct.',
   login: 'Android WebView needs a SOCKS5 proxy without a login. No page was opened.',
