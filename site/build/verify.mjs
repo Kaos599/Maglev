@@ -186,6 +186,18 @@ const landingFaqCount = readJson(path.join(HERE, 'content.json')).faq.length + f
 function checkLanding(name, html, locale) {
   const source = readLocale(locale);
   const strings = source.strings || source;
+  const press = html.match(/<div class="press">([\s\S]*?)<\/div>/)?.[1] || '';
+  const badges = [...press.matchAll(/<a href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+  if (badges.length !== 2) fail(`${name}: expected two press links`);
+  for (const [link, publisher, caption] of [
+    ['https://www.youtube.com/watch?v=fGkEOOmwYto&t=607s', 'HowToMen', 'home.hero.topApps'],
+    ['https://www.androidpolice.com/maglev-downloader-open-source/', 'Android Police', 'home.hero.featured'],
+  ]) {
+    const badge = badges.find(([, href]) => decode(href) === link)?.[2];
+    if (!badge?.includes(publisher) || !badge.includes(strings[caption]) ||
+        !badge.includes('<time datetime="2026-12">'))
+      fail(`${name}: missing dated, localized ${publisher} coverage`);
+  }
   const faq = html.match(/<section id="faq"[^>]*>([\s\S]*?)<\/section>/)?.[1] || '';
   const more = decode(faq.match(/<details class="faq-more">\s*<summary><span class="q">([^<]+)<\/span>/)?.[1] || '');
   if (!more || more === strings['home.faq.title'] || more !== strings['home.faq.more'])
@@ -580,6 +592,11 @@ async function checkHeadlineCurrent(page, tag, expected) {
 }
 
 async function checkHeroProof(page, tag, strings, downloads) {
+  const press = page.locator('.hero .press a:visible');
+  if (await press.count() !== 2 || !await press.evaluateAll(links => links.every(link =>
+    link.offsetHeight >= 44 && link.offsetWidth >= 44 && link.scrollWidth <= link.clientWidth)))
+    fail(tag + ': press links must fit and be easy to tap');
+
   const facts = page.locator('.hero .facts');
   const labels = Array.from({ length: 4 }, (_, i) => strings[`home.hero.facts.${i}`]);
   if (await facts.getAttribute('aria-label') !== strings['home.hero.factsLabel'] ||

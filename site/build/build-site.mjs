@@ -624,6 +624,9 @@ function landingMain({ strings, content, cmp, home, lang = 'en-GB', compareHref 
   const formatCount = new Intl.NumberFormat(lang);
   const count = new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 0 });
   const date = humanIn(downloads.date, lang);
+  const month = new Intl.DateTimeFormat(lang, {
+    month: 'long', year: 'numeric', calendar: 'gregory', timeZone: 'UTC',
+  }).format(new Date('2026-12-01'));
   return `<main id="main">
 <section class="hero" aria-labelledby="hero-title">
   <div class="grid-bg" aria-hidden="true"></div>
@@ -650,6 +653,18 @@ function landingMain({ strings, content, cmp, home, lang = 'en-GB', compareHref 
         <summary>${esc(s('home.hero.downloads', { COUNT: count.format(downloads.total) }))}</summary>
         <p><a href="${REPO}/releases">${esc(s('home.hero.downloads', { COUNT: formatCount.format(downloads.total) }))}</a> · ${esc(s('home.hero.apks', { COUNT: formatCount.format(downloads.apk) }))} · <time datetime="${downloads.date}">${esc(date)}</time></p>
       </details>
+      </div>
+      <div class="press">
+        <a href="https://www.youtube.com/watch?v=fGkEOOmwYto&amp;t=607s" rel="noreferrer">
+          <strong lang="en">HowToMen</strong>
+          <span>${esc(s('home.hero.topApps'))}</span>
+          <time datetime="2026-12">${esc(month)}</time>
+        </a>
+        <a href="https://www.androidpolice.com/maglev-downloader-open-source/" rel="noreferrer">
+          <strong lang="en">Android Police</strong>
+          <span>${esc(s('home.hero.featured'))}</span>
+          <time datetime="2026-12">${esc(month)}</time>
+        </a>
       </div>
     </div>
     <div class="hero-phones" aria-hidden="true">

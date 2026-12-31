@@ -47,6 +47,8 @@
     "home.hero.apks": "APKのダウンロード数：{{COUNT}}",
     "home.hero.ride": "電車のアニメーションを再生",
     "home.credits": "クレジット",
+    "home.hero.topApps": "Android アプリ ベスト15",
+    "home.hero.featured": "アプリ特集",
     "home.hero.factsLabel": "概要",
     "home.hero.facts.0": "無料",
     "home.hero.facts.1": "広告なし",

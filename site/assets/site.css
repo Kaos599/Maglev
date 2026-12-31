@@ -989,3 +989,30 @@ body:has(.hero) .maker-link.strip:hover::before { opacity:.3; }
   .showcase [data-sample] { visibility:hidden; }
   .showcase [data-sample]::before { content:attr(data-sample); }
 }
+
+/* Pixel laurels frame the published mentions, keeping the download button distinct. */
+.press {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.75rem), 1fr));
+  max-width: 30rem; margin: 10px auto 0; gap: 8px clamp(8px, 5vw - 12px, 36px);
+}
+.press a {
+  --ink: var(--lime);
+  width: 100%; max-width: 14rem; justify-self: center;
+  position: relative; display: grid; align-content: center; padding: 6px clamp(17px, 3vw, 26px);
+  color: var(--copy); text-align: center; text-decoration: none;
+  font-size: .8125rem; line-height: 1.4; overflow-wrap: anywhere; text-wrap: balance;
+}
+@supports (grid-template-rows: subgrid) {
+  .press a { grid-row: span 3; grid-template-rows: subgrid; row-gap: 0; align-items: center; }
+}
+.press a + a { --ink: var(--cyan); }
+.press strong { font-size: clamp(.9375rem, 2.6vw, 1.25rem); letter-spacing: -.03em; color: var(--text); }
+.press span { letter-spacing: -.015em; }
+.press time { color: var(--ink); }
+.press a:is(:hover, :focus-visible) strong { text-decoration: underline; text-decoration-color: var(--ink); }
+.press a::before, .press a::after {
+  content: ''; position: absolute; top: 50%; left: 0; translate: 0 -50%;
+  width: clamp(17px, 3vw, 25px); aspect-ratio: 12/32; background: var(--ink);
+  mask: url('laurel.svg') center / contain no-repeat;
+}
+.press a::after { left: auto; right: 0; transform: scaleX(-1); }
