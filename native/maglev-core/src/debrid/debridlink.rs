@@ -91,12 +91,18 @@ pub struct ListedTorrent {
 
 pub fn parse_list(reply: &HttpReply) -> Result<Vec<ListedTorrent>, DebridError> {
     let rows = parse_value(reply)?;
-    let rows = rows.as_array().ok_or_else(|| DebridError::unreadable(S, Some(reply.status)))?;
-    Ok(rows.iter().filter_map(|row| {
+    let mut entries: Vec<(Option<String>, &Value)> = Vec::new();
+    match &rows {
+        Value::Array(items) => entries.extend(items.iter().map(|row| (None, row))),
+        Value::Object(items) => entries.extend(items.iter().map(|(hash, row)| (Some(hash.clone()), row))),
+        _ => return Err(DebridError::unreadable(S, Some(reply.status))),
+    }
+    Ok(entries.into_iter().filter_map(|(key_hash, row)| {
         let id = row.get("id").map(|id| match id {
             Value::String(s) => s.clone(), other => other.to_string()
-        })?;
-        let hash = row.get("hash").or_else(|| row.get("infoHash")).and_then(Value::as_str).map(str::to_ascii_lowercase);
+        }).or_else(|| key_hash.clone())?;
+        let hash = row.get("hash").or_else(|| row.get("hashString")).or_else(|| row.get("infoHash"))
+            .and_then(Value::as_str).map(str::to_ascii_lowercase).or(key_hash);
         let name = row.get("name").and_then(Value::as_str).unwrap_or(&id).to_owned();
         let progress = row.get("downloadPercent").and_then(Value::as_f64).unwrap_or(0.0)
             .clamp(0.0, 100.0).round() as u8;
