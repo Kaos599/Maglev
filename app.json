@@ -5,12 +5,12 @@
       "canInstallApks": true,
       "privacyUrl": "https://harshdayal.dev/maglev/privacy"
     },
-    "name": "Maglev",
-    "slug": "maglev",
+    "name": "Maglev DL",
+    "slug": "maglev-dl",
     "version": "1.8",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "scheme": "maglev",
+    "scheme": "maglevdl",
     "userInterfaceStyle": "dark",
     "newArchEnabled": true,
     "splash": {
@@ -28,7 +28,7 @@
         "backgroundColor": "#0B2A30"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.maglev",
+      "package": "com.maglev.dl",
       "permissions": [
         "INTERNET",
         "ACCESS_NETWORK_STATE",
