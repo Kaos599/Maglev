@@ -85,7 +85,7 @@ impl SignIn {
             }
             // Offcloud takes a pasted API key only, and Premiumize does for now (its device code needs a client id):
             // the app shows no sign-in button for either.
-            Service::Offcloud | Service::Premiumize => Err(DebridError::new(svc, DebridCode::Unknown, None, None)),
+            Service::Offcloud | Service::Premiumize | Service::DebridLink => Err(DebridError::new(svc, DebridCode::Unknown, None, None)),
         }
     }
 
