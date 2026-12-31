@@ -581,7 +581,11 @@ impl Client {
     /// Find a copy by hash in the account's list.
     pub async fn find_copy(&self, svc: Service, key: &Token, hash: &str) -> Result<Option<Copy>, DebridError> {
         match svc {
-            Service::DebridLink => Ok(None),
+            Service::DebridLink => {
+                let rows = debridlink::parse_list(&self.call(&debridlink::list(key.expose())).await?)?;
+                Ok(rows.into_iter().find(|t| t.hash.as_deref().is_some_and(|h| h.eq_ignore_ascii_case(hash)))
+                    .map(|t| Copy { id: t.id, ready: t.progress >= 100 && !t.files.is_empty(), name: t.name, size: t.files.iter().map(|f| f.size).sum() }))
+            }
             Service::TorBox => {
                 const PAGE: u32 = 1000;
                 let mut offset = 0;
@@ -728,7 +732,13 @@ impl Client {
                     Source::File { bytes, .. } => offcloud::magnet_for_torrent(hash, bytes)?,
                 };
                 let reply = self.call_if(&debridlink::add(key.expose(), &magnet), &reserve).await?;
-                let id = debridlink::parse_added(&reply)?;
+                let id = match debridlink::parse_added(&reply) {
+                    Ok(id) => id,
+                    Err(e) if e.code == DebridCode::AlreadyOnService => {
+                        return self.existing_copy(svc, key, hash, e).await;
+                    }
+                    Err(e) => return Err(e),
+                };
                 Ok(AddOutcome::Added(Copy { id, ready: false, name: String::new(), size: 0 }))
             }
             Service::TorBox => {
