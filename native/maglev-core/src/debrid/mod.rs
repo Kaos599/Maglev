@@ -55,7 +55,7 @@ pub enum Service {
 
 impl Service {
     /// Every service, in the order the app lists them.
-    pub const ALL: [Service; 5] = [Service::TorBox, Service::AllDebrid, Service::RealDebrid, Service::Offcloud, Service::Premiumize];
+    pub const ALL: [Service; 6] = [Service::DebridLink, Service::TorBox, Service::AllDebrid, Service::RealDebrid, Service::Offcloud, Service::Premiumize];
 
     pub fn as_str(&self) -> &'static str {
         match self {
