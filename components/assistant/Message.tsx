@@ -49,7 +49,7 @@ export const Message = memo(function Message({ item, onTerm, onOpenSettings, onR
         <View style={styles.error}>
           <View style={styles.errorRow}>
             <PixelIcon name="warning" size={20} color={colors.danger} />
-            <Text style={styles.errorText}>{item.message}</Text>
+            <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.errorText}>{item.message}</Text>
           </View>
           {item.action === 'settings' ? (
             <View style={styles.errorAction}>

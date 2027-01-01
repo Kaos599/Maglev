@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { MetadataFile } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { formatBytes } from '../../constants/format';
 import { addTorrentSpaceCopy } from '../../constants/copy';
 import { fileGlyph } from '../../utils/fileKind';
@@ -73,7 +74,7 @@ function AddFileRowBase({ file, label = file.path, checked, first, onToggle, onL
 
 export const AddFileRow = memo(AddFileRowBase);
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     row: {
       flexDirection: 'row',
@@ -113,4 +114,4 @@ const makeStyles = (c: ThemeColors) =>
       paddingVertical: 2,
     },
     chipText: { ...type.mono, fontSize: type.size.xs, color: c.firstFg },
-  });
+  }));

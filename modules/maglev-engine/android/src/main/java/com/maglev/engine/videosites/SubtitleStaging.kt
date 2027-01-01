@@ -1,6 +1,7 @@
 package com.maglev.engine.videosites
 
 import android.content.Context
+import java.util.concurrent.CountDownLatch
 import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
@@ -27,6 +28,7 @@ import java.io.File
  * really running. A marker with no running fetch (the app was killed mid-fetch) counts as a failed fetch.
  */
 object SubtitleStaging {
+    private val folders = StagingFolders()
     private const val TAG = "SubtitleStaging"
     private const val FETCHING = ".fetching"
     private const val FAILED = ".failed"
@@ -46,7 +48,7 @@ object SubtitleStaging {
     /** Download ids being written out right now. Guarded by [lock]. */
     private val placing = HashSet<String>()
     /** Download ids whose fetch is running in this process. A `.fetching` marker of any other id is a fetch that died. Guarded by [lock]. */
-    private val fetching = HashSet<String>()
+    private val fetching = HashMap<String, CountDownLatch>()
 
     private fun root(context: Context) = File(context.filesDir, "subs-staging")
     private fun dir(context: Context, id: String) = File(root(context), id)
@@ -62,10 +64,12 @@ object SubtitleStaging {
         // The reservation is made under the same lock as the folder, so a discard can't land between them and leave a fetch
         // that nobody can cancel (discard takes [lock] first too).
         synchronized(lock) {
+            if (downloadId in fetching) return
             val d = dir(context, downloadId)
             d.mkdirs()
+            folders.changed()
             File(d, FETCHING).writeText("")
-            fetching += downloadId
+            fetching[downloadId] = CountDownLatch(1)
             VideoSites.reserve(holder)
         }
         EngineHost.ioScope.launch {
@@ -77,7 +81,7 @@ object SubtitleStaging {
                 emptyList()
             }
             synchronized(lock) {
-                fetching -= downloadId
+                fetching.remove(downloadId)?.countDown()
                 val d = dir(context, downloadId)
                 // Discarded while fetching (the download was removed): leave nothing behind.
                 if (!d.isDirectory) return@synchronized
@@ -103,10 +107,8 @@ object SubtitleStaging {
      */
     fun filesForEmbed(context: Context, id: String, waitMs: Long, stillWanted: () -> Boolean): List<Pair<File, String>> {
         if (!isStaged(context, id)) return emptyList()
-        val until = System.currentTimeMillis() + waitMs
-        while (stillWanted() && synchronized(lock) { id in fetching } && System.currentTimeMillis() < until) {
-            Thread.sleep(250)
-        }
+        val pending = synchronized(lock) { fetching[id] }
+        if (pending != null) VideoEmbed.awaitWhile(pending, waitMs, stillWanted)
         if (!stillWanted()) return emptyList()
         return synchronized(lock) { embeddable(dir(context, id)) }
     }
@@ -141,6 +143,7 @@ object SubtitleStaging {
     /** The download was removed: stop its fetch and delete what it fetched. */
     fun discard(context: Context, downloadId: String) {
         synchronized(lock) {
+            fetching[downloadId]?.countDown()
             VideoSites.cancel(holderOf(downloadId))
             dir(context, downloadId).deleteRecursively()
         }
@@ -152,7 +155,7 @@ object SubtitleStaging {
      * [copiedUri] gives the document a finished download's copy into the user's folder created, or null while it waits.
      */
     fun place(context: Context, downloads: List<Map<String, Any?>>, copiedUri: (String) -> String?, trouble: (Map<String, Any?>, String) -> Unit) {
-        val ids = root(context).list() ?: return
+        val ids = folders.ids(root(context))
         if (ids.isEmpty()) return
         val byId = HashMap<String, Map<String, Any?>>()
         for (d in downloads) (d["id"] as? String)?.let { byId[it] = d }

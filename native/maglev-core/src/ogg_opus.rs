@@ -175,7 +175,7 @@ pub fn opus_tags(tags: &SongTags, cover: &[u8], cover_mime: &str) -> Vec<u8> {
         comments.push(format!("LYRICS={lyrics}"));
     }
     if !cover.is_empty() && cover.len() <= MAX_COVER_BYTES {
-        comments.push(format!("METADATA_BLOCK_PICTURE={}", base64(&picture_block(cover, cover_mime))));
+        comments.push(picture_comment(cover, cover_mime));
     }
     let mut out = Vec::new();
     out.extend_from_slice(b"OpusTags");
@@ -187,6 +187,10 @@ pub fn opus_tags(tags: &SongTags, cover: &[u8], cover_mime: &str) -> Vec<u8> {
         out.extend_from_slice(c.as_bytes());
     }
     out
+}
+
+pub(crate) fn picture_comment(cover: &[u8], mime: &str) -> String {
+    format!("METADATA_BLOCK_PICTURE={}", base64(&picture_block(cover, mime)))
 }
 
 /// A FLAC picture block for a front cover (type 3). The dimensions are left 0 ("unknown"), which readers accept.

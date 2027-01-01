@@ -1502,6 +1502,60 @@ test('discarded bookmark writes roll back both lists without publishing', async 
   }
 });
 
+test('schema 5 preserves legacy portable preferences and keeps device readings local', async t => {
+  const { parseBackup } = require('../utils/backup/migrate.ts');
+  const { serializeBackup } = require('../utils/backup/export.ts');
+  const f = fixture(t);
+  const local = f.loadSettings().defaultSettings();
+  local.network.ipFilterPath = '/keep/blocklist';
+  local.network.ipFilterEnabled = true;
+  local.network.listeningPort = 7123;
+  Object.assign(local.network.proxy, { scope: 'PEERS_ONLY', remoteDns: false });
+  Object.assign(local.network, { networkType: 'CELLULAR', mappedPort: 7123, portForwardingStatus: 'MAPPED', ipFilterRulesCount: 12 });
+  Object.assign(local.storage, { autoMoveCompleted: true, autoMoveDestinationPath: '/old/local', preAllocateDisk: true });
+  Object.assign(local.power, { isCharging: false, batteryPercentage: 42 });
+  local.bandwidth.globalPeerCeiling = 333;
+  f.seed('maglev_settings', { version: 5, settings: local });
+  f.reboot();
+  const io = ioModule({ ...f.mocks, 'expo-modules-core': { requireOptionalNativeModule: () => f.engine } });
+  const exported = serializeBackup(await io.collectBackup({ parts: ['settings'], scheduled: true }));
+  const envelope = JSON.parse(exported);
+  assert.equal(envelope.settings.version, 5);
+  const incoming = parseBackup(exported).backup;
+  assert.equal(incoming.settings.network.proxy.scope, 'PEERS_ONLY');
+  assert.equal(incoming.settings.network.proxy.remoteDns, false);
+  assert.equal(incoming.settings.bandwidth.globalPeerCeiling, 333);
+  assert.equal(incoming.settings.storage.autoMoveDestinationPath, '/old/local');
+  const target = f.loadSettings().defaultSettings();
+  target.network.ipFilterPath = '/keep/blocklist';
+  target.network.ipFilterEnabled = true;
+  f.seed('maglev_settings', { version: 5, settings: target });
+  f.reboot();
+  assert.equal((await f.io.applyBackup(incoming, new Set(['settings']))).settingsApplied, true);
+  const stored = f.read('maglev_settings');
+  assert.equal(stored.version, 5);
+  assert.equal(stored.settings.network.listeningPort, 7123);
+  assert.equal(stored.settings.network.ipFilterPath, '/keep/blocklist');
+  assert.equal(stored.settings.network.ipFilterEnabled, true);
+  assert.deepEqual(stored.settings.power, target.power);
+  assert.equal(stored.settings.network.networkType, target.network.networkType);
+  assert.equal(stored.settings.network.mappedPort, target.network.mappedPort);
+  assert.equal(stored.settings.network.ipFilterRulesCount, target.network.ipFilterRulesCount);
+  assert.equal(stored.settings.network.proxy.scope, 'PEERS_ONLY');
+  assert.equal(stored.settings.network.proxy.remoteDns, false);
+  assert.equal(stored.settings.bandwidth.globalPeerCeiling, 333);
+  assert.equal(stored.settings.storage.autoMoveDestinationPath, '/old/local');
+  for (const [version, field] of [[5, 'futureProxyChoice'], [6, 'remoteDns']]) {
+    const extra = structuredClone(stored);
+    extra.version = version;
+    extra.settings.network.proxy[field] = true;
+    f.seed('maglev_settings', extra);
+    f.reboot();
+    assert.equal((await f.io.applyBackup(incoming, new Set(['settings']))).settingsApplied, false);
+    assert.deepEqual(f.read('maglev_settings'), extra);
+  }
+});
+
 test('empty and future settings envelopes cannot reset the phone', async t => {
   const {parseBackup} = require('../utils/backup/migrate.ts');
   const f = fixture(t);

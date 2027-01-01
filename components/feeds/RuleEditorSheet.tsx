@@ -119,7 +119,7 @@ export function RuleEditorSheet({ visible, rule, isNew, feeds, itemsByFeed, onCl
               size="lg"
               help="Any one word is enough to skip."
               error={badExclude ? 'That pattern isn\'t valid, so it skips nothing.' : undefined}
-              accessibilityLabel="Words that skip a title"
+              accessibilityLabel="Skip titles with"
             />
           </View>
 

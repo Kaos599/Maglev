@@ -5,7 +5,7 @@ import { parseDownloadUrl } from '../modules/maglev-engine/src/downloadLink.ts';
 import { joinLinks, linkAttachment } from '../modules/maglev-engine/src/linkText.ts';
 import { isPlaylistUrl } from './videoPlaylist.ts';
 import { isVideoLink } from './videoSites.ts';
-import { findFinishedDownload } from './alreadyDownloaded.ts';
+import { finishedLinkKey, linkKey } from './alreadyDownloaded.ts';
 import { hostOf, isOwnNetworkHost } from './ownNetwork.ts';
 import { privateFileHash } from './search/magnet.ts';
 
@@ -248,16 +248,22 @@ export function matchTransfers(
   torrentIds: readonly string[],
   downloads: readonly { pageUrl?: string | null; state?: string; urlDisplay?: string }[],
 ): Set<string> {
+  if (!found.length) return new Set();
   const ids = new Set(torrentIds.map((i) => i.toLowerCase()));
   const pages = new Set<string>();
-  for (const d of downloads) if (d.pageUrl) pages.add(batchKey(d.pageUrl));
+  const finished = new Set<string>();
+  for (const d of downloads) {
+    if (d.pageUrl) pages.add(batchKey(d.pageUrl));
+    const key = finishedLinkKey(d);
+    if (key) finished.add(key);
+  }
   const have = new Set<string>();
   for (const f of found) {
     if (f.kind === 'torrent' || f.kind === 'hash') {
       if (ids.has(f.key.slice(5))) have.add(f.key);
     } else if (f.kind === 'video' && pages.has(f.key)) {
       have.add(f.key);
-    } else if (findFinishedDownload(f.url, downloads as Parameters<typeof findFinishedDownload>[1])) {
+    } else if (finished.has(linkKey(f.url))) {
       have.add(f.key);
     }
   }

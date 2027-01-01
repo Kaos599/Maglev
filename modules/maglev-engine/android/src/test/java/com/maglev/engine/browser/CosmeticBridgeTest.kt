@@ -56,9 +56,12 @@ class CosmeticBridgeTest {
         val key = cache.remember(generation, selectors)
         assertEquals(selectors, cache.find(generation, key))
         assertNull(WorldExceptions().find(generation, key))
+        repeat(64) { assertEquals(key, cache.remember(generation, selectors)) }
         cache.restore(generation, key, "[]")
         assertEquals(selectors, cache.find(generation, key))
-        repeat(8) { cache.remember(generation, """[".other-$it"]""") }
+        repeat(16) { cache.remember(generation, """[".frame-$it"]""") }
+        assertEquals(selectors, cache.find(generation, key))
+        repeat(64) { cache.remember(generation, """[".other-$it"]""") }
         assertNull(cache.find(generation, key))
         cache.restore(generation, key, selectors)
         assertEquals(selectors, cache.find(generation, key))
@@ -305,6 +308,29 @@ class CosmeticBridgeTest {
         assertFalse(reply.has("script"))
     }
 
+    @Test fun preserveSpecificStylesIfGenericExceptionsOverflow() {
+        val page = BridgePage("site.example", "https", privatePage = false) { true }
+        val bridge = CosmeticBridge(page = { page })
+        val raw = JSONObject().put("hide", JSONArray().put(".ad"))
+            .put("exceptions", JSONArray().put("x".repeat(CosmeticBridge.MAX_REPLY_CHARS)))
+        val reply = JSONObject(bridge.shape(raw, page))
+        assertEquals(".ad", reply.getJSONArray("css").getString(0))
+        assertTrue(reply.getBoolean("generichide"))
+        assertEquals(0, reply.getJSONArray("exceptions").length())
+    }
+
+    @Test fun isolatedPageReplyOnlyCarriesTheStylesAndScript() {
+        val json = """{"css":[".ad"],"script":"ok","procedural":["rule"],"exceptions":["keep"]}"""
+        val cache = CosmeticCache(maxSize = 4, maxChars = 10_000L)
+        val reply = JSONObject(CosmeticBridge.startAnswer(json, cache, 1L, "key", true))
+        assertEquals(CosmeticBridge.EMPTY, CosmeticBridge.startAnswer(CosmeticBridge.EMPTY, cache, 1L, "key", true))
+        assertFalse(reply.has("procedural"))
+        assertFalse(reply.has("exceptions"))
+        assertEquals("ok", reply.getString("script"))
+        assertEquals(".ad", reply.getJSONArray("css").getString(0))
+        assertEquals(json, CosmeticBridge.startAnswer(json, cache, 1L, "key"))
+    }
+
     @Test fun shapedCallsKeepEscapedDataAndRespectReplyLimit() {
         val page = BridgePage("site.example", "https", privatePage = false) { true }
         val bridge = CosmeticBridge(page = { page })
@@ -323,7 +349,9 @@ class CosmeticBridgeTest {
         assertFalse(JSONObject(atLimit).has("script_calls"))
         assertEquals(selector, JSONObject(atLimit).getJSONArray("css").getString(0))
         val huge = JSONObject().put("hide", JSONArray().put(selector + "x"))
-        assertEquals(CosmeticBridge.EMPTY, bridge.shape(huge, page))
+        // An oversized stylesheet must not turn off socket, beacon and frame checks.
+        assertEquals(CosmeticBridge.CHECKS_ONLY, bridge.shape(huge, page))
+        assertEquals(CosmeticBridge.EMPTY, CosmeticBridge.startReply(UrlAnswer.NONE))
     }
 
     @Test fun theCallsGoToTheIsolatedWorldOnly() {
@@ -558,6 +586,20 @@ class CosmeticBridgeTest {
         assertNull(caches.of(privatePage = true).get(1L, address))
         assertNull(caches.of(privatePage = false).get(1L, address))
         assertEquals("{}", caches.of(privatePage = false).get(1L, "https://news.example/"))
+    }
+
+    @Test fun samePageAndWorldOnlyComputeOnceAndPathsStaySeparate() {
+        val cache = CosmeticCache(4, 10_000)
+        var calls = 0
+        fun get(path: String) = cache.lookup(1, path) {
+            calls++
+            cache.put(1, path, path)
+            path
+        }
+        assertEquals("/first", get("/first"))
+        assertEquals("/first", get("/first"))
+        assertEquals("/second", get("/second"))
+        assertEquals(2, calls)
     }
 
     @Test fun cacheSeparatesSerialsAndIgnoresStaleWrites() {

@@ -453,7 +453,7 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeListTorrents(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    let out = guarded(|| with_engine(|e| result_envelope(e.list())));
+    let out = guarded(|| with_engine(|e| crate::error::owned_result_envelope(e.list())));
     reply(&mut env, &out)
 }
 
@@ -2019,6 +2019,29 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeAddLyrics(
         }
     }))
     // A crash would crash again on the same file: never worth another try.
+    .unwrap_or(LYRICS_REFUSED)
+}
+
+/// Writes a tagged copy only. The caller checks file identity before publishing it.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeAddCover(
+    mut env: JNIEnv,
+    _class: JClass,
+    src: JString,
+    dst: JString,
+    cover: JByteArray,
+) -> jint {
+    let (Some(src), Some(dst), Ok(bytes)) = (read_str(&mut env, &src), read_str(&mut env, &dst), env.convert_byte_array(&cover)) else {
+        return LYRICS_REFUSED;
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        match crate::lyrics_tags::add_cover_file(std::path::Path::new(&src), std::path::Path::new(&dst), &bytes) {
+            Ok(()) => LYRICS_OK,
+            Err(crate::lyrics_tags::LyricsTagError::NoSpace) => LYRICS_NO_SPACE,
+            Err(crate::lyrics_tags::LyricsTagError::Io) => LYRICS_IO,
+            Err(_) => LYRICS_REFUSED,
+        }
+    }))
     .unwrap_or(LYRICS_REFUSED)
 }
 

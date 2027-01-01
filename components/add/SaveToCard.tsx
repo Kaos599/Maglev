@@ -227,7 +227,7 @@ function MoreSheet({
   const typeOn = (id: SortCategoryId) => (choice.kind === 'type' && choice.id === id) || (choice.kind === 'auto' && detectedId === id);
   return (
     <Sheet visible={visible} onClose={onClose} title={saveToCard.title} subtitle={saveToCard.sheetSubtitle} returnFocusRef={returnFocusRef}>
-      <View accessibilityRole="radiogroup">
+      <View accessibilityRole="radiogroup" accessibilityLabel={saveToCard.groupLabel}>
         {save.offerDefault ? (
           <ListRow
             icon="folder"
@@ -240,7 +240,7 @@ function MoreSheet({
         {save.offerableTypes.length > 0 ? (
           <>
             <SheetLabel text={saveToCard.typeFolders} />
-            <View style={styles.sheetChips} accessibilityRole="radiogroup">
+            <View style={styles.sheetChips} accessibilityRole="radiogroup" accessibilityLabel={saveToCard.typeFolders}>
               {save.offerableTypes.map((id) => (
                 <View key={id} style={styles.chipBox}>
                   <Chip label={typeFolders[id]} role="radio" selected={typeOn(id)} onPress={() => onPick({ kind: 'type', id })} />

@@ -45,5 +45,6 @@ sealed class Need {
     object Explicit : Need()
     data class Handoff(val postGeneration: String, val readGeneration: Long? = null) : Need()
     object Listed : Need()
+    object PlaylistFirst : Need()
     data class Grant(val queueId: String, val grantOnly: Boolean = false) : Need()
 }
