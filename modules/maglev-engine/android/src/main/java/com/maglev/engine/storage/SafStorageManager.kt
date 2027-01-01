@@ -724,7 +724,15 @@ object SafStorageManager {
         }
     }
 
-    internal fun torrentPublicationResult(outcome: CopyOutcome, path: String?): FileCopy {
+    internal fun torrentPublicationResult(
+        outcome: CopyOutcome, path: String?, matchesPublished: (String) -> Boolean = { false },
+    ): FileCopy {
+        // A cloud provider can open each read on a new local file. Treat a verified
+        // final copy like a borrowed file, without ever issuing a deletion receipt.
+        if (!outcome.cancelled && outcome.error == null && outcome.torrentProof == null &&
+            outcome.unresolvedThisAttempt == null && outcome.unresolvedFallback == null &&
+            path != null && matchesPublished(path)
+        ) return FileCopy(null, path)
         val unproven = !outcome.cancelled && (
             (outcome.error == null && outcome.torrentProof == null) ||
                 (outcome.error != null && (outcome.createdThisAttempt != null ||
@@ -966,7 +974,13 @@ object SafStorageManager {
             dirKey = dirKey,
         )
         val rel = if (out.error == null && !out.cancelled) relOf(out.name ?: targetLeaf) else null
-        return torrentPublicationResult(out, rel) to out.createFailed
+        return torrentPublicationResult(out, rel) { published ->
+            try {
+                treeToPosixPath(treeUri) == null && copyMatches(context, treeUri, published, source)
+            } catch (_: Exception) {
+                false
+            }
+        } to out.createFailed
     }
 
     /** What [copyNewFileIntoTree] did. [error] is null on success; [uri] and [name] name the document it created. */
