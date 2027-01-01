@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { decisionCopy } from '../../constants/decisionCopy.ts';
 import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
@@ -121,7 +122,7 @@ export default function WatchSettings() {
                 closeDelete();
               }}
             />
-            <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={closeDelete} />
+            <Button label={decisionCopy.cancel.watch} variant="secondary" fullWidth onPress={closeDelete} />
           </ButtonPair>
         }
       >

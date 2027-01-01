@@ -1,3 +1,4 @@
+import { decisionCopy } from '../../constants/decisionCopy.ts';
 import { commonCopy } from '../../constants/commonCopy.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -236,7 +237,7 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
                 chat.clear();
               }}
             />
-            <Button label={commonCopy.actions.cancel} variant="secondary" fullWidth onPress={() => setConfirmClear(false)} />
+            <Button label={decisionCopy.cancel.assistantChat} variant="secondary" fullWidth onPress={() => setConfirmClear(false)} />
           </ButtonPair>
         </View>
       </Sheet>

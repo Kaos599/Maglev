@@ -1,3 +1,4 @@
+import { decisionCopy } from '../../constants/decisionCopy.ts';
 import { commonCopy } from '../../constants/commonCopy.ts';
 import React, { memo, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -144,7 +145,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
                 onConfirm(view.cardId);
               }}
             />
-            <Button label={commonCopy.actions.cancel} variant="secondary" fullWidth onPress={() => setRiskyOpen(false)} />
+            <Button label={decisionCopy.cancel.assistantChange} variant="secondary" fullWidth onPress={() => setRiskyOpen(false)} />
           </ButtonPair>
         </View>
       </Sheet>

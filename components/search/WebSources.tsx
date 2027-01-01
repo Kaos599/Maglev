@@ -13,6 +13,7 @@ import { readWebFile } from '../../utils/search/webFile';
 import { NamedChoices } from './NamedChoices';
 import { Caption, Card } from '../settings/SettingsParts';
 import { haptic } from '../../constants/haptics';
+import { decisionCopy } from '../../constants/decisionCopy.ts';
 import { sourceEditErrors } from '../../constants/copy';
 import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 import { Banner, Button, ButtonPair, ListRow, SegmentedControl, Sheet, TextField, Toggle } from '../ui';
@@ -69,7 +70,7 @@ function Source({ source }: { source: WebSource }) {
         {deleting ? (
           <ButtonPair>
             <Button label={discoveryCopy.webSources.removeSource} variant="dangerFilled" guardKey={source.id} onPress={() => change()} />
-            <Button label={discoveryCopy.webSources.cancel} variant="secondary" onPress={() => setDeleting(false)} />
+            <Button label={decisionCopy.cancel.webSource} variant="secondary" onPress={() => setDeleting(false)} />
           </ButtonPair>
         ) : (
           <ButtonPair keepOrder>

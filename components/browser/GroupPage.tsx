@@ -3,6 +3,7 @@ import { AccessibilityInfo, I18nManager, ScrollView, StyleSheet, Text, useWindow
 import Animated, { useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { decisionCopy } from '../../constants/decisionCopy';
 import { browserCopy as bc } from '../../constants/browserCopy';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, radius, spacing, touch, type } from '../../constants/theme';
@@ -435,7 +436,7 @@ export function GroupMenu({ visible, returnFocusRef, group, tabs, library, recen
       subtitle={confirmed ? G.deleteDetail : undefined}
       footer={confirmed ? <ButtonPair>
         <Button icon="trash" label={G.deleteGroup} variant="dangerFilled" guardKey={target} fullWidth onPress={() => { haptic('warn'); onClose(); onDelete(); }} />
-        <Button label={browserTabs.switcher.cancel} variant="secondary" fullWidth onPress={onClose} />
+        <Button label={decisionCopy.cancel.tabGroup} variant="secondary" fullWidth onPress={onClose} />
       </ButtonPair> : undefined}>
       {!confirmed ? <>
       {library && onOpen && <ListRow icon="browser" title={recent ? G.reopen : G.open} onPress={menuRow(onOpen)} />}

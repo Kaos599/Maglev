@@ -12,6 +12,7 @@ const modules = {
   haptics: { haptic: kind => taps.push(kind) },
   PressableScale: { PressableScale: 'TimeButton' },
   copy: {},
+  'decisionCopy.ts': require('../constants/decisionCopy.ts'),
   'settingsBCopy.ts': require('../constants/settingsBCopy.ts'),
   'discoveryCopy.ts': require('../constants/discoveryCopy.ts'),
   'joinedListCopy.ts': require('../constants/joinedListCopy.ts'),

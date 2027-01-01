@@ -8,6 +8,7 @@ import { Card } from '../settings/SettingsParts';
 import { NamedChoices } from './NamedChoices';
 import { notifyListEdit } from './listEdits';
 import { haptic } from '../../constants/haptics';
+import { decisionCopy } from '../../constants/decisionCopy.ts';
 import { sourceEditErrors } from '../../constants/copy';
 import { Banner, Button, ButtonPair, Chip, ListRow, Sheet, TextField } from '../ui';
 import type { ProviderInfo } from './meta';
@@ -118,7 +119,7 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
             {failed ? <Banner tone="danger" title={sourceEditErrors.remove} /> : null}
             <ButtonPair>
               <Button label={discoveryCopy.sourceLists.deleteList} variant="dangerFilled" guardKey="delete-list" onPress={remove} />
-              <Button label={discoveryCopy.sourceLists.cancel} variant="secondary" onPress={() => { setDeleting(false); setFailed(false); }} />
+              <Button label={decisionCopy.cancel.sourceList} variant="secondary" onPress={() => { setDeleting(false); setFailed(false); }} />
             </ButtonPair>
           </View>
         ) : draft ? (

@@ -254,7 +254,7 @@ async function checkDuplicates() {
   assert.match(askUi, /above\.map\(c => choiceButton\(c, 'secondary'\)\)/, 'only the main action is filled');
   const { addCopy } = await import('../constants/addCopy.ts');
   assert.deepEqual([addCopy.startOver, addCopy.replace, addCopy.keepOldLink, addCopy.cancel], ['Start over…', 'Replace', 'Keep old link', 'Cancel']);
-  assert.match(confirmUi, /<ButtonPair>[\s\S]*?label=\{step === 'mismatch' \? addCopy\.startOver : addCopy\.replace\}[\s\S]*?label=\{step === 'mismatch' \? addCopy\.keepOldLink : addCopy\.cancel\}[\s\S]*?<\/ButtonPair>/,
+  assert.match(confirmUi, /<ButtonPair>[\s\S]*?label=\{step === 'mismatch' \? addCopy\.startOver : addCopy\.replace\}[\s\S]*?label=\{step === 'mismatch' \? addCopy\.keepOldLink : decisionCopy\.cancel\.duplicate\}[\s\S]*?<\/ButtonPair>/,
     'replacing is on the right and the way back on the left');
   assert.ok(panel.includes("if (!hit || hit.state === 'staging') return null"));
   assert.ok(panel.includes('pendingConflict(current?.hit, removingDl)'));

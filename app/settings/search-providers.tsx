@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { decisionCopy } from '../../constants/decisionCopy.ts';
 import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { AccessibilityInfo, Keyboard, StyleSheet, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
@@ -544,7 +545,7 @@ export default function SearchProvidersSettings() {
                 .then((remaining) => remaining.some(Boolean));
               setConfirmClear(false);
             }} />
-            <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={() => setConfirmClear(false)} />
+            <Button label={decisionCopy.cancel.robotChecks} variant="secondary" fullWidth onPress={() => setConfirmClear(false)} />
           </ButtonPair>
         }
       >

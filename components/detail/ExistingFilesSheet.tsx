@@ -7,6 +7,7 @@ import { Button, ButtonPair, ProgressBar, Sheet } from '../ui';
 import { Collapsible } from '../assistant/Collapsible';
 import { maglevEngine, type DownloadSnapshot, type ExistingAnswer } from 'maglev-engine';
 import { useEngineActions } from '../../context/EngineContext';
+import { decisionCopy } from '../../constants/decisionCopy';
 import { existingFile as C, existingFilesCopy } from '../../constants/copy';
 import { transfersCopy } from '../../constants/transfersCopy';
 import { downloadSheet, type ExistingSheet, type SheetButtonId, type SheetLine } from './existingFiles';
@@ -89,7 +90,7 @@ export function ExistingFilesSheet({ sheet, onClose, onButton, error, busy }: Pr
         {/* The main answer sits bottom right. A question with no "Not now" still gets a Cancel, which only closes. */}
         <ButtonPair>
           {main ? <Button label={main.label} fullWidth disabled={busy} onPress={() => onButton(main.id)} testID={`existing-${main.id}`} /> : null}
-          <Button label={later?.label ?? transfersCopy.detail.trackers.cancel} variant="secondary" fullWidth disabled={busy} onPress={later ? () => onButton(later.id) : onClose} testID={later ? `existing-${later.id}` : 'existing-cancel'} />
+          <Button label={later?.label ?? decisionCopy.cancel.existingFiles} variant="secondary" fullWidth disabled={busy} onPress={later ? () => onButton(later.id) : onClose} testID={later ? `existing-${later.id}` : 'existing-cancel'} />
         </ButtonPair>
       </View>
       {error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}

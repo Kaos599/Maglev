@@ -477,7 +477,7 @@
       }
     },
     "reloadNote": "Screens reload in the new language. Downloads keep going. During private browsing, it changes the next time Maglev starts.",
-    "experimentalNote": "Experimental languages are AI translations that native speakers are still checking. Some words may be wrong."
+    "experimentalNote": "Experimental languages are AI translations that native speakers haven't approved yet. Some words may be wrong. Questions about deleting, privacy, payments and accounts stay in English."
   },
   "audio": {
     "qualityLabel": "Audio quality",
@@ -2299,6 +2299,24 @@
     "offline": "Waiting for a connection",
     "notAnswering": "{{service}} isn't answering",
     "retrying": "{{service}} isn't answering. Trying again in {{mins}} min."
+  },
+  "decision": {
+    "cancel": {
+      "assistantChange": "Cancel",
+      "assistantChat": "Cancel",
+      "clearFinished": "Cancel",
+      "clearSite": "Cancel",
+      "duplicate": "Cancel",
+      "existingFiles": "Cancel",
+      "feed": "Cancel",
+      "robotChecks": "Cancel",
+      "rule": "Cancel",
+      "sourceList": "Cancel",
+      "tabGroup": "Cancel",
+      "tracker": "Cancel",
+      "watch": "Cancel",
+      "webSource": "Cancel"
+    }
   },
   "discovery": {
     "search": {

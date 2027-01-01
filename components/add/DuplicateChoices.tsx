@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import { maglevEngine, type DownloadConflict, type DownloadOptions } from 'maglev-engine';
 import { haptic } from '../../constants/haptics';
 import { spacing } from '../../constants/theme';
+import { decisionCopy } from '../../constants/decisionCopy';
 import { addFlowCopy, empty, notices } from '../../constants/copy';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { choiceRows, choices, lookupRecovery, pendingConflict, type DuplicateChoice } from '../../utils/downloadDuplicate';
@@ -93,7 +94,7 @@ export function LookupRecovery({ recovery, reason, checking = false, slow = fals
       {onCancel ? (
         <ButtonPair>
           {retryButton}
-          <Button label={addCopy.cancel} variant="secondary" fullWidth onPress={onCancel} />
+          <Button label={decisionCopy.cancel.duplicate} variant="secondary" fullWidth onPress={onCancel} />
         </ButtonPair>
       ) : retryButton}
     </View>
@@ -210,7 +211,7 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
             <ButtonPair>
               <Button label={step === 'mismatch' ? addCopy.startOver : addCopy.replace} fullWidth guardKey={step}
                 variant="dangerFilled" disabled={blocked || slow} held={checking} onPress={() => void act('replace')} />
-              <Button label={step === 'mismatch' ? addCopy.keepOldLink : addCopy.cancel} fullWidth variant="secondary" onPress={() => setStep('ask')} />
+              <Button label={step === 'mismatch' ? addCopy.keepOldLink : decisionCopy.cancel.duplicate} fullWidth variant="secondary" onPress={() => setStep('ask')} />
             </ButtonPair>
           ) : <Button label={addCopy.keepOldLink} fullWidth variant="secondary" onPress={() => setStep('ask')} />}
         </>
