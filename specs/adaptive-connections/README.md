@@ -60,10 +60,12 @@ An ETag is scoped to a resource. In RangeSafety, Body models accepting the rest 
 
 Some hosts sign every address for one or two requests. Such an address answers the part and then refuses the comparison, so its bytes could never join, and asking the link for another address went round in a circle. `ShortAddress` models what happens instead:
 
-- After two comparisons in a row without an answer (`MAX_UNANSWERED`), or after 16 compared targets, the split goes on in the order of the file (`PartsShared::in_order`). Parts that are running finish first.
+- After two comparisons in a row without an answer (`MAX_UNANSWERED`), or after 16 compared targets, the split goes on in the order of the file (`Outcome::InOrder`). Every part stops first, on Wi-Fi and on mobile data, and goes on from what it has written. So no answer from before the change is judged by the rules after it. A comparison that reached no server, or a busy one, says nothing about the address: it counts only when the same part met that five times in a row (`MAX_UNREACHED`).
 - From then on one request at a time asks for the first gap. Its range also covers up to 64 KiB of saved bytes on each side (`Edges`). They are compared as they come and not written. So each answer proves itself, and an address needs to serve one request only.
 - The last byte of a gap is written only after the bytes behind it were compared. A broken answer, a pause or a kill leaves the gap open.
-- The front of the file has nothing before it. When it comes after other parts, the record says that no address vouches for the saved bytes (`UNPROVEN`) until the gap behind it closes. If that comparison fails, the front is dropped and the download ends with "That link points to a different file."
+- Two files can be equal where a range begins, and the front of the file has nothing before it. So before the first byte of a gap that has saved bytes behind it, the record says where the bytes begin that nothing vouches for (`unproven`). That holds until the gap closes: after a pause, a new link or a kill, the same gap is filled first, in the same way. If a comparison fails there, the bytes from the mark on are dropped and the download ends with "That link points to a different file."
+- With nothing saved behind a gap, the file follows the address of each answer that had the bytes before the gap. The record names that address before its first byte is written.
+- A range the server told to wait holds up only the ranges behind it.
 - When the only request is refused, it is sent up to three more times, with a growing wait. Then the download waits for a new link with every byte.
 
 One connection does the same after the first comparison without an answer, with the saved bytes before the gap.
@@ -76,13 +78,17 @@ One connection does the same after the first comparison without an answer, with 
 | `ShortAddress-frontOnly.cfg` | `BytesKept` breaks: the parts behind the first gap are fetched again. |
 | `ShortAddress-leftOnly.cfg` | `NeverMixed` breaks: the front comes from another file, and nobody compares it with the part behind it. |
 | `ShortAddress-keepsAddress.cfg` | `NeverMixed` breaks: Android closes Maglev after such a front, and the old address fills the gap without a comparison. |
+| `ShortAddress-marksFront.cfg` | `NeverMixed` breaks: a later gap is half filled from a file that is equal before the gap, and the old address fills the rest. |
+| `ShortAddress-newLinkVouches.cfg` | `NeverMixed` breaks: a new link with the same tag agrees with some of the bytes, and its address fills the gap without a comparison. |
 
 | Action | Code |
 | --- | --- |
 | `Several`, `Missed` | `segments.rs` `part_target`; `transfer.rs` `compare_target` and `overlaps` |
-| `InOrder` | `run_parts` with `in_order` and `Lane::Alone`, then `segment_loop` with `edges`, `front_from` and `drop_unproven_front`; `transfer.rs` `lead_agrees` |
+| `InOrder` | `run_parts` with `in_order` and `Lane::Alone`, then `segment_loop` with `edges`, `follow` and `drop_unproven`; `transfer.rs` `lead_agrees` |
+| `Mark` | `mark_gap`, `unproven` |
 | `Refused` | `run_parts`: `TAIL_REFUSALS`, then `refused_event` |
-| `Restart` | `choose_parts` with the saved layout. A new run starts with several connections and learns again. |
+| `Restart` | `choose_parts` with the saved layout. A new run starts with several connections and learns again, unless the record has a mark with bytes behind it (`unproven_from`). |
+| `NewLink` | `driver.rs` `NewLinkBind::apply` with `kept_target` |
 
 The model takes a comparison as exact. In the code a difference outside the compared 64 KiB that keeps the tag and the size is not seen. It leaves out an address that answers a page once it is used up: for a part that means the link leads to a page, and the download waits for a new link.
 
