@@ -1,5 +1,7 @@
 use super::*;
 
+mod adoption;
+
 fn info(size: Option<u64>, validator: Option<&str>) -> ProbeInfo {
     ProbeInfo { size, validator: validator.map(str::to_string), resumable: true, probe_was_206: true }
 }

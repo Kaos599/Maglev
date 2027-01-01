@@ -939,7 +939,10 @@ impl Downloads {
     /// Decides between one connection and several, and cleans the sidecar for the one chosen. Blocking file IO.
     pub(super) fn choose_parts(&self, id: &str) -> Parts {
         let Some((folder, name, total, validator, resumable, parts_ok, split_off, requested)) = self.update(id, |r, _| {
-            (
+            // A credited adoption is always a single prefix. Replanning from a
+            // replaced checkpoint could shrink it and overwrite the proof before open.
+            if publication::pending_adoption(r) { return None; }
+            Some((
                 PathBuf::from(&r.folder),
                 r.name.clone(),
                 r.size,
@@ -948,8 +951,8 @@ impl Downloads {
                 r.parts_ok,
                 r.split_off,
                 r.segments,
-            )
-        }) else {
+            ))
+        }).flatten() else {
             return Parts::Single;
         };
         // A removable card is written in order, over one connection: a part far ahead makes FAT and exFAT fill the gap
