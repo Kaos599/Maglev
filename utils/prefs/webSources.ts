@@ -28,7 +28,13 @@ export function getWebSources(): WebSource[] {
     const rows = JSON.parse(kvGetDurable(KEY) ?? '[]');
     if (!Array.isArray(rows)) throw new Error();
     const unique: WebSource[] = [];
-    for (const row of rows) {
+    for (const source of rows) {
+      let row = source;
+      if (typeof source?.name === 'string' && /[\u200b\u200e\u200f\u2028\u2029\ufffd]/.test(source.name)) {
+        // Older builds allowed invisible marks. Keep a valid source available for review without sending queries.
+        const name = source.name.replace(/[\u200b\u200e\u200f\u2028\u2029\ufffd]/g, '').trim();
+        row = { ...source, name: name || 'Web source', enabled: false };
+      }
       if (validSource(row) && !unique.some(s => s.id === row.id || s.url === row.url)) unique.push(row);
       if (unique.length === MAX_SOURCES) break;
     }

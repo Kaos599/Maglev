@@ -66,6 +66,15 @@ async function main() {
   assert.equal(pages.at(-1).hasMore, false);
   handle.more();
   assert.equal(calls.length, 8);
+  const mixed = searchMedia(api, 'all', 'Mars', () => {});
+  await reply(8, {items: [clip], hasMore: true});
+  await reply(9, {error: 'Offline'});
+  mixed.more();
+  assert.deepEqual(calls.slice(10).map(c => [c.p, c.page]), [['soundcloud', 0]]);
+  await reply(10, {items: [song], hasMore: false});
+  mixed.more();
+  assert.deepEqual(calls.slice(11).map(c => [c.p, c.page]), [['youtube', 1]]);
+  mixed();
   console.log('Media search scope, partial failure, cancellation and canonical links passed.');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

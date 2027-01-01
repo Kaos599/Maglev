@@ -84,7 +84,8 @@ export function searchMedia(
 
   function load(announce: boolean) {
     if (pending.size || !next.size) return;
-    const jobs = Array.from(next, ([provider, page]) => {
+    const requested = [...next].filter(([provider]) => !errors.size || errors.has(provider));
+    const jobs = requested.map(([provider, page]) => {
       const id = 'media-' + Date.now() + '-' + ++sequence;
       pending.add(id);
       return { provider, page, id };

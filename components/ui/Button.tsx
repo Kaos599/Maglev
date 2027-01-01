@@ -40,6 +40,7 @@ export interface ButtonProps {
   /** Set by `ButtonPair`: 48 dp tall, side by side or stacked, since the last row is what a thumb aims at. */
   inPair?: boolean;
   accessibilityLabel?: string;
+  expanded?: boolean;
   /** False for a button that is only the picture of a control around it, so neither a keyboard nor a screen reader stops at it. */
   focusable?: boolean;
   testID?: string;
@@ -97,6 +98,7 @@ export function Button({
   onLabelWrap,
   inPair = false,
   accessibilityLabel,
+  expanded,
   focusable,
   testID,
   buttonRef,
@@ -140,7 +142,7 @@ export function Button({
       pressableRef={buttonRef}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ disabled: inactive, busy: loading }}
+      accessibilityState={{ disabled: inactive, busy: loading, expanded }}
       style={(pressed) => [
         styles.base,
         sizeStyle,

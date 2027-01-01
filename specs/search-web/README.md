@@ -48,3 +48,5 @@ open. The existing WebSources model covers enabling each site later.
 - AllReviewed requires a complete, confirmed list before publication.
 
 SearchChoices checks that Back unwinds the source editor and import review, that the clear action requires confirmation and that the risky-source warning replaces the preview in the same window.
+
+Legacy display names with directional marks are cleaned and their source is turned off for review. Preserve the source ID and valid address across unrelated edits.

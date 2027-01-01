@@ -296,7 +296,7 @@ export default function SearchProvidersSettings() {
           <View style={styles.field}>
             <FocusAnchor anchorKey={rowKey('Add sources')}>
               <Button label={panel === 'add' ? 'Close' : 'Add'} accessibilityLabel={panel === 'add' ? 'Close add sources' : 'Add sources'}
-                icon={panel === 'add' ? 'close' : 'plus'} stacked variant="ghost" onPress={() => togglePanel('add')} />
+                icon={panel === 'add' ? 'close' : 'plus'} expanded={panel === 'add'} stacked variant="ghost" onPress={() => togglePanel('add')} />
             </FocusAnchor>
           </View>
           <View style={styles.field}>
@@ -305,7 +305,7 @@ export default function SearchProvidersSettings() {
           <View style={styles.field}>
             <FocusAnchor anchorKey={rowKey('Search options')}>
               <Button label={panel === 'options' ? 'Close' : 'Options'} accessibilityLabel={panel === 'options' ? 'Search options, close' : 'Search options'}
-                buttonRef={optionsTrigger} icon={panel === 'options' ? 'close' : 'settings'} stacked variant="ghost" onPress={() => togglePanel('options')} />
+                buttonRef={optionsTrigger} icon={panel === 'options' ? 'close' : 'settings'} expanded={panel === 'options'} stacked variant="ghost" onPress={() => togglePanel('options')} />
             </FocusAnchor>
           </View>
         </View>

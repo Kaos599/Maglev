@@ -134,6 +134,11 @@ async function main() {
     react: require('react'), '../search/web.ts': web,
     './kv.ts': { kvGetDurable: () => { if (unreadable) throw Error(); return saved; }, kvSetDurable: (_, value) => { saved = value; } },
   });
+  const marked = { ...site, name: 'Books\u200f', url: 'https://old.example/', id: 'web:old' };
+  saved = JSON.stringify([site, marked]);
+  store().toggleWebSource(site.id, false);
+  assert.deepEqual(store().getWebSources(), [{ ...site, enabled: false }, { ...marked, name: 'Books', enabled: false }],
+    'unrelated edits keep legacy marked names disabled for review');
   const alias = { ...site, id: 'web:alias', url: 'https://FILES.EXAMPLE/books/' };
   saved = JSON.stringify([site, alias, { ...site, id: 'web:bad', url: 'https://a..example/' }]);
   assert.deepEqual(store().getWebSources(), [site, alias], 'legacy aliases keep their own IDs and consent');
@@ -195,8 +200,9 @@ async function main() {
   const sources = ui('components/search/WebSources.tsx');
   assert.match(sources, /onBack=\{backToList\}/);
   const settings = ui('app/settings/search-providers.tsx');
-  assert.match(settings, /expanded=\{managing\}/);
-  assert.match(settings, /expanded=\{showOptions\}/);
+  assert.match(settings, /expanded=\{panel === 'add'\}/);
+  assert.match(settings, /expanded=\{panel === 'options'\}/);
+  assert.match(ui('components/ui/Button.tsx'), /accessibilityState=\{\{[^}]*expanded/);
   assert.match(settings, /guardKey="clear-site-checks"/);
   const screen = ui('app/(tabs)/search.tsx');
   assert.doesNotMatch(screen, /<Sheet visible=\{!!confirm\}/);

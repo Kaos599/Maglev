@@ -16,3 +16,5 @@ ExplicitSearch limits work to submitted requests. CurrentOnly rejects stale upda
 Run `node scripts/check-models.js specs/media-lab --jobs 2`.
 
 Paging models one provider over three pages and four request IDs. More issues one request only when idle and unfinished. Pause covers cancellation and a failed response. A successful reply advances the cursor once. Earlier rows survive loading, cancellation and retry. A stale response cannot change an idle search. Each provider advances independently, and the shared button waits for all requests in a batch to settle. Android enforces the real page limit and reads one extra row for lookahead.
+
+When one provider fails, Try again repeats only failed pages. A successful provider waits at its current cursor for Load more.
