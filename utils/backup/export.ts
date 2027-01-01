@@ -6,6 +6,7 @@ import type { StatsSection } from '../stats/store.ts';
 import { retainedHistory } from './history.ts';
 import { checkedWatches } from '../watch/logic.ts';
 import { isPhotoName } from '../videoSiteRefresh.ts';
+import { photoPosition } from '../videoSites.ts';
 import type { DownloadSnapshot, Snapshot } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
 import {
   BACKUP_EXTENSION,
@@ -319,7 +320,7 @@ export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): P
   const omittedDownloadsAddedAt: number[] = [];
   const leaveOut = (d: DownloadSnapshot) => omittedDownloadsAddedAt.push(d.addedAt);
   const ordinaryLinks = new Set<string>();
-  const videoLinks = new Map<string, string>();
+  const videoLinks = new Map<string, { key: string; address: string }>();
   for (const d of selected.has('downloads') ? deps.downloads : []) {
     if (privateDownload(d)) continue;
     const page = downloadPage(d);
@@ -348,16 +349,16 @@ export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): P
       if (key !== null && download.video.page !== null) {
         const slot = videoKindKey(download.video.page, download.video.kind);
         const previous = videoLinks.get(slot);
-        if (previous === key) {
-          // The same video in the same form is saved once.
-          if (opts.scheduled) continue;
-          throw new TransferReadError();
-        }
+        // Two photos of one post are two files. Without their places on the page link, only their addresses tell them apart.
+        const otherPhoto = download.video.kind === 'photo' && photoPosition(download.video.page) === null &&
+          previous?.address !== urlKey(d.urlDisplay);
+        // The same video in the same form is saved once.
+        if (previous?.key === key && !otherPhoto) continue;
         if (previous !== undefined) {
           leaveOut(d);
           continue;
         }
-        videoLinks.set(slot, key);
+        videoLinks.set(slot, { key, address: urlKey(d.urlDisplay) });
       }
     } else {
       // Part of the address is missing, and what is left could open something else. It is never saved as if it were whole.
