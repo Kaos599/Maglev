@@ -218,7 +218,7 @@ impl Downloads {
             .map(|rec| self.reserved_names(inner, Path::new(&rec.folder), Some(id)))
             .unwrap_or_default();
         if let Some(rec) = inner.records.get_mut(id) {
-            let kept = (rec.held > 0).then(|| proven_target(rec));
+            let old_target = (rec.held > 0).then(|| proven_target(rec));
             rec.size = reply.info.size;
             rec.validator = reply.info.validator.clone();
             // A date that is old by now says nothing about bytes that were saved while it was new.
@@ -226,7 +226,7 @@ impl Downloads {
             rec.resumable = reply.info.resumable;
             rec.parts_ok = reply.ranges_ok;
             rec.final_url = Some(reply.final_url.clone());
-            rec.validator_target = Some(kept.unwrap_or(reply.target));
+            rec.validator_target = Some(old_target.unwrap_or(reply.target));
             if let Some(name) = kept {
                 rec.name = name;
             // Reserve exactly the name inspected above. A resumed transfer keeps its existing part.
