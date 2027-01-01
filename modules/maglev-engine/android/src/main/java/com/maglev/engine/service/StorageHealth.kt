@@ -39,6 +39,8 @@ data class HealthTorrent(
 object StorageHealth {
     const val FULL = "storage_full"
     const val UNAVAILABLE = "storage_unavailable"
+    /** The error code beside [UNAVAILABLE] when Android closed the folder, and no card is missing. */
+    const val ACCESS_OFF = "ALL_FILES_ACCESS_OFF"
     const val POLL_MS = 60_000L
     const val MOVING = "MOVING"
 
@@ -82,10 +84,17 @@ object StorageHealth {
     /**
      * MountRecheck: torrents tagged unavailable whose folder is readable again. MEDIA_MOUNTED reaches only a live
      * receiver, and the receiver lives only while the service runs, so a card that came back while the service was
-     * down (after Pause all, Shut down or a process kill) is found here on the next poll instead.
+     * down (after Pause all, Shut down or a process kill) is found here on the next poll instead. One that waits for
+     * access to all files goes by [accessBack]: its own folder may not be there yet.
      */
-    fun remountTargets(torrents: List<HealthTorrent>, mounted: (String) -> Boolean): List<String> =
-        torrents.filter { it.health == UNAVAILABLE && it.state != MOVING && it.folder?.let(mounted) == true }.map { it.id }
+    fun remountTargets(
+        torrents: List<HealthTorrent>,
+        accessBack: (String) -> Boolean = { false },
+        mounted: (String) -> Boolean,
+    ): List<String> = torrents.filter {
+        val back = if (it.errorCode == ACCESS_OFF) accessBack else mounted
+        it.health == UNAVAILABLE && it.state != MOVING && it.folder?.let(back) == true
+    }.map { it.id }
 
     /**
      * FreeSpacePoll: storage_full torrents whose folder now has room ([hasRoom]). [space] returns the folder's free and
@@ -119,6 +128,9 @@ object StorageHealth {
 
     fun countPaused(torrents: List<HealthTorrent>, tag: String): Int =
         torrents.count { it.health == tag && it.pausedBy != "user" }
+
+    /** Torrents that wait for a missing card. */
+    fun countGone(torrents: List<HealthTorrent>): Int = countPaused(torrents.filter { it.errorCode != ACCESS_OFF }, UNAVAILABLE)
 
     private fun plural(n: Int) = if (n == 1) "1 download paused" else "$n downloads paused"
 

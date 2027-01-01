@@ -78,10 +78,12 @@ impl Downloads {
             dead: bool,
             added_at: i64,
             folder: String,
+            name: String,
             delivery_tree: Option<String>,
             size: Option<u64>,
             held: u64,
             allowed: bool,
+            no_access: bool,
         }
         let facts: Vec<Fact> = {
             let inner = self.inner.lock();
@@ -106,10 +108,12 @@ impl Downloads {
                             .unwrap_or(true),
                     added_at: r.added_at,
                     folder: r.folder.clone(),
+                    name: r.name.clone(),
                     delivery_tree: r.delivery_tree.clone(),
                     size,
                     held,
                     allowed: r.allowed_anyway,
+                    no_access: waits_for_access(r),
                 })
                 .collect()
         };
@@ -123,6 +127,10 @@ impl Downloads {
                         // The task ended without a state change (a panic). Do not leave the download spinning.
                         pass.step(&f.id, None, |_| Some(Event::Transient { attempts: MAX_ATTEMPTS }));
                     }
+                }
+                // It failed while the card was going. It waits for the card like the others.
+                State::Error(DlError::StorageUnavailable | DlError::Permission) if card_is_out(Path::new(&f.folder)) => {
+                    pass.step(&f.id, None, |_| Some(Event::CardOut));
                 }
                 State::Paused(r) if r != PauseReason::User && r != PauseReason::Storage => {
                     let mine = effective_blocked(f.allowed, &blocked);
@@ -206,7 +214,11 @@ impl Downloads {
                 let folder = Path::new(&f.folder);
                 let target = self.download_target(f.delivery_tree.as_deref());
                 let others = self.bound_debt(folder, writers.iter(), target.as_ref());
+                let closed = f.no_access && (crate::folder_access::must_wait_lately(folder) || own_part_refused(folder, &f.name));
+                // Without the card the figures are those of the drive that its folder's name is on.
                 if self.state_of(&f.id) == Some(State::Paused(PauseReason::Storage))
+                    && !closed
+                    && !card_is_out(folder)
                     && !self.resume_bound(folder, f.size, f.held, others, false, target.as_ref()).held
                 {
                     pass.step(&f.id, None, |_| Some(Event::GovClear(PauseReason::Storage)));
@@ -214,7 +226,7 @@ impl Downloads {
                 } else {
                     // Still held, perhaps for the other reason by now: the card is back but full, or it was taken out.
                     self.update(&f.id, |r, _| {
-                        if r.state == State::Paused(PauseReason::Storage) { r.paused_tag = Some(self.storage_tag(r, None)); }
+                        if r.state == State::Paused(PauseReason::Storage) { self.note_storage_hold(r, None, closed); }
                     });
                 }
             }

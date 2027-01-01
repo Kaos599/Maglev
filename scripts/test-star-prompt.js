@@ -96,6 +96,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 
   console.log('[copy]');
   const copy = await import('../constants/copy.ts');
+  const downloadFolder = await import('../utils/downloadFolder.ts');
   const c = copy.remindersCopy;
   check('setup copy', c?.title === 'Want occasional reminders?' && c.choose === 'Occasional reminders');
   // Render setup with the actual saved reminder state, including an interrupted setup.
@@ -119,6 +120,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
       },
     };
     const deps = {
+      '../utils/downloadFolder': downloadFolder,
       react: { ...react, default: react }, 'react-native': { Platform: { OS: 'android', Version: 36 } },
       'maglev-engine': { maglevEngine: {
         newsState: async () => { if (initial.error) throw Error("unavailable"); return initial; },
@@ -131,6 +133,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
       } }) },
       '../context/EngineContext': { useEngineState: () => ({}), useEngineActions: () => ({}) },
       '../context/ThemeContext': { useTheme: () => ({}) }, '../constants/copy': copy,
+      '../utils/allFilesAccess': { useAllFilesAccess: () => 'off' },
       '../constants/haptics': { haptic() {} }, 'expo-constants': { default: {} },
     };
     const exports = {};

@@ -18,6 +18,7 @@ pub mod debrid;
 pub mod engine;
 pub mod error;
 pub mod file_health;
+pub mod folder_access;
 pub mod filters;
 pub mod http_dl;
 pub mod lyrics_tags;

@@ -63,6 +63,44 @@ class TorrentPublicationRecoveryTest {
 
     private val temp = SafCopyTemp.tempName("movie.mkv", "abcd1234")
 
+    @Test fun anUploadWithChangingInodesCanFinishWithoutPermissionToDelete() {
+        val folder = Folder()
+        val doc = folder.create("movie.mkv", whole)
+        val before = checkNotNull(folder.proof(doc))
+        doc.inode++
+        val after = checkNotNull(folder.proof(doc))
+        assertFalse(before.sameFile(after))
+        val source = java.io.File.createTempFile("maglev", ".bin")
+        try {
+            source.writeText(whole)
+            val outcome = SafStorageManager.CopyOutcome(null, null, doc.name)
+            fun matches() = SafStorageManager.sameBytes(source.length(), source) {
+                if (folder.readable) doc.bytes.byteInputStream() else null
+            }
+            assertTrue(matches())
+            fun publish() = SafStorageManager.torrentPublicationResult(outcome, doc.name) { matches() }
+            val result = publish()
+            assertNull(result.error)
+            assertNull(result.proof)
+            assertFalse(result.unproven)
+            assertEquals(doc.name, result.writtenRel)
+
+            doc.bytes = "X" + whole.drop(1)
+            assertTrue(publish().unproven)
+            doc.bytes = whole
+            folder.readable = false
+            assertTrue(publish().unproven)
+
+            fun skipRead(copy: SafStorageManager.CopyOutcome) =
+                SafStorageManager.torrentPublicationResult(copy, doc.name) { error("unexpected provider read") }
+            assertEquals(after, skipRead(outcome.copy(torrentProof = after)).proof)
+            assertTrue(skipRead(outcome.copy(cancelled = true)).cancelled)
+            assertEquals("short", skipRead(outcome.copy(error = "short", notWhole = true)).error)
+        } finally {
+            source.delete()
+        }
+    }
+
     @Test fun deathBeforeTheRenameStartsTheCopyAgain() {
         val folder = Folder()
         val made = folder.create(temp, whole)

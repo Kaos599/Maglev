@@ -1022,6 +1022,7 @@ export const saveToCard = {
   chipByType: 'By type',
   chipMore: 'More',
   noteDefault: 'Straight into your download folder',
+  noteDefaultStaged: 'The full download needs space on your phone before Maglev copies it here.',
   noteStaged: 'Only for this download. The full download needs space on your phone before Maglev copies it here.',
   noteUnverified: 'Couldn’t check this folder. Check that it’s available before you download.',
   noteOnlyThis: 'Only for this download',
@@ -1094,6 +1095,14 @@ export const onboarding = {
   notifications: {
     title: 'Download notifications',
     body: 'See download progress and get notified when downloads finish.',
+  },
+  /** Setup, and alone over the app while Android's access to all files is off. */
+  allFiles: {
+    title: 'Allow access to all files',
+    body: 'Maglev requires this access to save downloads directly in your chosen folder. It also lets Maglev read, change and delete shared files outside that folder.',
+    open: 'Open settings',
+    stillOff: 'Access is still off. Turn it on for Maglev to go on.',
+    notOpened: "Android's settings didn't open. Try again.",
   },
   folder: {
     title: 'Download folder',
@@ -1268,6 +1277,12 @@ export const keptLinkCopy = {
   lead: 'Paste the link again to continue',
   title: 'Paste the link again',
   body: "Maglev couldn't bring this link back after it closed. Paste it again, or a fresh one, to carry on from where it stopped.",
+} as const;
+
+/** A download that waits for Android's access to all files, on its row and its page. */
+export const allFilesAccessCopy = {
+  held: 'Maglev needs access to all files',
+  open: 'Open settings',
 } as const;
 
 /**

@@ -40,6 +40,9 @@ pub struct SerializedTorrent {
     // MAGLEV PATCH: AddTorrentOptions::private_discovery. The torrent's own metadata may not say it is private.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     private_discovery: bool,
+    // MAGLEV PATCH (hunk 35): AddTorrentOptions::read_only_files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    read_only_files: bool,
 }
 
 impl SerializedTorrent {
@@ -72,6 +75,7 @@ impl SerializedTorrent {
             web_seeds: self.web_seeds,
             disable_web_seeds: self.disable_web_seeds,
             private_discovery: self.private_discovery,
+            read_only_files: self.read_only_files,
             overwrite: true,
             ..Default::default()
         };

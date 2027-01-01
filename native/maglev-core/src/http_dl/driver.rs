@@ -664,6 +664,10 @@ pub struct TargetSpaces {
     drives: HashMap<String, String>,
     #[serde(default)]
     staging: Option<PathBuf>,
+    /// Free bytes where the ordinary staged downloads are copied to, with the same marks as the default's figure. They
+    /// keep that copy when the download folder itself is written directly by now.
+    #[serde(default)]
+    staging_free: Option<i64>,
     #[serde(default)]
     published: std::collections::HashSet<String>,
     #[serde(default)]
@@ -714,6 +718,7 @@ fn error_message(e: DlError, status: Option<u16>) -> String {
         DlError::Permission => "Maglev can't write to that folder.".to_string(),
         DlError::LocalRedirect => LOCAL_REDIRECT_COPY.to_string(),
         DlError::LanAddress => LAN_ADDRESS_COPY.to_string(),
+        DlError::AllFilesAccessOff => crate::error::ALL_FILES_ACCESS_OFF_MSG.to_string(),
         DlError::StorageUnavailable => "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in.".to_string(),
         DlError::FileTooLarge => {
             "This file is bigger than the card's format allows (4 GB). Use phone storage.".to_string()
@@ -1624,8 +1629,8 @@ impl Compared {
     /// What a part file that can't be read says. Only one that is really gone, or that ends too early, has lost its bytes.
     /// The advice then is to remove the download, and that would throw away good bytes in any other case.
     fn without(part: &Path, e: &io::Error) -> Self {
-        if part.parent().is_some_and(card_is_out) {
-            return Compared::Unreadable(Event::StorageGone);
+        if let Some(why) = part.parent().and_then(folder_closed) {
+            return Compared::Unreadable(why);
         }
         match e.kind() {
             io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof => Compared::Unknown,
@@ -1796,6 +1801,36 @@ fn is_too_large(e: &io::Error) -> bool {
 /// The folder is gone or the storage fails: ENOENT, EIO, ENXIO, ENODEV, ENOTDIR, ESTALE (a removed SD card).
 fn is_unavailable(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::NotFound || matches!(e.raw_os_error(), Some(2) | Some(5) | Some(6) | Some(19) | Some(20) | Some(116))
+}
+
+/// Why `folder` can't be used now, though its files may well be there: the card is out, or Android no longer lets Maglev
+/// make files in it. A missing file then says nothing, so no byte may be given up for it.
+fn folder_closed(folder: &Path) -> Option<Event> {
+    if card_is_out(folder) {
+        Some(Event::StorageGone)
+    } else {
+        crate::folder_access::must_wait(folder).then_some(Event::AccessOff)
+    }
+}
+
+/// Does Android refuse this download's own unfinished file while the access is off? Android 11 does that to files that
+/// Maglev made while it had the access, also in Download, where it may make new ones.
+fn own_part_refused(folder: &Path, name: &str) -> bool {
+    crate::folder_access::access_off()
+        && !name.is_empty()
+        && [".part", ".video.part", ".audio.part"].iter().any(|s| crate::folder_access::file_refused(&folder.join(format!("{name}{s}"))))
+}
+
+/// A download that waits for the access says so beside its pause.
+fn access_off_info() -> DlErrInfo {
+    let e = DlError::AllFilesAccessOff;
+    DlErrInfo { code: e.as_str().to_string(), message: error_message(e, None), http_status: None }
+}
+
+/// Does this download wait for the access to its folder?
+fn waits_for_access(r: &DlRecord) -> bool {
+    r.state == State::Paused(PauseReason::Storage)
+        && r.error.as_ref().is_some_and(|e| e.code == DlError::AllFilesAccessOff.as_str())
 }
 
 /// `io_event` where only storage can be the cause: an error with no reason of its own is not the network's.

@@ -1841,6 +1841,41 @@ class VideoSitesTest {
         ))
     }
 
+    @Test fun undoReportsKeptFilesButWaitsForRevokedAllFilesAccess() {
+        for ((code, ends) in listOf("PERMISSION" to true, "ALL_FILES_ACCESS_OFF" to false)) {
+            val q = makeQueue("queue-undo-$code", batch = true, entryCount = 1, kind = "file", state = "undoing")
+            q.getJSONArray("entries").getJSONObject(0)
+                .put("result", "added").put("downloadId", "dl-1").put("transferInstance", "original")
+            val asked = ArrayList<Boolean>()
+            var outcome: PlaylistQueue.UndoStatus? = null
+            val done = PlaylistQueue.finishUndoWith(
+                q = q,
+                snap = mapOf("ok" to true, "downloads" to listOf(mapOf("id" to "dl-1", "transferInstance" to "original"))),
+                remove = { id, torrent, withFiles, instance ->
+                    assertEquals("dl-1", id)
+                    assertFalse(torrent)
+                    assertEquals("original", instance)
+                    asked += withFiles
+                    if (withFiles) mapOf("ok" to false, "code" to code) else mapOf("ok" to true)
+                },
+                retryDelay = {},
+                commit = { removed, unconfirmed, status ->
+                    assertTrue(removed.isEmpty())
+                    assertEquals(setOf("e0"), unconfirmed)
+                    outcome = status
+                },
+            )
+            assertEquals(code, ends, done)
+            if (ends) {
+                assertEquals(listOf(true, false), asked)
+                assertEquals(PlaylistQueue.UndoStatus.INCOMPLETE, outcome)
+            } else {
+                assertTrue(asked.isNotEmpty() && asked.all { it })
+                assertNull(outcome)
+            }
+        }
+    }
+
     @Test fun settleTreatsRefreshedFlagAsDuplicateEvenWithEmptySnap() {
         val fileEntry = JSONObject().put("id", "f0").put("kind", "file").put("result", "adding")
         assertFalse(

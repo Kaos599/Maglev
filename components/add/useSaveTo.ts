@@ -11,7 +11,7 @@ import {
 import { useSettings } from '../../context/SettingsContext';
 import { useEngineState } from '../../context/EngineContext';
 import { notices } from '../../constants/copy';
-import { pickFolderForThisDownload } from '../../utils/downloadFolder';
+import { activeDownloadFolder, pickFolderForThisDownload } from '../../utils/downloadFolder';
 import { categoryIdForFolder } from '../../utils/sortDestination';
 import {
   effectiveChoice,
@@ -98,9 +98,11 @@ export function useSaveTo(input: SaveToInput = {}): SaveTo {
   const sortEnabled = settings.storage.sortByType.enabled;
   const typeFolders = settings.storage.sortByType.folders;
   const saved = settings.storage.savedFolders;
-  const root = saveRoot(defaultStoragePath, settings.downloadFolder);
-  const rootDisplay = settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath;
-  const isStaging = settings.downloadFolder?.mode === 'staging';
+  const folder = activeDownloadFolder(settings.downloadFolder, storageStatus);
+  const staleRoot = storageStatus?.uri !== undefined && storageStatus.uri !== (folder?.uri ?? null);
+  const root = saveRoot(staleRoot ? null : defaultStoragePath, folder);
+  const rootDisplay = folder?.displayName ?? storageStatus?.path ?? defaultStoragePath;
+  const isStaging = folder?.mode === 'staging';
 
   const queueCtx = useMemo(() => ({ root, sortEnabled, folders: typeFolders }), [root, sortEnabled, typeFolders]);
   const offerDefault = !folderOnly || queueFolder({ kind: 'default' }, queueCtx) !== null;

@@ -4,8 +4,26 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import com.maglev.engine.permissions.PermissionHelper
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+
+/** SharedPreferences publishes edits to memory before confirming disk persistence. Undo failed edits
+ * under the queue lock so the next share cannot mistake an unsaved entry for an existing one. */
+internal fun commitHeldQueue(before: String?, after: String, persist: (String?) -> Boolean): Boolean {
+    var saved = false
+    try {
+        saved = persist(after)
+        return saved
+    } finally {
+        if (!saved) persist(before)
+    }
+}
 
 /**
  * Carries every link or route that opens a page in the app (a share, a magnet or .torrent from another app, a
@@ -34,6 +52,9 @@ object ShareHandoff {
     private const val KEY_LINK = "link"
     private const val KEY_AT = "at"
     private const val KEY_TRUSTED = "trusted"
+    /** What waits for Android's access to all files, in a file of its own so that clearing the one slot never touches it. */
+    private const val HELD_FILE = "maglev_held_links"
+    private const val KEY_QUEUE = "queue"
     private const val REPICK_PREFIX = "maglev-internal-repick:"
 
     private const val COPY_DIR = "share-handoff"
@@ -69,18 +90,147 @@ object ShareHandoff {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     /**
-     * Stores [link], replacing whatever is still waiting: the newest thing is the one to show. [trustedUrl] is a link the
-     * card vouches for (a video site the user shared); it is marked as trusted when the entry is taken.
+     * Stores [link], replacing whatever is still waiting: the newest thing is the one to show. While the access to all
+     * files is off nothing is replaced: it joins the queue ([AccessHold]). [trustedUrl] is a link the card vouches for (a
+     * video site the user shared); it is marked as trusted when the entry is taken. False when it could not be saved.
      */
     fun put(context: Context, link: String, trustedUrl: String? = null): Boolean {
         if (link.startsWith(REPICK_PREFIX, ignoreCase = true) ||
             link == "/add-torrent?repick=queue" || link == "/add-torrent?repick=download") return false
-        return store(context, link, trustedUrl)
+        return if (PermissionHelper.allFilesOff(context)) enqueue(context, link, trustedUrl) else store(context, link, trustedUrl)
     }
 
     /** Only the card can put this command; ordinary incoming links cannot use the reserved prefix. */
-    fun putTorrentRepick(context: Context, queued: Boolean): Boolean =
-        store(context, REPICK_PREFIX + if (queued) "queue" else "download", null)
+    fun putTorrentRepick(context: Context, queued: Boolean): Boolean {
+        val command = REPICK_PREFIX + if (queued) "queue" else "download"
+        return if (PermissionHelper.allFilesOff(context)) enqueue(context, command, null) else store(context, command, null)
+    }
+
+    private fun enqueue(context: Context, link: String, trustedUrl: String?): Boolean {
+        var full = false
+        val saved = synchronized(lock) {
+            try {
+                // What was in the slot came first.
+                carryOver(context)
+                val items = readQueue(context)
+                val last = items.lastOrNull()?.link
+                val item = AccessHold.Item(link, trustedUrl)
+                fun appendSeparately(): Boolean {
+                    val next = AccessHold.appendSeparately(items, item)
+                    if (next == null) {
+                        full = true
+                        return true
+                    }
+                    return writeQueue(context, next)
+                }
+                when (AccessHold.next(items.map { it.link }, link)) {
+                    AccessHold.Next.KEEP -> true
+                    AccessHold.Next.APPEND -> appendSeparately()
+                    AccessHold.Next.ADD_TO_LIST ->
+                        LinkShare.append(context, last!!.removePrefix(AccessHold.LIST), link) || appendSeparately()
+                    AccessHold.Next.START_LIST -> {
+                        val list = LinkShare.put(context, last + "\n" + link)
+                        if (list == null) appendSeparately()
+                        else writeQueue(context, items.dropLast(1) + AccessHold.Item(AccessHold.LIST + list))
+                    }
+                    AccessHold.Next.FULL -> { full = true; true }
+                }
+            } catch (_: Exception) {
+                false
+            }
+        }
+        // Said here, so that every way in says it. The app still opens, on the question.
+        if (full) toast(context, QuickShareText.HELD_FULL)
+        if (saved) MaglevQuickShareModule.notifyWaiting()
+        return saved
+    }
+
+    private fun toast(context: Context, text: String) {
+        val app = context.applicationContext
+        Handler(Looper.getMainLooper()).post { Toast.makeText(app, text, Toast.LENGTH_LONG).show() }
+    }
+
+    private fun readQueue(context: Context): List<AccessHold.Item> {
+        val text = context.applicationContext.getSharedPreferences(HELD_FILE, Context.MODE_PRIVATE).getString(KEY_QUEUE, null)
+            ?: return emptyList()
+        return try {
+            val array = JSONArray(text)
+            (0 until array.length()).map { i ->
+                val entry = array.getJSONObject(i)
+                AccessHold.Item(entry.getString(KEY_LINK), if (entry.isNull(KEY_TRUSTED)) null else entry.getString(KEY_TRUSTED))
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun writeQueue(context: Context, items: List<AccessHold.Item>): Boolean {
+        val array = JSONArray()
+        items.forEach { array.put(JSONObject().put(KEY_LINK, it.link).put(KEY_TRUSTED, it.trusted)) }
+        val prefs = context.applicationContext.getSharedPreferences(HELD_FILE, Context.MODE_PRIVATE)
+        return commitHeldQueue(prefs.getString(KEY_QUEUE, null), array.toString()) { text ->
+            prefs.edit().putString(KEY_QUEUE, text).commit()
+        }
+    }
+
+    /**
+     * Moves a link still in the slot to the queue, where it has no time limit. It was stored while the access was on and
+     * not opened before the access was taken away, so its ten minutes must not end it. Call with [lock] held.
+     */
+    private fun carryOver(context: Context) {
+        if (!writeGuard.canTake()) return
+        val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val link = prefs.getString(KEY_LINK, null) ?: return
+        // One that ran out of time while the access was on, in an earlier version too, has not become newer by the access going.
+        val entry = HandoffEntry(link, prefs.getLong(KEY_AT, 0L), null, MAX_AGE_MS)
+        if (!entry.copy(kept = hold.covers(entry)).isFresh(System.currentTimeMillis())) {
+            hold.forget()
+            writeGuard.invalidate { clearPending(prefs) }
+            waiting = false
+            return
+        }
+        val items = readQueue(context)
+        if (items.none { it.link == link }) {
+            val next = AccessHold.appendSeparately(items, AccessHold.Item(link, prefs.getString(KEY_TRUSTED, null))) ?: return
+            if (!writeQueue(context, next)) return
+        }
+        writeGuard.forgetPendingTake()
+        hold.forget()
+        writeGuard.invalidate { clearPending(prefs) }
+        waiting = false
+    }
+
+    /** Every link not yet opened. Whatever they name (a kept .torrent, a list of links) must stay on disk. */
+    fun heldLinks(context: Context): List<String> = synchronized(lock) {
+        try {
+            val slot = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_LINK, null)
+            readQueue(context).map { it.link } + listOfNotNull(slot)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * The next link that waited for the access, once. Null while the access is off, when none waits, and while the slot
+     * holds a newer link that the app is about to open.
+     */
+    fun takeHeld(context: Context): String? {
+        if (PermissionHelper.allFilesOff(context)) return null
+        synchronized(lock) {
+            return try {
+                val slot = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_LINK, null)
+                if (slot != null && writeGuard.canTake()) return null
+                val waits = readQueue(context)
+                val (head, rest) = AccessHold.pop(waits)
+                if (head == null) return null
+                if (!writeQueue(context, rest)) return null
+                head.trusted?.let { TrustedShare.record(it) }
+                head.link
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
 
     /** Change an existing field on every clear, including a retry after a failed in-memory clear. */
     private fun clearPending(prefs: SharedPreferences): Boolean {
@@ -115,10 +265,14 @@ object ShareHandoff {
      * The waiting link, once. It is cleared whether or not it was still fresh. Null when there is none. A start-up take
      * always reads the disk, accepts an entry up to [MAX_AGE_MS] old and is the only place old copies are swept. A warm
      * take (while the app runs) accepts only [WARM_MAX_AGE_MS], or any age for a link the app asked to [keep], and does no
-     * disk work when the store is known empty.
+     * disk work when the store is known empty. While the access to all files is off nothing is handed out.
      */
     fun take(context: Context, startUp: Boolean): String? {
-        if (startUp) sweepCopies(context)
+        if (startUp) sweepCopies(context, heldLinks(context))
+        if (PermissionHelper.allFilesOff(context)) {
+            synchronized(lock) { carryOver(context) }
+            return null
+        }
         synchronized(lock) {
             if (!writeGuard.canTake() && !writeGuard.hasPendingTake()) return null
             if (!startUp && waiting == false) return null
@@ -140,9 +294,13 @@ object ShareHandoff {
     /**
      * The app sees the waiting link but can't open it until the downloader has started. The one-minute limit is for a
      * running app that takes a link at once, so from here the link waits until a [take], a [drop] or a newer [put]. A
-     * link already past the start-up limit stays past it.
+     * link already past the start-up limit stays past it. While the access to all files is off the link moves to the queue.
      */
     fun keep(context: Context) {
+        if (PermissionHelper.allFilesOff(context)) {
+            synchronized(lock) { carryOver(context) }
+            return
+        }
         synchronized(lock) {
             if (waiting == false || !writeGuard.canTake()) return
             val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -169,7 +327,7 @@ object ShareHandoff {
     }
 
     /**
-     * Copies a local .torrent (content:// or file://) into Maglev's own cache while the caller still holds the read
+     * Copies a local .torrent (content:// or file://) into Maglev's own files while the caller still holds the read
      * grant, and returns a file:// URI for the copy. Only a .torrent of at most 10 MB is kept: its name ends in .torrent
      * or its type is a torrent type ([hintType] is the type the sender declared), and it starts with a bencoded
      * dictionary ('d'). It is named by a hash of its content, so the same file is kept once, and an existing copy is
@@ -181,7 +339,8 @@ object ShareHandoff {
         val named = (QuickShareAdd.fileName(context, source) ?: uri.lastPathSegment ?: "").endsWith(".torrent", ignoreCase = true)
         val torrentType = type != null && type.lowercase() in TORRENT_TYPES
         if (!named && !torrentType) return null
-        val dir = File(context.cacheDir, COPY_DIR)
+        // Not in the cache, which Android may empty while the file still waits for the access to all files.
+        val dir = File(context.noBackupFilesDir, COPY_DIR)
         val tmp = File(dir, "tmp-${System.nanoTime()}")
         return try {
             dir.mkdirs()
@@ -218,10 +377,13 @@ object ShareHandoff {
     }
 
     /** Deletes kept copies older than two days, so the cache does not fill with files that were never opened. */
-    private fun sweepCopies(context: Context) {
+    private fun sweepCopies(context: Context, held: List<String>) {
         try {
             val cutoff = System.currentTimeMillis() - COPY_MAX_AGE_MS
-            File(context.cacheDir, COPY_DIR).listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
+            // Earlier versions kept them in the cache.
+            for (root in listOf(context.noBackupFilesDir, context.cacheDir)) File(root, COPY_DIR).listFiles()?.forEach {
+                if (it.lastModified() < cutoff && held.none { link -> link.contains(it.name) }) it.delete()
+            }
         } catch (e: Exception) {
             // The next start tries again.
         }
