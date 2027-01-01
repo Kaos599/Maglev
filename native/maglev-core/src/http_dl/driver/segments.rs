@@ -7090,27 +7090,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A whole-file fallback would cover the refused range and must respect its explicit delay.
+    /// A whole-file fallback would cover the refused range and must respect its explicit delay, once. The third part asks
+    /// three times before it gives up, which takes up to 5 s, so the delay is longer than that.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_whole_response_cannot_release_a_refused_offset() {
         let dir = tmpdir("fallback-busy");
         let data = Arc::new(sample(BIG));
-        let (port, stats) = serve(data.clone(), Mode::OneBusyOneWhole(2)).await;
+        let (port, stats) = serve(data.clone(), Mode::OneBusyOneWhole(10)).await;
         let d = manager(&dir);
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":3}"#).unwrap();
         let run = split_run(&d).await;
-        // The whole response arrives after a progress tick. Once the workers join, the
-        // coordinator sleeps without another tick until the refused range can be retried.
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let waiting = stats.refused_at.lock().is_some_and(|t| t.elapsed() >= Duration::from_millis(500));
-                if waiting && run.active() == 0 {
-                    break;
-                }
+        // Once the workers join, the coordinator sleeps without another tick until the refused range can be retried.
+        tokio::time::timeout(Duration::from_secs(9), async {
+            while run.active() > 0 || d.snapshots()[0]["stalled"] != true {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }).await.expect("split never drained");
-        assert!(stats.refused_at.lock().unwrap().elapsed() < Duration::from_secs(2));
+        let refused = stats.refused_at.lock().expect("no part was refused");
+        assert!(refused.elapsed() < Duration::from_secs(10), "too slow to show the wait");
         let snap = &d.snapshots()[0];
         assert_eq!(snap["segments_active"], 0);
         assert_eq!(snap["stalled"], true, "a pending fallback waits for the server");
@@ -7118,8 +7115,12 @@ mod tests {
         assert_eq!(snap["eta"], -1);
         wait_for(&d, "finished").await;
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
-        assert!(stats.refused_at.lock().unwrap().elapsed() >= Duration::from_secs(2));
-        assert!(stats.refused.load(Ordering::SeqCst) >= 1, "no part was refused");
+        let rest = (plan_split(BIG as u64, 3)[1].start, BIG as u64 - 1);
+        let next = stats.windows.lock().iter().find(|w| (w.0, w.1) == rest).expect("one connection took the rest").2;
+        let waited = next - refused;
+        assert!(waited >= Duration::from_secs(10), "asked again after {waited:?}");
+        assert!(waited < Duration::from_secs(15), "waited twice: {waited:?}");
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 1);
         assert!(d.inner.lock().records.values().all(|r| r.split_off));
         let _ = std::fs::remove_dir_all(&dir);
     }
