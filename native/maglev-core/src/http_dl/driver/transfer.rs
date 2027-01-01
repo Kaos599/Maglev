@@ -553,6 +553,7 @@ impl Downloads {
             };
             let status = resp.status().as_u16();
             let mut headers = read_headers(resp.headers());
+            let answered = Instant::now();
             session::mark_check(&mut resp, status, &mut headers).await;
             if headers.check && !share {
                 self.wait_for_you(&id, session::WaitFor::Check, Some(status));
@@ -818,7 +819,9 @@ impl Downloads {
                     return;
                 }
                 Reply::Retry { retry_after } => {
-                    if !self.transient(&id, retry_after).await {
+                    // Counted from the answer: looking at its page for a check can take seconds.
+                    let left = retry_after.map(|d| d.saturating_sub(answered.elapsed()));
+                    if !self.transient(&id, left).await {
                         return;
                     }
                 }

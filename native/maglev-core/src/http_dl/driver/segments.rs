@@ -2143,10 +2143,16 @@ impl Downloads {
 
             // A fallback GET can cover every unfinished range. Wait only at this transition,
             // after all workers have joined. Independent ranges can run during normal retries.
+            // A stall or an address that ran out keeps the ranges, and `hold_back` keeps the time of each refused one. So
+            // the others wait only when nothing was served since the refusal, as after a pause.
             if matches!(outcome, Outcome::Fallback | Outcome::Refused | Outcome::Expired | Outcome::Stalled)
                 || (matches!(outcome, Outcome::Page) && held_of(&layout) == 0)
             {
-                let deadline = shared.replacement_deadline();
+                let deadline = if matches!(outcome, Outcome::Expired | Outcome::Stalled) {
+                    shared.handoff().until
+                } else {
+                    shared.replacement_deadline()
+                };
                 if let Some(until) = deadline.max(resume_at).filter(|t| *t > Instant::now()) {
                     // No report tick runs between joining the workers and starting the fallback.
                     self.update(id, |_, live| {
@@ -2326,14 +2332,17 @@ impl Downloads {
                 Ok(mut resp) => {
                     let status = resp.status().as_u16();
                     let mut headers = read_headers(resp.headers());
-                    self.remember_split_delay(shared, at, status, &headers);
+                    let until = self.remember_split_delay(shared, at, status, &headers);
                     session::mark_check(&mut resp, status, &mut headers).await;
                     if headers.check {
                         return Outcome::Check(status);
                     }
                     match judge_part(status, &headers, at, at, shared.total, &shared.validator) {
                         PartReply::Page => return Outcome::Page,
-                        PartReply::Retry { retry_after } | PartReply::Refused { retry_after } => wait = retry_after,
+                        // Counted from the answer: looking at its page for a check can take seconds.
+                        PartReply::Retry { .. } | PartReply::Refused { .. } => {
+                            wait = until.map(|t| t.saturating_duration_since(Instant::now()));
+                        }
                         PartReply::Fallback if matches!(status, 401 | 403 | 404 | 410) => {
                             let (denied, from_read) = self
                                 .update(id, |rec, live| {
@@ -4197,6 +4206,9 @@ mod tests {
         /// One part at a time, and 429 with this many seconds as `Retry-After` for any other. The first body goes silent
         /// for good after 1 MiB, and the next request once it is gone gets 429 with one second.
         SilentFirst(u64),
+        /// Two parts. The first request for the second gets 429 with this many seconds as `Retry-After`. The first comes at
+        /// 64 KiB per 20 ms and goes silent for good after 1 MiB. Everything asked for later is served at full speed.
+        SilentAfterBusy(u64),
         /// Three parts: the first at 64 KiB per 100 ms, the second at 64 KiB per 40 ms, the third at full speed. Any
         /// request for a tail gets 429 with this many seconds as `Retry-After`.
         TailBusy(u64),
@@ -4486,6 +4498,14 @@ mod tests {
                     next.then_some(1)
                 }
             }
+            Mode::SilentAfterBusy(secs) if part => {
+                if matches!(parsed, Some((a, _, _)) if a == plan_split(total, 2)[1].start) {
+                    (st.refused.load(Ordering::SeqCst) == 0).then_some(secs)
+                } else {
+                    silent = st.first_part.lock().replace(Instant::now()).is_none();
+                    None
+                }
+            }
             Mode::BusyAfterFirst(secs) if part => {
                 let mut first = st.first_part.lock();
                 let busy = first.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
@@ -4606,7 +4626,7 @@ mod tests {
             if matches!(mode, Mode::LimitFor(..)) && part {
                 pause(&mut sock, Duration::from_millis(15)).await?;
             }
-            if matches!(mode, Mode::LastBusy(_)) && part && start == 0 {
+            if matches!(mode, Mode::LastBusy(_) | Mode::SilentAfterBusy(_)) && part && start == 0 {
                 pause(&mut sock, Duration::from_millis(20)).await?;
             }
             if matches!(mode, Mode::TailBusy(_)) && part && start as u64 == plan_split(total, 3)[1].start {
@@ -7090,27 +7110,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A whole-file fallback would cover the refused range and must respect its explicit delay.
+    /// A whole-file fallback would cover the refused range and must respect its explicit delay, once. The third part asks
+    /// three times before it gives up, which takes up to 5 s, so the delay is longer than that.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_whole_response_cannot_release_a_refused_offset() {
         let dir = tmpdir("fallback-busy");
         let data = Arc::new(sample(BIG));
-        let (port, stats) = serve(data.clone(), Mode::OneBusyOneWhole(2)).await;
+        let (port, stats) = serve(data.clone(), Mode::OneBusyOneWhole(10)).await;
         let d = manager(&dir);
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":3}"#).unwrap();
         let run = split_run(&d).await;
-        // The whole response arrives after a progress tick. Once the workers join, the
-        // coordinator sleeps without another tick until the refused range can be retried.
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let waiting = stats.refused_at.lock().is_some_and(|t| t.elapsed() >= Duration::from_millis(500));
-                if waiting && run.active() == 0 {
-                    break;
-                }
+        // Once the workers join, the coordinator sleeps without another tick until the refused range can be retried.
+        tokio::time::timeout(Duration::from_secs(9), async {
+            while run.active() > 0 || d.snapshots()[0]["stalled"] != true {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         }).await.expect("split never drained");
-        assert!(stats.refused_at.lock().unwrap().elapsed() < Duration::from_secs(2));
+        let refused = stats.refused_at.lock().expect("no part was refused");
+        assert!(refused.elapsed() < Duration::from_secs(10), "too slow to show the wait");
         let snap = &d.snapshots()[0];
         assert_eq!(snap["segments_active"], 0);
         assert_eq!(snap["stalled"], true, "a pending fallback waits for the server");
@@ -7118,9 +7135,40 @@ mod tests {
         assert_eq!(snap["eta"], -1);
         wait_for(&d, "finished").await;
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
-        assert!(stats.refused_at.lock().unwrap().elapsed() >= Duration::from_secs(2));
-        assert!(stats.refused.load(Ordering::SeqCst) >= 1, "no part was refused");
+        let rest = (plan_split(BIG as u64, 3)[1].start, BIG as u64 - 1);
+        let next = stats.windows.lock().iter().find(|w| (w.0, w.1) == rest).expect("one connection took the rest").2;
+        let waited = next - refused;
+        assert!(waited >= Duration::from_secs(10), "asked again after {waited:?}");
+        assert!(waited < Duration::from_secs(15), "waited twice: {waited:?}");
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 1);
         assert!(d.inner.lock().records.values().all(|r| r.split_off));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The server refused one range for ten minutes and went on with the other, whose connection then goes silent. After the
+    /// stall that one is asked for again at once. Only the refused one waits.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stall_does_not_make_the_other_range_wait_for_a_refused_one() {
+        let dir = tmpdir("stall-other-range");
+        let data = Arc::new(sample(BIG));
+        let (port, stats) = serve(data.clone(), Mode::SilentAfterBusy(600)).await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":2}"#).unwrap();
+        let plan = plan_split(BIG as u64, 2);
+        // 40 s of silence, then a second or two for the stall.
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while !closed_ranges(&stats).iter().any(|r| r.0 > 0 && r.1 == plan[0].end) {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        }).await.expect("the other range waited for the refused one");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let asked = closed_ranges(&stats).iter().filter(|r| r.0 == plan[1].start).count();
+        assert_eq!(asked, 1, "the refused range was asked for before its time");
+        // Another network has another address, so nothing is left to wait for.
+        d.network_changed();
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
