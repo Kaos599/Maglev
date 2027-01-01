@@ -556,6 +556,8 @@ class FoundTracker(
     private val declared = mutableSetOf<String>()
     // Rows that came along when the page changed its address, until the new view asks for them itself.
     private val moved = mutableSetOf<String>()
+    // Playlists that made room for others, by id. One comes back when another turns out to need no place.
+    private val aside = LinkedHashMap<String, FoundItem>()
     // Pieces of a stream, kept out of the list. Worked out again for every batch, so they return if their stream goes.
     private val pieces = mutableSetOf<String>()
     private val counted = mutableSetOf<String>()
@@ -664,6 +666,7 @@ class FoundTracker(
             pending.add(merged)
             return true
         }
+        aside.remove(item.id)
         requestUas[item.id] = item.userAgents
         val list = candidates(item.id)
         val stored = if (list.isEmpty()) item else item.copy(userAgent = list.first(), userAgents = list)
@@ -707,8 +710,17 @@ class FoundTracker(
     fun drop(ids: Set<String>): Set<String> {
         val rows = ids.filterTo(hashSetOf()) { it !in declared }
         val gone = (rows + mainOf.filterValues { it in rows }.keys).filterTo(hashSetOf()) { it in items && it !in declared }
+        for (id in rows) items[id]?.let { aside[id] = it }
+        while (aside.size > MAX_ASIDE) aside.remove(aside.keys.first())
         gone.forEach(::withdraw)
         return gone
+    }
+
+    /** Lists the row [id] again that [drop] took out. True when the list changed. */
+    @Synchronized
+    fun restore(id: String): Boolean {
+        val item = aside.remove(id) ?: return false
+        return id !in items && add(item)
     }
 
     /** [drop] for rows whose player moved on. One the new view asked for as well is its own by now and stays. */
@@ -897,11 +909,13 @@ class FoundTracker(
         own.clear()
         declared.clear()
         moved.clear()
+        aside.clear()
         pending.clear()
     }
 
     private companion object {
         const val MAX_NAMED = 2048
+        const val MAX_ASIDE = 256
         /** The source of what only "Show all images" lists, and how many of those one page adds (PageScan.toItem). */
         const val MORE = "page-more"
         const val MAX_MORE = 200
@@ -993,7 +1007,7 @@ class SentRequests(private val cap: Int = 256) {
  * limit reserves room for other candidates without claiming that rotating addresses are the same stream. Thread-safe.
  */
 class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
-    private class Place(val id: String, val host: String, val group: String?)
+    class Place internal constructor(internal val id: String, internal val host: String, internal val group: String?)
     // By row id, oldest first. Hashes only: addresses, including signatures, do not become map keys.
     private val places = LinkedHashMap<String, Place>()
 
@@ -1033,7 +1047,13 @@ class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
 
     @Synchronized
     fun admit(url: String): Boolean {
-        val place = placeFor(url)?.takeIf(::free) ?: return false
+        return admit(placeFor(url) ?: return false)
+    }
+
+    /** Takes [place] again, one that [release] gave back. */
+    @Synchronized
+    fun admit(place: Place): Boolean {
+        if (!free(place)) return false
         places[place.id] = place
         return true
     }
@@ -1061,15 +1081,19 @@ class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
     @Synchronized
     fun isEmpty(): Boolean = places.isEmpty()
 
-    /** Gives the place of row [id] back. True when it had one. */
+    /** Gives the place of row [id] back, and answers it. Null when it had none. */
     @Synchronized
-    fun release(id: String): Boolean = places.remove(id) != null
+    fun release(id: String): Place? = places.remove(id)
 
     @Synchronized
     fun clear() = places.clear()
 
     companion object {
-        const val MAX_PER_HOST = 8
+        /**
+         * Videos of one server. Until its main playlist has been read a video can take a place for each playlist its
+         * player asks for, mostly three, so a feed of a dozen videos fits even when none of them can be read.
+         */
+        const val MAX_PER_HOST = 40
         const val MAX_PER_PAGE = 100
         const val MAX_PER_GROUP = 4
         private val VOLATILE_FIELDS = setOf("token", "signature", "_hls_msn", "_hls_part", "_hls_skip")
@@ -1128,6 +1152,100 @@ internal class MainRequests {
         }
         owner.started = true
         return owner.early.also { owner.early = null }
+    }
+}
+
+/**
+ * Requests that came in before the app heard that their page had started. WebView tells the start from a queue on the
+ * main thread, when the new page is already there and may have asked for its video on another thread. What the last page
+ * found is forgotten at that moment, so these requests wait here until it is known whose they are.
+ *
+ * The page's own script says when its document began ([began]). A request made since then is the new page's, an earlier one
+ * the old page's. Its Referer can't tell: both pages may be of one site. Times are the phone's clock in milliseconds.
+ * The view holds its tracker lock for every operation.
+ */
+internal class EarlyRequests(private val cap: Int = 256) {
+    /** [page]: the page that already has this request, or null. [asked]: its place among all requests. */
+    class Hit(val url: String, val headers: Map<String, String>, val method: String, val asked: Long, val at: Long, val page: String?)
+
+    private val held = ArrayDeque<Hit>()
+    // The page on its way, until it starts, and when it was asked for.
+    private var target: String? = null
+    private var targetAsked = 0L
+    // The page that started last: when it was asked for, and when its document began.
+    private var pageAsked = Long.MAX_VALUE
+    private var since: Long? = null
+    // When the document on its way began, heard before its start.
+    private var ahead: Long? = null
+
+    /** A page is on its way, so the requests of two documents can be mixed up. */
+    val pending: Boolean get() = target != null
+
+    /** The next document is there already, and only its start is still to be told. */
+    val isAhead: Boolean get() = ahead != null
+
+    /** A main-frame load of [url] begins or goes on. Null: it was given up. */
+    fun asked(url: String?, at: Long) {
+        target = url?.let(FoundClassifier::navigationAddress)
+        targetAsked = at
+        ahead = null
+    }
+
+    /** Keeps [hit], or gives it back when it is already known to be of the page that started last. */
+    fun hold(hit: Hit): Hit? {
+        val start = since
+        if (target == null && start != null) return hit.takeIf { it.at >= start }
+        // Pictures, styles and frames are never listed from their request.
+        val accept = hit.headers.entries.firstOrNull { it.key.equals("Accept", ignoreCase = true) }?.value?.trim()?.lowercase().orEmpty()
+        if (accept.startsWith("image/") || accept.startsWith("text/css") || accept.startsWith("text/html")) return null
+        held.addLast(hit)
+        if (held.size > cap) held.removeFirst()
+        return null
+    }
+
+    /** A main-frame document says that it began [at]. Gives the requests of [page], when that is the document. */
+    fun began(at: Long, now: Long, page: String): List<Hit> {
+        if (at > now) return emptyList()
+        if (target != null && at >= targetAsked) {
+            ahead = at
+            return emptyList()
+        }
+        if (since != null || at < pageAsked) return emptyList()
+        since = at
+        return release(page)
+    }
+
+    /** WebView tells that [url] started, and the app calls it [page]. Gives its requests, when it is known what they are. */
+    fun started(url: String?, page: String): List<Hit> {
+        val known = url != null && target == FoundClassifier.navigationAddress(url)
+        target = null
+        // A page nobody asked for here: its requests can't be told from the old page's.
+        pageAsked = if (known) targetAsked else Long.MAX_VALUE
+        since = if (known) ahead else null
+        ahead = null
+        if (!known) held.clear()
+        return release(page)
+    }
+
+    private fun release(page: String): List<Hit> {
+        val start = since ?: return emptyList()
+        val own = held.filter { it.at >= start && it.page != page }
+        // While the next page is on its way, its requests stay.
+        if (target == null) held.clear()
+        return own
+    }
+
+    /** The page changed its address, so a request from before can't be placed any more. A page on its way stays. */
+    fun moved() {
+        since = null
+        pageAsked = Long.MAX_VALUE
+    }
+
+    fun clear() {
+        held.clear()
+        target = null
+        ahead = null
+        moved()
     }
 }
 

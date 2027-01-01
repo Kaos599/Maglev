@@ -434,6 +434,12 @@ export function keepParts(before: FileList | null, next: FileList): FileList {
 
 /** How many sizes one page is asked for just to sort by size. */
 export const SORT_LOOKUP_CAP = 60;
+/**
+ * How many streams of one server are asked for that. Each costs a playlist or two, and a feed can list dozens. A row on
+ * screen still asks for its own.
+ */
+export const STREAM_LOOKUP_CAP = 8;
+const serverOf = (url: string): string => /^https?:\/\/([^/?#]+)/i.exec(url)?.[1].toLowerCase() ?? '';
 /** The likely largest first, so the order is right early. */
 const LOOKUP_TYPES: readonly FileType[] = ['video', 'audio', 'archive', 'app', 'document', 'other', 'image', 'subtitle'];
 const NOT_FOR_SORT: ReadonlySet<FileType> = new Set(['image', 'subtitle']);
@@ -457,7 +463,7 @@ export function lookupPlan(
 }
 
 /**
- * What is left of that plan, at most SORT_LOOKUP_CAP a page to sort by size. `asked` counts against the cap, but does
+ * What is left of that plan, at most SORT_LOOKUP_CAP a page and STREAM_LOOKUP_CAP a server to sort by size. `asked` counts against the cap, but does
  * not mean the size is known: an answer can be forgotten (other pages needed the room), and then the file is asked
  * about again.
  */
@@ -468,5 +474,13 @@ export function lookupsLeft(
   o: Parameters<typeof lookupPlan>[1],
 ): FoundItem[] {
   let room = o.sizeLimited ? Infinity : SORT_LOOKUP_CAP - asked.size;
-  return lookupPlan(items.filter((i) => !settled(i)), o).filter((i) => asked.has(i.id) || room-- > 0);
+  const streams = new Map<string, number>();
+  const count = (i: FoundItem): number => {
+    const server = serverOf(i.url), n = (streams.get(server) ?? 0) + 1;
+    streams.set(server, n);
+    return n;
+  };
+  if (asked.size) for (const i of items) if (i.stream && asked.has(i.id)) count(i);
+  return lookupPlan(items.filter((i) => !settled(i)), o).filter((i) =>
+    asked.has(i.id) || ((o.sizeLimited || !i.stream || count(i) <= STREAM_LOOKUP_CAP) && room-- > 0));
 }
