@@ -1293,6 +1293,8 @@ impl NewLinkBind<'_> {
         rec.url = self.clean.to_string();
         rec.final_url = Some(self.final_url.to_string());
         rec.validator_target = Some(self.target);
+        // That size belonged to the link the download was added with.
+        rec.seen_size = None;
         rec.status = None;
         rec.needs_login = self.auth.is_some()
             || h.cookie.is_some()

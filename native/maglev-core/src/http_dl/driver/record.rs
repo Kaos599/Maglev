@@ -78,6 +78,11 @@ pub struct DlRecord {
     pub state: State,
     pub paused_tag: Option<String>,
     pub size: Option<u64>,
+    /// The size the app showed before the add, for the list to show until the server first answers this download. It is
+    /// kept apart from `size` because nothing has checked it: no decision about the file, its bytes or the free space may
+    /// read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_size: Option<u64>,
     pub held: u64,
     pub validator: Option<String>,
     pub resumable: bool,
@@ -310,6 +315,7 @@ impl Default for DlRecord {
             state: State::Resolving,
             paused_tag: None,
             size: None,
+            seen_size: None,
             held: 0,
             validator: None,
             resumable: false,

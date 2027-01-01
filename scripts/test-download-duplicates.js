@@ -102,7 +102,7 @@ async function lookupKeepsPlace(source) {
 }
 
 async function checkDuplicates() {
-  const { MockDownloads } = await import('../modules/maglev-engine/src/MaglevMockDownloads.ts');
+  const { MockDownloads, mockSizeFor } = await import('../modules/maglev-engine/src/MaglevMockDownloads.ts');
   const m = new MockDownloads({ blockedReason: () => null, folder: () => '/a', changed: () => {} });
   const saved = new MockDownloads({ blockedReason: () => null, folder: () => '/a', changed: () => {} });
   const original = await saved.add('https://files.test/a.bin', { name: 'a.bin' });
@@ -288,6 +288,26 @@ async function checkDuplicates() {
   saved.step(1);
   assert.equal(saved.stateOf(waiting.id), 'error');
   console.log('PASS offline queue checks the plan and defers the probe to Resume');
+  // The size the screen showed stays on the queued row, is no reason to refuse another link, and goes once the link answers.
+  const seen = async (url, seenSize) => {
+    const opts = { name: url.slice(-5), paused: true, queued: true, duplicateAction: 'check', seenSize };
+    const { id } = await sized.add(url, { ...opts, duplicatePlan: sized.plan(url, opts) });
+    return { id, size: () => sized.snapshots().find(d => d.id === id).size };
+  };
+  const sized = new MockDownloads({ blockedReason: () => null, folder: () => '/a', changed: () => {} });
+  const shown = await seen('https://files.test/a.zip', 524288);
+  sized.step(1);
+  assert.equal(shown.size(), 524288);
+  sized.resume(shown.id);
+  sized.step(1);
+  assert.equal(shown.size(), mockSizeFor('https://files.test/a.zip'));
+  const moved = await seen('https://files.test/b.zip', 524288);
+  assert.equal((await sized.refreshUrl(moved.id, 'https://files.test/c.zip', {})).ok, true);
+  assert.equal(moved.size(), null);
+  for (const [i, bad] of [-1, 0, 1.5, NaN, null, undefined].entries()) {
+    assert.equal((await seen(`https://files.test/${i}.bin`, bad)).size(), null);
+  }
+  console.log('PASS a queued row shows the size the screen showed until its link answers');
   const share = read(root + 'share/QuickShareAdd.kt');
   assert.ok(share.includes('"duplicatePlan" to file?.plan'));
   assert.ok(share.includes('knownInfo.plan != got.plan'));
