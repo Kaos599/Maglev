@@ -89,13 +89,9 @@ Maglev reads links to individual videos, clips and photo posts on Android. Share
 - Some sites block automated reads or change how their pages work. A link that opens in a browser can still fail to download.
 - Maglev cannot save DRM-protected video or record an ongoing broadcast.
 
-### [What makes Maglev downloads fast?](https://harshdayal.dev/maglev/download-speed-benchmarks)
+### [What makes Maglev so blazingly fast?](https://harshdayal.dev/maglev/download-speed-benchmarks)
 
-Maglev can download several parts of a large file at once when the server supports it. A free connection can help finish a slow part. That helps most when a server limits each connection separately. If your whole connection is already full, extra parts may only add work.
-
-- The published results do not measure the Android APK, mobile data, battery use or heat.
-- No comparable phone measurements are available here for proprietary apps such as 1DM+ or ADM. The Android app comparison covers features.
-- Some torrent runs were incomplete, so the table excludes torrents.
+At default settings, Maglev was 23% faster than 1DM and 7% faster than ADM in a 32 MiB Android emulator test. Compare speed, transfer time and memory use. [Measurements](https://harshdayal.dev/maglev/download-speed-benchmarks#app-http)
 
 ## Key facts
 
