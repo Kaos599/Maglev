@@ -515,14 +515,17 @@ impl Window {
 }
 
 /// The key of the segment next to write. Beside open segments this may be one request more than the server takes, so
-/// after a refusal it is asked for again with one of them less, until it is the only one.
+/// after a refusal it is asked for again with one of them less, until it is the only one. One that is missing gets the same
+/// few tries as a segment (`plan_expired` as in `may_pass`).
 async fn fetch_key(
     ctx: &ReqCtx,
     uri: &str,
     window: &mut Window,
     room: &mut Room,
     budget: &stream::ByteBudget,
+    plan_expired: bool,
 ) -> Result<[u8; 16], TrackEnd> {
+    let mut tries = 0;
     loop {
         let asked = Instant::now();
         match fetch::fetch_vec(ctx, uri, None, 64).await {
@@ -538,6 +541,10 @@ async fn fetch_key(
                     return Err(TrackEnd::Status(s, ra));
                 }
                 window.make_way(room, budget).await;
+            }
+            Err(FetchFail::Status(404 | 410, None)) if !plan_expired && tries < SEGMENT_RETRIES => {
+                tokio::time::sleep(backoff_delay(tries, None, jitter())).await;
+                tries += 1;
             }
             Err(f) => return Err(end_of_fail(f)),
         }
@@ -2162,13 +2169,16 @@ impl Downloads {
                     let cached = keys.get(&k.uri).copied();
                     let key = match cached {
                         Some(v) => v,
-                        None => match fetch_key(&wifi_ctx, &k.uri, window, room, budget).await {
-                            Ok(v) => {
-                                keys.insert(k.uri.clone(), v);
-                                v
+                        None => {
+                            let plan_expired = c.reused_probe && runs.iter().all(|r| r.done == 0 && r.bytes == 0);
+                            match fetch_key(&wifi_ctx, &k.uri, window, room, budget, plan_expired).await {
+                                Ok(v) => {
+                                    keys.insert(k.uri.clone(), v);
+                                    v
+                                }
+                                Err(end) => return end,
                             }
-                            Err(end) => return end,
-                        },
+                        }
                     };
                     match tokio::task::block_in_place(|| fetch::decrypt_aes128_cbc(&key, &k.iv, bytes)) {
                         Ok(d) => d,
@@ -2647,7 +2657,7 @@ mod tests {
         let behind = Flight { seq: 1, handle: Some(open), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now(), tries: 0, gone: 0, after: None };
         let mut w = Window(VecDeque::from([behind]));
         let (budget, mut room) = (stream::ByteBudget::new(1024), Room::new(4));
-        let key = fetch_key(&ctx, &url, &mut w, &mut room, &budget).await;
+        let key = fetch_key(&ctx, &url, &mut w, &mut room, &budget, false).await;
         assert!(matches!(key, Ok(k) if k == PIECE_KEY));
         assert_eq!(stats.refused.load(Ordering::SeqCst), 1, "the key was not refused");
         assert_eq!(room.rest_left(Instant::now()), None, "the refusal still counts");
@@ -3339,6 +3349,8 @@ mod tests {
         gone: AtomicUsize,
         /// Every segment gets 404.
         all_gone: AtomicBool,
+        /// This many requests for the key get 404.
+        gone_key: AtomicUsize,
         /// The segments come without a `Content-Length`.
         no_length: std::sync::atomic::AtomicBool,
         /// The segments are encrypted. This many requests for their key get 429 with ten minutes as `Retry-After`.
@@ -3573,6 +3585,10 @@ index.m3u8
             return sock.shutdown().await;
         }
         if path == "/key" {
+            if st.gone_key.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+                sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+                return sock.shutdown().await;
+            }
             let refuse = st.refuse_key.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
             if refuse {
                 st.refused.fetch_add(1, Ordering::SeqCst);
@@ -3953,6 +3969,18 @@ index.m3u8
         let asked = stats.nets.lock().len();
         assert!(asked <= 2 * 4 + 2 * RETRIES_AT_ONCE as usize, "{asked} requests");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The key of an encrypted stream is missing for a moment. The plan of the add sheet is read again at once, and after
+    /// that the key is asked for again by itself.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_key_that_is_missing_for_a_moment_is_asked_for_again() {
+        let stats = stream_from("hls-key-gone", |s| {
+            s.keyed.store(true, Ordering::SeqCst);
+            s.gone_key.store(3, Ordering::SeqCst);
+        }).await;
+        assert!(stats.playlists.load(Ordering::SeqCst) <= 2);
+        assert_eq!(stats.gone_key.load(Ordering::SeqCst), 0);
     }
 
     /// Only a segment that was missing at every try in a row is left out, and never one that failed in another way.
