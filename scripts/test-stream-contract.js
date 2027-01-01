@@ -178,7 +178,12 @@ check('a file Media3 stopped reading early never counts as whole', () => {
   assert(before(from('writeExtractAudio'), 'part.checkReadToTheEnd(', 'muxer.finish()'), 'the sound of a video');
   assert(before(opus, 'part.checkReadToTheEnd(', 'nativeOpusFinish('), 'an Opus file');
   // What fails after memory ran out is put down to memory, or a rewrap would be kept as .ts for a passing lack of it.
-  assert(from('writeJoin').includes('Part(video).reading { vp ->') && from('writeJoin').includes('Part(audio).reading { ap ->'), 'a join that fails names memory');
+  // Both parts are read inside `reading`, which does that, whichever clock they are read with.
+  assert(/Part\(video, keepClock\)\.reading \{ vp ->\s+Part\(audio, keepClock\)\.reading both@\{ ap ->/.test(from('writeJoin')), 'a join that fails names memory');
+  assert((muxer.match(/\bPart\(/g) || []).length === 4, 'no part is opened outside of `reading`');
+  // What stands between the watch and Media3's reader passes every failure on.
+  const steady = stripKotlinComments(read(`${KT}/storage/SteadyTimes.kt`));
+  assert(/catch \(e: IOException\) \{[^}]*throw e\s*\}/.test(steady) && steady.match(/catch \(/g).length === 1, 'the mended times hide no failure');
   assert(from('writeExtractAudio').includes('Part(source).reading { part ->') && /throw part\.reasonFor\(t\)/.test(opus), 'so do a sound copy and an Opus file');
   // Part is the one place that opens a file with Media3, so every reader is watched and has its index looked at first.
   assert(/Mp4IndexMemory\.whenItFits\(input\.channel\) \{ ex\.setDataSource\(input\.fd\) \}/.test(muxer), 'the index is looked at before the file is opened');
