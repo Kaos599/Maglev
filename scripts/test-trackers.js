@@ -187,8 +187,17 @@ async function main() {
       await app.run(() => trackers.refreshTrackers(url, false));
       check('an automatic update refreshes the mounted count', /2 trackers\s+·\s+Updated/.test(app.text));
       response = 'bad';
+      const replacement = 'https://example.invalid/replacement';
+      const savedList = trackers.trackerSettings();
+      await app.run(() => assert.rejects(trackers.refreshTrackers(replacement)));
+      await app.show(app.React.createElement(app.use('app/settings/default-trackers').default, { key: 'reopened' }));
+      check('a failed replacement leaves the saved list intact without a misleading Retry on reopen',
+        app.text.includes('2 trackers') && !app.text.includes('Retry') && !app.text.includes('previous list'));
+      assert.deepEqual(trackers.trackerSettings(), savedList);
       await app.run(() => assert.rejects(trackers.refreshTrackers(url)));
-      check('a failed refresh shows the retained count and warning', app.text.includes('2 trackers') && app.text.includes('previous list'));
+      check('a failed refresh shows the retained count and warning', app.text.includes('2 trackers') && app.text.includes('previous list') && app.text.includes('Retry'));
+      await app.run(() => assert.rejects(trackers.refreshTrackers(replacement)));
+      check('a failed replacement preserves an earlier refresh warning', trackers.trackerSettings().failed);
     } finally {
       await app.unmount();
     }
