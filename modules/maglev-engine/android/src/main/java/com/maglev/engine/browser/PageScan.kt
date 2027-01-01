@@ -1115,6 +1115,7 @@ object StreamSniff {
       reported[u] = true;
       n++;
       send({ t: 'm', u: u, m: t, n: generation });
+      if (t === 'application/dash+xml') trackDash(u);
     }
     var queue = [], pendingHeaders = [], inFlight = 0, active = new Set();
     // A blob player can fetch a playlist whose address and response type both look like page assets.
@@ -1138,6 +1139,8 @@ object StreamSniff {
     // Which playlists belong together is written in the main one only: the order a page asks for them in proves nothing.
     // Reads for that have eight places of their own, or a live player's many playlists would use up those of `reserved`.
     var lists = [], listed = {}, total = 0, named = {}, reading = false, nameReads = 0, mains = 0;
+    // DASH lists to read for the files they play from, two a page, and whether a script asked for a file they could name.
+    var dashes = [], dashCount = 0, single = false;
     var NOT_FILE = /\.(?:ts|m3u8|mpd|jpe?g|png|gif|webp|avif|svg)$/i;
     var MEDIA = /\.(?:mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav)$/i;
     var played = {}, loads = 0, files = 0, docs = 0;
@@ -1330,14 +1333,32 @@ object StreamSniff {
       if (!oneUse(u) && (publicUrl(u) || cachedPlayerUrl(u))) lists.push(u);
       read();
     }
+    /** A DASH list can play from whole files of one track each. Alone those are a film with no sound, or only the sound. */
+    function trackDash(u){
+      if (!playing || listed[u] || dashCount >= 2 || oneUse(u) || !(publicUrl(u) || cachedPlayerUrl(u))) return;
+      listed[u] = true;
+      dashCount++;
+      dashes.push(u);
+      read();
+    }
     /**
      * Reads the playlists in the order the page asked for them, one at a time: the main one mostly comes first, and
      * then what it names needs no request. A playlist with no other beside it has nothing to be told apart from. Eight
      * are read, and two more for each that turned out to be a main one: a feed needs one or two for every video.
      */
     function read(){
-      if (!inspect || reading || total < 2 || typeof AbortController !== 'function' || typeof fetch !== 'function' || typeof TextDecoder !== 'function') return;
-      while (lists.length && nameReads < Math.min($MAX_NAME_READS, 8 + 2 * mains) && probes < $MAX_PROBES) {
+      if (!inspect || reading || typeof AbortController !== 'function' || typeof fetch !== 'function' || typeof TextDecoder !== 'function') return;
+      // Without a file it could name, a DASH list has nothing to tell.
+      if (single && dashes.length && probes < $MAX_PROBES) {
+        var dash = dashes.shift();
+        seen[dash] = 1;
+        probes++;
+        reading = true;
+        queue.push({ url: dash, body: true, list: true });
+        pump();
+        return;
+      }
+      while (total > 1 && lists.length && nameReads < Math.min($MAX_NAME_READS, 8 + 2 * mains) && probes < $MAX_PROBES) {
         var u = lists.shift();
         if (named[plain(u)]) continue;
         seen[u] = 1;
@@ -1382,7 +1403,9 @@ object StreamSniff {
     }
     /** Tells the app which playlists the one at [u] names. A live playlist also points at its siblings, which counts for nothing. */
     function names(u, body, generation){
-      if (!playing || generation !== owner || !/^#EXTM3U[ \t]*(?:\r?\n|$)/.test(body.text)) return;
+      if (!playing || generation !== owner) return;
+      if (/^\s*</.test(body.text)) return tell(u, body.whole ? tracksOf(u, body.text) : [], generation);
+      if (!/^#EXTM3U[ \t]*(?:\r?\n|$)/.test(body.text)) return;
       var lines = body.text.split(/\r?\n/), found = [], next = false;
       if (!body.whole) lines.pop();
       function add(raw){
@@ -1403,8 +1426,54 @@ object StreamSniff {
           while (field.lastIndex < line.length && (pair = field.exec(line))) if (pair[1] === 'URI' && pair[2]) add(pair[2]);
         }
       });
-      // The app refuses a message over MAX_MESSAGE_CHARS, and one address alone can take a quarter of that.
       if (found.length) mains++;
+      tell(u, found, generation);
+    }
+    /**
+     * The files a DASH list plays its tracks from, or none when the download of the list could not stand in for them: a
+     * live or protected list, one of several periods, one with no length. What isn't read here stays a row, so anything
+     * out of the ordinary ends the reading.
+     */
+    function tracksOf(u, text){
+      var found = [], open = [], periods = 0, timed = false, at = 0, tag;
+      text = text.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>/g, ' ');
+      if (/<!|<(?:[\w.-]+:)?(?:ContentProtection|SegmentTemplate|SegmentList)\b/.test(text)) return [];
+      var tags = /\s*<(\/?)([\w.:-]+)((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>([^<]*)/y;
+      // Each level can name a base, and more than one server for it. The player picks any.
+      function bases(){
+        return open.reduce(function(from, level){
+          var next = [];
+          level.bases.forEach(function(raw){
+            from.forEach(function(base){ try { if (next.length < 16) next.push(new URL(raw, base).href); } catch (e) {} });
+          });
+          return level.bases.length ? next : from;
+        }, [u]);
+      }
+      while ((tag = tags.exec(text))) {
+        at = tags.lastIndex;
+        var name = tag[2], inside = open.length;
+        if (tag[1]) {
+          if (!inside || open[inside - 1].name !== name) return [];
+          // The list's own address is what the tracks start from, so one with no base of its own is no file.
+          if (name === 'Representation') bases().forEach(function(url){
+            url = url.split('#')[0];
+            if (url !== u && /^https?:/.test(url) && url.length <= 2048 && MEDIA.test(url.split('?')[0]) && found.length < $MAX_NAMES && found.indexOf(url) < 0) found.push(url);
+          });
+          open.pop();
+          continue;
+        }
+        if (!inside && name !== 'MPD') return [];
+        if (name === 'MPD' && /\stype\s*=\s*["']dynamic/.test(tag[3])) return [];
+        if (name === 'Period' && ++periods > 1) return [];
+        if (/\s(?:mediaPresentationDuration|duration)\s*=/.test(tag[3]) && /^(?:MPD|Period)$/.test(name)) timed = true;
+        if (name === 'BaseURL' && inside && tag[5].trim() && open[inside - 1].bases.length < 4) open[inside - 1].bases.push(tag[5].trim().replace(/&(?:amp|#38|#x26);/gi, '&'));
+        if (!tag[4]) open.push({ name: name, bases: [] });
+      }
+      // A single file is the whole film, so it can stand beside the list.
+      return !open.length && !text.slice(at).trim() && periods && timed && found.length > 1 ? found : [];
+    }
+    /** Sends what the list at [u] names. The app refuses a message over MAX_MESSAGE_CHARS, and one address alone can take a quarter of that. */
+    function tell(u, found, generation){
       var part = [], base = stringify.call(J, u).length + 100, size = base;
       found.forEach(function(url){
         named[plain(url)] = true;
@@ -1713,7 +1782,12 @@ object StreamSniff {
           continue;
         }
         if (/\.m3u8$/i.test(u.split(/[?#]/)[0])) track(u);
+        if (/\.mpd$/i.test(u.split(/[?#]/)[0])) trackDash(u);
         if (piece(u, t)) continue;
+        if (!single && MEDIA.test(u.split(/[?#]/)[0])) {
+          single = true;
+          read();
+        }
         if (!HAS_TYPE && !NOT_LIST.test(u.split(/[?#]/)[0])) {
           seen[u] = 1;
           probe(u);
@@ -1813,7 +1887,9 @@ object StreamSniff {
       lists = [];
       listed = {};
       named = {};
-      total = nameReads = mains = 0;
+      total = nameReads = mains = dashCount = 0;
+      dashes = [];
+      single = false;
       reading = false;
       blobSent = false;
       earlyBlob = false;

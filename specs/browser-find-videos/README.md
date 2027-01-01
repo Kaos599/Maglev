@@ -95,6 +95,25 @@ A piece folds into its stream even when it was sent as a row before. What counts
 A piece no playlist claims stays a file, and one held back returns when the playlist that claimed it is withdrawn.
 Sticky never takes a sent row back, Always drops every piece and AnyPage accepts the batch of the page before.
 
+[DashTracks](DashTracks.tla) follows a DASH list that plays from whole files of one track each, one such file and another
+film of the same folder. Alone a track file is a film with no sound, or only the sound, so it is held back while the
+list that names it has a row. The proof is the list's own text again.
+
+| Action | Code |
+|---|---|
+| Ask, Recognise | The request passes `noteNetwork`, or the frame reports the list (`report` in StreamSniff) |
+| Read | `read` in StreamSniff, for two lists a page, from the browser's cache when it is there; `tracksOf` finds the files |
+| Name | The page scan, or a media element that loads the file by itself (`own` in FoundTracker) |
+| Withdraw | The last frame that declared the list goes (`FoundTracker.reconcile`) |
+| Send | `FoundTracker.drain`, which works out again what is held back |
+
+The list is read only after a script asked for a file it could name (ReadForATrack, which Eager breaks). Folder takes
+the place for the proof and loses the other film. Blind believes a list that Maglev can't save: a live or protected one,
+one of several periods, one with no length. Then the file is all there is, and it stays, as it does when only the start
+of the list could be read. Sticky keeps it hidden after the list has gone, and Overrule hides a file that the page itself
+offers. A list that names one file only holds nothing back, because that file is the whole film. FoundClassifierTest and
+`scripts/test-browser-found-files.js` check the code.
+
 ## Files a script loads, and playlists a service worker answers
 
 A script can load a whole file and hand it to a player as a blob. An address with no ending then says nothing, so a player

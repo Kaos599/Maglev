@@ -871,6 +871,37 @@ class FoundClassifierTest {
         assertEquals(listOf(main.id, null), t.drain().map { x -> x.partOf })
     }
 
+    @Test fun aTrackFileFoldsIntoTheDashListThatNamesIt() {
+        val at = "https://cdn.test/film/"
+        fun file(name: String, source: String = "network") =
+            FoundClassifier.item(at + name, net(at + name)!!, source, "https://e.com/", "P")!!
+        val list = file("dash.mpd")
+        val track = file("v576.mp4")
+        val other = file("trailer.mp4")
+        fun tracker(vararg rows: FoundItem) = FoundTracker().apply { rows.forEach { add(it) } }
+
+        val t = tracker(track, list, other)
+        assertEquals(3, t.drain().size)
+        assertTrue(t.names(list.url, listOf(track.url, at + "a128.mp4")))
+        assertTrue("the rest of the folder stays", t.drain().none { it.id == track.id || it.id == other.id })
+        assertEquals(listOf(track.id), t.drainRemoved())
+        t.add(file("a128.mp4"))
+        assertTrue("one asked for later is never shown", t.drain().isEmpty())
+
+        val named = tracker(list, track, file("v576.mp4", "page"))
+        named.names(list.url, listOf(track.url))
+        assertEquals("the page offers it itself", setOf(list.id, track.id), named.drain().map { it.id }.toSet())
+
+        val frame = Any()
+        val gone = FoundTracker()
+        gone.add(file("dash.mpd", "page"), frame, 1)
+        gone.add(track)
+        gone.names(list.url, listOf(track.url))
+        assertEquals(listOf(list.id), gone.drain().map { it.id })
+        assertTrue(gone.reconcile(frame, emptySet()))
+        assertEquals("without its list it is all there is", listOf(track.id), gone.drain().map { it.id })
+    }
+
     @Test fun namesReadFromAPlaylistAreChecked() {
         val url = "https://cdn.test/v/list?id=5"
         fun parsed(list: String, n: String = "one", u: String = url) = StreamSniff.parse("""{"t":"l","n":"$n","u":"$u","l":$list}""", "one")

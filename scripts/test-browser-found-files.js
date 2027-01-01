@@ -649,6 +649,34 @@ async function main() {
           check(world + ' a long list of names is sent in parts the app accepts', !own || (said(many).length > 1 && said(many).flatMap(m => m.l).length === 60 && said(many).every(m => JSON.stringify(m).length <= 8192)));
           const gone = await masked(world, typed('list?id=5', 'hi.m3u8'), [], body, true);
           check(world + ' names read for the page before are dropped', !said(gone).length);
+          // A DASH list can play from whole files of one track each. Each of those alone is a film with no sound.
+          const DASH = 'application/dash+xml', mpd = [at + 'dash.mpd', DASH, 'fetch'], track = [at + 'v576.mp4', 'video/mp4', 'fetch'];
+          const rep = base => '<Representation id="1" bandwidth="9"><BaseURL>' + base + '</BaseURL><SegmentBase indexRange="8-99"><Initialization range="0-7"/></SegmentBase></Representation>';
+          const xml = (inner, head = 'type="static" mediaPresentationDuration="PT9S"', more = '') =>
+            '<?xml version="1.0"?>\n<!-- made > here -->\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" ' + head + '>' + more + '<Period id="0">' + inner + '</Period></MPD>\n';
+          const sets = '<AdaptationSet contentType="video">' + rep('v576.mp4') + rep('v720.webm') + '</AdaptationSet><AdaptationSet contentType="audio"><BaseURL>en/</BaseURL>' + rep('a.mp4?x=1&amp;y=2') + rep('en.vtt') + '</AdaptationSet>';
+          const reads = async (list, loads = [mpd, track]) => masked(world, loads, [], () => list);
+          const told = r => said(r).map(m => m.u + ' ' + m.l.join()).join();
+          const good = await reads(xml(sets));
+          check(world + ' tells which files a DASH list plays its tracks from', good.calls.length === (own ? 1 : 0) && told(good) === (own
+            ? mpd[0] + ' ' + [at + 'v576.mp4', at + 'v720.webm', at + 'en/a.mp4?x=1&y=2'].join() : ''), told(good));
+          const twoServers = await reads(xml(sets, undefined, '<BaseURL>https://one.test/f/</BaseURL><BaseURL>https://two.test/f/</BaseURL>'));
+          check(world + ' a DASH list on two servers names the tracks on both', !own || (said(twoServers)[0].l.length === 6 && said(twoServers)[0].l.includes('https://two.test/f/en/a.mp4?x=1&y=2')));
+          check(world + ' a DASH list is not read when nothing it could name was asked for', !(await reads(xml(sets), [mpd])).calls.length
+            && !(await reads(xml(sets), [mpd, [at + 'seg-1.m4s', 'video/mp4', 'fetch'], [at + 'seg-2.m4s', 'video/mp4', 'fetch']])).calls.length);
+          for (const [what, list] of [
+            ['live', xml(sets, 'type="dynamic" mediaPresentationDuration="PT9S"')], ['protected', xml(sets.replace('<Rep', '<ContentProtection schemeIdUri="urn:x"/><Rep'))],
+            ['endless', xml(sets, 'type="static"')], ['in several parts', xml(sets + '</Period><Period id="1">' + sets)], ['of pieces', xml(sets.replace(/<SegmentBase.*?<\/SegmentBase>/, '<SegmentTemplate media="$Number$.m4s"/>'))],
+            ['broken', xml(sets.replace('</AdaptationSet>', ''))], ['cut short', xml(sets).slice(0, -30)], ['longer than what is read', xml(sets + ' '.repeat(70000))],
+            ['of one file', xml('<AdaptationSet>' + rep('v576.mp4') + '</AdaptationSet>')], ['with a folder for a file', xml('<AdaptationSet>' + rep('v/') + rep('a/') + '</AdaptationSet>')],
+          ]) {
+            const r = await reads(list);
+            check(world + ' a DASH list ' + what + ' claims no file', !said(r).length, told(r));
+          }
+          const three = await masked(world, [1, 2, 3].map(i => [at + i + '/dash.mpd', DASH, 'fetch']).concat([track]), [], () => xml(sets));
+          check(world + ' two DASH lists of a page are read at most', three.calls.length === (own ? 2 : 0));
+          const generic = await reads(xml(sets), [[at + 'dash.mpd', 'application/octet-stream', 'fetch'], track]);
+          check(world + ' a DASH list known by its ending alone is read too', told(generic) === told(good));
           const secret = await masked(world, [['http://cdn.test/v/a.m3u8', M3U8, 'fetch'], ['https://192.168.1.4/a.m3u8', M3U8, 'fetch'], ['https://cdn.test:8443/a.m3u8', M3U8, 'fetch']], [], body);
           check(world + ' only a public https address is read', !secret.calls.length);
         }
