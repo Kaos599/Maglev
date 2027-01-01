@@ -6,6 +6,7 @@
 import { banners, existingFilesCopy, longerFileCopy } from '../../constants/copy.ts';
 import { STALE_FILE_SELECTION, type FileRemovalTarget } from './removeFilesMachine.ts';
 import { transfersCopy } from '../../constants/transfersCopy.ts';
+import { browserCopy } from '../../constants/browserCopy.ts';
 
 export type ResolveAction = 'stop' | 'again' | 'folder' | 'recheck' | 'skip_mismatch' | 'replace_mismatch';
 
@@ -315,7 +316,7 @@ export function folderChoiceDialog(state: FileHealthState, holdReason?: HoldReas
   }
   if (state.kind === 'missing') {
     return {
-      title: transfersCopy.fileHealth.missingTitle(state.indices.length),
+      title: browserCopy.reasons.filesMissing,
       body: transfersCopy.fileHealth.missingBody,
       buttons: [
         { id: 'again', label: transfersCopy.fileHealth.useSameFolder, variant: 'primary' },

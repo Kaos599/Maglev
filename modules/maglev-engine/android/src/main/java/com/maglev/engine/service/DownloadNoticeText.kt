@@ -208,6 +208,7 @@ object DownloadNoticeText {
             "charging_only" -> R.string.maglev_notice_child_waiting_charging
             "storage_full" -> R.string.maglev_notice_child_waiting_storage
             "storage_unavailable" -> R.string.maglev_notice_child_waiting_card
+            StorageHealth.ACCESS_OFF -> R.string.maglev_notice_child_waiting_access
             "offline", "network_unvalidated" -> R.string.maglev_notice_child_waiting_internet
             "wifi_only", "seed_metered" -> R.string.maglev_notice_child_waiting_wifi
             "vpn_required" -> R.string.maglev_notice_child_waiting_vpn

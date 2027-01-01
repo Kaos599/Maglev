@@ -278,10 +278,10 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
               router.push('/settings/subtitles' as never);
             }}
             accessibilityRole="button"
-            accessibilityLabel={discoveryCopy.search.subtitleLanguages({ languages: discoveryCopy.search.changeLanguages })}
+            accessibilityLabel={discoveryCopy.search.changeSubtitleLanguages}
             style={styles.change}
           >
-            <Text style={styles.changeText}>{discoveryCopy.search.changeLanguages}</Text>
+            <Text style={styles.changeText}>{ROW_BUTTONS.change}</Text>
           </PressableScale>
         </View>
         <View style={styles.summaryRow}>
