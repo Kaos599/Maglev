@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.maglev.engine.CodecProbe
 import com.maglev.engine.EngineHost
+import com.maglev.engine.service.DownloadNoticeModel
 import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.util.Json
 import java.util.concurrent.Executors
@@ -13,10 +14,11 @@ import org.json.JSONObject
 
 /**
  * Fresh links for a video-site download whose link was refused or ran out, with no screen open: reads the page again and
- * gives the download the same quality's new link. It runs only while the foreground service is already up for other work;
- * it never starts that service and never keeps it. While the app is in front the screen does the reading
- * (components/transfers/useVideoSiteRefresh.ts) and asks here first, so one download never has two readers and both
- * count the same tries. Model: specs/link-refresh.
+ * gives the download the same quality's new link. It runs only under the foreground service, which it never starts: a
+ * download that was running when the site refused its link keeps that service up for one try ([RefreshHolds]), and a
+ * later try waits until the service runs for other work or the app opens. While the app is in front the screen does the
+ * reading (components/transfers/useVideoSiteRefresh.ts) and asks here first, so one download never has two readers and
+ * both count the same tries. Model: specs/link-refresh.
  */
 object LinkRefresh {
     private const val TAG = "MaglevLinkRefresh"
@@ -35,6 +37,7 @@ object LinkRefresh {
 
     private val lock = Any()
     private val claims = RefreshClaims(SystemClock::elapsedRealtime)
+    private val holds = RefreshHolds(SystemClock::elapsedRealtime)
     private val runner = Executors.newSingleThreadExecutor { r -> Thread(r, "maglev-link-refresh").apply { isDaemon = true } }
     private var ladder: RefreshLadder? = null
     private var lookedAt = 0L
@@ -49,6 +52,30 @@ object LinkRefresh {
     }
 
     // region the service
+
+    /**
+     * Called by every poll with the engine's [rows], before it decides whether the service goes on. Returns what the
+     * service stays up to read. Empty while no service runs: Android 12 and later refuse to start one from the
+     * background, so this only ever keeps one that is there.
+     */
+    fun onPoll(c: Context, rows: List<Map<String, Any?>>): List<DownloadNoticeModel.Reading> {
+        // The rest of a read would go over mobile data.
+        if (EngineHost.wifiOnlyBlocked()) stopReads()
+        val free = serviceUp() && !rulesHold()
+        val hosts = VideoHosts.all(c)
+        return synchronized(lock) {
+            val held = holds.look(rows, free, { RefreshRules.serviceMayRead(it, hosts) }) { d ->
+                val id = d["id"] as String
+                claims.serviceHas(id) || (!screenOpen && !claims.taken(id) && mayBegin(c, hosts, d))
+            }
+            // The service waits for these, so the look at them can't wait for its usual time.
+            if (held.any { !claims.serviceHas(it["id"] as String) }) lookedAt = 0L
+            held.map { DownloadNoticeModel.Reading(it["id"] as String, VideoWork.hostOf(it["page_url"] as String), Json.long(it["added_at"])) }
+        }
+    }
+
+    /** True while the service reads a page or is about to: no transfer runs then that would keep the phone awake. */
+    fun working(): Boolean = synchronized(lock) { holds.any() || claims.serviceReads() }
 
     /** Called on every poll the foreground service gets. Returns at once; the work runs on a thread of its own. */
     fun onServicePoll(c: Context) {
@@ -74,6 +101,11 @@ object LinkRefresh {
 
     /** The service ends: a read still running would go on with nothing keeping the phone awake for it. */
     fun onServiceStopped() {
+        synchronized(lock) { holds.clear() }
+        stopReads()
+    }
+
+    private fun stopReads() {
         val holders = synchronized(lock) { claims.dropServiceReads() }
         holders.forEach { VideoSites.cancel(it) }
     }
@@ -83,6 +115,11 @@ object LinkRefresh {
     /** Any rule that holds downloads holds this too: a link read now would only age until the rule ends. */
     private fun rulesHold(): Boolean =
         EngineHost.wifiOnlyBlocked() || EngineHost.activeBlocksList().any { it["tag"] != "seed_metered" }
+
+    /** Whether the next try of [d] may start now. Call under [lock]. */
+    private fun mayBegin(c: Context, hosts: List<VideoHosts.Host>, d: Map<String, Any?>): Boolean = ladderOf(c).due(
+        d["id"] as String, instanceOf(d), Json.long(d["downloaded"]), RefreshRules.siteKey(hosts, d["page_url"] as String), keep = true,
+    )
 
     /** Null when the engine didn't answer, which says nothing about the downloads. */
     private fun downloads(): List<Map<String, Any?>>? {
@@ -106,31 +143,36 @@ object LinkRefresh {
                 if (!claims.take(id, holder, service = true)) return@firstOrNull false
                 // The try is on disk before the read starts, so Android closing Maglev in between can't repeat it early.
                 val started = book.begin(id, instanceOf(d), Json.long(d["downloaded"]), RefreshRules.siteKey(hosts, d["page_url"] as String), keep = true)
-                if (!started) claims.drop(id, holder)
+                if (started) holds.begin(id) else claims.drop(id, holder)
                 started
             }
         } ?: return false
         val id = row["id"] as String
+        var took = false
         try {
-            refresh(c, hosts, id, row, holder)
+            took = refresh(c, hosts, id, row, holder)
         } catch (e: VideoSites.VideoSitesException) {
             noteRefusal(c, hosts, row["page_url"] as? String, e)
         } catch (t: Throwable) {
             Log.w(TAG, "refresh failed: ${t.javaClass.simpleName}")
         } finally {
-            synchronized(lock) { claims.drop(id, holder) }
+            synchronized(lock) {
+                claims.drop(id, holder)
+                holds.end(id, took)
+            }
         }
         return true
     }
 
-    private fun refresh(c: Context, hosts: List<VideoHosts.Host>, id: String, row: Map<String, Any?>, holder: String) {
+    /** True when the download took a new link. */
+    private fun refresh(c: Context, hosts: List<VideoHosts.Host>, id: String, row: Map<String, Any?>, holder: String): Boolean {
         val page = row["page_url"] as String
         VideoSites.reserve(holder)
         VideoSites.limitRead(holder, null)
         // Gone between the claim and the reservation: the cancel found nothing to stop.
         if (!synchronized(lock) { claims.holds(id, holder) }) {
             VideoSites.cancel(holder)
-            return
+            return false
         }
         // Fresh: a cached read would hand back the links that just ran out. The default sign-in mode follows the same
         // rule as the download's first read: your account only for a site on your sign-in list that asks for it.
@@ -138,13 +180,13 @@ object LinkRefresh {
         val listed = { url: String -> VideoHosts.siteOf(hosts, url) != null }
         val info = VideoSiteInfo.build(raw, null, CodecProbe.get(c), listed)
         // You may have paused or removed it, pasted a link, renamed it, or left Wi-Fi while the page was read.
-        val now = downloads()?.firstOrNull { it["id"] == id } ?: return
-        if (!RefreshRules.serviceMayRead(now, hosts) || instanceOf(now) != instanceOf(row) || now["page_url"] != page) return
+        val now = downloads()?.firstOrNull { it["id"] == id } ?: return false
+        if (!RefreshRules.serviceMayRead(now, hosts) || instanceOf(now) != instanceOf(row) || now["page_url"] != page) return false
         // The row as it is now says which quality is wanted.
-        val offer = RefreshRules.offer(now, raw, info, hosts) ?: return
-        if (!serviceUp() || rulesHold()) return
-        if (!synchronized(lock) { claims.offer(id, holder) }) return
-        EngineHost.refreshDownloadUrl(id, offer.url, offer.options)
+        val offer = RefreshRules.offer(now, raw, info, hosts) ?: return false
+        if (!serviceUp() || rulesHold()) return false
+        if (!synchronized(lock) { claims.offer(id, holder) }) return false
+        return EngineHost.refreshDownloadUrl(id, offer.url, offer.options)["ok"] == true
     }
 
     // endregion
@@ -269,6 +311,13 @@ internal class RefreshClaims(private val now: () -> Long) {
         if (holds(id, holder)) claims[id] = Claim(holder, false, now() + SCREEN_PICK_MS)
     }
 
+    fun taken(id: String): Boolean = live(id) != null
+
+    /** True from the start of the service's read of [id] until the engine has settled its link. */
+    fun serviceHas(id: String): Boolean = live(id)?.service == true
+
+    fun serviceReads(): Boolean = claims.values.any { it.service }
+
     /** The holder of the service's read of [id], or null when it isn't reading or already gives its link. */
     fun serviceRead(id: String): String? = live(id)?.takeIf { it.service && !it.offering }?.holder
 
@@ -287,6 +336,96 @@ internal class RefreshClaims(private val now: () -> Long) {
         /** A screen that went away mid-read never says so. */
         const val SCREEN_READ_MS = 5 * 60_000L
         const val SCREEN_PICK_MS = 60_000L
+    }
+}
+
+/**
+ * Which refused downloads the foreground service stays up for when nothing else needs it: those that were running when
+ * the site refused their link. Each try holds it once and for [HOLD_MS] at most, and the wait before the next try holds
+ * nothing. All of it is gone with the process: a restart comes back with no download seen running, so it holds nothing
+ * for the ones that wait. Call under one lock.
+ */
+internal class RefreshHolds(private val now: () -> Long) {
+    private val running = HashSet<String>()
+
+    /** Refused while running, and waiting for a link since. */
+    private val refused = HashSet<String>()
+    private val until = HashMap<String, Long>()
+
+    /** Took a new link, which the rows of a poll may not show yet. */
+    private val took = HashSet<String>()
+
+    /**
+     * Takes a poll's [rows] and returns the held ones. [free] is false while a rule holds downloads or no service runs;
+     * [serves] says whether the service may ever read a row's page, and [active] whether it reads that page now or may
+     * start to.
+     */
+    fun look(
+        rows: List<Map<String, Any?>>, free: Boolean, serves: (Map<String, Any?>) -> Boolean, active: (Map<String, Any?>) -> Boolean,
+    ): List<Map<String, Any?>> {
+        val seen = HashSet<String>()
+        val held = ArrayList<Map<String, Any?>>()
+        for (d in rows) {
+            val id = d["id"] as? String ?: continue
+            seen.add(id)
+            val runs = d["state"] in RUNNING
+            val stopped = running.remove(id)
+            if (runs) running.add(id)
+            if (runs || !serves(d)) {
+                forget(id)
+                continue
+            }
+            if (stopped) refused.add(id)
+            val wanted = free && (stopped || id in until) && (id in took || active(d))
+            if (stopped && wanted) until[id] = now() + HOLD_MS
+            if (wanted && now() < (until[id] ?: 0L)) held.add(d) else release(id)
+        }
+        running.retainAll(seen)
+        (refused - seen).forEach { forget(it) }
+        return held
+    }
+
+    private fun release(id: String) {
+        until.remove(id)
+        took.remove(id)
+    }
+
+    private fun forget(id: String) {
+        refused.remove(id)
+        release(id)
+    }
+
+    /** A try of [id] starts: it gets the whole time, however long it waited for its turn behind other downloads. */
+    fun begin(id: String) {
+        if (id in refused) until[id] = now() + HOLD_MS
+    }
+
+    /**
+     * The try of [id] ended. When the download [tookLink], a poll that listed the downloads just before still shows it
+     * waiting. Ending the service on that list would leave the download running without one, and Android 12 and later
+     * refuse a new start from the background, so the hold lasts a few polls more.
+     */
+    fun end(id: String, tookLink: Boolean) {
+        if (id !in until) return
+        if (!tookLink) return release(id)
+        until[id] = now() + SETTLE_MS
+        took.add(id)
+    }
+
+    fun any(): Boolean = until.isNotEmpty()
+
+    fun clear() {
+        running.clear()
+        refused.clear()
+        until.clear()
+        took.clear()
+    }
+
+    companion object {
+        /** The read's own limit, and a minute for the engine to check the link. */
+        const val HOLD_MS = VideoJobs.READ_LIMIT_MS + 60_000L
+        const val SETTLE_MS = 10_000L
+        private val RUNNING = setOf("downloading", "resolving", "verifying")
     }
 }
 
@@ -313,12 +452,10 @@ internal class RefreshLadder(private val load: () -> String?, private val save: 
      * couldn't be saved: an uncounted try would be made again after every restart.
      */
     fun begin(id: String, instance: String, bytes: Long, site: String, keep: Boolean): Boolean {
+        if (!due(id, instance, bytes, site, keep)) return false
         val at = now()
         val book = if (keep) kept else memory
-        val last = book.tries[id]?.takeIf { it.instance == instance && bytes <= it.bytes }
-        if (last != null && at - last.at in 0 until WAITS_MS[minOf(last.count, WAITS_MS.size - 1)]) return false
-        if (listOf(kept, memory).any { b -> b.resting[site]?.let { at - it in 0 until HOUR_MS } == true }) return false
-        if (listOf(kept, memory).sumOf { recent(it, site, at).size } >= SITE_TRIES) return false
+        val last = lastTry(book, id, instance, bytes)
         val before = book.tries[id]
         val sitesBefore = book.sites[site]
         book.tries[id] = Try(instance, (last?.count ?: 0) + 1, at, bytes)
@@ -328,6 +465,19 @@ internal class RefreshLadder(private val load: () -> String?, private val save: 
         if (sitesBefore == null) book.sites.remove(site) else book.sites[site] = sitesBefore
         return false
     }
+
+    /** True when a try may start now. Counts nothing. */
+    fun due(id: String, instance: String, bytes: Long, site: String, keep: Boolean): Boolean {
+        val at = now()
+        val last = lastTry(if (keep) kept else memory, id, instance, bytes)
+        if (last != null && at - last.at in 0 until WAITS_MS[minOf(last.count, WAITS_MS.size - 1)]) return false
+        if (listOf(kept, memory).any { b -> b.resting[site]?.let { at - it in 0 until HOUR_MS } == true }) return false
+        return listOf(kept, memory).sumOf { recent(it, site, at).size } < SITE_TRIES
+    }
+
+    /** The last try since the last new byte. */
+    private fun lastTry(book: Book, id: String, instance: String, bytes: Long): Try? =
+        book.tries[id]?.takeIf { it.instance == instance && bytes <= it.bytes }
 
     /** Starts an hour in which [site] is not read. */
     fun rest(site: String, keep: Boolean) {

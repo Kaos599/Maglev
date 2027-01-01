@@ -123,6 +123,93 @@ class LinkRefreshTest {
         assertFalse(c.offer("d", "service 3"))
     }
 
+    @Test fun askingWhetherATryIsDueCountsNothing() {
+        val l = ladder()
+        repeat(2) { assertTrue(l.due("d", "i", 10, "YouTube", keep = true)) }
+        assertNull(disk)
+        assertTrue(l.start())
+        assertFalse(l.due("d", "i", 10, "YouTube", keep = true))
+        clock += 2 * minute
+        assertTrue(l.due("d", "i", 10, "YouTube", keep = true))
+    }
+
+    private val running = row("state" to "downloading", "error" to null)
+
+    /** What the service stays up for after a poll that saw [d]. */
+    private fun RefreshHolds.held(d: Map<String, Any?>, active: Boolean = true, free: Boolean = true): Boolean =
+        look(listOf(d), free, { RefreshRules.serviceMayRead(it, hosts) }, { active }).isNotEmpty()
+
+    @Test fun aRefusedDownloadHoldsTheServiceForOneTryAtATime() {
+        var now = 1L
+        val h = RefreshHolds { now }
+        assertFalse("running downloads hold it themselves", h.held(running))
+        assertTrue(h.held(row()))
+        assertTrue(h.any())
+        h.begin("d")
+        assertTrue(h.held(row()))
+        h.end("d", tookLink = false)
+        assertFalse("the wait for the next try", h.held(row(), active = false))
+        assertFalse("a later try that is only due", h.held(row()))
+        h.begin("d")
+        assertTrue("a later try that runs", h.held(row()))
+        now += RefreshHolds.HOLD_MS
+        assertFalse("no try holds it for long", h.held(row()))
+        assertFalse(h.held(row()))
+        assertFalse(h.any())
+    }
+
+    @Test fun waitingForATurnHoldsTheServiceForALimitedTime() {
+        var now = 1L
+        val h = RefreshHolds { now }
+        h.held(running)
+        assertTrue(h.held(row()))
+        now += RefreshHolds.HOLD_MS - 1
+        assertTrue(h.held(row()))
+        now += 1
+        assertFalse(h.held(row()))
+    }
+
+    @Test fun aTakenLinkKeepsTheServiceUntilTheListShowsIt() {
+        var now = 1L
+        val h = RefreshHolds { now }
+        h.held(running)
+        h.held(row())
+        h.begin("d")
+        h.end("d", tookLink = true)
+        assertTrue("a list from before the link was taken", h.held(row(), active = false))
+        now += RefreshHolds.SETTLE_MS
+        assertFalse(h.held(row(), active = false))
+    }
+
+    @Test fun onlyADownloadSeenRunningHoldsTheService() {
+        fun after(before: Map<String, Any?>?, then: Map<String, Any?>, free: Boolean = true): Boolean {
+            val h = RefreshHolds { 1L }
+            if (before != null) h.held(before)
+            return h.held(then, free = free)
+        }
+        assertTrue(after(running, row()))
+        assertFalse("a restart finds it waiting", after(null, row()))
+        assertFalse("queued", after(row("state" to "queued"), row()))
+        assertFalse("paused", after(row("state" to "paused"), row()))
+        assertFalse("a rule holds downloads", after(running, row(), free = false))
+        for (change in listOf<Pair<String, Any?>>(
+            "private_tab" to true, "debrid_job_id" to "j", "keeps_pause" to true, "not_started" to true,
+            "name" to "Clip 720p HDR.mp4", "error" to mapOf("code" to "AUTH_REQUIRED"),
+        )) assertFalse("$change", after(running + change, row(change)))
+    }
+
+    @Test fun aRuleOrAPauseEndsTheHold() {
+        val h = RefreshHolds { 1L }
+        h.held(running)
+        assertTrue(h.held(row()))
+        assertFalse(h.held(row(), free = false))
+        assertFalse("the rule ended, and the try waits for other work", h.held(row()))
+        h.begin("d")
+        assertFalse(h.held(row("keeps_pause" to true)))
+        h.begin("d")
+        assertFalse("nothing is left of it after the pause", h.held(row()))
+    }
+
     @Test fun theServiceLeavesWhatIsNotItsToRead() {
         assertTrue(RefreshRules.serviceMayRead(row(), hosts))
         assertTrue(RefreshRules.serviceMayRead(row("error" to mapOf("code" to "LINK_EXPIRED")), hosts))

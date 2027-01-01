@@ -227,10 +227,12 @@ class MaglevTorrentService : Service() {
     /** Called from the engine poller. Thread-safe. The notification itself goes through [NoticePoster]. */
     fun onSummary(s: TransferSummary, notice: DownloadNoticeModel.Notice) {
         LinkRefresh.onServicePoll(applicationContext)
+        // Reading a page is no transfer, so the summary doesn't show it, and a sleeping phone would stall it.
+        val readingPage = LinkRefresh.working()
         handler.post {
             val at = SystemClock.elapsedRealtime()
             if (s.upBps > UPLOAD_LOCK_BPS) lastFastUpAt = at
-            updateLocks(wantsLocks(s, lastFastUpAt, at))
+            updateLocks(wantsLocks(s, lastFastUpAt, at) || readingPage)
             if (isForeground) NoticePoster.postSummary(notice)
         }
     }

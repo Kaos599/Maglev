@@ -1477,7 +1477,11 @@ object EngineHost {
         val followShown = if (each) NoticeFollow.eachNow(items, summary.initializing == 0) else followPicked
         noticeFollowed = followShown.map { it.key }.toSet()
         val grouped = each && followShown.isNotEmpty() && MaglevTorrentService.instance?.isForeground == true
-        val baseNotice = DownloadNoticeModel.build(items, noticeFollowed, summary, noticeBatch.savedSnapshot()).copy(grouped = grouped)
+        // Refused downloads the service stays up for while it reads their pages. Only this notice shows them: in the batch
+        // below, a download that goes on after its read would stay counted as stopped.
+        val refreshing = ctx?.let { com.maglev.engine.videosites.LinkRefresh.onPoll(it, downloads) } ?: emptyList()
+        val noticeItems = items + DownloadNoticeModel.items(emptyList(), emptyList(), refreshing)
+        val baseNotice = DownloadNoticeModel.build(noticeItems, noticeFollowed, summary, noticeBatch.savedSnapshot()).copy(grouped = grouped)
         // Before the service decision: the poll that ends the last batch is often the one that stops the service.
         // A row added with Add to queue was never part of what is being saved, so "N saved" must not count it as paused.
         val waiting = notStartedKeys(torrents, downloads)
@@ -1507,7 +1511,7 @@ object EngineHost {
                 baseNotice.copy(text = DownloadNoticeText.CHILD_FINISHING, publicText = DownloadNoticeText.CHILD_FINISHING)
             } else baseNotice
             lastNotice = notice
-            driveService(summary, notice, followShown, explicitFollowed)
+            driveService(summary, notice, followShown, explicitFollowed, refreshing = refreshing.isNotEmpty())
         } finally {
             copies.forEach { it.start() }
         }
@@ -2109,6 +2113,7 @@ object EngineHost {
         notice: DownloadNoticeModel.Notice,
         followShown: List<DownloadNoticeModel.Item>,
         explicitFollowed: Set<String>,
+        refreshing: Boolean,
     ) {
         val c = ctx ?: return
         if (!initialized) return
@@ -2124,7 +2129,9 @@ object EngineHost {
         // A schedule pause also reads as PAUSED, but it must let the service stop after its grace period.
         val holdingPaused = (holdForPaused && s.pausedByUser > 0) ||
             followShown.any { it.key in explicitFollowed && it.phase == DownloadNoticeModel.Phase.PAUSED && it.pausedBy != "schedule" }
-        val others = realWork || holdingPaused
+        // Reading a refused download's page again keeps a running service for that one try. It never starts one, and it is
+        // not real work: after Android closes Maglev, nothing restarts for it.
+        val others = realWork || holdingPaused || (refreshing && svc != null)
         // Schedule pause: keep the service ~10 s, then stop it and persist scheduleHeld.
         var scheduleGrace = false
         if (!others && s.pausedBySchedule > 0) {
