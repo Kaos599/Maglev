@@ -2358,13 +2358,18 @@ const PROBE_QUIET: Duration = Duration::from_secs(10);
 /// Sends the first question about a link. A server that took it and says nothing often answers the next one at once, so after
 /// `PROBE_QUIET` it is asked once more over a connection of its own. The first request stays open, because a slow server may
 /// still be making the file, and whatever it answers counts. The second one counts when it brings the file, or when the first
-/// breaks off: a refusal or a page can be about the second request only.
+/// breaks off: a refusal, a page or "still at work" can be about the second request only. Once a server of the chain has answered,
+/// the link works and nothing is asked twice, since an address can be good for one request. Nor is anything with a saved
+/// password, which would reach the site twice.
 async fn first_answer(client: &Client, question: reqwest::RequestBuilder, picker: &CookiePicker) -> Result<reqwest::Response, SendError> {
     let again = question.try_clone();
     let first = send_following(client, question, picker);
     tokio::pin!(first);
     if let Ok(answer) = tokio::time::timeout(PROBE_QUIET, &mut first).await {
         return answer;
+    }
+    if picker.sign_in.is_some() || picker.answered.load(Ordering::Relaxed) {
+        return first.await;
     }
     let (Some(again), Ok(other)) = (again, client.fresh()) else {
         return first.await;
@@ -2379,7 +2384,12 @@ async fn first_answer(client: &Client, question: reqwest::RequestBuilder, picker
         },
         answer = &mut second => {
             let brings_file = answer.as_ref().is_ok_and(|r| {
-                r.status().is_success() && !super::rules::is_page(read_headers(r.headers()).content_type.as_deref())
+                let kind = read_headers(r.headers()).content_type;
+                match r.status().as_u16() {
+                    206 => !super::rules::is_page(kind.as_deref()),
+                    200 => !super::rules::not_a_file(kind.as_deref()),
+                    _ => false,
+                }
             });
             if brings_file {
                 return answer;
