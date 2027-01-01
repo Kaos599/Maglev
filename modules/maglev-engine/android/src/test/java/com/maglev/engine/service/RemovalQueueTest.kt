@@ -139,6 +139,17 @@ class RemovalQueueTest {
         assertFalse(owners.removeWhenAvailable(request) { request.admit("row") })
     }
 
+    @Test fun readingTheFilesFirstDoesNotUseUpTheWait() = runBlocking {
+        val request = owners.registerRemoval("row", waitMs = 700)
+        val worker = async(Dispatchers.IO) {
+            owners.removeWhenAvailable(request) {
+                request.proving { Thread.sleep(1_500) }
+                request.admit("row")
+            }
+        }
+        assertTrue(withTimeout(10_000) { request.awaitResult(worker) { false } })
+    }
+
     @Test fun aNativeFailureCannotArmAnotherAttempt() = runBlocking {
         val request = owners.registerRemoval("row")
         val removed = owners.removeWhenAvailable(request) {

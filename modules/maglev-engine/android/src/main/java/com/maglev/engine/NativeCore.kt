@@ -117,6 +117,8 @@ object NativeCore {
     @JvmStatic external fun nativeDeleteInstance(id: String, deleteFiles: Boolean, transferInstance: String, onlyUnfinished: Boolean, savedElsewhere: String): String
     @JvmStatic external fun nativeSetIncludedFiles(id: String, indicesJson: String): String
     @JvmStatic external fun nativeSetFilePriorities(id: String, json: String): String
+    /** Call it before a removal with files, with no lock held: it can read them whole. [filesJson] is "null" for every file. */
+    @JvmStatic external fun nativeProveFiles(id: String, filesJson: String, transferInstance: String, savedElsewhere: String): String
     @JvmStatic external fun nativeRemoveFiles(id: String, filesJson: String, transferInstance: String, savedElsewhere: String): String
     @JvmStatic external fun nativeReannounce(id: String): String
     @JvmStatic external fun nativeAddTrackers(id: String, urlsJson: String): String
