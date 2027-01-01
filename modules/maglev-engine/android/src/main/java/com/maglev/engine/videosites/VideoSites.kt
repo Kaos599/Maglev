@@ -1285,7 +1285,9 @@ object VideoSites {
         } catch (e: VideoSitesException) {
             if (e.code != NEEDS_LOGIN && e.code != MAY_NEED_LOGIN) throw e
             val site = e.site ?: linkSite ?: throw e
-            if ((playlistStart != null || queueEntry) && site != linkSite) throw e
+            // A list's page is only ever read with its own site's account. One of its videos may live elsewhere: that
+            // site's own listing or this queue's grant for it, checked below, still decides.
+            if (playlistStart != null && site != linkSite) throw e
             // Whatever the mode, Try again with my account then asks for the site this error named.
             if (!read.memoryOnly && !read.accountOut) remember(read.url, site)
             if (read.mode != SIGN_IN_AUTO || read.accountOut) throw e
