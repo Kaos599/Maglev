@@ -50,6 +50,14 @@ class ManifestAdmissionsTest {
         assertTrue(admissions.admit("https://h101.invalid/manifest"))
     }
 
+    @Test fun aLivePlayerThatAddsTheTimeDoesNotFillTheServer() {
+        val admissions = ManifestAdmissions()
+        val out = mutableListOf<String>()
+        val rows = (1..60).count { admissions.admit("https://media.invalid/live.m3u8?channel=1&_=$it", drop = { id -> out.add(id) }) }
+        assertEquals(StreamSniffGate.MAX_PER_GROUP, rows)
+        assertTrue("and the rows stand still", out.isEmpty())
+    }
+
     @Test fun requestBytesStayDistinctButFragmentsDoNotSpendAgain() {
         val admissions = admissions()
         val first = "https://media.invalid/master.m3u8?sig=a%2Fb&&"

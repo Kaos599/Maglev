@@ -1027,7 +1027,8 @@ class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
         const val MAX_PER_HOST = 40
         const val MAX_PER_PAGE = 100
         const val MAX_PER_GROUP = 4
-        private val VOLATILE_FIELDS = setOf("token", "signature", "_hls_msn", "_hls_part", "_hls_skip")
+        // "_" is what scripts add with the time, so that no copy is used: a live player would fill every place with itself.
+        private val VOLATILE_FIELDS = setOf("token", "signature", "_hls_msn", "_hls_part", "_hls_skip", "_")
     }
 }
 
