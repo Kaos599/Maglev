@@ -29,7 +29,7 @@ import { parseMagnet } from './magnet.ts';
  * Only TorBox and Premiumize say whether they have a torrent; the others answer `unknown`, like the real ones.
  */
 
-const SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'];
+const SERVICES: readonly DebridService[] = ['debridlink', 'torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'];
 const FILE_SIZE = 700_000_000;
 
 interface MockAccount {
@@ -73,7 +73,7 @@ export interface MockDebridHooks {
 
 const fail = (code: EngineErrorCode, message: string, extra: { id?: string } = {}): EngineResult<any> => ({ ok: false, code, message, ...extra });
 
-const LABEL: Record<DebridService, string> = { torbox: 'TorBox', alldebrid: 'AllDebrid', realdebrid: 'Real-Debrid', offcloud: 'Offcloud', premiumize: 'Premiumize' };
+const LABEL: Record<DebridService, string> = { debridlink: 'Debrid-Link', torbox: 'TorBox', alldebrid: 'AllDebrid', realdebrid: 'Real-Debrid', offcloud: 'Offcloud', premiumize: 'Premiumize' };
 
 function lastDigit(hash: string): number {
   const d = parseInt(hash.slice(-1), 16);
