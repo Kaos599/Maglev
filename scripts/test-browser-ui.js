@@ -1116,8 +1116,8 @@ async function main() {
   const every = listOf(items);
   check('counts', every.all === 6 && every.counts.get('video') === 4 && every.counts.get('image') === 1 && every.counts.get('audio') === undefined);
   check('types with no file have no chip', every.types.join() === 'video,image,document' && listOf([]).types.length === 0);
-  check('video: unknown size first, then size desc, then newest', rowsOf('video') === 'd,f,c,a', rowsOf('video'));
-  check('all: unknown videos first, then size desc for every kind, other unknown sizes last, newest first in a tie', rowsOf() === 'd,f,c,a,e,b', rowsOf());
+  check('video: the largest, then unknown size, then size desc, newest first in a tie', rowsOf('video') === 'f,d,c,a', rowsOf('video'));
+  check('all: size desc for every kind with unknown videos after the largest video, other unknown sizes last, newest first in a tie', rowsOf() === 'f,d,c,a,e,b', rowsOf());
   check('filter keeps one kind', rowsOf('image') === 'b');
   {
     const h = (id, path, over = {}) => mk(id, 'video', { url: 'https://s.test' + path, stream: 'hls', pageUrl: 'https://p.test', ...over });
