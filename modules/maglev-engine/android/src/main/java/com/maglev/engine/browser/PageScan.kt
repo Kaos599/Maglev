@@ -1102,7 +1102,7 @@ object StreamSniff {
     var held = [], holding = false;
     // Replies that could be a playlist, waiting for a player. Only the likeliest few are read: what was asked for, how
     // many addresses differ in a number only, and how many unlikely ones were read, by kind.
-    var pool = [], pooled = {}, shapes = {}, used = {}, unlikely = 0;
+    var pool = [], shapes = {}, shapeCount = 0, used = {}, unlikely = 0;
     var CAPS = { asset: 2, style: 2, page: 1, xml: 2, media: 2, data: 2 };
     var HINT = /(?:^|[^a-z])(?:m3u8?|mpd|master|playlist|chunklist|manifest|hls|dash)(?:[^a-z]|$)/i;
     // Pieces of a stream that the page's scripts asked for, and whether the app was told of them.
@@ -1180,7 +1180,7 @@ object StreamSniff {
     /** What a reply calls itself. Servers give playlists any type at all. '' for one that can't be a playlist. */
     function kindOf(t, path){
       if (/^(?:video\/(?:mp2t|iso\.segment)|audio\/aacp?|text\/vtt)$/.test(t)) return '';
-      if (/^image\/|javascript$/.test(t) || /\.(?:m?js|png|jpe?g|webp|gif|avif)$/i.test(path)) return 'asset';
+      if (/^(?:image|font)\/|javascript$/.test(t) || /\.(?:m?js|png|jpe?g|webp|gif|avif)$/i.test(path)) return 'asset';
       if (t === 'text/css' || /\.css$/i.test(path)) return 'style';
       if (t === 'text/html' || /\.html?$/i.test(path)) return 'page';
       // Newer WebViews report a DASH list as plain XML, the type of every feed and advert too. The body decides.
@@ -1190,24 +1190,35 @@ object StreamSniff {
     }
     /** Keeps a small reply that could be a playlist. It is read only once a player is known, and only if it is likely. */
     function remember(e, u, t){
-      if (!room() || pooled[u]) return;
+      if (!room() || pool.some(function(job){ return job.url === u; })) return;
       if (wholeFile(e, u, t)) return;
-      if (e.decodedBodySize > 131072 || (e.responseStatus && e.responseStatus !== 200)) return;
+      if (e.responseStatus && e.responseStatus !== 200) return;
       var url = publicUrl(u) || cachedPlayerUrl(u), kind = url && kindOf(t, url.pathname);
+      // The playlist of a long video can be this long as well. Only its start is read, and only when its type says nothing.
+      var big = e.decodedBodySize > 131072;
+      if (big && (kind !== 'plain' || (/\.[a-z][a-z0-9]{1,4}$/i.test(url.pathname) && !/\.(?:txt|php|aspx?|jsp|cgi|bin|dat)$/i.test(url.pathname)))) return;
       if (!kind || oneUse(u)) return;
+      // Asking a server for its data again can change something there, or use up an address. So that is read from the
+      // browser's own copy or not at all, and only a page's own server has one this frame may read.
+      var local = kind === 'data';
+      if (local && !cachedPlayerUrl(u)) return;
       if (/\.(?:m3u8|mpd|mp4|m4s|ts|aac|webm|vtt|srt|ttml|dfxp|woff2?|ttf|otf)$/i.test(url.pathname)) return;
-      pooled[u] = true;
+      // A page can stay open for hours and ask for a new address every second.
       var shape = url.origin + url.pathname.replace(/\d+/g, '#');
-      shapes[shape] = (shapes[shape] || 0) + 1;
+      if (shapes[shape]) shapes[shape]++;
+      else if (shapeCount < 500) {
+        shapeCount++;
+        shapes[shape] = 1;
+      }
       pool.push({
-        url: u, body: true, large: e.decodedBodySize > 4096, kind: kind, shape: shape,
+        url: u, body: true, local: local, big: big, large: e.decodedBodySize > 4096, kind: kind, shape: shape,
         hint: HINT.test(url.pathname + url.search), numbered: /(?:^|[\/_.-])\d+(?:\.\w+)?$/.test(url.pathname)
       });
       if (pool.length > 64) pool = ranked().slice(0, 48);
     }
-    /** The likeliest first: an address that speaks of a playlist, then a type that says nothing, then the rest. */
+    /** The likeliest first: an address that speaks of a playlist, then a type that says nothing, long ones after short ones, then the rest. */
     function ranked(){
-      function rank(job){ return job.hint ? 0 : shapes[job.shape] > 2 ? 3 : job.kind === 'plain' ? 1 : 2; }
+      function rank(job){ return !job.hint && shapes[job.shape] > 2 ? 4 : job.big ? 2 : job.hint ? 0 : job.kind === 'plain' ? 1 : 3; }
       pool.forEach(function(job, i){ job.order = i; });
       return pool.sort(function(a, b){ return rank(a) - rank(b) || a.order - b.order; });
     }
@@ -1221,9 +1232,13 @@ object StreamSniff {
       pool = [];
       jobs.forEach(function(job){
         if (!room() || reported[job.url]) return;
-        if (!job.hint && job.kind !== 'plain') {
+        if (job.big) {
+          if (used.big >= 3) return;
+          used.big = (used.big || 0) + 1;
+        } else if (job.kind !== 'plain') {
+          if (unlikely >= 6) return;
           // One of several numbered pictures tells enough about the others.
-          if (unlikely >= 6 || (used[job.kind] || 0) >= CAPS[job.kind] || (job.numbered && used[job.kind + '#'])) return;
+          if (!job.hint && ((used[job.kind] || 0) >= CAPS[job.kind] || (job.numbered && used[job.kind + '#']))) return;
           if (job.numbered) used[job.kind + '#'] = 1;
           used[job.kind] = (used[job.kind] || 0) + 1;
           unlikely++;
@@ -1601,11 +1616,11 @@ object StreamSniff {
         }
         var cached = !job.file && cachedPlayerUrl(u);
         function lookup(){
-          if (!cached) return !publicUrl(u) ? Promise.resolve(null) : fetch(u, options);
+          if (!cached) return job.local || !publicUrl(u) ? Promise.resolve(null) : fetch(u, options);
           return fetch(u, { signal: c.signal, mode: 'same-origin', credentials: 'same-origin',
             cache: 'only-if-cached', redirect: 'follow', referrerPolicy: 'same-origin',
             headers: { Accept: '$INSPECTION_ACCEPT' } }).catch(function(){ return null; }).then(function(r){
-              if (done || (r && r.ok) || !publicUrl(u)) return r;
+              if (done || job.local || (r && r.ok) || !publicUrl(u)) return r;
               cached = null;
               return fetch(u, options);
             });
@@ -1621,8 +1636,8 @@ object StreamSniff {
               return '';
             }
             if (job.file) {
-              // One with no size could be a small playlist as well.
-              var list = job.size ? '' : manifest(body);
+              // A playlist with no ending and no type of its own looks the same until it is read.
+              var list = manifest(body);
               if (!list) tellFile(job, r, body, generation);
               return list;
             }
@@ -1754,11 +1769,10 @@ object StreamSniff {
       candidates = [];
       reserved = 0;
       pool = [];
-      pooled = {};
       shapes = {};
       used = {};
       pieces = {};
-      unlikely = pieceCount = loads = files = wholes = docs = 0;
+      shapeCount = unlikely = pieceCount = loads = files = wholes = docs = 0;
       signalled = holding = false;
       held = [];
       pieced = told = locked = false;
