@@ -157,7 +157,12 @@ Response), `send` of XMLHttpRequest, and `URL.createObjectURL`. `PageAnswers.ON`
   home network from a page on the internet, and only headers of a request Maglev saw itself.
 - It asks the network for nothing and keeps nothing, so it also works in a private tab.
 - A page that looks for it can tell. A wrapped function prints as native code without its name, and an error has one more
-  line in its trace. There is no object or name of Maglev's to find.
+  line in its trace. The script adds no object or name of its own. It runs in strict mode and uses no pattern (regular
+  expression), so the page can't reach its functions, or the name of the event, through a call of its own, and the page's
+  last match stays what it was.
+- A robot check looks for changed functions, so the script stays out of where one runs: a page that came with 403, 429 or
+  503, a frame smaller than any player (its width times its height under 25,000), and a sign-in tab. A frame that has no
+  size yet gets it once it is shown in a size that a player has.
 
 [PageAnswers](PageAnswers.tla) has one frame, three playlists, an address change and a frame that goes while reports are on
 their way. Hand maps to `judge`, Bind to `again`, Follow to resetPageState, Find to addStream and Arrive to

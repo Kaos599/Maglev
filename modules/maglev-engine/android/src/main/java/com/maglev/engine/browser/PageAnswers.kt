@@ -20,7 +20,8 @@ import java.util.UUID
  * Requests, what they send and their headers are never read.
  *
  * A page that looks for it can tell: a wrapped function prints as native code without its name, and an error thrown
- * in one has one more line in its trace.
+ * in one has one more line in its trace. So it stays out of pages and frames that look like a robot check, and out of
+ * sign-in tabs (MaglevBrowserView.installPageAnswers).
  */
 internal object PageAnswers {
     /** The one switch. Off, nothing is put into the page and everything else works as before. */
@@ -39,14 +40,24 @@ internal object PageAnswers {
     private const val MAX_LOOKS = 500
     private const val MAX_GIVEN = 32
 
+    /** Width times height, in the page's own pixels. A check box takes up to 304 by 78, the smallest player about 320 by 180. */
+    private const val MIN_FRAME = 25000
+
     val SCRIPT = """
 (function(){
+  'use strict';
   try {
-    // All of it is taken before page code runs, and called in a way that later changes by the page can't reach.
+    // A robot check compares the browser's functions with what it knows, so the script stays out of the two places where
+    // one runs: a page that was refused, and a frame too small for a picture. A frame without a size is asked again once
+    // it has one, because players wait in hidden frames too.
+    var way = performance.getEntriesByType('navigation')[0], answer = way ? way.responseStatus : 0;
+    if (answer === 403 || answer === 429 || answer === 503) return;
+    // All of it is taken before page code runs, and called in a way that later changes by the page can't reach. Strict
+    // mode and objects without a prototype keep the page from getting at a function of this script through a call of its own.
     var apply = Reflect.apply, describe = Object.getOwnPropertyDescriptor, define = Object.defineProperty, Wrap = Proxy;
-    var doc = document, Fired = CustomEvent, Text = TextDecoder, Bytes = Uint8Array, wait = setTimeout;
+    var doc = document, Fired = CustomEvent, Text = TextDecoder, Bytes = Uint8Array, wait = setTimeout, calm = clearTimeout;
     var R = Response.prototype, X = XMLHttpRequest.prototype, F = Blob.prototype;
-    var fire = EventTarget.prototype.dispatchEvent, listen = EventTarget.prototype.addEventListener;
+    var fire = EventTarget.prototype.dispatchEvent, listen = EventTarget.prototype.addEventListener, unlisten = EventTarget.prototype.removeEventListener;
     var then = Promise.prototype.then, header = Headers.prototype.get, decode = Text.prototype.decode, cut = Bytes.prototype.subarray;
     var clone = R.clone, open = ReadableStream.prototype.getReader, read = ReadableStreamDefaultReader.prototype.read;
     var cancel = ReadableStreamDefaultReader.prototype.cancel, answerHeader = X.getResponseHeader, slice = F.slice, blobText = F.text;
@@ -55,60 +66,90 @@ internal object PageAnswers {
     var rUrl = getter(R, 'url'), rOk = getter(R, 'ok'), rUsed = getter(R, 'bodyUsed'), rHeaders = getter(R, 'headers'), rBody = getter(R, 'body');
     var xUrl = getter(X, 'responseURL'), xStatus = getter(X, 'status'), xKind = getter(X, 'responseType'), xText = getter(X, 'responseText'), xBody = getter(X, 'response');
     var fSize = getter(F, 'size'), fType = getter(F, 'type');
-    var looks = 0, given = 0, done = Object.create(null), missed = Object.create(null);
-    var LIST = /mpegurl|dash\+xml/, NEVER = /^(?:audio|video|font|multipart)\/|html|css|javascript|ecmascript|wasm|event-stream/;
+    var looks = 0, given = 0, done = { __proto__: null }, missed = { __proto__: null };
+    var NEVER = ['html', 'css', 'javascript', 'ecmascript', 'wasm', 'event-stream'], FILES = ['audio/', 'video/', 'font/', 'multipart/'];
     function nothing(){}
 
+    // No pattern (regular expression) in here: one would change the page's own RegExp.$1 in the middle of its code.
+    function web(url){ return url.slice(0, 4) === 'http'; }
+    function plain(type){ return type.split(';')[0].trim().toLowerCase(); }
+    function list(type){ return type.indexOf('mpegurl') >= 0 || type.indexOf('dash+xml') >= 0; }
+    function never(type){
+      var i;
+      for (i = 0; i < NEVER.length; i++) if (type.indexOf(NEVER[i]) >= 0) return true;
+      for (i = 0; i < FILES.length; i++) if (type.indexOf(FILES[i]) === 0) return true;
+      return false;
+    }
     // No web address this long is listed. A data: address is its own text, so its scheme is enough.
-    function short(url){ return url.length <= 2048 ? url : /^http/.test(url) ? '' : url.slice(0, 5); }
+    function short(url){ return url.length <= 2048 ? url : web(url) ? '' : url.slice(0, 5); }
     // The same address, or one that differs in its numbers only, is not looked at for ever.
-    function shape(type, url){ return type + ' ' + url.split('?')[0].replace(/\d+/g, '0'); }
+    function shape(type, url){
+      var out = type + ' ', number = false, i, c;
+      for (i = 0; i < url.length && (c = url.charCodeAt(i)) !== 63; i++) {
+        if (c < 48 || c > 57) out += url.charAt(i);
+        else if (!number) out += '0';
+        number = c >= 48 && c <= 57;
+      }
+      return out;
+    }
     function may(type, size, url){
-      type = type.split(';')[0].trim().toLowerCase();
-      if (given >= $MAX_GIVEN || done[url] || looks >= $MAX_LOOKS) return false;
-      if (!LIST.test(type) && (NEVER.test(type) || size > $MAX_SIZE || missed[shape(type, url)] >= 3)) return false;
+      if (given >= $MAX_GIVEN || done[url]) return false;
+      if (list(type)) return true;
+      if (looks >= $MAX_LOOKS || never(type) || size > $MAX_SIZE || missed[shape(type, url)] >= 3) return false;
       looks++;
       return true;
     }
     function miss(type, url){
-      var key = shape(type.split(';')[0].trim().toLowerCase(), url);
+      var key = shape(type, url);
       missed[key] = (missed[key] || 0) + 1;
     }
     // 1: it starts like a playlist, 0: too short to say, -1: it doesn't.
     function starts(text){
-      text = text.slice(0, 2048).replace(/^\s+/, '');
-      if (/^#EXTM3U/.test(text) || /^(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<MPD[\s>]/.test(text)) return 1;
-      if (text.length < 7) return 0;
-      return /^<(?:\?xml|!--)/.test(text) && text.length < 1024 ? 0 : -1;
+      var at = 0, end, c, more = text.length < 2048 ? 0 : -1;
+      text = text.slice(0, 2048);
+      for (;;) {
+        while ((c = text.charCodeAt(at)) === 32 || (c > 8 && c < 14) || c === 160 || c === 65279) at++;
+        if (text.length - at < 7) return more;
+        if (text.slice(at, at + 7) === '#EXTM3U') return 1;
+        c = text.charCodeAt(at + 4);
+        if (text.slice(at, at + 4) === '<MPD') return c === 62 || c === 32 || (c > 8 && c < 14) ? 1 : -1;
+        if (text.slice(at, at + 5) === '<?xml') end = text.indexOf('?>', at);
+        else if (text.slice(at, at + 4) === '<!--') end = text.indexOf('-->', at + 4);
+        else return -1;
+        if (end < 0) return more;
+        at = end + 2;
+        if (text.charCodeAt(at) === 62) at++;
+      }
     }
     function give(url, text, whole){
       if (given >= $MAX_GIVEN || done[url]) return;
       given++;
-      if (/^http/.test(url)) done[url] = true;
-      apply(fire, doc, [new Fired('$EVENT', { detail: (whole ? '1' : '0') + (/^http/.test(url) ? url : url.slice(0, 5)) + '\n' + text })]);
+      if (web(url)) done[url] = true;
+      apply(fire, doc, [new Fired('$EVENT', { __proto__: null, detail: (whole ? '1' : '0') + (web(url) ? url : url.slice(0, 5)) + '\n' + text })]);
     }
 
     function look(answer, slow){
       if (apply(had, seen, [answer])) return;
       var url = apply(rUrl, answer, []);
       if (!url || !apply(rOk, answer, []) || apply(rUsed, answer, [])) return;
-      var heads = apply(rHeaders, answer, []), type = apply(header, heads, ['content-type']) || '';
+      var heads = apply(rHeaders, answer, []), type = plain(apply(header, heads, ['content-type']) || '');
       var length = Number(apply(header, heads, ['content-length'])) || 0;
       // A page that reads piece by piece sets the pace, and a copy would take that away: the browser then loads all of it
-      // at once and holds it. So such an answer needs a playlist's type, or a size that is known and small.
-      if (slow && !length && !LIST.test(type.toLowerCase())) return;
+      // at once and holds it. So such an answer needs a size that is known and small, or none and a playlist's type.
+      if (slow && (length > $MAX_SIZE || (!length && !list(type)))) return;
       apply(note, seen, [answer]);
       if (!(url = short(url)) || !may(type, length, url)) return;
       var body = apply(rBody, apply(clone, answer, []), []);
       if (!body) return;
       var reader = apply(open, body, []), decoder = new Text(), text = '', size = 0, over = false;
+      // The page may give up on an answer that never comes. This copy must not hold the connection open.
+      var timer = wait(stop, 8000);
       function stop(){
         if (over) return;
         over = true;
+        calm(timer);
         apply(then, apply(cancel, reader, []), [nothing, nothing]);
       }
-      // The page may give up on an answer that never comes. This copy must not hold the connection open.
-      wait(stop, 8000);
       function next(){
         apply(then, apply(read, reader, []), [function(part){
           try {
@@ -116,15 +157,15 @@ internal object PageAnswers {
             if (!part.done) {
               var room = $MAX_TEXT - size;
               size += part.value.length;
-              text += apply(decode, decoder, [apply(cut, part.value, [0, room]), { stream: true }]);
+              text += apply(decode, decoder, [apply(cut, part.value, [0, room]), { __proto__: null, stream: true }]);
             }
             var is = starts(text);
             if (is === 1 && (part.done || size >= $MAX_TEXT)) give(url, text, part.done && size <= $MAX_TEXT);
-            else if (is === 1 || (is === 0 && !part.done)) return next();
+            else if (!part.done && size < $MAX_TEXT && is >= 0) return next();
             else miss(type, url);
           } catch (e) {}
           stop();
-        }, nothing]);
+        }, stop]);
       }
       next();
     }
@@ -144,7 +185,7 @@ internal object PageAnswers {
         var status = apply(xStatus, this, []), url = apply(xUrl, this, []), kind = apply(xKind, this, []), body;
         if (status < 200 || status > 299 || !url) return;
         if (!(url = short(url))) return;
-        var type = apply(answerHeader, this, ['content-type']) || '';
+        var type = plain(apply(answerHeader, this, ['content-type']) || '');
         if (kind === 'blob') {
           body = apply(xBody, this, []);
           if (body) lookAtBlob(body, type, url);
@@ -163,7 +204,7 @@ internal object PageAnswers {
     function wrap(of, key, part, before, after){
       var way = describe(of, key);
       if (!way || typeof way[part] !== 'function') return;
-      way[part] = new Wrap(way[part], { apply: function(real, self, args){
+      way[part] = new Wrap(way[part], { __proto__: null, apply: function(real, self, args){
         if (before) try { before(self); } catch (e) {}
         var out = apply(real, self, args);
         if (after) try { after(args, out); } catch (e) {}
@@ -171,10 +212,27 @@ internal object PageAnswers {
       } });
       define(of, key, way);
     }
-    ['text', 'json', 'arrayBuffer', 'blob', 'bytes'].forEach(function(key){ wrap(R, key, 'value', function(answer){ look(answer, false); }); });
-    wrap(R, 'body', 'get', function(answer){ look(answer, true); });
-    wrap(X, 'send', 'value', function(request){ apply(listen, request, ['load', loaded, { once: true }]); });
-    wrap(URL, 'createObjectURL', 'value', null, function(args, url){ lookAtBlob(args[0], apply(fType, args[0], []), url); });
+    function put(){
+      try {
+        ['text', 'json', 'arrayBuffer', 'blob', 'bytes'].forEach(function(key){ wrap(R, key, 'value', function(answer){ look(answer, false); }); });
+        wrap(R, 'body', 'get', function(answer){ look(answer, true); });
+        wrap(X, 'send', 'value', function(request){ apply(listen, request, ['load', loaded, { __proto__: null, once: true }]); });
+        wrap(URL, 'createObjectURL', 'value', null, function(args, url){
+          // The page names the type of its own blob here, and no player is given a picture.
+          var type = plain(apply(fType, args[0], []));
+          if (type.indexOf('image/') !== 0) lookAtBlob(args[0], type, url);
+        });
+      } catch (e) {}
+    }
+    // Width times height of a frame, and what the largest of the usual check boxes takes.
+    function room(){ return innerWidth * innerHeight; }
+    function sized(){
+      if (!room()) return;
+      apply(unlisten, window, ['resize', sized]);
+      if (room() >= $MIN_FRAME) put();
+    }
+    if (window === window.top || room() >= $MIN_FRAME) put();
+    else if (!room()) apply(listen, window, ['resize', sized]);
   } catch (e) {}
 })();
 """

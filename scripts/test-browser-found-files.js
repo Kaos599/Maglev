@@ -395,7 +395,7 @@ async function main() {
         const answersKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageAnswers.kt');
         const num = (name) => new RegExp('const val ' + name + ' = (\\d+)').exec(answersKt)[1];
         const hook = /val SCRIPT = """([\s\S]*?)"""/.exec(answersKt)[1].replace(/\$EVENT/g, 'answer')
-          .replace(/\$(MAX_[A-Z]+)/g, (_, name) => num(name));
+          .replace(/\$(M(?:AX|IN)_[A-Z]+)/g, (_, name) => num(name));
         const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360\n/low\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\n/high\n';
         const long = '#EXTM3U\n#EXT-X-TARGETDURATION:4\n' + '#EXTINF:4,\n/piece?token=abcdefghijklmnop\n'.repeat(4000);
         const sent = { '/json': ['application/json', master], '/long': ['text/plain', long], '/talk': ['application/json', '{"a":1}'], '/page': ['text/html', master], '/clip': ['video/mp4', master] };
@@ -409,7 +409,7 @@ async function main() {
         const ways = [Response.prototype, URL].flatMap((of) => ['text', 'json', 'arrayBuffer', 'blob', 'bytes', 'body', 'createObjectURL']
           .map((key) => [of, key, Object.getOwnPropertyDescriptor(of, key)]).filter((w) => w[2]));
         class Xhr extends EventTarget {
-          get responseURL() { return base + '/form'; } get status() { return 200; } get responseType() { return this.kind ?? ''; }
+          get responseURL() { return base + (this.path ?? '/form'); } get status() { return 200; } get responseType() { return this.kind ?? ''; }
           get responseText() { return master; } get response() { return this.kind ? new TextEncoder().encode(master).buffer : master; }
           getResponseHeader(k) { return k === 'content-type' ? 'application/json' : null; }
           send() { this.dispatchEvent(new Event('load')); }
@@ -421,7 +421,21 @@ async function main() {
         try {
           const named = () => ways.filter((w) => w[1] !== 'body').map(([of, key]) => [of[key].name, of[key].length]).join();
           const names = named();
-          new Function('document', 'XMLHttpRequest', hook)(doc, Xhr);
+          const put = (win = {}, status = 200, gone = null) => {
+            const view = { innerWidth: 360, innerHeight: 640, ...win };
+            view.top = win.top ?? view;
+            const clock = { getEntriesByType: () => [{ responseStatus: status }] };
+            new Function('document', 'XMLHttpRequest', 'window', 'innerWidth', 'innerHeight', 'performance', ...(gone ? [gone] : []), hook)(
+              doc, Xhr, view, view.innerWidth, view.innerHeight, clock);
+          };
+          const touched = () => Response.prototype.text !== ways[0][2].value || Response.prototype.json !== ways[1][2].value;
+          for (const status of [403, 429, 503]) put({}, status);
+          check('a page that was refused is left alone', !touched());
+          for (const [w, h] of [[304, 78], [300, 65], [150, 140], [1, 1]]) put({ top: {}, innerWidth: w, innerHeight: h });
+          check('a frame too small for a picture is left alone', !touched());
+          for (const gone of ['ReadableStreamDefaultReader', 'Proxy', 'Reflect', 'WeakSet', 'TextDecoder', 'Headers']) put({}, 200, gone);
+          check('a browser that lacks a part of it gets nothing, and no error', !touched());
+          put();
           check('the wrapped functions keep their name and length', named() === names && Response.prototype.text !== ways[0][2].value);
           const json = await fetch(base + '/json');
           check('an answer nobody read is not read', (await told()).length === 0 && !json.bodyUsed);
@@ -448,6 +462,24 @@ async function main() {
             x.send();
           }
           check('an XMLHttpRequest is read after it ended, as text or bytes', JSON.stringify(await told()) === JSON.stringify(['1' + base + '/form\n' + master]));
+          const tail = '<!---->'.repeat(200);
+          sent['/notes'] = ['text/plain', tail + '<div>'];
+          sent['/dash'] = ['text/plain', '<?xml version="1.0"?>\n<!-- a --><!-- b -->\n<MPD type="static"></MPD>'];
+          const from = Date.now();
+          const notes = (await (await fetch(base + '/notes')).text()).length;
+          check('a text that starts with many comments costs nothing and is no playlist', notes === tail.length + 5 && (await told()).length === 0 && Date.now() - from < 1500);
+          await (await fetch(base + '/dash')).text();
+          check('a DASH list after comments is one', (await told())[0] === '1' + base + '/dash\n' + sent['/dash'][1]);
+          const sync = new Xhr();
+          sync.path = '/other/7';
+          /(\d+)/.exec('a42');
+          sync.send();
+          check("the page's own last match stays", RegExp.$1 === '42' && (await told()).length === 1);
+          const real = String.prototype.slice, callers = [];
+          // eslint-disable-next-line no-extend-native
+          String.prototype.slice = new Function('real', 'callers', 'return function spy(){ callers.push(spy.caller); return real.apply(this, arguments); }')(real, callers);
+          try { await (await fetch(base + '/json?spy')).text(); await told(); } finally { String.prototype.slice = real; }
+          check("the page can't get at the script through a function of its own that it calls", callers.length > 0 && !callers.some(f => f && /answer/.test(String(f))));
           check('a wrong receiver fails as before', await Response.prototype.text.call({}).then(() => false, (e) => e instanceof TypeError));
         } finally {
           for (const [of, key, way] of ways) Object.defineProperty(of, key, way);
@@ -1924,6 +1956,7 @@ async function main() {
       check('a file taken back that stays listed still holds the note back', /if \(tracker\.takeBack\(ids\)\) scheduleFlush\(\)[\s\S]*?scripted\.keys\.removeAll \{ it in ids && it !in tracker \}/.test(body('takeBack')) && !/scripted\.keys\.removeAll\(/.test(viewKt));
       check('a playlist the page had to send something for is no row, by address or by type', /if \(c\.stream == "hls" && !guessed\) hlsSeen = true[\s\S]*?if \(c\.stream != null && !method\.equals\("GET", ignoreCase = true\)\) return[\s\S]*?addStream\(item\)/.test(body('noteNetwork')) && /if \(url in posted && seen\?\.byGet != true\) return[\s\S]*?addStream\(item\)/.test(body('onSniffMessage')));
       check('and the script\'s own look at it is refused before it is sent', /if \(repeatsPost\(url, request\.requestHeaders\)\) return refusedLook\(\)\s+if \(accepted\) posted\.note/.test(viewKt) && /INSPECTION_ACCEPT \} &&\s+url in posted && recentHeaders\.get\(url\)\?\.byGet != true/.test(viewKt));
+      check('a sign-in tab gets no script in the page, and every other tab gets it before its first page', /if \(!PageAnswers\.ON \|\| !sniffInWorld \|\| answersIn \|\| !\(mediaInspection \|\| privateMode\)\) return/.test(body('installPageAnswers')) && /fun applyProps\(\) \{[^}]*\}[^}]*installPageAnswers\(webView\)\s+requestThumbnail\(\)\s+val u = pendingUrl/.test(viewKt));
       check('the app keeps which requests were a GET', /byGet = method == "GET"\)/.test(body('noteNetwork')) && /noteNetwork\(url, request\.requestHeaders, mainFrame = request\.isForMainFrame, method = request\.method\)/.test(viewKt));
       check('a whole file needs a request of this page and no playlist', /return\s+val seen = recentHeaders\.get\(url\) \?: return\s+if \(!seen\.byGet \|\| \(size == 0L && !seen\.whole && !complete\)\) return/.test(body('onWholeFile')));
     }
