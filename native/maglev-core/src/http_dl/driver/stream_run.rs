@@ -1386,7 +1386,7 @@ impl Downloads {
                         Ok(claimed) => break (r, Vec::new(), claimed),
                         Err(_) if !active() => return,
                         Err(recovery::ClaimFail::Io(e)) => {
-                            self.dispatch(&id, io_event(&e, 0));
+                            self.dispatch(&id, storage_event(&e));
                             return;
                         }
                         Err(recovery::ClaimFail::Fetch(f)) => ResolveFail::Fetch(f),
@@ -5149,8 +5149,8 @@ index.m3u8
         stats.nets.lock().iter().map(|(p, _)| p.clone()).collect()
     }
 
-    // Versions up to 1.8 saved no file numbers. Their part goes on in place once its first and its last saved segment
-    // match, and a server that is busy just then says nothing about the part.
+    // Versions up to 1.8 saved no file numbers. Their part goes on in place once its last saved segment matches, and a
+    // server that is busy just then says nothing about the part.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_part_saved_without_file_numbers_goes_on_in_place() {
         let _g = crate::boost::test_lock();
@@ -5245,16 +5245,16 @@ index.m3u8
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_replaced_part_stays_untouched_on_a_renumbered_drive() {
+    async fn a_replaced_part_stays_untouched_whatever_its_number() {
         let _g = crate::boost::test_lock();
-        for other_file in [false, true] {
-            let d = dir(&format!("drive-replaced-{other_file}"));
+        for (drive_moved, other_file) in [(true, false), (true, true), (false, false)] {
+            let d = dir(&format!("part-replaced-{drive_moved}-{other_file}"));
             let (m, part, _, sc) = three_segments_saved(&d, |sc| {
-                sc.stream_files[0].1 .0 += 1;
+                if drive_moved { sc.stream_files[0].1 .0 += 1; }
                 if other_file { sc.stream_files[0].1 .1 += 1; }
             }).await;
             if !other_file {
-                // Written over in place, which keeps the file's number.
+                // Written over in place, which keeps the file's number. A new file can get a deleted one's number too.
                 std::fs::write(&part, vec![9u8; 3 * PIECE_LEN + 1000]).unwrap();
             }
             let before = std::fs::read(&part).unwrap();

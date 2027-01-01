@@ -129,18 +129,25 @@ pub(super) enum ClaimFail {
 }
 
 /// A sum of the last bytes of every part, for the checkpoint. A restart can give the whole drive another number, and
-/// then this shows that the parts are still the ones this download wrote, without asking the server.
+/// then this shows that the parts are still the ones this download wrote, without asking the server. None when nothing
+/// is saved yet, or when a part doesn't hold or doesn't give the bytes it should have.
 pub(super) fn ends<'a>(parts: impl Iterator<Item = (&'a File, u64)>) -> Option<String> {
-    let ends: Vec<Option<String>> = parts.map(|(file, bytes)| publication::tail(file, &[(0, bytes)])).collect();
-    ends.iter().any(Option::is_some)
-        .then(|| ends.iter().map(|end| end.as_deref().unwrap_or("-")).collect::<Vec<_>>().join(" "))
+    let mut ends = Vec::new();
+    let mut any = false;
+    for (file, bytes) in parts {
+        ends.push(if bytes == 0 { "-".to_string() } else { publication::tail(file, &[(0, bytes)])? });
+        any |= bytes > 0;
+    }
+    any.then(|| ends.join(" "))
 }
 
 /// Opens the parts of `side` when they are this download's. A name alone shows nothing, since the folder is the user's:
-/// - The file's number and its drive's are the saved ones.
-/// - Only the drive's number is another one. Then the end of every part must be what the checkpoint says.
-/// - The checkpoint holds no numbers (versions up to 1.8) or no ends. Then each part must end with what the server
-///   sends for its last saved item. That costs one item per track, once: the next checkpoint holds both.
+/// - The file's number is the saved one, and every part ends with what the checkpoint says. The number alone isn't
+///   enough, since a new file can get the number of a deleted one. The drive's number may be another one.
+/// - The checkpoint holds no ends, because nothing was saved yet or the parts couldn't be read at that moment. Then the
+///   drive's number must be the saved one too, or the server is asked as below.
+/// - The checkpoint holds no numbers (versions up to 1.8). Then each part must end with what the server sends for its
+///   last saved item. That costs one item per track, once: the next checkpoint holds numbers and ends.
 ///
 /// None when they are not, and nothing was changed.
 pub(super) async fn claim(
@@ -159,9 +166,13 @@ pub(super) async fn claim(
         let file = match OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path) {
             Ok(file) => file,
             Err(e) => {
-                // Its own part that can only be read is a storage problem, not another app's file.
-                let own = known.is_some() && publication::read_regular(&path).and_then(|f| publication::identity(&f)).ok() == known;
-                return if own { Err(ClaimFail::Io(e)) } else { Ok(None) };
+                // Its own part that can only be read is a storage problem, not another app's file. So is storage that
+                // doesn't answer: nothing can be said about the part until it does.
+                let own = known.is_some_and(|known| publication::read_regular(&path).and_then(|f| publication::identity(&f))
+                    .is_ok_and(|id| id.1 == known.1));
+                let answered = e.kind() == io::ErrorKind::NotFound
+                    || matches!(e.raw_os_error(), Some(libc::ELOOP | libc::EISDIR | libc::ENXIO | libc::EACCES | libc::EPERM));
+                return if own || !answered { Err(ClaimFail::Io(e)) } else { Ok(None) };
             }
         };
         let Ok(id) = publication::identity(&file) else { return Ok(None) };
@@ -169,9 +180,10 @@ pub(super) async fn claim(
         same_drive &= known == Some(id);
         files.push(file);
     }
-    if same_drive || (numbered && side.tail.is_some()
-        && ends(files.iter().zip(saved).map(|(file, old)| (file, old.bytes))) == side.tail)
-    {
+    if side.tail.is_some() && ends(files.iter().zip(saved).map(|(file, old)| (file, old.bytes))) != side.tail {
+        return Ok(None);
+    }
+    if same_drive || (numbered && side.tail.is_some()) {
         let files = files.into_iter().map(|file| (file, false)).collect();
         return Ok(Some(Claimed { side, files }));
     }

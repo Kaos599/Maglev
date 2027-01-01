@@ -131,11 +131,11 @@ The model counts the longest header build with three distinct hosts. Missing or 
 
 | Action | Code |
 |---|---|
-| `Resume` | `claim` in `driver/stream_run/recovery.rs`: the file and drive numbers in `stream_files`, or the file number and `tail` (the ends of the parts) when only the drive's number changed. |
+| `Resume` | `claim` in `driver/stream_run/recovery.rs`: the file number in `stream_files` and `tail`, the ends of the parts. `EndsFit` is the sum of their last 4 KB. |
 | `ServerAnswers`, `ServerFails` | `holds` in the same file fetches the last saved item of each track. A failed request goes through the retries in `stream_attempt`. |
 | `CheckpointSaved` | `flush_stream_side`, right after the server's answer and at every checkpoint. |
 | `PhoneRestarts`, `AnotherAppTakesTheName`, `YouPause` | Android, another app and you. |
 
-`PartsClaimByName.cfg`, `PartsClaimByDrive.cfg`, `PartsClaimFailure.cfg` and `PartsClaimEveryTime.cfg` are the rejected designs, each with the rule it breaks. A record with numbers and no ends goes the same way as one without numbers. The model leaves out a changed playlist, several tracks and two files with the same last segment at the same place.
+`PartsClaimByName.cfg`, `PartsClaimByNumber.cfg`, `PartsClaimByDrive.cfg`, `PartsClaimFailure.cfg` and `PartsClaimEveryTime.cfg` are the rejected designs, each with the rule it breaks. Left out as well is a record with numbers and no ends, where nothing was saved yet or the parts couldn't be read at that moment: the numbers of the file and the drive are then enough, and with another drive number the server is asked. The model leaves out a changed playlist, several tracks and two files with the same last segment at the same place.
 
 [RelinkCommit](RelinkCommit.tla) checks the save decision in `commit_stream_recovery`. A recovered identity, its verification flag and its pause preference must reach the saved list together before success or a task start. The negative case ignores a refused save and reports success while a restart still sees the old choice. The native test forces the final rename to fail for both Download and Add to queue, then retries and reopens the list without a shutdown save.
