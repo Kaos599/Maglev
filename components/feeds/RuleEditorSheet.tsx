@@ -63,12 +63,7 @@ export function RuleEditorSheet({ visible, rule, isNew, feeds, itemsByFeed, onCl
     <Sheet
       visible={visible}
       title={deleting ? 'Delete rule?' : isNew ? 'New rule' : 'Edit rule'}
-      onClose={onClose}
-      onBack={() => {
-        if (page === 'editor') return false;
-        edit();
-        return true;
-      }}
+      onClose={page === 'editor' ? onClose : edit}
     >
       {deleting ? (
         <RuleRemoval

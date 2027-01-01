@@ -19,20 +19,30 @@ const modules = {
 };
 
 function checkRule(schedule) {
-  let removed = 0;
+  let removed = 0, closed = 0;
   const props = {
-    visible: true, isNew: false, onDelete: () => removed++,
+    visible: true, isNew: false, onClose: () => closed++, onDelete: () => removed++,
     rule: schedule ? { id: 'r', days: [0], start: '09:00', end: '18:00', action: 'pause' }
       : { id: 'r', name: 'Shows', include: 'show', exclude: '', feedIds: [] },
     feeds: [{ id: 'feed' }], itemsByFeed: {},
   };
   const name = schedule ? 'RuleSheet' : 'RuleEditorSheet';
   const app = screen('components/' + (schedule ? 'schedule' : 'feeds') + '/' + name + '.tsx', { modules, name, props });
+  const dismiss = back => {
+    const sheet = app.one('Sheet', { visible: true });
+    if (!back || !sheet.onBack?.()) sheet.onClose();
+    assert.equal(closed, 0);
+    assert.equal(removed, 0);
+  };
   if (schedule) {
     app.one('Chip', { label: 'Sun' }).onPress();
     app.one('Banner', { title: 'Pick at least one day.' });
-    app.one('TimeButton', { accessibilityLabel: 'From time 09:00' }).onPress();
-    app.one('Sheet', { visible: true }).onBack();
+    for (const back of [true, false]) {
+      app.one('TimeButton', { accessibilityLabel: 'From time 09:00' }).onPress();
+      app.one('Chip', { label: '10' }).onPress();
+      dismiss(back);
+      app.one('Banner', { title: 'Pick at least one day.' });
+    }
     app.one('TimeButton', { accessibilityLabel: 'From time 09:00' }).onPress();
     app.one('Chip', { label: '10' }).onPress();
     app.one('Button', { label: 'Set 10:00' }).onPress();
@@ -47,7 +57,9 @@ function checkRule(schedule) {
   assert.equal(taps.pop(), 'warn');
   assert.equal(app.one('Sheet', { visible: true }).subtitle, undefined);
   assert.ok(app.one('Button', { variant: 'dangerFilled' }).guardKey);
-  assert.equal(app.one('Sheet', { visible: true }).onBack(), true);
+  dismiss(true);
+  ask();
+  dismiss(false);
   assert.ok(app.one('Button', { label: 'Save' }).guardKey);
   assert.ok(app.one('Button', { label: 'Cancel' }).guardKey);
   ask();

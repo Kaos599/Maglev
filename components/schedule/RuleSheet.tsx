@@ -78,12 +78,7 @@ export function RuleSheet({ visible, rule, isNew, onClose, onSave, onDelete }: R
     <Sheet
       visible={visible}
       title={title}
-      onClose={onClose}
-      onBack={() => {
-        if (page === 'editor') return false;
-        edit();
-        return true;
-      }}
+      onClose={page === 'editor' ? onClose : edit}
     >
       {deleting ? (
         <RuleRemoval

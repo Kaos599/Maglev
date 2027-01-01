@@ -27,7 +27,8 @@ Return == /\ page \in {"time", "ask"}
 Close == /\ page' = "browse"
          /\ target' = "none"
 
-Cancel == /\ Close
+Cancel == /\ (page \in {"browse", "editor"} \/ target \in {"cookies", "list"})
+          /\ Close
           /\ UNCHANGED <<saved, confirmed>>
 
 Remove == /\ page = "ask"
