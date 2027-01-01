@@ -682,6 +682,37 @@ async fn a_new_signed_target_with_the_same_bytes_goes_on_from_the_saved_prefix()
     assert_eq!(fixture.finished_bytes().as_deref(), Some(BODY));
 }
 
+/// Every address serves one request, so the comparison is refused. The next range begins with the saved bytes, and `body` is what
+/// that address has from the second byte on.
+async fn resume_on_addresses_good_for_one_request(body: &[u8]) -> Fixture {
+    let fixture = Fixture::start(false).await;
+    let (mut link, _) = fixture.request().await;
+    link.write_all(b"HTTP/1.1 302 Found\r\nLocation: /videoplayback?id=2\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+    let (mut first, request) = fixture.request().await;
+    assert!(request.contains("range: bytes=4-\r\n"), "{request}");
+    first.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-7/8\r\nETag: \"fixture\"\r\nContent-Length: 4\r\nConnection: close\r\n\r\ninal").await.unwrap();
+    let (mut look, request) = fixture.request().await;
+    assert!(request.contains("range: bytes=0-3\r\n"), "{request}");
+    look.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+    let (mut link, _) = fixture.request().await;
+    link.write_all(b"HTTP/1.1 302 Found\r\nLocation: /videoplayback?id=3\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+    let (mut next, request) = fixture.request().await;
+    assert!(request.starts_with("get /videoplayback?id=3 ") && request.contains("range: bytes=1-\r\n"), "{request}");
+    next.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 1-7/8\r\nETag: \"fixture\"\r\nContent-Length: 7\r\nConnection: close\r\n\r\n").await.unwrap();
+    next.write_all(body).await.unwrap();
+    fixture.wait_for_stop().await;
+    fixture
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_address_good_for_one_request_proves_itself_with_the_bytes_before_the_gap() {
+    let same = resume_on_addresses_good_for_one_request(b"riginal").await;
+    assert_eq!(same.finished_bytes().as_deref(), Some(BODY));
+    let other = resume_on_addresses_good_for_one_request(b"rixinal").await;
+    assert_eq!(other.downloads.state_of(ID), Some(State::Error(DlError::FileChanged)));
+    other.assert_partial();
+}
+
 /// A fresh signature, or a query that an older record never saved, is no other target: the rest joins with no further request.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_target_that_differs_in_its_signature_needs_no_comparison() {
