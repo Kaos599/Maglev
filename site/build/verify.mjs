@@ -186,6 +186,8 @@ const landingFaqCount = readJson(path.join(HERE, 'content.json')).faq.length + f
 function checkLanding(name, html, locale) {
   const source = readLocale(locale);
   const strings = source.strings || source;
+  if (!/<span class="download-total" title="[^"]+"><svg [^>]*aria-hidden="true"/.test(html))
+    fail(`${name}: missing decorative download icon beside the milestone`);
   const press = html.match(/<div class="press">([\s\S]*?)<\/div>/)?.[1] || '';
   const badges = [...press.matchAll(/<a href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
   if (badges.length !== 2) fail(`${name}: expected two press links`);

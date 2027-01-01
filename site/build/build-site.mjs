@@ -650,7 +650,7 @@ function landingMain({ strings, content, cmp, home, lang = 'en-GB', compareHref 
       <ul class="facts" aria-label="${esc(s('home.hero.factsLabel'))}">
         ${['heart', 'shield', 'code', 'smartphone'].map((name, i) => `<li>${icon(name)}${esc(s(`home.hero.facts.${i}`))}</li>`).join('')}
       </ul>
-      <span class="download-total" title="${esc(s('home.hero.downloads', { COUNT: formatCount.format(downloads.total) }))}">${esc(s('home.hero.milestone', { COUNT: count.format(downloads.total) }))}</span>
+      <span class="download-total" title="${esc(s('home.hero.downloads', { COUNT: formatCount.format(downloads.total) }))}">${icon('download')}${esc(s('home.hero.milestone', { COUNT: count.format(downloads.total) }))}</span>
       </div>
       <div class="press">
         <a href="https://www.youtube.com/watch?v=fGkEOOmwYto&amp;t=607s" rel="noreferrer">
