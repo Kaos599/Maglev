@@ -2508,8 +2508,12 @@ object VideoSites {
     internal fun playlistPages(raw: JSONObject, start: Int, count: Int): Map<Int, JSONObject> {
         val pages = linkedMapOf<Int, JSONObject>()
         var cursor = start
+        // The read asked for one entry more than its pages hold. When all of them came, the list may go on, however
+        // many of them a page had to leave out.
+        val full = (raw.optJSONArray("entries")?.length() ?: 0) > PLAYLIST_PAGE * count
         repeat(count) {
             val page = trimPlaylist(raw, cursor, cursor - start)
+            if (full) page.put("truncated", true)
             pages[cursor] = page
             val next = page.getInt("next")
             if (!page.getBoolean("truncated") || next <= cursor) return pages
