@@ -1,4 +1,5 @@
-import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
+import { requireOptionalNativeModule } from 'expo-modules-core';
+import { Platform } from 'react-native';
 
 // Android's access to all files, read from Android itself each time: Maglev does not go ahead while it is off.
 
@@ -12,13 +13,14 @@ try {
   Native = null;
 }
 
-/** The state now. Anything that can't be read counts as unavailable, so a fault never locks anyone out. */
+/** A missing engine has its own startup error. A failed permission check waits for the next foreground read. */
 export function allFilesState(): AllFilesState {
+  if (Platform.OS !== 'android' || Platform.Version < 30 || Native == null) return 'unavailable';
   try {
-    const state = Native?.allFilesState?.();
-    return state === 'off' || state === 'on' ? state : 'unavailable';
+    const state = Native.allFilesState();
+    return state === 'unavailable' || state === 'on' ? state : 'off';
   } catch {
-    return 'unavailable';
+    return 'off';
   }
 }
 

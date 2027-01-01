@@ -100,7 +100,7 @@ check('removing a download with its files asks about a moved file while the row 
   /AllFilesAccess\.closed\(moved\)[\s\S]*?ALL_FILES_ACCESS_OFF[\s\S]*?nativeRemoveDownloadInstance\(id, deleteFiles, transferInstance, onlyUnfinished, deleteCurrentFile, savedElsewhere\(id\)\)[\s\S]*?cleanupConfirmed = cleanupConfirmed && auxiliaryConfirmed[\s\S]*?removalCleanupUnconfirmed\(requestedDelete\)/.test(host));
 
 check('a file kept for another transfer does not report a confirmed deletion',
-  /deleteFiles = filesInUse\(id, saved, savedElsewhere\(id\)\)\.isEmpty\(\)[\s\S]*?cleanupConfirmed = deleteFiles == requestedDelete && result\["files_unconfirmed"\] != true/.test(host));
+  /val shared = filesInUse\(id, saved, savedElsewhere\(id\)\)\s*\?: return@changeRows Json\.failure\("STORAGE_UNAVAILABLE", [^\n]+\s*deleteFiles = shared\.isEmpty\(\)[\s\S]*?cleanupConfirmed = deleteFiles == requestedDelete && result\["files_unconfirmed"\] != true/.test(host));
 
 check('the engine hears about the access to all files before it starts',
   /allFilesOff\(\)[\s\S]{0,900}NativeCore\.nativeInit\(configJson/.test(host));

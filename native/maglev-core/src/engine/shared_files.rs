@@ -86,7 +86,7 @@ impl MaglevEngine {
             }
         }
         // A torrent that couldn't load yet has its files all the same.
-        for (other, folder) in self.session.deferred_folders() {
+        for (other, folder, _) in self.session.deferred_folders() {
             if other == id {
                 continue;
             }
@@ -100,14 +100,11 @@ impl MaglevEngine {
                 None => near(&mut asked, &folder),
             }
         }
-        let links = self.downloads.snapshots();
         let mut link_ids = HashSet::new();
-        for d in &links {
-            let part = |key: &str| d.get(key).and_then(|v| v.as_str());
-            let Some(other) = part("id").filter(|other| *other != id) else { continue };
+        for (other, reservations) in self.downloads.reservation_paths(id) {
             link_ids.insert(other);
-            if let (Some(folder), Some(name)) = (part("folder"), part("name").filter(|n| !n.is_empty())) {
-                asked.other(&Path::new(folder).join(name), None);
+            for path in reservations {
+                asked.other(&path, None);
             }
         }
         for (other, files) in saved.iter().filter(|(other, _)| *other != id) {

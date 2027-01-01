@@ -965,7 +965,7 @@ Android snapshots trackerDefaults into default_trackers for new adds. Before set
 | `onFilterStatus` | `FilterStatus` (see Browser filter lists) | The filter engine or a list changed state. |
 | `onWebViewChanged` | `{available: boolean}` | Once, when the first WebView check (`WebViewSupport.warmWhenIdle`, a moment after start) ends. JS treats `false` like a browser view's `onNoWebView`, so a screen that mounted before the check hides the browser; a later `recheckWebView` can bring it back. See [Phones without a WebView](#phones-without-a-webview). |
 
-Kotlin sends a few fields the TS types don't include yet: `serviceBlocked` on `onTelemetry` (telemetry), and `mode`, `uri`, `displayName` and `copyError` on `onStorageStatus` (storage status). `MaglevEngine.types.ts` is the reference, so read the Kotlin when you need these.
+For a picked folder, use the live `onStorageStatus.mode` (`direct` or `staging`) when its `uri` matches the selection. The default folder reports `default` and a null URI. Older snapshots may omit both fields. Kotlin also sends `serviceBlocked` on `onTelemetry` and `displayName` on `onStorageStatus`, which the TS types omit.
 
 ### Debrid services
 

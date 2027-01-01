@@ -310,7 +310,9 @@ impl Downloads {
             }
             // What is on disk is the truth for how much we hold.
             if !rec.keep_pending && rec.state != State::Finished {
-                let checkpoint = if rec.keep_started {
+                let checkpoint = if rec.stream.is_some() {
+                    files::stream_checkpoint(&rec)
+                } else if rec.keep_started {
                     Self::restore_keep_checkpoint(&mut rec)
                 } else {
                     Sidecar::load(&sidecar_path(Path::new(&rec.folder), &rec.name))

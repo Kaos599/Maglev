@@ -38,6 +38,27 @@ async function main() {
   const SIGNED = fixture.join[0].text;
   const SIGNED_OUT = fixture.join[0].out;
 
+  {
+    const access = (native, Version = 30) => {
+      const Platform = { OS: 'android', Version };
+      return load('modules/maglev-engine/src/MaglevAllFiles.ts', {
+        'expo-modules-core': { Platform, requireOptionalNativeModule: () => native },
+        'react-native': { Platform },
+      }).allFilesState;
+    };
+    let answer;
+    const readState = access({ allFilesState: () => answer });
+    check('an empty Android access reply keeps the gate closed', readState() === 'off');
+    answer = 'on';
+    check('the next successful permission read opens the gate', readState() === 'on');
+    answer = 'unavailable';
+    check('a confirmed unavailable reply lets the app proceed', readState() === 'unavailable');
+    const failure = { allFilesState: () => { throw Error('temporarily unavailable'); } };
+    check('a transient read failure holds Android 11 and later', access(failure)() === 'off');
+    check('Android 10 does not need the grant', access(failure, 29)() === 'unavailable');
+    check('missing native engine still reaches its startup error', access(null)() === 'unavailable');
+  }
+
   console.log('the rule');
   for (const v of fixture.join) {
     check(`join: ${v.label}`, lt.joinLinks(v.text) === v.out, lt.joinLinks(v.text));

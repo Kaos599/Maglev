@@ -212,7 +212,7 @@ object EngineHost {
      */
     private val fileFailures = CoroutineExceptionHandler { _, e ->
         if (com.maglev.engine.storage.AllFilesAccess.isFileFailure(e)) {
-            Log.w(TAG, "a file call failed: ${e.javaClass.simpleName}", e)
+            Log.w(TAG, "a file call failed: ${e.javaClass.simpleName}")
         } else {
             val thread = Thread.currentThread()
             thread.uncaughtExceptionHandler?.uncaughtException(thread, e)
@@ -3672,17 +3672,18 @@ object EngineHost {
     /** The paths in [tree] that a download of the engine other than [id] uses where they are. All of them when it can't say. */
     private fun usedInPlace(id: String, tree: String, paths: Collection<String>): Set<String> {
         val root = SafStorageManager.treeToPosixPath(Uri.parse(tree))?.trimEnd('/') ?: return emptySet()
-        val used = filesInUse(id, paths.map { "$root/$it" }, "{}")
+        val used = filesInUse(id, paths.map { "$root/$it" }, "{}") ?: return paths.toSet()
         return paths.filterTo(HashSet()) { "$root/$it" in used }
     }
 
-    /** Which of these files another download than [id] needs. All of them when the engine can't say: a file is then left. */
-    private fun filesInUse(id: String, files: List<String>, saved: String): Set<String> {
+    /** Files another download needs, or null if ownership could not be checked. */
+    private fun filesInUse(id: String, files: List<String>, saved: String): Set<String>? {
         if (files.isEmpty()) return emptySet()
         val answer = call { NativeCore.nativeFilesInUse(id, Json.toJson(files), saved) }
-        if (!isOk(answer)) return files.toSet()
-        val used = answer["in_use"] as? List<*> ?: return files.toSet()
-        if (used.any { it !is String || it !in files }) return files.toSet()
+        if (!isOk(answer)) return null
+        val used = answer["in_use"] as? List<*> ?: return null
+        val requested = files.toSet()
+        if (used.any { it !is String || it !in requested }) return null
         return used.filterIsInstance<String>().toSet()
     }
 
@@ -3801,6 +3802,7 @@ object EngineHost {
     private val movingOn = java.util.concurrent.atomic.AtomicBoolean(false)
     /** When a torrent is looked at again, in [SystemClock.elapsedRealtime]. */
     private val moveOnWait = ConcurrentHashMap<String, Long>()
+    @Volatile private var lastMoveOnAttempt: String? = null
     /** No torrent is looked at before this: the storage rests between two long reads. */
     @Volatile private var moveOnRest = 0L
     private const val MOVE_ON_AGAIN_MS = 60_000L
@@ -3814,7 +3816,7 @@ object EngineHost {
         val c = ctx ?: return
         if (movingOn.get() || moveOnRest > SystemClock.elapsedRealtime()) return
         val held = pausedByAll()
-        for (t in torrents) {
+        for (t in moveOnOrder(torrents, lastMoveOnAttempt)) {
             if (!isFinished(t) || t["error"] is Map<*, *> || !(t["health"] as? String).isNullOrEmpty()) continue
             // A torrent stopped at its seed limit is freed by [freeStagedAtSeedLimit], and moving it would let it share again.
             if ((t["paused_by"] as? String ?: "user") != "user" || t["state"] == "MOVING") continue
@@ -3826,6 +3828,7 @@ object EngineHost {
             val tree = StorageManager.deliveryTree(c, id, folder) ?: continue
             if (!copying.changeRows { copyPoll === copying.snapshot() && mayMoveOn(c, id, folder, tree) }) continue
             if (!movingOn.compareAndSet(false, true)) return
+            lastMoveOnAttempt = id
             moveOnWait[id] = SystemClock.elapsedRealtime() + MOVE_ON_AGAIN_MS
             ioScope.launch {
                 try {
@@ -6085,7 +6088,9 @@ object EngineHost {
                         val saved = listOfNotNull(StorageManager.movedTo(c, key), StorageManager.copiedUri(c, key)?.let {
                             SafStorageManager.documentToPosixPath(Uri.parse(it), android.os.Environment.getExternalStorageDirectory().absolutePath)
                         })
-                        deleteFiles = filesInUse(id, saved, savedElsewhere(id)).isEmpty()
+                        val shared = filesInUse(id, saved, savedElsewhere(id))
+                            ?: return@changeRows Json.failure("STORAGE_UNAVAILABLE", "Couldn't check whether another download uses this file. Try again.")
+                        deleteFiles = shared.isEmpty()
                     }
                     if (deleteFiles && !onlyUnfinished && c != null) {
                         // Asked while the download is still in the list, as the engine does for a file of its own.
@@ -7991,6 +7996,14 @@ internal class HostPauseAllState(
     /** A worker already inside a provider call keeps its claim until it returns. */
     @Synchronized
     fun retryImportsOnNextStart() = attempted.clear()
+}
+
+/** Start after the previous attempt, even if it failed. Earlier retries must not starve later saved copies. */
+internal fun moveOnOrder(torrents: List<Map<String, Any?>>, after: String?): Iterable<Map<String, Any?>> {
+    if (after == null) return torrents
+    val start = torrents.indexOfFirst { it["id"] == after } + 1
+    if (start == 0 || start == torrents.size) return torrents
+    return (torrents.asSequence().drop(start) + torrents.asSequence().take(start)).asIterable()
 }
 
 internal fun shouldPauseRestoredTorrent(

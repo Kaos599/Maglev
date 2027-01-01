@@ -18,6 +18,7 @@ import { haptic } from '../constants/haptics';
 import Constants from 'expo-constants';
 import { markFreshPartsInstall } from '../utils/prefs/autoPartsUpgrade';
 import { setLastSeenVersion } from '../utils/prefs/highlights';
+import { activeDownloadFolder, defaultFolderAccessFailed } from '../utils/downloadFolder';
 import { useAllFilesAccess } from '../utils/allFilesAccess';
 import type { AllFilesState } from '../modules/maglev-engine/src/MaglevAllFiles';
 
@@ -152,9 +153,17 @@ export default function OnboardingScreen() {
     setBusy(true);
     try {
       const res = await maglevEngine.pickDownloadFolder();
+      if (defaultFolderAccessFailed(res)) {
+        haptic('fail');
+        setFolderNote(notices.inline.folderNotDirect);
+        return;
+      }
       if ('cancelled' in res) return;
       updateSettings({ downloadFolder: { uri: res.uri, displayName: res.displayName, mode: res.mode } });
       setFolderNote(null);
+    } catch {
+      haptic('fail');
+      setFolderNote(notices.inline.folderPickerFailed);
     } finally {
       setBusy(false);
     }
@@ -189,7 +198,7 @@ export default function OnboardingScreen() {
     next();
   }, [next, refreshPermissions]);
 
-  const folder = settings.downloadFolder;
+  const folder = activeDownloadFolder(settings.downloadFolder, storageStatus);
   // On Android 10 and older the public folder only works once storage access is allowed, which "Use this folder" asks
   // for next. Until then the status reads app storage, but the folder this step is about to use is Download/Maglev.
   const legacyAccessPending = NEEDS_LEGACY_STORAGE && permissionStatus?.legacyStorage !== 'granted';

@@ -62,6 +62,9 @@ struct Note {
     /// Nothing proves that Maglev made the saved files. The torrent then only reads them, for good.
     #[serde(default)]
     unproven: bool,
+    /// Never unlink or reopen a replacement at the old name after a restart.
+    #[serde(default)]
+    staged_looks: HashMap<PathBuf, Look>,
     files: Vec<SavedFile>,
 }
 
@@ -73,8 +76,8 @@ fn note_path(session_dir: &Path, id: &str) -> PathBuf {
     notes_dir(session_dir).join(format!("{id}.json"))
 }
 
-fn sync_dir(dir: &Path) {
-    let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    std::fs::File::open(dir)?.sync_all()
 }
 
 impl Note {
@@ -84,8 +87,8 @@ impl Note {
 
     fn save(&self, session_dir: &Path, id: &str) -> io::Result<()> {
         write_atomic(&note_path(session_dir, id), &serde_json::to_vec(self)?)?;
-        sync_dir(&notes_dir(session_dir));
-        Ok(())
+        sync_dir(&notes_dir(session_dir))?;
+        sync_dir(session_dir)
     }
 
     fn drop_from(session_dir: &Path, id: &str) {
@@ -104,7 +107,15 @@ impl Note {
 
     /// Something of the first copy is left. With nothing left there is no first copy to go back to.
     fn staged_has_any(&self) -> bool {
-        self.files.iter().any(|f| Look::at(&self.staged.join(&f.rel)).is_ok_and(|now| now.size > 0 && now.size == f.look.size))
+        let mut present = false;
+        for f in &self.files {
+            match Look::at(&self.staged.join(&f.rel)) {
+                Ok(now) if self.staged_looks.get(&f.rel) == Some(&now) => present |= now.size > 0,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                _ => return false,
+            }
+        }
+        present
     }
 }
 
@@ -131,9 +142,12 @@ fn note_ids(session_dir: &Path) -> Vec<String> {
 pub(super) fn recover(session_dir: &Path) -> HashSet<String> {
     let mut open = HashSet::new();
     let ids = note_ids(session_dir);
+    if ids.is_empty() {
+        return open;
+    }
     let path = session_dir.join("session.json");
     let db = std::fs::read(&path).ok().and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok());
-    let Some(mut db) = db.filter(|_| !ids.is_empty()) else { return open };
+    let Some(mut db) = db else { return open };
     let mut ended = Vec::new();
     let mut changed = false;
     for id in ids {
@@ -174,12 +188,11 @@ pub(super) fn recover(session_dir: &Path) -> HashSet<String> {
     }
     if changed {
         let saved = serde_json::to_vec(&db).map_err(io::Error::from).and_then(|raw| write_atomic(&path, &raw));
-        if let Err(e) = saved {
+        if let Err(e) = saved.and_then(|_| sync_dir(session_dir)) {
             warn!("could not put the torrents that were moving on straight: {e}");
             open.extend(ended);
             return open;
         }
-        sync_dir(session_dir);
     }
     for id in ended {
         Note::drop_from(session_dir, &id);
@@ -688,11 +701,15 @@ impl MaglevEngine {
             return None;
         }
         let (staged, saved) = (plan.staged.clone(), plan.saved.clone());
-        let note = Note { staged, saved, own_folder: plan.own_folder, unproven, files: read.files };
-        let two_files = note.files.iter().all(|f| {
-            Look::at(&note.staged.join(&f.rel)).is_ok_and(|s| s.size == f.look.size && (s.dev, s.ino) != (f.look.dev, f.look.ino))
-        });
-        two_files.then_some(note)
+        let mut staged_looks = HashMap::new();
+        for f in &read.files {
+            let first = Look::at(&staged.join(&f.rel)).ok()?;
+            if first.size != f.look.size || (first.dev, first.ino) == (f.look.dev, f.look.ino) {
+                return None;
+            }
+            staged_looks.insert(f.rel.clone(), first);
+        }
+        Some(Note { staged, saved, own_folder: plan.own_folder, unproven, staged_looks, files: read.files })
     }
 
     fn claim_both(&self, plan: &Plan) -> Option<crate::takeover::Claim> {
@@ -748,8 +765,10 @@ impl MaglevEngine {
     /// Deletes the first copy. Only called in the run of Maglev that read the saved copy, with its looks in `note`. The saved
     /// row has to be on the disk itself, or a power cut could bring back a row that names deleted files.
     fn free_first_copy(&self, id: &str, note: &Note) -> MoveOnResult {
-        let on_disk = std::fs::File::open(self.session_dir.join("session.json")).and_then(|f| f.sync_all()).is_ok();
-        sync_dir(&self.session_dir);
+        let on_disk = std::fs::File::open(self.session_dir.join("session.json"))
+            .and_then(|f| f.sync_all())
+            .and_then(|_| sync_dir(&self.session_dir))
+            .is_ok();
         if !on_disk || self.shutting_down.load(Ordering::SeqCst) || self.saved_row_folder(id).as_deref() != Some(note.saved.as_path()) {
             return MoveOnResult::Later;
         }
@@ -936,7 +955,9 @@ fn delete_first_files(note: &Note, may: impl Fn(&SavedFile, &Look) -> bool) -> b
         };
         let inside = path.parent().and_then(|p| p.canonicalize().ok()).is_some_and(|p| p.starts_with(&root));
         let saved = look(f);
-        if !inside || (first.dev, first.ino) == (saved.dev, saved.ino) || !may(f, &saved) {
+        if !inside || note.staged_looks.get(&f.rel) != Some(&first)
+            || (first.dev, first.ino) == (saved.dev, saved.ino) || !may(f, &saved)
+        {
             return false;
         }
         all &= std::fs::remove_file(&path).is_ok();
@@ -951,7 +972,13 @@ pub(super) fn execute_copies(moves: &[FileMove], progress: &MoveProgress) -> Res
     let mut done: Vec<FileMove> = Vec::with_capacity(moves.len());
     for m in moves {
         if !m.from.is_file() {
-            continue;
+            let error = match m.to.symlink_metadata() {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => e,
+                Ok(_) => io::Error::from(io::ErrorKind::AlreadyExists),
+            };
+            remove_copies(&done);
+            return Err(MoveFailure { error, done: Vec::new() });
         }
         let parent = m.to.parent().map_or(Ok(()), std::fs::create_dir_all);
         if let Err(error) = parent.and_then(|_| copy_file_chunked(&m.from, &m.to, progress)) {
@@ -1106,6 +1133,34 @@ mod tests {
             let _ = self.engine.shutdown();
             let _ = std::fs::remove_dir_all(&self.base);
         }
+    }
+
+    #[test]
+    fn copy_rejects_an_occupied_destination_for_a_missing_source_and_rolls_back() {
+        let f = Fixture::new("move-on-copy-conflict");
+        let dest = f.base.join("new");
+        std::fs::create_dir(&dest).unwrap();
+        std::fs::remove_file(f.staged.join("b.bin")).unwrap();
+        std::fs::write(dest.join("b.bin"), b"someone else's file").unwrap();
+        let moves = crate::relocate::plan_moves(&f.staged, &dest, &["a.bin".into(), "b.bin".into()]);
+        let failed = execute_copies(&moves, &MoveProgress::default()).unwrap_err();
+        assert_eq!(failed.error.kind(), io::ErrorKind::AlreadyExists);
+        assert!(failed.done.is_empty() && !dest.join("a.bin").exists());
+        assert!(f.staged.join("a.bin").is_file());
+        assert_eq!(std::fs::read(dest.join("b.bin")).unwrap(), b"someone else's file");
+        f.end();
+    }
+
+    #[test]
+    fn active_http_companions_are_reserved_before_the_first_write() {
+        let f = Fixture::new("move-on-http-companions");
+        let opts = serde_json::json!({"paused": true, "sort": false, "name": "clip.mp4", "folder": f.saved});
+        let added = f.engine.add_download("https://files.example/clip.mp4", &opts.to_string()).unwrap();
+        let paths = ["", ".part", ".maglev-dl.json", ".video.part", ".audio.part", ".mux.tmp", ".tag.mux.tmp"]
+            .map(|suffix| f.saved.join(format!("CLIP.mp4{suffix}")));
+        assert_eq!(f.engine.used_elsewhere(&f.id, &paths, &SavedElsewhere::new()).len(), paths.len());
+        assert!(f.engine.used_elsewhere(&added.id, &paths, &SavedElsewhere::new()).is_empty());
+        f.end();
     }
 
     #[test]
@@ -1296,6 +1351,19 @@ mod tests {
         std::fs::write(f.saved.join("c.bin"), vec![9; 16_384]).unwrap();
         assert!(!delete_first_files(&note, |file, now| file.look == *now));
         assert!(f.staged.join("b.bin").exists() && f.staged.join("c.bin").exists());
+        f.end();
+    }
+
+    #[test]
+    fn replacing_a_staged_file_after_the_switch_never_authorizes_its_deletion() {
+        let f = Fixture::new("move-on-staged-replacement");
+        let note = f.note();
+        let path = f.staged.join("a.bin");
+        std::fs::rename(&path, f.staged.join("old.bin")).unwrap();
+        std::fs::write(&path, vec![7; 16_384]).unwrap();
+        let restored: Note = serde_json::from_slice(&serde_json::to_vec(&note).unwrap()).unwrap();
+        assert!(!delete_first_files(&restored, |file, now| file.look == *now));
+        assert_eq!(std::fs::read(path).unwrap(), vec![7; 16_384]);
         f.end();
     }
 

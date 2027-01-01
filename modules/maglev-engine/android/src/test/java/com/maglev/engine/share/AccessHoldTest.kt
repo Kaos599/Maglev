@@ -75,6 +75,25 @@ class AccessHoldTest {
         }
     }
 
+    @Test fun `failed enqueue or carry restores preferences before a retry checks for duplicates`() {
+        for (before in listOf(null, "previous queue")) {
+            var memory = before
+            val attempts = mutableListOf<String?>()
+            assertFalse(commitHeldQueue(memory, "pending") { next ->
+                memory = next
+                attempts += next
+                false
+            })
+            assertEquals(listOf("pending", before), attempts)
+            assertEquals(before, memory)
+            assertTrue(commitHeldQueue(memory, "pending") { next ->
+                memory = next
+                true
+            })
+            assertEquals("pending", memory)
+        }
+    }
+
     @Test fun `they come out in the order they went in`() {
         val items = listOf(AccessHold.Item(file), AccessHold.Item(link, link))
         assertEquals(AccessHold.Item(file) to listOf(AccessHold.Item(link, link)), AccessHold.pop(items))

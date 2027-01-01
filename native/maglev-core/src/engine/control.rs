@@ -1228,7 +1228,7 @@ impl MaglevEngine {
     ) -> Result<serde_json::Value, EngineError> {
         let indices: Vec<u32> = serde_json::from_str(indices_json).unwrap();
         let h = self.find(Self::parse_id(id)?.1).unwrap();
-        let files = h.with_metadata(|md| indices.into_iter().map(|index| SelectedFile {
+        let files = h.with_metadata(|md| indices.iter().copied().map(|index| SelectedFile {
             index, path: md.file_infos[index as usize].relative_filename.to_string_lossy().into_owned(),
         }).collect()).unwrap();
         let transfer_instance = self.meta.lock().get(id).unwrap().transfer_instance.clone().unwrap();

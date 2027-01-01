@@ -1528,6 +1528,9 @@ export interface TypeFolderHealth {
 
 export interface StorageStatus {
   path: string;
+  /** The current destination for new downloads. Older snapshots can omit both fields. */
+  mode?: DownloadFolder['mode'] | 'default';
+  uri?: string | null;
   fallback: boolean;
   /** The chosen folder can't be reached: its permission is gone or the folder itself was deleted. */
   safLost: boolean;

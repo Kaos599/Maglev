@@ -6,6 +6,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AllFilesAccessTest {
+    @Test fun aFailedPermissionReadCannotOpenTheGate() {
+        assertEquals("unavailable", AllFilesAccess.state(29, { error("too old") }, { true }))
+        assertEquals("unavailable", AllFilesAccess.state(30, { false }, { error("not declared") }))
+        assertEquals("off", AllFilesAccess.state(30, { error("package service unavailable") }, { true }))
+        assertEquals("off", AllFilesAccess.state(30, { true }, { error("access check failed") }))
+        assertEquals("on", AllFilesAccess.state(30, { true }, { true }))
+    }
+
+    @Test fun grantingAccessDoesNotRecreateAnOldFolder() {
+        val parent = java.nio.file.Files.createTempDirectory("storage-adoption").toFile()
+        try {
+            val missing = java.io.File(parent, "renamed")
+            assertFalse(StorageManager.probeExisting(missing))
+            assertFalse(missing.exists())
+            assertTrue(StorageManager.probeExisting(parent))
+            assertTrue(parent.listFiles()!!.isEmpty())
+        } finally {
+            parent.deleteRecursively()
+        }
+    }
+
     @Test fun onlyFoldersAndroidClosesNeedTheAccess() {
         val cases = mapOf(
             "/storage/emulated/0/Download/Maglev" to false,

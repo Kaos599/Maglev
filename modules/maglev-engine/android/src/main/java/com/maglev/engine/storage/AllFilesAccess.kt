@@ -26,20 +26,25 @@ object AllFilesAccess {
 
     @Volatile private var declared: Boolean? = null
 
-    private fun declared(c: Context): Boolean = declared ?: try {
+    private fun declared(c: Context): Boolean = declared ?: run {
         @Suppress("DEPRECATION")
         val asked = c.packageManager.getPackageInfo(c.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions
         (asked?.contains(PERMISSION) == true).also { declared = it }
-    } catch (_: Exception) {
-        false
     }
 
     fun granted(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
 
-    fun state(c: Context): String = when {
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !declared(c) -> UNAVAILABLE
-        granted() -> ON
-        else -> OFF
+    fun state(c: Context): String = state(Build.VERSION.SDK_INT, { declared(c) }, ::granted)
+
+    internal fun state(sdk: Int, declared: () -> Boolean, granted: () -> Boolean): String = try {
+        when {
+            sdk < Build.VERSION_CODES.R || !declared() -> UNAVAILABLE
+            granted() -> ON
+            else -> OFF
+        }
+    } catch (_: Exception) {
+        // Android may answer on the next foreground check. A failed query is no evidence of an exemption.
+        OFF
     }
 
     /** True for a folder in shared storage where Android 11 and later refuses new files without the access. */

@@ -1364,7 +1364,7 @@ impl MaglevEngine {
             })?;
 
         let failed = |id: &String| !waiting.iter().any(|(w, ..)| w == id);
-        if session.deferred_folders().iter().any(|(id, _)| failed(id)) {
+        if session.deferred_folders().iter().any(|(id, _, _)| failed(id)) {
             config_warning = Some(join_warnings(
                 config_warning.take(),
                 "Some torrents couldn’t load. Tap Retry.".into(),

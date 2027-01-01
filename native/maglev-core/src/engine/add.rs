@@ -699,7 +699,7 @@ impl MaglevEngine {
     /// Lets go of a torrent that waited for its folder outside the session: a new one runs its add, and a saved one that
     /// couldn't be loaded is loaded. One whose folder is still closed goes on waiting, and is asked about again.
     pub(super) fn go_on_held(self: &Arc<Self>, id: &str, hash: Id20) -> Result<(), EngineError> {
-        let deferred = self.session.deferred_folders().into_iter().find(|(key, _)| key == id).map(|(_, folder)| folder);
+        let deferred = self.session.deferred_folders().into_iter().find(|(key, _, _)| key == id).map(|(_, folder, _)| folder);
         let pending = self.meta.lock().get(id).and_then(|m| m.pending.clone());
         let folder = deferred.clone()
             .or_else(|| pending.as_ref().and_then(|p| p.output_folder.as_deref()).map(PathBuf::from))

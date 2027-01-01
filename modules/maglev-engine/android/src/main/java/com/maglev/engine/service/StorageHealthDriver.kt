@@ -9,6 +9,8 @@ import android.os.StatFs
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.maglev.engine.EngineHost
+import com.maglev.engine.storage.GalleryHide
+import com.maglev.engine.storage.StorageManager
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -64,7 +66,16 @@ object StorageHealthDriver {
         }
     }
 
+    /** A removable destination may have been absent when access was granted. Run off the main thread. */
+    internal fun refreshDestination(c: Context) {
+        if (StorageManager.adoptAllFilesAccess(c)) {
+            GalleryHide.apply(c)
+            EngineHost.emitStorageStatus(probeTypes = true)
+        }
+    }
+
     private fun onMedia(c: Context, action: String?, volumeRoot: String?) {
+        if (action == Intent.ACTION_MEDIA_MOUNTED) EngineHost.scope.launch { refreshDestination(c) }
         val torrents = latest
         val ids = when (action) {
             Intent.ACTION_MEDIA_UNMOUNTED, Intent.ACTION_MEDIA_EJECT -> StorageHealth.unmountTargets(torrents, volumeRoot)

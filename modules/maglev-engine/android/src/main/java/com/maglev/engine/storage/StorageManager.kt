@@ -107,15 +107,22 @@ object StorageManager {
     }
 
     /** Answers from before the access to files changed no longer count. */
-    private fun forgetProbes() = probeCache.clear()
+    internal fun forgetProbes() = probeCache.clear()
 
     /** [probeWritable] without the cached answer. */
     fun probeNow(dir: File): Boolean =
         probeUncached(dir).also { probeCache[dir.absolutePath] = it to android.os.SystemClock.elapsedRealtime() }
 
-    private fun probeUncached(dir: File): Boolean {
+    private fun probeUncached(dir: File): Boolean = try {
+        (dir.isDirectory || dir.mkdirs()) && probeExisting(dir)
+    } catch (_: SecurityException) {
+        false
+    }
+
+    /** Permission changes must never recreate a folder the user moved or deleted. */
+    internal fun probeExisting(dir: File): Boolean {
         return try {
-            if (!dir.exists() && !dir.mkdirs()) return false
+            if (!dir.isDirectory) return false
             // A fresh name every time. Under scoped storage an app cannot open a file another app made in a shared folder,
             // so a fixed name left behind by a side-by-side build (or an earlier run) would fail every probe and push
             // downloads to app storage for good. A file this probe created itself is always one it may write and delete.
@@ -170,11 +177,11 @@ object StorageManager {
         val uri = p.getString(KEY_URI, null) ?: return false
         if (p.getString(KEY_MODE, null) != "staging") return false
         val path = SafStorageManager.treeToPosixPath(android.net.Uri.parse(uri))
-        if (!AllFilesAccess.writesDirectly(path, AllFilesAccess.granted()) { probeNow(File(it)) }) return false
+        if (!AllFilesAccess.writesDirectly(path, AllFilesAccess.granted()) { probeExisting(File(it)) }) return false
         var changed = false
         destinationStatus.change {
             // Another folder may have been picked while the file was tried.
-            if (p.getString(KEY_URI, null) == uri) {
+            if (p.getString(KEY_URI, null) == uri && p.getString(KEY_MODE, null) == "staging") {
                 p.edit().putString(KEY_PATH, path).putString(KEY_MODE, "direct").apply()
                 changed = true
             }
@@ -225,7 +232,7 @@ object StorageManager {
 
     /** [stagedFree] for a download in [folder]; null when it is not an ordinary staged one. */
     fun stagedTargetFree(context: Context, folder: String): Long? =
-        if (isStagingPath(context, folder)) stagedFree(prefs(context).all) { pickedVolumeFree(android.net.Uri.parse(it)) } else null
+        if (isStagingPath(context, folder)) stagedFree(prefs(context).all) { pickedFree(context, it) } else null
 
     /** A tree grant identifies a folder. Only the drive identifies shared free space. */
     internal fun targetDrives(root: String, bindings: Map<String, *>, resolve: (String) -> String?): Map<String, String> =
@@ -303,7 +310,7 @@ object StorageManager {
         }
         val (published, reopened) = copyReceipts(bindings) { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) }
         val (expandedFree, rejected) = copySpace(root, bindings) { pickedFree(context, it) }
-        val copies = stagedFree(bindings) { tree -> pickedVolumeFree(android.net.Uri.parse(tree)) }
+        val copies = stagedFree(bindings) { tree -> if (tree in granted) pickedVolumeFree(android.net.Uri.parse(tree)) else null }
         return listOfNotNull(copies?.let { "staging_free" to it }).toMap() + mapOf("free" to free, "drives" to drives, "staging" to root,
             "reopened_free" to expandedFree, "rejected" to rejected.toList(),
             "published" to published.toList(), "reopened" to reopened)

@@ -4213,10 +4213,12 @@ fn a_link_stays_in_the_list_while_android_refuses_to_delete_its_file() {
         assert!(folder.join("kept.bin").exists());
         shared.open();
         for id in ["dl_done", "dl_part"] {
-            remove(id, true).unwrap();
+            let result = remove(id, true).unwrap();
+            assert_eq!(result["files_unconfirmed"], id == "dl_part");
             assert_eq!(d.state_of(id), None, "{id}");
         }
-        assert!(!folder.join("done.bin").exists() && !folder.join("part.mp4.part").exists());
+        assert!(!folder.join("done.bin").exists());
+        assert_eq!(std::fs::read(folder.join("part.mp4.part")).unwrap(), b"bytes");
     }
     drop(shared);
     // Refused for another reason than this access: the row stays all the same, and the answer is a plain refusal.

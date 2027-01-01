@@ -13,6 +13,18 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
+/** SharedPreferences publishes edits to memory before confirming disk persistence. Undo failed edits
+ * under the queue lock so the next share cannot mistake an unsaved entry for an existing one. */
+internal fun commitHeldQueue(before: String?, after: String, persist: (String?) -> Boolean): Boolean {
+    var saved = false
+    try {
+        saved = persist(after)
+        return saved
+    } finally {
+        if (!saved) persist(before)
+    }
+}
+
 /**
  * Carries every link or route that opens a page in the app (a share, a magnet or .torrent from another app, a
  * notification tap, the Quick Settings tile) to the app's JS without making it the start intent of the task. A start
@@ -155,8 +167,10 @@ object ShareHandoff {
     private fun writeQueue(context: Context, items: List<AccessHold.Item>): Boolean {
         val array = JSONArray()
         items.forEach { array.put(JSONObject().put(KEY_LINK, it.link).put(KEY_TRUSTED, it.trusted)) }
-        return context.applicationContext.getSharedPreferences(HELD_FILE, Context.MODE_PRIVATE).edit()
-            .putString(KEY_QUEUE, array.toString()).commit()
+        val prefs = context.applicationContext.getSharedPreferences(HELD_FILE, Context.MODE_PRIVATE)
+        return commitHeldQueue(prefs.getString(KEY_QUEUE, null), array.toString()) { text ->
+            prefs.edit().putString(KEY_QUEUE, text).commit()
+        }
     }
 
     /**
@@ -209,12 +223,7 @@ object ShareHandoff {
                 val waits = readQueue(context)
                 val (head, rest) = AccessHold.pop(waits)
                 if (head == null) return null
-                // Opened without being taken off the disk, it would open once more after the next start. It stays first in
-                // line, also in memory, which a failed save has already changed.
-                if (!writeQueue(context, rest)) {
-                    writeQueue(context, waits)
-                    return null
-                }
+                if (!writeQueue(context, rest)) return null
                 head.trusted?.let { TrustedShare.record(it) }
                 head.link
             } catch (_: Exception) {

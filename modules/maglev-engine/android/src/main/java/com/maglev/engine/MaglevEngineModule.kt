@@ -784,7 +784,7 @@ class MaglevEngineModule : Module() {
             promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
         }
         // Read in one step, so the first frame already knows whether to show the app or the question.
-        Function("allFilesState") { context?.let { PermissionHelper.allFiles(it) } ?: com.maglev.engine.storage.AllFilesAccess.UNAVAILABLE }
+        Function("allFilesState") { context?.let { PermissionHelper.allFiles(it) } ?: com.maglev.engine.storage.AllFilesAccess.OFF }
         AsyncFunction("openAllFilesSettings") { promise: Promise ->
             val c = context
             val err = if (c == null) "Module is not attached" else PermissionHelper.openAllFilesSettings(c)
@@ -1786,13 +1786,11 @@ class MaglevEngineModule : Module() {
      */
     private fun allFilesMayHaveChanged(c: Context, now: String?) {
         if (now == null || lastAllFiles.getAndSet(now) == now) return
-        if (now != com.maglev.engine.storage.AllFilesAccess.ON) return
-        com.maglev.engine.service.StorageHealthDriver.accessGiven()
+        StorageManager.forgetProbes()
         EngineHost.scope.launch {
-            EngineHost.allFilesOff()
-            if (StorageManager.adoptAllFilesAccess(c)) {
-                com.maglev.engine.storage.GalleryHide.apply(c)
-                EngineHost.emitStorageStatus(probeTypes = true)
+            if (!EngineHost.allFilesOff() && now == com.maglev.engine.storage.AllFilesAccess.ON) {
+                com.maglev.engine.service.StorageHealthDriver.accessGiven()
+                com.maglev.engine.service.StorageHealthDriver.refreshDestination(c)
             }
         }
     }
