@@ -1416,8 +1416,12 @@ object VideoSites {
                     ) playerCacheDir(context) else null
                     try {
                         if (dir != null) request.addOption("--cache-dir", dir.absolutePath)
-                        requireCurrent(read.route)
-                        YtDlpCompiled.run(context) { YoutubeDL.execute(request, read.processId, null) }
+                        YtDlpCompiled.run(context) {
+                            // This can launch a second time, on the checked file, and a Stop or another route counts then too.
+                            if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+                            requireCurrent(read.route)
+                            YoutubeDL.execute(request, read.processId, null)
+                        }
                     } finally {
                         if (dir != null) playerCache.release(dir)
                     }
