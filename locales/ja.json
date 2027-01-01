@@ -1800,22 +1800,22 @@
     "pieces": {
       "title": "ピース",
       "loading": "読み込み中…",
-      "total": "合計 {{count}}",
-      "summary": "ピース：完了 {{complete}}、一部 {{partial}}、不足 {{missing}}（16×16のグリッドで表示）",
-      "have": "取得済み {{count}}",
-      "partial": "一部 {{count}}",
-      "missing": "不足 {{count}}"
+      "total": "合計{{count}}",
+      "summary": "ピース：完了{{complete}}、一部{{partial}}、不足{{missing}}（16×16のグリッドで表示）",
+      "have": "取得済み{{count}}",
+      "partial": "一部{{count}}",
+      "missing": "不足{{count}}"
     },
     "speed": {
       "summaryBoth": "速度。ダウンロード {{download}}、アップロード {{upload}}",
       "summaryDownload": "速度。ダウンロード {{download}}",
       "title": "速度",
-      "peak": "ピーク {{speed}}",
+      "peak": "ピーク{{speed}}",
       "collecting": "集計中…",
-      "down": "ダウンロード {{speed}}",
-      "up": "アップロード {{speed}}",
-      "download": "ダウンロード {{speed}}",
-      "upload": "アップロード {{speed}}",
+      "down": "ダウンロード{{speed}}",
+      "up": "アップロード{{speed}}",
+      "download": "ダウンロード{{speed}}",
+      "upload": "アップロード{{speed}}",
       "pauseAll": "すべて一時停止",
       "resumeAll": "すべて再開"
     },
@@ -1943,7 +1943,7 @@
       "ascending": "昇順",
       "descending": "降順",
       "clearFinished": "完了したものを一覧から外す",
-      "done": "完了 {{count}}件"
+      "done": "完了{{count}}件"
     },
     "empty": {
       "addLink": "リンクを追加",
@@ -2046,7 +2046,7 @@
       "savedTo": "保存先",
       "savedToA11y": "{{folder}}に保存されています。フォルダを開きます。",
       "speed": "速度",
-      "speedDown": "速度：ダウンロード {{speed}}",
+      "speedDown": "速度：ダウンロード{{speed}}",
       "hideChart": "グラフを非表示にします",
       "showChart": "グラフを表示します",
       "speedLimit": "速度制限",
@@ -2172,7 +2172,7 @@
       "finishing": "仕上げ中",
       "allSkipped": "すべてのファイルをスキップ",
       "waitingForPeers": "ピアを待っています",
-      "timeLeft": "残り {{time}}"
+      "timeLeft": "残り{{time}}"
     },
     "filters": {
       "all": "すべて",
@@ -2238,7 +2238,7 @@
     "amount": {
       "of": "{{part}} / {{total}}",
       "units": "{{noun}}{{count}}件",
-      "unitsOf": "{{noun}} {{count}}/{{total}}件"
+      "unitsOf": "{{noun}}{{count}}/{{total}}件"
     },
     "torrentStats": {
       "download": "ダウンロード",
@@ -2257,7 +2257,7 @@
       "seeding": "シード時間",
       "uploaded": "アップロード済み",
       "unknown": "不明",
-      "summary": "所要時間：{{durationLabel}} {{duration}}、平均ダウンロード速度 {{speed}}",
+      "summary": "所要時間：{{durationLabel}} {{duration}}、平均ダウンロード速度{{speed}}",
       "row": "{{label}} {{value}}",
       "breakdown": "{{title}} {{total}}：{{parts}}"
     },
@@ -2273,10 +2273,10 @@
       "ordinalSecond": "{{day}}日",
       "ordinalThird": "{{day}}日",
       "ordinalOther": "{{day}}日",
-      "usedToday": "{{network}} · 今日 {{used}}",
-      "usedThisMonth": "{{network}} · 今月 {{used}}",
-      "limitToday": "{{network}} · 今日 {{used}} / {{limit}}",
-      "limitThisMonth": "{{network}} · 今月 {{used}} / {{limit}}"
+      "usedToday": "{{network}} · 今日{{used}}",
+      "usedThisMonth": "{{network}} · 今月{{used}}",
+      "limitToday": "{{network}} · 今日{{used}} / {{limit}}",
+      "limitThisMonth": "{{network}} · 今月{{used}} / {{limit}}"
     },
     "audio": {
       "compatibility": "一部のカーステレオや古いプレーヤーでは、Opusを再生できません。",
@@ -2291,7 +2291,7 @@
       "only": "音声のみ"
     },
     "playlist": {
-      "song": "曲 {{position}}",
+      "song": "曲{{position}}",
       "video": "動画{{position}}",
       "fallbackNamed": "プレイリスト {{id}}",
       "fallback": "プレイリスト"
@@ -3817,7 +3817,7 @@
       "body": "フォルダへのアクセスを確認し、バックグラウンドでの作業を許可してから、もう一度お試しください。"
     },
     "never": "まだバックアップがありません",
-    "secrets": "パスワードマネージャーのパスワードは、バックアップに保存されません。Maglevは、認識できるCookie、キー、トークンを削除します。リンクには、個人情報が含まれている場合があります。",
+    "secrets": "パスワードマネージャーのパスワードは、バックアップに保存されません。Maglevは、認識できるCookie、キー、トークンを削除します。それでも、リンクには個人情報が含まれている場合があります。",
     "notIncluded": "プライベートブラウジングの履歴、プライベートなトレント、プライバシーが不明なトレント、ダウンロードしたファイル、チャット履歴、クラッシュログは、バックアップに含まれません。",
     "exportDone": "バックアップを保存しました",
     "exportFailed": "バックアップを保存できませんでした",
@@ -4135,7 +4135,7 @@
       "underMinute": "1分未満",
       "minutes_other": "{{count}}分",
       "hours_other": "{{count}}時間",
-      "hourMinutes": "{{hours}}時間{{minutes}}分",
+      "hourMinutes": "{{hours}}{{minutes}}",
       "overDay": "1日以上"
     }
   },
@@ -4499,8 +4499,8 @@
       "done": "完了",
       "doneIn": "{{took}}で完了",
       "underOneSecond": "1秒未満",
-      "today": "今日 {{time}}",
-      "yesterday": "昨日 {{time}}",
+      "today": "今日{{time}}",
+      "yesterday": "昨日{{time}}",
       "took": "所要時間",
       "downloadingFor": "ダウンロード時間",
       "periodUnit": {
@@ -4641,7 +4641,7 @@
       "repeated_other": "{{count}}行は、ほかの行と同じ内容です。"
     },
     "export": {
-      "lost_other": "画面ロックで消えた{{count}}件のパスワードはエクスポートできません。",
+      "lost_other": "画面ロックをオフにして消えた{{count}}件のパスワードはエクスポートできません。",
       "done_other": "{{count}}件のパスワードを{{name}}にエクスポートしました。",
       "unopened_other": " ほか{{count}}件はファイルに含まれていません。スマホでは開けませんでした。"
     }
@@ -5394,7 +5394,7 @@
       }
     },
     "reloadNote": "画面は新しい言語で読み込み直されます。ダウンロードは続きます。プライベートブラウジング中は、次回Maglevを起動したときに切り替わります。",
-    "experimentalNote": "試験運用の言語はAIによる翻訳で、ネイティブスピーカーがまだ確認中です。一部の言葉が間違っている場合があります。"
+    "experimentalNote": "試験運用の言語は、ネイティブスピーカーがまだ承認していないAI翻訳です。一部の言葉が間違っている場合があります。削除、プライバシー、支払い、アカウントに関する質問は英語のまま表示されます。"
   },
   "playlistSongs": {
     "title": "曲を選ぶ",
@@ -6538,8 +6538,8 @@
     "selectFolder": "{{name}}内のすべてのファイルを選択",
     "matches_other": "{{count}}件一致",
     "only": "{{kind}}のみ",
-    "selectedOf": "{{a}}/{{b}}件を選択",
-    "doneOf": "{{a}}/{{b}}件完了",
+    "selectedOf": "{{a}}/{{b}}を選択",
+    "doneOf": "{{a}}/{{b}}完了",
     "doneLine": {
       "skipped": "{{files}}件のファイル · {{skipped}}件をスキップ",
       "withoutSkipped": "{{files}}件のファイル"
@@ -7242,7 +7242,7 @@
     "export": {
       "title": "パスワードをエクスポートしますか？",
       "half": "エクスポートが完了しませんでした",
-      "halfDone": "削除しました",
+      "halfDone": "自分で削除しました",
       "body": "ファイルを開ける人は、中のすべてのパスワードを読めます。共有フォルダには置かず、使い終わったら削除してください。",
       "spreadsheet": "ファイルを表計算アプリで開いて保存しないでください。パスワードが変わるおそれがあります。",
       "action": "エクスポート"
@@ -7367,7 +7367,7 @@
       "totalSize": "合計{{size}}",
       "totalUnknown": "合計サイズ不明",
       "sizeUnknown": "サイズ不明",
-      "downloadsSize": "ダウンロード {{size}}",
+      "downloadsSize": "ダウンロード{{size}}",
       "withSize": "{{details}} · {{size}}"
     },
     "audioOnlyUnknown": "音声のみ · —",
@@ -8035,7 +8035,7 @@
       "assistant": "アシスタント",
       "enableHint": "アシスタントのタブを追加します。オフの間は何も送信されません。",
       "tokensUsed": "使用したトークン",
-      "tokenSplit": "送信 {{sent}} · 受信 {{received}}",
+      "tokenSplit": "送信{{sent}} · 受信{{received}}",
       "showTheUsageNoticeAgain": "利用に関する案内をもう一度表示",
       "usageNoticeHint": "次にアシスタントのタブを開いたときに表示されます。",
       "experimentalHint": "試験運用中です。誤ることがあり、機能は変わる場合があります。",
@@ -8464,7 +8464,7 @@
     "audioOnly": "音声のみ",
     "withSize": "{{label}} · {{size}}",
     "unknownSize": "{{label}} · —",
-    "audioDownloadSize": "音声のみ · ダウンロード {{size}}",
+    "audioDownloadSize": "音声のみ · ダウンロード{{size}}",
     "audioUnknownSize": "音声のみ · —",
     "aacRate": "AAC · {{rate}} kbps",
     "audioRateAndSize": "{{label}}（{{size}}）",
@@ -8923,7 +8923,7 @@
     "solver": "この確認には、Android System WebViewかChromeが必要です。どちらかをオンにしてから、戻ってきてください。それでも開かない場合は、最近使ったアプリからMaglevを閉じて、もう一度開いてください。"
   },
   "addTorrentSpaceMessages": {
-    "selected": "{{n}} / {{of}} 選択中",
+    "selected": "{{n}} / {{of}}選択中",
     "fits": {
       "afterOtherDownloads": "収まります。ほかのダウンロードが終わると、{{leaves}}の空きが残ります。",
       "availableNow": "収まります。{{leaves}}の空きが残ります。"
@@ -9408,5 +9408,23 @@
     "retry": "再試行",
     "edit": "アドレスを編集",
     "saveFailed": "トラッカーを保存できませんでした。空き容量を確認して、もう一度お試しください。"
+  },
+  "decision": {
+    "cancel": {
+      "assistantChange": "キャンセル",
+      "assistantChat": "キャンセル",
+      "clearFinished": "キャンセル",
+      "clearSite": "キャンセル",
+      "duplicate": "キャンセル",
+      "existingFiles": "キャンセル",
+      "feed": "キャンセル",
+      "robotChecks": "キャンセル",
+      "rule": "キャンセル",
+      "sourceList": "キャンセル",
+      "tabGroup": "キャンセル",
+      "tracker": "キャンセル",
+      "watch": "キャンセル",
+      "webSource": "キャンセル"
+    }
   }
 }

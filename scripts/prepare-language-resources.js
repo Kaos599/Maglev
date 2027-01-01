@@ -1,10 +1,9 @@
-// Weblate writes into src/main/res. Android must compile a separate tree so it cannot
-// select those files by device locale before the user chooses a preview language.
+// Weblate writes drafts into src/main/res. Android compiles a separate tree, with only the text that
+// scripts/import-translations.js cleared for shipping. Release and PR builds get the same languages.
 const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const { DOMParser, XMLSerializer } = createRequire(require.resolve('plist'))('@xmldom/xmldom');
-const { isPrBuild } = require('../plugins/withPrBuild');
 
 const root = path.resolve(__dirname, '..');
 const source = path.join(root, 'modules/maglev-engine/android/src/main/res');
@@ -16,14 +15,15 @@ function isTranslation(dir) {
   return /^values-(?:mcc\d+-)?(?:mnc\d+-)?(?:b\+|(?:[a-z]{2}|(?!car)[a-z]{3})(?:-|$))/.test(dir);
 }
 
-/** Rebuild the isolated resource tree on a variant switch, including PR to release. */
-function prepare(out, reviewed, env) {
+/** Rebuild the isolated resource tree from scratch, so a withdrawn language leaves nothing behind. */
+function prepare(out, release) {
   const config = parse(path.join(source, 'xml/maglev_locales.xml'));
   const locales = Array.from(config.getElementsByTagName('locale'));
-  const approved = ['en', ...JSON.parse(fs.readFileSync(path.join(reviewed, 'languages.json'), 'utf8'))];
+  const listed = JSON.parse(fs.readFileSync(path.join(release, 'languages.json'), 'utf8'));
+  const available = ['en', ...listed.offered];
+  const approved = ['en', ...listed.approved];
   const all = locales.map(node => node.getAttribute('android:name'));
-  if (approved.some(tag => !all.includes(tag))) throw new Error('Unknown reviewed language');
-  const available = isPrBuild(env) ? all : approved;
+  if (available.some(tag => !all.includes(tag)) || approved.some(tag => !available.includes(tag))) throw new Error('Unknown language');
 
   fs.rmSync(out, { recursive: true, force: true });
   fs.cpSync(source, out, {
@@ -40,16 +40,12 @@ function prepare(out, reviewed, env) {
     const dir = tag.includes('-') ? 'values-b+' + tag.replaceAll('-', '+') : 'values-' + tag;
     fs.mkdirSync(path.join(out, dir));
     const file = path.join(dir, 'strings.xml');
-    if (approved.includes(tag)) {
-      fs.copyFileSync(path.join(reviewed, 'android', file), path.join(out, file));
-    } else {
-      // Other apps resolve the text-selection menu's label using their own locale.
-      const draft = parse(path.join(source, file));
-      for (const item of Array.from(draft.getElementsByTagName('string'))) {
-        if (item.getAttribute('name') === 'maglev_process_text') item.parentNode.removeChild(item);
-      }
-      fs.writeFileSync(path.join(out, file), xml(draft));
+    const strings = parse(path.join(release, 'android', file));
+    // Android and other apps read the text-selection label in the phone's language, which only an approved language follows.
+    for (const item of approved.includes(tag) ? [] : Array.from(strings.getElementsByTagName('string'))) {
+      if (item.getAttribute('name') === 'maglev_process_text') item.parentNode.removeChild(item);
     }
+    fs.writeFileSync(path.join(out, file), xml(strings));
   }
   fs.writeFileSync(path.join(out, 'xml/maglev_locales.xml'), xml(config));
   const array = (name, tags) => `<string-array name="maglev_${name}_languages" translatable="false">${tags.map(t => `<item>${t}</item>`).join('')}</string-array>`;
@@ -58,6 +54,6 @@ function prepare(out, reviewed, env) {
 }
 
 if (require.main === module) {
-  prepare(path.join(root, 'modules/maglev-engine/android/build/generated/maglevRes'), path.join(root, 'reviewed'), process.env);
+  prepare(path.join(root, 'modules/maglev-engine/android/build/generated/maglevRes'), path.join(root, 'release-languages'));
 }
 module.exports = { prepare, isTranslation };

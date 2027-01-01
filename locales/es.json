@@ -470,7 +470,7 @@
       }
     },
     "reloadNote": "Las pantallas se recargan en el nuevo idioma. Las descargas siguen. En la navegación privada, el cambio se aplica la próxima vez que se abre Maglev.",
-    "experimentalNote": "Los idiomas experimentales son traducciones hechas con IA que hablantes nativos todavía están revisando. Puede que algunas palabras estén mal."
+    "experimentalNote": "Los idiomas experimentales son traducciones hechas con IA que ningún hablante nativo ha aprobado todavía. Algunas palabras pueden ser incorrectas. Las preguntas sobre borrar, privacidad, pagos y cuentas siguen en inglés."
   },
   "audio": {
     "qualityLabel": "Calidad de audio",
@@ -4062,7 +4062,7 @@
     },
     "undo": "Deshacer",
     "tryAgain": "Intentar de nuevo",
-    "openSettings": "Abrir Ajustes",
+    "openSettings": "Abrir ajustes",
     "boostAnnounce": "Impulso",
     "lowSpace": "Poco espacio",
     "copiedLink": "Enlace copiado",
@@ -4206,7 +4206,7 @@
       "stripDataSaverLine": "El Ahorro de datos está activado para Maglev.",
       "stop": "Detener",
       "changeLimit": "Cambiar límite",
-      "openSettings": "Abrir Ajustes",
+      "openSettings": "Abrir ajustes",
       "onMobileData": "con datos móviles",
       "oneConnection": "Este sitio funciona con una sola conexión, así que permanece en Wi-Fi."
     }
@@ -4536,7 +4536,7 @@
     }
   },
   "partsRowMessages": {
-    "chipDefault": "{{n}} predeterminadas",
+    "chipDefault": "{{n}} por defecto",
     "readDefault": "Partes, {{n}}, tu opción predeterminada",
     "readPicked": "Partes, {{n}}, solo para esta descarga",
     "readDecided": "Partes, {{n}}, {{why}}"
@@ -5981,7 +5981,7 @@
       "exportFolderFailed": "No se pudo escribir en esa carpeta. Elige otra o inténtalo de nuevo.",
       "exportDataFailed": "No se pudieron preparar los datos seleccionados. Inténtalo de nuevo.",
       "exportRecovery": "Inténtalo de nuevo y revisa los datos seleccionados y la carpeta.",
-      "startAllFailed": "No se pudo iniciar todas las descargas",
+      "startAllFailed": "No se pudieron iniciar todas las descargas",
       "startAllRecovery": "Es posible que algunas ya hayan empezado. Revísalas antes de intentarlo de nuevo.",
       "automaticBackups": "Copias de seguridad automáticas",
       "backupFolderAndContents": "Carpeta y contenido de la copia de seguridad",
@@ -7581,7 +7581,7 @@
     "selectAll": "Seleccionar todo"
   },
   "storageMessages": {
-    "removeSelected": "Revisar y quitar ({{n}})",
+    "removeSelected": "Revisar eliminación ({{n}})",
     "confirmBody_one": "Esto quita {{count}} elemento y elimina hasta {{size}} del teléfono. No se puede deshacer.",
     "confirmBody_many": "Esto quita {{count}} elementos y elimina hasta {{size}} del teléfono. No se puede deshacer.",
     "confirmBody_other": "Esto quita {{count}} elementos y elimina hasta {{size}} del teléfono. No se puede deshacer.",
@@ -8539,7 +8539,7 @@
       "keepOne": "Quitar transferencia y conservar archivos",
       "keepMany": "Quitar transferencias y conservar archivos",
       "remove": "Quitar",
-      "deletePermanent": "Eliminar archivos permanentemente",
+      "deletePermanent": "Eliminar archivos para siempre",
       "delete": "Eliminar archivos",
       "storageGone": "La tarjeta SD no está insertada.",
       "cancel": "Cancelar"
@@ -9860,5 +9860,23 @@
     "retry": "Reintentar",
     "edit": "Editar dirección",
     "saveFailed": "No se pudieron guardar tus rastreadores. Revisa el espacio disponible e inténtalo de nuevo."
+  },
+  "decision": {
+    "cancel": {
+      "assistantChange": "Cancelar",
+      "assistantChat": "Cancelar",
+      "clearFinished": "Cancelar",
+      "clearSite": "Cancelar",
+      "duplicate": "Cancelar",
+      "existingFiles": "Cancelar",
+      "feed": "Cancelar",
+      "robotChecks": "Cancelar",
+      "rule": "Cancelar",
+      "sourceList": "Cancelar",
+      "tabGroup": "Cancelar",
+      "tracker": "Cancelar",
+      "watch": "Cancelar",
+      "webSource": "Cancelar"
+    }
   }
 }

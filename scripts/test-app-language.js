@@ -1,32 +1,13 @@
 #!/usr/bin/env node
 // Open Language from Settings, change it and read the saved setting from a second app.
 const assert = require('node:assert/strict');
-const path = require('node:path');
 const { createApp: renderApp } = require('./lib/render-screen');
 
-// Follow Metro's actual catalog import for each build in the screen harness.
-function draftModule(variant) {
-  const previous = process.env.MAGLEV_APP_VARIANT;
-  const config = require.resolve('../metro.config.js');
-  try {
-    process.env.MAGLEV_APP_VARIANT = variant;
-    delete require.cache[config];
-    const { resolver } = require(config);
-    const context = { originModulePath: path.resolve(__dirname, '../utils/i18n/catalogs.ts'), resolveRequest: (_, id) => id };
-    return (resolver.resolveRequest ?? context.resolveRequest)(context, './draftCatalogs.ts', 'android');
-  } finally {
-    delete require.cache[config];
-    if (previous === undefined) delete process.env.MAGLEV_APP_VARIANT;
-    else process.env.MAGLEV_APP_VARIANT = previous;
-  }
-}
-assert.equal(draftModule(''), './draftCatalogs.ts');
-assert.equal(draftModule('release'), './draftCatalogs.ts');
-const preview = draftModule('pr');
-assert.equal(preview, './draftCatalogs.pr.ts');
-const drafts = renderApp().use('utils/i18n/' + preview);
+const LANGUAGES = '../../release-languages/languages.json';
+const offered = ['es', 'ko', 'zh-Hans', 'zh-Hant', 'ja'];
+// Every language offered and none approved, whatever the committed list says.
 function createApp({ stubs, ...options } = {}) {
-  return renderApp({ ...options, stubs: { './draftCatalogs.ts': drafts, '../../reviewed/languages.json': [], ...stubs } });
+  return renderApp({ ...options, stubs: { [LANGUAGES]: { offered, approved: [] }, ...stubs } });
 }
 
 const { DEFAULT_SETTINGS, SETTINGS_SCHEMA_VERSION } = require('../modules/maglev-engine/src/MaglevSettings.types.ts');
@@ -65,30 +46,37 @@ async function main() {
   const choices = (app) => app.all('ListRow').filter((p) => typeof p.selected === 'boolean');
   const choice = (app, label) => choices(app).find((p) => p.title === label);
   const phone = "Phone's language";
-  const invalid = renderApp({ stubs: { '../../reviewed/languages.json': 'es' } });
-  assert.equal(invalid.use('utils/i18n/locale').resolveAppLanguage('system', 'es-MX'), 'en', 'an invalid approval list fails closed');
-  const release = renderApp({ stubs: { '../../reviewed/languages.json': [] } });
-  const locale = release.use('utils/i18n/locale');
-  assert.equal(locale.resolveAppLanguage('es', 'es-MX'), 'en');
-  assert.deepEqual(locale.mergeLanguage('ko', null), { choice: 'system', tell: false });
-  assert.deepEqual(locale.mergeLanguage('ja', { android: 'es', agreed: 'ja' }), { choice: 'system', tell: true });
-  assert.equal(release.use('utils/i18n/catalogs').catalogFor('es'), null);
-  await release.mount(language(release));
-  try {
-    assert.deepEqual(choices(release).map((p) => p.title), [phone, 'English']);
-    assert.doesNotMatch(release.text, /Experimental/);
-  } finally {
-    await release.unmount();
+  for (const list of [null, 'es', { offered: 'es', approved: 'es' }, { offered: [], approved: ['es'] }]) {
+    const invalid = renderApp({ stubs: { [LANGUAGES]: list } });
+    assert.equal(invalid.use('utils/i18n/locale').resolveAppLanguage('es', 'es-MX'), 'en', 'an unreadable list keeps English');
   }
-  const reviewed = renderApp({ stubs: {
-    '../../reviewed/languages.json': ['es'],
-    '../../reviewed/locales/es.json': { appLanguage: { label: 'Idioma' } },
+  // A language that was withdrawn: every saved pick of it goes back to following the phone, and Android hears so.
+  const withdrawn = renderApp({ stubs: { [LANGUAGES]: { offered: ['ko'], approved: [] } } });
+  const locale = withdrawn.use('utils/i18n/locale');
+  assert.equal(locale.resolveAppLanguage('es', 'es-MX'), 'en');
+  assert.deepEqual(locale.mergeLanguage('es', null), { choice: 'system', tell: false });
+  assert.deepEqual(locale.mergeLanguage('es', { android: 'es', agreed: 'es' }), { choice: 'system', tell: true });
+  assert.deepEqual(locale.mergeLanguage('ja', { android: 'es', agreed: 'ja' }), { choice: 'system', tell: true });
+  assert.deepEqual(locale.mergeLanguage('ko', { android: 'es', agreed: 'es' }), { choice: 'ko', tell: true });
+  assert.equal(withdrawn.use('utils/i18n/catalogs').catalogFor('es'), null);
+  await withdrawn.mount(language(withdrawn));
+  try {
+    assert.deepEqual(choices(withdrawn).map((p) => p.title), [phone, 'English', '한국어']);
+  } finally {
+    await withdrawn.unmount();
+  }
+  // Every message approved: it follows the phone and loses the label.
+  const approved = renderApp({ stubs: {
+    [LANGUAGES]: { offered: ['es'], approved: ['es'] },
+    '../../release-languages/locales/es.json': { appLanguage: { label: 'Idioma' } },
   } });
-  assert.equal(reviewed.use('utils/i18n/locale').resolveAppLanguage('system', 'es-MX'), 'es');
-  assert.equal(reviewed.use('utils/i18n/catalogs').catalogFor('es')['appLanguage.label'], 'Idioma');
-  assert.deepEqual(reviewed.use('constants/languageCopy').languageCopy.options.map((o) => o.value), ['system', 'en', 'es']);
+  assert.equal(approved.use('utils/i18n/locale').resolveAppLanguage('system', 'es-MX'), 'es');
+  assert.equal(approved.use('utils/i18n/catalogs').catalogFor('es')['appLanguage.label'], 'Idioma');
+  const approvedCopy = approved.use('constants/languageCopy');
+  assert.deepEqual(approvedCopy.languageCopy.options.map((o) => o.value), ['system', 'en', 'es']);
+  assert.equal(approvedCopy.experimentalLanguages.es, false);
   const app = open();
-  assert.equal(app.use('utils/i18n/locale').resolveAppLanguage('system', 'es-MX'), 'en', 'drafts require an explicit choice');
+  assert.equal(app.use('utils/i18n/locale').resolveAppLanguage('system', 'es-MX'), 'en', 'an Experimental language needs an explicit choice');
 
   const { settingsStore } = app.use('modules/maglev-engine/src/MaglevSettingsStore');
   await app.mount(home(app));
@@ -221,7 +209,7 @@ async function main() {
     await started.mount(language(started));
     try {
       assert.equal(started.use('utils/i18n/locale').uiLocale(), tag);
-      const label = require('../locales/' + tag + '.json').appLanguage.label;
+      const label = require('../release-languages/locales/' + tag + '.json').appLanguage.label;
       assert.notEqual(label, 'Language');
       assert.equal(started.find('Screen').title, label);
       assert.ok(choice(started, 'English'), 'a language keeps its own name');
@@ -229,6 +217,37 @@ async function main() {
       await started.unmount();
     }
   }
+  // With no approval yet, a question about deleting is English down to its last button, while the rest is translated.
+  data.set('maglev_settings', JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, settings: { appearance: { appLanguage: 'es' } } }));
+  const spanish = open();
+  const question = (name, file, props) => [name, () => spanish.React.createElement(spanish.use(file)[name], props)];
+  const noop = () => {};
+  let mounted = false;
+  const shown = spanish.use('release-languages/locales/es.json');
+  const texts = [];
+  (function collect(node) { for (const v of Object.values(node)) typeof v === 'string' ? texts.push(v) : collect(v); })(shown);
+  const translated = new Set(texts.filter((t) => /^[¿A-ZÁÉÍÓÚÑ]/.test(t)));
+  for (const [name, make] of [
+    question('ClearFinishedSheet', 'components/transfers/ClearFinishedSheet', { visible: true, count: 2, onClose: noop, onConfirm: noop }),
+    question('RuleRemoval', 'components/settings/RuleRemoval', { target: 'x', onCancel: noop, onConfirm: noop }),
+  ]) {
+    await (mounted ? spanish.show(make()) : spanish.mount(make()));
+    mounted = true;
+    const labels = spanish.all('Button').map((b) => b.label);
+    assert.ok(labels.includes('Cancel'), name + ': ' + labels);
+    for (const label of labels) assert.ok(!translated.has(label), name + ' shows ' + label);
+  }
+  await spanish.unmount();
+  const { engineText } = spanish.use('utils/engineText');
+  const failures = shown.linkBatch.failures;
+  assert.equal(engineText({ code: 'HTTP_STATUS', message: 'The server returned an error.' }, 'F'), failures.HTTP_STATUS);
+  assert.equal(engineText({ code: 'HTTP_STATUS', httpStatus: 404, debugMessage: "The file isn't there (404)." }, 'F'), failures.HTTP_404);
+  assert.equal(engineText({ code: 'INTERNAL', debugMessage: 'Engine words' }, 'F'), 'F', 'the engine speaks only English');
+  const row = { state: 'failed', error: { code: 'HTTP_STATUS', message: 'The server returned an error.' } };
+  assert.equal(spanish.use('utils/downloadCopy').linkProblem(row).body, failures.HTTP_STATUS);
+  const elapsed = spanish.use('components/detail/fileHealthMachine').formatElapsed;
+  assert.deepEqual([elapsed(5), elapsed(303), elapsed(3720)], ['5 s', '5 min 03 s', '1 h 02 min']);
+
   data.set('maglev_settings', kept);
 
   const restarted = open();
@@ -250,7 +269,7 @@ async function main() {
     const selected = () => radios().filter((row) => row.accessibilityState.checked).map((row) => row.accessibilityLabel);
     assert.deepEqual(radios().map((row) => row.accessibilityLabel), [phone, 'English',
       ...['Español', '한국어', '简体中文', '繁體中文', '日本語'].map((name) => name + ', Experimental')]);
-    assert.match(accessible.text, /Experimental languages are AI translations that native speakers are still checking\./);
+    assert.match(accessible.text, /Experimental languages are AI translations that native speakers haven't approved yet\./);
     assert.deepEqual(selected(), [phone]);
     await accessible.run(() => radios()[1].onPress());
     assert.deepEqual(selected(), ['English']);

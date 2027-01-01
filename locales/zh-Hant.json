@@ -458,7 +458,7 @@
       }
     },
     "reloadNote": "畫面會以新語言重新載入。下載會繼續進行。無痕瀏覽期間，要到下次啟動 Maglev 時才會變更。",
-    "experimentalNote": "實驗性功能語言是 AI 翻譯，母語人士仍在檢查。部分用詞可能有誤。"
+    "experimentalNote": "實驗性功能語言是尚未經母語人士核可的 AI 翻譯。部分用詞可能有誤。有關刪除、隱私、付款和帳號的問題仍顯示英文。"
   },
   "audio": {
     "qualityLabel": "音訊品質",
@@ -516,7 +516,7 @@
     "selectStandard": "選取標準項目",
     "historyNote": "包含你造訪過的網站。任何取得檔案的人都能讀取這些資料。",
     "fileAccess": "此備份未加密。任何取得檔案的人都能讀取你納入的內容。",
-    "encryptedFileAccess": "此備份已加密。只有這份 Maglev 副本能還原。",
+    "encryptedFileAccess": "此備份已加密。只有目前安裝的這份 Maglev 能還原。",
     "chooseFolder": "選擇資料夾來儲存上述選取項目，不包含瀏覽記錄。",
     "renewFolder": "選擇資料夾或重新授權。每小時備份的內容不會改變。",
     "reviewHourly": "檢查選取項目",
@@ -1830,10 +1830,10 @@
       "lastWeekPhrase": "上週",
       "thatWeek": "那週",
       "inYear": "{{year}}",
-      "monthTitle": "{{year}} 年 {{month}}",
+      "monthTitle": "{{year}}年{{month}}",
       "numberWithUnit": "{{n}} {{unit}}",
       "inMonth": "{{month}}",
-      "inMonthOfYear": "{{year}} 年 {{month}}",
+      "inMonthOfYear": "{{year}}年{{month}}",
       "downloadedThisWeek": "本週至今的下載量",
       "downloaded": "{{period}}下載量",
       "summary": " {{period}}。",
@@ -1868,7 +1868,7 @@
       "failed_other": "失敗 {{count}} 項",
       "canceled_other": "已取消 {{count}} 項",
       "done": "完成",
-      "doneIn": "用時 {{took}} 完成",
+      "doneIn": "完成，用時：{{took}}",
       "underOneSecond": "不到 1 秒",
       "today": "今天 {{time}}",
       "yesterday": "昨天 {{time}}",
@@ -3335,7 +3335,7 @@
     "selectFolder": "選取 {{name}} 資料夾中的所有檔案",
     "matches_other": "{{count}} 個符合項目",
     "only": "僅顯示{{kind}}",
-    "selectedOf": "已選取 {{a}}/{{b}} 個",
+    "selectedOf": "已選取 {{a}}/{{b}}",
     "doneOf": "已完成 {{a}}/{{b}}",
     "doneLine": {
       "skipped": "{{files}} 個檔案 · 已略過 {{skipped}} 個",
@@ -4407,7 +4407,7 @@
       "repeated_other": "{{count}} 列與其他列內容相同。"
     },
     "export": {
-      "lost_other": "{{count}} 組密碼因螢幕鎖定已清除，無法匯出。",
+      "lost_other": "{{count}} 組密碼已因關閉螢幕鎖定而清除，無法匯出。",
       "done_other": "已將 {{count}} 組密碼匯出至 {{name}}。",
       "unopened_other": " {{count}} 組其他密碼不在檔案中。手機未開啟這些密碼。"
     }
@@ -5124,7 +5124,7 @@
       "today": "今天",
       "shortDate": "{{month}}{{day}}日",
       "withWeekday": "{{weekday}}, {{date}}",
-      "daysInMonth": "{{month}}{{from}} 日至 {{to}} 日",
+      "daysInMonth": "{{month}}{{from}}日至{{to}}日",
       "dayRange": "{{first}}–{{last}}",
       "monthsInYear": "{{first}}–{{last}} {{year}}",
       "monthRange": "{{first}} {{firstYear}}–{{last}} {{lastYear}}"
@@ -6977,7 +6977,7 @@
     },
     "year": {
       "title": "年度回顧",
-      "teaserSub": "會保留在這裡直到 1 月 31 日。",
+      "teaserSub": "會保留在這裡直到1月31日。",
       "shareTicket": "分享卡片",
       "shareLabel": "分享年度卡片",
       "nothing": "目前沒有內容可放到卡片上",
@@ -7162,8 +7162,8 @@
       }
     },
     "year": {
-      "teaser": "你的 {{y}} 卡片將於 12 月 1 日送達",
-      "here": "你的 {{y}} 卡片會保留到 1 月 31 日。選擇要顯示的內容，再分享卡片。",
+      "teaser": "你的 {{y}} 卡片將於12月1日送達",
+      "here": "你的 {{y}} 卡片會保留到1月31日。選擇要顯示的內容，再分享卡片。",
       "sheetTitle": "你的 {{y}} 卡片",
       "downloadsUnit_other": "{{count}} 個下載",
       "kicker": "我在 Maglev 的 {{y}}",
@@ -8102,8 +8102,8 @@
   "transfers": {
     "deletion": {
       "one_other": "{{count}} 項傳輸",
-      "titleDelete": "刪除{{noun}}和檔案？",
-      "titleRemove": "移除{{noun}}？",
+      "titleDelete": "刪除 {{noun}}和檔案？",
+      "titleRemove": "移除 {{noun}}？",
       "nothingDownloaded": "沒有下載任何內容，因此沒有檔案可刪除。",
       "keepOrDelete": "下載的檔案可以保留在裝置上，也可以一併刪除。",
       "permanentSized": "這會永久刪除裝置上最多 {{size}} 的內容。",
@@ -8411,7 +8411,7 @@
       "cancel": "取消",
       "files": "{{count}} 個檔案",
       "filePriority": "檔案優先順序",
-      "filesRemoveShort": "移除"
+      "filesRemoveShort": "刪除"
     },
     "debridPage": {
       "title": "傳輸",
@@ -8556,8 +8556,8 @@
     },
     "amount": {
       "of": "{{part}}／{{total}}",
-      "units": "{{count}} {{noun}}",
-      "unitsOf": "{{count}}／{{total}} {{noun}}"
+      "units": "{{count}} 個{{noun}}",
+      "unitsOf": "{{count}}／{{total}} 個{{noun}}"
     },
     "torrentStats": {
       "download": "下載",
@@ -8588,10 +8588,10 @@
       "invalid": "請輸入 0.1 到 1000 之間的數字。"
     },
     "boost": {
-      "ordinalFirst": "{{day}} 日",
-      "ordinalSecond": "{{day}} 日",
-      "ordinalThird": "{{day}} 日",
-      "ordinalOther": "{{day}} 日",
+      "ordinalFirst": "{{day}}日",
+      "ordinalSecond": "{{day}}日",
+      "ordinalThird": "{{day}}日",
+      "ordinalOther": "{{day}}日",
       "usedToday": "{{network}} · 今天已用 {{used}}",
       "usedThisMonth": "{{network}} · 本月已用 {{used}}",
       "limitToday": "{{network}} · 今天已用 {{used}}／{{limit}}",
@@ -9408,5 +9408,23 @@
     "retry": "重試",
     "edit": "編輯網址",
     "saveFailed": "無法儲存追蹤器。請檢查可用的儲存空間後再試一次。"
+  },
+  "decision": {
+    "cancel": {
+      "assistantChange": "取消",
+      "assistantChat": "取消",
+      "clearFinished": "取消",
+      "clearSite": "取消",
+      "duplicate": "取消",
+      "existingFiles": "取消",
+      "feed": "取消",
+      "robotChecks": "取消",
+      "rule": "取消",
+      "sourceList": "取消",
+      "tabGroup": "取消",
+      "tracker": "取消",
+      "watch": "取消",
+      "webSource": "取消"
+    }
   }
 }

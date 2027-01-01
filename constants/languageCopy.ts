@@ -1,5 +1,5 @@
 import { defineCopy } from '../utils/i18n/defineCopy.ts';
-import { selectableLanguages } from '../utils/i18n/locale.ts';
+import { CATALOG_LOCALES, selectableLanguages } from '../utils/i18n/locale.ts';
 
 const allLanguages = defineCopy('appLanguage', {
   label: 'Language',
@@ -13,7 +13,7 @@ const allLanguages = defineCopy('appLanguage', {
     { value: 'ja', label: '日本語' },
   ],
   reloadNote: 'Screens reload in the new language. Downloads keep going. During private browsing, it changes the next time Maglev starts.',
-  experimentalNote: 'Experimental languages are AI translations that native speakers are still checking. Some words may be wrong.',
+  experimentalNote: "Experimental languages are AI translations that native speakers haven't approved yet. Some words may be wrong. Questions about deleting, privacy, payments and accounts stay in English.",
   // Every language goes by its own name, so a person can find theirs from any other.
 } as const, ['options.en.label', 'options.es.label', 'options.ko.label', 'options.zh-Hans.label', 'options.zh-Hant.label', 'options.ja.label']);
 
@@ -22,16 +22,7 @@ export const languageCopy = {
   options: allLanguages.options.filter(({ value }) => value === 'system' || selectableLanguages.includes(value)),
 };
 
-/**
- * Languages that show as Experimental because native speakers are still checking the translation.
- * Set one to false to drop its label.
- */
-export const experimentalLanguages: Readonly<Record<(typeof languageCopy.options)[number]['value'], boolean>> = {
-  system: false,
-  en: false,
-  es: true,
-  ko: true,
-  'zh-Hans': true,
-  'zh-Hant': true,
-  ja: true,
-};
+/** Shown as Experimental until native speakers have approved every message. Those languages never follow the phone. */
+export const experimentalLanguages: Readonly<Record<string, boolean>> = Object.fromEntries(
+  languageCopy.options.map(({ value }) => [value, value !== 'system' && !CATALOG_LOCALES.includes(value)]),
+);

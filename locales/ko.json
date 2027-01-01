@@ -107,7 +107,7 @@
       "nameLong": "{{limit}}자 이하로 입력하세요.",
       "addressEmpty": "검색 주소를 입력하세요.",
       "noPlaceholder": "검색어가 들어갈 위치에 {{marker}}를 추가하세요. 예: {{example}}",
-      "notHttps": "주소는 {{scheme}}(으)로 시작해야 합니다",
+      "notHttps": "주소의 시작 부분은 {{scheme}}이어야 합니다",
       "invalid": "작동하는 웹 주소가 아닙니다. 확인한 후 다시 시도하세요.",
       "tooLong": "주소가 너무 깁니다."
     },
@@ -190,7 +190,7 @@
         "missingUdpPort": "udp:// 트래커에는 포트가 필요합니다"
       },
       "limit": "한 번에 트래커를 {{limit}}개까지 추가할 수 있습니다",
-      "invalid": "\"{{address}}\"은(는) 트래커 주소가 아닙니다: {{reason}}",
+      "invalid": "트래커 주소가 아닙니다(\"{{address}}\"): {{reason}}",
       "empty": "트래커 주소를 하나 이상 입력하세요"
     }
   },
@@ -358,7 +358,7 @@
     },
     "restoreBody": "선택한 폴더와 파일 설정은 유지됩니다. 이전에 진행 중이던 다운로드는 다시 시작될 수 있습니다. 대기열 항목은 추가되지 않습니다.",
     "duplicateNameBody": "{{name}} · 위에서 이름을 수정하거나 둘 다 유지하여 새 파일에 번호를 붙이세요.",
-    "replaceBody": "{{name}}은(는) 처음부터 다시 시작합니다. 저장된 진행 상황은 삭제됩니다."
+    "replaceBody": "처음부터 다시 시작: {{name}}. 저장된 진행 상황은 삭제됩니다."
   },
   "addMenu": {
     "title": "추가",
@@ -431,14 +431,14 @@
   },
   "addressMessages": {
     "searchFor": "{{engine}}에서 {{text}} 검색",
-    "goTo": "{{address}}(으)로 이동",
+    "goTo": "이동: {{address}}",
     "fill": "주소창에 {{title}} 입력"
   },
   "admission": {
     "freeUp": "다운로드하려면 {{amount}}의 여유 공간을 확보하세요.",
     "otherDownloadsUsingRest": "나머지 공간은 다른 다운로드에서 사용 중입니다.",
-    "leavesAfterOthers": "다른 다운로드가 끝나면 {{left}} 여유 공간이 남습니다 ({{pending}} 추가 예정, {{spare}}은 여유 공간으로 유지)",
-    "leaves": "{{left}} 여유 공간이 남습니다 ({{spare}}은 여유 공간으로 유지)"
+    "leavesAfterOthers": "다른 다운로드가 끝나면 {{left}} 여유 공간이 남습니다 ({{pending}} 추가 예정, {{spare}}는 여유 공간으로 유지)",
+    "leaves": "{{left}} 여유 공간이 남습니다 ({{spare}}는 여유 공간으로 유지)"
   },
   "appIcon": {
     "label": "앱 아이콘",
@@ -458,7 +458,7 @@
       }
     },
     "reloadNote": "화면은 새 언어로 다시 열립니다. 다운로드는 계속 진행됩니다. 비공개 브라우징 중에는 Maglev를 다음에 시작할 때 바뀝니다.",
-    "experimentalNote": "실험 기능 언어는 AI 번역이며 원어민이 아직 검토하고 있습니다. 일부 단어가 틀릴 수 있습니다."
+    "experimentalNote": "실험 기능 언어는 원어민이 아직 승인하지 않은 AI 번역입니다. 일부 단어가 틀릴 수 있습니다. 삭제, 개인정보 보호, 결제, 계정에 관한 질문은 영어로 표시됩니다."
   },
   "audio": {
     "qualityLabel": "오디오 품질",
@@ -516,7 +516,7 @@
     "selectStandard": "기본 항목 선택",
     "historyNote": "방문한 사이트가 포함됩니다. 파일을 가진 사람은 방문한 사이트를 볼 수 있습니다.",
     "fileAccess": "이 백업은 암호화되지 않았습니다. 파일을 가진 사람은 포함된 내용을 읽을 수 있습니다.",
-    "encryptedFileAccess": "이 백업은 암호화되어 있습니다. 이 Maglev 사본만 복원할 수 있습니다.",
+    "encryptedFileAccess": "이 백업은 암호화되어 있습니다. 지금 설치된 이 Maglev에서만 복원할 수 있습니다.",
     "chooseFolder": "방문 기록은 제외하고 위에서 선택한 항목을 저장할 폴더를 선택하세요.",
     "renewFolder": "폴더를 선택하거나 접근 권한을 갱신하세요. 시간별 백업 내용은 그대로 유지됩니다.",
     "reviewHourly": "선택 검토",
@@ -531,7 +531,7 @@
       "body": "폴더 접근 권한을 확인하고 백그라운드 작업을 허용한 뒤 다시 시도하세요."
     },
     "never": "아직 백업이 없습니다",
-    "secrets": "비밀번호 관리자에 저장된 비밀번호는 백업에 저장되지 않습니다. Maglev는 인식하는 쿠키, 키 및 토큰을 삭제합니다. 링크에 비공개 정보가 포함될 수 있습니다.",
+    "secrets": "비밀번호 관리자에 저장된 비밀번호는 백업에 저장되지 않습니다. Maglev는 인식하는 쿠키, 키 및 토큰을 삭제합니다. 링크에는 여전히 비공개 정보가 포함되어 있을 수 있습니다.",
     "notIncluded": "비공개 방문 기록, 비공개 토렌트, 공개 여부를 알 수 없는 토렌트, 다운로드한 파일, 채팅 기록 및 충돌 로그는 백업에서 제외됩니다.",
     "exportDone": "백업 저장됨",
     "exportFailed": "백업을 저장할 수 없습니다",
@@ -595,7 +595,7 @@
       "stats": "통계",
       "preferencesOnly": "이 백업에는 저장된 설정이 있습니다.",
       "empty": "이 백업은 비어 있습니다.",
-      "summary": "이 백업에는 {{items}}이(가) 있습니다.",
+      "summary": "이 백업 내용: {{items}}.",
       "appendItem": "{{items}}, {{item}}",
       "appendLast": "{{items}} 및 {{last}}"
     },
@@ -616,8 +616,8 @@
     "signInAgain": "{{name}}에 다시 로그인하세요",
     "defaultFolder": "{{n}}개를 이 휴대전화의 기본 폴더로 설정함",
     "sortFoldersReset": {
-      "singular": "복원됨. 폴더 이름 하나가 유효하지 않아 {{folder}}을(를) 기본값으로 되돌렸습니다.",
-      "multiple": "복원됨. 폴더 이름 일부가 유효하지 않아 {{folders}}을(를) 기본값으로 되돌렸습니다."
+      "singular": "복원됨. 폴더 이름 하나가 유효하지 않아 기본값으로 되돌렸습니다: {{folder}}.",
+      "multiple": "복원됨. 폴더 이름 일부가 유효하지 않아 기본값으로 되돌렸습니다: {{folders}}."
     },
     "started": "{{n}}개 시작됨",
     "restoredTorrentsNotStarted_other": "복원한 토렌트 {{count}}개를 시작할 수 없습니다. 전송을 확인하세요."
@@ -732,7 +732,7 @@
   "bannersMessages": {
     "feeds": {
       "loadFailed": {
-        "title": "{{name}}을(를) 불러올 수 없습니다"
+        "title": "{{name}} 불러오기 실패"
       }
     }
   },
@@ -747,10 +747,10 @@
     "tryAgain": "다시 시도"
   },
   "blockedPageMessages": {
-    "trackerBody": "{{host}}은(는) 사용자를 추적하는 사이트 목록인 {{list}}에 있는 주소로 연결됩니다.",
-    "scamBody": "{{host}}은(는) 사기 및 악성코드로 알려진 사이트 목록인 {{list}}에 있습니다.",
-    "adBody": "{{host}}은(는) 광고 및 추적기 주소 목록인 {{list}}에 있습니다.",
-    "unknownBody": "{{host}}은(는) 필터 목록 중 하나에 있습니다."
+    "trackerBody": "이 링크가 거치는 주소는 사용자를 추적하는 사이트 목록인 {{list}}에 있습니다: {{host}}",
+    "scamBody": "사기 및 악성코드로 알려진 사이트 목록({{list}})에 있는 주소입니다: {{host}}",
+    "adBody": "광고 및 추적기 주소 목록({{list}})에 있는 주소입니다: {{host}}",
+    "unknownBody": "필터 목록 중 하나에 있는 주소입니다: {{host}}"
   },
   "bookmarkMessages": {
     "moreLabel": "{{title}} 옵션",
@@ -774,7 +774,7 @@
     },
     "select": {
       "count": "{{count}}개 선택됨",
-      "movedToFolder_other": "북마크 {{count}}개를 {{folder}}(으)로 이동함.",
+      "movedToFolder_other": "북마크 {{count}}개 이동함. 폴더: {{folder}}",
       "movedOutOfFolder_other": "북마크 {{count}}개를 폴더에서 이동함.",
       "removed_other": "북마크 {{count}}개 제거됨."
     },
@@ -968,7 +968,7 @@
       "moveUp": "위로 이동",
       "show": "{{name}} 탭 표시",
       "position": "{{title}}, {{count}}개 중 {{position}}번째",
-      "moved": "{{name}}을(를) {{count}}개 중 {{position}}번째 위치로 이동함"
+      "moved": "{{name}} 위치 이동: {{count}}개 중 {{position}}번째"
     },
     "progress": "다운로드 진행 상황",
     "group": {
@@ -1277,7 +1277,7 @@
         "cookiesAllowed": "다른 사이트의 쿠키 허용됨",
         "reset": "사이트 설정 초기화",
         "allowRedirect": "항상 허용",
-        "redirectScope": "{{from}}에서 {{to}}(으)로",
+        "redirectScope": "{{from}} → {{to}}",
         "destinations": "허용된 이동 주소",
         "addDestination": "이동할 주소 추가",
         "addDestinationHint": "{{host}}에서 이 주소로 이동하도록 허용합니다.",
@@ -1285,7 +1285,7 @@
         "remove": "제거",
         "destinationPlaceholder": "example.com",
         "from": "{{host}}에서",
-        "removeDestination": "{{from}}에서 {{to}}(으)로의 리디렉션 제거",
+        "removeDestination": "리디렉션 제거: {{from}} → {{to}}",
         "sameDestination": "다른 사이트의 주소를 입력하세요.",
         "duplicateDestination": "이 리디렉션은 이미 허용되어 있습니다."
       },
@@ -1556,7 +1556,7 @@
     "groups": {
       "count_other": "탭 {{count}}개",
       "confirmDelete": {
-        "named": "{{name}}을(를) 삭제할까요?",
+        "named": "{{name}} 삭제할까요?",
         "unnamed": "이 그룹을 삭제할까요?"
       },
       "reopenLabel_other": "{{name}} 다시 열기, 탭 {{count}}개",
@@ -1640,8 +1640,8 @@
       "checkFailed": "지금은 확인할 수 없습니다. 다시 시도하세요.",
       "stoppedByUser": "중지됨.",
       "planStepStopped": "{{step}}/{{total}}단계 중단됨: {{reason}}",
-      "planNextStepSkipped": "{{stopped}} 단계 {{step}}을(를) 실행하지 않았습니다.",
-      "planStepsSkipped": "{{stopped}} 단계 {{from}}~{{to}}를 실행하지 않았습니다.",
+      "planNextStepSkipped": "{{stopped}} {{step}}단계를 실행하지 않았습니다.",
+      "planStepsSkipped": "{{stopped}} {{from}}~{{to}}단계를 실행하지 않았습니다.",
       "askAboutTitle": "{{title}}에 대해 알려 주세요",
       "askAboutResult": "이 항목에 대해 더 알려 주세요. 괜찮은 선택인가요?"
     },
@@ -1698,10 +1698,10 @@
       "clearChat": "채팅 지우기",
       "confirmClear": "이 채팅을 지울까요?",
       "clearEffect": "메시지와 카드는 삭제됩니다. 다운로드는 유지됩니다.",
-      "sentToProvider": "메시지와 다운로드 이름이 {{provider}}로 전송됩니다.",
+      "sentToProvider": "메시지와 다운로드 이름은 {{provider}}에 전송됩니다.",
       "savedOnPhone": "이 채팅은 지우기를 탭할 때까지 휴대전화에 저장됩니다.",
       "capabilitiesQuestion": "무엇을 할 수 있나요?",
-      "alsoCalled": "{{aliases}}(으)로도 불림",
+      "alsoCalled": "다른 이름: {{aliases}}",
       "phoneNote": "휴대전화에 저장됨: ",
       "explainTerm": "{{term}}, 이게 무엇인가요?",
       "proposal": {
@@ -1771,7 +1771,7 @@
         "missingCode": "OpenRouter에 표시된 코드를 붙여넣으세요.",
         "localName": ".local 이름이 아닌 컴퓨터 주소(예: 192.168.1.20)를 사용하세요.",
         "sentToAddress": "입력한 주소로 전송됨.",
-        "sentToProvider": "질문과 질문한 다운로드가 {{provider}}로 전송됩니다.",
+        "sentToProvider": "질문과 질문한 다운로드는 {{provider}}에 전송됩니다.",
         "yourServer": "내 서버",
         "removeKey": "키 제거",
         "change": "변경",
@@ -1843,7 +1843,7 @@
         "weekSoFar": "지난주 현재까지",
         "previousWeek": "지난주",
         "periodSoFar": "{{period}} 현재까지",
-        "same": "{{period}}과(와) 같음",
+        "same": "{{period}} 수준과 같음",
         "more": "{{period}}보다 {{size}} 많음",
         "less": "{{period}}보다 {{size}} 적음",
         "year": "{{year}}"
@@ -1868,7 +1868,7 @@
       "failed_other": "실패 {{count}}회",
       "canceled_other": "취소 {{count}}회",
       "done": "완료",
-      "doneIn": "{{took}} 만에 완료",
+      "doneIn": "완료 · 소요 시간 {{took}}",
       "underOneSecond": "1초 미만",
       "today": "오늘 {{time}}",
       "yesterday": "어제 {{time}}",
@@ -1941,7 +1941,7 @@
     "yes": "예",
     "no": "아니요",
     "sent": "전송됨: 쿠키 {{cookie}}, 리퍼러 {{referer}}, 출처 {{origin}}, 사용자 에이전트 {{userAgent}}",
-    "redirect": "{{host}}(으)로 리디렉션됨",
+    "redirect": "리디렉션: {{host}}",
     "unsent": "전송되지 않음: {{names}}",
     "skipped": "건너뜀: {{why}}",
     "noAnswer": {
@@ -1954,7 +1954,7 @@
     "link": "링크를 복사했습니다"
   },
   "copiedMessages": {
-    "code": "{{word}}을(를) 복사했습니다"
+    "code": "{{word}}를 복사했습니다"
   },
   "customSize": {
     "button": "맞춤 크기",
@@ -1986,7 +1986,7 @@
     "chooseService": "서비스를 선택하세요",
     "checking": "{{service}} 확인 중",
     "ready": "{{service}}에서 준비됨",
-    "checkFailed": "{{service}}을(를) 확인하지 못했습니다",
+    "checkFailed": "{{service}} 확인 실패",
     "willCheck": "{{service}}에서 보유 여부를 확인합니다.",
     "notThereTitle": "{{service}}에 아직 없습니다",
     "notThereBody": "{{service}}에서 가져오면 해당 서비스의 활성 다운로드 한 건을 사용합니다. 공유 중인 사용자에게서 직접 다운로드할 수도 있습니다.",
@@ -1995,9 +1995,9 @@
     "download": "다운로드",
     "sent": "{{service}}에 전송했습니다.",
     "useMaglev": "{{service}}에 없습니다. Maglev에서 직접 다운로드합니다.",
-    "queueNeedsDirect": "대기열에 추가하려면 직접 다운로드만 가능합니다. 위에서 {{direct}}을(를) 선택하세요.",
+    "queueNeedsDirect": "직접 다운로드만 대기열에 추가할 수 있습니다. 위에서 ‘{{direct}}’ 항목을 선택하세요.",
     "sizeUnknown": "{{service}}에서 파일을 가져오기 전까지 크기를 알 수 없음",
-    "fileOnly": "{{service}}은(는) 아직 .torrent 파일을 처리할 수 없습니다. 대신 직접 다운로드하세요.",
+    "fileOnly": "아직 .torrent 파일을 처리할 수 없는 서비스입니다: {{service}}. 대신 직접 다운로드하세요.",
     "sendFailed": "{{service}}에 전송하지 못했습니다.",
     "alreadyThere": "이 토렌트는 이미 전송에 있습니다.",
     "signInAgainTitle": "{{service}}에 다시 로그인해야 합니다",
@@ -2005,7 +2005,7 @@
     "checkingAccountBody": "이 토렌트는 {{service}}의 응답을 기다리고 있습니다. 직접 다운로드할 수도 있습니다.",
     "openAccount": "{{service}} 설정 열기",
     "unreadableTitle": "{{service}} 계정을 불러오지 못했습니다",
-    "blockedBody": "토렌트가 {{service}}(으)로 다운로드되도록 설정되어 있습니다. 계속 사용하려면 로그인하거나 이 항목을 직접 다운로드하세요.",
+    "blockedBody": "토렌트 다운로드에 설정된 서비스: {{service}}. 계속 사용하려면 로그인하거나 이 항목을 직접 다운로드하세요.",
     "signIn": "로그인"
   },
   "debridDetail": {
@@ -2104,9 +2104,9 @@
     "notConnected": "연결 안 됨",
     "signedOut": "로그아웃됨 · 다시 로그인",
     "checkingAccount": "계정 확인 중",
-    "connectedAsName": "{{name}}(으)로 연결됨",
+    "connectedAsName": "연결된 계정: {{name}}",
     "connected": "연결됨",
-    "connectedAsNamePlan": "{{name}}(으)로 연결됨 · {{plan}}",
+    "connectedAsNamePlan": "연결된 계정: {{name}} · {{plan}}",
     "connectedAsPlan": "연결됨 · {{plan}}",
     "planFree": "무료 요금제",
     "planTrial": "체험판",
@@ -2147,7 +2147,7 @@
     "signInButton": "로그인",
     "pasteKeyButton": "API 키 입력",
     "signedOutBody": "{{service}}에서 로그아웃했습니다. 전송을 계속하려면 다시 로그인하세요.",
-    "openBody": "{{service}}을(를) 열고 이 {{word}}을(를) 입력하세요.",
+    "openBody": "{{service}}에 접속해 이 {{word}}를 입력하세요.",
     "codeWord": {
       "torbox": "코드",
       "realdebrid": "코드",
@@ -2160,10 +2160,10 @@
     "pinCopied": "PIN을 복사했습니다.",
     "codeCopied": "코드를 복사했습니다.",
     "copyFailed": "복사하지 못했습니다. 텍스트를 선택해 복사하세요.",
-    "openFailed": "{{service}}을(를) 열지 못했습니다. 코드를 복사해 직접 여세요.",
+    "openFailed": "{{service}} 열기 실패. 코드를 복사해 직접 여세요.",
     "footer": "코드는 {{minutes}}분 동안 유효합니다.",
     "footerPin": "PIN은 10분 동안 유효합니다.",
-    "expired": "{{word}}이(가) 만료되었습니다.",
+    "expired": "{{word}}가 만료되었습니다.",
     "newCode": "새 {{word}} 받기",
     "denied": "{{service}}에서 로그인이 취소되었습니다.",
     "tryAgain": "다시 시도",
@@ -2185,12 +2185,12 @@
     "checkingBody": "Maglev에서 {{service}} 계정을 확인하고 있습니다. 응답이 올 때까지 전송이 대기합니다.",
     "checkAgain": "다시 확인",
     "signInAgain": "다시 로그인",
-    "linesName": "{{name}}(으)로 연결됨",
+    "linesName": "연결된 계정: {{name}}",
     "linesPlan": "요금제: {{plan}}",
     "disconnect": "연결 해제",
     "disconnectTitle": "{{service}} 연결을 해제할까요?",
     "disconnectBody": "Maglev에서 키를 잊습니다. {{service}}에 이미 있는 토렌트는 {{service}} 계정에 유지됩니다.",
-    "disconnectJobs_other": "{{service}}을(를) 사용하는 전송 {{count}}개가 중지됩니다. 완료되지 않은 파일은 다운로드에 남으며 삭제되지 않습니다.",
+    "disconnectJobs_other": "{{service}} 사용 중인 전송 {{count}}개가 중지됩니다. 완료되지 않은 파일은 다운로드에 남으며 삭제되지 않습니다.",
     "cancel": "취소",
     "disconnected": "{{service}} 연결을 해제했습니다.",
     "stopped_other": "{{service}} 전송 {{count}}개를 중지했습니다.",
@@ -2295,7 +2295,7 @@
       "close": "닫기",
       "repeatingCheck": "이 사이트에서 확인을 계속 반복합니다.",
       "checkDidntFinish": "확인을 완료하지 못했습니다.",
-      "followTitle": "{{title}}을(를) 팔로우할까요?",
+      "followTitle": "{{title}} 팔로우할까요?",
       "follow": "팔로우",
       "followAnimeNote": "Maglev에서 Nyaa의 새 에피소드를 확인합니다.",
       "followTvNote": "Maglev에서 EZTV의 최신 릴리스를 확인합니다. 매우 바쁜 시간에 게시된 에피소드는 놓칠 수 있습니다.",
@@ -2436,7 +2436,7 @@
       "mediaDetailsWithAge": "{{action}}, {{kind}}, {{size}}, {{seeders}}, {{downloaders}}, {{age}}에 업로드, {{via}} 경유"
     },
     "feeds": {
-      "removeTitle": "{{name}}을(를) 제거할까요?",
+      "removeTitle": "{{name}} 제거할까요?",
       "removeUntitled": "피드를 제거할까요?",
       "removeSubtitle": "이미 추가한 토렌트는 목록에 유지됩니다.",
       "remove": "피드 제거",
@@ -2557,7 +2557,7 @@
       "directoryAddressError": "검색 매개변수가 없는 공개 HTTPS 페이지를 사용하세요.",
       "queryAddressError": "?q={{token}}처럼 매개변수 하나가 있는 공개 HTTPS 페이지를 사용하세요.",
       "directoryHelp": "휴대전화에서 파일 이름을 검색합니다.",
-      "queryHelp": "사이트에서 검색어가 들어갈 자리에 {{token}}을 넣으세요.",
+      "queryHelp": "사이트에서 검색어가 들어갈 자리에 {{token}}를 넣으세요.",
       "websiteNewNote": "웹사이트 검색에서 이 검색을 브라우저로 열 수 있습니다. 새 소스는 꺼진 상태로 시작합니다.",
       "fileNewNote": "같은 사이트의 파일로 바로 연결되는 공개 페이지를 사용하세요. 비공개 링크와 비밀번호는 제외하세요. 새 소스는 꺼진 상태로 시작합니다.",
       "addSource": "소스 추가",
@@ -2587,7 +2587,7 @@
     },
     "websiteSearch": {
       "button": "웹사이트 검색",
-      "choose": "“{{query}}”을(를) 보낼 곳을 고르세요. 웹사이트는 소스에서 더 추가할 수 있습니다.",
+      "choose": "검색어 “{{query}}” 보낼 곳을 고르세요. 웹사이트는 소스에서 더 추가할 수 있습니다.",
       "searchOn": "{{name}}에서 검색"
     }
   },
@@ -2656,7 +2656,7 @@
     "moveFailed": "파일을 이동하지 못했습니다. Maglev에 그대로 있습니다.",
     "copyTooBigLead": "SD 카드 용량을 초과함",
     "cardFullLead": "SD 카드 공간 부족",
-    "moved": "휴대전화의 {{folder}}(으)로 이동했습니다.",
+    "moved": "휴대전화에서 이동한 위치: {{folder}}",
     "safeInMaglev": "파일은 Maglev에 안전하게 보관되어 있습니다. 저장 위치에서 같은 폴더를 다시 선택해 접근 권한을 복원하세요. Maglev에서 복사를 다시 시도합니다.",
     "freshLinkFailed": "업데이트하지 못했습니다. 연결을 확인하거나 새 링크를 붙여넣으세요.",
     "videoUpdateLead": "동영상 사이트 업데이트 필요",
@@ -2683,7 +2683,7 @@
     "detailPair": "{{first}}. {{second}}",
     "etaLeft": "{{eta}} 남음",
     "downloading": "다운로드 중",
-    "deviceBlocked": "{{device}}은(는) 네트워크의 기기입니다. {{body}}",
+    "deviceBlocked": "네트워크에 있는 기기의 주소입니다: {{device}}. {{body}}",
     "notFoundDevice": "기기를 찾지 못했습니다. 주소와 연결을 확인하세요.",
     "noLongerNeeds": "더 이상 필요하지 않은 다운로드입니다.",
     "fileNotThere": "파일이 더 이상 없습니다.",
@@ -2964,7 +2964,7 @@
   "emptyMessages": {
     "settingsSourcesNoneCover": {
       "title": "해당 항목을 다루는 소스 없음",
-      "body": "켜진 소스 중 {{category}}을(를) 다루는 곳이 없습니다."
+      "body": "켜진 소스 중에는 이 카테고리를 다루는 곳이 없습니다: {{category}}."
     },
     "transfers": {
       "noneInFilter": {
@@ -2985,8 +2985,8 @@
       "noResults": {
         "title": "결과 없음",
         "body": {
-          "sourcesOff": "'{{query}}'과(와) 일치하는 항목이 없습니다. 검색어를 줄이거나 다른 카테고리를 선택하세요. {{offSources}}",
-          "allSourcesOn": "'{{query}}'과(와) 일치하는 항목이 없습니다. 검색어를 줄이거나 다른 카테고리를 선택하세요."
+          "sourcesOff": "'{{query}}' 검색 결과가 없습니다. 검색어를 줄이거나 다른 카테고리를 선택하세요. {{offSources}}",
+          "allSourcesOn": "'{{query}}' 검색 결과가 없습니다. 검색어를 줄이거나 다른 카테고리를 선택하세요."
         }
       }
     },
@@ -3115,12 +3115,12 @@
     "readyLead": "준비 {{ready}}개 · 남음 {{toGo}}개",
     "filesHere": {
       "title_other": "이미 있는 파일 {{count}}개",
-      "pickFolder": "{{name}}을(를) 선택하세요."
+      "pickFolder": "{{name}} 폴더를 선택하세요."
     },
     "differ": {
       "title_other": "파일 {{count}}개가 다름",
       "more": "외 {{n}}개",
-      "keptAside": "Maglev 사본을 {{names}}(으)로 저장함"
+      "keptAside": "Maglev 사본의 저장 이름: {{names}}"
     },
     "cantUse": {
       "space": "공간 부족 · {{more}} 더 필요"
@@ -3317,8 +3317,8 @@
   "folderViewMessages": {
     "files_other": "파일 {{count}}개",
     "filesOf": "파일 {{n}}개 중 {{k}}개",
-    "backTo": "{{name}}(으)로 돌아가기",
-    "upLabel": "한 단계 위 폴더, {{to}}(으)로 돌아가기",
+    "backTo": "돌아가기: {{name}}",
+    "upLabel": "한 단계 위 폴더로 돌아가기: {{to}}",
     "ticked": {
       "some": "{{n}}개 중 {{k}}개 체크됨"
     },
@@ -3335,8 +3335,8 @@
     "selectFolder": "{{name}}의 모든 파일 선택",
     "matches_other": "일치 항목 {{count}}개",
     "only": "{{kind}}만",
-    "selectedOf": "{{b}}개 중 {{a}}개 선택됨",
-    "doneOf": "{{b}}개 중 {{a}}개 완료",
+    "selectedOf": "{{b}} 중 {{a}} 선택됨",
+    "doneOf": "{{b}} 중 {{a}} 완료",
     "doneLine": {
       "skipped": "파일 {{files}}개 · {{skipped}}개 건너뜀",
       "withoutSkipped": "파일 {{files}}개"
@@ -3491,7 +3491,7 @@
     "countOf": "파일 {{n}}개 중 {{k}}개",
     "checkingSizes": "파일 {{n}}개 중 {{k}}개, 크기 확인 중",
     "clearAllLabel": "목록에서 파일 {{n}}개 모두 지우기",
-    "remove": "{{name}}을(를) 목록에서 제거",
+    "remove": "{{name}} 목록에서 제거",
     "showSmall": "작은 파일 {{n}}개 표시",
     "hideShownSmall": "작은 파일 {{n}}개 숨기기",
     "onlySmall": {
@@ -3505,7 +3505,7 @@
     },
     "showing": "파일 {{n}}개 중 {{k}}개 표시",
     "noName": "\"{{q}}\"에 해당하는 이름이 없습니다.",
-    "hiddenName_other": "이름에 \"{{q}}\"가 포함된 파일 {{count}}개 숨김.",
+    "hiddenName_other": "이름에 \"{{q}}\" 포함: 파일 {{count}}개 숨김.",
     "showHidden": {
       "singular": "표시",
       "multiple": "표시"
@@ -4099,8 +4099,8 @@
       "listAddressAdded": "목록 주소 추가됨.",
       "dataCleared": "인터넷 사용 데이터가 삭제되었습니다.",
       "dataClearFailed": "인터넷 사용 데이터를 삭제하지 못했습니다.",
-      "historyCleared": "기록이 삭제되었습니다.",
-      "historyClearFailed": "기록을 삭제하지 못했습니다.",
+      "historyCleared": "방문 기록이 삭제되었습니다.",
+      "historyClearFailed": "방문 기록을 삭제하지 못했습니다.",
       "historyRemoved": "방문 기록에서 제거됨.",
       "historyRemoveFailed": "페이지를 제거하지 못했습니다.",
       "historyRestoreFailed": "복원하지 못했습니다.",
@@ -4148,10 +4148,10 @@
     "engine": {
       "removed": "{{name}} 제거됨.",
       "removedMany": "전송 {{count}}개 제거됨.",
-      "removeFailed": "{{name}}을(를) 제거하지 못했습니다. 다시 시도하세요.",
+      "removeFailed": "{{name}} 제거 실패. 다시 시도하세요.",
       "removeFailedMany": "전송 {{count}}개를 제거하지 못했습니다. 다시 시도하세요.",
-      "pauseFailed": "{{label}}을(를) 일시정지하지 못했습니다. 다시 시도하세요.",
-      "resumeFailed": "{{label}}을(를) 다시 시작하지 못했습니다. 다시 시도하세요."
+      "pauseFailed": "{{label}} 일시정지 실패. 다시 시도하세요.",
+      "resumeFailed": "{{label}} 다시 시작 실패. 다시 시도하세요."
     },
     "bulk": {
       "removed": "{{count}}개 제거됨.",
@@ -4163,7 +4163,7 @@
     },
     "search": {
       "following": "{{title}} 팔로우 중.",
-      "alreadyFollowing": "이미 {{title}}을(를) 팔로우 중입니다.",
+      "alreadyFollowing": "이미 팔로우 중입니다: {{title}}",
       "pageCheck": "{{source}}에서 확인을 요청합니다. 브라우저에서 결과를 여세요."
     },
     "browser": {
@@ -4316,7 +4316,7 @@
     "page": {
       "savedCount": "{{count}}개 저장됨",
       "savedEmpty": "아직 저장된 항목 없음",
-      "savedUnused": "{{count}}개 저장됨, {{app}}을(를) 선택한 동안 사용 안 함",
+      "savedUnused": "{{count}}개 저장됨, 선택한 앱이 {{app}}인 동안 사용 안 함",
       "neverCount_other": "사이트 {{count}}개",
       "neverEmpty": "없음",
       "lost": {
@@ -4407,7 +4407,7 @@
       "repeated_other": "다른 항목과 같은 내용인 행 {{count}}개."
     },
     "export": {
-      "lost_other": "화면 잠금 해제로 지워져 내보낼 수 없는 비밀번호 {{count}}개.",
+      "lost_other": "화면 잠금을 꺼서 삭제되어 내보낼 수 없는 비밀번호 {{count}}개.",
       "done_other": "비밀번호 {{count}}개를 {{name}}에 내보냈습니다.",
       "unopened_other": " {{count}}개는 파일에 없습니다. 휴대전화에서 열지 못했습니다."
     }
@@ -4947,10 +4947,10 @@
     "downloadAnyway": "그래도 추가"
   },
   "quickShareMessages": {
-    "sendingTo": "{{service}}(으)로 전송 중",
+    "sendingTo": "전송 중: {{service}}",
     "notEnoughSpace": {
-      "otherDownloads": "공간이 부족합니다. {{shortfall}}을(를) 확보해 다운로드하세요. 나머지 공간은 다른 다운로드가 사용 중입니다.",
-      "noOtherDownloads": "공간이 부족합니다. {{shortfall}}을(를) 확보해 다운로드하세요."
+      "otherDownloads": "공간이 부족합니다. 다운로드하려면 {{shortfall}}를 확보하세요. 나머지 공간은 다른 다운로드가 사용 중입니다.",
+      "noOtherDownloads": "공간이 부족합니다. 다운로드하려면 {{shortfall}}를 확보하세요."
     },
     "someKept": "파일 {{total}}개 중 {{kept}}개를 추가했습니다. 나머지는 읽을 수 없습니다.",
     "video": {
@@ -4958,7 +4958,7 @@
       "videosAndPhotos": "동영상은 최대 {{quality}}, 사진은 원본 크기",
       "postVideos": "이 게시물에 동영상 {{n}}개가 있습니다. Maglev는 첫 번째 동영상을 저장합니다.",
       "tooLong": "{{host}}에서 응답이 너무 오래 걸렸습니다",
-      "freeUp": "다운로드하려면 {{size}}을(를) 확보하세요."
+      "freeUp": "다운로드하려면 {{size}}를 확보하세요."
     }
   },
   "readout": {
@@ -5244,8 +5244,8 @@
     "choose": "가끔 소식 알림 받기",
     "body": "Maglev 팁, 업데이트 및 후원 방법입니다. 최대 14일에 한 번 표시됩니다. 다운로드 알림은 그대로 유지됩니다.",
     "settingsBody": "가끔 표시되는 팁, 업데이트 및 Maglev 후원 방법입니다.",
-    "stop": "소식 알림을 완전히 중지하려면 연속으로 두 번 나중에를 선택하세요.",
-    "locked": "꺼짐 · 잠김. 나중에를 두 번 선택했습니다. 소식 알림이 완전히 중지되었습니다.",
+    "stop": "소식 알림을 완전히 중지하려면 ‘나중에’를 연속으로 두 번 선택하세요.",
+    "locked": "꺼짐 · 잠김. ‘나중에’를 두 번 선택했습니다. 소식 알림이 완전히 중지되었습니다.",
     "blocked": "Android에서 이 소식 알림을 차단했습니다.",
     "unavailable": "소식 알림을 확인할 수 없습니다. 다시 시도하세요.",
     "failed": "선택 항목을 저장할 수 없습니다. 다시 시도하세요.",
@@ -5349,13 +5349,13 @@
       "daysAgo": "{{days}}일 전",
       "monthsAgo": "{{months}}개월 전",
       "yearsAgo": "{{years}}년 전",
-      "statusReadFailed": "{{name}}을(를) 읽을 수 없습니다.",
+      "statusReadFailed": "{{name}} 읽기 실패.",
       "invalidFormat": "RSS 또는 Atom 피드 주소가 아닙니다.",
-      "response": "피드 서버가 {{status}}(으)로 응답했습니다.",
+      "response": "피드 서버 응답: {{status}}.",
       "tooLarge": "피드가 너무 커서 읽을 수 없습니다.",
       "timeout": "피드 응답 시간이 초과됐습니다.",
       "unreachable": "피드에 연결할 수 없습니다. 연결을 확인하세요.",
-      "statusLocalFeed": "{{name}}은(는) 내 로컬 네트워크를 가리킵니다. 기기를 신뢰한다면 피드 링크에 기기의 로컬 IP 주소나 .local 이름을 사용하세요.",
+      "statusLocalFeed": "내 로컬 네트워크를 가리키는 피드입니다: {{name}}. 기기를 신뢰한다면 피드 링크에 기기의 로컬 IP 주소나 .local 이름을 사용하세요.",
       "statusLocalTorrent": "로컬 네트워크와 연결된 피드입니다. 신뢰하는 기기라면 IP 주소나 .local 이름을 사용해 토렌트를 따로 추가하세요."
     },
     "subtitles": {
@@ -5465,11 +5465,11 @@
       "missingQuery": "찾을 내용을 입력하세요.",
       "notification": {
         "available": {
-          "title": "{{name}}을(를) 이용할 수 있습니다",
+          "title": "{{name}} 이용 가능",
           "withResolution": "{{name}} {{resolution}}p를 이용할 수 있습니다"
         },
         "risky": {
-          "title": "위험한 소스에서 {{name}}을(를) 이용할 수 있습니다",
+          "title": "위험한 소스에서 {{name}} 이용 가능",
           "withResolution": "위험한 소스에서 {{name}} {{resolution}}p를 이용할 수 있습니다"
         },
         "sharing": "공유 중 {{count}}개",
@@ -5552,7 +5552,7 @@
   },
   "savedFoldersMessages": {
     "remove": "{{name}} 제거",
-    "removed": "{{name}}을(를) 제거했습니다.",
+    "removed": "{{name}} 제거됨.",
     "cleared_other": "저장된 폴더 {{count}}개를 비웠습니다."
   },
   "search": {
@@ -5608,7 +5608,7 @@
       "seconds_other": "사이트에서 아직 응답하지 않습니다. {{count}}초 후 다시 시도하세요."
     },
     "taken": "{{name}} 다운로드를 다시 시작했습니다.",
-    "takenPaused": "링크가 다시 작동합니다. {{name}}은(는) 아직 일시정지 상태입니다."
+    "takenPaused": "링크가 다시 작동합니다. 아직 일시정지 상태입니다: {{name}}"
   },
   "settingsA": {
     "about": {
@@ -5649,7 +5649,7 @@
       "historyRestored": "방문 기록: {{count}}개 추가됨.",
       "historySkipped": "방문 날짜가 유효하지 않거나 90일보다 오래되어 {{count}}개를 건너뛰었습니다.",
       "statsRestoreFailed": "통계를 완전히 복원하지 못했습니다. 일부 데이터는 이미 복원되었을 수 있습니다.",
-      "partRestoreFailed": "{{part}}을(를) 완전히 복원하지 못했습니다.",
+      "partRestoreFailed": "완전히 복원하지 못한 항목: {{part}}.",
       "restoreSummary": "{{part}}: {{results}}.",
       "restoreDetail": "{{result}}.",
       "restoreIncomplete": "복원이 완료되지 않음",
@@ -5661,8 +5661,8 @@
       "queuesNotStarted": "시작할 수 없는 대기열: {{count}}.",
       "tryAgain": "다시 시도",
       "safeguardHint": "Maglev는 처음 확인된 백업을 원래 폴더에 안전 백업으로 보관합니다. 이후 백업은 최신 시간별 사본만 바꿉니다.",
-      "safeguardSaved": "안전 백업 저장됨: {{when}}. 백업에서 복원을 사용해 {{file}}을(를) 선택하세요.",
-      "safeguardSavedIn": "안전 백업 저장됨: {{when}}. 백업에서 복원을 사용해 {{folder}}의 {{file}}을(를) 선택하세요.",
+      "safeguardSaved": "안전 백업 저장됨: {{when}}. ‘백업에서 복원’을 사용해 이 파일을 선택하세요: {{file}}",
+      "safeguardSavedIn": "안전 백업 저장됨: {{when}}. ‘백업에서 복원’을 사용해 {{folder}}에서 이 파일을 선택하세요: {{file}}",
       "safeguardSavedOriginal": "안전 백업 저장됨: {{when}}. 백업에서 복원을 사용해 원본 백업을 선택하세요.",
       "safeguardSavedOriginalIn": "안전 백업 저장됨: {{when}}. 백업에서 복원을 사용해 {{folder}}의 원본 백업을 선택하세요.",
       "partialFileNamed": "부분 파일({{name}})이 읽을 수 있는 데이터와 함께 폴더에 남아 있을 수 있습니다. 보관하지 않으려면 삭제하세요.",
@@ -6117,7 +6117,7 @@
       "priority": "우선순위",
       "moveUp": "위로 이동",
       "moveDown": "아래로 이동",
-      "siteCheckHint": "확인을 통과하려면 {{name}}을(를) 한 번 여세요",
+      "siteCheckHint": "확인을 통과하려면 {{name}} 사이트를 한 번 여세요",
       "enableAccessibility": "검색에 {{name}} 사용",
       "answeredIn": "{{time}} 만에 응답",
       "enabled": "검색에 사용 중",
@@ -7117,7 +7117,7 @@
           "pastYear": "{{what}}보다 {{size}} 적음"
         }
       },
-      "same": "{{what}}와 동일",
+      "same": "{{what}} 대비 동일",
       "since": "{{d}}부터"
     },
     "tiles": {
@@ -7293,7 +7293,7 @@
   },
   "subtitleSettingsMessages": {
     "languages": {
-      "noMatch": "\"{{query}}\"와 일치하는 언어가 없습니다.",
+      "noMatch": "\"{{query}}\" 검색과 일치하는 언어가 없습니다.",
       "moveUp": "{{name}} 위로 이동",
       "moveDown": "{{name}} 아래로 이동",
       "remove": "{{name}} 제거"
@@ -7365,7 +7365,7 @@
     "privacyNotice": "자막을 찾으면 켜 둔 소스({{names}})로 이 동영상 파일 이름과 정확한 파일을 식별하는 짧은 코드를 보냅니다. 소스에서 시청 중인 항목을 확인할 수 있습니다.",
     "foundOnly": "{{language}}에서만 찾음",
     "getFor": "{{k}} 자막 받기",
-    "nonVideoOne": "{{name}}은(는) 음악이므로 자막이 없습니다.",
+    "nonVideoOne": "음악 파일이라 자막이 없습니다: {{name}}",
     "nonVideoMany_other": "추가 항목 {{count}}개는 동영상이 아니므로 자막이 없습니다.",
     "rowSaved": "{{language}} · 저장됨",
     "alreadyHasLanguage": "이미 {{language}} 자막이 있음",
@@ -7375,7 +7375,7 @@
     "rowLabelNoButton": "자막, {{line}}",
     "sourcesOff_other": "소스 {{count}}개 꺼짐",
     "offSources_other": "자막 소스 {{count}}개 더 꺼져 있음",
-    "offSourcesWithName_other": "{{anime}}을(를) 포함해 자막 소스 {{count}}개 더 꺼져 있음",
+    "offSourcesWithName_other": "{{anime}} 포함, 자막 소스 {{count}}개 더 꺼져 있음",
     "rowNoneWithOffSources_other": "아직 일치 항목 없음 · 소스 {{count}}개 꺼짐",
     "savedLanguage": "저장됨 · {{language}}",
     "useBestMatch": "{{k}}에 가장 잘 맞는 항목 사용",
@@ -8103,10 +8103,10 @@
     "deletion": {
       "one_other": "전송 {{count}}개",
       "titleDelete": "{{noun}} 및 파일을 삭제할까요?",
-      "titleRemove": "{{noun}}을(를) 목록에서 제거할까요?",
+      "titleRemove": "{{noun}}를 목록에서 제거할까요?",
       "nothingDownloaded": "다운로드된 항목이 없어 삭제할 파일이 없습니다.",
       "keepOrDelete": "다운로드한 파일을 기기에 남기거나 함께 삭제할 수 있습니다.",
-      "permanentSized": "기기에서 최대 {{size}}을(를) 영구 삭제합니다.",
+      "permanentSized": "기기에서 최대 {{size}}를 영구 삭제합니다.",
       "permanent": "다운로드한 파일을 영구 삭제합니다.",
       "keepOne": "전송을 목록에서 제거하고 파일은 유지",
       "keepMany": "전송을 목록에서 제거하고 파일은 유지",
@@ -8201,8 +8201,8 @@
       },
       "fileRemoval": {
         "title_other": "파일 {{count}}개를 삭제할까요?",
-        "bodyOne": "휴대전화에서 이 파일의 데이터 {{size}}을(를) 삭제하고 이 파일의 다운로드를 중지합니다. 다른 파일은 계속 다운로드됩니다.",
-        "bodyMany": "휴대전화에서 선택한 파일의 데이터 {{size}}을(를) 삭제하고 해당 파일의 다운로드를 중지합니다. 다른 파일은 계속 다운로드됩니다.",
+        "bodyOne": "휴대전화에서 이 파일의 데이터 {{size}}를 삭제하고 이 파일의 다운로드를 중지합니다. 다른 파일은 계속 다운로드됩니다.",
+        "bodyMany": "휴대전화에서 선택한 파일의 데이터 {{size}}를 삭제하고 해당 파일의 다운로드를 중지합니다. 다른 파일은 계속 다운로드됩니다.",
         "remove": "삭제",
         "cancel": "취소"
       },
@@ -8411,7 +8411,7 @@
       "cancel": "취소",
       "files": "파일 {{count}}개",
       "filePriority": "파일 우선순위",
-      "filesRemoveShort": "제거"
+      "filesRemoveShort": "삭제"
     },
     "debridPage": {
       "title": "전송",
@@ -8556,8 +8556,8 @@
     },
     "amount": {
       "of": "{{total}} 중 {{part}}",
-      "units": "{{count}} {{noun}}",
-      "unitsOf": "{{total}} {{noun}} 중 {{count}}개"
+      "units": "{{noun}} {{count}}개",
+      "unitsOf": "{{noun}} {{total}}개 중 {{count}}개"
     },
     "torrentStats": {
       "download": "다운로드",
@@ -8599,7 +8599,7 @@
     },
     "audio": {
       "compatibility": "일부 차량용 오디오와 구형 플레이어에서는 Opus를 재생할 수 없습니다.",
-      "fallback": "{{preferred}} 오디오가 없어 {{chosen}}을(를) 선택합니다.",
+      "fallback": "{{preferred}} 오디오가 없어 {{chosen}} 오디오를 선택합니다.",
       "lossless": "무손실({{codec}})",
       "rateWithCodec": "{{codec}} · {{rate}} kbps",
       "rate": "{{rate}} kbps",
@@ -8677,7 +8677,7 @@
       "underMinute": "1분 미만",
       "minutes_other": "{{count}}분",
       "hours_other": "{{count}}시간",
-      "hourMinutes": "{{hours}}시간 {{minutes}}분",
+      "hourMinutes": "{{hours}} {{minutes}}",
       "overDay": "하루 이상"
     }
   },
@@ -8796,8 +8796,8 @@
         "later": "현재 GitHub가 바쁩니다. 나중에 다시 시도하세요."
       }
     },
-    "newerAndroid": "Maglev {{version}}에는 Android {{needs}}가 필요합니다. 이 휴대전화는 Android {{here}}용 마지막 버전인 {{stays}}을(를) 유지합니다.",
-    "available": "Maglev {{version}}을(를) 사용할 수 있습니다",
+    "newerAndroid": "Maglev {{version}}에 필요한 버전: Android {{needs}}. 이 휴대전화는 Android {{here}}용 마지막 버전을 유지합니다: {{stays}}.",
+    "available": "Maglev {{version}} 사용 가능",
     "managedBy": {
       "accrescent": "업데이트 제공: Accrescent.",
       "store": "Maglev를 설치한 앱 스토어에서 업데이트를 받습니다.",
@@ -8981,7 +8981,7 @@
       "failedLater": "마지막 확인이 끝나지 않았습니다. Maglev가 나중에 다시 시도합니다."
     },
     "notices": {
-      "updatedVersion": "동영상 리더를 {{version}}(으)로 업데이트했습니다",
+      "updatedVersion": "동영상 리더 업데이트됨: {{version}}",
       "updatedNewest": "동영상 리더를 최신 버전으로 업데이트했습니다",
       "currentVersion": "동영상 리더가 최신 상태입니다 ({{version}})",
       "current": "동영상 리더가 최신 상태입니다",
@@ -9408,5 +9408,23 @@
     "retry": "다시 시도",
     "edit": "주소 수정",
     "saveFailed": "트래커를 저장하지 못했습니다. 저장 공간을 확인하고 다시 시도하세요."
+  },
+  "decision": {
+    "cancel": {
+      "assistantChange": "취소",
+      "assistantChat": "취소",
+      "clearFinished": "취소",
+      "clearSite": "취소",
+      "duplicate": "취소",
+      "existingFiles": "취소",
+      "feed": "취소",
+      "robotChecks": "취소",
+      "rule": "취소",
+      "sourceList": "취소",
+      "tabGroup": "취소",
+      "tracker": "취소",
+      "watch": "취소",
+      "webSource": "취소"
+    }
   }
 }

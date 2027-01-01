@@ -28,7 +28,10 @@ internal object AppLanguage {
         }
     }
 
-    /** A PR tester can explicitly choose a draft. Following the phone only uses reviewed languages. */
+    /**
+     * An Experimental language needs an explicit choice. Following the phone only uses approved ones. A choice this
+     * build no longer has counts as following the phone.
+     */
     fun resolve(choice: String?, phone: String?, approved: List<String>, available: List<String>): String =
         choice?.takeIf { it in available } ?: pick(phone).takeIf { it in approved } ?: "en"
 

@@ -154,8 +154,8 @@
     <string name="maglev_quick_youll_get_photo">写真を取得します</string>
     <string name="maglev_quick_picture_picked">%1$s、選択済み</string>
     <string name="maglev_quick_picture_not_picked">%1$s、未選択</string>
-    <string name="maglev_quick_photo_tile_name">写真 %2$d枚中%1$d枚目</string>
-    <string name="maglev_quick_video_tile_name">動画 %2$d本中%1$d本目</string>
+    <string name="maglev_quick_photo_tile_name">写真%2$d枚中%1$d枚目</string>
+    <string name="maglev_quick_video_tile_name">動画%2$d本中%1$d本目</string>
     <string name="maglev_quick_all_one_by_one_best">写真は原寸、動画は最高画質で、1つずつ順に保存されます。</string>
     <string name="maglev_quick_all_one_by_one">写真は原寸、動画は最大%1$sで、1件ずつ保存します。</string>
     <string name="maglev_quick_audio_before_read_best">最高音質</string>
@@ -301,7 +301,7 @@
     </plurals>
     <string name="maglev_notice_download_fallback">ダウンロード</string>
     <plurals name="maglev_notice_primary_and_more">
-        <item quantity="other">%1$s ほか%2$d件</item>
+        <item quantity="other">%1$sほか%2$d件</item>
     </plurals>
     <plurals name="maglev_notice_state_seeding_torrents">
         <item quantity="other">トレント%1$d件をシード中</item>
@@ -394,13 +394,13 @@
         <item quantity="other">%1$d件をダウンロード中 · %2$s</item>
     </plurals>
     <plurals name="maglev_notice_tile_seeding">
-        <item quantity="other">シード中 %1$d件</item>
+        <item quantity="other">シード中%1$d件</item>
     </plurals>
     <string name="maglev_notice_tile_streaming">ストリーミング再生中</string>
     <string name="maglev_notice_tile_looking">情報を探しています</string>
     <string name="maglev_notice_tile_checking">ファイルを確認中</string>
     <plurals name="maglev_notice_tile_not_started">
-        <item quantity="other">未開始 %1$d件</item>
+        <item quantity="other">未開始%1$d件</item>
     </plurals>
     <string name="maglev_notice_tile_low_battery">バッテリー残量が少ない</string>
     <string name="maglev_notice_tile_needs_access">すべてのファイルへのアクセスが必要です</string>
@@ -443,10 +443,10 @@
     <string name="maglev_boost_size_gb">%1$d GB</string>
     <string name="maglev_boost_size_gb_decimal">%1$d.%2$d GB</string>
     <string name="maglev_boost_size_mb">%1$d MB</string>
-    <string name="maglev_boost_usage_day">ブーストモード · 今日 %1$s</string>
-    <string name="maglev_boost_usage_day_with_limit">ブーストモード · 今日 %2$sのうち%1$s</string>
-    <string name="maglev_boost_usage_month">ブーストモード · 今月 %1$s</string>
-    <string name="maglev_boost_usage_month_with_limit">ブーストモード · 今月 %2$sのうち%1$s</string>
+    <string name="maglev_boost_usage_day">ブーストモード · 今日%1$s</string>
+    <string name="maglev_boost_usage_day_with_limit">ブーストモード · 今日%2$sのうち%1$s</string>
+    <string name="maglev_boost_usage_month">ブーストモード · 今月%1$s</string>
+    <string name="maglev_boost_usage_month_with_limit">ブーストモード · 今月%2$sのうち%1$s</string>
     <string name="maglev_boost_vpn">ブーストモードはオフ · VPNがオン</string>
     <string name="maglev_boost_waiting_for_mobile">ブーストモード · モバイルデータを待っています</string>
     <string name="maglev_debrid_alert_account_unknown">このリクエストがどの%1$sアカウントで送られたか、Maglevには判断できません</string>
@@ -512,10 +512,10 @@
     <string name="maglev_share_card_size_and_files">%1$s · %2$s</string>
     <string name="maglev_share_card_size_and_source">%1$s · %2$s</string>
     <string name="maglev_share_picker_unavailable_accessibility">%1$s。この動画は利用できません。</string>
-    <string name="maglev_share_video_download_size">ダウンロードサイズ %1$s</string>
+    <string name="maglev_share_video_download_size">ダウンロードサイズ%1$s</string>
     <string name="maglev_share_video_height">%1$dpの動画</string>
-    <string name="maglev_share_video_height_and_sound">%1$dpの動画、音声 %2$s</string>
-    <string name="maglev_share_video_sound">動画、音声 %1$s</string>
+    <string name="maglev_share_video_height_and_sound">%1$dpの動画、音声%2$s</string>
+    <string name="maglev_share_video_sound">動画、音声%1$s</string>
     <string name="maglev_share_video_type">動画</string>
     <string name="maglev_update_available">Maglev %1$sが利用できます</string>
     <string name="maglev_update_channel">アップデート</string>
@@ -665,7 +665,7 @@
     <string name="maglev_video_language_zh_hans">中国語（簡体字）</string>
     <string name="maglev_video_language_zh_hant">中国語（繁体字）</string>
     <string name="maglev_video_option_audio">音声のみ</string>
-    <string name="maglev_video_option_download_size">%1$s · ダウンロードサイズ %2$s</string>
+    <string name="maglev_video_option_download_size">%1$s · ダウンロードサイズ%2$s</string>
     <string name="maglev_video_option_size">%1$s · %2$s</string>
     <string name="maglev_video_option_size_unknown">%1$s · —</string>
     <string name="maglev_video_option_video">動画</string>
@@ -677,5 +677,5 @@
     <string name="maglev_video_size_kb">%1$s KB</string>
     <string name="maglev_video_size_mb">%1$s MB</string>
     <string name="maglev_video_size_tb">%1$s TB</string>
-    <string name="maglev_video_sound_track">トラック %1$d</string>
+    <string name="maglev_video_sound_track">トラック%1$d</string>
 </resources>

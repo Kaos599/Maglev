@@ -75,12 +75,12 @@ async function checkLiveSensitiveKeys() {
     'clear saved folders': ['savedFolders.clearTitle', 'savedFolders.caption', 'savedFolders.keep'],
     'clear finished transfers': ['transfers.transferList.clearBody', 'transfers.transferList.clear'],
     'delete tab group': ['browserTabsMessages.groups.confirmDelete.named', 'browserTabs.groups.deleteDetail',
-      'browserTabs.switcher.cancel'],
-    'delete watch': ['watch.deleteBody', 'watch.deleteTitle', 'settingsB.actions.cancel'],
+      'decision.cancel.tabGroup'],
+    'delete watch': ['watch.deleteBody', 'watch.deleteTitle', 'decision.cancel.watch'],
     'transfer deletion': ['download.fileGone', 'download.fileMayStay', 'download.partMayStay', 'debridDetail.copyStays',
       'debridDetail.premiumizeRemoveNote', 'debridDetail.premiumizeCheckNote', 'debridDetail.removeAlso', 'debridDetail.removeStays'],
     'torrent file removal': ['banners.detail.removeFailed.title'],
-    'delete saved password': ['passwords.noName'],
+    'saved passwords': ['passwords.noName'],
     'clear browsing data': ['passwords.cancel', 'notices.browser.historyCleared', 'notices.browser.dataCleared',
       'notices.browser.historyClearFailed', 'notices.browser.dataClearFailed'],
     'onboarding permissions': ['reminders.title'],
@@ -321,7 +321,7 @@ async function runTranslationBatchTests() {
   shared.ui.passwords = { cancel: 'Review A', entry: { delete: 'Review B' } };
   shared.review.ui['passwords.cancel'] = { source: 'Cancel', target: 'Review A' };
   shared.review.ui['passwords.entry.delete'] = { source: 'Delete', target: 'Review B' };
-  await assert.rejects(() => verify(shared), /Incomplete import and export passwords group.*passwords.export.action/i);
+  await assert.rejects(() => verify(shared), /Incomplete saved passwords group.*passwords.export.action/i);
   shared.ui.passwords.export = { action: 'Review C' };
   shared.review.ui['passwords.export.action'] = { source: 'Export', target: 'Review C' };
   await verify(shared);

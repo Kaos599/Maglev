@@ -1,6 +1,4 @@
-import { draftCatalogs } from './draftCatalogs.ts';
-
-/** Dotted message IDs, including i18next v4 plural suffixes, after review and source matching. */
+/** Dotted message IDs, including i18next v4 plural suffixes. */
 export type FlatCatalog = Readonly<Record<string, string>>;
 
 /** Ignore empty translations, including strings made entirely of invisible formatting marks. */
@@ -31,37 +29,41 @@ export function flattenCatalog(tree: unknown): FlatCatalog {
 
 declare const require: (id: string) => unknown;
 
-/** Node's copy exporter has no Metro loader. An unreadable list also keeps English. */
-function readReviewedLanguages(): readonly string[] {
+/**
+ * Languages besides English. Offered ones can be picked and show as Experimental. Native speakers approved every message
+ * of an approved one, so it also follows the phone. Node's copy exporter has no Metro loader, and an unreadable list
+ * keeps English.
+ */
+function readLanguages(list: 'offered' | 'approved'): readonly string[] {
   try {
-    const tags = require('../../reviewed/languages.json');
+    const tags = (require('../../release-languages/languages.json') as Record<string, unknown> | null)?.[list];
     return Array.isArray(tags) && tags.every((tag) => typeof tag === 'string') ? tags : [];
   } catch {
     return [];
   }
 }
 
-export const reviewedLanguages = readReviewedLanguages();
+export const offeredLanguages = readLanguages('offered');
+export const approvedLanguages = readLanguages('approved').filter((tag) => offeredLanguages.includes(tag));
 
 /** Each require runs only for its own language, so a start in English never reads a catalog. */
 const CATALOGS: Record<string, () => unknown> = {
-  es: () => require('../../reviewed/locales/es.json'),
-  ko: () => require('../../reviewed/locales/ko.json'),
-  'zh-Hans': () => require('../../reviewed/locales/zh-Hans.json'),
-  'zh-Hant': () => require('../../reviewed/locales/zh-Hant.json'),
-  ja: () => require('../../reviewed/locales/ja.json'),
+  es: () => require('../../release-languages/locales/es.json'),
+  ko: () => require('../../release-languages/locales/ko.json'),
+  'zh-Hans': () => require('../../release-languages/locales/zh-Hans.json'),
+  'zh-Hant': () => require('../../release-languages/locales/zh-Hant.json'),
+  ja: () => require('../../release-languages/locales/ja.json'),
 };
 
 let loaded: { locale: string; catalog: FlatCatalog | null } | undefined;
 
 /** The bundled translation. English already lives in the copy trees, and stands in for a catalog that can't be read. */
 export function catalogFor(locale: string): FlatCatalog | null {
-  const loaders = reviewedLanguages.includes(locale) ? CATALOGS : draftCatalogs;
-  if (!Object.prototype.hasOwnProperty.call(loaders, locale)) return null;
+  if (!offeredLanguages.includes(locale) || !Object.prototype.hasOwnProperty.call(CATALOGS, locale)) return null;
   if (loaded?.locale !== locale) {
     let catalog: FlatCatalog | null = null;
     try {
-      catalog = flattenCatalog(loaders[locale]());
+      catalog = flattenCatalog(CATALOGS[locale]());
     } catch {
       // Node has no Metro require, and a damaged catalog must not stop the app.
     }

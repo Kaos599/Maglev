@@ -31,18 +31,17 @@ if (usingTestCatalog) {
     "settingsIndex.lead.appearance-language": "idioma experimental",
   };
   const catalogUrl = pathToFileURL(path.join(root, "utils/i18n/catalogs.ts")).href;
-  const draftsUrl = pathToFileURL(path.join(root, "utils/i18n/draftCatalogs.ts")).href;
   registerHooks({
     load(url, context, nextLoad) {
-      // Exercise translated search against the PR picker with every draft available.
-      if (url === draftsUrl) return nextLoad(url.replace("draftCatalogs.ts", "draftCatalogs.pr.ts"), context);
       if (url !== catalogUrl) return nextLoad(url, context);
       const source = read("utils/i18n/catalogs.ts");
       assert.ok(source.includes("return null;"), "update the in-memory catalog fixture when the resolver changes");
+      const offered = JSON.stringify(JSON.parse(read("release-languages/languages.json")).offered);
       return {
         format: "module-typescript",
         shortCircuit: true,
-        source: source.replace("return null;", `return ${JSON.stringify(fixture)};`),
+        // Node has no Metro require, so give the picker the languages a build offers.
+        source: source.replace("return null;", `return ${JSON.stringify(fixture)};`).replace("readLanguages('offered')", offered),
       };
     },
   });

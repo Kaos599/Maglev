@@ -1,15 +1,13 @@
 import { APP_LANGUAGES } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 import type { AppLanguage } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 import { settingsStore } from '../../modules/maglev-engine/src/MaglevSettingsStore.ts';
-import { reviewedLanguages } from './catalogs.ts';
-import { draftCatalogs } from './draftCatalogs.ts';
+import { approvedLanguages, offeredLanguages } from './catalogs.ts';
 import { languagePlaces, tellAndroid } from './nativeLanguage.ts';
 import type { NativeLanguagePlaces } from './nativeLanguage.ts';
 
-/** The phone may choose only reviewed languages. Drafts require an explicit pick. */
-export const CATALOG_LOCALES: readonly string[] = APP_LANGUAGES.filter((tag) => tag === 'en' || reviewedLanguages.includes(tag));
-export const selectableLanguages: readonly string[] = APP_LANGUAGES.filter((tag) =>
-  CATALOG_LOCALES.includes(tag) || Object.prototype.hasOwnProperty.call(draftCatalogs, tag));
+/** The phone may choose only approved languages. An Experimental one needs an explicit pick, here or in Android's settings. */
+export const CATALOG_LOCALES: readonly string[] = APP_LANGUAGES.filter((tag) => tag === 'en' || approvedLanguages.includes(tag));
+export const selectableLanguages: readonly string[] = APP_LANGUAGES.filter((tag) => tag === 'en' || offeredLanguages.includes(tag));
 
 /** Ignore device extensions such as calendar preferences when choosing a catalog. */
 export function normaliseLocaleTag(tag: unknown): string {

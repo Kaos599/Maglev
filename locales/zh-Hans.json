@@ -458,7 +458,7 @@
       }
     },
     "reloadNote": "页面会以新语言重新加载，下载会继续。无痕浏览期间，语言会在下次启动 Maglev 时更改。",
-    "experimentalNote": "实验性语言是 AI 翻译，母语使用者仍在检查。部分用词可能有误。"
+    "experimentalNote": "实验性语言是尚未经母语使用者批准的 AI 翻译。部分用词可能有误。有关删除、隐私、付款和账号的问题仍显示英文。"
   },
   "audio": {
     "qualityLabel": "音质",
@@ -516,7 +516,7 @@
     "selectStandard": "选择标准项",
     "historyNote": "包含你访问过的网站。任何拿到文件的人都能读取。",
     "fileAccess": "此备份未加密。任何拿到文件的人都能读取你包含的内容。",
-    "encryptedFileAccess": "此备份已加密。只有此 Maglev 副本可以恢复它。",
+    "encryptedFileAccess": "此备份已加密。只有当前安装的这个 Maglev 可以恢复它。",
     "chooseFolder": "选择用于保存上述选择的文件夹（不包括浏览历史记录）。",
     "renewFolder": "选择文件夹或续期访问权限。每小时备份内容保持不变。",
     "reviewHourly": "检查选择",
@@ -555,7 +555,7 @@
       "torrents": "种子",
       "downloads": "下载"
     },
-    "scheduleNote": "这会替换此手机上的备份计划。",
+    "scheduleNote": "这会替换此手机上的计划。",
     "feedRulesNote": "新订阅源规则默认关闭。请在订阅源中开启。",
     "torrentsNote": "种子和下载会以暂停状态添加。文件不包含在备份中。Maglev 会优先检查已保存的文件夹。缺失的文件夹和默认位置的临时副本会使用此手机的默认文件夹。",
     "settingsConfirm": {
@@ -1868,7 +1868,7 @@
       "failed_other": "失败 {{count}} 项",
       "canceled_other": "已取消 {{count}} 项",
       "done": "完成",
-      "doneIn": "用时 {{took}} 完成",
+      "doneIn": "完成，用时：{{took}}",
       "underOneSecond": "不到 1 秒",
       "today": "今天 {{time}}",
       "yesterday": "昨天 {{time}}",
@@ -3610,7 +3610,7 @@
       "privateSubtitle": "不保留历史记录或标签页。离开时清除 Cookie。网站存储和第三方 Cookie 可能仍会保留。",
       "privateIndicator": "无痕浏览已开启",
       "keepSiteChoices": "保留无痕标签页中的弹窗和广告选项",
-      "keepSiteChoicesSubtitle": "关闭：离开无痕浏览后，允许或拦截的网站会恢复默认状态。",
+      "keepSiteChoicesSubtitle": "关闭：你在无痕标签页中允许或拦截的网站，会在离开无痕浏览后恢复默认状态。",
       "save": "保存历史记录",
       "saveSubtitle": "保留你在此手机上打开的网页。",
       "savePrivateNote": "无痕浏览开启时不会保存任何内容。",
@@ -3948,7 +3948,7 @@
       "perMonth": "每月",
       "monthStartTitle": "每月起始日",
       "monthStartSheetTitle": "每月起始日",
-      "monthStartSheetBody": "套餐续费日（1 到 31 日）。",
+      "monthStartSheetBody": "套餐续费日（1到31日）。",
       "monthStartInvalid": "请输入 1 到 31 之间的整数。",
       "chargingTitle": "仅在充电时",
       "chargingSubtitle": "手机未充电时，加速模式会暂停。",
@@ -6977,7 +6977,7 @@
     },
     "year": {
       "title": "年度回顾",
-      "teaserSub": "卡片会保留到 1 月 31 日。",
+      "teaserSub": "卡片会保留到1月31日。",
       "shareTicket": "分享卡片",
       "shareLabel": "分享年度回顾卡",
       "nothing": "还没有可放入卡片的内容",
@@ -7162,11 +7162,11 @@
       }
     },
     "year": {
-      "teaser": "你的 {{y}} 年度回顾卡将于 12 月 1 日推出",
-      "here": "你的 {{y}} 年度回顾卡会保留到 1 月 31 日。选择卡片内容后即可分享。",
+      "teaser": "你的 {{y}} 年度回顾卡将于12月1日推出",
+      "here": "你的 {{y}} 年度回顾卡会保留到1月31日。选择卡片内容后即可分享。",
       "sheetTitle": "你的 {{y}} 年度回顾卡",
       "downloadsUnit_other": "{{count}} 次下载",
-      "kicker": "我在 Maglev 的 {{y}} 年",
+      "kicker": "我在 Maglev 的 {{y}}年",
       "story": {
         "withCount": {
           "afterDark_other": "{{count}} 次下载，大多在深夜。",
@@ -8102,8 +8102,8 @@
   "transfers": {
     "deletion": {
       "one_other": "{{count}} 个传输任务",
-      "titleDelete": "删除{{noun}}及其文件？",
-      "titleRemove": "移除{{noun}}？",
+      "titleDelete": "删除 {{noun}}及其文件？",
+      "titleRemove": "移除 {{noun}}？",
       "nothingDownloaded": "没有下载任何内容，因此没有文件可删除。",
       "keepOrDelete": "已下载的文件可以保留在设备上，也可以一并删除。",
       "permanentSized": "这会从设备中永久删除最多 {{size}} 的内容。",
@@ -8556,8 +8556,8 @@
     },
     "amount": {
       "of": "{{part}} / {{total}}",
-      "units": "{{count}} {{noun}}",
-      "unitsOf": "{{count}} / {{total}} {{noun}}"
+      "units": "{{count}} 个{{noun}}",
+      "unitsOf": "{{count}}/{{total}} 个{{noun}}"
     },
     "torrentStats": {
       "download": "下载",
@@ -8588,10 +8588,10 @@
       "invalid": "请输入 0.1 到 1000 之间的数字。"
     },
     "boost": {
-      "ordinalFirst": "{{day}} 日",
-      "ordinalSecond": "{{day}} 日",
-      "ordinalThird": "{{day}} 日",
-      "ordinalOther": "{{day}} 日",
+      "ordinalFirst": "{{day}}日",
+      "ordinalSecond": "{{day}}日",
+      "ordinalThird": "{{day}}日",
+      "ordinalOther": "{{day}}日",
       "usedToday": "{{network}} · 今日已用 {{used}}",
       "usedThisMonth": "{{network}} · 本月已用 {{used}}",
       "limitToday": "{{network}} · 今日已用 {{used}} / {{limit}}",
@@ -9408,5 +9408,23 @@
     "retry": "重试",
     "edit": "编辑地址",
     "saveFailed": "无法保存你的跟踪器。请检查可用存储空间后重试。"
+  },
+  "decision": {
+    "cancel": {
+      "assistantChange": "取消",
+      "assistantChat": "取消",
+      "clearFinished": "取消",
+      "clearSite": "取消",
+      "duplicate": "取消",
+      "existingFiles": "取消",
+      "feed": "取消",
+      "robotChecks": "取消",
+      "rule": "取消",
+      "sourceList": "取消",
+      "tabGroup": "取消",
+      "tracker": "取消",
+      "watch": "取消",
+      "webSource": "取消"
+    }
   }
 }

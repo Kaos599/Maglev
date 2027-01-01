@@ -16,9 +16,8 @@ def safeExtGet(prop, fallback) {
 def stagedRes = file('build/generated/maglevRes')
 def prepareLanguages = tasks.register('prepareMaglevLanguages', Exec) {
     inputs.dir file('src/main/res')
-    inputs.dir file('../../../reviewed/android')
-    inputs.files file('../../../reviewed/languages.json'), file('../../../scripts/prepare-language-resources.js'), file('../../../plugins/withPrBuild.js')
-    inputs.property 'appVariant', providers.environmentVariable('MAGLEV_APP_VARIANT').orElse('')
+    inputs.dir file('../../../release-languages/android')
+    inputs.files file('../../../release-languages/languages.json'), file('../../../scripts/prepare-language-resources.js')
     outputs.dir stagedRes
     commandLine 'node', file('../../../scripts/prepare-language-resources.js')
 }
