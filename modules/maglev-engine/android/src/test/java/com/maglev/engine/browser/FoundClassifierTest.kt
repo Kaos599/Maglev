@@ -73,6 +73,37 @@ class FoundClassifierTest {
         assertNull(net("https://cdn.example.com/stream/12345", accept = "*/*", range = true))
     }
 
+    @Test fun aQueryThatNamesThePlaylistIsEnoughWithoutAnEnding() {
+        for (u in listOf(
+            "https://cdn.test/get/77?format=m3u8", "https://cdn.test/get/77?id=3&Format=M3U8&sig=a%2Fb", "https://cdn.test/x.php?type=m3u8",
+            "https://cdn.test/get?mime=application%2Fx-mpegURL", "https://cdn.test/v1/manifest?type=hls", "https://cdn.test/v1/playlist/?protocol=hls",
+        )) assertEquals(u, "hls", net(u, accept = "*/*")?.stream)
+        for (u in listOf("https://cdn.test/get/77?format=mpd", "https://cdn.test/master?type=dash", "https://cdn.test/get?mime=application/dash+xml")) {
+            val c = net(u)!!
+            assertEquals(u, "dash", c.stream)
+            assertEquals(u, "mpd", c.ext)
+            assertTrue(u, FoundClassifier.namedByQuery(u, c))
+        }
+        assertEquals("hls", page("https://cdn.test/get/77?format=m3u8", "video")?.stream)
+        assertNull("a link only counts by its ending", page("https://cdn.test/get/77?format=m3u8"))
+        val named = "https://cdn.test/a.m3u8?format=mpd"
+        assertEquals("the ending comes first", "hls", net(named)?.stream)
+        assertFalse(FoundClassifier.namedByQuery(named, net(named)!!))
+    }
+
+    @Test fun aQueryThatOnlyMentionsAPlaylistIsNone() {
+        for (u in listOf(
+            "https://site.test/collect?type=m3u8", "https://stats.site.test/b?format=m3u8", "https://site.test/v1/events/stream?type=hls",
+            "https://site.test/b?type=hls", "https://site.test/api/play?type=hls", "https://site.test/player.js?format=m3u8",
+            "https://cdn.test/stream/segment/4?type=dash", "https://cdn.test/stream/key?format=hls", "https://site.test/x?format=m3u8&page=https%3A%2F%2Fsite.test%2Fa",
+            "https://site.test/x?format=m3u8&type=dash", "https://site.test/x?format=notm3u8", "https://site.test/x?name=m3u8", "https://site.test/x?m3u8",
+            "https://site.test/cover.jpg?format=m3u8",
+        )) assertNull(u, net(u, accept = "*/*"))
+        val list = "https://cdn.test/get/77?format=m3u8"
+        for (a in listOf("text/html,application/xhtml+xml", "image/avif,image/webp,*/*", "text/css,*/*;q=0.1", "application/json")) assertNull(a, net(list, accept = a))
+        assertEquals("hls", net(list, accept = "application/json, text/plain, */*")?.stream)
+    }
+
     @Test fun networkSkipsBlobDataAndOtherSchemes() {
         assertNull(net("blob:https://example.com/3f2a"))
         assertNull(net("data:video/mp4;base64,AAAA"))

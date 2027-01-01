@@ -4335,16 +4335,17 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (!mainFrame && !loadFailed && listed && MediaHosts.isMedia(url, hasRange, c?.kind)) {
             MediaHosts.note(curUrl, url, others = siteCookies.lets(curUrl), session = session)
         }
-        if (c == null) {
+        val guessed = c != null && FoundClassifier.namedByQuery(url, c)
+        if (c == null || guessed) {
             // Kept for StreamSniff: a playlist behind a fake extension looks like this until its response type is known.
             // Images, styles and documents are never playlists, so they don't push the player's requests out.
             val a = accept?.trim()?.lowercase().orEmpty()
             if (!a.startsWith("image/") && !a.startsWith("text/css") && !a.startsWith("text/html")) {
                 recentHeaders.put(url, referer, ua, hasRange, asked, FoundClassifier.asksForAll(range), byGet = method == "GET")
             }
-            return
+            if (c == null) return
         }
-        if (c.stream == "hls") hlsSeen = true
+        if (c.stream == "hls" && !guessed) hlsSeen = true
         // The page sent something to get this playlist. Asking again without that gives another answer, so it is no download.
         if (c.stream != null && !method.equals("GET", ignoreCase = true)) return
         // Capture the request's own Referer (e.g. an embedded iframe player) and UA without touching webView.settings off-main-thread.

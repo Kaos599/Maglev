@@ -255,8 +255,67 @@ object FoundClassifier {
             if (a.startsWith("video/")) return Classified("video", ext, null, false)
             if (a.startsWith("audio/")) return Classified("audio", ext, null, false)
         }
-        return null
+        return if (playlistAccept(accept)) classifyQuery(url) else null
     }
+
+    /** A page, a picture or a style is no playlist, and a request for JSON alone gets an answer that only talks about one. */
+    private fun playlistAccept(accept: String?): Boolean {
+        val a = accept?.trim()?.lowercase() ?: return true
+        if (a.startsWith("text/html") || a.startsWith("image/") || a.startsWith("text/css")) return false
+        return !a.startsWith("application/json") || a.contains("*/*")
+    }
+
+    private val formatNames = setOf("format", "fmt", "type", "ext", "extension", "output", "container", "protocol", "manifest", "playlist", "mime")
+    private val countingWords = setOf(
+        "analytics", "telemetry", "metrics", "metric", "beacon", "beacons", "pixel", "collect", "collector", "tracking", "tracker", "track",
+        "log", "logs", "logger", "logging", "event", "events", "ping", "stat", "stats", "report", "reports", "impression", "impressions",
+    )
+    private val listWords = setOf("playlist", "manifest", "master", "stream", "hls", "dash")
+    private val pieceWords = setOf(
+        "seg", "segment", "segments", "frag", "fragment", "fragments", "chunk", "chunks", "init", "key", "keys", "license", "licence",
+        "thumb", "thumbs", "thumbnail", "thumbnails", "poster", "sprite", "subtitle", "subtitles", "caption", "captions", "config",
+    )
+    private val scriptEndings = setOf("js", "mjs", "css", "html", "htm", "map", "wasm", "woff", "woff2", "ttf", "key", "bin", "m4s")
+
+    private fun words(s: String): List<String> = s.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+
+    /**
+     * A playlist whose path has no ending and whose query says what it is, like `format=m3u8` or `type=dash`. The whole
+     * value must name a playlist. "hls" and "dash" are also what a player tells its statistics, so those two count only
+     * when the last part of the path speaks of a playlist or a stream. An address that counts views, or that
+     * carries another address along, never does.
+     */
+    private fun classifyQuery(url: String): Classified? {
+        val m = urlRe.matchEntire(url.trim()) ?: return null
+        val query = url.trim().substringBefore('#').substringAfter('?', "")
+        if (query.isEmpty() || query.length > 4096) return null
+        val ext = extensionOf(url)
+        if (ext in scriptEndings || byExtension(ext) != null) return null
+        var stream: String? = null
+        var sure = false
+        for (part in query.split('&')) {
+            val value = percentDecode(part.substringAfter('=', "")).orEmpty().trim().lowercase()
+            if ("://" in value) return null
+            if (percentDecode(part.substringBefore('=')).orEmpty().lowercase() !in formatNames) continue
+            val kind = when (value) {
+                "m3u8", "hls", in hlsMimes -> "hls"
+                "mpd", "dash", "application/dash+xml" -> "dash"
+                else -> continue
+            }
+            // Two that disagree say nothing.
+            if (stream != null && stream != kind) return null
+            stream = kind
+            if (value != "hls" && value != "dash") sure = true
+        }
+        if (stream == null) return null
+        val path = words(m.groupValues[3])
+        if (path.any { it in countingWords } || words(m.groupValues[2].substringBefore('.')).any { it in countingWords }) return null
+        if (!sure && (path.any { it in pieceWords } || words(pathOf(url).trimEnd('/').substringAfterLast('/')).none { it in listWords })) return null
+        return Classified("video", if (stream == "hls") "m3u8" else "mpd", stream, false)
+    }
+
+    /** Whether only the query of [url] says that it is the stream [c]: a guess, and no proof that the page plays HLS. */
+    fun namedByQuery(url: String, c: Classified): Boolean = c.stream != null && extensionOf(url) != c.ext
 
     /**
      * Whether a request's [range] asks for a whole file, the way a video or audio element does. A script that fetches a
@@ -326,6 +385,7 @@ object FoundClassifier {
         val ext = extensionOf(url)
         val c = byExtension(ext)
         if (c != null) return c
+        if (hint == "video" || hint == "audio") classifyQuery(url)?.let { return it }
         return if (hint == "video" || hint == "audio" || hint == "image") Classified(hint, ext, null, false) else null
     }
 

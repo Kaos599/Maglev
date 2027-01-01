@@ -112,6 +112,10 @@ second time, and a refused one is left out. The app saw no headers for it, so it
 Not covered, by choice: a playlist with a disguised ending that a web worker fetched. No list the page keeps names it, and
 the app can't tell such a request from the page's own. Asking for it again could use up a link or upset a chat session.
 
+An address with no ending can say in its query what it is (`format=m3u8`). `classifyQuery` in FoundClassifier takes only a
+whole value of a few known names, and leaves out statistics, scripts, pieces and addresses that carry another one.
+FoundClassifierTest has the examples.
+
 ## Playlists written out in the page
 
 A page can carry a whole playlist as text, in one of its own scripts or in a `data:` address, plain or in base64. No
