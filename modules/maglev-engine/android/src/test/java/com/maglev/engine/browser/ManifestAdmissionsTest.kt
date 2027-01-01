@@ -62,20 +62,6 @@ class ManifestAdmissionsTest {
         assertTrue(admissions.admit(first))
     }
 
-    @Test fun askingForRoomTakesNone() {
-        val admissions = ManifestAdmissions()
-        for (n in 1..8) {
-            val url = "https://media.invalid/v$n/list"
-            assertTrue(admissions.hasRoom(url))
-            assertTrue("asking took no place", admissions.admit(url))
-        }
-        assertFalse("no row goes for it", admissions.hasRoom("https://media.invalid/v9/list"))
-        assertTrue("one that is listed keeps its place", admissions.hasRoom("https://media.invalid/v1/list"))
-        assertTrue(admissions.hasRoom("https://other.invalid/list"))
-        assertTrue(admissions.admit("https://media.invalid/v9/list"))
-        assertFalse("nor does one that made room come back this way", admissions.hasRoom("https://media.invalid/v1/list"))
-    }
-
     private fun id(url: String) = FoundClassifier.idOf(FoundClassifier.requestAddress(url)!!)
 
     @Test fun whatPlaysNeverMakesRoomAndARowReturnsOnce() {

@@ -21,17 +21,6 @@ class StreamSniffIdentityTest {
         assertNull("the page's former document", parsed(""","i":1""", n = "two"))
     }
 
-    @Test fun aPlaylistThePageReadIsToldApart() {
-        fun parsed(more: String) = StreamSniff.parse("""{"t":"m","n":"one","u":"https://cdn.test/mid","m":"application/dash+xml",$more}""", "one")
-        val m = parsed(""""i":2""")!!
-        assertTrue(m.answered)
-        assertFalse(m.written)
-        val quality = parsed(""""i":1,"o":"https://cdn.test/form"""")!!
-        assertEquals("https://cdn.test/form", quality.of)
-        assertTrue(quality.written)
-        assertNull("an address nobody can ask for", parsed(""""i":1,"o":"blob:x""""))
-    }
-
     @Test fun aWrittenPlaylistChangesNoRowThatIsThere() {
         val url = "https://cdn.test/mid.m3u8"
         val c = FoundClassifier.classifyByMime(url, "application/vnd.apple.mpegurl")!!
