@@ -67,23 +67,32 @@ test('rejects more than 20,000 files', t => {
 
 test('stable assets get a bounded browser lifetime, pages and signed files revalidate', t => {
   const f = fixture(t);
-  stage(f.src, f.dest, f.key, 'production');
+  stage(f.src, f.dest, f.key, 'preview');
   const headers = readFileSync(join(f.dest, '_headers'), 'utf8');
   assert.match(headers, /\/maglev\/assets\/\*\n  Cache-Control: public, max-age=3600/);
-  assert.doesNotMatch(headers, /noindex|immutable|\/maglev\/lists|\/maglev\/\*/);
+  assert.doesNotMatch(headers, /immutable|\/maglev\/lists/);
   assert.throws(() => stage(f.src, join(f.root, 'typo'), f.key, 'prod'), /target/);
 });
 
-test('production passes F-Droid and unrelated requests to the existing origin only', async () => {
-  const { useOrigin } = await import('./fallback.mjs');
-  for (const path of ['/maglevx', '/maglev/fdroid', '/maglev/fdroid/repo/index.jar', '/']) assert(useOrigin(path));
-  for (const path of ['/maglev', '/maglev/', '/maglev/docs/missing', '/maglev/fdroid-other']) assert(!useOrigin(path));
+test('rejects production staging and asset routing files', t => {
+  const f = fixture(t);
+  assert.throws(() => stage(f.src, f.dest, f.key, 'production'), /preview/);
+  writeFileSync(join(f.src, '_redirects'), '/maglev /other 301');
+  assert.throws(() => stage(f.src, f.dest, f.key), /_redirects/);
+  assert.equal(existsSync(f.dest), false);
 });
 
-test('Pages deploys only a verified preview before any production upload', () => {
+test('Pages only publishes a verified preview, never a route or production upload', () => {
+  const config = JSON.parse(readFileSync(new URL('wrangler.jsonc', import.meta.url), 'utf8'));
+  assert.equal(config.name, 'maglev-static-preview');
+  assert.equal(config.assets.base_path, '/maglev');
+  assert.equal(config.assets.html_handling, 'drop-trailing-slash');
+  assert.equal(config.preview_urls, false);
+  for (const field of ['route', 'routes', 'main']) assert.ok(!(field in config));
   const workflow = readFileSync(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8');
   const deploy = workflow.slice(workflow.indexOf('      - name: Stage Cloudflare preview'));
   assert.match(deploy, /github.ref == 'refs\/heads\/main'/);
   assert.match(deploy, /steps.links.outcome == 'success'/);
-  assert.match(deploy, /stage.mjs _site preview[\s\S]*deploy --config cloudflare\/wrangler.jsonc[\s\S]*verify.mjs[\s\S]*MAGLEV_CLOUDFLARE_PRODUCTION == 'true'[\s\S]*stage.mjs _site production[\s\S]*deploy --config cloudflare\/production.jsonc/);
+  assert.match(deploy, /stage.mjs _site preview[\s\S]*deploy --config cloudflare\/wrangler.jsonc[\s\S]*verify.mjs/);
+  assert.doesNotMatch(deploy, /production/i);
 });

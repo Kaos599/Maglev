@@ -1,29 +1,40 @@
-# Maglev static delivery
+# Maglev Cloudflare preview
 
-The Pages workflow publishes GitHub Pages first. Cloudflare receives a copy of the same public site, including the generated docs and signed lists. F-Droid stays on the existing origin. APK links still point to GitHub releases.
+GitHub Pages publishes the website, generated docs, signed source lists and F-Droid repository. Vercel serves the public site at https://harshdayal.dev/maglev. This workflow can also copy the website, docs and signed lists to a **preview** Worker after Pages succeeds. It cannot promote a deployment, attach a route or change the public domain.
 
-## Enable the preview
+An [external rewrite](https://vercel.com/docs/routing/rewrites) would still send requests through Vercel. A Cloudflare cache hit behind that rewrite does not remove a [Vercel CDN Request](https://vercel.com/docs/manage-cdn-usage#cdn-requests). Compare request counts separately from latency and transferred bytes.
 
-Use a dedicated [deployment token](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/) scoped to Workers Scripts Edit on the deployment account. DNS editing is unnecessary. Set the Actions secret `CLOUDFLARE_API_TOKEN` and variable `CLOUDFLARE_ACCOUNT_ID`. Set `MAGLEV_CLOUDFLARE_PREVIEW` to the preview origin (https://maglev-static-preview.<subdomain>.workers.dev) last. Leave `MAGLEV_CLOUDFLARE_PRODUCTION` unset. Run Pages from main.
+## Configure optional updates from main
 
-The preview is public. Only the preview adds noindex. The verifier checks file hashes, browser caching, missing routes and the signed files against the staged build. It tolerates cold cache misses. Cloudflare [serves matching files first](https://developers.cloudflare.com/workers/static-assets/routing/worker-script/). Its [default headers](https://developers.cloudflare.com/workers/static-assets/headers/) revalidate HTML and signed data. Stable asset names and icons may be reused for one hour.
+Use a dedicated [deployment token](https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/) scoped to Workers Scripts Edit on the deployment account. Set the Actions secret `CLOUDFLARE_API_TOKEN` and variable `CLOUDFLARE_ACCOUNT_ID`. Set `MAGLEV_CLOUDFLARE_PREVIEW` to the preview origin (`https://maglev-static-preview.<subdomain>.workers.dev`) last. Leave it unset to skip the preview. No DNS or mail access is required.
 
-## Local checks
+Only the main branch can publish this preview from Pages. Failed docs, unresolved help links or a missing or invalid signed list prevent the preview update. A preview failure leaves the completed Pages deployment in place. Before retrying an older build, check the signed list serial against the newest published serial.
 
-Use Node 24. Supply the complete public directory from one successful Pages build. Stage into a clean checkout. The scripts refuse to overwrite existing output.
+## Verify one artifact
+
+Use Node 24 and the complete public directory from a single successful GitHub Pages build. Keep the manifest and optional newline-delimited JSON report outside the asset directory. Use a clean checkout and a new report path each time.
 
 ```sh
-node --test cloudflare/stage.test.mjs
-node cloudflare/stage.mjs /path/to/_site preview > preview.json
-node cloudflare/verify.mjs https://maglev-static-preview.example.workers.dev preview.json
-node cloudflare/stage.mjs /path/to/_site production > production.json
-npx wrangler@4.177.0 deploy --config cloudflare/production.jsonc --dry-run
+node --test cloudflare/*.test.mjs
+node cloudflare/stage.mjs /path/to/_site preview > /tmp/preview.json
+npx wrangler@4.177.0 deploy --config cloudflare/wrangler.jsonc --dry-run
 ```
 
-Use the actual preview host after publishing. Keep manifests outside the asset directories.
+After that same artifact is published to the preview, replace the example hostname.
 
-## Production
+```sh
+node cloudflare/verify.mjs https://maglev-static-preview.example.workers.dev /tmp/preview.json /tmp/checks.ndjson
+```
 
-The production Worker has no public workers.dev address. DNS and routes are managed separately. After approval set `MAGLEV_CLOUDFLARE_PRODUCTION` to `true` and run Pages. Only a verified preview can promote the same build. Verify DNS, email forwarding, TLS and the portfolio before attaching the [route](https://developers.cloudflare.com/workers/configuration/routing/routes/) `harshdayal.dev/maglev*` to maglev-static. The wildcard includes query strings. The fallback sends sibling paths and F-Droid requests to the existing origin. Check the home page with a query, localized docs, a missing page, a sibling path, APK downloads, F-Droid range responses and the signed pair on installed clients.
+The verifier checks each file's decoded response bytes, including error documents. It checks query strings, relative redirects, real 404 responses and the absence of F-Droid files. The [asset mount](https://developers.cloudflare.com/workers/static-assets/routing/advanced/serving-a-subdirectory/) uses slashless paths under `/maglev`. All preview files must carry `X-Robots-Tag: noindex`. HTML and signed data revalidate. Stable asset names and icons can be reused for one hour. Check individual failures in the report before retrying.
 
-For rollback remove the route to restore Vercel delivery and unset the production variable to stop updates. Keep GitHub Pages and the Vercel rewrite available. A signed list correction must respect serial ordering.
+## Test the portfolio rewrite separately
+
+Use a private Vercel preview deployment to compare the existing GitHub Pages rewrite with the Cloudflare preview. Keep production on its existing origin during the comparison.
+
+1. Match only `/maglev` and its descendants. Keep `/maglev/fdroid` and descendants on GitHub Pages before matching the general rule. Leave sibling routes such as `/maglevx` alone. APK links remain on GitHub Releases.
+2. Preserve the complete slashless path and query. Do not add the directory slash used for GitHub Pages. Check that no redirect exposes an origin hostname.
+3. Compare status, body hashes, canonical and language links, crawler directives, structured data, sitemaps and signed list verification against the same build. Check F-Droid byte ranges and unrelated portfolio routes. Preserve intentional noindex on untranslated content.
+4. Compare repeated requests from the same client and region. Report response time, cache hit, bytes and Vercel requests separately. Direct Worker measurements do not describe a Vercel rewrite.
+
+**Never point production at the preview.** Its noindex header can reach the public pages. A future cutover needs a separate approved origin, protection against indexing a duplicate site, and verification that public indexable pages remain crawlable. Keep the GitHub Pages artifact and portfolio rewrite available. Roll back by restoring the original rewrite, without changing DNS or email.

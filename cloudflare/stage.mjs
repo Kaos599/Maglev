@@ -12,7 +12,7 @@ const within = (parent, child) => { const rel = relative(parent, child); return 
 
 /** Stage a verified Pages tree into a new, separate asset directory. */
 export function stage(source, destination, publicKey, target = 'preview') {
-  if (!['preview', 'production'].includes(target)) throw new Error('invalid deployment target');
+  if (target !== 'preview') throw new Error('invalid deployment target, preview only');
   const sourcePath = resolve(source);
   if (lstatSync(sourcePath).isSymbolicLink()) throw new Error('unsafe source symlink');
   const src = realpathSync(sourcePath);
@@ -31,7 +31,7 @@ export function stage(source, destination, publicKey, target = 'preview') {
       if (stat.isSymbolicLink()) throw new Error(`unsafe symlink: ${path}`);
       if (stat.isDirectory()) walk(full, path);
       else if (stat.isFile()) {
-        if (path === '_headers') throw new Error('existing _headers requires manual review');
+        if (path === '_headers' || path === '_redirects') throw new Error(`existing ${path} requires manual review`);
         if (stat.size > MAX_FILE) throw new Error(`file too large: ${path}`);
         files.push({ path, size: stat.size });
         if (files.length + 1 > MAX_FILES) throw new Error('too many files for the free plan');
@@ -60,7 +60,7 @@ export function stage(source, destination, publicKey, target = 'preview') {
     hashes[file.path] = createHash('sha256').update(data).digest('hex');
   }
   if (!readFileSync(join(dest, 'lists/sources.json')).equals(body) || !readFileSync(join(dest, 'lists/sources.json.sig')).equals(signatureBytes)) throw new Error('signed list changed while staging');
-  const headers = (target === 'preview' ? previewHeaders + '\n' : '') + cacheHeaders;
+  const headers = previewHeaders + '\n' + cacheHeaders;
   writeFileSync(join(dest, '_headers'), headers, { flag: 'wx' });
   hashes._headers = createHash('sha256').update(headers).digest('hex');
   return { serial, fileCount: files.length + 1, hashes };
@@ -68,12 +68,12 @@ export function stage(source, destination, publicKey, target = 'preview') {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    if (process.argv.length !== 4) throw new Error('usage: node cloudflare/stage.mjs <verified-pages-directory> <preview|production>');
+    if (process.argv.length !== 4) throw new Error('usage: node cloudflare/stage.mjs <verified-pages-directory> preview');
     const here = dirname(fileURLToPath(import.meta.url));
     const keyFile = join(here, '../modules/maglev-engine/android/src/main/java/com/maglev/engine/lists/ListKeys.kt');
     const match = readFileSync(keyFile, 'utf8').match(/PUBLIC_KEY_SPKI_B64\s*=\s*"([A-Za-z0-9+/=]+)"/);
     if (!match) throw new Error('cannot read the app public key');
     const key = createPublicKey({ key: Buffer.from(match[1], 'base64'), format: 'der', type: 'spki' });
-    console.log(JSON.stringify(stage(process.argv[2], join(here, process.argv[3] === 'production' ? '_production' : '_cf-site'), key, process.argv[3]), null, 2));
+    console.log(JSON.stringify(stage(process.argv[2], join(here, '_cf-site'), key, process.argv[3]), null, 2));
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

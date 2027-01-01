@@ -1,37 +1,87 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 
-const origin = new URL(process.argv[2]).origin;
-assert.match(origin, /^https:\/\/maglev-static-preview\.[a-z0-9-]+\.workers\.dev$/);
-const { hashes } = JSON.parse(readFileSync(process.argv[3], 'utf8'));
-const checks = Object.keys(hashes)
-  .filter(file => file !== '_headers' && !/(^|\/)404\.html$/.test(file))
-  .map(file => ['/maglev/' + file.replace(/(^|\/)index\.html$/, '').replace(/\.html$/, ''), file]);
-for (const row of checks) row[0] = row[0].replace(/\/$/, '');
-checks.push(['/maglev?utm_source=check', 'index.html'], ['/maglevx'], ['/maglev/missing-check'], ['/maglev/fdroid/repo/index-v1.jar']);
+/** Verify every public file, including 404 templates, separately from nonexistent URLs. */
+export function previewChecks(hashes) {
+  for (const file of ['index.html', 'docs/index.html', 'lists/sources.json', 'lists/sources.json.sig']) {
+    assert.ok(hashes[file], 'missing ' + file);
+  }
+  const paths = new Set();
+  const checks = [];
+  for (const [file, sha256] of Object.entries(hashes)) {
+    if (file === '_headers') continue;
+    const slug = file.replace(/(^|\/)index\.html$/, '').replace(/\.html$/, '');
+    const path = ('/maglev/' + slug.split('/').map(encodeURIComponent).join('/')).replace(/\/$/, '');
+    assert.ok(!paths.has(path), 'duplicate public path ' + path);
+    paths.add(path);
+    checks.push({ path, file, status: 200, sha256 });
+  }
+  checks.push(
+    { path: '/maglev?utm_source=check', file: 'index.html', status: 200, sha256: hashes['index.html'] },
+    { path: '/maglev/?utm_source=check', location: '/maglev?utm_source=check', status: 307 },
+    { path: '/maglev/docs/', location: '/maglev/docs', status: 307 },
+    ...['/maglevx', '/maglev/missing-check', '/maglev/fdroid/repo/index-v1.jar'].map(path => ({ path, status: 404 })),
+  );
+  return checks;
+}
+
+/** A rejected redirect must never silently turn into a successful response on another host. */
+export function checkResponse(check, response) {
+  assert.equal(response.status, check.status, 'HTTP status');
+  if (check.location) assert.equal(response.location, check.location, 'redirect location');
+  if (!check.file) return;
+  assert.equal(response.sha256, check.sha256, 'asset hash');
+  assert.match(response.robots, /\bnoindex\b/i, 'preview robots');
+  if (check.file.endsWith('.html')) assert.match(response.contentType, /^text\/html\b/i, 'HTML type');
+  if (check.file.startsWith('lists/') || check.file.endsWith('.html')) {
+    assert.match(response.cacheControl, /max-age=0, must-revalidate/, 'revalidation');
+  }
+  if (check.file.startsWith('assets/')) assert.match(response.cacheControl, /max-age=3600\b/, 'asset caching');
+}
 
 /** A new version can take a few seconds to reach the runner's nearest edge. */
-async function verify(path, file) {
-  const response = await fetch(origin + path, { redirect: 'manual', signal: AbortSignal.timeout(15000) });
-  const body = await response.arrayBuffer();
-  assert.equal(response.status, file ? 200 : 404, path);
-  if (!file) return;
-  assert.equal(createHash('sha256').update(new Uint8Array(body)).digest('hex'), hashes[file], path);
-  assert.match(response.headers.get('x-robots-tag') ?? '', /noindex/i, path);
-  const policy = response.headers.get('cache-control') ?? '';
-  if (file.startsWith('lists/') || file.endsWith('.html')) assert.match(policy, /max-age=0, must-revalidate/, path);
-  if (file.startsWith('assets/')) assert.match(policy, /max-age=3600\b/, path);
+async function verify(origin, check) {
+  const waits = [0, 2000, 5000];
+  for (const [index, wait] of waits.entries()) {
+    if (wait) await delay(wait);
+    const row = { path: check.path, file: check.file, attempts: index + 1 };
+    try {
+      const response = await fetch(origin + check.path, { redirect: 'manual', signal: AbortSignal.timeout(15000) });
+      row.status = response.status;
+      row.location = response.headers.get('location');
+      row.cacheControl = response.headers.get('cache-control') ?? '';
+      row.contentType = response.headers.get('content-type') ?? '';
+      row.robots = response.headers.get('x-robots-tag') ?? '';
+      row.sha256 = createHash('sha256').update(new Uint8Array(await response.arrayBuffer())).digest('hex');
+      checkResponse(check, row);
+      return row;
+    } catch (error) {
+      if (index === waits.length - 1) return { ...row, error: error.message };
+    }
+  }
 }
 
-for (let i = 0; i < checks.length; i += 6) {
-  await Promise.all(checks.slice(i, i + 6).map(async ([path, file]) => {
-    for (const wait of [0, 2000, 5000]) {
-      await delay(wait);
-      try { await verify(path, file); return; }
-      catch (error) { if (wait === 5000) throw error; }
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [, , url, manifest, report] = process.argv;
+  assert.match(url, /^https:\/\/maglev-static-preview\.[a-z0-9-]+\.workers\.dev\/?$/);
+  const origin = new URL(url).origin;
+  const checks = previewChecks(JSON.parse(readFileSync(manifest, 'utf8')).hashes);
+  if (report) writeFileSync(report, '', { flag: 'wx' });
+  let failures = 0;
+  for (let i = 0; i < checks.length; i += 6) {
+    const rows = await Promise.all(checks.slice(i, i + 6).map(check => verify(origin, check)));
+    if (report) appendFileSync(report, rows.map(row => JSON.stringify(row) + '\n').join(''));
+    for (const row of rows) {
+      if (!row.error) continue;
+      console.error(row.path, row.status, row.error);
+      failures++;
     }
-  }));
+    if (failures >= 20) throw new Error('Stopped after repeated preview failures');
+  }
+  assert.equal(failures, 0, 'failed preview checks');
+  console.log('Verified ' + checks.length + ' preview requests.');
 }
-console.log('Verified ' + checks.length + ' preview requests.');
