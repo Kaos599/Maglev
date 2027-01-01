@@ -15,6 +15,8 @@ object DownloadNoticeText {
     const val NAME_MAX = 40
 
     const val STOP_MAGLEV = "Stop Maglev"
+    /** While Android's access to all files is off. A tap opens Maglev, which asks for it. */
+    const val NEEDS_ACCESS = "Maglev needs access to all files"
     const val OPEN = "Open"
     const val PAUSE_ALL = "Pause all"
     const val RESUME_ALL = "Resume all"
@@ -123,6 +125,7 @@ object DownloadNoticeText {
         "charging_only" -> "charging"
         "storage_full" -> "free space"
         "storage_unavailable" -> "the SD card"
+        StorageHealth.ACCESS_OFF -> "access to all files"
         "offline", "network_unvalidated" -> "internet"
         "wifi_only", "seed_metered" -> "Wi-Fi"
         "vpn_required" -> "VPN"
@@ -141,12 +144,16 @@ object DownloadNoticeText {
             s.seeding > 0 -> if (s.seeding == 1) "Seeding 1 torrent" else "Seeding ${s.seeding} torrents"
             rulesOnly(s) && s.ruleReason == "seed_metered" -> "Paused: seeding waits for Wi-Fi"
             rulesOnly(s) && s.ruleReason == "storage_full" -> StorageGuard.PAUSED_TITLE
+            rulesOnly(s) && s.ruleReason == StorageHealth.ACCESS_OFF -> NEEDS_ACCESS
             rulesOnly(s) -> reasonLabel(s.ruleReason)?.let { "Paused: waiting for $it" } ?: "Paused"
             s.busy == 0 && s.pausedBySchedule > 0 -> "Scheduled pause"
             s.busy == 0 && s.pausedByUser > 0 -> if (s.pausedByUser == 1) "Paused · 1 download" else "Paused · ${s.pausedByUser} downloads"
             else -> "Maglev"
         }
     }
+
+    /** The line that asks for the access in a notice with this [title], or null when nothing is to be asked or the title does it. */
+    fun accessLine(title: String, off: Boolean): String? = NEEDS_ACCESS.takeIf { off && title != it }
 
     /** "3 downloads will go on by themselves". */
     fun goOnByThemselves(count: Int): String =

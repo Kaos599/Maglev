@@ -122,6 +122,8 @@ pub(crate) struct ManagedTorrentOptions {
     pub keep_missing_files: bool,
     /// MAGLEV PATCH: see `AddTorrentOptions::private_discovery`.
     pub private_discovery: bool,
+    /// MAGLEV PATCH (hunk 35): see `AddTorrentOptions::read_only_files`.
+    pub read_only_files: bool,
     pub output_folder: PathBuf,
     pub ratelimits: LimitsConfig,
     pub initial_peers: Vec<SocketAddr>,
@@ -295,6 +297,11 @@ impl ManagedTorrent {
     /// The resolved on-disk folder this torrent's files are written under.
     pub fn output_folder(&self) -> &Path {
         &self.shared.options.output_folder
+    }
+
+    /// MAGLEV PATCH (hunk 35): see `AddTorrentOptions::read_only_files`.
+    pub fn maglev_read_only(&self) -> bool {
+        self.shared.options.read_only_files
     }
 
     /// MAGLEV PATCH: true when this torrent may use only its own tracker, because its metadata says so or because it was
@@ -643,7 +650,7 @@ impl ManagedTorrent {
 
     /// Check the entire included set before revoking the instance. Keep the selection
     /// fixed through the session commit without holding the state lock across an await.
-    pub(crate) fn freeze_file_removal(&self) -> anyhow::Result<(NoticeRemoval<'_>, Vec<usize>)> {
+    pub(crate) fn freeze_file_removal(&self, keep: &std::collections::HashSet<usize>) -> anyhow::Result<(NoticeRemoval<'_>, Vec<usize>)> {
         let metadata = self.metadata.load_full().ok_or(StaleSelectedFile)?;
         let mut g = self.locked.write();
         let files = match &g.state {
@@ -658,7 +665,7 @@ impl ManagedTorrent {
         if included.last().is_some_and(|&index| index >= metadata.file_infos.len()) {
             return Err(StaleSelectedFile.into());
         }
-        included.retain(|&index| !metadata.file_infos[index].attrs.padding);
+        included.retain(|&index| !metadata.file_infos[index].attrs.padding && !keep.contains(&index));
         for &index in &included {
             files.check_selected_file(index, &metadata.file_infos[index].relative_filename)?;
         }

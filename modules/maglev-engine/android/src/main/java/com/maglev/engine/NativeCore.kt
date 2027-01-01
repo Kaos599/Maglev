@@ -43,6 +43,9 @@ object NativeCore {
 
     @JvmStatic external fun nativeInit(configJson: String, sessionDir: String, defaultDownloadDir: String): String
     @JvmStatic external fun nativeShutdown(): String
+    /** Whether access to all files can be given on this phone and is off. Before nativeInit, and again when that changes. */
+    @JvmStatic external fun nativeSetAllFilesAccessOff(off: Boolean): String
+
     /** Whether this phone is low on memory: video streams then hold less of it. For the engine the next nativeInit starts. */
     @JvmStatic external fun nativeSetLowMemory(low: Boolean): String
     /** Forgets the debrid key and cancels its jobs. The token argument is empty. */
@@ -111,10 +114,10 @@ object NativeCore {
     @JvmStatic external fun nativeRecheck(id: String, user: Boolean): String
     @JvmStatic external fun nativeResumeRestoredTorrent(id: String, instance: String, stagingFreedAtStop: Boolean): String
     @JvmStatic external fun nativeRecheckRestoredTorrent(id: String, instance: String): String
-    @JvmStatic external fun nativeDeleteInstance(id: String, deleteFiles: Boolean, transferInstance: String, onlyUnfinished: Boolean): String
+    @JvmStatic external fun nativeDeleteInstance(id: String, deleteFiles: Boolean, transferInstance: String, onlyUnfinished: Boolean, savedElsewhere: String): String
     @JvmStatic external fun nativeSetIncludedFiles(id: String, indicesJson: String): String
     @JvmStatic external fun nativeSetFilePriorities(id: String, json: String): String
-    @JvmStatic external fun nativeRemoveFiles(id: String, filesJson: String, transferInstance: String): String
+    @JvmStatic external fun nativeRemoveFiles(id: String, filesJson: String, transferInstance: String, savedElsewhere: String): String
     @JvmStatic external fun nativeReannounce(id: String): String
     @JvmStatic external fun nativeAddTrackers(id: String, urlsJson: String): String
     @JvmStatic external fun nativeRemoveTracker(id: String, url: String): String
@@ -135,12 +138,16 @@ object NativeCore {
     @JvmStatic external fun nativeGetPieceBitfield(id: String, out: ByteBuffer): Int
     @JvmStatic external fun nativeSetTorrentLimits(id: String, json: String): String
     @JvmStatic external fun nativeSetTorrentStopWhenDone(id: String, json: String): String
-    @JvmStatic external fun nativeMoveStorage(id: String, destDir: String): String
+    @JvmStatic external fun nativeMoveStorage(id: String, destDir: String, savedElsewhere: String): String
+    /** Reads the whole saved copy, which takes minutes for a big torrent. Never call it on the control thread. */
+    @JvmStatic external fun nativeFilesInUse(id: String, pathsJson: String, savedElsewhere: String): String
+    @JvmStatic external fun nativeCheckSaved(id: String, folder: String, unproven: Boolean): String
+    @JvmStatic external fun nativeShareFromSaved(id: String, folder: String, unproven: Boolean): String
     @JvmStatic external fun nativeSetHealth(id: String, tag: String): String
     @JvmStatic external fun nativeReleaseToHealth(id: String): String
     @JvmStatic external fun nativeScanFileHealth(): String
     @JvmStatic external fun nativeFileHealth(id: String): String
-    @JvmStatic external fun nativeResolveFiles(id: String, action: String, indicesJson: String, dir: String, selectionJson: String): String
+    @JvmStatic external fun nativeResolveFiles(id: String, action: String, indicesJson: String, dir: String, selectionJson: String, savedElsewhere: String): String
     @JvmStatic external fun nativeStreamUrl(id: String, fileIndex: Int): String
     // URL downloads
     @JvmStatic external fun nativeProbeUrl(url: String, optionsJson: String, timeoutMs: Long): String
@@ -156,7 +163,7 @@ object NativeCore {
     @JvmStatic external fun nativeResolveExistingDownload(id: String, action: String): String
     @JvmStatic external fun nativeRetryDownload(id: String, auto: Boolean): String
     @JvmStatic external fun nativeDownloadAgain(id: String, transferInstance: String): String
-    @JvmStatic external fun nativeRemoveDownloadInstance(id: String, deleteFiles: Boolean, transferInstance: String, onlyUnfinished: Boolean, deleteCurrentFile: Boolean): String
+    @JvmStatic external fun nativeRemoveDownloadInstance(id: String, deleteFiles: Boolean, transferInstance: String, onlyUnfinished: Boolean, deleteCurrentFile: Boolean, savedElsewhere: String): String
     /** Removes an unfinished download with its partial file; refuses one that has finished. */
     @JvmStatic external fun nativeRefreshDownloadUrl(id: String, url: String, optionsJson: String): String
 

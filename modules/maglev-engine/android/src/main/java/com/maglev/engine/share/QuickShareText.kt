@@ -46,6 +46,8 @@ object QuickShareText {
     const val REPAIRED = "Torrent details restored."
     const val ADDED_SERVICE_LATER = "Added to Maglev. It starts when you open the app."
     const val COULD_NOT_ADD = "Couldn't add that. Try again."
+    /** The queue that waits for the access to all files has no room left ([AccessHold.MAX]). */
+    val HELD_FULL = "Maglev is already holding ${AccessHold.MAX} things. Give it access to all files, then share this again."
     const val ENGINE_FAILED = "Maglev couldn't start. Open the app and try again."
 
     /** The low-space line: the space to free, as formatted by the card. Mirrors `quickShareCopy.notEnoughSpace`. */
@@ -116,6 +118,8 @@ object QuickShareText {
     fun barLine(site: String, what: String) = "$site · $what"
     const val STORAGE_TITLE = "Maglev can't save to your download folder"
     const val STORAGE_BODY = "Pick the folder again in Storage settings."
+    const val ACCESS_TITLE = "Maglev needs access to all files"
+    const val ACCESS_BODY = "Allow it, then try again."
     const val OPEN_STORAGE = "Storage settings"
 
     // Sign-in for video sites. Mirrors `signInCopy` in constants/copy.ts (the card's words).

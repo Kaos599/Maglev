@@ -1,0 +1,96 @@
+# All files access: one copy in a picked folder
+
+On Android 11 and later an app can write by path only inside Download and Documents. Any other picked folder is staged: the download goes to Maglev's own folder and is copied at the end, so it needs twice the space. With access to all files, Maglev writes straight into the picked folder.
+
+A torrent staged before the access was given moves on once its saved copy is complete: Maglev reads every piece of the saved file back, points the torrent at it, and only then frees the first copy.
+
+The model follows one download from the add on, while the person gives or takes the access, edits or deletes the saved file, a card is pulled out, or Android ends Maglev.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Direct: added with access
+  [*] --> Staged: added without
+  Direct --> Sharing: finished
+  Staged --> Copying: finished
+  Copying --> SharingStaged: copy checked
+  SharingStaged --> Both: access given, every piece read back
+  Both --> Sharing: first copy freed
+  Both --> SharingStaged: saved file changed or gone, first copy whole
+  Both --> Asking: saved file changed or gone, first copy partly freed
+  Direct --> Held: Maglev starts and can't write there
+  Sharing --> Held: Maglev starts and can't write there
+  Held --> Direct: access or card is back
+  Held --> Sharing: access or card is back
+```
+
+| Rule | What it says |
+|---|---|
+| `OneCopy` | A download added with the access never has a second copy. |
+| `NoLoss` | Once a download was whole, a whole copy exists: the first one, or a checked saved one. Only the person can end that, by changing the last copy. |
+| `RowWhole` | The folder in a finished torrent's saved row holds the whole torrent, so a start never finds it empty. |
+| `TheirFile` | Maglev never writes over or deletes a saved file the person changed. |
+| `NoRestart` | Nothing already downloaded is thrown away by giving or taking the access. |
+| `NoBlindWrite` | Nothing runs in a folder Maglev can't write to. |
+| `ModeKept` | How a download is saved is fixed when it is added. A finished, checked, staged torrent goes on from the saved file, and back to its first copy when that file no longer matches. |
+| `Returns` | A held download goes on by itself once the access and the card are back. |
+| `OthersFile` | A saved file that a second torrent uses too stays when the first one is removed with its files. |
+| `Settles` | With the access, the second copy of a staged torrent goes away, unless the saved file changed, can't be read or is used by a second torrent. |
+| `NoteEnds` | A torrent is never left between its two copies. |
+| `ReadsEnd` | A saved file that can't be read is not read again for ever. |
+
+| Design | What it did | Result |
+|---|---|---|
+| `FreeEarly.cfg` | Freed the first copy while the saved one was not checked. | `NoLoss` breaks. |
+| `Recreate.cfg` | Started downloads without looking whether the folder can be written. | `NoRestart` breaks: the files look gone and are made again. |
+| `FollowAccess.cfg` | Chose the way of saving again at each start. | `NoRestart` breaks: a half finished staged download starts over in the picked folder. |
+| `NeverReturns.cfg` | Left held downloads to the person. | `Returns` breaks. |
+| `SizeOnly.cfg` | Took a saved file of the right size as whole. | `NoLoss` breaks: the person had changed it, and the only good copy was freed. |
+| `FreeFirst.cfg` | Freed the first copy before the torrent's row named the saved file. | `RowWhole` breaks: a stop in between leaves a row with no files. |
+| `NoNote.cfg` | Kept no note of the first copy on disk. | `Settles` breaks: a stop before it is freed leaves it for good. |
+| `StayOn.cfg` | Stayed on the saved file after the person changed it. | `TheirFile` breaks: the torrent downloads its own bytes over their change. |
+| `RunsFirst.cfg` | After a stop, let the torrent run before the saved file was read again. | `TheirFile` breaks: it finds the changed piece and downloads over it. |
+| `NobodyAsked.cfg` | Deleted the saved file with the torrent without asking who else uses it. | `OthersFile` breaks: the second torrent kept no copy of its own. |
+| `ReadsAgain.cfg` | Read the file again after every failure. | `ReadsEnd` breaks. |
+| `AllFiles.cfg` | The design. | All rules hold. |
+
+`Wait.tla` is one download whose folder can close, because the access is off or the card is out. It covers what `AllFiles.tla` leaves out: an add while the folder is closed, a card that goes while Maglev lives on, and a file that another app puts at the name meanwhile.
+
+| Config | What the design did | Result |
+|---|---|---|
+| `WaitRefuse.cfg` | Refused a new download while the folder was closed. | `NoLostRow` breaks: the download is nowhere. |
+| `WaitFail.cfg` | Took the refused write as a failure. | `NoError` breaks: a card pulled out ends the download. |
+| `WaitBlind.cfg` | Went on without a look at the folder. | `AsksFirst` breaks: it writes into a file that turned up. |
+| `WaitStay.cfg` | Left held downloads to the person. | `Returns` breaks. |
+| `Wait.cfg` | The design. | All rules hold. |
+
+| Action | Code |
+|---|---|
+| `Add`, for a link | `reserve_sorted_dir` in `http_dl/driver/duplicates.rs`, which adds it without a test write while the card is out. |
+| `Write`, for a link | `step_unsaved` in `http_dl/driver/dispatch.rs`: `Event::CardOut` and `Event::AccessOff` pause the link for storage. |
+| `Release`, for a link | `govern.rs`, which lets nothing go while the card is out. The part file is judged by `whose` in `publication.rs` before it is opened. |
+| `Add`, for a torrent | `install_resolved` in `engine/add.rs`, which saves it as a pending add (`wait_for_folder`) and opens no file. |
+| `Release`, for a torrent | `set_health` in `engine/health.rs`. A pending add runs the whole add with its look at the folder (`go_on_held` in `engine/add.rs`). A torrent that had its files compares them with those noted when the folder closed (`turned_up`), and asks about the ones that changed. |
+| `Start`, for a torrent | The hold in `MaglevEngine::new` (`engine.rs`). |
+
+| Action | Code |
+|---|---|
+| `Grant`, `Revoke` | Android's page. `AllFilesAccess.kt` reads the answer. Android ends the app when the access is taken away. |
+| `Add` | `StorageManager.activeTarget` for the download folder, `handlePickResult` in `MaglevEngineModule.kt` for one download. The engine saves the folder with the download, which fixes the mode. |
+| `Write` | The engine writing to the folder it was given. |
+| `Copy`, `Check` | The copy into the picked folder and its size check (`SafStorageManager.kt`, `EngineHost.kt`). |
+| `Start` | `folder_access.rs`, called by `MaglevEngine::new` before a torrent's files are opened. |
+| `Start`, for a link | `folder_closed` in `http_dl/driver.rs`, asked before the part file is opened or judged. The link is then paused for storage with `ALL_FILES_ACCESS_OFF`. |
+| `Release` | A torrent: `StorageHealthDriver.recheckMounts`, then `set_health` in `engine/health.rs`, which keeps the hold while the folder is closed. A link: the engine's pass in `http_dl/driver/govern.rs`. |
+| `Eject`, `Insert` | `StorageHealthDriver.onMedia`. |
+| `Read` | `moveOnStaged` in `EngineHost.kt` picks one torrent at a time, `check_saved` in `engine/move_on.rs` reads. |
+| `ReadFails` | `count_try` and `read_not_now` in `engine/move_on.rs`. |
+| `Record`, `MoveOn`, `Drop`, `Free` | `share_from_saved` in `engine/move_on.rs`. What a stop left is finished by `settle_move_ons`, which looks every 30 seconds. |
+| `Done`, `Back`, `Keep` | `settled` and `go_back` in `engine/move_on.rs`. |
+| `Start`, for a note | `recover` in `engine/move_on.rs`, before any file is opened. The torrent then waits in `unsettled` until its saved file was read. |
+| `Borrow` | `copyTorrentFileOnce` in `SafStorageManager.kt`: the same bytes at the same name need no second copy. |
+| `Remove` | `delete_unshared` in `engine/control.rs`, which asks `used_elsewhere` in `engine/shared_files.rs`. Removing files and moving ask the same way. |
+| `Touch`, `Rot` | A file manager or another app, and a storage that goes bad. |
+
+Android ends Maglev when the access goes, so the model has no refusal while a download runs. The code treats one the same way as a start: the download is held (`Event::AccessOff` for a link, `hold_for_access` for a torrent).
+
+The model frees the first copy in two parts, and treats the last look at the saved file and the delete of one part as one step. The code looks at each file right before it deletes that file's first copy, and stops at the first one that changed. A saved copy without a proof that Maglev made it (an earlier version kept none) takes the same steps. It moves on only when every file was last changed after the torrent finished, and from then on the torrent only reads it (`read_only_files` in its saved row). So `TheirFile` holds for it whoever made it, and Remove with files leaves it. The model leaves the date out: a file that is too old never reaches `Read`. It leaves out free space, a read that rests and goes on, removing a torrent without its files (its first copy goes only after the saved one was read, or stays), which file of a torrent changed, cloud folders (always staged) and the time a copy takes. A third way of saving, through file handles for people without the access, would be another value of `mode` chosen in `Add`.

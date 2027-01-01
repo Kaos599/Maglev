@@ -30,6 +30,10 @@ impl Recovered {
         })
     }
 
+    pub(super) fn verified_parts(&self, name: &str) -> Vec<(String, (u64, u64))> {
+        self.runs.iter().map(|(role, stamp, _)| (plan::part_file_name(name, *role), (stamp.0, stamp.1))).collect()
+    }
+
     pub(super) fn into_runs(self) -> Vec<TrackRun> {
         self.runs.into_iter().map(|(_, _, run)| run).collect()
     }

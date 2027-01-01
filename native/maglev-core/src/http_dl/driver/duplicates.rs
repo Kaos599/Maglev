@@ -125,6 +125,10 @@ impl Downloads {
     ) -> Result<(PathBuf, Option<String>, bool), EngineError> {
         let sub = self.duplicate_type_folder(opts, frozen);
         let expected = Self::predicted_dir(base, &sub);
+        // Nothing can be tried on a card that is out. The download takes its folder there and waits for the card.
+        if card_is_out(base) {
+            return Ok((expected, (!sub.is_empty()).then_some(sub), false));
+        }
         let resolved = crate::relocate::resolve_type_subfolder(base, &sub)
             .map_err(|_| EngineError::new(ErrorCode::DiskFull, "Free up some space and try again"))?;
         if resolved.0 != expected {
@@ -139,13 +143,36 @@ impl Downloads {
 
     fn holds_name(&self, r: &DlRecord, dir: &Path, name: &str) -> bool {
         if r.state == State::Gone || name.is_empty() || !name_of(r).eq_ignore_ascii_case(name) { return false; }
+        self.predicted_folder(r) == dir
+    }
+
+    fn predicted_folder(&self, r: &DlRecord) -> PathBuf {
         let mut folder = PathBuf::from(&r.folder);
         if r.sort_pending {
             if let Some(sub) = self.resolve_sort_folder_name(r.sort_folders.as_ref(), r.sort_category.as_deref(), Some(name_of(r)), None, false, false) {
                 folder.push(sub);
             }
         }
-        folder == dir
+        folder
+    }
+
+    /// Snapshot the work paths that a torrent must preserve during file removal.
+    pub(crate) fn reservation_paths(&self, skip: &str) -> Vec<(String, Vec<PathBuf>)> {
+        let inner = self.inner.lock();
+        inner.records.values().filter(|r| r.state != State::Gone && r.id != skip).map(|r| {
+            let mut paths = Vec::new();
+            let predicted = self.predicted_folder(r);
+            let base = Path::new(&r.folder);
+            for folder in std::iter::once(base).chain((predicted != base).then_some(predicted.as_path())) {
+                for name in [Some(name_of(r)), r.ts_fallback.as_deref()].into_iter().flatten().filter(|n| !n.is_empty()) {
+                    paths.push(folder.join(name));
+                    if r.state != State::Finished || r.mux_needed || r.ts_fallback.is_some() {
+                        paths.extend(COMPANIONS.iter().map(|suffix| folder.join(format!("{name}{suffix}"))));
+                    }
+                }
+            }
+            (r.id.clone(), paths)
+        }).collect()
     }
 
     /// Build this index under the same lock that assigns the new name. A fallback

@@ -2268,6 +2268,16 @@ object PlaylistQueue {
                     removed.add(eid)
                     break
                 }
+                // Android can refuse deletion of a particular file. Retire only the same
+                // transfer and report incomplete cleanup. Revoked all-files access must wait.
+                if (withFiles && !torrent && result["code"] == "PERMISSION") {
+                    val kept = remove(target, false, false, instance)
+                    if (kept["ok"] == true || kept["code"] in setOf("NOT_FOUND", "STALE_TRANSFER") ||
+                        (kept["details"] as? Map<*, *>)?.get("row_removed") == true) {
+                        unconfirmed.add(eid)
+                        break
+                    }
+                }
                 if (attempt < 2) retryDelay()
             }
             if (eid !in removed && eid !in unconfirmed) retry = true

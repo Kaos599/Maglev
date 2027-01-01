@@ -28,6 +28,7 @@ import {
   type UrlProbe,
 } from 'maglev-engine';
 import { afterFirstFrame } from '../utils/afterFirstFrame';
+import { saidLater } from '../utils/accessRules';
 import { etaSecs, smoothRate } from '../utils/rates';
 import { fromCached, readTransferCache, saveTransferCache } from '../utils/transferCache';
 import {
@@ -43,6 +44,7 @@ import {
   type PendingMap,
 } from '../utils/optimistic';
 import { sameJob, shareRows } from '../components/transfers/snapshots';
+import { refusedRemoval } from '../components/detail/removeFilesMachine';
 import { router } from 'expo-router';
 import { notices, queueCopy, quickShareCopy, spaceCheckCopy, storageCopy } from '../constants/copy';
 import { OPEN_TORRENT_LABEL, resumableIds, resumeFailedOnFiles, resumeFailureNotice, type QueuedRow } from '../components/transfers/resumeRules';
@@ -191,7 +193,7 @@ interface EngineContextType {
    * call resumeAnyway directly.
    */
   resumeHeldNotice: (forOthers?: boolean, retry?: boolean) => void;
-  removeTransfer: (target: RemovalTarget, deleteFiles: boolean) => Promise<RemovalOutcome>;
+  removeTransfer: (target: RemovalTarget, deleteFiles: boolean, onRefused?: (message: string) => void) => Promise<RemovalOutcome>;
   /** Keeps the files. The selected rows stay hidden until Undo or native retirement. */
   removeTransfers: (targets: readonly RemovalTarget[]) => boolean;
   undoRemove: () => void;
@@ -678,6 +680,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [notice, putNotice]);
 
   const showNotice = useCallback((next: Omit<EngineNotice, 'id'>, autoDismissMs: number | null = ERROR_NOTICE_MS) => {
+    if (saidLater(() => showNotice(next, autoDismissMs))) return;
     if (next.brief) autoDismissMs = viewNoticeMs(briefTimeout.current, screenReader.current);
     const now = Date.now();
     const cur = noticeShown.current;
@@ -1276,16 +1279,19 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return maglevEngine.setLeaving([`${target.kind === 'torrent' ? 't' : 'd'}:${target.id}`], leaving, target.transferInstance);
   }, []);
 
-  const finishRemoval = useCallback(async (target: RemovalTarget, deleteFiles: boolean): Promise<RemovalOutcome> => {
+  const finishRemoval = useCallback(async (target: RemovalTarget, deleteFiles: boolean, onRefused?: (message: string) => void): Promise<RemovalOutcome> => {
     const key = removalKey(target);
     const token = target.transferInstance;
     if (!key || !token) return 'failed';
     let outcome: RemovalOutcome = 'failed';
     try {
       if (isCurrentRemovalTarget(target)) {
-        outcome = removalOutcome(await (target.kind === 'torrent'
+        const result = await (target.kind === 'torrent'
           ? maglevEngine.delete(target.id, deleteFiles, token)
-          : maglevEngine.removeDownload(target.id, deleteFiles, token)));
+          : maglevEngine.removeDownload(target.id, deleteFiles, token));
+        outcome = removalOutcome(result);
+        const refused = refusedRemoval(result);
+        if (refused) onRefused?.(refused);
       }
     } catch {
       // A rejected engine call restores the row, like an ordinary failure.
@@ -1306,12 +1312,12 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return outcome;
   }, [changeHidden, isCurrentRemovalTarget, markLeaving]);
 
-  const removeTransfer = useCallback(async (target: RemovalTarget, deleteFiles: boolean): Promise<RemovalOutcome> => {
+  const removeTransfer = useCallback(async (target: RemovalTarget, deleteFiles: boolean, onRefused?: (message: string) => void): Promise<RemovalOutcome> => {
     const key = removalKey(target);
     if (!key || hiddenRef.current.has(key) || !isCurrentRemovalTarget(target)) return 'failed';
     changeHidden(key, target);
     void markLeaving(target, true);
-    return finishRemoval(target, deleteFiles);
+    return finishRemoval(target, deleteFiles, onRefused);
   }, [changeHidden, finishRemoval, isCurrentRemovalTarget, markLeaving]);
 
   const flushRemoval = useCallback(async () => {
