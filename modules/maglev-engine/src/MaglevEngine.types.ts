@@ -1121,7 +1121,7 @@ export interface DownloadSnapshot {
 // Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud). Contract: handbook/engine-boundary.md "Debrid services".
 // ---------------------------------------------------------------------------
 
-/** All five are labelled Experimental in the app, and each needs a paid plan with that service. */
+/** All six are labelled Experimental in the app, and each needs a paid plan with that service. */
 export type DebridService = 'debridlink' | 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud' | 'premiumize';
 
 /**
