@@ -393,6 +393,12 @@ fn default_chunks() -> u32 {
 }
 
 impl StreamRec {
+    /// Standalone playlist identities include the signed URL, so a replacement
+    /// address cannot confirm the choice. Captions have no master choice either.
+    pub fn has_master_choice(&self) -> bool {
+        self.kind == StreamKind::Hls && self.variant_id.starts_with("hv1") && self.variant_id.contains('.')
+    }
+
     /// Separate site files and standalone HLS media playlists have no manifest rendition to consult.
     pub fn uses_site_language(&self) -> bool {
         self.kind == StreamKind::Parts || (self.kind == StreamKind::Hls && self.variant_id.starts_with("hm1"))

@@ -138,6 +138,9 @@ pub struct DlRecord {
     /// recovered parts whenever a new playlist is resolved, even after restart.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verify_stream_prefix: bool,
+    /// The writer saw clear media beyond the init map on every track.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clear_stream_media: bool,
     /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction or an
     /// MP4 rewrap) are in.
     pub mux_needed: bool,
@@ -330,6 +333,7 @@ impl Default for DlRecord {
             stats: None,
             stream: None,
             verify_stream_prefix: false,
+            clear_stream_media: false,
             mux_needed: false,
             mux_language: None,
             remux_to_mp4: false,

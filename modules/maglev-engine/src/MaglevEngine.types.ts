@@ -1272,6 +1272,7 @@ export type StreamKind = 'hls' | 'dash' | 'smooth';
 
 export interface DownloadStream {
   kind: StreamKind | 'parts';
+  canVerifyPartial?: boolean;
   segmentsDone: number;
   segmentsTotal: number;
 }

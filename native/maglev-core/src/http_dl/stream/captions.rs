@@ -77,44 +77,8 @@ fn offset_ticks(map: &str) -> Option<i64> {
     ticks.checked_sub(local.checked_mul(90)?)
 }
 
-/// Each fragment must produce the same bytes on a retry or resume. Without
-/// a reference clock from adjacent media, a wrap cannot be unambiguously placed.
-fn shifted(s: &str, offset: i64) -> Option<String> {
-    let ticks = millis(s)?.checked_mul(90)?.checked_add(offset)?;
-    if !(0..PTS_WRAP).contains(&ticks) { return None; }
-    let ms = (ticks + 45) / 90;
-    Some(format!("{:02}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000))
-}
-
-/// Inline word timestamps share the clock of their cue. Preserve all other markup.
-fn shift_line(out: &mut String, line: &str, offset: i64) -> Option<()> {
-    if let Some((start, tail)) = line.split_once("-->") {
-        let tail = tail.trim_start();
-        let end = tail.split_whitespace().next()?;
-        if millis(start.trim())? >= millis(end)? { return None; }
-        out.push_str(&shifted(start.trim(), offset)?);
-        out.push_str(" --> ");
-        out.push_str(&shifted(end, offset)?);
-        out.push_str(&tail[end.len()..]);
-    } else {
-        let mut rest = line;
-        while let Some((before, after)) = rest.split_once('<') {
-            out.push_str(before);
-            out.push('<');
-            rest = after;
-            if after.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-                let (word, tail) = after.split_once('>')?;
-                out.push_str(&shifted(word, offset)?);
-                out.push('>');
-                rest = tail;
-            }
-        }
-        out.push_str(rest);
-    }
-    Some(())
-}
-
-/// Join WebVTT fragments on the declared timeline with a single header.
+/// A standalone file has no video samples from which to derive StreamMuxer's
+/// time base. Only identity maps preserve cue times without that information.
 pub fn text(role: TrackRole, index: usize, data: &[u8]) -> Option<Vec<u8>> {
     if data.len() as u64 > crate::subtitle_cues::MAX_FILE_BYTES { return None; }
     let raw = std::str::from_utf8(data).ok()?.trim_start_matches('\u{feff}');
@@ -128,13 +92,11 @@ pub fn text(role: TrackRole, index: usize, data: &[u8]) -> Option<Vec<u8>> {
     let (header, cues) = normalized.split_once("\n\n").unwrap_or((&normalized, ""));
     if header.split_whitespace().next()? != "WEBVTT" { return None; }
     let mut out = String::new();
-    let mut offset = None;
+    let mut mapped = false;
     for line in header.lines() {
         if let Some(map) = line.strip_prefix("X-TIMESTAMP-MAP=") {
-            if offset.is_some() { return None; }
-            offset = Some(offset_ticks(map)?);
-            // Keep previously accepted identity maps byte-stable for resume.
-            if offset != Some(0) { continue; }
+            if mapped || offset_ticks(map)? != 0 { return None; }
+            mapped = true;
         }
         if index == 0 {
             out.push_str(line);
@@ -142,20 +104,7 @@ pub fn text(role: TrackRole, index: usize, data: &[u8]) -> Option<Vec<u8>> {
         }
     }
     if index == 0 { out.push('\n'); }
-    if let Some(delta) = offset.filter(|v| *v != 0) {
-        for block in cues.split("\n\n") {
-            let metadata = matches!(block.split_whitespace().next(), Some("NOTE"))
-                || (matches!(block.lines().next(), Some("STYLE" | "REGION")) && !block.contains("-->"));
-            for line in block.lines() {
-                if metadata { out.push_str(line); } else { shift_line(&mut out, line, delta)?; }
-                out.push('\n');
-                if out.len() as u64 > crate::subtitle_cues::MAX_FILE_BYTES { return None; }
-            }
-            out.push('\n');
-        }
-    } else {
-        out.push_str(cues);
-    }
+    out.push_str(cues);
     out.truncate(out.trim_end().len());
     out.push_str("\n\n");
     Some(out.into_bytes())
@@ -171,27 +120,25 @@ mod tests {
         let second = text(TrackRole::Vtt, 1, frag).unwrap();
         assert!(first.starts_with(b"WEBVTT\n\n"));
         assert!(second.starts_with(b"00:01."));
-        assert_eq!(text(TrackRole::Vtt, 1, b"WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:90000,LOCAL:00:00:00.000\n\n").unwrap(), b"\n\n");
+        assert!(text(TrackRole::Vtt, 1, b"WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:90000,LOCAL:00:00:00.000\n\n").is_none());
         assert!(text(TrackRole::Ttml, 0, b"<tt><body/></tt>").is_some());
         assert!(text(TrackRole::Ttml, 0, b"<html/>").is_none());
     }
 
     #[test]
-    fn identity_map_retains_saved_bytes_and_mapped_notes_stay_literal() {
+    fn identity_map_retains_saved_bytes() {
         let old = b"WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n00:01.000 --> 00:02.000\nHi\n\n";
         assert_eq!(text(TrackRole::Vtt, 0, old).unwrap(), old);
-        let note = b"WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:90000,LOCAL:00:00:00.000\n\nNOTE sample\n<00:00.000>\n\nSTYLE\n00:01.000 --> 00:02.000\nHi\n\n";
-        assert_eq!(text(TrackRole::Vtt, 1, note).unwrap(),
-            b"NOTE sample\n<00:00.000>\n\nSTYLE\n00:00:02.000 --> 00:00:03.000\nHi\n\n");
     }
 
     #[test]
-    fn mapped_fragments_retime_cues_settings_and_word_tags() {
-        let a = b"WEBVTT test\r\nX-TIMESTAMP-MAP=LOCAL:00:00:01.000,MPEGTS:270000\r\n\r\n1\r\n00:01.500 --> 00:02.500 align:start\r\nA <00:01.750><b>word</b>";
-        let b = b"WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:450000,LOCAL:00:00:09.000\n\n00:09.000 --> 00:10.000\nB";
-        assert_eq!(text(TrackRole::Vtt, 0, a).unwrap(),
-            b"WEBVTT test\n\n1\n00:00:03.500 --> 00:00:04.500 align:start\nA <00:00:03.750><b>word</b>\n\n");
-        assert_eq!(text(TrackRole::Vtt, 1, b).unwrap(), b"00:00:05.000 --> 00:00:06.000\nB\n\n");
+    fn standalone_captions_cannot_infer_the_video_time_base() {
+        for map in ["LOCAL:00:00:01.000,MPEGTS:270000", "MPEGTS:450000,LOCAL:00:00:09.000"] {
+            let input = format!("WEBVTT\nX-TIMESTAMP-MAP={map}\n\n00:09.000 --> 00:10.000\nHello");
+            for index in [0, 1] {
+                assert!(text(TrackRole::Vtt, index, input.as_bytes()).is_none());
+            }
+        }
     }
 
     #[test]

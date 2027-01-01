@@ -403,14 +403,15 @@ function pausedEligibility() {
   }).outputText;
   const r = {};
   vm.runInNewContext(code, { exports: r, require: () => ({}) });
-  const partial = { state: 'paused', pausedBy: 'user', stream: { kind: 'hls', segmentsDone: 1 }, pageUrl: 'https://sample.test/page' };
+  const partial = { state: 'paused', pausedBy: 'user', stream: { kind: 'hls', segmentsDone: 1, canVerifyPartial: true }, pageUrl: 'https://sample.test/page' };
   assert.equal(r.canUpdateLink(partial), false, 'a stream cannot take a pasted file address');
   assert.equal(r.canOpenPageForLink(partial), true, 'a paused HLS partial can return to its player');
   assert.equal(r.waitsForLink(partial), true);
   assert.equal(r.takesStream(partial, 'hls'), true);
   assert.equal(r.takesStream(partial, 'dash'), false);
   for (const change of [{ pausedBy: 'wifi_only' }, { state: 'downloading' }, { privateTab: true }, { pageUrl: null },
-      { secretLink: true }, { debridJobId: 'private' }, { stream: { kind: 'hls', segmentsDone: 0 } },
+      { secretLink: true }, { debridJobId: 'private' }, { stream: { kind: 'hls', segmentsDone: 0, canVerifyPartial: true } },
+      { stream: { kind: 'hls', segmentsDone: 1 } }, { stream: { ...partial.stream, canVerifyPartial: false } },
       { stream: { kind: 'dash', segmentsDone: 1 } }]) {
     const d = { ...partial, ...change };
     assert.equal(r.canOpenPageForLink(d), false);

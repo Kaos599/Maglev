@@ -30,7 +30,7 @@ type LinkCandidate = Pick<DownloadSnapshot, 'state' | 'pausedBy' | 'stream' | 'p
 /** A paused stream needs an explicit picker and saved segments for the engine to verify. */
 export function canReplacePausedHls(d: LinkCandidate): boolean {
   return d.state === 'paused' && d.pausedBy === 'user' && d.stream?.kind === 'hls'
-    && d.stream.segmentsDone > 0 && !d.notStarted && !d.privateTab && !d.secretLink && !d.debridJobId
+    && d.stream.canVerifyPartial === true && d.stream.segmentsDone > 0 && !d.notStarted && !d.privateTab && !d.secretLink && !d.debridJobId
     && !!d.pageUrl && /^https?:\/\//i.test(d.pageUrl);
 }
 

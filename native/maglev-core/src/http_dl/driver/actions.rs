@@ -527,6 +527,7 @@ impl Downloads {
             s.segments_done = 0;
             s.segments_total = 0;
             rec.verify_stream_prefix = false;
+            rec.clear_stream_media = false;
             delete_partial(rec);
         } else if !rec.keep_pending && !rec.name.is_empty() {
             let folder = Path::new(&rec.folder);
@@ -1363,6 +1364,7 @@ impl Downloads {
                     "resumable": r.resumable || r.stream.is_some(),
                     "stream": r.stream.as_ref().map(|s| json!({
                         "kind": s.kind,
+                        "can_verify_partial": r.clear_stream_media && r.held > 0 && s.has_master_choice(),
                         "segments_done": s.segments_done,
                         "segments_total": s.segments_total,
                     })),

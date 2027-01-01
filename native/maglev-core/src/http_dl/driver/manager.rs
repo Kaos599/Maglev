@@ -315,6 +315,8 @@ impl Downloads {
                 } else {
                     Sidecar::load(&sidecar_path(Path::new(&rec.folder), &rec.name))
                 };
+                let was_clear = std::mem::take(&mut rec.clear_stream_media);
+                let previous_bytes = rec.held;
                 if let Some(sc) = checkpoint {
                     rec.held = if sc.stream.is_some() { sc.stream_held() } else { sc.held() };
                     // The stream checkpoint can be newer than the list after a process stop.
@@ -324,6 +326,7 @@ impl Downloads {
                             && side.tracks.iter().all(|t| t.done <= t.total)
                         {
                             if let Some(done) = side.tracks.iter().try_fold(0usize, |n, t| n.checked_add(t.done)) {
+                                rec.clear_stream_media = was_clear && previous_bytes == rec.held && done == stream.segments_done;
                                 stream.segments_done = done;
                             }
                         }

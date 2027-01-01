@@ -526,6 +526,14 @@ struct StreamCtx<'a> {
     tracks: &'a [TrackPlan],
 }
 
+/// Both automatic renewal and manual replacement need media from every track.
+fn clear_media(tracks: &[TrackPlan], runs: &[TrackRun]) -> bool {
+    !tracks.is_empty() && tracks.len() == runs.len() && tracks.iter().zip(runs).all(|(track, run)| {
+        run.done > track.init_items && run.done <= track.items.len() && run.bytes > 0
+            && track.items.iter().all(|item| !item.whole_file && item.key.is_none())
+    })
+}
+
 fn resume_shape_changed(saved: Option<&StreamSide>, tracks: &[TrackPlan]) -> bool {
     saved.is_some_and(|saved| {
         saved.tracks.iter().any(|t| t.done > 0 || t.bytes > 0)
@@ -980,6 +988,7 @@ impl Downloads {
                     stream.audio_id.clone_from(&pick.audio_id);
                 }
                 rec.verify_stream_prefix = true;
+                rec.clear_stream_media = true;
             } else if let Some(pick) = opts.confirmed_stream.as_ref() {
                 let saved = rec.stream.as_ref()?;
                 if !confirms_stream(&saved.spec(), Some(pick)) || saved.segments_total != known_total {
@@ -999,6 +1008,7 @@ impl Downloads {
                 rec.ts_fallback = None;
                 rec.ts_fallback_identity = None;
                 rec.held = 0;
+                rec.clear_stream_media = false;
                 if let Some(s) = rec.stream.as_mut() {
                     s.segments_done = 0;
                 }
@@ -1386,8 +1396,10 @@ impl Downloads {
         }
         let held0: u64 = runs.iter().map(|r| r.bytes).sum();
         let done0: usize = runs.iter().map(|r| r.done).sum();
+        let clear = spec.kind == StreamKind::Hls && clear_media(tracks, &runs);
         self.update(&id, |r, l| {
             r.held = held0;
+            r.clear_stream_media = clear;
             // Bytes already on disk at a start are not this run's, so the stats baseline follows them.
             l.acct = Some(held0);
             if let Some(s) = r.stream.as_mut() {
@@ -1450,10 +1462,7 @@ impl Downloads {
                 ).await;
                 let renew = !*expired && matches!(end, TrackEnd::Status(401 | 403 | 410, None))
                     && matches!(spec.kind, StreamKind::Hls | StreamKind::Dash)
-                    && tracks.iter().zip(&runs).all(|(track, run)| {
-                        run.done > track.init_items && run.bytes > 0
-                            && track.items.iter().all(|item| !item.whole_file && item.key.is_none())
-                    });
+                    && clear_media(tracks, &runs);
                 // Mark the part before the first suspension point. Even if a pause
                 // cancels the remaining requests, the next plan needs byte proof.
                 if renew {
@@ -2005,7 +2014,12 @@ impl Downloads {
 
             let held: u64 = runs.iter().map(|r| r.bytes).sum();
             let done_sum: usize = runs.iter().map(|r| r.done).sum();
+            // Revisit the plan only when a track gains its first media segment.
+            let clear = (runs[ti].done == c.tracks[ti].init_items + 1).then(|| clear_media(c.tracks, runs));
             let alive = self.update(c.id, |rec, live| {
+                if let Some(clear) = clear {
+                    rec.clear_stream_media = clear && rec.stream.as_ref().is_some_and(|s| s.kind == StreamKind::Hls);
+                }
                 if was_mobile {
                     live.mobile_bytes.fetch_add(len, Ordering::Relaxed);
                 }
@@ -2078,6 +2092,32 @@ impl Downloads {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paused_replacement_requires_a_master_and_clear_media_on_each_track() {
+        let mut saved = waiting_record("dl_s", Path::new(".")).stream.unwrap();
+        saved.variant_id = plan::media_variant_id("https://cdn.test/video.m3u8?token=old");
+        assert!(!saved.has_master_choice());
+        saved.variant_id = "hv1saved.ha1default".into();
+        assert!(saved.has_master_choice());
+        let item = stream::Segment::plain("https://cdn.test/video".into());
+        let mut tracks = vec![TrackPlan {
+            smooth: None, init_items: 1, role: stream::TrackRole::Main, items: vec![item.clone(), item], fmp4: true,
+        }];
+        let file = Arc::new(File::open("/dev/null").unwrap());
+        let mut runs = vec![TrackRun { needs_sync: false, file: file.clone(), bytes: 1, done: 1, last_len: 1 }];
+        assert!(!clear_media(&tracks, &runs));
+        runs[0].done = 2;
+        runs[0].bytes = 2;
+        assert!(clear_media(&tracks, &runs));
+        tracks.push(tracks[0].clone());
+        runs.push(TrackRun { needs_sync: false, file, bytes: 1, done: 1, last_len: 1 });
+        assert!(!clear_media(&tracks, &runs));
+        runs[1].done = 2;
+        runs[1].bytes = 2;
+        tracks[1].items[1].key = Some(stream::SegKey { uri: "https://cdn.test/key".into(), iv: [0; 16] });
+        assert!(!clear_media(&tracks, &runs));
+    }
 
     #[test]
     fn a_relink_pick_confirms_the_restored_stream_without_substitution() {
