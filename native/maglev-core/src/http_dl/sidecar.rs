@@ -41,6 +41,9 @@ pub struct TrackSide {
 /// The stream part of a resume record: one entry per track (video then audio, or one).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct StreamSide {
+    /// Older checkpoints do not say whether any track used byte ranges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ranged: Option<bool>,
     pub tracks: Vec<TrackSide>,
 }
 
@@ -409,6 +412,7 @@ mod tests {
         let p = sidecar_path(&d, "a.mp4");
         let mut s = Sidecar::new("https://x.test/i.m3u8?token=SECRET", "a.mp4", Some(9), None);
         s.stream = Some(StreamSide {
+            ranged: Some(true),
             tracks: vec![TrackSide { done: 3, bytes: 300, total: 10, last_len: Some(100) }, TrackSide { done: 1, bytes: 50, total: 4, last_len: None }],
         });
         s.save(&p).unwrap();

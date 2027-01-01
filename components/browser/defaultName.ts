@@ -39,9 +39,13 @@ export function playlistKind(mime?: string | null, url?: string | null): 'hls' |
   const m = (mime ?? '').split(';')[0].trim().toLowerCase();
   if (m === 'application/dash+xml') return 'dash';
   if (m === 'application/vnd.apple.mpegurl' || m === 'application/x-mpegurl' || m === 'audio/mpegurl' || m === 'audio/x-mpegurl') return 'hls';
-  const path = (url ?? '').split(/[?#]/)[0].toLowerCase();
+  const raw = (url ?? '').split(/[?#]/, 1)[0].toLowerCase();
+  const path = raw.replace(/^(?:https?:)?\/\/[^/]*/, '');
   if (path.endsWith('.m3u8')) return 'hls';
   if (path.endsWith('.mpd')) return 'dash';
+  // A watch endpoint is only a hint. A concrete response type takes priority.
+  if (/^[a-z][a-z0-9+.-]*:/.test(path)) return null;
+  if ((!m || m === 'text/plain' || /^(application|binary)\/octet-stream$/.test(m)) && /(?:^|\/)watch\/m3u8\/?$/.test(path)) return 'hls';
   return null;
 }
 

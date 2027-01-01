@@ -3,6 +3,7 @@
  * the preselected quality and audio track, and the selection sent to startDownload.
  */
 import type { StreamAudioTrack, StreamKind, StreamProbe, StreamSelection, StreamVariant } from '../../modules/maglev-engine/src/MaglevEngine.types';
+import { playlistKind } from './defaultName.ts';
 import { sizeLabel } from '../../constants/format.ts';
 import type { StreamQuality } from '../../utils/prefs/browser.ts';
 
@@ -121,8 +122,7 @@ export function buildSelection(kind: StreamKind, probe: Pick<StreamProbe, 'audio
   return sel;
 }
 
-/** "hls" for a `.m3u8` address, "dash" for `.mpd`, else null. Looks at the path only (no network). */
+/** Identify a candidate from its path before probing the playlist. */
 export function streamKindOfLink(url: string): StreamKind | null {
-  const path = (url ?? '').split(/[?#]/)[0].toLowerCase();
-  return path.endsWith('.m3u8') ? 'hls' : path.endsWith('.mpd') ? 'dash' : null;
+  return playlistKind(null, url);
 }

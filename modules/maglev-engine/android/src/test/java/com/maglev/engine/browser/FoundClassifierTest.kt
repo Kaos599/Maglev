@@ -16,6 +16,18 @@ class FoundClassifierTest {
 
     // ---- network: video and audio ----
 
+    @Test fun watchEndpointStaysAPageHintUntilTheResponseArrives() {
+        for (url in listOf("https://cdn.test/watch/m3u8?token=abc", "https://cdn.test/v/WATCH/M3U8/")) {
+            assertNull(net(url))
+            assertEquals("hls", page(url)?.stream)
+            assertEquals("mp4", FoundClassifier.classifyWhole(url, "video/mp4")?.ext)
+        }
+        for (url in listOf("https://watch/m3u8", "https://cdn.test/watch/m3u8/no", "https://cdn.test/?next=/watch/m3u8")) {
+            assertNull(net(url))
+            assertNull(page(url))
+        }
+    }
+
     @Test fun networkVideoExtensions() {
         for (e in listOf("mp4", "m4v", "webm", "mkv", "mov", "avi", "ts")) {
             val c = net("https://cdn.example.com/v/clip.$e")

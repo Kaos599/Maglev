@@ -120,14 +120,15 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     var suffix = dot > 0 && name.length - dot <= 8 ? name.slice(dot) : '';
     return name.slice(0, 120 - suffix.length).replace(/[\ud800-\udbff]${'$'}/, '').trim() + suffix;
   }
+  var WATCH_LIST = /(?:^|\/)watch\/m3u8\/?$/i;
   function fileAddress(href, download){
     if (typeof href !== 'string' || !href || href.length > 2048 || /^\s*#/.test(href)) return '';
     // Skip URL parsing for ordinary navigation links. The raw check is only a cheap rejection.
-    if (download == null && !FILE.test(href) && !/^[^?#]*%/.test(href)) return '';
+    if (download == null && !FILE.test(href) && !WATCH_LIST.test(href.split(/[?#]/, 1)[0]) && !/^[^?#]*%/.test(href)) return '';
     try {
       var url = new URL(href, document.baseURI);
       if (!/^https?:${'$'}/.test(url.protocol) || url.username || url.password) return '';
-      if (download != null) return href.trim() && url.href;
+      if (download != null || WATCH_LIST.test(url.pathname)) return href.trim() && url.href;
       var tail = decodeURIComponent(url.pathname.substring(url.pathname.lastIndexOf('/') + 1));
       return !/[\/\\\x00-\x1f\x7f-\x9f?#]/.test(tail) && FILE.test(tail) ? url.href : '';
     } catch (e) { return ''; }
@@ -236,7 +237,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
       m = /^([\w+\/-]{16,2800})=*(?:["'`)\s]|$)/.exec(plain(s.slice(at, at + 3000)));
       if (!m) continue;
       try { u = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { continue; }
-      if (!/^https?:\/\/[^"'\s<>{}\\\x00-\x1f\x7f-\xff]+$/i.test(u) || !/\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)(?:[?#]|$)/i.test(u)) continue;
+      if (!/^https?:\/\/[^"'\s<>{}\\\x00-\x1f\x7f-\xff]+$/i.test(u) || (!/\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)(?:[?#]|$)/i.test(u) && !WATCH_LIST.test(playerPath(u)))) continue;
       out += '\n\0\n"' + u + '"';
       found++;
     }
@@ -246,7 +247,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
   // costs the text budget no more than a short script does.
   function around(s){
     var out = '', end = 0, m, from, to, edge = /["'\s<>]/;
-    var re = /\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)\b|\b(?:mime)?type\\*["']?\s*:\s*\\*["'](?:hls|dash|(?:application|audio).{1,16}(?:mpegurl|apple\.mpegurl|dash.{1,6}xml))\s*(?:;|\\*["'])/gi;
+    var re = /\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)\b|watch\\*\/m3u8\b|\b(?:mime)?type\\*["']?\s*:\s*\\*["'](?:hls|dash|(?:application|audio).{1,16}(?:mpegurl|apple\.mpegurl|dash.{1,6}xml))\s*(?:;|\\*["'])/gi;
     while (out.length < 20000 && (m = re.exec(s))) {
       if (m.index < end) continue;
       from = Math.max(end, m.index - 600);
@@ -336,7 +337,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
       }
     }
     // A quoted address is an address; a bare "video.mp4" in code is not, and neither is a template with {braces}.
-    re = /["']([^"'\s<>{}]{1,2048}?\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)(?:[?#][^"'\s<>{}]*)?)["']/gi;
+    re = /["']([^"'\s<>{}]{0,2048}?(?:\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)|watch\/m3u8\/?)(?:[?#][^"'\s<>{}]*)?)["']/gi;
     // Skip a short run of ads or pieces without spending all twenty media candidates on them.
     var inspected = 0;
     guard = 0;
@@ -347,7 +348,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
         if (!path) continue;
         guard++;
         if (/\.(?:mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)$/i.test(path)) push(list, u, 'audio');
-        else if (/\.(?:m3u8|mpd|mp4|webm)$/i.test(path)) push(list, u, 'video');
+        else if (/\.(?:m3u8|mpd|mp4|webm)$/i.test(path) || WATCH_LIST.test(path)) push(list, u, 'video');
       }
     }
   }
@@ -702,7 +703,7 @@ $after
             // The page's word never turns an address that names another file into a playlist. Text is what many servers
             // call a playlist, so it is no other file.
             val mime = (e.opt("m") as? String)?.takeIf {
-                (type == "video" || type == "audio") && FoundClassifier.classifyPage(url).let { c -> c == null || c.ext == "txt" } &&
+                (type == "video" || type == "audio") && FoundClassifier.classifyPage(url).let { c -> c == null || c.ext == "txt" || FoundClassifier.watchPlaylist(url) } &&
                     FoundClassifier.classifyByMime(url, it) != null
             }
             val download = (e.opt("d") as? String)?.takeIf { type == "link" && it.length <= 120 }
@@ -714,6 +715,12 @@ $after
     /** A response type can identify an opaque or text playlist, but cannot override a known file type. */
     internal fun classifyDownload(url: String, mime: String?): Classified? {
         val named = FoundClassifier.classifyPage(url)
+        if (FoundClassifier.watchPlaylist(url)) {
+            val type = mime?.substringBefore(';')?.trim()?.lowercase()
+            if (!type.isNullOrEmpty() && type !in setOf("text/plain", "application/octet-stream", "binary/octet-stream")) {
+                return FoundClassifier.classifyByMime(url, type) ?: FoundClassifier.classifyWhole(url, type)
+            }
+        }
         if (named == null || named.ext == "txt") {
             val playlist = FoundClassifier.classifyByMime(url, mime)?.takeIf { it.stream != null }
             if (playlist != null) return playlist
@@ -909,7 +916,7 @@ object StreamSniff {
       var p;
       try { p = new URL(u); } catch (e) { return; }
       var dash = t === 'application/dash+xml' || /\.mpd$/i.test(p.pathname);
-      var list = dash || !!TYPES[t] || /\.m3u8$/i.test(p.pathname);
+      var list = dash || !!TYPES[t] || !!listType(u, t);
       if (!list && !lists.length) return;
       var at = p.origin + p.pathname, full = u.split('#', 1)[0];
       var owned = null;
@@ -1088,7 +1095,7 @@ object StreamSniff {
     // and no piece of a stream. Those have a cap of their own, so a wall of clips leaves room for the unnamed ones.
     function loaded(u, by, t, generation){
       var path = u.split(/[?#]/)[0], named = MEDIA.test(path);
-      if (played[u] || (named ? files : loads) >= $MAX_PER_FRAME || /^(?:image|text)\//.test(t) || NOT_FILE.test(path)) return;
+      if (played[u] || (named ? files : loads) >= $MAX_PER_FRAME || /^(?:image|text)\//.test(t) || NOT_FILE.test(path) || listType(u, t)) return;
       played[u] = true;
       if (named) files++;
       else loads++;
@@ -1160,9 +1167,13 @@ object StreamSniff {
       if (inspect) drain();
     }
     /** A playlist by its address alone, or ''. */
-    function listType(u){
-      var end = /\.(m3u8|mpd)$/i.exec(u.split(/[?#]/)[0]);
-      return !end ? '' : end[1].toLowerCase() === 'mpd' ? 'application/dash+xml' : 'application/vnd.apple.mpegurl';
+    function listType(u, t){
+      var path = u.split(/[?#]/, 1)[0].replace(/^https?:\/\/[^/]*/i, '');
+      if (/\.mpd$/i.test(path)) return 'application/dash+xml';
+      if (/\.m3u8$/i.test(path)) return 'application/vnd.apple.mpegurl';
+      if (t === '' && !HAS_TYPE) return '';
+      if (t && t !== 'text/plain' && !/^(application|binary)\/octet-stream$/.test(t)) return '';
+      return /\/watch\/m3u8\/?$/i.test(path) ? 'application/vnd.apple.mpegurl' : '';
     }
     // The player's own cached response can include a signed-in or redirected manifest. Never
     // replay a credentialed request on the wire, or let a service worker turn a miss into one.
@@ -1515,7 +1526,10 @@ object StreamSniff {
         }
         lookup().then(function(r){
           if (done || !r || r.status >= 400) return '';
-          if (!job.body) return String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+          if (!job.body) {
+            var type = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+            return type && r.ok ? listType(u, type) || type : type;
+          }
           if (!r.ok || !r.body || (r.redirected && (!cached || !cachedPlayerUrl(r.url)))) return '';
           return start(r, job).then(function(body){
             if (done) return '';
@@ -1559,7 +1573,7 @@ object StreamSniff {
         if (e.initiatorType === 'video' || e.initiatorType === 'audio') {
           // The player already received this playlist. A CDN can serve it as generic data,
           // even when only the player's original request can get that response.
-          var playlistType = listType(u);
+          var playlistType = listType(u, t);
           if (playlistType && publicUrl(u) && e.responseStatus >= 200 && e.responseStatus < 300 &&
               (!t || t === 'text/plain' || /^(application|binary)\/octet-stream$/.test(t))) report(u, playlistType, generation, true);
           else loaded(u, e.initiatorType, t, generation);
@@ -1567,11 +1581,17 @@ object StreamSniff {
         }
         if (seen[u] || (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest')) continue;
         // What a service worker answered never passes the app as a request of the page, so the ending is told from here.
-        if (e.workerStart > 0 && listType(u)) {
-          report(u, listType(u), generation);
+        var manifest = listType(u, t);
+        if (manifest && /\/watch\/m3u8\/?$/i.test(u.split(/[?#]/, 1)[0])) {
+          if (publicUrl(u) && e.responseStatus >= 200 && e.responseStatus < 300) {
+            report(u, manifest, generation, true);
+            continue;
+          }
+        } else if (e.workerStart > 0 && manifest) {
+          report(u, manifest, generation);
           continue;
         }
-        if (/\.m3u8$/i.test(u.split(/[?#]/)[0])) track(u);
+        if (manifest === 'application/vnd.apple.mpegurl') track(u);
         if (!HAS_TYPE && !NOT_LIST.test(u.split(/[?#]/)[0])) {
           seen[u] = 1;
           probe(u);
@@ -1597,7 +1617,7 @@ object StreamSniff {
           try { link = new URL(raw, document.baseURI); } catch (e) { return; }
           var url = link.href, path = link.pathname.toLowerCase();
           if ((link.protocol !== 'https:' && link.protocol !== 'http:') || link.username || link.password || url.length > 2048 ||
-              !(path.endsWith('.m3u8') || path.endsWith('.mpd'))) return;
+              !listType(url)) return;
           // Like the main scan, allow a zero-size player waiting for Play unless it looks like an ad.
           var label = (player.getAttribute('id') || '') + ' ' + (player.getAttribute('class') || '');
           if ((/\b(ads?|advertisement|preroll|beacon|pixel)\b/i.test(label) ||
