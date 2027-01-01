@@ -8,6 +8,20 @@ const { prepare, isTranslation } = require('./prepare-language-resources');
 for (const dir of ['values-es', 'values-es-rMX', 'values-b+zh+Hans', 'values-ko-night']) assert(isTranslation(dir));
 for (const dir of ['values-night', 'values-v31', 'values', 'xml']) assert(!isTranslation(dir));
 
+// Android keeps a channel's name until it is given again, so a language change goes over every file that makes one.
+{
+  const engine = path.join(__dirname, '../modules/maglev-engine/android/src/main/java/com/maglev/engine');
+  const kotlin = (file) => fs.readFileSync(path.join(engine, file), 'utf8');
+  const makers = fs.readdirSync(engine, { recursive: true }).filter((file) => file.endsWith('.kt') && /[^.\w]NotificationChannel\(/.test(kotlin(file)));
+  const renames = /fun renameChannels\([\s\S]*?\n    \}/.exec(kotlin('service/Notifications.kt'))[0];
+  assert.ok(makers.length >= 4, String(makers));
+  for (const file of makers) {
+    const name = path.basename(file, '.kt');
+    assert.ok(name === 'Notifications' || renames.includes(name + '.ensureChannel(context)'), name + ' keeps its old channel name');
+  }
+  assert.match(/Function\("setAppLanguage"\)[\s\S]*?\n        \}/.exec(kotlin('MaglevEngineModule.kt'))[0], /AppLanguage\.set\([\s\S]*renameChannels\(/);
+}
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'maglev-language-'));
 try {
   const release = path.join(tmp, 'release');

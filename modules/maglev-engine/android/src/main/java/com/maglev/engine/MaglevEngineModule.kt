@@ -385,8 +385,7 @@ class MaglevEngineModule : Module() {
         Function("setAppLanguage") { choice: String ->
             context?.let {
                 AppLanguage.set(it, choice)
-                // Android keeps the channel names it was given until they are given again.
-                com.maglev.engine.service.Notifications.ensureChannels(it)
+                com.maglev.engine.service.Notifications.renameChannels(it)
             }
             Unit
         }

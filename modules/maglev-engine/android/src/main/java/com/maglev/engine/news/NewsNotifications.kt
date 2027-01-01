@@ -20,14 +20,13 @@ import com.maglev.engine.text
 import kotlin.concurrent.thread
 
 internal object NewsNotifications {
-    private const val CHANNEL = "maglev_news"
+    const val CHANNEL = "maglev_news"
     private const val ID = 0x4e455753
     private const val TOKEN = "news.token"
     private fun manager(c: Context) = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    /** Never create or modify transfer channels from the reminders switch. */
-    fun blocked(c: Context): Boolean {
-        if (Build.VERSION.SDK_INT < 26) return false
+    fun ensureChannel(c: Context) {
+        if (Build.VERSION.SDK_INT < 26) return
         val nm = manager(c)
         val channelName = text(R.string.maglev_news_channel)
         if (nm.getNotificationChannel(CHANNEL)?.name != channelName) {
@@ -38,7 +37,13 @@ internal object NewsNotifications {
                 enableLights(false)
             })
         }
-        return (nm.getNotificationChannel(CHANNEL)?.importance ?: 0) == NotificationManager.IMPORTANCE_NONE
+    }
+
+    /** Never create or modify transfer channels from the reminders switch. */
+    fun blocked(c: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return false
+        ensureChannel(c)
+        return (manager(c).getNotificationChannel(CHANNEL)?.importance ?: 0) == NotificationManager.IMPORTANCE_NONE
     }
 
     fun settings(c: Context) {

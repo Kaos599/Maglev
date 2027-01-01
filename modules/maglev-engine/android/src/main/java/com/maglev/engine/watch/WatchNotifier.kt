@@ -26,7 +26,7 @@ object WatchNotifier {
      */
     fun notificationId(watchId: String): Int = Notifications.banded(Notifications.WATCH_BAND, watchId)
 
-    private fun ensureChannel(c: Context) {
+    fun ensureChannel(c: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val ch = NotificationChannel(CHANNEL, text(R.string.maglev_watch_channel), NotificationManager.IMPORTANCE_DEFAULT).apply {

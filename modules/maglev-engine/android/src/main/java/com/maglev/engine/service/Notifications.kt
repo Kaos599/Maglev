@@ -13,10 +13,13 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.maglev.engine.R
+import com.maglev.engine.news.NewsNotifications
 import com.maglev.engine.permissions.PermissionHelper
 import com.maglev.engine.quantity
 import com.maglev.engine.share.ShareHandoff
 import com.maglev.engine.text
+import com.maglev.engine.update.UpdateNotices
+import com.maglev.engine.watch.WatchNotifier
 
 /** Aggregate view of the torrent list used for the ongoing notification and service decisions. */
 data class TransferSummary(
@@ -108,6 +111,20 @@ object Notifications {
         nm.createNotificationChannels(listOf(transfers, completed, reminders))
         channelsReady = true
         NoticeGate.migrateOnce(context)
+    }
+
+    /**
+     * After a language change: Android keeps the channel names it was given until they are given again, and leaves the
+     * importance a person set alone. Watches, Updates and Reminders make their channel when they first need it, so one
+     * that isn't there yet stays out of Android's list.
+     */
+    fun renameChannels(context: Context) {
+        ensureChannels(context)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (nm.getNotificationChannel(WatchNotifier.CHANNEL) != null) WatchNotifier.ensureChannel(context)
+        if (nm.getNotificationChannel(UpdateNotices.CH_UPDATES) != null) UpdateNotices.ensureChannel(context)
+        if (nm.getNotificationChannel(NewsNotifications.CHANNEL) != null) NewsNotifications.ensureChannel(context)
     }
 
     /*
