@@ -1,9 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  DEFAULT_SETTINGS,
   MaglevSettings,
   SpeedPreset,
-  ThemeMode,
   maglevEngine,
   setOpenLinks,
   settingsStore,
@@ -14,12 +12,8 @@ import { getLinkDownloadPrefs, segmentCount, subscribeLinkDownloadPrefs } from '
 
 interface SettingsContextType {
   settings: MaglevSettings;
-  theme: ThemeMode;
-  isOledBlack: boolean;
   updateSettings: (updater: Partial<MaglevSettings> | ((prev: MaglevSettings) => Partial<MaglevSettings>)) => void;
-  resetSettings: () => void;
   setSpeedPreset: (type: 'download' | 'upload', preset: SpeedPreset, customBps?: number) => void;
-  loadIpFilter: (content: string) => Promise<number>;
 }
 
 const SettingsContext = createContext<SettingsContextType | null>(null);
@@ -127,11 +121,6 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
-  const resetSettings = useCallback(() => {
-    const reset = settingsStore.resetToDefaults();
-    setSettings(reset);
-  }, []);
-
   const setSpeedPreset = useCallback(
     (type: 'download' | 'upload', preset: SpeedPreset, customBps?: number) => {
       settingsStore.updateSettings((prev) => {
@@ -157,24 +146,13 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
-  const loadIpFilter = useCallback(async (content: string) => {
-    return await maglevEngine.loadIpFilterDat(content);
-  }, []);
-
-  const theme = settings.appearance.theme;
-  const isOledBlack = theme === 'PURE_OLED';
-
   const contextValue = useMemo(
     () => ({
       settings,
-      theme,
-      isOledBlack,
       updateSettings,
-      resetSettings,
       setSpeedPreset,
-      loadIpFilter,
     }),
-    [settings, theme, isOledBlack, updateSettings, resetSettings, setSpeedPreset, loadIpFilter]
+    [settings, updateSettings, setSpeedPreset]
   );
 
   return <SettingsContext.Provider value={contextValue}>{children}</SettingsContext.Provider>;

@@ -13,6 +13,7 @@ import { Caption, Card, SettingsPage } from '../../components/settings/SettingsP
 import { SiteStatusLine } from '../../components/settings/SiteStatusLine';
 import { SignInSiteSheet } from '../../components/settings/SignInSiteSheet';
 import { AddSiteSheet } from '../../components/settings/AddSiteSheet';
+import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { signInStatusLabel } from '../../utils/signIn';
 import { coveredList, importErrorLine, isSignInWarning, shortDate } from '../../utils/signInSettings';
 
@@ -120,7 +121,9 @@ export default function VideoSitesSignIn() {
   return (
     <SettingsPage title={signInCopy.settingsRow}>
       <Stack.Screen options={{ headerShown: false }} />
-      <Text style={s.intro}>{signInCopy.pageIntro}</Text>
+      <FocusAnchor anchorKey={rowKey(signInCopy.playlistFirst)}>
+        <Text style={s.intro}>{signInCopy.pageIntro}</Text>
+      </FocusAnchor>
 
       <Card>
         {sites.map((site) => (
@@ -146,6 +149,7 @@ export default function VideoSitesSignIn() {
       <Card>
         <ListRow
           title={signInCopy.otherWays}
+          expanded={expanded}
           subtitle={expanded ? undefined : signInCopy.otherWaysCaption}
           onPress={() => setExpanded((v) => !v)}
           accessory={

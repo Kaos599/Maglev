@@ -132,6 +132,17 @@ async function main() {
     react: require('react'), '../search/web.ts': web,
     './kv.ts': { kvGetDurable: () => { if (unreadable) throw Error(); return saved; }, kvSetDurable: (_, value) => { saved = value; } },
   });
+  for (const fields of [{ name: 'zero\u200bwidth' }, { url: 'https://invalid..example/' },
+    { url: 'https://-bad.example/' }, { url: 'https://files.example/\u200f' }]) {
+    assert.throws(() => store().addWebSource({ ...site, ...fields }), /Check/);
+  }
+  const root = { ...site, url: 'https://FILES.example' };
+  const alias = { ...site, id: 'web:other', enabled: false, url: 'https://files.example/' };
+  saved = JSON.stringify([alias, root, { ...search, name: 'zero\u200bwidth' }]);
+  const existing = store();
+  assert.deepEqual(existing.getWebSources(), [alias], 'loading keeps the first identity and consent');
+  assert.throws(() => existing.addWebSource(root), /already/);
+  saved = null;
   const prefs = store();
   prefs.addWebSource(site);
   assert.deepEqual(prefs.enabledWebIds(prefs.getWebSources()), []);

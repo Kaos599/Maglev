@@ -282,6 +282,12 @@ const nativeErr = (code) => Object.assign(new Error(code), { code });
   check('file menu and torrent menu get Find subtitles…; the link page has the Subtitles card only', /FIND_SUBTITLES/.test(read('components/detail/sheets.tsx')) && /FIND_SUBTITLES/.test(read('components/detail/TorrentMoreSheet.tsx')) && !/FIND_SUBTITLES/.test(read('app/download/[id].tsx')) && !/FIND_SUBTITLES/.test(read('components/detail/DownloadMoreSheet.tsx')));
   check('Transfers, Detail and the link page host the sheet', /<SubtitleSheet/.test(read('app/(tabs)/index.tsx')) && /<SubtitleSheet/.test(read('app/torrent/[id].tsx')) && /<SubtitleSheet/.test(read('app/download/[id].tsx')));
   const sheet = read('components/subtitles/SubtitleSheet.tsx');
+  check('language picker and search results window long lists by stable keys',
+    /<FlatList\s+data=\{LANGUAGES\}\s+keyExtractor=\{l => l.code\}/.test(sheet) &&
+    /<FlatList\s+data=\{rows\}\s+keyExtractor=\{rowKey\}/.test(sheet));
+  const multi = read('components/subtitles/MultiSubtitleSheet.tsx');
+  check('season-only list windows episode rows and leaves editable rows mounted',
+    /allEpisodes \? \(\s*<FlatList/.test(multi) && multi.includes('rows.map(renderRow)'));
   check('sheet: hashes through the bridge, saves through the bridge, unzips through the bridge', /hashIfComplete\(t, maglevEngine\)/.test(sheet) && /maglevEngine\.saveSubtitle/.test(sheet) && /maglevEngine\.unzipSubtitles/.test(sheet));
   check('sheet: uses the shared copy (button, groups, notice)', /downloadButton\(/.test(sheet) && /FITS_THIS_FILE/.test(sheet) && /PROBABLY_FITS/.test(sheet) && /privacyNotice\(/.test(sheet) && /acceptPrivacy\(\)/.test(sheet));
   check('sheet never opens with the switch off or no source', /!sub\.enabled \|\| providersRef\.current\.length === 0/.test(sheet));

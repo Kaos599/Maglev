@@ -215,6 +215,28 @@ async function main() {
   check('flush: events are immediate', Rec.shouldFlush(T0, T0 + 1, true) === true);
   check('flush: first ever', Rec.shouldFlush(0, T0, false) === true);
 
+  {
+    let at = T0, writes = 0;
+    const store = {
+      gen: () => 0, getBaseline: async () => null, setBaseline: async () => {},
+      commitPlan: async () => { writes++; return true; },
+    };
+    const r = Rec.createRecorder({ store, prefs: () => ({ keepStats: true }), now: () => at, tz: () => 0, origin: () => ({ source: null, category: null }) });
+    const paused = lsnap({ state: 'paused', sessionBytes: 12 });
+    await r.onSnapshot([], [paused]);
+    for (let i = 0; i < 60; i++) {
+      at += 60000;
+      await r.onSnapshot([], [paused]);
+    }
+    check('an idle hour does not rewrite an unchanged paused baseline', writes === 0, writes);
+    await r.onSnapshot([], [paused, lsnap({ id: 'd2', state: 'paused' })]);
+    await r.flush();
+    check('a new zero-byte paused item still persists on explicit flush', writes === 1, writes);
+    at += 60000;
+    await r.onSnapshot([], [lsnap({ state: 'downloading', sessionBytes: 12 }), lsnap({ id: 'd2', state: 'paused' })]);
+    check('time spent downloading persists even when no bytes moved', writes === 2, writes);
+  }
+
   // The app goes to the background between a removal and the next snapshot: the write in between must not forget it.
   for (const flushBetween of [false, true]) {
     const gone = new Set();
@@ -1088,6 +1110,22 @@ async function main() {
     const T = DN(2026, 11, 28);
     const all = await st.slice(Sl.allRange(T), 0);
     const c = Sl.cardsOf(all, { today: T, tz: 0 });
+    let detailReads = 0;
+    const observed = { ...all, rows: new Proxy(all.rows, {
+      get(target, key) {
+        if (/^\d+$/.test(String(key))) detailReads++;
+        return Reflect.get(target, key);
+      },
+    }) };
+    const cardsForLive = Sl.prepareCards(observed, 0);
+    detailReads = 0;
+    const todayLive = { days: { '2026-11-28': { downloaded: 51, activeSecs: 8 } } };
+    const beforeLive = cardsForLive({ today: T });
+    const afterLive = cardsForLive({ today: T, live: todayLive });
+    check('live stats update without rescanning finished transfers',
+      detailReads === 0 && beforeLive.cargoSize === afterLive.cargoSize && beforeLive.heat === afterLive.heat &&
+      afterLive.downloaded === c.downloaded + 51 && afterLive.activeSecs === c.activeSecs + 8 &&
+      afterLive.board.downloadingSecs === afterLive.activeSecs);
     check('slice all: rows plus folded months', all.rows.length === 2 && all.monthly.length === 1 && all.parts.via.video.count === 1 && all.parts.via.torrent.count === 1);
     check('slice all: cargo has an unknown row', c.cargoCount.rows.some((r) => r.via === '') && c.cargoCount.rows.reduce((a, r) => a + r.pct, 0) === 100);
     const month = await st.slice({ kind: 'month', start: DN(2026, 11, 1), end: DN(2026, 11, 30) }, 0);

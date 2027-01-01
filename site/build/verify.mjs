@@ -81,6 +81,11 @@ function docsTarget(r) {
 
 /** Every internal href/src/srcset is root-absolute under /maglev and points at a real file. Nothing is relative. */
 function checkLinks(name, html) {
+  for (const [, attrs, inner] of html.matchAll(/<a\b([^>]*data-dl="(?:link|main)"[^>]*)>([\s\S]*?)<\/a>/g)) {
+    const visible = norm(decode(inner));
+    const spoken = norm(decode(attrs.match(/aria-label="([^"]*)"/)?.[1] ?? visible));
+    if (visible && !spoken.toLowerCase().includes(visible.toLowerCase())) fail(`${name}: download name must contain ${visible}`);
+  }
   const refs = [...html.matchAll(/\s(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
   for (const m of html.matchAll(/\ssrcset="([^"]+)"/g)) refs.push(...m[1].split(',').map((c) => c.trim().split(/\s+/)[0]));
   for (const r of refs) {
@@ -399,6 +404,13 @@ function checkCopyButton() {
 }
 
 function staticChecks() {
+  const css = fs.readFileSync(path.join(SITE, 'assets/site.css'), 'utf8');
+  if (!/\.menu nav \{[^}]*border: 1px solid var\(--hairline-ui\)/.test(css)) fail('Mobile menu needs the control border');
+  const durations = [...css.matchAll(/animation: current-trail ([.\d]+)s linear (\d+)/g)];
+  const overrides = [...css.matchAll(/strong::after\s*\{[^}]*animation-duration: ([.\d]+)s/g)];
+  for (const [, duration, count] of durations) {
+    if (Math.max(+duration, ...overrides.map((match) => +match[1])) * +count > 5) fail('Hero motion exceeds five seconds');
+  }
   checkDiscovery();
   checkCopyButton();
   checkLanding('index.html', fs.readFileSync(path.join(SITE, 'index.html'), 'utf8'), 'en');

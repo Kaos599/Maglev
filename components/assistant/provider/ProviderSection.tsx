@@ -56,7 +56,7 @@ export function ProviderSection({ onExpireCards }: { onExpireCards?: () => void 
             {modelDisplayName({ presetId: p.saved.preset, model: p.saved.model, modelName: p.saved.modelName })}
           </Text>
           <Caption>{sentLine(p.saved.preset)}</Caption>
-          {p.error ? <Text style={s.error}>{p.error}</Text> : null}
+          {p.error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={s.error}>{p.error}</Text> : null}
           <View style={s.actions}>
             <Button label="Remove key" variant="danger" onPress={p.removeKey} testID="assistant-remove-key" />
             <Button label="Change" variant="secondary" onPress={p.startEdit} testID="assistant-change" />

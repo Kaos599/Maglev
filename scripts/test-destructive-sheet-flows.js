@@ -100,6 +100,7 @@ async function checkCookies() {
       },
     } },
     copy: { signInCopy: { replace: 'Replace', imported: () => 'Imported', removeFile: 'Remove', fileUnreadable: 'Unreadable', removeFileError: 'Failed' } },
+    settingsFocus: { FocusAnchor: 'FocusAnchor', rowKey: value => value },
     PixelIcon: {}, SettingsParts: {}, SiteStatusLine: {}, SignInSiteSheet: {}, AddSiteSheet: {}, signIn: {}, signInSettings: {},
   } });
   load();
@@ -172,6 +173,49 @@ async function checkStopSite() {
   app.close();
 }
 
+async function checkPlaylistChoice() {
+  const saved = [];
+  const bridge = {
+    signInAddSite: async (site, first) => { saved.push([site, first]); return { ok: true, site }; },
+    signInStatus: async () => ({ ok: true, status: 'signedIn', browser: { available: true }, playlistFirst: true }),
+    signInPlaylistFirst: async (site, first) => { saved.push([site, first]); return { ok: true, playlistFirst: first }; },
+  };
+  const config = {
+    ...modules,
+    ui: { ...modules.ui, Toggle: 'Toggle', ListRow: 'ListRow' },
+    'expo-router': { useRouter: () => ({}) },
+    FloatingSheet: { afterSheetCloses: fn => fn() },
+    EngineContext: { useEngineActions: () => ({}) },
+    SiteStatusLine: {}, signIn: { signInStatusLabel: status => status }, signInSettings: { isSignInWarning: () => false },
+    copy: { signInCopy: { add: 'Add', playlistFirst: 'Sign in first', removeTitle: () => '',
+      removeSignOutCaption: () => '', signInTo: () => '' } },
+    'maglev-engine': { maglevEngine: bridge },
+    SignInSiteSheet: { file: 'components/settings/SignInSiteSheet.tsx' },
+  };
+  const add = screen('components/settings/AddSiteSheet.tsx', { name: 'AddSiteSheet', modules: config,
+    props: { visible: true, listed: [], onAdded() {}, onClose() {} } });
+  assert.equal(add.one('Toggle').value, false);
+  add.one('TextField').onChangeText('first.example');
+  add.one('Toggle').onValueChange(true);
+  add.one('TextField').onChangeText('second.example');
+  assert.equal(add.one('Toggle').value, false, 'consent cannot transfer to a replacement site');
+  add.one('Toggle').onValueChange(true);
+  await add.one('Button', { label: 'Add' }).onPress();
+  assert.deepEqual(saved, [['second.example', true]]);
+  add.gets({ visible: false });
+  add.gets({ visible: true });
+  assert.equal(add.one('Toggle').value, false);
+  add.close();
+  const edit = screen('components/settings/SignInSiteSheet.tsx', { name: 'SignInSiteSheet', modules: config,
+    props: { site: 'second.example', status: null, onClose() {}, onChanged() {} } });
+  await settle();
+  assert.equal(edit.one('Toggle').value, true);
+  await edit.one('Toggle').onValueChange(false);
+  assert.equal(edit.one('Toggle').value, false);
+  assert.deepEqual(saved[1], ['second.example', false]);
+  edit.close();
+}
+
 checkRule(true);
 checkRule(false);
-checkCookies().then(checkStopSite).then(() => console.log('Rule and cookie deletion, picker cancellation and draft preservation passed.'));
+checkCookies().then(checkStopSite).then(checkPlaylistChoice).then(() => console.log('Rule and cookie deletion, playlist consent, picker cancellation and draft preservation passed.'));

@@ -2,6 +2,7 @@ import React, { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { folderViewCopy as copy } from '../../constants/copy';
 import { formatBytes } from '../../constants/format';
 import type { TickState } from '../../utils/fileTree';
@@ -136,7 +137,7 @@ export function folderSpoken(name: string, fileCount: number, ticked: number, ex
   return [name, copy.folderWord, noun ? `${fileCount} ${noun}` : copy.files(fileCount), state, extra].filter(Boolean).join(', ');
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: {
       backgroundColor: c.surface,
@@ -166,4 +167,4 @@ const makeStyles = (c: ThemeColors) =>
     leadDone: { color: c.success },
     missing: { color: c.danger },
     bar: { paddingHorizontal: spacing.sm, paddingBottom: spacing.sm },
-  });
+  }));
