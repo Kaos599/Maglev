@@ -12,11 +12,16 @@ into an explicit English preference.
 | Start, Resume | `startLanguage` and `syncLanguage` | Android's value wins when it moved since the agreement, else the setting wins. |
 | TellAndroid, Agree | `AppLanguage.set` | Android first, the agreement second. |
 | Notices | `AppLanguage.tag` and `refreshTexts` | Same language with no screen open. |
-| Reload | `reloadAppAsync` | Waits while private browsing is on or a restore runs (`private` in the model). |
+| Reload | `reloadAppAsync` | Waits while private browsing is on or a restore holds it (`private` in the model). The last hold to let go reloads. Private tabs wait for the next time Maglev opens. |
 | Reset settings | `DEFAULT_SETTINGS` | Return to following the phone. |
 
 The model assumes a successful write. Storage failure keeps the in-memory
 preference for this session, like other Appearance settings.
+
+Android says what its value is, never that it was picked. So one pick goes unseen: putting Android's
+value back to the last agreed one while the app has a newer choice it has not told Android yet. That
+takes a picker visit before the updated app first opens, or right after its process died in the middle
+of a tap. Both sides then agree on the app's choice, and the next pick counts again.
 
 `PhoneAlwaysWins` and `AppAlwaysWins` are the two simpler rules that lose a choice.
 

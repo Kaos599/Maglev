@@ -11,3 +11,4 @@ utils/i18n/switchLanguage.ts
 context/SettingsContext.tsx
 modules/maglev-engine/android/src/main/java/com/maglev/engine/AppLanguage.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineTexts.kt
+plugins/withLanguageChanges.js

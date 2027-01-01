@@ -11,8 +11,8 @@ CONSTANTS
   Design,   \* "agreed" ships; "phone" and "app" are the rejected rules
   Max       \* how many outside events one run may have
 
-VARIABLES saved, os, agreed, last, phone, shown, pc, checked, private, torn, events
-vars == <<saved, os, agreed, last, phone, shown, pc, checked, private, torn, events>>
+VARIABLES saved, os, agreed, last, phone, shown, pc, checked, private, unseen, events
+vars == <<saved, os, agreed, last, phone, shown, pc, checked, private, unseen, events>>
 
 Langs == {"en", "es"}
 Choices == {"system"} \cup Langs
@@ -37,7 +37,7 @@ Init ==
   /\ os = "system" /\ agreed = "system"
   /\ phone \in Phones
   /\ shown = "en" /\ pc = "dead" /\ checked = FALSE
-  /\ private = FALSE /\ torn = FALSE /\ events = 0
+  /\ private = FALSE /\ unseen = FALSE /\ events = 0
 
 Event == events < Max /\ events' = events + 1
 
@@ -47,53 +47,55 @@ Merge ==
   /\ saved' = Merged
   /\ pc' = IF Merged # agreed \/ (Os13 /\ Merged # os) THEN "saved" ELSE "idle"
   /\ checked' = TRUE
-  /\ UNCHANGED <<os, agreed, last, phone, private, torn, events>>
+  /\ UNCHANGED <<os, agreed, last, phone, private, unseen, events>>
 
 Start == pc = "dead" /\ Merge /\ shown' = Resolve(Merged, phone)
 Resume == pc = "idle" /\ ~checked /\ Merge /\ UNCHANGED shown
 
 Select(choice) ==
   /\ Event /\ pc = "idle" /\ checked /\ choice # saved
-  /\ saved' = choice /\ last' = choice /\ pc' = "saved"
-  /\ UNCHANGED <<os, agreed, phone, shown, checked, private, torn>>
+  /\ saved' = choice /\ last' = choice /\ pc' = "saved" /\ unseen' = FALSE
+  /\ UNCHANGED <<os, agreed, phone, shown, checked, private>>
 
 TellAndroid ==
   /\ pc = "saved" /\ pc' = "told"
   /\ os' = IF Os13 THEN saved ELSE os
-  /\ UNCHANGED <<saved, agreed, last, phone, shown, checked, private, torn, events>>
+  /\ UNCHANGED <<saved, agreed, last, phone, shown, checked, private, unseen, events>>
 
 Agree ==
   /\ pc = "told" /\ pc' = "idle" /\ agreed' = saved
-  /\ UNCHANGED <<saved, os, last, phone, shown, checked, private, torn, events>>
+  /\ UNCHANGED <<saved, os, last, phone, shown, checked, private, unseen, events>>
 
 (* A reload would close private tabs, so it waits for that session to end. *)
 Reload ==
   /\ pc = "idle" /\ checked /\ ~private /\ shown # Want
   /\ shown' = Want
-  /\ UNCHANGED <<saved, os, agreed, last, phone, pc, checked, private, torn, events>>
+  /\ UNCHANGED <<saved, os, agreed, last, phone, pc, checked, private, unseen, events>>
 
-(* Android's own screen is in front, so Maglev is not between two writes. *)
+(* Android's own screen is in front, so Maglev is not between two writes. Android
+   keeps no history: a pick that puts its value back to the agreed one, while
+   the app still has a choice to tell, looks the same as no pick at all. *)
 PickInAndroid(choice) ==
   /\ Event /\ Os13 /\ pc \in {"dead", "idle"} /\ choice # os
   /\ os' = choice /\ last' = choice /\ checked' = FALSE
-  /\ UNCHANGED <<saved, agreed, phone, shown, pc, private, torn>>
+  /\ unseen' = (choice = agreed /\ saved # agreed)
+  /\ UNCHANGED <<saved, agreed, phone, shown, pc, private>>
 
 ChangePhone(tag) ==
   /\ Event /\ tag # phone /\ phone' = tag /\ checked' = FALSE
-  /\ UNCHANGED <<saved, os, agreed, last, shown, pc, private, torn>>
+  /\ UNCHANGED <<saved, os, agreed, last, shown, pc, private, unseen>>
 
 Kill ==
   /\ Event /\ pc # "dead" /\ pc' = "dead"
   /\ checked' = FALSE /\ private' = FALSE
-  /\ torn' = (torn \/ pc = "told")
-  /\ UNCHANGED <<saved, os, agreed, last, phone, shown>>
+  /\ UNCHANGED <<saved, os, agreed, last, phone, shown, unseen>>
 
 StartPrivate ==
   /\ Event /\ pc = "idle" /\ ~private /\ private' = TRUE
-  /\ UNCHANGED <<saved, os, agreed, last, phone, shown, pc, checked, torn>>
+  /\ UNCHANGED <<saved, os, agreed, last, phone, shown, pc, checked, unseen>>
 EndPrivate ==
   /\ private /\ private' = FALSE
-  /\ UNCHANGED <<saved, os, agreed, last, phone, shown, pc, checked, torn, events>>
+  /\ UNCHANGED <<saved, os, agreed, last, phone, shown, pc, checked, unseen, events>>
 
 Next ==
   \/ Start \/ Resume \/ TellAndroid \/ Agree \/ Reload
@@ -107,9 +109,8 @@ Spec == Init /\ [][Next]_vars
 
 Settled == pc = "idle" /\ checked
 SameChoice == Settled => saved = agreed /\ (Os13 => saved = os)
-(* If the process dies between the two writes and the person then picks the old
-   language again in Android, the two sides still agree, on the app's choice. *)
-LastPickWins == Settled => torn \/ saved = last
+(* After an unseen pick the two sides still agree, on the app's choice. *)
+LastPickWins == Settled => unseen \/ saved = last
 NoticesMatch == Settled => Notices = Want
 BundledOnly == shown \in Langs
 ScreensFollow == <>[](private \/ shown = Want)
