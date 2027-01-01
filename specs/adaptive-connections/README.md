@@ -66,6 +66,8 @@ FreeSlot models a successful sibling vacating a slot. A primary part with a posi
 `hold_back` applies that to every way into the queue: a part that ran out of tries or a taken tail
 that was set aside, and a tail asked for once more, also wait for the time the server named. Every status the
 driver retries can name one (408, 425, 429, 500, 502, 503, 504, 509 and 520 to 527).
+A stall or a share link that is read again keeps the ranges, so they follow the rule for a pause below:
+the other ranges go on, unless nothing was served since the refusal.
 
 Uncollected models a primary receiving a 429 or 503 with a positive delay before
 the coordinator consumes its result. Drain lets a sibling trigger fallback first.
