@@ -778,6 +778,9 @@ export default function AddDownloadScreen() {
         ...(privateOpen ? { privateTab: true } : {}),
         ...linkHeadersRef.current,
         duplicateAction: 'check', duplicatePlan: duplicate.plan, duplicateMime: probe?.contentType,
+        // A queued link isn't asked again until it starts, so its page shows the size from this check until then. After a
+        // failed check the probe can be an earlier link's.
+        ...(!fromError && probe?.size ? { seenSize: probe.size } : {}),
         name: renamed ?? nameFromUrl(urlRef.current),
         ...decision,
         ...saveOptions(save.target),

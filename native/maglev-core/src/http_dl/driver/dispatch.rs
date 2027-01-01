@@ -680,6 +680,10 @@ impl Downloads {
         if next == State::Finished {
             rec.allowed_anyway = false;
         }
+        // The server answered without giving the file, so the size the app showed before the add no longer holds.
+        if rec.status.is_some() || rec.wait_for.is_some() || next == State::Error(DlError::NotAFile) {
+            rec.seen_size = None;
+        }
         match next {
             State::Error(e) => {
                 // Kotlin always sends plain words here (`MuxRunner`): no room, a missing part, formats that don't fit.

@@ -2709,6 +2709,82 @@ async fn duplicate_offline_queue_never_probes_even_if_the_hold_clears_before_add
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_link_shows_the_size_the_app_saw_until_the_server_answers() {
+    let (dir, port) = (tmp("seen-size"), serve().await);
+    let url = format!("http://127.0.0.1:{port}/same.bin");
+    let d = build(&dir, &[]);
+    let opts = planned(&d, &url, r#"{"name":"seen.bin","sort":false,"paused":true,"queued":true,"duplicate_action":"check","seen_size":524288}"#);
+    let id = d.add(&url, &opts).unwrap().id;
+    assert_eq!(d.snapshots()[0]["size"], 524288);
+    {
+        // To every decision the size is still unknown, as for a link added without one.
+        let inner = d.inner.lock();
+        let row = &inner.records[&id];
+        assert_eq!((row.size, row.resumable, row.held), (None, false, 0));
+        assert_eq!(inner.write_budget(row), (None, 0));
+    }
+    drop(d);
+
+    // It is there after a restart too, and the file the server really has takes its place.
+    let d = build(&dir, &[]);
+    assert_eq!(only(&d).state, State::Paused(PauseReason::User));
+    assert_eq!(d.snapshots()[0]["size"], 524288);
+    d.resume(&id).unwrap();
+    let r = wait_until(&d, |r| r.state == State::Finished).await;
+    assert_eq!((r.size, r.seen_size, r.held), (Some(LEN as u64), None, LEN as u64));
+    assert_eq!(d.snapshots()[0]["size"], LEN);
+    assert_eq!(std::fs::metadata(final_path(&dir, &r.name)).unwrap().len(), LEN as u64);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_size_the_app_saw_goes_with_an_answer_that_has_none_a_refusal_or_a_new_link() {
+    let (dir, port) = (tmp("seen-size-gone"), serve().await);
+    let d = build(&dir, &[]);
+    let url = format!("http://127.0.0.1:{port}/same.bin");
+    let opts = planned(&d, &url, r#"{"name":"seen.bin","sort":false,"paused":true,"duplicate_action":"check","seen_size":524288}"#);
+    let id = d.add(&url, &opts).unwrap().id;
+    let info = ProbeInfo { size: None, validator: None, resumable: false, probe_was_206: false };
+    let reply = ProbeReply { info, ranges_ok: false, name: "seen.bin".into(), final_url: url.clone(), target: target_key(&url), content_type: None };
+    assert_eq!(d.update(&id, |r, live| Downloads::before_new_facts(r, live, &reply)), Some(true));
+    assert_eq!(d.snapshots()[0]["size"], Value::Null);
+
+    // No network says nothing about the file. A refusal is an answer.
+    for (status, left) in [(None, Some(524288)), (Some(404), None)] {
+        d.update(&id, |r, _| {
+            r.state = State::Resolving;
+            r.seen_size = Some(524288);
+            r.status = status;
+        });
+        d.dispatch(&id, if status.is_some() { Event::ProbeStatus } else { Event::NetErr });
+        assert!(matches!(only(&d).state, State::Error(_)));
+        assert_eq!(only(&d).seen_size, left, "{status:?}");
+    }
+
+    // The size belonged to the old link, and a file of another size is no reason to turn the new one down.
+    d.update(&id, |r, _| {
+        r.state = State::Paused(PauseReason::User);
+        r.seen_size = Some(524288);
+    });
+    d.refresh_url(&id, &format!("http://127.0.0.1:{port}/other.bin"), "").await.unwrap();
+    let r = only(&d);
+    assert_eq!((r.size, r.seen_size), (Some((LEN + 7) as u64), None));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_size_that_cannot_be_one_is_ignored_and_the_link_is_still_added() {
+    let dir = tmp("seen-size-bad");
+    let d = build(&dir, &["wifi_only"]);
+    for (i, bad) in [json!(-1), json!(0), json!(1.5), json!("12"), json!(null), json!(u64::MAX)].into_iter().enumerate() {
+        let opts = json!({"name": format!("{i}.bin"), "sort": false, "paused": true, "seen_size": bad});
+        let id = d.add(&format!("https://example.test/{i}.bin"), &opts.to_string()).unwrap().id;
+        assert_eq!(d.inner.lock().records[&id].seen_size, None, "{opts}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[tokio::test]
 async fn duplicate_replacement_must_not_unlink_another_downloads_final_name() {
     let dir = tmp("duplicate-other-final");
