@@ -29,6 +29,7 @@ import {
 } from 'maglev-engine';
 import { engineText } from '../utils/engineText';
 import { afterFirstFrame } from '../utils/afterFirstFrame';
+import { beforeLanguageReload } from '../utils/i18n/switchLanguage';
 import { saidLater } from '../utils/accessRules';
 import { etaSecs, smoothRate } from '../utils/rates';
 import { fromCached, readTransferCache, saveTransferCache } from '../utils/transferCache';
@@ -1415,6 +1416,9 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
     return () => sub.remove();
   }, [flushRemoval, saveCacheNow]);
+
+  // So does a reload for another language, which Android doesn't report as leaving.
+  useEffect(() => beforeLanguageReload(flushRemoval), [flushRemoval]);
 
   useEffect(() => {
     return () => {

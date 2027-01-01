@@ -333,6 +333,26 @@ const SCREENS = {
     await app.run(() => notice?.onAction?.());
     await app.unmount();
   },
+  'removal before a language reload': async () => {
+    const app = createApp({ engine: { removeDownload: async () => ({ ok: true }) } });
+    const ctx = app.use('context/EngineContext');
+    let actions;
+    const ReadActions = () => {
+      actions = ctx.useEngineActions();
+      return null;
+    };
+    const row = { ...link('leaving'), kind: 'download' };
+    await app.mount(app.React.createElement(ReadActions));
+    await app.tick({ downloads: [row] });
+    await app.run(() => actions.removeTransfers([row]));
+    const removals = () => app.calls.filter(([call]) => call === 'removeDownload').length;
+    const { settingsStore } = app.use('modules/maglev-engine/src/MaglevSettingsStore');
+    const save = (appLanguage) => settingsStore.updateSettings((prev) => ({ appearance: { ...prev.appearance, appLanguage } }));
+    const waiting = removals();
+    await app.run(() => app.use('utils/i18n/switchLanguage').chooseLanguage('es', save));
+    check('a removal in its Undo window is done before the screens reload in another language', waiting === 0 && removals() === 1);
+    await app.unmount();
+  },
   'removal identity': async () => {
     let actions;
     let notice;

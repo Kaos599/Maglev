@@ -3,11 +3,12 @@ import { settingsStore } from '../../modules/maglev-engine/src/MaglevSettingsSto
 import type { AppLanguage } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 import { getBrowserPrefs } from '../prefs/browser.ts';
 import { mergeLanguage, phoneLanguage, readLanguagePlaces, resolveAppLanguage, uiLocale } from './locale.ts';
-import { tellAndroid } from './nativeLanguage.ts';
+import { forgetStartLink, tellAndroid } from './nativeLanguage.ts';
 
 type Save = (choice: AppLanguage) => void;
 
 let holds = 0;
+const finishers = new Set<() => Promise<unknown>>();
 
 const saveSetting: Save = (appLanguage) => {
   settingsStore.updateSettings((prev) => ({ appearance: { ...prev.appearance, appLanguage } }));
@@ -28,6 +29,24 @@ export function holdLanguageReload(): () => void {
   };
 }
 
+/** Short work that only the screens know of, such as a removal in its Undo window, is done before they reload. */
+export function beforeLanguageReload(finish: () => Promise<unknown>): () => void {
+  finishers.add(finish);
+  return () => {
+    finishers.delete(finish);
+  };
+}
+
+/** Private tabs, and the regular tabs put aside for them, live only in memory. They outrank the language. */
+const mustWait = (): boolean => holds > 0 || getBrowserPrefs().privateBrowsing;
+
+async function reload(): Promise<void> {
+  await Promise.allSettled([...finishers].map((finish) => finish()));
+  if (mustWait()) return;
+  forgetStartLink();
+  await reloadAppAsync('The app language changed');
+}
+
 /**
  * Bring the app's setting and Android's together, then load the screens again when they show another language. The
  * settings are saved first and Android second, so a process that dies in between finishes the same way next time.
@@ -39,9 +58,8 @@ export function syncLanguage(save: Save): void {
   if (choice !== saved) save(choice);
   if (tell) tellAndroid(choice);
   const wanted = resolveAppLanguage(choice, places?.phone ?? phoneLanguage());
-  // Private tabs, and the regular tabs put aside for them, live only in memory. They outrank the language.
-  if (wanted === uiLocale() || holds > 0 || getBrowserPrefs().privateBrowsing) return;
-  void reloadAppAsync('The app language changed').catch(() => {});
+  if (wanted === uiLocale() || mustWait()) return;
+  void reload().catch(() => {});
 }
 
 /** A tap on the Language page. */

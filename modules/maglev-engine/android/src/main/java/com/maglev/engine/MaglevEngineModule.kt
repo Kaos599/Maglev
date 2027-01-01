@@ -390,6 +390,11 @@ class MaglevEngineModule : Module() {
             }
             Unit
         }
+        // React Native reads the start link from the intent again on every load of the screens.
+        Function("forgetStartLink") {
+            appContext.currentActivity?.intent?.data = null
+            Unit
+        }
         Function("trackerDefaults") {
             requireContext().getSharedPreferences("trackers", Context.MODE_PRIVATE).getString("state", null)
         }

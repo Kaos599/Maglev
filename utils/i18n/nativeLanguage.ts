@@ -10,6 +10,7 @@ export interface NativeLanguagePlaces {
 interface NativeLanguage {
   appLanguage(): NativeLanguagePlaces;
   setAppLanguage(choice: string): void;
+  forgetStartLink(): void;
 }
 
 /** The engine module directly: copy files load before the engine entry point. Null on web and in Node. */
@@ -38,5 +39,14 @@ export function tellAndroid(choice: string): void {
     nativeLanguage()?.setAppLanguage(choice);
   } catch {
     // The app's own setting is saved already.
+  }
+}
+
+/** Android repeats the link that started Maglev to every new load of the screens, which would open it a second time. */
+export function forgetStartLink(): void {
+  try {
+    nativeLanguage()?.forgetStartLink();
+  } catch {
+    // At worst the link's page opens again.
   }
 }
