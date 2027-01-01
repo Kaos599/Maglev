@@ -67,10 +67,11 @@ const SENSITIVE_FLOWS = {
       'aboutExtras.support.upi'],
   },
   // Permissions
+  // The notice line `maglev_notice_needs_access` is a status: it joins any notice, and the question comes once Maglev opens.
   'access to all files': {
     ui: ['onboarding.allFiles', 'allFilesAccess'],
     android: ['string.maglev_quick_held_full', 'string.maglev_quick_access_title', 'string.maglev_quick_access_body',
-      'string.maglev_notice_needs_access'],
+      'string.maglev_quick_access_try_again'],
   },
   'allow a device on the network': {
     ui: ['download.lanAddress', 'download.lanBody', 'download.allowDevice', 'addFlow.allowDevice', 'browser.download.allowDevice'],

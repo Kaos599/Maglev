@@ -268,7 +268,7 @@ object QuickShareAdd {
         val code = probe["code"] as? String
         // A share link with no file behind it: the engine's words, never the read for video.
         if (code != null && code.startsWith("SHARE_")) {
-            return Answer.Share(code, (probe["message"] as? String)?.ifEmpty { null } ?: QuickShareText.COULD_NOT_CHECK)
+            return Answer.Share(code, QuickShareText.shareBody(code, probe["message"] as? String))
         }
         val status = (probe["http_status"] as? Number)?.toInt() ?: -1
         // Said by the server itself, whatever page came with it (a sign-in, too many asks).

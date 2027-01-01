@@ -27,10 +27,31 @@ export function defineCopy<const T>(ns: string, tree: T, fixed: readonly string[
   return catalog ? localise(ns, tree, catalog, fixed) : tree;
 }
 
+/** The English text, message or branch that each translated one stands for. Empty while the app is in English. */
+const englishOf = new Map<unknown, unknown>();
+
+/**
+ * A question about deletion, money or privacy stays in English until a native speaker approved all of it
+ * (`SENSITIVE_FLOWS` in scripts/check-translation-batch.js). Words from elsewhere that show inside it, such as why the
+ * last try failed, go through here, so the question is in one language. `question` is the key of one of its messages. A
+ * message or a branch of copy is exact. A finished sentence is looked up by its text, and one that isn't copy comes back
+ * as it is, so no reason is lost.
+ */
+export function inLanguageOf<T>(question: string, words: T): T {
+  if (catalogFor(uiLocale())?.[question]) return words;
+  return (englishOf.get(words) as T | undefined) ?? words;
+}
+
 /** Select a translated message when present. Missing or empty text retains the English source. */
 export function localise<T>(ns: string, tree: T, catalog: FlatCatalog, fixed: readonly string[] = [], locale = uiLocale()): T {
   const translated = (key: string) => hasVisibleText(catalog[key]) ? catalog[key] : undefined;
   const walk = (node: unknown, key: string): unknown => {
+    const shown = walkNode(node, key);
+    // Two English lines can share one translation. The first stands for both.
+    if (shown !== node && !englishOf.has(shown)) englishOf.set(shown, node);
+    return shown;
+  };
+  const walkNode = (node: unknown, key: string): unknown => {
     if (fixed.includes(key.slice(ns.length + 1))) return node;
     if (typeof node === 'string') return translated(key) ?? node;
     const made = info(node);

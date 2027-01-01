@@ -121,6 +121,12 @@
     <string name="maglev_quick_share_not_a_file">No es una descarga</string>
     <string name="maglev_quick_share_folder">Es una carpeta, no un archivo</string>
     <string name="maglev_quick_share_gone">No se encontró el archivo</string>
+    <string name="maglev_quick_share_private_body">Este archivo es privado. Pide al propietario que lo comparta con cualquiera que tenga el enlace.</string>
+    <string name="maglev_quick_share_quota_body">Google dice que demasiadas personas lo descargaron hoy. Inténtalo más tarde.</string>
+    <string name="maglev_quick_share_not_a_file_body">Esto es un archivo de Documentos, Hojas de cálculo, Presentaciones o Formularios de Google, no una descarga.</string>
+    <string name="maglev_quick_share_folder_body">Este enlace es de una carpeta. Comparte un enlace a cada archivo.</string>
+    <string name="maglev_quick_share_gone_body">Este archivo se eliminó o el enlace es incorrecto.</string>
+    <string name="maglev_quick_share_changed_body">Maglev no encontró el archivo en esta página. Inténtalo más tarde.</string>
     <string name="maglev_quick_not_enough_space_pending">No hay espacio suficiente. Libera %1$s para descargar esto. Tus otras descargas están usando el resto.</string>
     <string name="maglev_quick_not_enough_space">No hay espacio suficiente. Libera %1$s para descargar esto.</string>
     <string name="maglev_quick_sending_to">Enviando a %1$s</string>
@@ -269,6 +275,7 @@
     <string name="maglev_quick_error_body_needs_login_video">%1$s solo muestra este vídeo si has iniciado sesión.</string>
     <string name="maglev_quick_error_body_needs_login_video_unknown_site">Este sitio solo muestra este vídeo a quienes han iniciado sesión.</string>
     <string name="maglev_notice_stop_maglev">Detener Maglev</string>
+    <string name="maglev_notice_needs_access">Maglev necesita acceso a todos los archivos</string>
     <string name="maglev_notice_open">Abrir</string>
     <string name="maglev_notice_pause_all">Pausar todo</string>
     <string name="maglev_notice_resume_all">Reanudar todo</string>

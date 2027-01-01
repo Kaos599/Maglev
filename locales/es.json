@@ -3919,6 +3919,14 @@
     },
     "shareGone": "Esta lista compartida ya no está disponible."
   },
+  "shareLink": {
+    "SHARE_PRIVATE": "Este archivo es privado. Pide al propietario que lo comparta con cualquiera que tenga el enlace.",
+    "SHARE_QUOTA": "Google dice que demasiadas personas lo descargaron hoy. Inténtalo más tarde.",
+    "SHARE_NOT_A_FILE": "Esto es un archivo de Documentos, Hojas de cálculo, Presentaciones o Formularios de Google, no una descarga.",
+    "SHARE_FOLDER": "Este enlace es de una carpeta. Comparte un enlace a cada archivo.",
+    "SHARE_GONE": "Este archivo se eliminó o el enlace es incorrecto.",
+    "SHARE_CHANGED": "Maglev no encontró el archivo en esta página. Inténtalo más tarde."
+  },
   "linkBatchMessages": {
     "found_one": "Se encontró {{count}} enlace",
     "found_many": "Se encontraron {{count}} enlaces",

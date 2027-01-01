@@ -121,6 +121,12 @@
     <string name="maglev_quick_share_not_a_file">ダウンロードではありません</string>
     <string name="maglev_quick_share_folder">ファイルではなくフォルダです</string>
     <string name="maglev_quick_share_gone">ファイルが見つかりませんでした</string>
+    <string name="maglev_quick_share_private_body">このファイルは非公開です。リンクを知っている全員に共有するよう、所有者に依頼してください。</string>
+    <string name="maglev_quick_share_quota_body">Googleによると、今日はこのファイルをダウンロードした人が多すぎます。時間をおいてもう一度お試しください。</string>
+    <string name="maglev_quick_share_not_a_file_body">これはGoogleドキュメント、スプレッドシート、スライド、フォームのいずれかのファイルで、ダウンロードできるファイルではありません。</string>
+    <string name="maglev_quick_share_folder_body">このリンクはフォルダです。代わりに各ファイルのリンクを共有してください。</string>
+    <string name="maglev_quick_share_gone_body">このファイルは削除されたか、リンクが正しくありません。</string>
+    <string name="maglev_quick_share_changed_body">Maglevはこのページでファイルを見つけられませんでした。時間をおいてもう一度お試しください。</string>
     <string name="maglev_quick_not_enough_space_pending">空き容量が足りません。これをダウンロードするには%1$s空けてください。残りは、ほかのダウンロードが使っています。</string>
     <string name="maglev_quick_not_enough_space">空き容量が足りません。これをダウンロードするには%1$s空けてください。</string>
     <string name="maglev_quick_sending_to">%1$sに送信中</string>
@@ -253,6 +259,7 @@
     <string name="maglev_quick_error_body_needs_login_video">%1$sは、ログインした人にだけこの動画を表示します。</string>
     <string name="maglev_quick_error_body_needs_login_video_unknown_site">このサイトは、ログインした人にだけこの動画を表示します。</string>
     <string name="maglev_notice_stop_maglev">Maglevを停止</string>
+    <string name="maglev_notice_needs_access">Maglevにはすべてのファイルへのアクセスが必要です</string>
     <string name="maglev_notice_open">開く</string>
     <string name="maglev_notice_pause_all">すべて一時停止</string>
     <string name="maglev_notice_resume_all">すべて再開</string>

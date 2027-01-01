@@ -7106,6 +7106,14 @@
       "stats-open": "stats | statistics"
     }
   },
+  "shareLink": {
+    "SHARE_PRIVATE": "This file is private. Ask the owner to share it with anyone who has the link.",
+    "SHARE_QUOTA": "Google says too many people downloaded this today. Try later.",
+    "SHARE_NOT_A_FILE": "This is a Google Docs, Sheets, Slides or Forms file, not a download.",
+    "SHARE_FOLDER": "This link is a folder. Share a link to each file instead.",
+    "SHARE_GONE": "This file was deleted, or the link is wrong.",
+    "SHARE_CHANGED": "Maglev couldn't find the file on this page. Try again later."
+  },
   "signIn": {
     "needsTitle": "This video needs your account",
     "needsTitleShort": "Needs your account",

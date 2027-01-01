@@ -6571,6 +6571,14 @@
       "stats-open": "통계 | 통계"
     }
   },
+  "shareLink": {
+    "SHARE_PRIVATE": "비공개 파일입니다. 소유자에게 링크가 있는 모든 사용자와 공유해 달라고 요청하세요.",
+    "SHARE_QUOTA": "Google에 따르면 오늘 이 파일을 다운로드한 사람이 너무 많습니다. 나중에 다시 시도하세요.",
+    "SHARE_NOT_A_FILE": "다운로드할 파일이 아니라 Google Docs, Sheets, Slides 또는 Forms 파일입니다.",
+    "SHARE_FOLDER": "이 링크는 폴더입니다. 대신 각 파일의 링크를 공유하세요.",
+    "SHARE_GONE": "파일이 삭제되었거나 링크가 잘못되었습니다.",
+    "SHARE_CHANGED": "Maglev가 이 페이지에서 파일을 찾지 못했습니다. 나중에 다시 시도하세요."
+  },
   "signIn": {
     "needsTitle": "이 동영상에는 계정이 필요합니다",
     "needsTitleShort": "계정이 필요합니다",

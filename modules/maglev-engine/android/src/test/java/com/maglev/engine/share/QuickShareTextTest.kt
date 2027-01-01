@@ -29,4 +29,15 @@ class QuickShareTextTest : WithEnglishTexts() {
         assertEquals("The site took too long", QuickShareText.errorTitle("READ_TIMEOUT", song = true))
         assertEquals("The site took too long", QuickShareText.errorTitle("READ_TIMEOUT"))
     }
+
+    @Test fun aShareLinkWithNoFileKeepsTheEnginesWordsInEnglish() {
+        assertEquals("This is a Google Sheets file, not a download.",
+            QuickShareText.shareBody("SHARE_NOT_A_FILE", "This is a Google Sheets file, not a download."))
+        assertEquals(QuickShareText.COULD_NOT_CHECK, QuickShareText.shareBody("SHARE_GONE", ""))
+        assertEquals(QuickShareText.COULD_NOT_CHECK, QuickShareText.shareBody("SHARE_GONE", null))
+    }
+
+    @Test fun theAccessCardHasItsOwnButtonWithTheSameEnglish() {
+        assertEquals(QuickShareText.TRY_AGAIN, QuickShareText.ACCESS_TRY_AGAIN)
+    }
 }

@@ -14,6 +14,7 @@
     <string name="maglev_stream_preview_error">Maglev couldn’t play this stream. Go back and try another link.</string>
     <string name="maglev_quick_access_title">Maglev needs access to all files</string>
     <string name="maglev_quick_access_body">Allow it, then try again.</string>
+    <string name="maglev_quick_access_try_again">Try again</string>
     <string name="maglev_quick_open_in_maglev">Open in Maglev</string>
     <string name="maglev_quick_free_up_space">Free up space</string>
     <string name="maglev_quick_find_videos">Find media on this page</string>
@@ -128,6 +129,12 @@
     <string name="maglev_quick_share_not_a_file">Not a download</string>
     <string name="maglev_quick_share_folder">A folder, not a file</string>
     <string name="maglev_quick_share_gone">Couldn\'t find the file</string>
+    <string name="maglev_quick_share_private_body">This file is private. Ask the owner to share it with anyone who has the link.</string>
+    <string name="maglev_quick_share_quota_body">Google says too many people downloaded this today. Try later.</string>
+    <string name="maglev_quick_share_not_a_file_body">This is a Google Docs, Sheets, Slides or Forms file, not a download.</string>
+    <string name="maglev_quick_share_folder_body">This link is a folder. Share a link to each file instead.</string>
+    <string name="maglev_quick_share_gone_body">This file was deleted, or the link is wrong.</string>
+    <string name="maglev_quick_share_changed_body">Maglev couldn\'t find the file on this page. Try again later.</string>
     <string name="maglev_quick_not_enough_space_pending">Not enough space. Free up %1$s to download this. Your other downloads are using the rest.</string>
     <string name="maglev_quick_not_enough_space">Not enough space. Free up %1$s to download this.</string>
     <string name="maglev_quick_sending_to">Sending to %1$s</string>

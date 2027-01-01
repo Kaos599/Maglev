@@ -121,6 +121,12 @@
     <string name="maglev_quick_share_not_a_file">不是下載項目</string>
     <string name="maglev_quick_share_folder">這是資料夾，不是檔案</string>
     <string name="maglev_quick_share_gone">找不到檔案</string>
+    <string name="maglev_quick_share_private_body">這是私人檔案。請擁有者將它分享給知道連結的任何人。</string>
+    <string name="maglev_quick_share_quota_body">Google 表示今天下載此檔案的人過多。請稍後再試。</string>
+    <string name="maglev_quick_share_not_a_file_body">這是 Google 文件、試算表、簡報或表單檔案，不是可下載的檔案。</string>
+    <string name="maglev_quick_share_folder_body">這個連結是資料夾。請改為分享每個檔案的連結。</string>
+    <string name="maglev_quick_share_gone_body">此檔案已刪除，或連結有誤。</string>
+    <string name="maglev_quick_share_changed_body">Maglev 在此頁面上找不到檔案。請稍後再試。</string>
     <string name="maglev_quick_not_enough_space_pending">空間不足。請釋出 %1$s 才能下載。其他下載也佔用了剩餘空間。</string>
     <string name="maglev_quick_not_enough_space">空間不足。請釋出 %1$s 才能下載。</string>
     <string name="maglev_quick_sending_to">正在傳送至 %1$s</string>
@@ -253,6 +259,7 @@
     <string name="maglev_quick_error_body_needs_login_video">只有登入後才能在 %1$s 觀看這部影片。</string>
     <string name="maglev_quick_error_body_needs_login_video_unknown_site">只有登入後才能在這個網站觀看這部影片。</string>
     <string name="maglev_notice_stop_maglev">停止 Maglev</string>
+    <string name="maglev_notice_needs_access">Maglev 需要存取所有檔案的權限</string>
     <string name="maglev_notice_open">開啟</string>
     <string name="maglev_notice_pause_all">全部暫停</string>
     <string name="maglev_notice_resume_all">全部繼續</string>

@@ -1027,7 +1027,7 @@ object VideoJobs {
             "free_space" -> QuickShareText.FREE_UP_SPACE to "free-space"
             "update" -> QuickShareText.UPDATE_NOW to "settings/updates"
             "open" -> QuickShareText.OPEN to "download-options?url=" + Uri.encode(url) + hidden
-            "try_again" -> QuickShareText.TRY_AGAIN to null
+            "try_again" -> (if (code == ACCESS_OFF) QuickShareText.ACCESS_TRY_AGAIN else QuickShareText.TRY_AGAIN) to null
             "storage" -> QuickShareText.OPEN_STORAGE to "settings/storage"
             else -> QuickShareText.SHOW to "from/notification"
         }

@@ -6571,6 +6571,14 @@
       "stats-open": "統計 | 統計資料"
     }
   },
+  "shareLink": {
+    "SHARE_PRIVATE": "這是私人檔案。請擁有者將它分享給知道連結的任何人。",
+    "SHARE_QUOTA": "Google 表示今天下載此檔案的人過多。請稍後再試。",
+    "SHARE_NOT_A_FILE": "這是 Google 文件、試算表、簡報或表單檔案，不是可下載的檔案。",
+    "SHARE_FOLDER": "這個連結是資料夾。請改為分享每個檔案的連結。",
+    "SHARE_GONE": "此檔案已刪除，或連結有誤。",
+    "SHARE_CHANGED": "Maglev 在此頁面上找不到檔案。請稍後再試。"
+  },
   "signIn": {
     "needsTitle": "這部影片需要你的帳戶",
     "needsTitleShort": "需要你的帳戶",

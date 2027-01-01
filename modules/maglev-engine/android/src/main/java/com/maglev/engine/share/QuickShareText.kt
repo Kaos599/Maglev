@@ -3,6 +3,7 @@ package com.maglev.engine.share
 import com.maglev.engine.R
 import com.maglev.engine.quantity
 import com.maglev.engine.text
+import com.maglev.engine.textLocale
 
 /** Card copy. Mirrors `quickShareCopy` in constants/copy.ts; scripts/test-quick-share.js keeps the two equal. */
 object QuickShareText {
@@ -35,6 +36,23 @@ object QuickShareText {
         "SHARE_FOLDER" -> text(R.string.maglev_quick_share_folder)
         "SHARE_GONE" -> text(R.string.maglev_quick_share_gone)
         else -> text(R.string.maglev_quick_share_gone)
+    }
+
+    /**
+     * What a `SHARE_*` card says under its title. The engine writes English only and names the kind of file, so English
+     * keeps its words. Another language gets the text for the code, as `engineText` does in the app.
+     */
+    fun shareBody(code: String, message: String?): String {
+        val own = if (textLocale().language == "en") null else when (code) {
+            "SHARE_PRIVATE" -> R.string.maglev_quick_share_private_body
+            "SHARE_QUOTA" -> R.string.maglev_quick_share_quota_body
+            "SHARE_NOT_A_FILE" -> R.string.maglev_quick_share_not_a_file_body
+            "SHARE_FOLDER" -> R.string.maglev_quick_share_folder_body
+            "SHARE_GONE" -> R.string.maglev_quick_share_gone_body
+            "SHARE_CHANGED" -> R.string.maglev_quick_share_changed_body
+            else -> null
+        }
+        return own?.let { text(it) } ?: message?.ifEmpty { null } ?: COULD_NOT_CHECK
     }
     val ALREADY_IN get() = text(R.string.maglev_quick_already_in)
     val NO_LINK get() = text(R.string.maglev_quick_no_link)
@@ -124,6 +142,8 @@ object QuickShareText {
     val STORAGE_BODY get() = text(R.string.maglev_quick_storage_body)
     val ACCESS_TITLE get() = text(R.string.maglev_quick_access_title)
     val ACCESS_BODY get() = text(R.string.maglev_quick_access_body)
+    /** Its own text: a card about a permission stays in one language down to its last button. */
+    val ACCESS_TRY_AGAIN get() = text(R.string.maglev_quick_access_try_again)
     val OPEN_STORAGE get() = text(R.string.maglev_quick_open_storage)
 
     // Sign-in for video sites. Mirrors `signInCopy` in constants/copy.ts (the card's words).

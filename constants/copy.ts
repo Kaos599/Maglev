@@ -1,7 +1,7 @@
 import type { QueueNoun } from '../utils/videoPlaylist.ts';
 import { msg, plural } from '../utils/i18n/messages.ts';
 import { formatGroupedNumber } from '../utils/i18n/locale.ts';
-import { defineCopy } from '../utils/i18n/defineCopy.ts';
+import { defineCopy, inLanguageOf } from '../utils/i18n/defineCopy.ts';
 import { joinList } from './joinedListCopy.ts';
 import { sizeLabel } from './format.ts';
 import {
@@ -237,12 +237,15 @@ export const notices = defineCopy('notices', {
     addedToTransfers: 'Added to Transfers.',
     /** The app was closed while a big batch was still being added. */
     batchUnfinished: (n: number) => noticesMessages.browser.batchUnfinished(n),
-    /** The summary after a batch. `duplicate` is files already in Transfers. `queued`: the batch was added with Add to queue. */
-    batchDone: (added: string | number, duplicate: string | number, failed: string | number, queued = false) => {
+    /**
+     * The summary after a batch. `duplicate` is files already in Transfers. `queued`: the batch was added with Add to queue.
+     * `question`: one that follows in the same notice (`inLanguageOf`).
+     */
+    batchDone: (added: string | number, duplicate: string | number, failed: string | number, queued = false, question?: string) => {
       const a = Number(added);
       const d = Number(duplicate);
       const f = Number(failed);
-      const summary = noticesMessages.browser.batchDone;
+      const summary = question ? inLanguageOf(question, noticesMessages.browser.batchDone) : noticesMessages.browser.batchDone;
       if (a === 0 && d === 0) return summary.noneAdded(f);
       return [
         a > 0 && (queued ? summary.queued(a) : summary.added({ added: a })),
@@ -1310,6 +1313,16 @@ export const linkBatchCopy = defineCopy('linkBatch', {
   shareGone: "This shared list isn't here any more.",
 } as const);
 
+/** What a Google Drive, MediaFire or OneDrive share link with no file behind it says, for `engineText`. */
+export const shareLinkCopy = defineCopy('shareLink', {
+  SHARE_PRIVATE: 'This file is private. Ask the owner to share it with anyone who has the link.',
+  SHARE_QUOTA: 'Google says too many people downloaded this today. Try later.',
+  SHARE_NOT_A_FILE: 'This is a Google Docs, Sheets, Slides or Forms file, not a download.',
+  SHARE_FOLDER: 'This link is a folder. Share a link to each file instead.',
+  SHARE_GONE: 'This file was deleted, or the link is wrong.',
+  SHARE_CHANGED: "Maglev couldn't find the file on this page. Try again later.",
+} as const);
+
 // ---------------------------------------------------------------------------------------------
 // Mobile data note on the add screens (one quiet line; the size is formatted at run time)
 // ---------------------------------------------------------------------------------------------
@@ -1331,6 +1344,9 @@ export function mobileDataCountLine(onMetered: boolean, wifiOnly: boolean, n: nu
   if (!(n > 0)) return null;
   return mobileDataMessages.links(n);
 }
+
+/** The title over either line, in the language of that line. */
+export const MOBILE_DATA_TITLE = inLanguageOf('mobileDataMessages.wifiOnly', addFlowCopy).mobileData;
 
 /**
  * A link download whose link had only a private key in it (a TorBox direct link with a token): Maglev keeps such links
