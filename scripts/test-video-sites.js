@@ -377,7 +377,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const singleOff = V.buildVideoSiteInfo({ formats: [m4a, ytf('j', 'avc1.640028', 720, 1500), { ...ytf('one', 'av01.0.05M.08', 720, 2000), acodec: 'mp4a.40.2' }] }, {}, phone({}));
   check('playable: a single file the phone cannot decode loses its height to a joined picture that plays', ids(singleOff) === '720:j+140', ids(singleOff));
   const kPick = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSiteInfo.kt');
-  check('playable: Kotlin ranks by the probe the same way, and its pick and the callers use it', /fun decodeLevel\(vcodec: String\?, support: Map<String, Any\?>\?\)/.test(kPick) && /PLAY_ORDER = mapOf\("hardware" to 0, "unknown" to 1, "software" to 2, "none" to 3\)/.test(kPick) && /filter \{ !it\.wontPlay \}\.ifEmpty \{ pictures \}/.test(kPick) && (ktUnder('modules/maglev-engine/android/src/main/java/com/maglev/engine').match(/VideoSiteInfo\.build\([^\n]*CodecProbe\.get\(/g) ?? []).length === 3);
+  check('playable: Kotlin ranks by the probe the same way, and its pick and the callers use it', /fun decodeLevel\(vcodec: String\?, support: Map<String, Any\?>\?\)/.test(kPick) && /PLAY_ORDER = mapOf\("hardware" to 0, "unknown" to 1, "software" to 2, "none" to 3\)/.test(kPick) && /filter \{ !it\.wontPlay \}\.ifEmpty \{ pictures \}/.test(kPick) && (ktUnder('modules/maglev-engine/android/src/main/java/com/maglev/engine').match(/VideoSiteInfo\.build\([^\n]*CodecProbe\.get\(/g) ?? []).length === 4);
   check('playable: the bridge answers vp9_10 too, unknown when the probe fails', /vp9_10: 'unknown'/.test(read('modules/maglev-engine/src/MaglevNativeBridge.ts')) && /"vp9_10" to level\(decoders\(VP9, VP9_10\)\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/CodecProbe.kt')));
   const hdrInfo = V.buildVideoSiteInfo({ title: 'Sky', formats: [m4a, ytf('s', 'vp09.00.51.08', 2160, 9000), ytf('h', 'vp09.02.51.10', 2160, 12000, { dynamic_range: 'HDR10' }), ytf('t', 'av01.0.13M.10', 2160, 9500), ytf('d', 'avc1.640028', 1080, 3000, { dynamic_range: 'HDR10' }), ytf('p', 'avc1.640028', 720, 1500), ytf('u', 'vp9.2', 1080, 6000, { dynamic_range: 'HDR10', ext: 'webm' }), ytf('lo', 'vp9.2', 720, 3000, { dynamic_range: 'HDR10', ext: 'webm' })] });
   const hdrRows = hdrInfo.options.filter((o) => !o.audioOnly);
@@ -1806,7 +1806,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const t0 = 1_000_000_000;
   check('refresh: a refused YouTube download with no try yet', R.shouldRefresh(dl({}), undefined, t0));
   check('refresh: an expired link too', R.shouldRefresh(dl({ error: { code: 'LINK_EXPIRED' } }), undefined, t0));
-  check('refresh: not within the hour', !R.shouldRefresh(dl({}), t0 - 30 * 60_000, t0) && R.shouldRefresh(dl({}), t0 - 61 * 60_000, t0));
+  check('refresh: the screen asks Kotlin for its turn at most every 30 seconds', !R.shouldRefresh(dl({}), t0 - 29_000, t0) && R.shouldRefresh(dl({}), t0 - 30_000, t0));
+  check('refresh: a read names its download and says whether you tapped', /^refresh-auto:d1:/.test(R.refreshReadId('d1', true)) && /^refresh-tap:d1:/.test(R.refreshReadId('d1', false)) && R.refreshReadId('d1', true) !== R.refreshReadId('d1', true));
   check('refresh: not for sign-in, other states, other sites or no page', !R.shouldRefresh(dl({ error: { code: 'AUTH_REQUIRED' } }), undefined, t0)
     && !R.shouldRefresh(dl({ state: 'error' }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: 'https://example.com/a' }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: null }), undefined, t0));
   // A download started from a read refreshes on any site; one the browser found refreshes only on a listed host.
@@ -1815,14 +1816,14 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('refresh: an unmarked download on an unlisted site does not (a browser-found one, or one from before the mark)', !R.shouldRefresh(dl({ pageUrl: off }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: off, fromRead: false }), undefined, t0));
   check('refresh: a listed host refreshes marked or not', R.shouldRefresh(dl({ fromRead: true }), undefined, t0) && R.shouldRefresh(dl({ fromRead: false }), undefined, t0) && R.shouldRefresh(dl({}), undefined, t0));
   check('refresh: a mark with no page has nothing to read', !R.shouldRefresh(dl({ pageUrl: null, fromRead: true }), undefined, t0));
-  check('refresh: a marked download still obeys the state, the code and the hour', !R.shouldRefresh(dl({ pageUrl: off, fromRead: true, state: 'error' }), undefined, t0)
+  check('refresh: a marked download still obeys the state, the code and the time between asks', !R.shouldRefresh(dl({ pageUrl: off, fromRead: true, state: 'error' }), undefined, t0)
     && !R.shouldRefresh(dl({ pageUrl: off, fromRead: true, error: { code: 'AUTH_REQUIRED' } }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: off, fromRead: true }), t0 - 1000, t0));
   const gone = dl({ id: 'gone', pageUrl: off, fromRead: true });
   check('refresh: the card offers Update for a marked unlisted download, then Paste new link once a try failed', R.offersFreshLink(gone) && (R.noteRefreshFailed(gone), !R.offersFreshLink(gone)) && (R.noteRefreshWorked('gone'), R.offersFreshLink(gone)));
   const ytGone = dl({ id: 'ytgone' });
   check('refresh: a failed try on a listed host keeps Update (a yt-dlp update can fix it)', (R.noteRefreshFailed(ytGone), R.offersFreshLink(ytGone)));
   const hookSrc = read('components/transfers/useVideoSiteRefresh.ts');
-  check('refresh: the page is read with the default sign-in mode (never forced on or off, and never your account for a private download) and a playlist on an unlisted page is not guessed at', hookSrc.includes('videoSitesResolve(readUrl, undefined, true, signIn)') && hookSrc.includes('const signIn = privateReadMode(null, d.stats?.noSite === true && d.stats.account !== true);') && !/videoSitesResolve\([^)]*'(on|off)'/.test(hookSrc) && /!listed && \(raw\?\._type === 'playlist'/.test(hookSrc));
+  check('refresh: the page is read with the default sign-in mode (never forced on or off, and never your account for a private download) and a playlist on an unlisted page is not guessed at', hookSrc.includes('videoSitesResolve(readUrl, refreshReadId(d.id, auto), true, signIn)') && hookSrc.includes('const signIn = privateReadMode(null, d.stats?.noSite === true && d.stats.account !== true);') && !/videoSitesResolve\([^)]*'(on|off)'/.test(hookSrc) && /!listed && \(raw\?\._type === 'playlist'/.test(hookSrc));
   const ENGINE_KT2 = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
   check('mark: Kotlin addOptions (job, queue, streams) and both screens set fromRead; the browser adds do not', read(ENGINE_KT2 + 'videosites/VideoSiteInfo.kt').includes('opts["fromRead"] = true')
     && read('app/add-download.tsx').includes('fromRead: true') && read('app/download-options.tsx').includes('fromRead: true')
