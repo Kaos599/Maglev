@@ -162,6 +162,11 @@ async function main() {
   });
   const bothStore = both.use('modules/maglev-engine/src/MaglevSettingsStore').settingsStore;
   await both.mount(language(both));
+  // Expo answers a reload before the old screens are gone. `gone` is that moment, and here the same screens go on.
+  const timer = global.setTimeout;
+  const waiting = [];
+  const gone = () => waiting.splice(0).forEach((end) => end());
+  global.setTimeout = (fn, ms, ...rest) => ms === 3000 ? waiting.push(fn) : timer(fn, ms, ...rest);
   try {
     const { syncLanguage, holdLanguageReload, beforeLanguageReload } = both.use('utils/i18n/switchLanguage');
     const save = (appLanguage) => bothStore.updateSettings((prev) => ({ appearance: { ...prev.appearance, appLanguage } }));
@@ -169,10 +174,16 @@ async function main() {
     assert.deepEqual(told, ['es'], 'Android hears the choice');
     assert.equal(reloads, 1, 'the screens reload once');
     assert.deepEqual(steps, ['forget the start link', 'reload'], 'the link that started Maglev does not open again');
+    await both.run(() => choice(both, '한국어').onPress());
+    assert.equal(android.android, 'ko', 'a quick second pick is saved for the screens on their way');
+    assert.equal(reloads, 1, 'and starts no second reload');
+    gone();
     android.android = 'ja';
     await both.run(() => syncLanguage(save));
     assert.equal(bothStore.getSettings().appearance.appLanguage, 'ja', 'a newer choice in the phone settings wins');
     assert.equal(android.agreed, 'ja');
+    assert.equal(reloads, 2);
+    gone();
     const release = holdLanguageReload();
     const before = reloads;
     await both.run(() => save('ko'));
@@ -186,6 +197,7 @@ async function main() {
     assert.equal(reloads, before + 1, 'the restored language is shown once the last hold lets go');
     await both.run(() => page());
     assert.equal(reloads, before + 1, 'a hold lets go once');
+    gone();
 
     // A removal in its Undo window ends before the reload, and a hold taken meanwhile still counts.
     steps.length = 0;
@@ -193,8 +205,12 @@ async function main() {
     const forget = beforeLanguageReload(() => new Promise((done) => { finish = done; }));
     await both.run(() => syncLanguage(save));
     assert.deepEqual(steps, [], 'the reload waits for the removal');
+    const first = finish;
+    await both.run(() => syncLanguage(save));
+    assert.equal(finish, first, 'a second call during the wait starts nothing');
     await both.run(() => finish());
     assert.deepEqual(steps, ['forget the start link', 'reload']);
+    gone();
     await both.run(() => syncLanguage(save));
     const late = holdLanguageReload();
     await both.run(() => finish());
@@ -211,6 +227,7 @@ async function main() {
     const track = (key, language) => ({ key, language, isDescription: false });
     assert.equal(phoneTrackKey({ audioTracks: [track('k', 'ko'), track('d', 'de')] }), 'd', 'so does the sound of a video');
   } finally {
+    global.setTimeout = timer;
     await both.unmount();
   }
   // English keeps the phone's region in dates, also when Android has English picked for Maglev.

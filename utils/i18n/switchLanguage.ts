@@ -40,11 +40,26 @@ export function beforeLanguageReload(finish: () => Promise<unknown>): () => void
 /** Private tabs, and the regular tabs put aside for them, live only in memory. They outrank the language. */
 const mustWait = (): boolean => holds > 0 || getBrowserPrefs().privateBrowsing;
 
+/** How long the old screens may still run after Expo took the order to reload. */
+const RELOAD_MS = 3000;
+let reloading = false;
+
+/** One at a time: the screens it loads read the newest choice, so a second call while one runs has nothing to add. */
 async function reload(): Promise<void> {
-  await Promise.allSettled([...finishers].map((finish) => finish()));
-  if (mustWait()) return;
-  forgetStartLink();
-  await reloadAppAsync('The app language changed');
+  if (reloading) return;
+  reloading = true;
+  let ordered = false;
+  try {
+    await Promise.allSettled([...finishers].map((finish) => finish()));
+    if (mustWait()) return;
+    forgetStartLink();
+    await reloadAppAsync('The app language changed');
+    ordered = true;
+  } finally {
+    // Expo answers before the old screens are gone. If they are still here later, no reload came, and the next call may try.
+    if (ordered) setTimeout(() => { reloading = false; }, RELOAD_MS);
+    else reloading = false;
+  }
 }
 
 /**
