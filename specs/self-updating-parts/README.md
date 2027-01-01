@@ -4,7 +4,7 @@
 
 If nobody ships a Maglev release for months, installed apps keep working. Video links depend on yt-dlp, which sites break every few weeks, and ad blocking depends on upstream lists. Both now update straight from their own sources, with Maglev open or closed, and no Maglev server or release in the loop:
 
-- **yt-dlp** comes from yt-dlp's own GitHub release files. Maglev checks each download against the release's `SHA2-256SUMS`, swaps it in only when no video is being read, runs it once, and puts the previous copy back if it doesn't run on the app's Python.
+- **yt-dlp** comes from yt-dlp's own GitHub release files. Maglev checks each download against the release's `SHA2-256SUMS`, swaps it in only when no video is being read, runs it once, and puts the previous copy back if it doesn't run on the app's Python. Once a copy passed, Maglev compiles it in the background into a second file that starts sooner, and reads run that file while it matches the checked copy.
 - **The ad block list** comes from its upstream addresses once a day, in a WorkManager job that runs with Maglev closed. A list that fails a check, or arrives cut short, never replaces the one in use. "Updated 3 h ago" is the time the list passed its checks, written inside the list file, never a file's modification time (which gave "Updated 57 y ago" after a restore).
 
 The list checks use three complementary models alongside the reader and stored-list models.
@@ -49,6 +49,23 @@ stateDiagram-v2
   Swapped --> [*]: Android closes Maglev (next start rolls back)
 ```
 
+The compiled copy, made from the one in use (the same model):
+
+```mermaid
+stateDiagram-v2
+  state "Reads run the checked copy" as Source
+  state "Compiling next to it, reads go on" as Compiling
+  state "In place, not recorded yet, reads wait a moment" as Placed
+  state "Reads run the compiled copy" as Compiled
+  [*] --> Source
+  Source --> Compiling: some time after a read or an update
+  Compiling --> Source: fails, doesn't run, or an update came first
+  Compiling --> Placed: one rename, only when no read runs
+  Placed --> Compiled: both hashes and the Python recorded
+  Placed --> Source: Android closes Maglev (no matching record)
+  Compiled --> Source: an update, another Python, or the file changed
+```
+
 The ad list update, as shipped (`ListUpdate.cfg`):
 
 ```mermaid
@@ -86,6 +103,8 @@ The check proves execution at probe time only. It cannot prove a website works, 
 | `NoReadSeesHalfSwap` | While a read runs, the file at yt-dlp's path is the whole copy it opened. Python opens the yt-dlp zip again by name for every module it loads, so a swap under a read would break it. |
 | `AlwaysAWorkingCopy` | The newest copy that has worked is always on disk: in use, or kept to roll back to. A failed or broken update leaves it. |
 | `ReadsRunAWorkingCopy` | A read only runs a copy that works on the app's Python. |
+| `CompiledIsTheCheckedCopy` | A compiled copy runs only while the copy in use is the one it was made from, and the updater checked that one and saw it run. |
+| `CompilingHoldsNobodyUp` | Compiling never makes a read wait. Only an update's swap and the rename of a finished compiled file do. |
 | `KeepLastGood` | The ad list in use passed every check. A failed, broken or cut-short update leaves the last good one. |
 | `TimeIsReal` | The "Updated" time is when the list in use passed its checks, never a file's modification time. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
@@ -104,7 +123,9 @@ The check proves execution at probe time only. It cannot prove a website works, 
 | `HashOnly.cfg` | Trust matching bytes after a failed launch. | `Execution` breaks in 2 steps. |
 | `UntestedRestore.cfg` | Trust the restored file despite a failed launch. | `Execution` breaks in 2 steps. |
 | `EndlessCheck.cfg` | Leave the caller waiting when the deadline expires. | `Bounded` breaks in 2 steps. |
-| `YtDlpUpdate.cfg` | Shipped: checksum, keep `yt-dlp.prev`, swap and test-run under the write lock, roll back on failure and at start-up. | All rules hold in all 71 reachable states. |
+| `YtDlpUpdate.cfg` | Shipped: checksum, keep `yt-dlp.prev`, swap and test-run under the write lock, roll back on failure and at start-up. Compile the checked copy without the lock, and run the result only while its own hash and the copy it was made from both match the record. | All rules hold in all 2,959 reachable states. |
+| `TrustCompiled.cfg` | Run the compiled copy when its own hash is right, without comparing the copy it was made from with the one in use. | `CompiledIsTheCheckedCopy` breaks in 17 steps: a copy is compiled, an update replaces it, Android closes Maglev or the delete fails before the compiled one is gone, and reads go on with the old release. |
+| `LockCompile.cfg` | Hold the swap lock while compiling, so no update can land meanwhile. | `CompilingHoldsNobodyUp` breaks in 8 steps: the first update passes, compiling starts, and a video link you open waits until it is done. |
 | `IgnoreBackup.cfg` | A failed rollback leaves the rejected reader in place. Let a read run while its backup still exists. | `ReadsRunAWorkingCopy` breaks in 8 steps. |
 | `TodayUnverified.cfg` | Maglev 1.0: the library's `updateYoutubeDL` installs the download without checking it. | `NeverRunUnverified` breaks in 6 steps: Maglev gets ready, finds a newer release, the download arrives damaged, the library deletes the old copy and copies the damaged one in, and you open a video link. |
 | `TodayHalfSwap.cfg` | Maglev 1.0: the library deletes the yt-dlp folder, then copies the new file in. | `NoReadSeesHalfSwap` breaks in 5 steps: you open a video link, the daily job finds and downloads a release, and deletes the file the read is running. |
@@ -131,6 +152,11 @@ The check proves execution at probe time only. It cannot prove a website works, 
 | `KeepPrevious` | `YtDlpInstall.install`: `writeLock().tryLock(2 min)`, then the copy in use is copied to `yt-dlp.prev.tmp`, synced, renamed to `yt-dlp.prev`. |
 | `Swap` | `YtDlpInstall.install`: `Os.rename(yt-dlp.new, yt-dlp)`. |
 | `TestRunPasses`, `TestRunFailsRollBack` | `YtDlpInstall.testRun` (`yt-dlp --version` through `YoutubeDL.execute`, stop requested after 60 s with `destroyProcessById`; must print the version read from the zip). Pass: delete `yt-dlp.prev`, record `installedSha`. Fail (an error or a timeout): rename `yt-dlp.prev` back and test it. Only after it runs, record `badSha` with `badReason`, `badKind` and `badTries`; a later pass clears them. A run that ends for a reason that isn't the release's (a cancel Maglev didn't cause, the process not starting, out of memory) rolls back without marking the release. |
+| `CheckFindsSame` | `VideoSites.updateLocked` with equal bytes: `probeInstalled` passes, then `installedSha` is written. |
+| `ReadStarts` (which file) | `YtDlpCompiled.run` inside the read lock: `accepts` compares the SHA-256 of the copy in use and of `yt-dlp.compiled`, and the Python now unpacked, with the record in the status file. Any mismatch runs the checked copy. |
+| `CompileStarts`, `CompileStops` | `YtDlpCompiled.afterRead` and `soon` → `make`, on its own low-priority thread, 15 s later and once nothing downloads or is being read. At most 3 tries per copy, counted in the record first. Python hashes the bytes it is about to compile and stops when they aren't the checked ones. The result must print the version before it goes on. |
+| `CompiledPlaced`, `CompiledRecorded` | `YtDlpCompiled.place`: `YtDlpInstall.ifIdle` (`tryLock()`, which never waits in line), `Os.rename`, then `writeStatus`. |
+| `CompiledDamaged` | Anything that changes the file's bytes. Its SHA-256 is taken again whenever its size or time changes. |
 | `TodayDeletesOld`, `TodayCopiesNew` | Rejected design: youtubedl-android 0.18.1 `YoutubeDLUpdater.update` (`FileUtils.deleteDirectory`, then `FileUtils.copyFile`). No longer called. |
 | `Fetch` | From 1.4 the ad list is the browser's filter lists, modelled in [`filter-lists`](../filter-lists/) and kept by `KT/browser/filters/FilterStore.kt`, which keeps both rules here (a refused copy never replaces the one in use; the time is written with the text, at the swap). The rows below describe 1.3 and older. `KT/lists/ListsUpdateWorker.kt` (daily, unmetered, Maglev closed) and the app's own check (`utils/lists/index.ts` `updateAdList`, `runListCheck`) → `KT/browser/BlocklistStore.kt` `update` → `fetchOrMirror` (a raw.githubusercontent.com address falls back to its jsDelivr copy). |
 | `Check` | `BlocklistStore.update`: `BlocklistParser.requireEnough` and the size caps (as before), and the new rule: same addresses and under half the domains of the list in use throws `LIST_INVALID`. The signed sources file: `utils/lists/check.ts` (signature, schema, serial), unchanged. |
@@ -142,6 +168,8 @@ The check proves execution at probe time only. It cannot prove a website works, 
 
 - **Network rules.** "Update on mobile data" is the WorkManager constraint on the yt-dlp job (unmetered unless it's on); the ad list job always needs an unmetered network. Wi-Fi only and VPN only are checked before any download (`BrowserGovernance.blockedReason`). Check now and Update now are the person's own request, so they may use mobile data. Guards on when an update may start can't break a rule about what it does.
 - **Several reads at once.** The read lock is shared, so many reads behave as one for the swap.
+- **Which path the library runs.** The library runs the path in a private field, so `YtDlpCompiled` sets that field just before each run. Two runs that start together can only swap the checked copy for the compiled one made from it, or the other way round, and both are allowed. An update's test run keeps the field on the checked copy until it ends.
+- **A compiled copy that doesn't load.** When Python ends because it couldn't load a module or the file, `YtDlpCompiled.run` repeats the run on the checked copy, after the same Stop and route checks as the first launch. If that one gets further, the compiled copy isn't used again. Any other end, another traceback included, is the read's answer: both copies hold the same code, and by then the site may have been asked already.
 - **Two updates at once.** `VideoSites.update` and `BlocklistStore.update` are each `synchronized`, so the model has one updater.
 - **Which release is newest.** The model picks any release that differs from the file. The code compares SHA-256 values, so a restored or crashed state where a saved tag and the file disagree can't arise: there is no saved tag.
 - **The signed sources file in the background.** It updates when Maglev opens, as before, because its schema check and its store live in the app's JavaScript. It already keeps the last good file (signature and serial rules). Without new ones, the app keeps the last file it had.
@@ -151,10 +179,11 @@ The check proves execution at probe time only. It cannot prove a website works, 
 ## On a phone
 
 1. **Fresh install on mobile data.** Install, turn Wi-Fi off, keep "Update on mobile data" off. Share a YouTube link. If the read fails, the add screen says video support still runs the version that came with the app and offers **Update now**. Tap it: it downloads over mobile data (you asked), then reads the link. Settings › Updates › Video site reader shows the new version and "checked just now". Before tapping, `adb shell run-as com.maglev ls files/../no_backup/youtubedl-android/yt-dlp/` shows only `yt-dlp`, and no mobile data is used by the background job.
-2. **Kill during a swap.** Put the built-in copy back so the next check downloads: `adb shell run-as com.maglev rm no_backup/youtubedl-android/yt-dlp/yt-dlp no_backup/maglev-video-sites.json`, open a video link once (the library copies its built-in copy in), then tap Settings › Updates › Video site reader › Check now and run `adb shell am kill com.maglev` a few seconds later; repeat with different delays. Reopen and read a video link: it works, with the old copy or the new one. `adb shell run-as com.maglev ls no_backup/youtubedl-android/yt-dlp/` shows only `yt-dlp`.
+2. **Kill during a swap.** Put the built-in copy back so the next check downloads: `adb shell run-as com.maglev rm no_backup/youtubedl-android/yt-dlp/yt-dlp no_backup/maglev-video-sites.json`, open a video link once (the library copies its built-in copy in), then tap Settings › Updates › Video site reader › Check now and run `adb shell am kill com.maglev` a few seconds later; repeat with different delays. Reopen and read a video link: it works, with the old copy or the new one. `adb shell run-as com.maglev ls no_backup/youtubedl-android/yt-dlp/` shows only `yt-dlp`, and later `yt-dlp.compiled`.
 3. **A broken yt-dlp rolls back.** Leave the state a kill during a failed test run would leave: `adb shell run-as com.maglev sh -c 'cd no_backup/youtubedl-android/yt-dlp && cp yt-dlp yt-dlp.prev && echo broken > yt-dlp'`, then `adb shell am force-stop com.maglev`. Reopen and read a video link: it works, `ls` shows no `yt-dlp.prev`, and `adb logcat -s MaglevVideoSites` shows "start-up: put the previous yt-dlp back". The rollback after a failed test run is the same rename, logged as "yt-dlp test run failed"; a real release that fails on the app's Python can't be produced on cue, so that line is checked in the log when it happens.
 4. **Lists update with the app closed.** Turn on "Update lists automatically", swipe Maglev away, stay on Wi-Fi. `adb shell dumpsys jobscheduler | grep -A3 maglev` lists the job; force it with `adb shell cmd jobscheduler run -f com.maglev <job id>`, or wait a day. Open Settings › Updates: the ad list says "updated" with the time the job ran, and `adb logcat -s MaglevLists` shows "background list check".
 5. **"Updated" time is right.** After step 4, `adb shell run-as com.maglev head -2 files/browser/blocklist.txt` shows `# updated-at: <ms>` matching the Settings line. Then `adb shell run-as com.maglev touch -t 197001010000 files/browser/blocklist.txt`, kill and reopen: Settings still shows the same time, not "57 y ago".
+6. **The compiled copy.** Run `adb logcat -v time -s MaglevVideo MaglevVideoSites`. With a checked copy in place and nothing downloading, tap Check now, then wait. `ytdlp --version stage=python_start ms=` is the checked copy's start. Within a few minutes the same line comes again with `compiled=true`, then "yt-dlp … compiled in … ms". Read the same public links before and after: once a read logs `ytdlp reads compiled=true`, compare the `stage=process` times. Then damage it, `adb shell run-as com.maglev sh -c 'echo x >> no_backup/youtubedl-android/yt-dlp/yt-dlp.compiled'`, and read another link: the log says `compiled=false`, the read works, and a new compiled copy follows.
 
 ### Independent list checks
 

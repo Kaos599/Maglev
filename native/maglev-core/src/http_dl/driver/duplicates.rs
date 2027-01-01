@@ -277,6 +277,8 @@ impl Downloads {
     /// False when the row must keep the facts it has: the whole file is already there, or storage can't tell or save the
     /// record. The transfer asks again before it touches anything, and ends on the storage's own error.
     pub(super) fn before_new_facts(r: &mut DlRecord, live: &mut Live, reply: &ProbeReply) -> bool {
+        // The server has answered: what it says counts from here, also when it gives no size.
+        r.seen_size = None;
         if r.stream.is_some() || r.keep_pending || r.name.is_empty() { return true; }
         match publication::find(r) {
             Ok(Found::Part(part)) if !part.whole => {}
@@ -286,9 +288,9 @@ impl Downloads {
         if r.size == reply.info.size && r.validator == reply.info.validator {
             let link = if r.secret_link { origin_only(&reply.final_url) } else { r.url.clone() };
             if Self::follow_link(r, live, &link).is_err() { return false; }
-            if !r.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag) || same_target(r, reply.target) {
-                return true;
-            }
+            // Another target of the same link proves nothing either way. The record keeps the one its bytes belong to, and
+            // the transfer compares them before it goes on.
+            return true;
         }
         live.sidecar_changed();
         live.stopped = None;

@@ -51,13 +51,14 @@ VARIABLES
   single,     \* splitting is over: one connection for the rest
   unasked,    \* parts cut out before the server answered for them (a rejected design)
   tails,      \* parts of this run that began as a taken tail
-  aside,      \* tails the server did not give again: they wait for the other parts to be done
+  aside,      \* tails the server did not give again, and parts out of tries: they wait for the other parts
   resting,    \* the server refused the download itself: nothing asks before its time is over
+  late,       \* units a task told to stop may still write while its part is queued (a rejected design)
   strayWrite, \* some unit was written by a part that did not own it
   paidForIt   \* a takeover ended the split, or stopped the parts that were at work
 
 vars == <<app, deaths, layout, saved, file, task, taker, room, ranges, single,
-          unasked, tails, aside, resting, strayWrite, paidForIt>>
+          unasked, tails, aside, resting, late, strayWrite, paidForIt>>
 Cuts == <<unasked, tails, aside>>
 
 Units == 0..Last
@@ -75,7 +76,7 @@ TypeOK ==
   /\ taker.part \in 0..MaxParts
   /\ room \in 1..Conns
   /\ ranges \in BOOLEAN /\ single \in BOOLEAN
-  /\ unasked \subseteq Ids /\ tails \subseteq Ids /\ aside \subseteq tails
+  /\ unasked \subseteq Ids /\ tails \subseteq Ids /\ aside \subseteq Ids /\ late \subseteq Units
   /\ resting \in BOOLEAN /\ strayWrite \in BOOLEAN /\ paidForIt \in BOOLEAN
 
 Init ==
@@ -84,7 +85,7 @@ Init ==
   /\ task = NoTasks /\ taker = NoTaker
   /\ room = Conns /\ ranges = TRUE /\ single = FALSE
   /\ unasked = {} /\ tails = {} /\ aside = {}
-  /\ resting = FALSE /\ strayWrite = FALSE /\ paidForIt = FALSE
+  /\ resting = FALSE /\ late = {} /\ strayWrite = FALSE /\ paidForIt = FALSE
 
 Parts(l) == 1..Len(l)
 Left(p) == layout[p].pos <= layout[p].end
@@ -113,27 +114,28 @@ PartStarts(p) ==
   \* One connection to a server without ranges gets the file from the start.
   /\ layout' = IF ranges THEN layout ELSE [layout EXCEPT ![p].pos = 0]
   /\ unasked' = unasked \ {p}
-  /\ UNCHANGED <<app, deaths, saved, file, taker, room, ranges, single, tails, aside, resting, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, saved, file, taker, room, ranges, single, tails, aside, resting, strayWrite, paidForIt>>
 
-\* 429 or 503: the part waits, and the count drops to what the server took. With
-\* no other connection open the server refused the download itself, so it is left
-\* alone for as long as it said. The rejected design does that after any refusal.
+\* 429 or 503, or a 401, 403, 404 or 410 while another connection is at work, which
+\* may be about one too many: the part waits, and the count drops to what the server
+\* took. With no other connection open a 429 or 503 refused the download itself, so it is
+\* left alone for as long as it said. The rejected design does that after any refusal.
 PartRefused(p) ==
   /\ MayAsk /\ p \in Waiting /\ ~single
   /\ room' = IF Open = 0 THEN 1 ELSE Open
   /\ resting' = (Open = 0 \/ DESIGN = "restForAnyRefusal")
-  /\ UNCHANGED <<app, deaths, layout, saved, file, task, taker, ranges, single, Cuts, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, layout, saved, file, task, taker, ranges, single, Cuts, strayWrite, paidForIt>>
 
 RestEnds ==
   /\ app = "up" /\ resting
   /\ resting' = FALSE
-  /\ UNCHANGED <<app, deaths, layout, saved, file, task, taker, room, ranges, single, Cuts, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, layout, saved, file, task, taker, room, ranges, single, Cuts, strayWrite, paidForIt>>
 
 \* Later there is room for one more again.
 RoomAgain ==
   /\ app = "up" /\ room < Conns /\ Open = room
   /\ room' = room + 1
-  /\ UNCHANGED <<app, deaths, layout, saved, file, task, taker, ranges, single, Cuts, resting, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, layout, saved, file, task, taker, ranges, single, Cuts, resting, strayWrite, paidForIt>>
 
 \* The units written from the start of the file without a gap.
 Prefix == CHOOSE n \in 0..(Last + 1) :
@@ -153,7 +155,7 @@ PartAnsweredOddly(p) ==
   /\ task' = NoTasks /\ taker' = NoTaker
   /\ paidForIt' = (paidForIt \/ p \in unasked \/ (p \in tails /\ ~Alone(p)))
   /\ unasked' = {} /\ tails' = {} /\ aside' = {}
-  /\ UNCHANGED <<app, deaths, file, room, ranges, resting, strayWrite>>
+  /\ UNCHANGED <<late, app, deaths, file, room, ranges, resting, strayWrite>>
 
 \* A part that needs a new request gets an answer that stops the download: a web
 \* page, a refusal as from a link that ran out, or none after every try. The
@@ -166,14 +168,14 @@ PartStopsTheRun(p) ==
   /\ app' = "paused" /\ saved' = layout
   /\ task' = NoTasks /\ taker' = NoTaker
   /\ paidForIt' = (paidForIt \/ p \in unasked \/ (p \in tails /\ ~Alone(p)))
-  /\ UNCHANGED <<deaths, layout, file, room, ranges, single, Cuts, resting, strayWrite>>
+  /\ UNCHANGED <<late, deaths, layout, file, room, ranges, single, Cuts, resting, strayWrite>>
 
 \* Before a write, the task claims the bytes under the layout's lock: only what
 \* is still its own.
 PartClaims(p) ==
   /\ app = "up" /\ p \in Parts(layout) /\ task[p] = "run" /\ Left(p)
   /\ task' = [task EXCEPT ![p] = "landing"]
-  /\ UNCHANGED <<app, deaths, layout, saved, file, taker, room, ranges, single, Cuts, resting, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, layout, saved, file, taker, room, ranges, single, Cuts, resting, strayWrite, paidForIt>>
 
 WriteLands(p) ==
   /\ app = "up" /\ p \in Parts(layout) /\ task[p] = "landing"
@@ -181,16 +183,28 @@ WriteLands(p) ==
   /\ strayWrite' = (strayWrite \/ ~Left(p))
   /\ layout' = IF Left(p) THEN [layout EXCEPT ![p].pos = @ + 1] ELSE layout
   /\ task' = [task EXCEPT ![p] = "run"]
-  /\ UNCHANGED <<app, deaths, saved, taker, room, ranges, single, Cuts, resting, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, saved, taker, room, ranges, single, Cuts, resting, paidForIt>>
 
 \* Its range is written: the task hangs up, also when the server had more to send.
 PartEnds(p) ==
   /\ app = "up" /\ p \in Parts(layout) /\ task[p] = "run" /\ ~Left(p)
   /\ task' = [task EXCEPT ![p] = "none"]
-  /\ UNCHANGED <<app, deaths, layout, saved, file, taker, room, ranges, single, Cuts, resting, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, layout, saved, file, taker, room, ranges, single, Cuts, resting, strayWrite, paidForIt>>
 
 ConnectionBreaks(p) ==
   /\ app = "up" /\ task[p] = "run"
+  /\ task' = [task EXCEPT ![p] = "none"]
+  /\ UNCHANGED <<late, app, deaths, layout, saved, file, taker, room, ranges, single, Cuts, resting, strayWrite, paidForIt>>
+
+\* A connection went silent while another one is at work: its task is told to stop,
+\* and the part is queued from its written position. The design that ships waits
+\* for the task to end first, and a task never ends within a write. The rejected
+\* design queues the part at once, with a write still under way.
+SilentReplaced(p) ==
+  /\ app = "up" /\ p \in Parts(layout) /\ Left(p)
+  /\ \E q \in Ids \ {p} : task[q] # "none"
+  /\ task[p] = "run" \/ (DESIGN = "requeueBeforeEnd" /\ task[p] = "landing")
+  /\ late' = IF task[p] = "landing" THEN late \cup {layout[p].pos} ELSE late
   /\ task' = [task EXCEPT ![p] = "none"]
   /\ UNCHANGED <<app, deaths, layout, saved, file, taker, room, ranges, single, Cuts, resting, strayWrite, paidForIt>>
 
@@ -211,7 +225,7 @@ TakerAsks(p, mid) ==
             /\ UNCHANGED taker
        ELSE /\ taker' = [part |-> p, mid |-> mid, end |-> layout[p].end]
             /\ UNCHANGED <<layout, unasked>>
-  /\ UNCHANGED <<app, deaths, saved, file, task, room, ranges, single, tails, aside, resting, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, saved, file, task, room, ranges, single, tails, aside, resting, strayWrite, paidForIt>>
 
 \* The server answers with exactly that range. In one step under the layout's
 \* lock the tail changes hands, unless the slow part has reached it: then the
@@ -229,7 +243,7 @@ TakerAnswered ==
                /\ tails' = tails \cup {n}
           ELSE UNCHANGED <<layout, task, tails>>
   /\ taker' = NoTaker
-  /\ UNCHANGED <<app, deaths, saved, file, room, ranges, single, unasked, aside, resting, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, saved, file, room, ranges, single, unasked, aside, resting, strayWrite, paidForIt>>
 
 \* 429 or 503: as for a part, the count drops to what the server took. When no
 \* other connection is open by now, it was still about one more connection if the
@@ -239,27 +253,28 @@ TakerRefused ==
   /\ taker' = NoTaker
   /\ room' = IF Open = 1 THEN 1 ELSE Open - 1
   /\ \E itself \in BOOLEAN : resting' = ((itself /\ Open = 1) \/ DESIGN = "restForAnyRefusal")
-  /\ UNCHANGED <<app, deaths, layout, saved, file, task, ranges, single, Cuts, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, layout, saved, file, task, ranges, single, Cuts, strayWrite, paidForIt>>
 
 \* Any other answer, a broken connection, or no answer in time: nothing changes.
 TakerGivesUp ==
   /\ app = "up" /\ taker.part # 0
   /\ taker' = NoTaker
-  /\ UNCHANGED <<app, deaths, layout, saved, file, task, room, ranges, single, Cuts, resting, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, layout, saved, file, task, room, ranges, single, Cuts, resting, strayWrite, paidForIt>>
 
 \* The connection that took a tail broke, and the server gives anything but that
-\* range now, for good or only this once. The others go on: the tail waits.
+\* range now, for good or only this once. The others go on: the tail waits. So does
+\* any other part that is out of tries while they go on.
 TailSetAside(p) ==
   /\ MayAsk /\ DESIGN # "tailEndsSplit"
-  /\ p \in Waiting \cap tails /\ ~single /\ ~Alone(p)
+  /\ p \in Waiting /\ ~single /\ ~Alone(p)
   /\ aside' = aside \cup {p}
-  /\ UNCHANGED <<app, deaths, layout, saved, file, task, taker, room, ranges, single, unasked, tails, resting, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, layout, saved, file, task, taker, room, ranges, single, unasked, tails, resting, strayWrite, paidForIt>>
 
 \* The others are done: ask for the tails again.
 AsideAgain ==
   /\ app = "up" /\ aside # {} /\ Open = 0 /\ Waiting = {}
   /\ aside' = {}
-  /\ UNCHANGED <<app, deaths, layout, saved, file, task, taker, room, ranges, single, unasked, tails, resting, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, layout, saved, file, task, taker, room, ranges, single, unasked, tails, resting, strayWrite, paidForIt>>
 
 -----------------------------------------------------------------------------
 \* The run, the person, the server and Android
@@ -268,19 +283,19 @@ AsideAgain ==
 Flush ==
   /\ app = "up" /\ saved # layout
   /\ saved' = layout
-  /\ UNCHANGED <<app, deaths, layout, file, task, taker, room, ranges, single, Cuts, resting, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, layout, file, task, taker, room, ranges, single, Cuts, resting, strayWrite, paidForIt>>
 
 \* The network changed and no byte came for a while: every task ends, then the
 \* parts start again on new connections.
 NetworkChanges ==
   /\ app = "up" /\ Quiet /\ Open > 0
   /\ task' = NoTasks /\ taker' = NoTaker /\ aside' = {}
-  /\ UNCHANGED <<app, deaths, layout, saved, file, room, ranges, single, unasked, tails, resting, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, layout, saved, file, room, ranges, single, unasked, tails, resting, strayWrite, paidForIt>>
 
 ServerStopsRanges ==
   /\ ranges /\ app # "done"
   /\ ranges' = FALSE
-  /\ UNCHANGED <<app, deaths, layout, saved, file, task, taker, room, single, Cuts, resting, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, app, deaths, layout, saved, file, task, taker, room, single, Cuts, resting, strayWrite, paidForIt>>
 
 \* A pause drops every task and what is known about the server. A write under way
 \* still lands, but no position moves for it. The resume file holds the layout of
@@ -292,7 +307,7 @@ YouPause ==
   /\ file' = file \cup Landing
   /\ \E now \in BOOLEAN : saved' = IF now THEN layout ELSE saved
   /\ task' = NoTasks /\ taker' = NoTaker /\ resting' = FALSE
-  /\ UNCHANGED <<deaths, layout, room, ranges, single, Cuts, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, deaths, layout, room, ranges, single, Cuts, strayWrite, paidForIt>>
 
 \* Android closes Maglev: memory goes, and a write under way may have landed.
 AndroidKillsMaglev ==
@@ -300,21 +315,21 @@ AndroidKillsMaglev ==
   /\ app' = "dead" /\ deaths' = deaths + 1
   /\ \E landed \in BOOLEAN : file' = IF landed THEN file \cup Landing ELSE file
   /\ task' = NoTasks /\ taker' = NoTaker /\ resting' = FALSE
-  /\ UNCHANGED <<layout, saved, room, ranges, single, Cuts, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, layout, saved, room, ranges, single, Cuts, strayWrite, paidForIt>>
 
 \* You resume, or the service restarts: a new run from the resume file.
 RunStarts ==
   /\ app \in {"paused", "dead"}
   /\ app' = "up" /\ layout' = saved /\ room' = Conns
   /\ unasked' = {} /\ tails' = {} /\ aside' = {}
-  /\ UNCHANGED <<deaths, saved, file, task, taker, ranges, single, resting, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, deaths, saved, file, task, taker, ranges, single, resting, strayWrite, paidForIt>>
 
 \* Every part is written. A taker still waiting for its answer is dropped.
 Finishes ==
   /\ app = "up" /\ \A p \in Parts(layout) : ~Left(p)
   /\ \A p \in Ids : task[p] = "none"
   /\ app' = "done" /\ taker' = NoTaker
-  /\ UNCHANGED <<deaths, layout, saved, file, task, room, ranges, single, Cuts, resting, strayWrite, paidForIt>>
+  /\ UNCHANGED <<late, deaths, layout, saved, file, task, room, ranges, single, Cuts, resting, strayWrite, paidForIt>>
 
 Done == app = "done" /\ UNCHANGED vars
 
@@ -325,7 +340,7 @@ Next ==
   \/ \E p \in Ids :
        \/ PartStarts(p) \/ PartRefused(p) \/ PartAnsweredOddly(p) \/ PartStopsTheRun(p)
        \/ PartClaims(p) \/ WriteLands(p) \/ PartEnds(p) \/ ConnectionBreaks(p)
-       \/ TailSetAside(p)
+       \/ TailSetAside(p) \/ SilentReplaced(p)
        \/ \E mid \in Units : TakerAsks(p, mid)
 
 Spec == Init /\ [][Next]_vars
@@ -341,6 +356,7 @@ EveryByteOneOwner == Tiles(layout) /\ Tiles(saved)
 \* not late by a task whose tail was taken.
 OwnerWrites ==
   /\ ~strayWrite
+  /\ \A p \in Parts(layout) : task[p] = "landing" => layout[p].pos \notin late
   /\ \A p, q \in Parts(layout) :
        p # q /\ task[p] = "landing" /\ task[q] = "landing" => layout[p].pos # layout[q].pos
 

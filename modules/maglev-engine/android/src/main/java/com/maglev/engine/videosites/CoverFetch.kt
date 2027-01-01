@@ -2,11 +2,17 @@ package com.maglev.engine.videosites
 
 import android.content.Context
 import android.net.Uri
+import com.maglev.engine.EngineHost
 import com.maglev.engine.browser.LocalHost
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import java.io.File
-import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Fetches a video's thumbnail into the app's own cache so an Opus or MP3 download can carry it as its cover. The engine
@@ -24,10 +30,101 @@ object CoverFetch {
     /** A picture left behind by Android closing Maglev mid-add is swept after this long. */
     private const val STALE_MS = 60 * 60 * 1000L
 
+    // One hot album cover at most, scoped to a single queue and network route. Never retain the URL.
+    private class Cover(val key: List<Byte>, val expires: Long, val bytes: ByteArray)
+    @Volatile private var lastCover: Cover? = null
+    private val nextSweep = java.util.concurrent.atomic.AtomicLong()
+
+    internal fun cacheSeconds(policy: String?, age: Long): Long {
+        val fields = policy?.lowercase()?.split(',')?.map { it.trim() } ?: return 0
+        if (age < 0 || "public" !in fields || fields.any { it.substringBefore('=').trim() in setOf("no-cache", "no-store", "private") }) return 0
+        val limit = fields.singleOrNull { it.startsWith("max-age=") }?.substringAfter('=')?.toLongOrNull() ?: return 0
+        return if (limit <= age) 0 else minOf(30L, limit - age)
+    }
+
+    // Do not let a batch of slow image hosts exhaust the transfer dispatcher.
+    private val pictures = Dispatchers.IO.limitedParallelism(3)
+
+    /** Strip audioCoverUrl on every path before any conflict, add or refresh options go to Rust. */
+    internal fun consume(opts: MutableMap<String, Any?>): String? {
+        val link = opts.remove("audio_cover_url") as? String ?: return null
+        if (opts["from_read"] != true || LyricsStaging.privateDownload(opts)) return null
+        return when (opts["audio_format"]) {
+            "mp3", "opus", "m4a" -> link.takeIf { it.startsWith("https://", ignoreCase = true) }
+            else -> null
+        }
+    }
+
+    /** Foreground adds have already been accepted. Do not wait on the screen or save remote addresses. */
+    internal fun afterAdd(c: Context, link: String, response: Map<String, Any?>) {
+        val id = VideoJobs.newDownloadId(response) ?: return
+        val route = VideoSites.currentRouteId() ?: return
+        if (!LateCoverWorker.begin(c, id)) return
+        EngineHost.ioScope.launch(pictures) {
+            val file = if (VideoSites.routeMatches(route)) fetch(c, link) else null
+            finish(c, id, file, route)
+        }
+    }
+
+    private fun finish(c: Context, id: String?, file: String?, route: String?) {
+        try {
+            if (id != null) {
+                if (file != null && VideoSites.routeMatches(route)) LateCoverWorker.stage(c, id, File(file))
+                else LateCoverWorker.discard(c, id)
+            }
+        } finally {
+            delete(c, file)
+        }
+    }
+
+    /** Quick images take the original path. The same fetch continues for slow images, without holding admission. */
+    internal fun pending(c: Context, link: String?, queue: String?, route: String?): Pending? {
+        if (link.isNullOrBlank() || !VideoSites.routeMatches(route)) return null
+        val ready = CountDownLatch(1)
+        var path: String? = null
+        val task = EngineHost.ioScope.async(pictures) {
+            try {
+                if (VideoSites.routeMatches(route)) path = fetch(c, link, queue)
+                path
+            } finally {
+                ready.countDown()
+            }
+        }
+        val immediate = try { ready.await(250, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        return Pending(c, task, if (immediate) path else null, route)
+    }
+
+    internal class Pending(
+        private val context: Context,
+        private val result: Deferred<String?>,
+        val path: String?,
+        private val route: String?,
+    ) {
+        private var target: String? = null
+
+        /** No attachment on a duplicate, refreshed URL, cancellation or failed add. */
+        fun added(c: Context, response: Map<String, Any?>) {
+            if (path != null) return
+            val id = VideoJobs.newDownloadId(response) ?: return
+            if (LateCoverWorker.begin(c, id)) target = id
+        }
+
+        fun close() {
+            val id = target
+            EngineHost.ioScope.launch(pictures) {
+                val file = runCatching { result.await() }.getOrNull()
+                finish(context, id, file, route)
+            }
+        }
+    }
+
     private fun dir(c: Context) = File(c.cacheDir, DIR)
 
     /** The path of the saved picture, or null when there is none to save. Https only, never a local address. */
-    fun fetch(c: Context, link: String?): String? {
+    fun fetch(c: Context, link: String?, publicQueue: String? = null): String? {
         if (link.isNullOrEmpty() || !link.startsWith("https://", ignoreCase = true)) return null
         val host = Uri.parse(link).host ?: return null
         if (LocalHost.isLanHost(host)) return null
@@ -37,6 +134,16 @@ object CoverFetch {
             sweep(folder)
             val file = File(folder, UUID.randomUUID().toString() + ".img")
             out = file
+            val coverKey = publicQueue?.let { queue ->
+                VideoSites.currentRouteId()?.let { route ->
+                    java.security.MessageDigest.getInstance("SHA-256").digest("$queue\u0000$route\u0000$link".toByteArray()).toList()
+                }
+            }
+            val cached = lastCover
+            if (cached != null && cached.key == coverKey && System.nanoTime() - cached.expires < 0) {
+                file.writeBytes(cached.bytes)
+                return file.path
+            }
             val conn = com.maglev.engine.EngineHost.openPage(URL(link))
             conn.connectTimeout = TIMEOUT_MS
             conn.readTimeout = TIMEOUT_MS
@@ -60,7 +167,15 @@ object CoverFetch {
                             }
                         }
                     }
-                    if (tooBig || total == 0) null else file.path
+                    if (tooBig || total == 0) null else {
+                        if (coverKey != null && total <= 512 * 1024 && conn.getHeaderField("Set-Cookie") == null &&
+                            conn.getHeaderField("Vary") == null) {
+                            val age = (conn.getHeaderField("Age") ?: "0").toLongOrNull() ?: -1L
+                            val seconds = cacheSeconds(conn.getHeaderField("Cache-Control"), age)
+                            if (seconds > 0) lastCover = Cover(coverKey, System.nanoTime() + seconds * 1_000_000_000L, file.readBytes())
+                        }
+                        file.path
+                    }
                 }
             } finally {
                 conn.disconnect()
@@ -80,6 +195,8 @@ object CoverFetch {
 
     private fun sweep(folder: File) {
         val now = System.currentTimeMillis()
+        val due = nextSweep.get()
+        if (now < due || !nextSweep.compareAndSet(due, now + STALE_MS / 4)) return
         for (f in folder.listFiles().orEmpty()) if (now - f.lastModified() > STALE_MS) runCatching { f.delete() }
     }
 }

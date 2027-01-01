@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit
  * Blocking where it says so. Nothing here logs a path, a title or a link.
  */
 object VideoEmbed {
+    private val folders = StagingFolders()
     private const val TAG = "VideoEmbed"
     private const val TAGS = "tags.json"
     private const val COVER = "cover.img"
@@ -94,6 +95,7 @@ object VideoEmbed {
         val d = dir(c, id)
         try {
             d.mkdirs()
+            folders.changed()
             File(d, TAGS).writeText(json.toString())
         } catch (t: Throwable) {
             Log.w(TAG, "tags not kept (${t.javaClass.simpleName})")
@@ -246,7 +248,7 @@ object VideoEmbed {
      */
     internal fun sweepIn(root: File, downloads: List<Map<String, Any?>>, now: Long, restoring: Boolean = false) {
         if (restoring) return
-        val ids = root.list() ?: return
+        val ids = folders.ids(root)
         if (ids.isEmpty()) return
         val byId = HashMap<String, Map<String, Any?>>()
         for (d in downloads) (d["id"] as? String)?.let { byId[it] = d }

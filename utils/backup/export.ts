@@ -6,6 +6,7 @@ import type { StatsSection } from '../stats/store.ts';
 import { retainedHistory } from './history.ts';
 import { checkedWatches } from '../watch/logic.ts';
 import { isPhotoName } from '../videoSiteRefresh.ts';
+import { photoPosition } from '../videoSites.ts';
 import type { DownloadSnapshot, Snapshot } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
 import {
   BACKUP_EXTENSION,
@@ -74,7 +75,13 @@ export interface ExportDeps {
   readHistory?: () => Promise<unknown>;
 }
 
-export type ExportOptions = { parts?: readonly BackupPart[]; includeStats?: boolean; scheduled?: boolean };
+export type ExportOptions = {
+  parts?: readonly BackupPart[];
+  includeStats?: boolean;
+  scheduled?: boolean;
+  /** The links of the scheduled copy this one follows. Read only when a listed download has no whole link of its own. */
+  savedDownloads?: () => Promise<readonly BackupDownload[]>;
+};
 export function exportParts(opts: ExportOptions = {}): Set<BackupPart> {
   return new Set(opts.parts === undefined ? ALL_BACKUP_PARTS.filter((p) => p !== 'history') : opts.parts.filter((p) => ALL_BACKUP_PARTS.includes(p)));
 }
@@ -217,11 +224,9 @@ export function downloadMediaKind(d: DownloadSnapshot): BackupVideo['kind'] {
   return !d.stream && isPhotoName(d.name) ? 'photo' : 'video';
 }
 
-/** A link download that can be asked for again. Null for one that needs a new link, or has no http(s) address. */
-export function downloadToBackup(d: DownloadSnapshot): BackupDownload | null {
-  // A debrid link is private to the account and expires; the backup could only hold its host.
-  if (privateDownload(d) || hasDownloadUrlSecret(downloadPage(d) ?? d.urlDisplay)) return null;
-  const common = {
+/** What a backup says about a listed download besides its link. */
+function downloadFacts(d: DownloadSnapshot): Omit<BackupDownload, 'url' | 'video'> {
+  return {
     name: scrubSecrets(d.name),
     folder: d.folder || null,
     // Same rule as a torrent: a pause a rule made (storage full, Wi-Fi only...) is not the user's choice.
@@ -229,6 +234,13 @@ export function downloadToBackup(d: DownloadSnapshot): BackupDownload | null {
     state: d.state,
     addedAt: d.addedAt,
   };
+}
+
+/** A link download that can be asked for again. Null for one that needs a new link, or has no http(s) address. */
+export function downloadToBackup(d: DownloadSnapshot): BackupDownload | null {
+  // A debrid link is private to the account and expires; the backup could only hold its host.
+  if (privateDownload(d) || hasDownloadUrlSecret(downloadPage(d) ?? d.urlDisplay)) return null;
+  const common = downloadFacts(d);
   if (isVideoDownload(d)) {
     // A stream saved from a browser page is one of possibly several on it; reading the page again would pick the first video, not this one.
     const page = downloadPage(d);
@@ -245,6 +257,24 @@ export function downloadToBackup(d: DownloadSnapshot): BackupDownload | null {
   if (d.state === 'needs_link') return null;
   if (!isBackupWebUrl(d.urlDisplay)) return null;
   return { url: d.urlDisplay, ...common };
+}
+
+/**
+ * The link an earlier scheduled copy holds for `d`, one of the `listed` downloads. Null when it has none, and 'unsure'
+ * when it has one that may belong to another download.
+ */
+function savedLink(
+  d: DownloadSnapshot, listed: readonly DownloadSnapshot[], saved: readonly BackupDownload[],
+): BackupDownload | 'unsure' | null {
+  const own = saved.find((row) => row.ids?.includes(d.id));
+  if (own) return own;
+  // Copies made before links kept the download's id hold every link that was listed then, or they weren't written. The
+  // time added is in whole seconds, so downloads added together share it, and then the name has to settle it.
+  const sameTime = saved.filter((row) => !row.ids && row.addedAt === d.addedAt);
+  if (!sameTime.length) return null;
+  const alone = sameTime.length === 1 && listed.filter((other) => other.addedAt === d.addedAt).length === 1;
+  const matches = alone ? sameTime : sameTime.filter((row) => row.name === scrubSecrets(d.name));
+  return matches.length === 1 ? matches[0] : 'unsure';
 }
 
 export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): Promise<Backup> {
@@ -317,50 +347,76 @@ export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): P
   }
   const downloads: BackupDownload[] = [];
   let omittedDownloadLinks = 0;
-  const ordinaryLinks = new Set<string>();
-  const videoLinks = new Map<string, string>();
-  for (const d of selected.has('downloads') ? deps.downloads : []) {
+  const listed = selected.has('downloads') ? deps.downloads : [];
+  // What the file holds so far, by address, or by page and kind for a video.
+  const kept = new Map<string, { row: BackupDownload; choice: string | null; from: DownloadSnapshot }>();
+  /** Adds a link to the file, once. False when it can't hold the link: the page is there in another form, or for another file. */
+  const save = (d: DownloadSnapshot, row: BackupDownload): boolean => {
+    const { url, video } = row;
+    const key = !video ? urlKey(url) : video.page === null ? null : videoKindKey(video.page, video.kind);
+    const choice = videoRestoreKey(row);
+    const earlier = key === null ? undefined : kept.get(key);
+    if (earlier) {
+      if (earlier.choice !== choice) return false;
+      // Two photos of one post are two files. Without their places on the page link, only their addresses tell them apart.
+      if (video?.kind === 'photo' && photoPosition(video.page) === null &&
+          urlKey(earlier.from.urlDisplay) !== urlKey(d.urlDisplay)) return false;
+      earlier.row.ids?.push(d.id);
+      return true;
+    }
+    if (opts.scheduled) row.ids = [d.id];
+    const proof = d.privateTab === false && publicFinish(d, d.stream ? 'stream' : 'link');
+    if (proof) row.publicStats = proof;
+    downloads.push(row);
+    if (key !== null) kept.set(key, { row, choice, from: d });
+    return true;
+  };
+  // Listed downloads with no whole link to save now.
+  const cut: DownloadSnapshot[] = [];
+  for (const d of listed) {
     if (privateDownload(d)) continue;
     const page = downloadPage(d);
+    // Such a link may be private now, so an older one isn't looked for either.
+    if (hasDownloadUrlSecret(page ?? d.urlDisplay)) {
+      omittedDownloadLinks++;
+      continue;
+    }
     // A persisted page can look portable after the engine already removed a meaningful parameter.
     const media = isVideoDownload(d);
     const mediaLinkUnproved = media && deps.requireWholeDownloadLinks &&
       (page === null ? d.backupLinkWhole !== true : d.backupPageWhole !== true);
     const soundChoiceUnknown = media && downloadMediaKind(d) === 'audio' && !audioChoice(d);
-    if (mediaLinkUnproved || soundChoiceUnknown || hasDownloadUrlSecret(page ?? d.urlDisplay)) {
-      omittedDownloadLinks++;
+    if (mediaLinkUnproved || soundChoiceUnknown) {
+      cut.push(d);
       continue;
     }
+    // One link with nothing to restore from (it needs a new link, say) is left out, not a reason to save nothing.
     const download = downloadToBackup(d);
     if (!download) {
-      if (deps.requireWholeDownloadLinks) {
-        throw new TransferReadError();
-      }
+      if (deps.requireWholeDownloadLinks) cut.push(d);
       continue;
     }
-    if (download.video) {
-      const key = videoRestoreKey(download);
-      if (key !== null && download.video.page !== null) {
-        const slot = videoKindKey(download.video.page, download.video.kind);
-        const previous = videoLinks.get(slot);
-        if (previous === key) throw new TransferReadError();
-        if (previous !== undefined) {
-          omittedDownloadLinks++;
-          continue;
-        }
-        videoLinks.set(slot, key);
-      }
-    } else {
-      if (deps.requireWholeDownloadLinks && (d.backupLinkWhole !== true || download.url !== d.urlDisplay)) {
-        throw new TransferReadError();
-      }
-      const key = urlKey(download.url);
-      if (ordinaryLinks.has(key)) throw new TransferReadError();
-      ordinaryLinks.add(key);
+    // No page means nothing can bring a video back. A scheduled copy holds only what it can restore.
+    const noPage = opts.scheduled && download.video?.page === null;
+    // Part of the address is missing, and what is left could open something else. It is never saved as if it were whole.
+    const partOnly = !download.video && deps.requireWholeDownloadLinks &&
+      (d.backupLinkWhole !== true || download.url !== d.urlDisplay);
+    if (noPage || partOnly) {
+      cut.push(d);
+      continue;
     }
-    const proof = d.privateTab === false && publicFinish(d, d.stream ? 'stream' : 'link');
-    if (proof) download.publicStats = proof;
-    downloads.push(download);
+    if (!save(d, download)) cut.push(d);
+  }
+  // The next scheduled copy replaces the one before it, so it takes over the links only that one still has. Whole links
+  // went in first: an older link never takes their place.
+  let savedLinkUnsure = false;
+  const saved = opts.scheduled && cut.length && opts.savedDownloads ? await opts.savedDownloads() : [];
+  for (const d of cut) {
+    const link = savedLink(d, listed, saved);
+    if (link === 'unsure') savedLinkUnsure = true;
+    const carried = link !== null && link !== 'unsure' &&
+      save(d, { url: link.url, ...(link.video ? { video: link.video } : {}), ...downloadFacts(d) });
+    if (!carried) omittedDownloadLinks++;
   }
   if (selected.has('history') && !deps.readHistory) throw new Error('History is unavailable');
   const pages = selected.has('history') ? sanitizeHistory(await deps.readHistory!()) : undefined;
@@ -378,6 +434,7 @@ export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): P
     torrents,
     downloads,
     ...(omittedDownloadLinks ? { omittedDownloadLinks } : {}),
+    ...(savedLinkUnsure ? { savedLinkUnsure: true as const } : {}),
     parts,
     ...(history ? { history } : {}),
     ...(selected.has('settings') && deps.debridServices && deps.debridServices.length ? { debridServices: [...deps.debridServices] } : {}),
@@ -388,7 +445,8 @@ export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): P
 /** The file as it is written: settings in the store's own `{ version, settings }` envelope. */
 export function serializeBackup(b: Backup): string {
   const { settingsPatch, settingsRejected: _settingsRejected, rejectedPrefs: _rejectedPrefs,
-    rejectedTorrents: _rejectedTorrents, rejectedDownloads: _rejectedDownloads, statsRejected: _statsRejected, ...backup } = b;
+    rejectedTorrents: _rejectedTorrents, rejectedDownloads: _rejectedDownloads, statsRejected: _statsRejected,
+    savedLinkUnsure: _savedLinkUnsure, ...backup } = b;
   return JSON.stringify({ ...backup, settings: b.settings ? { version: SETTINGS_SCHEMA_VERSION, settings: settingsPatch ?? b.settings } : null }, null, 2);
 }
 

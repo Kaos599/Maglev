@@ -34,6 +34,12 @@
 
 </div>
 
+## Run Maglev in your terminal: Windows, Mac, or Linux&nbsp;<a href="https://github.com/Kaos599/mgl-engine#install-maglev"><img src="assets/readme/cli-beta.svg" alt="Beta" height="22"></a>
+
+<p align="center">
+  <a href="https://github.com/Kaos599/mgl-engine#install-maglev"><img src="assets/readme/cli-badge.svg" alt="Get the Maglev CLI for Windows, macOS or Linux" height="68"></a>
+</p>
+
 ## Screenshots
 
 <div align="center">

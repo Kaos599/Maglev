@@ -58,7 +58,7 @@ const makeStyles = (c: ThemeColors) =>
       borderRadius: radius.pill,
       borderWidth: 1,
       backgroundColor: c.surface,
-      borderColor: c.border,
+      borderColor: c.borderStrong,
     },
     message: { ...type.bodyStrong, fontSize: type.size.base, color: c.text, flexShrink: 1 },
     action: { ...type.bodyStrong, fontSize: type.size.base, color: c.accentText },

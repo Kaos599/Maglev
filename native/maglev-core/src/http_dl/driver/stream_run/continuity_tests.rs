@@ -38,6 +38,23 @@ fn matching_total_keeps_exact_checkpoint() {
 }
 
 #[test]
+fn moved_packet_numbers_are_the_same_bytes_and_anything_else_is_not() {
+    let packet = |number: u8, fill: u8| {
+        let mut p = vec![fill; 188];
+        p[..4].copy_from_slice(&[0x47, 0, 1, 0x10 | number]);
+        p
+    };
+    let sent = [[packet(0, 1), packet(1, 2)].concat(), [packet(0, 3), packet(1, 4)].concat()];
+    let old = Checkpoint { done: 2, bytes: 4 * 188, total: 2, last_len: Some(2 * 188) };
+    let mut saved = [sent[0].clone(), packet(2, 3), packet(3, 4)].concat();
+    let check = |local: &[u8]| run(verify(&mut Cursor::new(local), old, 2, 0, |i| ready(Ok::<_, ()>(sent[i].clone()))));
+    assert_eq!(check(&saved), Ok(VerifiedPosition { done: 2, bytes: 4 * 188, last_len: 2 * 188 }));
+    assert_eq!(check(&sent.concat()), Ok(VerifiedPosition { done: 2, bytes: 4 * 188, last_len: 2 * 188 }));
+    saved[3 * 188 + 100] ^= 1;
+    assert_eq!(check(&saved), Err(Failure::Mismatch));
+}
+
+#[test]
 fn matching_tail_does_not_authorize_different_prefix() {
     let mut local = Cursor::new(b"I0x1a2");
     let items = [b"I0", b"a1", b"a2", b"a3", b"a4"];

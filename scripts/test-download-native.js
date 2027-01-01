@@ -14,6 +14,12 @@ function check(name, cond) {
 
 const module_ = read(kt + 'MaglevEngineModule.kt');
 const host = read(kt + 'EngineHost.kt');
+check("Close when done checks raw link rows, video, debrid and pending delivery",
+  host.includes("autoExit.observe(torrents, downloads") && host.includes("debridState.needed") &&
+  /fun checkAutoExit[\s\S]{0,900}videoBusy\(c\)[\s\S]{0,100}deliveryWork/.test(host));
+check('Close when done waits for migration to the saved torrent folder',
+  /moveOnStaged\(torrents, copyPoll\)[\s\S]{0,320}checkAutoExit\(torrents, downloads,/.test(host) &&
+  /fun checkAutoExit[^{}]*\{\s*val pending = [^\n]*movingOn\.get\(\)/.test(host));
 const owners = read(kt + 'service/NewsCompletions.kt').split('internal class CopyOwners')[1];
 const removalQueue = read(kt + 'service/RemovalQueue.kt');
 const files = read(kt + 'storage/FileActions.kt');
@@ -152,6 +158,24 @@ check('a lost destination cannot trigger a Saved notice for a link or torrent',
   /val lost = c != null && reportLostDestination[\s\S]*?if \(!lost && c != null && CompletionPolicy/.test(host) &&
   /val lost = reportLostDestination\(c, DL_PREFIX \+ id, folder, key, id, name\) \{\s+stagedDownloadTree\(c, d, id, it, downloads\)\s+\}\s+if \(lost\) continue\s+batchDoneLock.register\(key\) \{\s+noticeBatch.recordSaved/.test(host));
 const poll = host.slice(host.indexOf('private fun pollLocked'), host.indexOf('private fun withFileMissing'));
+const health = host.split('fun scanFileHealth()')[1].split('fun fileHealth(')[0];
+const requested = host.split('private fun checkRequestedDownloads(')[1]?.split('private fun checkDownloadFiles(')[0] ?? '';
+check('a file scan requests the service poll instead of reading every transfer twice',
+  /val res = admit \{ NativeCore\.nativeScanFileHealth\(\) \}\s*downloadCheckPending\.set\(true\)\s*pollNow\(\)/.test(health) &&
+  !health.includes('nativeListTorrents'));
+check('a failed or incomplete list leaves the file check pending',
+  host.includes('private val downloadCheckPending = AtomicBoolean(false)') &&
+  /if \(!isOk\(raw\) \|\| rows !is List<\*>\) return[\s\S]*val started = checkDownloadFiles\(downloads, requested = true\)\s*offered = true\s*return started\s*\} finally \{\s*if \(!offered\) downloadCheckPending\.set\(true\)/.test(requested));
+check('explicit checks work in the background and do not double the periodic foreground check',
+  poll.includes('val checkStarted = checkFiles && checkRequestedDownloads(raw)') &&
+  /if \(appInForeground && \+\+pollsSinceDownloadCheck >= DOWNLOAD_CHECK_POLLS\) \{\s*pollsSinceDownloadCheck = 0\s*val rows = raw\["downloads"\]\s*if \(!checkStarted && rows is List<\*> && rows\.size == downloads\.size\) checkDownloadFiles\(downloads\)/.test(poll));
+const fileCheck = host.split('private fun checkDownloadFiles(')[1].split('private fun lookAtDownload(')[0];
+check('a busy worker retains an explicit scan until a check starts, even in the background',
+  poll.includes('val checkFiles = downloadCheckPending.getAndSet(false) || downloadCheckDeferred') &&
+  host.includes('@Volatile private var downloadCheckDeferred = false') &&
+  /synchronized\(downloadCheckLock\) \{\s*if \(checkingDownloads\) \{\s*if \(requested\) downloadCheckDeferred = true\s*return false\s*\}\s*checkingDownloads = true\s*downloadCheckDeferred = false/.test(fileCheck));
+check('worker release wakes a deferred check even with unchanged telemetry',
+  /finally \{\s*if \(changed\) forceEmit = true\s*val retry = synchronized\(downloadCheckLock\) \{\s*checkingDownloads = false\s*downloadCheckDeferred\s*\}\s*if \(changed \|\| retry\) pollNow\(\)/.test(fileCheck));
 check('claim both copy kinds before service reconciliation and start only afterward',
   /val copyPoll = copying\.snapshot\(\)[\s\S]*copyStagedTorrents\(torrents, copyPoll\)[\s\S]*copyStagedDownloads\(downloads, copyPoll\)[\s\S]*copying\.turns\(copyPoll, candidates\.keys\)[\s\S]*driveService\([\s\S]*copies\.forEach \{ it\.start\(\) \}/.test(poll) &&
   (host.match(/ioScope\.launch\(start = CoroutineStart\.LAZY\)/g) || []).length >= 2);
@@ -500,7 +524,7 @@ check('live expansions check proposed bytes under admission before peer writes',
 check('changing Settings never clears tree-scoped size refusals',
   !storageMgr.includes('clearAllCopyTooBig') && host.includes('copyTooBigTree(c, key) != treeStr'));
 check('a removed row cannot register a completion from a captured poll',
-  /batchDoneLock\.beginPoll\(\)\s*val raw = call \{ NativeCore\.nativeListTorrents\(\) \}\s*val newsLoad = NewsLoad\.read\(raw\)\s*val res = flagNotStarted\(raw\)/.test(host) &&
+  /batchDoneLock\.beginPoll\(\)\s*val checkFiles = downloadCheckPending\.getAndSet\(false\) \|\| downloadCheckDeferred\s*val raw = call \{ NativeCore\.nativeListTorrents\(\) \}\s*val checkStarted = checkFiles && checkRequestedDownloads\(raw\)\s*val newsLoad = NewsLoad\.read\(raw\)\s*val res = flagNotStarted\(raw\)/.test(host) &&
   host.includes('batchDoneLock.invalidate(key)') &&
   (host.match(/batchDoneLock.register\(key\) [\s\S]{0,250}noticeBatch.recordSaved/g) || []).length === 2);
 check('a removed row cannot recreate a missing-destination alert from the old poll',

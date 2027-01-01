@@ -140,19 +140,36 @@ export function tickedProgress(
   /** Where a file's bytes on disk come from. Default: the file's own `progressBytes`. The torrent page reads them fresh each tick from a map, so the tree itself never rebuilds for progress. */
   bytesOf?: (f: TreeFile) => number,
 ): { doneBytes: number; wantBytes: number; allDone: boolean; fraction: number } {
+  return folderSummary(files, selected, bytesOf).prog;
+}
+
+/** Read the same folder members once for the progress bar, selection box and missing count. */
+export function folderSummary(
+  files: readonly TreeFile[], included: ReadonlySet<number>, bytesOf?: (f: TreeFile) => number,
+  missing?: ReadonlySet<number>, selection?: ReadonlySet<number> | null,
+) {
   let doneBytes = 0;
   let wantBytes = 0;
+  let count = 0;
+  let picked0 = 0;
+  let missingHere = 0;
   let allDone = true;
-  let any = false;
   for (const f of files) {
-    if (!selected.has(f.index)) continue;
-    any = true;
+    if (missing?.size && missing.has(f.index)) missingHere++;
+    if (selection?.has(f.index)) picked0++;
+    if (!included.has(f.index)) continue;
+    count++;
     wantBytes += f.length;
     const have = Math.min(Math.max((bytesOf ? bytesOf(f) : f.progressBytes) ?? 0, 0), f.length);
     doneBytes += have;
     if (f.length > 0 && have < f.length) allDone = false;
   }
-  return { doneBytes, wantBytes, allDone: any && allDone, fraction: wantBytes > 0 ? doneBytes / wantBytes : 0 };
+  const on = selection ? picked0 : count;
+  const picked: TickState = on === 0 ? 'none' : on === files.length ? 'all' : 'some';
+  return {
+    wanted: { count, bytes: wantBytes }, picked, picked0, missingHere,
+    prog: { doneBytes, wantBytes, allDone: count > 0 && allDone, fraction: wantBytes > 0 ? doneBytes / wantBytes : 0 },
+  };
 }
 
 /** The box on a folder or on the bar: unticks everything when all of it is ticked, otherwise ticks all of it. */

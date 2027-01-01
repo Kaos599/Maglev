@@ -1078,7 +1078,7 @@ impl MaglevEngine {
         self.forget_trackers(&id);
         self.forget_file_snapshot(&id);
         self.reannounce_limiter.lock().release(&id);
-        self.peer_cache.lock().retain(|k, _| !k.starts_with(&format!("{id}|")));
+        self.peer_cache.lock().remove(&id);
         self.save_meta();
         if !deferred && !had_handle && !in_meta {
             return Err(EngineError::not_found());

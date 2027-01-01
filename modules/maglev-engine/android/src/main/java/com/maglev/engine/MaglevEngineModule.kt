@@ -43,6 +43,7 @@ import com.maglev.engine.update.UpdateNotices
 import com.maglev.engine.update.UpdateAudit
 import com.maglev.engine.update.UpdatePicker
 import com.maglev.engine.update.UpdateStore
+import com.maglev.engine.videosites.LinkRefresh
 import com.maglev.engine.videosites.VideoSites
 import com.maglev.engine.videosites.signin.PrivateMarker
 import com.maglev.engine.videosites.signin.SignInCodes
@@ -263,14 +264,12 @@ class MaglevEngineModule : Module() {
             // the provider can block the main thread for hundreds of ms. Whatever needs the answer sooner asks for it itself.
             // The browser screens read the answer once at mount, usually before that probe ran: tell them how it ended.
             WebViewSupport.settledListener = { ok -> sendEvent("onWebViewChanged", mapOf("available" to ok)) }
-            WebViewSupport.warmWhenIdle()
+            WebViewSupport.warmWhenIdle(context)
             FilterStore.listener = { body -> sendEvent("onFilterStatus", body) }
             Passwords.emitter = { name, body -> sendEvent(name, body) }
             Passwords.activity = { appContext.currentActivity }
             Passwords.pagesWork = { PasswordPageLink.supported() }
-            // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
-            // browser first opens.
-            context?.let { FilterStore.warmAtStart(it) }
+            context?.let { VideoSites.warmWhenIdle(it) }
         }
 
         OnDestroy {
@@ -300,6 +299,7 @@ class MaglevEngineModule : Module() {
         OnActivityEntersForeground {
             AppUpdater.inForeground = true
             Passwords.front(true)
+            LinkRefresh.onScreen(true)
             EngineHost.onForeground()
             FilterStore.onScreen()
         }
@@ -308,6 +308,7 @@ class MaglevEngineModule : Module() {
         OnActivityEntersBackground {
             AppUpdater.inForeground = false
             Passwords.front(false)
+            LinkRefresh.onScreen(false)
             EngineHost.onBackground()
             FilterStore.leftScreen()
             context?.let { AppIconManager.applyPending(it) }
@@ -433,7 +434,7 @@ class MaglevEngineModule : Module() {
             EngineHost.removeFromList(id, deleteFiles, transferInstance, download = true) { promise.resolve(Json.camelize(it)) }
         }
         AsyncFunction("refreshDownloadUrl") { id: String, url: String, options: Map<String, Any?>?, promise: Promise ->
-            io(promise) { EngineHost.refreshDownloadUrl(id, url, options ?: emptyMap()) }
+            io(promise) { LinkRefresh.screenGives(id) { EngineHost.refreshDownloadUrl(id, url, options ?: emptyMap()) } }
         }
         AsyncFunction("setDownloadLimits") { id: String, limits: Map<String, Any?>, promise: Promise ->
             engine(promise) { EngineHost.setDownloadLimits(id, limits) }
@@ -895,12 +896,7 @@ class MaglevEngineModule : Module() {
         AsyncFunction("recheckWebView") { promise: Promise ->
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 val ok = try {
-                    val was = WebViewSupport.loadedNow()
-                    WebViewSupport.recheck().also { now ->
-                        // The start skipped the private-profile sweep while the WebView didn't load. No browser view could
-                        // exist until now, so the profiles of earlier sessions can go before the first one is made.
-                        if (now && !was) PrivateProfiles.sweep()
-                    }
+                    WebViewSupport.recheck()
                 } catch (_: Throwable) {
                     false
                 }
@@ -1318,11 +1314,19 @@ class MaglevEngineModule : Module() {
             }
         }
 
-        AsyncFunction("signInAddSite") { siteOrUrl: String, promise: Promise ->
+        AsyncFunction("signInAddSite") { siteOrUrl: String, playlistFirst: Boolean?, promise: Promise ->
             signInWork(promise) { c ->
                 val s = site(siteOrUrl)
-                SignInStore.addSite(c, s, restamp = true)
+                if (playlistFirst != true) SignInStore.addSite(c, s, restamp = true)
+                else SignInStore.addSite(c, s, restamp = true, playlistFirst = true)
                 mapOf("site" to s)
+            }
+        }
+
+        AsyncFunction("signInPlaylistFirst") { input: String, enabled: Boolean, promise: Promise ->
+            signInWork(promise) { c ->
+                SignInStore.setPlaylistFirst(c, site(input), enabled)
+                mapOf("playlistFirst" to enabled)
             }
         }
 
@@ -1392,12 +1396,13 @@ class MaglevEngineModule : Module() {
         // The read runs under its own process id; [readId] lets the caller kill it with videoSitesCancel. The hold is
         // registered here, on the caller's thread, so a cancel that arrives before the read starts still stops it.
         // [fresh] skips the 10-minute read cache (a refresh of expired links, or Try again).
+        // A fresh link for a waiting download names it in [readId] and answers BUSY while it isn't the screen's turn ([LinkRefresh]).
         // [signIn] is "auto" (default), "on" or "off"; see specs/video-sites-cookies. The answer also carries `signIn`
         // (`{used, site, source, stale}`), and a sign-in error carries `details.site` (and `details.source`).
         AsyncFunction("videoSitesResolve") { url: String, readId: String?, fresh: Boolean?, signIn: String?, promise: Promise ->
             val holder = readId ?: VideoSites.newHolder()
-            VideoSites.reserve(holder)
-            videoSitesLookup(promise) { VideoSites.read(it, url, holder, fresh == true, null, signIn) }
+            if (!LinkRefresh.isScreenRead(holder)) VideoSites.reserve(holder)
+            videoSitesLookup(promise) { c -> LinkRefresh.screenRead(c, holder) { VideoSites.read(c, url, holder, fresh == true, null, signIn) } }
         }
 
         // Download options' read (`YouTapMoreOptions`, `OptionsReadsAgain`, `YouRetryOptions`). [takeOver] is the holder the

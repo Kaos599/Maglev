@@ -101,14 +101,15 @@ export interface FoundTrayProps {
   playingIds?: ReadonlySet<string>;
 }
 
-function useKeyboardUp(): boolean {
-  const [up, setUp] = useState(false);
-  useEffect(() => {
-    const subs = [Keyboard.addListener('keyboardDidShow', () => setUp(true)), Keyboard.addListener('keyboardDidHide', () => setUp(false))];
-    return () => subs.forEach((s) => s.remove());
-  }, []);
-  return up;
+function subscribeKeyboard(notify: () => void) {
+  const show = Keyboard.addListener('keyboardDidShow', notify);
+  const hide = Keyboard.addListener('keyboardDidHide', notify);
+  return () => { show.remove(); hide.remove(); };
 }
+
+const skipKeyboard = () => () => {};
+const keyboardVisible = () => Keyboard.isVisible();
+const keyboardHidden = () => false;
 
 /** The files the page loaded or links to: search, filter and sort them, tap one to download it, or select several. */
 export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playingIds = NONE_PLAYING, refused, onClose, onPick, onPickStream, onRemove, onRemoveMany, onClear, onScanAgain, allImages = false, onAllImages, onDownloadSelected, onQueueSelected, note = null, onNoteEnd, onNoteAction, onNoteSeen, undo = null, onUndo, onUndoDismiss, onNoteDismiss, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
@@ -116,7 +117,7 @@ export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playi
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const narrow = useNarrowText();
   const { height, fontScale } = useWindowDimensions();
-  const keyboardUp = useKeyboardUp();
+  const keyboardUp = useSyncExternalStore(visible ? subscribeKeyboard : skipKeyboard, visible ? keyboardVisible : keyboardHidden, keyboardHidden);
   const [prefs] = useBrowserPrefs();
   const view = useSyncExternalStore(subscribeFilesView, () => getFilesView(tab), () => getFilesView(tab));
   const { filters, asked } = view;

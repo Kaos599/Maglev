@@ -373,7 +373,7 @@ object QuickShareAdd {
             return Json.failure("CHECK_LINK", "Check this link again.")
         }
         return add(url, namedOptions(name, paused, noSession, signIn) + hints + mapOf(
-            "duplicateAction" to "check", "duplicatePlan" to plan,
+            "duplicateAction" to "check", "duplicatePlan" to plan, "seenSize" to file.sizeBytes,
         ))
     }
 
@@ -445,6 +445,7 @@ object QuickShareAdd {
             EngineHost.addDownload(url, login + heldMark(held) + mapOf(
                 "stats" to shareTag(held), "duplicateAction" to "check",
                 "name" to file?.name, "duplicateMime" to file?.mime, "duplicatePlan" to file?.plan,
+                "seenSize" to file?.sizeBytes,
             ) + hold)
         } else {
             EngineHost.addTorrent(localTorrent ?: cls.source ?: "", mapOf("stats" to mapOf("via" to "share")) + hold)

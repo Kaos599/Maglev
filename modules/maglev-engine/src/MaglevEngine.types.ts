@@ -1019,7 +1019,7 @@ export interface DownloadSnapshot {
   fromRead?: boolean;
   /** Saves sound only (set by the video-site screens and jobs). Absent on downloads from before the field. */
   sound?: boolean;
-  /** Bytes, or null while the server has not said. */
+  /** Bytes, or null while the server has not said. Until it does, the `seenSize` the add carried. */
   size: number | null;
   downloaded: number;
   downBps: number;
@@ -1357,6 +1357,11 @@ export interface DownloadOptions {
   /** Automatic probes must leave a stopped engine stopped until the restart button is pressed. */
   passiveProbe?: boolean;
   duplicateMime?: string | null;
+  /**
+   * The size in bytes the screen showed before the add. The engine only shows it, as `size`, until the server first answers
+   * the download, and never treats it as a fact about the file. Anything but a whole number above 0 is ignored.
+   */
+  seenSize?: number | null;
   openTicket?: string;
   name?: string | null;
   folder?: string | null;
@@ -1488,6 +1493,8 @@ export interface DownloadOptions {
   lyricsPrivate?: boolean;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
   audioCoverPath?: string;
+  /** Non-private audio only. The native add consumes this thumbnail URL in memory and never saves it in a job. */
+  audioCoverUrl?: string;
   /**
    * What a video from a video site carries inside its MP4 once its video and sound are joined (or its stream rewrapped):
    * Kotlin keeps it and fetches the thumbnail when the download is added; the engine never sees it. Ignored while
@@ -2026,7 +2033,9 @@ export interface MaglevEngineApi {
   signInStatus(siteOrUrl: string): Promise<EngineResult<SignInStatus>>;
   signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>>;
   /** Adds the site (or gives it a new `addedAt` when listed) and takes it off the declined list. */
-  signInAddSite(siteOrUrl: string): Promise<EngineResult<{ site: string }>>;
+  signInAddSite(siteOrUrl: string, playlistFirst?: boolean): Promise<EngineResult<{ site: string }>>;
+  /** Change sign-in order for playlists from an existing listed site. */
+  signInPlaylistFirst(site: string, enabled: boolean): Promise<EngineResult<{ playlistFirst: boolean }>>;
   /** The next-time question's No: the question never shows for the site again. */
   signInDeclineSite(site: string): Promise<EngineResult<{}>>;
   /** The sign-in tab's first page has loaded: Kotlin notes the cookies the jar holds for the site. */
@@ -2447,6 +2456,7 @@ export interface SignInUse {
 export type SignInStatusWord = 'signedIn' | 'notSignedIn' | 'signedInHere' | 'notSignedInYet' | 'file' | 'private';
 
 export interface SignInStatus {
+  playlistFirst?: boolean;
   site: string;
   listed: boolean;
   /** You answered No to the next-time question. */

@@ -20,6 +20,17 @@ class DiffSampleTest {
         }
     }
 
+    @Test fun comparesLargeListsExactlyEvenWithMatchingHashes() {
+        val dir = Files.createTempDirectory("filter-diff").toFile()
+        try {
+            val old = dir.resolve("old").apply { writeText("Aa\n" + "present\n".repeat(140_000)) }
+            val new = dir.resolve("new").apply { writeText("present\nBB\nBB\n") }
+            assertEquals(listOf("BB"), DiffSample.between(new, old, 50))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun boundsSampleAndSkipsDuplicates() {
         val dir = Files.createTempDirectory("filter-diff-limit").toFile()
         try {

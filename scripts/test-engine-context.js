@@ -56,6 +56,8 @@ for (const [name, src] of [['Search', search], ['Feeds', feeds]]) {
 check('Search asks the network rule as one yes or no', /useEngineFact\(\s*useCallback\([\s\S]{0,120}prefetchAllowed\(/.test(search));
 // A hidden Feeds tab is unsubscribed (React Activity) and React does not compare again when it subscribes on return.
 check('a returning subscriber is told to look at once', /listeners\.add\(fn\);\s*(?:\/\/[^\n]*\s*)*fn\(\);/.test(ctx));
+check('inactive facts unsubscribe from the live telemetry store',
+  /useSyncExternalStore\(active \? telemetryStore.subscribe : [a-zA-Z]+, get, get\)/.test(ctx));
 check('the fact store follows the same value the context gives', /telemetryStore\.publish\(telemetryValue\), \[telemetryValue\]/.test(ctx));
 
 // ---- a caller that is not showing the rows is not redrawn by them

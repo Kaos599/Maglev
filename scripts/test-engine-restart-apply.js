@@ -51,7 +51,10 @@ check('restartEngine is a read-class method (never auto-restarts on NOT_INITIALI
 check('bridge maps restart_pending to restartPending and normalises blocklist', /export function toEffectiveConfig/.test(bridge)
   && /restartPending: restart_pending === true/.test(bridge) && /'on' \|\| b\.state === 'unreadable'/.test(bridge));
 check('mock engine implements restartEngine with an INVALID_STATE guard', /async restartEngine\(\)/.test(mock) && /restartRunning\) return fail\('INVALID_STATE'/.test(mock));
-check('mock getEffectiveConfig reports restartPending and blocklist', /restartPending/.test(mock) && /state: 'unreadable'/.test(mock) && /state: 'off'/.test(mock));
+const mockConfig = body(mock, /async getEffectiveConfig\(\)/);
+check('mock reports restartPending and distinguishes an unreadable list from no list',
+  /state:\s*cfg\.ip_filter_path\s*\?\s*'unreadable'\s*:\s*'off',\s*rules:\s*0/.test(mockConfig)
+  && /return \{ ok: true, \.\.\.cfg, restartPending, blocklist \}/.test(mockConfig));
 
 console.log('Kotlin wiring');
 check('module exposes AsyncFunction("restartEngine") calling EngineHost.restartEngine', /AsyncFunction\("restartEngine"\)[\s\S]{0,200}EngineHost\.restartEngine\(\)/.test(mod));

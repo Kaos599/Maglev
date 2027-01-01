@@ -71,7 +71,7 @@ export default function BrowserBlockingSettings() {
       </Section>
 
       <Section title={h.popups}>
-        <View accessibilityRole="radiogroup" style={styles.radioGroup}>
+        <View accessibilityRole="radiogroup" accessibilityLabel={h.popups} style={styles.radioGroup}>
           {POPUP_CHOICES.map((c) => (
             <FocusAnchor key={c.value} anchorKey={rowKey(c.title)}>
               <RadioCard
