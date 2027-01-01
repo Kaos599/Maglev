@@ -2746,7 +2746,7 @@ async fn the_size_the_app_saw_goes_with_an_answer_that_has_none_a_refusal_or_a_n
     let opts = planned(&d, &url, r#"{"name":"seen.bin","sort":false,"paused":true,"duplicate_action":"check","seen_size":524288}"#);
     let id = d.add(&url, &opts).unwrap().id;
     let info = ProbeInfo { size: None, validator: None, resumable: false, probe_was_206: false };
-    let reply = ProbeReply { info, ranges_ok: false, name: "seen.bin".into(), final_url: url.clone(), target: target_key(&url), content_type: None };
+    let reply = ProbeReply { info, ranges_ok: false, name: "seen.bin".into(), final_url: url.clone(), target: target_key(&url), content_type: None, date_strong: false };
     assert_eq!(d.update(&id, |r, live| Downloads::before_new_facts(r, live, &reply)), Some(true));
     assert_eq!(d.snapshots()[0]["size"], Value::Null);
 
