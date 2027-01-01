@@ -93,6 +93,22 @@ pub fn magnet_for_torrent(hash: &str, bytes: &[u8]) -> Result<String, DebridErro
     Ok(magnet)
 }
 
+/// Build a magnet from a .torrent file without rejecting private torrents. Debrid-Link accepts the resulting
+/// magnet URL and fetches it using the torrent's own tracker list.
+pub fn magnet_for_torrent_allow_private(hash: &str, bytes: &[u8]) -> String {
+    let mut magnet = magnet_for_hash(hash);
+    let Some(t) = read_torrent(bytes) else { return magnet };
+    if let Some(n) = t.name.filter(|n| !n.is_empty()) {
+        magnet.push_str("&dn=");
+        magnet.push_str(&super::http::percent_encode(&n));
+    }
+    for tr in t.trackers {
+        magnet.push_str("&tr=");
+        magnet.push_str(&super::http::percent_encode(&tr));
+    }
+    magnet
+}
+
 /// What a magnet needs from a .torrent file.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct TorrentInfo {
