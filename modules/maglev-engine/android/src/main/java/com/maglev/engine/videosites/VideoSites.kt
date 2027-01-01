@@ -1417,7 +1417,7 @@ object VideoSites {
                     try {
                         if (dir != null) request.addOption("--cache-dir", dir.absolutePath)
                         requireCurrent(read.route)
-                        YoutubeDL.execute(request, read.processId, null)
+                        YtDlpCompiled.run(context) { YoutubeDL.execute(request, read.processId, null) }
                     } finally {
                         if (dir != null) playerCache.release(dir)
                     }
