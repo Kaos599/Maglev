@@ -1255,8 +1255,12 @@ impl MaglevEngine {
         if files.is_empty() {
             return Ok(());
         }
-        let bytes: u64 = h
-            .with_metadata(|md| files.iter().map(|index| md.file_infos[*index].len).sum::<u64>())
+        // Whole pieces are read: a small file can need two large ones, neighbours included.
+        let bytes = h
+            .with_metadata(|md| {
+                let pieces: HashSet<u32> = files.iter().flat_map(|index| md.file_infos[*index].piece_range.clone()).collect();
+                pieces.len() as u64 * u64::from(md.lengths().default_piece_length())
+            })
             .map_err(|_| EngineError::not_found())?;
         let limit = DELETE_TIMEOUT + Duration::from_secs(bytes / PROOF_BYTES_PER_SEC);
         self.handle.block_on(async {

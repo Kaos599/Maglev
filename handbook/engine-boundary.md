@@ -1708,7 +1708,7 @@ The filesystem backend checks every selected file before changing the piece trac
 
 When only the change time of an open file moved, the torrent's own piece hashes decide ([model](../specs/torrent-removal/README.md)). Android can set that time without touching the bytes, and an edit that puts the modification time back looks the same. Every piece of the file has to match, and the file must not move in any way while it is read. Otherwise the answer is `STALE_TRANSFER`, and the whole batch stays. A file with a missing piece, or one that shares a piece with a neighbour that is gone or changed, can't be proved.
 
-Both removals prove the files before they take the tick lock or the session, and before they delete or pause anything. The read has its own limit, 90 seconds and one more for every 10 MB, and running out of it answers `INTERNAL`, never a verdict about the files. Kotlin calls `nativeProveFiles` first, outside its own locks, and that time doesn't count towards the 15 seconds after which it reports a removal as unconfirmed. Once proved, a file is not read again unless it moves again.
+Both removals prove the files before they take the tick lock or the session, and before they delete or pause anything. The read has its own limit, 90 seconds and one more for every 10 MB of the pieces to read, and running out of it answers `INTERNAL`, never a verdict about the files. Kotlin calls `nativeProveFiles` first, outside its own locks, and that time doesn't count towards the 15 seconds after which it reports a removal as unconfirmed. Once proved, a file is not read again unless it moves again.
 
 Native checks each name again before unlinking. It reclaims space through the descriptor only when the filesystem confirms the file has no remaining names.
 
