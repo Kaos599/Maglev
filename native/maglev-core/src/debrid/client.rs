@@ -1183,6 +1183,17 @@ mod tests {
         assert_eq!(result.unwrap_err().code, DebridCode::OtherAccount);
     }
 
+    #[tokio::test]
+    async fn debridlink_cleanup_never_deletes_seedbox_torrents() {
+        let net = Arc::new(Fake::default());
+        let client = Client::new(net.clone());
+        let tokens = Tokens::default();
+        let key = Token::new("fixture".to_owned());
+        let current = || true;
+        client.remove(Service::DebridLink, &key, "torrent-123", None, &tokens, &current, || true).await.unwrap();
+        assert!(net.log.lock().is_empty(), "Debrid-Link cleanup must not call a delete endpoint");
+    }
+
     const PM_HIT: &str = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
 
     fn pm_list(round: u32) -> String {
