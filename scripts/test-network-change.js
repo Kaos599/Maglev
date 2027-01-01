@@ -215,7 +215,8 @@ const liveInputs = hostCode.split('private fun governanceInputsCurrent(')[1]?.sp
 const blocked = hostCode.split('private fun governanceBlocked(')[1]?.split('\n\n')[0] ?? '';
 check('AutoRetry needs confirmed startup and every recorded rule allowed before counting a round or calling Rust',
   /synchronized\(this\) \{[^{}]*lastAllowed\.clear\(\)\s*initialized = true\s*\}/.test(startEngine) &&
-  /lastAllowed\[REASON_STARTUP\] != true/.test(blocked) && /lastAllowed\.values\.any \{ it != true \}/.test(blocked) &&
+  /lastAllowed\[REASON_STARTUP\] != true/.test(blocked) && /NetworkRules\.holdsLinks\(lastAllowed\)/.test(blocked) &&
+  /answers\.any \{ \(tag, allowed\) -> tag != "seed_metered" && allowed != true \}/.test(rules) &&
   /!retryInputsCurrent\(inputs, epoch\)/.test(blocked) && /!releaseInputsCurrent\(inputs\)/.test(blocked) &&
   /val limitsReady = !staleRelease && limitsApplied/.test(hostCode) &&
   /if \(applied && timeoutApplied && limitsReady\) \{\s*confirmedReleaseInputs = governanceInputs\?\.takeIf \{ lastAllowed\[REASON_STARTUP\] == true \}/.test(hostCode) &&
@@ -287,7 +288,8 @@ check('reminder: AutoRetry needs confirmed startup and every recorded rule allow
   /synchronized\(this\) \{[^{}]*lastAllowed\.clear\(\)\s*initialized = true\s*\}/.test(startEngine) &&
   /val limitsReady = !staleRelease && limitsApplied/.test(hostCode) &&
   /if \(applied && timeoutApplied && limitsReady\) \{\s*confirmedReleaseInputs = governanceInputs\?\.takeIf \{ lastAllowed\[REASON_STARTUP\] == true \}/.test(hostCode) && /lastAllowed\[REASON_STARTUP\] != true/.test(blocked) &&
-  /lastAllowed\.values\.any \{ it != true \}/.test(blocked) && /!retryInputsCurrent\(inputs, epoch\)/.test(blocked) &&
+  /NetworkRules\.holdsLinks\(lastAllowed\)/.test(blocked) &&
+  /answers\.any \{ \(tag, allowed\) -> tag != "seed_metered" && allowed != true \}/.test(rules) && /!retryInputsCurrent\(inputs, epoch\)/.test(blocked) &&
   /!releaseInputsCurrent\(inputs\)/.test(blocked) &&
   /val chargeIfAllowed = \{\s*if \(governanceBlocked\(inputs, epoch\)\) false else \{\s*AutoRetry\.countRound\(c, id\)\s*true\s*\}\s*\}\s*val res = copying\.startRows\(targets\) \{\s*chargeIfAllowed\.admitIfReady \{ NativeCore\.nativeRetryDownload\(id, true\) \}\s*\} \?: return null/.test(retryAdmission) &&
   (retryAdmission.match(/AutoRetry\.countRound\(/g) ?? []).length === 1 &&
