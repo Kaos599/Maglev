@@ -35,10 +35,11 @@ object QuickShareAdd {
         val largestFile: Long? = sizeBytes,
         val canRepair: Boolean = false,
         val expired: Boolean = false,
+        val localTorrentAddress: Boolean = false,
     ) {
         /** An early or stale queue tap cannot grant permission to restore a saved torrent. */
         fun allowsTorrentAction(loaded: Boolean, restore: Boolean, queued: Boolean): Boolean =
-            loaded && restore == canRepair && !(restore && queued)
+            !localTorrentAddress && loaded && restore == canRepair && !(restore && queued)
     }
     data class Existing(val percent: Int)
     /** [shortfallBytes]: what the user must free for the share to fit. [othersPending]: unfinished downloads hold part of the space. */
@@ -122,7 +123,9 @@ object QuickShareAdd {
             ShareKind.MAGNET, ShareKind.TORRENT_FILE -> {
                 val src = localTorrent ?: cls.source ?: return Info(null, null, null, null)
                 val meta = EngineHost.resolveMetadata(src, METADATA_MS)
-                if (meta["ok"] != true) Info(null, null, null, cls.infoHash)
+                if (meta["ok"] != true) Info(
+                    null, null, null, cls.infoHash, localTorrentAddress = meta["code"] == "LAN_ADDRESS",
+                )
                 else {
                     val files = Json.list(meta["files"])
                     Info(

@@ -157,7 +157,7 @@ pub enum ResolveFail {
     /// The read took longer than `RESOLVE_DEADLINE`: handled like a network failure.
     TimedOut,
     /// The request couldn't be sent (DNS, connect, TLS, or a refused redirect onto the local network).
-    Send(reqwest::Error),
+    Send(super::redirect::SendError),
 }
 
 fn drive_id_ok(id: &str) -> bool {
@@ -809,7 +809,7 @@ async fn resolve_within(
 /// A page's body, up to `MAX_PAGE_BYTES`, as text.
 async fn read_body(resp: &mut reqwest::Response) -> Result<String, ResolveFail> {
     let mut body = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(ResolveFail::Send)? {
+    while let Some(chunk) = resp.chunk().await.map_err(|e| ResolveFail::Send(e.into()))? {
         body.extend_from_slice(&chunk);
         if body.len() >= MAX_PAGE_BYTES {
             break;
@@ -859,7 +859,7 @@ async fn resolve_from(
         if let Some(c) = hop_cookie(given, link, &jar, &url) {
             b = b.header(COOKIE, c);
         }
-        let mut resp = client.execute(b.build().map_err(ResolveFail::Send)?).await.map_err(ResolveFail::Send)?;
+        let mut resp = client.execute(b.build().map_err(|e| ResolveFail::Send(e.into()))?).await.map_err(ResolveFail::Send)?;
         jar.take(&url, resp.headers());
         let status = resp.status().as_u16();
         if matches!(status, 301 | 302 | 303 | 307 | 308) {

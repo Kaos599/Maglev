@@ -380,7 +380,7 @@ For `files_foreign` there is no Use same folder: Android doesn't let this instal
 | `getActiveBlocks()`, `addBlocksListener(fn)` | Every rule holding transfers right now (`ActiveBlock[]`). Never throws. |
 | `setFollowed(key, on)`, `getFollowed()` | Kotlin. Gives an unfinished download its own notification (`t:<id>` torrent, `d:<id>` link download), kept in SharedPreferences so it survives a restart. `getFollowed()` is the effective set, the big-download rule included. Plain values; neither throws. |
 | `setSchedule`, `getScheduleStatus` | Kotlin alarms. |
-| `setFeedAutomation`, `getFeedAutomationStatus`, `runFeedCheckNow` | Kotlin WorkManager job. |
+| `setFeedAutomation`, `getFeedAutomationStatus`, `runFeedCheckNow` | Kotlin WorkManager job. A feed name resolving to a private address reports how to use a trusted local IP or .local name in lastError. |
 
 A governance pass installs required holds before sending allows. Kotlin checks the live
 inputs at admission to each allow, including schedule, startup and foreground service timeout releases. If the inputs change during the call
@@ -1391,6 +1391,7 @@ Rust picks the code and writes a plain-English `message`. For Rust's torrent and
 
 | Code | Sent by | Meaning |
 |---|---|---|
+| `LAN_ADDRESS` | Kotlin (torrent fetch) | The supplied host resolved to a local address. Add a link keeps the address editable and suggests a trusted local IP or .local name. Redirects remain refused with `INVALID_SOURCE`. |
 | `INVALID_SOURCE` | Rust | Not a magnet, `.torrent` or readable file. |
 | `FILE_UNREADABLE` | Kotlin | A `file://` or `content://` torrent could not be opened or copied (the other app's read grant is gone, or the path is not Maglev's to read). Add torrent says "Couldn't read this file. Pick it again." with a Pick the file button; a file that opened but is not a torrent is still `INVALID_SOURCE`. |
 | `DUPLICATE` | Rust | Already in the list; `id` names it. |

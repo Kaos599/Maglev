@@ -756,6 +756,10 @@ class QuickShareActivity : Activity() {
                 val low = lowSpace
                 when {
                     engineFailed -> CardState(Glyph.WARNING, title, detail, null, QuickShareText.ENGINE_FAILED, open)
+                    info.localTorrentAddress -> CardState(
+                        Glyph.WARNING, QuickShareText.TORRENT_NAME, source, null, QuickShareText.LOCAL_TORRENT,
+                        CardButton(CardAction.PASTE_ANOTHER, QuickShareText.PASTE_ANOTHER),
+                    )
                     cls.kind == ShareKind.FILE_LINK && !loaded -> CardState(glyph, title, QuickShareText.GETTING_DETAILS, null, null, close)
                     // Before the name and folder check: a refused link has neither, and only a fresh link helps.
                     info.expired && e == null -> CardState(
@@ -1032,7 +1036,9 @@ class QuickShareActivity : Activity() {
             CardAction.OPEN_IN_MAGLEV -> openMaglev(null)
             CardAction.FREE_UP_SPACE -> openMaglev(Uri.parse("maglev://free-space"))
             CardAction.TRY_AGAIN -> retryAsk()
-            CardAction.PASTE_ANOTHER -> openMaglev(Uri.parse("maglev://add-download"))
+            CardAction.PASTE_ANOTHER -> openMaglev(Uri.parse(
+                if (info.localTorrentAddress) "maglev://add-torrent" else "maglev://add-download",
+            ))
             CardAction.FIND_VIDEOS -> openMaglev(Uri.parse("maglev://browser?url=" + Uri.encode(cls.source ?: "")))
             CardAction.DOWNLOAD, CardAction.DOWNLOAD_ANYWAY -> download()
             CardAction.ADD_TO_QUEUE -> download(queued = true)
@@ -1146,6 +1152,11 @@ class QuickShareActivity : Activity() {
         if (recoveryInvalidated || isFinishing || isDestroyed) return
         adding = false
         when {
+            out.code == "LAN_ADDRESS" && cls.kind == ShareKind.TORRENT_FILE -> {
+                if (card == null) attachCard()
+                info = info.copy(localTorrentAddress = true)
+                render()
+            }
             out.code == "FILE_UNREADABLE" -> {
                 tryRepick(addedQueued)
             }

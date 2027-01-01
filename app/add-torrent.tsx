@@ -470,8 +470,9 @@ export default function AddTorrentScreen() {
         case 'DUPLICATE':
           showDuplicate(res.id ?? null);
           break;
+        case 'LAN_ADDRESS':
         case 'INVALID_SOURCE':
-          setMessage(INVALID_TEXT);
+          setMessage(res.code === 'LAN_ADDRESS' ? notices.addError.localAddress : INVALID_TEXT);
           setPhase('invalid');
           break;
         case 'METADATA_TIMEOUT':

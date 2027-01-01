@@ -448,7 +448,7 @@ check('the poll never looks the staging folder up again for each finished link',
   !copyLinks.includes('stagingDir('));
 const downloadGovern = read('native/maglev-core/src/http_dl/driver/govern.rs');
 check('manual, startup and automatic resumes charge the whole selection to the target',
-  dispatchSource.includes('self.resume_bound(&folder, size, held, others, guard, target.as_ref())') &&
+  dispatchSource.includes('self.writer_admission(id, &folder, size, held, binding.as_deref())') && dispatchSource.includes('self.resume_bound(folder, size, held, others, guard, target.as_ref())') &&
   torrentControl.includes('self.selection_room(id, h.output_folder(), total, progress)') &&
   torrentControl.includes('self.downloads.resume_bound(folder, Some(total), progress, others, guard, reopened.as_ref())') &&
   (downloadGovern.match(/self.resume_bound\(folder, f.size, f.held, others, (?:tagged|false), target.as_ref\(\)\)/g) || []).length === 2);

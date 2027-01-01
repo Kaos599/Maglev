@@ -72,26 +72,33 @@ impl reqwest::dns::Resolve for PublicOnlyResolver {
 /// redirects (each https and not local), names resolved by `PublicOnlyResolver`. With a proxy set, requests go
 /// through it like every other connection (the proxy resolves names itself). `total` is the whole-request timeout.
 pub(super) fn public_https_client(proxy: Option<&str>, total: Option<Duration>) -> Result<reqwest::Client, String> {
-    let policy = reqwest::redirect::Policy::custom(|attempt| {
-        let ok = attempt.url().scheme() == "https"
+    public_client(proxy, total, false)
+}
+
+/// Only an explicitly supplied HTTP torrent may start in cleartext. A later
+/// upgrade to HTTPS cannot be downgraded again.
+fn public_client(proxy: Option<&str>, total: Option<Duration>, allow_http: bool) -> Result<reqwest::Client, String> {
+    let policy = reqwest::redirect::Policy::custom(move |attempt| {
+        let scheme = attempt.url().scheme();
+        let ok = (scheme == "https" || (allow_http && scheme == "http"
+            && attempt.previous().last().is_some_and(|previous| previous.scheme() == "http")))
+            && attempt.url().username().is_empty() && attempt.url().password().is_none()
             && attempt.url().host_str().is_some_and(|h| !crate::http_dl::rules::is_non_public_host(h));
         if attempt.previous().len() > MAX_EXACT_SOURCE_REDIRECTS {
             attempt.error("too many redirects")
         } else if !ok {
-            attempt.error("redirect to an address that is not public https")
+            attempt.error("redirect to an unsupported address")
         } else {
             attempt.follow()
         }
     });
-    // An IP literal in a URL never reaches the resolver, so plain http is refused outright here, and web seed URLs
-    // are also checked before every worker starts (`SessionOptions::web_seed_url_ok`), which covers literals
-    // restored from an earlier run.
+    // Initial literals are checked at source admission and at web seed worker startup.
     // HTTP/1.1 only, as before reqwest's `http2` feature was on for link downloads: this client has no way back to
     // HTTP/1.1 when a host refuses an HTTP/2 client that isn't a browser (see `http_dl::client`).
     let mut builder = librqbit::maglev_tls::client_builder()
         .http1_only()
         .redirect(policy)
-        .https_only(true)
+        .https_only(!allow_http)
         .dns_resolver(Arc::new(PublicOnlyResolver))
         .connect_timeout(Duration::from_secs(10));
     if let Some(total) = total {
@@ -129,6 +136,10 @@ pub(super) async fn fetch_exact_source(url: &str, proxy: Option<&str>) -> Result
         return Err("not fetched through a proxy".into());
     }
     let client = public_https_client(proxy, Some(EXACT_SOURCE_TIMEOUT))?;
+    read_torrent(&client, url).await
+}
+
+async fn read_torrent(client: &reqwest::Client, url: &str) -> Result<Bytes, String> {
     let mut resp = client.get(url).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status().as_u16()));
@@ -144,6 +155,24 @@ pub(super) async fn fetch_exact_source(url: &str, proxy: Option<&str>) -> Result
         body.extend_from_slice(&chunk);
     }
     Ok(Bytes::from(body))
+}
+
+/// The same deadline covers both the remote read and listing the torrent.
+async fn metadata_deadline<T>(limit: Option<Duration>, task: impl std::future::Future<Output = T>) -> Result<T, EngineError> {
+    match limit {
+        Some(d) => tokio::time::timeout(d, task).await.map_err(|_| {
+            EngineError::new(ErrorCode::MetadataTimeout, "Couldn't find this torrent's info in time")
+        }),
+        None => Ok(task.await),
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn metadata_deadline_includes_waiting_for_torrent_bytes() {
+    let read = std::future::pending::<()>();
+    let error = metadata_deadline(Some(Duration::from_millis(1)), read).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::MetadataTimeout);
 }
 
 /// What an add answers while another transfer holds one of its files.
@@ -184,7 +213,25 @@ impl MaglevEngine {
             _ => Vec::new(),
         };
         let add = match src {
-            Source::Magnet(_) | Source::Url(_) => AddTorrent::from_url(raw.trim().to_string()),
+            Source::Magnet(_) => AddTorrent::from_url(raw.trim().to_string()),
+            Source::Url(url) => {
+                let proxy = self.config.lock().proxy_url.clone();
+                let load = async {
+                    let unavailable = |_| EngineError::new(
+                        ErrorCode::Network, "Could not read that link. Open the .torrent file instead.",
+                    );
+                    // Android handles user-configured SOCKS and explicit LAN requests before JNI.
+                    // Here the public resolver must see the destination, so never bypass a proxy.
+                    if proxy.is_some() {
+                        return Err(EngineError::new(ErrorCode::Unsupported, "Open the .torrent file instead."));
+                    }
+                    let http = url.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("http://"));
+                    let client = public_client(None, Some(EXACT_SOURCE_TIMEOUT), http).map_err(unavailable)?;
+                    let bytes = read_torrent(&client, url).await.map_err(unavailable)?;
+                    self.resolve_add(AddTorrent::from_bytes(bytes), None, Discovery::Normal).await
+                };
+                return metadata_deadline(limit, load).await?;
+            }
             Source::File(path) => {
                 let bytes = std::fs::read(path).map_err(|e| match e.kind() {
                     std::io::ErrorKind::PermissionDenied => EngineError::new(
@@ -246,15 +293,7 @@ impl MaglevEngine {
             ..Default::default()
         };
         let fut = self.session.add_torrent(add, Some(opts));
-        let res = match limit {
-            Some(d) => tokio::time::timeout(d, fut).await.map_err(|_| {
-                EngineError::new(
-                    ErrorCode::MetadataTimeout,
-                    "Couldn't find this torrent's info in time",
-                )
-            })?,
-            None => fut.await,
-        };
+        let res = metadata_deadline(limit, fut).await?;
         match res {
             Ok(AddTorrentResponse::ListOnly(r)) => {
                 let name = r

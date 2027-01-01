@@ -858,6 +858,13 @@ async function main() {
   check('activity finishes without starting MainActivity for the card', !/startActivity[\s\S]{0,40}MainActivity\.class/.test(act));
   check('activity adds through EngineHost add paths', /EngineHost\.addTorrent|QuickShareAdd\.add/.test(act + read(ENGINE_KT + 'share/QuickShareAdd.kt')));
   const add = read(ENGINE_KT + 'share/QuickShareAdd.kt');
+  check('a blocked torrent name gives the same local address guidance before and after Add',
+    add.includes('localTorrentAddress = meta["code"] == "LAN_ADDRESS"') &&
+    add.includes('!localTorrentAddress && loaded && restore == canRepair') &&
+    /out.code == "LAN_ADDRESS" && cls.kind == ShareKind.TORRENT_FILE -> \{\s*if \(card == null\) attachCard\(\)\s*info = info.copy\(localTorrentAddress = true\)\s*render\(\)/.test(act) &&
+    /info.localTorrentAddress -> CardState\([\s\S]{0,150}QuickShareText.LOCAL_TORRENT,[\s\S]{0,70}CardAction.PASTE_ANOTHER/.test(act) &&
+    /LOCAL_TORRENT = "[^"]*IP address or \.local name/.test(text) &&
+    act.includes('if (info.localTorrentAddress) "maglev://add-torrent" else "maglev://add-download"'));
   check('only matching file metadata can offer repair instead of Open',
     add.includes('cls.kind == ShareKind.TORRENT_FILE && meta["can_repair"] == true') &&
     add.includes('if (info.canRepair) return null') && act.includes('info.canRepair -> CardState'));

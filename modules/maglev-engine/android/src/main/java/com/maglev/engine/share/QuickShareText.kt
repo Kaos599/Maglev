@@ -5,6 +5,7 @@ object QuickShareText {
     const val GETTING_DETAILS = "Getting details…"
     const val MAGNET_NAME = "Magnet link"
     const val TORRENT_NAME = "Torrent file"
+    const val LOCAL_TORRENT = "Local device blocked. Use a trusted IP address or .local name."
     const val ADDING = "Adding…"
     const val SIZE_UNKNOWN = "Size unknown"
     const val SAVES_TO = "Saves to"

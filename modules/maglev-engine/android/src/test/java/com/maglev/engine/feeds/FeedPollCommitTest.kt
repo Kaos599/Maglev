@@ -15,6 +15,20 @@ class FeedPollCommitTest {
     private val old = FeedItem("Show S01E01", "old", "https://feed.test/old.torrent")
     private val fresh = FeedItem("Show S01E02", "fresh", "https://feed.test/new.torrent")
 
+    @Test fun splitDnsGuidanceSurvivesAnotherFailedFeedAndClearsOnSuccess() {
+        val prefs = Preferences()
+        val poll = FeedStore.beginPoll(prefs.value)
+        val blocked = readFeed { throw com.maglev.engine.util.OwnNetwork.LocalAddress() }
+        FeedStore.commitPoll(prefs.value, poll, listOf(
+            blocked.observe(poll, a) { true }, poll.observe(b, null) { true },
+        )) {}
+        val error = prefs.values["lastError"] as String
+        assertEquals(true, error.contains("A") && error.contains("IP") && error.contains(".local"))
+        assertEquals(null, prefs.values["seen_a"])
+        commit(prefs, listOf(Read(a, listOf(old)))) {}
+        assertEquals(null, prefs.values["lastError"])
+    }
+
     @Test fun slowerPollCannotForgetAnItemQueuedByCheckNow() {
         val prefs = Preferences()
         val before = Read(a, listOf(old))

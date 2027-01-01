@@ -126,6 +126,17 @@ Dropping only the second check (pause again after an unpause that raced your pau
 | `HealthCheckedBeforeLock`, `ClearHealth` | `StorageHealthDriver.kt` `pollFreeSpace` (or `recheckMounts`) → `engine.rs` `set_health(id, "")`: `reject_if_moving` at the top, then `tick_lock` for a torrent in librqbit's error state, `reject_if_moving` again, then `restart_after_disk_full` (`session.unpause`). |
 | `ScanCheckedBeforeLock`, `ScanRechecks` | `engine.rs` `scan_one` (skips a torrent in `moves`), then for files that came back `recheck_async`: takes `tick_lock`, `reject_if_moving` again, then `session.delete` and `readd_at`. |
 
+### Storage learned after the slot opens
+
+`LateAdmission.tla` checks the storage rule when a download already owns a slot.
+`Learn` corresponds to `restart_whole` in `transfer.rs` and `admit_stream` in
+`stream_run.rs`. The reserve, other writers and any copy destination leave a
+budget for this transfer. A storage pause must keep the original checkpoint.
+`Poll` corresponds to `govern.rs` using `Inner::write_budget` in `dispatch.rs`.
+For a chunked answer, the minimum required for its first write stays in memory
+until the next attempt, separate from the unknown total length. Dropping this
+minimum lets the same free-space reading restart a transfer it just refused.
+
 ## What the model leaves out
 
 - **Link downloads.** The model is one torrent. A link download's resume takes the same check (`resume_fits_space`) and goes to `Paused(Storage)` in one machine step (`UserResumeBlocked`), under the download's own lock, so there is no tick to race; `http_dl/driver/tests.rs` checks the band case.

@@ -93,7 +93,8 @@ impl Downloads {
             inner
                 .records
                 .values()
-                .map(|r| Fact {
+                .map(|r| (r, inner.write_budget(r)))
+                .map(|(r, (size, held))| Fact {
                     id: r.id.clone(),
                     state: r.state,
                     tag: r.paused_tag.clone(),
@@ -106,8 +107,8 @@ impl Downloads {
                     added_at: r.added_at,
                     folder: r.folder.clone(),
                     delivery_tree: r.delivery_tree.clone(),
-                    size: r.size,
-                    held: r.held,
+                    size,
+                    held,
                     allowed: r.allowed_anyway,
                 })
                 .collect()
