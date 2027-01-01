@@ -306,7 +306,7 @@ lock. Only a matching main request can carry its URL and discovery headers
 across Start. A failed page cannot show them. Start maps to onPageStarted
 and resetPageState, which consumes the saved observation once after clearing
 the old tracker. A healthy page can show a direct download that never starts
-a page. Child requests always need their original nonce.
+a page. EarlyRequest covers the requests that the page's own elements make.
 
 Retire covers a later navigation, failure, Stop or history replacement.
 Current requires the matching main result on either side of Start. Isolated
@@ -321,6 +321,32 @@ port, or carry another query. Matches maps to the navigation address used
 by expect, filtered and start. LiteralAddress loses a matching request in
 two steps. The JVM fixtures check the concrete HTTP and HTTPS spellings,
 including raw query differences that file deduplication would discard.
+
+EarlyRequest covers what a page asks for before the app hears that it started.
+WebView queues the page start on the main thread when the document is already
+there, while its requests reach shouldInterceptRequest on another thread. The
+start clears the list, so a video that only its own request shows was lost.
+
+| Action | Code |
+|---|---|
+| Begin | The document exists and its document-start script runs (`began` in StreamSniff) |
+| Ask | shouldInterceptRequest notes the time before filtering |
+| Filter | The end of shouldInterceptRequest, under the tracker lock: listed, held or given back by `EarlyRequests.hold` |
+| Hear | The main frame's `ready` in onSniffMessage, `documentBegan` |
+| Start | onPageStarted: resetPageState, then `EarlyRequests.started` |
+
+Hear and Start come in either order. Isolated keeps the old page's requests out
+of the new list, also when both pages are of one site. Complete gives the new
+page its own. Listening keeps the frame registered when it spoke first.
+EarlyRequestDrop is the older design, which forgot them all. EarlyRequestAll
+hands over everything that waited. EarlyRequestArrival compares with the moment
+the word was heard, not with the moment the document began. EarlyRequestForget
+clears the frames at the page start even when they are the new page's.
+
+The model assumes one clock and a start that matches the approved address. A
+failed load, a start at another address and an address change inside the page
+drop what waits. A WebView without document-start scripts never says when its
+document began and keeps the older behaviour. FoundClassifierTest checks these.
 
 ### Late main-frame callbacks
 
