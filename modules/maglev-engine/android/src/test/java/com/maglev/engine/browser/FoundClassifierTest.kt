@@ -1326,4 +1326,61 @@ class FoundClassifierTest {
         assertEquals("<media address>", FoundClassifier.forLog("https://user:secret@s-94.test/private-token/master.txt?token=secret#a"))
         assertEquals("", FoundClassifier.forLog(null))
     }
+
+    private fun asked(url: String, n: Long) =
+        FoundClassifier.item(url, FoundClassifier.classifyNetwork(url)!!, "network", "https://page.test/", "Old title", asked = n)!!
+
+    @Test fun onePlainFileAskedForInPartsIsOneRow() {
+        val tracker = FoundTracker()
+        for (n in 0..12) tracker.add(asked("https://cdn.test/f/clip.mp4?sig=1&bytestart=${n * 1000}&byteend=${n * 1000 + 999}", n.toLong()))
+        assertEquals(listOf("https://cdn.test/f/clip.mp4?sig=1"), tracker.drain().map { it.url })
+        val list = "https://cdn.test/f/list.m3u8?sig=1&bytestart=0&byteend=9"
+        assertEquals("a playlist can be chosen by these fields", list, asked(list, 1).url)
+    }
+
+    @Test fun threeNumberedPiecesWithNoPlaylistAreNoVideos() {
+        for (name in listOf("seg-%d.ts", "frag_%d.mp4")) {
+            val tracker = FoundTracker()
+            for (n in 1..2) tracker.add(asked("https://cdn.test/h/" + name.format(n), n.toLong()))
+            assertEquals(2, tracker.drain().size)
+            for (n in 3..40) tracker.add(asked("https://cdn.test/h/" + name.format(n), n.toLong()))
+            assertTrue(tracker.drain().isEmpty())
+            assertEquals("the first two go again", 2, tracker.drainRemoved().size)
+        }
+        val episodes = FoundTracker()
+        for (n in 1..5) episodes.add(asked("https://cdn.test/show/episode-$n.mp4", n.toLong()))
+        assertEquals(5, episodes.drain().size)
+    }
+
+    @Test fun onlyWhatPlaysCrossesAnAddressChange() {
+        val tracker = FoundTracker()
+        val main = "https://cdn.test/a/master.m3u8"
+        val quality = "https://cdn.test/a/hi.m3u8"
+        val other = "https://cdn.test/b/master.m3u8"
+        for ((n, url) in listOf(main, quality, other).withIndex()) tracker.add(asked(url, n + 1L))
+        tracker.names(main, listOf(quality))
+        tracker.drain()
+        val playing = setOf(FoundClassifier.idOf(quality))
+        val stayed = tracker.carry(playing, "https://page.test/next")
+        assertEquals(setOf(FoundClassifier.idOf(main), FoundClassifier.idOf(quality)), stayed)
+        val rows = tracker.drain()
+        assertEquals(listOf(main, quality), rows.map { it.url })
+        assertTrue(rows.all { it.pageUrl == "https://page.test/next" && it.pageTitle == "Old title" && it.referer == "https://page.test/" })
+        assertEquals("its qualities go with the main playlist", stayed, tracker.drop(setOf(FoundClassifier.idOf(main))))
+        assertEquals(stayed, tracker.drainRemoved().toSet())
+        assertTrue(tracker.carry(playing, "https://page.test/third").isEmpty())
+    }
+
+    @Test fun aRowThePageNamesDoesNotMakeRoom() {
+        val tracker = FoundTracker()
+        val url = "https://cdn.test/a/master.m3u8"
+        tracker.add(asked(url, 1).copy(source = "page"))
+        assertTrue(tracker.drop(setOf(FoundClassifier.idOf(url))).isEmpty())
+        assertEquals(1, tracker.size())
+    }
+
+    @Test fun lessCommonPlaylistTypesCount() {
+        for (type in listOf("application/mpegurl", "application/octet-stream-m3u8", "audio/vnd.apple.mpegurl; charset=utf-8"))
+            assertEquals("hls", FoundClassifier.classifyByMime("https://cdn.test/pl/abc", type)?.stream)
+    }
 }

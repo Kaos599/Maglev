@@ -124,4 +124,17 @@ class PlayingMediaTest {
         frames.report("page", clip)
         assertEquals(clip, frames.change())
     }
+
+    @Test fun aCarriedRowStaysWhileItsPlayerHoldsIt() {
+        val rows = CarriedRows<String>()
+        rows.start(mapOf("film" to "main", "song" to "frame"))
+        assertTrue("a pause says nothing", rows.plays("main", emptySet()).isEmpty())
+        assertTrue(rows.plays("main", setOf("film")).isEmpty())
+        assertEquals("nobody said the song plays on", setOf("song"), rows.settle())
+        assertEquals("the player moved on to the next film", setOf("film"), rows.plays("main", setOf("next")))
+        assertTrue(rows.isEmpty())
+        rows.start(mapOf("film" to "main"))
+        assertTrue(rows.gone("frame").isEmpty())
+        assertEquals(setOf("film"), rows.gone("main"))
+    }
 }

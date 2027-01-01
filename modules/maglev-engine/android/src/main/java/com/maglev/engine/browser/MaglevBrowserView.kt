@@ -103,21 +103,71 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-/** Shares one bounded observation budget between network and response-type reports. */
+/**
+ * Which playlists get a row, by address or by type alike. A place stands for one video: what a listed main playlist
+ * names takes none. When a server has no place left the oldest row makes room, because the newest is most likely the
+ * video the person just opened. Rows are known by their id, and every set here is bounded.
+ */
 internal class ManifestAdmissions(private val gate: StreamSniffGate = StreamSniffGate()) {
-    private val admitted = HashSet<String>()
+    private val parts = LinkedHashSet<String>()
+    // Rows that made room. Each may come back once, when the page returns to its video. Nine live channels that are all
+    // asked for again and again would otherwise push each other out for as long as the page is open.
+    private val dropped = LinkedHashSet<String>()
+    private val returned = LinkedHashSet<String>()
 
-    @Synchronized fun admit(url: String): Boolean {
-        val key = FoundClassifier.requestAddress(url)?.let(FoundClassifier::boundedKey) ?: return false
-        if (key in admitted) return true
-        if (!gate.admit(url)) return false
-        admitted.add(key)
+    /**
+     * Whether the playlist at [url] gets a row. [main] is the row of the main playlist that names it. Rows that [keep]
+     * holds, such as the one that plays, never make room. [drop] hears of each row that does.
+     */
+    @Synchronized fun admit(url: String, main: String? = null, keep: (String) -> Boolean = { false }, drop: (String) -> Unit = {}): Boolean {
+        val id = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf) ?: return false
+        if (main != null && main in dropped) return false
+        if (id in gate || id in parts) return true
+        if (main != null) {
+            addPart(id, drop)
+            return true
+        }
+        if (id in dropped && id in returned) return false
+        if (!gate.admit(url)) {
+            val oldest = gate.inTheWay(url, keep) ?: return false
+            gate.release(oldest)
+            remember(dropped, oldest)
+            drop(oldest)
+            if (!gate.admit(url)) return false
+        }
+        if (dropped.remove(id)) remember(returned, id)
         return true
+    }
+
+    /** The main playlist at row [main] names [urls]: those give their places back. */
+    @Synchronized fun names(main: String, urls: Collection<String>, drop: (String) -> Unit = {}) {
+        if (main in dropped) return
+        for (url in urls) {
+            val id = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf) ?: continue
+            if (id != main && gate.release(id)) addPart(id, drop)
+        }
+    }
+
+    private fun addPart(id: String, drop: (String) -> Unit) {
+        parts.add(id)
+        if (parts.size > MAX_PARTS) parts.first().let { parts.remove(it); drop(it) }
+    }
+
+    private fun remember(ids: LinkedHashSet<String>, id: String) {
+        ids.add(id)
+        if (ids.size > MAX_REMEMBERED) ids.remove(ids.first())
     }
 
     @Synchronized fun clear() {
         gate.clear()
-        admitted.clear()
+        parts.clear()
+        dropped.clear()
+        returned.clear()
+    }
+
+    companion object {
+        const val MAX_PARTS = 200
+        private const val MAX_REMEMBERED = 256
     }
 }
 
@@ -187,6 +237,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val playing = PlayingFrames<JavaScriptReplyProxy>()
     private val playingRunnable = Runnable { tellPlaying() }
     private var playingTold = 0L
+    // The rows of what plays, for the request threads: they never make room for another playlist.
+    @Volatile private var playingRows: Set<String> = emptySet()
+    private val carried = CarriedRows<JavaScriptReplyProxy>()
+    private val carriedRunnable = Runnable { letGo(carried.settle()) }
     private val blockedPage = AtomicInteger(0)
     private val blockedTotal = AtomicInteger(0)
     // Per page load: blocked requests by host (hosts only, never a path or query), so the debug log can show whether
@@ -2202,6 +2256,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         inspections.clear()
         declarations.clear()
         playing.clear()
+        playingRows = emptySet()
         documentId = java.util.UUID.randomUUID().toString()
         val n = java.util.UUID.randomUUID().toString().replace("-", "")
         nonce = n
@@ -2231,26 +2286,38 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         tallyHost = null
     }
 
-    private fun resetPageState(startingUrl: String? = null, freshLoad: Boolean = false) {
+    /** [movedTo] is the new address when the same document goes on under it: what still plays keeps its row. */
+    private fun resetPageState(startingUrl: String? = null, freshLoad: Boolean = false, movedTo: String? = null) {
         // A private tally is cleared, never logged.
         if (tallyPrivate) clearBlockedTally() else logBlockedHosts()
         tallyPrivate = privateMode
+        val still: Map<String, JavaScriptReplyProxy> = if (movedTo == null) emptyMap() else playing.rows(::rowsOf)
+        mainHandler.removeCallbacks(carriedRunnable)
         synchronized(tracker) {
             newNonce()
             manifestAdmissions.clear()
-            tracker.clear()
+            val stayed: Set<String> = if (movedTo == null) emptySet() else tracker.carry(still.keys, movedTo)
+            if (movedTo == null) tracker.clear()
+            carried.start(still.filterKeys { it in stayed })
+            val streams = tracker.snapshot().filter { it.stream != null }
+            for (row in streams) manifestAdmissions.admit(row.url, tracker.mainRow(row.url))
             recentHeaders.clear()
             posted.clear()
             streamFound = false
             blobOwed = false
             lockedSeen = false
             scripted.clear()
-            hlsSeen = false
+            // The pieces of a stream that plays on are still no files.
+            hlsSeen = streams.any { it.stream == "hls" }
             if (freshLoad) loadFailed = false
             val early = mainRequests.start(startingUrl)
             if (early != null && !loadFailed) noteNetwork(early.url, early.headers, mainFrame = true)
         }
         synchronized(sniffed) { sniffed.clear() }
+        if (!carried.isEmpty()) {
+            mainHandler.postDelayed(carriedRunnable, CARRIED_WAIT_MS)
+            scheduleFlush()
+        }
         sniffBlobNoted = false
         blockedPage.set(0)
         blockedHosts.clear()
@@ -2377,8 +2444,44 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (destroyed) return
         val now = playing.change() ?: return
         playingTold = SystemClock.uptimeMillis()
-        fun ids(addresses: Set<String>) = addresses.mapNotNull { FoundClassifier.requestAddress(it)?.let(FoundClassifier::idOf) }
-        onPlayingMedia(mapOf("ids" to ids(now.urls), "streamIds" to ids(now.streams), "documentId" to documentId))
+        fun ids(addresses: Collection<String>) = addresses.mapNotNull { FoundClassifier.requestAddress(it)?.let(FoundClassifier::idOf) }
+        onPlayingMedia(mapOf("ids" to ids(now.urls.map(FoundClassifier::fileAddress)), "streamIds" to ids(now.streams), "documentId" to documentId))
+    }
+
+    /** The rows of what a frame plays, and of the main playlists those belong to. */
+    private fun rowsOf(now: Playing): Set<String> = tracker.withMains(
+        (now.urls.map(FoundClassifier::fileAddress) + now.streams)
+            .mapNotNullTo(linkedSetOf()) { FoundClassifier.requestAddress(it)?.let(FoundClassifier::idOf) },
+    )
+
+    /** Rows that came along with a player which has moved on since. */
+    private fun letGo(rows: Set<String>) {
+        if (rows.isEmpty() || destroyed) return
+        if (tracker.drop(rows).isNotEmpty()) scheduleFlush()
+        noteBlob()
+    }
+
+    /**
+     * Lists a playlist, and takes out the rows that make room for it. Call it with the tracker locked. True when the list
+     * changed.
+     */
+    private fun addStream(item: FoundItem): Boolean {
+        val keep = tracker.withMains(playingRows)
+        var changed = false
+        val admitted = manifestAdmissions.admit(item.url, tracker.mainRow(item.url), { it in keep }) { if (makeRoom(it)) changed = true }
+        if (!admitted) return changed
+        tracker.setPageUserAgents(null, currentUserAgent)
+        if (tracker.add(item)) changed = true
+        // Only a listed playlist says that the page's video can be saved.
+        if (item.id in tracker) streamFound = true
+        return changed
+    }
+
+    /** Scan again must not bring the row back either. */
+    private fun makeRoom(id: String): Boolean {
+        val gone = tracker.drop(setOf(id))
+        synchronized(sniffed) { sniffed.removeAll { it.id in gone } }
+        return gone.isNotEmpty()
     }
 
     private fun bindFrameScanners(rescan: Boolean = false) {
@@ -2521,6 +2624,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             sniffers.remove(reply)
             inspections.remove(reply)
             playing.gone(reply)
+            playingRows = rowsOf(playing.all())
+            letGo(carried.gone(reply))
             schedulePlaying()
             return
         }
@@ -2551,6 +2656,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // The page's own world gets no playback part, so there such a message is the page's own.
             if (!legacySniff && reply in sniffers) {
                 playing.report(reply, m.playing)
+                playingRows = rowsOf(playing.all())
+                letGo(carried.plays(reply, rowsOf(m.playing)))
                 schedulePlaying()
             }
             return
@@ -2558,8 +2665,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (m.blob) {
             if (mediaInspection && !privateMode && !privateDocument && inspections.size < 2 && inspections.add(reply)) {
                 if (active) syncInspections()
-                if (prBuild && active) Log.i("MaglevMedia", "blob main=$isMainFrame")
+                if (prBuild && active) Log.i("MaglevMedia", "player main=$isMainFrame pieces=${m.pieces}")
             }
+            // Pieces show that a player runs, not that its video can't be saved.
+            if (m.pieces) return
             // The main frame's own blob: video is the page scan's to report.
             if (!isMainFrame && !sniffBlobNoted) {
                 sniffBlobNoted = true
@@ -2574,7 +2683,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val url = m.url ?: return
         if (m.names != null) {
             // The page's own world reads no playlists either.
-            if (!legacySniff && tracker.names(url, m.names)) scheduleFlush()
+            if (legacySniff) return
+            synchronized(tracker) {
+                var changed = tracker.names(url, m.names)
+                val main = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf) ?: return
+                manifestAdmissions.names(main, m.names) { if (makeRoom(it)) changed = true }
+                if (changed) scheduleFlush()
+            }
             return
         }
         if (m.media == "pdf") {
@@ -2586,11 +2701,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         if (m.whole != null) {
-            onWholeFile(reply, url, m.mime ?: return, m.whole)
+            onWholeFile(reply, url, m.mime ?: return, m.whole, m.complete)
             return
         }
         val c = FoundClassifier.classifyByMime(url, m.mime) ?: return
         val seen = recentHeaders.get(url)
+        // The page sent something to get it. Asking again without that gives another answer, so it is no download.
+        if (url in posted && seen?.byGet != true) return
         val referer = StreamSniff.refererFor(seen, origin?.toString(), curUrl)
         val ua = seen?.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
         val item = FoundClassifier.item(url, c, "stream-sniff", curUrl, curTitle, mime = m.mime, referer = referer, userAgent = ua, noReferer = seen != null && referer == null, asked = seen?.asked) ?: return
@@ -2598,13 +2715,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (loadFailed) return
         val added = synchronized(tracker) {
             if (sniffDocument != documentId || sender !== webView || destroyed || pageForgotten || loadFailed) return@synchronized false
-            if (!manifestAdmissions.admit(url)) return@synchronized false
             if (c.stream == "hls") hlsSeen = true
-            streamFound = true
-            tracker.setPageUserAgents(null, currentUserAgent)
+            val changed = addStream(item)
             // Repeated reports enrich the tracker without crowding the rescan list.
-            synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED && sniffed.none { it.id == item.id }) sniffed.add(item) }
-            tracker.add(item)
+            if (item.id in tracker) synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED && sniffed.none { it.id == item.id }) sniffed.add(item) }
+            changed
         }
         if (added) scheduleFlush()
     }
@@ -2629,13 +2744,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /**
      * A whole film or song a script loaded for a player, from an address with no ending, told by its first bytes. The
      * GET request Maglev saw is what makes it a row. The first piece of a stream can look the same, so one whose [size] is
-     * not certain (0) counts only when the player asked for everything. With a playlist on the page it is a piece, and on
+     * not certain (0) counts only when the player asked for everything, or when nobody told a size and its bytes describe
+     * all of it ([complete]). That last one is a guess, so a piece found later takes it back. With a playlist on the page it is a piece, and on
      * a page that plays something protected it could not be watched.
      */
-    private fun onWholeFile(reply: JavaScriptReplyProxy, url: String, mime: String, size: Long) {
+    private fun onWholeFile(reply: JavaScriptReplyProxy, url: String, mime: String, size: Long, complete: Boolean) {
         if (streamFound || lockedSeen) return
         val seen = recentHeaders.get(url) ?: return
-        if (!seen.byGet || (size == 0L && !seen.whole)) return
+        if (!seen.byGet || (size == 0L && !seen.whole && !complete)) return
         val c = FoundClassifier.classifyWhole(url, mime) ?: return
         val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
         val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, mime = mime, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return
@@ -2685,7 +2801,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /** Says that the player can't be saved, unless something of the page can. */
     private fun noteBlob() {
-        if (!blobOwed || streamFound || scripted.isNotEmpty()) return
+        if (!blobOwed || streamFound || scripted.isNotEmpty() || !carried.isEmpty()) return
         blobOwed = false
         onPageNote(mapOf("note" to "blob"))
     }
@@ -3930,7 +4046,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (changedRoute) {
                 pageState = prevState.shows(nextHost, url)
                 mainHandler.removeCallbacks(scanRunnable)
-                resetPageState()
+                resetPageState(movedTo = url)
                 emitPage()
                 if (pageCommitted) bindFrameScanners()
                 bindSniffers()
@@ -4166,7 +4282,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         if (c.stream == "hls") hlsSeen = true
-        if (c.stream != null) streamFound = true
+        // The page sent something to get this playlist. Asking again without that gives another answer, so it is no download.
+        if (c.stream != null && !method.equals("GET", ignoreCase = true)) return
         // Capture the request's own Referer (e.g. an embedded iframe player) and UA without touching webView.settings off-main-thread.
         val resolvedUa = ua?.trim()?.takeIf { it.isNotEmpty() } ?: currentUserAgent.takeIf { it.isNotEmpty() }
         // The page's own request arrives before the view has moved to it, so curUrl and curTitle still belong to the
@@ -4177,7 +4294,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // A request of the page being left, while the error page shows, is not a file of that page.
         if (loadFailed && !mainFrame) return
         // This limits only what is listed, never the WebView request itself.
-        if (c.stream != null && !manifestAdmissions.admit(url)) return
+        if (c.stream != null) {
+            if (synchronized(tracker) { addStream(item) }) scheduleFlush()
+            return
+        }
         // Every distinct UA a request carried is kept (the playlist's may differ from the one the player page was served to).
         tracker.setPageUserAgents(null, currentUserAgent)
         val added = tracker.add(item)
@@ -4244,6 +4364,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         const val FLUSH_MS = 250L
         /** How long a player frame's blob: video waits for its playlist before the "can't save" note shows. */
         const val BLOB_NOTE_WAIT_MS = 2000L
+        /** How long the frames have to say that a player goes on after the page changed its address. */
+        const val CARRIED_WAIT_MS = 3000L
         /** Items StreamSniff keeps per page for Scan again. */
         const val MAX_SNIFFED = 100
 

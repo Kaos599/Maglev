@@ -246,7 +246,7 @@ check('compares with the document comparison helper', /sameDocument\(/.test(dh))
 check('a changed route invalidates buffered discoveries even before the first visible commit',
   dh.indexOf('historyChanged = true') > dh.indexOf('!sameDocument(prev, url)') &&
   dh.indexOf('historyChanged = true') < dh.indexOf('if (loading && !pageCommitted'));
-check('a new document calls resetPageState', /resetPageState\(\)/.test(dh));
+check('a new document calls resetPageState', /resetPageState\(movedTo = url\)/.test(dh));
 check('a new document emits onPage', /emitPage\(\)/.test(dh));
 check('the scan is scheduled 600 ms later on the main thread', /mainHandler\.postDelayed\(\s*scanRunnable\s*,\s*600L?\s*\)/.test(dh));
 check('a pending scan from an earlier navigation is cancelled', /mainHandler\.removeCallbacks\(\s*scanRunnable\s*\)/.test(dh));
