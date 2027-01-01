@@ -7,6 +7,7 @@
 import type { DownloadSnapshot } from 'maglev-engine';
 import { transfersCopy } from '../../constants/transfersCopy.ts';
 import { existingFile as C, existingFilesCopy as copy } from '../../constants/copy.ts';
+import { inLanguageOf } from '../../utils/i18n/defineCopy.ts';
 import { joinList } from '../../constants/joinedListCopy.ts';
 import { formatBytes } from '../../constants/format.ts';
 
@@ -16,6 +17,9 @@ import { formatBytes } from '../../constants/format.ts';
  * leads nowhere.
  */
 export const TAKE_OVER_READY = true;
+
+/** A message of these questions, for the words shown inside them (`inLanguageOf`). */
+export const EXISTING_FILES_QUESTION = 'existingFiles.buttons.skip';
 
 export type SheetButtonId = 'continue' | 'newFolder' | 'notNow' | 'skip' | 'replace' | 'keep' | 'again' | 'startOver';
 
@@ -61,7 +65,7 @@ export function filesHereSheet(
 ): ExistingSheet {
   return {
     title: copy.filesHere.title(existing.files),
-    line: { icon: 'folder', text: transfersCopy.amount.of({ part: formatBytes(existing.bytes), total: formatBytes(existing.ofBytes) }) },
+    line: { icon: 'folder', text: inLanguageOf(EXISTING_FILES_QUESTION, transfersCopy.amount.of)({ part: formatBytes(existing.bytes), total: formatBytes(existing.ofBytes) }) },
     details: canContinue ? copy.filesHere.detailsContinue : copy.filesHere.detailsNoAccess,
     buttons: canContinue
       ? [b('continue', 'primary'), b('newFolder', 'secondary'), b('notNow', 'ghost')]

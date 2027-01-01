@@ -10,6 +10,7 @@ import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { KOFI_URL, SPONSORS_URL, UPI_ID, aboutExtrasCopy } from '../../constants/aboutCopy';
 import { UPI_QR_TILE, UPI_QR_XML } from '../../constants/upiQr';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { Button, ButtonPair, ListRow, PressableScale, Sheet } from '../ui';
 import { PixelIcon } from '../PixelIcon';
 
@@ -116,7 +117,7 @@ export function SupportSheet({ visible, onClose }: { visible: boolean; onClose: 
           <Text style={s.note}>{upi.note}</Text>
           <ButtonPair>
             <Button label={upi.copy} fullWidth onPress={() => void onCopy()} />
-            <Button label={settingsBCopy.actions.back} variant="secondary" fullWidth onPress={onBack} />
+            <Button label={inLanguageOf('aboutExtras.support.sheetTitle', settingsBCopy.actions).back} variant="secondary" fullWidth onPress={onBack} />
           </ButtonPair>
         </View>
       )}

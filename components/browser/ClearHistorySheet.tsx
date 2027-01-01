@@ -8,6 +8,7 @@ import { browserCopy as bc } from '../../constants/browserCopy.ts';
 import { haptic } from '../../constants/haptics';
 import { historyCopy, notices } from '../../constants/copy';
 import { passwordCopy } from '../../constants/passwordCopy';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { passwordsApi } from '../../utils/passwords/bridge';
 import { failure } from '../../utils/passwords/errors';
 import { PixelIcon } from '../PixelIcon';
@@ -164,7 +165,7 @@ export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean
               </PressableScale>
             ))}
         {phase === 'failed' ? (
-          <Banner tone="danger" title={why ?? (mode === 'range' ? notices.browser.historyClearFailed : notices.browser.dataClearFailed)} />
+          <Banner tone="danger" title={inLanguageOf('history.sheet.clear', why ?? (mode === 'range' ? notices.browser.historyClearFailed : notices.browser.dataClearFailed))} />
         ) : null}
         <View style={styles.actions}>
           <ButtonPair>

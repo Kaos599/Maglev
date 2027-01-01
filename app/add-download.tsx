@@ -32,8 +32,9 @@ import { SaveToCard } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
-import { CARD_TOO_BIG_TITLE, probeErrorView } from '../utils/downloadCopy';
-import { addFlowCopy, banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, signInCopy, videoReadErrorTitle } from '../constants/copy';
+import { ALLOW_DEVICE_QUESTION, CARD_TOO_BIG_TITLE, probeErrorView } from '../utils/downloadCopy';
+import { inLanguageOf } from '../utils/i18n/defineCopy';
+import { MOBILE_DATA_TITLE, addFlowCopy, banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, signInCopy, videoReadErrorTitle } from '../constants/copy';
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
@@ -1030,10 +1031,10 @@ export default function AddDownloadScreen() {
         <EmptyBlock
           icon="warning"
           error
-          title={empty.addDownload.deviceOnNetwork.title}
+          title={inLanguageOf(ALLOW_DEVICE_QUESTION, empty.addDownload.deviceOnNetwork).title}
           body={errorView.body}
           primary={{ label: addCopy.allowDevice, onPress: () => void submit(urlRef.current, true) }}
-          secondary={{ label: addCopy.back, onPress: backToInput }}
+          secondary={{ label: inLanguageOf(ALLOW_DEVICE_QUESTION, addCopy).back, onPress: backToInput }}
         />
       </Screen>
     );
@@ -1233,7 +1234,7 @@ export default function AddDownloadScreen() {
           </PressableScale>
         </View>
         <SaveToCard save={save} disabled={adding} />
-        {mobileNote ? <Banner tone="info" title={addFlowCopy.mobileData} body={mobileNote} /> : null}
+        {mobileNote ? <Banner tone="info" title={MOBILE_DATA_TITLE} body={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
         {addError ? (
           addStopped ? (
@@ -1302,7 +1303,7 @@ export default function AddDownloadScreen() {
           space.free !== null && !doesntFit && !nameInvalid && !save.blocked && !addError && partsOverride === null &&
           partsDecidedByFile(probe) === null ? <AutoPartsDialog parts={linkPrefs.downloadParts} /> : null}
         <PartsRow defaultParts={linkPrefs.downloadParts} picked={partsOverride} onPick={setPartsOverride} decided={partsDecidedByFile(probe)} disabled={adding} />
-        {mobileNote ?<Banner tone="info" title={addFlowCopy.mobileData} body={mobileNote} /> : null}
+        {mobileNote ?<Banner tone="info" title={MOBILE_DATA_TITLE} body={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
         {addError && !addStopped ? <Banner tone="danger" title={addFlowCopy.downloadFailed} body={addError} /> : null}
         {addStopped ? (

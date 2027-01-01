@@ -9,6 +9,7 @@ import { Banner, Button, ButtonPair, Chip, EDGES_NO_BOTTOM, EmptyBlock, Screen, 
 import { FeedItemRow } from '../../components/feeds/FeedItemRow';
 import { NewFeedSheet } from '../../components/feeds/NewFeedSheet';
 import { MobileDataSheet } from '../../components/search/MobileDataSheet';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { oneTapAddNote } from '../../utils/addChecks';
 import { SkeletonRows } from '../../components/search/SkeletonRows';
 import { addErrorNotice, addErrorSnackbar } from '../../utils/addErrorNotice';
@@ -267,7 +268,9 @@ export default function FeedsScreen() {
         await startTorrent(item.source);
         setSessionAdded((p) => new Set(p).add(key));
         markSeen([item]);
-        showNotice({ message: [notices.browser.addedToTransfers, note].filter(Boolean).join(' '), added: true, brief: !note, actionLabel: discoveryCopy.feeds.view, onAction: () => router.push('/' as never) });
+        // The mobile data line is part of a question, so the notice follows its language.
+        const say = <T,>(words: T): T => note ? inLanguageOf('mobileDataMessages.wifiOnly', words) : words;
+        showNotice({ message: [say(notices.browser).addedToTransfers, note].filter(Boolean).join(' '), added: true, brief: !note, actionLabel: say(discoveryCopy.feeds).view, onAction: () => router.push('/' as never) });
       } catch (e) {
         let tapped = false;
         const { duplicate, notice: n } = addErrorNotice(e, () => {

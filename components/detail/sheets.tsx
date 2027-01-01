@@ -7,10 +7,12 @@ import { perTheme } from '../../constants/perTheme';
 import { formatBytes } from '../../constants/format';
 import { Banner, Button, ButtonPair, ListRow, Sheet } from '../ui';
 import { engineText } from '../../utils/engineText';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { opensInstaller, openLabel } from '../../utils/fileKind';
 import { openWithHelp } from '../../utils/openFile';
 import { fileName, isStreamable, streamReadiness } from './torrentLabels';
 import { banners, notices } from '../../constants/copy';
+import { REMOVE_FILES_QUESTION } from './removeFilesMachine';
 import { entrySubtitle, type EntryMode } from '../subtitles/flow';
 import { FIND_SUBTITLES } from '../../utils/subtitles/copy';
 import { transfersCopy } from '../../constants/transfersCopy';
@@ -33,9 +35,10 @@ export function RemoveFilesSheet({ visible, count, bytes, busy, error, onClose, 
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const copy = transfersCopy.detail.fileRemoval;
   const body = count === 1 ? copy.bodyOne : copy.bodyMany;
+  const say = <T,>(words: T): T => inLanguageOf(REMOVE_FILES_QUESTION, words);
   return (
     <Sheet visible={visible} onClose={onClose} title={copy.title(count)}>
-      {error ? <Banner tone="danger" title={banners.detail.removeFailed.title} body={error} /> : null}
+      {error ? <Banner tone="danger" title={say(banners.detail.removeFailed).title} body={say(error)} /> : null}
       <Text style={styles.hint}>
         {body({ size: formatBytes(bytes) })}
       </Text>

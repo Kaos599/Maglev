@@ -3,9 +3,11 @@ import { View } from 'react-native';
 import { maglevEngine, type DownloadConflict, type DownloadOptions } from 'maglev-engine';
 import { haptic } from '../../constants/haptics';
 import { spacing } from '../../constants/theme';
+import { commonCopy } from '../../constants/commonCopy';
 import { decisionCopy } from '../../constants/decisionCopy';
 import { addFlowCopy, empty, notices } from '../../constants/copy';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { choiceRows, choices, lookupRecovery, pendingConflict, type DuplicateChoice } from '../../utils/downloadDuplicate';
 import { Banner, Button, ButtonPair } from '../ui';
 import { addCopy } from '../../constants/addCopy';
@@ -94,7 +96,7 @@ export function LookupRecovery({ recovery, reason, checking = false, slow = fals
       {onCancel ? (
         <ButtonPair>
           {retryButton}
-          <Button label={decisionCopy.cancel.duplicate} variant="secondary" fullWidth onPress={onCancel} />
+          <Button label={commonCopy.actions.cancel} variant="secondary" fullWidth onPress={onCancel} />
         </ButtonPair>
       ) : retryButton}
     </View>
@@ -110,6 +112,8 @@ export function StoppedProbe({ error, retry, reason, onCancel }: { error: unknow
 }
 
 const labels: Readonly<Record<DuplicateChoice, string>> = addCopy.duplicateActions;
+/** What went wrong, in the language of the question it shows in. */
+const say = <T,>(words: T): T => inLanguageOf('addFlow.replace', words);
 
 type Props = {
   hit: DownloadConflict;
@@ -191,7 +195,7 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
   );
   return (
     <View style={{ gap: spacing.sm }}>
-      {error ? <Banner tone="danger" title={addFlowCopy.duplicate.actionFailed} body={error} /> : null}
+      {error ? <Banner tone="danger" title={say(addFlowCopy.duplicate).actionFailed} body={say(error)} /> : null}
       {step === 'ask' ? (
         <>
           <Banner tone="info" title={title} body={unverified ? addCopy.networkDuplicate
@@ -243,7 +247,7 @@ export function ExistingAfterError({ url, name, target, onView }: {
   return (
     <View style={{ gap: spacing.sm }}>
       <Banner tone="info" title={open ? addCopy.fileExists : addCopy.alreadyTransfers} body={hit.name} />
-      {failed ? <Banner tone="danger" title={notices.inline.openFileFailed} /> : null}
+      {failed ? <Banner tone="danger" title={say(notices.inline).openFileFailed} /> : null}
       <Button fullWidth variant="secondary" label={open ? labels.open : labels.transfer} disabled={slow} held={checking} onPress={() => void view()} />
     </View>
   );

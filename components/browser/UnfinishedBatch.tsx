@@ -7,7 +7,7 @@ import { foundTray, notices, quickShareCopy } from '../../constants/copy';
 import { commonCopy } from '../../constants/commonCopy.ts';
 import { notInEngine, type SavedBatch } from '../../utils/browser/batchJournal';
 import { batchJournal } from '../../utils/browser/batchStore';
-import { ALLOW_DEVICE_LABEL, allowDeviceText, PERMISSION_TEXT } from '../../utils/downloadCopy';
+import { ALLOW_DEVICE_LABEL, ALLOW_DEVICE_QUESTION, allowDeviceText, PERMISSION_TEXT } from '../../utils/downloadCopy';
 import { onOverlaysChanged, overlayUp } from '../../utils/lastPressed';
 import { downloadHeaders } from './FoundDownload';
 import { runAllowingDevice, type LocalDevice } from './foundBatch';
@@ -90,7 +90,7 @@ export function UnfinishedBatch() {
       else over.push(journal.end);
     }
     const ask = device;
-    const done = notices.browser.batchDone(added, duplicate, failed, parts.every((b) => b.plan.queued));
+    const done = notices.browser.batchDone(added, duplicate, failed, parts.every((b) => b.plan.queued), ask && !folderRefused ? ALLOW_DEVICE_QUESTION : undefined);
     // An error is never dropped for another notice.
     if (failed === 0) showNotice({ message: done }, 5000);
     else if (folderRefused) showNotice({ message: [done, PERMISSION_TEXT].join(' '), error: true, actionLabel: quickShareCopy.video.openStorage, onAction: () => router.push('/settings/storage') }, ASK_MS);

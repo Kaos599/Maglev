@@ -19,7 +19,7 @@ import { isExpiredLink } from '../modules/maglev-engine/src/linkText.ts';
 import { sessionOpen, sessionOver, sessionWhy } from './browser/sessionHandOff.ts';
 import { debridRowCopy } from './debridCopy.ts';
 import type { DebridService } from 'maglev-engine';
-import { defineCopy } from './i18n/defineCopy.ts';
+import { defineCopy, inLanguageOf } from './i18n/defineCopy.ts';
 import { msg, plural } from './i18n/messages.ts';
 import { formatGroupedNumber } from './i18n/locale.ts';
 
@@ -709,8 +709,10 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
 }
 
 export const ALLOW_DEVICE_LABEL = downloadCopy.allowDevice;
+/** A message of that question, for the words shown beside it (`inLanguageOf`). */
+export const ALLOW_DEVICE_QUESTION = 'download.allowDevice'; // i18n-ok: message key
 /** The question for one device named by its host (and port), when several files were added at once. */
-export const allowDeviceText = (device: string): string => downloadCopy.deviceBlocked({ device, body: LAN_ADDRESS_BODY });
+export const allowDeviceText = (device: string): string => inLanguageOf(ALLOW_DEVICE_QUESTION, downloadCopy.deviceBlocked)({ device, body: LAN_ADDRESS_BODY });
 
 export const PASTE_NEW_LINK_LABEL = downloadCopy.pasteNew;
 
@@ -734,6 +736,7 @@ const A = {
   freshLink: { kind: 'freshLink', icon: 'retry', label: downloadCopy.actions.freshLink },
   debridFresh: { kind: 'freshLink', icon: 'retry', label: downloadCopy.actions.debridFresh },
   remove: { kind: 'remove', icon: 'trash', label: downloadCopy.actions.remove },
+  removeUnallowed: { kind: 'remove', icon: 'trash', label: inLanguageOf(ALLOW_DEVICE_QUESTION, downloadCopy.actions).remove },
   pickFolder: { kind: 'pickFolder', icon: 'folder', label: downloadCopy.actions.pickFolder },
   openSettings: { kind: 'openNetworkSettings', icon: 'settings', label: downloadCopy.actions.openSettings },
   allFiles: { kind: 'allFilesSettings', icon: 'settings', label: allFilesAccessCopy.open },
@@ -820,7 +823,7 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
         case 'linkRefused':
           return [A.newLink];
         case 'lanAddress':
-          return [A.allowDevice, A.remove];
+          return [A.allowDevice, A.removeUnallowed];
         case 'permission':
           return [A.pickFolder, A.retry];
         // Storage that failed once often works again, and the engine goes on from the last saved position.

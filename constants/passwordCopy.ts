@@ -1,4 +1,4 @@
-import { defineCopy } from '../utils/i18n/defineCopy.ts';
+import { defineCopy, inLanguageOf } from '../utils/i18n/defineCopy.ts';
 import { formatGroupedNumber } from '../utils/i18n/locale.ts';
 import { msg, plural } from '../utils/i18n/messages.ts';
 
@@ -390,6 +390,9 @@ const passwordWords = defineCopy('passwords', {
 
 export const passwordCopy = {
   ...passwordWords,
+  /** The words the save and delete questions share with the password pages, in the language of each question. */
+  saveWords: inLanguageOf('passwords.offer.yes', passwordWords),
+  deleteWords: inLanguageOf('decision.confirm.password', passwordWords),
   import: {
     ...passwordWords.import,
     sources: Object.entries(passwordMessages.import.sources).map(([id, text]) => ({ id, ...text })),

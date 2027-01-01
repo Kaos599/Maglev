@@ -487,7 +487,7 @@ async function main() {
         useCallback: (f) => f, page: null, downloadHeaders: null, probeUrl: null, startDownload: null, getBrowserPrefs: () => ({}), sanitizeFileName: clean,
         ...batchDeps, say: (n) => { seen.notice = n; }, startBatchFile: async () => { seen.starts++; return code ? { ok: false, code } : { ok: true }; },
         statsOption: () => ({}), browserTag: () => '', haptic() {}, notices: copy.notices, tabData: new Map(), activeId: 't', patch() {}, noteRefused: b.noteRefused,
-        allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow',
+        allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', ALLOW_DEVICE_QUESTION: 'download.allowDevice',
         screenUp: { current: true }, setRetryNames: (n) => { seen.names = n; }, setRetryAllowed: (a) => { seen.allowed = a; }, setBatchItems: (i) => { seen.sheet = i; },
       };
       const run = new Function(...Object.keys(deps), transpileModule(body, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText + '\nreturn runBatchFor;')(...Object.values(deps));
@@ -510,7 +510,7 @@ async function main() {
           return { ok: false, code: 'LAN_ADDRESS' };
         },
         tabData: new Map([['t', tab]]), activeId: 't', patch: (_, change) => change(tab), updateFilesView: (_, files) => { tab.files = files; },
-        noteRefused: b.noteRefused, afterBatch, allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow',
+        noteRefused: b.noteRefused, afterBatch, allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', ALLOW_DEVICE_QUESTION: 'download.allowDevice',
       };
       await new Function(...Object.keys(deps), transpileModule(body, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText + '\nreturn runBatchFor;')(...Object.values(deps))([nas], false, {}, {});
       return tab.refusedDevices;
@@ -527,7 +527,7 @@ async function main() {
         useCallback: (f) => f, page: null, downloadHeaders: null, probeUrl: null, startDownload: null, getBrowserPrefs: () => ({ privateBrowsing: privateOn }), sanitizeFileName: clean,
         ...batchDeps, batchJournal: createBatchJournal(store), say: (n) => { notice = n; }, startBatchFile: async (_d, plan) => { plans.push(plan.private); privateOn = false; return { ok: false, code: 'NETWORK' }; },
         statsOption: (tag) => ({ stats: tag }), browserTag: (on) => { tags.push(on); return {}; }, visitOf: () => 1, haptic() {}, notices: copy.notices, tabData: new Map(), activeId: 't', patch() {}, noteRefused: b.noteRefused,
-        allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', screenUp: { current: true }, setRetryNames() {}, setRetryAllowed() {}, setBatchItems() {},
+        allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', ALLOW_DEVICE_QUESTION: 'download.allowDevice', screenUp: { current: true }, setRetryNames() {}, setRetryAllowed() {}, setBatchItems() {},
       };
       const run = new Function(...Object.keys(deps), transpileModule(body, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText + '\nreturn runBatchFor;')(...Object.values(deps));
       await run(many(2), true, {}, {});

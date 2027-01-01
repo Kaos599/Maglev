@@ -193,6 +193,7 @@ async function main() {
       '../../utils/useDownloadAdmission': { useDownloadAdmission: () => ({ doesntFit: false }) },
       '../../utils/downloadCopy': await import('../utils/downloadCopy.ts'),
       '../../utils/downloadDuplicate': await import('../utils/downloadDuplicate.ts'),
+      '../../utils/i18n/defineCopy': await import('../utils/i18n/defineCopy.ts'),
       '../../utils/prefs/browser': { getBrowserPrefs: () => ({}) },
       '../../utils/prefs/linkDownloads': { partsSegments: () => ({}) },
       '../../utils/saveChoice': saveChoice,

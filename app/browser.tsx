@@ -83,7 +83,7 @@ import { fetchTorrentToCache, removeCachedTorrent } from '../components/browser/
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
 import { RelinkDownloadsWatcher, useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
-import { ALLOW_DEVICE_LABEL, allowDeviceText, probeErrorView } from '../utils/downloadCopy';
+import { ALLOW_DEVICE_LABEL, ALLOW_DEVICE_QUESTION, allowDeviceText, probeErrorView } from '../utils/downloadCopy';
 import { namesToSend, needsBatchSheet, noteRefused, runAllowingDevice, savedBatchName } from '../components/browser/foundBatch';
 import { startBatchFile, type BatchPlan } from '../components/browser/startBatch';
 import { useTrayNotes, type TrayNote } from '../components/browser/useTrayNotes';
@@ -1622,7 +1622,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       endNote(adding);
       if (result.added > 0 && !result.folderRefused) accepted?.();
       haptic(result.failed.length === 0 ? 'commit' : 'fail');
-      const done = notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued);
+      const done = notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued, result.deviceToAllow ? ALLOW_DEVICE_QUESTION : undefined);
       // The notice goes away by itself: the Found list keeps saying why these files were not added.
       if (tabData.has(activeId)) patch(activeId, (d) => {
         // Not once the tab shows another page: these files belong to the one that was left.

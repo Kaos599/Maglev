@@ -280,6 +280,68 @@ async function main() {
     assert.ok(labels.includes('Cancel'), name + ': ' + labels);
     for (const label of labels) assert.ok(!translated.has(label), name + ' shows ' + label);
   }
+  // What a page or another copy file adds to such a question follows its language, and no reason goes missing.
+  const english = renderApp();
+  const pair = (file, pick) => [pick(spanish.use(file)), pick(english.use(file))];
+  const { removeErrorCopy } = spanish.use('components/detail/removeFilesMachine');
+  const { notices } = spanish.use('constants/copy');
+  const inEnglish = english.use('constants/copy').notices;
+  const ask = { visible: true, count: 1, bytes: 5, busy: false, onClose: noop, onConfirm: noop };
+  const existing = { title: 'Some files differ', buttons: [] };
+  const fileErrors = english.use('constants/transfersCopy').transfersCopy.fileErrors;
+  for (const [[name, make], reason] of [
+    [question('DeleteSheet', 'components/transfers/DeleteSheet', { ...ask, error: notices.inline.removeTorrentFailed }), inEnglish.inline.removeTorrentFailed],
+    [question('DeleteSheet', 'components/transfers/DeleteSheet', { ...ask, error: notices.bulk.unconfirmedRemoval(1) }), inEnglish.bulk.unconfirmedRemoval(1)],
+    [question('DeleteSheet', 'components/transfers/DeleteSheet', { ...ask, error: 'Words of the engine.' }), 'Words of the engine.'],
+    [question('RemoveFilesSheet', 'components/detail/sheets', { ...ask, error: removeErrorCopy('IO_ERROR', '') }), fileErrors.deleteFailed],
+    [question('RemoveFilesSheet', 'components/detail/sheets', { ...ask, error: removeErrorCopy('INTERNAL', 'Words of the engine.') }), 'Words of the engine.'],
+    [question('ExistingFilesSheet', 'components/detail/ExistingFilesSheet', { sheet: existing, onClose: noop, onButton: noop, error: removeErrorCopy('INTERNAL', '') }), fileErrors.removeFailed],
+  ]) {
+    await spanish.show(make());
+    const words = [...spanish.all('Banner').flatMap((b) => [b.title, b.body]), ...spanish.all('Sheet').flatMap((s) => [s.title, s.subtitle]),
+      ...spanish.all('Button').map((b) => b.label), ...spanish.all('Text').map((t) => t.children)].filter((w) => typeof w === 'string');
+    assert.ok(words.includes(reason), name + ' says why: ' + words);
+    for (const w of words) assert.ok(!translated.has(w), name + ' shows ' + w);
+  }
+  {
+    const { allowDeviceText, downloadActions, ALLOW_DEVICE_QUESTION } = spanish.use('utils/downloadCopy');
+    const summary = notices.browser.batchDone(2, 1, 1, false, ALLOW_DEVICE_QUESTION) + ' ' + allowDeviceText('nas.test');
+    assert.equal(summary, inEnglish.browser.batchDone(2, 1, 1) + ' ' + english.use('utils/downloadCopy').allowDeviceText('nas.test'));
+    assert.notEqual(notices.browser.batchDone(2, 1, 1), inEnglish.browser.batchDone(2, 1, 1), 'without a question the summary is translated');
+    assert.deepEqual(downloadActions({ state: 'error', error: { code: 'LAN_ADDRESS' } }).map((a) => a.label), ['Allow this device', 'Remove']);
+    for (const [shown, source] of [
+      pair('constants/copy', (m) => m.MOBILE_DATA_TITLE), pair('utils/subtitles/copy', (m) => m.NAME_TAKEN_SHEET_TITLE),
+      ...['noName', 'username', 'password', 'title', 'hidden', 'showLabel', 'hideLabel'].map((k) => pair('constants/passwordCopy', (m) => m.passwordCopy.saveWords[k])),
+      pair('constants/passwordCopy', (m) => m.passwordCopy.deleteWords.noName),
+    ]) assert.equal(shown, source);
+  }
+  // Once a native speaker approved the question, the words inside it are translated with it.
+  {
+    const { inLanguageOf } = spanish.use('utils/i18n/defineCopy');
+    const line = notices.inline.removeTorrentFailed;
+    assert.equal(inLanguageOf('transfers.deletion.cancel', line), inEnglish.inline.removeTorrentFailed);
+    assert.equal(inLanguageOf('appLanguage.label', line), line);
+  }
+  // Every question named in the code is one that waits for approval, or its words would never follow it.
+  {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const root = path.join(__dirname, '..');
+    const { sourceMessages } = require('./check-translation-batch.js');
+    const { groups } = sourceMessages({ ui: fs.readFileSync(path.join(root, 'locales/en.json'), 'utf8'),
+      android: fs.readFileSync(path.join(root, 'modules/maglev-engine/android/src/main/res/values/strings.xml'), 'utf8') }, 'English');
+    const waits = new Set([...groups.values()].flat().filter((m) => m.kind === 'ui').map((m) => m.id));
+    const named = new Set();
+    for (const dir of ['app', 'components', 'constants', 'context', 'utils']) {
+      for (const file of fs.readdirSync(path.join(root, dir), { recursive: true })) {
+        if (!/\.tsx?$/.test(file)) continue;
+        const source = fs.readFileSync(path.join(root, dir, file), 'utf8');
+        for (const [, key] of source.matchAll(/(?:inLanguageOf\(|_QUESTION = )'([^']+)'/g)) named.add(key);
+      }
+    }
+    assert.ok(named.size > 8, 'found ' + named.size);
+    for (const key of named) assert.ok(waits.has(key), key + ' is in no group of SENSITIVE_FLOWS');
+  }
   // A question that costs nothing but a rule is translated down to its last button too.
   await spanish.show(question('RuleRemoval', 'components/settings/RuleRemoval', { target: 'x', onCancel: noop, onConfirm: noop })[1]());
   for (const { label } of spanish.all('Button')) assert.ok(translated.has(label), 'RuleRemoval shows ' + label);
@@ -289,6 +351,11 @@ async function main() {
   assert.equal(engineText({ code: 'HTTP_STATUS', message: 'The server returned an error.' }, 'F'), failures.HTTP_STATUS);
   assert.equal(engineText({ code: 'HTTP_STATUS', httpStatus: 404, debugMessage: "The file isn't there (404)." }, 'F'), failures.HTTP_404);
   assert.equal(engineText({ code: 'INTERNAL', debugMessage: 'Engine words' }, 'F'), 'F', 'the engine speaks only English');
+  for (const [code, text] of Object.entries(shown.shareLink)) {
+    assert.equal(engineText({ code, message: 'Engine words' }, 'F'), text);
+    assert.equal(english.use('utils/engineText').engineText({ code, message: 'Engine words' }, 'F'), 'Engine words', 'English keeps the words of the engine');
+  }
+  assert.equal(engineText({ code: 'INTERNAL', message: 'Engine words' }, 'F', 'transfers.deletion.cancel'), 'Engine words', 'a question in English can carry them');
   const row = { state: 'failed', error: { code: 'HTTP_STATUS', message: 'The server returned an error.' } };
   assert.equal(spanish.use('utils/downloadCopy').linkProblem(row).body, failures.HTTP_STATUS);
   const elapsed = spanish.use('components/detail/fileHealthMachine').formatElapsed;

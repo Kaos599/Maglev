@@ -105,7 +105,7 @@ for (const [name, src] of [['Search', search], ['Feeds', feeds]]) {
   check(`${name} raises showNotice`, /showNotice\(/.test(src) && !/useNotice|NoticeBanner/.test(src));
 }
 check('Feeds says an add with the app notice and View', discoveryCopy.feeds.view === 'View' &&
-  /showNotice\(\{ message: [^\n]*notices\.browser\.addedToTransfers[^\n]*actionLabel: discoveryCopy\.feeds\.view/.test(feeds));
+  /showNotice\(\{ message: [^\n]*say\(notices\.browser\)\.addedToTransfers[^\n]*actionLabel: say\(discoveryCopy\.feeds\)\.view/.test(feeds));
 {
   const { addErrorNotice, addErrorSnackbar } = require('../utils/addErrorNotice.ts');
   const say = (e, start) => addErrorSnackbar(addErrorNotice(e, start).notice);

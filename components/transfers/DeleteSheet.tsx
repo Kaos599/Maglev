@@ -6,6 +6,7 @@ import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
 import { useTheme } from '../../context/ThemeContext';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { Banner, Button, ButtonPair, Sheet } from '../ui';
 
 export interface DeleteSheetProps {
@@ -71,7 +72,7 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, about, 
 
   return (
     <Sheet visible={visible} onClose={onClose} title={title} subtitle={keepOnly ? undefined : subtitle}>
-      {error ? <Banner tone="danger" title={banners.detail.deleteFailed.title} body={error} /> : null}
+      {error ? <Banner tone="danger" title={say(banners.detail.deleteFailed).title} body={say(error)} /> : null}
       <View style={styles.stack}>
         {storageGone && !noFiles && !keepOnly ? <Text style={styles.hint}>{transfersCopy.deletion.storageGone}</Text> : null}
         {noFiles || keepOnly || confirming ? null : (
@@ -93,6 +94,9 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, about, 
     </Sheet>
   );
 }
+
+/** The reason comes from the page, in the language of its own copy. */
+const say = <T,>(words: T): T => inLanguageOf('transfers.deletion.cancel', words);
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({

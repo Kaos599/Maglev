@@ -36,11 +36,12 @@ import { ProgressCard } from '../../components/detail/ProgressCard';
 import { useSettings } from '../../context/SettingsContext';
 import { PeerRow, TrackerRow } from '../../components/detail/rows';
 import { DoneActions, OpenFolderButton } from '../../components/detail/DoneActions';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { FileActionsSheet, RemoveFilesSheet, SavedTorrentSheet } from '../../components/detail/sheets';
 import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { AddTrackerSheet, RemoveTrackerSheet } from '../../components/detail/TrackerSheets';
 import { prepareTorrentFileShare } from '../../components/detail/torrentFileSharing';
-import { REMOVE_FILES_INITIAL, buildRemoveRequest, captureFileSelection, removeFilesStep } from '../../components/detail/removeFilesMachine';
+import { REMOVE_FILES_INITIAL, REMOVE_FILES_QUESTION, buildRemoveRequest, captureFileSelection, removeFilesStep } from '../../components/detail/removeFilesMachine';
 import { TRACKER_EDIT_INITIAL, trackerEditStep } from '../../components/detail/trackerEditMachine';
 import {
   FILE_HEALTH_INITIAL,
@@ -284,7 +285,7 @@ export default function TorrentDetailScreen() {
                 send({ type: 'RESULT_OK', freedBytes: res.freedBytes });
                 send({ type: 'NOTICE_SHOWN' });
               } else {
-                send({ type: 'RESULT_ERR', code: res.code, message: engineText(res, '') });
+                send({ type: 'RESULT_ERR', code: res.code, message: engineText(res, '', REMOVE_FILES_QUESTION) });
               }
             })
             .catch(() => send({ type: 'RESULT_ERR', code: 'UNKNOWN', message: '' }));
@@ -1287,7 +1288,7 @@ export default function TorrentDetailScreen() {
       ) : null}
       {healthBanner ? (
         <View style={styles.block}>
-          <Banner tone={healthBanner.tone} title={healthBanner.title} body={fh.error ?? healthBanner.body} />
+          <Banner tone={healthBanner.tone} title={healthBanner.title} body={fh.error && healthBanner.question ? inLanguageOf(healthBanner.question, fh.error) : fh.error ?? healthBanner.body} />
           <View style={styles.errorActions}>
             {healthBanner.buttons.map((b) => (
               <Button

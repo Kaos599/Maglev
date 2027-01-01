@@ -4,6 +4,7 @@
 // Anything not in the transition table is a no-op.
 
 import { banners, existingFilesCopy, longerFileCopy } from '../../constants/copy.ts';
+import { EXISTING_FILES_QUESTION } from './existingFiles.ts';
 import { STALE_FILE_SELECTION, type FileRemovalTarget } from './removeFilesMachine.ts';
 import { transfersCopy } from '../../constants/transfersCopy.ts';
 import { unitsCopy } from '../../constants/unitsCopy.ts';
@@ -234,6 +235,8 @@ export interface HealthBanner {
   title: string;
   /** A line under the title, when the banner has no error text of its own to show there. */
   body?: string;
+  /** A message of the question this banner asks: an error under its title shows in the language of that one. */
+  question?: string;
   buttons: BannerButton[];
 }
 
@@ -256,6 +259,7 @@ export function fileHealthBanner(state: FileHealthState, holdReason?: HoldReason
     return {
       tone: 'warning',
       title: existingFilesCopy.differ.title(Math.max(1, mismatchCount)),
+      question: EXISTING_FILES_QUESTION,
       buttons: [
         { id: 'skip', label: existingFilesCopy.buttons.skip, variant: 'primary' },
         { id: 'replace', label: existingFilesCopy.buttons.replace, variant: 'secondary' },

@@ -42,6 +42,7 @@ import {
   USE_FILE_NAME,
   OTHER_LANGUAGE_TAB,
   NOTICE_TITLE,
+  NAME_TAKEN_SHEET_TITLE,
   SHEET_TITLE,
   alreadyHasCopy,
   errorCopy,
@@ -682,7 +683,7 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
   };
 
   return (
-    <Sheet visible={visible} onClose={requestClose} title={state.phase === 'notice' ? NOTICE_TITLE : SHEET_TITLE} subtitle={target?.fileName} subtitleBreakAnywhere stableHeight scroll={false}>
+    <Sheet visible={visible} onClose={requestClose} title={state.phase === 'notice' ? NOTICE_TITLE : state.phase === 'name-taken' ? NAME_TAKEN_SHEET_TITLE : SHEET_TITLE} subtitle={target?.fileName} subtitleBreakAnywhere stableHeight scroll={false}>
       {body()}
     </Sheet>
   );

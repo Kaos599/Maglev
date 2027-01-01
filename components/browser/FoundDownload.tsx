@@ -9,7 +9,8 @@ import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
 import { banners, foundTray, mobileDataLine, notices, queueCopy } from '../../constants/copy';
-import { probeErrorView } from '../../utils/downloadCopy';
+import { ALLOW_DEVICE_QUESTION, probeErrorView } from '../../utils/downloadCopy';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { DuplicateChoices, ExistingAfterError, LookupRecovery, StoppedProbe, useDownloadConflict } from '../add/DuplicateChoices';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
@@ -439,7 +440,7 @@ export function FoundDownloadSheet({
                 onPress={() => void start()}
               />
             )}
-            <Button label={bc.download.cancel} variant="secondary" fullWidth onPress={dismiss} disabled={adding || relinking} />
+            <Button label={(needsAllow ? inLanguageOf(ALLOW_DEVICE_QUESTION, bc.download) : bc.download).cancel} variant="secondary" fullWidth onPress={dismiss} disabled={adding || relinking} />
           </ButtonPair>
         </View>
         )}

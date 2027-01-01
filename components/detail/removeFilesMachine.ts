@@ -107,6 +107,9 @@ export function captureFileSelection(
   return { id: source.id, transferInstance: source.transferInstance, files: selected };
 }
 
+/** A message of the question, for the words shown inside it (`inLanguageOf`). */
+export const REMOVE_FILES_QUESTION = 'transfers.detail.fileRemoval.remove';
+
 /** Copy for a failed removal. Known codes get fixed text; anything else shows the native message. */
 export function removeErrorCopy(code: string, message: string): string {
   switch (code) {

@@ -3,7 +3,7 @@
  * one action. Pure.
  */
 import { languageName } from './languages.ts';
-import { defineCopy } from '../i18n/defineCopy.ts';
+import { defineCopy, inLanguageOf } from '../i18n/defineCopy.ts';
 import { msg, plural } from '../i18n/messages.ts';
 import { joinList } from '../../constants/joinedListCopy.ts';
 import type { SubtitleErrorCode } from './payload.ts';
@@ -189,6 +189,8 @@ export const FIND_SUBTITLES = subtitleCopy.findSubtitles;
 // Shown while a video has no bytes on disk yet. Find subtitles turns on once any of the file is saved.
 export const FILE_NOT_STARTED = subtitleCopy.fileNotStarted;
 export const SHEET_TITLE = subtitleCopy.sheetTitle;
+/** The same title over the question about a name that is taken, in the language of that question. */
+export const NAME_TAKEN_SHEET_TITLE = inLanguageOf('subtitles.replace', subtitleCopy).sheetTitle;
 // The Download bar. It names the language of the tab once a row is chosen.
 export const downloadButton = (language: string): string => subtitleCopy.download({ language });
 /** The Download bar's label while sources are still being asked and nothing is chosen. */

@@ -149,7 +149,7 @@ export default function PasswordEntry() {
           <Button fullWidth label={decisionCopy.cancel.password} variant="secondary" disabled={busy} onPress={() => setAsking(false)} />
         </ButtonPair>
       }>
-        <Text accessibilityLiveRegion="polite" style={styles.note}>{row ? c.entry.deleteBody(row.username || c.noName, row.host) : deletePending ? settingsBCopy.passwords.removeUnconfirmed : ''}</Text>
+        <Text accessibilityLiveRegion="polite" style={styles.note}>{row ? c.entry.deleteBody(row.username || c.deleteWords.noName, row.host) : deletePending ? settingsBCopy.passwords.removeUnconfirmed : ''}</Text>
       </Dialog>
     </PasswordPage>
   );

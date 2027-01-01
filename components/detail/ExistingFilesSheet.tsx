@@ -10,7 +10,8 @@ import { useEngineActions } from '../../context/EngineContext';
 import { decisionCopy } from '../../constants/decisionCopy';
 import { existingFile as C, existingFilesCopy } from '../../constants/copy';
 import { transfersCopy } from '../../constants/transfersCopy';
-import { downloadSheet, type ExistingSheet, type SheetButtonId, type SheetLine } from './existingFiles';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
+import { EXISTING_FILES_QUESTION, downloadSheet, type ExistingSheet, type SheetButtonId, type SheetLine } from './existingFiles';
 
 interface Props {
   /** What to say; null closes the sheet. Built by components/detail/existingFiles.ts. */
@@ -93,7 +94,7 @@ export function ExistingFilesSheet({ sheet, onClose, onButton, error, busy }: Pr
           <Button label={later?.label ?? decisionCopy.cancel.existingFiles} variant="secondary" fullWidth disabled={busy} onPress={later ? () => onButton(later.id) : onClose} testID={later ? `existing-${later.id}` : 'existing-cancel'} />
         </ButtonPair>
       </View>
-      {error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
+      {error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{inLanguageOf(EXISTING_FILES_QUESTION, error)}</Text> : null}
     </Sheet>
   );
 }
