@@ -25,6 +25,8 @@ UnderCap bounds active connections including the mobile reserve. RespectsRoom pr
 
 The trial timeout wraps only the first request through response headers. A 502 with Retry-After enters worker backoff, outside that timeout. TrialAnswer checks that requeuing an unanswered trial cannot allow another request before an accepted delay expires. Two clock steps represent the initial timeout and three represent a longer delay. Admitting the backoff state to TimeoutTrial violates RespectsDelay. The model covers one trial and its first retry. It excludes explicit stop, process restart, and independent requests for other ranges. The Rust loopback test exercises a 12 second delay against the 10 second timeout.
 
+A connection that takes the place of a silent one is not a trial, even while one is open. The count does not grow, so its answer is not limited to 10 seconds and its silence is not taken for a refusal.
+
 ## Sampling before a slot is reused
 
 A periodic sample can fall during request setup every time a group of ranges turns over.
@@ -37,12 +39,13 @@ It covers a single decision. The existing model still owns the ceiling, rollback
 | Finish | At a successful primary completion, the coordinator can offer the occupied window to `AdaptiveSlots` before assigning a new range. |
 | Refill | `run_parts` admits queued work up to the revised cap. A reduced cap lets running requests drain. |
 
-`RequiresEvidence` excludes stale writes, partial measurements, throttling, a retry wait, mobile traffic or backoff.
+`RequiresEvidence` excludes stale writes, partial measurements, throttling, a retry wait, mobile traffic, backoff or a sibling that has gone silent.
+A window that holds a silent connection would count its replacement as a gain of the trial, or the silence as a loss.
 `UsesOpportunity` checks that a gain sufficient for growth survives turnover between ticks.
 `KeepsModestTrial` keeps the current cap when a full sample on a short startup trial gains above 5% but below 50%.
 `DrainsFlatTrial` requires a trial without a gain to drain even when just one replacement waits.
 `NoSpareWork` forbids growth if that replacement would empty the queue.
-The four negative controls reuse a prior request’s write, rely on ticks alone, skip the last evaluation or grow on a modest gain.
+The five negative controls reuse a prior request’s write, rely on ticks alone, skip the last evaluation, grow on a modest gain or measure beside a silent connection.
 The tick-only design can violate both opportunity and rollback. Its control isolates the missed opportunity.
 
 The model scales four and eight slots down to two and four. It abstracts the other workers as productive,

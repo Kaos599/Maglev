@@ -15,7 +15,8 @@ Init == /\ phase = "reading"
         \* startup trial keeps its current width. "gain" earns growth.
         /\ speed \in (IF trial THEN {"incomplete", "flat", "modest", "gain"}
                      ELSE {"incomplete", "flat", "gain"})
-        /\ block \in {"open", "limited", "backoff", "mobile", "waiting"}
+        \* "silent": a sibling that had moved brings nothing any more, so its slot says nothing about the width.
+        /\ block \in {"open", "limited", "backoff", "mobile", "waiting", "silent"}
         /\ attempt = 1
         /\ proof \in {0, 1}
         /\ cap = Width
@@ -33,7 +34,7 @@ Write == /\ phase = "reading" /\ proof < attempt
 Finish == /\ phase = "reading"
           /\ phase' = "joined"
           /\ running' = running - 1
-          /\ cap' = IF Mode = "tick" \/ block # "open" \/ speed = "incomplete"
+          /\ cap' = IF Mode = "tick" \/ (block # "open" /\ ~(Mode = "silent" /\ block = "silent")) \/ speed = "incomplete"
                         \/ (IF Mode = "stale" THEN proof = 0 ELSE proof # attempt)
                         \/ (Mode = "skipLast" /\ queued < 2)
                     THEN cap

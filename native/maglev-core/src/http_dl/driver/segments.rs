@@ -1114,6 +1114,12 @@ impl WorkerPart {
         since > 0 && u128::from(now.saturating_sub(since)) >= patience.as_millis()
     }
 
+    /// The current request has brought bytes and still does. Auto measures only while that holds for every connection: with a
+    /// silent one among them, the one that replaces it would look like a gain from more connections.
+    fn bringing(&self, layout: &[Segment], now: u64) -> bool {
+        self.current_request_moved(layout) && self.heard_within(now, OTHERS_MOVE)
+    }
+
     fn current_request_moved(&self, layout: &[Segment]) -> bool {
         layout.get(self.idx.load(Ordering::Relaxed))
             .is_some_and(|s| s.pos > self.request_from.load(Ordering::Relaxed))
@@ -1206,6 +1212,16 @@ fn put_back(shared: &PartsShared, waiting: &mut VecDeque<usize>, idx: usize, cut
     }
 }
 
+/// A connection past the last proven count (`base`) is a trial, and no answer within `ROOM_ANSWER` counts as a refusal. One
+/// that takes the place of a silent connection is not: the count does not grow.
+fn next_lane(base: Option<usize>, open: usize, replacing: &mut usize) -> Lane {
+    if *replacing > 0 {
+        *replacing -= 1;
+        return Lane::Primary;
+    }
+    if base.is_some_and(|b| open >= b) { Lane::Trial } else { Lane::Primary }
+}
+
 /// The server named a time for a range and it is not over. Whichever way the part came back to the queue (a pause, a part
 /// set aside, a tail asked for once more), it is not asked for sooner.
 fn hold_back(shared: &PartsShared, waiting: &mut VecDeque<usize>, deferred: &mut Vec<(usize, Instant)>, now: Instant) {
@@ -1287,7 +1303,7 @@ impl Downloads {
             && shared.retry_until.lock().is_none_or(|t| t <= now)
             && shared.wait_ms.load(Ordering::Relaxed) == 0
             && layout.len() < MAX_LAYOUT_PARTS
-            && running.values().all(|r| r.part.current_request_moved(layout))
+            && running.values().all(|r| r.part.bringing(layout, shared.ms()))
             && self.global_down_bps().is_none()
             && self.inner.lock().records.get(id)
                 .is_some_and(|r| r.state == State::Downloading && r.down_limit_bps == 0)
@@ -1597,6 +1613,8 @@ impl Downloads {
             let mut stopped: HashSet<usize> = HashSet::new();
             // Of those, the ones whose connection went silent: its client is not used again.
             let mut silenced: HashSet<usize> = HashSet::new();
+            // Silent Wi-Fi connections that have ended and whose place is still free.
+            let mut replacing = 0usize;
             // Of those, the ones to cut at their written position (the tail rule).
             let mut cutting: HashSet<usize> = HashSet::new();
             // Taken tails the server did not give again, and parts out of tries. They wait until nothing else is left to do.
@@ -1635,8 +1653,8 @@ impl Downloads {
                         if s.pos > s.end {
                             continue;
                         }
-                        let trial = room.next_try.is_none() && adaptive.as_ref().and_then(|a| a.trial).is_some_and(|(base, _, _)| wifi_n >= base);
-                        let lane = if trial { Lane::Trial } else { Lane::Primary };
+                        let base = adaptive.as_ref().filter(|_| room.next_try.is_none()).and_then(|a| a.trial).map(|(base, _, _)| base);
+                        let lane = next_lane(base, wifi_n, &mut replacing);
                         self.spawn_part(&mut set, &mut running, id, client, &mut lanes, &workers, idx, typed_host, lane);
                         wifi_n += 1;
                     }
@@ -1748,7 +1766,8 @@ impl Downloads {
                             wifi_n -= 1;
                         }
                         let idx = info.idx();
-                        if silenced.remove(&idx) {
+                        let was_silent = silenced.remove(&idx);
+                        if was_silent {
                             // The idle ones may have died the same way, so the next part opens a connection of its own.
                             lanes[usize::from(info.mobile)].clear();
                         } else {
@@ -1781,6 +1800,7 @@ impl Downloads {
                             // Aborted by the coordinator: the part is only back in the queue now that its task is gone.
                             Err(e) if e.is_cancelled() && was_stopped => {
                                 put_back(&shared, &mut waiting, idx, cut_it);
+                                replacing += usize::from(was_silent && !info.mobile);
                                 None
                             }
                             Err(_) => break Outcome::Fallback,
@@ -2045,7 +2065,7 @@ impl Downloads {
                             // Never attribute mobile data, throttling or a retry to a change of Wi-Fi count.
                             let eligible = !limited && !held_back && waited == 0 && calm && mobile_n == 0
                                 && wifi_n == room.now && (!waiting.is_empty() || room.now == slots.ceiling)
-                                && running.values().all(|r| r.part.current_request_moved(&layout));
+                                && running.values().all(|r| r.part.bringing(&layout, shared.ms()));
                             slots.sample(&mut room, now, bytes, eligible);
                         }
                         // One dead connection must not hold the end of the file until the sum of all parts stalls. Its task is told
@@ -4902,6 +4922,25 @@ mod tests {
         assert!(!part.heard_within(60_000, OTHERS_MOVE));
         part.heard.store(59_000, Ordering::Relaxed);
         assert!(part.heard_within(60_000, OTHERS_MOVE) && !part.heard_within(60_001, OTHERS_MOVE));
+    }
+
+    /// The place of a silent connection is filled without counting as growth, and nothing is measured beside one.
+    #[test]
+    fn replacing_a_silent_connection_is_not_growth() {
+        let mut replacing = 1;
+        assert!(next_lane(Some(4), 7, &mut replacing) == Lane::Primary);
+        assert_eq!(replacing, 0);
+        assert!(next_lane(Some(4), 7, &mut replacing) == Lane::Trial);
+        assert!(next_lane(Some(4), 3, &mut replacing) == Lane::Primary);
+        assert!(next_lane(None, 7, &mut replacing) == Lane::Primary);
+
+        let mut layout = plan_split(32 * MIN_PART_BYTES, 16);
+        let part = WorkerPart::new(3);
+        part.request_from.store(layout[3].pos, Ordering::Relaxed);
+        part.heard.store(1_000, Ordering::Relaxed);
+        assert!(!part.bringing(&layout, 1_000), "nothing is written yet");
+        layout[3].pos += 1;
+        assert!(part.bringing(&layout, 2_000) && !part.bringing(&layout, 2_001));
     }
 
     /// The second part's first connection stops in the middle and stays open. The first part is slow but alive. The silent one
