@@ -209,6 +209,16 @@ impl FileVersion {
             && self.inode == before.inode
             && self.size == before.size.max(end)
     }
+
+    /// The same file with the same bytes, for as long as a descriptor is open on it: that keeps its inode number from being
+    /// given to another file. The change time is left out. Android sets it without a write, such as when its media scanner
+    /// notes the kind of a file that just finished, and shared storage passes the new time on with a later read.
+    fn same_contents(&self, other: &Self) -> bool {
+        self.device == other.device
+            && self.inode == other.inode
+            && self.size == other.size
+            && self.modified == other.modified
+    }
 }
 
 #[derive(Default, Debug)]
@@ -286,9 +296,10 @@ impl OpenedFile {
     pub fn detach_after_failure(&self) {
         let mut state = self.file.write();
         if let Some(file) = state.fd.take() {
-            if state.version.is_some() && FileVersion::read(&file) != state.version {
-                state.version = None;
-                state.retry_only = true;
+            if let Some(version) = state.version.take() {
+                // Without the descriptor every part of the version has to match, so keep the change time of now.
+                state.version = FileVersion::read(&file).filter(|now| now.same_contents(&version));
+                state.retry_only |= state.version.is_none();
             }
         }
     }
@@ -440,7 +451,8 @@ impl OpenedFile {
             Self::reopen(&mut state, create)?;
         }
         let file = state.fd.as_ref().ok_or(Error::FsFileIsNone)?;
-        let mut known = state.version.is_some() && FileVersion::read(file) == state.version;
+        let mut known = state.version.as_ref()
+            .is_some_and(|version| FileVersion::read(file).is_some_and(|now| now.same_contents(version)));
         let mut progress = None;
         let result = write(file, &mut |written_end| {
             if known {
@@ -450,7 +462,7 @@ impl OpenedFile {
                     // A short write can only extend the file through the bytes it reported.
                     Some(end) => current.matches_write(before, end),
                     // An interrupted syscall reported no bytes. It cannot explain a change.
-                    None => current == before,
+                    None => current.same_contents(before),
                 });
                 if !known {
                     return Err(crate::storage::StaleSelectedFile.into());
@@ -470,8 +482,11 @@ impl OpenedFile {
             }
             Ok(value)
         });
-        if state.version.is_some() && (after.is_none() || (result.is_err() && after.as_ref() != expected)) {
-            state.retry_only = true;
+        if let Some(expected) = expected {
+            let unchanged = after.as_ref().is_some_and(|now| now.same_contents(expected));
+            if after.is_none() || (result.is_err() && !unchanged) {
+                state.retry_only = true;
+            }
         }
         state.version = after;
         result
@@ -531,9 +546,13 @@ impl OpenedFile {
         };
         #[cfg(unix)]
         if let Some(named) = FileVersion::from_metadata(metadata) {
-            if (for_retry || !state.retry_only) && state.version.as_ref() == Some(&named)
-                && state.fd.as_ref().is_none_or(|file| FileVersion::read(file).as_ref() == Some(&named))
-            {
+            let matches = state.version.as_ref().is_some_and(|version| match &state.fd {
+                Some(file) => version.same_contents(&named)
+                    && FileVersion::read(file).is_some_and(|now| now.same_contents(&named)),
+                // The inode number can belong to another file by now.
+                None => *version == named,
+            });
+            if matches && (for_retry || !state.retry_only) {
                 return Ok(true);
             }
         }
@@ -830,6 +849,86 @@ fn final_write_rejects_unexplained_growth() -> anyhow::Result<()> {
         member.detach_after_failure();
         assert!(member.remove_selected(&path).is_err(), "{case}");
         assert_eq!(std::fs::read(&path)?, b"abcdefghijklmnop!", "{case}");
+    }
+    Ok(())
+}
+
+/// What Android's media scanner does to a finished file: a new change time, with the bytes and their date as they were.
+#[cfg(all(test, unix))]
+fn change_attributes_only(path: &std::path::Path) -> anyhow::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let before = std::fs::metadata(path)?;
+    let changed = |m: &std::fs::Metadata| (m.ctime(), m.ctime_nsec());
+    // The clock of a file system can tick slowly.
+    for _ in 0..1000 {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        let now = std::fs::metadata(path)?;
+        if changed(&now) != changed(&before) {
+            assert_eq!(now.modified()?, before.modified()?);
+            assert_eq!(now.len(), before.len());
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    anyhow::bail!("the change time did not move")
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn attributes_changed_by_the_system_do_not_stop_a_removal() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for case in ["finished", "between writes", "failed"] {
+        let path = dir.path().join(case);
+        let member = OpenedFile::new(path.clone(), None, Directories::new(dir.path().to_owned()));
+        member.pwrite_all(0, b"first")?;
+        change_attributes_only(&path)?;
+        match case {
+            "between writes" => member.pwrite_all(5, b"second")?,
+            "failed" => member.detach_after_failure(),
+            _ => {}
+        }
+        member.check_selected(&path)?;
+        assert!(member.remove_selected(&path)?, "{case}");
+        assert!(!path.exists(), "{case}");
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn an_edit_or_a_replacement_still_stops_a_removal_after_an_attribute_change() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for case in ["edited", "replaced", "changed after the descriptor closed"] {
+        let path = dir.path().join(case);
+        let member = OpenedFile::new(path.clone(), None, Directories::new(dir.path().to_owned()));
+        member.pwrite_all(0, b"mine")?;
+        change_attributes_only(&path)?;
+        let date = std::fs::metadata(&path)?.modified()?;
+        match case {
+            "edited" => {
+                std::fs::write(&path, b"safe")?;
+                // A coarse clock could give the edit the same date.
+                File::options().write(true).open(&path)?.set_modified(std::time::UNIX_EPOCH)?;
+            }
+            "replaced" => {
+                // A copy that keeps the date. Only the inode tells it apart.
+                let other = dir.path().join("other");
+                std::fs::write(&other, b"safe")?;
+                File::options().write(true).open(&other)?.set_modified(date)?;
+                std::fs::rename(&other, &path)?;
+            }
+            _ => {
+                // An inode number can be used again once nothing holds it, so here the change time counts.
+                member.detach_after_failure();
+                std::fs::write(&path, b"safe")?;
+                File::options().write(true).open(&path)?.set_modified(date)?;
+                change_attributes_only(&path)?;
+            }
+        }
+        assert!(member.check_selected(&path).is_err(), "{case}");
+        assert!(member.remove_selected(&path).is_err(), "{case}");
+        assert_eq!(std::fs::read(&path)?, b"safe", "{case}");
     }
     Ok(())
 }
