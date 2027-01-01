@@ -317,11 +317,9 @@ pub fn probe_available_hls(m: &Master, duration_sec: f64, interactive: bool, una
     for (a, id) in m.audio.iter().zip(&audio_ids).filter(|(a, _)| a.uri.is_some()) {
         groups.entry(&a.group).or_default().push((a, id));
     }
-    let mut visible_groups = std::collections::HashSet::new();
     let mut variants: Vec<VariantOut> = m.variants.iter().zip(video_ids(m))
         .filter(|(v, _)| available(v, unavailable))
         .map(|(v, video)| {
-            if let Some(g) = &v.audio_group { visible_groups.insert(g.as_str()); }
             let tracks = v.audio_group.as_deref().and_then(|g| groups.get(g)).map(Vec::as_slice).unwrap_or_default();
             let automatic = tracks.iter().find(|(a, _)| a.default).or_else(|| tracks.first());
             let suffix = match automatic {
@@ -347,8 +345,11 @@ pub fn probe_available_hls(m: &Master, duration_sec: f64, interactive: bool, una
         .collect();
     variants.retain(|v| v.audio != "separate" || !super::incompatible_join_audio(v.codecs.as_deref()));
     sort_variants(&mut variants);
+    let visible_audio: std::collections::HashSet<&str> = variants.iter()
+        .flat_map(|v| v.audio_track_ids.iter().flatten().map(String::as_str))
+        .collect();
     let audio_tracks = m.audio.iter().zip(audio_ids)
-        .filter(|(a, _)| a.uri.is_some() && (!interactive || visible_groups.contains(a.group.as_str())))
+        .filter(|(a, id)| a.uri.is_some() && (!interactive || visible_audio.contains(id.as_str())))
         .map(|(a, id)| AudioOut { id, codecs: group_codec(m, &a.group), lang: a.lang.clone(), name: a.name.clone(), bandwidth: None })
         .collect();
     StreamProbe { kind: StreamKind::Hls, title: None, duration_sec, variants, audio_tracks, subtitle_tracks: m.subtitles.clone() }
@@ -860,6 +861,7 @@ mod tests {
         let remaining = probe_hls_master(&bad, 600.0, true);
         assert_eq!(remaining.variants.len(), 1);
         assert_eq!(remaining.variants[0].height, Some(720));
+        assert!(remaining.audio_tracks.is_empty());
     }
 
     #[test]
