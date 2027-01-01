@@ -221,6 +221,10 @@ class YtDlpInstallTest {
         assertFalse(YtDlpCompiled.brokeOff("ERROR: [generic] Unsupported URL: https://example.com/"))
         assertFalse(YtDlpCompiled.brokeOff(broke + "\nERROR: unable to download video data"))
         assertFalse(YtDlpCompiled.brokeOff(null))
+        assertTrue(YtDlpCompiled.brokeOff("Traceback (most recent call last):\n  File \"x\", line 1\nEOFError: marshal data too short\n"))
+        assertTrue(YtDlpCompiled.brokeOff("libpython.so: can't open file '/x/yt-dlp.compiled': [Errno 2] No such file or directory\n"))
+        // The site has answered by then: reading again would only ask it, and your account, twice.
+        assertFalse(YtDlpCompiled.brokeOff("Traceback (most recent call last):\n  File \"yt_dlp/cookies.py\", line 1323, in save\nOSError: [Errno 28] No space left on device\n"))
         assertTrue(YtDlpCompiled.blamesCompiled(null))
         assertTrue(YtDlpCompiled.blamesCompiled(YoutubeDLException("ERROR: [generic] Unsupported URL")))
         assertFalse(YtDlpCompiled.blamesCompiled(YoutubeDLException(broke)))

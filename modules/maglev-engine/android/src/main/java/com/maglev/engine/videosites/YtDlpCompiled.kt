@@ -196,8 +196,8 @@ with zipfile.ZipFile(target) as made:
 
     /**
      * Runs [execute], one launch of yt-dlp, on the compiled file when it may run. Call it inside [YtDlpInstall.reading].
-     * When Python itself breaks off on the compiled file, the checked file answers instead; if that one gets further,
-     * the compiled file isn't used again.
+     * When Python can't load the compiled file, the checked file answers instead; if that one gets further, the compiled
+     * file isn't used again. [execute] then runs twice, so whatever must hold at each launch is checked inside it.
      */
     fun <T> run(context: Context, execute: () -> T): T {
         val sha = choose(context) ?: return execute()
@@ -211,14 +211,21 @@ with zipfile.ZipFile(target) as made:
         }
     }
 
-    /** yt-dlp reports its own failures as "ERROR:" lines. Without one, a Python traceback or start error ended the run. */
+    /**
+     * Whether the run ended because Python couldn't load a module or the file itself, the only way the compiled file can
+     * fail where the checked one doesn't: its code is the same. Any other traceback can come after the site answered (a
+     * full storage while yt-dlp saves the cookies ends in one), and reading again would ask the site, perhaps with your
+     * account, a second time for the same failure. yt-dlp reports its own failures as "ERROR:" lines.
+     */
     internal fun brokeOff(stderr: String?): Boolean {
-        val text = stderr ?: return false
-        if (text.lineSequence().any { it.startsWith("ERROR:") }) return false
-        return BREAKS.any { text.contains(it) }
+        val lines = stderr.orEmpty().lines().filter { it.isNotBlank() }
+        if (lines.any { it.startsWith("ERROR:") }) return false
+        // A traceback ends with the error itself.
+        val last = lines.lastOrNull() ?: return false
+        return LOAD_FAILURES.any { last.contains(it) }
     }
 
-    private val BREAKS = listOf("Traceback (most recent call last)", "can't find '__main__' module", "can't open file", "Fatal Python error")
+    private val LOAD_FAILURES = listOf("ImportError:", "ModuleNotFoundError:", "marshal data", "can't find '__main__' module", "can't open file")
 
     /** [again] is how the checked file ended: null for an answer. A stop, or the same break, says nothing about the compiled one. */
     internal fun blamesCompiled(again: Throwable?): Boolean =
