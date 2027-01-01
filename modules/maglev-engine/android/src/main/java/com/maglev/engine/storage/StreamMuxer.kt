@@ -972,14 +972,17 @@ object StreamMuxer {
      * path, so the platform doesn't sync it on every write.
      */
     private fun writeJoin(video: File, audio: File, dest: File, durable: Boolean, rewrap: Boolean = false, audioLanguage: String? = null) {
-        if (!writeJoin(video, audio, dest, durable, rewrap, audioLanguage, keepClock = true)) {
-            writeJoin(video, audio, dest, durable, rewrap, audioLanguage, keepClock = false)
+        val joined = try {
+            writeJoin(video, audio, dest, durable, rewrap, audioLanguage, keepClock = true)
+        } catch (_: WrongTags) {
+            false
         }
+        if (!joined) writeJoin(video, audio, dest, durable, rewrap, audioLanguage, keepClock = false)
     }
 
     /**
      * Returns false, with nothing written, when [keepClock] can't be had: only one part has the stream's clock, or the two
-     * clocks have nothing to do with each other. Then both parts have to start at zero.
+     * clocks have nothing to do with each other. Then both parts have to start at zero. Throws [WrongTags] when that shows later.
      */
     private fun writeJoin(
         video: File, audio: File, dest: File, durable: Boolean, rewrap: Boolean, audioLanguage: String?, keepClock: Boolean,
@@ -1009,7 +1012,8 @@ object StreamMuxer {
                 val firstVideoUs = nextTime(vx)
                 val firstAudioUs = if (aFormat != null) nextTime(ax) else null
                 if (onClock && !StreamClock.related(firstVideoUs, firstAudioUs)) return@both false
-                val clock = if (onClock) StreamClock() else null
+                // Tags that are wrong are told by the tracks not going together, so nothing may be made to fit there either.
+                val clock = if (onClock) StreamClock(strict = rewrap || ap.byTags) else null
 
                 newMuxer(FileOutputStream(dest)).use { muxer ->
                     // Only when the stream says so ("rotation-degrees" is MediaFormat.KEY_ROTATION, API 23).
@@ -1032,9 +1036,14 @@ object StreamMuxer {
                     var soundEndUs = Long.MIN_VALUE
                     var picturesChecked = 0
                     while (true) {
+                        if (ap.tagsStuck) throw WrongTags()
                         val videoTime = nextTime(vx)
                         val source = if (clock == null) nextSource(videoTime, audioTime())
-                            else clock.next(videoTime, audioTime(), videoTime != null && vx.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
+                            else try {
+                                clock.next(videoTime, audioTime(), videoTime != null && vx.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0)
+                            } catch (e: StreamClock.OutOfStep) {
+                                throw if (ap.byTags) WrongTags() else e
+                            }
                         // Checked before the end too: Media3 leaves out sound at another rate, so there may be none left to write.
                         if (clock != null && clock.breaks > 0 && aFormat != null && ap.soundChanged) throw MuxException(CANT_JOIN)
                         if (source == Source.NONE) break
@@ -1062,7 +1071,7 @@ object StreamMuxer {
                             if (!samePictures(vFormat, sample)) throw MuxException(CANT_JOIN)
                         }
                         val at = maxOf(0L, clock?.place(source, t) ?: (t - base))
-                        if ((source == Source.AUDIO && playedAlready(soundEndUs, at)) || clock?.leads(source, t) == true) {
+                        if ((source == Source.AUDIO && playedAlready(soundEndUs, at)) || clock?.leaveOut(source, t) == true) {
                             ex.advance()
                             continue
                         }
@@ -1098,6 +1107,12 @@ object StreamMuxer {
                 true
             }
         }
+
+    /**
+     * The tags of plain AAC don't go with the picture, as when every one says the same time. The sound itself has no gaps, so
+     * it is counted from zero as if it had no tags.
+     */
+    private class WrongTags : Exception()
 
     /** Copies only the audio track from a combined video file into [dest] (an mp4 container, no re-encoding). */
     private fun writeExtractAudio(source: File, dest: File, durable: Boolean, audioLanguage: String?) {
@@ -1313,8 +1328,14 @@ internal class StampedAac(private val sound: SoundSetup) : Extractor {
  *
  * Call [next], read the sample of the track it names, [place] it, and tell [wrote]. Times are in microseconds.
  * specs/stream-clock is the model.
+ *
+ * With [strict] whatever is unclear is refused, for a stream in one file, which can stay as it came. Picture and sound in files of
+ * their own are no use without the join, so there a long pause that only one of them has left is kept as it is.
  */
-internal class StreamClock {
+internal class StreamClock(private val strict: Boolean) {
+    /** One track jumped and the other didn't, or to somewhere else. */
+    class OutOfStep : StreamMuxer.MuxException(StreamMuxer.CANT_JOIN)
+
     private class Track {
         /** Whole turns of the 33-bit clock to add, for a track that passed the turn before or after the picture did. */
         var turn = 0L
@@ -1330,11 +1351,30 @@ internal class StreamClock {
         var lastUs = 0L
         var endsAt = Long.MIN_VALUE
 
+        /** Set while this track, the only one left, plays again what was written already, and whether it ever did. */
+        var again = false
+        var repeated = false
+
+        /** False once a sample came from before the start of this run, which was never written. */
+        var copied = true
+
+        /** Everything up to here was written before the copy began, also what the copy stores behind its first new picture. */
+        var copiedTo = Long.MIN_VALUE
+
+        /** True while the next sample, at [at], is still one that was written before. */
+        fun repeats(at: Long?): Boolean {
+            if (!again || at == null) return false
+            if (at < from) copied = false
+            again = at <= latest
+            return again
+        }
+
         fun begin(at: Long) {
             from = at
             latest = at
             longest = 0L
             samples = 0
+            copiedTo = Long.MIN_VALUE
         }
 
         /** The last sample lasts as long as the others do on average: pictures aren't stored in the order they are shown. */
@@ -1344,6 +1384,9 @@ internal class StreamClock {
     private val picture = Track()
     private val sound = Track()
     private var started = false
+
+    /** Set when a long pause was kept that may have been a jump of one track. After another jump nothing would fit any more. */
+    private var kept = false
 
     /** Where the first run began on the stream's clock, and what is added to the clock in this run. */
     private var zero = 0L
@@ -1361,6 +1404,9 @@ internal class StreamClock {
         if (!started) start(pictureUs, soundUs)
         val p = pictureUs?.plus(picture.turn)
         val s = soundUs?.plus(sound.turn)
+        if (p == null && s == null) return ended()
+        if (picture.repeats(p)) return StreamMuxer.Source.VIDEO
+        if (sound.repeats(s)) return StreamMuxer.Source.AUDIO
         val end = end()
         // Pictures aren't stored in the order they are shown, and with few of them a second that can be a long step back. It is
         // never longer than a step forward was, and never to a key frame.
@@ -1376,11 +1422,11 @@ internal class StreamClock {
                 pBack && sBack -> jump(p, s)
                 pBack -> when {
                     // The sound ended, and not with this run: it went on where the picture jumped.
-                    s == null -> if (sound.latest > picture.latest + NEAR_US) refuse() else jump(p, null)
+                    s == null -> if (sound.latest > picture.latest + NEAR_US) again(picture, p) else jump(p, null)
                     s > end + NEAR_US || (sSmall && close) -> jump(p, s)
                     else -> StreamMuxer.Source.AUDIO
                 }
-                p == null -> refuse()
+                p == null -> again(sound, s)
                 p > end + NEAR_US || (pSmall && close) -> jump(p, s)
                 else -> StreamMuxer.Source.VIDEO
             }
@@ -1400,7 +1446,11 @@ internal class StreamClock {
         if (p != null && p - picture.latest <= 3 * picture.longest) return usual
         if (first > end + StreamMuxer.MAX_STEP_AHEAD_US) {
             val alone = s == null && sound.latest > picture.latest + NEAR_US
-            return if (p == null || alone || picture.samples < ENOUGH) refuse() else jump(p, s, sameClock = false)
+            if (p != null && !alone && picture.samples >= ENOUGH) return jump(p, s, sameClock = false)
+            // A track that begins only now, with the other one ended, has nothing in common with it.
+            if (strict || ((p == null || s == null) && track(usual).samples == 0)) refuse()
+            kept = true
+            return usual
         }
         // A short gap is a jump only when both tracks stop together and go on together.
         val together = close && abs(picture.latest - sound.latest) <= NEAR_US
@@ -1414,8 +1464,12 @@ internal class StreamClock {
      * True for a picture that is shown before the first one of its run. It is made from pictures of a stretch that was cut away,
      * and there is no room for it: the run before it ends there.
      */
-    fun leads(source: StreamMuxer.Source, timeUs: Long): Boolean =
+    private fun leads(source: StreamMuxer.Source, timeUs: Long): Boolean =
         source == StreamMuxer.Source.VIDEO && breaks > 0 && picture.samples > 0 && timeUs + picture.turn < picture.from
+
+    /** True for a sample that has no place in the file: [leads], or it was written before. */
+    fun leaveOut(source: StreamMuxer.Source, timeUs: Long): Boolean =
+        track(source).let { timeUs + it.turn <= it.copiedTo } || leads(source, timeUs)
 
     fun wrote(source: StreamMuxer.Source, timeUs: Long) {
         val t = track(source)
@@ -1456,6 +1510,27 @@ internal class StreamClock {
         return missing + turnsBetween(missing, 0) > allowed
     }
 
+    /**
+     * The other track has ended and never jumped, so this one went back alone. A part that a server sent twice does that, and the
+     * second copy is left out. Anything else shows at the end ([ended]).
+     */
+    private fun again(t: Track, at: Long?): StreamMuxer.Source {
+        if (strict) refuse()
+        t.again = true
+        t.repeated = true
+        t.copiedTo = t.latest
+        t.repeats(at)
+        if (!t.copied) refuse()
+        return if (t === picture) StreamMuxer.Source.VIDEO else StreamMuxer.Source.AUDIO
+    }
+
+    /** What was left out was a copy only if nothing is missing now: both tracks end together. */
+    private fun ended(): StreamMuxer.Source {
+        val apart = abs(picture.endsAt - sound.endsAt) > StreamMuxer.TRUNCATION_SLACK_US
+        if ((picture.repeated || sound.repeated) && (apart || !picture.copied || !sound.copied)) refuse()
+        return StreamMuxer.Source.NONE
+    }
+
     private fun track(source: StreamMuxer.Source) = if (source == StreamMuxer.Source.VIDEO) picture else sound
 
     private fun start(pictureUs: Long?, soundUs: Long?) {
@@ -1475,6 +1550,7 @@ internal class StreamClock {
      * somewhere else and lacks a run; after a gap the clock may simply have gone on, and then the sound can begin late.
      */
     private fun jump(p: Long?, s: Long?, sameClock: Boolean = true): StreamMuxer.Source {
+        if (kept) refuse()
         val over = end() + shift
         val turn = if (p != null && s != null) turnsBetween(s, p) else 0L
         if (sameClock && p != null && s != null && abs(s + turn - p) > RELATED_US) refuse()
@@ -1487,7 +1563,7 @@ internal class StreamClock {
         return StreamMuxer.nextSource(p, s?.plus(turn))
     }
 
-    private fun refuse(): Nothing = throw StreamMuxer.MuxException(StreamMuxer.CANT_JOIN)
+    private fun refuse(): Nothing = throw OutOfStep()
 
     companion object {
         /** One turn of the 33-bit clock of 90 kHz, about 26.5 hours. */

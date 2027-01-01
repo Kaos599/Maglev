@@ -382,8 +382,8 @@ class StreamClockTest {
     }
 
     /** What writeJoin does with the times of the samples. Every picture must get a time of its own, and sound runs forward. */
-    private fun join(pictures: List<Long>, sounds: List<Long>, key: (Int) -> Boolean = { it == 0 }): Joined {
-        val clock = StreamClock()
+    private fun join(pictures: List<Long>, sounds: List<Long>, strict: Boolean = true, key: (Int) -> Boolean = { it == 0 }): Joined {
+        val clock = StreamClock(strict)
         val shown = ArrayList<Long>()
         val heard = ArrayList<Long>()
         var p = 0
@@ -394,7 +394,7 @@ class StreamClockTest {
             val video = source == StreamMuxer.Source.VIDEO
             val t = if (video) pictures[p++] else sounds[s++]
             val at = clock.place(source, t)
-            if (clock.leads(source, t) || (!video && StreamMuxer.playedAlready(heard.lastOrNull() ?: Long.MIN_VALUE, at))) continue
+            if (clock.leaveOut(source, t) || (!video && StreamMuxer.playedAlready(heard.lastOrNull() ?: Long.MIN_VALUE, at))) continue
             (if (video) shown else heard).add(at)
             clock.wrote(source, t)
         }
@@ -403,8 +403,8 @@ class StreamClockTest {
         return Joined(clock, shown, heard)
     }
 
-    private fun refused(pictures: List<Long>, sounds: List<Long>) {
-        val e = assertThrows(StreamMuxer.MuxException::class.java) { join(pictures, sounds) }
+    private fun refused(pictures: List<Long>, sounds: List<Long>, strict: Boolean = true) {
+        val e = assertThrows(StreamMuxer.MuxException::class.java) { join(pictures, sounds, strict) }
         assertEquals(StreamMuxer.CANT_JOIN, e.message)
     }
 
@@ -516,6 +516,36 @@ class StreamClockTest {
         assertNear("the end", 6.8, short.pictures.max())
         // One picture says nothing about how far apart they are, so it is not guessed.
         refused(pictures(0.0, 45.0, 15 * second), emptyList())
+    }
+
+    @Test fun aLongPauseOfOneTrackIsKeptWhereOnlyTheJoinMakesAVideo() {
+        // The last picture stands still after the sound has ended; then the same with the tracks the other way round.
+        val still = pictures(0.0, 20.0) + pictures(45.0, 50.0)
+        assertNear("the end", 50.0, join(still, sounds(0.0, 30.0), strict = false).pictures.max())
+        refused(still, sounds(0.0, 30.0))
+        val quiet = sounds(0.0, 25.0) + sounds(40.0, 50.0)
+        assertNear("the end", 50.0, join(pictures(0.0, 20.0), quiet, strict = false).sounds.last())
+        refused(pictures(0.0, 20.0), quiet)
+        // One slide every 12 seconds, and sound that starts after the third.
+        val slides = join(pictures(0.0, 60.0, 12 * second), sounds(40.0, 60.0), strict = false)
+        assertEquals(0, slides.clock.breaks)
+        assertNear("the sound", 40.0, slides.sounds.first())
+        // It may have been a jump after all, and then nothing behind another one fits.
+        refused(pictures(40.0, 44.0) + pictures(300.0, 304.0) + pictures(0.0, 4.0), sounds(40.0, 46.0), strict = false)
+    }
+
+    @Test fun aPartSentTwiceInOneTrackIsWrittenOnce() {
+        val p = pictures(0.0, 30.0)
+        val s = sounds(0.0, 30.0)
+        val twice = join(p, sounds(0.0, 12.0) + sounds(6.0, 30.0), strict = false)
+        assertNear("the end", 30.0, twice.sounds.last())
+        assertTrue(twice.longestSound < 2 * sound)
+        assertEquals(p.size, twice.pictures.size)
+        assertNear("the end", 30.0, join(pictures(0.0, 12.0) + pictures(6.0, 30.0), s, strict = false).pictures.max())
+        // The same step back, but no copy: half of the sound would be missing, or it was never there before.
+        refused(p, sounds(0.0, 15.0) + sounds(0.0, 15.0), strict = false)
+        refused(pictures(10.0, 18.0), sounds(10.0, 14.0) + sounds(0.0, 3.0) + sounds(14.0, 18.0), strict = false)
+        refused(p, sounds(0.0, 12.0) + sounds(6.0, 30.0))
     }
 
     @Test fun overlappingSoundIsPlayedOnce() {
