@@ -154,7 +154,9 @@ impl TorrentStateInitializing {
                     })
                     .enumerate()
                 {
-                    if fo.check_piece(piece_id).is_err() {
+                    // MAGLEV PATCH (hunk 36): only Ok(true) is a good piece. Ok(false) means the bytes were read and
+                    // their hash is wrong, which is exactly the damage this check looks for.
+                    if !matches!(fo.check_piece(piece_id), Ok(true)) {
                         return true;
                     }
 
