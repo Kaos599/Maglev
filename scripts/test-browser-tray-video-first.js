@@ -338,6 +338,34 @@ async function timedSort() {
     s.wait(10000);
     check('and is not repeated for a file that comes later', s.order() === 'd,c,b,a,e' && s.list().stale, s.order());
   }
+  {
+    const sized = [mk('a', { size: 9 * MB }), mk('b', { size: 5 * MB }), mk('c', { size: 2 * MB })];
+    const plays = (...x) => ({ playing: new Set(x) });
+    const s = open(sized);
+    check('with nothing playing the largest is first', s.order() === 'a,b,c', s.order());
+    s.set(plays('c'));
+    check('what starts to play goes first and the others keep their order', s.order() === 'c,a,b' && !s.list().stale, s.order());
+    s.set(plays());
+    s.set(plays('c'));
+    check('a pause moves nothing', s.order() === 'c,a,b', s.order());
+    s.set(plays());
+    check('nor does its end', s.order() === 'c,a,b', s.order());
+    s.set({ ...plays('n'), items: [...sized, mk('n', { size: MB })] });
+    check('the next video goes above it, also one that was just found', s.order() === 'n,c,a,b', s.order());
+    s.view({ picked: new Set(['a']) });
+    s.set(plays('b'));
+    check('no row moves while files are ticked', s.order() === 'n,c,a,b', s.order());
+    s.view({ picked: null });
+    check('it moves when that is over', s.order() === 'b,n,c,a', s.order());
+    s.set({ visible: false, ...plays() });
+    s.set({ visible: true, view: l.newFilesView() });
+    check('the next opening sorts afresh', s.order() === 'a,b,c,n', s.order());
+    const read = open(sized, { reader: true });
+    read.set(plays('c'));
+    check('no row moves under a screen reader', read.order() === 'a,b,c', read.order());
+    check('the playing row is first in every order', ['largest', 'newest', 'name', 'found'].every((sort) =>
+      l.listFiles({ items: sized, tiny: [], filters: l.NO_FILTERS, sort, hideSmall: false, showSmall: false, ctx: { sizeOf: (i) => i.size, nameOf: (i) => i.id, inTransfers: () => false }, held: null, lead: new Set(['b']) }).shown[0].id === 'b'));
+  }
   const ways = {
     'a touch or a scroll': (s) => s.act((list) => list.noteTouch()),
     Select: (s) => s.view({ picked: new Set() }),

@@ -312,20 +312,40 @@ function heldFor(held: HeldOrder | null, ids: ReadonlySet<string>): { before: He
   return { before: held, emptied: old };
 }
 
+const NO_LEAD: ReadonlySet<string> = new Set();
+
+/** `ids` with those of `lead` first, otherwise as they were. */
+function leadFirst(ids: readonly string[], lead: ReadonlySet<string>): readonly string[] {
+  return ids.some((id) => lead.has(id)) ? [...ids.filter((id) => lead.has(id)), ...ids.filter((id) => !lead.has(id))] : ids;
+}
+
+/**
+ * The rows to put first: what plays, when the list opens (`lead` null) and when something else starts. A pause moves
+ * nothing, and neither does anything while the rows have to keep `still`.
+ */
+export function nextLead(lead: ReadonlySet<string> | null, playing: ReadonlySet<string>, still: boolean): ReadonlySet<string> {
+  if (!lead) return playing;
+  return still || !playing.size || sameIds(lead, playing) ? lead : playing;
+}
+
 /**
  * Keeps rows where the person last saw them. `ranked` is the list as it would be sorted now; `held` null sorts
- * afresh. A late size moves nothing, and a new file goes after the rows already there, never above them.
+ * afresh. A late size moves nothing, and a new file goes after the rows already there, never above them. Only the rows
+ * of `lead` go to the top.
  */
-export function holdOrder(held: HeldOrder | null, ranked: readonly string[]): HeldOrder {
-  if (!held) return { order: ranked, sorted: new Set(ranked), view: ranked, stale: false };
-  const view = stableOrder(held.order, ranked, held.order.length, (id) => id);
+export function holdOrder(held: HeldOrder | null, ranked: readonly string[], lead: ReadonlySet<string> = NO_LEAD): HeldOrder {
+  if (!held) {
+    const order = leadFirst(ranked, lead);
+    return { order, sorted: new Set(ranked), view: order, stale: false };
+  }
+  const view = leadFirst(stableOrder(held.order, ranked, held.order.length, (id) => id), lead);
   const placed = new Set(held.order);
   const added = view.filter((id) => !placed.has(id));
   return {
-    order: added.length ? [...held.order, ...added] : held.order,
+    order: leadFirst(added.length ? [...held.order, ...added] : held.order, lead),
     sorted: held.sorted,
     view,
-    stale: view.some((id, i) => ranked[i] !== id),
+    stale: leadFirst(ranked, lead).some((id, i) => view[i] !== id),
   };
 }
 
@@ -363,6 +383,8 @@ export function listFiles(o: {
   showSmall: boolean;
   ctx: FilterContext;
   held: HeldOrder | null;
+  /** What plays, from `nextLead`: it goes first in every order. */
+  lead?: ReadonlySet<string>;
 }): FileList {
   const { items, filters, ctx } = o;
   const { before, emptied } = heldFor(o.held, new Set(items.map((i) => i.id)));
@@ -371,7 +393,7 @@ export function listFiles(o: {
   const hidden = (i: FoundItem) => o.hideSmall && !o.showSmall && small.has(i.id) && !placed.has(i.id);
   const base = items.filter((i) => !hidden(i));
   const rows = base.filter((i) => placed.has(i.id) || passes(i, filters, ctx));
-  const held = { ...holdOrder(before, sortFiles(rows, o.sort, ctx.sizeOf, ctx.nameOf, ctx.lookup).map((i) => i.id)), emptied };
+  const held = { ...holdOrder(before, sortFiles(rows, o.sort, ctx.sizeOf, ctx.nameOf, ctx.lookup).map((i) => i.id), o.lead), emptied };
   const byId = new Map(rows.map((i) => [i.id, i]));
   const counts = new Map<FileType, number>();
   let all = 0;
