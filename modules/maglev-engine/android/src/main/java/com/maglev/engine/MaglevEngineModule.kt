@@ -271,6 +271,7 @@ class MaglevEngineModule : Module() {
             // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
             // browser first opens.
             context?.let { FilterStore.warmAtStart(it) }
+            context?.let { VideoSites.warmWhenIdle(it) }
         }
 
         OnDestroy {
@@ -1318,11 +1319,19 @@ class MaglevEngineModule : Module() {
             }
         }
 
-        AsyncFunction("signInAddSite") { siteOrUrl: String, promise: Promise ->
+        AsyncFunction("signInAddSite") { siteOrUrl: String, playlistFirst: Boolean?, promise: Promise ->
             signInWork(promise) { c ->
                 val s = site(siteOrUrl)
-                SignInStore.addSite(c, s, restamp = true)
+                if (playlistFirst != true) SignInStore.addSite(c, s, restamp = true)
+                else SignInStore.addSite(c, s, restamp = true, playlistFirst = true)
                 mapOf("site" to s)
+            }
+        }
+
+        AsyncFunction("signInPlaylistFirst") { input: String, enabled: Boolean, promise: Promise ->
+            signInWork(promise) { c ->
+                SignInStore.setPlaylistFirst(c, site(input), enabled)
+                mapOf("playlistFirst" to enabled)
             }
         }
 

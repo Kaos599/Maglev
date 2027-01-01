@@ -532,7 +532,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         {probe && phase !== 'probing' && phase !== 'error' ? (
           <>
             <Text style={styles.label}>{streamSheet.quality}</Text>
-            <View style={styles.cards} accessibilityRole="radiogroup">
+            <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={streamSheet.quality}>
               {probe.variants.map((v) => (
                 <RadioCard
                   disabled={adding || relinking || opening}
@@ -554,7 +554,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             {askAudio ? (
               <>
                 <Text style={styles.label}>{streamSheet.audio}</Text>
-                <View style={styles.cards} accessibilityRole="radiogroup">
+                <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={streamSheet.audio}>
                   {tracks.map((t) => (
                     <RadioCard
                       disabled={adding || relinking || opening}
@@ -577,7 +577,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             {!waiting && !!probe.subtitleTracks?.length ? (
               <>
                 <Text style={styles.label}>{streamSheet.captions}</Text>
-                <View style={styles.cards} accessibilityRole="radiogroup">
+                <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={streamSheet.captions}>
                   {probe.subtitleTracks.map((t) => (
                     <RadioCard
                       key={t.id}

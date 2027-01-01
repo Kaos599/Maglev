@@ -303,10 +303,10 @@ const makeStyles = (c: ThemeColors) =>
     end: { end: touch.min + spacing.xs },
     tile: {
       width: spacing.huge, height: spacing.huge, alignItems: 'center', justifyContent: 'center',
-      borderWidth: 1, borderRadius: radius.md, borderColor: c.border, backgroundColor: c.surface,
+      borderWidth: 1, borderRadius: radius.md, borderColor: c.borderStrong, backgroundColor: c.surface,
     },
     // Grey, not the accent: the tab bar right below already uses that for where you are.
-    selected: { borderWidth: 1.5, borderColor: c.borderStrong },
+    selected: { borderWidth: 1.5, borderColor: c.text },
     close: {
       position: 'absolute', top: 0, end: 0, width: 18, height: 18, borderRadius: radius.sm,
       alignItems: 'center', justifyContent: 'center', backgroundColor: c.border,
@@ -317,7 +317,7 @@ const makeStyles = (c: ThemeColors) =>
     scroll: { flex: 1 },
     chips: { alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.xs },
     chipTarget: { minWidth: touch.min, minHeight: touch.min, alignItems: 'center', justifyContent: 'center' },
-    chip: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm, borderWidth: 1, borderColor: c.border },
-    chipActive: { borderColor: c.borderStrong },
+    chip: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm, borderWidth: 1, borderColor: c.borderStrong },
+    chipActive: { borderColor: c.text },
     chipText: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
   });

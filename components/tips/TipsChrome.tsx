@@ -114,7 +114,7 @@ const makeStyles = (c: ThemeColors) =>
       height: touch.min + 4,
       borderRadius: radius.lg,
       borderWidth: 1,
-      borderColor: c.border,
+      borderColor: c.borderStrong,
       backgroundColor: c.surface,
       alignItems: 'center',
       justifyContent: 'center',

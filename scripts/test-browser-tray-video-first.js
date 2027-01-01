@@ -87,8 +87,9 @@ async function filesListRules() {
   console.log('file size stops');
   const st = l.FILE_SIZE_STOPS;
   check('small stops for files', st[0] === 0 && st[1] === 100 * 1024 && st[st.length - 1] === Infinity && st.length === 14);
-  check('search helpers take the stops', size.stopLabel(1, st) === '100 KB' && size.stopLabel(3, st) === '1 MB' && size.toFilter(1, 13, st).minBytes === 100 * 1024 && size.stopsFor({ maxBytes: 5 * MB }, st).high === 4 && size.clampRange(20, 20, st).high === 13);
-  check('search keeps its own stops', size.stopLabel(1) === '50 MB');
+  const labels = size.sizeThumbLabels(size.toFilter(1, 3, st));
+  check('search helpers take the stops', labels.low === '100 KB' && labels.high === '1 MB' && size.toFilter(1, 13, st).minBytes === 100 * 1024 && size.stopsFor({ maxBytes: 5 * MB }, st).high === 4 && size.clampRange(20, 20, st).high === 13);
+  check('search keeps its own stops', size.sizeThumbLabels(size.toFilter(1, 3)).low === '50 MB');
 
   console.log('select all');
   for (const n of [0, 1, 25, 26, 500]) {

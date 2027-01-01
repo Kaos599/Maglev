@@ -12,7 +12,9 @@ import { createWebProbe, readsWebFiles, validWebAddress, type WebSource } from '
 import { readWebFile } from '../../utils/search/webFile';
 import { NamedChoices } from './NamedChoices';
 import { Caption, Card } from '../settings/SettingsParts';
-import { Button, ButtonPair, ListRow, SegmentedControl, Sheet, TextField, Toggle } from '../ui';
+import { haptic } from '../../constants/haptics';
+import { sourceEditErrors } from '../../constants/copy';
+import { Banner, Button, ButtonPair, ListRow, SegmentedControl, Sheet, TextField, Toggle } from '../ui';
 
 /** Keep the consent explanation and the exact test request beside each switch. */
 function Source({ source }: { source: WebSource }) {
@@ -20,7 +22,7 @@ function Source({ source }: { source: WebSource }) {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const destination = `${source.name}, ${new URL(source.url).hostname}`;
   const [deleting, setDeleting] = useState(false);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
@@ -29,12 +31,12 @@ function Source({ source }: { source: WebSource }) {
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
-    setMessage('');
+    setMessage(null);
     try {
       const result = await testProvider(source.id, { extraProviders: [createWebProbe(source)], signal: controller.signal });
-      if (!controller.signal.aborted) setMessage(result.message);
+      if (!controller.signal.aborted) setMessage({ ok: result.ok, text: result.message });
     } catch {
-      setMessage('Could not test this page. Check the address and try again.');
+      setMessage({ ok: false, text: sourceEditErrors.test });
     } finally {
       setBusy(false);
     }
@@ -43,9 +45,9 @@ function Source({ source }: { source: WebSource }) {
     try {
       if (enabled === undefined) removeWebSource(source.id);
       else toggleWebSource(source.id, enabled);
-      setMessage('');
+      setMessage(null);
     } catch (error) {
-      setMessage((error as Error).message);
+      setMessage({ ok: false, text: (error as Error).message });
     }
     setDeleting(false);
   };
@@ -62,7 +64,7 @@ function Source({ source }: { source: WebSource }) {
           : source.kind === 'search'
             ? 'Turning this on sends your searches to this site. Test sends “ubuntu” once.'
             : 'This site only receives your query when you choose it under Search a website.'}</Caption>
-        {message ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text> : null}
+        {message ? <Banner tone={message.ok ? 'success' : 'danger'} title={message.text} /> : null}
         {deleting ? (
           <ButtonPair>
             <Button label="Remove source" variant="dangerFilled" guardKey={source.id} onPress={() => change()} />
@@ -71,7 +73,7 @@ function Source({ source }: { source: WebSource }) {
         ) : (
           <ButtonPair keepOrder>
             {readsWebFiles(source) ? <Button label="Test" loading={busy} variant="secondary" onPress={test} /> : null}
-            <Button label="Remove" variant="ghostDanger" onPress={() => setDeleting(true)} />
+            <Button label="Remove" variant="ghostDanger" onPress={() => { haptic('warn'); setDeleting(true); }} />
           </ButtonPair>
         )}
       </View>
@@ -116,7 +118,7 @@ export function WebSources({ title }: { title: string }) {
     try {
       const file = await DocumentPicker.getDocumentAsync({
         type: ['application/json', 'text/plain', 'application/octet-stream'], copyToCacheDirectory: false, multiple: false,
-      }).catch(() => { throw new Error('Could not open the file picker. Try again.'); });
+      }).catch(() => { throw new Error(sourceEditErrors.picker); });
       if (controller.signal.aborted || file.canceled) return;
       const text = await readWebFile(file.assets[0].uri);
       if (!controller.signal.aborted) setPreview(previewWebSources(text));
@@ -169,7 +171,7 @@ export function WebSources({ title }: { title: string }) {
         <View style={styles.stack}>
           {webSourcesUnavailable() ? (
             <>
-              <Caption tone="warning">Could not read your saved web sources. Maglev will skip them until it can read them again.</Caption>
+              <Banner tone="danger" title={sourceEditErrors.web} />
               <ButtonPair>
                 <Button label="Try again" onPress={retryWebSources} />
                 <Button label="Close" variant="secondary" onPress={close} />
@@ -191,7 +193,7 @@ export function WebSources({ title }: { title: string }) {
                   </View>
                 </Card>
               ))}
-              {error ? <Caption tone="warning">{error}</Caption> : null}
+              {error ? <Banner tone="danger" title={error} /> : null}
               <ButtonPair>
                 <Button label={preview.length === 1 ? 'Import 1 source' : `Import ${preview.length} sources`} onPress={confirm} />
                 <Button label="Cancel" variant="secondary" onPress={() => { setPreview([]); setError(''); }} />
@@ -209,7 +211,7 @@ export function WebSources({ title }: { title: string }) {
               <Caption>{kind === 'website'
                 ? 'Open this search in the browser from Search a website. New sources start off.'
                 : 'Use a public page with direct links to files on the same site. Leave out private links and passwords. New sources start off.'}</Caption>
-              {error ? <Caption tone="warning">{error}</Caption> : null}
+              {error ? <Banner tone="danger" title={error} /> : null}
               <ButtonPair>
                 <Button label="Add source" disabled={!valid || !name.trim()} onPress={save} />
                 <Button label="Cancel" variant="secondary" onPress={() => { setAdding(false); setError(''); }} />
@@ -222,7 +224,7 @@ export function WebSources({ title }: { title: string }) {
                 <Button label="Add web source" icon="plus" variant="secondary" disabled={reading} onPress={start} />
                 <Button label="Import JSON" variant="secondary" loading={reading} onPress={pick} />
               </ButtonPair>
-              {error ? <Caption tone="warning">{error}</Caption> : null}
+              {error ? <Banner tone="danger" title={error} /> : null}
               <NamedChoices items={rows} placeholder="Find a web source">
                 {matches => matches.map(source => <Source key={source.id} source={source} />)}
               </NamedChoices>

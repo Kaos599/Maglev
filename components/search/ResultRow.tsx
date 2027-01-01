@@ -2,6 +2,7 @@ import React, { memo, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type, touch } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { formatBytes } from '../../constants/format';
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
 import { MEDIA_WORD, mediaKind, type MediaKind } from '../../utils/search/mediaType';
@@ -146,7 +147,7 @@ function ResultRowImpl({ name, fileType, hasPage, category, sizeBytes, seeders, 
 
 export const ResultRow = memo(ResultRowImpl);
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     row: {
       flexDirection: 'row',
@@ -186,4 +187,4 @@ const makeStyles = (c: ThemeColors) =>
     via: { flexShrink: 1 },
     risk: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
     riskText: { ...type.body, fontSize: type.size.sm, color: c.warning, flexShrink: 1 },
-  });
+  }));

@@ -95,7 +95,7 @@ export default function BrowserGeneralSettings() {
       <Stack.Screen options={{ headerShown: false }} />
 
       <Section title={h.searchEngine} caption={browserSettingsCopy.general.engineCaption}>
-        <View accessibilityRole="radiogroup" style={s.radioGroup}>
+        <View accessibilityRole="radiogroup" accessibilityLabel={h.searchEngine} style={s.radioGroup}>
           {SEARCH_ENGINES.map((e) => (
             <FocusAnchor key={e} anchorKey={rowKey(searchEngineNames[e])}>
               <RadioCard

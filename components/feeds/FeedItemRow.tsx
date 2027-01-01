@@ -2,6 +2,7 @@ import React, { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { formatBytes } from '../../constants/format';
 import { relativeTime } from '../../utils/feeds';
 import { IconButton } from '../ui';
@@ -53,7 +54,7 @@ function FeedItemRowImpl({ title, feedName, sizeBytes, publishedAt, hasSource, a
 
 export const FeedItemRow = memo(FeedItemRowImpl);
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     row: {
       flexDirection: 'row',
@@ -72,4 +73,4 @@ const makeStyles = (c: ThemeColors) =>
     title: { ...type.bodyStrong, fontSize: type.size.base, lineHeight: 19, color: c.text },
     newTag: { ...type.bodyStrong, fontSize: type.size.xs, color: c.accentText },
     meta: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
-  });
+  }));

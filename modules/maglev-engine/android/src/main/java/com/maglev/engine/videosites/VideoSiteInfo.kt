@@ -1075,7 +1075,7 @@ object VideoSiteInfo {
     }
 
     /** The headers the engine understands, from a part's own (as `engineHeaders`). */
-    private fun engineHeaders(p: Part): Map<String, String> {
+    internal fun engineHeaders(p: Part): Map<String, String> {
         val out = LinkedHashMap<String, String>()
         for ((k, v) in p.headers) {
             when (k.lowercase()) {

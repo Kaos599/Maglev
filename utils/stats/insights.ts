@@ -466,41 +466,20 @@ const recordsIn = (records: readonly StatsRecord[], r: StatsRange, tz?: number) 
  * before 0.27). No backfill beyond that.
  */
 function activeSecsIn(daily: readonly DailyRow[], records: readonly StatsRecord[], r: StatsRange, tz?: number): number {
-  const stored = new Map<number, number>();
-  for (const d of daily) {
-    const n = dayNumber(d.day);
-    const v = Number(d.activeSecs);
-    if (rangeHolds(r, n) && Number.isFinite(v) && v > 0) stored.set(n, (stored.get(n) ?? 0) + v);
-  }
-  // Per day, the larger of the live count and the finished items' own time: the live count can miss time while the app was
-  // in the background, and a finished item's time is measured by the engine, so the larger is the honest floor.
-  const finished = new Map<number, number>();
-  for (const x of recordsIn(records, r, tz)) {
-    const n = finishDay(x, tz);
-    finished.set(n, (finished.get(n) ?? 0) + (Number.isFinite(x.activeSecs) && x.activeSecs > 0 ? x.activeSecs : 0));
-  }
-  let total = 0;
-  for (const n of new Set([...stored.keys(), ...finished.keys()])) total += Math.max(stored.get(n) ?? 0, finished.get(n) ?? 0);
-  return total;
+  return activeSecsOf(daily, records, r, [], tz);
 }
 
-/** Seconds spent downloading in a range, as `activeSecsIn`; folded months use the larger of the month's daily live seconds and the folded monthly total. */
+/** Folded months use the larger of the month's daily live seconds and the folded monthly total. */
 export function activeSecsOf(daily: readonly DailyRow[], records: readonly StatsRecord[], r: StatsRange, monthly: readonly MonthlyRow[] = [], tz?: number): number {
-  if (monthly.length === 0) return activeSecsIn(daily, records, r, tz);
+  return prepareActiveSecs(records, r, monthly, tz)(daily);
+}
+
+/** Finished transfers stay fixed while the recorder updates daily counters. */
+export function prepareActiveSecs(records: readonly StatsRecord[], r: StatsRange, monthly: readonly MonthlyRow[], tz?: number) {
   const foldedMonthly = new Map<string, number>();
   for (const m of monthly) {
     const v = Number(m.activeSecs);
     foldedMonthly.set(m.month, (foldedMonthly.get(m.month) ?? 0) + (Number.isFinite(v) && v > 0 ? v : 0));
-  }
-  const stored = new Map<number, number>();
-  const foldedDaily = new Map<string, number>();
-  for (const d of daily) {
-    const n = dayNumber(d.day);
-    const v = Number(d.activeSecs);
-    if (!rangeHolds(r, n) || !Number.isFinite(v) || v <= 0) continue;
-    const month = monthOfDay(d.day);
-    if (foldedMonthly.has(month)) foldedDaily.set(month, (foldedDaily.get(month) ?? 0) + v);
-    else stored.set(n, (stored.get(n) ?? 0) + v);
   }
   const finished = new Map<number, number>();
   const foldedFinished = new Map<string, number>();
@@ -515,12 +494,24 @@ export function activeSecsOf(daily: readonly DailyRow[], records: readonly Stats
       finished.set(n, (finished.get(n) ?? 0) + v);
     }
   }
-  let total = 0;
-  for (const n of new Set([...stored.keys(), ...finished.keys()])) total += Math.max(stored.get(n) ?? 0, finished.get(n) ?? 0);
-  for (const [month, monthlySecs] of foldedMonthly) {
-    total += Math.max(foldedDaily.get(month) ?? 0, monthlySecs + (foldedFinished.get(month) ?? 0));
-  }
-  return total;
+  return (daily: readonly DailyRow[]) => {
+    const stored = new Map<number, number>();
+    const foldedDaily = new Map<string, number>();
+    for (const d of daily) {
+      const n = dayNumber(d.day);
+      const v = Number(d.activeSecs);
+      if (!rangeHolds(r, n) || !Number.isFinite(v) || v <= 0) continue;
+      const month = monthOfDay(d.day);
+      if (foldedMonthly.has(month)) foldedDaily.set(month, (foldedDaily.get(month) ?? 0) + v);
+      else stored.set(n, (stored.get(n) ?? 0) + v);
+    }
+    let total = 0;
+    for (const n of new Set([...stored.keys(), ...finished.keys()])) total += Math.max(stored.get(n) ?? 0, finished.get(n) ?? 0);
+    for (const [month, monthlySecs] of foldedMonthly) {
+      total += Math.max(foldedDaily.get(month) ?? 0, monthlySecs + (foldedFinished.get(month) ?? 0));
+    }
+    return total;
+  };
 }
 
 /** Finished items per local hour inside the range, and the hour most finished in (null with none). */

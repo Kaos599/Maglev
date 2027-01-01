@@ -288,6 +288,11 @@ pub(crate) fn merge_web_seed_urls(
 }
 
 impl ManagedTorrent {
+    /// MAGLEV PATCH: count configured seeds without copying URLs or locking each status.
+    pub fn web_seed_count(&self) -> usize {
+        self.shared.web_seeds.list.read().len()
+    }
+
     /// The web seeds (BEP 19) of the torrent and what each of them is doing.
     pub fn web_seeds(&self) -> Vec<WebSeedStats> {
         self.shared.web_seeds.stats()

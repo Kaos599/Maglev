@@ -158,6 +158,29 @@ check('SegmentedControl keeps the ring inside its clipped segment', /focusRingOf
 }
 check('progress and count text use tabular-nums', /summary: \{[^}]*tabular-nums/.test(search) && /age: \{[^}]*tabular-nums/.test(row));
 
+const groupStrip = read('components/browser/GroupStrip.tsx');
+for (const name of ['tile', 'chip']) {
+  check(name + ' uses a high-contrast idle edge', new RegExp(name + ': [{][^}]*borderColor: c[.]borderStrong').test(groupStrip));
+}
+check('warning captions announce changes', read('components/settings/SettingsParts.tsx').includes("accessibilityLiveRegion={tone === 'warning' ? 'polite' : 'none'}"));
+const languages = read('components/subtitles/SubtitleSheet.tsx');
+check('subtitle tabs name the list and select languages as tabs', /accessibilityRole="tablist" accessibilityLabel="Subtitle languages"/.test(languages) &&
+  /label=\{languageName\(code\)\} role="tab"/.test(languages) && /label=\{OTHER_LANGUAGE_TAB\} role="tab"/.test(languages));
+const listRow = read('components/ui/ListRow.tsx');
+check('disclosures speak and display their expanded state', /accessibilityState=\{[^\n]*expanded/.test(listRow)
+  && /expanded \? 'chevron-down' : 'chevron-right'/.test(listRow));
+for (const file of ['app/settings/browser-blocklists', 'app/settings/video-sites-sign-in', 'app/settings/search-providers']) {
+  const count = file.endsWith('search-providers') ? 2 : 1;
+  check(file + ' passes disclosure state', (read(file + '.tsx').match(/expanded=\{/g) ?? []).length >= count);
+}
+for (const file of ['app/add-download', 'app/download-options', 'app/settings/browser-general', 'app/settings/browser-blocking',
+  'components/add/SaveToCard', 'components/detail/PrioritySheet', 'components/browser/StreamSheet']) {
+  const groups = read(file + '.tsx').match(/<View[^>]*accessibilityRole="radiogroup"[^>]*>/g) ?? [];
+  check(file + ' labels every radio group', groups.length && groups.every(view => view.includes('accessibilityLabel=')));
+}
+for (const [file, name] of [['search/ResultPreviewSheet', 'Open page'], ['settings/VideoSiteUpdates', 'Update automatically'], ['feeds/RuleEditorSheet', 'Skip titles with']]) {
+  check(file + ' keeps the visible label in the accessible name', read('components/' + file + '.tsx').includes('accessibilityLabel="' + name));
+}
 if (failed) {
   console.error(`\n${failed} failed`);
   process.exit(1);

@@ -8,10 +8,33 @@ import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { signInCopy } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
-import { Button, ButtonPair, Dialog, Sheet } from '../ui';
+import { Button, ButtonPair, Dialog, ListRow, Sheet, Toggle } from '../ui';
 import { SiteStatusLine } from './SiteStatusLine';
 import { openSignInTab, signInStatusLabel } from '../../utils/signIn';
 import { SIGN_IN_SETTINGS_FAILED, isSignInWarning } from '../../utils/signInSettings';
+
+/** Identical disclosure when adding a site and when editing its permission. */
+export function PlaylistSignInChoice({ value, disabled, onChange }: {
+  value: boolean;
+  disabled: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  return (
+    <ListRow
+      title={signInCopy.playlistFirst}
+      titleNumberOfLines={0}
+      subtitle={signInCopy.playlistFirstHint}
+      accessory={
+        <Toggle
+          accessibilityLabel={signInCopy.playlistFirst}
+          value={value}
+          disabled={disabled}
+          onValueChange={onChange}
+        />
+      }
+    />
+  );
+}
 
 interface Props {
   /** The site the sheet is about; null closes it. */
@@ -37,8 +60,8 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
   const { showNotice } = useEngineActions();
   const [step, setStep] = useState<Step | 'moving'>('sheet');
   const handoff = useRef<object | null>(null);
-  const [fresh, setFresh] = useState<{ word: SignInStatusWord; canSignIn: boolean; privateActive: boolean } | null>(null);
-  const [pending, setPending] = useState<'keep' | 'signOut' | null>(null);
+  const [fresh, setFresh] = useState<{ site: string; word: SignInStatusWord; canSignIn: boolean; privateActive: boolean; playlistFirst: boolean } | null>(null);
+  const [pending, setPending] = useState<'keep' | 'signOut' | 'playlist' | null>(null);
   const busy = pending !== null;
   // The sheet and the dialogs keep their last site while they slide out.
   const lastSite = useRef('');
@@ -54,7 +77,7 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
     maglevEngine
       .signInStatus(site)
       .then((r) => {
-        if (!cancelled && r.ok) setFresh({ word: r.status, canSignIn: r.browser.available, privateActive: r.privateActive });
+        if (!cancelled && r.ok) setFresh({ site, playlistFirst: r.playlistFirst === true, word: r.status, canSignIn: r.browser.available, privateActive: r.privateActive });
       })
       .catch(() => {});
     return () => {
@@ -91,6 +114,23 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
     openSignInTab(router, shown);
   };
 
+  const changePlaylistOrder = async (enabled: boolean) => {
+    if (!site || busy || fresh?.site !== site) return;
+    setPending('playlist');
+    try {
+      const result = await maglevEngine.signInPlaylistFirst(site, enabled);
+      if (result.ok) {
+        setFresh(current => current?.site === site ? { ...current, playlistFirst: result.playlistFirst } : current);
+      } else {
+        showNotice({ message: SIGN_IN_SETTINGS_FAILED });
+      }
+    } catch {
+      showNotice({ message: SIGN_IN_SETTINGS_FAILED });
+    } finally {
+      setPending(null);
+    }
+  };
+
   const stop = async (signOut: boolean) => {
     if (busy) return;
     setPending(signOut ? 'signOut' : 'keep');
@@ -114,7 +154,10 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
       <Sheet visible={site !== null && step === 'sheet'} onClose={close} title={shown}>
         <View style={s.body}>
           {word ? <SiteStatusLine label={signInStatusLabel(word)} warning={isSignInWarning(word)} /> : null}
-          <Button label={signInCopy.stopUsing} variant="secondary" fullWidth onPress={() => moveTo('stop')} />
+          {fresh && fresh.site === site ? (
+            <PlaylistSignInChoice value={fresh.playlistFirst} disabled={busy} onChange={changePlaylistOrder} />
+          ) : null}
+          <Button label={signInCopy.stopUsing} disabled={busy} variant="secondary" fullWidth onPress={() => moveTo('stop')} />
           {fresh?.canSignIn ? (
             <ButtonPair>
               <Button label={signInCopy.signIn} accessibilityLabel={signInCopy.signInTo(shown)} icon="lock" variant="primary" fullWidth onPress={signIn} />

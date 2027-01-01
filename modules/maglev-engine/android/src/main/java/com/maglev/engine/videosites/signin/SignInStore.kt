@@ -50,7 +50,7 @@ object SignInStore {
 
     // ---- sites.json ----
 
-    data class Site(val site: String, val addedAt: Long)
+    data class Site(val site: String, val addedAt: Long, val playlistFirst: Boolean = false)
 
     private fun sitesFile(c: Context) = File(SignInFiles.dir(c), SITES)
 
@@ -78,16 +78,32 @@ object SignInStore {
     private fun siteList(j: JSONObject): MutableList<Site> {
         val a = j.optJSONArray("sites") ?: return mutableListOf()
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
-            .map { Site(it.optString("site"), it.optLong("addedAt")) }.filter { it.site.isNotEmpty() }.toMutableList()
+            .map { Site(it.optString("site"), it.optLong("addedAt"), it.optBoolean("playlistFirst", false)) }.filter { it.site.isNotEmpty() }.toMutableList()
     }
 
     private fun putSites(j: JSONObject, sites: List<Site>) {
-        j.put("sites", JSONArray(sites.map { JSONObject().put("site", it.site).put("addedAt", it.addedAt) }))
+        j.put("sites", JSONArray(sites.map { JSONObject().put("site", it.site).put("addedAt", it.addedAt).put("playlistFirst", it.playlistFirst) }))
     }
 
     private fun strings(j: JSONObject, key: String): MutableList<String> {
         val a = j.optJSONArray(key) ?: return mutableListOf()
         return (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() }.toMutableList()
+    }
+
+    internal data class SiteFlags(val listed: Boolean, val declined: Boolean, val here: Boolean, val stale: Boolean, val playlistFirst: Boolean)
+
+    /** Read the fields displayed together from one file version. Never reuse a snapshot across reads. */
+    internal fun siteFlags(c: Context, site: String): SiteFlags = synchronized(SignInFiles.lock) {
+        val data = readSites(c)
+        val listing = siteList(data).firstOrNull { it.site == site }
+        SiteFlags(
+            listed = listing != null,
+            playlistFirst = listing?.playlistFirst == true,
+            declined = site in strings(data, "declined"),
+            here = data.optJSONObject("here")?.has(site) == true,
+            stale = if (site == SignInSites.YOUTUBE) data.optBoolean("ytStale", false)
+                else data.optJSONObject("loginStale")?.has(site) == true,
+        )
     }
 
     /** Every listed site, oldest first. */
@@ -97,6 +113,26 @@ object SignInStore {
 
     internal fun isListedLocked(c: Context, site: String): Boolean = siteList(readSites(c)).any { it.site == site }
 
+    internal fun playlistFirstLocked(c: Context, site: String): Boolean =
+        siteList(readSites(c)).any { it.site == site && it.playlistFirst }
+
+    /** Only the site sheet may change this extra permission. Never recreate a removed listing. */
+    fun setPlaylistFirst(c: Context, site: String, enabled: Boolean) {
+        locked(site) {
+            val data = readSites(c)
+            val sites = siteList(data)
+            val index = sites.indexOfFirst { it.site == site }
+            if (index < 0) throw SignInException(SignInCodes.BAD_SITE, site)
+            val old = sites[index]
+            if (old.playlistFirst == enabled) return@locked
+            sites[index] = old.copy(playlistFirst = enabled, addedAt = maxOf(System.currentTimeMillis(), old.addedAt + 1))
+            putSites(data, sites)
+            writeSites(c, data)
+            SignInFiles.invalidateReadGeneration()
+        }
+        SignInFiles.clearReadCache(c)
+    }
+
     fun isDeclined(c: Context, site: String): Boolean = synchronized(SignInFiles.lock) { site in strings(readSites(c), "declined") }
 
     /**
@@ -105,7 +141,7 @@ object SignInStore {
      * With [restamp] (a yes given outside the shared card) a listed site gets a new `addedAt`, so the card's switch going
      * off no longer takes it back.
      */
-    fun addSite(c: Context, site: String, restamp: Boolean = false): Long? {
+    fun addSite(c: Context, site: String, restamp: Boolean = false, playlistFirst: Boolean = false): Long? {
         val added = locked(site) {
             val j = readSites(c)
             val sites = siteList(j)
@@ -117,7 +153,7 @@ object SignInStore {
             }
             if (at != null) {
                 sites.removeAll { it.site == site }
-                sites.add(Site(site, at))
+                sites.add(Site(site, at, playlistFirst || old?.playlistFirst == true))
             }
             putSites(j, sites)
             j.put("declined", JSONArray(strings(j, "declined").filter { it != site }))

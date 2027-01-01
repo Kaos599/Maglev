@@ -66,3 +66,40 @@ test('restore counts only retained visits and preserves local history through re
   await muchLater.init(NOW + 91 * DAY);
   assert.deepEqual(await muchLater.list(), []);
 });
+
+test('restore batches visits within Android bind limits and rolls back missing rows across batches', async (t) => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  sqlite.exec('CREATE TABLE pages(url TEXT PRIMARY KEY, title TEXT NOT NULL, host TEXT, first_visited INTEGER, last_visited INTEGER, visits INTEGER)');
+  let calls = 0;
+  const db = {
+    tx: async (fn) => {
+      sqlite.exec('BEGIN');
+      try {
+        const result = await fn({ run: async (sql, args) => {
+          calls++;
+          assert.ok(args.length <= 999);
+          return sqlite.prepare(sql).run(...args);
+        } });
+        sqlite.exec('COMMIT');
+        return result;
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+  const rows = Array.from({ length: 10000 }, (_, i) => ({
+    url: 'https://example.org/' + i, title: '', host: 'example.org', firstVisited: NOW, lastVisited: NOW, visits: 1,
+  }));
+  await assert.rejects(insertHistory(db, [...rows.slice(0, 180), { ...rows[180], title: null }], NOW));
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM pages').get().n, 0);
+  calls = 0;
+  assert.equal((await insertHistory(db, rows, NOW)).added, rows.length);
+  assert.ok(calls <= 105, 'fresh restore used ' + calls + ' statements');
+  calls = 0;
+  assert.equal((await insertHistory(db, rows, NOW)).added, 0);
+  assert.ok(calls <= 205, 'overlap restore used ' + calls + ' statements');
+  await assert.rejects(insertHistory(db, [{ ...rows[0], url: 'https://example.org/extra' }], NOW));
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM pages').get().n, rows.length);
+});
