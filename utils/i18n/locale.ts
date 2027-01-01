@@ -1,7 +1,7 @@
 import { APP_LANGUAGES } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 import type { AppLanguage } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 import { settingsStore } from '../../modules/maglev-engine/src/MaglevSettingsStore.ts';
-import { nativeLanguage } from './nativeLanguage.ts';
+import { languagePlaces, tellAndroid } from './nativeLanguage.ts';
 import type { NativeLanguagePlaces } from './nativeLanguage.ts';
 
 /** Only languages with a bundled catalog may be automatically selected. */
@@ -37,7 +37,22 @@ export function resolveAppLanguage(preference: unknown, phoneTag?: unknown, avai
     : pickCatalogLocale(phoneTag, available);
 }
 
+let phoneTag: string | undefined;
+
+/** What Android has for the phone and for Maglev. The phone's tag is kept for dates, which are too many to ask each time. */
+export function readLanguagePlaces(): NativeLanguagePlaces | null {
+  const places = languagePlaces();
+  phoneTag = places?.phone;
+  return places;
+}
+
+/**
+ * The phone's own language. Android knows it. The runtime's locale is the language Maglev is shown in, which from
+ * Android 13 on is the one picked for Maglev, without the phone's region.
+ */
 export function phoneLanguage(): string | undefined {
+  const phone = readLanguagePlaces()?.phone;
+  if (phone) return phone;
   try {
     return Intl.DateTimeFormat().resolvedOptions().locale;
   } catch {
@@ -59,12 +74,11 @@ export function mergeLanguage(saved: AppLanguage, places: NativeLanguagePlaces |
 }
 
 function startLanguage(): string {
-  const native = nativeLanguage();
-  const places = native?.appLanguage() ?? null;
+  const places = readLanguagePlaces();
   const saved = settingsStore.getSettings().appearance.appLanguage;
   const { choice, tell } = mergeLanguage(saved, places);
   if (choice !== saved) settingsStore.updateSettings((prev) => ({ appearance: { ...prev.appearance, appLanguage: choice } }));
-  if (tell) native?.setAppLanguage(choice);
+  if (tell) tellAndroid(choice);
   return resolveAppLanguage(choice, choice === 'system' ? places?.phone ?? phoneLanguage() : undefined);
 }
 
@@ -89,7 +103,9 @@ export function formatGroupedNumber(value: number): string {
 
 /** The phone's own regional style while it speaks the app's language, else the app language's style. */
 function dateLocale(): string | undefined {
-  return pickCatalogLocale(phoneLanguage()) === uiLocale() && normaliseLocaleTag(phoneLanguage()).split('-')[0].toLowerCase() === uiLocale().split('-')[0] ? undefined : formatLocale();
+  const phone = phoneTag ?? phoneLanguage();
+  const spoken = pickCatalogLocale(phone) === uiLocale() && normaliseLocaleTag(phone).split('-')[0].toLowerCase() === uiLocale().split('-')[0];
+  return spoken ? phone : formatLocale();
 }
 
 /** Format a date with its time in the app's language. */

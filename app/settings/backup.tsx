@@ -248,6 +248,8 @@ export default function BackupSettings() {
     const generation = ++restoreGeneration.current;
     startCompleted.current = null;
     setStep({ kind: 'busy', task: 'restore' });
+    // Leaving the page lets go of its own hold while the restore is still writing.
+    const letGo = holdLanguageReload();
     try {
       const result = await applyBackup(backup, new Set(restoreParts(backup, parts, stats)));
       const failedParts = parts.filter((part) => {
@@ -262,6 +264,7 @@ export default function BackupSettings() {
       setMessage({ tone: 'danger', text: copy.restoreFailed, body: settingsACopy.backup.restoreRecovery });
     } finally {
       working.current = false;
+      letGo();
     }
   };
 
@@ -327,6 +330,7 @@ export default function BackupSettings() {
         st.startResult !== last || startInFlight.current || !hasStartTargets(targets)) return;
     startInFlight.current = true;
     setStarting(true);
+    const letGo = holdLanguageReload();
     try {
       const attempt = await startAdded(targets, maglevEngine);
       const startResult = {
@@ -349,6 +353,7 @@ export default function BackupSettings() {
       }
     } finally {
       startInFlight.current = false;
+      letGo();
       if (focused.current) setStarting(false);
     }
   };

@@ -1,4 +1,5 @@
 import { resultsCopy } from '../../constants/resultsCopy.ts';
+import { phoneLanguage } from '../i18n/locale.ts';
 
 /**
  * Subtitle languages: ISO 639-1 codes plus the regional tags pt-BR, zh-CN,
@@ -175,14 +176,9 @@ export function baseLanguage(code: string): string {
   return code.split('-')[0];
 }
 
-/** The phone's locale tag ("en-US"), or null where Intl isn't there. */
+/** The phone's locale tag ("en-US"), or null where nothing can say. */
 export function phoneLocale(): string | null {
-  try {
-    const tag = Intl.DateTimeFormat().resolvedOptions().locale; // i18n-ok: reads the phone locale for subtitle-language defaults
-    return typeof tag === 'string' && tag ? tag : null;
-  } catch {
-    return null;
-  }
+  return phoneLanguage() || null;
 }
 
 /** Default languages: the phone's language, then English if that isn't English. */

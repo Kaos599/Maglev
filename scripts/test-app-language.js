@@ -128,12 +128,39 @@ async function main() {
     await both.run(() => syncLanguage(save));
     assert.equal(android.android, 'ko', 'a restored choice reaches Android');
     assert.equal(reloads, before, 'a restore is not cut short');
-    release();
-    await both.run(() => syncLanguage(save));
-    assert.equal(reloads, before + 1);
+    const page = holdLanguageReload();
+    await both.run(() => release());
+    assert.equal(reloads, before, 'the page that shows the result still holds the screens');
+    await both.run(() => page());
+    assert.equal(reloads, before + 1, 'the restored language is shown once the last hold lets go');
+    await both.run(() => page());
+    assert.equal(reloads, before + 1, 'a hold lets go once');
+
+    // The phone keeps its own language and region while Maglev is pinned to another.
+    android.phone = 'de-AT';
+    const { defaultLanguages } = both.use('utils/subtitles/languages');
+    assert.deepEqual(defaultLanguages(), ['de', 'en'], 'subtitles follow the phone and not the language picked for Maglev');
+    const { phoneTrackKey } = both.use('utils/videoSites');
+    const track = (key, language) => ({ key, language, isDescription: false });
+    assert.equal(phoneTrackKey({ audioTracks: [track('k', 'ko'), track('d', 'de')] }), 'd', 'so does the sound of a video');
   } finally {
     await both.unmount();
   }
+  // English keeps the phone's region in dates, also when Android has English picked for Maglev.
+  Object.assign(android, { phone: 'en-GB', android: 'en', agreed: 'en' });
+  data.set('maglev_settings', JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, settings: { appearance: { appLanguage: 'en' } } }));
+  const british = createApp({ stubs: { 'expo-sqlite/kv-store': { __esModule: true, default: kv }, expo } });
+  const day = new Date(2026, 1, 3);
+  assert.equal(british.use('utils/i18n/locale').formatDate(day), day.toLocaleDateString('en-GB'));
+  // Android failing to answer leaves the saved choice in charge instead of stopping the app.
+  const broken = () => { throw new Error('no service'); };
+  const silent = createApp({ stubs: {
+    'expo-sqlite/kv-store': { __esModule: true, default: kv },
+    expo: { ...expo, requireOptionalNativeModule: () => ({ appLanguage: broken, setAppLanguage: broken }) },
+  } });
+  data.set('maglev_settings', JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, settings: { appearance: { appLanguage: 'es' } } }));
+  assert.equal(silent.use('utils/i18n/locale').uiLocale(), 'es');
+
   // A fresh start in each language shows that language's text, from its own bundled file.
   for (const tag of ['es', 'ko', 'zh-Hans', 'zh-Hant', 'ja']) {
     data.set('maglev_settings', JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, settings: { appearance: { appLanguage: tag } } }));

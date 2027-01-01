@@ -34,20 +34,20 @@ internal object AppLanguage {
 
     fun agreed(c: Context): String? = prefs(c).getString(KEY_AGREED, null)
 
-    /** Android's own choice for Maglev, or null before Android 13. */
+    /** Android's own choice for Maglev, or null before Android 13 or when Android can't say. */
     fun android(c: Context): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
-        val locales = c.getSystemService(LocaleManager::class.java).applicationLocales
+        // Every process start comes through here, so a phone whose service fails gets the saved choice and not a crash.
+        val locales = runCatching { c.getSystemService(LocaleManager::class.java).applicationLocales }.getOrNull() ?: return null
         return if (locales.isEmpty) SYSTEM else pick(locales[0].toLanguageTag())
     }
 
     /** The phone's language without the app's own choice. */
     fun phone(c: Context): String {
-        val locales = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            c.getSystemService(LocaleManager::class.java).systemLocales
-        } else {
-            Resources.getSystem().configuration.locales
-        }
+        val system = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { c.getSystemService(LocaleManager::class.java).systemLocales }.getOrNull()
+        } else null
+        val locales = system ?: Resources.getSystem().configuration.locales
         return if (locales.isEmpty) "en" else locales[0].toLanguageTag()
     }
 

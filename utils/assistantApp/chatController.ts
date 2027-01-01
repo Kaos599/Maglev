@@ -25,6 +25,7 @@ import { STREAM_COPY } from '../assistant/sse.ts';
 import { buildSystemPrompt } from '../assistant/systemPrompt.ts';
 import { modelDisplayName } from '../assistant/models.ts';
 import { commonCopy } from '../../constants/commonCopy.ts';
+import { phoneLanguage } from '../i18n/locale.ts';
 import {
   COPY,
   turnInitial,
@@ -206,7 +207,7 @@ export function goneTargets(
  */
 function nonEnglishLanguage(locale?: string): string | undefined {
   try {
-    const tag = locale ?? Intl.DateTimeFormat().resolvedOptions().locale; // i18n-ok: reads the device language for the system prompt
+    const tag = locale ?? phoneLanguage();
     if (!tag || /^en(?:[-_]|$)/i.test(tag)) return undefined;
     const lang = tag.split(/[-_]/)[0];
     const name = new Intl.DisplayNames(['en'], { type: 'language' }).of(lang); // i18n-ok: the system prompt names the device language in English

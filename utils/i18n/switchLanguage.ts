@@ -2,20 +2,29 @@ import { reloadAppAsync } from 'expo';
 import { settingsStore } from '../../modules/maglev-engine/src/MaglevSettingsStore.ts';
 import type { AppLanguage } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 import { getBrowserPrefs } from '../prefs/browser.ts';
-import { mergeLanguage, phoneLanguage, resolveAppLanguage, uiLocale } from './locale.ts';
-import { nativeLanguage } from './nativeLanguage.ts';
+import { mergeLanguage, phoneLanguage, readLanguagePlaces, resolveAppLanguage, uiLocale } from './locale.ts';
+import { tellAndroid } from './nativeLanguage.ts';
 
 type Save = (choice: AppLanguage) => void;
 
 let holds = 0;
 
-/** Work that a reload would cut short, such as a restore, keeps the screens as they are until it lets go. */
+const saveSetting: Save = (appLanguage) => {
+  settingsStore.updateSettings((prev) => ({ appearance: { ...prev.appearance, appLanguage } }));
+};
+
+/**
+ * Work that a reload would cut short, such as a restore, keeps the screens as they are until it lets go. The last one
+ * to let go brings the language up to date, so a restored choice doesn't wait for the app to leave and come back.
+ */
 export function holdLanguageReload(): () => void {
   let held = true;
   holds += 1;
   return () => {
-    if (held) holds -= 1;
+    if (!held) return;
     held = false;
+    holds -= 1;
+    if (holds === 0) syncLanguage(saveSetting);
   };
 }
 
@@ -24,12 +33,11 @@ export function holdLanguageReload(): () => void {
  * settings are saved first and Android second, so a process that dies in between finishes the same way next time.
  */
 export function syncLanguage(save: Save): void {
-  const native = nativeLanguage();
-  const places = native?.appLanguage() ?? null;
+  const places = readLanguagePlaces();
   const saved = settingsStore.getSettings().appearance.appLanguage;
   const { choice, tell } = mergeLanguage(saved, places);
   if (choice !== saved) save(choice);
-  if (tell) native?.setAppLanguage(choice);
+  if (tell) tellAndroid(choice);
   const wanted = resolveAppLanguage(choice, places?.phone ?? phoneLanguage());
   // Private tabs, and the regular tabs put aside for them, live only in memory. They outrank the language.
   if (wanted === uiLocale() || holds > 0 || getBrowserPrefs().privateBrowsing) return;

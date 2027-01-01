@@ -13,12 +13,30 @@ interface NativeLanguage {
 }
 
 /** The engine module directly: copy files load before the engine entry point. Null on web and in Node. */
-export function nativeLanguage(): NativeLanguage | null {
+function nativeLanguage(): NativeLanguage | null {
   try {
     if (typeof require !== 'function') return null;
     const module = require('expo').requireOptionalNativeModule('MaglevEngine');
     return typeof module?.appLanguage === 'function' ? module : null;
   } catch {
     return null;
+  }
+}
+
+/** Null when Android can't say. The first text of every screen waits for this answer, so it never throws. */
+export function languagePlaces(): NativeLanguagePlaces | null {
+  try {
+    return nativeLanguage()?.appLanguage() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** A choice Android didn't take stays unagreed, so the next start tells it again. */
+export function tellAndroid(choice: string): void {
+  try {
+    nativeLanguage()?.setAppLanguage(choice);
+  } catch {
+    // The app's own setting is saved already.
   }
 }
