@@ -15,10 +15,13 @@ import com.google.common.primitives.ImmutableLongArray.of
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import kotlin.math.abs
+import kotlin.math.roundToLong
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -342,21 +345,205 @@ class StreamMuxerTest {
     }
 }
 /**
- * Picture and sound of a stream keep the clock they share. The streams are made here, sample by sample, and read by the
- * extractors a join reads with.
+ * Picture and sound of a stream stay together, whatever its clock does where adverts are spliced in. The streams are made here,
+ * sample by sample, and read by the extractors a join reads with.
  */
 class StreamClockTest {
+    // ---- streams made of times alone -------------------------------------------------------------------------
+
     private val second = 1_000_000L
+    private val frame = second / 25
     private val sound = 1024 * second / 48_000
     private val turn = (1L shl 33) * 100 / 9
 
-    @Test fun onlyOneTrackPastTheTurnOfTheClock() {
+    /** Pictures from [from] to [to] seconds, stored as encoders do: one ahead, then the two shown before it. */
+    private fun pictures(from: Double, to: Double, step: Long = frame): List<Long> {
+        val n = ((to - from) * second / step).roundToLong().toInt()
+        val order = ArrayList<Int>().apply {
+            add(0)
+            var i = 1
+            while (i < n) {
+                val last = minOf(i + 2, n - 1)
+                add(last)
+                for (b in i until last) add(b)
+                i = last + 1
+            }
+        }
+        return order.map { (from * second).toLong() + it * step }
+    }
+
+    private fun sounds(from: Double, to: Double): List<Long> =
+        List(((to - from) * second / sound).toInt()) { (from * second).toLong() + it * sound }
+
+    private class Joined(val clock: StreamClock, val pictures: List<Long>, val sounds: List<Long>) {
+        /** The longest time nothing is shown or nothing is heard. */
+        val longestPicture = pictures.sorted().zipWithNext { a, b -> b - a }.max()
+        val longestSound = sounds.zipWithNext { a, b -> b - a }.maxOrNull() ?: 0L
+    }
+
+    /** What writeJoin does with the times of the samples. Every picture must get a time of its own, and sound runs forward. */
+    private fun join(pictures: List<Long>, sounds: List<Long>, key: (Int) -> Boolean = { it == 0 }): Joined {
         val clock = StreamClock()
-        assertEquals(StreamMuxer.Source.VIDEO, clock.next(turn - second / 10, 0))
-        assertEquals(0L, clock.place(StreamMuxer.Source.VIDEO, turn - second / 10))
-        assertEquals(second / 10, clock.place(StreamMuxer.Source.AUDIO, 0))
+        val shown = ArrayList<Long>()
+        val heard = ArrayList<Long>()
+        var p = 0
+        var s = 0
+        while (true) {
+            val source = clock.next(pictures.getOrNull(p), sounds.getOrNull(s), p < pictures.size && key(p))
+            if (source == StreamMuxer.Source.NONE) break
+            val video = source == StreamMuxer.Source.VIDEO
+            val t = if (video) pictures[p++] else sounds[s++]
+            val at = clock.place(source, t)
+            if (clock.leads(source, t) || (!video && StreamMuxer.playedAlready(heard.lastOrNull() ?: Long.MIN_VALUE, at))) continue
+            (if (video) shown else heard).add(at)
+            clock.wrote(source, t)
+        }
+        assertEquals("two pictures at one time", shown.size, shown.toSet().size)
+        assertTrue("sound goes back", heard.zipWithNext().all { (a, b) -> b > a })
+        return Joined(clock, shown, heard)
+    }
+
+    private fun refused(pictures: List<Long>, sounds: List<Long>) {
+        val e = assertThrows(StreamMuxer.MuxException::class.java) { join(pictures, sounds) }
+        assertEquals(StreamMuxer.CANT_JOIN, e.message)
+    }
+
+    private fun assertNear(what: String, expected: Double, us: Long) =
+        assertTrue("$what: $us µs, not $expected s", abs(us - expected * second) < 0.1 * second)
+
+    @Test fun aStreamWithoutABreakKeepsItsTimes() {
+        val j = join(pictures(10.0, 16.0), sounds(10.5, 16.0))
+        assertEquals(0, j.clock.breaks)
+        assertEquals(pictures(0.0, 6.0), j.pictures)
+        assertEquals("sound that starts late stays late", second / 2, j.sounds.first())
+    }
+
+    @Test fun aClockThatJumpsGoesOnWhereTheRunBeforeItEnded() {
+        for ((name, second) in listOf("starts over" to 0.0, "jumps ahead" to 300.0, "jumps back" to 2.0, "goes back a day" to 90_000.0)) {
+            val first = if (name == "jumps back") 100.0 else if (name == "goes back a day") 95_000.0 else 0.0
+            val j = join(pictures(first, first + 6) + pictures(second, second + 6), sounds(first, first + 6) + sounds(second, second + 6))
+            assertEquals(name, 1, j.clock.breaks)
+            assertEquals(name, 300, j.pictures.size)
+            assertNear("$name, the end", 12.0, j.pictures.max())
+            assertTrue("$name: the picture stands still", j.longestPicture < 2 * frame + sound)
+            assertTrue("$name: silence", j.longestSound < 3 * sound)
+        }
+    }
+
+    @Test fun anAdvertShorterThanASecondIsARunOfItsOwn() {
+        // In front of the show, and in the middle of it.
+        val before = join(pictures(0.0, 0.8) + pictures(0.0, 6.0), sounds(0.0, 0.8) + sounds(0.0, 6.0))
+        assertEquals(1, before.clock.breaks)
+        assertNear("the end", 6.8, before.pictures.max())
+        val between = join(
+            pictures(5.0, 9.0) + pictures(0.0, 0.8) + pictures(9.0, 13.0), sounds(5.0, 9.0) + sounds(0.0, 0.8) + sounds(9.0, 13.0),
+        )
+        assertEquals(2, between.clock.breaks)
+        assertNear("the end", 8.8, between.pictures.max())
+        assertTrue(between.longestPicture < 2 * frame + sound)
+    }
+
+    @Test fun bothTracksGetTheSameMove() {
+        // The tracks are cut at slightly different times, and in the second run the sound starts half a second late.
+        val j = join(pictures(10.0, 14.0) + pictures(0.0, 4.0), sounds(10.0, 14.3) + sounds(0.5, 4.0))
+        val secondPicture = j.pictures[100]
+        val secondSound = j.sounds[sounds(10.0, 14.3).size]
+        assertEquals(second / 2, secondSound - secondPicture)
+        assertNear("no picture over the end of the sound", 14.3 - 10.0, secondPicture)
+    }
+
+    @Test fun severalBreaksAndATurnOfTheClock() {
+        val day = turn / second.toDouble()
+        val runs = listOf(100.0 to 4.0, 0.0 to 3.0, 50.0 to 0.8, day - 2 to 4.0, 1000.0 to 3.0, 0.2 to 0.8, 5.0 to 4.0)
+        // Each file counts the turns by itself, so the sound can be a whole turn away from the picture.
+        val j = join(runs.flatMap { (at, long) -> pictures(at, at + long) }, runs.flatMap { (at, long) -> sounds(at, at + long) }.map { it + turn })
+        assertEquals(6, j.clock.breaks)
+        assertNear("the end", runs.sumOf { it.second }, j.pictures.max())
+        assertTrue(j.longestPicture < 2 * frame + sound)
+    }
+
+    @Test fun onlyOneTrackPastTheTurnOfTheClock() {
+        val edge = turn / second.toDouble()
+        val j = join(pictures(edge - 0.1, edge + 6), sounds(0.0, 6.0))
+        assertNear("the sound", 0.1, j.sounds.first())
+        assertEquals(0L, j.pictures.first())
         assertTrue(StreamClock.related(turn - second, second))
         assertFalse("two clocks that have nothing to do with each other", StreamClock.related(0, 500 * second))
+    }
+
+    @Test fun aBreakInOneTrackAloneIsRefused() {
+        val whole = 12.0
+        refused(pictures(0.0, 6.0) + pictures(0.0, 6.0), sounds(0.0, whole))
+        refused(pictures(0.0, 6.0) + pictures(300.0, 306.0), sounds(0.0, whole))
+        refused(pictures(0.0, whole), sounds(0.0, 6.0) + sounds(0.0, 6.0))
+        refused(pictures(0.0, whole), sounds(0.0, 6.0) + sounds(300.0, 306.0))
+        // An advert that brings no sound: the sound would play over it, too early from there on.
+        refused(pictures(10.0, 14.0) + pictures(0.0, 3.0) + pictures(14.0, 18.0), sounds(10.0, 14.0) + sounds(14.0, 18.0))
+    }
+
+    @Test fun aPauseInOneTrackIsNoBreak() {
+        val silence = join(pictures(0.0, 40.0), sounds(0.0, 5.0) + sounds(35.0, 40.0))
+        assertEquals(0, silence.clock.breaks)
+        assertNear("the sound is back", 35.0, silence.sounds[sounds(0.0, 5.0).size])
+        val slides = join(pictures(0.0, 60.0, 15 * second), sounds(0.0, 60.0))
+        assertEquals(0, slides.clock.breaks)
+        assertEquals(15 * second, slides.longestPicture)
+        // Slides five seconds apart while the sound is quiet: nothing happens for seconds on end, and that is how it should be.
+        val quiet = join(pictures(0.0, 60.0, 5 * second), sounds(0.0, 11.0) + sounds(41.0, 60.0))
+        assertEquals(0, quiet.clock.breaks)
+        assertNear("the last slide", 55.0, quiet.pictures.max())
+    }
+
+    @Test fun soundThatEndsBeforeABreakLeavesTheOtherRunsAlone() {
+        val j = join(pictures(0.0, 20.0) + pictures(0.0, 6.0), sounds(0.0, 12.0) + sounds(0.0, 6.0))
+        assertNear("the second run", 20.0, j.pictures[500])
+        assertNear("its sound", 20.0, j.sounds[sounds(0.0, 12.0).size])
+        // And for good: the last run is an advert without sound.
+        assertNear("the end", 26.0, join(pictures(0.0, 20.0) + pictures(0.0, 6.0), sounds(0.0, 12.0)).pictures.max())
+    }
+
+    @Test fun aPictureFromBeforeTheCutIsLeftOut() {
+        // The second run starts with a key frame at 50 and two pictures shown before it, made from what was cut away.
+        val cut = listOf(50 * second, 50 * second - 2 * frame, 50 * second - frame) + pictures(50.04, 54.0)
+        val j = join(pictures(0.0, 4.0) + cut, sounds(0.0, 4.0) + sounds(50.0, 54.0))
+        assertEquals(100 + cut.size - 2, j.pictures.size)
+    }
+
+    @Test fun aStreamWithoutSound() {
+        val j = join(pictures(0.0, 6.0) + pictures(300.0, 306.0), emptyList())
+        assertNear("the end", 12.0, j.pictures.max())
+        val short = join(pictures(0.0, 0.8) + pictures(0.0, 6.0), emptyList(), key = { it == 0 || it == 20 })
+        assertNear("the end", 6.8, short.pictures.max())
+        // One picture says nothing about how far apart they are, so it is not guessed.
+        refused(pictures(0.0, 45.0, 15 * second), emptyList())
+    }
+
+    @Test fun overlappingSoundIsPlayedOnce() {
+        val j = join(pictures(0.0, 8.0), sounds(0.0, 4.5) + sounds(4.0, 8.0))
+        assertEquals(0, j.clock.breaks)
+        assertNear("the end", 8.0, j.sounds.last())
+        assertTrue(j.longestSound < 2 * sound)
+    }
+
+    @Test fun aTrackThatWasNotReadToItsEndIsCutOffWithAndWithoutABreak() {
+        val video = StreamMuxer.Source.VIDEO
+        val audio = StreamMuxer.Source.AUDIO
+        // Media3 gives the time from the first to the last clock in the file, a whole turn more when that is negative.
+        val whole = join(pictures(300.0, 360.0) + pictures(10.0, 70.0), sounds(300.0, 360.0) + sounds(10.0, 70.0)).clock
+        val length = (70 - 300) * second + turn
+        for (source in listOf(video, audio)) for (oneFile in listOf(true, false)) {
+            assertFalse(whole.endsTooEarly(source, length, oneFile))
+            assertFalse(whole.endsTooEarly(source, null, oneFile))
+            assertTrue(whole.endsTooEarly(source, length + 30 * second, oneFile))
+        }
+        // The sound of one file stops in the first run. In a file of its own it may simply be that long.
+        val half = join(pictures(0.0, 60.0) + pictures(0.0, 60.0), sounds(0.0, 60.0)).clock
+        assertTrue(half.endsTooEarly(audio, 60 * second, oneFile = true))
+        assertFalse(half.endsTooEarly(audio, 60 * second, oneFile = false))
+        assertFalse(half.endsTooEarly(video, 60 * second, oneFile = true))
+        val plain = join(pictures(1000.0, 1030.0), sounds(1000.0, 1030.0)).clock
+        assertFalse(plain.endsTooEarly(video, 30 * second, oneFile = false))
+        assertTrue(plain.endsTooEarly(video, 60 * second, oneFile = false))
     }
 
     // ---- MPEG-TS and tagged AAC, read by Media3 ----------------------------------------------------------------
@@ -453,19 +640,26 @@ class StreamClockTest {
     @Test fun pictureAndSoundInFilesOfTheirOwnKeepTheClockTheyShare() {
         val pictures = List(30) { 900_000L + it * 3600 }
         val sounds = List(40) { 945_000L + it * 1920 }
-        val p = read(StreamMuxer.clockedTs(), ts(0x1B, pictures) { picture }).distinct()
-        val s = read(StreamMuxer.clockedTs(), ts(0x0F, sounds) { adts() })
+        val p = read(StreamMuxer.clockedTs(SoundSetup()), ts(0x1B, pictures) { picture }).distinct()
+        val s = read(StreamMuxer.clockedTs(SoundSetup()), ts(0x0F, sounds) { adts() })
         assertEquals(pictures.map(::us), p)
         assertEquals(sounds.map(::us), s)
-        val clock = StreamClock().apply { next(p.first(), s.first()) }
-        assertEquals("half a second late, as it was sent", second / 2, clock.place(StreamMuxer.Source.AUDIO, s.first()))
+        assertEquals("half a second late, as it was sent", second / 2, join(p, s).sounds.first())
     }
 
     @Test fun aTurnOfTheClockInsideAFileIsNoBreak() {
         val last = (1L shl 33) - 1920 * 10
-        val s = read(StreamMuxer.clockedTs(), ts(0x0F, List(40) { last + it * 1920 }) { adts() })
+        val s = read(StreamMuxer.clockedTs(SoundSetup()), ts(0x0F, List(40) { last + it * 1920 }) { adts() })
         assertEquals(40, s.size)
         assertTrue(s.zipWithNext().all { (a, b) -> abs(b - a - sound) <= 1 })
+    }
+
+    @Test fun soundThatChangesItsSettingsIsNoticed() {
+        val times = List(20) { it * 1920L }
+        fun changed(sample: (Int) -> ByteArray) = SoundSetup().also { read(StreamMuxer.clockedTs(it), ts(0x0F, times, sample)) }.changed
+        assertFalse(changed { adts() })
+        assertTrue("another rate", changed { adts(rate = if (it < 10) 3 else 4) })
+        assertTrue("another number of channels", changed { adts(channels = if (it < 10) 2 else 1) })
     }
 
     private fun tag(ticks: Long, owner: String = "com.apple.streaming.transportStreamTimestamp"): ByteArray {
@@ -478,29 +672,43 @@ class StreamClockTest {
 
     @Test fun taggedSoundTakesItsTimeFromTheTags() {
         val edge = (1L shl 33) - 1920 * 5
-        val s = read(StampedAac(), tag(edge) + frames(10) + tag((edge + 19200) and 0x1FFFFFFFFL) + frames(10) + tag(900_000) + frames(10))
+        val setup = SoundSetup()
+        val s = read(StampedAac(setup), tag(edge) + frames(10) + tag((edge + 19200) and 0x1FFFFFFFFL) + frames(10) + tag(900_000) + frames(10))
         val start = us(edge)
         assertEquals(30, s.size)
         for (i in 0 until 20) assertTrue("frame $i", abs(s[i] - start - i * sound) <= 20)
         assertTrue("the clock starts over", abs(Math.floorMod(s[20], turn) - 10 * second) <= 2)
+        assertFalse(setup.changed)
     }
 
     @Test fun taggedSoundWithRubbishBetweenLosesNothing() {
         val rubbish = byteArrayOf(0, 0xFF.toByte(), 0xF1.toByte(), 'x'.code.toByte()) + "<html>ID".toByteArray()
-        val s = read(StampedAac(), tag(0) + frames(10) + rubbish + tag(19200) + frames(10))
+        val s = read(StampedAac(SoundSetup()), tag(0) + frames(10) + rubbish + tag(19200) + frames(10))
         assertEquals(20, s.size)
         // The file was cut off inside its last frame, or inside a tag.
-        assertEquals(9, read(StampedAac(), (tag(0) + frames(10)).let { it.copyOf(it.size - 3) }).size)
-        assertEquals(10, read(StampedAac(), tag(0) + frames(10) + tag(19200).copyOf(30)).size)
+        assertEquals(9, read(StampedAac(SoundSetup()), (tag(0) + frames(10)).let { it.copyOf(it.size - 3) }).size)
+        assertEquals(10, read(StampedAac(SoundSetup()), tag(0) + frames(10) + tag(19200).copyOf(30)).size)
         assertTrue(s.zipWithNext().all { (a, b) -> abs(b - a - sound) <= 20 })
+        val setup = SoundSetup()
+        read(StampedAac(setup), tag(0) + frames(10) + tag(0) + frames(10, rate = 4))
+        assertTrue(setup.changed)
     }
 
     @Test fun soundWithoutTheClockIsLeftToMedia3() {
-        fun sniffs(bytes: ByteArray) = StampedAac().sniff(from(bytes))
+        fun sniffs(bytes: ByteArray) = StampedAac(SoundSetup()).sniff(from(bytes))
         assertTrue(sniffs(tag(5) + frames(5)))
         assertFalse(sniffs(frames(5)))
         assertFalse(sniffs(tag(5, owner = "com.example.other") + frames(5)))
         assertNull(StampedAac.stampOf(tag(5, owner = "com.example.other")))
         assertEquals("33 bits", 5L, StampedAac.stampOf(tag((1L shl 40) + 5)))
+    }
+
+    @Test fun picturesOfAnotherSizeAreNoticed() {
+        val small = StreamMuxer.pictureSetup("video/avc", ByteBuffer.wrap(picture))
+        assertEquals(listOf<Number>(1280, 720), small!!.take(2))
+        assertEquals("the setup alone", small, StreamMuxer.pictureSetup("video/avc", ByteBuffer.wrap(sps)))
+        assertNull("a picture that brings no setup", StreamMuxer.pictureSetup("video/avc", ByteBuffer.wrap(byteArrayOf(0, 0, 1, 0x41, 1, 2) + sps)))
+        val other = byteArrayOf(0, 0, 0, 1, 0x67, 0x42, 0xC0.toByte(), 0x0A, 0xDA.toByte(), 0x0A, 0x0D, 0xA1.toByte(), 0, 0, 3, 0, 1, 0, 0, 3, 0, 0x32, 0x0F, 0x12, 0x26, 0xA0.toByte())
+        assertNotEquals(small, StreamMuxer.pictureSetup("video/avc", ByteBuffer.wrap(other)))
     }
 }
