@@ -975,6 +975,8 @@ object StreamSniff {
     const val MAX_MESSAGE_CHARS = 8 * 1024
     /** Qualities, sounds and subtitles taken from one main playlist at most. */
     const val MAX_NAMES = 64
+    /** Playlists one frame reads for what they name, at most. Its own browser cache mostly has them. */
+    const val MAX_NAME_READS = 32
 
     /** The script for the isolated world. */
     val SCRIPT = script(WORLD_OBJECT)
@@ -1216,6 +1218,15 @@ object StreamSniff {
     var HAS_TYPE = typeof PerformanceResourceTiming === 'function' && 'contentType' in PerformanceResourceTiming.prototype;
     var NOT_LIST = /\.(?:m3u8|mpd|js|mjs|css|json|html?|wasm|woff2?|ttf|otf|ico|mp4|m4s|m4a|ts|aac|mp3|vtt|srt|ttml|dfxp)$/i;
     function send(o){ try { post.call(h, stringify.call(J, o)); } catch (e) {} }
+    // When this document began, and its address. The app saw its first requests before it heard of the page, and tells
+    // them by this. An address that is too long or would need escaping is left out.
+    var clock = Date.now, began = clock();
+    function arrive(){
+      var word = { ready: true }, at = window === window.top ? String(window.location.href).split('#')[0] : '';
+      if (window === window.top) word.began = began;
+      if (/^[!#-\[\]-~]{1,2048}$/.test(at)) word.at = at;
+      send(word);
+    }
     var owner = '', observer = null, detached = false, first = true, earlyBlob = false;
     function report(u, t, generation, timingOnly){
       if (!generation || generation !== owner) return;
@@ -1251,7 +1262,7 @@ object StreamSniff {
     // Media a page plays from an element the scan cannot reach (never added to the page, or inside a web component).
     // Which playlists belong together is written in the main one only: the order a page asks for them in proves nothing.
     // Reads for that have eight places of their own, or a live player's many playlists would use up those of `reserved`.
-    var lists = [], listed = {}, total = 0, named = {}, reading = false, nameReads = 0;
+    var lists = [], listed = {}, total = 0, named = {}, reading = false, nameReads = 0, mains = 0;
     var NOT_FILE = /\.(?:ts|m3u8|mpd|jpe?g|png|gif|webp|avif|svg)$/i;
     var MEDIA = /\.(?:mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav)$/i;
     var played = {}, loads = 0, files = 0, docs = 0;
@@ -1446,11 +1457,12 @@ object StreamSniff {
     }
     /**
      * Reads the playlists in the order the page asked for them, one at a time: the main one mostly comes first, and
-     * then what it names needs no request. A playlist with no other beside it has nothing to be told apart from.
+     * then what it names needs no request. A playlist with no other beside it has nothing to be told apart from. Eight
+     * are read, and two more for each that turned out to be a main one: a feed needs one or two for every video.
      */
     function read(){
       if (!inspect || reading || total < 2 || typeof AbortController !== 'function' || typeof fetch !== 'function' || typeof TextDecoder !== 'function') return;
-      while (lists.length && nameReads < 8 && probes < $MAX_PROBES) {
+      while (lists.length && nameReads < Math.min($MAX_NAME_READS, 8 + 2 * mains) && probes < $MAX_PROBES) {
         var u = lists.shift();
         if (named[plain(u)]) continue;
         seen[u] = 1;
@@ -1517,6 +1529,7 @@ object StreamSniff {
         }
       });
       // The app refuses a message over MAX_MESSAGE_CHARS, and one address alone can take a quarter of that.
+      if (found.length) mains++;
       var part = [], base = stringify.call(J, u).length + 100, size = base;
       found.forEach(function(url){
         named[plain(url)] = true;
@@ -1925,7 +1938,7 @@ object StreamSniff {
       lists = [];
       listed = {};
       named = {};
-      total = nameReads = 0;
+      total = nameReads = mains = 0;
       reading = false;
       blobSent = false;
       earlyBlob = false;
@@ -2018,9 +2031,10 @@ object StreamSniff {
     window.addEventListener('pageshow', function(event){
       if (!event.isTrusted || !event.persisted || !detached) return;
       detached = false;
-      send({ ready: true });
+      began = clock();
+      arrive();
     }, true);
-    send({ ready: true });
+    arrive();
     function notifyBlob(){
       blobSent = true;
       send({ t: 'b', n: owner });
@@ -2114,6 +2128,16 @@ object StreamSniff {
   } catch (e) {}
 })();
 """
+
+    private val READY = Regex("""\{"ready":true(?:,"began":(\d{1,15})(?:,"at":"([^"\\]{1,2048})")?)?\}""")
+
+    /** A frame's first message. [began]: when its document began, or 0 when it doesn't say. [address]: where it is, if told. */
+    data class Ready(val began: Long, val address: String? = null)
+
+    /** Null for any other message. */
+    fun ready(data: String?): Ready? = data?.let(READY::matchEntire)?.let {
+        Ready(it.groupValues[1].toLongOrNull() ?: 0L, it.groupValues[2].ifEmpty { null })
+    }
 
     /** Validates one message. Null when it is too big, not JSON or holds nothing usable. */
     fun parse(data: String?, documentId: String): SniffMessage? {

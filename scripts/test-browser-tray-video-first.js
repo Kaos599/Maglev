@@ -152,6 +152,11 @@ async function filesListRules() {
     const plan = l.lookupsLeft(list, () => false, new Set(), base);
     check('largest: no images, at most 60 a page', plan.length === 60 && plan.every((i) => i.kind !== 'image'));
     check('the cap counts what was already asked', l.lookupsLeft(list, () => false, new Set(many(58).map((i) => i.id + '-gone')), base).length === 2);
+    const streams = Array.from({ length: 40 }, (_, i) => mk('s' + i, { stream: 'hls', url: 'https://' + (i < 30 ? 'a' : 'b') + '.test/' + i + '.m3u8' }));
+    const first = l.lookupsLeft(streams, () => false, new Set(), base).map((i) => i.id);
+    check('streams: eight a server in the background', first.length === 16 && first[7] === 's7' && first[8] === 's30');
+    check('the ones asked before count', l.lookupsLeft(streams, (i) => first.includes(i.id), new Set(first), base).length === 0);
+    check('a size limit asks for every stream', l.lookupsLeft(streams, () => false, new Set(), { ...base, sizeLimited: true }).length === 40);
     check('video before archives', l.lookupPlan([mk('z', { kind: 'other', ext: 'zip' }), mk('v')], base).map((i) => i.id).join() === 'v,z');
     check('mobile data or another sort: nothing in the background', l.lookupPlan(list, { ...base, metered: true }).length === 0 && l.lookupPlan(list, { ...base, sort: 'name' }).length === 0);
     const asked = new Set(['v0', 'v1']);
