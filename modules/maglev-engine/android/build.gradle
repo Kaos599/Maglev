@@ -11,6 +11,19 @@ def safeExtGet(prop, fallback) {
     rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
 }
 
+// Use only the staged resources. The Weblate files in src/main/res can include drafts.
+// https://developer.android.com/build/build-variants#sourcesets
+def stagedRes = file('build/generated/maglevRes')
+def prepareLanguages = tasks.register('prepareMaglevLanguages', Exec) {
+    inputs.dir file('src/main/res')
+    inputs.dir file('../../../reviewed/android')
+    inputs.files file('../../../reviewed/languages.json'), file('../../../scripts/prepare-language-resources.js'), file('../../../plugins/withPrBuild.js')
+    inputs.property 'appVariant', providers.environmentVariable('MAGLEV_APP_VARIANT').orElse('')
+    outputs.dir stagedRes
+    commandLine 'node', file('../../../scripts/prepare-language-resources.js')
+}
+tasks.named('preBuild').configure { dependsOn prepareLanguages }
+
 android {
     namespace "com.maglev.engine"
     compileSdkVersion safeExtGet("compileSdkVersion", 37)
@@ -34,6 +47,7 @@ android {
 
     sourceSets {
         main {
+            res.srcDirs = [stagedRes]
             jniLibs.srcDirs = ['src/main/jniLibs']
         }
     }

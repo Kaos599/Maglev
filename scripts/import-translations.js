@@ -1,84 +1,176 @@
 #!/usr/bin/env node
-// node scripts/import-translations.js <folder> <English commit the texts were made from> [language...]
-//
-// Reads <language>.json (flat message IDs) and <language>-strings.xml from the folder and writes locales/<language>.json
-// and the Android strings.xml. A message whose English has changed since that commit is left out, so the app shows
-// English for it. It writes the same files again from the same input.
-process.removeAllListeners('warning');
+// node scripts/import-translations.js --sync es | --check-live es | --check
+// Weblate's editable files never carry reliable review state. Only the hosted
+// units endpoint supplies approvals, bound to the exact English and draft pair.
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { XML } = require('expo/config-plugins');
-const { reviewChanges } = require('./catalog-changes.js');
+const { flattenCatalog } = require('../utils/i18n/catalogs.ts');
+const { sourceMessages, readJson, androidMessages, checkTargets, TARGET_FORMS } = require('./check-translation-batch');
 
-const root = path.join(__dirname, '..');
+const ROOT = path.join(__dirname, '..');
 const RES = 'modules/maglev-engine/android/src/main/res';
-const ENGLISH_XML = RES + '/values/strings.xml';
-/** Language to Android resource folder. */
 const FOLDERS = { es: 'values-es', ko: 'values-ko', 'zh-Hans': 'values-b+zh+Hans', 'zh-Hant': 'values-b+zh+Hant', ja: 'values-ja' };
+const COMPONENTS = { ui: 'app-ui', android: 'android' };
+const json = (value) => JSON.stringify(value, null, 2) + '\n';
 
-/** Message IDs with dots, back to the nested catalog. */
-function nest(flat) {
-  const tree = {};
-  for (const [id, text] of Object.entries(flat)) {
-    const names = id.split('.');
-    const last = names.pop();
-    let node = tree;
-    for (const name of names) node = node[name] ??= {};
-    node[last] = text;
+function digest(locale, kind, key, source, target) {
+  return createHash('sha256').update(JSON.stringify([locale, kind, key, source, target])).digest('hex');
+}
+
+// https://docs.weblate.org/en/latest/api.html#units
+// Fetch the entire approved set on every sync, so revocations cannot linger.
+async function approvedRows(locale, request = fetch) {
+  if (!Object.hasOwn(FOLDERS, locale)) throw new Error('Unknown language ' + locale);
+  const language = locale.replace('-', '_');
+  const records = { ui: Object.create(null), android: Object.create(null) };
+  const ids = new Set();
+  for (const [kind, component] of Object.entries(COMPONENTS)) {
+    const translation = 'https://hosted.weblate.org/api/translations/maglev/' + component + '/' + language + '/';
+    const endpoint = translation + 'units/';
+    const pages = new Set();
+    const keys = new Set();
+    let total;
+    let url = endpoint + '?q=state%3Aapproved&page_size=200';
+    do {
+      if (typeof url !== 'string' || !url.startsWith(endpoint + '?') || pages.has(url) ||
+          new URL(url).searchParams.get('q') !== 'state:approved') throw new Error('Invalid Weblate page');
+      pages.add(url);
+      const result = await request(url, { redirect: 'error', signal: AbortSignal.timeout(30000) });
+      if (!result.ok) throw new Error('Weblate ' + component + ' ' + locale + ' HTTP ' + result.status);
+      const { results, next, count } = await result.json();
+      if (count !== undefined) {
+        if (!Number.isSafeInteger(count) || count < 0 || total !== undefined && total !== count) {
+          throw new Error('Inconsistent Weblate count');
+        }
+        total = count;
+      }
+      if (!Array.isArray(results) || (next !== null && !next)) throw new Error('Incomplete Weblate page');
+      for (const row of results) {
+        const { id, source, target, context } = row;
+        if (row.translation !== translation || row.language_code !== language) throw new Error('Wrong Weblate component or language');
+        if (!Number.isSafeInteger(id) || id < 1 || typeof context !== 'string' || !context) throw new Error('Invalid Weblate unit');
+        if (!Number.isInteger(row.state) || !['approved', 'translated', 'fuzzy', 'has_failing_check'].every(
+          (field) => typeof row[field] === 'boolean')) throw new Error('Missing Weblate unit state');
+        if (keys.has(context) || ids.has(id)) throw new Error('Duplicate Weblate unit ' + context);
+        ids.add(id);
+        keys.add(context);
+        if (row.state !== 30 || row.approved !== true || row.translated !== true ||
+            row.pending || row.fuzzy !== false || row.has_failing_check !== false) continue;
+        if (![source, target].every((forms) => Array.isArray(forms) && forms.length &&
+            forms.every((form) => typeof form === 'string' && form.trim()))) continue;
+        records[kind][context] = { id, digest: digest(locale, kind, context, source, target) };
+      }
+      url = next;
+    } while (url !== null);
+    if (total !== undefined && keys.size !== total) throw new Error('Incomplete Weblate result set');
+    records[kind] = Object.fromEntries(Object.keys(records[kind]).sort().map((key) => [key, records[kind][key]]));
   }
-  return tree;
+  return records;
 }
 
-/** Each string and plural element of an Android file as written, by kind and name. */
-function elements(xml) {
-  const found = new Map();
-  for (const m of xml.matchAll(/<(string|plurals) name="([^"]+)"[^>]*>[^]*?<[/]\1>/g)) found.set(m[1] + '.' + m[2], m[0]);
-  return found;
+function put(tree, key, text) {
+  const names = key.split('.');
+  const last = names.pop();
+  let node = tree;
+  for (const name of names) node = node[name] ??= Object.create(null);
+  node[last] = text;
 }
 
-/** The arguments of a text in a fixed order, such as "%1$d,%2$s". */
-const args = (text) => [...new Set(text.match(/%[0-9]+[$][^a-zA-Z%]*[a-zA-Z]/g) ?? [])].sort().join(',');
-
-function currentAndroid(before, now, target) {
-  const kept = [];
-  for (const [id, english] of elements(now)) {
-    const text = elements(target).get(id);
-    if (!text || elements(before).get(id) !== english) continue;
-    if (args(text) !== args(english)) throw new Error('Check the arguments of ' + id);
-    kept.push('    ' + text);
-  }
-  return '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n' + kept.join('\n') + '\n</resources>\n';
+function resource(id, text) {
+  const escape = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const [tag, name] = id.split('.');
+  const content = tag === 'string' ? escape(text) : '\n' + Object.entries(text).map(([form, s]) =>
+    '        <item quantity="' + form + '">' + escape(s) + '</item>\n').join('') + '    ';
+  return '    <' + tag + ' name="' + name + '">' + content + '</' + tag + '>\n';
 }
 
-async function main() {
-  const [folder, commit, ...only] = process.argv.slice(2);
-  if (!folder || !commit) throw new Error('Pass the folder with the texts and the English commit they were made from.');
-  const old = (file) => execFileSync('git', ['show', commit + ':' + file], { cwd: root, encoding: 'utf8', maxBuffer: 1e8 });
-  const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
-  const englishBefore = JSON.parse(old('locales/en.json'));
-  const english = JSON.parse(read('locales/en.json'));
-  const xmlBefore = old(ENGLISH_XML);
-  const xml = read(ENGLISH_XML);
-  for (const language of only.length ? only : Object.keys(FOLDERS)) {
-    if (!Object.hasOwn(FOLDERS, language)) throw new Error('Unknown language ' + language);
-    const json = path.join(folder, language + '.json');
-    const strings = path.join(folder, language + '-strings.xml');
-    if (!fs.existsSync(json) || !fs.existsSync(strings)) {
-      console.log(language + ': no texts yet, skipped');
-      continue;
+/** Derive both release catalogs together. No partially reviewed sensitive decision can enable a language. */
+function releaseFiles(locale, source, draft, records) {
+  const english = sourceMessages(source, 'current English');
+  const flat = flattenCatalog(readJson(draft.ui, 'draft UI'));
+  const native = androidMessages(draft.android, 'draft Android');
+  const matched = { ui: Object.create(null), android: Object.create(null) };
+  const tree = Object.create(null);
+  let xml = '<resources>\n';
+  for (const kind of Object.keys(COMPONENTS)) {
+    const android = kind === 'android';
+    for (const [id, source] of english[kind]) {
+      const key = android ? id.split('.')[1] : id;
+      if (!Object.hasOwn(records[kind], key)) continue;
+      const approval = records[kind][key];
+      const plural = typeof source !== 'string';
+      const forms = TARGET_FORMS[locale];
+      const target = android ? native.get(id) : plural
+        ? Object.fromEntries(forms.map((form) => [form, flat[id + '_' + form]])) : flat[id];
+      const before = plural ? [source.one, source.other] : [source];
+      const after = plural ? forms.map((form) => target?.[form]) : [target];
+      if (![...before, ...after].every((text) => typeof text === 'string')) continue;
+      const displayed = (values) => android ? values.map(XML.unescapeAndroidString) : values;
+      if (!Number.isSafeInteger(approval.id) || approval.id < 1 ||
+          approval.digest !== digest(locale, kind, key, displayed(before), displayed(after))) continue;
+      matched[kind][id] = { source, target };
+      if (android) xml += resource(id, target);
+      else if (plural) for (const form of forms) put(tree, id + '_' + form, target[form]);
+      else put(tree, id, target);
     }
-    const { reusable } = reviewChanges(englishBefore, english, nest(JSON.parse(fs.readFileSync(json, 'utf8'))));
-    const android = currentAndroid(xmlBefore, xml, fs.readFileSync(strings, 'utf8'));
-    await XML.parseXMLAsync(android);
-    fs.writeFileSync(path.join(root, 'locales', language + '.json'), JSON.stringify(nest(reusable), null, 2) + '\n');
-    fs.mkdirSync(path.join(root, RES, FOLDERS[language]), { recursive: true });
-    fs.writeFileSync(path.join(root, RES, FOLDERS[language], 'strings.xml'), android);
-    console.log(language + ': ' + Object.keys(reusable).length + ' app messages, ' + elements(android).size + ' Android messages');
   }
+  const complete = [...english.groups.values()].every((members) =>
+    members.every(({ kind, id }) => Object.hasOwn(matched[kind], id)));
+  const enabled = complete && Object.keys(matched.ui).length > 0;
+  if (!enabled) return { enabled, ui: '{}\n', android: '<resources/>\n' };
+  const ui = json(tree);
+  const android = xml + '</resources>\n';
+  checkTargets(english, matched, locale, ui, android);
+  return { enabled, ui, android };
 }
 
-main().catch((error) => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+function read(file) {
+  return fs.readFileSync(path.join(ROOT, file), 'utf8');
+}
+
+/** Verify tracked release files offline, or compare/replace one complete locale with current hosted approvals. */
+async function checkReviewed(mode = '--check', selected) {
+  const source = { ui: read('locales/en.json'), android: read(RES + '/values/strings.xml') };
+  const updates = new Map();
+  const languages = [];
+  const live = selected && await approvedRows(selected);
+  for (const [locale, folder] of Object.entries(FOLDERS)) {
+    const receipt = 'reviewed/approved/' + locale + '.json';
+    const exists = fs.existsSync(path.join(ROOT, receipt));
+    const records = selected === locale ? live : exists ? readJson(read(receipt), receipt) : { ui: {}, android: {} };
+    const content = Object.keys(records.ui).length || Object.keys(records.android).length ? json(records) : null;
+    if (exists || content) updates.set(receipt, content);
+    const draft = { ui: read('locales/' + locale + '.json'), android: read(RES + '/' + folder + '/strings.xml') };
+    const release = releaseFiles(locale, source, draft, records);
+    if (release.enabled) languages.push(locale);
+    updates.set('reviewed/locales/' + locale + '.json', release.ui);
+    updates.set('reviewed/android/' + folder + '/strings.xml', release.android);
+  }
+  updates.set('reviewed/languages.json', json(languages));
+  for (const [file, content] of updates) {
+    const absolute = path.join(ROOT, file);
+    if ((fs.existsSync(absolute) ? read(file) : null) === content) continue;
+    if (mode !== '--sync') throw new Error('Stale reviewed translations: ' + file);
+    if (content === null) fs.unlinkSync(absolute);
+    else {
+      fs.mkdirSync(path.dirname(absolute), { recursive: true });
+      fs.writeFileSync(absolute, content);
+    }
+  }
+  console.log('  ok   Reviewed languages: ' + (languages.join(', ') || 'English only'));
+}
+
+module.exports = { approvedRows, releaseFiles, checkReviewed };
+if (require.main === module) {
+  const [mode, selected, ...extra] = process.argv.slice(2);
+  if (extra.length || !(mode === '--check' && !selected ||
+      ['--sync', '--check-live'].includes(mode) && Object.hasOwn(FOLDERS, selected))) {
+    console.error('Usage: node scripts/import-translations.js --check | --sync <locale> | --check-live <locale>');
+    process.exitCode = 1;
+  } else checkReviewed(mode, selected).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

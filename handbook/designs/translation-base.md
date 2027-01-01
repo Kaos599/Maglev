@@ -2,9 +2,9 @@
 
 Tracking issue [#549](https://github.com/Kaos599/Maglev/issues/549). The English source covers registered UI copy, settings search, accessibility labels and Android resources. Regenerate [the UI catalog](../../locales/en.json) after editing copy. Edit the [Android source](../../modules/maglev-engine/android/src/main/res/values/strings.xml) directly. The original estimates and build units below record the migration plan.
 
-Settings → General → Language offers **Phone's language**, English, Spanish, Korean, Simplified Chinese, Traditional Chinese and Japanese. See [Switching languages](#switching-languages). Weblate is not needed to build, test or run the app.
+Settings → General → Language offers **Phone's language**, English and available reviewed languages. Maglev PR also lets testers select experimental drafts explicitly. See [Switching languages](#switching-languages). Weblate is not needed to build or run the app from checked-in files.
 
-Maglev never ships machine translation. Each language needs a native translator and a native reviewer before it ships.
+A native reviewer checks each message before it can appear in a release. See [Translation review](../translation-review.md) for the current requirements and commands.
 
 ## Contents
 
@@ -94,7 +94,8 @@ Doubts worth saying out loud: our layer is code we own, and the export script mu
 | `utils/i18n/units.ts` | Size, speed, percent and time-left templates (`'{{n}} MB'`). Imports only `utils/i18n/*`, so `constants/format.ts` can use it without reaching back into `constants/copy.ts` (which imports `format.ts`). |
 | `utils/i18n/defineCopy.ts` | `defineCopy(namespace, tree)`: walks a copy tree once at module load, gives every leaf its key, and returns the tree with each leaf taken from the active catalog (English when the key is missing). |
 | `locales/en.json` | Generated English catalog, i18next JSON v4, nested by namespace. Committed, because the platform reads it from the repo. |
-| `locales/<lang>.json` | Written by the translation platform through pull requests. None in phase 1. |
+| `locales/<lang>.json` | Weblate working translations for the app UI. |
+| `reviewed/languages.json` | Generated list of languages available alongside English in release builds. |
 | `scripts/export-catalog.js` | Builds `locales/en.json` from the copy files. `--check` fails when the committed file is stale. |
 
 ### What a copy file looks like after phase 1
@@ -157,7 +158,7 @@ The choice lives in the app's settings, which backups carry, and on Android 13 a
 
 A missing message falls back to English on its own in both catalogs. A missing Android plural also uses English grammar.
 
-The five catalogs add 1.4 MB of Hermes bytecode (580 kB compressed). Each sits in its own function behind a require that runs only for the chosen language, and Hermes maps the bundle instead of reading it whole, so a start in English evaluates none of them. Keeping them as JSON text to parse would add 2.6 MB. Run `node scripts/import-translations.js <folder> <English commit>` to bring in texts; a message whose English changed since that commit stays in English.
+Keep Weblate inputs separate from the reviewed UI and Android catalogs. The [import steps](../translation-review.md#sync-a-language) explain how a maintainer updates both components and checks the resulting files against Weblate.
 
 Inter, Space Mono and Silkscreen have no Chinese, Japanese or Korean letters. Android draws those with its own fallback font (Noto Sans CJK on most phones) in every font style, so Retro and Mono headings keep their look only for Latin letters and digits. Locale-specific Chinese and Japanese shapes need the text's language, which React Native takes from the phone, so a shared character may have the phone's regional shape.
 
@@ -309,7 +310,7 @@ Free only. The project is GPL-3.0 and public, which every free plan below needs.
 | Transifex open source | Appears active (OSI licence, no revenue). Owned by XTM since 2025. | Not verified | Not verified | Not verified |
 | Tolgee Cloud | Free business plan for open source on request; self-hosting is free. | Not verified | Not verified | Not verified |
 
-**Recommendation: Hosted Weblate (Libre).** It reads both our formats from the repo, opens pull requests with translations, has a real reviewer approval step, and nothing about its free plan ties us to machine translation. Setting it up is phase 2 (it needs the owner's account and a first language).
+[Maglev on Hosted Weblate](https://hosted.weblate.org/projects/maglev/) has two components, App UI and Android. The [repository setup](../translation-review.md#connect-the-repository) covers branches, file masks and approval settings.
 
 ## How to add a string (contributor text)
 
@@ -365,35 +366,33 @@ On a PR build (`com.maglev.pr`), Android 16 and one Android 7 or 8 emulator if a
 
 ## Phase 2: the first real language
 
-Needed before any language ships:
+When adding a language, check the following.
 
-1. **People:** AI writes the draft and one native reviewer per language approves or corrects each message. The volunteer in #223 is the first candidate for Spanish.
-2. **Weblate:** project on Hosted Weblate Libre with two components (`locales/*.json` as i18next JSON v4, `res/values-*/strings.xml` as Android strings), no machine translation services installed, reviews on, pull requests into `dev`.
-3. **Plural rules** for the language in `pluralRules.ts` (Spanish: `one`, `many`, `other`; Korean: `other`).
-4. **Locale resolution** in `uiLocale()` picks the catalog; `formatLocale()` follows the UI language.
-5. **Language picker** in Settings → General → Language, with "Phone's language" first. Android 13+: the per-app language list through `expo-localization`'s `supportedLocales` plugin option or AGP's `generateLocaleConfig` (one, not both). Changing language reloads the JS bundle, because copy is resolved at load; this flow needs a decision on how to reload.
+1. **People.** Find a native reviewer to approve or correct each message, including any AI drafts.
+2. **Weblate.** Map the language to both the UI JSON and Android resource files.
+3. **Plural rules.** Check `pluralRules.ts` against the target forms. Spanish uses `one`, `many` and `other`. Korean uses `other`.
+4. **Locale resolution.** Verify a supported preference, an unsupported language, phone defaults and both Chinese scripts.
+5. **Language picker.** Check an explicit change, the JavaScript reload and Android 13+ per-app settings.
 6. **Engine text:** the 20 `debugMessage` readers show code copy when the UI is not English.
 7. **Fonts:** Korean needs Hangul. Inter and Space Mono have none; check the system fallback renders cleanly in every font style. Never subset fonts.
 8. **Layout:** check long Spanish strings against fixed slots (the 9-character speed slot, tab labels, buttons). Korean has no plural forms and different word order; templates must allow it.
 9. **Voice rules** for the language: a short style note per language written by its reviewer (formal or informal "you", how to write "torrent"). The English lint never runs on it.
 10. **RTL** only when an RTL language is wanted.
-11. **First release of a language** may be marked Experimental once its sensitive messages are approved. The label goes after 100% current approval and a phone pass. See the [review steps](../translation-review.md), and the proposed maintenance policy below for later changes.
+11. **First release of a language** may be marked Experimental once its sensitive messages are approved. The label goes after 100% current approval and a phone pass. See the [review steps](../translation-review.md), including how to verify later changes.
 
 ## Maintaining translations
 
 Use the [review checklist and batch validator](../translation-review.md) for staged exports. Store each approval against the English commit the reviewer saw. Keep the English runtime independent of Weblate.
 
-The current Android resource context selects US English so quantity 1 always uses the English singular, even on a phone whose language has no singular form. Before adding a target, choose the target resource context only for reviewed IDs. Use a separate English context for missing or stale groups. Test this after process death and after changing the picker. Android selects a plural category from the active locale even when it reads a fallback resource.
-
-**Proposed policy after a language launches.** Confirm this policy before enabling a second language. The gate for a language without the Experimental label remains full approval by a native reviewer and a device check.
+Verify Android quantity 1 uses English singular for a missing translation, even on phones with no singular category. Test after process death and after changing the picker.
 
 The feature author owns the English and provides context. Each language has one native reviewer, with a backup where possible. The maintainer coordinates replacements if a volunteer steps away. A reviewer may approve their own correction. A screen moving without a change in meaning keeps its keys. Recheck constrained layouts and send updated screenshots even when the words stay the same.
 
 For every approved import retain its matching English source, the original target export, reviewer evidence and revision in version control. Run `node scripts/catalog-changes.js previous-en.json approved-target.json` against the new `locales/en.json`. Omitting the target prints the work list without reusable translations. Added and changed IDs need review. Retired IDs leave the build. A change to any source plural form reopens the group. Always compare against the paired English revision, never against a newer draft. A newly approved partial batch must update only its matching source and target entries. The report assumes the caller supplies an already approved export. It cannot verify who reviewed it.
 
-A language backlog alone should not delay an app release. Keep current translations and use English for missing or changed messages. For a deletion, permission, privacy or payment flow, fall back as a whole if any part is stale. Keep source validity, safe behavior, build checks and English parity as release gates. Do not package stale native XML. AI drafts may ship only in a language marked Experimental whose sensitive messages are approved. A message marked Needs editing must show English, so the import step has to leave it out. The importer does not do that yet, and it does not yet enforce approval or these grouped fallbacks. The English foundation provides the comparison tool and per-message fallback only.
+The maintainer can keep shipping English when translations are incomplete. For other languages, include only current approved messages. If a sensitive group is incomplete, leave the entire language out of the release until the reviewer approves the missing text. Recheck the release files against Weblate before publishing.
 
-### Reusing translations in Kotlin
+## Reusing translations in Kotlin
 
 Keep dotted message IDs independent of screen paths. Retain source and target JSON, the matching revisions, glossary and review records even if Weblate or the UI framework changes. The English JSON is generated today. Before retiring TypeScript, freeze it as the baseline for the next source of truth.
 
@@ -406,7 +405,7 @@ Answered by the owner on 2026-12-05.
 - **Approach:** A, `copy.ts` stays the typed English source with a thin layer, catalogs exported as i18next JSON v4.
 - **Build now:** the base only, U1, U2 and U7. U3 to U6 migrate existing text later, in small pull requests, while translators are found.
 - **Numbers and dates** follow the app's language, not the phone's region. An English UI shows `1,234.5 MB`. Each language formats its own way once it ships.
-- **Shipping a language** (changed on 2027-01-01): an AI draft may ship marked Experimental once the native reviewer has approved its sensitive messages. The label goes after full approval in Weblate **and** a phone screenshot pass in that language, to catch cut-off buttons and overflowing text.
+- **Shipping a language** (changed on 2027-01-01): a language may ship marked Experimental once the native reviewer has approved its sensitive messages. The label goes after full approval in Weblate **and** a phone screenshot pass in that language, to catch cut-off buttons and overflowing text.
 
 ## Sources
 

@@ -28,7 +28,11 @@ internal object AppLanguage {
         }
     }
 
-    fun resolve(choice: String?, phone: String?): String = if (choice in TAGS) choice!! else pick(phone)
+    /** A PR tester can explicitly choose a draft. Following the phone only uses reviewed languages. */
+    fun resolve(choice: String?, phone: String?, approved: List<String>, available: List<String>): String =
+        choice?.takeIf { it in available } ?: pick(phone).takeIf { it in approved } ?: "en"
+
+    private fun available(c: Context) = c.resources.getStringArray(R.array.maglev_available_languages).asList()
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -51,11 +55,13 @@ internal object AppLanguage {
         return if (locales.isEmpty) "en" else locales[0].toLanguageTag()
     }
 
-    fun tag(c: Context): String = resolve(android(c) ?: agreed(c), phone(c))
+    fun tag(c: Context): String = resolve(
+        android(c) ?: agreed(c), phone(c), c.resources.getStringArray(R.array.maglev_approved_languages).asList(), available(c),
+    )
 
     /** Android first, the agreement last: a stop in between leaves Android's newer value, which the next start keeps. */
     fun set(c: Context, choice: String) {
-        val value = if (choice in TAGS) choice else SYSTEM
+        val value = if (choice in available(c)) choice else SYSTEM
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && android(c) != value) {
             c.getSystemService(LocaleManager::class.java).applicationLocales =
                 if (value == SYSTEM) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(value)

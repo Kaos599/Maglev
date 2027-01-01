@@ -52,6 +52,8 @@ Debug builds use a mock engine until the native library is present. For the real
 
 ## Adding text people see
 
+To translate existing messages or review a draft, start with [Translate Maglev](TRANSLATING.md).
+
 Write English in a named copy tree. See [the language setting](constants/languageCopy.ts) for a small example. Put the tree in a file under `constants/` or `utils/` named `copy.ts` or `*Copy.ts`. Keep its namespace and keys stable across screen moves. Use a new key when an action changes meaning. Array entries need a stable string `value`.
 
 - Import `defineCopy` from `utils/i18n/defineCopy.ts`. Read its fields directly on screen, including accessibility labels.

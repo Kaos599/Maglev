@@ -596,7 +596,7 @@
     <string name="maglev_audio_size_unknown">—</string>
     <string name="maglev_photo_reader_photo_site">%1$s의 사진</string>
     <string name="maglev_photo_reader_post_by_blog">%1$s 게시물</string>
-    <string name="maglev_photo_reader_post_by_handle">@%1$s 게시물</string>
+    <string name="maglev_photo_reader_post_by_handle">\@%1$s 게시물</string>
     <string name="maglev_photo_reader_post_site">%1$s에 게시됨</string>
     <string name="maglev_player_chooser_title">재생 앱</string>
     <plurals name="maglev_restart_reminder_title">

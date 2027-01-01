@@ -17,8 +17,28 @@ function applyLanguageChanges(manifest) {
   return manifest;
 }
 
+// React Native tracks JS and TS sources. A reviewed JSON change or a switch from
+// PR to release must also invalidate a previously bundled catalog.
+function trackLanguageInputs(gradle) {
+  if (gradle.includes('maglevLanguageVariant')) return gradle;
+  return gradle + `
+tasks.configureEach {
+    if (name.startsWith('createBundle') && name.endsWith('JsAndAssets')) {
+        inputs.property 'maglevLanguageVariant', providers.environmentVariable('MAGLEV_APP_VARIANT').orElse('')
+        inputs.dir rootProject.file('../reviewed/locales')
+        inputs.file rootProject.file('../reviewed/languages.json')
+        inputs.dir rootProject.file('../locales')
+    }
+}
+`;
+}
+
 function withLanguageChanges(config) {
-  const { withAndroidManifest } = require('expo/config-plugins');
+  const { withAndroidManifest, withAppBuildGradle } = require('expo/config-plugins');
+  config = withAppBuildGradle(config, (c) => {
+    c.modResults.contents = trackLanguageInputs(c.modResults.contents);
+    return c;
+  });
   return withAndroidManifest(config, (c) => {
     c.modResults = applyLanguageChanges(c.modResults);
     return c;
@@ -27,3 +47,4 @@ function withLanguageChanges(config) {
 
 module.exports = withLanguageChanges;
 module.exports.applyLanguageChanges = applyLanguageChanges;
+module.exports.trackLanguageInputs = trackLanguageInputs;

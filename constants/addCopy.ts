@@ -20,7 +20,7 @@ export const addCopy = defineCopy('addFlow', {
   holdPriority: 'Press and hold to change priority', skipped: msg<{ size: string }>('Skipped · {{size}}'), first: 'First',
   pasteLinkMenu: 'Paste link', typeLink: 'Type a link', openTorrentMenu: 'Open a .torrent file', findSearch: 'Find on Search', openBrowserMenu: 'Open the browser',
   networkDuplicate: 'Network settings prevent checking this link. Keep both uses the name from the link.', duplicateNameBody: msg<{ name: string }>('{{name}} · edit the name above or keep both to number the new file.'),
-  verifyDuplicate: "Couldn't verify the same file", replace: 'Replace', 
+  verifyDuplicate: "Couldn't verify the same file", replace: 'Replace',
   progressUnchanged: 'Your saved progress is unchanged.', replaceBody: msg<{ name: string }>('{{name}} will restart from zero. Saved progress will be discarded.'),
   startOver: 'Start over…', keepOldLink: 'Keep old link', fileExists: 'File already exists', alreadyTransfers: 'Already in Transfers',
   openItem: msg<{ name: string }>('Open {{name}}'),

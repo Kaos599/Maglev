@@ -3,7 +3,10 @@
 Settings → General → Language lets a person follow the phone or pick one of the
 languages Maglev has. Android 13 and later offers the same choice in its own settings.
 The choice is saved separately so a restart cannot turn “Phone's language”
-into an explicit English preference.
+into an explicit English preference. The model uses Spanish as an example of
+a draft available only by explicit selection in a PR build. Following the phone
+can only choose a reviewed language. A preference restored without the matching
+catalog is normalized to following the phone before the first merge.
 
 | Action | Code | Result |
 |---|---|---|

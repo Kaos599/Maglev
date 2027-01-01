@@ -596,7 +596,7 @@
     <string name="maglev_audio_size_unknown">—</string>
     <string name="maglev_photo_reader_photo_site">%1$s 上的相片</string>
     <string name="maglev_photo_reader_post_by_blog">%1$s 發佈</string>
-    <string name="maglev_photo_reader_post_by_handle">@%1$s 發佈</string>
+    <string name="maglev_photo_reader_post_by_handle">\@%1$s 發佈</string>
     <string name="maglev_photo_reader_post_site">發布於 %1$s</string>
     <string name="maglev_player_chooser_title">使用以下程式播放</string>
     <plurals name="maglev_restart_reminder_title">

@@ -31,7 +31,7 @@ export default function LanguageSettings() {
           </View>
         </Card>
       </FocusAnchor>
-      {Object.values(experimentalLanguages).some(Boolean) ? <Caption>{languageCopy.experimentalNote}</Caption> : null}
+      {languageCopy.options.some(({ value }) => experimentalLanguages[value]) ? <Caption>{languageCopy.experimentalNote}</Caption> : null}
       <Caption>{languageCopy.reloadNote}</Caption>
     </SettingsPage>
   );

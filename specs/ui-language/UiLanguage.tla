@@ -14,12 +14,13 @@ CONSTANTS
 VARIABLES saved, os, agreed, last, phone, shown, pc, checked, private, unseen, events
 vars == <<saved, os, agreed, last, phone, shown, pc, checked, private, unseen, events>>
 
-Langs == {"en", "es"}
+Reviewed == {"en"}
+Langs == Reviewed \cup {"es"}            \* Spanish is an explicit preview in the PR build
 Choices == {"system"} \cup Langs
 Phones == {"en", "es", "fr"}          \* Maglev has no French
 
 Resolve(choice, tag) ==
-  IF choice # "system" THEN choice ELSE IF tag \in Langs THEN tag ELSE "en"
+  IF choice # "system" THEN choice ELSE IF tag \in Reviewed THEN tag ELSE "en"
 Want == Resolve(saved, phone)
 Notices == Resolve(IF Os13 THEN os ELSE agreed, phone)
 
@@ -113,5 +114,6 @@ SameChoice == Settled => saved = agreed /\ (Os13 => saved = os)
 LastPickWins == Settled => unseen \/ saved = last
 NoticesMatch == Settled => Notices = Want
 BundledOnly == shown \in Langs
+NoAutomaticPreview == Settled /\ saved = "system" => Want \in Reviewed /\ Notices \in Reviewed
 ScreensFollow == <>[](private \/ shown = Want)
 =============================================================================

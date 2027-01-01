@@ -1,6 +1,6 @@
 # App translation drafts
 
-These AI-generated drafts are for native speakers to review. A second AI pass compared each one with the English and corrected it. None of the five languages has human approval here. These files are outside the app catalogs and Android resource directories. Merging them leaves the app's language choices unchanged.
+These AI-generated drafts are for native speakers to review. A second AI pass compared each one with the English and corrected it. None of the five languages has human approval here. These files preserve the original review material. Use [Weblate](../../TRANSLATING.md) for ongoing corrections and the [review guide](../translation-review.md) for release imports. Editing a snapshot here does not change the app.
 
 | Language | App UI | Android |
 | --- | --- | --- |

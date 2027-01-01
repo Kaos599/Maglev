@@ -34,20 +34,32 @@ const SENSITIVE_FLOWS = {
       'browserTabs.switcher.cancel'],
   },
   'delete watch': { ui: ['watch.deleteTitle', 'watch.deleteBody', 'watch.delete', 'settingsB.actions.cancel'] },
+  'storage removal': {
+    ui: ['storage.confirmTitle', 'storage.removeAction', 'storageMessages.confirmBody',
+      'storageMessages.removeSelected', 'storage.removeFailed'],
+  },
   'transfer deletion': {
-    ui: ['transfers.deletion', 'banners.detail.deleteFailed', 'storage.someMayStay',
+    ui: ['transfers.actions.remove', 'transfers.deletion', 'banners.detail.deleteFailed', 'storage.someMayStay',
+      'transfers.actions.delete', 'transfers.torrentMenu.delete', 'transfers.detail.downloadMore.delete',
+      'debridDetail.removeTitle', 'debridDetail.removeDelete', 'debridDetail.removeKeep',
       'download.removeFromList', 'download.removeKeepFile', 'download.removeDeleteFile',
       'download.removeKeepPartial', 'download.removeDeletePartial', 'download.fileGone',
       'download.fileMayStay', 'download.partMayStay', 'debridDetail.copyStays', 'debridDetail.removeAlso',
       'debridDetail.removeStays', 'debridDetail.premiumizeRemoveNote', 'debridDetail.premiumizeCheckNote'],
   },
-  'torrent file removal': { ui: ['transfers.detail.fileRemoval', 'transfers.fileErrors', 'banners.detail.removeFailed'] },
+  'torrent file removal': {
+    ui: ['transfers.detail.fileRemoval', 'transfers.fileErrors', 'banners.detail.removeFailed',
+      'transfers.torrentPage.filesRemove', 'transfers.torrentPage.filesRemoveShort'],
+  },
   'onboarding permissions': {
     ui: ['onboarding.notifications', 'onboarding.folder', 'onboarding.background', 'onboarding.mobileData',
-      'common.onboarding', 'reminders'],
+      'common.onboarding', 'reminders', 'allFilesAccess', 'onboarding.allFiles'],
+    android: ['string.maglev_quick_held_full', 'string.maglev_quick_access_title', 'string.maglev_quick_access_body',
+      'string.maglev_notice_needs_access', 'string.maglev_notice_child_waiting_access', 'string.maglev_notice_tile_needs_access'],
   },
   'browser privacy': {
     ui: ['aboutExtras.privacy', 'aboutExtras.debugLog', 'browserSettings.browserSettings.privacy', 'history.settings',
+      'signIn.pageIntro', 'signIn.playlistFirst', 'signIn.playlistFirstHint',
       'signIn.privateSignInTitle', 'signIn.privateSignInBody', 'signIn.privateOffTitle', 'signIn.privateOffBody',
       'signIn.privateOffYes', 'signIn.privateOffNo', 'signIn.status.private'],
     android: ['string.maglev_quick_private_sign_in_title', 'string.maglev_quick_private_sign_in_body',
@@ -445,7 +457,10 @@ async function main(args) {
   console.log(`Translation batch for ${locale} matches its review record and current English.`);
 }
 
-module.exports = { missingSensitiveReviewKeys, validateBatch, validateLocale };
+module.exports = {
+  missingSensitiveReviewKeys, validateBatch, validateLocale,
+  sourceMessages, readJson, androidMessages, checkTargets, TARGET_FORMS,
+};
 
 if (require.main === module) {
   main(process.argv.slice(2)).catch((error) => {

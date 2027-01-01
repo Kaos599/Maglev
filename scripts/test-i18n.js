@@ -10,14 +10,14 @@ async function main() {
   assert.equal(resolveAppLanguage('system', 'es_MX', available), 'es');
   assert.equal(resolveAppLanguage('en', 'es-MX', available), 'en');
   assert.equal(resolveAppLanguage('unknown', 'es-MX', available), 'es');
-  assert.equal(resolveAppLanguage('system', 'es-MX'), 'es');
+  assert.equal(resolveAppLanguage('system', 'es-MX', ['en']), 'en');
   assert.equal(resolveAppLanguage('system', 'fr-FR'), 'en', 'a language Maglev lacks falls back to English');
   const places = (android, agreed) => ({ phone: 'en', android, agreed });
   assert.deepEqual(mergeLanguage('en', places('system', null)), { choice: 'en', tell: true }, 'an older choice reaches a phone that never heard of it');
-  assert.deepEqual(mergeLanguage('en', places('es', 'en')), { choice: 'es', tell: true }, 'a change in the phone settings is newer');
-  assert.deepEqual(mergeLanguage('ja', places('es', 'es')), { choice: 'ja', tell: true }, 'a choice cut short by a restart is finished');
-  assert.deepEqual(mergeLanguage('ko', places(null, 'ko')), { choice: 'ko', tell: false }, 'nothing to do on an older Android');
-  assert.deepEqual(mergeLanguage('ko', null), { choice: 'ko', tell: false });
+  assert.deepEqual(mergeLanguage('en', places('system', 'en')), { choice: 'system', tell: true }, 'a change in the phone settings is newer');
+  assert.deepEqual(mergeLanguage('system', places('en', 'en')), { choice: 'system', tell: true }, 'a choice cut short by a restart is finished');
+  assert.deepEqual(mergeLanguage('en', places(null, 'en')), { choice: 'en', tell: false }, 'nothing to do on an older Android');
+  assert.deepEqual(mergeLanguage('en', null), { choice: 'en', tell: false });
   assert.equal(resolveAppLanguage('system', null, available), 'en');
   assert.equal(resolveAppLanguage('system', 'x', available), 'en');
   assert.equal(pickCatalogLocale('zh-Hant-CN', available), 'zh-Hant');
@@ -60,6 +60,7 @@ async function main() {
   assert.equal(pluralCategory('constructor', 1), 'other');
   require('./lib/placeholder-signature.test.js').runPlaceholderSignatureTests();
   await require('./lib/translation-batch.test.js').runTranslationBatchTests();
+  await require('./lib/weblate.test.js').runWeblateTests();
   const { reviewChanges } = require('./catalog-changes.js');
   const before = { queue: { keep: 'Keep', remove: 'Remove', gone: 'Old', count_one: '{{count}} task', count_other: '{{count}} tasks' } };
   const now = { queue: { count_other: '{{count}} downloads', new: 'Start', keep: 'Keep', count_one: '{{count}} task', remove: 'Delete' } };
@@ -79,6 +80,7 @@ async function main() {
   assert.equal(reviewChanges(now, now, { queue: { keep: '\u200B' } }).reusable['queue.keep'], undefined);
   assert.equal(render('zh-Hans', { 'test.items_other': '\u200B' })(1), '1 item');
   console.log('  ok   Only unchanged reviewed messages with matching placeholders are reusable');
+  require('./test-language-resources');
   execFileSync(process.execPath, [path.join(__dirname, 'export-catalog.js'), '--check'], { stdio: 'inherit' });
 }
 

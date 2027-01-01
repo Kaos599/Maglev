@@ -596,7 +596,7 @@
     <string name="maglev_audio_size_unknown">—</string>
     <string name="maglev_photo_reader_photo_site">%1$sの写真</string>
     <string name="maglev_photo_reader_post_by_blog">%1$sの投稿</string>
-    <string name="maglev_photo_reader_post_by_handle">@%1$sの投稿</string>
+    <string name="maglev_photo_reader_post_by_handle">\@%1$sの投稿</string>
     <string name="maglev_photo_reader_post_site">%1$sの投稿</string>
     <string name="maglev_player_chooser_title">再生するアプリ</string>
     <plurals name="maglev_restart_reminder_title">

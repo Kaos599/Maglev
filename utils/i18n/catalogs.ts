@@ -1,3 +1,5 @@
+import { draftCatalogs } from './draftCatalogs.ts';
+
 /** Dotted message IDs, including i18next v4 plural suffixes, after review and source matching. */
 export type FlatCatalog = Readonly<Record<string, string>>;
 
@@ -29,24 +31,37 @@ export function flattenCatalog(tree: unknown): FlatCatalog {
 
 declare const require: (id: string) => unknown;
 
+/** Node's copy exporter has no Metro loader. An unreadable list also keeps English. */
+function readReviewedLanguages(): readonly string[] {
+  try {
+    const tags = require('../../reviewed/languages.json');
+    return Array.isArray(tags) && tags.every((tag) => typeof tag === 'string') ? tags : [];
+  } catch {
+    return [];
+  }
+}
+
+export const reviewedLanguages = readReviewedLanguages();
+
 /** Each require runs only for its own language, so a start in English never reads a catalog. */
 const CATALOGS: Record<string, () => unknown> = {
-  es: () => require('../../locales/es.json'),
-  ko: () => require('../../locales/ko.json'),
-  'zh-Hans': () => require('../../locales/zh-Hans.json'),
-  'zh-Hant': () => require('../../locales/zh-Hant.json'),
-  ja: () => require('../../locales/ja.json'),
+  es: () => require('../../reviewed/locales/es.json'),
+  ko: () => require('../../reviewed/locales/ko.json'),
+  'zh-Hans': () => require('../../reviewed/locales/zh-Hans.json'),
+  'zh-Hant': () => require('../../reviewed/locales/zh-Hant.json'),
+  ja: () => require('../../reviewed/locales/ja.json'),
 };
 
 let loaded: { locale: string; catalog: FlatCatalog | null } | undefined;
 
 /** The bundled translation. English already lives in the copy trees, and stands in for a catalog that can't be read. */
 export function catalogFor(locale: string): FlatCatalog | null {
-  if (!Object.prototype.hasOwnProperty.call(CATALOGS, locale)) return null;
+  const loaders = reviewedLanguages.includes(locale) ? CATALOGS : draftCatalogs;
+  if (!Object.prototype.hasOwnProperty.call(loaders, locale)) return null;
   if (loaded?.locale !== locale) {
     let catalog: FlatCatalog | null = null;
     try {
-      catalog = flattenCatalog(CATALOGS[locale]());
+      catalog = flattenCatalog(loaders[locale]());
     } catch {
       // Node has no Metro require, and a damaged catalog must not stop the app.
     }

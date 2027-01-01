@@ -18,7 +18,11 @@ class EngineTextsTest : WithEnglishTexts() {
     }
 
     @Test fun followsThePhoneOnlyWithoutAChoice() {
-        assertEquals("ja", AppLanguage.resolve("ja", "es-ES"))
-        for (choice in listOf("system", null, "fr")) assertEquals("es", AppLanguage.resolve(choice, "es-ES"))
+        val approved = listOf("en", "es")
+        val preview = approved + "ja"
+        assertEquals("ja", AppLanguage.resolve("ja", "es-ES", approved, preview))
+        assertEquals("en", AppLanguage.resolve("system", "ja-JP", approved, preview))
+        assertEquals("es", AppLanguage.resolve("ja", "es-ES", approved, approved))
+        for (choice in listOf("system", null, "fr")) assertEquals("es", AppLanguage.resolve(choice, "es-ES", approved, preview))
     }
 }

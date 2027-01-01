@@ -1,11 +1,15 @@
 import { APP_LANGUAGES } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 import type { AppLanguage } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 import { settingsStore } from '../../modules/maglev-engine/src/MaglevSettingsStore.ts';
+import { reviewedLanguages } from './catalogs.ts';
+import { draftCatalogs } from './draftCatalogs.ts';
 import { languagePlaces, tellAndroid } from './nativeLanguage.ts';
 import type { NativeLanguagePlaces } from './nativeLanguage.ts';
 
-/** Only languages with a bundled catalog may be automatically selected. */
-export const CATALOG_LOCALES: readonly string[] = APP_LANGUAGES;
+/** The phone may choose only reviewed languages. Drafts require an explicit pick. */
+export const CATALOG_LOCALES: readonly string[] = APP_LANGUAGES.filter((tag) => tag === 'en' || reviewedLanguages.includes(tag));
+export const selectableLanguages: readonly string[] = APP_LANGUAGES.filter((tag) =>
+  CATALOG_LOCALES.includes(tag) || Object.prototype.hasOwnProperty.call(draftCatalogs, tag));
 
 /** Ignore device extensions such as calendar preferences when choosing a catalog. */
 export function normaliseLocaleTag(tag: unknown): string {
@@ -31,8 +35,8 @@ export function pickCatalogLocale(tag: unknown, available: readonly string[] = C
 }
 
 /** An explicit choice stays pinned when the phone changes language. */
-export function resolveAppLanguage(preference: unknown, phoneTag?: unknown, available = CATALOG_LOCALES): string {
-  return typeof preference === 'string' && available.includes(preference)
+export function resolveAppLanguage(preference: unknown, phoneTag?: unknown, available?: readonly string[]): string {
+  return typeof preference === 'string' && (available ?? selectableLanguages).includes(preference)
     ? preference
     : pickCatalogLocale(phoneTag, available);
 }
@@ -65,11 +69,12 @@ export function phoneLanguage(): string | undefined {
  * was changed in the phone's settings. "tell" means Android, or the agreement, still has to hear the choice.
  */
 export function mergeLanguage(saved: AppLanguage, places: NativeLanguagePlaces | null): { choice: AppLanguage; tell: boolean } {
-  if (!places) return { choice: saved, tell: false };
+  const restored = selectableLanguages.includes(saved) ? saved : 'system';
+  if (!places) return { choice: restored, tell: false };
   const agreed = places.agreed ?? 'system';
   const android = places.android;
-  const known = android === 'system' || (android !== null && CATALOG_LOCALES.includes(android));
-  const choice = known && android !== agreed ? (android as AppLanguage) : saved;
+  const known = android === 'system' || (android !== null && selectableLanguages.includes(android));
+  const choice = known && android !== agreed ? (android as AppLanguage) : restored;
   return { choice, tell: choice !== agreed || (android !== null && choice !== android) };
 }
 
@@ -104,7 +109,7 @@ export function formatGroupedNumber(value: number): string {
 /** The phone's own regional style while it speaks the app's language, else the app language's style. */
 function dateLocale(): string | undefined {
   const phone = phoneTag ?? phoneLanguage();
-  const spoken = pickCatalogLocale(phone) === uiLocale() && normaliseLocaleTag(phone).split('-')[0].toLowerCase() === uiLocale().split('-')[0];
+  const spoken = pickCatalogLocale(phone, selectableLanguages) === uiLocale() && normaliseLocaleTag(phone).split('-')[0].toLowerCase() === uiLocale().split('-')[0];
   return spoken ? phone : formatLocale();
 }
 

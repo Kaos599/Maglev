@@ -1,7 +1,34 @@
 #!/usr/bin/env node
 // Open Language from Settings, change it and read the saved setting from a second app.
 const assert = require('node:assert/strict');
-const { createApp } = require('./lib/render-screen');
+const path = require('node:path');
+const { createApp: renderApp } = require('./lib/render-screen');
+
+// Follow Metro's actual catalog import for each build in the screen harness.
+function draftModule(variant) {
+  const previous = process.env.MAGLEV_APP_VARIANT;
+  const config = require.resolve('../metro.config.js');
+  try {
+    process.env.MAGLEV_APP_VARIANT = variant;
+    delete require.cache[config];
+    const { resolver } = require(config);
+    const context = { originModulePath: path.resolve(__dirname, '../utils/i18n/catalogs.ts'), resolveRequest: (_, id) => id };
+    return (resolver.resolveRequest ?? context.resolveRequest)(context, './draftCatalogs.ts', 'android');
+  } finally {
+    delete require.cache[config];
+    if (previous === undefined) delete process.env.MAGLEV_APP_VARIANT;
+    else process.env.MAGLEV_APP_VARIANT = previous;
+  }
+}
+assert.equal(draftModule(''), './draftCatalogs.ts');
+assert.equal(draftModule('release'), './draftCatalogs.ts');
+const preview = draftModule('pr');
+assert.equal(preview, './draftCatalogs.pr.ts');
+const drafts = renderApp().use('utils/i18n/' + preview);
+function createApp({ stubs, ...options } = {}) {
+  return renderApp({ ...options, stubs: { './draftCatalogs.ts': drafts, '../../reviewed/languages.json': [], ...stubs } });
+}
+
 const { DEFAULT_SETTINGS, SETTINGS_SCHEMA_VERSION } = require('../modules/maglev-engine/src/MaglevSettings.types.ts');
 const { migrateSettings } = require('../modules/maglev-engine/src/MaglevSettingsStore.ts');
 const { parseBackup } = require('../utils/backup/migrate.ts');
@@ -38,7 +65,31 @@ async function main() {
   const choices = (app) => app.all('ListRow').filter((p) => typeof p.selected === 'boolean');
   const choice = (app, label) => choices(app).find((p) => p.title === label);
   const phone = "Phone's language";
+  const invalid = renderApp({ stubs: { '../../reviewed/languages.json': 'es' } });
+  assert.equal(invalid.use('utils/i18n/locale').resolveAppLanguage('system', 'es-MX'), 'en', 'an invalid approval list fails closed');
+  const release = renderApp({ stubs: { '../../reviewed/languages.json': [] } });
+  const locale = release.use('utils/i18n/locale');
+  assert.equal(locale.resolveAppLanguage('es', 'es-MX'), 'en');
+  assert.deepEqual(locale.mergeLanguage('ko', null), { choice: 'system', tell: false });
+  assert.deepEqual(locale.mergeLanguage('ja', { android: 'es', agreed: 'ja' }), { choice: 'system', tell: true });
+  assert.equal(release.use('utils/i18n/catalogs').catalogFor('es'), null);
+  await release.mount(language(release));
+  try {
+    assert.deepEqual(choices(release).map((p) => p.title), [phone, 'English']);
+    assert.doesNotMatch(release.text, /Experimental/);
+  } finally {
+    await release.unmount();
+  }
+  const reviewed = renderApp({ stubs: {
+    '../../reviewed/languages.json': ['es'],
+    '../../reviewed/locales/es.json': { appLanguage: { label: 'Idioma' } },
+  } });
+  assert.equal(reviewed.use('utils/i18n/locale').resolveAppLanguage('system', 'es-MX'), 'es');
+  assert.equal(reviewed.use('utils/i18n/catalogs').catalogFor('es')['appLanguage.label'], 'Idioma');
+  assert.deepEqual(reviewed.use('constants/languageCopy').languageCopy.options.map((o) => o.value), ['system', 'en', 'es']);
   const app = open();
+  assert.equal(app.use('utils/i18n/locale').resolveAppLanguage('system', 'es-MX'), 'en', 'drafts require an explicit choice');
+
   const { settingsStore } = app.use('modules/maglev-engine/src/MaglevSettingsStore');
   await app.mount(home(app));
   try {
