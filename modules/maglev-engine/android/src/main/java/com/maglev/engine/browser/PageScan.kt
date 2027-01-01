@@ -65,6 +65,9 @@ object PageScan {
   var B = window.MaglevScan, N = "$nonce", address = document.URL;
   if (!B) return;
   if (window.__maglevN === N) { if (window.__maglevScanNow) window.__maglevScanNow(false); return; }
+  // An address change inside the page brings a new scan. Left running, each old one would read the whole page again on
+  // every change, for reports nobody takes any more.
+  try { if (window.__maglevScanStop) window.__maglevScanStop(); } catch (e) {}
   window.__maglevN = N;
   var emeSent = false, lockSent = false;
   // Many players ask which protection the phone has before they load anything, so only lock() warrants a warning.
@@ -82,7 +85,8 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
       nav.requestMediaKeySystemAccess = w;
     }
   } catch (e) {}
-  try { document.addEventListener('encrypted', lock, true); } catch (e) {}
+  try { listen(document, 'encrypted', lock, true); } catch (e) {}
+  window.__maglevScanStop = stop;
   window.__maglevScanNow = function(reset){ if (reset) { sent = {}; titled = {}; typed = {}; downloaded = {}; count = 0; budget = 200000; look = 2000000; scriptsSeen = new WeakMap(); longText = new WeakMap(); } if (timer) { clearTimeout(timer); timer = 0; } scan(); };
   scan();
 })();
@@ -290,7 +294,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     function entry(up){ return { key: {}, up: up, inside: 0, kids: [], hasSource: false }; }
     function format(value){
       var kind = (value || '').split(';', 1)[0].trim();
-      return /^(?:hls|dash|audio\/(?:x-)?mpegurl|application\/(?:x-mpegurl|vnd\.apple\.mpegurl|dash\+xml))$/i.test(kind) ? kind : '';
+      return /^(?:hls|dash|audio\/(?:x-|vnd\.apple\.)?mpegurl|application\/(?:(?:x-)?mpegurl|octet-stream-m3u8|vnd\.apple\.mpegurl|dash\+xml))$/i.test(kind) ? kind : '';
     }
     // An address that names a file is that file whatever the entry says. The next pass reads the media ones.
     function add(u, type){
@@ -424,7 +428,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     }
     var title = player && (player.tagName === 'VIDEO' || player.tagName === 'AUDIO') ? player.getAttribute('title') : '';
     var mime = source ? (el.getAttribute('type') || '').split(';', 1)[0].trim().toLowerCase() : '';
-    if (!/^(?:application\/(?:vnd\.apple\.mpegurl|x-mpegurl|dash\+xml)|audio\/(?:x-)?mpegurl)${'$'}/.test(mime)) mime = undefined;
+    if (!/^(?:application\/(?:vnd\.apple\.mpegurl|(?:x-)?mpegurl|octet-stream-m3u8|dash\+xml)|audio\/(?:x-|vnd\.apple\.)?mpegurl)${'$'}/.test(mime)) mime = undefined;
     push(list, url, type, 0, 0, null, undefined, title, mime);
   }
   // Only the last batch reconciles the frame. A removal without new URLs needs a report too.
@@ -460,7 +464,22 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     return a.tagName === 'A' && !a.firstElementChild && !a.shadowRoot && a.hasAttribute('href') &&
       !a.hasAttribute('type') && a.closest('html') === document.documentElement && !a.closest('[' + DATA.join('],[') + ']');
   }
+  // What this scan listens to, so that it can let go of the page again.
+  var hooks = [], stopped = false;
+  function listen(target, type, run, capture){
+    target.addEventListener(type, run, !!capture);
+    hooks.push(function(){ target.removeEventListener(type, run, !!capture); });
+  }
+  function stop(){
+    stopped = true;
+    if (timer) clearTimeout(timer);
+    timer = 0;
+    if (eyes) eyes.disconnect();
+    hooks.forEach(function(off){ off(); });
+    hooks = [];
+  }
   function scan(scheduled){
+    if (stopped) return;
     last = Date.now(); timer = 0;
     var changed = scheduled && !full ? dirty : null;
     dirty = []; full = false;
@@ -619,7 +638,7 @@ $after
   }
   function schedule(linksOnly){
     if (linksOnly !== true) { full = true; dirty = []; }
-    if (timer) return;
+    if (timer || stopped) return;
     timer = setTimeout(function(){ scan(true); }, Math.max(0, 1000 - (Date.now() - last)));
   }
   // Frame reports reconcile every live slot. Only the main document can send isolated link changes.
@@ -639,6 +658,7 @@ $after
     schedule(true);
   }
   function watch(){
+    if (stopped) return;
     try {
       if (document.documentElement) { eyes = new MutationObserver(changes); eyes.observe(document.documentElement, WATCH); }
     } catch (e) {}
@@ -646,19 +666,19 @@ $after
   try {
     // Lazy images can gain dimensions without a DOM mutation. Capture their non-bubbling loads
     // and promote the pending batch once, preserving the image cap and document order.
-    if (!$frame) document.addEventListener('load', function(event){
+    if (!$frame) listen(document, 'load', function(event){
       var image = event.target;
       if (full || !image || image.tagName !== 'IMG') return;
       var minimum = window.__maglevAllImages ? 2 : 200;
       if (image.naturalWidth >= minimum && image.naturalHeight >= minimum) schedule();
     }, true);
-    document.addEventListener('loadedmetadata', schedule, true);
-    window.addEventListener('load', schedule);
-    window.addEventListener('resize', schedule);
-    document.addEventListener('visibilitychange', function(){ if (window.__maglevAllImages && !document.hidden) schedule(); });
+    listen(document, 'loadedmetadata', schedule, true);
+    listen(window, 'load', schedule);
+    listen(window, 'resize', schedule);
+    listen(document, 'visibilitychange', function(){ if (window.__maglevAllImages && !document.hidden) schedule(); });
     // At document start the root may not exist yet: watch from the moment it does.
     if (document.documentElement) watch();
-    else document.addEventListener('DOMContentLoaded', function(){ watch(); schedule(); });
+    else listen(document, 'DOMContentLoaded', function(){ watch(); schedule(); });
   } catch (e) {}
 """
     }
@@ -757,7 +777,7 @@ $after
  * address the page lists as loaded by a video or audio element ([url], [media] says which), a PDF it fetched ([media] is
  * "pdf"), what the frame's players play now ([playing]), the playlists that the one at [url] names ([names]), or a whole
  * file a script loaded for a player ([url], [mime], and in [whole] its size, 0 when nobody said or its bytes don't
- * agree), or that a look found a piece of a stream ([piece]), or with [locked] that the frame plays something protected.
+ * agree; [complete] when its bytes still describe all of it), or that a look found a piece of a stream ([piece]), or with [locked] that the frame plays something protected.
  */
 data class SniffMessage(
     val url: String?,
@@ -769,6 +789,9 @@ data class SniffMessage(
     val whole: Long? = null,
     val piece: Boolean = false,
     val locked: Boolean = false,
+    /** With [blob]: no blob was seen, but pieces of a stream that only a player asks for. */
+    val pieces: Boolean = false,
+    val complete: Boolean = false,
 )
 
 /**
@@ -1044,7 +1067,8 @@ object StreamSniff {
     var post = h.postMessage, J = JSON, stringify = J.stringify;
     try { delete window.$obj; } catch (e) {}
     try { if (window.$obj) window.$obj = undefined; } catch (e) {}
-    var TYPES = { 'application/vnd.apple.mpegurl': 1, 'application/x-mpegurl': 1, 'audio/mpegurl': 1, 'audio/x-mpegurl': 1, 'application/dash+xml': 1 };
+    var TYPES = { 'application/vnd.apple.mpegurl': 1, 'application/x-mpegurl': 1, 'application/mpegurl': 1, 'application/octet-stream-m3u8': 1,
+      'audio/mpegurl': 1, 'audio/x-mpegurl': 1, 'audio/vnd.apple.mpegurl': 1, 'application/dash+xml': 1 };
     // Filled in by [PLAYING_JS], which only Maglev's own world gets.
     var playing = null;
     var seen = {}, n = 0, probes = 0, blobSent = false;
@@ -1070,10 +1094,19 @@ object StreamSniff {
     var queue = [], pendingHeaders = [], inFlight = 0, active = new Set();
     // A blob player can fetch a playlist whose address and response type both look like page assets.
     // Reserve only a handful of small, script-requested resources. Native approval is per document.
-    var candidates = [], reserved = 0, assets = 0, inspect = false, since = 0, reported = {};
+    var candidates = [], reserved = 0, inspect = false, since = 0, reported = {};
     // A history update reaches this frame before Android can return its next binding.
     var visit = 0, pending = '';
-    var routeStart = null, styles = 0, pages = 0, xmls = 0;
+    var routeStart = null;
+    // What loads between an address change and the app's answer to it, kept until the new page is known.
+    var held = [], holding = false;
+    // Replies that could be a playlist, waiting for a player. Only the likeliest few are read: what was asked for, how
+    // many addresses differ in a number only, and how many unlikely ones were read, by kind.
+    var pool = [], pooled = {}, shapes = {}, used = {}, unlikely = 0;
+    var CAPS = { asset: 2, style: 2, page: 1, xml: 2, media: 2, data: 2 };
+    var HINT = /(?:^|[^a-z])(?:m3u8?|mpd|master|playlist|chunklist|manifest|hls|dash)(?:[^a-z]|$)/i;
+    // Pieces of a stream that the page's scripts asked for, and whether the app was told of them.
+    var pieces = {}, pieceCount = 0, signalled = false;
     // Whole files a script loads for a player: how many were looked at, and whether one turned out to be a piece.
     var wholes = 0, pieced = false, told = false, locked = false;
     // Media a page plays from an element the scan cannot reach (never added to the page, or inside a web component).
@@ -1105,7 +1138,21 @@ object StreamSniff {
         routeStart = performance.now();
         visit++;
         release();
+        hold();
       });
+    }
+    /**
+     * The page's own list of loads stops at 250 entries, so on a busy page a playlist asked for right after the address
+     * change may never get into it. Listen on, and judge what came once the app has confirmed the new page.
+     */
+    function hold(){
+      if (typeof PerformanceObserver !== 'function') return;
+      holding = true;
+      observer = new PerformanceObserver(function(l){ keep(l.getEntries()); });
+      observer.observe({ type: 'resource', buffered: false });
+    }
+    function keep(list){
+      for (var i = 0; i < list.length && held.length < 1000; i++) if (list[i].startTime >= routeStart) held.push(list[i]);
     }
     /** Whether one more address may be read: eight for a page, within the frame's forty requests. */
     function room(){
@@ -1120,44 +1167,91 @@ object StreamSniff {
     function wholeFile(e, u, t){
       var size = e.decodedBodySize || 0, path = u.split(/[?#]/)[0];
       if (pieced || locked || wholes >= 3 || n || total || (e.responseStatus && e.responseStatus !== 200 && e.responseStatus !== 206)) return;
-      if (/^(?:video|audio)\/(?!mp2t|iso\.segment)/.test(t) ? size && size <= 131072 : size <= 131072 || (t && !/^(?:application|binary)\/octet-stream$/.test(t))) return;
+      // Another site's server mostly keeps the size to itself, and then it reads 0.
+      if (/^(?:(?:video|audio)\/(?!mp2t|iso\.segment)|(?:application|binary)\/octet-stream$)/.test(t) ? size && size <= 131072 : t || size <= 131072) return;
       if (/\.[a-z][a-z0-9]{1,4}$/i.test(path) && !/\.(?:php|aspx?|jsp|cgi|bin|dat)$/i.test(path)) return;
       if (!publicUrl(u) || oneUse(u)) return;
       seen[u] = 1;
       reserved++;
       wholes++;
       candidates.push({ url: u, body: true, file: true, type: t, size: size });
-      if (inspect) drain();
+      return true;
     }
+    /** What a reply calls itself. Servers give playlists any type at all. '' for one that can't be a playlist. */
+    function kindOf(t, path){
+      if (/^(?:video\/(?:mp2t|iso\.segment)|audio\/aacp?|text\/vtt)$/.test(t)) return '';
+      if (/^image\/|javascript$/.test(t) || /\.(?:m?js|png|jpe?g|webp|gif|avif)$/i.test(path)) return 'asset';
+      if (t === 'text/css' || /\.css$/i.test(path)) return 'style';
+      if (t === 'text/html' || /\.html?$/i.test(path)) return 'page';
+      // Newer WebViews report a DASH list as plain XML, the type of every feed and advert too. The body decides.
+      if (/xml$/.test(t)) return 'xml';
+      if (/^(?:video|audio)\//.test(t)) return 'media';
+      return /^(?:text\/plain|(?:application|binary)\/octet-stream)?$/.test(t) ? 'plain' : 'data';
+    }
+    /** Keeps a small reply that could be a playlist. It is read only once a player is known, and only if it is likely. */
     function remember(e, u, t){
-      if (!room()) return;
-      if (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest') return;
-      wholeFile(e, u, t);
+      if (!room() || pooled[u]) return;
+      if (wholeFile(e, u, t)) return;
       if (e.decodedBodySize > 131072 || (e.responseStatus && e.responseStatus !== 200)) return;
-      if (!/^(?:text\/(?:plain|css|html|javascript|xml)|application\/(?:javascript|octet-stream|xml)|image\/(?:jpeg|png))?$/.test(t)) return;
-      var url = publicUrl(u) || cachedPlayerUrl(u);
-      if (!url || oneUse(u)) return;
+      var url = publicUrl(u) || cachedPlayerUrl(u), kind = url && kindOf(t, url.pathname);
+      if (!kind || oneUse(u)) return;
       if (/\.(?:m3u8|mpd|mp4|m4s|ts|aac|webm|vtt|srt|ttml|dfxp|woff2?|ttf|otf)$/i.test(url.pathname)) return;
-      // Leave room for later playlists even when a framework loads many scripts or images via fetch.
-      if (/^(?:image\/|(?:application|text)\/javascript)/.test(t) || /\.(?:m?js|png|jpe?g|webp)$/i.test(url.pathname)) {
-        if (assets >= 2) return;
-        assets++;
+      pooled[u] = true;
+      var shape = url.origin + url.pathname.replace(/\d+/g, '#');
+      shapes[shape] = (shapes[shape] || 0) + 1;
+      pool.push({
+        url: u, body: true, large: e.decodedBodySize > 4096, kind: kind, shape: shape,
+        hint: HINT.test(url.pathname + url.search), numbered: /(?:^|[\/_.-])\d+(?:\.\w+)?$/.test(url.pathname)
+      });
+      if (pool.length > 64) pool = ranked().slice(0, 48);
+    }
+    /** The likeliest first: an address that speaks of a playlist, then a type that says nothing, then the rest. */
+    function ranked(){
+      function rank(job){ return job.hint ? 0 : shapes[job.shape] > 2 ? 3 : job.kind === 'plain' ? 1 : 2; }
+      pool.forEach(function(job, i){ job.order = i; });
+      return pool.sort(function(a, b){ return rank(a) - rank(b) || a.order - b.order; });
+    }
+    /**
+     * Takes what is worth a read out of the pool. Scripts, pictures and the page's own data are seldom a playlist, so
+     * together they get six of the eight places at most. A page can ask for its data by number, in any amount: those
+     * leave one place for a reply that stands alone.
+     */
+    function pick(){
+      var jobs = ranked();
+      pool = [];
+      jobs.forEach(function(job){
+        if (!room() || reported[job.url]) return;
+        if (!job.hint && job.kind !== 'plain') {
+          // One of several numbered pictures tells enough about the others.
+          if (unlikely >= 6 || (used[job.kind] || 0) >= CAPS[job.kind] || (job.numbered && used[job.kind + '#'])) return;
+          if (job.numbered) used[job.kind + '#'] = 1;
+          used[job.kind] = (used[job.kind] || 0) + 1;
+          unlikely++;
+        } else if (!job.hint && shapes[job.shape] > 2) {
+          if (used.run >= 7) return;
+          used.run = (used.run || 0) + 1;
+        }
+        seen[job.url] = 1;
+        reserved++;
+        candidates.push(job);
+      });
+    }
+    /**
+     * Whether this is a piece of a stream. Two of them tell of a player no event does: one inside a closed component, or
+     * one never added to the page.
+     */
+    function piece(u, t){
+      var path = u.split(/[?#]/)[0];
+      if (!/^video\/(?:mp2t|iso\.segment)$/.test(t) && !/\d[^\/]*\.(?:ts|m4s|m4f|cmf[av])$/i.test(path) &&
+          !/(?:^|[^a-z])(?:seg(?:ment)?|frag(?:ment)?|chunk)[-_.]?\d+\.(?:mp4|aac|m4a|webm)$/i.test(path)) return false;
+      if (!signalled && !pieces[path]) {
+        pieces[path] = true;
+        if (++pieceCount === 2) {
+          signalled = true;
+          send({ t: 'b', p: 1, n: owner });
+        }
       }
-      if (t === 'text/css' || /\.css$/i.test(url.pathname)) {
-        if (styles >= 2) return;
-        styles++;
-      } else if (t === 'text/html' || /\.html?$/i.test(url.pathname)) {
-        if (pages >= 1) return;
-        pages++;
-      } else if (/xml$/.test(t)) {
-        // Newer WebViews report a DASH list as plain XML, the type of every feed and advert too. The body decides.
-        if (xmls >= 2) return;
-        xmls++;
-      }
-      seen[u] = 1;
-      reserved++;
-      candidates.push({ url: u, body: true, large: e.decodedBodySize > 4096 });
-      if (inspect) drain();
+      return true;
     }
     /** A playlist by its address alone, or ''. */
     function listType(u){
@@ -1289,6 +1383,7 @@ object StreamSniff {
     function drain(){
       // Wait for an outstanding header before charging the fallback. It can already prove the playlist.
       var waiting = [];
+      pick();
       for (var i = 0; i < candidates.length && probes < $MAX_PROBES && n < $MAX_PER_FRAME; i++) {
         var job = candidates[i];
         if (reported[job.url]) continue;
@@ -1394,7 +1489,9 @@ object StreamSniff {
         if (told) send({ t: 'd', n: generation });
       } else if (is && (!size || size > 131072)) {
         told = true;
-        send({ t: 'f', u: job.url, m: is.m, z: is.sure ? size : 0, n: generation });
+        // With no size, an MP4 that describes all of its film up front, and not pieces to come, is most likely whole.
+        var complete = !size && is.sure && /mp4|quicktime/.test(is.m) && body.bytes.length >= 4096;
+        send({ t: 'f', u: job.url, m: is.m, z: is.sure ? size : 0, c: complete ? 1 : undefined, n: generation });
       }
     }
     /** What the start of a response proves it to be, or ''. */
@@ -1524,8 +1621,10 @@ object StreamSniff {
               return '';
             }
             if (job.file) {
-              tellFile(job, r, body, generation);
-              return '';
+              // One with no size could be a small playlist as well.
+              var list = job.size ? '' : manifest(body);
+              if (!list) tellFile(job, r, body, generation);
+              return list;
             }
             var t = manifest(body);
             // What it names is in the same text, unless the check ended too early to have all of it.
@@ -1572,12 +1671,14 @@ object StreamSniff {
           continue;
         }
         if (/\.m3u8$/i.test(u.split(/[?#]/)[0])) track(u);
+        if (piece(u, t)) continue;
         if (!HAS_TYPE && !NOT_LIST.test(u.split(/[?#]/)[0])) {
           seen[u] = 1;
           probe(u);
         }
         remember(e, u, t);
       }
+      if (inspect && (pool.length || candidates.length)) drain();
     }
     // Only a granted legacy child lacks FrameScan. Read explicit DOM attributes, never resource timing or bodies.
     var stopDeclarations = null;
@@ -1652,7 +1753,14 @@ object StreamSniff {
       pendingHeaders = [];
       candidates = [];
       reserved = 0;
-      assets = styles = pages = xmls = loads = files = wholes = docs = 0;
+      pool = [];
+      pooled = {};
+      shapes = {};
+      used = {};
+      pieces = {};
+      unlikely = pieceCount = loads = files = wholes = docs = 0;
+      signalled = holding = false;
+      held = [];
       pieced = told = locked = false;
       inspect = false;
       active.forEach(function(finish){ finish(); });
@@ -1714,11 +1822,13 @@ object StreamSniff {
         pending = '';
       }
       if (typeof generation === 'string' && generation.indexOf('inspect:') === 0) {
-        if (owner && blobSent && generation === 'inspect:' + owner) { inspect = true; drain(); read(); }
+        if (owner && (blobSent || signalled) && generation === 'inspect:' + owner) { inspect = true; drain(); read(); }
         return;
       }
       if (detached || typeof generation !== 'string' || !generation || generation === owner) return;
       var pendingBlob = first && earlyBlob;
+      if (holding && observer && observer.takeRecords) keep(observer.takeRecords());
+      var kept = held;
       release();
       owner = generation;
       var recover = routeStart !== null;
@@ -1732,10 +1842,13 @@ object StreamSniff {
       first = false;
       // Only the top frame knows the route boundary. Recover loads completed before the new binding.
       if (recover && window.performance && window.performance.getEntriesByType) {
-        check(window.performance.getEntriesByType('resource').filter(function(e){
-          return e.startTime >= since;
-        }), generation);
+        var had = {};
+        kept.forEach(function(e){ had[e.startTime + ' ' + e.name] = true; });
+        kept = kept.concat(window.performance.getEntriesByType('resource').filter(function(e){
+          return e.startTime >= since && !had[e.startTime + ' ' + e.name];
+        }));
       }
+      if (recover) check(kept, generation);
       if (pendingBlob) notifyBlob();
       // A player goes on through an address change. The app forgot it, so this frame says so again.
       if (playing) playing.again();
@@ -1779,7 +1892,7 @@ object StreamSniff {
         val o = try { JSONObject(data) } catch (_: Exception) { return null }
         if (documentId.isEmpty() || o.opt("n") != documentId) return null
         return when (o.optString("t")) {
-            "b" -> SniffMessage(null, null, true)
+            "b" -> SniffMessage(null, null, true, pieces = o.optInt("p") == 1)
             "v", "a" -> {
                 val url = o.optString("u", "")
                 if (url.length > PageScan.MAX_URL_CHARS || FoundClassifier.normalize(url) == null) return null
@@ -1815,7 +1928,7 @@ object StreamSniff {
                 val mime = o.optString("m", "")
                 val size = o.optLong("z", -1L)
                 if (url.length > PageScan.MAX_URL_CHARS || size < 0 || FoundClassifier.classifyWhole(url, mime) == null) return null
-                SniffMessage(url, mime, false, whole = size)
+                SniffMessage(url, mime, false, whole = size, complete = o.optInt("c") == 1)
             }
             else -> null
         }

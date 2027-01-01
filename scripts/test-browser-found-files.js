@@ -591,7 +591,7 @@ async function main() {
           headers: { 'content-type': /data[012]$/.test(url) ? 'application/vnd.apple.mpegurl' : 'text/plain' },
         }), false, true);
         check(world + ' successful headers do not consume unused body requests',
-          proven.calls.length === 40 && proven.calls.filter(c => c.init.headers.Range).length === 5);
+          proven.calls.length === 40 && proven.calls.filter(c => c.init.headers.Range).length === 4);
         const busy = await masked(world, [txt, ...burst], [], checkBody, false, true);
         check(world + ' pending legacy headers leave room for authorized playlist evidence',
           busy.hits.some(m => m.u === txt[0]) && busy.calls.length === 40 && busy.calls.filter(c => c.init.headers.Range).length === 8);
@@ -698,7 +698,26 @@ async function main() {
           const oneUse = await masked(world, [], ['get/1?ticket=a', 'get/2?x=1&nonce=5', 'once/3', 'get/4?sid=8'].map(p => load(p)), answer(film));
           check(world + ' an address good for one use is never asked for again', !oneUse.calls.length, oneUse.calls.map(c => c.url).join());
           const init = await masked(world, [], [load('i', 'video/mp4', { decodedBodySize: 1200 }), load('j', 'video/mp4', {})], answer(film, 1200));
-          check(world + ' the short start of a stream is no file, whoever tells its size', !files(init).length && init.calls.length === 1);
+          check(world + ' the short start of a stream is no file, whoever tells its size', !files(init).length && init.calls.length === 2);
+          {
+            // Any small reply can hide a playlist, whatever type the server gives it, and the likeliest are read first.
+            const small = (path, type) => ['https://cdn.test/' + path, type, 'fetch'];
+            for (const type of ['application/json', 'image/gif', 'image/webp', 'video/mp4', 'application/octet-stream', 'font/woff2']) {
+              const r = await masked(world, [small('pl/abc', type)], [], () => master);
+              check(world + ' finds a playlist served as ' + type, r.hits.length === 1 && r.hits[0].u === 'https://cdn.test/pl/abc');
+            }
+            const among = async (rows, last) => {
+              const r = await masked(world, [], [...rows, last], url => url === last[0] ? master : 'ok');
+              return r.hits.length === 1 && r.hits[0].u === last[0] && r.calls.filter(c => c.init.headers.Range).length <= 8;
+            };
+            check(world + ' numbered pictures leave room for a playlist', await among([0, 1, 2].map(i => small('i/' + i + '.jpg', 'image/jpeg')), small('pl/abc.jpg', 'image/jpeg')));
+            check(world + ' numbered data leaves room for a playlist', await among([...Array(9).keys()].map(i => small('api/' + i, 'text/plain')), small('pl/abc', 'text/plain')));
+            check(world + ' an address that says playlist is read before other data', await among([...Array(20).keys()].map(i => small('api/x' + 'abcdefghijklmnopqrst'[i], 'application/json')), small('get/playlist', 'application/json')));
+            const quiet = await masked(world, [small('h/seg-1.ts', 'video/mp2t'), small('h/seg-2.ts', 'video/mp2t')], []);
+            check(world + ' two pieces of a stream tell of a player', quiet.sent.filter(m => m.t === 'b' && m.p === 1).length === 1 && !quiet.calls.length);
+            const one = await masked(world, [small('h/seg-1.ts', 'video/mp2t')], []);
+            check(world + ' one piece does not', !one.sent.some(m => m.p === 1));
+          }
           const unknown = await masked(world, [], [load('j', 'video/mp4', {})], () => new Response(film, { status: 206 }));
           check(world + ' leaves a file of unknown size to the app', files(unknown)[0]?.z === 0);
           const seg = await masked(world, [], [load('s/one')], answer(piece), false, false, ({ feed }) => feed(Array.from({ length: 9 }, (_, i) => load('t/' + i))));
@@ -1668,13 +1687,13 @@ async function main() {
       const letters = [...new Set([...scanKt.matchAll(/send\(\{ t: ([^,]+),/g)].flatMap((m) => m[1].match(/'\w'/g)).map((l) => l[1]))];
       check('every message of a frame has a letter of its own that the app reads', letters.length >= 7 && new Set(branches).size === branches.length && letters.every((l) => branches.includes(l)), letters.join() + ' read as ' + branches.join());
       check('a piece found later takes back what was only guessed', /if \(m\.piece\) \{\s+dropFiles\(reply, m\.locked\)/.test(viewKt) && /scripted\[item\.id\] = ScriptedFile\(reply, seen\.whole\)/.test(body('onWholeFile')) && /filterValues \{ it\.frame === reply && \(locked \|\| !it\.whole\) \}/.test(body('dropFiles')));
-      check('the note that a player can\'t be saved is held back by a file, not lost with it', /if \(!blobOwed \|\| streamFound \|\| scripted\.isNotEmpty\(\)\) return\s+blobOwed = false\s+onPageNote\(mapOf\("note" to "blob"\)\)/.test(body('noteBlob')) &&
+      check('the note that a player can\'t be saved is held back by a file, not lost with it', /if \(!blobOwed \|\| streamFound \|\| scripted\.isNotEmpty\(\) \|\| !carried\.isEmpty\(\)\) return\s+blobOwed = false\s+onPageNote\(mapOf\("note" to "blob"\)\)/.test(body('noteBlob')) &&
         /takeBack\([^\n]*\)\s+noteBlob\(\)/.test(body('dropFiles')) && /blobOwed = true\s+noteBlob\(\)[\s\S]*?BLOB_NOTE_WAIT_MS\)/.test(body('oweBlobNote')) && /oweBlobNote\(nonce\)/.test(body('onSniffMessage')) && (viewKt.match(/blobOwed = false/g) ?? []).length === 3);
       check('a player on the page itself waits the same way, so the note never shows beside its file or playlist',
         /if \(report\.blob\) oweBlobNote\(page\)/.test(body('onScanReport')) && (viewKt.match(/"note" to "blob"/g) ?? []).length === 1);
       check('a file taken back that stays listed still holds the note back', /if \(tracker\.takeBack\(ids\)\) scheduleFlush\(\)[\s\S]*?scripted\.keys\.removeAll \{ it in ids && it !in tracker \}/.test(body('takeBack')) && !/scripted\.keys\.removeAll\(/.test(viewKt));
       check('the app keeps which requests were a GET', /byGet = method == "GET"\)/.test(body('noteNetwork')) && /noteNetwork\(url, request\.requestHeaders, mainFrame = request\.isForMainFrame, method = request\.method\)/.test(viewKt));
-      check('a whole file needs a request of this page and no playlist', /return\s+val seen = recentHeaders\.get\(url\) \?: return\s+if \(!seen\.byGet \|\| \(size == 0L && !seen\.whole\)\) return/.test(body('onWholeFile')));
+      check('a whole file needs a request of this page and no playlist', /return\s+val seen = recentHeaders\.get\(url\) \?: return\s+if \(!seen\.byGet \|\| \(size == 0L && !seen\.whole && !complete\)\) return/.test(body('onWholeFile')));
     }
     check('a frame\'s items carry that frame\'s origin as Referer',
       /val referer = origin\?\.toString\(\)/.test(viewKt) && /PageScan\.toItem\(e, curUrl, curTitle, referer\)/.test(viewKt));
