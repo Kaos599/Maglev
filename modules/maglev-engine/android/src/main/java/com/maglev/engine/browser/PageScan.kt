@@ -127,14 +127,19 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
   // A wiki that runs MediaWiki gives every file a page of its own, "/wiki/File:Title.webm", with more pages for its
   // subtitles and its discussion. File names can't hold a colon there, so a link that the wiki wrote with a name like
   // that leads to a page. Three links stay: one under another page's name, since a special page can send the file
-  // itself, one the wiki marks as external, and one to another wiki with a different address scheme.
-  var isWiki = false;
+  // itself, one the wiki marks as external, and one to another wiki with a different address scheme. The top of another
+  // site is no sign of a wiki there. What made the page is looked up once a scan: a page that is no wiki can list
+  // thousands of files with a colon in their names.
+  var isWiki = false, wikiAsked = -1;
   function wikiPage(url, external){
     try {
       var path = decodeURIComponent(url.pathname), at = path.lastIndexOf('/') + 1, here = new URL(document.URL);
       if (!/^[^:]+:[^:]/.test(path.slice(at)) || path.slice(0, at).indexOf(':') >= 0) return false;
-      if ((external || url.host !== here.host) && here.pathname.slice(0, here.pathname.lastIndexOf('/') + 1) !== url.pathname.slice(0, url.pathname.lastIndexOf('/') + 1)) return false;
-      if (!isWiki) isWiki = /^MediaWiki\b/.test(document.querySelector('meta[name="generator"]').getAttribute('content'));
+      var folder = url.pathname.slice(0, url.pathname.lastIndexOf('/') + 1), other = url.host !== here.host;
+      if ((external || other) && here.pathname.slice(0, here.pathname.lastIndexOf('/') + 1) !== folder || (other && folder === '/')) return false;
+      if (isWiki || wikiAsked === last) return isWiki;
+      wikiAsked = last;
+      isWiki = /^MediaWiki\b/.test(document.querySelector('meta[name="generator"]').getAttribute('content'));
       return isWiki;
     } catch (e) { return false; }
   }
