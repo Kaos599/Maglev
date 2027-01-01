@@ -17,6 +17,14 @@ class EngineTextsTest : WithEnglishTexts() {
         for (tag in listOf("fr-FR", "", null)) assertEquals("en", AppLanguage.pick(tag))
     }
 
+    @Test fun keepsAChoiceFromBeforeAndroid13UntilTheFirstAgreement() {
+        assertEquals("es", AppLanguage.choice("system", null, "es"))
+        assertEquals("ja", AppLanguage.choice("ja", null, "es"))
+        assertEquals("system", AppLanguage.choice("system", "system", "es"))
+        assertEquals("es", AppLanguage.choice(null, "es", null))
+        assertEquals(null, AppLanguage.choice("system", null, null))
+    }
+
     @Test fun followsThePhoneOnlyWithoutAChoice() {
         val approved = listOf("en", "es")
         val preview = approved + "ja"

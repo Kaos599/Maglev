@@ -64,7 +64,8 @@ export function phoneLanguage(): string | undefined {
 
 /**
  * One choice out of the app's setting and Android's. Android's wins only when it moved since both last agreed: then it
- * was changed in the phone's settings. "tell" means Android, or the agreement, still has to hear the choice.
+ * was changed in the phone's settings. "tell" means Android, or the agreement, still has to hear the choice. The first
+ * agreement is always told: until then the notices use the choice from before Android 13.
  */
 export function mergeLanguage(saved: AppLanguage, places: NativeLanguagePlaces | null): { choice: AppLanguage; tell: boolean } {
   const restored = selectableLanguages.includes(saved) ? saved : 'system';
@@ -73,7 +74,7 @@ export function mergeLanguage(saved: AppLanguage, places: NativeLanguagePlaces |
   const android = places.android;
   const known = android === 'system' || (android !== null && selectableLanguages.includes(android));
   const choice = known && android !== agreed ? (android as AppLanguage) : restored;
-  return { choice, tell: choice !== agreed || (android !== null && choice !== android) };
+  return { choice, tell: choice !== places.agreed || (android !== null && choice !== android) };
 }
 
 function startLanguage(): string {

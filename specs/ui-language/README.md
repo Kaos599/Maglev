@@ -15,7 +15,8 @@ Spanish (`Withdraw`). A saved pick of it, in any of the three places, then count
 | Start, Resume | `startLanguage` and `syncLanguage` | Android's value wins when it moved since the agreement, else the setting wins. |
 | TellAndroid, Agree | `AppLanguage.set` | Android first, the agreement second. |
 | Notices | `AppLanguage.tag` and `refreshTexts` | Same language with no screen open. |
-| Reload | `reloadAppAsync` | Waits while private browsing is on or a restore holds it (`private` in the model). The last hold to let go reloads. Private tabs wait for the next time Maglev opens. |
+| Reload | `reloadAppAsync` | Waits while private browsing is on or a restore holds it (`private` in the model). The last hold to let go reloads. Private tabs wait for the next time Maglev opens. A removal in its Undo window is finished first, and the link that started Maglev is dropped so it doesn't open again. |
+| Upgrade | `AppLanguage.agreed` and `AppLanguage.choice` | A phone updated from Android 12 to 13. The older choice has its own key, so Android's empty value is no newer pick. The app's setting wins, and notices use the older choice until the first agreement. |
 | Withdraw | `mergeLanguage`, `AppLanguage.resolve` | The pick is dropped at the next start, and Android hears about it. Notices use English, or an approved phone language, before that start too. |
 | Reset settings | `DEFAULT_SETTINGS` | Return to following the phone. |
 
@@ -28,6 +29,7 @@ takes a picker visit before the updated app first opens, or right after its proc
 of a tap. Both sides then agree on the app's choice, and the next pick counts again.
 
 `PhoneAlwaysWins` and `AppAlwaysWins` are the two simpler rules that lose a choice. `KeepsWithdrawn` keeps a pick
-the app has no text for.
+the app has no text for. `CarriesOldAgreement` reads the choice from before Android 13 as an agreement with
+Android, and so loses it after the update.
 
 Run `node scripts/check-models.js specs/ui-language` and `node scripts/test-app-language.js`.

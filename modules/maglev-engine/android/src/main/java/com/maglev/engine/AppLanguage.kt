@@ -16,6 +16,9 @@ internal object AppLanguage {
     val TAGS = listOf("en", "es", "ko", "zh-Hans", "zh-Hant", "ja")
     private const val PREFS = "maglev_app_language"
     private const val KEY_AGREED = "agreed"
+    /** The choice from before Android 13. Kept apart: after the update Android's value is empty, and next to an older agreement that would read as a pick of the phone's language. */
+    private const val KEY_CHOSEN = "chosen"
+    private val ANDROID_KEEPS_IT = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     /** The language Maglev has for a phone's tag, English when it has none. The same rules as pickCatalogLocale in TypeScript. */
     fun pick(tag: String?): String {
@@ -39,7 +42,11 @@ internal object AppLanguage {
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun agreed(c: Context): String? = prefs(c).getString(KEY_AGREED, null)
+    fun agreed(c: Context): String? = prefs(c).getString(if (ANDROID_KEEPS_IT) KEY_AGREED else KEY_CHOSEN, null)
+
+    /** Android's choice, or the older one until the app and Android have agreed for the first time. */
+    fun choice(android: String?, agreed: String?, chosen: String?): String? =
+        android?.takeIf { it != SYSTEM || agreed != null } ?: agreed ?: chosen
 
     /** Android's own choice for Maglev, or null before Android 13 or when Android can't say. */
     fun android(c: Context): String? {
@@ -59,7 +66,7 @@ internal object AppLanguage {
     }
 
     fun tag(c: Context): String = resolve(
-        android(c) ?: agreed(c), phone(c), c.resources.getStringArray(R.array.maglev_approved_languages).asList(), available(c),
+        choice(android(c), agreed(c), prefs(c).getString(KEY_CHOSEN, null)), phone(c), c.resources.getStringArray(R.array.maglev_approved_languages).asList(), available(c),
     )
 
     /** Android first, the agreement last: a stop in between leaves Android's newer value, which the next start keeps. */
@@ -69,7 +76,7 @@ internal object AppLanguage {
             c.getSystemService(LocaleManager::class.java).applicationLocales =
                 if (value == SYSTEM) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(value)
         }
-        prefs(c).edit().putString(KEY_AGREED, value).commit()
+        prefs(c).edit().putString(if (ANDROID_KEEPS_IT) KEY_AGREED else KEY_CHOSEN, value).commit()
         refreshTexts(c)
     }
 }
