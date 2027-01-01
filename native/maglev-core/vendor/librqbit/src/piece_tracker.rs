@@ -261,6 +261,12 @@ impl PieceTracker {
         self.chunks.maglev_check_failed(piece);
     }
 
+    /// MAGLEV PATCH (hunk 37): the piece could not be read back for its check. Requeues it. Returns true when that
+    /// happened too often and the torrent should stop with the error.
+    pub fn mark_piece_unreadable(&mut self, piece: ValidPieceIndex) -> bool {
+        self.chunks.maglev_check_unreadable(piece)
+    }
+
     /// MAGLEV PATCH (hunk 38): whether others had written part of the piece before its owner took it. When its check fails,
     /// the bad block may be theirs.
     pub fn maglev_is_shared(&self, piece: ValidPieceIndex) -> bool {

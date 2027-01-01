@@ -50,7 +50,14 @@ pub struct ChunkTracker {
     // MAGLEV PATCH (hunk 38): pieces that failed their check and are not had yet. They always start again from nothing,
     // so the next try comes from as few peers as possible and a peer that sends bad blocks is found.
     maglev_failed_check: HashSet<ValidPieceIndex>,
+
+    // MAGLEV PATCH (hunk 37): how often each piece could not be read back for its check. Forgotten once it is had.
+    maglev_unreadable: std::collections::HashMap<ValidPieceIndex, u8>,
 }
+
+/// MAGLEV PATCH (hunk 37): a piece that can't be read back this many times ends in the storage error, like a failed write.
+/// Fetching it again and again would use up data on a disk that doesn't give it back.
+const MAGLEV_MAX_UNREADABLE: u8 = 3;
 
 #[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
 pub struct HaveNeededSelected {
@@ -188,6 +195,7 @@ impl ChunkTracker {
             per_file_bytes: vec![0; file_infos.len()],
             maglev_mobile_pending: Default::default(),
             maglev_failed_check: Default::default(),
+            maglev_unreadable: Default::default(),
         };
         ct.recalculate_per_file_bytes(file_infos);
         ct.hns = ct.calc_hns();
@@ -299,6 +307,15 @@ impl ChunkTracker {
         self.mark_piece_broken_if_not_have(index);
     }
 
+    /// MAGLEV PATCH (hunk 37): a whole piece that could not be read back. It is fetched again, unless this returns true:
+    /// then it happened too often, and the caller stops the torrent with the error.
+    pub fn maglev_check_unreadable(&mut self, index: ValidPieceIndex) -> bool {
+        self.maglev_check_failed(index);
+        let times = self.maglev_unreadable.entry(index).or_default();
+        *times = times.saturating_add(1);
+        *times >= MAGLEV_MAX_UNREADABLE
+    }
+
     /// MAGLEV PATCH (hunk 38): another peer takes over a piece that is being fetched. When the piece failed a check before,
     /// the new peer fetches all of it: a bad block left by the first would make the second look guilty every time.
     pub fn maglev_change_owner(&mut self, index: ValidPieceIndex) {
@@ -331,6 +348,7 @@ impl ChunkTracker {
     pub fn mark_piece_downloaded(&mut self, idx: ValidPieceIndex) {
         let id = idx.get() as usize;
         self.maglev_failed_check.remove(&idx);
+        self.maglev_unreadable.remove(&idx);
         // A piece we have is not one a peer should be handed, whatever queued it meanwhile.
         self.queue_pieces.set(id, false);
         if !self.have.as_slice()[id] {

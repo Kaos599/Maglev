@@ -2384,18 +2384,34 @@ impl TorrentStateLive {
                 .file_ops()
                 .check_piece(chunk_info.piece_index)
                 .with_context(|| format!("error checking piece={index}"));
-            if checked.is_err() {
-                // MAGLEV PATCH (hunk 37): the piece couldn't be read back. It goes back to the queue. When the torrent was
-                // paused meanwhile there is no tracker here any more, and the pause has already requeued it.
-                let mut g = state.lock_write("mark_piece_unchecked");
-                if let Ok(pieces) = g.get_pieces_mut() {
-                    pieces.take_inflight(chunk_info.piece_index);
-                    pieces.mark_piece_hash_failed(chunk_info.piece_index);
+            let checked = match checked {
+                Ok(checked) => checked,
+                Err(e) => {
+                    // MAGLEV PATCH (hunk 37): the piece couldn't be read back. It goes back to the queue. When the torrent
+                    // was paused meanwhile there is no tracker here any more, and the pause has already requeued it.
+                    let give_up = {
+                        let mut g = state.lock_write("mark_piece_unreadable");
+                        match g.get_pieces_mut() {
+                            Ok(pieces) => {
+                                pieces.take_inflight(chunk_info.piece_index);
+                                pieces.mark_piece_unreadable(chunk_info.piece_index)
+                            }
+                            Err(_) => false,
+                        }
+                    };
+                    if give_up {
+                        error!(
+                            id = state.shared.id,
+                            info_hash = ?state.shared.info_hash,
+                            "FATAL: error reading a written piece from disk: {e:#}"
+                        );
+                        return state.on_fatal_error(e);
+                    }
+                    state.new_pieces_notify.notify_waiters();
+                    return Err(e);
                 }
-                drop(g);
-                state.new_pieces_notify.notify_waiters();
-            }
-            match checked? {
+            };
+            match checked {
                 true => {
                     {
                         let mut g = state.lock_write("mark_piece_downloaded");

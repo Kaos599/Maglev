@@ -669,7 +669,10 @@ Model: `specs/torrent-pieces/`.
     Test: `peer_diag::tests::wire::a_damaged_file_is_found_at_the_next_start`.
 37. `src/piece_tracker.rs` `InflightPiece::checking`, `begin_check`; `src/torrent_state/live/mod.rs`
     `process_received_chunk`: a piece stays in flight while its hash is checked, and can't be stolen then. Upstream took it out first, so a
-    pause or a failed read during the check left it neither queued, in flight nor had until the next start.
+    pause or a failed read during the check left it neither queued, in flight nor had until the next start. A piece that
+    can't be read back three times stops the torrent with the error, as a failed write does (`maglev_check_unreadable`).
+    A file turned off and on again does not queue a piece that is being checked (`update_only_files`).
+    Test: `torrent_state::live::tests::a_piece_that_cannot_be_read_back_is_tried_again_then_stops_the_torrent`.
 38. Chokes and blocks already written. `src/torrent_state/live/mod.rs` `on_i_am_choked` forgets the requests the peer had
     not answered (`LivePeerState::forget_inflight_requests`) and gives its pieces back. `src/chunk_tracker.rs`
     `maglev_requeue` keeps the written chunks of a piece that goes back to the queue (a choke, a lost peer, a pause), and
