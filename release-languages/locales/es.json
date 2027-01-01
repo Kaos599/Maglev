@@ -3011,6 +3011,10 @@
       }
     }
   },
+  "engineFailures": {
+    "NETWORK": "No se pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.",
+    "HTTP_404": "No se encontró el archivo (404)."
+  },
   "errorScreen": {
     "title": "Algo salió mal",
     "body": "Maglev tuvo un problema en esta pantalla. Recárgala para volver a intentarlo.",

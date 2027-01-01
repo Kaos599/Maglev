@@ -1323,6 +1323,15 @@ export const shareLinkCopy = defineCopy('shareLink', {
   SHARE_CHANGED: "Maglev couldn't find the file on this page. Try again later.",
 } as const);
 
+/**
+ * What a download or an add says for a code whose line in `linkBatchCopy.failures` is about a link in a list, which
+ * may be a page with a wrong address. Here it is a file, and the connection is the likely cause.
+ */
+export const engineFailureCopy = defineCopy('engineFailures', {
+  NETWORK: "Couldn't reach the server. Check your connection, then retry.",
+  HTTP_404: "The file isn't there (404).",
+} as const);
+
 // ---------------------------------------------------------------------------------------------
 // Mobile data note on the add screens (one quiet line; the size is formatted at run time)
 // ---------------------------------------------------------------------------------------------

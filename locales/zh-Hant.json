@@ -3745,6 +3745,10 @@
     "SHARE_GONE": "此檔案已刪除，或連結有誤。",
     "SHARE_CHANGED": "Maglev 在此頁面上找不到檔案。請稍後再試。"
   },
+  "engineFailures": {
+    "NETWORK": "無法連上伺服器。請檢查網路連線後重試。",
+    "HTTP_404": "找不到這個檔案（404）。"
+  },
   "linkBatchMessages": {
     "found_other": "找到 {{count}} 個連結",
     "foundInFile_other": "{{file}}：找到 {{count}} 個連結",

@@ -368,7 +368,8 @@ async function main() {
   const { engineText } = spanish.use('utils/engineText');
   const failures = shown.linkBatch.failures;
   assert.equal(engineText({ code: 'HTTP_STATUS', message: 'The server returned an error.' }, 'F'), failures.HTTP_STATUS);
-  assert.equal(engineText({ code: 'HTTP_STATUS', httpStatus: 404, debugMessage: "The file isn't there (404)." }, 'F'), failures.HTTP_404);
+  assert.equal(engineText({ code: 'HTTP_STATUS', httpStatus: 404, debugMessage: "The file isn't there (404)." }, 'F'), shown.engineFailures.HTTP_404, 'a download is about a file, not a page');
+  assert.equal(engineText({ code: 'NETWORK', debugMessage: 'Engine words' }, 'F'), shown.engineFailures.NETWORK);
   assert.equal(engineText({ code: 'INTERNAL', debugMessage: 'Engine words' }, 'F'), 'F', 'the engine speaks only English');
   for (const [code, text] of Object.entries(shown.shareLink)) {
     assert.equal(engineText({ code, message: 'Engine words' }, 'F'), text);

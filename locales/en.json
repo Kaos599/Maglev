@@ -3138,6 +3138,10 @@
       }
     }
   },
+  "engineFailures": {
+    "NETWORK": "Couldn't reach the server. Check your connection, then retry.",
+    "HTTP_404": "The file isn't there (404)."
+  },
   "errorScreen": {
     "title": "Something went wrong",
     "body": "Maglev hit a problem on this screen. Reload to try again.",

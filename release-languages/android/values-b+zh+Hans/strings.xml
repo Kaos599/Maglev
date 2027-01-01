@@ -8,7 +8,7 @@
     <string name="maglev_quick_download">下载</string>
     <string name="maglev_quick_download_anyway">仍要添加</string>
     <string name="maglev_quick_local_torrent">已阻止本地设备。请使用可信的 IP 地址或 .local 名称。</string>
-    <string name="maglev_stream_preview_error">Maglev 无法播放此串流。请返回并尝试其他链接。</string>
+    <string name="maglev_stream_preview_error">Maglev 无法播放此视频流。请返回并尝试其他链接。</string>
     <string name="maglev_quick_open_in_maglev">在 Maglev 中打开</string>
     <string name="maglev_quick_free_up_space">释放空间</string>
     <string name="maglev_quick_find_videos">查找此网页中的媒体</string>

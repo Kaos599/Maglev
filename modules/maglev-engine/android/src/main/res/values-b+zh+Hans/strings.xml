@@ -10,7 +10,7 @@
     <string name="maglev_quick_download_anyway">仍要添加</string>
     <string name="maglev_quick_local_torrent">已阻止本地设备。请使用可信的 IP 地址或 .local 名称。</string>
     <string name="maglev_quick_held_full">Maglev 已暂存 %1$d 项内容。请授予所有文件访问权限，然后再次分享此内容。</string>
-    <string name="maglev_stream_preview_error">Maglev 无法播放此串流。请返回并尝试其他链接。</string>
+    <string name="maglev_stream_preview_error">Maglev 无法播放此视频流。请返回并尝试其他链接。</string>
     <string name="maglev_quick_access_title">Maglev 需要访问所有文件</string>
     <string name="maglev_quick_access_body">允许后请重试。</string>
     <string name="maglev_quick_access_try_again">重试</string>

@@ -666,10 +666,10 @@
         "title": "这是直播"
       },
       "streamUnsupported": {
-        "title": "Maglev 无法保存此类串流"
+        "title": "Maglev 无法保存此类视频流"
       },
       "streamFailed": {
-        "title": "无法读取此串流"
+        "title": "无法读取此视频流"
       }
     },
     "addDownload": {
@@ -943,8 +943,8 @@
       "cancel": "取消",
       "height": "{{pixels}}p",
       "audioOnly": "仅音频",
-      "title": "串流",
-      "numbered": "串流 {{position}}",
+      "title": "视频流",
+      "numbered": "视频流 {{position}}",
       "lowQuality": "低画质",
       "mediumQuality": "中画质",
       "highQuality": "高画质",
@@ -990,7 +990,7 @@
       "copyImageAddress": "复制图片地址",
       "shareImageLink": "分享图片链接",
       "downloadVideo": "下载视频",
-      "downloadStream": "下载串流",
+      "downloadStream": "下载视频流",
       "savePoster": "保存预览图片",
       "openVideoNewTab": "在新标签页中打开视频",
       "copyVideoAddress": "复制视频地址",
@@ -3745,6 +3745,10 @@
     "SHARE_GONE": "此文件已被删除，或者链接有误。",
     "SHARE_CHANGED": "Maglev 在此页面上找不到文件。请稍后再试。"
   },
+  "engineFailures": {
+    "NETWORK": "无法连接服务器。请检查网络连接后重试。",
+    "HTTP_404": "找不到该文件（404）。"
+  },
   "linkBatchMessages": {
     "found_other": "找到 {{count}} 个链接",
     "foundInFile_other": "{{file}}：找到 {{count}} 个链接",
@@ -5063,19 +5067,19 @@
         "failed": "为何失败？",
         "hide": "隐藏详情",
         "none": "列表中没有视频链接。播放视频后重新扫描网页。有些播放器不会提供下载链接。",
-        "hidden": "视频或串流已隐藏。请检查筛选条件和“显示小文件”选项。",
-        "unreadable": "Maglev 找到了串流，但无法读取播放列表。"
+        "hidden": "视频或视频流已隐藏。请检查筛选条件和“显示小文件”选项。",
+        "unreadable": "Maglev 找到了视频流，但无法读取播放列表。"
       },
       "quality": "视频画质",
       "playlist": "播放列表",
-      "stream": "串流",
+      "stream": "视频流",
       "empty": "播放列表中没有可播放的条目。",
       "nested": "网站发送了另一个画质列表，而不是视频分段。",
-      "changedInit": "串流分段的启动方式会变化。Maglev 无法将它们合并。",
+      "changedInit": "视频流分段的启动方式会变化。Maglev 无法将它们合并。",
       "page": "网站发送了网页而不是播放列表。请打开网页并重新播放视频。",
-      "live": "这是直播串流。等有录制内容后再试。",
-      "protected": "此串流受保护。请查看网站是否提供下载选项。",
-      "unsupported": "Maglev 找到了串流，但无法保存此格式。",
+      "live": "这是直播流。等有录制内容后再试。",
+      "protected": "此视频流受保护。请查看网站是否提供下载选项。",
+      "unsupported": "Maglev 找到了视频流，但无法保存此格式。",
       "network": "Maglev 无法连接网站。请检查网络连接后重试。",
       "tooLarge": "播放列表超出 Maglev 可读取的大小。",
       "http": "网站返回错误 {{status}}。请重新播放视频。",
@@ -6170,7 +6174,7 @@
     },
     "parts": {
       "fileParts": "每个下载的分段数",
-      "videoParts": "同时下载的视频串流分段数",
+      "videoParts": "同时下载的视频流分段数",
       "auto": "自动"
     },
     "queue": {
@@ -7216,9 +7220,9 @@
     "quality": "画质",
     "audio": "音频",
     "name": "名称",
-    "preview": "预览串流",
+    "preview": "预览视频流",
     "playLive": "播放直播",
-    "liveNote": "此串流正在直播。你可以在这里观看，但无法将其保存为视频。",
+    "liveNote": "此视频流正在直播。你可以在这里观看，但无法将其保存为视频。",
     "liveFailed": "无法打开直播。请重试或在网站上观看。",
     "liveData": "播放直播时会使用移动数据，直到你离开播放器。",
     "previewData": "预览会使用移动数据，即使下载正在等待 Wi-Fi。",

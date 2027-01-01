@@ -1,4 +1,4 @@
-import { linkBatchCopy, shareLinkCopy } from '../constants/copy.ts';
+import { engineFailureCopy, linkBatchCopy, shareLinkCopy } from '../constants/copy.ts';
 import { catalogFor } from './i18n/catalogs.ts';
 import { uiLocale } from './i18n/locale.ts';
 
@@ -13,7 +13,7 @@ interface EngineProblem {
 /** The app's words for an engine code, which every language has. */
 function copyFor({ code, httpStatus }: EngineProblem): string | undefined {
   const key = code === 'HTTP_STATUS' && (httpStatus === 404 || httpStatus === 410) ? 'HTTP_404' : code;
-  const texts: Readonly<Record<string, string>> = { ...linkBatchCopy.failures, ...shareLinkCopy };
+  const texts: Readonly<Record<string, string>> = { ...linkBatchCopy.failures, ...engineFailureCopy, ...shareLinkCopy };
   return key && Object.prototype.hasOwnProperty.call(texts, key) ? texts[key] : undefined;
 }
 

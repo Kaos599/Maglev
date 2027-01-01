@@ -431,7 +431,7 @@
         <item quantity="other">%1$d 個下載已停止</item>
     </plurals>
     <string name="maglev_boost_battery_saver">加速模式已暫停 · 電池節能模式已開啟</string>
-    <string name="maglev_boost_data_saver">加速模式已關閉 · 流量節省模式已開啟</string>
+    <string name="maglev_boost_data_saver">加速模式已關閉 · 數據節省模式已開啟</string>
     <string name="maglev_boost_hot">加速模式已暫停 · 手機過熱</string>
     <string name="maglev_boost_hot_temperature">加速模式已暫停 · 手機過熱（%1$d°C）</string>
     <string name="maglev_boost_limit_reached">加速模式已暫停 · 已達上限</string>
