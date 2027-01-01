@@ -167,6 +167,18 @@ object StorageManager {
             .apply()
     }
 
+    /** Mount notifications are only registered while the service runs. Recheck a staged card on return. */
+    internal fun refreshOnAccessRead(before: String?, now: String, stagedCard: () -> Boolean): Boolean =
+        now == AllFilesAccess.ON && (before != now || stagedCard())
+
+    /** Only inspect the persisted tree identifier. Cloud providers and direct folders need no probe. */
+    internal fun hasStagedCard(context: Context): Boolean {
+        val p = prefs(context)
+        if (p.getString(KEY_MODE, null) != "staging") return false
+        val uri = p.getString(KEY_URI, null) ?: return false
+        return SafStorageManager.isCardTree(android.net.Uri.parse(uri))
+    }
+
     /**
      * With access to all files, the picked folder is written directly from now on. Only new downloads follow: one that is
      * already staged keeps its own folder and is still copied through the tree, which stays the same. True when it changed.
@@ -292,25 +304,29 @@ object StorageManager {
         return free to rejected
     }
 
+    /** Load grants on the first bound tree, including a default folder with no per-download picks. */
+    internal fun treeSpaceReader(
+        readGrants: () -> Set<String>, measure: (String) -> Long?,
+    ): (String) -> Long? {
+        val granted by lazy(LazyThreadSafetyMode.NONE) {
+            try { readGrants() } catch (_: Exception) { emptySet() }
+        }
+        val measured = mutableMapOf<String, Long>()
+        return { tree -> if (tree in granted) measured.getOrPut(tree) { measure(tree) ?: -2L } else null }
+    }
+
     fun pickedSpaces(context: Context): Map<String, Any> {
         val bindings = synchronized(copiedSetLock) { prefs(context).all }
         val root = stagingDir(context).absolutePath
         val drives = targetDrives(root, bindings) { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) }
-        val hasBoundTree = hasPicks(context) ||
-            bindings.keys.any { it.startsWith(DOWNLOAD_TREE_PREFIX) || it.startsWith(DebridDestination.TREE) }
-        val granted: Set<String> = if (!hasBoundTree) emptySet() else try {
+        val measure = treeSpaceReader({
             context.contentResolver.persistedUriPermissions
                 .filter { it.isReadPermission && it.isWritePermission }.mapTo(HashSet()) { it.uri.toString() }
-        } catch (_: Exception) {
-            emptySet()
-        }
-        val measured = mutableMapOf<String, Long>()
-        val free = pickedSpaces(root, bindings) { tree ->
-            if (tree in granted) measured.getOrPut(tree) { pickedVolumeFree(android.net.Uri.parse(tree)) ?: -2L } else null
-        }
+        }) { pickedVolumeFree(android.net.Uri.parse(it)) }
+        val free = pickedSpaces(root, bindings, measure)
         val (published, reopened) = copyReceipts(bindings) { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) }
-        val (expandedFree, rejected) = copySpace(root, bindings) { pickedFree(context, it) }
-        val copies = stagedFree(bindings) { tree -> if (tree in granted) pickedVolumeFree(android.net.Uri.parse(tree)) else null }
+        val (expandedFree, rejected) = copySpace(root, bindings, measure)
+        val copies = stagedFree(bindings, measure)
         return listOfNotNull(copies?.let { "staging_free" to it }).toMap() + mapOf("free" to free, "drives" to drives, "staging" to root,
             "reopened_free" to expandedFree, "rejected" to rejected.toList(),
             "published" to published.toList(), "reopened" to reopened)

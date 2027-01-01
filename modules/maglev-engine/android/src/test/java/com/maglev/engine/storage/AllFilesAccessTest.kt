@@ -6,6 +6,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AllFilesAccessTest {
+    @Test fun foregroundRetriesAStagedCardWithoutRepeatingTheGrantOrProbingCloudStorage() {
+        val on = AllFilesAccess.ON
+        val off = AllFilesAccess.OFF
+        fun unexpected(): Boolean = error("no need to check the selected tree")
+        assertTrue(StorageManager.refreshOnAccessRead(off, on, ::unexpected))
+        assertTrue(StorageManager.refreshOnAccessRead(null, on, ::unexpected))
+        assertFalse(StorageManager.refreshOnAccessRead(on, off, ::unexpected))
+        assertFalse(StorageManager.refreshOnAccessRead(off, off, ::unexpected))
+        assertFalse(StorageManager.refreshOnAccessRead(on, AllFilesAccess.UNAVAILABLE, ::unexpected))
+        assertFalse("cloud or direct folder", StorageManager.refreshOnAccessRead(on, on) { false })
+        assertTrue("staged card remounted while service was stopped", StorageManager.refreshOnAccessRead(on, on) { true })
+    }
+
     @Test fun aFailedPermissionReadCannotOpenTheGate() {
         assertEquals("unavailable", AllFilesAccess.state(29, { error("too old") }, { true }))
         assertEquals("unavailable", AllFilesAccess.state(30, { false }, { error("not declared") }))

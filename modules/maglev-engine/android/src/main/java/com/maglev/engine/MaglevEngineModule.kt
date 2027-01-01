@@ -1785,11 +1785,14 @@ class MaglevEngineModule : Module() {
      * counts as a change too.
      */
     private fun allFilesMayHaveChanged(c: Context, now: String?) {
-        if (now == null || lastAllFiles.getAndSet(now) == now) return
-        StorageManager.forgetProbes()
+        if (now == null) return
+        val before = lastAllFiles.getAndSet(now)
+        val refresh = StorageManager.refreshOnAccessRead(before, now) { StorageManager.hasStagedCard(c) }
+        if (before == now && !refresh) return
+        if (before != now) StorageManager.forgetProbes()
         EngineHost.scope.launch {
-            if (!EngineHost.allFilesOff() && now == com.maglev.engine.storage.AllFilesAccess.ON) {
-                com.maglev.engine.service.StorageHealthDriver.accessGiven()
+            if (!EngineHost.allFilesOff() && refresh) {
+                if (before != now) com.maglev.engine.service.StorageHealthDriver.accessGiven()
                 com.maglev.engine.service.StorageHealthDriver.refreshDestination(c)
             }
         }
