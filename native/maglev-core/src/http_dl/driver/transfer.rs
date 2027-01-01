@@ -1068,9 +1068,10 @@ impl Downloads {
     /// Creates the folder, decides whether the part file can be continued and opens it.
     /// `Err` carries the event to feed the machine.
     pub(super) fn prepare_part(self: &Arc<Self>, id: &str) -> Result<(File, u64), Event> {
-        let (folder, name, total, validator, resumable, url, origin) = self
+        let (folder, name, total, validator, resumable, url, origin, credited) = self
             .update(id, |r, _| {
-                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r))
+                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r),
+                    publication::pending_adoption(r).then_some(r.held))
             })
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
         // Making the folder would answer "no permission" where the card is what's missing.
@@ -1094,6 +1095,11 @@ impl Downloads {
             && side.as_ref().map(|s| s.validator == validator && s.total == total).unwrap_or(false);
         let had_data = part_len > 0 || side_held > 0;
         let held = if usable { side_held } else { 0 };
+        // The checkpoint read here and the ownership check at open can see
+        // different records. Neither may change the offset admitted for storage.
+        if credited.is_some_and(|prefix| held != prefix) {
+            return Err(Event::ValidatorChanged);
+        }
         if !usable && had_data && !resumable {
             self.update(id, |r, _| r.notice = Some(NO_RESUME_NOTICE.to_string()));
         }

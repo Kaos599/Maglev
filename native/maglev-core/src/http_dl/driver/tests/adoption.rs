@@ -255,3 +255,29 @@ async fn the_same_count_in_disjoint_ranges_is_not_the_inspected_prefix() {
         f.side.save(&f.checkpoint).unwrap();
     }).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_split_checkpoint_after_claim_cannot_shorten_the_credited_prefix() {
+    for segments in [1, 8] {
+        let mut f = Fixture::new().await;
+        f.space(NEED);
+        let id = f.add(segments, true).await;
+        f.expect(&id, State::Paused(PauseReason::User)).await;
+        assert_eq!(f.downloads.claim_part(&id), Ok(false));
+
+        // An external writer replaces the checkpoint between the claim and layout selection.
+        std::fs::write(&f.part, &f.bytes).unwrap();
+        f.side.segments = segments::plan_split(SIZE, 2);
+        f.side.segments[0].pos = SIZE / 4;
+        f.side.segments[1].pos = SIZE;
+        f.side.tail = publication::tail_of(&File::open(&f.part).unwrap(), &f.side);
+        f.side.save(&f.checkpoint).unwrap();
+        let record = std::fs::read(&f.checkpoint).unwrap();
+
+        assert!(matches!(f.downloads.choose_parts(&id), Parts::Single));
+        assert_eq!(f.downloads.update(&id, |r, _| r.held), Some(HELD));
+        assert!(matches!(f.downloads.prepare_part(&id), Err(Event::ValidatorChanged)));
+        assert_eq!(std::fs::read(&f.checkpoint).unwrap(), record);
+        assert!(std::fs::read(&f.part).unwrap() == f.bytes);
+    }
+}
