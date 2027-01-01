@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from 'expo-router';
 import { getCookies, getDownloadCookies, previewStream, sanitizeFileName, type FoundItem, type StreamProbe, type StreamSelection } from 'maglev-engine';
-import { explainStreamFailure, mediaHelp } from '../../constants/mediaDiagnostics';
+import { explainStreamFailure, isPlaylistRefusal, mediaHelp } from '../../constants/mediaDiagnostics';
 import { MediaDetails } from './MediaDetails';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
@@ -135,7 +135,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   const selectionOwner = useMemo(() => ({}), [item?.id, item?.url, item?.pageUrl, selected?.selectedTab, ownerDocument.current, selected?.selectionOccurrence, item?.private, item?.session]);
 
   // Read when each request goes out. A change to either must not start another read or clear the quality that was picked.
-  const [detail, setDetail] = useState<string | null>(null);
+  const [detail, setDetail] = useState<{ text: string; refused: boolean } | null>(null);
   const ordinary = !!item && !item.private && !item.session && !pageLeft;
   const permitted = diagnosticsAllowed && ordinary;
   const scope = useMemo(() => permitted ? {} : null, [permitted, selectionOwner]);
@@ -240,7 +240,9 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       }
       const secret = await privateRefusalText({ isPrivate: item.private === true, session: item.session }, res);
       if (mine !== token.current) return;
-      if (requested && diagnosticsNow.current === requested) setDetail(explainStreamFailure(res));
+      if (requested && diagnosticsNow.current === requested) {
+        setDetail({ text: explainStreamFailure(res), refused: isPlaylistRefusal(res) });
+      }
       const known = STREAM_BANNERS[res.code as keyof typeof STREAM_BANNERS];
       if (typeof known === 'string') {
         setMessage(known);
@@ -319,7 +321,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   };
   if (!it) return null;
   const adding = phase === 'adding';
-  const explanation = phase === 'error' && scope && detail ? <MediaDetails label={mediaHelp.failed} detail={detail} /> : null;
+  const failure = phase === 'error' && scope ? detail : null;
   const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, estimate, false) : null;
   const tracks = probe ? audioTracksFor(variant, probe.audioTracks) : [];
   const shownAudio = displayedAudio(variant, tracks, audioId);
@@ -633,8 +635,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
 
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
         <NoSpaceBanner admission={space} leave={(go) => { closeSheet(); afterSheetCloses(go); }} />
-        {message ? <Banner tone="danger" title={message} /> : null}
-        {explanation}
+        {message ? <Banner tone="danger" title={failure?.refused ? mediaHelp.refused : message} /> : null}
+        {failure ? <MediaDetails label={mediaHelp.failed} detail={failure.text} /> : null}
 
         <View style={styles.footer}>
           {/* The quieter actions sit above the pair, so Start stays the lowest button. */}
@@ -676,7 +678,11 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               ) : (
                 <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={opening || phase !== 'ready' || (!variant && !caption) || !selection || doesntFit || save.blocked || relinking} onPress={() => void start()} />
               )}
-              <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding || relinking} onPress={closeSheet} />
+              {failure?.refused ? (
+                <Button label={mediaHelp.back} variant="secondary" size="lg" fullWidth disabled={relinking} onPress={closeSheet} />
+              ) : (
+                <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding || relinking} onPress={closeSheet} />
+              )}
             </ButtonPair>
           )}
         </View>

@@ -117,6 +117,35 @@ async function main() {
     await app.run(() => finish(failure));
     assert(!button(why), 'a pending answer cannot restore a revoked explanation');
     assert.equal(requests.length, count);
+    const rejected = { ok: false, code: 'LINK_REFUSED', mediaStage: 'root', mediaReason: 'http', httpStatus: 403 };
+    const back = () => button('Back to page');
+    let closed = 0;
+    for (const stage of ['root', 'quality']) {
+      response = { ...rejected, mediaStage: stage };
+      const item = { ...video, id: stage };
+      await app.show(sheet(item, { onClose: () => { closed++; } }));
+      assert.match(app.text, /site refused this download.*still play/i);
+      assert(button('Try again') && back());
+      await app.run(button(why).onPress);
+      assert.match(app.text, stage === 'root' ? /Playlist.*403/ : /Video quality.*403/);
+      const before = requests.length;
+      await app.run(back().onPress);
+      assert.equal(requests.length, before, 'returning to the page makes no request');
+      await app.show(sheet(item, { pageLeft: true }));
+      assert(!back() && !app.text.includes('still play'));
+    }
+    assert.equal(closed, 2);
+    for (const [i, other] of [
+      { code: 'NETWORK', mediaReason: 'network' }, { code: 'STREAM_PROTECTED', mediaReason: 'protected' },
+      { httpStatus: 410 }, { mediaStage: undefined }, { mediaReason: 'network' },
+    ].entries()) {
+      response = { ...rejected, ...other };
+      await app.show(sheet({ ...video, id: 'other-' + i }));
+      assert(!back() && !app.text.includes('still play'));
+    }
+    response = rejected;
+    await app.show(sheet({ ...video, private: true }));
+    assert(!back() && !button(why) && !app.text.includes('still play'));
     const { selectStream } = app.use('components/browser/foundFilter');
     const page = { url: 'https://example.invalid/watch', documentId: 'watch', userAgent: 'mobile' };
     const preview = () => button('Preview stream');

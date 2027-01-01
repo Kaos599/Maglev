@@ -3,6 +3,8 @@ import type { EngineResult } from '../modules/maglev-engine/src/MaglevEngine.typ
 export const mediaHelp = {
   missing: 'Missing a video?',
   failed: 'Why did this fail?',
+  refused: 'The site refused this download. The video may still play on the page.',
+  back: 'Back to page',
   hide: 'Hide details',
   none: 'No video link is listed. Play the video, then scan the page again. Some players never share a download link.',
   hidden: 'A video or stream is hidden. Check your filters and the option to show small files.',
@@ -10,6 +12,12 @@ export const mediaHelp = {
 };
 
 type Failure = Extract<EngineResult, { ok: false }>;
+
+/** A rejected playlist request says nothing about whether the site allows playback. */
+export function isPlaylistRefusal({ code, mediaStage, mediaReason, httpStatus }: Failure): boolean {
+  return (code === 'LINK_REFUSED' || code === 'HTTP_STATUS') && httpStatus === 403 &&
+    mediaReason === 'http' && (mediaStage === 'root' || mediaStage === 'quality');
+}
 
 function fallbackReason(code: Failure['code']): Failure['mediaReason'] {
   switch (code) {
