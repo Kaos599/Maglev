@@ -233,9 +233,14 @@ check('AES-128: pinned crates, keys in memory only, 16 byte keys, PKCS#7 CBC', (
 
 check('segments go through the shared download rules', () => {
   const run = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
-  for (const needle of ['stall_step', 'stall_retry', 'after_break', 'transient(', 'pacer.reserve', 'prepare_for_download', 'estimate_volume_total', 'client_for_id', 'pin_lan_host']) {
+  for (const needle of ['stall_step', 'stall_retry', 'after_break', 'transient(', 'estimate_volume_total', 'client_for_id', 'pin_lan_host']) {
     assert(run.includes(needle), `${needle} must be used by the stream transfer`);
   }
+  // Both speed limits hold while a segment comes in, not once it is written.
+  const pace = read('native/maglev-core/src/http_dl/stream/pace.rs').split('#[cfg(test)]')[0];
+  assert(/ratelimits\.prepare_for_download\(/.test(pace) && /pacer\.lock\(\)\.reserve\(/.test(pace), 'a segment waits for the app limit and the download limit');
+  const body = read('native/maglev-core/src/http_dl/stream/fetch.rs').split('#[cfg(test)]')[0];
+  assert(/\.pay\(chunk\.len\(\)\)\.await/.test(body), 'every piece of a segment waits for its turn');
   assert(/404 \| 410 =>/.test(run) && /Event::Auth/.test(run), '404/410 on a segment asks for a new link');
 });
 
