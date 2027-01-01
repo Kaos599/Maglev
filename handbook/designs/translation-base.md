@@ -367,8 +367,8 @@ On a PR build (`com.maglev.pr`), Android 16 and one Android 7 or 8 emulator if a
 
 Needed before any language ships:
 
-1. **People:** a native translator and a separate native reviewer for the language. The volunteer in #223 is the first candidate for Spanish; a reviewer is still needed.
-2. **Weblate:** project on Hosted Weblate Libre with two components (`locales/*.json` as i18next JSON v4, `res/values-*/strings.xml` as Android strings), no machine translation services installed, reviews on, commits only of approved strings, pull requests into `dev`.
+1. **People:** AI writes the draft and one native reviewer per language approves or corrects each message. The volunteer in #223 is the first candidate for Spanish.
+2. **Weblate:** project on Hosted Weblate Libre with two components (`locales/*.json` as i18next JSON v4, `res/values-*/strings.xml` as Android strings), no machine translation services installed, reviews on, pull requests into `dev`.
 3. **Plural rules** for the language in `pluralRules.ts` (Spanish: `one`, `many`, `other`; Korean: `other`).
 4. **Locale resolution** in `uiLocale()` picks the catalog; `formatLocale()` follows the UI language.
 5. **Language picker** in Settings → General → Language, with "Phone's language" first. Android 13+: the per-app language list through `expo-localization`'s `supportedLocales` plugin option or AGP's `generateLocaleConfig` (one, not both). Changing language reloads the JS bundle, because copy is resolved at load; this flow needs a decision on how to reload.
@@ -377,21 +377,21 @@ Needed before any language ships:
 8. **Layout:** check long Spanish strings against fixed slots (the 9-character speed slot, tab labels, buttons). Korean has no plural forms and different word order; templates must allow it.
 9. **Voice rules** for the language: a short style note per language written by its reviewer (formal or informal "you", how to write "torrent"). The English lint never runs on it.
 10. **RTL** only when an RTL language is wanted.
-11. **First release of a language** requires 100% current approval and a phone pass. See the proposed maintenance policy below for later changes.
+11. **First release of a language** may be marked Experimental once its sensitive messages are approved. The label goes after 100% current approval and a phone pass. See the [review steps](../translation-review.md), and the proposed maintenance policy below for later changes.
 
 ## Maintaining translations
 
-Use the [review checklist and batch validator](../translation-review.md) for staged Simplified Chinese and Spanish exports. Store each approval against the English commit the reviewer saw. Keep the English runtime independent of Weblate.
+Use the [review checklist and batch validator](../translation-review.md) for staged exports. Store each approval against the English commit the reviewer saw. Keep the English runtime independent of Weblate.
 
 The current Android resource context selects US English so quantity 1 always uses the English singular, even on a phone whose language has no singular form. Before adding a target, choose the target resource context only for reviewed IDs. Use a separate English context for missing or stale groups. Test this after process death and after changing the picker. Android selects a plural category from the active locale even when it reads a fallback resource.
 
-**Proposed policy after a language launches.** Confirm this policy before enabling a second language. The initial launch gate remains full approval by an independent native speaker and a device check.
+**Proposed policy after a language launches.** Confirm this policy before enabling a second language. The gate for a language without the Experimental label remains full approval by a native reviewer and a device check.
 
-The feature author owns the English and provides context. Each language has a translator and a different native reviewer, with a backup reviewer where possible. The maintainer coordinates replacements if a volunteer steps away. A reviewer who rewrites a message asks another native speaker to approve the edit. A screen moving without a change in meaning keeps its keys. Recheck constrained layouts and send updated screenshots even when the words stay the same.
+The feature author owns the English and provides context. Each language has one native reviewer, with a backup where possible. The maintainer coordinates replacements if a volunteer steps away. A reviewer may approve their own correction. A screen moving without a change in meaning keeps its keys. Recheck constrained layouts and send updated screenshots even when the words stay the same.
 
 For every approved import retain its matching English source, the original target export, reviewer evidence and revision in version control. Run `node scripts/catalog-changes.js previous-en.json approved-target.json` against the new `locales/en.json`. Omitting the target prints the work list without reusable translations. Added and changed IDs need review. Retired IDs leave the build. A change to any source plural form reopens the group. Always compare against the paired English revision, never against a newer draft. A newly approved partial batch must update only its matching source and target entries. The report assumes the caller supplies an already approved export. It cannot verify who reviewed it.
 
-A language backlog alone should not delay an app release. Keep current translations and use English for missing or changed messages. For a deletion, permission, privacy or payment flow, fall back as a whole if any part is stale. Keep source validity, safe behavior, build checks and English parity as release gates. Do not package stale native XML or machine-generated text. The first additional locale needs an importer that enforces approval, required plural forms and these grouped fallbacks for both components. The English foundation provides the comparison tool and per-message fallback only.
+A language backlog alone should not delay an app release. Keep current translations and use English for missing or changed messages. For a deletion, permission, privacy or payment flow, fall back as a whole if any part is stale. Keep source validity, safe behavior, build checks and English parity as release gates. Do not package stale native XML. AI drafts may ship only in a language marked Experimental whose sensitive messages are approved. A message marked Needs editing must show English, so the import step has to leave it out. The importer does not do that yet, and it does not yet enforce approval or these grouped fallbacks. The English foundation provides the comparison tool and per-message fallback only.
 
 ### Reusing translations in Kotlin
 
@@ -406,7 +406,7 @@ Answered by the owner on 2026-12-05.
 - **Approach:** A, `copy.ts` stays the typed English source with a thin layer, catalogs exported as i18next JSON v4.
 - **Build now:** the base only, U1, U2 and U7. U3 to U6 migrate existing text later, in small pull requests, while translators are found.
 - **Numbers and dates** follow the app's language, not the phone's region. An English UI shows `1,234.5 MB`. Each language formats its own way once it ships.
-- **Shipping a language** needs the native reviewer's full approval in Weblate **and** a phone screenshot pass in that language, to catch cut-off buttons and overflowing text.
+- **Shipping a language** (changed on 2027-01-01): an AI draft may ship marked Experimental once the native reviewer has approved its sensitive messages. The label goes after full approval in Weblate **and** a phone screenshot pass in that language, to catch cut-off buttons and overflowing text.
 
 ## Sources
 

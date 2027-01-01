@@ -320,10 +320,6 @@ function parseReview(rawReview) {
     if (typeof person.evidence !== 'string' || !person.evidence.trim() || INVALID_TEXT_CHARACTER.test(person.evidence) ||
         /[\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(person.evidence)) fail(`${role} requires a visible evidence reference`);
   }
-  if (review.translator.id.toLowerCase() === review.reviewer.id.toLowerCase() ||
-      review.translator.evidence.trim() === review.reviewer.evidence.trim()) {
-    fail('Translator and reviewer must have different account IDs and evidence references');
-  }
   for (const kind of Object.keys(SOURCE_FILES)) record(review[kind], kind);
   if (!Object.keys(review.ui).length && !Object.keys(review.android).length) fail('Empty batch');
 

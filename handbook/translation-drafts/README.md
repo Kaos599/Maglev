@@ -15,5 +15,5 @@ Each language covers the same 6,692 UI messages and 580 translatable Android res
 
 1. Compare the text with the English source and the current screen. Flag any changed English meaning before reusing a translation.
 2. Check the whole interaction, especially whether an action removes a list entry, deselects items or deletes files. Preserve placeholders, plural forms and the separators between search terms.
-3. Have a different native speaker approve the wording in Weblate. Keep an edit pending until someone else reviews it.
-4. Use reviewed exports for a test build and verify the result on a phone before enabling a language. These files carry no approval records.
+3. In Weblate, approve each message, correct and approve it, or mark it Needs editing with a comment. One native reviewer per language is enough. The order and what may ship are in [translation review](../translation-review.md).
+4. Use reviewed exports for a test build and verify the result on a phone. These files carry no approval records.

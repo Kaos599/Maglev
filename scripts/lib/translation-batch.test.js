@@ -125,7 +125,8 @@ async function checkCompleteLocale() {
     await assert.rejects(check([...both, first]), /duplicate.*list.label/i);
     await assert.rejects(check([...both, second]), /duplicate.*string.maglev_test_label/i);
     await assert.rejects(check([first, { ...second, locale: locale === 'es' ? 'zh-Hans' : 'es' }]), /locale/i);
-    await assert.rejects(check([first, { ...second, reviewer: second.translator }]), /different/i);
+    // One native reviewer per language is enough, so a person may approve their own correction.
+    await check([first, { ...second, reviewer: second.translator }]);
     await assert.rejects(check([first, { ...second, reviewer: { ...second.reviewer, id: 'person-c' } }]), /evidence.*account/i);
     const ambiguous = { ...current, ui: JSON.stringify({ list: { ...englishUi.list, count: 'Ambiguous' } }) };
     await assert.rejects(check(both, { current: ambiguous }), /collides.*list.count/i);
@@ -167,13 +168,12 @@ async function runTranslationBatchTests() {
     ['unavailable source revision', (f) => { f.readRevision = () => { throw new Error('commit missing'); }; }, /source revision/i],
     ['mispaired original source', (f) => { f.readRevision = () => ({ ...f.current, ui: '{}' }); }, /list.label.*source/i],
     ['changed source', (f) => { f.current.ui = f.current.ui.replace('Label', 'Changed'); }, /list.label.*source/i],
-    ['self review', (f) => { f.review.reviewer.id = 'PERSON-A'; }, /different/i],
     ['no evidence', (f) => { f.review.reviewer.evidence = ''; }, /evidence/i],
     ['invisible evidence', (f) => { f.review.reviewer.evidence = '\u200b'; }, /evidence/i],
     ['invisible difference between evidence references', (f) => {
       f.review.reviewer.evidence = f.review.translator.evidence + '\u200b';
     }, /evidence/i],
-    ['same evidence', (f) => { f.review.reviewer.evidence = f.review.translator.evidence; }, /different/i],
+    ['one evidence reference for two accounts', (f) => { f.review.reviewer.evidence = f.review.translator.evidence; }, /evidence.*account/i],
     ['other or mixed locale', (f) => { f.review.locale = ['es', 'zh-Hans']; }, /locale/i],
     ['boolean approval', (f) => { f.review.reviewer = true; }, /reviewer/i],
     ['malformed review', (f) => { f.review = '{'; }, /review/i],
