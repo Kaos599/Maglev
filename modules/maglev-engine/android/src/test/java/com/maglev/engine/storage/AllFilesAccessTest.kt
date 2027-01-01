@@ -85,6 +85,15 @@ class AllFilesAccessTest {
         assertEquals(null, StorageManager.keptProbe(null, 1_000L) { true })
     }
 
+    @Test fun remountInvalidatesOnlyAnAbsentFolderProbe() {
+        val absent = StorageManager.probeResult(false) { false } to 0L
+        assertEquals(true, StorageManager.probeResult(true) { error("already written") })
+        assertEquals(false, StorageManager.probeResult(false) { true })
+        assertEquals(false, StorageManager.keptProbe(absent, 1_000L) { false })
+        assertEquals(null, StorageManager.keptProbe(absent, 1_001L) { true })
+        assertEquals(false, StorageManager.keptProbe(false to 0L, 1_002L) { error("read-only folder stays cached") })
+    }
+
     @Test fun aFailedFileCallNeverEndsTheAppAndABugStillShows() {
         for (e in listOf(SecurityException("no access"), java.io.FileNotFoundException("EPERM"), RuntimeException(java.io.IOException("x")))) {
             assertTrue("$e", AllFilesAccess.isFileFailure(e))

@@ -86,8 +86,8 @@ object StorageManager {
         return fallbackDir to true
     }
 
-    /** Creates and deletes a file in [dir]. */
-    private val probeCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
+    /** A missing directory (null) may return before an unwritable one (false) needs another write probe. */
+    private val probeCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean?, Long>>()
     private const val PROBE_TTL_MS = 60_000L
 
     /**
@@ -97,13 +97,18 @@ object StorageManager {
     fun probeWritable(dir: File): Boolean {
         val key = dir.absolutePath
         val now = android.os.SystemClock.elapsedRealtime()
-        return keptProbe(probeCache[key], now) { dir.isDirectory } ?: probeNow(dir)
+        return keptProbe(probeCache[key], now) { existsAsDirectory(dir) } ?: probeNow(dir)
     }
 
     /** The kept answer while it still counts. A card can be taken out at any moment, and its folder goes with it. */
-    internal fun keptProbe(kept: Pair<Boolean, Long>?, now: Long, isThere: () -> Boolean): Boolean? {
+    internal fun keptProbe(kept: Pair<Boolean?, Long>?, now: Long, isThere: () -> Boolean): Boolean? {
         val (ok, at) = kept ?: return null
-        return ok.takeIf { now - at < PROBE_TTL_MS && (!ok || isThere()) }
+        if (now - at >= PROBE_TTL_MS) return null
+        return when (ok) {
+            true -> true.takeIf { isThere() }
+            false -> false
+            null -> false.takeUnless { isThere() }
+        }
     }
 
     /** Answers from before the access to files changed no longer count. */
@@ -111,7 +116,19 @@ object StorageManager {
 
     /** [probeWritable] without the cached answer. */
     fun probeNow(dir: File): Boolean =
-        probeUncached(dir).also { probeCache[dir.absolutePath] = it to android.os.SystemClock.elapsedRealtime() }
+        probeUncached(dir).also { writable ->
+            val result = probeResult(writable) { existsAsDirectory(dir) }
+            probeCache[dir.absolutePath] = result to android.os.SystemClock.elapsedRealtime()
+        }
+
+    private fun existsAsDirectory(dir: File): Boolean = try {
+        dir.isDirectory
+    } catch (_: SecurityException) {
+        false
+    }
+
+    internal fun probeResult(writable: Boolean, isThere: () -> Boolean): Boolean? =
+        if (writable || isThere()) writable else null
 
     private fun probeUncached(dir: File): Boolean = try {
         (dir.isDirectory || dir.mkdirs()) && probeExisting(dir)
