@@ -1377,6 +1377,8 @@ object VideoSites {
     private fun <T> runRequest(
         context: Context, read: Read, acct: Account?, build: (YoutubeDLRequest) -> Unit, finish: (YoutubeDLResponse, Account?) -> T,
         onRunning: (() -> Unit)? = null,
+        allClients: Boolean = false,
+        thin: (T) -> Boolean = { false },
     ): T {
         // A kill that landed before the process started: don't start it. The kill loop covers the gap after this check.
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
@@ -1389,6 +1391,9 @@ object VideoSites {
         request.addOption("--socket-timeout", 20)
         val youtube = SignInSites.siteOf(read.url) == SignInSites.YOUTUBE
         var logRun = false
+        var leftOut = false
+        // The one further run a read that left a client out may make. It passes no [onRunning]: the caller has had it.
+        fun again(): T = runRequest(context, read, acct, build, finish, allClients = true)
         val resp = try {
             // The read lock keeps a swap of the yt-dlp file away while this runs, so the version checked for the JavaScript
             // engine is the copy that runs. The library passes the engine itself (`--js-runtimes`, see JsEngine).
@@ -1400,7 +1405,12 @@ object VideoSites {
                 val engine = youtube && JsEngine.used(context, installedVersion(context))
                 if (youtube) ReadTiming.mark(id, host, "engine", engineBegan, "used=$engine")
                 YtDlpInstall.pluginDir(context, installedVersion(context))?.let { request.addOption("--plugin-dirs", it.absolutePath) }
-                playerClientOption(read.url, acct != null, engine)?.let { request.addOption("--extractor-args", it) }
+                if (!allClients) {
+                    playerClientOption(read.url, acct != null, engine)?.let {
+                        request.addOption("--extractor-args", it)
+                        leftOut = true
+                    }
+                }
                 // The first YouTube read with the engine keeps yt-dlp's warnings, so a failed challenge reaches the log.
                 logRun = proxy == null && !read.memoryOnly && engine && JsEngine.claimFirstRunLog()
                 if (acct == null && !logRun) request.addOption("--no-warnings")
@@ -1449,6 +1459,7 @@ object VideoSites {
                     null -> Unit
                 }
             }
+            if (leftOut && retriesWithAllClients(e.code, t.message)) return again()
             // A plain failure on the built-in copy is almost always that copy's age, so say so instead of "Try again".
             // A refusal can be that too: sites turn an old reader away.
             if ((e.code == FAILED || e.code == MAY_NEED_LOGIN) && !YtDlpInstall.runsCheckedDownload(context)) throw VideoSitesException(OUTDATED, OUTDATED_MESSAGE)
@@ -1457,7 +1468,20 @@ object VideoSites {
         if (logRun) logFirstEngineRun(resp.err, acct)
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         requireCurrent(read.route)
-        return finish(resp, acct)
+        val result = try {
+            finish(resp, acct)
+        } catch (e: VideoSitesException) {
+            if (leftOut && retriesWithAllClients(e.code, null)) return again()
+            throw e
+        }
+        if (!leftOut || !thin(result)) return result
+        // The first answer can still be saved from, so only a Stop may take it away.
+        return try {
+            again()
+        } catch (e: VideoSitesException) {
+            if (e.code == CANCELLED || read.killing) throw e
+            result
+        }
     }
 
     /** Writes the last lines of the first engine read's yt-dlp stderr to the log (Copy debug log), cookies and links redacted. */
@@ -1478,6 +1502,29 @@ object VideoSites {
      */
     internal fun playerClientOption(url: String, signedIn: Boolean, engine: Boolean): String? =
         if (engine && !signedIn && SignInSites.siteOf(url) == SignInSites.YOUTUBE) "youtube:player_client=default,-tv_samsung" else null
+
+    /**
+     * True when a read that left a client out failed in a way the other client may answer: no clear reason, or nothing to
+     * save. A sign-in, private, removed, age or region answer would only be repeated, and a site that is limiting this
+     * connection must not be asked again, whatever [message] (yt-dlp's own text) was classified as.
+     */
+    internal fun retriesWithAllClients(code: String, message: String?): Boolean {
+        val text = message.orEmpty().lowercase()
+        return (code == FAILED || code == NO_VIDEO) && LIMIT_HINTS.none { it in text }
+    }
+
+    private val LIMIT_HINTS = listOf(TOO_MANY, "too many requests", "rate-limit", "rate limit")
+
+    /** True when no picture in the read's answer is taller than 360p (the short side, so an upright video counts the same). */
+    internal fun nothingAbove360p(answer: JSONObject): Boolean {
+        val formats = answer.optJSONArray("formats") ?: return true
+        return (0 until formats.length()).none { i ->
+            val f = formats.optJSONObject(i) ?: return@none false
+            val height = f.optInt("height", 0)
+            val width = f.optInt("width", 0)
+            f.optString("vcodec") != "none" && (if (width > 0) minOf(height, width) else height) > 360
+        }
+    }
 
     /** True when no network reaches the internet (airplane mode, no signal), so a failed read isn't blamed on the site. */
     private fun isOffline(context: Context): Boolean {
@@ -1575,6 +1622,7 @@ object VideoSites {
             if (keepsPhotos(read.url)) it.addOption("--ignore-no-formats-error")
         },
         finish = { resp, a -> finishVideo(context, read, resp, a) },
+        thin = { nothingAbove360p(JSONObject(it.json)) },
     )
 
     private fun finishVideo(context: Context, read: Read, resp: YoutubeDLResponse, acct: Account?): Answer {

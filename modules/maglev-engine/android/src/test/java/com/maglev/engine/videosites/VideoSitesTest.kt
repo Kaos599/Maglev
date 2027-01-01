@@ -233,6 +233,33 @@ class VideoSitesTest {
         assertNull(VideoSites.playerClientOption("https://vimeo.com/123", signedIn = false, engine = true))
     }
 
+    @Test fun onlyAnUnclearFailureAsksEveryYoutubeClient() {
+        assertTrue(VideoSites.retriesWithAllClients(VideoSites.FAILED, "ERROR: [youtube] abc: Requested format is not available"))
+        assertTrue(VideoSites.retriesWithAllClients(VideoSites.NO_VIDEO, null))
+        for (code in listOf(
+            VideoSites.NEEDS_LOGIN, VideoSites.MAY_NEED_LOGIN, VideoSites.RATE_LIMITED, VideoSites.VIDEO_UNAVAILABLE,
+            VideoSites.CANCELLED, VideoSites.PROTECTED, VideoSites.UPCOMING, VideoSites.NETWORK, VideoSites.NOT_SUPPORTED,
+        )) {
+            assertFalse(code, VideoSites.retriesWithAllClients(code, null))
+        }
+        for (message in listOf(
+            "ERROR: Unable to download API page: HTTP Error 429: Too Many Requests",
+            "ERROR: [youtube] abc: This content isn't available, the session has been rate-limited",
+        )) {
+            assertFalse(message, VideoSites.retriesWithAllClients(VideoSites.FAILED, message))
+        }
+    }
+
+    @Test fun aYoutubeAnswerWithNothingAbove360pIsThin() {
+        fun answer(vararg formats: String) = org.json.JSONObject("""{"formats":[${formats.joinToString(",")}]}""")
+        val sound = """{"vcodec":"none","acodec":"opus"}"""
+        val muxed = """{"vcodec":"avc1","width":640,"height":360}"""
+        assertTrue(VideoSites.nothingAbove360p(org.json.JSONObject("{}")))
+        assertTrue(VideoSites.nothingAbove360p(answer(sound, muxed)))
+        assertTrue(VideoSites.nothingAbove360p(answer(sound, """{"vcodec":"avc1","width":360,"height":640}""")))
+        assertFalse(VideoSites.nothingAbove360p(answer(muxed, """{"vcodec":"vp9","width":854,"height":480}""")))
+    }
+
     @Test fun aBrowserCookiesFileIndexesItsDottedDomains() {
         val tab = "\t"
         val text = "# Netscape HTTP Cookie File\n" +
