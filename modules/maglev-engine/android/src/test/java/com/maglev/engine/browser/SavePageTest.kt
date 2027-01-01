@@ -7,7 +7,6 @@ import android.os.ParcelFileDescriptor
 import android.print.PageRange
 import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
-import com.maglev.engine.R
 import com.maglev.engine.Texts
 import com.maglev.engine.WithEnglishTexts
 import com.maglev.engine.engineTexts
@@ -45,17 +44,12 @@ class SavePageTest : WithEnglishTexts() {
         assertEquals("Web page.pdf", name("", null))
     }
 
-    @Test fun theTranslatedFallbackIsSafeForFilesAndPrintJobs() {
+    @Test fun theFallbackNameIsTheSameInEveryLanguage() {
         val defaults = engineTexts
-        var translated = "Saved/Page\\Name"
         engineTexts = object : Texts by defaults {
-            override fun string(id: Int, args: Array<out Any>): String =
-                if (id == R.string.maglev_save_page_fallback) translated else defaults.string(id, args)
+            override fun string(id: Int, args: Array<out Any>): String = "translated"
         }
         try {
-            assertEquals("Saved Page Name.pdf", name(null, null))
-            assertEquals("Saved Page Name", SavePage.jobName("My bank.pdf", privateMode = true))
-            translated = "/\\..."
             assertEquals("Web page.pdf", name(null, null))
             assertEquals("Web page", SavePage.jobName("My bank.pdf", privateMode = true))
         } finally {

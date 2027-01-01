@@ -1973,8 +1973,7 @@ export function cleanTitle(title: string): string {
 export function suggestedBaseName(info: VideoSiteInfo, option: Pick<VideoSiteOption, 'height' | 'audioOnly' | 'hdr'>): string {
   const site = cleanTitle(info.site);
   const fallback = cleanTitle(site && info.id ? `${site} ${info.id}` : site || info.id)
-    || cleanTitle(videoSiteUi.video)
-    || 'Video'; // i18n-ok: Safe basename when the translation has no usable characters
+    || 'Video'; // i18n-ok: a file name, the same in every language
   const title = cleanTitle(info.title);
   const base = title && baseNameProblem(title) === null ? title : fallback;
   return option.height && !option.audioOnly ? `${base} ${option.height}p${option.hdr ? ' HDR' : ''}` : base;
@@ -1984,8 +1983,8 @@ export function suggestedBaseName(info: VideoSiteInfo, option: Pick<VideoSiteOpt
 export function photoBaseName(info: Pick<VideoSiteInfo, 'title' | 'site'>): string {
   const title = cleanTitle(info.title);
   if (title && baseNameProblem(title) === null) return title;
-  return cleanTitle(info.site) || cleanTitle(photoCopy.label)
-    || 'Photo'; // i18n-ok: Safe basename when the translation has no usable characters
+  return cleanTitle(info.site)
+    || 'Photo'; // i18n-ok: a file name, the same in every language
 }
 
 /** The headers the engine understands, taken from a part's own (the engine sends one set for both files). */

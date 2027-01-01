@@ -698,7 +698,8 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
    */
   const downloadItems = async (): Promise<boolean> => {
     if (!info || itemCount === 0) return false;
-    const base = sanitizeFileName(baseName.trim()) || photoCopy.label;
+    const typedName = sanitizeFileName(baseName.trim());
+    const base = typedName || 'Photo'; // i18n-ok: a file name, the same in every language
     const all = activeMode === 'all';
     if (!all && photos.length === 1) {
       const p = photoPicks[0];
@@ -726,7 +727,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
     // A private card's explicit retry can grant the queue access while page reads stay off.
     const privateQueueGrant = privateOpen && accountOn && accountSite && postGeneration;
     const res = await maglevEngine.videoQueueStart({
-      title: info.title || base,
+      title: info.title || typedName || photoCopy.label,
       pageUrl: postLink(url),
       quality: all ? allQueueQuality(videoPrefs.streamQuality) : 'photo',
       // A queue can only say a folder, so the card offers only choices that can be said as one.

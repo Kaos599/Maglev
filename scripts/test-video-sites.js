@@ -506,18 +506,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const photoLabel = photoCopy.label;
     try {
       const untitled = { ...ig, title: '', id: '', site: '' };
-      const option = { height: 720, audioOnly: false };
-      videoSiteUi.video = 'Clip/Set\\Name';
-      photoCopy.label = 'Photo/Set\\Name';
-      const video = V.suggestedBaseName(untitled, option);
-      const photo = V.photoBaseName(untitled);
-      check('translated fallback names are valid video and photo basenames',
-        video === 'Clip_Set_Name 720p' && photo === 'Photo_Set_Name' && V.baseNameProblem(video) === null && V.baseNameProblem(photo) === null,
-        { video, photo });
-      videoSiteUi.video = '/\\...';
-      photoCopy.label = '/\\...';
-      check('a translation with no usable basename keeps the default safe name',
-        V.suggestedBaseName(untitled, option) === 'Video 720p' && V.photoBaseName(untitled) === 'Photo');
+      videoSiteUi.video = 'Vídeo';
+      photoCopy.label = 'Foto';
+      check('a file with no title of its own has the same name in every language',
+        V.suggestedBaseName(untitled, { height: 720, audioOnly: false }) === 'Video 720p' && V.photoBaseName(untitled) === 'Photo');
     } finally {
       videoSiteUi.video = videoLabel;
       photoCopy.label = photoLabel;

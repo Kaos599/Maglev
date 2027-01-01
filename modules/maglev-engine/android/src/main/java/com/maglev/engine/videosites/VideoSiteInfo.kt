@@ -354,12 +354,14 @@ object VideoSiteInfo {
         return out.sortedBy { it.position }
     }
 
+    // The names of files whose site gave neither a title nor its own name. They are the same in every language.
+    const val VIDEO_NAME = "Video" // i18n-ok: a file name
+    const val PHOTO_NAME = "Photo" // i18n-ok: a file name
+
     /** "Title.jpg" for a post with one photo, "Title 3.jpg" (its place in the post) when it has more. As `photoFileName`. */
     fun photoFileName(info: Info, p: Photo): String {
         val title = cleanTitle(info.title)
-        val fallback = cleanTitle(info.site)
-            .ifEmpty { cleanTitle(text(R.string.maglev_video_fallback_photo_name)) }
-            .ifEmpty { "Photo" } // i18n-ok: Safe basename when the translation has no usable characters
+        val fallback = cleanTitle(info.site).ifEmpty { PHOTO_NAME }
         val base = if (title.isNotEmpty()) title else fallback
         return (if (info.photos.size > 1) "$base ${p.position}" else base) + "." + p.ext
     }
@@ -1074,8 +1076,7 @@ object VideoSiteInfo {
     fun fileName(info: Info, o: Option, named: String? = null): String {
         val site = cleanTitle(info.site)
         val fallback = cleanTitle(if (site.isNotEmpty() && info.id.isNotEmpty()) "$site ${info.id}" else site.ifEmpty { info.id })
-            .ifEmpty { cleanTitle(text(R.string.maglev_video_fallback_video_name)) }
-            .ifEmpty { "Video" } // i18n-ok: Safe basename when the translation has no usable characters
+            .ifEmpty { VIDEO_NAME }
         val title = cleanTitle(named ?: info.title)
         val base = if (title.isNotEmpty() && !title.contains('/') && !title.contains('\\')) title else fallback
         return (if (o.height != null) "$base ${o.height}p" else base) + "." + o.ext

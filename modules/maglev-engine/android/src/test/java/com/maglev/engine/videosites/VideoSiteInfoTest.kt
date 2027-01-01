@@ -1,6 +1,5 @@
 package com.maglev.engine.videosites
 
-import com.maglev.engine.R
 import com.maglev.engine.Texts
 import com.maglev.engine.WithEnglishTexts
 import com.maglev.engine.engineTexts
@@ -28,22 +27,16 @@ class VideoSiteInfoTest : WithEnglishTexts() {
 
     private fun fixture(name: String) = JSONObject(java.io.File("../../../scripts/fixtures/video-sites/$name.json").readText())
 
-    @Test fun translatedFallbackNamesAreSingleFileNames() {
+    @Test fun fallbackFileNamesAreTheSameInEveryLanguage() {
         val defaults = engineTexts
-        var translated = "Cover/Set\\Name"
         engineTexts = object : Texts by defaults {
-            override fun string(id: Int, args: Array<out Any>): String =
-                if (id == R.string.maglev_video_fallback_photo_name || id == R.string.maglev_video_fallback_video_name) translated
-                else defaults.string(id, args)
+            override fun string(id: Int, args: Array<out Any>): String = "translated"
         }
         try {
             val video = VideoSiteInfo.build(fixture("youtube")).copy(title = "", site = "", id = "")
             val row = video.options.first { it.height == 720 }
             val photo = VideoSiteInfo.Photo("https://media.test/cover.jpg", null, null, "jpg", 1, null)
             val carousel = video.copy(photos = listOf(photo, photo.copy(position = 2)))
-            assertEquals("Cover_Set_Name 720p.${row.ext}", VideoSiteInfo.fileName(video, row))
-            assertEquals("Cover_Set_Name 1.jpg", VideoSiteInfo.photoFileName(carousel, photo))
-            translated = "/\\..."
             assertEquals("Video 720p.${row.ext}", VideoSiteInfo.fileName(video, row))
             assertEquals("Photo 1.jpg", VideoSiteInfo.photoFileName(carousel, photo))
         } finally {

@@ -1362,10 +1362,10 @@ class QuickVideoFlow(
             picked: List<PostTile> = postTiles(info, withVideos),
         ): Map<String, Any?> {
             val count = info.photos.size + if (withVideos) info.videoItems.size else 0
-            val base = VideoSiteInfo.cleanTitle(info.title).ifEmpty { QuickShareText.PHOTO }
+            val base = VideoSiteInfo.cleanTitle(info.title).ifEmpty { VideoSiteInfo.PHOTO_NAME }
             val entries = postEntries(picked, count, base, withVideos) { position, total -> photoPage(link, position, total) }
             return mapOf(
-                "title" to (info.title.ifEmpty { base }), "pageUrl" to VideoHosts.postLink(link),
+                "title" to info.title.ifEmpty { QuickShareText.PHOTO }, "pageUrl" to VideoHosts.postLink(link),
                 "quality" to (if (withVideos) allQuality(videoSetting) else "photo"),
                 "signIn" to VideoSites.SIGN_IN_AUTO, "entries" to entries,
             )

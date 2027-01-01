@@ -8,8 +8,6 @@ import android.os.ParcelFileDescriptor
 import android.print.PageRange
 import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
-import com.maglev.engine.R
-import com.maglev.engine.text
 import java.net.IDN
 
 /**
@@ -25,8 +23,7 @@ internal object SavePage {
     const val FAILED = "failed"
 
     /** What a page with no title and no site is called, and the only name a private tab gives Android's print queue. */
-    private val PLAIN_NAME get() = clean(text(R.string.maglev_save_page_fallback)).ifBlank { SAFE_PAGE_NAME }
-    private const val SAFE_PAGE_NAME = "Web page" // i18n-ok: Safe basename when the translation has no usable characters
+    private const val PLAIN_NAME = "Web page" // i18n-ok: a file name, the same in every language
     private const val ENDING = ".pdf" // i18n-ok: PDF filename extension
     // A file name may take 255 bytes; the rest is room for the ending and the " (1)" a file manager adds.
     private const val MAX_BYTES = 200
