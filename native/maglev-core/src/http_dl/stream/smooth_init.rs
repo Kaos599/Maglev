@@ -42,6 +42,7 @@ fn track_field(input: &[u8]) -> Option<usize> {
     }
     let mut traf = track?;
     let mut id = None;
+    let mut default_duration = 0usize;
     let mut default_size = 0usize;
     let mut sample_bytes = 0usize;
     while !traf.is_empty() {
@@ -55,6 +56,7 @@ fn track_field(input: &[u8]) -> Option<usize> {
                 // child is a subslice of input. Only this validated field can be rewritten.
                 id = Some(child.as_ptr().addr().checked_sub(input.as_ptr().addr())?.checked_add(4)?);
                 if flags & 2 != 0 && word(child, 8)? != 1 { return None; }
+                if flags & 8 != 0 { default_duration = word(child, 8 + fields(flags & 2))?; }
                 if flags & 16 != 0 { default_size = word(child, 8 + fields(flags & 10))?; }
             }
             b"trun" if id.is_some() => {
@@ -69,6 +71,14 @@ fn track_field(input: &[u8]) -> Option<usize> {
                 // Only a subsequent run may continue after the preceding sample data.
                 if sample_bytes == 0 && flags & 1 == 0 { return None; }
                 if flags & 1 != 0 && word(child, 8)? != data_offset.checked_add(sample_bytes)? { return None; }
+                // Our trex provides no duration. Explicit run durations override tfhd.
+                if flags & 0x100 != 0 {
+                    for item in child[start..].chunks_exact(stride) {
+                        if word(item, 0)? == 0 { return None; }
+                    }
+                } else if default_duration == 0 {
+                    return None;
+                }
                 if flags & 0x200 != 0 {
                     let pos = fields(flags & 0x100);
                     for item in child[start..].chunks_exact(stride) {
@@ -202,8 +212,8 @@ mod tests {
     }
 
     fn sample(id: u32, extra: &[u8]) -> Vec<u8> {
-        let tfhd = atom(b"tfhd", &[[0; 4], id.to_be_bytes()].concat());
-        let offset = 64 + extra.len() as u32;
+        let tfhd = atom(b"tfhd", &[8u32.to_be_bytes(), id.to_be_bytes(), 1024u32.to_be_bytes()].concat());
+        let offset = 68 + extra.len() as u32;
         let trun = atom(b"trun", &[513u32.to_be_bytes(), 1u32.to_be_bytes(), offset.to_be_bytes(), 1u32.to_be_bytes()].concat());
         let traf = atom(b"traf", &[tfhd, trun, extra.to_vec()].concat());
         [atom(b"moof", &traf), atom(b"mdat", &[1])].concat()
@@ -237,8 +247,26 @@ mod tests {
     }
 
     #[test]
+    fn requires_a_positive_duration_for_each_sample() {
+        let fragment = |default: &[u32], durations: &[u32]| {
+            let tfhd = atom(b"tfhd", &[if default.is_empty() { 0u32 } else { 8 }, 1]
+                .iter().chain(default).flat_map(|n| n.to_be_bytes()).collect::<Vec<_>>());
+            let offset = 64 + 4 * (default.len() + durations.len()) as u32;
+            let trun = atom(b"trun", &[if durations.is_empty() { 513u32 } else { 769 }, 1, offset]
+                .iter().chain(durations).chain(&[1]).flat_map(|n| n.to_be_bytes()).collect::<Vec<_>>());
+            let traf = atom(b"traf", &[tfhd, trun].concat());
+            [atom(b"moof", &traf), atom(b"mdat", &[1])].concat()
+        };
+        assert!(normalize(&mut fragment(&[], &[])).is_none());
+        assert!(normalize(&mut fragment(&[0], &[])).is_none());
+        assert!(normalize(&mut fragment(&[1], &[0])).is_none());
+        assert!(normalize(&mut fragment(&[], &[1])).is_some());
+        assert!(normalize(&mut fragment(&[1], &[])).is_some());
+    }
+
+    #[test]
     fn refuses_a_run_that_starts_at_the_moof() {
-        let tfhd = atom(b"tfhd", &[[0; 4], 1u32.to_be_bytes()].concat());
+        let tfhd = atom(b"tfhd", &[8u32.to_be_bytes(), 1u32.to_be_bytes(), 1024u32.to_be_bytes()].concat());
         let trun = atom(b"trun", &[512u32.to_be_bytes(), 1u32.to_be_bytes(), 1u32.to_be_bytes()].concat());
         let traf = atom(b"traf", &[tfhd, trun].concat());
         let fragment = [atom(b"moof", &traf), atom(b"mdat", &[1])].concat();

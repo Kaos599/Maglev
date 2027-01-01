@@ -1179,6 +1179,12 @@ async function main() {
   const sc = await import('../components/browser/streamChoice.ts');
   const V = (id, height, bandwidth, estBytes, audio = 'muxed') => ({ id, height, width: null, bandwidth, codecs: null, estBytes, audio });
   const vs = [V('a', 720, 2e6, 1.5e9), V('b', 1080, 4e6, 1.2 * 1024 ** 3), V('c', 480, 1e6, null)];
+  const separate = V('x', 720, 300000, 375000, 'separate');
+  const audioProbe = { kind: 'smooth', durationSec: 10, audioTracks: [{ id: 'en', bandwidth: 64000 }, { id: 'de', bandwidth: 128000 }] };
+  check('selected separate audio counts towards admission without counting HLS twice',
+    sc.selectionBytes(separate, audioProbe, null) === 455000 &&
+    sc.selectionBytes(separate, { ...audioProbe, kind: 'dash' }, 'de') === 535000 &&
+    sc.selectionBytes(separate, { ...audioProbe, kind: 'hls' }, 'de') === 375000);
   const plain = V('single', null, 0, null);
   check('a playlist with no height or bandwidth has no invented quality tier', sc.qualityLabel(plain, [plain]) === 'Stream');
   const other = { ...plain, id: 'another' };

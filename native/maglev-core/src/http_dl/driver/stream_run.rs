@@ -736,9 +736,10 @@ impl Downloads {
             origin_https: is_https(clean.as_str()),
             origin_port: fetch::port_of(clean.as_str()),
         };
-        stream::probe(&ctx, clean.as_str(), opts.list_stream_qualities).await.map_err(|(stage, failure)| {
+        stream::probe(&ctx, clean.as_str(), opts.list_stream_qualities).await.map_err(|(stage, failure, hls)| {
             let reason = media_reason(&failure);
             let mut err = probe_error(probe_fail_of(failure, &host));
+            if err.code == ErrorCode::StreamLive { err.live_hls = Some(hls); }
             err.media = Some((stage, reason));
             err
         })
@@ -3338,6 +3339,7 @@ index.m3u8
             let raw = err.to_json();
             assert!(!raw.contains("CANARY") && !raw.contains("127.0.0.1"));
             let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(v["live_hls"].as_bool(), (code == ErrorCode::StreamLive).then_some(true), "{path}");
             assert_eq!(v["media_stage"], stage, "{path}");
             assert_eq!(v["media_reason"], reason, "{path}");
         }

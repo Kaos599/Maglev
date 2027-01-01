@@ -711,18 +711,24 @@ async fn verify_maps(ctx: &fetch::ReqCtx, plan: &MediaPlan) -> Result<(), Resolv
     const LIMIT: u64 = 1024 * 1024;
     let init = fetch::fetch_vec(ctx, &first.url, first.range, LIMIT).await?;
     if init.is_empty() { return Err(StreamError::ChangedInit.into()); }
+    // A long presentation may rotate small initialization maps many times.
+    // Bound the total bytes as well as each individual response.
+    let mut remaining = 4 * LIMIT - init.len() as u64;
     for map in &plan.later_maps {
-        if !hls::same_init(&init, &fetch::fetch_vec(ctx, &map.url, map.range, LIMIT).await?) {
+        if remaining == 0 { return Err(StreamError::ChangedInit.into()); }
+        let next = fetch::fetch_vec(ctx, &map.url, map.range, LIMIT.min(remaining)).await?;
+        remaining = remaining.checked_sub(next.len() as u64).ok_or(StreamError::ChangedInit)?;
+        if !hls::same_init(&init, &next) {
             return Err(StreamError::ChangedInit.into());
         }
     }
     Ok(())
 }
 
-async fn fetch_media(ctx: &fetch::ReqCtx, url: &str) -> Result<MediaPlan, ResolveFail> {
+async fn fetch_media(ctx: &fetch::ReqCtx, url: &str, verify: bool) -> Result<MediaPlan, ResolveFail> {
     let (text, final_url) = fetch::fetch_text(ctx, url).await?;
     let plan = media_of(hls::parse(&text, &final_url)?)?;
-    verify_maps(ctx, &plan).await?;
+    if verify { verify_maps(ctx, &plan).await?; }
     Ok(plan)
 }
 
@@ -736,7 +742,7 @@ async fn probe_master(ctx: &fetch::ReqCtx, mut master: hls::Master, interactive:
     let mut first_error = None;
     for _ in 0..3 {
         let Some(best) = plan::best_hls_variant(&master) else { break };
-        match fetch_media(ctx, &best.uri).await {
+        match fetch_media(ctx, &best.uri, interactive).await {
             Ok(media) => {
                 if interactive {
                     master.audio.retain(|a| master.variants.iter().any(|v| v.audio_group.as_ref() == Some(&a.group)));
@@ -761,18 +767,18 @@ async fn probe_master(ctx: &fetch::ReqCtx, mut master: hls::Master, interactive:
 }
 
 /// Reads the link the user is about to save: kinds, qualities, audio tracks, estimates.
-pub async fn probe(ctx: &fetch::ReqCtx, url: &str, interactive: bool) -> Result<plan::StreamProbe, (MediaStage, ResolveFail)> {
-    fn root(error: impl Into<ResolveFail>) -> (MediaStage, ResolveFail) {
-        (MediaStage::Root, error.into())
+pub async fn probe(ctx: &fetch::ReqCtx, url: &str, interactive: bool) -> Result<plan::StreamProbe, (MediaStage, ResolveFail, bool)> {
+    fn root(error: impl Into<ResolveFail>) -> (MediaStage, ResolveFail, bool) {
+        (MediaStage::Root, error.into(), false)
     }
 
     let (text, final_url) = fetch::fetch_text(ctx, url).await.map_err(root)?;
     match detect(&text).map_err(root)? {
         Detected::Smooth => smooth::probe(&text, &final_url).map_err(root),
-        Detected::Hls => match hls::parse(&text, &final_url).map_err(root)? {
-            hls::Doc::Master(m) => probe_master(ctx, m, interactive).await.map_err(|e| (MediaStage::Quality, e)),
+        Detected::Hls => match hls::parse(&text, &final_url).map_err(|e| (MediaStage::Root, e.into(), true))? {
+            hls::Doc::Master(m) => probe_master(ctx, m, interactive).await.map_err(|e| (MediaStage::Quality, e, true)),
             hls::Doc::Media(p) => {
-                verify_maps(ctx, &p).await.map_err(root)?;
+                if interactive { verify_maps(ctx, &p).await.map_err(root)?; }
                 Ok(plan::probe_hls_media(&p, &final_url))
             }
         },
@@ -799,8 +805,8 @@ pub(crate) fn incompatible_join_audio(codecs: Option<&str>) -> bool {
     // HLS CODECS can describe several renditions in a group, so an AAC alternative makes the chosen one uncertain.
     if tokens.iter().any(|c| c == "aac" || c == "mp4a" || c.starts_with("mp4a.40.")) { return false; }
     tokens.iter().any(|c| {
-        ["opus", "ac-3", "ec-3", "flac", "vorbis", "mp3", "mp4a.69", "mp4a.6b"].iter()
-            .any(|prefix| c == prefix || c.starts_with(&format!("{prefix}.")))
+        (plan::hls_audio_codec(c) && !c.starts_with("mp4a.")) ||
+            matches!(c.split('.').nth(1), Some("69" | "6b")) && c.starts_with("mp4a.")
     })
 }
 
@@ -821,7 +827,7 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
             hls::Doc::Master(m) => {
                 if spec.variant_id.starts_with("sub1") {
                     let c = captions::select(&m.subtitles, spec, audio_only)?;
-                    let p = fetch_media(ctx, &c.uri).await?;
+                    let p = fetch_media(ctx, &c.uri, true).await?;
                     if p.init.is_some() || p.fmp4 { return Err(StreamError::Unsupported.into()); }
                     return Ok(captions::resolve(c, p.segments, p.duration_sec));
                 }
@@ -829,14 +835,14 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
                 if !audio_only && sel.audio_uri.is_some() && incompatible_join_audio(sel.codecs.as_deref()) {
                     return Err(StreamError::Unsupported.into());
                 }
-                let video = fetch_media(ctx, &sel.video_uri);
+                let video = fetch_media(ctx, &sel.video_uri, true);
                 let (video, audio) = match &sel.audio_uri {
                     Some(uri) => {
                         // Keep speculative audio's sign-in challenge separate until video succeeds.
                         let mut audio_ctx = ctx.clone();
                         audio_ctx.asked_password = Default::default();
                         let (video, audio) = tokio::try_join!(video, async {
-                            Ok(fetch_media(&audio_ctx, uri).await)
+                            Ok(fetch_media(&audio_ctx, uri, true).await)
                         })?;
                         if matches!(&audio, Err(ResolveFail::Fetch(fetch::FetchFail::Status(401, _)))) {
                             ctx.asked_password.copy_from(&audio_ctx.asked_password);
@@ -970,7 +976,7 @@ mod tests {
             client: crate::http_dl::client::Client::new(), asked_password: Default::default(), origin_host: "127.0.0.1".into(), origin_https: false, origin_port: None,
             user_agent: None, referer: None, origin: None, cookie: None, auth: None, host_cookies: Vec::new(),
         };
-        let result = probe(&ctx, &url, interactive).await.map_err(|(_, failure)| failure);
+        let result = probe(&ctx, &url, interactive).await.map_err(|(_, failure, _)| failure);
         server.abort();
         let mut requests = Vec::new();
         while let Ok(path) = rx.try_recv() { requests.push(path); }

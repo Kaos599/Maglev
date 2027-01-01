@@ -69,9 +69,9 @@ export function qualityName(v: StreamVariant, all: readonly StreamVariant[]): st
 }
 
 /** "1080p · ~1.2 GB" (a stream's size is always an estimate). The size is left out when it is unknown. */
-export function qualityLabel(v: StreamVariant, all: readonly StreamVariant[]): string {
+export function qualityLabel(v: StreamVariant, all: readonly StreamVariant[], size = v.estBytes): string {
   const name = qualityName(v, all);
-  return v.estBytes != null && v.estBytes > 0 ? `${name} · ${sizeLabel(v.estBytes, false)}` : name;
+  return size != null && size > 0 ? `${name} · ${sizeLabel(size, false)}` : name;
 }
 
 /** The track name, else its language, else "Track N" (N counts from 1). */
@@ -88,6 +88,18 @@ export function audioTracksFor(v: StreamVariant | null | undefined, tracks: read
   if (!v.audioTrackIds) return tracks;
   const ids = new Set(v.audioTrackIds);
   return tracks.filter((t) => ids.has(t.id));
+}
+
+/** HLS variant rates already include sound. Other manifests advertise the streams separately. */
+export function selectionBytes(v: StreamVariant | undefined | null, probe: StreamProbe | null, picked: string | null): number | null {
+  if (!v || v.estBytes == null) return null;
+  if (!probe || probe.kind === 'hls' || v.audio !== 'separate') return v.estBytes;
+  const tracks = audioTracksFor(v, probe.audioTracks);
+  const id = displayedAudio(v, tracks, picked);
+  const rate = tracks.find(track => track.id === id)?.bandwidth;
+  if (!rate || rate < 0 || rate > 400_000_000 || !(probe.durationSec > 0)) return null;
+  const total = v.estBytes + Math.floor(rate / 8 * probe.durationSec);
+  return Number.isSafeInteger(total) ? total : null;
 }
 
 /** True when the sheet should ask for an audio language. */

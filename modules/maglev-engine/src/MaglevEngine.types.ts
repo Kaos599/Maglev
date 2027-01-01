@@ -477,6 +477,7 @@ export type EngineResult<T = object> =
       /** Set with `HTTP_STATUS` (and `AUTH_REQUIRED`, `LINK_REFUSED`): the status the server answered. */
       httpStatus?: number;
       /** Optional stream probe context. No request data or server text. */
+      liveHls?: boolean;
       mediaStage?: 'root' | 'quality';
       mediaReason?: 'empty' | 'nested' | 'changed_init' | 'page' | 'live' | 'protected' | 'unsupported' | 'http' | 'network' | 'too_large';
       /** Set by a failed update check or install: epoch ms when GitHub's wait ends, when known. */

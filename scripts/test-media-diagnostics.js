@@ -192,6 +192,15 @@ async function main() {
     const live = () => button('Play live');
     const station = { ...video, id: 'live', url: canary + '&signature=%2B%2F' };
     response = { ok: false, code: 'STREAM_LIVE' };
+    const opaque = { ...station, url: 'https://example.invalid/opaque', stream: null, ext: null };
+    response = { ...response, liveHls: true };
+    await app.show(sheet(opaque));
+    assert(live(), 'the native parser confirmed an extensionless live HLS response');
+    response = { ...response, liveHls: false };
+    await app.show(sheet(station));
+    assert(!live(), 'a non-HLS live response cannot be played based on its file name');
+    response = { ok: false, code: 'STREAM_LIVE' };
+    await app.show(null);
     const beforeLive = previews.length;
     await app.show(sheet(station));
     assert(live(), 'confirmed HLS broadcasts offer native playback');

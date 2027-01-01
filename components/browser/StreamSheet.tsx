@@ -33,7 +33,7 @@ import { useSaveTo } from '../add/useSaveTo';
 import { saveOptions } from '../../utils/saveChoice';
 import { pageUrlOption } from './pageUrlOption';
 import { noteStarted, visitOf } from './foundButtonMarks';
-import { audioLabel, audioTracksFor, buildSelection, displayedAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
+import { audioLabel, audioTracksFor, buildSelection, displayedAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel, selectionBytes } from './streamChoice';
 import { preferredStreamName } from './defaultName';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 import { browserTag, statsOption } from '../../utils/stats/tag';
@@ -233,7 +233,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         setPhase('ready');
         return;
       }
-      if (res.code === 'STREAM_LIVE' && item.stream === 'hls') {
+      if (res.code === 'STREAM_LIVE' && (res.liveHls ?? (item.stream === 'hls'))) {
         accepted.current = { url: outcome.url, userAgent: outcome.userAgent, referer: outcome.referer };
         setPhase('live');
         return;
@@ -305,7 +305,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
 
   // Where this stream goes. The card shows it and Start sends exactly that (`save.target`).
   const save = useSaveTo({ detectedFolder: previewFolder });
-  const space = useDownloadAdmission(variant?.estBytes ?? null, item != null && phase === 'ready', { estimate: true, folder: save.target.folder });
+  const estimate = selectionBytes(variant, probe, audioId);
+  const space = useDownloadAdmission(estimate, item != null && phase === 'ready', { estimate: true, folder: save.target.folder });
   const { doesntFit } = space;
   resetSave.current = () => save.select(null);
 
@@ -319,7 +320,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   if (!it) return null;
   const adding = phase === 'adding';
   const explanation = phase === 'error' && scope && detail ? <MediaDetails label={mediaHelp.failed} detail={detail} /> : null;
-  const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null, false) : null;
+  const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, estimate, false) : null;
   const tracks = probe ? audioTracksFor(variant, probe.audioTracks) : [];
   const shownAudio = displayedAudio(variant, tracks, audioId);
   const selection: StreamSelection | null = probe && caption
@@ -551,7 +552,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
                 <RadioCard
                   disabled={adding || relinking || opening}
                   key={v.id}
-                  title={qualityLabel(v, probe.variants)}
+                  title={qualityLabel(v, probe.variants, selectionBytes(v, probe, audioId))}
                   description={v.audio === 'none' ? 'No sound' : streamBitrate(v.bandwidth)}
                   icon="file"
                   selected={v.id === variantId}

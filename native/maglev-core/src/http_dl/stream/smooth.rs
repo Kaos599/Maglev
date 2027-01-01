@@ -106,6 +106,9 @@ fn parse(text: &str, url: &str) -> Result<Presentation, StreamError> {
         if raw.len() > 2048 { return Err(Unsupported); }
         let pattern = raw.replace("{Bitrate}", "{bitrate}").replace("{start time}", "{start_time}");
         if pattern.matches("{start_time}").count() != 1 || pattern.matches("{bitrate}").count() > 1 { return Err(Unsupported); }
+        if !pattern.contains("{bitrate}") && stream.children().filter(|n| n.has_tag_name("QualityLevel")).nth(1).is_some() {
+            return Err(Unsupported);
+        }
         let list = if video { &mut result.video } else { &mut result.audio };
         let old = list.len();
         for q in stream.children().filter(|n| n.has_tag_name("QualityLevel")) {
@@ -219,6 +222,14 @@ mod tests {
         assert!(resolve(VIDEO, BASE, &choice).is_err());
         assert!(resolve(&manifest.replace("300000", "500000"), BASE, &choice).is_err());
         assert!(resolve(&manifest.replace("Language=\"en\"", "Language=\"es\""), BASE, &choice).is_err());
+    }
+
+    #[test]
+    fn multiple_qualities_must_not_share_a_static_url() {
+        let q = VIDEO.lines().find(|line| line.contains("<QualityLevel ")).unwrap();
+        let two = VIDEO.replace(q, &format!("{q}{}", q.replace("300000", "500000")));
+        assert_eq!(probe(&two, BASE).unwrap().variants.len(), 2);
+        assert!(probe(&two.replace("{bitrate}", "static"), BASE).is_err());
     }
 
     #[test]

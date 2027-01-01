@@ -385,6 +385,12 @@ fn duplicate_ids(ids: impl Iterator<Item = String>) -> std::collections::HashSet
     ids.filter(|id| !seen.insert(id.clone())).collect()
 }
 
+fn incompatible_join_video(r: &DashRep) -> bool {
+    r.codecs.as_deref().is_some_and(|codecs| codecs.split(',').any(|codec| {
+        matches!(codec.trim().split('.').next().unwrap_or("").to_ascii_lowercase().as_str(), "vp8" | "vp08" | "theora")
+    }))
+}
+
 pub fn probe_dash(d: &Dash) -> StreamProbe {
     let ambiguous_audio = duplicate_ids(d.audio.iter().flat_map(|set| {
         set.reps.iter().map(move |rep| join_identity(set, rep))
@@ -400,6 +406,7 @@ pub fn probe_dash(d: &Dash) -> StreamProbe {
     let mut variants: Vec<VariantOut> = d
         .video
         .iter()
+        .filter(|r| !has_sets || !incompatible_join_video(r))
         .map(|r| VariantOut {
             id: match &automatic {
                 Some(a) => format!("{}:{a}", r.video_identity()),
@@ -504,6 +511,7 @@ pub fn select_dash<'a>(d: &'a Dash, spec: &StreamSpec) -> Result<(&'a DashRep, O
         None if stable && !d.audio.is_empty() => return Err(StreamError::Unsupported),
         None => d.audio.first().and_then(|a| a.best()),
     };
+    if audio.is_some() && incompatible_join_video(video) { return Err(StreamError::Unsupported); }
     Ok((video, audio))
 }
 
@@ -1060,6 +1068,24 @@ mod tests {
 <Representation id=\"a\" bandwidth=\"128000\"/></AdaptationSet>\
 <AdaptationSet mimeType=\"audio/mp4\" lang=\"de\"><SegmentTemplate timescale=\"1\" duration=\"10\" media=\"d-$Number$.m4s\"/>\
 <Representation id=\"d\" bandwidth=\"96000\"/></AdaptationSet></Period>";
+
+    #[test]
+    fn separate_audio_requires_a_joinable_video() {
+        let mut d = dash(DASH_BODY);
+        let choice = probe_dash(&d).variants[0].id.clone();
+        for r in &mut d.video {
+            r.codecs = Some("vp08.00".to_owned());
+            r.webm = true;
+        }
+        assert!(probe_dash(&d).variants.is_empty());
+        assert!(select_dash(&d, &spec(StreamKind::Dash, &choice, None)).is_err());
+        d.audio.clear();
+        assert_eq!(probe_dash(&d).variants.len(), 2);
+        for codec in ["ac-4", "dtsc", "alac", "ac3", "eac3", "dtsh"] {
+            assert!(super::super::incompatible_join_audio(Some(codec)), "{codec}");
+        }
+        assert!(!super::super::incompatible_join_audio(Some("unknown")));
+    }
 
     #[test]
     fn mux_language_embedded_only_when_unique() {
