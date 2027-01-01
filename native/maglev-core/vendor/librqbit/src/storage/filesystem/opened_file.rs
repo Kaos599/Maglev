@@ -570,6 +570,11 @@ impl OpenedFile {
             if matches && (for_retry || !state.retry_only) {
                 return Ok(true);
             }
+            // The person only reads that it couldn't be removed. This says which part differs, without the file's name.
+            tracing::warn!(
+                kept = ?state.version, found = ?named, open = state.fd.is_some(), retry_only = state.retry_only,
+                "a torrent file is not as Maglev left it"
+            );
         }
         #[cfg(not(unix))]
         let _ = (metadata, for_retry);
