@@ -113,6 +113,9 @@ const TAIL_MIN_AGE: Duration = Duration::from_secs(3);
 const TAIL_REFUSALS: u32 = 3;
 /// A silent connection is replaced only while another one brought bytes this recently, so the network is up.
 const OTHERS_MOVE: Duration = Duration::from_secs(1);
+/// Received bytes wait in memory no longer than this once the connection says nothing. Less than any patience
+/// `silence_patience` gives.
+const HELD_QUIET: Duration = Duration::from_secs(1);
 /// How often in a row a part's connection is replaced with no new byte in between. After that the stall rule judges it.
 const MAX_REPLACED: u32 = 3;
 /// How long a part waits for the first saved bytes when its answer came from another target than the first part's.
@@ -1672,7 +1675,8 @@ impl Downloads {
                                 }
                             }
                         }
-                        if takeovers && free && calm && welcome && !limited && now >= takeover_at {
+                        // A connection just told to stop gives its part back in a moment, and that part comes first.
+                        if takeovers && free && stopped.is_empty() && calm && welcome && !limited && now >= takeover_at {
                             let slowest = running
                                 .values()
                                 .filter(|r| !r.mobile && r.moved(&layout))
@@ -2233,9 +2237,12 @@ impl Downloads {
                 },
             };
             part.busy();
-            part.answer_ms.store((asked.elapsed().as_millis() as u64).max(1), Ordering::Relaxed);
             let mut resp = match answer {
-                Ok(r) => r,
+                Ok(r) => {
+                    // Only an answer says how fast the server is. A connection refused at once does not.
+                    part.answer_ms.store((asked.elapsed().as_millis() as u64).max(1), Ordering::Relaxed);
+                    r
+                }
                 Err(e) => {
                     // A mobile part never retries in place: Wi-Fi will tell the truth about the link.
                     if mobile {
@@ -2336,7 +2343,10 @@ impl Downloads {
             };
             let stored = loop {
                 part.listen(shared.ms());
-                let chunk = match tokio::time::timeout(STALL_TICK, resp.chunk()).await {
+                // Held bytes are written well before the coordinator can end this task for its silence: what only the task
+                // has is lost with it, and would be fetched again.
+                let quiet = if wb.received() > wb.written() { HELD_QUIET } else { STALL_TICK };
+                let chunk = match tokio::time::timeout(quiet, resp.chunk()).await {
                     Ok(Ok(Some(c))) => {
                         part.busy();
                         part.heard.store(shared.ms(), Ordering::Relaxed);
@@ -2344,7 +2354,7 @@ impl Downloads {
                     }
                     Ok(Ok(None)) | Ok(Err(_)) => break wb.flush(&mut write),
                     Err(_) => {
-                        // Nothing for a few seconds: the coordinator's stall rule judges the sum. Held bytes go to
+                        // Nothing for a while: the coordinator's stall rule judges the sum. Held bytes go to
                         // disk now, so a quiet link does not sit on them and a pause finds them written.
                         let flushed = wb.flush(&mut write);
                         publish(shared, idx, &wb, &mut pos, mobile);
@@ -3919,7 +3929,7 @@ mod tests {
         assert!(t0.elapsed() < Duration::from_secs(30), "{:?}", t0.elapsed());
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
         let asked = asked.lock().clone();
-        assert!(asked.len() >= 2 && asked[1] > second, "not asked from the written position: {asked:?}");
+        assert!(asked.len() >= 2 && asked[1] == second + 1024 * 1024, "bytes that came before the silence were lost: {asked:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
