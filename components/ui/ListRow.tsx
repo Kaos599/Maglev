@@ -9,6 +9,7 @@ import { PressableScale } from './PressableScale';
 import { ExperimentalTag } from './ExperimentalTag';
 import { FocusAnchor, rowKey } from '../settings/settingsFocus';
 import { RowTitleScope, useDebugButton } from '../../utils/debug/debugControls';
+import { uiLocale } from '../../utils/i18n/locale';
 
 export interface ListRowProps {
   title: string;
@@ -73,8 +74,9 @@ function ListRowBody({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   // A trailing value (a time, a folder, a summary) is squeezed into 45% of the row. When it would lose its end, it
   // moves under the title and gets the full width. A large font always moves it; otherwise an invisible copy of the
-  // value measures its natural width and the visible one reports the width it was given. A title that wraps next to a
-  // value moves it too: one long word ("Actualizaciones") would otherwise break in the middle, and a long title lose its end.
+  // value measures its natural width and the visible one reports the width it was given. In a translation a
+  // title that wraps next to a value moves it too: one long word ("Actualizaciones") would otherwise break in the middle,
+  // and a long title lose its end. English titles are written to fit.
   const hasValue = !!value && !accessory && selected === undefined;
   const measureKey = `${title}|${value}|${fontScale}`;
   const [overflowKey, setOverflowKey] = useState<string | null>(null);
@@ -113,7 +115,7 @@ function ListRowBody({
           <Text
             style={[styles.title, { color: tint }]}
             numberOfLines={titleNumberOfLines}
-            onTextLayout={hasValue && !valueBelow ? (e) => { if (e.nativeEvent.lines.length > 1) setOverflowKey(measureKey); } : undefined}
+            onTextLayout={hasValue && !valueBelow && uiLocale() !== 'en' ? (e) => { if (e.nativeEvent.lines.length > 1) setOverflowKey(measureKey); } : undefined}
           >
             {title}
           </Text>

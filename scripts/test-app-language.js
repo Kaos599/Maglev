@@ -65,6 +65,12 @@ async function main() {
   } finally {
     await withdrawn.unmount();
   }
+  // A phone updated from Android 12 to 13 has no language for Maglev yet. The one picked before is told to it.
+  const upgraded = createApp().use('utils/i18n/locale');
+  assert.deepEqual(upgraded.mergeLanguage('es', { android: 'system', agreed: null }), { choice: 'es', tell: true });
+  assert.deepEqual(upgraded.mergeLanguage('es', { android: 'ko', agreed: null }), { choice: 'ko', tell: true });
+  assert.deepEqual(upgraded.mergeLanguage('system', { android: 'system', agreed: null }), { choice: 'system', tell: true });
+  assert.deepEqual(upgraded.mergeLanguage('system', { android: 'system', agreed: 'system' }), { choice: 'system', tell: false });
   // Every message approved: it follows the phone and loses the label.
   const approved = renderApp({ stubs: {
     [LANGUAGES]: { offered: ['es'], approved: ['es'] },
@@ -130,6 +136,7 @@ async function main() {
   // A phone with Android 13 or later: its own per-app language and the app's setting end on the same choice.
   const android = { phone: 'en-GB', android: 'system', agreed: 'system' };
   const told = [];
+  const steps = [];
   let reloads = 0;
   const expo = {
     __esModule: true,
@@ -140,8 +147,10 @@ async function main() {
         android.android = choice;
         android.agreed = choice;
       },
+      forgetStartLink: () => steps.push('forget the start link'),
     }),
     reloadAppAsync: async () => {
+      steps.push('reload');
       reloads += 1;
     },
   };
@@ -154,11 +163,12 @@ async function main() {
   const bothStore = both.use('modules/maglev-engine/src/MaglevSettingsStore').settingsStore;
   await both.mount(language(both));
   try {
-    const { syncLanguage, holdLanguageReload } = both.use('utils/i18n/switchLanguage');
+    const { syncLanguage, holdLanguageReload, beforeLanguageReload } = both.use('utils/i18n/switchLanguage');
     const save = (appLanguage) => bothStore.updateSettings((prev) => ({ appearance: { ...prev.appearance, appLanguage } }));
     await both.run(() => choice(both, 'Español').onPress());
     assert.deepEqual(told, ['es'], 'Android hears the choice');
     assert.equal(reloads, 1, 'the screens reload once');
+    assert.deepEqual(steps, ['forget the start link', 'reload'], 'the link that started Maglev does not open again');
     android.android = 'ja';
     await both.run(() => syncLanguage(save));
     assert.equal(bothStore.getSettings().appearance.appLanguage, 'ja', 'a newer choice in the phone settings wins');
@@ -176,6 +186,22 @@ async function main() {
     assert.equal(reloads, before + 1, 'the restored language is shown once the last hold lets go');
     await both.run(() => page());
     assert.equal(reloads, before + 1, 'a hold lets go once');
+
+    // A removal in its Undo window ends before the reload, and a hold taken meanwhile still counts.
+    steps.length = 0;
+    let finish;
+    const forget = beforeLanguageReload(() => new Promise((done) => { finish = done; }));
+    await both.run(() => syncLanguage(save));
+    assert.deepEqual(steps, [], 'the reload waits for the removal');
+    await both.run(() => finish());
+    assert.deepEqual(steps, ['forget the start link', 'reload']);
+    await both.run(() => syncLanguage(save));
+    const late = holdLanguageReload();
+    await both.run(() => finish());
+    assert.equal(steps.length, 2, 'a hold that began during the wait keeps the screens');
+    forget();
+    await both.run(() => late());
+    assert.equal(steps.length, 4);
 
     // The phone keeps its own language and region while Maglev is pinned to another.
     android.phone = 'de-AT';
@@ -278,6 +304,21 @@ async function main() {
     assert.deepEqual(selected(), ['English']);
   } finally {
     await accessible.unmount();
+  }
+  // A wrapping title moves its value below it in a translation. English rows keep the layout they were written for.
+  for (const [tag, moves] of [['en', false], ['es', true]]) {
+    data.set('maglev_settings', JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, settings: { appearance: { appLanguage: tag } } }));
+    const real = createApp({ realUi: true, stubs: { 'expo-sqlite/kv-store': { __esModule: true, default: kv } } });
+    const { ListRow } = real.use('components/ui/ListRow');
+    await real.mount(real.React.createElement(ListRow, { title: 'Speed and sharing', value: '3 at a time', onPress: noop }));
+    try {
+      const wrap = real.find('Text', (p) => p.children === 'Speed and sharing').onTextLayout;
+      assert.equal(typeof wrap === 'function', moves, tag);
+      if (wrap) await real.run(() => wrap({ nativeEvent: { lines: [{}, {}] } }));
+      assert.equal(real.all('Text').filter((p) => p.children === '3 at a time' && p.numberOfLines === 3).length, moves ? 1 : 0, tag);
+    } finally {
+      await real.unmount();
+    }
   }
   console.log('App language routing, choices, migration, backup and restart passed.');
 }
