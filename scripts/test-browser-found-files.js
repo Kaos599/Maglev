@@ -346,6 +346,11 @@ async function main() {
           const none = at('"data:image/png;base64,AAAA",'.repeat(40000)).length + at('#EXTM3U '.repeat(120000)).length + at('\\'.repeat(900000) + '"#EXTM3U').length;
           return none === 0 && Date.now() - t < 1500;
         })());
+        check('a playlist that is mostly spaces or open tags stays cheap, and spaces around its address are fine', (() => {
+          const t = Date.now();
+          const none = ['<Location>' + ' '.repeat(3000), '<Location>' + ' '.repeat(200000) + 'x', '<Location '.repeat(20000)].flatMap(part => at('"<MPD>' + part + '</MPD>"'));
+          return none.length === 0 && Date.now() - t < 1500 && same(at('"<MPD><Location a=\'1\'>\\n https://cdn.test/live \\n</Location></MPD>"'), ['https://cdn.test/live']);
+        })());
 
         const written = (objName, state = 'complete') => {
           const sent = [], events = {}, timers = [], eyes = [];
