@@ -199,14 +199,15 @@ pub(super) fn recover(session_dir: &Path) -> HashSet<String> {
             ended.push(id);
             continue;
         }
-        // Files can look gone in a folder Android closed. The torrent waits, and this is looked at when it opens.
+        // Session restore precedes the health check. Commit the pause in the same
+        // atomic write as ownership so a crash cannot start a changed copy.
+        changed |= row.insert("is_paused".into(), true.into()) != Some(true.into());
         if note.unavailable() || note.saved_candidate() {
             // The restore may run after a remount. Do not let initialization
             // create, resize or repair a card file before verification.
             if note.on_card() {
                 changed |= row.insert("read_only_files".into(), true.into()) != Some(true.into());
             }
-            changed |= row.insert("is_paused".into(), true.into()) != Some(true.into());
             open.insert(id);
             continue;
         }
@@ -1867,6 +1868,45 @@ mod tests {
             tick();
             is_running(rq_state(&f.handle().stats()))
         });
+        f.end();
+    }
+
+    #[test]
+    fn a_crash_before_health_is_saved_never_starts_a_changed_copy() {
+        let mut f = Fixture::new("move-on-changed-before-health");
+        f.switched();
+        f.engine.shutdown().unwrap();
+        std::fs::remove_file(f.staged.join("a.bin")).unwrap();
+        std::fs::write(f.saved.join("c.bin"), vec![9; 16_384]).unwrap();
+
+        // Simulate a previously running torrent and a kill after the session write, before metadata.
+        let db = f.engine.session_dir.join("session.json");
+        let read = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&db).unwrap()).unwrap();
+        let running = || {
+            let mut session = read();
+            let row = session["torrents"].as_object_mut().unwrap().values_mut().next().unwrap();
+            row["is_paused"] = false.into();
+            write_atomic(&db, &serde_json::to_vec(&session).unwrap()).unwrap();
+        };
+        running();
+        assert!(recover(&f.engine.session_dir).is_empty());
+        assert!(!f.noted());
+        let session = read();
+        let row = session["torrents"].as_object().unwrap().values().next().unwrap();
+        assert_eq!(row["read_only_files"], true);
+        assert_eq!(row["is_paused"], true, "pause and read-only ownership commit together");
+
+        // A previously interrupted build may have left the read-only row active.
+        running();
+        f.restart();
+        let h = f.handle();
+        for _ in 0..3 {
+            f.engine.run(OP_TIMEOUT, f.engine.tick_soon()).unwrap();
+            assert!(h.is_paused() && waits_for_answer(&h, &h.stats()));
+        }
+        assert_eq!(f.health().as_deref(), Some(HEALTH_FILES_CHANGED));
+        assert_eq!(std::fs::read(f.saved.join("c.bin")).unwrap(), vec![9; 16_384]);
+        assert!(f.staged.join("b.bin").is_file() && f.staged.join("c.bin").is_file());
         f.end();
     }
 

@@ -960,7 +960,9 @@ fn shut(folder: &Path) -> Option<Shut> {
 
 /// The torrents in the saved session whose folder `shut` answers for, with the answer. Folders side by side that Android
 /// treats alike are asked once: a write test in shared storage goes through Android's media library.
-fn waiting_for_folder<T: Copy>(session_dir: &Path, shut: impl Fn(&Path) -> Option<T>) -> Vec<(String, Id20, T)> {
+fn waiting_for_folder<T: Copy>(
+    session_dir: &Path, hold: &mut HashSet<Id20>, shut: impl Fn(&Path) -> Option<T>,
+) -> Vec<(String, Id20, T)> {
     let Ok(raw) = std::fs::read(session_dir.join("session.json")) else { return Vec::new() };
     let Ok(db) = serde_json::from_slice::<serde_json::Value>(&raw) else { return Vec::new() };
     let Some(torrents) = db.get("torrents").and_then(|t| t.as_object()) else { return Vec::new() };
@@ -970,6 +972,11 @@ fn waiting_for_folder<T: Copy>(session_dir: &Path, shut: impl Fn(&Path) -> Optio
         let Some(id) = st.get("info_hash").and_then(|v| v.as_str()).map(str::to_ascii_lowercase) else { continue };
         let Ok(hash) = Id20::from_str(&id) else { continue };
         let Some(folder) = st.get("output_folder").and_then(|v| v.as_str()).map(PathBuf::from) else { continue };
+        // A previous run may have ended before recording why a read-only copy
+        // needs a decision. Restore paused until the planner sees verified pieces.
+        if st["read_only_files"].as_bool() == Some(true) {
+            hold.insert(hash);
+        }
         // Download and a folder of the person's own can share a parent, and only one of them needs the access.
         let alike = (folder.parent().unwrap_or(&folder).to_path_buf(), crate::folder_access::needs_access(&folder));
         if let Some(why) = *asked.entry(alike).or_insert_with(|| shut(&folder)) {
@@ -1221,7 +1228,7 @@ impl MaglevEngine {
         // A folder Android no longer lets Maglev write in, or a card that is out: the files can look gone, so these
         // torrents wait before the check for deleted files and are not counted by it. Kotlin lets them go once the
         // folder works again.
-        let mut waiting = waiting_for_folder(&session_dir, shut);
+        let mut waiting = waiting_for_folder(&session_dir, &mut hold, shut);
         for id in &unsettled {
             if move_on::missing_destination(&session_dir, id) && !waiting.iter().any(|(w, ..)| w == id) {
                 if let Ok(hash) = Id20::from_str(id) {

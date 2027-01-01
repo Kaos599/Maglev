@@ -457,6 +457,12 @@ impl MaglevEngine {
                     continue;
                 }
                 let mut stats = h.stats();
+                // A startup rule lift may otherwise unpause a read-only handle
+                // before the initial check can report that its files changed.
+                if h.maglev_read_only() && matches!(rq_state(&stats), RqState::Initializing { .. }) {
+                    by_id.insert(id, h.clone());
+                    continue;
+                }
                 stats.finished = real_finished(h, &stats);
                 let rq = rq_state(&stats);
                 let running = is_running(rq);
