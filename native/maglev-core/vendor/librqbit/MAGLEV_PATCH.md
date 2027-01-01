@@ -188,9 +188,22 @@ a live one has in-flight pieces and open writers, and closing a handle under the
       bytes the removed files held. Test: `chunk_tracker::tests::test_remove_files_data_clears_inside_and_boundary_pieces`.
     - `src/torrent_state/paused.rs` `TorrentStatePaused::remove_files_data`: check all selected paths against their
       storage descriptors and last known file versions before changing the chunk tracker. Recheck each path immediately
-      before unlinking it. Truncate and keep a descriptor only after the filesystem reports that it has no linked names.
+      before unlinking it. Every part of a version has to match. When only the change time of an open file moved
+      (`OpenedFileLocked::follow_change_time`), the file is `unproved`: Android can set that time without a write, and an
+      edit that puts the modification time back looks the same. It stays unproved through later writes and after the
+      descriptor closes, and is refused until `ManagedTorrent::prove_files` has checked all its pieces. Once a descriptor is
+      closed the inode number can be used again, so there a moved change time is refused at once, also when the file is
+      opened again (`OpenedFileLocked::hold`). A refusal logs the kept and the found version. Truncate and keep a
+      descriptor only after the filesystem reports that it has no linked names.
       Stop at the first unlink error. Update selection and tracker only for files already removed, flush the bitfield
       if anything was removed, then report the error.
+    - `src/torrent_state/mod.rs` `ManagedTorrent::files_to_prove` and `prove_files`: the caller runs both before a removal
+      with files. `files_to_prove` only looks at versions. `prove_files` notes each version
+      (`TorrentStorage::start_proof`), checks every piece of those files with `FileOps::check_piece` through descriptors of
+      its own (`open_for_proof`), and accepts the files only if nothing moved meanwhile (`finish_proof`). It holds no lock
+      while it reads, yields after each piece so that a caller can drop it, and stops when the session stops. Files whose
+      version moved during the read are read once more. Tests: `piece_hashes_decide_when_only_the_change_time_moved`
+      and the unit tests in `opened_file.rs`.
     - `src/torrent_state/mod.rs:690` `ManagedTorrent::remove_files_data(&HashSet<usize>) -> Result<u64>`: validates indices
       (in range, not padding), computes the new include set (it may be empty: nothing selected, stored as `Some(vec![])`,
       never `None`, which would mean every file), requires `Paused`, runs the above under
