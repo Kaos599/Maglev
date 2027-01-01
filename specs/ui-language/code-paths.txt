@@ -6,3 +6,8 @@ modules/maglev-engine/src/MaglevSettingsStore.ts
 utils/i18n/locale.ts
 utils/settingsIndex.ts
 scripts/test-app-language.js
+utils/i18n/nativeLanguage.ts
+utils/i18n/switchLanguage.ts
+context/SettingsContext.tsx
+modules/maglev-engine/android/src/main/java/com/maglev/engine/AppLanguage.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineTexts.kt

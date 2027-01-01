@@ -2,7 +2,7 @@
 
 Tracking issue [#549](https://github.com/Kaos599/Maglev/issues/549). The English source covers registered UI copy, settings search, accessibility labels and Android resources. Regenerate [the UI catalog](../../locales/en.json) after editing copy. Edit the [Android source](../../modules/maglev-engine/android/src/main/res/values/strings.xml) directly. The original estimates and build units below record the migration plan.
 
-Settings → General → Language saves either **Phone's language** or **English**. Both resolve to English in this build. No additional language is advertised to Android. Weblate is not needed to build, test or run the app.
+Settings → General → Language offers **Phone's language**, English, Spanish, Korean, Simplified Chinese, Traditional Chinese and Japanese. See [Switching languages](#switching-languages). Weblate is not needed to build, test or run the app.
 
 Maglev never ships machine translation. Each language needs a native translator and a native reviewer before it ships.
 
@@ -149,7 +149,25 @@ A copy function may still hold logic (`mobileDataLine` picks one of two sentence
 
 The first copy tree calls `uiLocale()` synchronously. The resolver reads the saved appearance preference from the settings store directly, without importing the engine entry point. The system choice uses the phone locale. A specific supported choice wins over the phone. Unsupported tags use English. For Chinese, an explicit script wins over the region. Never substitute the other script when the requested one is unavailable.
 
-Copy binds once when modules load. Both choices currently use the same catalog, so neither needs a reload. Extend the model for a real catalog switch, restart and headless Android resources before enabling a second language.
+### Switching languages
+
+Copy binds once when modules load, so a switch reloads the JavaScript. The engine, the service and running downloads stay. The states are in [specs/ui-language](../../specs/ui-language/).
+
+The choice lives in the app's settings, which backups carry, and on Android 13 and later also in Android's per-app language. Kotlin keeps the last choice both agreed on. At each start, and each time Maglev comes back to the front, a value of Android's that differs from the agreed one is newer and wins. Otherwise the app's setting wins. Every change is written in one order: the app's settings, Android, the agreement. Notices and the share card read Android's value, or the agreed one on older phones, so they need no screen and no JavaScript.
+
+A missing message falls back to English on its own in both catalogs. A missing Android plural also uses English grammar.
+
+The five catalogs add 1.4 MB of Hermes bytecode (580 kB compressed). Each sits in its own function behind a require that runs only for the chosen language, and Hermes maps the bundle instead of reading it whole, so a start in English evaluates none of them. Keeping them as JSON text to parse would add 2.6 MB. Run `node scripts/import-translations.js <folder> <English commit>` to bring in texts; a message whose English changed since that commit stays in English.
+
+Inter, Space Mono and Silkscreen have no Chinese, Japanese or Korean letters. Android draws those with its own fallback font (Noto Sans CJK on most phones) in every font style, so Retro and Mono headings keep their look only for Latin letters and digits. Locale-specific Chinese and Japanese shapes need the text's language, which React Native takes from the phone, so a shared character may have the phone's regional shape.
+
+Rejected:
+
+- **Android's value always wins.** A choice saved by an older Maglev, restored from a backup or cut short by a restart would be lost.
+- **The app's setting always wins.** A change in the phone's settings would be undone the next time Maglev opens.
+- **Change the text without a reload.** Every screen that copied a string when it loaded would mix two languages.
+- **End the process.** It would stop downloads.
+- **Reload at any time.** Private tabs, and the regular tabs put aside for them, live only in memory. A restore would stop halfway. Both keep the old language until they end or Maglev starts again.
 
 ## Phase 1 scope
 
