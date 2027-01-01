@@ -1069,7 +1069,7 @@ impl MaglevEngine {
                 let _ = std::fs::remove_file(note);
             }
         })?;
-        let remaining = self.forget_move_on(&id, unlink && keep.is_empty() && !files_unconfirmed, left);
+        let staged_confirmed = self.forget_move_on(&id, unlink && keep.is_empty() && !files_unconfirmed, left, saved);
         let in_meta = self.meta.lock().remove_revoked(&id, revocation).is_some();
         let _ = std::fs::remove_file(held_torrent_path(&self.session_dir, &id));
         self.forget_take_over(&id);
@@ -1080,15 +1080,10 @@ impl MaglevEngine {
         self.reannounce_limiter.lock().release(&id);
         self.peer_cache.lock().retain(|k, _| !k.starts_with(&format!("{id}|")));
         self.save_meta();
-        // A cleanup worker must see the released membership guard when checking for a new owner.
-        drop(_removal);
-        if let Some(copy) = remaining {
-            self.release_left_copy(&id, copy);
-        }
         if !deferred && !had_handle && !in_meta {
             return Err(EngineError::not_found());
         }
-        Ok(files_unconfirmed)
+        Ok(files_unconfirmed || !staged_confirmed)
     }
 
     pub fn set_included_files(self: &Arc<Self>, id: &str, indices_json: &str) -> Result<(), EngineError> {

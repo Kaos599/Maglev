@@ -95,6 +95,11 @@ impl Note {
         let _ = std::fs::remove_file(note_path(session_dir, id));
     }
 
+    /// A missing volume or a renamed directory cannot be judged from files it doesn't expose.
+    fn unavailable(&self) -> bool {
+        shut(&self.saved).is_some() || !self.saved.is_dir()
+    }
+
     /// The saved files as they were when they were read, as far as this can be told after a restart.
     fn saved_looks_the_same(&self) -> bool {
         self.files.iter().all(|f| Look::at(&self.saved.join(&f.rel)).is_ok_and(|now| f.look.same_after_start(&now)))
@@ -117,6 +122,11 @@ impl Note {
         }
         present
     }
+}
+
+/// Do not recreate a saved directory that disappeared while some staging files were already freed.
+pub(super) fn missing_destination(session_dir: &Path, id: &str) -> bool {
+    Note::load(session_dir, id).is_some_and(|note| !note.saved.is_dir())
 }
 
 /// Is there a note for this torrent? Its files are then in two places, and nothing else may change where it points.
@@ -151,10 +161,16 @@ pub(super) fn recover(session_dir: &Path) -> HashSet<String> {
     let mut ended = Vec::new();
     let mut changed = false;
     for id in ids {
+        let note = Note::load(session_dir, &id);
+        // Handles do not exist yet. Never restore a writable path under a different torrent.
+        let shared = note.as_ref().is_some_and(|n| db["torrents"].as_object().is_some_and(|rows| {
+            rows.values().any(|r| !r["info_hash"].as_str().is_some_and(|h| h.eq_ignore_ascii_case(&id))
+                && r["output_folder"].as_str().is_some_and(|p| overlap(&n.staged, Path::new(p))))
+        }));
         let row = db.get_mut("torrents").and_then(|t| t.as_object_mut()).and_then(|rows| {
             rows.values_mut().find(|r| r["info_hash"].as_str().is_some_and(|h| h.eq_ignore_ascii_case(&id)))
         });
-        let (Some(note), Some(row)) = (Note::load(session_dir, &id), row.and_then(|r| r.as_object_mut())) else {
+        let (Some(note), Some(row)) = (note, row.and_then(|r| r.as_object_mut())) else {
             warn!("the note of {id} says nothing any more; both copies stay");
             ended.push(id);
             continue;
@@ -164,12 +180,12 @@ pub(super) fn recover(session_dir: &Path) -> HashSet<String> {
             continue;
         }
         // Files can look gone in a folder Android closed. The torrent waits, and this is looked at when it opens.
-        if crate::folder_access::must_wait(&note.saved) || note.saved_looks_the_same() {
+        if note.unavailable() || note.saved_looks_the_same() {
             changed |= row.insert("is_paused".into(), true.into()) != Some(true.into());
             open.insert(id);
             continue;
         }
-        let staged = note.staged.to_str().filter(|_| note.staged_has_any());
+        let staged = note.staged.to_str().filter(|_| !shared && note.staged_has_any());
         // Without its record of pieces the files are read whole before anything is taken for granted.
         if let Err(e) = std::fs::remove_file(session_dir.join(format!("{id}.bitv"))) {
             if e.kind() != io::ErrorKind::NotFound {
@@ -395,7 +411,7 @@ impl MaglevEngine {
         let all = h.with_metadata(|m| {
             m.file_infos.iter().enumerate().all(|(i, f)| f.attrs.padding || only.as_ref().is_none_or(|o| o.contains(&i)))
         });
-        if !all.unwrap_or(false) || crate::folder_access::must_wait(saved) {
+        if !all.unwrap_or(false) || shut(saved).is_some() {
             return None;
         }
         Self::plan_between(h, staged, saved)
@@ -536,6 +552,11 @@ impl MaglevEngine {
         let paths: Vec<PathBuf> =
             plan.real_files().flat_map(|(rel, _)| [plan.staged.join(rel), plan.saved.join(rel)]).collect();
         !self.used_elsewhere(id, &paths, &SavedElsewhere::new()).is_empty()
+    }
+
+    fn shared_staging(&self, id: &str, note: &Note, saved: &SavedElsewhere) -> HashSet<usize> {
+        let paths: Vec<_> = note.files.iter().map(|f| note.staged.join(&f.rel)).collect();
+        self.used_elsewhere(id, &paths, saved)
     }
 
     /// Marks the torrent as moving, which keeps the planner, Resume, Remove and a second run away from it.
@@ -720,7 +741,7 @@ impl MaglevEngine {
     /// the first copy when it isn't.
     fn finish_move_on(&self, id: &str, h: &Handle20, note: &Note) -> MoveOnResult {
         let checked = self.handle.block_on(async { tokio::time::timeout(RECHECK_SETTLE, h.wait_until_initialized()).await });
-        if !matches!(checked, Ok(Ok(()))) || self.shutting_down.load(Ordering::SeqCst) {
+        if !matches!(checked, Ok(Ok(()))) || self.shutting_down.load(Ordering::SeqCst) || note.unavailable() {
             return MoveOnResult::Later;
         }
         if !note.saved_is_as_read() || !real_finished(h, &h.stats()) {
@@ -732,8 +753,12 @@ impl MaglevEngine {
     }
 
     fn free_or_go_back(&self, id: &str, h: &Handle20, note: &Note) -> MoveOnResult {
+        // The caller holds both path claims. A new owner could have arrived during the read.
+        if note.unavailable() {
+            return MoveOnResult::Later;
+        }
         let result = self.free_first_copy(id, note);
-        if result == MoveOnResult::Later && !note.saved_is_as_read() && !crate::folder_access::must_wait(&note.saved) {
+        if result == MoveOnResult::Later && !note.saved_is_as_read() && !note.unavailable() {
             self.go_back(id, h, note);
             return MoveOnResult::Differs;
         }
@@ -752,10 +777,11 @@ impl MaglevEngine {
     /// its own. With nothing left of it the torrent stays with the saved files and only reads them.
     fn go_back(&self, id: &str, h: &Handle20, note: &Note) {
         self.saved_reads.lock().remove(id);
-        if self.shutting_down.load(Ordering::SeqCst) {
+        if self.shutting_down.load(Ordering::SeqCst) || note.unavailable() {
             return;
         }
-        let (folder, only_read) = if note.staged_has_any() { (&note.staged, false) } else { (&note.saved, true) };
+        let staged = note.staged_has_any() && self.shared_staging(id, note, &SavedElsewhere::new()).is_empty();
+        let (folder, only_read) = if staged { (&note.staged, false) } else { (&note.saved, true) };
         match self.handle.block_on(self.repoint(id, h, folder, None, only_read)) {
             Ok(_) => self.settled(id),
             Err(e) => warn!("could not leave the saved copy of {id}: {e}"),
@@ -772,12 +798,13 @@ impl MaglevEngine {
         if !on_disk || self.shutting_down.load(Ordering::SeqCst) || self.saved_row_folder(id).as_deref() != Some(note.saved.as_path()) {
             return MoveOnResult::Later;
         }
-        if !delete_first_files(note, |f, now| f.look == *now) {
-            if !note.saved_is_as_read() {
+        let keep = self.shared_staging(id, note, &SavedElsewhere::new());
+        if !delete_first_files(note, &keep, |f, now| f.look == *now) {
+            // A temporary unlink failure must not lose the receipt for the remaining files.
+            if !note.saved_is_as_read() || note.staged_has_any() {
                 return MoveOnResult::Later;
             }
-            // Trying again would be refused again. The torrent is whole where it is.
-            warn!("some of the first copy of {id} can't be deleted; it stays");
+            warn!("the remaining staged file of {id} could not be identified; it stays");
         }
         self.settled(id);
         let _ = std::fs::remove_file(tries_path(&self.session_dir, id));
@@ -820,7 +847,7 @@ impl MaglevEngine {
             }
             return Some(MoveOnResult::Differs);
         };
-        if crate::folder_access::must_wait(&note.saved) {
+        if note.unavailable() {
             return Some(MoveOnResult::Later);
         }
         let stats = h.stats();
@@ -830,7 +857,7 @@ impl MaglevEngine {
         }
         let whole = state != RqState::Error && (real_finished(&h, &stats) || nothing_selected(&h)) && note.saved_looks_the_same();
         let plan = Self::plan_between(&h, &note.staged, &note.saved).filter(|_| whole);
-        let Some(plan) = plan.filter(|plan| !self.others_use(id, plan)) else {
+        let Some(plan) = plan else {
             let _moving = self.mark_moving_on(id, &h)?;
             self.go_back(id, &h, &note);
             return Some(MoveOnResult::Differs);
@@ -843,6 +870,9 @@ impl MaglevEngine {
         let _moving = self.mark_moving_on(id, &h)?;
         if seen == Seen::Stopped || !self.owns_handle(&h) || !has_note(&self.session_dir, id) {
             return None;
+        }
+        if note.unavailable() {
+            return Some(MoveOnResult::Later);
         }
         if seen != Seen::Whole {
             self.go_back(id, &h, &note);
@@ -860,7 +890,10 @@ impl MaglevEngine {
             return Ok(());
         }
         let Some(note) = Note::load(&self.session_dir, id) else { return Ok(()) };
-        if shut(&note.saved).is_some() || note.saved_looks_the_same()
+        if note.unavailable() {
+            return Err(EngineError::new(ErrorCode::StorageUnavailable, "Reconnect the saved folder and try again."));
+        }
+        if note.saved_looks_the_same()
             || !self.session.deferred_folders().iter().any(|(key, folder, _)| key == id && *folder == note.saved)
         {
             return Ok(());
@@ -890,7 +923,7 @@ impl MaglevEngine {
     pub(super) fn must_go_back_first(self: &Arc<Self>, id: &str) -> bool {
         let Some(note) = Note::load(&self.session_dir, id) else { return false };
         let back = self.saved_row_folder(id).as_deref() == Some(note.saved.as_path())
-            && !note.saved_looks_the_same();
+            && (note.unavailable() || !note.saved_looks_the_same());
         self.settle_move_ons();
         back
     }
@@ -904,29 +937,34 @@ impl MaglevEngine {
         Some(FirstCopy { note, plan })
     }
 
-    /// The torrent is removed while its first copy is still there. With its files, that copy goes too. Without, the saved copy
-    /// is the one kept, and the first (`left`) goes only after every piece of the saved one was read.
-    pub(super) fn forget_move_on(self: &Arc<Self>, id: &str, delete_files: bool, left: Option<FirstCopy>) -> Option<FirstCopy> {
+    /// Retire the staged copy while this removal still owns the row. Keep files requires
+    /// a verified read from this run. No background task may unlink files after the row goes.
+    pub(super) fn forget_move_on(
+        &self, id: &str, delete_files: bool, left: Option<FirstCopy>, saved: &SavedElsewhere,
+    ) -> bool {
         self.unsettled.lock().remove(id);
-        if delete_files {
-            if let Some(note) = Note::load(&self.session_dir, id) {
-                delete_first_files(&note, |_, _| true);
+        let confirmed = match left {
+            Some(FirstCopy { note, plan }) => {
+                if let Some(_claim) = self.claim_both(&plan) {
+                    let keep = self.shared_staging(id, &note, saved);
+                    if keep.len() == note.files.len() {
+                        true
+                    } else if delete_files {
+                        delete_first_files(&note, &keep, |_, _| true)
+                    } else {
+                        let verified = self.saved_reads.lock().get(id)
+                            .is_some_and(|r| r.whole && r.saved == plan.saved && r.files == note.files);
+                        verified && !note.unavailable() && delete_first_files(&note, &keep, |f, now| f.look == *now)
+                    }
+                } else {
+                    false
+                }
             }
-        }
+            None => !has_note(&self.session_dir, id),
+        };
         Note::drop_from(&self.session_dir, id);
-        let remaining = left.filter(|_| !delete_files);
-        if remaining.is_none() {
-            self.forget_reads(id);
-        }
-        remaining
-    }
-
-    pub(super) fn release_left_copy(self: &Arc<Self>, id: &str, left: FirstCopy) {
-        let (me, id) = (self.clone(), id.to_string());
-        self.handle.spawn_blocking(move || {
-            me.free_left_copy(&id, left);
-            me.forget_reads(&id);
-        });
+        self.forget_reads(id);
+        confirmed
     }
 
     fn forget_reads(&self, id: &str) {
@@ -936,33 +974,6 @@ impl MaglevEngine {
         let _ = std::fs::remove_file(tries_path(&self.session_dir, id));
     }
 
-    /// Frees the first copy of a torrent that is not in the list any more, once its saved copy was read whole. In any doubt
-    /// both stay, also when Maglev ends before that, or when the torrent was added again.
-    fn free_left_copy(&self, id: &str, left: FirstCopy) -> bool {
-        let FirstCopy { note, plan } = left;
-        let seen = loop {
-            let seen = self.read_saved(id, &plan);
-            if seen != Seen::Stopped {
-                break seen;
-            }
-            for _ in 0..30 {
-                if self.shutting_down.load(Ordering::SeqCst) {
-                    return false;
-                }
-                std::thread::sleep(READ_LOOKS);
-            }
-        };
-        let read = self.saved_reads.lock().get(id).filter(|r| r.whole && r.saved == plan.saved).cloned();
-        let Some(read) = read.filter(|_| seen == Seen::Whole) else { return false };
-        let Some(_claim) = self.claim_both(&plan) else { return false };
-        let back = Self::parse_id(id).is_ok_and(|(_, hash)| self.find(hash).is_some())
-            || self.session.is_restore_deferred(id)
-            || self.admitting.lock().contains_key(id);
-        if back || self.others_use("", &plan) || self.shutting_down.load(Ordering::SeqCst) {
-            return false;
-        }
-        delete_first_files(&Note { files: read.files, ..note }, |f, now| f.look == *now)
-    }
 }
 
 /// See `MaglevEngine::first_copy`.
@@ -974,7 +985,7 @@ pub(super) struct FirstCopy {
 /// Deletes the staged files of `note` one by one. `may` is asked before each with the saved file as it is right now; a no, or a
 /// saved file that is gone, ends it and keeps the rest. False when any stays. A person's file is out of reach: only plain
 /// files inside the staged folder count, and never one that is the saved file under another name.
-fn delete_first_files(note: &Note, may: impl Fn(&SavedFile, &Look) -> bool) -> bool {
+fn delete_first_files(note: &Note, keep: &HashSet<usize>, may: impl Fn(&SavedFile, &Look) -> bool) -> bool {
     let root = match note.staged.canonicalize() {
         Ok(root) => root,
         Err(e) => return e.kind() == io::ErrorKind::NotFound,
@@ -985,7 +996,10 @@ fn delete_first_files(note: &Note, may: impl Fn(&SavedFile, &Look) -> bool) -> b
         return false;
     }
     let mut all = true;
-    for f in &note.files {
+    for (index, f) in note.files.iter().enumerate() {
+        if keep.contains(&index) {
+            continue;
+        }
         let path = note.staged.join(&f.rel);
         let first = match Look::at(&path) {
             Ok(first) => first,
@@ -1365,6 +1379,114 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_card_keeps_the_saved_row_and_partially_freed_journal() {
+        let f = Fixture::new("move-on-card-restart");
+        f.switched();
+        f.engine.shutdown().unwrap();
+        let card = crate::folder_access::tests::Card::new(&f.saved);
+        std::fs::remove_file(f.staged.join("a.bin")).unwrap();
+        card.pull();
+        let db = &f.engine.session_dir;
+        let pieces = db.join(format!("{}.bitv", f.id));
+        let previous = std::fs::read(&pieces).ok();
+        assert!(recover(db).contains(&f.id));
+        assert_eq!(f.engine.saved_row_folder(&f.id).as_deref(), Some(f.saved.as_path()));
+        assert_eq!(std::fs::read(&pieces).ok(), previous);
+        assert!(f.noted() && f.staged.join("b.bin").exists());
+        drop(card);
+        assert!(missing_destination(db, &f.id));
+        assert!(recover(db).contains(&f.id), "a renamed folder also retains its journal");
+        std::fs::rename(f.saved.with_extension("out"), &f.saved).unwrap();
+        assert!(recover(db).contains(&f.id));
+        assert!(Fixture::whole(&f.saved));
+        f.end();
+    }
+
+    #[test]
+    fn a_card_lost_during_verification_does_not_roll_back_to_partial_staging() {
+        let f = Fixture::new("move-on-card-recheck");
+        f.switched();
+        let h = f.handle();
+        let note = Note::load(&f.engine.session_dir, &f.id).unwrap();
+        let card = crate::folder_access::tests::Card::new(&f.saved);
+        std::fs::remove_file(f.staged.join("a.bin")).unwrap();
+        card.pull();
+        assert_eq!(f.engine.finish_move_on(&f.id, &h, &note), MoveOnResult::Later);
+        assert_eq!(f.engine.saved_row_folder(&f.id).as_deref(), Some(f.saved.as_path()));
+        assert!(f.noted() && f.staged.join("b.bin").exists());
+        card.put_back();
+        f.until("resume cleanup on remount", || !f.noted());
+        f.shares_from(&f.saved);
+        assert!(!f.staged.exists());
+        f.end();
+    }
+
+    #[test]
+    fn staged_paths_claimed_during_a_read_survive_cleanup_and_removal() {
+        for case in ["remove", "cleanup", "restart", "partial"] {
+            let f = Fixture::new(&format!("move-on-late-owner-{case}"));
+            f.switched();
+            let note = Note::load(&f.engine.session_dir, &f.id).unwrap();
+            let plan = f.engine.first_copy(&f.id).unwrap().plan;
+            assert!(!f.engine.others_use(&f.id, &plan));
+            // The second torrent uses the same three names in the original folder.
+            let mut bytes = three_file_torrent(&std::array::from_fn(|n| vec![n as u8 + 2; 16_384]));
+            if case == "partial" {
+                for name in [b"b.bin", b"c.bin"] {
+                    let at = bytes.windows(5).position(|w| w == name).unwrap();
+                    bytes[at] += 3;
+                }
+            }
+            let file = f.base.join("second.torrent");
+            std::fs::write(&file, bytes).unwrap();
+            let opts = serde_json::json!({ "output_folder": f.staged.parent().unwrap(), "sort": false, "paused": true });
+            let second = f.engine.add_torrent(&file.to_string_lossy(), &opts.to_string()).unwrap().id;
+            assert!(f.engine.others_use(&f.id, &plan));
+            if case == "restart" {
+                f.engine.shutdown().unwrap();
+                std::fs::write(f.saved.join("a.bin"), b"changed").unwrap();
+                recover(&f.engine.session_dir);
+                assert_eq!(f.engine.saved_row_folder(&f.id).as_deref(), Some(f.saved.as_path()));
+                assert!(Fixture::whole(&f.staged));
+                f.end();
+                continue;
+            } else if case != "cleanup" {
+                f.engine.delete(&f.id, true).unwrap();
+            } else {
+                let _claim = f.engine.claim_both(&plan).unwrap();
+                assert_eq!(f.engine.free_or_go_back(&f.id, &f.handle(), &note), MoveOnResult::Moved);
+                assert!(!f.noted());
+                f.shares_from(&f.saved);
+            }
+            assert!(f.staged.join("a.bin").is_file());
+            for name in ["b.bin", "c.bin"] {
+                assert_eq!(f.staged.join(name).exists(), case != "partial");
+            }
+            f.engine.delete(&second, false).unwrap();
+            f.end();
+        }
+    }
+
+    #[test]
+    fn failed_staging_unlink_is_retried() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = Fixture::new("move-on-unlink-retry");
+        f.switched();
+        let note = Note::load(&f.engine.session_dir, &f.id).unwrap();
+        let original = std::fs::metadata(&f.staged).unwrap().permissions();
+        std::fs::set_permissions(&f.staged, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if std::fs::write(f.staged.join("probe"), b"").is_err() {
+            assert_eq!(f.engine.free_first_copy(&f.id, &note), MoveOnResult::Later);
+            assert!(f.noted() && Fixture::whole(&f.staged));
+        }
+        std::fs::set_permissions(&f.staged, original).unwrap();
+        f.until("retry cleanup", || !f.noted());
+        f.shares_from(&f.saved);
+        assert!(NAMES.iter().all(|n| !f.staged.join(n).exists()));
+        f.end();
+    }
+
+    #[test]
     fn a_deferred_switch_with_changed_files_requires_recovery_before_retry() {
         use std::os::unix::fs::PermissionsExt;
         let mut f = Fixture::new("move-on-deferred-change");
@@ -1444,7 +1566,7 @@ mod tests {
         let note = f.note();
         std::fs::remove_file(f.staged.join("a.bin")).unwrap();
         std::fs::write(f.saved.join("c.bin"), vec![9; 16_384]).unwrap();
-        assert!(!delete_first_files(&note, |file, now| file.look == *now));
+        assert!(!delete_first_files(&note, &HashSet::new(), |file, now| file.look == *now));
         assert!(f.staged.join("b.bin").exists() && f.staged.join("c.bin").exists());
         f.end();
     }
@@ -1457,7 +1579,7 @@ mod tests {
         std::fs::rename(&path, f.staged.join("old.bin")).unwrap();
         std::fs::write(&path, vec![7; 16_384]).unwrap();
         let restored: Note = serde_json::from_slice(&serde_json::to_vec(&note).unwrap()).unwrap();
-        assert!(!delete_first_files(&restored, |file, now| file.look == *now));
+        assert!(!delete_first_files(&restored, &HashSet::new(), |file, now| file.look == *now));
         assert_eq!(std::fs::read(path).unwrap(), vec![7; 16_384]);
         f.end();
     }
@@ -1735,9 +1857,8 @@ mod tests {
         }
         note.save(&f.engine.session_dir, &f.id).unwrap();
         f.engine.saved_reads.lock().clear();
-        let left = f.engine.first_copy(&f.id).unwrap();
-        f.engine.delete(&f.id, false).unwrap();
-        assert!(!f.engine.free_left_copy(&f.id, left));
+        let error = f.engine.delete(&f.id, false).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Permission, "unverified cleanup must be reported");
         assert!(Fixture::whole(&f.staged), "it is the only good copy");
         assert_eq!(std::fs::read(f.saved.join("c.bin")).unwrap(), vec![9; 16_384]);
         f.end();

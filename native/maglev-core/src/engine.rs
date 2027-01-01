@@ -1222,6 +1222,14 @@ impl MaglevEngine {
         // torrents wait before the check for deleted files and are not counted by it. Kotlin lets them go once the
         // folder works again.
         let mut waiting = waiting_for_folder(&session_dir, shut);
+        for id in &unsettled {
+            if move_on::missing_destination(&session_dir, id) && !waiting.iter().any(|(w, ..)| w == id) {
+                if let Ok(hash) = Id20::from_str(id) {
+                    hold.insert(hash);
+                    waiting.push((id.clone(), hash, Shut::Card));
+                }
+            }
+        }
         for (id, name) in refused_files(&session_dir) {
             meta.update(&id, |m| m.saved_name = Some(name));
             if let Some(hash) = Id20::from_str(&id).ok().filter(|_| !waiting.iter().any(|(w, ..)| *w == id)) {
