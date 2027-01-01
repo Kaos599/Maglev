@@ -152,6 +152,8 @@ export interface Backup {
   downloads: BackupDownload[];
   /** Number of download rows that could not be saved with an intact target and media choice. */
   omittedDownloadLinks?: number;
+  /** When each of those rows was added. Lets a scheduled run see whether an older copy still holds one. Never exported. */
+  omittedDownloadsAddedAt?: number[];
   /** Categories intentionally included in this file; absent on older backups. */
   parts?: BackupPart[];
   /** Normal history, only on explicit export. Sensitive-looking paths, queries and titles are omitted. */

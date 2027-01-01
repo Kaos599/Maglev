@@ -316,7 +316,8 @@ export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): P
     torrents.push(torrent);
   }
   const downloads: BackupDownload[] = [];
-  let omittedDownloadLinks = 0;
+  const omittedDownloadsAddedAt: number[] = [];
+  const leaveOut = (d: DownloadSnapshot) => omittedDownloadsAddedAt.push(d.addedAt);
   const ordinaryLinks = new Set<string>();
   const videoLinks = new Map<string, string>();
   for (const d of selected.has('downloads') ? deps.downloads : []) {
@@ -328,33 +329,45 @@ export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): P
       (page === null ? d.backupLinkWhole !== true : d.backupPageWhole !== true);
     const soundChoiceUnknown = media && downloadMediaKind(d) === 'audio' && !audioChoice(d);
     if (mediaLinkUnproved || soundChoiceUnknown || hasDownloadUrlSecret(page ?? d.urlDisplay)) {
-      omittedDownloadLinks++;
+      leaveOut(d);
       continue;
     }
     // One link with nothing to restore from (it needs a new link, say) is left out, not a reason to save nothing.
     const download = downloadToBackup(d);
     if (!download) {
-      if (deps.requireWholeDownloadLinks) omittedDownloadLinks++;
+      if (deps.requireWholeDownloadLinks) leaveOut(d);
       continue;
     }
     if (download.video) {
+      // No page means nothing can bring it back. A scheduled copy holds only what it can restore.
+      if (opts.scheduled && download.video.page === null) {
+        leaveOut(d);
+        continue;
+      }
       const key = videoRestoreKey(download);
       if (key !== null && download.video.page !== null) {
         const slot = videoKindKey(download.video.page, download.video.kind);
         const previous = videoLinks.get(slot);
-        if (previous === key) throw new TransferReadError();
+        if (previous === key) {
+          // The same video in the same form is saved once.
+          if (opts.scheduled) continue;
+          throw new TransferReadError();
+        }
         if (previous !== undefined) {
-          omittedDownloadLinks++;
+          leaveOut(d);
           continue;
         }
         videoLinks.set(slot, key);
       }
     } else {
+      // Part of the address is missing, and what is left could open something else. It is never saved as if it were whole.
       if (deps.requireWholeDownloadLinks && (d.backupLinkWhole !== true || download.url !== d.urlDisplay)) {
-        throw new TransferReadError();
+        leaveOut(d);
+        continue;
       }
       const key = urlKey(download.url);
-      if (ordinaryLinks.has(key)) throw new TransferReadError();
+      // The same link is saved once.
+      if (ordinaryLinks.has(key)) continue;
       ordinaryLinks.add(key);
     }
     const proof = d.privateTab === false && publicFinish(d, d.stream ? 'stream' : 'link');
@@ -376,7 +389,7 @@ export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): P
     prefs,
     torrents,
     downloads,
-    ...(omittedDownloadLinks ? { omittedDownloadLinks } : {}),
+    ...(omittedDownloadsAddedAt.length ? { omittedDownloadLinks: omittedDownloadsAddedAt.length, omittedDownloadsAddedAt } : {}),
     parts,
     ...(history ? { history } : {}),
     ...(selected.has('settings') && deps.debridServices && deps.debridServices.length ? { debridServices: [...deps.debridServices] } : {}),
@@ -387,7 +400,8 @@ export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): P
 /** The file as it is written: settings in the store's own `{ version, settings }` envelope. */
 export function serializeBackup(b: Backup): string {
   const { settingsPatch, settingsRejected: _settingsRejected, rejectedPrefs: _rejectedPrefs,
-    rejectedTorrents: _rejectedTorrents, rejectedDownloads: _rejectedDownloads, statsRejected: _statsRejected, ...backup } = b;
+    rejectedTorrents: _rejectedTorrents, rejectedDownloads: _rejectedDownloads, statsRejected: _statsRejected,
+    omittedDownloadsAddedAt: _omittedDownloadsAddedAt, ...backup } = b;
   return JSON.stringify({ ...backup, settings: b.settings ? { version: SETTINGS_SCHEMA_VERSION, settings: settingsPatch ?? b.settings } : null }, null, 2);
 }
 

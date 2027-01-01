@@ -1,4 +1,5 @@
-import { collectScheduledBackup, verifiedScheduledBackup, type ScheduledRun } from './scheduled.ts';
+import type { Backup } from './format.ts';
+import { collectScheduledBackup, holdsLinkLeftOut, verifiedScheduledBackup, type ScheduledRun } from './scheduled.ts';
 
 type DocumentRef = { id: string; fileName?: string; folderName?: string };
 type VerifiedCopy = DocumentRef & { verifiedAt: number; fingerprint: string };
@@ -51,11 +52,13 @@ export async function publishPeriodicBackup(
   const ready = (state: Awaited<ReturnType<BackupStore['load']>>) =>
     state.enabled && state.revision === revision && !state.pending && !state.cleanup;
   if (!ready(await store.load())) return 'skipped';
-  const serialized = await collectScheduledBackup(collect, options);
+  const { serialized, backup } = await collectScheduledBackup(collect, options);
   const state = await store.load();
   if (!ready(state)) return 'skipped';
 
   const { current, safeguard = null } = state;
+  const cleanup = safeguard && current?.id !== safeguard.id ? current : null;
+  if (cleanup && await wouldLoseLink(store, cleanup, backup)) return 'kept';
   const pending = await store.create();
   if (!pending.id || pending.id === current?.id || pending.id === safeguard?.id) return 'unverified';
   if (!(await store.savePending(revision, pending))) return 'skipped';
@@ -66,8 +69,7 @@ export async function publishPeriodicBackup(
 
   const copy = { ...pending, verifiedAt: store.now(), fingerprint: checked.fingerprint };
   // A legacy copy may be inaccessible after changing folders. Leave it alone in either case.
-  const seed = !safeguard && current && await confirmCopy(store, current) === 'verified' ? current : copy;
-  const cleanup = safeguard && current?.id !== safeguard.id ? current : null;
+  const seed = !safeguard && current && holdsEveryLink(await openCopy(store, current)) ? current : copy;
   const saved = await store.commit(revision, { current, pending, safeguard }, {
     safeguard: safeguard ?? seed,
     current: copy,
@@ -75,22 +77,33 @@ export async function publishPeriodicBackup(
     cleanup,
   });
   if (!saved) return 'skipped';
-  if (await confirmCopy(store, copy) !== 'verified') return cleanup ? 'cleanup-pending' : 'unverified';
+  if (typeof await openCopy(store, copy) === 'string') return cleanup ? 'cleanup-pending' : 'unverified';
   if (cleanup && !(await discard(store, cleanup))) return 'cleanup-pending';
   return 'saved';
 }
 
 // A provider can return different, valid content for the same document after a restart.
-async function confirmCopy(store: BackupStore, copy: VerifiedCopy): Promise<'unavailable' | 'rejected' | 'verified'> {
+async function openCopy(store: BackupStore, copy: VerifiedCopy): Promise<Backup | 'unavailable' | 'rejected'> {
   if (!copy.id || !copy.fingerprint) return 'unavailable';
   const checked = await store.readVerified(copy);
   if (!checked?.serialized || checked.identity.id !== copy.id || checked.fingerprint !== copy.fingerprint) return 'unavailable';
   try {
-    verifiedScheduledBackup(checked.serialized);
-    return 'verified';
+    return verifiedScheduledBackup(checked.serialized);
   } catch {
     return 'rejected';
   }
+}
+
+const holdsEveryLink = (copy: Backup | string | null) =>
+  typeof copy === 'object' && copy !== null && !copy.omittedDownloadLinks;
+
+/** Publishing `next` deletes `older`. Not when `older` has the only saved link of a download `next` had to leave out. */
+async function wouldLoseLink(store: BackupStore, older: VerifiedCopy, next: Backup) {
+  if (!next.omittedDownloadLinks) return false;
+  const opened = await openCopy(store, older);
+  if (typeof opened === 'object') return holdsLinkLeftOut(opened, next);
+  // Nothing says what an unreadable copy holds, so it stays unless the file is known to be gone.
+  return !(await store.confirmedAbsent(older));
 }
 
 /** Reconcile the journal under the worker lease after commit or on restart. */
@@ -102,10 +115,12 @@ export async function recoverPeriodicBackup(store: BackupStore) {
   if (!abandoned.id || abandoned.id === current?.id || abandoned.id === safeguard?.id) return false;
   if (pending && await store.retainPartial?.(pending)) return true;
   if (cleanup) {
-    const result = current && await confirmCopy(store, current);
-    if (result === 'verified') return discard(store, cleanup);
+    const result = current && await openCopy(store, current);
+    // With a safeguard, the links were compared before this copy was published. Without one, an older worker published
+    // it, so only a copy that left nothing out may delete the one before it.
+    if (safeguard ? typeof result === 'object' && result : holdsEveryLink(result)) return discard(store, cleanup);
     // An older worker could commit a salvage-only archive. Cancel the deletion without touching either file.
-    if (result === 'rejected' && !safeguard && current && store.retainLegacy) {
+    if (result !== 'unavailable' && !safeguard && current && store.retainLegacy) {
       return store.retainLegacy(current, cleanup);
     }
     // A crash can follow deletion but precede the journal update. Never try a second delete here.

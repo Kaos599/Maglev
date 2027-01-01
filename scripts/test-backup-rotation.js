@@ -390,10 +390,6 @@ for (const [label, rows, checkManual] of [
     torrents: [listed],
     torrentData: async () => ({ ...listed, privateDiscovery: undefined, trackers: [], files: [] }),
   }, b => assert.equal(b.torrents.length, 0)],
-  ['unverified media page', {
-    downloads: [{ ...video, pageUrl: 'https://example.com/watch', backupPageWhole: false }],
-  }, b => assert.equal(b.omittedDownloadLinks, 1)],
-  ['video with no restorable page', { downloads: [video] }, b => assert.equal(b.downloads[0].video.page, null)],
 ]) {
   test('manual export stays readable but scheduled rotation refuses ' + label, async () => {
     const read = opts => buildBackup({ ...source, ...rows }, opts);
@@ -472,12 +468,107 @@ test('a collector cannot silently add an unselected preference or transfer', asy
   }
 });
 
-test('scheduled collection always requests complete transfer evidence', async () => {
+const link = {
+  privateTab: false, name: 'file', addedAt: 10, state: 'paused',
+  urlDisplay: 'https://example.com/whole', backupLinkWhole: true,
+};
+const savedCopy = f => parseBackup(f.documents.get(f.state.current.id)).backup;
+const bytesWith = async downloads => serializeBackup(await buildBackup({ ...source, downloads }, { ...options, scheduled: true }));
+
+test('a scheduled copy leaves out and counts a link it cannot restore, and never writes its address', async () => {
+  for (const [label, row] of [
+    ['cut address', { ...link, urlDisplay: 'https://example.com/unproved', backupLinkWhole: false }],
+    ['no proof of a whole address', { ...link, urlDisplay: 'https://example.com/unproved', backupLinkWhole: undefined }],
+    ['link that needs a new address', { ...link, urlDisplay: 'https://example.com/unproved', state: 'needs_link' }],
+    ['unverified media page', { ...video, pageUrl: 'https://example.com/unproved', backupPageWhole: false }],
+    ['video with no restorable page', { ...video, urlDisplay: 'https://example.com/unproved' }],
+  ]) {
+    const f = fixture();
+    f.documents.set(previous.id, await bytesWith([link]));
+    // The collector's own setting can't loosen what a scheduled copy asks for.
+    assert.equal(await f.publish(opts => buildBackup({
+      ...source, requireWholeDownloadLinks: false, downloads: [link, { ...row, addedAt: 20 }],
+    }, opts)), 'saved', label);
+    const text = f.documents.get(f.state.current.id);
+    assert.doesNotMatch(text, /unproved|omittedDownloadsAddedAt/, label);
+    assert.equal(savedCopy(f).omittedDownloadLinks, 1, label);
+    assert.deepEqual(savedCopy(f).downloads.map(d => d.url), [link.urlDisplay], label);
+    assert.equal(f.documents.has(previous.id), false, label);
+  }
+});
+
+test('the same link or the same video listed twice is saved once in a scheduled copy', async () => {
+  const page = { ...video, pageUrl: 'https://example.com/watch?v=1', backupPageWhole: true };
+  const f = fixture();
+  assert.equal(await f.publish(opts => buildBackup({ ...source, downloads: [
+    link, { ...link, addedAt: 20, name: 'again' }, page, { ...page, addedAt: 30, name: 'again.mp4' },
+  ] }, opts)), 'saved');
+  assert.deepEqual(savedCopy(f).downloads.map(d => d.url), [link.urlDisplay, page.pageUrl]);
+  assert.equal(savedCopy(f).omittedDownloadLinks, undefined);
+});
+
+test('a copy with a link left out never deletes the older copy that still holds it', async () => {
+  const cut = { ...link, urlDisplay: 'https://example.com/unproved', backupLinkWhole: false };
+  const other = { ...link, urlDisplay: 'https://example.com/other', addedAt: 20 };
+  const read = downloads => opts => buildBackup({ ...source, downloads }, opts);
+  const f = fixture();
+  const held = await bytesWith([link, other]);
+  f.documents.set(previous.id, held);
+  for (let hour = 0; hour < 3; hour++) {
+    f.calls.length = 0;
+    assert.equal(await f.publish(read([cut, other])), 'kept');
+    assert.deepEqual(f.calls, ['read:previous']);
+    assert.deepEqual(f.state.current, previous);
+    assert.equal(f.state.pending, null);
+    assert.equal(f.state.cleanup, null);
+    assert.equal(f.documents.get(previous.id), held);
+  }
+  // Once the download is removed its link is no longer wanted, even with another link still left out.
+  assert.equal(await f.publish(read([other, { ...cut, addedAt: 30 }])), 'saved');
+  assert.equal(f.documents.has(previous.id), false);
+  assert.equal(savedCopy(f).omittedDownloadLinks, 1);
+
+  // Nobody can say what an unreadable copy holds. One that is gone holds nothing.
+  for (const fault of ['invalidRead', 'wrongRead', 'emptyRead']) {
+    const unread = fixture();
+    unread.documents.set(previous.id, held);
+    unread.faults[fault] = previous.id;
+    assert.equal(await unread.publish(read([cut, other])), 'kept', fault);
+    assert.equal(unread.documents.get(previous.id), held, fault);
+  }
+  const gone = fixture();
+  gone.documents.delete(previous.id);
+  assert.equal(await gone.publish(read([cut, other])), 'saved');
+
+  // The safeguard is never deleted, so a first copy that holds the link doesn't stop the next one.
+  const first = fixture({ current: null });
+  assert.equal(await first.publish(read([link])), 'saved');
+  const pin = first.state.safeguard;
+  assert.equal(await first.publish(read([cut, other])), 'saved');
+  assert.equal(await first.publish(read([cut, other])), 'saved');
+  assert.deepEqual(first.state.safeguard, pin);
+  assert.match(first.documents.get(pin.id), /example\.com\/whole/);
+  assert.equal(first.documents.size, 3);
+});
+
+test('an interrupted rotation to a copy with links left out finishes its cleanup', async () => {
+  const f = fixture();
+  f.documents.set(previous.id, await bytesWith([{ ...link, addedAt: 5 }]));
+  f.faults.interrupt = 'commit-after';
+  await assert.rejects(f.publish(opts => buildBackup({
+    ...source, downloads: [{ ...link, backupLinkWhole: false }],
+  }, opts)), Interrupted);
+  f.faults.interrupt = null;
+  assert.equal(await f.recover(), true);
+  assert.equal(f.documents.has(previous.id), false);
+  assert.equal(savedCopy(f).omittedDownloadLinks, 1);
+});
+
+test('a scheduled copy with nothing but left out links is not written', async () => {
   const f = fixture();
   await assert.rejects(f.publish(opts => buildBackup({
-    ...source, requireWholeDownloadLinks: false,
-    downloads: [{ privateTab: false, urlDisplay: 'https://example.com/file', name: 'file' }],
-  }, opts)));
+    ...source, downloads: [{ ...link, backupLinkWhole: false }],
+  }, opts), { parts: ['downloads'], includeStats: false }), /incomplete scheduled backup/i);
   assert.deepEqual(f.calls, []);
   assertPrevious(f);
 });
@@ -698,6 +789,7 @@ test('recovery and migration refuse empty or rejected archives even if manual sa
     { parts: ['browser'], prefs: {} },
     { parts: ['feeds'] },
     { parts: ['browser', 'history'] },
+    { omittedDownloadLinks: 1 },
   ]) {
     const bytes = JSON.stringify({ ...base, ...patch });
     assert.equal(parseBackup(bytes).ok, true);
