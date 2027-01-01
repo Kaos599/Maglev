@@ -1964,6 +1964,8 @@ impl Downloads {
         let mut written = order.written(runs);
         let mut next = written + window.0.len();
         let mut biggest_seen = vec![0; runs.len()];
+        // Read back from each file when its first segment is written, since a run goes on where an earlier one stopped.
+        let mut numbers: Vec<Option<stream::ts::Numbers>> = runs.iter().map(|_| None).collect();
         let [wifi_lanes, mobile_lanes] = lanes;
         wifi_lanes.use_client(wifi_ctx.client.clone());
         let mobile_client = boost.as_ref().filter(|m| !m.off).and_then(|_| self.boost_client(c.id));
@@ -2207,7 +2209,19 @@ impl Downloads {
                 };
                 text
             } else { data };
-            let slice = if c.tracks[ti].fmp4 || matches!(role, stream::TrackRole::Vtt | stream::TrackRole::Ttml) { &data[..] } else { strip_ts_prefix(&data) };
+            let mut data = data;
+            let slice = if c.tracks[ti].fmp4 || matches!(role, stream::TrackRole::Vtt | stream::TrackRole::Ttml) {
+                &data[..]
+            } else {
+                let from = data.len() - strip_ts_prefix(&data).len();
+                let media = &mut data[from..];
+                if stream::ts::whole(media) {
+                    let (file, len) = (&runs[ti].file, runs[ti].bytes);
+                    let sent = numbers[ti].get_or_insert_with(|| tokio::task::block_in_place(|| stream::ts::Numbers::of(file, len)));
+                    sent.go_on(media);
+                }
+                &data[from..]
+            };
             let len = slice.len() as u64;
             clock.on_bytes(Instant::now(), len.saturating_sub(front_counted));
             front_seen = None;

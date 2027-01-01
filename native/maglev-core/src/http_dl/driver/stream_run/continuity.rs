@@ -1,6 +1,8 @@
 use std::future::Future;
 use std::io::Read;
 
+use crate::http_dl::stream::ts::same_media;
+
 #[derive(Clone, Copy)]
 pub(crate) struct Checkpoint {
     pub done: usize,
@@ -42,7 +44,7 @@ pub(crate) async fn verify<E, F: Future<Output = Result<Vec<u8>, E>>>(
     }
 
     let mut remaining = held.bytes;
-    let mut buffer = [0; 8192];
+    let mut buffer = [0; 188 * 43];
     let mut last_len = 0;
     for index in 0..held.done {
         let item = fetch_item(index).await.map_err(Failure::Fetch)?;
@@ -51,9 +53,10 @@ pub(crate) async fn verify<E, F: Future<Output = Result<Vec<u8>, E>>>(
             return Err(Failure::Mismatch);
         }
         for expected in item.chunks(buffer.len()) {
+            // Pieces of whole packets, so the packet numbers, which may have been moved, are found in them.
             let actual = &mut buffer[..expected.len()];
             local.read_exact(actual).map_err(|_| Failure::Mismatch)?;
-            if actual != expected {
+            if !same_media(actual, expected) {
                 return Err(Failure::Mismatch);
             }
         }

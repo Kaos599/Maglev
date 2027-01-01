@@ -309,5 +309,5 @@ pub(super) async fn holds(
     if n == 0 || n > old.bytes || (last == 0 && n != old.bytes) || old.last_len.is_some_and(|saved| saved != n) {
         return Ok(false);
     }
-    Ok(on_disk(old.bytes - n, item.len()).is_some_and(|ours| ours == item))
+    Ok(on_disk(old.bytes - n, item.len()).is_some_and(|ours| stream::ts::same_media(&ours, &item)))
 }

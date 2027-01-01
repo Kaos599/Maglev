@@ -4,6 +4,7 @@
 //! - `dash`: the MPD reader (`roxmltree`).
 //! - `plan`: pure decisions: variant order, size estimates, file names, where to resume.
 //! - `fetch`: the requests (same client as every download) and AES-128 decryption.
+//! - `ts`: the packet numbers of MPEG-TS parts put one after the other.
 //!
 //! This file holds the types they share and the two async entry points, `probe` and `resolve`, which only fetch a
 //! playlist or two and hand the text to the pure parsers. The transfer itself lives in `driver/stream_run.rs`.
@@ -15,6 +16,7 @@ pub mod dash;
 pub mod fetch;
 pub mod hls;
 pub mod plan;
+pub mod ts;
 
 pub use plan::StreamProbe;
 
