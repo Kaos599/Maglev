@@ -1140,6 +1140,11 @@ impl TorrentStateLive {
         if let Err(e) = self.files.on_piece_completed(id) {
             debug!(?id, "file storage errored in on_piece_completed(): {e:#}");
         }
+        // MAGLEV PATCH (hunk 41): a sync failed since the last piece. Nothing more can be saved, so going on would only
+        // download what the next start downloads again. It stops with the error, as after a failed write.
+        if let Some(e) = self.files.unsynced_files().and_then(|files| files.failure()) {
+            return self.on_fatal_error(anyhow::anyhow!("error saving torrent data to the disk: {e}"));
+        }
         let mut g = self.lock_write("on_piece_completed");
         let locked = &mut **g;
         let pieces = locked.get_pieces_mut()?;
@@ -2609,3 +2614,136 @@ fn format_peer_client_name(value: &ByteBuf<'_>) -> Option<String> {
     Some(client_name)
 }
 
+#[cfg(all(test, unix))]
+mod tests {
+    use std::path::Path;
+
+    use sha1w::{ISha1, Sha1};
+
+    use super::*;
+    use crate::{
+        AddTorrent, AddTorrentOptions, Session, SessionOptions,
+        torrent_state::{ManagedTorrentHandle, stats::TorrentStatsState},
+    };
+
+    const CHUNK: u32 = 16384;
+
+    /// One piece over two files of a chunk each, and nobody to fetch it from.
+    async fn one_piece_torrent(dir: &Path) -> anyhow::Result<(Arc<Session>, ManagedTorrentHandle)> {
+        let mut torrent = b"d4:infod5:filesld6:lengthi16384e4:pathl3:oneeed6:lengthi16384e4:pathl3:twoeee4:name4:test12:piece lengthi32768e6:pieces20:".to_vec();
+        let mut hash = Sha1::new();
+        hash.update(&[1u8; 2 * CHUNK as usize]);
+        torrent.extend_from_slice(&hash.finish());
+        torrent.extend_from_slice(b"ee");
+        let session = Session::new_with_opts(
+            dir.to_owned(),
+            SessionOptions {
+                persistence: None,
+                listen: None,
+                dht: None,
+                disable_local_service_discovery: true,
+                disable_trackers: true,
+                ..Default::default()
+            },
+        )
+        .await?;
+        let handle = session
+            .add_torrent(
+                AddTorrent::from_bytes(torrent),
+                Some(AddTorrentOptions {
+                    output_folder: Some(dir.to_string_lossy().into_owned()),
+                    overwrite: true,
+                    ..Default::default()
+                }),
+            )
+            .await?
+            .into_handle()
+            .context("no handle")?;
+        tokio::time::timeout(Duration::from_secs(10), handle.wait_until_initialized()).await??;
+        Ok((session, handle))
+    }
+
+    fn peer_addr() -> PeerHandle {
+        PeerHandle::from(([127, 0, 0, 1], 6881))
+    }
+
+    fn take_piece(live: &TorrentStateLive) {
+        let mut g = live.lock_write("test");
+        let locked = &mut **g;
+        let got = locked.pieces.as_mut().unwrap().acquire_piece(AcquireRequest {
+            peer: peer_addr(),
+            peer_avg_time: None,
+            priority_pieces: std::iter::empty(),
+            file_priorities: &locked.file_priorities,
+            file_infos: &live.metadata.file_infos,
+            peer_has_piece: |_| true,
+            can_steal: |_| true,
+        });
+        assert!(matches!(got, AcquireResult::Reserved(_)), "the piece is not in the queue: {got:?}");
+    }
+
+    async fn receive_chunk(live: &TorrentStateLive, begin: u32) -> anyhow::Result<()> {
+        let data = vec![1u8; CHUNK as usize];
+        let index = live.lengths.validate_piece_index(0).unwrap();
+        let chunk = live.lengths.chunk_info_from_received_data(index, begin, CHUNK).unwrap();
+        let piece = Piece::from_data(0, begin, &data[..]);
+        live.process_received_chunk(
+            peer_addr(),
+            &AtomicPeerCounters::default(),
+            &piece,
+            &chunk,
+            u64::from(CHUNK),
+            false,
+        )
+        .await
+    }
+
+    fn running(live: &TorrentStateLive) -> bool {
+        live.lock_read("test").fatal_errors_tx.is_some()
+    }
+
+    async fn wait_for_error(handle: &ManagedTorrentHandle) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !matches!(handle.stats().state, TorrentStatsState::Error) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the torrent did not stop with the error");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_piece_that_cannot_be_read_back_is_tried_again_then_stops_the_torrent() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (session, handle) = one_piece_torrent(dir.path()).await?;
+        let live = handle.live().context("not live")?;
+        for attempt in 1..=3 {
+            assert!(running(&live), "stopped after {} failed reads", attempt - 1);
+            take_piece(&live);
+            receive_chunk(&live, 0).await?;
+            // The first chunk is gone from the disk when the second one completes the piece.
+            std::fs::File::options().write(true).open(dir.path().join("one"))?.set_len(0)?;
+            assert!(receive_chunk(&live, CHUNK).await.is_err());
+        }
+        assert!(!running(&live));
+        wait_for_error(&handle).await;
+        session.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_sync_stops_the_torrent_at_the_next_piece() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (session, handle) = one_piece_torrent(dir.path()).await?;
+        let live = handle.live().context("not live")?;
+        take_piece(&live);
+        receive_chunk(&live, 0).await?;
+        let files = live.files.unsynced_files().context("nothing to sync")?;
+        files.sync_with(|_| Err(std::io::Error::from_raw_os_error(28)));
+        let err = receive_chunk(&live, CHUNK).await.unwrap_err();
+        assert!(format!("{err:#}").contains("os error 28"), "{err:#}");
+        wait_for_error(&handle).await;
+        session.stop().await;
+        Ok(())
+    }
+}

@@ -264,7 +264,9 @@ impl TorrentStorage for FilesystemStorage {
             output_folder: self.output_folder.clone(),
             directories: self.directories.clone(),
             read_only: self.read_only,
-            unsynced: self.unsynced.clone(),
+            // MAGLEV PATCH (hunk 41): its own list. The failed run may still be saving, and would take the notes of the
+            // full check that comes now; and its failed sync is over once that check is done.
+            unsynced: Default::default(),
         }))
     }
 }

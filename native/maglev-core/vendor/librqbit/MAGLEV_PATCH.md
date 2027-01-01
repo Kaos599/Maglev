@@ -694,8 +694,10 @@ Model: `specs/torrent-pieces/`.
     the files written since the last save are synced before the bitfield that names their pieces is written. Cost: one
     `fdatasync` per written file and save, so at most every 16 MiB or 10 s (hunks 31 and 32), on a blocking thread and with no lock
     held. Saves that pile up behind a slow disk become one. When a sync fails, no piece is added to the saved bitfield
-    until the torrent starts again. `Session::stop` still waits one second, so on a slow card the last save may be missed; those
+    until the torrent starts again, and the next checked piece stops it with the error (`on_piece_completed`, `UnsyncedFiles::failure`);
+    the retry checks everything, over a fresh list of files (`open_retry`). `Session::stop` still waits one second, so on a slow card the last save may be missed; those
     pieces are then fetched again. Files that are only read (hunk 35) are left out.
-    Tests: `storage::filesystem::unsynced::tests`, `storage::filesystem::fs::pieces_are_saved_only_after_their_files_are_synced`.
+    Tests: `storage::filesystem::unsynced::tests`, `storage::filesystem::fs::pieces_are_saved_only_after_their_files_are_synced`,
+    `torrent_state::live::tests::a_failed_sync_stops_the_torrent_at_the_next_piece`.
 
 The unit tests in `src/piece_tracker.rs` cover hunks 37 and 38.

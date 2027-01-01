@@ -32,12 +32,19 @@ pub enum Synced {
 #[derive(Default, Debug)]
 pub struct UnsyncedFiles {
     files: Mutex<HashMap<usize, PathBuf>>,
+    failure: Mutex<Option<String>>,
 }
 
 impl UnsyncedFiles {
     /// Call it after the write, and before the piece counts as had: a sync that runs during the write may miss it.
     pub fn note(&self, file_id: usize, path: impl FnOnce() -> PathBuf) {
         self.files.lock().entry(file_id).or_insert_with(path);
+    }
+
+    /// Why a sync failed, once one has. It stays: the torrent stops with this error, and only the full check that a retry
+    /// does, over newly opened files, says what is left.
+    pub fn failure(&self) -> Option<String> {
+        self.failure.lock().clone()
     }
 
     /// Blocks on the disk. Never call it with a torrent's state locked.
@@ -48,13 +55,35 @@ impl UnsyncedFiles {
     fn sync_file(path: &Path) -> std::io::Result<()> {
         // The full check may have read a file we can't write to. Linux syncs through a read-only handle as well.
         let file = OpenOptions::new().write(true).open(path).or_else(|e| match e.kind() {
-            ErrorKind::PermissionDenied => File::open(path),
+            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => File::open(path),
             _ => Err(e),
+        });
+        // Nothing is lost by a file that did not open, such as with too many files open: that one is tried again.
+        let file = file.map_err(|e| match e.kind() {
+            ErrorKind::NotFound => e,
+            _ => std::io::Error::new(ErrorKind::PermissionDenied, e),
         })?;
-        file.sync_data()
+        let synced = file.sync_data();
+        if synced.is_err() {
+            Self::forget_cached(&file);
+        }
+        synced
     }
 
-    fn sync_with(&self, sync_one: impl Fn(&Path) -> std::io::Result<()>) -> Synced {
+    /// After a failed sync, Linux may keep the bytes it could not write in memory, as if they were on the disk. The full
+    /// check that follows must not count those.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn forget_cached(file: &File) {
+        use nix::fcntl::{PosixFadviseAdvice, posix_fadvise};
+        if let Err(e) = posix_fadvise(file, 0, 0, PosixFadviseAdvice::POSIX_FADV_DONTNEED) {
+            debug!("can't drop the cached bytes of a file: {e}");
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    fn forget_cached(_file: &File) {}
+
+    pub(crate) fn sync_with(&self, sync_one: impl Fn(&Path) -> std::io::Result<()>) -> Synced {
         let mut files = std::mem::take(&mut *self.files.lock()).into_iter();
         while let Some((file_id, path)) = files.next() {
             let Err(e) = sync_one(&path) else {
@@ -75,6 +104,7 @@ impl UnsyncedFiles {
                 }
                 _ => {
                     error!(?path, "error syncing torrent data: {e}");
+                    *self.failure.lock() = Some(e.to_string());
                     return Synced::Lost;
                 }
             }
@@ -137,12 +167,27 @@ mod tests {
 
     #[test]
     fn a_failed_sync_says_the_bytes_may_be_lost_and_a_missing_file_does_not() {
-        assert_eq!(noted(&[1]).sync_with(|_| Err(ErrorKind::StorageFull.into())), Synced::Lost);
+        let files = noted(&[1]);
+        // No space left on the device: the code is what the app reads the error by.
+        assert_eq!(files.sync_with(|_| Err(std::io::Error::from_raw_os_error(28))), Synced::Lost);
+        assert!(files.failure().unwrap().contains("os error 28"));
         let missing = |_: &Path| Err(ErrorKind::NotFound.into());
         let files = UnsyncedFiles::default();
         files.note(1, || std::env::temp_dir().join("deleted"));
         assert_eq!(files.sync_with(missing), Synced::Done);
         files.note(1, || std::env::temp_dir().join("maglev-card-taken-out/file"));
         assert_eq!(files.sync_with(missing), Synced::NotNow);
+        assert_eq!(files.failure(), None);
+    }
+
+    /// A folder can't be opened for writing, which is neither a missing file nor one without permission.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_does_not_open_for_another_reason_is_not_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = UnsyncedFiles::default();
+        files.note(1, || dir.path().to_owned());
+        assert_eq!(files.sync(), Synced::NotNow);
+        assert_eq!(files.failure(), None);
     }
 }
