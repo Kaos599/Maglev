@@ -65,5 +65,10 @@ const commitsTogether = /FeedStore\.commitPoll\(c, poll, reads\) \{ ensureActive
   && (commitBody.match(/\.apply\(\)/g) ?? []).length === 1;
 if (commitsTogether) passed++;
 else { failed++; console.error('  FAIL Cancelled polls cannot mark a match seen without its pending add'); }
+const host = fs.readFileSync(path.join(nativeDir, '..', 'EngineHost.kt'), 'utf8');
+if (/code == "LAN_ADDRESS"[\s\S]{0,120}done.add\(p\)/.test(host)
+    && /FeedStore\.remove\(c, done, localMatch/.test(host)
+    && /putString\(KEY_LAST_ERROR,[^\n]*IP.*\.local/.test(store)) passed++;
+else { failed++; console.error('  FAIL A refused local torrent match leaves guidance instead of retrying forever'); }
 console.log(`\nfeeds: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

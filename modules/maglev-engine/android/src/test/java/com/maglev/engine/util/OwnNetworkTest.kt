@@ -21,6 +21,22 @@ class OwnNetworkTest {
         assertThrows(OwnNetwork.Refused::class.java) { OwnNetwork.publicAnswers(listOf(publicIp, home)) }
     }
 
+    @Test fun onlyTheSuppliedNameGetsSplitDnsGuidance() {
+        val client = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).dns(object : okhttp3.Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                assertEquals("nas.example.org", hostname)
+                return OwnNetwork.publicAnswers(listOf(InetAddress.getByName("192.168.1.20")))
+            }
+        }).build()
+        val url = "https://nas.example.org/feed".toHttpUrl()
+        fun status(hops: Int) = OwnNetwork.checkedStatus(PublicGet(url.toUrl(), url, client), hops)
+        assertThrows(OwnNetwork.LocalAddress::class.java) { status(0) }
+        assertThrows(OwnNetwork.Refused::class.java) { status(1) }
+        for (host in listOf("nas.local", "192.168.1.20")) {
+            OwnNetwork.connection(java.net.URL("https://$host/feed"), null, allowOwn = true).disconnect()
+        }
+    }
+
     @Test fun guardedReadReusesOneResponseAndHonoursCancellation() {
         var calls = 0
         val client = OkHttpClient.Builder().addInterceptor { chain ->

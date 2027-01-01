@@ -5012,6 +5012,7 @@ object EngineHost {
                 val config = savedConfig()
                 val direct = config != null && (config["proxy_url"] as? String).isNullOrBlank()
                 var held = false
+                var localMatch = false
                 for (p in pending) {
                     val feedUrl = feedUrls[p.feedId]
                     // An outside feed may not name a host that turns out to be on the user's own network. Literal addresses
@@ -5020,6 +5021,7 @@ object EngineHost {
                     if (feedUrl != null && direct && !OwnNetwork.isOwnLink(p.source, false) && OwnNetwork.isOwnLink(p.source, true) &&
                         !OwnNetwork.isOwnLink(feedUrl, false)
                     ) {
+                        localMatch = true
                         Log.w(TAG, "feed match skipped: an outside feed pointed at the own network")
                         done.add(p)
                         continue
@@ -5050,11 +5052,15 @@ object EngineHost {
                     val code = res["code"]
                     when {
                         isOk(res) -> { added++; done.add(p) }
+                        code == "LAN_ADDRESS" -> {
+                            localMatch = true
+                            done.add(p)
+                        }
                         code == "DUPLICATE" || code == "INVALID_SOURCE" || code == "UNSUPPORTED" -> done.add(p)
                         else -> Log.w(TAG, "feed add kept for retry: $code")
                     }
                 }
-                FeedStore.remove(c, done)
+                FeedStore.remove(c, done, localMatch)
                 // Their "Tap to download" notices go only once nothing is left to add: a match kept for retry, or an
                 // engine that didn't start, still needs that prompt. Matches a stop held keep theirs, up to date.
                 if (FeedStore.pending(c).isEmpty()) Notifications.cancelFeedMatches(c)

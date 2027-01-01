@@ -19,6 +19,9 @@ import okhttp3.OkHttpClient
  * before. No outside host, the start or a later hop, may redirect to an own-network address.
  */
 object OwnNetwork {
+    /** Only a refused lookup of the supplied name can suggest a local address. */
+    class LocalAddress : UnknownHostException("local address for supplied name")
+
     /** An outside host redirected to an address on the own network or this phone. */
     class Refused : UnknownHostException("redirect to own network")
 
@@ -103,6 +106,14 @@ object OwnNetwork {
         }
     }
 
+    /** Only the first lookup concerns the name the user supplied. */
+    internal fun checkedStatus(conn: HttpURLConnection, hops: Int): Int = try {
+        conn.responseCode
+    } catch (e: Refused) {
+        if (hops == 0) throw LocalAddress()
+        throw e
+    }
+
     /**
      * Opens [start] and follows redirects by hand, so every hop can be judged. Returns the connection that holds the final
      * answer, which the caller reads and disconnects. Only the User-Agent goes out, so no cookie or login of one host ever
@@ -120,7 +131,7 @@ object OwnNetwork {
                 conn.readTimeout = timeoutMs
                 conn.instanceFollowRedirects = false
                 conn.setRequestProperty("User-Agent", "Maglev")
-                if (conn.responseCode !in REDIRECTS) return conn
+                if (checkedStatus(conn, hops) !in REDIRECTS) return conn
                 val next = conn.getHeaderField("Location")?.let { URL(url, it) }
                 if (next == null || !next.protocol.equals(url.protocol, ignoreCase = true)) return conn
                 if (++hops > MAX_HOPS) throw IOException("too many redirects")

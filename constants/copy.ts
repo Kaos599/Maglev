@@ -155,6 +155,7 @@ export const notices = {
   addError: {
     duplicate: 'Already in Transfers.',
     badLink: 'That link is not a valid torrent.',
+    localAddress: "Local device blocked. Use a trusted IP address or .local name.",
     failed: "Couldn't add the torrent.",
     tryAgain: 'Try again in a moment.',
   },
