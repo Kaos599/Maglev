@@ -286,9 +286,9 @@ impl Downloads {
         if r.size == reply.info.size && r.validator == reply.info.validator {
             let link = if r.secret_link { origin_only(&reply.final_url) } else { r.url.clone() };
             if Self::follow_link(r, live, &link).is_err() { return false; }
-            if !r.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag) || same_target(r, reply.target) {
-                return true;
-            }
+            // Another target of the same link proves nothing either way. The record keeps the one its bytes belong to, and
+            // the transfer compares them before it goes on.
+            return true;
         }
         live.sidecar_changed();
         live.stopped = None;
