@@ -3,6 +3,7 @@ pub mod stats;
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::{Arc, atomic::Ordering};
+use std::time::{Duration, Instant};
 
 use librqbit_core::hash_id::Id20;
 use librqbit_core::lengths::{ChunkInfo, ValidPieceIndex};
@@ -274,6 +275,9 @@ pub(crate) struct LivePeerState {
     // canceled chunk, so a peer is not disconnected for racing our cancel messages.
     late_cancelled_request_tolerance: u32,
 
+    // MAGLEV PATCH (hunk 40): when `inflight_requests` last went from empty to not empty.
+    owed_since: Instant,
+
     request_slots_changed: Arc<Notify>,
 
     // The main channel to send requests to peer.
@@ -297,6 +301,7 @@ impl LivePeerState {
             seeder: false,
             inflight_requests: Default::default(),
             late_cancelled_request_tolerance: 0,
+            owed_since: Instant::now(),
             request_slots_changed: Default::default(),
             tx,
             connection_kind,
@@ -316,6 +321,9 @@ impl LivePeerState {
     }
 
     pub fn add_inflight_request(&mut self, chunk: ChunkInfo) -> bool {
+        if self.inflight_requests.is_empty() {
+            self.owed_since = Instant::now();
+        }
         self.inflight_requests.insert(chunk)
     }
 
@@ -333,6 +341,11 @@ impl LivePeerState {
         } else {
             RemoveInflightRequestResult::Unexpected
         }
+    }
+
+    /// MAGLEV PATCH (hunk 40): how long the peer has had requests of ours without a break. None when it owes us nothing.
+    pub fn owed_for(&self) -> Option<Duration> {
+        (!self.inflight_requests.is_empty()).then(|| self.owed_since.elapsed())
     }
 
     /// MAGLEV PATCH (hunk 38): the peer choked us, which drops every request it had not answered (BEP 3). A block that

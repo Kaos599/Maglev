@@ -151,11 +151,24 @@ impl ReadBuf {
         ]
     }
 
-    /// Read a message into the buffer, try to deserialize it and call the callback on it.
+    #[cfg(test)]
     pub async fn read_message(
         &mut self,
         conn: &mut BoxAsyncReadVectored,
         timeout: Duration,
+    ) -> Result<Message<'_>> {
+        self.read_message_or_wait(conn, timeout, |_| false).await
+    }
+
+    /// Read a message into the buffer and deserialize it.
+    ///
+    /// MAGLEV PATCH (hunk 40): `timeout` bounds each wait for more bytes. When it runs out between two messages,
+    /// `may_wait` is asked, with the time waited so far, whether to go on waiting.
+    pub async fn read_message_or_wait(
+        &mut self,
+        conn: &mut BoxAsyncReadVectored,
+        timeout: Duration,
+        may_wait: impl Fn(Duration) -> bool,
     ) -> Result<Message<'_>> {
         loop {
             let err = {
@@ -192,13 +205,28 @@ impl ReadBuf {
                                 need_additional_bytes: need_additional_bytes as u16,
                             });
                         }
-                        let size = with_timeout(
-                            "reading",
-                            timeout,
-                            conn.read_vectored(&mut self.unfilled_ioslices())
-                                .map_err(Error::Write),
-                        )
-                        .await?;
+                        let between_messages = self.len == 0;
+                        let mut waited = Duration::ZERO;
+                        let size = loop {
+                            // Every stream here hands over its bytes in the poll that completes the read, so a read
+                            // that timed out took none and can be started again.
+                            let read = with_timeout(
+                                "reading",
+                                timeout,
+                                conn.read_vectored(&mut self.unfilled_ioslices())
+                                    .map_err(Error::Write),
+                            )
+                            .await;
+                            match read {
+                                Err(Error::Timeout(_)) if between_messages => {
+                                    waited = waited.saturating_add(timeout);
+                                    if !may_wait(waited) {
+                                        return Err(Error::Timeout("reading"));
+                                    }
+                                }
+                                r => break r?,
+                            }
+                        };
                         if size == 0 {
                             return Err(Error::PeerDisconnected);
                         }

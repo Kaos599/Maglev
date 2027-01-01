@@ -1464,6 +1464,13 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         }
     }
 
+    fn maglev_owed_for(&self) -> Option<Duration> {
+        self.state
+            .peers
+            .with_live(self.addr, |live| live.owed_for())
+            .flatten()
+    }
+
     fn on_handshake(&self, handshake: Handshake, ckind: ConnectionKind) -> anyhow::Result<()> {
         if !self.incoming {
             self.handshake_done.store(true, Ordering::Relaxed);
