@@ -7,6 +7,12 @@
     <string name="maglev_quick_adding">正在添加…</string>
     <string name="maglev_quick_size_unknown">大小未知</string>
     <string name="maglev_quick_download">下载</string>
+    <string name="maglev_quick_download_anyway">仍要添加</string>
+    <string name="maglev_quick_local_torrent">已阻止本地设备。请使用可信的 IP 地址或 .local 名称。</string>
+    <string name="maglev_quick_held_full">Maglev 已暂存 %1$d 项内容。请授予所有文件访问权限，然后再次分享此内容。</string>
+    <string name="maglev_stream_preview_error">Maglev 无法播放此串流。请返回并尝试其他链接。</string>
+    <string name="maglev_quick_access_title">Maglev 需要访问所有文件</string>
+    <string name="maglev_quick_access_body">允许后请重试。</string>
     <string name="maglev_quick_open_in_maglev">在 Maglev 中打开</string>
     <string name="maglev_quick_free_up_space">释放空间</string>
     <string name="maglev_quick_find_videos">查找此网页中的媒体</string>
@@ -255,6 +261,7 @@
     <string name="maglev_quick_error_body_needs_login_video">只有登录后才能在 %1$s 观看此视频。</string>
     <string name="maglev_quick_error_body_needs_login_video_unknown_site">只有登录后才能在此网站观看该视频。</string>
     <string name="maglev_notice_stop_maglev">停止 Maglev</string>
+    <string name="maglev_notice_needs_access">Maglev 需要访问所有文件</string>
     <string name="maglev_notice_open">打开</string>
     <string name="maglev_notice_pause_all">全部暂停</string>
     <string name="maglev_notice_resume_all">全部继续</string>
@@ -356,6 +363,7 @@
     <plurals name="maglev_notice_paused_count">
         <item quantity="other">%1$d 个已暂停</item>
     </plurals>
+    <string name="maglev_notice_next_name">%1$s，%2$s</string>
     <string name="maglev_notice_saved_size">已保存 · %1$s</string>
     <string name="maglev_notice_saved">已保存</string>
     <string name="maglev_notice_copy_failed">无法保存到你的文件夹。请在存储设置中重新选择文件夹。</string>
@@ -394,6 +402,7 @@
         <item quantity="other">%1$d 个尚未开始</item>
     </plurals>
     <string name="maglev_notice_tile_low_battery">电量低</string>
+    <string name="maglev_notice_tile_needs_access">需要访问所有文件</string>
     <string name="maglev_notice_tile_waiting_for_charger">等待充电器</string>
     <string name="maglev_notice_tile_seeding_wifi">做种需等待 Wi-Fi</string>
     <string name="maglev_notice_channel_downloading">正在下载</string>

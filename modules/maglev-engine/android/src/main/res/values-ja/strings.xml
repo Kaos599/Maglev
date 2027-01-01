@@ -7,6 +7,12 @@
     <string name="maglev_quick_adding">追加中…</string>
     <string name="maglev_quick_size_unknown">サイズ不明</string>
     <string name="maglev_quick_download">ダウンロード</string>
+    <string name="maglev_quick_download_anyway">このまま追加</string>
+    <string name="maglev_quick_local_torrent">ローカルネットワーク内の端末はブロックされています。信頼できるIPアドレスか.localの名前を使ってください。</string>
+    <string name="maglev_quick_held_full">Maglevはすでに%1$d件を保持しています。すべてのファイルへのアクセスを許可してから、もう一度共有してください。</string>
+    <string name="maglev_stream_preview_error">Maglevはこのストリームを再生できませんでした。戻って、別のリンクをお試しください。</string>
+    <string name="maglev_quick_access_title">Maglevにはすべてのファイルへのアクセスが必要です</string>
+    <string name="maglev_quick_access_body">許可してから、もう一度お試しください。</string>
     <string name="maglev_quick_open_in_maglev">Maglevで開く</string>
     <string name="maglev_quick_free_up_space">空き容量を確保</string>
     <string name="maglev_quick_find_videos">このページのメディアを探す</string>
@@ -255,6 +261,7 @@
     <string name="maglev_quick_error_body_needs_login_video">%1$sは、ログインした人にだけこの動画を表示します。</string>
     <string name="maglev_quick_error_body_needs_login_video_unknown_site">このサイトは、ログインした人にだけこの動画を表示します。</string>
     <string name="maglev_notice_stop_maglev">Maglevを停止</string>
+    <string name="maglev_notice_needs_access">Maglevにはすべてのファイルへのアクセスが必要です</string>
     <string name="maglev_notice_open">開く</string>
     <string name="maglev_notice_pause_all">すべて一時停止</string>
     <string name="maglev_notice_resume_all">すべて再開</string>
@@ -356,6 +363,7 @@
     <plurals name="maglev_notice_paused_count">
         <item quantity="other">%1$d件一時停止中</item>
     </plurals>
+    <string name="maglev_notice_next_name">%1$s、%2$s</string>
     <string name="maglev_notice_saved_size">保存済み · %1$s</string>
     <string name="maglev_notice_saved">保存済み</string>
     <string name="maglev_notice_copy_failed">フォルダに保存できませんでした。ストレージの設定で、フォルダをもう一度選んでください。</string>
@@ -394,6 +402,7 @@
         <item quantity="other">未開始 %1$d件</item>
     </plurals>
     <string name="maglev_notice_tile_low_battery">バッテリー残量が少ない</string>
+    <string name="maglev_notice_tile_needs_access">すべてのファイルへのアクセスが必要です</string>
     <string name="maglev_notice_tile_waiting_for_charger">充電器を待っています</string>
     <string name="maglev_notice_tile_seeding_wifi">シードはWi-Fiを待っています</string>
     <string name="maglev_notice_channel_downloading">ダウンロード中</string>

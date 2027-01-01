@@ -357,8 +357,20 @@
       "close": "Cerrar",
       "openElsewhere": "Abrir en otra app",
       "noOtherApp": "Ninguna otra app de este teléfono puede aceptar este enlace.",
-      "openElsewhereFailed": "No se pudo abrir la lista de apps. Inténtalo de nuevo."
-    }
+      "openElsewhereFailed": "No se pudo abrir la lista de apps. Inténtalo de nuevo.",
+      "qualityChangedConfirm": "La calidad que elegiste ha cambiado. Toca de nuevo para confirmar tu elección."
+    },
+    "autoParts": {
+      "title": "¿Probar Automático para las descargas?",
+      "use": "Usar Automático",
+      "keep_one": "Mantener {{count}} parte",
+      "keep_many": "Mantener {{count}} partes",
+      "keep_other": "Mantener {{count}} partes",
+      "body": "Automático ajusta cuántas conexiones usa mientras avanza la descarga. Más partes no siempre significan descargas más rápidas."
+    },
+    "restoreBody": "Tus elecciones de carpeta y archivos se mantienen. Las descargas que estaban activas pueden reanudarse. Esto no añade entradas a la cola.",
+    "duplicateNameBody": "{{name}} · edita el nombre de arriba o conserva ambos para numerar el nuevo archivo.",
+    "replaceBody": "{{name}} empezará de cero. Se descartará el progreso guardado."
   },
   "addMenu": {
     "title": "Añadir",
@@ -456,7 +468,8 @@
       "system": {
         "label": "Idioma del teléfono"
       }
-    }
+    },
+    "reloadNote": "Las pantallas se recargan en el nuevo idioma. Las descargas siguen. En la navegación privada, el cambio se aplica la próxima vez que se abre Maglev."
   },
   "audio": {
     "qualityLabel": "Calidad de audio",
@@ -1017,7 +1030,8 @@
     },
     "mediaMenuTitle": {
       "video": "Vídeo",
-      "image": "Imagen"
+      "image": "Imagen",
+      "audio": "Audio"
     },
     "mediaMenu": {
       "saveImage": "Guardar imagen",
@@ -1034,7 +1048,12 @@
       "imageInline": "Esta imagen forma parte de la página, así que Maglev no puede guardarla desde aquí.",
       "downloadPageVideo": "Descargar este vídeo",
       "videoInline": "Este vídeo forma parte de la página, así que Maglev no puede guardarlo desde aquí.",
-      "videoNone": "Este vídeo no tiene una dirección que Maglev pueda guardar."
+      "videoNone": "Este vídeo no tiene una dirección que Maglev pueda guardar.",
+      "downloadAudio": "Descargar audio",
+      "openAudioNewTab": "Abrir audio en una pestaña nueva",
+      "copyAudioAddress": "Copiar la dirección del audio",
+      "audioInline": "Este audio forma parte de la página, así que Maglev no puede guardarlo desde aquí.",
+      "audioNone": "Este audio no tiene una dirección que Maglev pueda guardar."
     },
     "foundHint_one": "Maglev encontró {{count}} archivo en esta página",
     "foundHint_many": "Maglev encontró {{count}} archivos en esta página",
@@ -1147,10 +1166,24 @@
         "body": "Hace tiempo que nadie comparte esto.",
         "setting": "Dejar de esperar a otras personas"
       }
+    },
+    "toolbar": {
+      "back": "Atrás",
+      "forward": "Adelante",
+      "home": "Inicio",
+      "newTab": "Nueva pestaña",
+      "found": "Encontrados: {{count}}",
+      "privateTabs": "Privadas, {{label}}"
+    },
+    "menu": {
+      "tools": "Herramientas de la página",
+      "site": "Controles del sitio",
+      "library": "Biblioteca"
     }
   },
   "browserRefusal": {
-    "file": "El sitio rechazó esta descarga. Vuelve a cargar la página y toca el archivo de nuevo."
+    "file": "El sitio rechazó esta descarga. Vuelve a cargar la página y toca el archivo de nuevo.",
+    "link": "El sitio rechazó este enlace. Prueba con un enlace nuevo desde la página del vídeo."
   },
   "browserSavePdf": {
     "next": "Abre la pantalla de impresión de Android. Allí, elige Guardar como PDF.",
@@ -1196,7 +1229,8 @@
         "security": "Seguridad",
         "blockList": "Lista de bloqueo",
         "listAddresses": "Direcciones de listas",
-        "otherApps": "Otras apps"
+        "otherApps": "Otras apps",
+        "toolbar": "Barra de herramientas"
       },
       "popupLines": {
         "ask": "Una tarjeta te pregunta antes de abrir una ventana emergente.",
@@ -1237,7 +1271,18 @@
         "deleteLabel": "Eliminar {{name}}",
         "deleted": "Se quitó {{name}}.",
         "deletedFallback": "Se quitó {{name}}. Ahora se busca con DuckDuckGo.",
-        "undo": "Deshacer"
+        "undo": "Deshacer",
+        "toolbarPosition": "Posición de la barra de direcciones",
+        "toolbarShortcut": "Acceso rápido de la barra",
+        "toolbarTop": "Arriba",
+        "toolbarBottom": "Abajo",
+        "shortcuts": {
+          "back": "Atrás",
+          "forward": "Adelante",
+          "home": "Inicio",
+          "newTab": "Nueva pestaña",
+          "found": "Encontrados"
+        }
       },
       "startPage": {
         "showFrequent": "Mostrar sitios visitados con frecuencia",
@@ -1436,7 +1481,11 @@
       "groupsOnly": "Las pestañas que no estén en grupos permanecerán abiertas.",
       "includesGroups": "Incluye todos los grupos de pestañas.",
       "cancel": "Cancelar",
-      "blankTitle": "Pestaña nueva"
+      "blankTitle": "Pestaña nueva",
+      "groups": "Grupos",
+      "private": "Privadas",
+      "closeSearch": "Cerrar búsqueda",
+      "view": "Pestañas, grupos y navegación privada"
     },
     "closedTab": "Pestaña cerrada.",
     "closedAll": "Se cerraron todas las pestañas.",
@@ -1871,7 +1920,8 @@
         "periodSoFar": "{{period}} hasta ahora",
         "same": "Igual que {{period}}",
         "more": "{{size}} más que {{period}}",
-        "less": "{{size}} menos que {{period}}"
+        "less": "{{size}} menos que {{period}}",
+        "year": "{{year}}"
       },
       "days_one": "{{count}} día",
       "days_many": "{{count}} días",
@@ -1937,7 +1987,12 @@
         "tb1": "1 TB",
         "dl5000": "5,000"
       },
-      "opensDetails": "Abre los detalles"
+      "opensDetails": "Abre los detalles",
+      "cityHelpFor": {
+        "day": "Cada edificio es un día. Cuanto más alto, más descargaste. El tren muestra el día: arrástralo por la vía.",
+        "week": "Cada edificio es una semana. Cuanto más alto, más descargaste. El tren muestra la semana: arrástralo por la vía.",
+        "month": "Cada edificio es un mes. Cuanto más alto, más descargaste. El tren muestra el mes: arrástralo por la vía."
+      }
     }
   },
   "connectionTest": {
@@ -2424,12 +2479,10 @@
       "sourceReason": "{{name}}: {{reason}}",
       "loading": "Cargando",
       "followFailed": "Maglev no puede acceder a {{service}} ahora. Comprueba tu conexión e inténtalo de nuevo.",
-      "subtitleLanguages": "{{languages}} idiomas de subtítulos",
       "subtitleSearchFor": "Buscando {{name}}",
       "search": "Buscar",
       "back": "Atrás",
       "addOpenSubtitles": "Añadir OpenSubtitles",
-      "changeLanguages": "Cambiar idiomas",
       "keepBothSubtitle": "Conservar ambos guarda un segundo archivo. {{note}}",
       "openSubtitlesKeyPrompt": "Pega tu clave de API de OpenSubtitles.",
       "openSubtitlesKeyRejected": "OpenSubtitles no aceptó esta clave. Compruébala en opensubtitles.com.",
@@ -2468,7 +2521,33 @@
       "retry": "Reintentar",
       "searchingCount_one": "Buscando {{count}} fuente",
       "searchingCount_many": "Buscando {{count}} fuentes",
-      "searchingCount_other": "Buscando {{count}} fuentes"
+      "searchingCount_other": "Buscando {{count}} fuentes",
+      "webProbeFound_one": "Se encontró {{count}} nombre de archivo con “ubuntu”.",
+      "webProbeFound_many": "Se encontraron {{count}} nombres de archivo con “ubuntu”.",
+      "webProbeFound_other": "Se encontraron {{count}} nombres de archivo con “ubuntu”.",
+      "webProbeEmpty": "Página abierta. Ningún nombre de archivo contenía “ubuntu”.",
+      "changeFilters": "Cambiar filtros",
+      "searchAgain": "Buscar de nuevo",
+      "sources": "Fuentes",
+      "sourceList": "Lista de fuentes",
+      "findList": "Buscar una lista",
+      "allSourceLists": "Todas las fuentes",
+      "groupSourcesHint": "Agrupa las fuentes en Fuentes → Listas de fuentes.",
+      "listsReadFailed": "No se pudieron leer tus listas. Intenta abrir Filtros de nuevo.",
+      "filters": "Filtros",
+      "filtersWith": "Filtros, {{summary}}",
+      "fileDetails": "{{action}}, {{kind}}, {{size}}, vía {{via}}",
+      "fileDetailsWithAge": "{{action}}, {{kind}}, {{size}}, subido {{age}}, vía {{via}}",
+      "detailsWithPage": "{{details}}, página de la fuente disponible",
+      "apply": "Aplicar",
+      "resultType": "Tipo de resultado",
+      "findSource": "Buscar una fuente",
+      "subtitleTabsLabel": "Idiomas de subtítulos",
+      "placeholder": "Buscar archivos y torrents",
+      "searchTorrents": "Buscar archivos y torrents",
+      "openSourcePage": "Abrir página en el navegador",
+      "mediaDetails": "{{action}}, {{kind}}, {{size}}, {{seeders}}, {{downloaders}}, vía {{via}}",
+      "mediaDetailsWithAge": "{{action}}, {{kind}}, {{size}}, {{seeders}}, {{downloaders}}, subido {{age}}, vía {{via}}"
     },
     "feeds": {
       "removeTitle": "¿Quitar {{name}}?",
@@ -2528,7 +2607,110 @@
       "save": "Guardar",
       "enterWord": "Introduce al menos una palabra.",
       "includeHelp": "Deben aparecer todas las palabras. Avanzado: usa /patrón/ para indicar un patrón.",
-      "excludeHelp": "Basta con una de estas palabras para omitirlo."
+      "excludeHelp": "Basta con una de estas palabras para omitirlo.",
+      "ruleDeleteTitle": "¿Eliminar regla?",
+      "ruleHelp": "Los elementos nuevos se añaden al comprobar los feeds. Los elementos que ya están en el feed no se descargan.",
+      "invalidInclude": "Ese patrón no es válido, así que no coincide con nada.",
+      "invalidExclude": "Ese patrón no es válido, así que no omite nada."
+    },
+    "choices": {
+      "previousPage": "Página anterior",
+      "nextPage": "Página siguiente",
+      "page": "Página {{page}} de {{pages}}",
+      "selected": "Seleccionado: {{name}}",
+      "noMatches": "Sin coincidencias"
+    },
+    "sourceLists": {
+      "title": "Listas de fuentes",
+      "subtitle": "Agrupa fuentes para usarlas en los filtros de búsqueda",
+      "save": "Guardar",
+      "cancel": "Cancelar",
+      "close": "Cerrar",
+      "deleteTitle": "¿Eliminar lista?",
+      "editTitle": "Editar lista",
+      "newList": "Nueva lista",
+      "note": "Solo pueden responder las fuentes activadas. Las listas no cambian tus seguimientos.",
+      "deleteList": "Eliminar lista",
+      "name": "Nombre de la lista",
+      "nameTaken": "Elige otro nombre.",
+      "chooseSources": "Elige al menos una fuente. Solo se buscarán las fuentes activadas.",
+      "removeUnavailable": "Quitar fuentes no disponibles ({{count}})",
+      "filterSources": "Filtrar fuentes",
+      "offName": "{{name}} (desactivada)",
+      "findList": "Buscar una lista",
+      "editNamed": "Editar {{name}}"
+    },
+    "webSources": {
+      "showInWebsiteSearch": "Mostrar {{name}}, {{host}} en la búsqueda web",
+      "searchSource": "Buscar en {{name}}, {{host}}",
+      "directoryNote": "Maglev lee este directorio y busca coincidencias de nombres en tu teléfono. Probar busca “ubuntu” en el propio teléfono.",
+      "searchNote": "Al activarlo, tus búsquedas se envían a este sitio. Probar envía “ubuntu” una vez.",
+      "websiteNote": "Este sitio solo recibe tu búsqueda cuando lo eliges en Buscar en un sitio web.",
+      "removeSource": "Quitar fuente",
+      "cancel": "Cancelar",
+      "test": "Probar",
+      "remove": "Quitar",
+      "imported_one": "Se importó {{count}} fuente.",
+      "imported_many": "Se importaron {{count}} fuentes.",
+      "imported_other": "Se importaron {{count}} fuentes.",
+      "title": "Fuentes web",
+      "subtitle": "Añade una fuente de archivos o un acceso directo a un sitio",
+      "onCount": "Activadas: {{count}}",
+      "addTitle": "Añadir fuente web",
+      "reviewTitle": "Revisar fuentes",
+      "tryAgain": "Intentar de nuevo",
+      "close": "Cerrar",
+      "checkAddresses": "Revisa cada dirección antes de importar. Todas las fuentes empiezan desactivadas. Activa solo aquellas en las que confíes.",
+      "directoryPreview": "Directorio. Maglev busca coincidencias de nombres de archivo en tu teléfono.",
+      "searchPreview": "Búsqueda de archivos. Si está activada, este sitio recibe tus búsquedas.",
+      "websitePreview": "Sitio web. Tu búsqueda solo llega aquí cuando eliges este sitio.",
+      "importCount_one": "Importar {{count}} fuente",
+      "importCount_many": "Importar {{count}} fuentes",
+      "importCount_other": "Importar {{count}} fuentes",
+      "sourceType": "Tipo de fuente",
+      "kinds": {
+        "directory": "Directorio",
+        "search": "Búsqueda de archivos",
+        "website": "Sitio web"
+      },
+      "nameLabel": "Nombre",
+      "namePlaceholder": "Mi biblioteca",
+      "addressLabel": "Dirección",
+      "directoryAddressError": "Usa una página HTTPS pública sin parámetros de búsqueda.",
+      "queryAddressError": "Usa una página HTTPS pública con un solo parámetro, como ?q={{token}}.",
+      "directoryHelp": "Busca nombres de archivo en tu teléfono.",
+      "queryHelp": "Usa {{token}} donde el sitio espera tus palabras de búsqueda.",
+      "websiteNewNote": "Abre esta búsqueda en el navegador desde Buscar en un sitio web. Las fuentes nuevas empiezan desactivadas.",
+      "fileNewNote": "Usa una página pública con enlaces directos a archivos del mismo sitio. No incluyas enlaces privados ni contraseñas. Las fuentes nuevas empiezan desactivadas.",
+      "addSource": "Añadir fuente",
+      "sectionNote": "Las fuentes de archivos funcionan en Todas y Otros. Los accesos directos a sitios aparecen en Buscar en un sitio web. Los seguimientos omiten ambos.",
+      "importJson": "Importar JSON",
+      "find": "Buscar una fuente web",
+      "redirected": "El sitio redirigió. Usa la dirección final.",
+      "checkSourceAddress": "Revisa la dirección de la fuente e inténtalo de nuevo.",
+      "notAFileList": "Usa una página web que muestre una lista de archivos.",
+      "pageTooLarge": "Prueba con una página más pequeña. Esta supera 1 MB.",
+      "loadFailed": "No se pudo cargar la página. Revisa la dirección e inténtalo de nuevo.",
+      "checkAddress": "Revisa la dirección web.",
+      "fileUnreadable": "No se pudo leer ese archivo. Elige un archivo JSON guardado en tu teléfono.",
+      "fileTooLarge": "Elige un archivo JSON de 32 KB como máximo.",
+      "saveFailed": "No se pudieron guardar las fuentes web. Vuelve a abrir Maglev e inténtalo de nuevo.",
+      "removeBeforeAdding": "Quita una fuente web antes de añadir otra.",
+      "checkNameAndAddress": "Revisa el nombre y la dirección web.",
+      "alreadySaved": "Esta fuente web ya está guardada.",
+      "reopen": "Vuelve a abrir Fuentes web e inténtalo de nuevo.",
+      "chooseSourcesFile": "Elige un archivo que tenga entre 1 y 12 fuentes web.",
+      "tooMany": "Puedes guardar hasta 12 fuentes web. Quita una fuente o elige una lista más corta.",
+      "checkSource": "Revisa la fuente {{number}}. Usa solo un nombre, un tipo y una dirección HTTPS pública.",
+      "repeatedSource": "La fuente {{number}} ya está en la lista o guardada.",
+      "notASourcesFile": "Elige un archivo JSON de fuentes web de Maglev.",
+      "wrongVersion": "Elige un archivo de fuentes web de Maglev versión 1.",
+      "importFailed": "No se pudieron añadir estas fuentes. Inténtalo de nuevo."
+    },
+    "websiteSearch": {
+      "button": "Buscar en un sitio web",
+      "choose": "Elige dónde enviar “{{query}}”. Añade más sitios web en Fuentes.",
+      "searchOn": "Buscar en {{name}}"
     }
   },
   "download": {
@@ -2699,7 +2881,8 @@
       "body": "Añade una para pausar o limitar la velocidad a ciertas horas."
     },
     "settingsSourcesNoneOn": {
-      "title": "No hay fuentes activadas"
+      "title": "No hay fuentes activadas",
+      "body": "Elige una fuente de las que están desactivadas."
     },
     "statsCargo": {
       "title": "No se completaron descargas en este periodo",
@@ -2756,6 +2939,18 @@
       "noAnswer": {
         "title": "Ninguna fuente respondió",
         "body": "Comprueba tu conexión o prueba otras fuentes."
+      },
+      "filtered": {
+        "title": "Sin coincidencias con estos filtros",
+        "body": "Prueba otro tipo de resultado, fuente o tamaño."
+      },
+      "listEmpty": {
+        "title": "No hay fuentes para esta búsqueda",
+        "body": "Elige otra lista o categoría, o activa fuentes de esta lista."
+      },
+      "sourcesChanged": {
+        "title": "Las fuentes de búsqueda cambiaron",
+        "body": "Busca de nuevo para usar las fuentes actuales."
       }
     },
     "feeds": {
@@ -2886,6 +3081,14 @@
     "engineStopped": {
       "title": "El descargador se detuvo",
       "noReason": "No se pudo volver a iniciar."
+    },
+    "settingsSourcesMissing": {
+      "title": "No se encontraron fuentes",
+      "body": "Prueba otro nombre o categoría."
+    },
+    "settingsRiskyMissing": {
+      "title": "No se encontraron fuentes de riesgo",
+      "body": "Prueba otro nombre o categoría."
     }
   },
   "emptyMessages": {
@@ -3195,7 +3398,11 @@
     "remove": "Quitar {{name}}",
     "credit": "Las listas proceden de los proyectos que las crean: easylist.to, uBlock Origin y StevenBlack en GitHub.",
     "downloadedNote": "Las listas que actives se descargan de sus autores en tu teléfono. El catálogo de listas procede de uBlock Origin y puede tener un día o más de antigüedad.",
-    "fallbackName": "una lista que añadiste"
+    "fallbackName": "una lista que añadiste",
+    "removeTitle": "¿Quitar lista de filtros?",
+    "removeAction": "Quitar",
+    "cancel": "Cancelar",
+    "removeNote": "Para volver a usar esta lista, tendrás que añadir su dirección."
   },
   "find": {
     "menuRow": "Buscar en la página",
@@ -3414,7 +3621,13 @@
     "startReady": "Puedes empezar.",
     "scanAgain": "Volver a buscar",
     "scanAgainLabel": "Volver a explorar la página para encontrar más archivos",
-    "undo": "Deshacer"
+    "undo": "Deshacer",
+    "buttonMoved": {
+      "left": "El botón Encontrados se movió a la izquierda",
+      "right": "El botón Encontrados se movió a la derecha",
+      "up": "El botón Encontrados se movió hacia arriba",
+      "down": "El botón Encontrados se movió hacia abajo"
+    }
   },
   "foundTrayMessages": {
     "buttonLabel": {
@@ -3529,7 +3742,8 @@
     "removedMany_one": "Se quitó {{count}} archivo.",
     "removedMany_many": "Se quitaron {{count}} archivos.",
     "removedMany_other": "Se quitaron {{count}} archivos.",
-    "cleared": "Archivos quitados: {{n}}."
+    "cleared": "Archivos quitados: {{n}}.",
+    "about": "unos {{size}}"
   },
   "highlight": {
     "notNow": "Ahora no",
@@ -3696,7 +3910,10 @@
       "NETWORK": "No se puede acceder a este sitio. Comprueba la dirección.",
       "HTTP_404": "Esta página no existe (404).",
       "HTTP_STATUS": "El servidor devolvió un error.",
-      "SITE_CHECK": "Este sitio quiere comprobar que eres una persona."
+      "SITE_CHECK": "Este sitio quiere comprobar que eres una persona.",
+      "NOT_A_FILE": "Este enlace abrió una página web. Ábrelo en el navegador de Maglev para buscar el archivo.",
+      "AUTH_REQUIRED": "Este enlace necesita inicio de sesión o ha caducado. Abre su página en el navegador de Maglev para descargarlo allí.",
+      "LINK_REFUSED": "El sitio rechazó este enlace. Prueba con un enlace nuevo desde la página."
     },
     "shareGone": "Esta lista compartida ya no está disponible."
   },
@@ -4084,7 +4301,8 @@
       "duplicate": "Ya está en Transferencias.",
       "badLink": "Ese enlace no es un torrent válido.",
       "failed": "No se pudo añadir el torrent.",
-      "tryAgain": "Inténtalo de nuevo en un momento."
+      "tryAgain": "Inténtalo de nuevo en un momento.",
+      "localAddress": "Dispositivo local bloqueado. Usa una dirección IP de confianza o un nombre .local."
     },
     "browser": {
       "popup": "Se bloqueó una ventana emergente.",
@@ -4238,7 +4456,8 @@
     "stopConfirmBody": "Las descargas seguirán detenidas hasta que vuelvas a abrir Maglev.",
     "stopConfirmAction": "Detener",
     "stopFailed": "No se pudo detener Maglev. Inténtalo de nuevo.",
-    "stopRetry": "Intentar de nuevo"
+    "stopRetry": "Intentar de nuevo",
+    "stopFailureTitle": "No se pudo detener Maglev"
   },
   "onboarding": {
     "welcome": {
@@ -4261,6 +4480,13 @@
     "mobileData": {
       "title": "¿Descargar con datos móviles?",
       "body": "Las descargas grandes pueden consumir muchos datos de tu plan."
+    },
+    "allFiles": {
+      "title": "Permite el acceso a todos los archivos",
+      "body": "Maglev necesita este acceso para guardar las descargas directamente en la carpeta que elijas. También le permite leer, cambiar y eliminar archivos compartidos fuera de esa carpeta.",
+      "open": "Abrir ajustes",
+      "stillOff": "El acceso sigue desactivado. Actívalo para que Maglev continúe.",
+      "notOpened": "No se abrieron los ajustes de Android. Inténtalo de nuevo."
     }
   },
   "pageMenu": {
@@ -4353,7 +4579,13 @@
       "replaced_other": "{{count}} contraseñas reemplazadas volverán a ser las anteriores. No podrás recuperar las contraseñas importadas sin el archivo.",
       "doneKept_one": "Se deshizo la importación. Se conservó {{count}} contraseña que cambió después.",
       "doneKept_many": "Se deshizo la importación. Se conservaron {{count}} contraseñas que cambiaron después.",
-      "doneKept_other": "Se deshizo la importación. Se conservaron {{count}} contraseñas que cambiaron después."
+      "doneKept_other": "Se deshizo la importación. Se conservaron {{count}} contraseñas que cambiaron después.",
+      "addedAndOneReplaced_one": "Se quitará {{count}} contraseña importada, y {{replaced}} reemplazada volverá a su contraseña anterior. No podrás recuperar las importadas sin el archivo.",
+      "addedAndOneReplaced_many": "Se quitarán {{count}} contraseñas importadas, y {{replaced}} reemplazada volverá a su contraseña anterior. No podrás recuperar las importadas sin el archivo.",
+      "addedAndOneReplaced_other": "Se quitarán {{count}} contraseñas importadas, y {{replaced}} reemplazada volverá a su contraseña anterior. No podrás recuperar las importadas sin el archivo.",
+      "addedAndSomeReplaced_one": "Se quitará {{count}} contraseña importada, y {{replaced}} reemplazadas volverán a sus contraseñas anteriores. No podrás recuperar las importadas sin el archivo.",
+      "addedAndSomeReplaced_many": "Se quitarán {{count}} contraseñas importadas, y {{replaced}} reemplazadas volverán a sus contraseñas anteriores. No podrás recuperar las importadas sin el archivo.",
+      "addedAndSomeReplaced_other": "Se quitarán {{count}} contraseñas importadas, y {{replaced}} reemplazadas volverán a sus contraseñas anteriores. No podrás recuperar las importadas sin el archivo."
     },
     "entry": {
       "usedOn": "Guardado para {{origin}}. Maglev pregunta antes de rellenarlo en otro sitio. Las capturas de pantalla se desactivan mientras se muestra una contraseña.",
@@ -4721,7 +4953,9 @@
     "allLabel": "Todas",
     "itemsLabel": "Fotos y vídeos",
     "itemNamesHint": "Cada foto y vídeo ocupa en la publicación la posición que indica su número.",
-    "pickOneItem": "Elige al menos una foto o un vídeo."
+    "pickOneItem": "Elige al menos una foto o un vídeo.",
+    "loadingPhoto": "Cargando foto…",
+    "loadFailed": "No se pudo cargar esta foto. Ciérrala y tócala de nuevo para reintentar."
   },
   "photoMessages": {
     "row": "Foto {{position}}",
@@ -4890,7 +5124,11 @@
     "connection": "Comprueba que el proxy SOCKS5 esté activo y que la dirección sea correcta.",
     "login": "Android WebView necesita un proxy SOCKS5 sin inicio de sesión. No se abrió ninguna página.",
     "setup": "Revisa la dirección del proxy y actualiza Android System WebView. No se abrió ninguna página.",
-    "settings": "Ajustes de red"
+    "settings": "Ajustes de red",
+    "browser": "Navegador",
+    "checking": "Comprobando la conexión del navegador…",
+    "timedOut": "Android todavía está aplicando los ajustes del navegador. Si sigue igual, reinicia Maglev cuando terminen tus descargas.",
+    "retry": "Reintentar"
   },
   "queue": {
     "addToQueue": "Añadir a la cola",
@@ -5027,7 +5265,8 @@
         "LAN_ADDRESS": "Esta dirección está en tu propia red",
         "SITE_FAILED": "No se pudo leer este vídeo"
       }
-    }
+    },
+    "downloadAnyway": "Añadir igualmente"
   },
   "quickShareMessages": {
     "sendingTo": "Enviando a {{service}}",
@@ -5333,7 +5572,8 @@
     "locked": "Desactivados · Bloqueados. Elegiste «Ahora no» dos veces. Los recordatorios se detuvieron definitivamente.",
     "blocked": "Android bloqueó estos recordatorios.",
     "unavailable": "No se pudieron comprobar los recordatorios. Inténtalo de nuevo.",
-    "failed": "No se pudo guardar tu elección. Inténtalo de nuevo."
+    "failed": "No se pudo guardar tu elección. Inténtalo de nuevo.",
+    "problemTitle": "Revisa los ajustes de recordatorios"
   },
   "results": {
     "categories": {
@@ -5433,7 +5673,9 @@
       "people": "Personas",
       "added": "Añadido",
       "unknown": "Desconocido",
-      "addedAgo": "Hace {{age}}"
+      "addedAgo": "Hace {{age}}",
+      "type": "Tipo",
+      "torrent": "Torrent"
     },
     "feeds": {
       "minutesAgo": "Hace {{minutes}} min",
@@ -5446,7 +5688,9 @@
       "response": "El servidor del feed respondió {{status}}.",
       "tooLarge": "El feed es demasiado grande para leerlo.",
       "timeout": "El feed tardó demasiado en responder.",
-      "unreachable": "No se pudo conectar con el feed. Revisa tu conexión."
+      "unreachable": "No se pudo conectar con el feed. Revisa tu conexión.",
+      "statusLocalFeed": "{{name}} apunta a tu red local. Si confías en el dispositivo, usa su dirección IP local o su nombre .local en el enlace del feed.",
+      "statusLocalTorrent": "Un feed vinculado a tu red local. Para un dispositivo de confianza, añade el torrent por separado con su dirección IP o su nombre .local."
     },
     "subtitles": {
       "sourceFailures_one": "{{count}} fuente no respondió",
@@ -5587,6 +5831,17 @@
         "day": "Todos los días",
         "hours": "Cada {{hours}} horas"
       }
+    },
+    "kinds": {
+      "all": "Todo",
+      "file": "Archivos",
+      "torrent": "Torrents",
+      "video": "Vídeos",
+      "page": "Con página"
+    },
+    "fileType": {
+      "file": "Archivo",
+      "book": "EPUB · Libro {{number}}"
     }
   },
   "saveToCard": {
@@ -5614,7 +5869,8 @@
     "missingBody": "La carpeta se movió o se eliminó, o se quitó el acceso.",
     "neverWorkedBody": "Elige otra.",
     "pickAgain": "Elegir otra vez",
-    "groupLabel": "Elige dónde guardar"
+    "groupLabel": "Elige dónde guardar",
+    "noteDefaultStaged": "La descarga completa necesita espacio en tu teléfono antes de que Maglev la copie aquí."
   },
   "saveToCardMessages": {
     "newFolderHint": "Se creará dentro de {{root}}",
@@ -5747,7 +6003,17 @@
       "downloadsMissing": "Descargas que ya no están disponibles: {{count}}.",
       "queuesMissing": "Colas que ya no están disponibles: {{count}}.",
       "queuesNotStarted": "Colas que no se pudieron iniciar: {{count}}.",
-      "tryAgain": "Intentar de nuevo"
+      "tryAgain": "Intentar de nuevo",
+      "safeguardHint": "Maglev guarda la primera copia de seguridad verificada como copia de protección en su carpeta original. Las copias siguientes solo reemplazan la copia horaria más reciente.",
+      "safeguardSaved": "Copia de protección guardada {{when}}. Usa Restaurar desde una copia de seguridad y elige {{file}}.",
+      "safeguardSavedIn": "Copia de protección guardada {{when}}. Usa Restaurar desde una copia de seguridad y elige {{file}} en {{folder}}.",
+      "safeguardSavedOriginal": "Copia de protección guardada {{when}}. Usa Restaurar desde una copia de seguridad y elige la copia de seguridad original.",
+      "safeguardSavedOriginalIn": "Copia de protección guardada {{when}}. Usa Restaurar desde una copia de seguridad y elige la copia de seguridad original en {{folder}}.",
+      "partialFileNamed": "Puede quedar en la carpeta un archivo parcial ({{name}}) con datos legibles. Bórralo si no quieres conservarlo.",
+      "partialFileUnnamed": "Puede quedar en la carpeta un archivo parcial con datos legibles. Bórralo si no quieres conservarlo.",
+      "restoreRecovery": "Es posible que algunos datos ya se hayan restaurado. Revisa antes de intentarlo de nuevo.",
+      "hourlyBackupHint": "Android puede retrasar las copias hasta que tengas conexión. Solo esta instalación puede abrir estas copias cifradas. Restaura antes de desinstalar o borrar los datos de la app. Exporta manualmente para pasarlas a otro dispositivo.",
+      "retainedFileHint": "Maglev omitió la limpieza. Revisa tu carpeta de copias por si hay archivos extra. Conserva tu última copia que funcione. Las copias automáticas pueden seguir."
     },
     "browserBlockedPopupsSite": {
       "copyLinkHint": "Copia este enlace"
@@ -5775,7 +6041,8 @@
       "updatedAt": "Actualizado {{date}}",
       "noListImportedYet": "Aún no se ha importado ninguna lista",
       "refreshFailed": "No se pudo actualizar. Se sigue usando la lista anterior.",
-      "importFailed": "No se pudo importar la lista. Revisa la dirección e inténtalo de nuevo."
+      "importFailed": "No se pudo importar la lista. Revisa la dirección e inténtalo de nuevo.",
+      "refreshScheduleFailed": "Lista guardada. Revisa los permisos en segundo plano para programar las actualizaciones."
     },
     "downloads": {
       "addingAndFinishing": "Añadir y completar",
@@ -5786,7 +6053,8 @@
       "closeWhenDone": "Cerrar al terminar",
       "closeWhenDoneHint": "Salir de Maglev cuando termine la última descarga.",
       "resumeAfterRestart": "Reanudar tras reiniciar",
-      "resumeAfterRestartHint": "Continuar las descargas cuando se reinicie el teléfono o se actualice Maglev."
+      "resumeAfterRestartHint": "Continuar las descargas cuando se reinicie el teléfono o se actualice Maglev.",
+      "torrents": "Torrents"
     },
     "feeds": {
       "autoDownload": "Descarga automática",
@@ -6014,7 +6282,23 @@
       "connectIndexerCaption": "Busca en cualquier rastreador compatible con tu servidor, incluidos los privados",
       "thirdPartyNotice": "Maglev no aloja ni indexa nada. Las fuentes son sitios web de terceros; eres responsable de lo que descargues.",
       "adultSourcesVisible": "Las fuentes para adultos aparecen en Desactivadas",
-      "adultSourcesHidden": "Ocultas hasta que actives esta opción"
+      "adultSourcesHidden": "Ocultas hasta que actives esta opción",
+      "showSourcesForCategory": "Mostrar fuentes de {{category}}",
+      "showingSourcesFor": "Mostrando fuentes de {{category}}",
+      "manageSources": "Gestionar fuentes",
+      "hide": "Ocultar",
+      "hideSettingsHint": "Ocultar ajustes de fuentes",
+      "manageHint": "Añade fuentes web, conecta un servidor, edita listas o cambia las opciones de búsqueda",
+      "webSources": "Fuentes web",
+      "sourceLists": "Listas de fuentes",
+      "searchOptions": "Opciones de búsqueda",
+      "hideOptions": "Ocultar opciones",
+      "optionsSummary": "Fuentes para adultos, avisos y comportamiento de búsqueda",
+      "findSource": "Buscar una fuente",
+      "clearSearch": "Borrar la búsqueda de fuentes",
+      "sourceGroups": "Grupos de fuentes",
+      "riskySources": "De riesgo",
+      "clearPasses": "Borrar aprobaciones"
     },
     "speed": {
       "limitError": "Introduce un número del 0,1 al 1000.",
@@ -6155,7 +6439,8 @@
       "editTitle": "Editar regla",
       "startTime": "Hora de inicio",
       "endTime": "Hora de fin",
-      "timeAccessibility": "Hora de {{label}}: {{time}}"
+      "timeAccessibility": "Hora de {{label}}: {{time}}",
+      "deleteTitle": "¿Eliminar regla?"
     },
     "timePicker": {
       "set": "Establecer {{time}}",
@@ -6195,7 +6480,8 @@
       "addressError": "La dirección debe empezar por http:// o https://",
       "key": "Clave de API",
       "keyPlaceholder": "Pega la clave de tu servidor",
-      "caption": "Jackett o Prowlarr, en tu red o alojado."
+      "caption": "Jackett o Prowlarr, en tu red o alojado.",
+      "title": "Conectar un servidor de búsqueda"
     },
     "densityPreview": {
       "progress": "Progreso de descarga",
@@ -6224,7 +6510,8 @@
     },
     "parts": {
       "fileParts": "Partes por descarga",
-      "videoParts": "Partes simultáneas de la transmisión de vídeo"
+      "videoParts": "Partes simultáneas de la transmisión de vídeo",
+      "auto": "Automático"
     },
     "queue": {
       "limitsWhileStopped": "Solo para torrents configurados para seguir compartiendo en sus propias opciones.",
@@ -6279,7 +6566,8 @@
       "reader": "Lector de vídeo",
       "checkReaderAccessibility": "Comprobar ahora: lector de vídeo",
       "daily": "Una vez al día.",
-      "dailyOnWifi": "Una vez al día con Wi-Fi."
+      "dailyOnWifi": "Una vez al día con Wi-Fi.",
+      "autoUpdateAccessibility": "Actualizar automáticamente"
     },
     "passwords": {
       "clearIncomplete": "Se quitaron las contraseñas, pero el borrado no terminó. Revisa tus contraseñas guardadas e inténtalo de nuevo.",
@@ -6597,7 +6885,15 @@
       "stats-share-card": "tarjeta para compartir | tarjeta del año | resumen anual | repaso del año | compartir estadísticas | compartir imagen | entrada | resumen",
       "stats-keep": "desactivar estadísticas | detener estadísticas | deshabilitar estadísticas | estadísticas desactivadas | activar estadísticas | registrar | seguimiento | privacidad | historial",
       "settings-stop-maglev": "detener | apagar | apagar | salir | salir | cerrar | forzar cierre | desactivar | detener la app | detener app | forzar detención | terminar | detener todo | detener descargas | detener ejecución en segundo plano",
-      "video-sites-page": "youtube | instagram | tiktok | soundcloud | bandcamp | mixcloud | audiomack | descargar vídeos | descargador de vídeo | enlaces de vídeo"
+      "video-sites-page": "youtube | instagram | tiktok | soundcloud | bandcamp | mixcloud | audiomack | descargar vídeos | descargador de vídeo | enlaces de vídeo",
+      "browser-toolbar-position": "barra | arriba | abajo",
+      "browser-toolbar-shortcut": "fijar | atrás | adelante | inicio | nueva pestaña | encontrados",
+      "search-manage": "gestionar fuentes de búsqueda | añadir fuentes | ajustes de fuentes",
+      "search-lists": "agrupar fuentes | filtros de búsqueda | editar listas | nueva lista",
+      "search-web": "directorio de archivos | descargas directas | ddl | url de búsqueda | sitio web | importar json | importar fuentes",
+      "search-options": "preferencias de búsqueda | avisos de fuentes | comportamiento de búsqueda",
+      "video-sites-playlist-first": "iniciar sesión primero para listas | inicio de sesión de lista | cuenta de lista | listas públicas",
+      "downloads-parts": "partes | hilos | dividir | segmentos | conexiones | más rápido | velocidad | enlace | auto | automático | adaptativo | 32"
     },
     "lead": {
       "debrid-premiumize": "premiumize pegar clave de api | clave de api de premiumize",
@@ -6727,7 +7023,13 @@
       "SIGN_IN_UNAVAILABLE": "No se pudo usar tu cuenta"
     },
     "openInBrowser": "Navegador",
-    "notInCookiesFile": "No está en tu archivo de cookies"
+    "notInCookiesFile": "No está en tu archivo de cookies",
+    "playlistFirst": "Iniciar sesión primero para listas de reproducción",
+    "playlistFirstHint": "Usa tu cuenta de este sitio para las listas de reproducción y sus vídeos, incluso si son públicas. Desactívalo para iniciar sesión solo cuando haga falta.",
+    "removeFileTitle": "¿Quitar las cookies guardadas?",
+    "removeFileBody": "Maglev dejará de usar estas cookies. El archivo original se queda en tu dispositivo.",
+    "removeFileError": "No se pudieron quitar las cookies guardadas. Inténtalo de nuevo.",
+    "pageIntro": "Por defecto, Maglev inicia sesión solo cuando hace falta. Toca un sitio para cambiar esto en las listas de reproducción. Cada copia de inicio de sesión se borra después de usarla."
   },
   "signInMessages": {
     "needsBody": "{{site}} solo muestra este vídeo a quienes han iniciado sesión.",
@@ -6856,7 +7158,11 @@
   "sourceCheck": {
     "tap": "Toca ? para abrir el sitio una vez",
     "asking": "Consultando la fuente…",
-    "noAnswer": "Se aprobó, pero no respondió. Toca ? para volver a intentarlo."
+    "noAnswer": "Se aprobó, pero no respondió. Toca ? para volver a intentarlo.",
+    "clearTitle": "¿Borrar las aprobaciones de comprobación?",
+    "clearNote": "Maglev intentará quitar también las cookies de los sitios. Es posible que tengas que volver a iniciar sesión.",
+    "cleared": "Se olvidaron las aprobaciones de esta sesión.",
+    "remaining": "Se olvidaron las aprobaciones de esta sesión. Puede que queden algunas cookies de sitios."
   },
   "sourceCheckMessages": {
     "answered": "{{source}} respondió",
@@ -7140,6 +7446,16 @@
     "failedRead": {
       "title": "No se pudieron leer las estadísticas",
       "body": "Inténtalo de nuevo más tarde."
+    },
+    "prev": {
+      "week": "Semana anterior",
+      "month": "Mes anterior",
+      "year": "Año anterior"
+    },
+    "next": {
+      "week": "Semana siguiente",
+      "month": "Mes siguiente",
+      "year": "Año siguiente"
     }
   },
   "statsMessages": {
@@ -7211,7 +7527,8 @@
       "histRead_other": "{{k}} MB/s · {{count}} descargas"
     },
     "blocker": {
-      "since": "Se cuenta desde {{d}}"
+      "since": "Se cuenta desde {{d}}",
+      "about": "unos {{value}}"
     },
     "streak": {
       "longest": "Más larga: {{n}}, {{span}}",
@@ -7276,7 +7593,14 @@
     "reading": "Leyendo la transmisión",
     "quality": "Calidad",
     "audio": "Audio",
-    "name": "Nombre"
+    "name": "Nombre",
+    "preview": "Vista previa de la transmisión",
+    "playLive": "Reproducir en directo",
+    "liveNote": "Esta transmisión es en directo. Puedes verla aquí, pero no guardarla como vídeo.",
+    "liveFailed": "No se pudo abrir el directo. Inténtalo de nuevo o míralo en el sitio.",
+    "liveData": "La reproducción en directo usa datos móviles hasta que salgas del reproductor.",
+    "previewData": "La vista previa usa datos móviles, aunque las descargas esperen al Wi-Fi.",
+    "previewFailed": "No se pudo abrir la vista previa. Inténtalo de nuevo o inicia la descarga."
   },
   "subtitleSettings": {
     "languages": {
@@ -8524,7 +8848,8 @@
       "shareSelected": "Compartir archivos seleccionados",
       "cancel": "Cancelar",
       "files": "{{count}} archivos",
-      "filePriority": "Prioridad del archivo"
+      "filePriority": "Prioridad del archivo",
+      "filesRemoveShort": "Quitar"
     },
     "debridPage": {
       "title": "Transferencia",
@@ -8742,7 +9067,8 @@
       "episodes_one": "{{title}} · {{count}} episodio",
       "episodes_many": "{{title}} · {{count}} episodios",
       "episodes_other": "{{title}} · {{count}} episodios"
-    }
+    },
+    "pickedFolder": "La carpeta que elegiste"
   },
   "transfersMenu": {
     "title": "Más",
@@ -9189,5 +9515,348 @@
     "freeSpace": "Liberar espacio",
     "update": "Actualizar",
     "openHint": "Abre los detalles."
+  },
+  "addNotice": {
+    "downloadFailed": "No se pudo iniciar la descarga",
+    "mobileData": "Usando datos móviles",
+    "duplicate": {
+      "actionFailed": "Revisa la descarga existente",
+      "replace": "¿Reemplazar la descarga existente?"
+    }
+  },
+  "allFilesAccess": {
+    "held": "Maglev necesita acceso a todos los archivos",
+    "heldSentence": "Maglev necesita acceso a todos los archivos.",
+    "open": "Abrir ajustes"
+  },
+  "downloadOptionsNotice": {
+    "soundMissing": "No pudimos confirmar la pista de sonido. Toca de nuevo para confirmar tu elección.",
+    "title": "Revisa las opciones de descarga"
+  },
+  "downloadOptionsNoticeMessages": {
+    "soundChanged": "La pista de sonido ahora es {{label}}. Toca de nuevo para confirmar tu elección."
+  },
+  "glossary": {
+    "cam": {
+      "plain": "Grabada por alguien en un cine con una cámara. La imagen suele temblar o la tapan cabezas, y el sonido es el micrófono de la sala con ruido del público.",
+      "tradeoff": "Normalmente es la primera copia en línea, pero con mala imagen y sonido.",
+      "phoneNote": "Mala en cualquier pantalla."
+    },
+    "ts": {
+      "plain": "Grabada en un cine como una CAM, pero el sonido sale directamente del sistema del cine. La imagen sigue siendo mala.",
+      "tradeoff": "Mejor sonido que una CAM, pero la imagen sigue siendo mala.",
+      "phoneNote": "Mala en cualquier pantalla."
+    },
+    "tc": {
+      "plain": "Copiada de un rollo de película usado en cines. Hoy es rara, y la calidad varía.",
+      "tradeoff": "Puede ser nítida, pero es rara y la calidad varía.",
+      "phoneNote": "No merece la pena frente a una copia de streaming."
+    },
+    "scr": {
+      "plain": "Copia de revisión enviada a críticos y votantes de premios, a menudo con marca de agua. La imagen suele ser de menor calidad que una copia comercial.",
+      "tradeoff": "Acceso anticipado, pero la imagen suele ser de menor calidad.",
+      "phoneNote": "Prefiere una copia de streaming o de disco."
+    },
+    "hdtv": {
+      "plain": "Grabada de una emisión de televisión. La calidad es aceptable, pero pueden aparecer logotipos de canales y anuncios en la imagen.",
+      "tradeoff": "Suele ser más pequeña que una copia de disco, con logotipos y anuncios.",
+      "phoneNote": "Sirve en el teléfono si hay poco espacio."
+    },
+    "webdl": {
+      "plain": "Tomada de un servicio de streaming tal cual la envió el servicio, sin recodificar. Suele estar limpia, sin logotipos.",
+      "tradeoff": "Copia limpia de tamaño moderado. Solo es tan nítida como la transmisión que envió el servicio.",
+      "phoneNote": "Buena opción para el teléfono."
+    },
+    "webrip": {
+      "plain": "Capturada de un servicio de streaming mientras se reproducía y luego recodificada. Suele ser un poco más suave que WEB-DL, que se toma tal cual se envió.",
+      "tradeoff": "Suele ser algo más suave que WEB-DL, a menudo con un tamaño menor.",
+      "phoneNote": "Va bien en el teléfono."
+    },
+    "web": {
+      "plain": "Una copia de streaming, pero el nombre no dice si fue capturada o tomada tal cual. Trátala como WEBRip hasta que el nombre diga más.",
+      "tradeoff": "Origen poco claro, así que supón que la calidad es algo menor.",
+      "phoneNote": "Va bien en el teléfono."
+    },
+    "bluray": {
+      "plain": "Recodificada de un disco Blu-ray. La imagen es muy buena para su tamaño, pero una mala recodificación puede verse peor que una copia WEB-DL.",
+      "tradeoff": "A menudo más nítida que una copia de streaming, pero normalmente más grande.",
+      "phoneNote": "Buena en el teléfono si el archivo cabe."
+    },
+    "remux": {
+      "plain": "El vídeo y el audio del disco copiados sin tocar en un archivo nuevo. Tiene la mayor calidad de imagen disponible, pero a menudo pesa 20 GB o más.",
+      "tradeoff": "La mayor calidad de imagen, pero exagerada para un teléfono y muy grande.",
+      "phoneNote": "Demasiado grande para la mayoría de teléfonos."
+    },
+    "dvdrip": {
+      "plain": "Copiada de un DVD, que es de definición estándar. La imagen es más suave que HD, pero el archivo suele ser pequeño.",
+      "tradeoff": "Pequeña, pero notablemente más suave que HD.",
+      "phoneNote": "Sirve en una pantalla pequeña si hay muy poco espacio."
+    },
+    "hdrip": {
+      "plain": "Recodificada de otra copia, a menudo de streaming. Pese al nombre, HDRip no significa HDR. La imagen suele ser aceptable.",
+      "tradeoff": "Calidad normalmente aceptable, sin color HDR.",
+      "phoneNote": "Va bien en el teléfono."
+    },
+    "480p": {
+      "plain": "Definición estándar. El archivo es pequeño y la imagen suave, pero sirve en una pantalla pequeña de teléfono cuando hay poco espacio.",
+      "tradeoff": "El archivo más pequeño, pero claramente más suave que 720p.",
+      "phoneNote": "Solo si hay muy poco espacio."
+    },
+    "576p": {
+      "plain": "Definición estándar con un poco más de detalle que 480p. Habitual en la televisión europea.",
+      "tradeoff": "Algo más nítida que 480p, con un archivo más grande.",
+      "phoneNote": "Va bien en una pantalla pequeña."
+    },
+    "720p": {
+      "plain": "HD, con 720 líneas de imagen. Una forma económica de tener una imagen nítida que también se ve bien en el teléfono.",
+      "tradeoff": "Aproximadamente un tercio más pequeña que 1080p, con menos detalle en una pantalla grande.",
+      "phoneNote": "Buena opción para el teléfono."
+    },
+    "1080p": {
+      "plain": "Full HD, con 1080 líneas de imagen. Es el punto ideal habitual para el teléfono: nítida, con un tamaño de archivo razonable.",
+      "tradeoff": "Más nítida que 720p en una pantalla grande. En el teléfono la ganancia es menor y el archivo pesa más.",
+      "phoneNote": "La opción habitual para el teléfono."
+    },
+    "2160p": {
+      "plain": "4K Ultra HD, con cuatro veces los píxeles de 1080p. A menudo incluye HDR, y el archivo es grande.",
+      "tradeoff": "El mayor detalle, pero el archivo es grande y pocos teléfonos muestran la diferencia.",
+      "phoneNote": "Pocas pantallas de teléfono muestran el detalle extra."
+    },
+    "4320p": {
+      "plain": "8K Ultra HD, cuatro veces los píxeles de 4K. Es muy rara y muy grande, y casi ninguna pantalla de teléfono puede mostrar ese detalle.",
+      "tradeoff": "Detalle extra que un teléfono no puede mostrar, con un tamaño enorme.",
+      "phoneNote": "No sirve de nada en el teléfono."
+    },
+    "avc": {
+      "plain": "El formato de vídeo más antiguo y más compatible. Todos los teléfonos Android lo reproducen.",
+      "tradeoff": "Se reproduce en todas partes, pero el archivo es mayor que H.265 para la misma imagen.",
+      "phoneNote": "Se reproduce sin problemas en cualquier teléfono."
+    },
+    "hevc": {
+      "plain": "Un formato más nuevo. Los archivos ocupan entre un 25 y un 40 por ciento menos que H.264 con la misma calidad.",
+      "tradeoff": "Archivos más pequeños para la misma imagen, pero algunos teléfonos y televisores antiguos no lo reproducen con fluidez.",
+      "phoneNote": "Se reproduce sin problemas en la mayoría de teléfonos de los últimos años."
+    },
+    "av1": {
+      "plain": "Un formato más nuevo que genera archivos pequeños y no tiene licencias de pago. Los teléfonos nuevos lo reproducen con su chip de vídeo. Los antiguos usan el procesador principal, que es más lento y gasta batería.",
+      "tradeoff": "Archivos pequeños, pero reproducción fluida solo en teléfonos nuevos.",
+      "phoneNote": "Fluida solo con chips de teléfono nuevos."
+    },
+    "xvid": {
+      "plain": "Un formato de vídeo antiguo. Se reproduce casi en cualquier sitio, pero da menos imagen por megabyte que los formatos nuevos.",
+      "tradeoff": "Se reproduce casi en cualquier sitio, pero con mala calidad para su tamaño.",
+      "phoneNote": "Mejor un formato más nuevo."
+    },
+    "vp9": {
+      "plain": "Formato de vídeo de Google, usado por YouTube y otros sitios. La mayoría de teléfonos lo reproduce.",
+      "tradeoff": "Buen tamaño para su calidad, pero menos común en descargas que H.265.",
+      "phoneNote": "La mayoría de teléfonos lo reproduce."
+    },
+    "mpeg2": {
+      "plain": "Un formato antiguo de disco y televisión, usado en DVD y en la televisión. La mayoría de teléfonos lo reproduce por software, lo que es más lento y gasta batería.",
+      "tradeoff": "Habitual en discos antiguos, pero grande para su calidad.",
+      "phoneNote": "Suele ir lento en el teléfono."
+    },
+    "vc1": {
+      "plain": "Un formato antiguo de Microsoft para disco y televisión, presente en algunos discos y grabaciones. La mayoría de teléfonos lo reproduce por software, lo que es más lento y gasta batería.",
+      "tradeoff": "Utilizable en discos antiguos, pero lento de decodificar en muchos teléfonos.",
+      "phoneNote": "Suele ir lento en el teléfono."
+    },
+    "x264": {
+      "plain": "Nombre de un codificador gratuito de H.264. Un archivo marcado como x264 fue recodificado por alguien, así que no es la transmisión original.",
+      "tradeoff": "Funciona en todas partes, pero una recodificación puede perder algo de detalle frente a la transmisión original.",
+      "phoneNote": "Se reproduce sin problemas en cualquier teléfono."
+    },
+    "x265": {
+      "plain": "Nombre de un codificador gratuito de H.265. Un archivo marcado como x265 fue recodificado por alguien, así que su detalle depende de sus ajustes.",
+      "tradeoff": "Archivos más pequeños para la misma imagen, pero el detalle depende de los ajustes que usó quien lo subió.",
+      "phoneNote": "Se reproduce sin problemas en la mayoría de teléfonos de los últimos años."
+    },
+    "8bit": {
+      "plain": "Cada color usa 8 bits, la profundidad estándar para la mayoría de vídeos. Casi todos los reproductores y pantallas lo admiten.",
+      "tradeoff": "Universal, pero puede mostrar franjas de color en zonas oscuras y suaves.",
+      "phoneNote": "Se reproduce en cualquier teléfono."
+    },
+    "10bit": {
+      "plain": "Más tonos de cada color, así que el cielo y las sombras se ven más suaves.",
+      "tradeoff": "Imagen más suave, aunque los teléfonos y televisores antiguos pueden no decodificar H.264 de 10 bits.",
+      "phoneNote": "Va bien en la mayoría de teléfonos, sobre todo con H.265."
+    },
+    "hi10p": {
+      "plain": "Un archivo H.264 codificado a 10 bits, habitual en anime. Muchos chips de vídeo de teléfonos no pueden reproducirlo, así que lo hace el procesador principal, que es más lento y gasta batería.",
+      "tradeoff": "Color más suave, pero muchos teléfonos lo reproducirán con lentitud.",
+      "phoneNote": "Suele ir lento en los teléfonos. Es mejor una copia de 8 bits o H.265."
+    },
+    "hdr": {
+      "plain": "Zonas claras más brillantes y colores más amplios. En una pantalla sin HDR, el reproductor convierte la imagen, lo que suele verse bien.",
+      "tradeoff": "Una imagen más rica, normalmente con un archivo más grande.",
+      "phoneNote": "Las pantallas de teléfono con HDR lo muestran completo."
+    },
+    "hdr10": {
+      "plain": "El formato HDR más común, con un solo ajuste de brillo para toda la película. Android exige que los teléfonos que anuncian alto rango dinámico lo admitan.",
+      "tradeoff": "El formato HDR con mayor compatibilidad.",
+      "phoneNote": "Funciona en teléfonos con HDR."
+    },
+    "hdr10plus": {
+      "plain": "HDR10 con ajustes de brillo que cambian escena a escena. Es opcional en Android, y los reproductores recurren al HDR10 básico cuando no se admite.",
+      "tradeoff": "Imagen algo mejor en pantallas compatibles, sin pérdida en las demás.",
+      "phoneNote": "En la mayoría de teléfonos recurre a HDR10."
+    },
+    "hlg": {
+      "plain": "Un formato HDR de emisión, usado sobre todo en televisión en directo. Android exige que los teléfonos compatibles con HDR10 admitan también este.",
+      "tradeoff": "Usado sobre todo en televisión en directo.",
+      "phoneNote": "Compatible en teléfonos con HDR."
+    },
+    "sdr": {
+      "plain": "Rango dinámico estándar, el intervalo normal de brillo y color. Funciona en todas las pantallas y reproductores.",
+      "tradeoff": "La opción más compatible, con una imagen menos vívida que HDR.",
+      "phoneNote": "Funciona en cualquier teléfono."
+    },
+    "dv": {
+      "plain": "El formato HDR propio de Dolby, en varias versiones. No todos los teléfonos lo admiten, y algunos archivos no tienen imagen de respaldo, así que los reproductores sin soporte muestran colores verdes o morados.",
+      "tradeoff": "Imagen rica en pantallas compatibles, pero algunos teléfonos y reproductores no la pueden mostrar.",
+      "phoneNote": "Necesita un teléfono y un reproductor con Dolby Vision. Si no, elige una copia con HDR10."
+    },
+    "aac": {
+      "plain": "Un formato de audio común y eficiente. Funciona en todos los teléfonos y reproductores.",
+      "tradeoff": "Pequeño y universal, con menos detalle que el audio sin pérdida.",
+      "phoneNote": "Funciona en cualquier teléfono."
+    },
+    "ac3": {
+      "plain": "Sonido envolvente Dolby Digital. Comprimido para ocupar poco. VLC y mpv lo reproducen; MX Player necesita un complemento.",
+      "tradeoff": "Sonido envolvente compacto, con menos detalle que los formatos nuevos.",
+      "phoneNote": "Se reproduce en VLC y mpv."
+    },
+    "eac3": {
+      "plain": "Dolby Digital Plus, un formato envolvente más nuevo y eficiente. Los servicios de streaming suelen usarlo para Atmos.",
+      "tradeoff": "Mejor que Dolby Digital estándar con el mismo tamaño, pero algunos reproductores antiguos necesitan un paquete de códecs extra.",
+      "phoneNote": "Se reproduce en VLC y mpv."
+    },
+    "dts": {
+      "plain": "Sonido envolvente DTS, usado en muchos discos. Comprimido para ocupar poco. La mayoría de reproductores lo admite, aunque algunos necesitan un complemento.",
+      "tradeoff": "Envolvente más rico que el estéreo, pero comprimido.",
+      "phoneNote": "Se reproduce en VLC y mpv."
+    },
+    "dtshd": {
+      "plain": "Audio de disco de alta calidad, una versión del sonido envolvente DTS. Es muy grande, y los teléfonos suelen reducirlo a menos canales, así que gran parte de los datos extra se desperdicia.",
+      "tradeoff": "El sonido más rico en un equipo de casa, pero casi desperdiciado en un teléfono.",
+      "phoneNote": "Normalmente se reduce a menos canales, así que el tamaño no compensa en el teléfono."
+    },
+    "truehd": {
+      "plain": "Audio de disco sin pérdida de Dolby, que a menudo lleva Atmos. Es muy grande, y los teléfonos suelen reducirlo a menos canales, así que el tamaño extra se desperdicia en gran parte.",
+      "tradeoff": "Calidad completa en un cine en casa, pero tamaño desperdiciado en un teléfono.",
+      "phoneNote": "Normalmente se reduce a menos canales, así que no compensa el tamaño en el teléfono."
+    },
+    "flac": {
+      "plain": "Audio sin pérdida, que conserva el sonido original completo en un archivo más pequeño que el audio sin comprimir. Se reproduce en casi todos los teléfonos.",
+      "tradeoff": "Calidad completa, pero un archivo más grande que los formatos comprimidos.",
+      "phoneNote": "Se reproduce en casi todos los teléfonos."
+    },
+    "opus": {
+      "plain": "Un formato de audio moderno y eficiente que mantiene buena calidad en tamaños pequeños. Se reproduce en los teléfonos Android recientes.",
+      "tradeoff": "Pequeño y claro, pero algunos reproductores antiguos no lo conocen.",
+      "phoneNote": "Se reproduce en teléfonos Android recientes."
+    },
+    "mp3": {
+      "plain": "Un formato de audio antiguo y muy compatible. Sirve para escuchar casi cualquier cosa, pero pierde algo de detalle.",
+      "tradeoff": "Universal, pero con menos detalle por megabyte que los formatos nuevos.",
+      "phoneNote": "Se reproduce en cualquier teléfono."
+    },
+    "atmos": {
+      "plain": "Sonido envolvente con altura. En un teléfono se reproduce como estéreo normal.",
+      "tradeoff": "Sonido 3D completo en un equipo de casa, pero sonido normal en un teléfono.",
+      "phoneNote": "Se reproduce como estéreo o envolvente normal en un teléfono."
+    },
+    "channels": {
+      "plain": "Cuántos canales de altavoz tiene el sonido, como 5.1 para cinco altavoces principales y un subwoofer, o 2.0 para estéreo.",
+      "phoneNote": "Los teléfonos mezclan el envolvente a estéreo, así que 2.0 basta."
+    },
+    "multi": {
+      "plain": "El archivo tiene más de un idioma de audio, como inglés y francés. Elige el que quieras en tu reproductor.",
+      "tradeoff": "Más opciones de idioma, normalmente con un archivo algo más grande."
+    },
+    "hardsub": {
+      "plain": "Los subtítulos están dibujados en la imagen, así que no se pueden desactivar ni cambiar el estilo. No es problema si los necesitas; si no, es mejor una copia con archivos de subtítulos separados.",
+      "tradeoff": "Los subtítulos siempre se ven, pero pierdes la opción de desactivarlos."
+    },
+    "proper": {
+      "plain": "Una nueva versión de otro grupo que corrige un fallo de una copia anterior. Normalmente es la mejor de las dos."
+    },
+    "repack": {
+      "plain": "El mismo grupo vuelve a publicar la copia para corregir un fallo de su primera versión."
+    },
+    "rerip": {
+      "plain": "Una nueva captura hecha para reemplazar una anterior, normalmente para corregir un fallo."
+    },
+    "internal": {
+      "plain": "Una copia compartida primero dentro de un grupo de publicación, o marcada para que no se trate como duplicado. No es una advertencia."
+    },
+    "extended": {
+      "plain": "Un corte más largo de la película, con escenas que el estreno en cines dejó fuera."
+    },
+    "remastered": {
+      "plain": "Limpiada a partir de la película original. Los colores pueden verse distintos de las copias antiguas."
+    },
+    "hybrid": {
+      "plain": "Hecha a partir de más de un origen, así que algunas partes pueden venir de distintas publicaciones."
+    },
+    "3d": {
+      "plain": "Una versión con profundidad para pantallas 3D. Rara vez sirve en un teléfono."
+    },
+    "service": {
+      "plain": "El servicio de streaming del que se tomó la copia, como Amazon o Netflix."
+    },
+    "year": {
+      "plain": "El año en que se estrenó la película o la serie. Ayuda a distinguir remakes y secuelas."
+    },
+    "season": {
+      "plain": "El número de temporada de una serie, que aparece como S02 en el nombre."
+    },
+    "episode": {
+      "plain": "El número de episodio dentro de una temporada, que aparece como E05 en el nombre."
+    },
+    "complete": {
+      "plain": "La temporada completa está en una sola descarga, no en un solo episodio."
+    },
+    "group": {
+      "plain": "El nombre del equipo que hizo la publicación. No indica lo buena que es la copia."
+    },
+    "extension": {
+      "plain": "La última parte del nombre del archivo, como mkv para vídeo o exe para programas."
+    }
+  },
+  "joinedList": {
+    "next": "{{list}}, {{item}}",
+    "orNext": "{{list}} o {{item}}"
+  },
+  "privateMode": {
+    "blocked": "No se pudieron reabrir las pestañas",
+    "failed": "No se pudo cambiar de pestañas",
+    "switching": "Cambiando de pestañas",
+    "end": "¿Terminar la navegación privada?",
+    "start": "¿Activar la navegación privada?",
+    "recovery": "Tus pestañas están ocultas hasta que termine la limpieza. Reintenta, o reinicia Maglev si el navegador deja de responder.",
+    "waiting": "Esperando a que el navegador termine.",
+    "endBody": "Esto cierra todas las pestañas y grupos privados. En algunos teléfonos también cierra tu sesión en todos los sitios. Los archivos descargados siguen en este dispositivo.",
+    "startBody": "Las pestañas nuevas serán privadas. Las pestañas normales se mantienen en memoria hasta que Maglev se reinicie o borres el historial. Las pestañas de inicio de sesión se cierran. Algunos teléfonos comparten las cookies de los sitios.",
+    "retry": "Reintentar",
+    "transfers": "Transferencias",
+    "endAction": "Terminar sesión",
+    "startAction": "Empezar",
+    "cancel": "Cancelar"
+  },
+  "sourceEditErrors": {
+    "save": "No se pudo guardar la lista. Revisa el almacenamiento e inténtalo de nuevo.",
+    "read": "No se pudieron leer tus listas. Intenta abrirlas de nuevo.",
+    "remove": "No se pudo eliminar la lista. Inténtalo de nuevo.",
+    "test": "No se pudo probar esta página. Revisa la dirección e inténtalo de nuevo.",
+    "picker": "No se pudo abrir el selector de archivos. Inténtalo de nuevo.",
+    "web": "No se pudieron leer tus fuentes web guardadas. Maglev las omitirá por ahora."
+  },
+  "trackerList": {
+    "sources": "Fuentes de rastreadores",
+    "retry": "Reintentar",
+    "edit": "Editar dirección",
+    "saveFailed": "No se pudieron guardar tus rastreadores. Revisa el espacio disponible e inténtalo de nuevo."
   }
 }

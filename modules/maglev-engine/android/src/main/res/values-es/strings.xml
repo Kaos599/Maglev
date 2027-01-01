@@ -7,6 +7,12 @@
     <string name="maglev_quick_adding">Añadiendo…</string>
     <string name="maglev_quick_size_unknown">Tamaño desconocido</string>
     <string name="maglev_quick_download">Descargar</string>
+    <string name="maglev_quick_download_anyway">Añadir igualmente</string>
+    <string name="maglev_quick_local_torrent">Dispositivo local bloqueado. Usa una dirección IP de confianza o un nombre .local.</string>
+    <string name="maglev_quick_held_full">Maglev ya tiene %1$d elementos en espera. Dale acceso a todos los archivos y comparte esto de nuevo.</string>
+    <string name="maglev_stream_preview_error">Maglev no pudo reproducir esta transmisión. Vuelve atrás y prueba con otro enlace.</string>
+    <string name="maglev_quick_access_title">Maglev necesita acceso a todos los archivos</string>
+    <string name="maglev_quick_access_body">Permítelo y vuelve a intentarlo.</string>
     <string name="maglev_quick_open_in_maglev">Abrir en Maglev</string>
     <string name="maglev_quick_free_up_space">Liberar espacio</string>
     <string name="maglev_quick_find_videos">Buscar contenido multimedia en esta página</string>
@@ -271,6 +277,7 @@
     <string name="maglev_quick_error_body_needs_login_video">%1$s solo muestra este vídeo si has iniciado sesión.</string>
     <string name="maglev_quick_error_body_needs_login_video_unknown_site">Este sitio solo muestra este vídeo a quienes han iniciado sesión.</string>
     <string name="maglev_notice_stop_maglev">Detener Maglev</string>
+    <string name="maglev_notice_needs_access">Maglev necesita acceso a todos los archivos</string>
     <string name="maglev_notice_open">Abrir</string>
     <string name="maglev_notice_pause_all">Pausar todo</string>
     <string name="maglev_notice_resume_all">Reanudar todo</string>
@@ -404,6 +411,7 @@
         <item quantity="many">%1$d en pausa</item>
         <item quantity="other">%1$d en pausa</item>
     </plurals>
+    <string name="maglev_notice_next_name">%1$s, %2$s</string>
     <string name="maglev_notice_saved_size">Guardado · %1$s</string>
     <string name="maglev_notice_saved">Guardado</string>
     <string name="maglev_notice_copy_failed">No se pudo guardar en tu carpeta. Vuelve a elegirla en Ajustes de almacenamiento.</string>
@@ -452,6 +460,7 @@
         <item quantity="other">%1$d sin iniciar</item>
     </plurals>
     <string name="maglev_notice_tile_low_battery">Batería baja</string>
+    <string name="maglev_notice_tile_needs_access">Necesita acceso a todos los archivos</string>
     <string name="maglev_notice_tile_waiting_for_charger">Esperando el cargador</string>
     <string name="maglev_notice_tile_seeding_wifi">Compartir espera la conexión Wi-Fi</string>
     <string name="maglev_notice_channel_downloading">Descargas en curso</string>

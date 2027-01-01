@@ -347,8 +347,18 @@
       "close": "닫기",
       "openElsewhere": "다른 앱에서 열기",
       "noOtherApp": "이 휴대전화에는 이 링크를 열 수 있는 다른 앱이 없습니다.",
-      "openElsewhereFailed": "앱 목록을 열지 못했습니다. 다시 시도하세요."
-    }
+      "openElsewhereFailed": "앱 목록을 열지 못했습니다. 다시 시도하세요.",
+      "qualityChangedConfirm": "선택한 화질이 바뀌었습니다. 선택을 확인하려면 다시 탭하세요."
+    },
+    "autoParts": {
+      "title": "다운로드에 자동 설정을 사용해 볼까요?",
+      "use": "자동 사용",
+      "keep_other": "조각 {{count}}개 유지",
+      "body": "자동으로 설정하면 다운로드하는 동안 사용할 연결 수를 조절합니다. 조각이 많다고 항상 더 빨라지는 것은 아닙니다."
+    },
+    "restoreBody": "선택한 폴더와 파일 설정은 유지됩니다. 이전에 진행 중이던 다운로드는 다시 시작될 수 있습니다. 대기열 항목은 추가되지 않습니다.",
+    "duplicateNameBody": "{{name}} · 위에서 이름을 수정하거나 둘 다 유지하여 새 파일에 번호를 붙이세요.",
+    "replaceBody": "{{name}}은(는) 처음부터 다시 시작합니다. 저장된 진행 상황은 삭제됩니다."
   },
   "addMenu": {
     "title": "추가",
@@ -446,7 +456,8 @@
       "system": {
         "label": "휴대전화 언어"
       }
-    }
+    },
+    "reloadNote": "화면은 새 언어로 다시 열립니다. 다운로드는 계속 진행됩니다. 비공개 브라우징 중에는 Maglev를 다음에 시작할 때 바뀝니다."
   },
   "audio": {
     "qualityLabel": "오디오 품질",
@@ -969,7 +980,8 @@
     },
     "mediaMenuTitle": {
       "video": "동영상",
-      "image": "이미지"
+      "image": "이미지",
+      "audio": "오디오"
     },
     "mediaMenu": {
       "saveImage": "이미지 저장",
@@ -986,7 +998,12 @@
       "imageInline": "이 이미지는 페이지의 일부이므로 여기서 Maglev가 저장할 수 없습니다.",
       "downloadPageVideo": "이 페이지의 동영상 다운로드",
       "videoInline": "이 동영상은 페이지의 일부이므로 여기서 Maglev가 저장할 수 없습니다.",
-      "videoNone": "Maglev가 저장할 수 있는 주소가 이 동영상에 없습니다."
+      "videoNone": "Maglev가 저장할 수 있는 주소가 이 동영상에 없습니다.",
+      "downloadAudio": "오디오 다운로드",
+      "openAudioNewTab": "새 탭에서 오디오 열기",
+      "copyAudioAddress": "오디오 주소 복사",
+      "audioInline": "이 오디오는 페이지의 일부라서 Maglev가 여기에서 저장할 수 없습니다.",
+      "audioNone": "Maglev가 저장할 수 있는 주소가 없는 오디오입니다."
     },
     "foundHint_other": "Maglev가 이 페이지에서 파일 {{count}}개를 찾았습니다",
     "reasons": {
@@ -1097,10 +1114,24 @@
         "body": "한동안 이 파일을 공유하는 사람이 없습니다.",
         "setting": "피어 대기 중지"
       }
+    },
+    "toolbar": {
+      "back": "뒤로",
+      "forward": "앞으로",
+      "home": "홈",
+      "newTab": "새 탭",
+      "found": "{{count}}개 찾음",
+      "privateTabs": "비공개, {{label}}"
+    },
+    "menu": {
+      "tools": "페이지 도구",
+      "site": "사이트 설정",
+      "library": "라이브러리"
     }
   },
   "browserRefusal": {
-    "file": "사이트에서 다운로드를 거부했습니다. 페이지를 새로고침한 다음 파일을 다시 탭하세요."
+    "file": "사이트에서 다운로드를 거부했습니다. 페이지를 새로고침한 다음 파일을 다시 탭하세요.",
+    "link": "사이트가 이 링크를 거부했습니다. 동영상 페이지에서 새 링크를 시도하세요."
   },
   "browserSavePdf": {
     "next": "Android 인쇄 화면을 엽니다. 거기서 PDF로 저장을 선택하세요.",
@@ -1146,7 +1177,8 @@
         "security": "보안",
         "blockList": "차단 목록",
         "listAddresses": "목록 주소",
-        "otherApps": "다른 앱의 링크"
+        "otherApps": "다른 앱의 링크",
+        "toolbar": "도구 모음"
       },
       "popupLines": {
         "ask": "팝업을 열기 전에 카드로 묻습니다.",
@@ -1187,7 +1219,18 @@
         "deleteLabel": "{{name}} 삭제",
         "deleted": "{{name}} 제거됨.",
         "deletedFallback": "{{name}} 제거됨. 이제 DuckDuckGo로 검색합니다.",
-        "undo": "실행 취소"
+        "undo": "실행 취소",
+        "toolbarPosition": "주소 표시줄 위치",
+        "toolbarShortcut": "도구 모음 바로가기",
+        "toolbarTop": "위",
+        "toolbarBottom": "아래",
+        "shortcuts": {
+          "back": "뒤로",
+          "forward": "앞으로",
+          "home": "홈",
+          "newTab": "새 탭",
+          "found": "찾음"
+        }
       },
       "startPage": {
         "showFrequent": "자주 방문한 사이트 표시",
@@ -1378,7 +1421,11 @@
       "groupsOnly": "그룹에 속하지 않은 탭은 계속 열려 있습니다.",
       "includesGroups": "모든 탭 그룹이 포함됩니다.",
       "cancel": "취소",
-      "blankTitle": "새 탭"
+      "blankTitle": "새 탭",
+      "groups": "그룹",
+      "private": "비공개",
+      "closeSearch": "검색 닫기",
+      "view": "탭, 그룹 및 비공개 탐색"
     },
     "closedTab": "탭을 닫았습니다.",
     "closedAll": "모든 탭을 닫았습니다.",
@@ -1797,7 +1844,8 @@
         "periodSoFar": "{{period}} 현재까지",
         "same": "{{period}}과(와) 같음",
         "more": "{{period}}보다 {{size}} 많음",
-        "less": "{{period}}보다 {{size}} 적음"
+        "less": "{{period}}보다 {{size}} 적음",
+        "year": "{{year}}"
       },
       "days_other": "{{count}}일",
       "other": "기타",
@@ -1855,7 +1903,12 @@
         "tb1": "1 TB",
         "dl5000": "5,000"
       },
-      "opensDetails": "세부정보 열기"
+      "opensDetails": "세부정보 열기",
+      "cityHelpFor": {
+        "day": "건물 하나가 하루입니다. 높을수록 더 많이 다운로드한 날입니다. 기차는 선택한 날을 가리킵니다. 레일을 따라 끌어서 옮기세요.",
+        "week": "건물 하나가 일주일입니다. 높을수록 더 많이 다운로드한 주입니다. 기차는 선택한 주를 가리킵니다. 레일을 따라 끌어서 옮기세요.",
+        "month": "건물 하나가 한 달입니다. 높을수록 더 많이 다운로드한 달입니다. 기차는 선택한 달을 가리킵니다. 레일을 따라 끌어서 옮기세요."
+      }
     }
   },
   "connectionTest": {
@@ -2320,12 +2373,10 @@
       "sourceReason": "{{name}}: {{reason}}",
       "loading": "불러오는 중",
       "followFailed": "지금 {{service}}에 연결할 수 없습니다. 연결을 확인하고 다시 시도하세요.",
-      "subtitleLanguages": "자막 언어 {{languages}}개",
       "subtitleSearchFor": "{{name}} 자막 검색 중",
       "search": "검색",
       "back": "뒤로",
       "addOpenSubtitles": "OpenSubtitles 추가",
-      "changeLanguages": "언어 변경",
       "keepBothSubtitle": "둘 다 유지하면 파일 사본이 하나 더 저장됩니다. {{note}}",
       "openSubtitlesKeyPrompt": "OpenSubtitles API 키를 붙여넣으세요.",
       "openSubtitlesKeyRejected": "OpenSubtitles에서 이 키를 승인하지 않았습니다. opensubtitles.com에서 확인하세요.",
@@ -2356,7 +2407,31 @@
       "openSubtitlesConnected": "연결됨",
       "recentCount_other": "최근 검색어 {{count}}개",
       "retry": "다시 시도",
-      "searchingCount_other": "소스 {{count}}개 검색 중"
+      "searchingCount_other": "소스 {{count}}개 검색 중",
+      "webProbeFound_other": "“ubuntu”가 들어간 파일 이름 {{count}}개를 찾았습니다.",
+      "webProbeEmpty": "페이지에 연결했습니다. “ubuntu”가 들어간 파일 이름이 없습니다.",
+      "changeFilters": "필터 변경",
+      "searchAgain": "다시 검색",
+      "sources": "소스",
+      "sourceList": "소스 목록",
+      "findList": "목록 찾기",
+      "allSourceLists": "모든 소스",
+      "groupSourcesHint": "소스 → 소스 목록에서 소스를 그룹으로 묶으세요.",
+      "listsReadFailed": "목록을 읽지 못했습니다. 필터를 다시 열어 보세요.",
+      "filters": "필터",
+      "filtersWith": "필터, {{summary}}",
+      "fileDetails": "{{action}}, {{kind}}, {{size}}, {{via}} 경유",
+      "fileDetailsWithAge": "{{action}}, {{kind}}, {{size}}, {{age}}에 업로드, {{via}} 경유",
+      "detailsWithPage": "{{details}}, 출처 페이지 있음",
+      "apply": "적용",
+      "resultType": "결과 유형",
+      "findSource": "소스 찾기",
+      "subtitleTabsLabel": "자막 언어",
+      "placeholder": "파일과 토렌트 검색",
+      "searchTorrents": "파일과 토렌트 검색",
+      "openSourcePage": "브라우저에서 페이지 열기",
+      "mediaDetails": "{{action}}, {{kind}}, {{size}}, {{seeders}}, {{downloaders}}, {{via}} 경유",
+      "mediaDetailsWithAge": "{{action}}, {{kind}}, {{size}}, {{seeders}}, {{downloaders}}, {{age}}에 업로드, {{via}} 경유"
     },
     "feeds": {
       "removeTitle": "{{name}}을(를) 제거할까요?",
@@ -2412,7 +2487,106 @@
       "save": "저장",
       "enterWord": "단어를 하나 이상 입력하세요.",
       "includeHelp": "모든 단어가 포함되어야 합니다. 고급: 패턴은 /pattern/ 형식으로 입력하세요.",
-      "excludeHelp": "단어 중 하나라도 있으면 건너뜁니다."
+      "excludeHelp": "단어 중 하나라도 있으면 건너뜁니다.",
+      "ruleDeleteTitle": "규칙을 삭제할까요?",
+      "ruleHelp": "피드를 확인할 때 새 항목이 추가됩니다. 피드에 이미 있는 항목은 다운로드하지 않습니다.",
+      "invalidInclude": "이 패턴은 올바르지 않으므로 아무것도 일치하지 않습니다.",
+      "invalidExclude": "이 패턴은 올바르지 않으므로 아무것도 건너뛰지 않습니다."
+    },
+    "choices": {
+      "previousPage": "이전 페이지",
+      "nextPage": "다음 페이지",
+      "page": "{{page}}/{{pages}} 페이지",
+      "selected": "선택됨: {{name}}",
+      "noMatches": "일치하는 항목 없음"
+    },
+    "sourceLists": {
+      "title": "소스 목록",
+      "subtitle": "검색 필터에서 사용할 소스를 그룹으로 묶으세요",
+      "save": "저장",
+      "cancel": "취소",
+      "close": "닫기",
+      "deleteTitle": "목록을 삭제할까요?",
+      "editTitle": "목록 수정",
+      "newList": "새 목록",
+      "note": "켜져 있는 소스만 결과를 낼 수 있습니다. 목록은 감시 항목을 바꾸지 않습니다.",
+      "deleteList": "목록 삭제",
+      "name": "목록 이름",
+      "nameTaken": "다른 이름을 선택하세요.",
+      "chooseSources": "소스를 하나 이상 선택하세요. 켜져 있는 소스만 검색합니다.",
+      "removeUnavailable": "사용할 수 없는 소스 제거 ({{count}})",
+      "filterSources": "소스 필터링",
+      "offName": "{{name}} (꺼짐)",
+      "findList": "목록 찾기",
+      "editNamed": "{{name}} 수정"
+    },
+    "webSources": {
+      "showInWebsiteSearch": "웹사이트 검색에 {{name}}, {{host}} 표시",
+      "searchSource": "{{name}}, {{host}} 검색",
+      "directoryNote": "Maglev는 이 디렉터리를 읽고 휴대전화에서 이름을 대조합니다. 테스트는 “ubuntu”를 기기에서 찾아봅니다.",
+      "searchNote": "이 설정을 켜면 검색어가 이 사이트로 전송됩니다. 테스트는 “ubuntu”를 한 번 보냅니다.",
+      "websiteNote": "이 사이트는 웹사이트 검색에서 직접 선택할 때만 검색어를 받습니다.",
+      "removeSource": "소스 제거",
+      "cancel": "취소",
+      "test": "테스트",
+      "remove": "제거",
+      "imported_other": "소스 {{count}}개를 가져왔습니다.",
+      "title": "웹 소스",
+      "subtitle": "파일 소스 또는 웹사이트 바로가기 추가",
+      "onCount": "{{count}}개 사용",
+      "addTitle": "웹 소스 추가",
+      "reviewTitle": "소스 확인",
+      "tryAgain": "다시 시도",
+      "close": "닫기",
+      "checkAddresses": "가져오기 전에 각 주소를 확인하세요. 모든 소스는 꺼진 상태로 시작합니다. 신뢰하는 소스만 켜세요.",
+      "directoryPreview": "디렉터리입니다. Maglev가 휴대전화에서 파일 이름을 대조합니다.",
+      "searchPreview": "파일 검색입니다. 켜면 이 사이트가 검색어를 받습니다.",
+      "websitePreview": "웹사이트입니다. 이 사이트를 직접 선택할 때만 검색어가 전송됩니다.",
+      "importCount_other": "소스 {{count}}개 가져오기",
+      "sourceType": "소스 종류",
+      "kinds": {
+        "directory": "디렉터리",
+        "search": "파일 검색",
+        "website": "웹사이트"
+      },
+      "nameLabel": "이름",
+      "namePlaceholder": "내 자료실",
+      "addressLabel": "주소",
+      "directoryAddressError": "검색 매개변수가 없는 공개 HTTPS 페이지를 사용하세요.",
+      "queryAddressError": "?q={{token}}처럼 매개변수 하나가 있는 공개 HTTPS 페이지를 사용하세요.",
+      "directoryHelp": "휴대전화에서 파일 이름을 검색합니다.",
+      "queryHelp": "사이트에서 검색어가 들어갈 자리에 {{token}}을 넣으세요.",
+      "websiteNewNote": "웹사이트 검색에서 이 검색을 브라우저로 열 수 있습니다. 새 소스는 꺼진 상태로 시작합니다.",
+      "fileNewNote": "같은 사이트의 파일로 바로 연결되는 공개 페이지를 사용하세요. 비공개 링크와 비밀번호는 제외하세요. 새 소스는 꺼진 상태로 시작합니다.",
+      "addSource": "소스 추가",
+      "sectionNote": "파일 소스는 전체와 기타에서 작동합니다. 웹사이트 바로가기는 웹사이트 검색 아래에 나타납니다. 감시는 둘 다 건너뜁니다.",
+      "importJson": "JSON 가져오기",
+      "find": "웹 소스 찾기",
+      "redirected": "사이트가 다른 주소로 이동했습니다. 최종 주소를 사용하세요.",
+      "checkSourceAddress": "소스 주소를 확인하고 다시 시도하세요.",
+      "notAFileList": "파일 목록이 있는 웹 페이지를 사용하세요.",
+      "pageTooLarge": "더 작은 페이지를 사용하세요. 이 페이지는 1MB를 넘습니다.",
+      "loadFailed": "페이지를 불러오지 못했습니다. 주소를 확인하고 다시 시도하세요.",
+      "checkAddress": "웹 주소를 확인하세요.",
+      "fileUnreadable": "파일을 읽지 못했습니다. 휴대전화에 저장된 JSON 파일을 선택하세요.",
+      "fileTooLarge": "32KB 이하의 JSON 파일을 선택하세요.",
+      "saveFailed": "웹 소스를 저장하지 못했습니다. Maglev를 다시 열고 다시 시도하세요.",
+      "removeBeforeAdding": "다른 웹 소스를 추가하기 전에 하나를 제거하세요.",
+      "checkNameAndAddress": "이름과 웹 주소를 확인하세요.",
+      "alreadySaved": "이 웹 소스는 이미 저장되어 있습니다.",
+      "reopen": "웹 소스를 다시 열고 다시 시도하세요.",
+      "chooseSourcesFile": "웹 소스 1~12개가 들어 있는 파일을 선택하세요.",
+      "tooMany": "웹 소스는 최대 12개까지 저장할 수 있습니다. 소스를 제거하거나 더 작은 목록을 선택하세요.",
+      "checkSource": "소스 {{number}}번을 확인하세요. 이름, 종류, 공개 HTTPS 주소만 사용하세요.",
+      "repeatedSource": "소스 {{number}}번은 목록이나 저장된 소스에 이미 있습니다.",
+      "notASourcesFile": "Maglev 웹 소스 JSON 파일을 선택하세요.",
+      "wrongVersion": "버전 1의 Maglev 웹 소스 파일을 선택하세요.",
+      "importFailed": "이 소스들을 추가하지 못했습니다. 다시 시도하세요."
+    },
+    "websiteSearch": {
+      "button": "웹사이트 검색",
+      "choose": "“{{query}}”을(를) 보낼 곳을 고르세요. 웹사이트는 소스에서 더 추가할 수 있습니다.",
+      "searchOn": "{{name}}에서 검색"
     }
   },
   "download": {
@@ -2575,7 +2749,8 @@
       "body": "특정 시간에 일시정지하거나 속도를 제한하려면 추가하세요."
     },
     "settingsSourcesNoneOn": {
-      "title": "켜진 소스 없음"
+      "title": "켜진 소스 없음",
+      "body": "꺼져 있는 소스 중에서 하나를 고르세요."
     },
     "statsCargo": {
       "title": "이 기간에 완료된 다운로드 없음",
@@ -2632,6 +2807,18 @@
       "noAnswer": {
         "title": "응답한 소스 없음",
         "body": "연결을 확인하거나 다른 소스를 사용해 보세요."
+      },
+      "filtered": {
+        "title": "이 필터에 맞는 결과가 없습니다",
+        "body": "다른 결과 유형, 소스 또는 크기를 시도하세요."
+      },
+      "listEmpty": {
+        "title": "이 검색에 사용할 소스가 없습니다",
+        "body": "다른 목록이나 분류를 선택하거나 이 목록의 소스를 켜세요."
+      },
+      "sourcesChanged": {
+        "title": "검색 소스가 바뀌었습니다",
+        "body": "현재 소스를 사용하려면 다시 검색하세요."
       }
     },
     "feeds": {
@@ -2762,6 +2949,14 @@
     "engineStopped": {
       "title": "다운로더가 중지되었습니다",
       "noReason": "다시 시작할 수 없습니다."
+    },
+    "settingsSourcesMissing": {
+      "title": "소스를 찾을 수 없습니다",
+      "body": "다른 이름이나 분류를 입력해 보세요."
+    },
+    "settingsRiskyMissing": {
+      "title": "위험한 소스를 찾을 수 없습니다",
+      "body": "다른 이름이나 분류를 입력해 보세요."
     }
   },
   "emptyMessages": {
@@ -3051,7 +3246,11 @@
     "remove": "{{name}} 제거",
     "credit": "목록은 easylist.to, uBlock Origin, GitHub의 StevenBlack 프로젝트에서 제공됩니다.",
     "downloadedNote": "켠 목록은 만든 곳에서 휴대전화로 다운로드됩니다. 목록 정보는 하루 이상 오래된 uBlock Origin 데이터를 사용합니다.",
-    "fallbackName": "추가한 목록"
+    "fallbackName": "추가한 목록",
+    "removeTitle": "필터 목록을 제거할까요?",
+    "removeAction": "제거",
+    "cancel": "취소",
+    "removeNote": "이 목록을 다시 사용하려면 주소를 다시 추가해야 합니다."
   },
   "find": {
     "menuRow": "페이지에서 찾기",
@@ -3266,7 +3465,13 @@
     "startReady": "시작할 준비가 됐습니다.",
     "scanAgain": "다시 검색",
     "scanAgainLabel": "페이지에서 파일 더 찾기",
-    "undo": "실행 취소"
+    "undo": "실행 취소",
+    "buttonMoved": {
+      "left": "찾음 버튼을 왼쪽으로 옮겼습니다",
+      "right": "찾음 버튼을 오른쪽으로 옮겼습니다",
+      "up": "찾음 버튼을 위로 옮겼습니다",
+      "down": "찾음 버튼을 아래로 옮겼습니다"
+    }
   },
   "foundTrayMessages": {
     "buttonLabel": {
@@ -3357,7 +3562,8 @@
     },
     "removed": "{{name}} 제거됨.",
     "removedMany_other": "파일 {{count}}개 제거됨.",
-    "cleared": "파일 {{n}}개를 지웠습니다."
+    "cleared": "파일 {{n}}개를 지웠습니다.",
+    "about": "약 {{size}}"
   },
   "highlight": {
     "notNow": "나중에",
@@ -3522,7 +3728,10 @@
       "NETWORK": "사이트에 연결할 수 없습니다. 주소를 확인하세요.",
       "HTTP_404": "페이지가 없습니다 (404).",
       "HTTP_STATUS": "서버에서 오류를 반환했습니다.",
-      "SITE_CHECK": "사이트에서 사람인지 확인하려고 합니다."
+      "SITE_CHECK": "사이트에서 사람인지 확인하려고 합니다.",
+      "NOT_A_FILE": "이 링크는 웹 페이지를 열었습니다. 파일을 찾으려면 Maglev 브라우저에서 여세요.",
+      "AUTH_REQUIRED": "이 링크는 로그인이 필요하거나 만료되었습니다. 페이지를 Maglev 브라우저에서 열어 그곳에서 다운로드하세요.",
+      "LINK_REFUSED": "사이트가 이 링크를 거부했습니다. 페이지에서 새 링크를 시도하세요."
     },
     "shareGone": "공유된 목록이 더 이상 없습니다."
   },
@@ -3864,7 +4073,8 @@
       "duplicate": "전송에 이미 있음.",
       "badLink": "올바른 토렌트 링크가 아닙니다.",
       "failed": "토렌트를 추가하지 못했습니다.",
-      "tryAgain": "잠시 후 다시 시도하세요."
+      "tryAgain": "잠시 후 다시 시도하세요.",
+      "localAddress": "로컬 네트워크 기기가 차단되었습니다. 신뢰하는 IP 주소나 .local 이름을 사용하세요."
     },
     "browser": {
       "popup": "팝업을 차단했습니다.",
@@ -4012,7 +4222,8 @@
     "stopConfirmBody": "Maglev를 다시 열 때까지 다운로드는 중지 상태로 유지됩니다.",
     "stopConfirmAction": "중지",
     "stopFailed": "Maglev를 중지하지 못했습니다. 다시 시도하세요.",
-    "stopRetry": "다시 시도"
+    "stopRetry": "다시 시도",
+    "stopFailureTitle": "Maglev를 중지하지 못했습니다"
   },
   "onboarding": {
     "welcome": {
@@ -4035,6 +4246,13 @@
     "mobileData": {
       "title": "모바일 데이터로 다운로드할까요?",
       "body": "대용량 다운로드는 데이터 요금제를 많이 사용할 수 있습니다."
+    },
+    "allFiles": {
+      "title": "모든 파일 접근 허용",
+      "body": "Maglev가 선택한 폴더에 다운로드를 바로 저장하려면 이 권한이 필요합니다. 이 권한이 있으면 Maglev가 그 폴더 밖의 공유 파일도 읽고, 바꾸고, 삭제할 수 있습니다.",
+      "open": "설정 열기",
+      "stillOff": "권한이 아직 꺼져 있습니다. 계속하려면 Maglev의 권한을 켜세요.",
+      "notOpened": "Android 설정을 열지 못했습니다. 다시 시도하세요."
     }
   },
   "pageMenu": {
@@ -4111,7 +4329,9 @@
     "undoImport": {
       "added_other": "가져온 비밀번호 {{count}}개가 삭제됩니다. 파일이 없으면 복구할 수 없습니다.",
       "replaced_other": "교체된 비밀번호 {{count}}개가 이전 값으로 돌아갑니다. 파일이 없으면 가져온 항목을 복구할 수 없습니다.",
-      "doneKept_other": "가져오기를 실행 취소했습니다. 그 후 변경된 비밀번호 {{count}}개는 그대로 유지됩니다."
+      "doneKept_other": "가져오기를 실행 취소했습니다. 그 후 변경된 비밀번호 {{count}}개는 그대로 유지됩니다.",
+      "addedAndOneReplaced_other": "가져온 비밀번호 {{count}}개가 삭제되고, 교체된 비밀번호 {{replaced}}개는 이전 비밀번호로 돌아갑니다. 파일이 없으면 가져온 비밀번호를 복구할 수 없습니다.",
+      "addedAndSomeReplaced_other": "가져온 비밀번호 {{count}}개가 삭제되고, 교체된 비밀번호 {{replaced}}개는 이전 비밀번호로 돌아갑니다. 파일이 없으면 가져온 비밀번호를 복구할 수 없습니다."
     },
     "entry": {
       "usedOn": "{{origin}}에 저장됨. 다른 곳에서 입력하기 전에 Maglev가 확인합니다. 비밀번호가 표시되는 동안 스크린샷은 차단됩니다.",
@@ -4433,7 +4653,9 @@
     "allLabel": "전체",
     "itemsLabel": "사진 및 동영상",
     "itemNamesHint": "각 사진과 동영상은 게시물에서 번호 순서대로 저장됩니다.",
-    "pickOneItem": "사진이나 동영상을 하나 이상 선택하세요."
+    "pickOneItem": "사진이나 동영상을 하나 이상 선택하세요.",
+    "loadingPhoto": "사진 불러오는 중…",
+    "loadFailed": "이 사진을 불러오지 못했습니다. 닫은 뒤 다시 눌러 보세요."
   },
   "photoMessages": {
     "row": "사진 {{position}}",
@@ -4582,7 +4804,11 @@
     "connection": "SOCKS5 프록시가 실행 중인지, 주소가 올바른지 확인하세요.",
     "login": "Android WebView에는 로그인 없는 SOCKS5 프록시가 필요합니다. 페이지를 열지 않았습니다.",
     "setup": "프록시 주소를 확인하고 Android System WebView를 업데이트하세요. 페이지를 열지 않았습니다.",
-    "settings": "네트워크 설정"
+    "settings": "네트워크 설정",
+    "browser": "브라우저",
+    "checking": "브라우저 연결 확인 중…",
+    "timedOut": "Android가 아직 브라우저 설정을 적용하고 있습니다. 계속되면 다운로드가 끝난 뒤 Maglev를 다시 시작하세요.",
+    "retry": "다시 시도"
   },
   "queue": {
     "addToQueue": "대기열에 추가",
@@ -4715,7 +4941,8 @@
         "LAN_ADDRESS": "이 주소는 내 네트워크에 있습니다",
         "SITE_FAILED": "이 동영상을 읽을 수 없습니다"
       }
-    }
+    },
+    "downloadAnyway": "그래도 추가"
   },
   "quickShareMessages": {
     "sendingTo": "{{service}}(으)로 전송 중",
@@ -5019,7 +5246,8 @@
     "locked": "꺼짐 · 잠김. 나중에를 두 번 선택했습니다. 소식 알림이 완전히 중지되었습니다.",
     "blocked": "Android에서 이 소식 알림을 차단했습니다.",
     "unavailable": "소식 알림을 확인할 수 없습니다. 다시 시도하세요.",
-    "failed": "선택 항목을 저장할 수 없습니다. 다시 시도하세요."
+    "failed": "선택 항목을 저장할 수 없습니다. 다시 시도하세요.",
+    "problemTitle": "소식 알림 설정을 확인하세요"
   },
   "results": {
     "categories": {
@@ -5109,7 +5337,9 @@
       "people": "명",
       "added": "추가됨",
       "unknown": "알 수 없음",
-      "addedAgo": "{{age}} 전"
+      "addedAgo": "{{age}} 전",
+      "type": "유형",
+      "torrent": "토렌트"
     },
     "feeds": {
       "minutesAgo": "{{minutes}}분 전",
@@ -5122,7 +5352,9 @@
       "response": "피드 서버가 {{status}}(으)로 응답했습니다.",
       "tooLarge": "피드가 너무 커서 읽을 수 없습니다.",
       "timeout": "피드 응답 시간이 초과됐습니다.",
-      "unreachable": "피드에 연결할 수 없습니다. 연결을 확인하세요."
+      "unreachable": "피드에 연결할 수 없습니다. 연결을 확인하세요.",
+      "statusLocalFeed": "{{name}}은(는) 내 로컬 네트워크를 가리킵니다. 기기를 신뢰한다면 피드 링크에 기기의 로컬 IP 주소나 .local 이름을 사용하세요.",
+      "statusLocalTorrent": "로컬 네트워크와 연결된 피드입니다. 신뢰하는 기기라면 IP 주소나 .local 이름을 사용해 토렌트를 따로 추가하세요."
     },
     "subtitles": {
       "sourceFailures_other": "{{count}}개 소스가 응답하지 않았습니다",
@@ -5259,6 +5491,17 @@
         "day": "매일",
         "hours": "{{hours}}시간마다"
       }
+    },
+    "kinds": {
+      "all": "전체",
+      "file": "파일",
+      "torrent": "토렌트",
+      "video": "동영상",
+      "page": "페이지 포함"
+    },
+    "fileType": {
+      "file": "파일",
+      "book": "EPUB · 책 {{number}}"
     }
   },
   "saveToCard": {
@@ -5286,7 +5529,8 @@
     "missingBody": "폴더가 이동 또는 삭제되었거나 접근 권한이 취소되었습니다.",
     "neverWorkedBody": "다른 폴더를 선택하세요.",
     "pickAgain": "다시 선택",
-    "groupLabel": "저장 위치 선택"
+    "groupLabel": "저장 위치 선택",
+    "noteDefaultStaged": "Maglev가 여기로 복사하려면 먼저 휴대전화에 전체 다운로드를 담을 공간이 있어야 합니다."
   },
   "saveToCardMessages": {
     "newFolderHint": "{{root}} 안에 생성됨",
@@ -5413,7 +5657,17 @@
       "downloadsMissing": "더 이상 사용할 수 없는 다운로드: {{count}}.",
       "queuesMissing": "더 이상 사용할 수 없는 대기열: {{count}}.",
       "queuesNotStarted": "시작할 수 없는 대기열: {{count}}.",
-      "tryAgain": "다시 시도"
+      "tryAgain": "다시 시도",
+      "safeguardHint": "Maglev는 처음 확인된 백업을 원래 폴더에 안전 백업으로 보관합니다. 이후 백업은 최신 시간별 사본만 바꿉니다.",
+      "safeguardSaved": "안전 백업 저장됨: {{when}}. 백업에서 복원을 사용해 {{file}}을(를) 선택하세요.",
+      "safeguardSavedIn": "안전 백업 저장됨: {{when}}. 백업에서 복원을 사용해 {{folder}}의 {{file}}을(를) 선택하세요.",
+      "safeguardSavedOriginal": "안전 백업 저장됨: {{when}}. 백업에서 복원을 사용해 원본 백업을 선택하세요.",
+      "safeguardSavedOriginalIn": "안전 백업 저장됨: {{when}}. 백업에서 복원을 사용해 {{folder}}의 원본 백업을 선택하세요.",
+      "partialFileNamed": "부분 파일({{name}})이 읽을 수 있는 데이터와 함께 폴더에 남아 있을 수 있습니다. 보관하지 않으려면 삭제하세요.",
+      "partialFileUnnamed": "부분 파일이 읽을 수 있는 데이터와 함께 폴더에 남아 있을 수 있습니다. 보관하지 않으려면 삭제하세요.",
+      "restoreRecovery": "일부 데이터는 이미 복원되었을 수 있습니다. 다시 시도하기 전에 확인하세요.",
+      "hourlyBackupHint": "Android는 온라인 상태가 될 때까지 백업을 지연할 수 있습니다. 이 설치본만 이 암호화된 사본을 열 수 있습니다. 앱을 제거하거나 앱 데이터를 지우기 전에 복원하세요. 다른 기기로 옮기려면 수동으로 내보내세요.",
+      "retainedFileHint": "Maglev가 정리를 건너뛰었습니다. 백업 폴더에서 추가 파일을 확인하세요. 마지막으로 정상 작동한 사본을 보관하세요. 자동 백업은 계속될 수 있습니다."
     },
     "browserBlockedPopupsSite": {
       "copyLinkHint": "이 링크 복사"
@@ -5441,7 +5695,8 @@
       "updatedAt": "{{date}} 업데이트됨",
       "noListImportedYet": "아직 가져온 목록이 없습니다",
       "refreshFailed": "업데이트할 수 없습니다. 이전 목록을 계속 사용합니다.",
-      "importFailed": "목록을 가져올 수 없습니다. 주소를 확인하고 다시 시도하세요."
+      "importFailed": "목록을 가져올 수 없습니다. 주소를 확인하고 다시 시도하세요.",
+      "refreshScheduleFailed": "목록을 저장했습니다. 업데이트를 예약하려면 백그라운드 권한을 확인하세요."
     },
     "downloads": {
       "addingAndFinishing": "추가 및 완료",
@@ -5452,7 +5707,8 @@
       "closeWhenDone": "완료 후 닫기",
       "closeWhenDoneHint": "마지막 다운로드가 완료되면 Maglev를 종료합니다.",
       "resumeAfterRestart": "다시 시작 후 계속",
-      "resumeAfterRestartHint": "휴대전화를 다시 시작하거나 Maglev를 업데이트한 후에도 다운로드를 계속합니다."
+      "resumeAfterRestartHint": "휴대전화를 다시 시작하거나 Maglev를 업데이트한 후에도 다운로드를 계속합니다.",
+      "torrents": "토렌트"
     },
     "feeds": {
       "autoDownload": "자동 다운로드",
@@ -5678,7 +5934,23 @@
       "connectIndexerCaption": "비공개 트래커를 포함해 서버에서 지원하는 모든 트래커 검색",
       "thirdPartyNotice": "Maglev는 콘텐츠를 호스팅하거나 색인하지 않습니다. 소스는 타사 웹사이트이며 다운로드할 콘텐츠에 대한 책임은 사용자에게 있습니다.",
       "adultSourcesVisible": "성인용 소스는 꺼짐 아래에 표시됩니다",
-      "adultSourcesHidden": "켤 때까지 숨겨져 있습니다"
+      "adultSourcesHidden": "켤 때까지 숨겨져 있습니다",
+      "showSourcesForCategory": "{{category}} 소스 보기",
+      "showingSourcesFor": "{{category}} 소스를 보는 중",
+      "manageSources": "소스 관리",
+      "hide": "숨기기",
+      "hideSettingsHint": "소스 설정 숨기기",
+      "manageHint": "웹 소스 추가, 서버 연결, 목록 수정 또는 검색 옵션 변경",
+      "webSources": "웹 소스",
+      "sourceLists": "소스 목록",
+      "searchOptions": "검색 옵션",
+      "hideOptions": "옵션 숨기기",
+      "optionsSummary": "성인 소스, 경고 및 검색 동작",
+      "findSource": "소스 찾기",
+      "clearSearch": "소스 검색 지우기",
+      "sourceGroups": "소스 그룹",
+      "riskySources": "위험",
+      "clearPasses": "통과 기록 지우기"
     },
     "speed": {
       "limitError": "0.1부터 1000 사이의 숫자를 입력하세요.",
@@ -5817,7 +6089,8 @@
       "editTitle": "규칙 수정",
       "startTime": "시작 시간",
       "endTime": "종료 시간",
-      "timeAccessibility": "{{label}} 시간 {{time}}"
+      "timeAccessibility": "{{label}} 시간 {{time}}",
+      "deleteTitle": "규칙을 삭제할까요?"
     },
     "timePicker": {
       "set": "{{time}} 설정",
@@ -5857,7 +6130,8 @@
       "addressError": "주소는 http:// 또는 https://로 시작해야 합니다",
       "key": "API 키",
       "keyPlaceholder": "서버에서 붙여넣기",
-      "caption": "네트워크에 있거나 호스팅된 Jackett 또는 Prowlarr입니다."
+      "caption": "네트워크에 있거나 호스팅된 Jackett 또는 Prowlarr입니다.",
+      "title": "검색 서버 연결"
     },
     "densityPreview": {
       "progress": "다운로드 진행률",
@@ -5886,7 +6160,8 @@
     },
     "parts": {
       "fileParts": "다운로드별 조각 수",
-      "videoParts": "한 번에 처리할 동영상 스트림 조각 수"
+      "videoParts": "한 번에 처리할 동영상 스트림 조각 수",
+      "auto": "자동"
     },
     "queue": {
       "limitsWhileStopped": "자체 옵션에서 공유 유지로 설정한 토렌트에만 적용됩니다.",
@@ -5939,7 +6214,8 @@
       "reader": "동영상 리더",
       "checkReaderAccessibility": "지금 확인: 동영상 리더",
       "daily": "하루에 한 번.",
-      "dailyOnWifi": "Wi-Fi에서 하루에 한 번."
+      "dailyOnWifi": "Wi-Fi에서 하루에 한 번.",
+      "autoUpdateAccessibility": "자동으로 업데이트"
     },
     "passwords": {
       "clearIncomplete": "비밀번호는 삭제했지만 작업이 끝나지 않았습니다. 저장된 비밀번호를 확인하고 다시 시도하세요.",
@@ -6255,7 +6531,15 @@
       "stats-share-card": "공유 카드 | 연간 카드 | 결산 | 연간 요약 | 통계 공유 | 이미지 공유 | 티켓 | 요약",
       "stats-keep": "통계 끄기 | 통계 중지 | 통계 사용 안 함 | 통계 끄기 | 통계 켜기 | 기록 | 추적 | 개인정보 보호 | 기록",
       "settings-stop-maglev": "중지 | 종료 | 종료 | 그만두기 | 나가기 | 닫기 | 강제 종료 | 끄기 | 앱 중지 | 앱 중지 | 강제 종료 | 끝내기 | 모두 중지 | 다운로드 중지 | 백그라운드 실행 중지",
-      "video-sites-page": "YouTube | Instagram | TikTok | SoundCloud | Bandcamp | Mixcloud | Audiomack | 동영상 다운로드 | 동영상 다운로더 | 동영상 링크"
+      "video-sites-page": "YouTube | Instagram | TikTok | SoundCloud | Bandcamp | Mixcloud | Audiomack | 동영상 다운로드 | 동영상 다운로더 | 동영상 링크",
+      "browser-toolbar-position": "도구 모음 | 위 | 아래 | 주소 표시줄",
+      "browser-toolbar-shortcut": "고정 | 뒤로 | 앞으로 | 홈 | 새 탭 | 찾음",
+      "search-manage": "검색 소스 관리 | 소스 추가 | 소스 설정",
+      "search-lists": "소스 그룹 | 검색 필터 | 목록 수정 | 새 목록",
+      "search-web": "파일 디렉터리 | 직접 다운로드 | DDL | 검색 주소 | 웹사이트 | JSON 가져오기 | 소스 가져오기",
+      "search-options": "검색 환경설정 | 소스 경고 | 검색 동작",
+      "video-sites-playlist-first": "재생목록 먼저 로그인 | 재생목록 로그인 | 재생목록 계정 | 공개 재생목록",
+      "downloads-parts": "조각 | 스레드 | 분할 | 세그먼트 | 연결 | 더 빠르게 | 속도 | 링크 | 자동 | 자동 모드 | 적응형 | 32"
     },
     "lead": {
       "debrid-premiumize": "Premiumize 붙여넣기 API 키 | Premiumize API 키",
@@ -6385,7 +6669,13 @@
       "SIGN_IN_UNAVAILABLE": "계정을 사용할 수 없음"
     },
     "openInBrowser": "브라우저",
-    "notInCookiesFile": "쿠키 파일에 없음"
+    "notInCookiesFile": "쿠키 파일에 없음",
+    "playlistFirst": "재생목록은 먼저 로그인",
+    "playlistFirstHint": "재생목록과 그 동영상에는 공개된 경우에도 이 사이트의 계정을 사용합니다. 끄면 필요할 때만 로그인합니다.",
+    "removeFileTitle": "저장된 쿠키를 제거할까요?",
+    "removeFileBody": "Maglev가 이 쿠키를 더 이상 사용하지 않습니다. 원본 파일은 기기에 남습니다.",
+    "removeFileError": "저장된 쿠키를 제거하지 못했습니다. 다시 시도하세요.",
+    "pageIntro": "기본적으로 Maglev는 필요할 때만 로그인합니다. 재생목록에 대해 이를 바꾸려면 사이트를 탭하세요. 로그인 정보 사본은 사용할 때마다 삭제됩니다."
   },
   "signInMessages": {
     "needsBody": "{{site}}에서는 로그인한 사용자에게만 이 동영상을 표시합니다.",
@@ -6512,7 +6802,11 @@
   "sourceCheck": {
     "tap": "?를 탭해 사이트를 한 번 여세요",
     "asking": "소스에 문의 중…",
-    "noAnswer": "통과했지만 응답이 없습니다. ?를 탭해 다시 시도하세요."
+    "noAnswer": "통과했지만 응답이 없습니다. ?를 탭해 다시 시도하세요.",
+    "clearTitle": "로봇 확인 통과 기록을 지울까요?",
+    "clearNote": "Maglev는 사이트 쿠키의 삭제도 시도합니다. 다시 로그인해야 할 수 있습니다.",
+    "cleared": "이 세션의 통과 기록을 지웠습니다.",
+    "remaining": "이 세션의 통과 기록을 지웠습니다. 일부 사이트 쿠키는 남아 있을 수 있습니다."
   },
   "sourceCheckMessages": {
     "answered": "{{source}}에서 응답함",
@@ -6790,6 +7084,16 @@
     "failedRead": {
       "title": "통계를 읽을 수 없음",
       "body": "나중에 다시 시도하세요."
+    },
+    "prev": {
+      "week": "이전 주",
+      "month": "이전 달",
+      "year": "이전 해"
+    },
+    "next": {
+      "week": "다음 주",
+      "month": "다음 달",
+      "year": "다음 해"
     }
   },
   "statsMessages": {
@@ -6845,7 +7149,8 @@
       "histRead_other": "{{k}} MB/s · 다운로드 {{count}}개"
     },
     "blocker": {
-      "since": "{{d}}부터 집계"
+      "since": "{{d}}부터 집계",
+      "about": "약 {{value}}"
     },
     "streak": {
       "longest": "최장: {{n}}, {{span}}",
@@ -6900,7 +7205,14 @@
     "reading": "스트림 읽는 중",
     "quality": "화질",
     "audio": "오디오",
-    "name": "이름"
+    "name": "이름",
+    "preview": "스트림 미리 보기",
+    "playLive": "실시간 재생",
+    "liveNote": "이 스트림은 실시간입니다. 여기에서 볼 수 있지만 동영상으로 저장할 수는 없습니다.",
+    "liveFailed": "실시간 스트림을 열지 못했습니다. 다시 시도하거나 사이트에서 보세요.",
+    "liveData": "실시간 재생은 플레이어를 나갈 때까지 모바일 데이터를 사용합니다.",
+    "previewData": "미리 보기는 다운로드가 Wi-Fi를 기다리더라도 모바일 데이터를 사용합니다.",
+    "previewFailed": "미리 보기를 열지 못했습니다. 다시 시도하거나 다운로드를 시작하세요."
   },
   "subtitleSettings": {
     "languages": {
@@ -8096,7 +8408,8 @@
       "shareSelected": "선택한 파일 공유",
       "cancel": "취소",
       "files": "파일 {{count}}개",
-      "filePriority": "파일 우선순위"
+      "filePriority": "파일 우선순위",
+      "filesRemoveShort": "제거"
     },
     "debridPage": {
       "title": "전송",
@@ -8308,7 +8621,8 @@
     "admission": {
       "unnamed": "이름 없는 다운로드",
       "episodes_other": "{{title}} · 에피소드 {{count}}개"
-    }
+    },
+    "pickedFolder": "선택한 폴더"
   },
   "transfersMenu": {
     "title": "더보기",
@@ -8749,5 +9063,348 @@
     "freeSpace": "저장 공간 확보",
     "update": "업데이트",
     "openHint": "세부 정보를 엽니다."
+  },
+  "addNotice": {
+    "downloadFailed": "다운로드를 시작하지 못했습니다",
+    "mobileData": "모바일 데이터 사용 중",
+    "duplicate": {
+      "actionFailed": "기존 다운로드를 확인하세요",
+      "replace": "기존 다운로드를 교체할까요?"
+    }
+  },
+  "allFilesAccess": {
+    "held": "Maglev에 모든 파일 접근 권한이 필요합니다",
+    "heldSentence": "Maglev에 모든 파일 접근 권한이 필요합니다.",
+    "open": "설정 열기"
+  },
+  "downloadOptionsNotice": {
+    "soundMissing": "오디오 트랙을 확인하지 못했습니다. 선택을 확인하려면 다시 탭하세요.",
+    "title": "다운로드 옵션을 확인하세요"
+  },
+  "downloadOptionsNoticeMessages": {
+    "soundChanged": "오디오 트랙이 이제 {{label}}입니다. 선택을 확인하려면 다시 탭하세요."
+  },
+  "glossary": {
+    "cam": {
+      "plain": "영화관에서 카메라로 몰래 촬영한 것입니다. 화면이 흔들리거나 사람 머리에 가려지는 경우가 많고, 소리는 객석 소음이 섞인 실내 마이크 소리입니다.",
+      "tradeoff": "보통 온라인에 가장 먼저 올라오지만 화면과 소리가 좋지 않습니다.",
+      "phoneNote": "어떤 화면에서도 화질이 좋지 않습니다."
+    },
+    "ts": {
+      "plain": "CAM처럼 영화관에서 촬영하지만 소리는 영화관 음향 시스템에서 직접 가져옵니다. 화면은 여전히 좋지 않습니다.",
+      "tradeoff": "CAM보다 소리는 낫지만 화면은 여전히 좋지 않습니다.",
+      "phoneNote": "어떤 화면에서도 화질이 좋지 않습니다."
+    },
+    "tc": {
+      "plain": "영화관에서 쓰는 필름 릴에서 복사한 것입니다. 지금은 드물고 화질이 제각각입니다.",
+      "tradeoff": "선명할 수 있지만 드물고 화질이 제각각입니다.",
+      "phoneNote": "스트리밍 버전보다 고를 가치가 없습니다."
+    },
+    "scr": {
+      "plain": "평론가와 시상식 투표인단에게 보내는 시사용 사본으로, 워터마크가 찍혀 있는 경우가 많습니다. 화질은 보통 일반 판매본보다 낮습니다.",
+      "tradeoff": "먼저 볼 수 있지만 화질은 보통 더 낮습니다.",
+      "phoneNote": "스트리밍이나 디스크 버전을 고르세요."
+    },
+    "hdtv": {
+      "plain": "TV 방송을 녹화한 것입니다. 화질은 무난하지만 화면에 채널 로고와 광고가 나올 수 있습니다.",
+      "tradeoff": "디스크 버전보다 작은 경우가 많지만 로고와 광고가 있습니다.",
+      "phoneNote": "저장 공간이 부족하면 휴대전화에서도 괜찮습니다."
+    },
+    "webdl": {
+      "plain": "스트리밍 서비스가 보낸 그대로 다시 인코딩하지 않고 받은 것입니다. 보통 깨끗하고 로고가 없습니다.",
+      "tradeoff": "적당한 크기의 깨끗한 사본입니다. 화질은 서비스가 보낸 스트림만큼입니다.",
+      "phoneNote": "휴대전화에 좋은 선택입니다."
+    },
+    "webrip": {
+      "plain": "재생되는 동안 스트리밍 서비스에서 캡처한 뒤 다시 인코딩한 것입니다. 그대로 받은 WEB-DL보다 보통 조금 흐립니다.",
+      "tradeoff": "보통 WEB-DL보다 조금 흐리지만 크기는 작은 경우가 많습니다.",
+      "phoneNote": "휴대전화에서 괜찮습니다."
+    },
+    "web": {
+      "plain": "스트리밍 사본이지만 캡처했는지 그대로 받았는지 이름으로는 알 수 없습니다. 이름에서 더 알 수 있을 때까지 WEBRip처럼 생각하세요.",
+      "tradeoff": "출처가 불분명하므로 화질이 조금 낮을 수 있다고 생각하세요.",
+      "phoneNote": "휴대전화에서 괜찮습니다."
+    },
+    "bluray": {
+      "plain": "블루레이 디스크에서 다시 인코딩한 것입니다. 크기에 비해 화질이 매우 좋지만, 인코딩이 나쁘면 WEB-DL보다 나빠 보일 수 있습니다.",
+      "tradeoff": "스트리밍 사본보다 선명한 경우가 많지만 보통 더 큽니다.",
+      "phoneNote": "파일 크기가 맞으면 휴대전화에서도 좋습니다."
+    },
+    "remux": {
+      "plain": "디스크의 영상과 소리를 손대지 않고 새 파일로 그대로 복사한 것입니다. 가능한 최고 화질이지만 보통 20GB 이상입니다.",
+      "tradeoff": "가장 높은 화질이지만 휴대전화에는 과하고 용량이 매우 큽니다.",
+      "phoneNote": "대부분의 휴대전화에는 너무 큽니다."
+    },
+    "dvdrip": {
+      "plain": "표준 화질인 DVD에서 복사한 것입니다. 화면은 HD보다 흐릿하지만 파일은 보통 작습니다.",
+      "tradeoff": "작지만 HD보다 눈에 띄게 흐립니다.",
+      "phoneNote": "저장 공간이 매우 부족하면 작은 화면에서 괜찮습니다."
+    },
+    "hdrip": {
+      "plain": "다른 사본, 보통 스트리밍 사본을 다시 인코딩한 것입니다. 이름과 달리 HDRip은 HDR을 뜻하지 않습니다. 화질은 보통 무난합니다.",
+      "tradeoff": "보통 무난한 화질이며 HDR 색감은 없습니다.",
+      "phoneNote": "휴대전화에서 괜찮습니다."
+    },
+    "480p": {
+      "plain": "표준 화질입니다. 파일은 작고 화면은 흐릿하지만, 저장 공간이 부족하면 작은 휴대전화 화면에서는 괜찮습니다.",
+      "tradeoff": "가장 작은 파일이지만 720p보다 분명히 흐립니다.",
+      "phoneNote": "저장 공간이 매우 부족할 때만 고르세요."
+    },
+    "576p": {
+      "plain": "480p보다 조금 더 자세한 표준 화질입니다. 유럽 TV에서 흔합니다.",
+      "tradeoff": "480p보다 조금 선명하지만 파일이 더 큽니다.",
+      "phoneNote": "작은 화면에서 괜찮습니다."
+    },
+    "720p": {
+      "plain": "세로 해상도가 720줄인 HD 화질입니다. 적은 용량으로 휴대전화에서도 보기 좋은 선명한 화면을 얻을 수 있습니다.",
+      "tradeoff": "1080p보다 용량이 약 3분의 1 작지만 큰 화면에서는 세부 묘사가 부족합니다.",
+      "phoneNote": "휴대전화에 좋은 선택입니다."
+    },
+    "1080p": {
+      "plain": "세로 해상도가 1080줄인 풀 HD입니다. 선명하면서도 파일 크기가 부담스럽지 않아 휴대전화에 보통 가장 알맞습니다.",
+      "tradeoff": "큰 화면에서는 720p보다 선명합니다. 휴대전화에서는 차이가 작고 파일은 더 큽니다.",
+      "phoneNote": "휴대전화에서 보통 고르는 화질입니다."
+    },
+    "2160p": {
+      "plain": "4K 울트라 HD로 1080p보다 픽셀이 네 배 많습니다. HDR이 함께 있는 경우가 많고 파일이 큽니다.",
+      "tradeoff": "세부 묘사가 가장 많지만 파일이 크고, 차이를 알아볼 수 있는 휴대전화는 많지 않습니다.",
+      "phoneNote": "추가 세부 묘사를 보여 주는 휴대전화 화면은 드뭅니다."
+    },
+    "4320p": {
+      "plain": "8K 울트라 HD로 4K보다 픽셀이 네 배 많습니다. 매우 드물고 매우 크며, 이 세부 묘사를 보여 줄 수 있는 휴대전화 화면은 거의 없습니다.",
+      "tradeoff": "휴대전화가 보여 줄 수 없는 추가 세부 묘사에 파일 크기는 매우 큽니다.",
+      "phoneNote": "휴대전화에서는 쓸모가 없습니다."
+    },
+    "avc": {
+      "plain": "가장 오래되고 가장 널리 지원되는 영상 형식입니다. 모든 Android 휴대전화가 재생합니다.",
+      "tradeoff": "어디서나 재생되지만, 같은 화질에서 H.265보다 파일이 큽니다.",
+      "phoneNote": "모든 휴대전화에서 부드럽게 재생됩니다."
+    },
+    "hevc": {
+      "plain": "새로운 형식입니다. 같은 화질에서 H.264보다 파일이 약 25~40% 작습니다.",
+      "tradeoff": "같은 화질에 파일은 작지만 일부 오래된 휴대전화와 TV에서는 부드럽게 재생되지 않습니다.",
+      "phoneNote": "최근 몇 년 사이 출시된 대부분의 휴대전화에서 부드럽게 재생됩니다."
+    },
+    "av1": {
+      "plain": "파일이 작고 라이선스 비용이 없는 새로운 형식입니다. 최신 휴대전화는 영상 칩으로 재생합니다. 오래된 휴대전화는 메인 프로세서를 사용해 느리고 배터리를 더 씁니다.",
+      "tradeoff": "파일은 작지만 최신 휴대전화에서만 부드럽게 재생됩니다.",
+      "phoneNote": "최신 휴대전화 칩에서만 부드럽습니다."
+    },
+    "xvid": {
+      "plain": "오래된 영상 형식입니다. 거의 어디서나 재생되지만 같은 용량에서 최신 형식보다 화질이 낮습니다.",
+      "tradeoff": "거의 어디서나 재생되지만 파일 크기에 비해 화질이 낮습니다.",
+      "phoneNote": "새로운 형식을 고르세요."
+    },
+    "vp9": {
+      "plain": "Google의 영상 형식으로 YouTube와 일부 다른 사이트에서 씁니다. 대부분의 휴대전화에서 재생할 수 있습니다.",
+      "tradeoff": "화질에 비해 크기가 적당하지만 다운로드에서는 H.265보다 드뭅니다.",
+      "phoneNote": "대부분의 휴대전화에서 재생할 수 있습니다."
+    },
+    "mpeg2": {
+      "plain": "오래된 디스크와 TV 형식으로 DVD와 방송에 쓰입니다. 대부분의 휴대전화는 소프트웨어로 재생하므로 느리고 배터리를 더 씁니다.",
+      "tradeoff": "오래된 디스크에 흔하지만 화질에 비해 용량이 큽니다.",
+      "phoneNote": "휴대전화에서 느린 경우가 많습니다."
+    },
+    "vc1": {
+      "plain": "오래된 마이크로소프트 디스크와 TV 형식으로 일부 디스크와 녹화물에서 볼 수 있습니다. 대부분의 휴대전화는 소프트웨어로 재생하므로 느리고 배터리를 더 씁니다.",
+      "tradeoff": "오래된 디스크에서는 쓸 수 있지만 많은 휴대전화에서 디코딩이 느립니다.",
+      "phoneNote": "휴대전화에서 느린 경우가 많습니다."
+    },
+    "x264": {
+      "plain": "H.264용 무료 인코더의 이름입니다. x264 표시가 있는 파일은 누군가 다시 인코딩한 것이므로 원본 스트림이 아닙니다.",
+      "tradeoff": "어디서나 작동하지만 다시 인코딩하면 원본 스트림보다 세부 묘사가 조금 줄어들 수 있습니다.",
+      "phoneNote": "어떤 휴대전화에서도 부드럽게 재생됩니다."
+    },
+    "x265": {
+      "plain": "H.265용 무료 인코더의 이름입니다. x265 표시가 있는 파일은 누군가 다시 인코딩한 것이므로 세부 묘사는 그 사람의 설정에 따라 달라집니다.",
+      "tradeoff": "같은 화질에서 파일이 더 작지만 세부 묘사는 올린 사람이 쓴 설정에 따라 달라집니다.",
+      "phoneNote": "최근 몇 년 사이 출시된 대부분의 휴대전화에서 부드럽게 재생됩니다."
+    },
+    "8bit": {
+      "plain": "색상마다 8비트를 씁니다. 대부분의 영상에 쓰이는 표준 깊이이며 거의 모든 재생기와 화면이 지원합니다.",
+      "tradeoff": "호환성이 가장 좋지만 어두운 부분의 부드러운 그러데이션에 띠가 보일 수 있습니다.",
+      "phoneNote": "모든 휴대전화에서 재생됩니다."
+    },
+    "10bit": {
+      "plain": "색상마다 더 많은 명암 단계를 씁니다. 그래서 하늘과 그림자가 더 부드럽게 보입니다.",
+      "tradeoff": "화면이 더 부드럽지만 오래된 휴대전화와 TV는 10비트 H.264를 디코딩하지 못할 수 있습니다.",
+      "phoneNote": "대부분의 휴대전화에서 괜찮고, 특히 H.265에서 좋습니다."
+    },
+    "hi10p": {
+      "plain": "10비트로 인코딩한 H.264 파일로 애니메이션에 흔합니다. 많은 휴대전화 영상 칩이 재생하지 못해서 메인 프로세서가 처리하므로 느리고 배터리를 더 씁니다.",
+      "tradeoff": "색이 더 부드럽지만 많은 휴대전화에서 느리게 재생됩니다.",
+      "phoneNote": "휴대전화에서 느린 경우가 많습니다. 8비트나 H.265 사본을 고르세요."
+    },
+    "hdr": {
+      "plain": "더 밝은 하이라이트와 더 넓은 색 범위를 제공합니다. HDR을 지원하지 않는 화면에서는 재생기가 화면을 변환하며, 보통 무난하게 보입니다.",
+      "tradeoff": "더 풍부한 화면이지만 보통 파일이 더 큽니다.",
+      "phoneNote": "HDR을 지원하는 휴대전화 화면에서 제대로 보입니다."
+    },
+    "hdr10": {
+      "plain": "가장 널리 쓰이는 HDR 형식으로, 영화 전체에 밝기 설정이 하나만 있습니다. Android는 HDR 지원을 내세우는 휴대전화가 이 형식을 지원하도록 요구합니다.",
+      "tradeoff": "가장 널리 지원되는 HDR 형식입니다.",
+      "phoneNote": "HDR을 지원하는 휴대전화에서 작동합니다."
+    },
+    "hdr10plus": {
+      "plain": "장면마다 밝기 설정이 바뀌는 HDR10입니다. Android에서는 선택 사항이며, 지원되지 않으면 재생기가 기본 HDR10으로 대신 재생합니다.",
+      "tradeoff": "지원되는 화면에서는 화면이 조금 더 좋고, 다른 곳에서는 손해가 없습니다.",
+      "phoneNote": "대부분의 휴대전화에서는 HDR10으로 재생됩니다."
+    },
+    "hlg": {
+      "plain": "주로 생방송 TV에 쓰이는 방송용 HDR 형식입니다. Android는 HDR10을 지원하는 휴대전화가 이것도 지원하도록 요구합니다.",
+      "tradeoff": "주로 생방송 TV에 쓰입니다.",
+      "phoneNote": "HDR을 지원하는 휴대전화에서 지원됩니다."
+    },
+    "sdr": {
+      "plain": "표준 동적 범위로, 일반적인 밝기와 색 범위입니다. 모든 화면과 재생기에서 작동합니다.",
+      "tradeoff": "호환성이 가장 좋지만 HDR보다 화면이 덜 생생합니다.",
+      "phoneNote": "모든 휴대전화에서 작동합니다."
+    },
+    "dv": {
+      "plain": "돌비의 자체 HDR 형식으로 여러 버전이 있습니다. 모든 휴대전화가 지원하지는 않고, 일부 파일은 대체 화면이 없어서 지원하지 않는 재생기에서는 초록색이나 보라색이 보입니다.",
+      "tradeoff": "지원되는 화면에서는 풍부하지만 일부 휴대전화와 재생기는 표시할 수 없습니다.",
+      "phoneNote": "돌비 비전을 지원하는 휴대전화와 재생기가 필요합니다. 그렇지 않으면 HDR10 사본을 고르세요."
+    },
+    "aac": {
+      "plain": "널리 쓰이는 효율적인 오디오 형식입니다. 모든 휴대전화와 재생기에서 작동합니다.",
+      "tradeoff": "작고 범용적이지만 무손실 오디오보다 세부 묘사가 적습니다.",
+      "phoneNote": "모든 휴대전화에서 작동합니다."
+    },
+    "ac3": {
+      "plain": "돌비 디지털 서라운드 사운드입니다. 작게 유지하려고 압축되어 있습니다. VLC와 mpv에서 재생되며, MX Player는 추가 기능이 필요합니다.",
+      "tradeoff": "작은 서라운드 사운드지만 최신 형식보다 세부 묘사가 적습니다.",
+      "phoneNote": "VLC와 mpv에서 재생됩니다."
+    },
+    "eac3": {
+      "plain": "돌비 디지털 플러스로, 더 새롭고 효율적인 서라운드 형식입니다. 스트리밍 서비스가 애트모스에 자주 씁니다.",
+      "tradeoff": "같은 크기라면 일반 돌비 디지털보다 좋지만 일부 오래된 재생기는 코덱 팩이 따로 필요합니다.",
+      "phoneNote": "VLC와 mpv에서 재생됩니다."
+    },
+    "dts": {
+      "plain": "DTS 서라운드 사운드로 많은 디스크에 쓰입니다. 작게 유지하려고 압축되어 있습니다. 대부분의 재생기가 처리하지만 일부는 추가 기능이 필요합니다.",
+      "tradeoff": "스테레오보다 풍부한 서라운드지만 압축되어 있습니다.",
+      "phoneNote": "VLC와 mpv에서 재생됩니다."
+    },
+    "dtshd": {
+      "plain": "DTS 서라운드 사운드의 한 종류인 고음질 디스크 오디오입니다. 매우 크고, 휴대전화는 보통 다운믹스하므로 추가 데이터 대부분이 낭비됩니다.",
+      "tradeoff": "가정용 시스템에서는 가장 풍부한 소리지만 휴대전화에서는 대부분 낭비됩니다.",
+      "phoneNote": "보통 다운믹스되므로 휴대전화에서는 크기만큼 가치가 없습니다."
+    },
+    "truehd": {
+      "plain": "돌비의 무손실 디스크 오디오로 애트모스를 담은 경우가 많습니다. 매우 크고, 휴대전화는 보통 다운믹스하므로 늘어난 크기 대부분이 낭비됩니다.",
+      "tradeoff": "홈시어터에서는 완전한 품질이지만 휴대전화에서는 크기가 낭비됩니다.",
+      "phoneNote": "보통 다운믹스되므로 휴대전화에서는 크기만큼 가치가 없습니다."
+    },
+    "flac": {
+      "plain": "무손실 오디오로, 원래 소리를 그대로 담으면서도 원본 오디오보다 작은 파일입니다. 거의 모든 휴대전화에서 재생됩니다.",
+      "tradeoff": "완전한 품질이지만 압축 형식보다 파일이 큽니다.",
+      "phoneNote": "거의 모든 휴대전화에서 재생됩니다."
+    },
+    "opus": {
+      "plain": "작은 크기에서도 좋은 품질을 유지하는 최신 효율적 오디오 형식입니다. 최근 Android 휴대전화에서 재생됩니다.",
+      "tradeoff": "작고 선명하지만 일부 오래된 재생기는 이 형식을 모릅니다.",
+      "phoneNote": "최근 Android 휴대전화에서 재생됩니다."
+    },
+    "mp3": {
+      "plain": "오래되었지만 널리 지원되는 오디오 형식입니다. 일반적인 감상에는 괜찮지만 세부 묘사가 조금 줄어듭니다.",
+      "tradeoff": "범용적이지만 같은 용량에서 최신 형식보다 세부 묘사가 적습니다.",
+      "phoneNote": "모든 휴대전화에서 재생됩니다."
+    },
+    "atmos": {
+      "plain": "높이 정보가 있는 서라운드 사운드입니다. 휴대전화에서는 일반 스테레오로 재생됩니다.",
+      "tradeoff": "가정용 시스템에서는 완전한 3D 사운드지만 휴대전화에서는 일반 소리입니다.",
+      "phoneNote": "휴대전화에서는 일반 스테레오 또는 서라운드로 재생됩니다."
+    },
+    "channels": {
+      "plain": "소리에 스피커 채널이 몇 개 있는지 나타냅니다. 예를 들어 5.1은 주 스피커 다섯 개와 서브우퍼, 2.0은 스테레오입니다.",
+      "phoneNote": "휴대전화는 서라운드를 스테레오로 다운믹스하므로 2.0이면 충분합니다."
+    },
+    "multi": {
+      "plain": "파일에 영어와 프랑스어처럼 오디오 언어가 둘 이상 들어 있습니다. 재생기에서 원하는 언어를 고르세요.",
+      "tradeoff": "언어 선택은 많아지지만 보통 파일이 조금 더 큽니다."
+    },
+    "hardsub": {
+      "plain": "자막이 화면에 그려져 있어서 끄거나 스타일을 바꿀 수 없습니다. 자막이 꼭 필요하면 괜찮지만, 그렇지 않다면 자막 파일이 따로 있는 사본이 더 좋습니다.",
+      "tradeoff": "자막이 항상 보이지만 끌 수 있는 선택권은 없습니다."
+    },
+    "proper": {
+      "plain": "다른 그룹이 이전 사본의 결함을 고친 새 릴리스입니다. 보통 둘 중 더 좋은 사본입니다."
+    },
+    "repack": {
+      "plain": "같은 그룹이 첫 버전의 결함을 고치려고 사본을 다시 올린 것입니다."
+    },
+    "rerip": {
+      "plain": "보통 결함을 고치려고 이전 사본을 대신해 새로 캡처한 것입니다."
+    },
+    "internal": {
+      "plain": "릴리스 그룹 안에서 먼저 공유되었거나 중복으로 취급되지 않도록 표시된 사본입니다. 경고가 아닙니다."
+    },
+    "extended": {
+      "plain": "극장 개봉판에서 뺀 장면이 들어 있는, 더 긴 편집본입니다."
+    },
+    "remastered": {
+      "plain": "원본 필름에서 화질을 정리한 것입니다. 예전 사본과 색이 다르게 보일 수 있습니다."
+    },
+    "hybrid": {
+      "plain": "둘 이상의 원본으로 만들어져서 일부는 다른 릴리스에서 왔을 수 있습니다."
+    },
+    "3d": {
+      "plain": "3D 화면을 위한 깊이 정보가 있는 버전입니다. 휴대전화에서는 거의 쓸모가 없습니다."
+    },
+    "service": {
+      "plain": "사본을 가져온 스트리밍 서비스입니다. 예를 들어 Amazon이나 Netflix입니다."
+    },
+    "year": {
+      "plain": "영화나 프로그램이 공개된 연도입니다. 리메이크와 속편을 구분하는 데 도움이 됩니다."
+    },
+    "season": {
+      "plain": "TV 프로그램의 시즌 번호로, 이름에서는 S02처럼 표시됩니다."
+    },
+    "episode": {
+      "plain": "시즌 안의 에피소드 번호로, 이름에서는 E05처럼 표시됩니다."
+    },
+    "complete": {
+      "plain": "에피소드 하나가 아니라 시즌 전체가 한 번의 다운로드에 들어 있습니다."
+    },
+    "group": {
+      "plain": "릴리스를 만든 팀의 이름입니다. 사본이 얼마나 좋은지는 알려 주지 않습니다."
+    },
+    "extension": {
+      "plain": "파일 이름의 마지막 부분으로, 동영상은 mkv, 프로그램은 exe처럼 표시됩니다."
+    }
+  },
+  "joinedList": {
+    "next": "{{list}}, {{item}}",
+    "orNext": "{{list}} 또는 {{item}}"
+  },
+  "privateMode": {
+    "blocked": "탭을 다시 열지 못했습니다",
+    "failed": "탭을 전환하지 못했습니다",
+    "switching": "탭 전환 중",
+    "end": "비공개 탐색을 끝낼까요?",
+    "start": "비공개 탐색을 시작할까요?",
+    "recovery": "정리가 끝날 때까지 탭이 숨겨집니다. 다시 시도하거나, 브라우저가 응답하지 않으면 Maglev를 다시 시작하세요.",
+    "waiting": "브라우저 작업이 끝나기를 기다리는 중입니다.",
+    "endBody": "비공개 탭과 그룹을 모두 닫습니다. 일부 휴대전화에서는 모든 사이트에서 로그아웃됩니다. 다운로드한 파일은 이 기기에 남습니다.",
+    "startBody": "새 탭은 비공개로 열립니다. 일반 탭은 Maglev를 다시 시작하거나 방문 기록을 지울 때까지 메모리에 남습니다. 로그인 탭은 닫힙니다. 일부 휴대전화는 사이트 쿠키를 공유합니다.",
+    "retry": "다시 시도",
+    "transfers": "전송",
+    "endAction": "세션 끝내기",
+    "startAction": "시작",
+    "cancel": "취소"
+  },
+  "sourceEditErrors": {
+    "save": "목록을 저장하지 못했습니다. 저장 공간을 확인하고 다시 시도하세요.",
+    "read": "목록을 읽지 못했습니다. 목록을 다시 열어 보세요.",
+    "remove": "목록을 삭제하지 못했습니다. 다시 시도하세요.",
+    "test": "이 페이지를 테스트하지 못했습니다. 주소를 확인하고 다시 시도하세요.",
+    "picker": "파일 선택기를 열지 못했습니다. 다시 시도하세요.",
+    "web": "저장된 웹 소스를 읽지 못했습니다. Maglev가 당분간 건너뜁니다."
+  },
+  "trackerList": {
+    "sources": "트래커 소스",
+    "retry": "다시 시도",
+    "edit": "주소 수정",
+    "saveFailed": "트래커를 저장하지 못했습니다. 저장 공간을 확인하고 다시 시도하세요."
   }
 }

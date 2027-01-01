@@ -281,7 +281,15 @@
       "stats-share-card": "共有カード | 年間カード | まとめ | 1年の振り返り | 統計を共有 | 共有画像 | チケット | 要約",
       "stats-keep": "統計をオフ | 統計を止める | 統計を無効 | 統計をオン | 記録 | 追跡 | プライバシー | 履歴 | turn off stats",
       "settings-stop-maglev": "停止 | 終了 | シャットダウン | 閉じる | 強制終了 | オフにする | アプリを停止 | 強制停止 | すべて停止 | ダウンロードを停止 | バックグラウンドの実行を停止 | stop | shut down | shutdown | quit",
-      "video-sites-page": "YouTube | Instagram | TikTok | SoundCloud | Bandcamp | Mixcloud | Audiomack | 動画をダウンロード | 動画ダウンローダー | 動画のリンク"
+      "video-sites-page": "YouTube | Instagram | TikTok | SoundCloud | Bandcamp | Mixcloud | Audiomack | 動画をダウンロード | 動画ダウンローダー | 動画のリンク",
+      "browser-toolbar-position": "toolbar | top | bottom | ツールバー | 位置 | 上部 | 下部 | アドレスバー",
+      "browser-toolbar-shortcut": "pin | back | forward | home | new tab | found | ショートカット | ピン留め | 戻る | 進む | ホーム | 新しいタブ | 見つかった",
+      "search-manage": "manage search sources | add sources | source settings | 検索元 | 検索元を追加 | けんさくもと | 設定",
+      "search-lists": "group sources | search filters | edit lists | new list | 検索元リスト | リスト | まとめ | フィルター",
+      "search-web": "file directory | direct downloads | ddl | search url | website | import json | import sources | ウェブ検索元 | ディレクトリ | ファイル | JSON | インポート | 読み込み | ウェブサイト | 直接ダウンロード",
+      "search-options": "search preferences | source warnings | search behavior | 検索設定 | 警告 | アダルト向け | 成人向け | アダルト | 動作",
+      "video-sites-playlist-first": "sign in first for playlists | playlist sign in | playlist account | public playlists | プレイリスト | ログイン | 先にログイン | 公開プレイリスト | アカウント",
+      "downloads-parts": "parts | threads | split | segments | connections | faster | speed | link | auto | automatic | adaptive | 32 | 分割 | 分割数 | 接続 | 速度 | 速く | 自動 | じどう | 並列 | ぶんかつ"
     },
     "lead": {
       "debrid-premiumize": "Premiumize APIキーを貼り付け | Premiumize APIキー",
@@ -518,7 +526,14 @@
     "reading": "ストリームを読み込んでいます",
     "quality": "画質",
     "audio": "音声",
-    "name": "名前"
+    "name": "名前",
+    "preview": "ストリームをプレビュー",
+    "playLive": "ライブを再生",
+    "liveNote": "このストリームはライブ中です。ここで視聴できますが、動画として保存することはできません。",
+    "liveFailed": "ライブストリームを開けませんでした。再試行するか、サイトで視聴してください。",
+    "liveData": "プレーヤーを閉じるまで、ライブ再生にはモバイルデータを使います。",
+    "previewData": "ダウンロードがWi-Fiを待つ設定でも、プレビューにはモバイルデータを使います。",
+    "previewFailed": "プレビューを開けませんでした。再試行するか、ダウンロードを開始してください。"
   },
   "saveToCardMessages": {
     "newFolderHint": "{{root}}の中に作成",
@@ -1126,7 +1141,8 @@
       "body": "特定の時間に一時停止または速度を制限するルールを追加できます。"
     },
     "settingsSourcesNoneOn": {
-      "title": "オンの検索元がありません"
+      "title": "オンの検索元がありません",
+      "body": "オフになっている検索元から選んでください。"
     },
     "statsCargo": {
       "title": "この期間に完了したダウンロードはありません",
@@ -1183,6 +1199,18 @@
       "noAnswer": {
         "title": "応答した検索元がありません",
         "body": "接続を確認するか、別の検索元を試してください。"
+      },
+      "filtered": {
+        "title": "これらのフィルターに一致するものがありません",
+        "body": "別の結果の種類、検索元、サイズをお試しください。"
+      },
+      "listEmpty": {
+        "title": "この検索の検索元がありません",
+        "body": "別のリストかカテゴリを選ぶか、このリストの検索元をオンにしてください。"
+      },
+      "sourcesChanged": {
+        "title": "検索元が変更されました",
+        "body": "現在の検索元を使うには、もう一度検索してください。"
       }
     },
     "feeds": {
@@ -1313,6 +1341,14 @@
     "engineStopped": {
       "title": "ダウンローダーが停止しました",
       "noReason": "再び開始できませんでした。"
+    },
+    "settingsSourcesMissing": {
+      "title": "検索元が見つかりません",
+      "body": "別の名前かカテゴリをお試しください。"
+    },
+    "settingsRiskyMissing": {
+      "title": "危険な検索元が見つかりません",
+      "body": "別の名前かカテゴリをお試しください。"
     }
   },
   "subtitleSettings": {
@@ -1634,6 +1670,13 @@
     "mobileData": {
       "title": "モバイルデータでダウンロードしますか？",
       "body": "大きなダウンロードは、通信量を多く消費することがあります。"
+    },
+    "allFiles": {
+      "title": "すべてのファイルへのアクセスを許可",
+      "body": "選んだフォルダにダウンロードを直接保存するには、このアクセスが必要です。このアクセスにより、Maglevはそのフォルダの外にある共有ファイルの読み取り、変更、削除もできるようになります。",
+      "open": "設定を開く",
+      "stillOff": "アクセスはまだオフです。先に進むには、Maglevのアクセスをオンにしてください。",
+      "notOpened": "Androidの設定を開けませんでした。もう一度お試しください。"
     }
   },
   "connectionTest": {
@@ -2048,7 +2091,8 @@
       "shareSelected": "選択したファイルを共有",
       "cancel": "キャンセル",
       "files": "{{count}}件のファイル",
-      "filePriority": "ファイルの優先度"
+      "filePriority": "ファイルの優先度",
+      "filesRemoveShort": "削除"
     },
     "debridPage": {
       "title": "転送",
@@ -2260,7 +2304,8 @@
     "admission": {
       "unnamed": "名前のないダウンロード",
       "episodes_other": "{{title}} · {{count}}エピソード"
-    }
+    },
+    "pickedFolder": "選んだフォルダ"
   },
   "results": {
     "categories": {
@@ -2350,7 +2395,9 @@
       "people": "共有している人",
       "added": "追加日",
       "unknown": "不明",
-      "addedAgo": "{{age}}前"
+      "addedAgo": "{{age}}前",
+      "type": "種類",
+      "torrent": "トレント"
     },
     "feeds": {
       "minutesAgo": "{{minutes}}分前",
@@ -2363,7 +2410,9 @@
       "response": "フィードのサーバーが{{status}}で応答しました。",
       "tooLarge": "フィードが大きすぎて読み込めません。",
       "timeout": "フィードの応答に時間がかかりすぎました。",
-      "unreachable": "フィードに接続できませんでした。接続を確認してください。"
+      "unreachable": "フィードに接続できませんでした。接続を確認してください。",
+      "statusLocalFeed": "{{name}}はローカルネットワークを指しています。端末を信頼している場合は、フィードのリンクでそのローカルIPアドレスか.localの名前を使ってください。",
+      "statusLocalTorrent": "フィードのリンクがローカルネットワークを指していました。端末を信頼している場合は、そのIPアドレスか.localの名前を使って、トレントを個別に追加してください。"
     },
     "subtitles": {
       "sourceFailures_other": "{{count}}件の提供元が応答しませんでした",
@@ -2500,6 +2549,17 @@
         "day": "毎日",
         "hours": "{{hours}}時間ごと"
       }
+    },
+    "kinds": {
+      "all": "すべて",
+      "file": "ファイル",
+      "torrent": "トレント",
+      "video": "動画",
+      "page": "ページあり"
+    },
+    "fileType": {
+      "file": "ファイル",
+      "book": "EPUB · 第{{number}}巻"
     }
   },
   "accountControls": {
@@ -2802,7 +2862,13 @@
     "startReady": "開始できます。",
     "scanAgain": "もう一度スキャン",
     "scanAgainLabel": "このページをもう一度スキャンして、ファイルを探します",
-    "undo": "元に戻す"
+    "undo": "元に戻す",
+    "buttonMoved": {
+      "left": "「見つかった」ボタンを左に移動しました",
+      "right": "「見つかった」ボタンを右に移動しました",
+      "up": "「見つかった」ボタンを上に移動しました",
+      "down": "「見つかった」ボタンを下に移動しました"
+    }
   },
   "videoSiteUpdates": {
     "builtIn": "まだアプリに同梱されていたバージョンのままで、サイトによっては拒否されます。Wi-Fi接続時に更新されます。または「今すぐ確認」をタップしてください。",
@@ -3132,7 +3198,23 @@
       "connectIndexerCaption": "サーバーが対応するトラッカーなら、非公開のものも含めて検索できます",
       "thirdPartyNotice": "Maglevは何もホストせず、インデックスも作りません。検索元は第三者のウェブサイトです。ダウンロードする内容は利用者の責任です。",
       "adultSourcesVisible": "アダルト向けの検索元は「オフ」に表示されます",
-      "adultSourcesHidden": "オンにするまで表示されません"
+      "adultSourcesHidden": "オンにするまで表示されません",
+      "showSourcesForCategory": "{{category}}の検索元を表示",
+      "showingSourcesFor": "{{category}}の検索元を表示中",
+      "manageSources": "検索元を管理",
+      "hide": "非表示",
+      "hideSettingsHint": "検索元の設定を非表示",
+      "manageHint": "ウェブ検索元を追加、サーバーに接続、リストを編集、検索設定を変更",
+      "webSources": "ウェブ検索元",
+      "sourceLists": "検索元リスト",
+      "searchOptions": "検索設定",
+      "hideOptions": "設定を非表示",
+      "optionsSummary": "アダルト向けの検索元、警告、検索の動作",
+      "findSource": "検索元を探す",
+      "clearSearch": "検索元の検索を解除",
+      "sourceGroups": "検索元のグループ",
+      "riskySources": "危険",
+      "clearPasses": "通過記録を消去"
     },
     "speed": {
       "limitError": "0.1〜1000の数値を入力してください。",
@@ -3271,7 +3353,8 @@
       "editTitle": "ルールを編集",
       "startTime": "開始時刻",
       "endTime": "終了時刻",
-      "timeAccessibility": "{{label}}の時刻{{time}}"
+      "timeAccessibility": "{{label}}の時刻{{time}}",
+      "deleteTitle": "ルールを削除しますか？"
     },
     "timePicker": {
       "set": "{{time}}に設定",
@@ -3311,7 +3394,8 @@
       "addressError": "アドレスはhttp://またはhttps://で始まる必要があります",
       "key": "APIキー",
       "keyPlaceholder": "サーバーからコピーして貼り付け",
-      "caption": "JackettまたはProwlarr。自宅のネットワークでもホスト型でも使えます。"
+      "caption": "JackettまたはProwlarr。自宅のネットワークでもホスト型でも使えます。",
+      "title": "検索サーバーに接続"
     },
     "densityPreview": {
       "progress": "ダウンロードの進捗",
@@ -3340,7 +3424,8 @@
     },
     "parts": {
       "fileParts": "ダウンロードごとの分割数",
-      "videoParts": "同時に使う動画ストリームの分割数"
+      "videoParts": "同時に使う動画ストリームの分割数",
+      "auto": "自動"
     },
     "queue": {
       "limitsWhileStopped": "トレントごとの共有設定で共有を続けるように設定したものだけに適用されます。",
@@ -3393,7 +3478,8 @@
       "reader": "動画リーダー",
       "checkReaderAccessibility": "今すぐ確認：動画リーダー",
       "daily": "1日1回。",
-      "dailyOnWifi": "Wi-Fi接続時に1日1回。"
+      "dailyOnWifi": "Wi-Fi接続時に1日1回。",
+      "autoUpdateAccessibility": "自動で更新"
     },
     "passwords": {
       "clearIncomplete": "パスワードは削除されましたが、消去が完了していません。保存済みのパスワードを確認して、もう一度お試しください。",
@@ -3691,7 +3777,8 @@
         "LAN_ADDRESS": "このアドレスは自分のネットワーク内にあります",
         "SITE_FAILED": "この動画を読み込めませんでした"
       }
-    }
+    },
+    "downloadAnyway": "このまま追加"
   },
   "backup": {
     "title": "バックアップと復元",
@@ -4086,7 +4173,9 @@
     "allLabel": "すべて",
     "itemsLabel": "写真と動画",
     "itemNamesHint": "写真と動画には、投稿の中で番号が付きます。",
-    "pickOneItem": "少なくとも1枚の写真か1本の動画を選んでください。"
+    "pickOneItem": "少なくとも1枚の写真か1本の動画を選んでください。",
+    "loadingPhoto": "写真を読み込み中…",
+    "loadFailed": "この写真を読み込めませんでした。閉じてから、もう一度タップしてください。"
   },
   "addTorrentFilter": {
     "placeholder": "ファイルを絞り込む",
@@ -4125,12 +4214,17 @@
     "riskyBanner": "危険な検索元：{{names}}"
   },
   "browserRefusal": {
-    "file": "サイトがこのダウンロードを拒否しました。ページを再読み込みしてから、もう一度ファイルをタップしてください。"
+    "file": "サイトがこのダウンロードを拒否しました。ページを再読み込みしてから、もう一度ファイルをタップしてください。",
+    "link": "サイトがこのリンクを拒否しました。動画のページから新しいリンクをお試しください。"
   },
   "sourceCheck": {
     "tap": "? をタップすると、サイトを一度開きます",
     "asking": "検索元に問い合わせています…",
-    "noAnswer": "確認は通過しましたが、応答がありませんでした。? をタップしてもう一度お試しください。"
+    "noAnswer": "確認は通過しましたが、応答がありませんでした。? をタップしてもう一度お試しください。",
+    "clearTitle": "ロボット確認の通過を消去しますか？",
+    "clearNote": "MaglevはサイトのCookieも削除しようとします。もう一度ログインが必要になる場合があります。",
+    "cleared": "このセッションのロボット確認の通過を破棄しました。",
+    "remaining": "このセッションのロボット確認の通過を破棄しました。一部のサイトのCookieが残っている場合があります。"
   },
   "appIconMessages": {
     "a11y": {
@@ -4380,7 +4474,8 @@
         "periodSoFar": "{{period}}の同じ時点",
         "same": "{{period}}と同じ",
         "more": "{{period}}より{{size}}多い",
-        "less": "{{period}}より{{size}}少ない"
+        "less": "{{period}}より{{size}}少ない",
+        "year": "{{year}}年"
       },
       "days_other": "{{count}}日",
       "other": "その他",
@@ -4438,7 +4533,12 @@
         "tb1": "1 TB",
         "dl5000": "5,000"
       },
-      "opensDetails": "詳細を開きます"
+      "opensDetails": "詳細を開きます",
+      "cityHelpFor": {
+        "day": "建物1つが1日分です。高いほどダウンロードが多いことを表します。列車は表示中の日を示します。レールに沿ってドラッグできます。",
+        "week": "建物1つが1週間分です。高いほどダウンロードが多いことを表します。列車は表示中の週を示します。レールに沿ってドラッグできます。",
+        "month": "建物1つが1か月分です。高いほどダウンロードが多いことを表します。列車は表示中の月を示します。レールに沿ってドラッグできます。"
+      }
     }
   },
   "passwordMessages": {
@@ -4465,7 +4565,9 @@
     "undoImport": {
       "added_other": "インポートした{{count}}件のパスワードは削除されます。ファイルがなければ、インポートしたパスワードは元に戻せません。",
       "replaced_other": "置き換えた{{count}}件のパスワードは、元のパスワードに戻ります。ファイルがなければ、インポートしたものは元に戻せません。",
-      "doneKept_other": "インポートを元に戻しました。その後に変更された{{count}}件のパスワードは残しました。"
+      "doneKept_other": "インポートを元に戻しました。その後に変更された{{count}}件のパスワードは残しました。",
+      "addedAndOneReplaced_other": "インポートした{{count}}件のパスワードは削除され、置き換えた{{replaced}}件は元のパスワードに戻ります。ファイルがなければ、インポートしたパスワードは元に戻せません。",
+      "addedAndSomeReplaced_other": "インポートした{{count}}件のパスワードは削除され、置き換えた{{replaced}}件は元のパスワードに戻ります。ファイルがなければ、インポートしたパスワードは元に戻せません。"
     },
     "entry": {
       "usedOn": "{{origin}}用に保存されています。Maglevは、ほかの場所で入力する前に確認します。パスワードの表示中はスクリーンショットをオフにします。",
@@ -4641,7 +4743,8 @@
     },
     "mediaMenuTitle": {
       "video": "動画",
-      "image": "画像"
+      "image": "画像",
+      "audio": "音声"
     },
     "mediaMenu": {
       "saveImage": "画像を保存",
@@ -4658,7 +4761,12 @@
       "imageInline": "この画像はページの一部のため、Maglevはここから保存できません。",
       "downloadPageVideo": "この動画をダウンロード",
       "videoInline": "この動画はページの一部のため、Maglevはここから保存できません。",
-      "videoNone": "この動画には、Maglevが保存できるアドレスがありません。"
+      "videoNone": "この動画には、Maglevが保存できるアドレスがありません。",
+      "downloadAudio": "音声をダウンロード",
+      "openAudioNewTab": "音声を新しいタブで開く",
+      "copyAudioAddress": "音声のアドレスをコピー",
+      "audioInline": "この音声はページの一部のため、Maglevからは保存できません。",
+      "audioNone": "この音声には、Maglevが保存できるアドレスがありません。"
     },
     "foundHint_other": "Maglevはこのページで{{count}}件のファイルを見つけました",
     "reasons": {
@@ -4769,6 +4877,19 @@
         "body": "しばらくの間、誰も共有していません。",
         "setting": "ピアを待つのをやめる"
       }
+    },
+    "toolbar": {
+      "back": "戻る",
+      "forward": "進む",
+      "home": "ホーム",
+      "newTab": "新しいタブ",
+      "found": "見つかった{{count}}件",
+      "privateTabs": "プライベート、{{label}}"
+    },
+    "menu": {
+      "tools": "ページツール",
+      "site": "サイトの操作",
+      "library": "ライブラリ"
     }
   },
   "notices": {
@@ -4814,7 +4935,8 @@
       "duplicate": "すでに転送一覧にあります。",
       "badLink": "そのリンクは有効なトレントではありません。",
       "failed": "トレントを追加できませんでした。",
-      "tryAgain": "しばらくしてから、もう一度お試しください。"
+      "tryAgain": "しばらくしてから、もう一度お試しください。",
+      "localAddress": "ローカルネットワーク内の端末はブロックされています。信頼できるIPアドレスか.localの名前を使ってください。"
     },
     "browser": {
       "popup": "ポップアップをブロックしました。",
@@ -4982,7 +5104,8 @@
       "histRead_other": "{{k}} MB/s · {{count}}件のダウンロード"
     },
     "blocker": {
-      "since": "{{d}}から数えています"
+      "since": "{{d}}から数えています",
+      "about": "約{{value}}"
     },
     "streak": {
       "longest": "最長：{{n}}、{{span}}",
@@ -5269,7 +5392,8 @@
       "system": {
         "label": "スマホの言語"
       }
-    }
+    },
+    "reloadNote": "画面は新しい言語で読み込み直されます。ダウンロードは続きます。プライベートブラウジング中は、次回Maglevを起動したときに切り替わります。"
   },
   "playlistSongs": {
     "title": "曲を選ぶ",
@@ -5323,7 +5447,8 @@
         "security": "セキュリティ",
         "blockList": "ブロックリスト",
         "listAddresses": "リストのアドレス",
-        "otherApps": "ほかのアプリからのリンク"
+        "otherApps": "ほかのアプリからのリンク",
+        "toolbar": "ツールバー"
       },
       "popupLines": {
         "ask": "ポップアップを開く前に、確認のカードが表示されます。",
@@ -5364,7 +5489,18 @@
         "deleteLabel": "{{name}}を削除",
         "deleted": "{{name}}を削除しました。",
         "deletedFallback": "{{name}}を削除しました。今後はDuckDuckGoで検索します。",
-        "undo": "元に戻す"
+        "undo": "元に戻す",
+        "toolbarPosition": "アドレスバーの位置",
+        "toolbarShortcut": "ツールバーのショートカット",
+        "toolbarTop": "上",
+        "toolbarBottom": "下",
+        "shortcuts": {
+          "back": "戻る",
+          "forward": "進む",
+          "home": "ホーム",
+          "newTab": "新しいタブ",
+          "found": "見つかった"
+        }
       },
       "startPage": {
         "showFrequent": "よく見るサイトを表示",
@@ -5990,6 +6126,16 @@
     "failedRead": {
       "title": "統計を読み込めませんでした",
       "body": "後でもう一度お試しください。"
+    },
+    "prev": {
+      "week": "前の週",
+      "month": "前の月",
+      "year": "前の年"
+    },
+    "next": {
+      "week": "次の週",
+      "month": "次の月",
+      "year": "次の年"
     }
   },
   "signIn": {
@@ -6085,7 +6231,13 @@
       "SIGN_IN_UNAVAILABLE": "アカウントを使えませんでした"
     },
     "openInBrowser": "ブラウザ",
-    "notInCookiesFile": "Cookieファイルにありません"
+    "notInCookiesFile": "Cookieファイルにありません",
+    "playlistFirst": "プレイリストは先にログイン",
+    "playlistFirstHint": "公開されているものも含め、プレイリストとその動画にはこのサイトのアカウントを使います。オフにすると、必要なときだけログインします。",
+    "removeFileTitle": "保存したCookieを削除しますか？",
+    "removeFileBody": "MaglevはこのCookieを使わなくなります。元のファイルは端末に残ります。",
+    "removeFileError": "保存したCookieを削除できませんでした。もう一度お試しください。",
+    "pageIntro": "デフォルトでは、必要なときだけMaglevがログインします。プレイリストでこれを変更するには、サイトをタップしてください。ログイン用のコピーは、使ったあとに削除されます。"
   },
   "foundTrayMessages": {
     "buttonLabel": {
@@ -6176,7 +6328,8 @@
     },
     "removed": "「{{name}}」を一覧から外しました。",
     "removedMany_other": "{{count}}件のファイルを外しました。",
-    "cleared": "{{n}}件のファイルを一覧から外しました。"
+    "cleared": "{{n}}件のファイルを一覧から外しました。",
+    "about": "約{{size}}"
   },
   "browserTabsMessages": {
     "tabButtonLabel": "タブ、{{count}}件開いています",
@@ -6411,7 +6564,8 @@
     "stopConfirmBody": "Maglevをもう一度開くまで、ダウンロードは止まったままです。",
     "stopConfirmAction": "停止",
     "stopFailed": "Maglevを停止できませんでした。もう一度お試しください。",
-    "stopRetry": "再試行"
+    "stopRetry": "再試行",
+    "stopFailureTitle": "Maglevを停止できませんでした"
   },
   "storage": {
     "pausedTitle": "一時停止中：スマホのストレージがほぼいっぱいです",
@@ -6653,12 +6807,10 @@
       "sourceReason": "{{name}}: {{reason}}",
       "loading": "読み込み中",
       "followFailed": "今は{{service}}に接続できません。接続を確認して、もう一度お試しください。",
-      "subtitleLanguages": "字幕の言語 {{languages}}",
       "subtitleSearchFor": "{{name}}を検索中",
       "search": "検索",
       "back": "戻る",
       "addOpenSubtitles": "OpenSubtitlesを追加",
-      "changeLanguages": "言語を変更",
       "keepBothSubtitle": "両方を残すと、ファイルがもう1つ保存されます。{{note}}",
       "openSubtitlesKeyPrompt": "OpenSubtitlesのAPIキーを貼り付けてください。",
       "openSubtitlesKeyRejected": "OpenSubtitlesがこのキーを受け付けませんでした。opensubtitles.comで確認してください。",
@@ -6689,7 +6841,31 @@
       "openSubtitlesConnected": "連携中",
       "recentCount_other": "最近の検索、{{count}}件",
       "retry": "再試行",
-      "searchingCount_other": "{{count}}件の検索元を検索中"
+      "searchingCount_other": "{{count}}件の検索元を検索中",
+      "webProbeFound_other": "「ubuntu」を含むファイル名を{{count}}件見つけました。",
+      "webProbeEmpty": "ページに接続できました。「ubuntu」を含むファイル名はありませんでした。",
+      "changeFilters": "フィルターを変更",
+      "searchAgain": "もう一度検索",
+      "sources": "検索元",
+      "sourceList": "検索元リスト",
+      "findList": "リストを探す",
+      "allSourceLists": "すべての検索元",
+      "groupSourcesHint": "検索元をまとめるには、「検索元」›「検索元リスト」を開いてください。",
+      "listsReadFailed": "リストを読み込めませんでした。フィルターをもう一度開いてください。",
+      "filters": "フィルター",
+      "filtersWith": "フィルター、{{summary}}",
+      "fileDetails": "{{action}}、{{kind}}、{{size}}、{{via}}経由",
+      "fileDetailsWithAge": "{{action}}、{{kind}}、{{size}}、{{age}}にアップロード、{{via}}経由",
+      "detailsWithPage": "{{details}}、検索元のページあり",
+      "apply": "適用",
+      "resultType": "結果の種類",
+      "findSource": "検索元を探す",
+      "subtitleTabsLabel": "字幕の言語",
+      "placeholder": "ファイルとトレントを検索",
+      "searchTorrents": "ファイルとトレントを検索",
+      "openSourcePage": "ブラウザでページを開く",
+      "mediaDetails": "{{action}}、{{kind}}、{{size}}、{{seeders}}、{{downloaders}}、{{via}}経由",
+      "mediaDetailsWithAge": "{{action}}、{{kind}}、{{size}}、{{seeders}}、{{downloaders}}、{{age}}にアップロード、{{via}}経由"
     },
     "feeds": {
       "removeTitle": "「{{name}}」を一覧から外しますか？",
@@ -6745,7 +6921,106 @@
       "save": "保存",
       "enterWord": "語を1つ以上入力してください。",
       "includeHelp": "すべての語が含まれている必要があります。上級者向け：パターンには/pattern/を使います。",
-      "excludeHelp": "語のうち1つでも含まれていれば飛ばします。"
+      "excludeHelp": "語のうち1つでも含まれていれば飛ばします。",
+      "ruleDeleteTitle": "ルールを削除しますか？",
+      "ruleHelp": "フィードを確認すると新しい項目が追加されます。フィードにすでにある項目はダウンロードされません。",
+      "invalidInclude": "このパターンは無効なため、何にも一致しません。",
+      "invalidExclude": "このパターンは無効なため、何も除外しません。"
+    },
+    "choices": {
+      "previousPage": "前のページ",
+      "nextPage": "次のページ",
+      "page": "{{page}}/{{pages}}ページ",
+      "selected": "選択中：{{name}}",
+      "noMatches": "一致するものがありません"
+    },
+    "sourceLists": {
+      "title": "検索元リスト",
+      "subtitle": "検索フィルターで使う検索元をまとめます",
+      "save": "保存",
+      "cancel": "キャンセル",
+      "close": "閉じる",
+      "deleteTitle": "リストを削除しますか？",
+      "editTitle": "リストを編集",
+      "newList": "新しいリスト",
+      "note": "応答するのは、オンになっている検索元だけです。リストを変えても、ウォッチには影響しません。",
+      "deleteList": "リストを削除",
+      "name": "リスト名",
+      "nameTaken": "別の名前を選んでください。",
+      "chooseSources": "検索元を1つ以上選んでください。オンになっている検索元だけを検索します。",
+      "removeUnavailable": "使えない検索元を外す（{{count}}件）",
+      "filterSources": "検索元を絞り込む",
+      "offName": "{{name}}（オフ）",
+      "findList": "リストを探す",
+      "editNamed": "{{name}}を編集"
+    },
+    "webSources": {
+      "showInWebsiteSearch": "「{{name}}」（{{host}}）をウェブサイト検索に表示",
+      "searchSource": "「{{name}}」（{{host}}）を検索",
+      "directoryNote": "Maglevはこのディレクトリを読み込み、スマホ内のファイル名と照合します。テストでは「ubuntu」を端末内で探します。",
+      "searchNote": "オンにすると、検索内容がこのサイトに送られます。テストでは「ubuntu」を1回送信します。",
+      "websiteNote": "このサイトには、「ウェブサイトを検索」で選んだときだけ検索語が送られます。",
+      "removeSource": "検索元を削除",
+      "cancel": "キャンセル",
+      "test": "テスト",
+      "remove": "削除",
+      "imported_other": "{{count}}件の検索元をインポートしました。",
+      "title": "ウェブ検索元",
+      "subtitle": "ファイルの検索元やウェブサイトのショートカットを追加します",
+      "onCount": "{{count}}件がオン",
+      "addTitle": "ウェブ検索元を追加",
+      "reviewTitle": "検索元を確認",
+      "tryAgain": "再試行",
+      "close": "閉じる",
+      "checkAddresses": "インポートする前に、各アドレスを確認してください。すべての検索元は最初オフです。信頼できるものだけオンにしてください。",
+      "directoryPreview": "ディレクトリ。Maglevはスマホ内のファイル名と照合します。",
+      "searchPreview": "ファイル検索。オンにすると、このサイトに検索内容が送られます。",
+      "websitePreview": "ウェブサイト。このサイトを選んだときだけ検索語が送られます。",
+      "importCount_other": "{{count}}件の検索元をインポート",
+      "sourceType": "検索元の種類",
+      "kinds": {
+        "directory": "ディレクトリ",
+        "search": "ファイル検索",
+        "website": "ウェブサイト"
+      },
+      "nameLabel": "名前",
+      "namePlaceholder": "マイライブラリ",
+      "addressLabel": "アドレス",
+      "directoryAddressError": "検索パラメーターのない、公開されたHTTPSのページを使ってください。",
+      "queryAddressError": "?q={{token}}のように、パラメーターを1つ含む公開されたHTTPSのページを使ってください。",
+      "directoryHelp": "スマホ内のファイル名を検索します。",
+      "queryHelp": "サイトが検索語を受け取る位置に{{token}}を入れてください。",
+      "websiteNewNote": "「ウェブサイトを検索」からブラウザでこの検索を開きます。新しい検索元は最初オフです。",
+      "fileNewNote": "同じサイト上のファイルへの直接リンクがある公開ページを使ってください。非公開のリンクやパスワードは含めないでください。新しい検索元は最初オフです。",
+      "addSource": "検索元を追加",
+      "sectionNote": "ファイルの検索元は「すべて」と「その他」で使われます。ウェブサイトのショートカットは「ウェブサイトを検索」に表示されます。ウォッチではどちらも使われません。",
+      "importJson": "JSONをインポート",
+      "find": "ウェブの検索元を探す",
+      "redirected": "サイトがリダイレクトしました。リダイレクト先のアドレスを使ってください。",
+      "checkSourceAddress": "検索元のアドレスを確認して、もう一度お試しください。",
+      "notAFileList": "ファイルの一覧があるウェブページを使ってください。",
+      "pageTooLarge": "もっと小さいページをお試しください。このページは1 MBを超えています。",
+      "loadFailed": "ページを読み込めませんでした。アドレスを確認して、もう一度お試しください。",
+      "checkAddress": "ウェブアドレスを確認してください。",
+      "fileUnreadable": "ファイルを読み込めませんでした。スマホに保存されたJSONファイルを選んでください。",
+      "fileTooLarge": "32 KB以下のJSONファイルを選んでください。",
+      "saveFailed": "ウェブ検索元を保存できませんでした。Maglevを開き直して、もう一度お試しください。",
+      "removeBeforeAdding": "追加する前に、ウェブ検索元を1つ削除してください。",
+      "checkNameAndAddress": "名前とウェブアドレスを確認してください。",
+      "alreadySaved": "このウェブ検索元はすでに保存されています。",
+      "reopen": "ウェブ検索元を開き直して、もう一度お試しください。",
+      "chooseSourcesFile": "ウェブ検索元を1〜12件含むファイルを選んでください。",
+      "tooMany": "ウェブ検索元は12件まで保存できます。検索元を削除するか、より少ない一覧を選んでください。",
+      "checkSource": "{{number}}件目の検索元を確認してください。名前、種類、公開されたHTTPSアドレスだけを使ってください。",
+      "repeatedSource": "{{number}}件目の検索元は、一覧にあるか保存済みです。",
+      "notASourcesFile": "Maglevのウェブ検索元JSONファイルを選んでください。",
+      "wrongVersion": "バージョン1のMaglevウェブ検索元ファイルを選んでください。",
+      "importFailed": "これらの検索元を追加できませんでした。もう一度お試しください。"
+    },
+    "websiteSearch": {
+      "button": "ウェブサイトを検索",
+      "choose": "「{{query}}」の送り先を選んでください。ウェブサイトは「検索元」で追加できます。",
+      "searchOn": "{{name}}で検索"
     }
   },
   "passwords": {
@@ -7129,8 +7404,18 @@
       "close": "閉じる",
       "openElsewhere": "別のアプリで開く",
       "noOtherApp": "このスマホには、このリンクを受け取れるほかのアプリがありません。",
-      "openElsewhereFailed": "アプリの一覧を開けませんでした。もう一度お試しください。"
-    }
+      "openElsewhereFailed": "アプリの一覧を開けませんでした。もう一度お試しください。",
+      "qualityChangedConfirm": "選んだ画質が変わりました。もう一度タップして確認してください。"
+    },
+    "autoParts": {
+      "title": "ダウンロードで「自動」を試しますか？",
+      "use": "「自動」を使う",
+      "keep_other": "{{count}}分割のまま",
+      "body": "「自動」は、ダウンロード中に使う接続数を調整します。分割数が多いほど速くなるとは限りません。"
+    },
+    "restoreBody": "選んだフォルダとファイルはそのまま残ります。以前に動いていたダウンロードは再開されることがあります。キューには追加されません。",
+    "duplicateNameBody": "{{name}} · 上の名前を編集するか、両方残して新しいファイルに番号を付けてください。",
+    "replaceBody": "{{name}}は最初からやり直します。保存された進捗は破棄されます。"
   },
   "browserTabs": {
     "retryDownload": "再試行",
@@ -7160,7 +7445,11 @@
       "groupsOnly": "グループの外にあるタブは開いたままです。",
       "includesGroups": "すべてのタブグループが含まれます。",
       "cancel": "キャンセル",
-      "blankTitle": "新しいタブ"
+      "blankTitle": "新しいタブ",
+      "groups": "グループ",
+      "private": "プライベート",
+      "closeSearch": "検索を閉じる",
+      "view": "タブ、グループ、プライベートブラウジング"
     },
     "closedTab": "タブを閉じました。",
     "closedAll": "すべてのタブを閉じました。",
@@ -7360,7 +7649,11 @@
     "remove": "{{name}}を外す",
     "credit": "リストは作成プロジェクトから提供されています：easylist.to、GitHub上のuBlock OriginとStevenBlack。",
     "downloadedNote": "オンにしたリストは、作成者からスマホにダウンロードされます。リストの一覧は、1日以上前のバージョンのuBlock Originから取得されます。",
-    "fallbackName": "追加したリスト"
+    "fallbackName": "追加したリスト",
+    "removeTitle": "フィルターリストを外しますか？",
+    "removeAction": "外す",
+    "cancel": "キャンセル",
+    "removeNote": "このリストを再び使うには、アドレスを追加し直す必要があります。"
   },
   "messageBarMessages": {
     "counted": {
@@ -7597,7 +7890,8 @@
     "missingBody": "フォルダが移動または削除されたか、アクセスが取り消されました。",
     "neverWorkedBody": "別のフォルダを選んでください。",
     "pickAgain": "選び直す",
-    "groupLabel": "保存先を選ぶ"
+    "groupLabel": "保存先を選ぶ",
+    "noteDefaultStaged": "Maglevがここにコピーする前に、ダウンロード全体の分の空き容量がスマホに必要です。"
   },
   "messageBar": {
     "notices": {
@@ -7644,7 +7938,8 @@
     "locked": "オフ · ロック中。「後で」を2回選んだため、リマインダーは完全に止まりました。",
     "blocked": "Androidがこのリマインダーをブロックしています。",
     "unavailable": "リマインダーを確認できませんでした。もう一度お試しください。",
-    "failed": "選択を保存できませんでした。もう一度お試しください。"
+    "failed": "選択を保存できませんでした。もう一度お試しください。",
+    "problemTitle": "リマインダーの設定を確認してください"
   },
   "browserSavePdf": {
     "next": "Androidの印刷画面が開きます。そこで「PDFとして保存」を選んでください。",
@@ -7773,7 +8068,17 @@
       "downloadsMissing": "利用できなくなったダウンロード：{{count}}件。",
       "queuesMissing": "利用できなくなったキュー：{{count}}件。",
       "queuesNotStarted": "開始できなかったキュー：{{count}}件。",
-      "tryAgain": "再試行"
+      "tryAgain": "再試行",
+      "safeguardHint": "Maglevは、最初に確認できたバックアップを、保険として元のフォルダに残します。以降のバックアップで置き換わるのは、1時間ごとの最新のコピーだけです。",
+      "safeguardSaved": "保険用のバックアップを{{when}}に保存しました。「バックアップから復元」で、{{file}}を選んでください。",
+      "safeguardSavedIn": "保険用のバックアップを{{when}}に保存しました。「バックアップから復元」で、{{folder}}の{{file}}を選んでください。",
+      "safeguardSavedOriginal": "保険用のバックアップを{{when}}に保存しました。「バックアップから復元」で、最初のバックアップを選んでください。",
+      "safeguardSavedOriginalIn": "保険用のバックアップを{{when}}に保存しました。「バックアップから復元」で、{{folder}}の最初のバックアップを選んでください。",
+      "partialFileNamed": "中身を読める書きかけのファイル（{{name}}）がフォルダに残っている可能性があります。残したくない場合は削除してください。",
+      "partialFileUnnamed": "中身を読める書きかけのファイルがフォルダに残っている可能性があります。残したくない場合は削除してください。",
+      "restoreRecovery": "一部のデータはすでに復元されている可能性があります。再試行する前に確認してください。",
+      "hourlyBackupHint": "Androidは、オンラインになるまでバックアップを遅らせることがあります。暗号化されたこのコピーを開けるのは、今インストールしているこのMaglevだけです。アンインストールやアプリデータの消去の前に復元してください。別の端末に移すには、手動でエクスポートしてください。",
+      "retainedFileHint": "Maglevは古いファイルの削除を見送りました。バックアップフォルダに余分なファイルがないか確認してください。最後に正常に使えたコピーは残してください。自動バックアップは引き続き行えます。"
     },
     "browserBlockedPopupsSite": {
       "copyLinkHint": "このリンクをコピーします"
@@ -7801,7 +8106,8 @@
       "updatedAt": "{{date}}に更新",
       "noListImportedYet": "まだリストがインポートされていません",
       "refreshFailed": "更新できませんでした。前のリストをそのまま使用しています。",
-      "importFailed": "リストをインポートできませんでした。アドレスを確認して、もう一度お試しください。"
+      "importFailed": "リストをインポートできませんでした。アドレスを確認して、もう一度お試しください。",
+      "refreshScheduleFailed": "リストを保存しました。更新を予約するには、バックグラウンドの権限を確認してください。"
     },
     "downloads": {
       "addingAndFinishing": "追加と完了",
@@ -7812,7 +8118,8 @@
       "closeWhenDone": "完了したら終了",
       "closeWhenDoneHint": "最後のダウンロードが終わったら、Maglevを終了します。",
       "resumeAfterRestart": "再起動後に再開",
-      "resumeAfterRestartHint": "スマホの再起動やMaglevのアップデートの後も、ダウンロードを続けます。"
+      "resumeAfterRestartHint": "スマホの再起動やMaglevのアップデートの後も、ダウンロードを続けます。",
+      "torrents": "トレント"
     },
     "feeds": {
       "autoDownload": "自動ダウンロード",
@@ -8498,7 +8805,10 @@
       "NETWORK": "このサイトに接続できません。アドレスを確認してください。",
       "HTTP_404": "このページは存在しません（404）。",
       "HTTP_STATUS": "サーバーがエラーを返しました。",
-      "SITE_CHECK": "このサイトは、利用者が人であるかの確認を求めています。"
+      "SITE_CHECK": "このサイトは、利用者が人であるかの確認を求めています。",
+      "NOT_A_FILE": "このリンクを開くと、ウェブページが表示されました。Maglevのブラウザで開いて、ファイルを探してください。",
+      "AUTH_REQUIRED": "このリンクはログインが必要か、期限切れです。Maglevのブラウザでページを開いて、そこからダウンロードしてください。",
+      "LINK_REFUSED": "サイトがこのリンクを拒否しました。ページから新しいリンクをお試しください。"
     },
     "shareGone": "この共有されたリストは、もうありません。"
   },
@@ -8701,7 +9011,11 @@
     "connection": "SOCKS5プロキシが動いていて、アドレスが正しいか確認してください。",
     "login": "Android WebViewには、ログイン不要のSOCKS5プロキシが必要です。ページは開かれませんでした。",
     "setup": "プロキシのアドレスを確認し、Android System WebViewを更新してください。ページは開かれませんでした。",
-    "settings": "ネットワークの設定"
+    "settings": "ネットワークの設定",
+    "browser": "ブラウザ",
+    "checking": "ブラウザの接続を確認中…",
+    "timedOut": "Androidがまだブラウザの設定を適用しています。続く場合は、ダウンロードが終わってからMaglevを再起動してください。",
+    "retry": "再試行"
   },
   "historyMessages": {
     "todayDate": "今日 · {{date}}",
@@ -8749,5 +9063,348 @@
   },
   "refusedSource": {
     "reason": "確認の後、Maglevを拒否しました"
+  },
+  "addNotice": {
+    "downloadFailed": "ダウンロードを開始できませんでした",
+    "mobileData": "モバイルデータを使用中",
+    "duplicate": {
+      "actionFailed": "既存のダウンロードを確認してください",
+      "replace": "既存のダウンロードを置き換えますか？"
+    }
+  },
+  "allFilesAccess": {
+    "held": "Maglevにはすべてのファイルへのアクセスが必要です",
+    "heldSentence": "Maglevにはすべてのファイルへのアクセスが必要です。",
+    "open": "設定を開く"
+  },
+  "downloadOptionsNotice": {
+    "soundMissing": "音声トラックを確認できませんでした。もう一度タップして確認してください。",
+    "title": "ダウンロードの設定を確認してください"
+  },
+  "downloadOptionsNoticeMessages": {
+    "soundChanged": "音声トラックが{{label}}に変わりました。もう一度タップして確認してください。"
+  },
+  "glossary": {
+    "cam": {
+      "plain": "映画館でカメラを使って撮影されたものです。映像は揺れたり、人の頭で隠れたりすることが多く、音は客席の騒音が混ざった会場のマイクによるものです。",
+      "tradeoff": "多くの場合、ネットに最初に出回るコピーですが、映像と音は粗いです。",
+      "phoneNote": "どの画面でも画質が悪いです。"
+    },
+    "ts": {
+      "plain": "CAMと同じく映画館で撮影されますが、音は映画館のシステムから直接取り込まれています。それでも映像は粗いです。",
+      "tradeoff": "CAMより音はよいものの、映像は粗いままです。",
+      "phoneNote": "どの画面でも画質が悪いです。"
+    },
+    "tc": {
+      "plain": "映画館で使われる映画フィルムから複製されたものです。今ではまれで、コピーの品質はさまざまです。",
+      "tradeoff": "鮮明なこともありますが、まれで品質にばらつきがあります。",
+      "phoneNote": "ストリーミングのコピーより優先して選ぶ価値はありません。"
+    },
+    "scr": {
+      "plain": "批評家や賞の投票者に送られる試写用のコピーで、多くは透かしが入っています。映像は通常、市販のコピーより品質が低いです。",
+      "tradeoff": "早く手に入りますが、映像は通常、品質が低めです。",
+      "phoneNote": "ストリーミングかディスクのコピーを選んでください。"
+    },
+    "hdtv": {
+      "plain": "テレビ放送から録画されたものです。品質はまずまずですが、チャンネルのロゴや広告が映像に入ることがあります。",
+      "tradeoff": "ディスクのコピーより小さいことが多いですが、ロゴや広告が入ります。",
+      "phoneNote": "容量が厳しいときは、スマホでも問題ありません。"
+    },
+    "webdl": {
+      "plain": "ストリーミングサービスから、サービスが送ったままの状態で再エンコードせずに取り込まれたものです。通常は鮮明で、ロゴもありません。",
+      "tradeoff": "中くらいのサイズの、きれいなコピーです。鮮明さは、サービスが送った映像以上にはなりません。",
+      "phoneNote": "スマホにおすすめです。"
+    },
+    "webrip": {
+      "plain": "ストリーミングサービスの再生中に取り込まれ、再エンコードされたものです。送られたままを取り込むWEB-DLより、通常は少し粗くなります。",
+      "tradeoff": "通常はWEB-DLより少し粗く、サイズは小さいことが多いです。",
+      "phoneNote": "スマホでも問題ありません。"
+    },
+    "web": {
+      "plain": "ストリーミングのコピーですが、取り込みか、送られたままのものかは名前からはわかりません。名前に詳しい情報がない限り、WEBRipと同じように扱ってください。",
+      "tradeoff": "元の素材が不明なため、画質は少し低いと考えてください。",
+      "phoneNote": "スマホでも問題ありません。"
+    },
+    "bluray": {
+      "plain": "Blu-rayディスクから再エンコードされたものです。サイズの割に映像はとても良いですが、再エンコードが粗いと、WEB-DLのコピーより見た目が悪くなることがあります。",
+      "tradeoff": "ストリーミングのコピーより鮮明なことが多いですが、通常は大きくなります。",
+      "phoneNote": "容量が収まれば、スマホでも良好です。"
+    },
+    "remux": {
+      "plain": "ディスクの映像と音声を、手を加えずに新しいファイルにコピーしたものです。利用できる中で最高の画質ですが、20 GB以上になることが多いです。",
+      "tradeoff": "最高の画質ですが、スマホには過剰で、とても大きいです。",
+      "phoneNote": "ほとんどのスマホには大きすぎます。"
+    },
+    "dvdrip": {
+      "plain": "DVDからコピーされたもので、標準画質です。映像はHDより粗いですが、ファイルは通常小さいです。",
+      "tradeoff": "小さいですが、HDより目に見えて粗いです。",
+      "phoneNote": "容量がとても厳しい場合は、小さな画面なら問題ありません。"
+    },
+    "hdrip": {
+      "plain": "別のコピー（多くはストリーミングのもの）から再エンコードされたものです。名前は似ていますが、HDRipはHDRという意味ではありません。映像は通常まずまずです。",
+      "tradeoff": "通常は画質がまずまずで、HDRの色はありません。",
+      "phoneNote": "スマホでも問題ありません。"
+    },
+    "480p": {
+      "plain": "標準画質です。ファイルは小さく、映像は柔らかめですが、容量が厳しい場合は小さなスマホの画面で問題ありません。",
+      "tradeoff": "最も小さいファイルですが、720pより明らかに柔らかめです。",
+      "phoneNote": "容量がとても厳しい場合だけ選んでください。"
+    },
+    "576p": {
+      "plain": "標準画質で、480pより少し細かく映ります。ヨーロッパのテレビでよく使われます。",
+      "tradeoff": "480pより少し鮮明ですが、ファイルは大きくなります。",
+      "phoneNote": "小さな画面なら問題ありません。"
+    },
+    "720p": {
+      "plain": "HDで、走査線は720本です。スマホでも十分きれいに見えて、手軽に鮮明な映像を得られます。",
+      "tradeoff": "1080pより約3分の1小さく、大きな画面では細部が少なめです。",
+      "phoneNote": "スマホにおすすめです。"
+    },
+    "1080p": {
+      "plain": "フルHDで、走査線は1080本です。スマホにちょうどよい画質で、鮮明さとファイルサイズのバランスがよいです。",
+      "tradeoff": "大きな画面では720pより鮮明です。スマホでは差は小さく、ファイルは大きくなります。",
+      "phoneNote": "スマホでよく選ばれる画質です。"
+    },
+    "2160p": {
+      "plain": "4K Ultra HDで、1080pの4倍の画素があります。HDRが付いていることが多く、ファイルは大きいです。",
+      "tradeoff": "最も細かく映りますが、ファイルは大きく、違いがわかるスマホは少ないです。",
+      "phoneNote": "細部の違いを表示できるスマホ画面は少ないです。"
+    },
+    "4320p": {
+      "plain": "8K Ultra HDで、4Kの4倍の画素があります。とてもまれで非常に大きく、細部を表示できるスマホ画面はほとんどありません。",
+      "tradeoff": "スマホでは表示できない細部を、非常に大きなファイルサイズで持っています。",
+      "phoneNote": "スマホでは役に立ちません。"
+    },
+    "avc": {
+      "plain": "古くて最も広く対応している映像形式です。すべてのAndroidスマホで再生できます。",
+      "tradeoff": "どこでも再生できますが、同じ画質ならH.265よりファイルが大きくなります。",
+      "phoneNote": "どのスマホでも滑らかに再生できます。"
+    },
+    "hevc": {
+      "plain": "新しい形式です。同じ画質で、H.264よりファイルが約25〜40%小さくなります。",
+      "tradeoff": "同じ画質でファイルは小さくなりますが、古いスマホやテレビでは滑らかに再生できないことがあります。",
+      "phoneNote": "直近数年で作られたほとんどのスマホで滑らかに再生できます。"
+    },
+    "av1": {
+      "plain": "ファイルが小さく、ライセンス料もかからない新しい形式です。新しいスマホは映像用のチップで再生します。古いスマホはメインプロセッサーを使うため、処理が遅く、バッテリーを消費します。",
+      "tradeoff": "ファイルは小さいですが、滑らかに再生できるのは新しいスマホだけです。",
+      "phoneNote": "新しいスマホのチップでだけ滑らかに再生できます。"
+    },
+    "xvid": {
+      "plain": "古い映像形式です。ほぼどこでも再生できますが、新しい形式よりも1MBあたりの画質が低くなります。",
+      "tradeoff": "ほぼどこでも再生できますが、ファイルサイズの割に画質が低めです。",
+      "phoneNote": "新しい形式のほうがよいです。"
+    },
+    "vp9": {
+      "plain": "Googleの映像形式で、YouTubeなどのサイトで使われています。ほとんどのスマホで再生できます。",
+      "tradeoff": "画質の割にサイズは適切ですが、ダウンロードではH.265ほど一般的ではありません。",
+      "phoneNote": "ほとんどのスマホで再生できます。"
+    },
+    "mpeg2": {
+      "plain": "古いディスクや放送テレビで使われる形式で、DVDに使われています。ほとんどのスマホではソフトウェアで再生するため、処理が遅く、バッテリーを消費します。",
+      "tradeoff": "古いディスクによくありますが、画質の割にファイルが大きいです。",
+      "phoneNote": "スマホでは遅いことがよくあります。"
+    },
+    "vc1": {
+      "plain": "古いMicrosoftのディスクやテレビの形式で、一部のディスクや録画にあります。ほとんどのスマホではソフトウェアで再生するため、処理が遅く、バッテリーを消費します。",
+      "tradeoff": "古いディスクでは使えますが、多くのスマホではデコードが遅いです。",
+      "phoneNote": "スマホでは遅いことがよくあります。"
+    },
+    "x264": {
+      "plain": "H.264の無料エンコーダーの名前です。x264と付いたファイルは誰かが再エンコードしたものなので、元のストリームではありません。",
+      "tradeoff": "どこでも再生できますが、再エンコードすると元のストリームに比べて少し細部が失われることがあります。",
+      "phoneNote": "どのスマホでも滑らかに再生できます。"
+    },
+    "x265": {
+      "plain": "H.265の無料エンコーダーの名前です。x265と付いたファイルは誰かが再エンコードしたもので、細部は設定によって変わります。",
+      "tradeoff": "同じ画質ならファイルは小さくなりますが、細部はアップロードした人の設定によります。",
+      "phoneNote": "直近数年で作られたほとんどのスマホで滑らかに再生できます。"
+    },
+    "8bit": {
+      "plain": "各色に8ビットを使う、ほとんどの映像の標準的な色の深さです。ほぼすべてのプレーヤーと画面で扱えます。",
+      "tradeoff": "どこでも対応していますが、滑らかな暗い部分で階調の段差が見えることがあります。",
+      "phoneNote": "どのスマホでも再生できます。"
+    },
+    "10bit": {
+      "plain": "各色の階調が多く、空や影がより滑らかに見えます。",
+      "tradeoff": "映像はより滑らかですが、古いスマホやテレビでは10ビットのH.264をデコードできないことがあります。",
+      "phoneNote": "H.265と組み合わせれば、ほとんどのスマホで問題ありません。"
+    },
+    "hi10p": {
+      "plain": "10ビットでエンコードされたH.264ファイルで、アニメによくあります。多くのスマホの映像チップでは再生できないため、メインプロセッサーで処理します。これは遅く、バッテリーを消費します。",
+      "tradeoff": "色はより滑らかですが、多くのスマホでは再生が遅くなります。",
+      "phoneNote": "スマホでは遅いことがよくあります。8ビットかH.265のコピーを選んでください。"
+    },
+    "hdr": {
+      "plain": "より明るいハイライトと広い色域です。HDRに対応していない画面では、プレーヤーが映像を変換します。通常は問題なく見えます。",
+      "tradeoff": "豊かな映像ですが、通常はファイルが大きくなります。",
+      "phoneNote": "HDRに対応したスマホの画面では、その効果が十分に出ます。"
+    },
+    "hdr10": {
+      "plain": "最も一般的なHDR形式で、映画全体に1組の明るさ設定を使います。Androidでは、ハイダイナミックレンジに対応をうたうスマホはこれに対応する必要があります。",
+      "tradeoff": "最も広く対応しているHDR形式です。",
+      "phoneNote": "HDR対応のスマホで使えます。"
+    },
+    "hdr10plus": {
+      "plain": "シーンごとに明るさ設定が変わるHDR10です。Androidでは任意対応で、対応していない場合、プレーヤーは基本のHDR10に切り替えます。",
+      "tradeoff": "対応する画面ではわずかによい映像になりますが、ほかの画面で損はありません。",
+      "phoneNote": "ほとんどのスマホではHDR10に切り替わります。"
+    },
+    "hlg": {
+      "plain": "放送用のHDR形式で、主にライブのテレビで使われます。Androidでは、HDR10に対応するスマホはこれにも対応する必要があります。",
+      "tradeoff": "主にライブのテレビで使われます。",
+      "phoneNote": "HDR対応のスマホで使えます。"
+    },
+    "sdr": {
+      "plain": "標準のダイナミックレンジで、通常の明るさと色の範囲です。すべての画面とプレーヤーで使えます。",
+      "tradeoff": "最も互換性の高い選択ですが、HDRより鮮やかさは控えめです。",
+      "phoneNote": "どのスマホでも使えます。"
+    },
+    "dv": {
+      "plain": "ドルビーのHDR形式で、いくつかのバージョンがあります。すべてのスマホが対応しているわけではなく、一部のファイルには予備の映像がないため、非対応のプレーヤーでは緑や紫の色が表示されます。",
+      "tradeoff": "対応する画面では豊かな映像ですが、一部のスマホやプレーヤーでは表示できません。",
+      "phoneNote": "Dolby Visionに対応したスマホとプレーヤーが必要です。それ以外では、HDR10のコピーを選んでください。"
+    },
+    "aac": {
+      "plain": "一般的で効率のよい音声形式です。すべてのスマホとプレーヤーで使えます。",
+      "tradeoff": "小さく、どこでも使えますが、ロスレスの音声より細部は少なめです。",
+      "phoneNote": "どのスマホでも使えます。"
+    },
+    "ac3": {
+      "plain": "ドルビーデジタルのサラウンドです。サイズを小さく保つために圧縮されています。VLCとmpvで再生できます。MX Playerでは追加機能が必要です。",
+      "tradeoff": "コンパクトなサラウンドですが、新しい形式より細部は少なめです。",
+      "phoneNote": "VLCとmpvで再生できます。"
+    },
+    "eac3": {
+      "plain": "ドルビーデジタルプラスで、より新しく効率のよいサラウンド形式です。配信サービスはAtmosのためにこれを使うことが多いです。",
+      "tradeoff": "同じサイズなら標準のドルビーデジタルより良いですが、古いプレーヤーでは追加のコーデックパックが必要なことがあります。",
+      "phoneNote": "VLCとmpvで再生できます。"
+    },
+    "dts": {
+      "plain": "多くのディスクで使われるDTSのサラウンドです。サイズを小さく保つために圧縮されています。ほとんどのプレーヤーで扱えますが、一部は追加機能が必要です。",
+      "tradeoff": "ステレオより豊かなサラウンドですが、圧縮されています。",
+      "phoneNote": "VLCとmpvで再生できます。"
+    },
+    "dtshd": {
+      "plain": "DTSサラウンドの高音質版で、ディスクの音声に使われます。非常に大きく、スマホでは通常ダウンミックスされるため、追加データの多くが無駄になります。",
+      "tradeoff": "家庭のシステムでは最も豊かな音ですが、スマホではほとんど無駄になります。",
+      "phoneNote": "通常はダウンミックスされるため、スマホではサイズに見合いません。"
+    },
+    "truehd": {
+      "plain": "ドルビーのロスレスのディスク音声で、多くはAtmosを含みます。非常に大きく、スマホでは通常ダウンミックスされるため、余分なサイズはほとんど無駄になります。",
+      "tradeoff": "ホームシアターでは最高音質ですが、スマホでは大きさが無駄になります。",
+      "phoneNote": "通常はダウンミックスされるため、スマホではサイズに見合いません。"
+    },
+    "flac": {
+      "plain": "ロスレスの音声で、元の音を保ったまま、生の音声より小さなファイルに収めます。ほぼすべてのスマホで再生できます。",
+      "tradeoff": "最高音質ですが、圧縮形式よりファイルが大きくなります。",
+      "phoneNote": "ほぼすべてのスマホで再生できます。"
+    },
+    "opus": {
+      "plain": "小さいサイズでも良い音質を保つ、新しく効率のよい音声形式です。新しいAndroidスマホで再生できます。",
+      "tradeoff": "小さく明瞭ですが、古いプレーヤーでは対応していないことがあります。",
+      "phoneNote": "新しいAndroidスマホで再生できます。"
+    },
+    "mp3": {
+      "plain": "古くから広く対応している音声形式です。普段聴くには十分ですが、少し細部が失われます。",
+      "tradeoff": "どこでも使えますが、新しい形式より1MBあたりの細部は少なめです。",
+      "phoneNote": "どのスマホでも再生できます。"
+    },
+    "atmos": {
+      "plain": "高さ方向を含むサラウンドです。スマホでは通常のステレオとして再生されます。",
+      "tradeoff": "ホームシステムでは全方向の3Dサウンドですが、スマホでは通常の音になります。",
+      "phoneNote": "スマホでは通常のステレオかサラウンドとして再生されます。"
+    },
+    "channels": {
+      "plain": "音声のスピーカーの数です。5.1は主要なスピーカー5つとサブウーファー、2.0はステレオを表します。",
+      "phoneNote": "スマホはサラウンドをステレオにダウンミックスするため、2.0で十分です。"
+    },
+    "multi": {
+      "plain": "ファイルに英語とフランス語など、複数の音声言語が入っています。プレーヤーで好きな言語を選んでください。",
+      "tradeoff": "言語の選択肢は増えますが、通常はファイルが少し大きくなります。"
+    },
+    "hardsub": {
+      "plain": "字幕が映像に直接描画されているため、オフにしたり見た目を変えたりできません。必要なら問題ありませんが、それ以外では字幕ファイルが別になっているコピーのほうがよいです。",
+      "tradeoff": "字幕は常に表示されますが、オフにする選択はできません。"
+    },
+    "proper": {
+      "plain": "別のグループによる新しいリリースで、以前のコピーの不具合を直したものです。通常は2つのうちでよいほうです。"
+    },
+    "repack": {
+      "plain": "同じグループが、最初のバージョンの不具合を直して、コピーを再リリースしたものです。"
+    },
+    "rerip": {
+      "plain": "以前のものを置き換えるために作り直された取り込みで、通常は不具合を直すためのものです。"
+    },
+    "internal": {
+      "plain": "最初に1つのリリースグループ内で共有されたコピーか、重複として扱われないようにタグが付けられたコピーです。警告ではありません。"
+    },
+    "extended": {
+      "plain": "映画の長いカット版で、映画館での公開では省かれたシーンが含まれています。"
+    },
+    "remastered": {
+      "plain": "元のフィルムから修復して、きれいにしたものです。色が古いコピーとは違って見えることがあります。"
+    },
+    "hybrid": {
+      "plain": "複数の素材から作られているため、部分によって別のリリースから来ている場合があります。"
+    },
+    "3d": {
+      "plain": "3Dの画面向けに奥行きを持たせたバージョンです。スマホで役立つことはほとんどありません。"
+    },
+    "service": {
+      "plain": "コピーの元になったストリーミングサービスです。AmazonやNetflixなどです。"
+    },
+    "year": {
+      "plain": "映画やドラマが公開された年です。リメイクや続編を見分けるのに役立ちます。"
+    },
+    "season": {
+      "plain": "テレビドラマのシーズン番号です。名前ではS02のように表示されます。"
+    },
+    "episode": {
+      "plain": "シーズン内のエピソード番号です。名前ではE05のように表示されます。"
+    },
+    "complete": {
+      "plain": "シーズン全体が1つのダウンロードに入っています。1話だけではありません。"
+    },
+    "group": {
+      "plain": "リリースを作ったチームの名前です。コピーの良し悪しは示しません。"
+    },
+    "extension": {
+      "plain": "ファイル名の最後の部分です。たとえば動画ならmkv、プログラムならexeです。"
+    }
+  },
+  "joinedList": {
+    "next": "{{list}}、{{item}}",
+    "orNext": "{{list}}か{{item}}"
+  },
+  "privateMode": {
+    "blocked": "タブを開き直せませんでした",
+    "failed": "タブを切り替えられませんでした",
+    "switching": "タブを切り替え中",
+    "end": "プライベートブラウジングを終了しますか？",
+    "start": "プライベートブラウジングを開始しますか？",
+    "recovery": "後片付けが終わるまで、タブは非表示です。再試行するか、ブラウザが応答しない場合はMaglevを再起動してください。",
+    "waiting": "ブラウザの処理が終わるまで待っています。",
+    "endBody": "すべてのプライベートタブとグループを閉じます。機種によっては、すべてのサイトからログアウトされます。ダウンロードしたファイルは、この端末に残ります。",
+    "startBody": "新しいタブはプライベートになります。通常のタブは、Maglevを再起動するか履歴を消去するまでメモリに残ります。ログイン用のタブは閉じます。機種によっては、サイトのCookieが共有されます。",
+    "retry": "再試行",
+    "transfers": "転送",
+    "endAction": "終了",
+    "startAction": "開始",
+    "cancel": "キャンセル"
+  },
+  "sourceEditErrors": {
+    "save": "リストを保存できませんでした。空き容量を確認して、もう一度お試しください。",
+    "read": "リストを読み込めませんでした。もう一度開いてみてください。",
+    "remove": "リストを削除できませんでした。もう一度お試しください。",
+    "test": "このページをテストできませんでした。アドレスを確認して、もう一度お試しください。",
+    "picker": "ファイル選択画面を開けませんでした。もう一度お試しください。",
+    "web": "保存したウェブ検索元を読み込めませんでした。Maglevは今のところ、これらをスキップします。"
+  },
+  "trackerList": {
+    "sources": "トラッカーの提供元",
+    "retry": "再試行",
+    "edit": "アドレスを編集",
+    "saveFailed": "トラッカーを保存できませんでした。空き容量を確認して、もう一度お試しください。"
   }
 }

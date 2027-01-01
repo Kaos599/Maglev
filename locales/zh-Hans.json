@@ -347,8 +347,18 @@
       "close": "关闭",
       "openElsewhere": "在其他应用中打开",
       "noOtherApp": "此手机上没有其他应用可以接收此链接。",
-      "openElsewhereFailed": "无法打开应用列表。请重试。"
-    }
+      "openElsewhereFailed": "无法打开应用列表。请重试。",
+      "qualityChangedConfirm": "你选择的画质已更改。请再点按一次以确认你的选择。"
+    },
+    "autoParts": {
+      "title": "下载要试试“自动”吗？",
+      "use": "使用“自动”",
+      "keep_other": "仍用 {{count}} 个分段",
+      "body": "“自动”会在下载过程中调整使用的连接数。分段多不一定下载更快。"
+    },
+    "restoreBody": "已选的文件夹和文件会保留。之前正在进行的下载可能会继续。这不会向队列中添加条目。",
+    "duplicateNameBody": "{{name}} · 编辑上方的名称，或保留两者，为新文件编号。",
+    "replaceBody": "{{name}} 会从零开始重新下载，已保存的进度将被丢弃。"
   },
   "addMenu": {
     "title": "添加",
@@ -446,7 +456,8 @@
       "system": {
         "label": "手机语言"
       }
-    }
+    },
+    "reloadNote": "页面会以新语言重新加载，下载会继续。无痕浏览期间，语言会在下次启动 Maglev 时更改。"
   },
   "audio": {
     "qualityLabel": "音质",
@@ -969,7 +980,8 @@
     },
     "mediaMenuTitle": {
       "video": "视频",
-      "image": "图片"
+      "image": "图片",
+      "audio": "音频"
     },
     "mediaMenu": {
       "saveImage": "保存图片",
@@ -986,7 +998,12 @@
       "imageInline": "此图片是网页的一部分，Maglev 无法在此保存。",
       "downloadPageVideo": "下载此视频",
       "videoInline": "此视频是网页的一部分，Maglev 无法在此保存。",
-      "videoNone": "此视频没有 Maglev 可保存的地址。"
+      "videoNone": "此视频没有 Maglev 可保存的地址。",
+      "downloadAudio": "下载音频",
+      "openAudioNewTab": "在新标签页中打开音频",
+      "copyAudioAddress": "复制音频地址",
+      "audioInline": "此音频是网页的一部分，Maglev 无法从这里保存。",
+      "audioNone": "此音频没有 Maglev 可以保存的地址。"
     },
     "foundHint_other": "Maglev 在此网页找到 {{count}} 个文件",
     "reasons": {
@@ -1097,10 +1114,24 @@
         "body": "暂时没有人在分享此内容。",
         "setting": "停止等待分享者"
       }
+    },
+    "toolbar": {
+      "back": "返回",
+      "forward": "前进",
+      "home": "主页",
+      "newTab": "新建标签页",
+      "found": "已找到 {{count}} 个",
+      "privateTabs": "无痕，{{label}}"
+    },
+    "menu": {
+      "tools": "页面工具",
+      "site": "网站控制",
+      "library": "资料库"
     }
   },
   "browserRefusal": {
-    "file": "网站拒绝了此下载。请重新加载网页，然后再次点按文件。"
+    "file": "网站拒绝了此下载。请重新加载网页，然后再次点按文件。",
+    "link": "该网站拒绝了此链接。请从视频页面获取新链接。"
   },
   "browserSavePdf": {
     "next": "打开 Android 打印界面。请在那里选择“另存为 PDF”。",
@@ -1146,7 +1177,8 @@
         "security": "安全",
         "blockList": "拦截列表",
         "listAddresses": "列表地址",
-        "otherApps": "来自其他应用的链接"
+        "otherApps": "来自其他应用的链接",
+        "toolbar": "工具栏"
       },
       "popupLines": {
         "ask": "打开弹出窗口前会显示确认卡片。",
@@ -1187,7 +1219,18 @@
         "deleteLabel": "删除 {{name}}",
         "deleted": "已移除 {{name}}。",
         "deletedFallback": "已移除 {{name}}。现在使用 DuckDuckGo 搜索。",
-        "undo": "撤销"
+        "undo": "撤销",
+        "toolbarPosition": "地址栏位置",
+        "toolbarShortcut": "工具栏快捷方式",
+        "toolbarTop": "顶部",
+        "toolbarBottom": "底部",
+        "shortcuts": {
+          "back": "返回",
+          "forward": "前进",
+          "home": "主页",
+          "newTab": "新建标签页",
+          "found": "已找到"
+        }
       },
       "startPage": {
         "showFrequent": "显示常访问的网站",
@@ -1378,7 +1421,11 @@
       "groupsOnly": "分组以外的标签页会保持打开。",
       "includesGroups": "包括所有标签页分组。",
       "cancel": "取消",
-      "blankTitle": "新标签页"
+      "blankTitle": "新标签页",
+      "groups": "分组",
+      "private": "无痕",
+      "closeSearch": "关闭搜索",
+      "view": "标签页、分组和无痕浏览"
     },
     "closedTab": "已关闭标签页。",
     "closedAll": "已关闭所有标签页。",
@@ -1797,7 +1844,8 @@
         "periodSoFar": "{{period}}同期",
         "same": "与{{period}}相同",
         "more": "比{{period}}多 {{size}}",
-        "less": "比{{period}}少 {{size}}"
+        "less": "比{{period}}少 {{size}}",
+        "year": "{{year}}"
       },
       "days_other": "{{count}} 天",
       "other": "其他",
@@ -1855,7 +1903,12 @@
         "tb1": "1 TB",
         "dl5000": "5,000"
       },
-      "opensDetails": "打开详情"
+      "opensDetails": "打开详情",
+      "cityHelpFor": {
+        "day": "每栋建筑代表一天，越高表示下载越多。列车指示当前查看的是哪一天，沿轨道拖动即可切换。",
+        "week": "每栋建筑代表一周，越高表示下载越多。列车指示当前查看的是哪一周，沿轨道拖动即可切换。",
+        "month": "每栋建筑代表一个月，越高表示下载越多。列车指示当前查看的是哪个月，沿轨道拖动即可切换。"
+      }
     }
   },
   "connectionTest": {
@@ -2320,12 +2373,10 @@
       "sourceReason": "{{name}}：{{reason}}",
       "loading": "正在加载",
       "followFailed": "Maglev 目前无法连接 {{service}}。请检查网络后重试。",
-      "subtitleLanguages": "{{languages}}字幕语言",
       "subtitleSearchFor": "正在搜索 {{name}}",
       "search": "搜索",
       "back": "返回",
       "addOpenSubtitles": "添加 OpenSubtitles",
-      "changeLanguages": "更改语言",
       "keepBothSubtitle": "同时保留会再保存一个文件。{{note}}",
       "openSubtitlesKeyPrompt": "粘贴 OpenSubtitles API 密钥。",
       "openSubtitlesKeyRejected": "OpenSubtitles 不接受此密钥。请在 opensubtitles.com 检查。",
@@ -2356,7 +2407,31 @@
       "openSubtitlesConnected": "已连接",
       "recentCount_other": "最近搜索，{{count}}",
       "retry": "重试",
-      "searchingCount_other": "正在搜索 {{count}} 个来源"
+      "searchingCount_other": "正在搜索 {{count}} 个来源",
+      "webProbeFound_other": "找到 {{count}} 个文件名包含“ubuntu”。",
+      "webProbeEmpty": "已连上页面。没有文件名包含“ubuntu”。",
+      "changeFilters": "更改筛选",
+      "searchAgain": "重新搜索",
+      "sources": "来源",
+      "sourceList": "来源列表",
+      "findList": "查找列表",
+      "allSourceLists": "全部来源",
+      "groupSourcesHint": "请在“来源 → 来源列表”中对来源分组。",
+      "listsReadFailed": "无法读取你的列表。请重新打开“筛选”再试。",
+      "filters": "筛选",
+      "filtersWith": "筛选，{{summary}}",
+      "fileDetails": "{{action}}，{{kind}}，{{size}}，通过 {{via}}",
+      "fileDetailsWithAge": "{{action}}，{{kind}}，{{size}}，上传于 {{age}}，通过 {{via}}",
+      "detailsWithPage": "{{details}}，有来源页面",
+      "apply": "应用",
+      "resultType": "结果类型",
+      "findSource": "查找来源",
+      "subtitleTabsLabel": "字幕语言",
+      "placeholder": "搜索文件和种子",
+      "searchTorrents": "搜索文件和种子",
+      "openSourcePage": "在浏览器中打开页面",
+      "mediaDetails": "{{action}}，{{kind}}，{{size}}，{{seeders}}，{{downloaders}}，通过 {{via}}",
+      "mediaDetailsWithAge": "{{action}}，{{kind}}，{{size}}，{{seeders}}，{{downloaders}}，上传于 {{age}}，通过 {{via}}"
     },
     "feeds": {
       "removeTitle": "移除 {{name}}？",
@@ -2412,7 +2487,106 @@
       "save": "保存",
       "enterWord": "至少输入一个词。",
       "includeHelp": "必须包含每个词。高级用法：用 /pattern/ 输入模式。",
-      "excludeHelp": "任意一个词匹配即可跳过。"
+      "excludeHelp": "任意一个词匹配即可跳过。",
+      "ruleDeleteTitle": "删除规则？",
+      "ruleHelp": "检查订阅源时会添加新条目。订阅源中已有的条目不会被下载。",
+      "invalidInclude": "此模式无效，因此不会匹配任何内容。",
+      "invalidExclude": "此模式无效，因此不会跳过任何内容。"
+    },
+    "choices": {
+      "previousPage": "上一页",
+      "nextPage": "下一页",
+      "page": "第 {{page}} 页，共 {{pages}} 页",
+      "selected": "已选：{{name}}",
+      "noMatches": "没有匹配项"
+    },
+    "sourceLists": {
+      "title": "来源列表",
+      "subtitle": "对来源分组，以便在搜索筛选中使用",
+      "save": "保存",
+      "cancel": "取消",
+      "close": "关闭",
+      "deleteTitle": "删除列表？",
+      "editTitle": "编辑列表",
+      "newList": "新建列表",
+      "note": "只有开启的来源才会返回结果。列表不会更改你的关注。",
+      "deleteList": "删除列表",
+      "name": "列表名称",
+      "nameTaken": "请换一个名称。",
+      "chooseSources": "至少选择一个来源。只会搜索开启的来源。",
+      "removeUnavailable": "移除不可用的来源（{{count}}）",
+      "filterSources": "筛选来源",
+      "offName": "{{name}}（已关闭）",
+      "findList": "查找列表",
+      "editNamed": "编辑 {{name}}"
+    },
+    "webSources": {
+      "showInWebsiteSearch": "在网站搜索中显示 {{name}}，{{host}}",
+      "searchSource": "搜索 {{name}}，{{host}}",
+      "directoryNote": "Maglev 会读取此目录，并在你的手机上匹配文件名。测试会在本地查找“ubuntu”。",
+      "searchNote": "开启后，你的搜索会发送到此网站。测试会发送一次“ubuntu”。",
+      "websiteNote": "只有在“搜索网站”下选择此网站时，它才会收到你的搜索词。",
+      "removeSource": "移除来源",
+      "cancel": "取消",
+      "test": "测试",
+      "remove": "移除",
+      "imported_other": "已导入 {{count}} 个来源。",
+      "title": "网络来源",
+      "subtitle": "添加文件来源或网站快捷方式",
+      "onCount": "已开启 {{count}} 个",
+      "addTitle": "添加网络来源",
+      "reviewTitle": "检查来源",
+      "tryAgain": "重试",
+      "close": "关闭",
+      "checkAddresses": "导入前请检查每个地址。所有来源默认关闭，请只开启你信任的来源。",
+      "directoryPreview": "目录。Maglev 会在你的手机上匹配文件名。",
+      "searchPreview": "文件搜索。开启后，此网站会收到你的搜索词。",
+      "websitePreview": "网站。只有在你选择此网站时，搜索词才会发送到这里。",
+      "importCount_other": "导入 {{count}} 个来源",
+      "sourceType": "来源类型",
+      "kinds": {
+        "directory": "目录",
+        "search": "文件搜索",
+        "website": "网站"
+      },
+      "nameLabel": "名称",
+      "namePlaceholder": "我的资料库",
+      "addressLabel": "地址",
+      "directoryAddressError": "请使用不带搜索参数的公开 HTTPS 页面。",
+      "queryAddressError": "请使用带一个参数的公开 HTTPS 页面，例如 ?q={{token}}。",
+      "directoryHelp": "在你的手机上搜索文件名。",
+      "queryHelp": "在网站需要搜索词的位置使用 {{token}}。",
+      "websiteNewNote": "可从“搜索网站”在浏览器中打开此搜索。新来源默认关闭。",
+      "fileNewNote": "使用包含同一网站直接文件链接的公开页面。不要包含私人链接和密码。新来源默认关闭。",
+      "addSource": "添加来源",
+      "sectionNote": "文件来源在“全部”和“其他”中生效。网站快捷方式显示在“搜索网站”下。“关注”不使用这两类来源。",
+      "importJson": "导入 JSON",
+      "find": "查找网络来源",
+      "redirected": "网站已重定向，请改用最终地址。",
+      "checkSourceAddress": "请检查来源地址后重试。",
+      "notAFileList": "请使用列出文件的网页。",
+      "pageTooLarge": "请尝试较小的页面。此页面超过 1 MB。",
+      "loadFailed": "无法加载页面。请检查地址后重试。",
+      "checkAddress": "请检查网络地址。",
+      "fileUnreadable": "无法读取该文件。请选择保存在手机上的 JSON 文件。",
+      "fileTooLarge": "请选择不超过 32 KB 的 JSON 文件。",
+      "saveFailed": "无法保存网络来源。请重新打开 Maglev 后再试。",
+      "removeBeforeAdding": "添加其他网络来源前，请先移除一个。",
+      "checkNameAndAddress": "请检查名称和网络地址。",
+      "alreadySaved": "此网络来源已保存。",
+      "reopen": "请重新打开“网络来源”后重试。",
+      "chooseSourcesFile": "请选择包含 1 到 12 个网络来源的文件。",
+      "tooMany": "最多可保存 12 个网络来源。请移除一个来源，或选择较短的列表。",
+      "checkSource": "请检查来源 {{number}}。只能使用名称、类型和公开 HTTPS 地址。",
+      "repeatedSource": "来源 {{number}} 在列表中重复，或已经保存过。",
+      "notASourcesFile": "请选择 Maglev 网络来源 JSON 文件。",
+      "wrongVersion": "请选择版本 1 的 Maglev 网络来源文件。",
+      "importFailed": "无法添加这些来源。请重试。"
+    },
+    "websiteSearch": {
+      "button": "搜索网站",
+      "choose": "选择要把“{{query}}”发送到哪里。可在“来源”中添加更多网站。",
+      "searchOn": "在 {{name}} 上搜索"
     }
   },
   "download": {
@@ -2575,7 +2749,8 @@
       "body": "添加规则，以便在特定时间暂停或限制速度。"
     },
     "settingsSourcesNoneOn": {
-      "title": "没有启用的来源"
+      "title": "没有启用的来源",
+      "body": "请从已关闭的来源中选择一个。"
     },
     "statsCargo": {
       "title": "此时间段没有完成的下载",
@@ -2632,6 +2807,18 @@
       "noAnswer": {
         "title": "没有来源回应",
         "body": "请检查网络连接或尝试其他来源。"
+      },
+      "filtered": {
+        "title": "没有符合这些筛选条件的结果",
+        "body": "请尝试其他结果类型、来源或大小。"
+      },
+      "listEmpty": {
+        "title": "此搜索没有来源",
+        "body": "请选择其他列表或类别，或开启此列表中的来源。"
+      },
+      "sourcesChanged": {
+        "title": "搜索来源已更改",
+        "body": "请重新搜索，以使用当前来源。"
       }
     },
     "feeds": {
@@ -2762,6 +2949,14 @@
     "engineStopped": {
       "title": "下载器已停止",
       "noReason": "无法重新启动。"
+    },
+    "settingsSourcesMissing": {
+      "title": "未找到来源",
+      "body": "请尝试其他名称或类别。"
+    },
+    "settingsRiskyMissing": {
+      "title": "未找到有风险的来源",
+      "body": "请尝试其他名称或类别。"
     }
   },
   "emptyMessages": {
@@ -3051,7 +3246,11 @@
     "remove": "移除 {{name}}",
     "credit": "列表由其维护项目提供：easylist.to、uBlock Origin 和 GitHub 上的 StevenBlack。",
     "downloadedNote": "开启的列表会从作者处下载到手机。列表目录来自 uBlock Origin，版本可能已过期一天或更久。",
-    "fallbackName": "你添加的列表"
+    "fallbackName": "你添加的列表",
+    "removeTitle": "移除过滤列表？",
+    "removeAction": "移除",
+    "cancel": "取消",
+    "removeNote": "要再次使用此列表，需要重新添加它的地址。"
   },
   "find": {
     "menuRow": "在网页中查找",
@@ -3266,7 +3465,13 @@
     "startReady": "可以开始了。",
     "scanAgain": "重新扫描",
     "scanAgainLabel": "再次扫描网页以查找更多文件",
-    "undo": "撤销"
+    "undo": "撤销",
+    "buttonMoved": {
+      "left": "“已找到”按钮已移到左侧",
+      "right": "“已找到”按钮已移到右侧",
+      "up": "“已找到”按钮已上移",
+      "down": "“已找到”按钮已下移"
+    }
   },
   "foundTrayMessages": {
     "buttonLabel": {
@@ -3357,7 +3562,8 @@
     },
     "removed": "已移除 {{name}}。",
     "removedMany_other": "已移除 {{count}} 个文件。",
-    "cleared": "已清除 {{n}} 个文件。"
+    "cleared": "已清除 {{n}} 个文件。",
+    "about": "约 {{size}}"
   },
   "highlight": {
     "notNow": "暂不",
@@ -3522,7 +3728,10 @@
       "NETWORK": "无法访问此网站。请检查地址。",
       "HTTP_404": "此网页不存在（404）。",
       "HTTP_STATUS": "服务器返回错误。",
-      "SITE_CHECK": "此网站需要确认你是真人。"
+      "SITE_CHECK": "此网站需要确认你是真人。",
+      "NOT_A_FILE": "此链接打开的是网页。请在 Maglev 的浏览器中打开以查找文件。",
+      "AUTH_REQUIRED": "此链接需要登录或已过期。请在 Maglev 的浏览器中打开其页面再下载。",
+      "LINK_REFUSED": "该网站拒绝了此链接。请从页面获取新链接。"
     },
     "shareGone": "此共享列表已不存在。"
   },
@@ -3864,7 +4073,8 @@
       "duplicate": "已在传输中。",
       "badLink": "此链接不是有效的种子。",
       "failed": "无法添加种子。",
-      "tryAgain": "请稍后重试。"
+      "tryAgain": "请稍后重试。",
+      "localAddress": "已阻止访问本地设备。请使用可信的 IP 地址或 .local 名称。"
     },
     "browser": {
       "popup": "已拦截弹出窗口。",
@@ -4012,7 +4222,8 @@
     "stopConfirmBody": "重新打开 Maglev 前，下载会保持停止状态。",
     "stopConfirmAction": "停止",
     "stopFailed": "无法停止 Maglev。请重试。",
-    "stopRetry": "重试"
+    "stopRetry": "重试",
+    "stopFailureTitle": "无法停止 Maglev"
   },
   "onboarding": {
     "welcome": {
@@ -4035,6 +4246,13 @@
     "mobileData": {
       "title": "使用移动数据下载？",
       "body": "大型下载可能会消耗大量流量。"
+    },
+    "allFiles": {
+      "title": "允许访问所有文件",
+      "body": "Maglev 需要此权限，才能把下载直接保存到你选择的文件夹。它还允许 Maglev 读取、更改和删除该文件夹以外的共享文件。",
+      "open": "打开设置",
+      "stillOff": "访问权限仍未开启。开启后 Maglev 才能继续。",
+      "notOpened": "Android 设置没有打开，请重试。"
     }
   },
   "pageMenu": {
@@ -4111,7 +4329,9 @@
     "undoImport": {
       "added_other": "将移除导入的 {{count}} 个密码。没有文件就无法恢复导入的密码。",
       "replaced_other": "将 {{count}} 个被替换的密码恢复为旧密码。没有文件就无法恢复导入的密码。",
-      "doneKept_other": "已撤销导入。之后更改的 {{count}} 个密码仍保留。"
+      "doneKept_other": "已撤销导入。之后更改的 {{count}} 个密码仍保留。",
+      "addedAndOneReplaced_other": "将移除导入的 {{count}} 个密码，并将 {{replaced}} 个被替换的密码恢复为旧密码。没有文件就无法恢复导入的密码。",
+      "addedAndSomeReplaced_other": "将移除导入的 {{count}} 个密码，并将 {{replaced}} 个被替换的密码恢复为旧密码。没有文件就无法恢复导入的密码。"
     },
     "entry": {
       "usedOn": "已为 {{origin}} 保存。Maglev 在其他地方自动填入前会先询问。显示密码时会关闭截图。",
@@ -4433,7 +4653,9 @@
     "allLabel": "全部",
     "itemsLabel": "照片和视频",
     "itemNamesHint": "每张照片和视频会按编号在帖子中的位置保存。",
-    "pickOneItem": "至少选择一张照片或视频。"
+    "pickOneItem": "至少选择一张照片或视频。",
+    "loadingPhoto": "正在加载照片…",
+    "loadFailed": "无法加载此照片。请关闭后再点按重试。"
   },
   "photoMessages": {
     "row": "照片 {{position}}",
@@ -4582,7 +4804,11 @@
     "connection": "请确认 SOCKS5 代理正在运行，且地址正确。",
     "login": "Android WebView 需要无需登录的 SOCKS5 代理。未打开任何页面。",
     "setup": "请检查代理地址并更新 Android System WebView。未打开任何页面。",
-    "settings": "网络设置"
+    "settings": "网络设置",
+    "browser": "浏览器",
+    "checking": "正在检查浏览器连接…",
+    "timedOut": "Android 仍在应用你的浏览器设置。如果持续如此，请在下载完成后重新启动 Maglev。",
+    "retry": "重试"
   },
   "queue": {
     "addToQueue": "加入队列",
@@ -4715,7 +4941,8 @@
         "LAN_ADDRESS": "此地址位于你的本地网络",
         "SITE_FAILED": "无法读取此视频"
       }
-    }
+    },
+    "downloadAnyway": "仍要添加"
   },
   "quickShareMessages": {
     "sendingTo": "正在发送到 {{service}}",
@@ -5019,7 +5246,8 @@
     "locked": "关闭 · 已锁定。你已连续两次选择“暂不”，提醒已永久停止。",
     "blocked": "Android 已拦截这些提醒。",
     "unavailable": "无法检查提醒。请重试。",
-    "failed": "无法保存你的选择。请重试。"
+    "failed": "无法保存你的选择。请重试。",
+    "problemTitle": "检查提醒设置"
   },
   "results": {
     "categories": {
@@ -5109,7 +5337,9 @@
       "people": "人数",
       "added": "已添加",
       "unknown": "未知",
-      "addedAgo": "{{age}} 前"
+      "addedAgo": "{{age}} 前",
+      "type": "类型",
+      "torrent": "种子"
     },
     "feeds": {
       "minutesAgo": "{{minutes}} 分钟前",
@@ -5122,7 +5352,9 @@
       "response": "订阅源服务器返回了 {{status}}。",
       "tooLarge": "订阅源太大，无法读取。",
       "timeout": "订阅源响应超时。",
-      "unreachable": "无法连接订阅源。请检查网络连接。"
+      "unreachable": "无法连接订阅源。请检查网络连接。",
+      "statusLocalFeed": "{{name}} 指向你的本地网络。如果你信任该设备，请在订阅源链接中使用它的 IP 地址或 .local 名称。",
+      "statusLocalTorrent": "某个订阅源链接指向了你的本地网络。对于可信设备，请使用其 IP 地址或 .local 名称单独添加种子。"
     },
     "subtitles": {
       "sourceFailures_other": "{{count}} 个来源未响应",
@@ -5259,6 +5491,17 @@
         "day": "每天",
         "hours": "每 {{hours}} 小时"
       }
+    },
+    "kinds": {
+      "all": "全部",
+      "file": "文件",
+      "torrent": "种子",
+      "video": "视频",
+      "page": "有页面"
+    },
+    "fileType": {
+      "file": "文件",
+      "book": "EPUB · 图书编号 {{number}}"
     }
   },
   "saveToCard": {
@@ -5286,7 +5529,8 @@
     "missingBody": "此文件夹已被移动或删除，或你已失去访问权限。",
     "neverWorkedBody": "请选择其他文件夹。",
     "pickAgain": "重新选择",
-    "groupLabel": "选择保存位置"
+    "groupLabel": "选择保存位置",
+    "noteDefaultStaged": "Maglev 会先在手机上下载完整文件，再复制到这里，因此手机需要有足够空间。"
   },
   "saveToCardMessages": {
     "newFolderHint": "在 {{root}} 中创建",
@@ -5413,7 +5657,17 @@
       "downloadsMissing": "已不可用的下载：{{count}}。",
       "queuesMissing": "已不可用的队列：{{count}}。",
       "queuesNotStarted": "无法启动的队列：{{count}}。",
-      "tryAgain": "重试"
+      "tryAgain": "重试",
+      "safeguardHint": "Maglev 会在原始文件夹中保留第一个经过验证的备份作为安全副本。之后的备份只会替换最新的每小时副本。",
+      "safeguardSaved": "安全副本已于 {{when}} 保存。请使用“从备份恢复”并选择 {{file}}。",
+      "safeguardSavedIn": "安全副本已于 {{when}} 保存。请使用“从备份恢复”，并在 {{folder}} 中选择 {{file}}。",
+      "safeguardSavedOriginal": "安全副本已于 {{when}} 保存。请使用“从备份恢复”并选择原始备份。",
+      "safeguardSavedOriginalIn": "安全副本已于 {{when}} 保存。请使用“从备份恢复”，并在 {{folder}} 中选择原始备份。",
+      "partialFileNamed": "文件夹中可能残留了一个不完整的文件（{{name}}），其中的数据可以读取。如果不想保留，请将其移除。",
+      "partialFileUnnamed": "文件夹中可能残留了一个不完整的文件，其中的数据可以读取。如果不想保留，请将其移除。",
+      "restoreRecovery": "部分数据可能已经恢复。请先检查，再重试。",
+      "hourlyBackupHint": "Android 可能会延迟备份，直到你联网。只有当前安装的这个应用能打开这些加密副本。卸载或清除应用数据前请先恢复。若要迁移到其他设备，请手动导出。",
+      "retainedFileHint": "Maglev 已跳过清理。请检查备份文件夹中是否有多余文件。请保留你最近一次可用的副本。自动备份仍会继续。"
     },
     "browserBlockedPopupsSite": {
       "copyLinkHint": "复制此链接"
@@ -5441,7 +5695,8 @@
       "updatedAt": "更新于 {{date}}",
       "noListImportedYet": "尚未导入列表",
       "refreshFailed": "无法更新。仍在使用之前的列表。",
-      "importFailed": "无法导入列表。请检查地址后重试。"
+      "importFailed": "无法导入列表。请检查地址后重试。",
+      "refreshScheduleFailed": "列表已保存。请检查后台权限，以便安排更新。"
     },
     "downloads": {
       "addingAndFinishing": "添加和完成",
@@ -5452,7 +5707,8 @@
       "closeWhenDone": "完成后关闭",
       "closeWhenDoneHint": "最后一个下载完成后退出 Maglev。",
       "resumeAfterRestart": "重启后继续",
-      "resumeAfterRestartHint": "手机重启或 Maglev 更新后继续下载。"
+      "resumeAfterRestartHint": "手机重启或 Maglev 更新后继续下载。",
+      "torrents": "种子"
     },
     "feeds": {
       "autoDownload": "自动下载",
@@ -5678,7 +5934,23 @@
       "connectIndexerCaption": "搜索服务器支持的任何跟踪器，包括私有跟踪器",
       "thirdPartyNotice": "Maglev 不托管或索引任何内容。来源是第三方网站；下载内容由你负责。",
       "adultSourcesVisible": "成人来源列在“关闭”下方",
-      "adultSourcesHidden": "开启后显示"
+      "adultSourcesHidden": "开启后显示",
+      "showSourcesForCategory": "显示 {{category}} 的来源",
+      "showingSourcesFor": "正在显示 {{category}} 的来源",
+      "manageSources": "管理来源",
+      "hide": "隐藏",
+      "hideSettingsHint": "隐藏来源设置",
+      "manageHint": "添加网络来源、连接服务器、编辑列表或更改搜索选项",
+      "webSources": "网络来源",
+      "sourceLists": "来源列表",
+      "searchOptions": "搜索选项",
+      "hideOptions": "隐藏选项",
+      "optionsSummary": "成人来源、警告和搜索行为",
+      "findSource": "查找来源",
+      "clearSearch": "清除来源搜索",
+      "sourceGroups": "来源分组",
+      "riskySources": "有风险",
+      "clearPasses": "清除记录"
     },
     "speed": {
       "limitError": "请输入 0.1 到 1000 之间的数字。",
@@ -5817,7 +6089,8 @@
       "editTitle": "编辑规则",
       "startTime": "开始时间",
       "endTime": "结束时间",
-      "timeAccessibility": "{{label}}时间 {{time}}"
+      "timeAccessibility": "{{label}}时间 {{time}}",
+      "deleteTitle": "删除规则？"
     },
     "timePicker": {
       "set": "设为 {{time}}",
@@ -5857,7 +6130,8 @@
       "addressError": "地址必须以 http:// 或 https:// 开头",
       "key": "API 密钥",
       "keyPlaceholder": "从服务器粘贴",
-      "caption": "Jackett 或 Prowlarr，可在你的网络中运行或托管。"
+      "caption": "Jackett 或 Prowlarr，可在你的网络中运行或托管。",
+      "title": "连接搜索服务器"
     },
     "densityPreview": {
       "progress": "下载进度",
@@ -5886,7 +6160,8 @@
     },
     "parts": {
       "fileParts": "每个下载的分段数",
-      "videoParts": "同时下载的视频串流分段数"
+      "videoParts": "同时下载的视频串流分段数",
+      "auto": "自动"
     },
     "queue": {
       "limitsWhileStopped": "仅适用于在各自选项中设为持续分享的种子。",
@@ -5939,7 +6214,8 @@
       "reader": "视频解析器",
       "checkReaderAccessibility": "立即检查：视频解析器",
       "daily": "每天一次。",
-      "dailyOnWifi": "每天在 Wi-Fi 下更新一次。"
+      "dailyOnWifi": "每天在 Wi-Fi 下更新一次。",
+      "autoUpdateAccessibility": "自动更新"
     },
     "passwords": {
       "clearIncomplete": "密码已移除，但清理尚未完成。请检查已保存的密码并重试。",
@@ -6255,7 +6531,15 @@
       "stats-share-card": "分享卡片 | 年度卡片 | 年度回顾 | 年度总结 | 分享统计 | 分享图片 | 票券 | 回顾",
       "stats-keep": "关闭统计 | 停止统计 | 禁用统计 | 统计关闭 | 开启统计 | 记录 | 跟踪 | 隐私 | 历史记录",
       "settings-stop-maglev": "停止 | 关闭 | 关机 | 退出 | 离开 | 关闭窗口 | 强制结束 | 关闭应用 | 停止应用 | 停止应用 | 强制停止 | 结束 | 全部停止 | 停止下载 | 停止后台运行",
-      "video-sites-page": "YouTube | Instagram | TikTok | SoundCloud | Bandcamp | Mixcloud | Audiomack | 下载视频 | 视频下载器 | 视频链接"
+      "video-sites-page": "YouTube | Instagram | TikTok | SoundCloud | Bandcamp | Mixcloud | Audiomack | 下载视频 | 视频下载器 | 视频链接",
+      "browser-toolbar-position": "工具栏 | 顶部 | 底部",
+      "browser-toolbar-shortcut": "固定 | 返回 | 前进 | 主页 | 新建标签页 | 已找到",
+      "search-manage": "管理搜索来源 | 添加来源 | 来源设置",
+      "search-lists": "来源分组 | 搜索筛选 | 编辑列表 | 新建列表",
+      "search-web": "文件目录 | 直接下载 | DDL | 搜索网址 | 网站 | 导入 JSON | 导入来源",
+      "search-options": "搜索偏好 | 来源警告 | 搜索行为",
+      "video-sites-playlist-first": "播放列表优先登录 | 播放列表登录 | 播放列表账号 | 公开播放列表",
+      "downloads-parts": "分段 | 线程 | 拆分 | 片段 | 连接数 | 更快 | 速度 | 链接 | 自动 | 自动化 | 自适应 | 32"
     },
     "lead": {
       "debrid-premiumize": "Premiumize 粘贴 API 密钥 | Premiumize API 密钥",
@@ -6385,7 +6669,13 @@
       "SIGN_IN_UNAVAILABLE": "无法使用你的账号"
     },
     "openInBrowser": "浏览器",
-    "notInCookiesFile": "Cookie 文件中没有此网站的登录信息"
+    "notInCookiesFile": "Cookie 文件中没有此网站的登录信息",
+    "playlistFirst": "播放列表优先登录",
+    "playlistFirstHint": "即使播放列表是公开的，也使用你在此网站上的账号获取播放列表及其视频。关闭后，仅在需要时登录。",
+    "removeFileTitle": "移除已保存的 Cookie？",
+    "removeFileBody": "Maglev 将不再使用这些 Cookie。原始文件会保留在你的设备上。",
+    "removeFileError": "无法移除已保存的 Cookie，请重试。",
+    "pageIntro": "默认情况下，Maglev 只会在需要时登录。点按某个网站，可更改其播放列表的登录方式。每次登录所用的副本在使用后都会删除。"
   },
   "signInMessages": {
     "needsBody": "{{site}} 仅向已登录用户显示此视频。",
@@ -6512,7 +6802,11 @@
   "sourceCheck": {
     "tap": "点按 ? 打开一次网站",
     "asking": "正在询问来源…",
-    "noAnswer": "已通过，但来源没有响应。点按 ? 重试。"
+    "noAnswer": "已通过，但来源没有响应。点按 ? 重试。",
+    "clearTitle": "清除网站验证记录？",
+    "clearNote": "Maglev 会尝试同时移除网站 Cookie。你可能需要重新登录。",
+    "cleared": "已清除本次会话的验证记录。",
+    "remaining": "已清除本次会话的验证记录。部分网站 Cookie 可能仍然保留。"
   },
   "sourceCheckMessages": {
     "answered": "{{source}}已响应",
@@ -6790,6 +7084,16 @@
     "failedRead": {
       "title": "无法读取统计数据",
       "body": "请稍后重试。"
+    },
+    "prev": {
+      "week": "上一周",
+      "month": "上个月",
+      "year": "上一年"
+    },
+    "next": {
+      "week": "下一周",
+      "month": "下个月",
+      "year": "下一年"
     }
   },
   "statsMessages": {
@@ -6845,7 +7149,8 @@
       "histRead_other": "{{k}} MB/s · {{count}} 个下载"
     },
     "blocker": {
-      "since": "统计起始于 {{d}}"
+      "since": "统计起始于 {{d}}",
+      "about": "约 {{value}}"
     },
     "streak": {
       "longest": "最长：{{n}}，{{span}}",
@@ -6900,7 +7205,14 @@
     "reading": "正在读取视频流",
     "quality": "画质",
     "audio": "音频",
-    "name": "名称"
+    "name": "名称",
+    "preview": "预览串流",
+    "playLive": "播放直播",
+    "liveNote": "此串流正在直播。你可以在这里观看，但无法将其保存为视频。",
+    "liveFailed": "无法打开直播。请重试或在网站上观看。",
+    "liveData": "播放直播时会使用移动数据，直到你离开播放器。",
+    "previewData": "预览会使用移动数据，即使下载正在等待 Wi-Fi。",
+    "previewFailed": "无法打开预览。请重试或开始下载。"
   },
   "subtitleSettings": {
     "languages": {
@@ -8096,7 +8408,8 @@
       "shareSelected": "分享所选文件",
       "cancel": "取消",
       "files": "{{count}} 个文件",
-      "filePriority": "文件优先级"
+      "filePriority": "文件优先级",
+      "filesRemoveShort": "移除"
     },
     "debridPage": {
       "title": "传输",
@@ -8308,7 +8621,8 @@
     "admission": {
       "unnamed": "未命名下载",
       "episodes_other": "{{title}} · {{count}} 集"
-    }
+    },
+    "pickedFolder": "你选择的文件夹"
   },
   "transfersMenu": {
     "title": "更多",
@@ -8749,5 +9063,348 @@
     "freeSpace": "释放空间",
     "update": "更新",
     "openHint": "打开详情。"
+  },
+  "addNotice": {
+    "downloadFailed": "无法开始下载",
+    "mobileData": "正在使用移动数据",
+    "duplicate": {
+      "actionFailed": "检查已有的下载",
+      "replace": "要替换已有的下载吗？"
+    }
+  },
+  "allFilesAccess": {
+    "held": "Maglev 需要访问所有文件",
+    "heldSentence": "Maglev 需要访问所有文件。",
+    "open": "打开设置"
+  },
+  "downloadOptionsNotice": {
+    "soundMissing": "无法确认音轨。请再点按一次以确认你的选择。",
+    "title": "检查下载选项"
+  },
+  "downloadOptionsNoticeMessages": {
+    "soundChanged": "音轨已更改为 {{label}}。请再点按一次以确认你的选择。"
+  },
+  "glossary": {
+    "cam": {
+      "plain": "有人在影院里用摄像机拍摄。画面常常晃动或被人头挡住，声音来自现场麦克风，带有观众噪音。",
+      "tradeoff": "通常是最早上线的版本，但画面和声音都较差。",
+      "phoneNote": "在任何屏幕上都很差。"
+    },
+    "ts": {
+      "plain": "和 CAM 一样在影院拍摄，但声音直接取自影院系统。画面仍然较差。",
+      "tradeoff": "声音比 CAM 好，但画面仍然较差。",
+      "phoneNote": "在任何屏幕上都很差。"
+    },
+    "tc": {
+      "plain": "从影院使用的胶片拷贝复制而来。现在很少见，画质参差不齐。",
+      "tradeoff": "画面可能清晰，但很少见，而且画质不稳定。",
+      "phoneNote": "有流媒体版本时，没必要选它。"
+    },
+    "scr": {
+      "plain": "发给影评人和奖项评委的试看拷贝，通常带水印。画质一般低于零售版。",
+      "tradeoff": "抢先观看，但画质通常较低。",
+      "phoneNote": "建议选流媒体或光盘版本。"
+    },
+    "hdtv": {
+      "plain": "从电视广播录制。画质尚可，但画面中可能出现台标和广告。",
+      "tradeoff": "通常比光盘版小，但带有台标和广告。",
+      "phoneNote": "存储空间紧张时，在手机上看没问题。"
+    },
+    "webdl": {
+      "plain": "按流媒体服务发出的原样获取，没有重新编码。通常很干净，没有台标。",
+      "tradeoff": "画面干净，体积适中。清晰度取决于服务发出的流。",
+      "phoneNote": "手机上的好选择。"
+    },
+    "webrip": {
+      "plain": "播放时从流媒体服务录制，然后重新编码。清晰度通常略低于按原样获取的 WEB-DL。",
+      "tradeoff": "清晰度通常略低于 WEB-DL，体积往往更小。",
+      "phoneNote": "在手机上看没问题。"
+    },
+    "web": {
+      "plain": "流媒体版本，但名称没有说明是录制的还是原样获取的。没有更多信息时，可当作 WEBRip 看待。",
+      "tradeoff": "来源不明，所以画质可能稍低。",
+      "phoneNote": "在手机上看没问题。"
+    },
+    "bluray": {
+      "plain": "从蓝光光盘重新编码。对于它的体积来说画面很好，但重新编码得差时，可能比 WEB-DL 还差。",
+      "tradeoff": "通常比流媒体版本更清晰，但体积通常更大。",
+      "phoneNote": "如果文件大小合适，在手机上效果很好。"
+    },
+    "remux": {
+      "plain": "把光盘的视频和音频原封不动复制到新文件中。画质最高，但通常有 20 GB 或更大。",
+      "tradeoff": "画质最高，但对手机来说太大了，而且非常占空间。",
+      "phoneNote": "对大多数手机来说太大了。"
+    },
+    "dvdrip": {
+      "plain": "从 DVD 复制，属于标清。画面不如高清清晰，但文件通常较小。",
+      "tradeoff": "体积小，但清晰度明显低于高清。",
+      "phoneNote": "存储空间非常紧张时，在小屏幕上看没问题。"
+    },
+    "hdrip": {
+      "plain": "从另一个版本重新编码，通常是流媒体版本。虽然名字里有 HDR，但 HDRip 并不代表 HDR。画面通常一般。",
+      "tradeoff": "画质通常一般，没有 HDR 色彩。",
+      "phoneNote": "在手机上看没问题。"
+    },
+    "480p": {
+      "plain": "标清。文件小，画面偏软，但存储空间紧张时，在小手机屏幕上看没问题。",
+      "tradeoff": "文件最小，但清晰度明显低于 720p。",
+      "phoneNote": "只有存储空间非常紧张时才选。"
+    },
+    "576p": {
+      "plain": "标清，比 480p 多一些细节。欧洲电视中很常见。",
+      "tradeoff": "比 480p 稍清晰，但文件更大。",
+      "phoneNote": "在小屏幕上看没问题。"
+    },
+    "720p": {
+      "plain": "高清，有 720 行画面。以较低成本获得清晰画面，在手机上看依然不错。",
+      "tradeoff": "比 1080p 大约小三分之一，在大屏幕上细节较少。",
+      "phoneNote": "手机上的好选择。"
+    },
+    "1080p": {
+      "plain": "全高清，有 1080 行画面。这通常是手机上的最佳平衡点：清晰，文件大小也合理。",
+      "tradeoff": "在大屏幕上比 720p 清晰。在手机上提升较小，而文件更大。",
+      "phoneNote": "手机上常用的选择。"
+    },
+    "2160p": {
+      "plain": "4K 超高清，像素是 1080p 的四倍。通常带有 HDR，文件很大。",
+      "tradeoff": "细节最多，但文件很大，而且很少有手机能看出差别。",
+      "phoneNote": "很少有手机屏幕能显示额外的细节。"
+    },
+    "4320p": {
+      "plain": "8K 超高清，像素是 4K 的四倍。非常少见，体积也非常大，几乎没有手机屏幕能显示这些细节。",
+      "tradeoff": "手机无法显示的额外细节，文件却非常大。",
+      "phoneNote": "在手机上没有用。"
+    },
+    "avc": {
+      "plain": "较老且支持最广的视频格式。所有 Android 手机都能播放。",
+      "tradeoff": "到处都能播放，但同样画质下文件比 H.265 大。",
+      "phoneNote": "在任何手机上都能流畅播放。"
+    },
+    "hevc": {
+      "plain": "较新的格式。相同画质下，文件比 H.264 小约 25% 到 40%。",
+      "tradeoff": "同样画面下文件更小，但一些较旧的手机和电视无法流畅播放。",
+      "phoneNote": "在过去几年生产的大多数手机上都能流畅播放。"
+    },
+    "av1": {
+      "plain": "较新的格式，文件小，而且没有授权费。较新的手机用视频芯片播放。较旧的手机使用主处理器，速度较慢，也更耗电。",
+      "tradeoff": "文件小，但只有较新的手机才能流畅播放。",
+      "phoneNote": "只有较新的手机芯片才能流畅播放。"
+    },
+    "xvid": {
+      "plain": "一种老的视频格式。几乎到处都能播放，但每兆字节的画面质量不如新格式。",
+      "tradeoff": "几乎到处都能播放，但相对文件大小来说画质较差。",
+      "phoneNote": "建议选择较新的格式。"
+    },
+    "vp9": {
+      "plain": "谷歌开发的视频格式，YouTube 和其他一些网站使用。大多数手机都能播放。",
+      "tradeoff": "同等画质下体积不错，但下载内容中比 H.265 少见。",
+      "phoneNote": "大多数手机都能播放。"
+    },
+    "mpeg2": {
+      "plain": "一种老的光盘和电视格式，用于 DVD 和广播电视。大多数手机通过软件解码，速度较慢，也更耗电。",
+      "tradeoff": "老光盘上常见，但对于它的画质来说文件较大。",
+      "phoneNote": "在手机上通常较慢。"
+    },
+    "vc1": {
+      "plain": "一种老的微软光盘和电视格式，见于部分光盘和录像。大多数手机通过软件解码，速度较慢，也更耗电。",
+      "tradeoff": "老光盘上可以用，但许多手机解码较慢。",
+      "phoneNote": "在手机上通常较慢。"
+    },
+    "x264": {
+      "plain": "H.264 免费编码器的名称。标有 x264 的文件由别人重新编码过，所以不是原始流。",
+      "tradeoff": "到处都能播放，但与原始流相比，重新编码可能损失一些细节。",
+      "phoneNote": "在任何手机上都能流畅播放。"
+    },
+    "x265": {
+      "plain": "H.265 免费编码器的名称。标有 x265 的文件由别人重新编码过，所以细节取决于他们的设置。",
+      "tradeoff": "同样画面下文件更小，但细节取决于上传者使用的设置。",
+      "phoneNote": "在过去几年生产的大多数手机上都能流畅播放。"
+    },
+    "8bit": {
+      "plain": "每种颜色使用 8 位，这是大多数视频的标准位深。几乎所有播放器和屏幕都支持。",
+      "tradeoff": "通用，但在平滑的暗部可能出现色带。",
+      "phoneNote": "在任何手机上都能播放。"
+    },
+    "10bit": {
+      "plain": "每种颜色有更多层次，所以天空和阴影看起来更平滑。",
+      "tradeoff": "画面更平滑，但较旧的手机和电视可能无法解码 10 位 H.264。",
+      "phoneNote": "在大多数手机上都没问题，尤其是配合 H.265 时。"
+    },
+    "hi10p": {
+      "plain": "以 10 位编码的 H.264 文件，动画中常见。许多手机的视频芯片无法播放，所以由主处理器来处理，速度较慢，也更耗电。",
+      "tradeoff": "颜色更平滑，但许多手机播放会很慢。",
+      "phoneNote": "在手机上常常较慢。建议选择 8 位或 H.265 版本。"
+    },
+    "hdr": {
+      "plain": "高光更亮，色域更宽。在不支持 HDR 的屏幕上，播放器会转换画面，通常看起来没问题。",
+      "tradeoff": "画面更丰富，通常文件更大。",
+      "phoneNote": "支持 HDR 的手机屏幕会完整显示。"
+    },
+    "hdr10": {
+      "plain": "最常见的 HDR 格式，整部影片使用一组亮度设置。Android 要求宣称支持高动态范围的手机都要支持它。",
+      "tradeoff": "支持最广的 HDR 格式。",
+      "phoneNote": "在支持 HDR 的手机上可用。"
+    },
+    "hdr10plus": {
+      "plain": "HDR10 的增强版，亮度设置会随场景变化。在 Android 上是可选的，不支持时播放器会退回基础 HDR10。",
+      "tradeoff": "在支持的屏幕上画面略好，其他情况下没有损失。",
+      "phoneNote": "在大多数手机上会退回 HDR10。"
+    },
+    "hlg": {
+      "plain": "一种广播用 HDR 格式，主要用于直播电视。Android 要求支持 HDR10 的手机也要支持这种格式。",
+      "tradeoff": "主要用于直播电视。",
+      "phoneNote": "支持 HDR 的手机可用。"
+    },
+    "sdr": {
+      "plain": "标准动态范围，即普通的亮度和色彩范围。所有屏幕和播放器都支持。",
+      "tradeoff": "兼容性最好，但画面不如 HDR 鲜艳。",
+      "phoneNote": "所有手机都能播放。"
+    },
+    "dv": {
+      "plain": "杜比自家的 HDR 格式，有多个版本。并非所有手机都支持，而且部分文件没有备用画面，所以不支持的播放器会显示绿色或紫色。",
+      "tradeoff": "在支持的屏幕上画面丰富，但部分手机和播放器无法显示。",
+      "phoneNote": "需要支持杜比视界的手机和播放器，否则请选择带 HDR10 的版本。"
+    },
+    "aac": {
+      "plain": "常见且高效的音频格式。所有手机和播放器都支持。",
+      "tradeoff": "体积小且通用，但细节比无损音频少。",
+      "phoneNote": "所有手机都支持。"
+    },
+    "ac3": {
+      "plain": "杜比数字环绕声。经过压缩，体积较小。VLC 和 mpv 可以播放；MX Player 需要附加组件。",
+      "tradeoff": "体积紧凑的环绕声，细节比新格式少。",
+      "phoneNote": "可在 VLC 和 mpv 中播放。"
+    },
+    "eac3": {
+      "plain": "杜比数字增强版，是更新、更高效的环绕声格式。流媒体服务常用它来提供 Atmos。",
+      "tradeoff": "同样大小下比标准杜比数字好，但一些较旧的播放器需要额外的编解码包。",
+      "phoneNote": "可在 VLC 和 mpv 中播放。"
+    },
+    "dts": {
+      "plain": "DTS 环绕声，许多光盘使用。经过压缩，体积较小。大多数播放器都能处理，但有些需要附加组件。",
+      "tradeoff": "比立体声环绕感更强，但经过压缩。",
+      "phoneNote": "可在 VLC 和 mpv 中播放。"
+    },
+    "dtshd": {
+      "plain": "高品质光盘音频，是 DTS 环绕声的一个版本。体积非常大，而手机通常会将其缩混为较少声道，所以很多额外数据被浪费了。",
+      "tradeoff": "家庭影院上最丰富的声音，但在手机上大多被浪费。",
+      "phoneNote": "通常会被缩混，所以在手机上不值得占这么大空间。"
+    },
+    "truehd": {
+      "plain": "杜比的无损光盘音频，常带有 Atmos。体积非常大，而手机通常会将其缩混为较少声道，所以额外的体积大多被浪费。",
+      "tradeoff": "家庭影院上是完整品质，但在手机上体积被浪费。",
+      "phoneNote": "手机上通常会被缩混，所以不值得占这么大空间。"
+    },
+    "flac": {
+      "plain": "无损音频，在比原始音频更小的文件中保留完整的原始声音。几乎所有手机都能播放。",
+      "tradeoff": "品质完整，但文件比压缩格式大。",
+      "phoneNote": "几乎所有手机都能播放。"
+    },
+    "opus": {
+      "plain": "一种现代、高效的音频格式，在小体积下也能保持良好音质。可在较新的 Android 手机上播放。",
+      "tradeoff": "体积小且清晰，但一些较旧的播放器不认识它。",
+      "phoneNote": "可在较新的 Android 手机上播放。"
+    },
+    "mp3": {
+      "plain": "一种老的、支持广泛的音频格式。大多数聆听场景都够用，但会损失一些细节。",
+      "tradeoff": "通用，但每兆字节的细节比新格式少。",
+      "phoneNote": "在任何手机上都能播放。"
+    },
+    "atmos": {
+      "plain": "带高度的环绕声。在手机上会作为普通立体声播放。",
+      "tradeoff": "家庭影院上是完整的 3D 声音，但在手机上只是普通声音。",
+      "phoneNote": "在手机上作为普通立体声或环绕声播放。"
+    },
+    "channels": {
+      "plain": "声音有几个扬声器声道，例如 5.1 表示五个主扬声器加一个低音炮，2.0 表示立体声。",
+      "phoneNote": "手机会把环绕声混为立体声，所以 2.0 就够了。"
+    },
+    "multi": {
+      "plain": "文件包含多种音频语言，例如英语和法语。请在播放器中选择你想要的语言。",
+      "tradeoff": "语言选择更多，通常文件略大。"
+    },
+    "hardsub": {
+      "plain": "字幕被直接画进画面中，因此无法关闭或更改样式。如果你需要字幕，可以选择它；否则，带独立字幕文件的版本更好。",
+      "tradeoff": "字幕始终显示，但你无法关闭它。"
+    },
+    "proper": {
+      "plain": "另一个组发布的新版本，修复了早先版本的问题。通常是两者中更好的一个。"
+    },
+    "repack": {
+      "plain": "同一个组重新发布的版本，修复了其第一版的问题。"
+    },
+    "rerip": {
+      "plain": "为替换早先的版本而重新录制，通常是为了修复问题。"
+    },
+    "internal": {
+      "plain": "先在一个发布组内部分享的版本，或打了标记以免被当作重复项。这不是警告。"
+    },
+    "extended": {
+      "plain": "电影的加长版，包含影院版本删掉的场景。"
+    },
+    "remastered": {
+      "plain": "从原始影片修复而来。颜色可能与旧版本不同。"
+    },
+    "hybrid": {
+      "plain": "由多个来源组合而成，因此部分内容可能来自不同的发布版本。"
+    },
+    "3d": {
+      "plain": "为 3D 屏幕准备的带深度版本。在手机上很少有用。"
+    },
+    "service": {
+      "plain": "获取此版本所用的流媒体服务，例如 Amazon 或 Netflix。"
+    },
+    "year": {
+      "plain": "电影或节目的发行年份。有助于区分翻拍和续集。"
+    },
+    "season": {
+      "plain": "电视节目的季数，在名称中显示为 S02。"
+    },
+    "episode": {
+      "plain": "季中的集数，在名称中显示为 E05。"
+    },
+    "complete": {
+      "plain": "一次下载即包含整季，而不是单集。"
+    },
+    "group": {
+      "plain": "制作此发布版本的团队名称。它不能说明版本的质量如何。"
+    },
+    "extension": {
+      "plain": "文件名的最后一部分，例如视频用 mkv，程序用 exe。"
+    }
+  },
+  "joinedList": {
+    "next": "{{list}}、{{item}}",
+    "orNext": "{{list}}或{{item}}"
+  },
+  "privateMode": {
+    "blocked": "无法重新打开标签页",
+    "failed": "无法切换标签页",
+    "switching": "正在切换标签页",
+    "end": "结束无痕浏览？",
+    "start": "开始无痕浏览？",
+    "recovery": "在清理完成前，你的标签页会保持隐藏。请重试；如果浏览器停止响应，请重新启动 Maglev。",
+    "waiting": "正在等待浏览器完成。",
+    "endBody": "这会关闭所有无痕标签页和分组。在某些手机上，这会让你退出所有网站的登录。已下载的文件会保留在此设备上。",
+    "startBody": "新打开的标签页将是无痕标签页。普通标签页会保留在内存中，直到 Maglev 重新启动或你清除历史记录。登录标签页会关闭。某些手机上网站 Cookie 是共用的。",
+    "retry": "重试",
+    "transfers": "传输",
+    "endAction": "结束会话",
+    "startAction": "开始",
+    "cancel": "取消"
+  },
+  "sourceEditErrors": {
+    "save": "无法保存列表。请检查存储空间后重试。",
+    "read": "无法读取你的列表。请重新打开。",
+    "remove": "无法删除列表。请重试。",
+    "test": "无法测试此页面。请检查地址后重试。",
+    "picker": "无法打开文件选择器。请重试。",
+    "web": "无法读取你保存的网络来源。Maglev 暂时会跳过它们。"
+  },
+  "trackerList": {
+    "sources": "跟踪器来源",
+    "retry": "重试",
+    "edit": "编辑地址",
+    "saveFailed": "无法保存你的跟踪器。请检查可用存储空间后重试。"
   }
 }

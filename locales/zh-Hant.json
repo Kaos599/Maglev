@@ -347,8 +347,18 @@
       "close": "關閉",
       "openElsewhere": "在其他應用程式中開啟",
       "noOtherApp": "這支手機沒有其他應用程式可接收此連結。",
-      "openElsewhereFailed": "無法開啟應用程式清單，請重試。"
-    }
+      "openElsewhereFailed": "無法開啟應用程式清單，請重試。",
+      "qualityChangedConfirm": "你選擇的畫質已變更。再點一次即可確認你的選擇。"
+    },
+    "autoParts": {
+      "title": "要試試用「自動」下載嗎？",
+      "use": "使用自動",
+      "keep_other": "維持 {{count}} 個分段",
+      "body": "「自動」會在下載過程中調整使用的連線數。分段越多不一定越快。"
+    },
+    "restoreBody": "你選擇的資料夾和檔案會保留。先前進行中的下載可能會繼續。這不會新增佇列項目。",
+    "duplicateNameBody": "{{name}} · 編輯上方名稱，或選擇「兩者都保留」，為新檔案加上編號。",
+    "replaceBody": "{{name}} 將從零開始。已儲存的進度會被捨棄。"
   },
   "addMenu": {
     "title": "新增",
@@ -446,7 +456,8 @@
       "system": {
         "label": "手機語言"
       }
-    }
+    },
+    "reloadNote": "畫面會以新語言重新載入。下載會繼續進行。無痕瀏覽期間，要到下次啟動 Maglev 時才會變更。"
   },
   "audio": {
     "qualityLabel": "音訊品質",
@@ -969,7 +980,8 @@
     },
     "mediaMenuTitle": {
       "video": "影片",
-      "image": "圖片"
+      "image": "圖片",
+      "audio": "音訊"
     },
     "mediaMenu": {
       "saveImage": "儲存圖片",
@@ -986,7 +998,12 @@
       "imageInline": "這張圖片是網頁的一部分，因此 Maglev 無法在這裡儲存。",
       "downloadPageVideo": "下載此影片",
       "videoInline": "這部影片是網頁的一部分，因此 Maglev 無法在這裡儲存。",
-      "videoNone": "這部影片沒有 Maglev 可儲存的網址。"
+      "videoNone": "這部影片沒有 Maglev 可儲存的網址。",
+      "downloadAudio": "下載音訊",
+      "openAudioNewTab": "在新分頁開啟音訊",
+      "copyAudioAddress": "複製音訊網址",
+      "audioInline": "這段音訊是網頁的一部分，因此 Maglev 無法在這裡儲存。",
+      "audioNone": "這段音訊沒有 Maglev 可儲存的網址。"
     },
     "foundHint_other": "Maglev 在此網頁找到 {{count}} 個檔案",
     "reasons": {
@@ -1097,10 +1114,24 @@
         "body": "已經有一段時間沒有人分享此內容。",
         "setting": "停止等待分享者"
       }
+    },
+    "toolbar": {
+      "back": "返回",
+      "forward": "前進",
+      "home": "首頁",
+      "newTab": "新分頁",
+      "found": "找到 {{count}} 個",
+      "privateTabs": "無痕，{{label}}"
+    },
+    "menu": {
+      "tools": "網頁工具",
+      "site": "網站控制項",
+      "library": "資料庫"
     }
   },
   "browserRefusal": {
-    "file": "網站拒絕了這次下載。請重新載入網頁，再點選檔案。"
+    "file": "網站拒絕了這次下載。請重新載入網頁，再點選檔案。",
+    "link": "網站拒絕了此連結。請從影片頁面取得新的連結。"
   },
   "browserSavePdf": {
     "next": "開啟 Android 列印畫面。請在其中選擇「另存為 PDF」。",
@@ -1146,7 +1177,8 @@
         "security": "安全性",
         "blockList": "封鎖清單",
         "listAddresses": "清單網址",
-        "otherApps": "來自其他應用程式的連結"
+        "otherApps": "來自其他應用程式的連結",
+        "toolbar": "工具列"
       },
       "popupLines": {
         "ask": "彈出式視窗開啟前會先顯示詢問卡片。",
@@ -1187,7 +1219,18 @@
         "deleteLabel": "刪除 {{name}}",
         "deleted": "已移除 {{name}}。",
         "deletedFallback": "已移除 {{name}}。現在使用 DuckDuckGo 搜尋。",
-        "undo": "復原"
+        "undo": "復原",
+        "toolbarPosition": "網址列位置",
+        "toolbarShortcut": "工具列捷徑",
+        "toolbarTop": "上方",
+        "toolbarBottom": "下方",
+        "shortcuts": {
+          "back": "返回",
+          "forward": "前進",
+          "home": "首頁",
+          "newTab": "新分頁",
+          "found": "找到的項目"
+        }
       },
       "startPage": {
         "showFrequent": "顯示常造訪的網站",
@@ -1378,7 +1421,11 @@
       "groupsOnly": "群組以外的分頁會保持開啟。",
       "includesGroups": "這包含所有分頁群組。",
       "cancel": "取消",
-      "blankTitle": "新分頁"
+      "blankTitle": "新分頁",
+      "groups": "群組",
+      "private": "無痕",
+      "closeSearch": "關閉搜尋",
+      "view": "分頁、群組與無痕瀏覽"
     },
     "closedTab": "分頁已關閉。",
     "closedAll": "所有分頁都已關閉。",
@@ -1797,7 +1844,8 @@
         "periodSoFar": "{{period}}至今",
         "same": "與{{period}}相同",
         "more": "比{{period}}多 {{size}}",
-        "less": "比{{period}}少 {{size}}"
+        "less": "比{{period}}少 {{size}}",
+        "year": "{{year}}"
       },
       "days_other": "{{count}} 天",
       "other": "其他",
@@ -1855,7 +1903,12 @@
         "tb1": "1 TB",
         "dl5000": "5,000"
       },
-      "opensDetails": "開啟詳細資料"
+      "opensDetails": "開啟詳細資料",
+      "cityHelpFor": {
+        "day": "每棟建築代表一天，越高表示下載越多。列車顯示目前查看的是哪一天：沿著軌道拖曳即可切換。",
+        "week": "每棟建築代表一週，越高表示下載越多。列車顯示目前查看的是哪一週：沿著軌道拖曳即可切換。",
+        "month": "每棟建築代表一個月，越高表示下載越多。列車顯示目前查看的是哪個月：沿著軌道拖曳即可切換。"
+      }
     }
   },
   "connectionTest": {
@@ -2320,12 +2373,10 @@
       "sourceReason": "{{name}}：{{reason}}",
       "loading": "載入中",
       "followFailed": "Maglev 目前無法連上 {{service}}。請檢查網路連線後重試。",
-      "subtitleLanguages": "{{languages}} 種字幕語言",
       "subtitleSearchFor": "正在搜尋 {{name}}",
       "search": "搜尋",
       "back": "返回",
       "addOpenSubtitles": "新增 OpenSubtitles",
-      "changeLanguages": "變更語言",
       "keepBothSubtitle": "保留兩份會多存一個檔案。{{note}}",
       "openSubtitlesKeyPrompt": "請貼上你的 OpenSubtitles API 金鑰。",
       "openSubtitlesKeyRejected": "OpenSubtitles 不接受這個金鑰。請至 opensubtitles.com 檢查。",
@@ -2356,7 +2407,31 @@
       "openSubtitlesConnected": "已連線",
       "recentCount_other": "最近搜尋，{{count}}",
       "retry": "重試",
-      "searchingCount_other": "正在搜尋 {{count}} 個來源"
+      "searchingCount_other": "正在搜尋 {{count}} 個來源",
+      "webProbeFound_other": "找到 {{count}} 個包含「ubuntu」的檔名。",
+      "webProbeEmpty": "已連到頁面。沒有任何檔名包含「ubuntu」。",
+      "changeFilters": "變更篩選條件",
+      "searchAgain": "重新搜尋",
+      "sources": "來源",
+      "sourceList": "來源清單",
+      "findList": "尋找清單",
+      "allSourceLists": "所有來源",
+      "groupSourcesHint": "請到「來源 → 來源清單」將來源分組。",
+      "listsReadFailed": "無法讀取你的清單。請重新開啟「篩選」。",
+      "filters": "篩選",
+      "filtersWith": "篩選，{{summary}}",
+      "fileDetails": "{{action}}、{{kind}}、{{size}}，透過 {{via}}",
+      "fileDetailsWithAge": "{{action}}、{{kind}}、{{size}}，於 {{age}} 上傳，透過 {{via}}",
+      "detailsWithPage": "{{details}}，有來源頁面",
+      "apply": "套用",
+      "resultType": "結果類型",
+      "findSource": "尋找來源",
+      "subtitleTabsLabel": "字幕語言",
+      "placeholder": "搜尋檔案和種子",
+      "searchTorrents": "搜尋檔案和種子",
+      "openSourcePage": "在瀏覽器中開啟頁面",
+      "mediaDetails": "{{action}}、{{kind}}、{{size}}、{{seeders}}、{{downloaders}}，透過 {{via}}",
+      "mediaDetailsWithAge": "{{action}}、{{kind}}、{{size}}、{{seeders}}、{{downloaders}}，於 {{age}} 上傳，透過 {{via}}"
     },
     "feeds": {
       "removeTitle": "要移除 {{name}} 嗎？",
@@ -2412,7 +2487,106 @@
       "save": "儲存",
       "enterWord": "請至少輸入一個字詞。",
       "includeHelp": "必須出現每個字詞。進階：使用 /pattern/ 來套用模式。",
-      "excludeHelp": "符合任一字詞即可略過。"
+      "excludeHelp": "符合任一字詞即可略過。",
+      "ruleDeleteTitle": "要刪除規則嗎？",
+      "ruleHelp": "檢查動態消息時會加入新項目。動態消息中原有的項目不會下載。",
+      "invalidInclude": "此比對模式無效，因此不會符合任何項目。",
+      "invalidExclude": "此比對模式無效，因此不會略過任何項目。"
+    },
+    "choices": {
+      "previousPage": "上一頁",
+      "nextPage": "下一頁",
+      "page": "第 {{page}} 頁，共 {{pages}} 頁",
+      "selected": "已選取：{{name}}",
+      "noMatches": "沒有符合的項目"
+    },
+    "sourceLists": {
+      "title": "來源清單",
+      "subtitle": "將來源分組，供搜尋篩選使用",
+      "save": "儲存",
+      "cancel": "取消",
+      "close": "關閉",
+      "deleteTitle": "要刪除清單嗎？",
+      "editTitle": "編輯清單",
+      "newList": "新增清單",
+      "note": "只有已啟用的來源會回應搜尋。清單不會改變你的追蹤項目。",
+      "deleteList": "刪除清單",
+      "name": "清單名稱",
+      "nameTaken": "請選擇其他名稱。",
+      "chooseSources": "至少選擇一個來源。只會搜尋已啟用的來源。",
+      "removeUnavailable": "移除無法使用的來源（{{count}}）",
+      "filterSources": "篩選來源",
+      "offName": "{{name}}（已關閉）",
+      "findList": "尋找清單",
+      "editNamed": "編輯 {{name}}"
+    },
+    "webSources": {
+      "showInWebsiteSearch": "在網站搜尋中顯示 {{name}}，{{host}}",
+      "searchSource": "搜尋 {{name}}，{{host}}",
+      "directoryNote": "Maglev 會讀取此目錄，並在你的手機上比對檔名。「測試」會在本機尋找「ubuntu」。",
+      "searchNote": "開啟後，你的搜尋會傳送到此網站。「測試」會傳送一次「ubuntu」。",
+      "websiteNote": "只有在你於「搜尋網站」中選擇此網站時，它才會收到你的查詢。",
+      "removeSource": "移除來源",
+      "cancel": "取消",
+      "test": "測試",
+      "remove": "移除",
+      "imported_other": "已匯入 {{count}} 個來源。",
+      "title": "網路來源",
+      "subtitle": "新增檔案來源或網站捷徑",
+      "onCount": "已啟用 {{count}} 個",
+      "addTitle": "新增網路來源",
+      "reviewTitle": "檢查來源",
+      "tryAgain": "重試",
+      "close": "關閉",
+      "checkAddresses": "匯入前請先檢查每個網址。所有來源一開始都是關閉的，只開啟你信任的來源。",
+      "directoryPreview": "目錄。Maglev 會在你的手機上比對檔名。",
+      "searchPreview": "檔案搜尋。開啟後，此網站會收到你的搜尋內容。",
+      "websitePreview": "網站。只有在你選擇此網站時，你的搜尋才會傳到這裡。",
+      "importCount_other": "匯入 {{count}} 個來源",
+      "sourceType": "來源類型",
+      "kinds": {
+        "directory": "目錄",
+        "search": "檔案搜尋",
+        "website": "網站"
+      },
+      "nameLabel": "名稱",
+      "namePlaceholder": "我的收藏",
+      "addressLabel": "網址",
+      "directoryAddressError": "請使用公開的 HTTPS 網頁，且不要包含搜尋參數。",
+      "queryAddressError": "請使用公開的 HTTPS 網頁，且只包含一個參數，例如 ?q={{token}}。",
+      "directoryHelp": "在你的手機上搜尋檔名。",
+      "queryHelp": "在網站需要搜尋字詞的位置使用 {{token}}。",
+      "websiteNewNote": "從「搜尋網站」即可在瀏覽器中開啟此搜尋。新來源預設為關閉。",
+      "fileNewNote": "請使用公開網頁，且頁面上有直接連到同一網站檔案的連結。不要包含私人連結和密碼。新來源預設為關閉。",
+      "addSource": "新增來源",
+      "sectionNote": "檔案來源會在「全部」和「其他」中使用。網站捷徑會顯示在「搜尋網站」下。追蹤項目會略過這兩者。",
+      "importJson": "匯入 JSON",
+      "find": "尋找網路來源",
+      "redirected": "網站已重新導向。請改用最終網址。",
+      "checkSourceAddress": "請檢查來源網址後再試一次。",
+      "notAFileList": "請使用列出檔案的網頁。",
+      "pageTooLarge": "請試試較小的頁面。這個頁面超過 1 MB。",
+      "loadFailed": "無法載入頁面。請檢查網址後再試一次。",
+      "checkAddress": "請檢查網址。",
+      "fileUnreadable": "無法讀取該檔案。請選擇儲存在手機上的 JSON 檔案。",
+      "fileTooLarge": "請選擇不超過 32 KB 的 JSON 檔案。",
+      "saveFailed": "無法儲存網路來源。請重新開啟 Maglev 後再試一次。",
+      "removeBeforeAdding": "請先移除一個網路來源，再新增其他來源。",
+      "checkNameAndAddress": "請檢查名稱和網址。",
+      "alreadySaved": "此網路來源已儲存。",
+      "reopen": "請重新開啟「網路來源」後再試一次。",
+      "chooseSourcesFile": "請選擇包含 1 到 12 個網路來源的檔案。",
+      "tooMany": "最多可儲存 12 個網路來源。請移除部分來源，或改用來源較少的清單。",
+      "checkSource": "請檢查來源 {{number}}。只能使用名稱、類型和公開的 HTTPS 網址。",
+      "repeatedSource": "來源 {{number}} 已在清單中或已儲存。",
+      "notASourcesFile": "請選擇 Maglev 網路來源 JSON 檔案。",
+      "wrongVersion": "請選擇第 1 版的 Maglev 網路來源檔案。",
+      "importFailed": "無法新增這些來源。請再試一次。"
+    },
+    "websiteSearch": {
+      "button": "搜尋網站",
+      "choose": "請選擇要將「{{query}}」傳送到哪裡。可在「來源」中新增更多網站。",
+      "searchOn": "在 {{name}} 上搜尋"
     }
   },
   "download": {
@@ -2575,7 +2749,8 @@
       "body": "新增規則即可在特定時間暫停或限制速度。"
     },
     "settingsSourcesNoneOn": {
-      "title": "沒有啟用來源"
+      "title": "沒有啟用來源",
+      "body": "請從已關閉的來源中選擇一個。"
     },
     "statsCargo": {
       "title": "此期間沒有完成下載",
@@ -2632,6 +2807,18 @@
       "noAnswer": {
         "title": "沒有來源回應",
         "body": "請檢查網路連線或嘗試其他來源。"
+      },
+      "filtered": {
+        "title": "這些篩選條件沒有符合的結果",
+        "body": "請試試不同的結果類型、來源或大小。"
+      },
+      "listEmpty": {
+        "title": "這次搜尋沒有來源",
+        "body": "請選擇其他清單或分類，或開啟此清單中的來源。"
+      },
+      "sourcesChanged": {
+        "title": "搜尋來源已變更",
+        "body": "請重新搜尋，以使用目前的來源。"
       }
     },
     "feeds": {
@@ -2762,6 +2949,14 @@
     "engineStopped": {
       "title": "下載器已停止",
       "noReason": "無法再次啟動。"
+    },
+    "settingsSourcesMissing": {
+      "title": "找不到來源",
+      "body": "請試試其他名稱或分類。"
+    },
+    "settingsRiskyMissing": {
+      "title": "找不到有風險的來源",
+      "body": "請試試其他名稱或分類。"
     }
   },
   "emptyMessages": {
@@ -3051,7 +3246,11 @@
     "remove": "移除 {{name}}",
     "credit": "清單由製作它們的專案提供：easylist.to、uBlock Origin 和 GitHub 上的 StevenBlack。",
     "downloadedNote": "你啟用的清單會從製作者處下載到手機。清單目錄來自 uBlock Origin，版本可能至少舊一天。",
-    "fallbackName": "你新增的清單"
+    "fallbackName": "你新增的清單",
+    "removeTitle": "要移除篩選清單嗎？",
+    "removeAction": "移除",
+    "cancel": "取消",
+    "removeNote": "若要再次使用此清單，需要重新加入它的網址。"
   },
   "find": {
     "menuRow": "在網頁中尋找",
@@ -3266,7 +3465,13 @@
     "startReady": "可以開始。",
     "scanAgain": "重新掃描",
     "scanAgainLabel": "重新掃描網頁以尋找更多檔案",
-    "undo": "復原"
+    "undo": "復原",
+    "buttonMoved": {
+      "left": "「找到的項目」按鈕已移到左邊",
+      "right": "「找到的項目」按鈕已移到右邊",
+      "up": "「找到的項目」按鈕已往上移",
+      "down": "「找到的項目」按鈕已往下移"
+    }
   },
   "foundTrayMessages": {
     "buttonLabel": {
@@ -3357,7 +3562,8 @@
     },
     "removed": "已移除 {{name}}。",
     "removedMany_other": "已移除 {{count}} 個檔案。",
-    "cleared": "已清除 {{n}} 個檔案。"
+    "cleared": "已清除 {{n}} 個檔案。",
+    "about": "約 {{size}}"
   },
   "highlight": {
     "notNow": "暫時不要",
@@ -3522,7 +3728,10 @@
       "NETWORK": "無法連線至此網站。請檢查網址。",
       "HTTP_404": "找不到此網頁（404）。",
       "HTTP_STATUS": "伺服器回應錯誤。",
-      "SITE_CHECK": "此網站要求確認你不是機器人。"
+      "SITE_CHECK": "此網站要求確認你不是機器人。",
+      "NOT_A_FILE": "這個連結開啟的是網頁。請在 Maglev 的瀏覽器中開啟，尋找檔案。",
+      "AUTH_REQUIRED": "此連結需要登入，或已過期。請在 Maglev 的瀏覽器中開啟其頁面，並在那裡下載。",
+      "LINK_REFUSED": "網站拒絕了此連結。請從該頁面取得新的連結。"
     },
     "shareGone": "這份分享清單已不存在。"
   },
@@ -3864,7 +4073,8 @@
       "duplicate": "已在「傳輸」中。",
       "badLink": "此連結不是有效的種子。",
       "failed": "無法新增種子。",
-      "tryAgain": "請稍後重試。"
+      "tryAgain": "請稍後重試。",
+      "localAddress": "已封鎖區域網路裝置。請使用信任的 IP 位址或 .local 名稱。"
     },
     "browser": {
       "popup": "已封鎖快顯視窗。",
@@ -4012,7 +4222,8 @@
     "stopConfirmBody": "重新開啟 Maglev 前，下載項目都會保持停止。",
     "stopConfirmAction": "停止",
     "stopFailed": "無法停止 Maglev。請重試。",
-    "stopRetry": "重試"
+    "stopRetry": "重試",
+    "stopFailureTitle": "無法停止 Maglev"
   },
   "onboarding": {
     "welcome": {
@@ -4035,6 +4246,13 @@
     "mobileData": {
       "title": "要使用行動網路下載嗎？",
       "body": "大型下載可能會消耗大量行動數據。"
+    },
+    "allFiles": {
+      "title": "允許存取所有檔案",
+      "body": "Maglev 需要此權限，才能將下載直接儲存到你選擇的資料夾。此權限也讓 Maglev 能讀取、變更和刪除該資料夾以外的共用檔案。",
+      "open": "開啟設定",
+      "stillOff": "權限仍然關閉。請開啟權限，Maglev 才能繼續。",
+      "notOpened": "無法開啟 Android 設定。請再試一次。"
     }
   },
   "pageMenu": {
@@ -4111,7 +4329,9 @@
     "undoImport": {
       "added_other": "已匯入的 {{count}} 組密碼將被移除。沒有檔案就無法還原匯入的密碼。",
       "replaced_other": "{{count}} 組被取代的密碼將還原為舊密碼。沒有檔案就無法還原匯入的密碼。",
-      "doneKept_other": "已復原匯入。之後變更的 {{count}} 組密碼仍保留。"
+      "doneKept_other": "已復原匯入。之後變更的 {{count}} 組密碼仍保留。",
+      "addedAndOneReplaced_other": "{{count}} 組匯入的密碼將被移除，{{replaced}} 組被取代的密碼將還原為舊密碼。沒有檔案就無法還原匯入的密碼。",
+      "addedAndSomeReplaced_other": "{{count}} 組匯入的密碼將被移除，{{replaced}} 組被取代的密碼將還原為舊密碼。沒有檔案就無法還原匯入的密碼。"
     },
     "entry": {
       "usedOn": "已儲存於 {{origin}}。Maglev 會在其他位置填入前詢問你。顯示密碼時會停用螢幕截圖。",
@@ -4433,7 +4653,9 @@
     "allLabel": "全部",
     "itemsLabel": "相片和影片",
     "itemNamesHint": "每張相片和影片會依照編號在貼文中的位置命名。",
-    "pickOneItem": "至少選取一張相片或影片。"
+    "pickOneItem": "至少選取一張相片或影片。",
+    "loadingPhoto": "正在載入相片…",
+    "loadFailed": "無法載入此相片。請關閉後再點一次重試。"
   },
   "photoMessages": {
     "row": "相片 {{position}}",
@@ -4582,7 +4804,11 @@
     "connection": "請確認 SOCKS5 代理伺服器正在執行，而且位址正確。",
     "login": "Android WebView 需要不含登入資訊的 SOCKS5 代理伺服器。沒有開啟任何網頁。",
     "setup": "請檢查代理伺服器位址並更新 Android System WebView。沒有開啟任何網頁。",
-    "settings": "網路設定"
+    "settings": "網路設定",
+    "browser": "瀏覽器",
+    "checking": "正在檢查瀏覽器連線…",
+    "timedOut": "Android 仍在套用你的瀏覽器設定。如果持續如此，請在下載完成後重新啟動 Maglev。",
+    "retry": "重試"
   },
   "queue": {
     "addToQueue": "加入佇列",
@@ -4715,7 +4941,8 @@
         "LAN_ADDRESS": "這個位址位於你的區域網路",
         "SITE_FAILED": "無法讀取此影片"
       }
-    }
+    },
+    "downloadAnyway": "仍要新增"
   },
   "quickShareMessages": {
     "sendingTo": "正在傳送至 {{service}}",
@@ -5019,7 +5246,8 @@
     "locked": "已關閉 · 已鎖定。你已連續兩次選擇「暫時不要」。提醒已永久停止。",
     "blocked": "Android 已封鎖這些提醒。",
     "unavailable": "無法檢查提醒。請重試。",
-    "failed": "無法儲存你的選擇。請重試。"
+    "failed": "無法儲存你的選擇。請重試。",
+    "problemTitle": "請檢查提醒設定"
   },
   "results": {
     "categories": {
@@ -5109,7 +5337,9 @@
       "people": "人數",
       "added": "已新增",
       "unknown": "未知",
-      "addedAgo": "{{age}} 前"
+      "addedAgo": "{{age}} 前",
+      "type": "類型",
+      "torrent": "種子"
     },
     "feeds": {
       "minutesAgo": "{{minutes}} 分鐘前",
@@ -5122,7 +5352,9 @@
       "response": "動態消息伺服器回應 {{status}}。",
       "tooLarge": "動態消息太大，無法讀取。",
       "timeout": "動態消息等待回應的時間過長。",
-      "unreachable": "無法連上動態消息。請檢查網路連線。"
+      "unreachable": "無法連上動態消息。請檢查網路連線。",
+      "statusLocalFeed": "{{name}} 指向你的區域網路。如果你信任該裝置，請在動態消息連結中使用它的 IP 位址或 .local 名稱。",
+      "statusLocalTorrent": "某個動態消息連到了你的區域網路。如果你信任該裝置，請使用它的 IP 位址或 .local 名稱另外新增種子。"
     },
     "subtitles": {
       "sourceFailures_other": "{{count}} 個來源沒有回應",
@@ -5259,6 +5491,17 @@
         "day": "每天",
         "hours": "每 {{hours}} 小時"
       }
+    },
+    "kinds": {
+      "all": "全部",
+      "file": "檔案",
+      "torrent": "種子",
+      "video": "影片",
+      "page": "有來源頁面"
+    },
+    "fileType": {
+      "file": "檔案",
+      "book": "EPUB · 第 {{number}} 冊"
     }
   },
   "saveToCard": {
@@ -5286,7 +5529,8 @@
     "missingBody": "資料夾已移動或刪除，或存取權已移除。",
     "neverWorkedBody": "請選擇其他資料夾。",
     "pickAgain": "重新選擇",
-    "groupLabel": "選擇儲存位置"
+    "groupLabel": "選擇儲存位置",
+    "noteDefaultStaged": "完整下載需要手機上有足夠空間，Maglev 才會複製到這裡。"
   },
   "saveToCardMessages": {
     "newFolderHint": "建立於 {{root}} 中",
@@ -5413,7 +5657,17 @@
       "downloadsMissing": "已無法使用的下載：{{count}} 項。",
       "queuesMissing": "已無法使用的佇列：{{count}} 項。",
       "queuesNotStarted": "無法啟動的佇列：{{count}} 項。",
-      "tryAgain": "重試"
+      "tryAgain": "重試",
+      "safeguardHint": "Maglev 會將第一份已驗證的備份保留在原始資料夾中作為安全備份。之後的備份只會取代最新的每小時備份。",
+      "safeguardSaved": "已於 {{when}} 儲存安全備份。請使用「從備份還原」並選擇 {{file}}。",
+      "safeguardSavedIn": "已於 {{when}} 儲存安全備份。請使用「從備份還原」並在 {{folder}} 中選擇 {{file}}。",
+      "safeguardSavedOriginal": "已於 {{when}} 儲存安全備份。請使用「從備份還原」並選擇原始備份。",
+      "safeguardSavedOriginalIn": "已於 {{when}} 儲存安全備份。請使用「從備份還原」並在 {{folder}} 中選擇原始備份。",
+      "partialFileNamed": "資料夾中可能留有一個含可讀取資料的部分檔案（{{name}}）。如果不想保留，請將它移除。",
+      "partialFileUnnamed": "資料夾中可能留有一個含可讀取資料的部分檔案。如果不想保留，請將它移除。",
+      "restoreRecovery": "部分資料可能已還原。再試一次前請先檢查。",
+      "hourlyBackupHint": "Android 可能會延後備份，直到你連上網路。只有目前安裝的這份 Maglev 能開啟這些加密備份。解除安裝或清除應用程式資料前，請先還原。若要移到另一台裝置，請手動匯出。",
+      "retainedFileHint": "Maglev 已略過清理。請檢查備份資料夾中是否有多餘的檔案。請保留最後一份可用的備份。自動備份仍可繼續。"
     },
     "browserBlockedPopupsSite": {
       "copyLinkHint": "複製這個連結"
@@ -5441,7 +5695,8 @@
       "updatedAt": "更新時間：{{date}}",
       "noListImportedYet": "尚未匯入清單",
       "refreshFailed": "無法更新。仍在使用先前的清單。",
-      "importFailed": "無法匯入清單。請檢查網址後重試。"
+      "importFailed": "無法匯入清單。請檢查網址後重試。",
+      "refreshScheduleFailed": "清單已儲存。請檢查背景權限，才能排程更新。"
     },
     "downloads": {
       "addingAndFinishing": "新增與完成",
@@ -5452,7 +5707,8 @@
       "closeWhenDone": "完成後關閉",
       "closeWhenDoneHint": "最後一個下載項目完成後，結束 Maglev。",
       "resumeAfterRestart": "重新啟動後繼續",
-      "resumeAfterRestartHint": "手機重新啟動或 Maglev 更新後，繼續下載。"
+      "resumeAfterRestartHint": "手機重新啟動或 Maglev 更新後，繼續下載。",
+      "torrents": "種子"
     },
     "feeds": {
       "autoDownload": "自動下載",
@@ -5678,7 +5934,23 @@
       "connectIndexerCaption": "搜尋伺服器支援的任何追蹤器，包括私人追蹤器",
       "thirdPartyNotice": "Maglev 不代管或索引任何內容。來源是第三方網站；你需自行負責下載內容。",
       "adultSourcesVisible": "成人來源列在「關閉」下方",
-      "adultSourcesHidden": "開啟後才會顯示"
+      "adultSourcesHidden": "開啟後才會顯示",
+      "showSourcesForCategory": "顯示 {{category}} 的來源",
+      "showingSourcesFor": "正在顯示 {{category}} 的來源",
+      "manageSources": "管理來源",
+      "hide": "隱藏",
+      "hideSettingsHint": "隱藏來源設定",
+      "manageHint": "新增網路來源、連接伺服器、編輯清單或變更搜尋選項",
+      "webSources": "網路來源",
+      "sourceLists": "來源清單",
+      "searchOptions": "搜尋選項",
+      "hideOptions": "隱藏選項",
+      "optionsSummary": "成人來源、警告和搜尋行為",
+      "findSource": "尋找來源",
+      "clearSearch": "清除來源搜尋",
+      "sourceGroups": "來源群組",
+      "riskySources": "有風險",
+      "clearPasses": "清除驗證記錄"
     },
     "speed": {
       "limitError": "請輸入 0.1 到 1000 之間的數字。",
@@ -5817,7 +6089,8 @@
       "editTitle": "編輯規則",
       "startTime": "開始時間",
       "endTime": "結束時間",
-      "timeAccessibility": "{{label}} 時間 {{time}}"
+      "timeAccessibility": "{{label}} 時間 {{time}}",
+      "deleteTitle": "要刪除規則嗎？"
     },
     "timePicker": {
       "set": "設定為 {{time}}",
@@ -5857,7 +6130,8 @@
       "addressError": "網址必須以 http:// 或 https:// 開頭",
       "key": "API 金鑰",
       "keyPlaceholder": "從你的伺服器貼上",
-      "caption": "Jackett 或 Prowlarr，可在你的網路中使用或代管。"
+      "caption": "Jackett 或 Prowlarr，可在你的網路中使用或代管。",
+      "title": "連接搜尋伺服器"
     },
     "densityPreview": {
       "progress": "下載進度",
@@ -5886,7 +6160,8 @@
     },
     "parts": {
       "fileParts": "每次下載的分段數",
-      "videoParts": "同時下載的影片串流片段數"
+      "videoParts": "同時下載的影片串流片段數",
+      "auto": "自動"
     },
     "queue": {
       "limitsWhileStopped": "只適用於在各自選項中設定為持續分享的種子。",
@@ -5939,7 +6214,8 @@
       "reader": "影片讀取器",
       "checkReaderAccessibility": "立即檢查：影片讀取器",
       "daily": "每天一次。",
-      "dailyOnWifi": "每天在 Wi-Fi 下檢查一次。"
+      "dailyOnWifi": "每天在 Wi-Fi 下檢查一次。",
+      "autoUpdateAccessibility": "自動更新"
     },
     "passwords": {
       "clearIncomplete": "已移除密碼，但清除作業尚未完成。請檢查已儲存的密碼並重試。",
@@ -6255,7 +6531,15 @@
       "stats-share-card": "分享卡片 | 年度卡片 | 年度回顧 | 年度回顧 | 分享統計 | 分享圖片 | 票券 | 回顧",
       "stats-keep": "關閉統計 | 停止統計 | 停用統計 | 統計關閉 | 開啟統計 | 記錄 | 追蹤 | 隱私 | 歷史",
       "settings-stop-maglev": "停止 | 關閉 | 關機 | 結束 | 離開 | 關閉 | 強制停止 | 關閉 | 停止應用程式 | 停止應用程式 | 強制停止 | 結束 | 全部停止 | 停止下載 | 停止背景執行",
-      "video-sites-page": "YouTube | Instagram | TikTok | SoundCloud | Bandcamp | Mixcloud | Audiomack | 下載影片 | 影片下載器 | 影片連結"
+      "video-sites-page": "YouTube | Instagram | TikTok | SoundCloud | Bandcamp | Mixcloud | Audiomack | 下載影片 | 影片下載器 | 影片連結",
+      "browser-toolbar-position": "工具列 | 上方 | 下方",
+      "browser-toolbar-shortcut": "釘選 | 返回 | 前進 | 首頁 | 新分頁 | 找到的項目",
+      "search-manage": "管理搜尋來源 | 新增來源 | 來源設定",
+      "search-lists": "來源分組 | 搜尋篩選 | 編輯清單 | 新增清單",
+      "search-web": "檔案目錄 | 直接下載 | ddl | 搜尋網址 | 網站 | 匯入 json | 匯入來源",
+      "search-options": "搜尋偏好設定 | 來源警告 | 搜尋行為",
+      "video-sites-playlist-first": "播放清單先登入 | 播放清單登入 | 播放清單帳號 | 公開播放清單",
+      "downloads-parts": "分段 | 執行緒 | 分割 | 區段 | 連線 | 更快 | 速度 | 連結 | 自動 | 自動化 | 自適應 | 32"
     },
     "lead": {
       "debrid-premiumize": "Premiumize 貼上 API 金鑰 | Premiumize API 金鑰",
@@ -6385,7 +6669,13 @@
       "SIGN_IN_UNAVAILABLE": "無法使用你的帳戶"
     },
     "openInBrowser": "瀏覽器",
-    "notInCookiesFile": "不在你的 Cookie 檔案中"
+    "notInCookiesFile": "不在你的 Cookie 檔案中",
+    "playlistFirst": "播放清單需先登入",
+    "playlistFirstHint": "即使是公開的播放清單，也使用你在此網站的帳號來讀取播放清單及其影片。關閉後只會在需要時登入。",
+    "removeFileTitle": "要移除已儲存的 Cookie 嗎？",
+    "removeFileBody": "Maglev 將停止使用這些 Cookie。原始檔案會保留在這支裝置上。",
+    "removeFileError": "無法移除已儲存的 Cookie。請再試一次。",
+    "pageIntro": "Maglev 預設只在需要時登入。點選網站即可變更播放清單的登入設定。每份登入資料副本使用後即刪除。"
   },
   "signInMessages": {
     "needsBody": "{{site}} 僅向已登入的使用者顯示這部影片。",
@@ -6512,7 +6802,11 @@
   "sourceCheck": {
     "tap": "點選 ? 開啟網站一次",
     "asking": "正在詢問來源…",
-    "noAnswer": "已通過，但沒有回應。點選 ? 重試。"
+    "noAnswer": "已通過，但沒有回應。點選 ? 重試。",
+    "clearTitle": "要清除機器人驗證記錄嗎？",
+    "clearNote": "Maglev 也會嘗試移除網站 Cookie。你可能需要重新登入。",
+    "cleared": "已清除本次工作階段的驗證記錄。",
+    "remaining": "已清除本次工作階段的驗證記錄。部分網站 Cookie 可能仍會保留。"
   },
   "sourceCheckMessages": {
     "answered": "{{source}} 已回應",
@@ -6790,6 +7084,16 @@
     "failedRead": {
       "title": "無法讀取統計資料",
       "body": "請稍後再試。"
+    },
+    "prev": {
+      "week": "上一週",
+      "month": "上個月",
+      "year": "上一年"
+    },
+    "next": {
+      "week": "下一週",
+      "month": "下個月",
+      "year": "下一年"
     }
   },
   "statsMessages": {
@@ -6845,7 +7149,8 @@
       "histRead_other": "{{k}} MB/s · {{count}} 個下載"
     },
     "blocker": {
-      "since": "統計起始日：{{d}}"
+      "since": "統計起始日：{{d}}",
+      "about": "約 {{value}}"
     },
     "streak": {
       "longest": "最長：{{n}}，{{span}}",
@@ -6900,7 +7205,14 @@
     "reading": "正在讀取串流",
     "quality": "畫質",
     "audio": "音訊",
-    "name": "名稱"
+    "name": "名稱",
+    "preview": "預覽串流",
+    "playLive": "播放直播",
+    "liveNote": "這是直播串流。你可以在這裡觀看，但無法儲存為影片。",
+    "liveFailed": "無法開啟直播串流。請再試一次，或在網站上觀看。",
+    "liveData": "直播播放會使用行動網路，直到你離開播放器為止。",
+    "previewData": "即使下載正在等待 Wi-Fi，預覽仍會使用行動網路。",
+    "previewFailed": "無法開啟預覽。請再試一次，或直接開始下載。"
   },
   "subtitleSettings": {
     "languages": {
@@ -8096,7 +8408,8 @@
       "shareSelected": "分享所選檔案",
       "cancel": "取消",
       "files": "{{count}} 個檔案",
-      "filePriority": "檔案優先順序"
+      "filePriority": "檔案優先順序",
+      "filesRemoveShort": "移除"
     },
     "debridPage": {
       "title": "傳輸",
@@ -8308,7 +8621,8 @@
     "admission": {
       "unnamed": "未命名下載",
       "episodes_other": "{{title}} · {{count}} 集"
-    }
+    },
+    "pickedFolder": "你選擇的資料夾"
   },
   "transfersMenu": {
     "title": "更多",
@@ -8749,5 +9063,348 @@
     "freeSpace": "釋出空間",
     "update": "更新",
     "openHint": "開啟詳細資料。"
+  },
+  "addNotice": {
+    "downloadFailed": "無法開始下載",
+    "mobileData": "正在使用行動網路",
+    "duplicate": {
+      "actionFailed": "請檢查現有的下載",
+      "replace": "要取代現有的下載嗎？"
+    }
+  },
+  "allFilesAccess": {
+    "held": "Maglev 需要存取所有檔案的權限",
+    "heldSentence": "Maglev 需要存取所有檔案的權限。",
+    "open": "開啟設定"
+  },
+  "downloadOptionsNotice": {
+    "soundMissing": "無法確認音訊軌道。再點一次即可確認你的選擇。",
+    "title": "請檢查下載選項"
+  },
+  "downloadOptionsNoticeMessages": {
+    "soundChanged": "音訊軌道現在是 {{label}}。再點一次即可確認你的選擇。"
+  },
+  "glossary": {
+    "cam": {
+      "plain": "有人用攝影機在電影院錄製。畫面常常晃動或被人頭擋住，聲音則是室內麥克風收錄的，會夾雜觀眾的雜音。",
+      "tradeoff": "通常是最早上線的版本，但畫質和音質都很差。",
+      "phoneNote": "在任何螢幕上都很差。"
+    },
+    "ts": {
+      "plain": "和 CAM 一樣在電影院錄製，但聲音直接取自戲院的音響系統。畫面仍然很差。",
+      "tradeoff": "音質比 CAM 好，但畫面仍然很差。",
+      "phoneNote": "在任何螢幕上都很差。"
+    },
+    "tc": {
+      "plain": "從電影院放映用的膠捲翻拷而來。現在很少見，翻拷品質也參差不齊。",
+      "tradeoff": "畫面可能很清晰，但很少見，而且品質不一。",
+      "phoneNote": "有串流版本時，不必選它。"
+    },
+    "scr": {
+      "plain": "寄給影評人和獎項評審的試映版，通常帶有浮水印。畫質一般比正式發行版差。",
+      "tradeoff": "能搶先看到，但畫質通常較差。",
+      "phoneNote": "建議選擇串流版或光碟版。"
+    },
+    "hdtv": {
+      "plain": "從電視廣播錄製。畫質尚可，但畫面中可能出現電視台標誌和廣告。",
+      "tradeoff": "通常比光碟版小，但會有電視台標誌和廣告。",
+      "phoneNote": "空間不足時，在手機上看還可以。"
+    },
+    "webdl": {
+      "plain": "直接取自串流服務，完全是服務傳送的原樣，沒有重新編碼。通常很乾淨，沒有台標。",
+      "tradeoff": "乾淨的版本，大小適中。清晰度取決於服務傳送的串流畫質。",
+      "phoneNote": "很適合在手機上觀看。"
+    },
+    "webrip": {
+      "plain": "在串流服務播放時錄下，再重新編碼。通常比直接取得的 WEB-DL 稍微模糊一點。",
+      "tradeoff": "通常比 WEB-DL 稍微模糊，檔案也常較小。",
+      "phoneNote": "在手機上看還可以。"
+    },
+    "web": {
+      "plain": "串流版本，但檔名沒有說明是錄製還是直接取得。在檔名說明清楚之前，請把它當作 WEBRip 看待。",
+      "tradeoff": "來源不明，所以畫質可能稍差。",
+      "phoneNote": "在手機上看還可以。"
+    },
+    "bluray": {
+      "plain": "從藍光光碟重新編碼。以檔案大小來說畫質很好，但編碼不佳的版本可能比 WEB-DL 版本更差。",
+      "tradeoff": "通常比串流版清晰，但檔案通常較大。",
+      "phoneNote": "檔案大小合適的話，在手機上看很好。"
+    },
+    "remux": {
+      "plain": "將光碟的影像和聲音原封不動複製到新檔案。畫質是目前最高的，但通常有 20 GB 以上。",
+      "tradeoff": "畫質最高，但對手機來說太過大材小用，而且非常佔空間。",
+      "phoneNote": "對大多數手機來說太大。"
+    },
+    "dvdrip": {
+      "plain": "從 DVD 複製，屬於標準畫質。畫面比高畫質模糊，但檔案通常很小。",
+      "tradeoff": "檔案小，但明顯比高畫質模糊。",
+      "phoneNote": "空間非常不足時，在小螢幕上看還可以。"
+    },
+    "hdrip": {
+      "plain": "從另一個版本重新編碼，通常是串流版本。雖然名稱有 HDR，但 HDRip 並不代表 HDR。畫質通常尚可。",
+      "tradeoff": "畫質通常尚可，沒有 HDR 色彩。",
+      "phoneNote": "在手機上看還可以。"
+    },
+    "480p": {
+      "plain": "標準畫質。檔案小，畫面較柔和，空間不足時在小型手機螢幕上看還可以。",
+      "tradeoff": "檔案最小，但明顯比 720p 模糊。",
+      "phoneNote": "只有空間非常不足時才選。"
+    },
+    "576p": {
+      "plain": "標準畫質，細節比 480p 多一點。歐洲電視常見。",
+      "tradeoff": "比 480p 稍微清晰，但檔案較大。",
+      "phoneNote": "在小螢幕上看還可以。"
+    },
+    "720p": {
+      "plain": "高畫質，有 720 條掃描線。不必用大檔案就能得到清晰畫面，在手機上看依然不錯。",
+      "tradeoff": "大約比 1080p 小三分之一，在大螢幕上細節較少。",
+      "phoneNote": "很適合在手機上觀看。"
+    },
+    "1080p": {
+      "plain": "全高畫質，有 1080 條掃描線。這通常是手機上的最佳選擇：清晰，檔案大小也合理。",
+      "tradeoff": "在大螢幕上比 720p 清晰。在手機上差異較小，檔案也較大。",
+      "phoneNote": "手機上最常選的版本。"
+    },
+    "2160p": {
+      "plain": "4K 超高畫質，像素是 1080p 的四倍。通常附帶 HDR，檔案很大。",
+      "tradeoff": "細節最多，但檔案大，而且很少有手機能看出差別。",
+      "phoneNote": "很少有手機螢幕能顯示額外的細節。"
+    },
+    "4320p": {
+      "plain": "8K 超高畫質，像素是 4K 的四倍。非常少見，檔案也非常大，幾乎沒有手機螢幕能顯示這些細節。",
+      "tradeoff": "手機無法顯示的額外細節，檔案卻非常大。",
+      "phoneNote": "在手機上沒有用處。"
+    },
+    "avc": {
+      "plain": "較舊也最普遍支援的影片格式。所有 Android 手機都能播放。",
+      "tradeoff": "到處都能播放，但同樣畫質下檔案比 H.265 大。",
+      "phoneNote": "任何手機都能流暢播放。"
+    },
+    "hevc": {
+      "plain": "較新的格式。同樣畫質下，檔案比 H.264 小約 25% 到 40%。",
+      "tradeoff": "同樣畫質下檔案較小，但部分較舊的手機和電視無法流暢播放。",
+      "phoneNote": "近幾年生產的大多數手機都能流暢播放。"
+    },
+    "av1": {
+      "plain": "較新的格式，檔案小，而且沒有授權費。較新的手機會用影像晶片播放；較舊的手機則用主處理器，速度較慢，也較耗電。",
+      "tradeoff": "檔案小，但只有較新的手機能流暢播放。",
+      "phoneNote": "只有較新的手機晶片能流暢播放。"
+    },
+    "xvid": {
+      "plain": "較舊的影片格式。幾乎到處都能播放，但每 MB 的畫質比新格式差。",
+      "tradeoff": "幾乎到處都能播放，但以檔案大小來說畫質不佳。",
+      "phoneNote": "建議選擇較新的格式。"
+    },
+    "vp9": {
+      "plain": "Google 推出的影片格式，YouTube 和部分其他網站使用。大多數手機都能播放。",
+      "tradeoff": "以畫質來說大小不錯，但在下載檔案中不如 H.265 常見。",
+      "phoneNote": "大多數手機都能播放。"
+    },
+    "mpeg2": {
+      "plain": "較舊的光碟與電視格式，用於 DVD 和廣播電視。大多數手機要靠軟體播放，速度較慢，也較耗電。",
+      "tradeoff": "舊光碟上很常見，但以畫質來說檔案很大。",
+      "phoneNote": "在手機上通常較慢。"
+    },
+    "vc1": {
+      "plain": "較舊的微軟光碟與電視格式，出現在部分光碟和錄影中。大多數手機要靠軟體播放，速度較慢，也較耗電。",
+      "tradeoff": "舊光碟上還能用，但許多手機解碼較慢。",
+      "phoneNote": "在手機上通常較慢。"
+    },
+    "x264": {
+      "plain": "一款免費 H.264 編碼器的名稱。標有 x264 的檔案是有人重新編碼的，因此不是原始串流。",
+      "tradeoff": "到處都能播放，但重新編碼可能比原始串流少一點細節。",
+      "phoneNote": "任何手機都能流暢播放。"
+    },
+    "x265": {
+      "plain": "一款免費 H.265 編碼器的名稱。標有 x265 的檔案是有人重新編碼的，因此細節取決於他們的設定。",
+      "tradeoff": "同樣畫質下檔案較小，但細節取決於上傳者使用的設定。",
+      "phoneNote": "近幾年生產的大多數手機都能流暢播放。"
+    },
+    "8bit": {
+      "plain": "每種顏色使用 8 位元，是大多數影片的標準色深。幾乎所有播放器和螢幕都支援。",
+      "tradeoff": "通用，但在平滑的暗部可能出現色帶。",
+      "phoneNote": "任何手機都能播放。"
+    },
+    "10bit": {
+      "plain": "每種顏色有更多層次，因此天空和陰影看起來更平滑。",
+      "tradeoff": "畫面較平滑，但較舊的手機和電視可能無法解碼 10 位元的 H.264。",
+      "phoneNote": "大多數手機都可以，特別是搭配 H.265 時。"
+    },
+    "hi10p": {
+      "plain": "以 10 位元編碼的 H.264 檔案，動畫中常見。許多手機的影像晶片無法播放，要靠主處理器處理，速度較慢，也較耗電。",
+      "tradeoff": "色彩較平滑，但許多手機播放時會很慢。",
+      "phoneNote": "在手機上通常很慢。建議選擇 8 位元或 H.265 版本。"
+    },
+    "hdr": {
+      "plain": "較亮的高光和較廣的色域。在不支援 HDR 的螢幕上，播放器會轉換畫面，通常看起來還不錯。",
+      "tradeoff": "畫面較豐富，通常檔案也較大。",
+      "phoneNote": "支援 HDR 的手機螢幕可完整顯示。"
+    },
+    "hdr10": {
+      "plain": "最常見的 HDR 格式，整部影片使用同一組亮度設定。Android 要求宣稱支援高動態範圍的手機必須支援此格式。",
+      "tradeoff": "支援最廣的 HDR 格式。",
+      "phoneNote": "在支援 HDR 的手機上可用。"
+    },
+    "hdr10plus": {
+      "plain": "HDR10 的進階版，亮度設定會隨場景改變。在 Android 上是選用功能，不支援時播放器會退回基本的 HDR10。",
+      "tradeoff": "在支援的螢幕上畫面稍好，其他螢幕上則沒有損失。",
+      "phoneNote": "大多數手機會退回 HDR10。"
+    },
+    "hlg": {
+      "plain": "廣播用的 HDR 格式，主要用於現場電視。Android 要求支援 HDR10 的手機也必須支援這個格式。",
+      "tradeoff": "主要用於現場電視。",
+      "phoneNote": "支援 HDR 的手機可用。"
+    },
+    "sdr": {
+      "plain": "標準動態範圍，即一般的亮度和色彩範圍。所有螢幕和播放器都支援。",
+      "tradeoff": "相容性最好，但畫面不如 HDR 鮮豔。",
+      "phoneNote": "任何手機都能播放。"
+    },
+    "dv": {
+      "plain": "杜比自家的 HDR 格式，有多個版本。並非每支手機都支援，部分檔案沒有備用畫面，不支援的播放器會顯示綠色或紫色畫面。",
+      "tradeoff": "在支援的螢幕上畫面豐富，但部分手機和播放器無法顯示。",
+      "phoneNote": "需要支援杜比視界的手機和播放器，否則請選擇 HDR10 版本。"
+    },
+    "aac": {
+      "plain": "常見且效率高的音訊格式，所有手機和播放器都支援。",
+      "tradeoff": "檔案小、通用，但細節比無損音訊少。",
+      "phoneNote": "任何手機都能播放。"
+    },
+    "ac3": {
+      "plain": "杜比數位環繞音效。經過壓縮以保持檔案小。VLC 和 mpv 可以播放；MX Player 需要額外的元件。",
+      "tradeoff": "緊湊的環繞音效，但細節比新格式少。",
+      "phoneNote": "可在 VLC 和 mpv 中播放。"
+    },
+    "eac3": {
+      "plain": "Dolby Digital Plus，是較新且效率較高的環繞音效格式。串流服務常用它來提供 Atmos。",
+      "tradeoff": "同樣大小下比標準杜比數位好，但部分較舊的播放器需要額外的編解碼包。",
+      "phoneNote": "可在 VLC 和 mpv 中播放。"
+    },
+    "dts": {
+      "plain": "DTS 環繞音效，許多光碟使用。經過壓縮以保持檔案小。大多數播放器都能處理，部分需要額外元件。",
+      "tradeoff": "比立體聲更豐富的環繞聲，但經過壓縮。",
+      "phoneNote": "可在 VLC 和 mpv 中播放。"
+    },
+    "dtshd": {
+      "plain": "高品質的光碟音訊，是 DTS 環繞音效的一個版本。檔案非常大，而且手機通常會混音成較少聲道，因此大部分額外資料都浪費了。",
+      "tradeoff": "在家庭劇院系統上聲音最豐富，但在手機上大多是浪費。",
+      "phoneNote": "通常會混音，所以在手機上不值得那麼大的檔案。"
+    },
+    "truehd": {
+      "plain": "杜比的無損光碟音訊，常包含 Atmos。檔案非常大，而且手機通常會混音，因此額外的大小大多被浪費。",
+      "tradeoff": "在家庭劇院系統上可呈現完整品質，但在手機上只是浪費空間。",
+      "phoneNote": "通常會混音，所以在手機上不值得那麼大的檔案。"
+    },
+    "flac": {
+      "plain": "無損音訊，能在比原始音訊小的檔案中保留完整聲音。幾乎所有手機都能播放。",
+      "tradeoff": "品質完整，但檔案比壓縮格式大。",
+      "phoneNote": "幾乎所有手機都能播放。"
+    },
+    "opus": {
+      "plain": "現代且高效率的音訊格式，檔案小也能保持良好音質。新款 Android 手機可以播放。",
+      "tradeoff": "小而清晰，但部分較舊的播放器不認得它。",
+      "phoneNote": "新款 Android 手機可以播放。"
+    },
+    "mp3": {
+      "plain": "較舊但支援廣泛的音訊格式。大多數聆聽都夠用，但會損失一些細節。",
+      "tradeoff": "通用，但每 MB 的細節比新格式少。",
+      "phoneNote": "任何手機都能播放。"
+    },
+    "atmos": {
+      "plain": "具有高度感的環繞音效。在手機上會以一般立體聲播放。",
+      "tradeoff": "家庭系統上是完整的 3D 聲音，但在手機上只是一般聲音。",
+      "phoneNote": "在手機上會以一般立體聲或環繞聲播放。"
+    },
+    "channels": {
+      "plain": "聲音有幾個喇叭聲道，例如 5.1 代表五個主喇叭加一個重低音喇叭，2.0 代表立體聲。",
+      "phoneNote": "手機會把環繞聲混成立體聲，所以 2.0 就夠了。"
+    },
+    "multi": {
+      "plain": "檔案包含多種音訊語言，例如英文和法文。請在播放器中選擇你要的語言。",
+      "tradeoff": "語言選擇較多，通常檔案也稍大。"
+    },
+    "hardsub": {
+      "plain": "字幕直接畫在畫面上，無法關閉或更改樣式。如果你需要字幕，這樣就可以；否則有獨立字幕檔的版本比較好。",
+      "tradeoff": "字幕一定會顯示，但你無法選擇關閉。"
+    },
+    "proper": {
+      "plain": "另一個團隊重新發布的版本，用來修正先前版本的問題。通常是兩者中較好的。"
+    },
+    "repack": {
+      "plain": "同一團隊重新發布版本，用來修正第一個版本的問題。"
+    },
+    "rerip": {
+      "plain": "為了取代先前的版本而重新擷取，通常是為了修正問題。"
+    },
+    "internal": {
+      "plain": "先在同一個發布團隊內分享，或加上標籤，讓它不被視為重複。這不是警告。"
+    },
+    "extended": {
+      "plain": "電影的加長版，包含電影院版本刪掉的場景。"
+    },
+    "remastered": {
+      "plain": "從原始影片修復而來。色彩可能與舊版本不同。"
+    },
+    "hybrid": {
+      "plain": "由多個來源組成，因此部分內容可能來自不同的發布版本。"
+    },
+    "3d": {
+      "plain": "為 3D 螢幕製作、有立體深度的版本。在手機上很少派得上用場。"
+    },
+    "service": {
+      "plain": "擷取這個版本的串流服務，例如 Amazon 或 Netflix。"
+    },
+    "year": {
+      "plain": "電影或影集的上映年份。可用來分辨翻拍版和續集。"
+    },
+    "season": {
+      "plain": "影集的季數，在檔名中以 S02 表示。"
+    },
+    "episode": {
+      "plain": "季中的集數，在檔名中以 E05 表示。"
+    },
+    "complete": {
+      "plain": "整季放在同一個下載中，而不是單集。"
+    },
+    "group": {
+      "plain": "製作此版本的團隊名稱。它並不代表這個版本的品質好壞。"
+    },
+    "extension": {
+      "plain": "檔名最後的部分，例如影片用 mkv，程式用 exe。"
+    }
+  },
+  "joinedList": {
+    "next": "{{list}}、{{item}}",
+    "orNext": "{{list}} 或 {{item}}"
+  },
+  "privateMode": {
+    "blocked": "無法重新開啟分頁",
+    "failed": "無法切換分頁",
+    "switching": "正在切換分頁",
+    "end": "要結束無痕瀏覽嗎？",
+    "start": "要開始無痕瀏覽嗎？",
+    "recovery": "清理完成前，你的分頁會保持隱藏。請重試；如果瀏覽器沒有回應，請重新啟動 Maglev。",
+    "waiting": "正在等待瀏覽器完成。",
+    "endBody": "這會關閉所有無痕分頁和群組。部分手機會因此登出所有網站。已下載的檔案會保留在這支裝置上。",
+    "startBody": "新分頁會是無痕分頁。一般分頁會保留在記憶體中，直到 Maglev 重新啟動或你清除記錄。登入分頁會關閉。部分手機會共用網站 Cookie。",
+    "retry": "重試",
+    "transfers": "傳輸",
+    "endAction": "結束工作階段",
+    "startAction": "開始",
+    "cancel": "取消"
+  },
+  "sourceEditErrors": {
+    "save": "無法儲存清單。請檢查儲存空間後再試一次。",
+    "read": "無法讀取你的清單。請重新開啟。",
+    "remove": "無法刪除清單。請再試一次。",
+    "test": "無法測試此頁面。請檢查網址後再試一次。",
+    "picker": "無法開啟檔案選擇器。請再試一次。",
+    "web": "無法讀取已儲存的網路來源。Maglev 暫時會略過它們。"
+  },
+  "trackerList": {
+    "sources": "追蹤器來源",
+    "retry": "重試",
+    "edit": "編輯網址",
+    "saveFailed": "無法儲存追蹤器。請檢查可用的儲存空間後再試一次。"
   }
 }
