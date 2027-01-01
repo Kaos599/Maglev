@@ -633,6 +633,12 @@ pub(super) fn judge_part(status: u16, h: &Headers, start: u64, end: u64, total: 
     }
 }
 
+/// The answers that `judge_part` takes as "ask again later". Their `Retry-After` binds whatever asks for the range next, so a
+/// pause or the way out of the split has to keep it for every one of them.
+fn asks_to_wait(status: u16) -> bool {
+    matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504 | 509 | 520..=527)
+}
+
 // ---- shared state -----------------------------------------------------------------------------------------------
 
 /// What the segment tasks and the coordinator share for one run.
@@ -745,6 +751,11 @@ impl PartsShared {
     fn replacement_deadline(&self) -> Option<Instant> {
         let retry = *self.retry_until.lock();
         retry.max(*self.refused_until.lock())
+    }
+
+    /// When the range that begins at `from` may be asked for again, if the server named a time and it is not over.
+    fn named_wait(&self, from: u64, now: Instant) -> Option<Instant> {
+        self.refusals.lock().iter().filter(|r| r.from == from && r.until > now).map(|r| r.until).max()
     }
 
     /// What the run after this one has to respect. Bytes that came over a primary connection after a refusal show that
@@ -1188,6 +1199,20 @@ fn put_back(shared: &PartsShared, waiting: &mut VecDeque<usize>, idx: usize, cut
     }
 }
 
+/// The server named a time for a range and it is not over. Whichever way the part came back to the queue (a pause, a part
+/// set aside, a tail asked for once more), it is not asked for sooner.
+fn hold_back(shared: &PartsShared, waiting: &mut VecDeque<usize>, deferred: &mut Vec<(usize, Instant)>, now: Instant) {
+    if waiting.is_empty() || shared.refusals.lock().is_empty() {
+        return;
+    }
+    let layout = shared.snapshot();
+    waiting.retain(|&idx| {
+        let until = shared.named_wait(layout[idx].pos, now);
+        deferred.extend(until.map(|t| (idx, t)));
+        until.is_none()
+    });
+}
+
 /// Whether a run is over: no part and no taken tail set aside is left to ask for, no part has a task (`asking`: only a
 /// taker, if anything), and that taker is dropped only once every part is written.
 fn nothing_left(waiting: usize, aside: usize, asking: bool, tasks: usize, complete: impl FnOnce() -> bool) -> bool {
@@ -1549,15 +1574,6 @@ impl Downloads {
             let mut aside: Vec<usize> = Vec::new();
             // Only refused ranges need storage. Each is owned by exactly one queue or worker.
             let mut deferred: Vec<(usize, Instant)> = Vec::new();
-            if !carried.is_empty() {
-                // A pause does not shorten the time the server named for a range.
-                let (layout, now) = (shared.snapshot(), Instant::now());
-                waiting.retain(|&idx| {
-                    let until = carried.iter().filter(|r| r.from == layout[idx].pos && r.until > now).map(|r| r.until).max();
-                    deferred.extend(until.map(|t| (idx, t)));
-                    until.is_none()
-                });
-            }
             // How often in a row a request with nothing beside it was refused: for a tail with nothing else left to do, or
             // for any part once there is only one connection.
             let mut refused_itself = 0u32;
@@ -1576,6 +1592,7 @@ impl Downloads {
                 if running.is_empty() && waiting.is_empty() && deferred.is_empty() {
                     waiting.extend(aside.drain(..));
                 }
+                hold_back(&shared, &mut waiting, &mut deferred, now);
                 let ready = resume_at.is_none_or(|t| now >= t);
                 if ready {
                     resume_at = None;
@@ -2198,7 +2215,7 @@ impl Downloads {
     /// Publish the primary server's delay as soon as the headers arrive, before either can be cancelled. `from` is the
     /// first byte the request asked for.
     fn remember_split_delay(&self, shared: &PartsShared, from: u64, status: u16, headers: &Headers) -> Option<Instant> {
-        if !matches!(status, 408 | 429 | 500 | 502 | 503 | 504) {
+        if !asks_to_wait(status) {
             return None;
         }
         let delay = parse_retry_after(headers.retry_after.as_deref()).filter(|d| !d.is_zero())?;
@@ -2694,7 +2711,7 @@ impl Downloads {
             let status = resp.status().as_u16();
             let mut headers = read_headers(resp.headers());
             // Counted before the refusal is noted, so the last of several refused together sees only those still served.
-            let turned_away = (!mobile && matches!(status, 408 | 429 | 500 | 502 | 503 | 504))
+            let turned_away = (!mobile && asks_to_wait(status))
                 .then(|| Resting::new(&shared.turned_away));
             let until = if mobile { None } else { self.remember_split_delay(shared, pos, status, &headers) };
             // A share link's file address that is refused, gone or answers a page has usually run out: every part
@@ -6750,6 +6767,27 @@ mod tests {
         assert_eq!(room.now, 2);
         assert!(!room.one_more(2, true, now));
         assert!(room.one_more(2, true, until));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The range keeps its time whichever list it comes from, for every answer that can name one, and no other range waits.
+    #[test]
+    fn a_range_is_held_back_until_the_time_the_server_named() {
+        let (_rt, dir, d, file) = super::super::tests::gap_download("named-wait");
+        let busy = Headers { retry_after: Some("30".into()), ..Default::default() };
+        for status in [408, 425, 429, 500, 502, 503, 504, 509, 520, 527] {
+            let shared = PartsShared::new(file.try_clone().unwrap(), plan_split(1000, 4), 1000, ETAG.into(), 0, Arc::default());
+            assert!(matches!(judge_part(status, &busy, 0, 9, 10, "v"), PartReply::Retry { .. } | PartReply::Refused { .. }), "{status}");
+            let until = d.remember_split_delay(&shared, 250, status, &busy).expect("the delay was lost");
+            let (mut waiting, mut deferred) = (VecDeque::from([0, 1, 2]), Vec::new());
+            hold_back(&shared, &mut waiting, &mut deferred, Instant::now());
+            assert_eq!((waiting, deferred), (VecDeque::from([0, 2]), vec![(1, until)]), "{status}");
+            let (mut waiting, mut deferred) = (VecDeque::from([1]), Vec::new());
+            hold_back(&shared, &mut waiting, &mut deferred, until);
+            assert!(waiting.len() == 1 && deferred.is_empty(), "{status}: held back after its time");
+        }
+        let shared = PartsShared::new(file, plan_split(1000, 4), 1000, ETAG.into(), 0, Arc::default());
+        assert!(d.remember_split_delay(&shared, 250, 404, &busy).is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 

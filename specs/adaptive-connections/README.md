@@ -60,6 +60,9 @@ Wait and Reconnect model a longer refusal followed by a shorter one. The current
 The model abstracts a saved prefix and one affected replacement. The loopback tests check actual response ordering and progress on independent ranges. The model does not predict speed or represent a complete HTTP client.
 
 FreeSlot models a successful sibling vacating a slot. A primary part with a positive 429 or 503 delay stays in deferred until its own deadline. Other ready parts can still be admitted at the reduced cap. A replacement covering all missing bytes waits for all pending ranges. RangeSafety-Slot shows that returning the refused part to the ready queue immediately violates Deadline.
+`hold_back` applies that to every way into the queue: a part that ran out of tries or a taken tail
+that was set aside, and a tail asked for once more, also wait for the time the server named. Every status the
+driver retries can name one (408, 425, 429, 500, 502, 503, 504, 509 and 520 to 527).
 
 Uncollected models a primary receiving a 429 or 503 with a positive delay before
 the coordinator consumes its result. Drain lets a sibling trigger fallback first.
