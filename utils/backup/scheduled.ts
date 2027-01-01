@@ -1,7 +1,7 @@
 import { findFolder, mergeBookmarks, mergeFolders } from '../browser/bookmarks.ts';
 import { normalizeBrowserPrefs } from '../prefs/browser.ts';
 import { serializeBackup, type ExportOptions } from './export.ts';
-import { checkedSearchSources, feedRules, restorableSchedule, sources, ALL_BACKUP_PARTS, BROWSER_RESTORE_KEYS, PART_PREFS, PREF_KEYS, isPlainObject, urlKey, videoKindKey, type Backup, type BackupDownload, type BackupPart } from './format.ts';
+import { checkedSearchSources, feedRules, restorableSchedule, sources, ALL_BACKUP_PARTS, BROWSER_RESTORE_KEYS, PART_PREFS, PREF_KEYS, isPlainObject, type Backup, type BackupPart } from './format.ts';
 import { parseBackup } from './migrate.ts';
 
 export type ScheduledRun = {
@@ -116,31 +116,20 @@ function checkSections(b: Backup, { parts, includeStats }: ScheduledRun['options
       b.downloads.some(row => row.video && !row.video.page)) incomplete();
 }
 
-const linkKey = ({ url, video }: BackupDownload) => video?.page ? videoKindKey(video.page, video.kind) : urlKey(url);
-
-/**
- * True when `older` holds the link of a download that is still in the list and that `next` had to leave out.
- * A download you removed since is not in the list any more, so its link doesn't count.
- */
-export function holdsLinkLeftOut(older: Backup, next: Backup): boolean {
-  const leftOut = new Set(next.omittedDownloadsAddedAt);
-  const saved = new Set(next.downloads.map(linkKey));
-  return older.downloads.some(row => leftOut.has(row.addedAt) && !saved.has(linkKey(row)));
-}
-
 /** Collect with the schedule's explicit selection and validate the exact bytes before creating a document. */
-export async function collectScheduledBackup(collect: ScheduledRun['collect'], options: ScheduledRun['options']) {
+export async function collectScheduledBackup(
+  collect: ScheduledRun['collect'], options: ScheduledRun['options'], savedDownloads: ExportOptions['savedDownloads'],
+) {
   const { parts, includeStats } = options;
   if (!Array.isArray(parts) || typeof includeStats !== 'boolean' || new Set(parts).size !== parts.length ||
       parts.some(part => part === 'history' || !ALL_BACKUP_PARTS.includes(part))) incomplete();
-  const backup = portableArchive(await collect({ parts: [...parts], includeStats, scheduled: true }));
+  const backup = portableArchive(await collect({ parts: [...parts], includeStats, scheduled: true, savedDownloads }));
   checkSections(backup, options);
   const serialized = serializeBackup(backup);
   const b = verifiedScheduledBackup(serialized);
   checkSections(b, options);
   if (b.torrents.length !== backup.torrents.length || b.downloads.length !== backup.downloads.length ||
       b.omittedDownloadLinks !== backup.omittedDownloadLinks ||
-      (b.omittedDownloadLinks ?? 0) !== (backup.omittedDownloadsAddedAt?.length ?? 0) ||
       b.stats?.records.length !== backup.stats?.records.length ||
       b.stats?.daily.length !== backup.stats?.daily.length || b.stats?.monthly.length !== backup.stats?.monthly.length ||
       Object.keys(b.prefs).length !== Object.keys(backup.prefs).length ||

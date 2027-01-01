@@ -1,5 +1,5 @@
 import type { Backup } from './format.ts';
-import { collectScheduledBackup, holdsLinkLeftOut, verifiedScheduledBackup, type ScheduledRun } from './scheduled.ts';
+import { collectScheduledBackup, verifiedScheduledBackup, type ScheduledRun } from './scheduled.ts';
 
 type DocumentRef = { id: string; fileName?: string; folderName?: string };
 type VerifiedCopy = DocumentRef & { verifiedAt: number; fingerprint: string };
@@ -51,14 +51,24 @@ export async function publishPeriodicBackup(
 ) {
   const ready = (state: Awaited<ReturnType<BackupStore['load']>>) =>
     state.enabled && state.revision === revision && !state.pending && !state.cleanup;
-  if (!ready(await store.load())) return 'skipped';
-  const { serialized, backup } = await collectScheduledBackup(collect, options);
+  const before = await store.load();
+  if (!ready(before)) return 'skipped';
+  const older: { copy?: Awaited<ReturnType<typeof openCopy>> } = {};
+  const { serialized, backup } = await collectScheduledBackup(collect, options, async () => {
+    if (!before.current) return [];
+    older.copy = await openCopy(store, before.current);
+    return typeof older.copy === 'string' ? [] : older.copy.downloads;
+  });
   const state = await store.load();
-  if (!ready(state)) return 'skipped';
+  if (!ready(state) || state.current?.id !== before.current?.id) return 'skipped';
 
   const { current, safeguard = null } = state;
   const cleanup = safeguard && current?.id !== safeguard.id ? current : null;
-  if (cleanup && await wouldLoseLink(store, cleanup, backup)) return 'kept';
+  // Publishing deletes the current copy. When a listed download has no whole link, and nobody can say whether that copy
+  // holds an earlier one, it stays unless its file is known to be gone. Keeping it beside the new copy isn't possible:
+  // the journal has one place for a current copy, and every further file kept this way would stay for good.
+  const unsure = typeof older.copy === 'string' || backup.savedLinkUnsure;
+  if (cleanup && unsure && !(await store.confirmedAbsent(cleanup))) return 'kept';
   const pending = await store.create();
   if (!pending.id || pending.id === current?.id || pending.id === safeguard?.id) return 'unverified';
   if (!(await store.savePending(revision, pending))) return 'skipped';
@@ -97,15 +107,6 @@ async function openCopy(store: BackupStore, copy: VerifiedCopy): Promise<Backup 
 const holdsEveryLink = (copy: Backup | string | null) =>
   typeof copy === 'object' && copy !== null && !copy.omittedDownloadLinks;
 
-/** Publishing `next` deletes `older`. Not when `older` has the only saved link of a download `next` had to leave out. */
-async function wouldLoseLink(store: BackupStore, older: VerifiedCopy, next: Backup) {
-  if (!next.omittedDownloadLinks) return false;
-  const opened = await openCopy(store, older);
-  if (typeof opened === 'object') return holdsLinkLeftOut(opened, next);
-  // Nothing says what an unreadable copy holds, so it stays unless the file is known to be gone.
-  return !(await store.confirmedAbsent(older));
-}
-
 /** Reconcile the journal under the worker lease after commit or on restart. */
 export async function recoverPeriodicBackup(store: BackupStore) {
   const { current, pending, cleanup, safeguard } = await store.load();
@@ -116,8 +117,8 @@ export async function recoverPeriodicBackup(store: BackupStore) {
   if (pending && await store.retainPartial?.(pending)) return true;
   if (cleanup) {
     const result = current && await openCopy(store, current);
-    // With a safeguard, the links were compared before this copy was published. Without one, an older worker published
-    // it, so only a copy that left nothing out may delete the one before it.
+    // With a safeguard, this copy took over the links of the one before it when it was written. Without one, an older
+    // worker published it, so only a copy that left nothing out may delete the one before it.
     if (safeguard ? typeof result === 'object' && result : holdsEveryLink(result)) return discard(store, cleanup);
     // An older worker could commit a salvage-only archive. Cancel the deletion without touching either file.
     if (result !== 'unavailable' && !safeguard && current && store.retainLegacy) {

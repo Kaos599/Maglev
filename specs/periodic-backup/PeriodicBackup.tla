@@ -7,13 +7,15 @@ Windows == {1, 2}
 Docs == Windows \cup {0}
 VARIABLES enabled, hour, claims, workers, run, valid, phase, orphan, probe,
           complete, files, verified, authorized, safeguard, current, journal, stale, wrongDelete,
-          holds, short
+          link, holds, gone, unread
 schedule == <<enabled, hour, claims>>
 job == <<workers, run, valid, phase>>
 disk == <<complete, files, verified, authorized, safeguard, current, journal, stale, wrongDelete>>
-\* One download link that is still in the list: the copies that hold it whole, and the copies that had
-\* to leave it out. A copy in neither was made before you added the download or after you removed it.
-links == <<holds, short>>
+\* One download. Its link in the list is whole, cut (not enough of it is left to restore) or gone with the
+\* download. `holds` are the copies with its whole link, `gone` the copies collected after you removed it.
+\* `unread` is set when this run wanted the link from the current copy and couldn't read that copy.
+copies == <<holds, gone, unread>>
+links == <<link, copies>>
 vars == <<schedule, job, disk, links, orphan, probe>>
 
 Init ==
@@ -23,7 +25,7 @@ Init ==
   /\ current \in {{}, {0}} /\ safeguard = current
   /\ complete = current /\ files = current /\ verified = current /\ authorized = current
   /\ journal = {} /\ stale = FALSE /\ wrongDelete = FALSE
-  /\ holds \in {{}, current} /\ short = {}
+  /\ link \in {"whole", "cut"} /\ holds \in {{}, current} /\ gone = {} /\ unread = FALSE
 
 \* Enabling requires completed setup. Re-enabling cannot revive a revoked run.
 Toggle ==
@@ -34,6 +36,12 @@ Tick ==
   /\ hour = 1 /\ hour' = 2 /\ claims' = 0
   /\ UNCHANGED <<links, probe, orphan, enabled, job, disk>>
 
+\* A new link, a link that lost a part, or a removal, at any moment. A removed download never comes back:
+\* adding the same link again makes another download.
+Relink ==
+  /\ link # "removed" /\ link' \in {"whole", "cut", "removed"} \ {link}
+  /\ UNCHANGED <<copies, probe, orphan, schedule, job, disk>>
+
 Claim ==
   /\ enabled /\ (claims = 0 \/ Broken = "repeat")
   /\ (workers = 0 \/ Broken = "overlap")
@@ -42,24 +50,29 @@ Claim ==
   /\ run' = hour /\ valid' = TRUE /\ phase' = "collect"
   /\ UNCHANGED <<links, probe, orphan, enabled, hour, disk>>
 
+\* The download is listed and its link is cut, but the current copy still has it whole: take it from there.
+Carried ==
+  /\ current \cap holds # {} /\ ~unread'
+  /\ (link = "cut" /\ Broken # "shrink") \/ (link = "removed" /\ Broken = "resurrect")
+
 Collect ==
   /\ phase = "collect" /\ valid
   /\ phase' \in {"ready", "incomplete"}
   /\ complete' = IF phase' = "ready" THEN complete \cup {run} ELSE complete
-  /\ \/ UNCHANGED links
-     \/ phase' = "ready" /\ holds' = holds \cup {run} /\ short' = short
-     \/ phase' = "ready" /\ short' = short \cup {run} /\ holds' = holds
-  /\ UNCHANGED <<probe, orphan, schedule, workers, run, valid, files, verified,
+  /\ unread' \in {FALSE, link = "cut" /\ current # {}}
+  /\ holds' = IF link = "whole" \/ Carried THEN holds \cup {run} ELSE holds
+  /\ gone' = IF link = "removed" THEN gone \cup {run} ELSE gone
+  /\ UNCHANGED <<link, probe, orphan, schedule, workers, run, valid, files, verified,
                  authorized, safeguard, current, journal, stale, wrongDelete>>
 
-\* Publishing deletes the current copy unless it is the safeguard. A copy that leaves the link out may
-\* not cause that while the current copy still holds the link. The run ends and the current copy stays.
-WouldLoseLink == run \in short /\ (current \ safeguard) \cap holds # {}
+\* Publishing deletes the current copy unless it is the safeguard. A copy nobody could read may be the only
+\* one with the link, so the run ends and that copy stays.
+MayLoseLink == unread /\ current \ safeguard # {}
 
 \* A provider alias is rejected before opening a stream for writing.
 Create ==
   /\ valid
-  /\ ~WouldLoseLink \/ Broken = "shrink"
+  /\ ~MayLoseLink
   /\ phase = "ready" \/ (phase = "incomplete" /\ Broken = "partial")
   /\ phase' = "created"
   /\ UNCHANGED <<links, probe, orphan, schedule, workers, run, valid, disk>>
@@ -148,7 +161,7 @@ Acknowledge ==
   /\ UNCHANGED <<links, orphan, schedule, job, complete, files, verified, authorized, safeguard, current, stale, wrongDelete>>
 
 Next ==
-  \/ Toggle \/ Tick \/ Claim \/ Collect \/ Create \/ SavePending \/ Write
+  \/ Toggle \/ Tick \/ Relink \/ Claim \/ Collect \/ Create \/ SavePending \/ Write
   \/ Advance("writing", "closed") \/ Advance("closed", "reopened")
   \/ Verify \/ Publish \/ Interrupt \/ Changed \/ CheckReplacement \/ Remove \/ Acknowledge \/ RetainPartial
 
@@ -163,7 +176,8 @@ TypeOK ==
   /\ files \subseteq Docs /\ verified \subseteq Docs /\ authorized \subseteq Docs
   /\ safeguard \subseteq Docs /\ Cardinality(safeguard) <= 1
   /\ current \subseteq Docs /\ journal \subseteq Docs
-  /\ holds \subseteq Docs /\ short \subseteq Docs
+  /\ link \in {"whole", "cut", "removed"} /\ unread \in BOOLEAN
+  /\ holds \subseteq Docs /\ gone \subseteq Docs
   /\ Cardinality(current) <= 1 /\ Cardinality(journal) <= 1
 
 CompleteFirst == (phase = "created" => run \in complete) /\ current \subseteq complete
@@ -179,8 +193,10 @@ OncePerWindow == claims <= 1
 SingleWriter == workers <= 1
 ReconcileFirst == phase = "collect" => journal = {}
 PreserveFallback == Previous /\ probe \in {"missing", "unreadable"} => journal \subseteq files
-\* While the latest copy leaves the link out, a saved copy that held it is still there.
+\* A whole link that was saved stays in a saved copy for as long as its download is listed.
 LinkSurvives ==
-  current \cap short # {} /\ holds \cap authorized # {} => holds \cap authorized \cap files # {}
+  link # "removed" /\ holds \cap authorized # {} => holds \cap authorized \cap files # {}
+\* A copy collected after the removal never has the link.
+RemovedStaysOut == gone \cap holds = {}
 LastGoodSurvives == current \subseteq files /\ current \cap journal = {}
 =============================================================================

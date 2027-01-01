@@ -1721,7 +1721,7 @@ test('a backup saves a repeated link once, and counts an unproved address withou
     const {written} = f.files.at(-1);
     assert.equal(JSON.parse(written).omittedDownloadLinks, omitted);
     assert.equal(written.split('example.invalid').length - 1, count);
-    assert.doesNotMatch(written, /omittedDownloadsAddedAt/);
+    assert.doesNotMatch(written, /savedLinkUnsure|"ids"/);
   }
   const f = fixture(t);
   f.engine.listTorrents = async () => ({ok: true, torrents: [], downloads: [
