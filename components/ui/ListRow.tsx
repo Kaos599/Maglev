@@ -73,9 +73,10 @@ function ListRowBody({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   // A trailing value (a time, a folder, a summary) is squeezed into 45% of the row. When it would lose its end, it
   // moves under the title and gets the full width. A large font always moves it; otherwise an invisible copy of the
-  // value measures its natural width and the visible one reports the width it was given.
+  // value measures its natural width and the visible one reports the width it was given. A title that wraps next to a
+  // value moves it too: one long word ("Actualizaciones") would otherwise break in the middle, and a long title lose its end.
   const hasValue = !!value && !accessory && selected === undefined;
-  const measureKey = `${value}|${fontScale}`;
+  const measureKey = `${title}|${value}|${fontScale}`;
   const [overflowKey, setOverflowKey] = useState<string | null>(null);
   // Widths belong to one value at one font scale. A new key wipes them, and the decision waits until both sides have
   // reported for that key (they can arrive in either order), so a stale width never moves a value that now fits.
@@ -109,7 +110,11 @@ function ListRowBody({
             <ExperimentalTag />
           </View>
         ) : (
-          <Text style={[styles.title, { color: tint }]} numberOfLines={titleNumberOfLines}>
+          <Text
+            style={[styles.title, { color: tint }]}
+            numberOfLines={titleNumberOfLines}
+            onTextLayout={hasValue && !valueBelow ? (e) => { if (e.nativeEvent.lines.length > 1) setOverflowKey(measureKey); } : undefined}
+          >
             {title}
           </Text>
         )}
