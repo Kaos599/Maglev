@@ -248,6 +248,10 @@ class VideoSitesTest {
         )) {
             assertFalse(message, VideoSites.retriesWithAllClients(VideoSites.FAILED, message))
         }
+        // A run can give a low answer and say only in a warning that the site limits it.
+        assertTrue(VideoSites.saysLimited("WARNING: [youtube] abc: Unable to download API page: HTTP Error 429: Too Many Requests"))
+        assertFalse(VideoSites.saysLimited("WARNING: [youtube] abc: Some formats may be missing"))
+        assertFalse(VideoSites.saysLimited(null))
     }
 
     @Test fun aSecondYoutubeRunEndsBeforeTheReadsTimeLimit() {

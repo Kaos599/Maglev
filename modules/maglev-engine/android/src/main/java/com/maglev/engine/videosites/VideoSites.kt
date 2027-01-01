@@ -1497,10 +1497,10 @@ object VideoSites {
         val result = try {
             finish(resp, acct)
         } catch (e: VideoSitesException) {
-            if (leftOut && retriesWithAllClients(e.code, null)) again()?.let { return it }
+            if (leftOut && retriesWithAllClients(e.code, resp.err)) again()?.let { return it }
             throw e
         }
-        if (!leftOut || !thin(result)) return result
+        if (!leftOut || !thin(result) || saysLimited(resp.err)) return result
         // The first answer can still be saved from, so only a Stop may take it away.
         return try {
             again() ?: result
@@ -1534,9 +1534,13 @@ object VideoSites {
      * save. A sign-in, private, removed, age or region answer would only be repeated, and a site that is limiting this
      * connection must not be asked again, whatever [message] (yt-dlp's own text) was classified as.
      */
-    internal fun retriesWithAllClients(code: String, message: String?): Boolean {
-        val text = message.orEmpty().lowercase()
-        return (code == FAILED || code == NO_VIDEO) && LIMIT_HINTS.none { it in text }
+    internal fun retriesWithAllClients(code: String, message: String?): Boolean =
+        (code == FAILED || code == NO_VIDEO) && !saysLimited(message)
+
+    /** True when yt-dlp's own [text] says the site is limiting this connection, even in a run that gave an answer. */
+    internal fun saysLimited(text: String?): Boolean {
+        val lower = text.orEmpty().lowercase()
+        return LIMIT_HINTS.any { it in lower }
     }
 
     /**
