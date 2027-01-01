@@ -419,6 +419,23 @@ async function main() {
       if (expectAdd) check('Files goes to Add', route?.pathname === '/add-download');
       return route?.params ?? {};
     };
+    {
+      // A player on its own page names whole files. The page itself often can't be read again.
+      const tap = (item, at) => {
+        let to = 'nothing';
+        vm.runInNewContext(pickCode, { ...shared, item: { kind: 'video', source: 'page', ext: 'mp4', url: 'https://cdn.test/film.mp4?sig=1', pageUrl: at, ...item }, page: { url: at, title: 'Film' },
+          earlyVisit: { visible: true, privateTab: false, privateMode: false, signingIn: false }, openTarget: (t) => { to = 'file ' + t.url; },
+          afterDownloadSheet: (go) => go(() => true), isInstaller: () => false, isSameUrl: () => false, getBrowserPrefs: () => ({}), openTrayStream: () => { to = 'stream'; },
+          randomUUID: require('node:crypto').randomUUID, privateParam: () => ({}), setTrayOpen() {}, router: { push: (t) => { to = 'page ' + t.params.url; } } });
+        return to;
+      };
+      const player = 'https://player.vimeo.com/video/123456?token=1', file = 'https://cdn.test/film.mp4?sig=1';
+      check('a file a player names on its own page opens as that file', tap({}, player) === 'file ' + file && tap({ ext: 'webm' }, player) === 'file ' + file, tap({}, player));
+      check('what the player only asked for, or has no ending of a video, still goes through its page',
+        tap({ source: 'network' }, player) === 'page ' + player && tap({ ext: null }, player) === 'page ' + player);
+      check('a file on any other page of a video site still goes through that page', tap({}, vimeo) === 'page ' + vimeo && tap({}, video) === 'page ' + video);
+      check('a video link and a stream on a player page open as before', tap({ url: vimeo }, player) === 'page ' + vimeo && tap({ stream: 'hls', ext: 'm3u8' }, player) === 'stream');
+    }
     const signIn = await import('../utils/signIn.ts');
     shared.privateReadMode = signIn.privateReadMode;
     const retry = /onTryWithAccount=\{([^}]+)\}/.exec(add)[1];
