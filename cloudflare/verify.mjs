@@ -33,6 +33,9 @@ export function previewChecks(hashes) {
 export function checkResponse(check, response) {
   assert.equal(response.status, check.status, 'HTTP status');
   if (check.location) assert.equal(response.location, check.location, 'redirect location');
+  assert.ok(!response.allowCredentials, 'unexpected CORS credentials');
+  const publicAsset = check.file?.startsWith('assets/');
+  if (!publicAsset) assert.ok(!response.allowOrigin, 'unexpected CORS outside assets');
   if (!check.file) return;
   assert.equal(response.sha256, check.sha256, 'asset hash');
   assert.match(response.robots, /\bnoindex\b/i, 'preview robots');
@@ -40,7 +43,10 @@ export function checkResponse(check, response) {
   if (check.file.startsWith('lists/') || check.file.endsWith('.html')) {
     assert.match(response.cacheControl, /max-age=0, must-revalidate/, 'revalidation');
   }
-  if (check.file.startsWith('assets/')) assert.match(response.cacheControl, /max-age=3600\b/, 'asset caching');
+  if (publicAsset) {
+    assert.match(response.cacheControl, /max-age=3600\b/, 'asset caching');
+    assert.equal(response.allowOrigin, '*', 'public asset CORS');
+  }
 }
 
 /** A new version can take a few seconds to reach the runner's nearest edge. */
@@ -50,9 +56,15 @@ async function verify(origin, check) {
     if (wait) await delay(wait);
     const row = { path: check.path, file: check.file, attempts: index + 1 };
     try {
-      const response = await fetch(origin + check.path, { redirect: 'manual', signal: AbortSignal.timeout(15000) });
+      const response = await fetch(origin + check.path, {
+        headers: { Origin: 'https://harshdayal.dev' },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(15000),
+      });
       row.status = response.status;
       row.location = response.headers.get('location');
+      row.allowOrigin = response.headers.get('access-control-allow-origin');
+      row.allowCredentials = response.headers.get('access-control-allow-credentials');
       row.cacheControl = response.headers.get('cache-control') ?? '';
       row.contentType = response.headers.get('content-type') ?? '';
       row.robots = response.headers.get('x-robots-tag') ?? '';

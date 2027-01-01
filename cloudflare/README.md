@@ -26,7 +26,7 @@ After that same artifact is published to the preview, replace the example hostna
 node cloudflare/verify.mjs https://maglev-static-preview.example.workers.dev /tmp/preview.json /tmp/checks.ndjson
 ```
 
-The verifier checks each file's decoded response bytes, including error documents. It checks query strings, relative redirects, real 404 responses and the absence of F-Droid files. The [asset mount](https://developers.cloudflare.com/workers/static-assets/routing/advanced/serving-a-subdirectory/) uses slashless paths under `/maglev`. All preview files must carry `X-Robots-Tag: noindex`. HTML and signed data revalidate. Stable asset names and icons can be reused for one hour. Check individual failures in the report before retrying.
+The verifier checks each file's decoded response bytes, including error documents. It checks query strings, relative redirects, real 404 responses and the absence of F-Droid files. The [asset mount](https://developers.cloudflare.com/workers/static-assets/routing/advanced/serving-a-subdirectory/) uses slashless paths under `/maglev`. All preview files must carry `X-Robots-Tag: noindex`. HTML and signed data revalidate. Stable asset names and icons can be reused for one hour. Only public files under `/maglev/assets/` allow credential-free cross-origin reads so a portfolio preview can load fonts and scripts directly. The production pages retain their existing URLs. Check individual failures in the report before retrying.
 
 ## Test the portfolio rewrite separately
 

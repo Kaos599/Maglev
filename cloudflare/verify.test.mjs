@@ -36,7 +36,19 @@ test('rejects soft 404s, redirects to the origin hostname and lost query strings
   const slash = checks.find(check => check.path === '/maglev/?utm_source=check');
   const response = { status: 307, location: '/maglev?utm_source=check' };
   checkResponse(slash, response);
+  assert.throws(() => checkResponse(slash, { ...response, allowOrigin: '*' }));
+  assert.throws(() => checkResponse(missing, { status: 404, allowCredentials: 'true' }));
   for (const location of ['/maglev', 'https://example.workers.dev/maglev?utm_source=check']) {
     assert.throws(() => checkResponse(slash, { ...response, location }));
   }
+});
+
+test('asset requests require anonymous CORS and signed lists stay same-origin', () => {
+  const asset = { status: 200, sha256: sha, file: 'assets/fonts/inter-400.woff2' };
+  const response = { status: 200, sha256: sha, robots: 'noindex', cacheControl: 'public, max-age=3600', allowOrigin: '*' };
+  checkResponse(asset, response);
+  assert.throws(() => checkResponse(asset, { ...response, allowOrigin: null }));
+  assert.throws(() => checkResponse(asset, { ...response, allowCredentials: 'true' }));
+  const list = { ...asset, file: 'lists/sources.json' };
+  assert.throws(() => checkResponse(list, { ...response, cacheControl: 'public, max-age=0, must-revalidate' }));
 });

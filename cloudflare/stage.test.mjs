@@ -96,3 +96,12 @@ test('Pages only publishes a verified preview, never a route or production uploa
   assert.match(deploy, /stage.mjs _site preview[\s\S]*deploy --config cloudflare\/wrangler.jsonc[\s\S]*verify.mjs/);
   assert.doesNotMatch(deploy, /production/i);
 });
+
+test('only the public preview assets allow credential-free cross-origin reads', t => {
+  const f = fixture(t);
+  stage(f.src, f.dest, f.key);
+  const rules = readFileSync(join(f.dest, '_headers'), 'utf8').trim().split('\n\n');
+  assert.deepEqual(rules.filter(rule => /access-control/i.test(rule)), [
+    '/maglev/assets/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *',
+  ]);
+});

@@ -5,8 +5,11 @@ import { fileURLToPath } from 'node:url';
 
 const MAX_FILE = 25 * 1024 * 1024;
 const MAX_FILES = 20_000;
-const cacheHeaders = ['/maglev/assets/*', '/maglev/favicon.ico', '/maglev/favicon.svg', '/maglev/apple-touch-icon.png']
-  .map(path => path + '\n  Cache-Control: public, max-age=3600\n').join('\n');
+const assetCache = '  Cache-Control: public, max-age=3600\n';
+const cacheHeaders = [
+  '/maglev/assets/*\n' + assetCache + '  Access-Control-Allow-Origin: *\n',
+  ...['/maglev/favicon.ico', '/maglev/favicon.svg', '/maglev/apple-touch-icon.png'].map(path => path + '\n' + assetCache),
+].join('\n');
 const previewHeaders = '/maglev\n  X-Robots-Tag: noindex\n\n/maglev/*\n  X-Robots-Tag: noindex\n';
 const within = (parent, child) => { const rel = relative(parent, child); return rel === '' || (!rel.startsWith('..' + sep) && rel !== '..' && !rel.startsWith(sep)); };
 
