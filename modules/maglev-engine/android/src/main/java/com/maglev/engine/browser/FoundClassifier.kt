@@ -170,6 +170,9 @@ object FoundClassifier {
         return d.take(8).joinToString("") { "%02x".format(it) }
     }
 
+    /** The id of the row a file at [url] has, or null when it is no web address. */
+    fun rowId(url: String): String? = requestAddress(fileAddress(url))?.let(::idOf)
+
     /** The lowercase extension of the last path segment ("tar.gz" gives "gz"), or null. */
     fun extensionOf(url: String): String? {
         val path = pathOf(url)
@@ -727,7 +730,7 @@ class FoundTracker(
     /** A video or audio element loaded this address by itself, so it is a whole file. True when a row returns. */
     @Synchronized
     fun loadedAlone(url: String): Boolean {
-        val id = FoundClassifier.requestAddress(FoundClassifier.fileAddress(url))?.let(FoundClassifier::idOf) ?: return false
+        val id = FoundClassifier.rowId(url) ?: return false
         return id in items && own.add(id) && id in pieces
     }
 

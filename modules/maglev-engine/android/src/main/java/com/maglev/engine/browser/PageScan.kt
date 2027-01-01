@@ -11,8 +11,8 @@ import org.json.JSONObject
  */
 data class ScanEntry(val url: String, val type: String, val width: Int, val height: Int, val name: String? = null, val embedUrl: String? = null, val slot: Int = 0, val playerTitle: String? = null, val mime: String? = null, val download: String? = null)
 
-/** What one report from the page holds. */
-data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean, val userAgent: String? = null, val locked: Boolean = false)
+/** What one report from the page holds. [wikiPage]: the document is a wiki's page about a file, though its address ends like the file's. */
+data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean, val userAgent: String? = null, val locked: Boolean = false, val wikiPage: Boolean = false)
 
 // Use the same title rules before either scanner gives an item its first usable name.
 private const val PLAYER_TITLE_JS = """
@@ -69,14 +69,14 @@ object PageScan {
   // every change, for reports nobody takes any more.
   try { if (window.__maglevScanStop) window.__maglevScanStop(); } catch (e) {}
   window.__maglevN = N;
-  var emeSent = false, lockSent = false;
+  var emeSent = false, lockSent = false, wikiSent = false;
   // Many players ask which protection the phone has before they load anything, so only lock() warrants a warning.
   function eme(){ if (emeSent) return; emeSent = true; post({ items: [], eme: true }); }
   // Protected media really plays here: the browser met encrypted data, or a player holds keys.
   function lock(){ if (lockSent) return; lockSent = emeSent = true; post({ items: [], eme: true, locked: true }); }
   // The UA this page was served to, reported once per page load. Frames of the page share it.
   setTimeout(function(){ try { post({ items: [], ua: navigator.userAgent }); } catch (e) {} }, 0);
-${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    var blob = blobSeen && !blobSent;\n    if (blob) blobSent = true;\n    if (list.length || blob) post({ items: list, blob: blob });")}
+${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    var blob = blobSeen && !blobSent;\n    if (blob) blobSent = true;\n    if (list.length || blob) post({ items: list, blob: blob });\n    if (!wikiSent && FILE.test(document.URL) && wikiPage(new URL(document.URL))) { wikiSent = true; post({ items: [], wikiPage: true }); }")}
   try {
     var nav = navigator, orig = nav.requestMediaKeySystemAccess;
     if (orig && !orig.__mg) {
@@ -124,7 +124,21 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     var suffix = dot > 0 && name.length - dot <= 8 ? name.slice(dot) : '';
     return name.slice(0, 120 - suffix.length).replace(/[\ud800-\udbff]${'$'}/, '').trim() + suffix;
   }
-  function fileAddress(href, download){
+  // A wiki that runs MediaWiki gives every file a page of its own, "/wiki/File:Title.webm", with more pages for its
+  // subtitles and its discussion. File names can't hold a colon there, so a link that the wiki wrote with a name like
+  // that leads to a page. Three links stay: one under another page's name, since a special page can send the file
+  // itself, one the wiki marks as external, and one to another wiki with a different address scheme.
+  var isWiki = false;
+  function wikiPage(url, external){
+    try {
+      var path = decodeURIComponent(url.pathname), at = path.lastIndexOf('/') + 1, here = new URL(document.URL);
+      if (!/^[^:]+:[^:]/.test(path.slice(at)) || path.slice(0, at).indexOf(':') >= 0) return false;
+      if ((external || url.host !== here.host) && here.pathname.slice(0, here.pathname.lastIndexOf('/') + 1) !== url.pathname.slice(0, url.pathname.lastIndexOf('/') + 1)) return false;
+      if (!isWiki) isWiki = /^MediaWiki\b/.test(document.querySelector('meta[name="generator"]').getAttribute('content'));
+      return isWiki;
+    } catch (e) { return false; }
+  }
+  function fileAddress(href, download, external){
     if (typeof href !== 'string' || !href || href.length > 2048 || /^\s*#/.test(href)) return '';
     // Skip URL parsing for ordinary navigation links. The raw check is only a cheap rejection.
     if (download == null && !FILE.test(href) && !/^[^?#]*%/.test(href)) return '';
@@ -133,7 +147,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
       if (!/^https?:${'$'}/.test(url.protocol) || url.username || url.password) return '';
       if (download != null) return href.trim() && url.href;
       var tail = decodeURIComponent(url.pathname.substring(url.pathname.lastIndexOf('/') + 1));
-      return !/[\/\\\x00-\x1f\x7f-\x9f?#]/.test(tail) && FILE.test(tail) ? url.href : '';
+      return !/[\/\\\x00-\x1f\x7f-\x9f?#]/.test(tail) && FILE.test(tail) && !wikiPage(url, external) ? url.href : '';
     } catch (e) { return ''; }
   }
   function isSubtitleLink(href){
@@ -453,7 +467,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     for (i = 0; i < els.length && i < 3000; i++) {
       var href = els[i].getAttribute('href');
       var download = els[i].getAttribute('download');
-      var url = fileAddress(href, download);
+      var url = fileAddress(href, download, /(?:^|\s)external(?:\s|${'$'})/.test(els[i].getAttribute('class')));
       if (url) push(list, url, 'link', 0, 0, null, undefined, undefined, undefined,
         downloadName(download));
     }
@@ -698,7 +712,7 @@ $after
         val address = o.opt("documentUrl") as? String ?: return null
         if (expectedUrl.isNullOrEmpty() || address.substringBefore('#') != expectedUrl.substringBefore('#')) return null
         val ua = o.optString("ua", "").trim().takeIf { it.isNotEmpty() && it.length <= MAX_UA_CHARS }
-        return ScanReport(entriesOf(o), o.optBoolean("eme", false), o.optBoolean("blob", false), ua, o.optBoolean("locked", false))
+        return ScanReport(entriesOf(o), o.optBoolean("eme", false), o.optBoolean("blob", false), ua, o.optBoolean("locked", false), o.optBoolean("wikiPage", false))
     }
 
     /** The items of one report object, each field checked and capped. Shared by the main-frame and frame reports. */

@@ -1672,6 +1672,29 @@ async function main() {
         .replace(/\$frame/g, 'false');
       const mainJs = unescape(mainTpl).replace(/\$nonce/g, 'n1').replace(/^\$\{sources\(max = 500.*\)\}$/m, () => mainSources);
       checkPlayers('main', mainJs, false);
+      {
+        // A wiki's page about a file has an address that ends like the file.
+        const wiki = (links, { at = 'https://wiki.test/wiki/File:A_film.webm', made = 'MediaWiki 1.44.2' } = {}) => {
+          const told = [];
+          const own = { MaglevScan: { report: (m) => told.push(JSON.parse(m)) }, addEventListener() {} };
+          const dom = {
+            URL: at, baseURI: at, documentElement: null, images: [], addEventListener() {},
+            querySelector: (s) => (s === 'meta[name="generator"]' && made ? el('meta', { content: made }) : null),
+            querySelectorAll: (s) => (s === 'a[href]' ? links.map((a) => el('a', typeof a === 'string' ? { href: a } : a)) : []),
+          };
+          new Function('window', 'document', 'navigator', 'MutationObserver', 'setTimeout', require('./lib/capture-page').pageScript())(own, dom, {}, class { observe() {} }, () => 0);
+          return { urls: told.flatMap((m) => m.items).map((i) => i.u.replace('https://wiki.test', '')).join(), page: told.filter((m) => m.wikiPage).length };
+        };
+        const pages = ['/wiki/File:A_film.webm', '/wiki/File:A_film.webm#filehistory', '/wiki/TimedText:A_film.webm.de.srt', '/wiki/Datei%3AHeft.pdf',
+          '/wiki/Talk:Notes.pdf', 'https://other.test/wiki/File:B.webm', { href: 'https://wiki.test/wiki/File:C.webm', class: 'external text' }];
+        check('a wiki page about a file is no file', wiki(pages).urls === '', wiki(pages).urls);
+        check('the page a wiki gives a file says what it is, once', wiki(pages).page === 1 && wiki([], { at: 'https://wiki.test/wiki/A_film' }).page === 0);
+        const files = ['https://files.test/c/c0/A_film.webm', '/images/a/a1/Heft.pdf', '/wiki/Special:FilePath/A_film.webm', '/wiki/Spezial:Dateipfad/Datei:A_film.webm'];
+        check('the files themselves stay, also through a special page', wiki(files).urls.split(',').length === files.length, wiki(files).urls);
+        const named = [{ href: '/wiki/File:D.webm', download: '' }, { href: '/reports/Plan:2024.pdf', class: 'external' }, 'https://other.test/reports/Plan:2024.pdf'];
+        check('a download link and a file elsewhere with a colon in its name stay', wiki(named).urls.split(',').length === 3, wiki(named).urls);
+        check('a colon means nothing on a page that is no wiki', wiki(pages.slice(0, 1), { made: 'Other 2.0' }).urls !== '' && wiki(pages.slice(0, 1), { made: '' }).page === 0);
+      }
       const reports = [];
       const win = { MaglevScan: { report: (m) => reports.push(JSON.parse(m)) }, addEventListener() {} };
       const doc = {

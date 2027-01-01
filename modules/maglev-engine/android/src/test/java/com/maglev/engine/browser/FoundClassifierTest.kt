@@ -1209,6 +1209,23 @@ class FoundClassifierTest {
         assertFalse(t.takeBack(listOf(film("s1").id)))
     }
 
+    @Test fun theRowAWikiPageMadeByItselfGoesUnlessThePageNamesIt() {
+        val page = "https://wiki.test/wiki/File:A_film.webm"
+        fun report(fields: String) = PageScan.parse("""{"n":"A","documentUrl":"$page","items":[]$fields}""", "A", page)!!
+        assertTrue(report(""","wikiPage":true""").wikiPage)
+        assertFalse(report("").wikiPage)
+        fun row(source: String) = FoundClassifier.item(page, net(page)!!, source, page, "")!!
+        assertEquals(row("network").id, FoundClassifier.rowId("$page#file"))
+        val t = FoundTracker()
+        t.add(row("network"))
+        t.drain()
+        assertTrue(t.takeBack(listOf(row("network").id)))
+        assertEquals(listOf(row("network").id), t.drainRemoved())
+        t.add(row("network"))
+        t.add(row("page"))
+        assertFalse(t.takeBack(listOf(row("network").id)))
+    }
+
     @Test fun aRequestForEverythingIsRemembered() {
         val h = RecentRequestHeaders()
         h.put("https://cdn.test/9v", null, "UA", hasRange = true, whole = FoundClassifier.asksForAll("bytes=0-"))
