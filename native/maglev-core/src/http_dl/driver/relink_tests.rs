@@ -3388,10 +3388,11 @@ async fn a_kept_copy_stopped_before_its_first_save_goes_on() {
     }
 }
 
-// A mirror can assign the same tag to different bytes. A new target starts over even if the tag matches.
+// A mirror can assign the same tag to different bytes. So the bytes on disk are compared with a new target even if the tag
+// matches, and only equal ones are kept.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_kept_copy_sent_to_another_mirror_still_ends() {
-    for path in ["/kept-elsewhere.bin", "/mirror.bin", "/mirror-stuck.bin"] {
+    for path in ["/kept-moved.bin", "/mirror.bin", "/mirror-stuck.bin"] {
         let (dir, port) = (tmp("kept-mirror"), serve().await);
         let d = build(&dir, &[]);
         let old = Some("https://old.example/a.bin".to_string());
@@ -3401,11 +3402,25 @@ async fn a_kept_copy_sent_to_another_mirror_still_ends() {
         let r = ended(&d).await;
         assert_eq!(r.state, State::Finished, "{path} {:?}", r.error);
         assert_eq!(std::fs::read(dir.join(&r.name)).unwrap(), vec![7; LEN], "{path}");
-        if path == "/kept-elsewhere.bin" {
-            assert!(!ranges_of(path).iter().any(|range| range.starts_with("bytes=1000-")));
+        if path == "/kept-moved.bin" {
+            let asked = ranges_of(path);
+            assert!(asked.iter().any(|range| range == "bytes=0-999"), "joined on the tag alone: {asked:?}");
         }
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kept_copy_never_goes_on_with_other_bytes_under_the_same_tag() {
+    let (dir, port) = (tmp("kept-mirror-other"), serve().await);
+    let d = build(&dir, &[]);
+    let old = Some("https://old.example/a.bin".to_string());
+    kept_part(&d, &dir, format!("http://127.0.0.1:{port}/duplicate-diff.bin"), old, 1000, State::Error(DlError::Network));
+    d.retry("dl_a").unwrap();
+    let r = ended(&d).await;
+    assert_eq!((r.state, r.held), (State::Error(DlError::FileChanged), 1000));
+    assert_eq!(std::fs::read(part_path(&dir, &r.name)).unwrap(), vec![7; 1000]);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 // No record was ever made for this part, so none was lost: it is this download's to start again in, under its own name.

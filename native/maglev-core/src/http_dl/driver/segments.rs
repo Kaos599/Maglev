@@ -772,7 +772,7 @@ enum SegEnd {
     /// ran out.
     Fallback { refused: Option<u16> },
     /// A part was answered several times with the whole file, or with a status that says nothing about the link.
-    /// One byte asked for alone tells whether the server gives ranges at all.
+    /// When bytes are saved behind the first gap, one byte asked for alone tells whether the server gives ranges at all.
     Unranged,
     /// An error the machine must hear about (storage, the local-network refusal).
     Fatal(Event),
@@ -1485,8 +1485,12 @@ impl Downloads {
                             }
                             Some(SegEnd::Fallback { refused: Some(_) }) if !shared.share => break Outcome::Refused,
                             Some(SegEnd::Fallback { .. }) => break Outcome::Fallback,
-                            // Asked alone once already, or a share link's address: there is nothing more to find out.
-                            Some(SegEnd::Unranged) if one_by_one || shared.share => break Outcome::Fallback,
+                            // Asked alone once already, or a share link's address: there is nothing more to find out. With no
+                            // byte saved behind the first gap one connection loses nothing, and asking first could only
+                            // wait for a server that refuses short ranges.
+                            Some(SegEnd::Unranged) if one_by_one || shared.share || held_of(&layout) == contiguous_prefix(&layout) => {
+                                break Outcome::Fallback
+                            }
                             Some(SegEnd::Unranged) => break Outcome::Refused,
                             Some(SegEnd::Expired) => break Outcome::Expired,
                             // The original connection may finish while a broken taker waits
