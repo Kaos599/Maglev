@@ -1681,7 +1681,6 @@ impl Downloads {
                 if running.is_empty() && waiting.is_empty() && deferred.is_empty() {
                     waiting.extend(aside.drain(..));
                 }
-                hold_back(&shared, &mut waiting, &mut deferred, now);
                 let in_order = shared.in_order.load(Ordering::Relaxed);
                 if in_order {
                     // What runs already may finish. After that one request at a time asks for the first gap.
@@ -1699,6 +1698,8 @@ impl Downloads {
                     let layout = shared.segs.lock();
                     waiting.make_contiguous().sort_unstable_by_key(|&idx| layout[idx].start);
                 }
+                // Last, as the steps above bring parts back that the server may have named a time for.
+                hold_back(&shared, &mut waiting, &mut deferred, now);
                 let ready = resume_at.is_none_or(|t| now >= t);
                 if ready {
                     resume_at = None;
