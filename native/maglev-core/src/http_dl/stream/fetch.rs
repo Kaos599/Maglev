@@ -268,12 +268,15 @@ async fn fetch_vec_in(
 
 /// The most that is thrown away for one download to get to the next segment of a file the server only sends whole.
 const MAX_THROWN_BYTES: u64 = 128 * 1024 * 1024;
+/// The files of one stream that are read at the same time: picture and sound.
+const MAX_ANSWERS: usize = 2;
 
-/// A file the server sends whole, whatever range it is asked for. Its segments are read one after the other from one
-/// answer, so the file comes over the network once and not once for every segment.
+/// Files the server sends whole, whatever range it is asked for. The segments of a file are read one after the other from
+/// one answer, so it comes over the network once and not once for every segment. Picture and sound take turns, so each
+/// of their files keeps its own answer.
 #[derive(Default)]
 pub struct WholeFile {
-    answer: tokio::sync::Mutex<Option<Answer>>,
+    answers: tokio::sync::Mutex<Vec<Answer>>,
     thrown: std::sync::atomic::AtomicU64,
     unpaid: std::sync::atomic::AtomicU64,
 }
@@ -287,10 +290,10 @@ struct Answer {
 }
 
 impl WholeFile {
-    /// Ends the answer, for a connection that can't be used any more. What was thrown away still counts.
+    /// Ends the answers, for connections that can't be used any more. What was thrown away still counts.
     pub fn hang_up(&self) {
-        if let Ok(mut answer) = self.answer.try_lock() {
-            *answer = None;
+        if let Ok(mut answers) = self.answers.try_lock() {
+            answers.clear();
         }
     }
 
@@ -299,10 +302,10 @@ impl WholeFile {
         self.unpaid.swap(0, std::sync::atomic::Ordering::Relaxed)
     }
 
-    fn throw(&self, bytes: u64) -> Result<(), FetchFail> {
+    fn throw(&self, bytes: u64) {
         use std::sync::atomic::Ordering::Relaxed;
         self.unpaid.fetch_add(bytes, Relaxed);
-        if self.thrown.fetch_add(bytes, Relaxed) + bytes > MAX_THROWN_BYTES { Err(FetchFail::TooBig) } else { Ok(()) }
+        self.thrown.fetch_add(bytes, Relaxed);
     }
 
     /// Like `fetch_segment`, for `len` bytes from `from`. Only the segment next to write may ask, or the answer would be
@@ -315,8 +318,14 @@ impl WholeFile {
         }
         let progress = budget.progress(seq);
         budget.take(seq, len).await;
-        let mut slot = self.answer.lock().await;
-        let mut answer = match slot.take().filter(|a| a.url == url && a.at <= from) {
+        let mut answers = self.answers.lock().await;
+        let open_one = answers.iter().position(|a| a.url == url).map(|i| answers.remove(i)).filter(|a| a.at <= from);
+        // Known before a byte of it is paid for.
+        let way = from - open_one.as_ref().map_or(0, |a| a.at);
+        if self.thrown.load(std::sync::atomic::Ordering::Relaxed).saturating_add(way) > MAX_THROWN_BYTES {
+            return Err(FetchFail::TooBig);
+        }
+        let mut answer = match open_one {
             Some(answer) => answer,
             None => {
                 let resp = open(ctx, url, None).await?;
@@ -342,7 +351,7 @@ impl WholeFile {
         let mut skipped = 0;
         loop {
             let skip = from.saturating_sub(answer.at).min(answer.rest.len() as u64) as usize;
-            self.throw(skip as u64)?;
+            self.throw(skip as u64);
             skipped += skip as u64;
             let end = skip + (len as usize - out.len()).min(answer.rest.len() - skip);
             out.extend_from_slice(&answer.rest[skip..end]);
@@ -358,7 +367,10 @@ impl WholeFile {
             let Some(chunk) = answer.resp.chunk().await.map_err(FetchFail::Body)? else { return Err(FetchFail::Short) };
             answer.rest.extend_from_slice(&chunk);
         }
-        *slot = Some(answer);
+        if answers.len() >= MAX_ANSWERS {
+            answers.remove(0);
+        }
+        answers.push(answer);
         Ok(out)
     }
 }

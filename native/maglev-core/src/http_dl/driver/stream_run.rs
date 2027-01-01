@@ -3568,8 +3568,8 @@ mod tests {
         cbc::Encryptor::<aes::Aes128>::new(&PIECE_KEY.into(), &[0u8; 16].into()).encrypt_padded_vec_mut::<Pkcs7>(plain)
     }
 
-    /// Serves a playlist at `/index.m3u8` and everything else from `answer`, which gets the path, the range and how often
-    /// that path and range were asked for before. Gives back the port and what was asked for.
+    /// Serves `playlist` at `/index.m3u8`, unless it is empty, and everything else from `answer`, which gets the path, the
+    /// range and how often that path and range were asked for before. Gives back the port and what was asked for.
     #[allow(clippy::type_complexity)]
     async fn serve_parts(
         playlist: String, answer: impl Fn(&str, Option<(usize, usize)>, usize) -> (u16, Vec<u8>) + Send + Sync + 'static,
@@ -3601,7 +3601,7 @@ mod tests {
                         log.push(asked);
                         before
                     };
-                    let (status, body) = if path == "/index.m3u8" { (200, playlist.into_bytes()) } else { answer(&path, range, before) };
+                    let (status, body) = if path == "/index.m3u8" && !playlist.is_empty() { (200, playlist.into_bytes()) } else { answer(&path, range, before) };
                     let head = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                     let _ = sock.write_all(head.as_bytes()).await;
                     let _ = sock.write_all(&body).await;
@@ -3686,6 +3686,35 @@ mod tests {
         let seen = seen.lock();
         assert_eq!(seen.iter().filter(|(p, r)| p == "/all.ts" && r.is_none()).count(), 1);
         assert!(seen.len() < 10, "{seen:?}");
+    }
+
+    fn plain_ctx() -> ReqCtx {
+        ReqCtx {
+            client: crate::http_dl::client::Client::new(), asked_password: Default::default(),
+            origin_host: "127.0.0.1".into(), origin_https: false, origin_port: None,
+            user_agent: None, referer: None, origin: None, cookie: None, auth: None, host_cookies: Vec::new(),
+        }
+    }
+
+    /// Picture and sound take turns. Were there one answer for both, each turn would read a file from its start again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn picture_and_sound_that_only_come_whole_are_each_read_once() {
+        let file = |path: &str| -> Vec<u8> { (0..8000usize).map(|i| (i % 251) as u8 ^ path.len() as u8).collect() };
+        let (port, seen) = serve_parts(String::new(), move |path, _, _| (200, file(path))).await;
+        let (ctx, whole, budget) = (plain_ctx(), fetch::WholeFile::default(), stream::ByteBudget::new(1024 * 1024));
+        let url = |path: &str| format!("http://127.0.0.1:{port}{path}");
+        for i in 0..8usize {
+            let path = ["/picture.mp4", "/sound.m4a"][i % 2];
+            let from = i / 2 * 1500;
+            let got = whole.fetch(&ctx, &url(path), (from as u64, 1000), 4096, &budget, i).await.unwrap();
+            assert!(got == file(path)[from..from + 1000], "{i}");
+            budget.release(i);
+        }
+        assert_eq!(seen.lock().len(), 2);
+        // Too far into a file to throw everything before it away: refused before anything is asked for.
+        let far = whole.fetch(&ctx, &url("/other.mp4"), (200 * 1024 * 1024, 1000), 4096, &budget, 8).await;
+        assert!(matches!(far, Err(FetchFail::TooBig)));
+        assert_eq!(seen.lock().len(), 2);
     }
 
     /// The segments of the one-link stream: the first is more than four times the size of the others.
