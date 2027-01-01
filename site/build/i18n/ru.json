@@ -44,7 +44,7 @@
     "home.hero.updated": "обновлено",
     "home.hero.by": "от",
     "home.hero.downloads": "Скачиваний файлов релизов на GitHub: {{COUNT}}",
-    "home.hero.apks": "Скачиваний APK: {{COUNT}}",
+    "home.hero.milestone": "{{COUNT}}+ скачиваний",
     "home.hero.ride": "Воспроизвести анимацию поезда",
     "home.credits": "Авторы",
     "home.hero.topApps": "Топ-15 приложений Android",

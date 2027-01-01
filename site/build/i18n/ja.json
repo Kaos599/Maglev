@@ -44,7 +44,7 @@
     "home.hero.updated": "更新日",
     "home.hero.by": "開発者",
     "home.hero.downloads": "GitHubリリースファイルのダウンロード数：{{COUNT}}",
-    "home.hero.apks": "APKのダウンロード数：{{COUNT}}",
+    "home.hero.milestone": "{{COUNT}}+ ダウンロード",
     "home.hero.ride": "電車のアニメーションを再生",
     "home.credits": "クレジット",
     "home.hero.topApps": "Android アプリ ベスト15",

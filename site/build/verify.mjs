@@ -605,21 +605,13 @@ async function checkHeroProof(page, tag, strings, downloads) {
 
   const lang = await page.locator('html').getAttribute('lang');
   const full = new Intl.NumberFormat(lang);
-  const compact = new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 0 });
-  const label = (key, count) => strings[`home.hero.${key}`].replace('{{COUNT}}', count);
-  const total = page.locator('.hero details.download-total');
-  const summary = total.locator('summary');
-  const breakdown = total.locator('p');
-  if (await summary.textContent() !== label('downloads', compact.format(downloads.total)) ||
-      await breakdown.isVisible())
-    fail(tag + ': expected localized aggregate and a closed breakdown');
-  await summary.press('Enter');
-  const releases = breakdown.locator('a[href$="/releases"]');
-  if (!await breakdown.isVisible() || await releases.textContent() !== label('downloads', full.format(downloads.total)) ||
-      !(await breakdown.textContent()).includes(label('apks', full.format(downloads.apk))) ||
-      await breakdown.locator('time').getAttribute('datetime') !== downloads.date)
-    fail(tag + ': expected exact totals, APK breakdown and snapshot date after opening');
-  await summary.press('Enter');
+  const total = page.locator('.hero .download-total');
+  const exact = strings['home.hero.downloads'].replace('{{COUNT}}', full.format(downloads.total));
+  if (await total.getAttribute('title') !== exact ||
+      await total.textContent() !== strings['home.hero.milestone'].replace('{{COUNT}}', new Intl.NumberFormat(lang, {
+        notation: 'compact', compactDisplay: 'long', maximumFractionDigits: 1, roundingMode: 'floor',
+      }).format(downloads.total)))
+    fail(tag + ': expected a localized download milestone with the exact release-asset count');
 }
 
 async function checkTrainRide(page, tag, strings) {

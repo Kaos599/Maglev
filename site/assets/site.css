@@ -709,10 +709,9 @@ details[open] > summary .chev { transform: rotate(180deg); }
 .hero-phones { display:none }
 .hero .facts li { display:flex; align-items:center; gap:7px; line-height:1.4; text-align:start; }
 .hero .facts svg { color:var(--lime); width:18px; height:18px; flex:none; }
-.download-total { width:fit-content; max-width:100%; margin-top:6px; color:var(--text); font-size:.94rem; font-weight:600; font-variant-numeric:tabular-nums; }
-.download-total summary, .foot details summary { min-height:44px; line-height:1.45; padding-block:11px; cursor:pointer; }
-.download-total summary::marker, .foot details summary::marker { color:var(--muted) }
-.download-total p { font-weight:400; color:var(--copy); max-width:45ch; font-size:.875rem }
+.download-total { display:block; width:fit-content; max-width:100%; margin-top:6px; color:var(--text); font-size:.94rem; font-weight:600; font-variant-numeric:tabular-nums; }
+.foot details summary { min-height:44px; line-height:1.45; padding-block:11px; cursor:pointer; }
+.foot details summary::marker { color:var(--muted) }
 .foot details { color:var(--copy); width:fit-content; max-width:100%; font-size:.875rem; }
 .foot details .fine { margin-block:4px 16px }
 .foot details .fine a { display:inline-block; padding-block:12px }
@@ -853,7 +852,6 @@ details[open] > summary .chev { transform: rotate(180deg); }
   }
   .hero .ctas, .hero .facts { display: flex; justify-content: center; }
   .hero .facts { margin: var(--poster-gap) auto 0; border: none; padding: 0; }
-  .hero .download-total summary { width: fit-content; margin-inline: auto; }
   .hero .ctas .primary { min-height: 56px; padding-inline: 36px; font-size: 1.125rem; }
   .hero .download-total { margin-inline: auto; }
   .hero .hero-phones {
@@ -961,9 +959,6 @@ details[open] > summary .chev { transform: rotate(180deg); }
   .hero .proof { display:flex; flex-wrap:wrap; justify-content:center; align-items:baseline; gap:0 24px; margin-top:10px; }
   .hero .proof .facts, .hero .proof .download-total { margin:0; }
   .hero .proof .facts { align-self:center; }
-  .hero .proof .download-total summary { font-size:.9rem; }
-  .hero .proof .download-total[open] { flex-basis:100%; }
-  .hero .proof .download-total p { margin:auto; }
   .hero .hero-phones { --screen:clamp(206px,23vw,316px); }
 }
 @media (min-width:720px) and (max-height:850px) {

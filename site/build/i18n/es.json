@@ -44,7 +44,7 @@
     "home.hero.updated": "actualizado",
     "home.hero.by": "por",
     "home.hero.downloads": "{{COUNT}} descargas de archivos de lanzamientos de GitHub",
-    "home.hero.apks": "{{COUNT}} descargas de APK",
+    "home.hero.milestone": "{{COUNT}}+ de descargas",
     "home.hero.ride": "Reproducir la animación del tren",
     "home.credits": "Créditos",
     "home.hero.topApps": "15 mejores apps Android",

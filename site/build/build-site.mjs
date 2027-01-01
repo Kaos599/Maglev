@@ -622,8 +622,9 @@ function makerSection(strings) {
 function landingMain({ strings, content, cmp, home, lang = 'en-GB', compareHref = COMPARE }) {
   const s = (k, vars) => t(strings, k, vars);
   const formatCount = new Intl.NumberFormat(lang);
-  const count = new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 0 });
-  const date = humanIn(downloads.date, lang);
+  const count = new Intl.NumberFormat(lang, {
+    notation: 'compact', compactDisplay: 'long', maximumFractionDigits: 1, roundingMode: 'floor',
+  });
   const month = new Intl.DateTimeFormat(lang, {
     month: 'long', year: 'numeric', calendar: 'gregory', timeZone: 'UTC',
   }).format(new Date('2026-12-01'));
@@ -649,10 +650,7 @@ function landingMain({ strings, content, cmp, home, lang = 'en-GB', compareHref 
       <ul class="facts" aria-label="${esc(s('home.hero.factsLabel'))}">
         ${['heart', 'shield', 'code', 'smartphone'].map((name, i) => `<li>${icon(name)}${esc(s(`home.hero.facts.${i}`))}</li>`).join('')}
       </ul>
-      <details class="download-total">
-        <summary>${esc(s('home.hero.downloads', { COUNT: count.format(downloads.total) }))}</summary>
-        <p><a href="${REPO}/releases">${esc(s('home.hero.downloads', { COUNT: formatCount.format(downloads.total) }))}</a> · ${esc(s('home.hero.apks', { COUNT: formatCount.format(downloads.apk) }))} · <time datetime="${downloads.date}">${esc(date)}</time></p>
-      </details>
+      <span class="download-total" title="${esc(s('home.hero.downloads', { COUNT: formatCount.format(downloads.total) }))}">${esc(s('home.hero.milestone', { COUNT: count.format(downloads.total) }))}</span>
       </div>
       <div class="press">
         <a href="https://www.youtube.com/watch?v=fGkEOOmwYto&amp;t=607s" rel="noreferrer">

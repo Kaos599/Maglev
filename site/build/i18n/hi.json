@@ -407,6 +407,6 @@
     "home.gallery.13.title": "डेटा इस्तेमाल देखें",
     "home.gallery.13.text": "हर दिन के कुल डाउनलोड देखें।",
     "home.gallery.13.alt": "हफ़्ते के हर दिन के डाउनलोड का चार्ट।",
-    "home.hero.apks": "{{COUNT}} APK डाउनलोड"
+    "home.hero.milestone": "{{COUNT}}+ डाउनलोड"
   }
 }

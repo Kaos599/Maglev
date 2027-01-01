@@ -44,7 +44,7 @@
     "home.hero.updated": "更新于",
     "home.hero.by": "作者",
     "home.hero.downloads": "GitHub 发布文件下载量：{{COUNT}}",
-    "home.hero.apks": "APK 下载量：{{COUNT}}",
+    "home.hero.milestone": "{{COUNT}}+ 次下载",
     "home.hero.ride": "播放列车动画",
     "home.credits": "致谢",
     "home.hero.topApps": "十五款最佳安卓应用",

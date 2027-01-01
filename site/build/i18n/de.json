@@ -44,7 +44,7 @@
     "home.hero.updated": "aktualisiert",
     "home.hero.by": "von",
     "home.hero.downloads": "{{COUNT}} Downloads von GitHub-Release-Dateien",
-    "home.hero.apks": "{{COUNT}} APK-Downloads",
+    "home.hero.milestone": "{{COUNT}}+ Downloads",
     "home.hero.ride": "Zuganimation abspielen",
     "home.credits": "Mitwirkende",
     "home.hero.topApps": "Top 15 Android-Apps",
