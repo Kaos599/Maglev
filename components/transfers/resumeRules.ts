@@ -7,7 +7,7 @@
  * skip it, and a Resume that reaches the engine anyway explains itself.
  */
 import { engineActionMessages } from '../../constants/coreMessagesCopy.ts';
-import { notices } from '../../constants/copy.ts';
+import { allFilesAccessCopy, notices } from '../../constants/copy.ts';
 import { transfersCopy } from '../../constants/transfersCopy.ts';
 import { isHeldByFiles, needsChoice } from './model.ts';
 
@@ -33,6 +33,7 @@ export function resumeFailureNotice(
   // the tag yet when the toast appears.
   if (res.code === 'FILES_MISSING' && res.debugMessage) return { message: res.debugMessage, openTorrent: true };
   if (res.code === 'UNSUPPORTED' && torrent && isHeldByFiles(torrent) && res.debugMessage) return { message: res.debugMessage, openTorrent: true };
+  if (res.code === 'ALL_FILES_ACCESS_OFF') return { message: allFilesAccessCopy.heldSentence, openTorrent: true };
   const message = label === undefined ? engineActionMessages.torrent.resumeUnnamed : notices.engine.resumeFailed(label);
   return { message, openTorrent: false };
 }

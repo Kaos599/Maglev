@@ -165,8 +165,9 @@ async function main() {
   check('the newest download wins', t.matchTransfers(items, [dl('old', 'https://cdn.test/a.mp4', { addedAt: 1 }), dl('new', 'https://cdn.test/a.mp4', { addedAt: 9 })]).get('a') === 'new');
   check('no downloads, no tags', t.matchTransfers(items, []).size === 0);
   const streams = ['?range=one', '?range=two', '?bytes=two', ''].map((q, i) => item('s' + i, 'https://cdn.test/v/master.m3u8' + q, { stream: 'hls' }));
-  const streamMatches = t.matchTransfers(streams, [dl('d1', 'https://cdn.test/v/master.m3u8')]);
-  check('HLS streams never match a query-free transfer snapshot', streams.every(s => !streamMatches.has(s.id)));
+  streams.push(item('dash', 'https://cdn.test/v/movie.mpd', { stream: 'dash' }));
+  const streamMatches = t.matchTransfers(streams, [dl('d1', 'https://cdn.test/v/master.m3u8'), dl('d2', 'https://cdn.test/v/movie.mpd')]);
+  check('HLS and DASH streams never match a query-free transfer snapshot', streams.every(s => !streamMatches.has(s.id)));
   const source = read('components/browser/FoundTray.tsx');
   const press = source.match(/press: \(item: FoundItem\) => \{([\s\S]*?)\n    \},\n    hold:/)?.[1];
   const actions = [];
@@ -174,7 +175,7 @@ async function main() {
     item: s, picked: null, transfers: new Map(streams.map(x => [x.id, 'd1'])), onOpenTransfer: id => actions.push('transfer'),
     onPickStream: x => actions.push('picker:' + x.id), onPick: () => actions.push('file'),
   });
-  check('tapping each HLS row opens its picker even with a stale transfer match', actions.join() === streams.map(s => 'picker:' + s.id).join());
+  check('tapping each HLS or DASH row opens its picker even with a stale transfer match', actions.join() === streams.map(s => 'picker:' + s.id).join());
 
   await foundButton(dl);
 

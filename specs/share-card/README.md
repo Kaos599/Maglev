@@ -90,7 +90,7 @@ All files are under `modules/maglev-engine/android/src/main/java/com/maglev/engi
 - Redirects, sign-in pages and errors. The engine follows redirects; a 403, a 404, a sign-in page, a network failure and the engine's own timeout all end as "error", which the model treats the same way. Only a busy answer (429 or 503) names its cause in the card's title, "The server is busy"; the model gives both the same card.
 - "Add without asking". A link the server calls a file still shows the card: you may have shared it as a page, so the card offers Download and waits for a tap.
 - The duplicate and space checks on the file card. They work as they do for any file link.
-- The other buttons of the card. Each place on it has the same wait: Download anyway can take the place of Open in Maglev.
+- The other buttons of the card. Each place on it has the same wait: Add anyway can take the place of Open in Maglev.
 - One link per run. Each share opens its own card, and cards share nothing but the engine.
 
 ## On a phone

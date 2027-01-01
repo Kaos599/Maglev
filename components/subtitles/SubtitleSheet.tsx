@@ -1,6 +1,6 @@
 import { resultsCopy } from '../../constants/resultsCopy.ts';
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useIsFocused, useRouter } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -436,11 +436,11 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
   const hasCopy = !!target?.existing && hasExistingSubtitle(target.existing.videoPath, state.language, target.existing.files);
 
   const chips = (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.tabs} accessibilityRole="tablist">
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.tabs} accessibilityRole="tablist" accessibilityLabel={discoveryCopy.search.subtitleTabsLabel}>
       {tabs.map((code) => (
-        <Chip key={code} label={languageName(code)} role="radio" selected={code === state.language} disabled={busy} onPress={() => send({ type: 'PICK_TAB', language: code })} />
+        <Chip key={code} label={languageName(code)} role="tab" selected={code === state.language} disabled={busy} onPress={() => send({ type: 'PICK_TAB', language: code })} />
       ))}
-      <Chip label={OTHER_LANGUAGE_TAB} disabled={busy} onPress={() => setPicker(true)} />
+      <Chip label={OTHER_LANGUAGE_TAB} role="tab" selected={picker} disabled={busy} onPress={() => setPicker(true)} />
     </ScrollView>
   );
 
@@ -485,10 +485,15 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
       return (
         // The list gives up height to the Back button under it, so its last row scrolls clear of the button.
         <View style={[styles.stack, styles.shrink]}>
-          <ScrollView style={[styles.shrink, { maxHeight: maxList + 80 }]} contentContainerStyle={styles.pickerList} keyboardShouldPersistTaps="handled">
-            {LANGUAGES.map((l) => (
+          <FlatList
+            data={LANGUAGES}
+            keyExtractor={l => l.code}
+            initialNumToRender={10}
+            windowSize={5}
+            removeClippedSubviews={false}
+            style={[styles.shrink, { maxHeight: maxList + 80 }]} contentContainerStyle={styles.pickerList} keyboardShouldPersistTaps="handled"
+            renderItem={({ item: l }) => (
               <ListRow
-                key={l.code}
                 title={l.name}
                 subtitle={l.native !== l.name ? l.native : undefined}
                 selected={l.code === state.language}
@@ -497,8 +502,8 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
                   send({ type: 'PICK_OTHER', language: l.code });
                 }}
               />
-            ))}
-          </ScrollView>
+            )}
+          />
           <Button label={discoveryCopy.search.back} variant="secondary" fullWidth onPress={() => setPicker(false)} />
         </View>
       );
@@ -590,8 +595,14 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
         ) : null}
 
         {status === 'rows' ? (
-          <ScrollView style={[styles.shrink, { maxHeight: maxList }]} contentContainerStyle={styles.rows} keyboardShouldPersistTaps="handled">
-            {rows.map((r) => {
+          <FlatList
+            data={rows}
+            keyExtractor={rowKey}
+            initialNumToRender={10}
+            windowSize={5}
+            removeClippedSubviews={false}
+            style={[styles.shrink, { maxHeight: maxList }]} contentContainerStyle={styles.rows} keyboardShouldPersistTaps="handled"
+            renderItem={({ item: r }) => {
               const key = rowKey(r);
               const on = state.selectedKey !== null && rowHas(r, state.selectedKey);
               const c = r.candidate;
@@ -600,7 +611,6 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
               const rest = [c.hearingImpaired ? HEARING_IMPAIRED_TAG : null, ...names].filter(Boolean).join(' · ');
               return (
                 <PressableScale
-                  key={key}
                   testID="subtitle-result"
                   onPress={() => send({ type: 'SELECT', key })}
                   disabled={busy}
@@ -620,8 +630,8 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
                   </Text>
                 </PressableScale>
               );
-            })}
-          </ScrollView>
+            }}
+          />
         ) : null}
         {/* The end of the search: one quiet line under the rows. */}
         {status === 'rows' && state.searchDone ? <Text style={styles.hint}>{searchEndLine(state.sources.length, rows.length, noAnswer)}</Text> : null}

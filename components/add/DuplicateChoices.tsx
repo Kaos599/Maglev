@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { maglevEngine, type DownloadConflict, type DownloadOptions } from 'maglev-engine';
+import { haptic } from '../../constants/haptics';
 import { spacing } from '../../constants/theme';
-import { empty, notices } from '../../constants/copy';
+import { addFlowCopy, empty, notices } from '../../constants/copy';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { choiceRows, choices, lookupRecovery, pendingConflict, type DuplicateChoice } from '../../utils/downloadDuplicate';
 import { Banner, Button, ButtonPair } from '../ui';
@@ -83,15 +84,18 @@ export function LookupRecovery({ recovery, reason, checking = false, slow = fals
     setFailed(await recovery.onPress() === false);
     setBusy(false);
   };
+  const retryButton = <Button label={recovery.label} fullWidth loading={busy} disabled={slow} held={checking} onPress={() => void retry()} />;
   return (
     <View style={{ gap: spacing.sm }}>
       {recovery.stopped
         ? <Banner tone="danger" title={empty.engineStopped.title} body={failed ? empty.engineStopped.noReason : reason} />
         : <Banner tone="danger" title={notices.inline.transfersNotChecked} />}
-      <ButtonPair>
-        <Button label={recovery.label} fullWidth loading={busy} disabled={slow} held={checking} onPress={() => void retry()} />
-        {onCancel ? <Button label={addCopy.cancel} variant="secondary" fullWidth onPress={onCancel} /> : null}
-      </ButtonPair>
+      {onCancel ? (
+        <ButtonPair>
+          {retryButton}
+          <Button label={addCopy.cancel} variant="secondary" fullWidth onPress={onCancel} />
+        </ButtonPair>
+      ) : retryButton}
     </View>
   );
 }
@@ -139,7 +143,10 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
     if (choice === 'transfer' && hit.id) return onView(hit.id);
     if (choice === 'keep') return onStart({ duplicateAction: 'keep' });
     if (choice === 'replace') {
-      if (step !== 'confirm') return setStep('confirm');
+      if (step !== 'confirm') {
+        haptic('warn');
+        return setStep('confirm');
+      }
       return onStart({ duplicateAction: 'replace', duplicateTicket: hit.ticket });
     }
     running.current = true;
@@ -183,7 +190,7 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
   );
   return (
     <View style={{ gap: spacing.sm }}>
-      {error ? <Banner tone="danger" title={error} /> : null}
+      {error ? <Banner tone="danger" title={addFlowCopy.duplicate.actionFailed} body={error} /> : null}
       {step === 'ask' ? (
         <>
           <Banner tone="info" title={title} body={unverified ? addCopy.networkDuplicate
@@ -196,14 +203,16 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
         </>
       ) : (
         <>
-          <Banner tone="danger" title={step === 'mismatch' ? addCopy.verifyDuplicate : addCopy.replaceNamed({ name: hit.name })}
+          <Banner tone="danger" title={step === 'mismatch' ? addCopy.verifyDuplicate : addFlowCopy.duplicate.replace}
             body={step === 'mismatch' ? addCopy.progressUnchanged
-              : addCopy.replaceBody} />
-          <ButtonPair>
-            {available.includes('replace') ? <Button label={step === 'mismatch' ? addCopy.startOver : addCopy.replace} fullWidth guardKey={step}
-              variant="dangerFilled" disabled={blocked || slow} held={checking} onPress={() => void act('replace')} /> : null}
-            <Button label={step === 'mismatch' ? addCopy.keepOldLink : addCopy.cancel} fullWidth variant="secondary" onPress={() => setStep('ask')} />
-          </ButtonPair>
+              : addCopy.replaceBody({ name: hit.name || request.options.name })} />
+          {available.includes('replace') ? (
+            <ButtonPair>
+              <Button label={step === 'mismatch' ? addCopy.startOver : addCopy.replace} fullWidth guardKey={step}
+                variant="dangerFilled" disabled={blocked || slow} held={checking} onPress={() => void act('replace')} />
+              <Button label={step === 'mismatch' ? addCopy.keepOldLink : addCopy.cancel} fullWidth variant="secondary" onPress={() => setStep('ask')} />
+            </ButtonPair>
+          ) : <Button label={addCopy.keepOldLink} fullWidth variant="secondary" onPress={() => setStep('ask')} />}
         </>
       )}
     </View>

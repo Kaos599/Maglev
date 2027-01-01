@@ -44,6 +44,7 @@ import com.maglev.engine.update.UpdateAudit
 import com.maglev.engine.update.UpdatePicker
 import com.maglev.engine.update.UpdateStore
 import com.maglev.engine.videosites.VideoSites
+import com.maglev.engine.videosites.signin.PrivateMarker
 import com.maglev.engine.videosites.signin.SignInCodes
 import com.maglev.engine.videosites.signin.SignInCookies
 import com.maglev.engine.videosites.signin.SignInException
@@ -270,6 +271,7 @@ class MaglevEngineModule : Module() {
             // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
             // browser first opens.
             context?.let { FilterStore.warmAtStart(it) }
+            context?.let { VideoSites.warmWhenIdle(it) }
         }
 
         OnDestroy {
@@ -613,7 +615,7 @@ class MaglevEngineModule : Module() {
             io(promise) { EngineHost.shareDebugLog(uri) }
         }
         AsyncFunction("getPlaybackSupport") { promise: Promise ->
-            EngineHost.scope.launch { promise.resolve(CodecProbe.get(context)) }
+            EngineHost.ioScope.launch { promise.resolve(CodecProbe.get(context)) }
         }
         AsyncFunction("getPieceBitfield") { id: String, promise: Promise ->
             EngineHost.scope.launch { promise.resolve(EngineHost.pieceBitfield(id)) }
@@ -653,6 +655,10 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("cancelTakeOver") { id: String, promise: Promise ->
             io(promise) { EngineHost.cancelTakeOver(id) }
+        }
+        Function("streamPreviewToken") { com.maglev.engine.preview.StreamPreviewActivity.tokens.next() }
+        AsyncFunction("previewStream") { url: String, kind: String, token: Int, promise: Promise ->
+            com.maglev.engine.preview.StreamPreviewActivity.open(appContext.currentActivity, url, kind, token, promise)
         }
         AsyncFunction("openStream") { url: String, mime: String, title: String, promise: Promise ->
             io(promise) { EngineHost.openStream(url, mime, title) }
@@ -776,6 +782,13 @@ class MaglevEngineModule : Module() {
         AsyncFunction("openBatterySettings") { promise: Promise ->
             val c = context
             val err = if (c == null) "Module is not attached" else PermissionHelper.openBatterySettings(c)
+            promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
+        }
+        // Read in one step, so the first frame already knows whether to show the app or the question.
+        Function("allFilesState") { context?.let { PermissionHelper.allFiles(it) } ?: com.maglev.engine.storage.AllFilesAccess.OFF }
+        AsyncFunction("openAllFilesSettings") { promise: Promise ->
+            val c = context
+            val err = if (c == null) "Module is not attached" else PermissionHelper.openAllFilesSettings(c)
             promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
         }
         AsyncFunction("openLiveUpdateSettings") { promise: Promise ->
@@ -1306,11 +1319,19 @@ class MaglevEngineModule : Module() {
             }
         }
 
-        AsyncFunction("signInAddSite") { siteOrUrl: String, promise: Promise ->
+        AsyncFunction("signInAddSite") { siteOrUrl: String, playlistFirst: Boolean?, promise: Promise ->
             signInWork(promise) { c ->
                 val s = site(siteOrUrl)
-                SignInStore.addSite(c, s, restamp = true)
+                if (playlistFirst != true) SignInStore.addSite(c, s, restamp = true)
+                else SignInStore.addSite(c, s, restamp = true, playlistFirst = true)
                 mapOf("site" to s)
+            }
+        }
+
+        AsyncFunction("signInPlaylistFirst") { input: String, enabled: Boolean, promise: Promise ->
+            signInWork(promise) { c ->
+                SignInStore.setPlaylistFirst(c, site(input), enabled)
+                mapOf("playlistFirst" to enabled)
             }
         }
 
@@ -1362,8 +1383,14 @@ class MaglevEngineModule : Module() {
         }
 
         // True when private views get their own profile: the TS per-host wipe is skipped then (private cookies never reach the Default jar).
-        AsyncFunction("browserPrivateIsolation") { promise: Promise ->
-            signInWork(promise) { _ -> mapOf("profiles" to PrivateProfiles.supported()) }
+        AsyncFunction("browserPrivateIsolation") { retryCleanup: Boolean?, promise: Promise ->
+            signInWork(promise) { c ->
+                if (retryCleanup == true && !PrivateProfiles.anyOpen()) PrivateMarker.runCleanup(c)
+                mapOf(
+                    "profiles" to PrivateProfiles.supported(),
+                    "ready" to (!PrivateProfiles.anyOpen() && !PrivateMarker.isDirty(c))
+                )
+            }
         }
     }
 
@@ -1750,6 +1777,7 @@ class MaglevEngineModule : Module() {
      * grant made in system settings is covered too. The last answer is remembered, so a change is acted on once.
      */
     private fun legacyAccessMayHaveChanged(c: Context, status: Map<String, Any?>) {
+        allFilesMayHaveChanged(c, status["allFiles"] as? String)
         val now = status["legacyStorage"] as? String ?: return
         val before = lastLegacyAccess.getAndSet(now)
         if (before == null || before == now) return
@@ -1760,6 +1788,26 @@ class MaglevEngineModule : Module() {
     }
 
     private val lastLegacyAccess = java.util.concurrent.atomic.AtomicReference<String?>(null)
+
+    /**
+     * All files access is given on Android's own page, also while Maglev is closed, so the first read after a start
+     * counts as a change too.
+     */
+    private fun allFilesMayHaveChanged(c: Context, now: String?) {
+        if (now == null) return
+        val before = lastAllFiles.getAndSet(now)
+        val refresh = StorageManager.refreshOnAccessRead(before, now) { StorageManager.hasStagedCard(c) }
+        if (before == now && !refresh) return
+        if (before != now) StorageManager.forgetProbes()
+        EngineHost.scope.launch {
+            if (!EngineHost.allFilesOff() && refresh) {
+                if (before != now) com.maglev.engine.service.StorageHealthDriver.accessGiven()
+                com.maglev.engine.service.StorageHealthDriver.refreshDestination(c)
+            }
+        }
+    }
+
+    private val lastAllFiles = java.util.concurrent.atomic.AtomicReference<String?>(null)
 
     private fun startFolderPicker(promise: Promise, saveAsDefault: Boolean, initialPath: String? = null) {
         if (pendingPick != null) {
@@ -1804,38 +1852,46 @@ class MaglevEngineModule : Module() {
         }
         // Probing touches the disk, so leave the main thread.
         EngineHost.scope.launch {
-            val persisted = SafStorageManager.takePersistablePermission(c, tree) &&
-                runCatching { SafStorageManager.hasPersistedPermission(c, tree) }.getOrDefault(false)
-            val path = SafStorageManager.treeToPosixPath(tree)
-            val direct = path != null && StorageManager.probeWritable(File(path))
-            // A temporary grant can disappear before the staged file is ready to copy.
-            if (saves && !direct && !persisted) {
-                promise.resolve(mapOf("cancelled" to true, "permissionPersisted" to false))
-                return@launch
+            // A folder that fails halfway still answers, or the button that asked would wait for ever.
+            var answered = false
+            com.maglev.engine.storage.AllFilesAccess.catchingFileFailure({
+                if (!answered) promise.resolve(Json.failure("PERMISSION", "Maglev can't open that folder. Pick another one."))
+            }) {
+                val persisted = SafStorageManager.takePersistablePermission(c, tree) &&
+                    runCatching { SafStorageManager.hasPersistedPermission(c, tree) }.getOrDefault(false)
+                val path = SafStorageManager.treeToPosixPath(tree)
+                // Asked afresh: the access may have been given since this folder was last tried.
+                val direct = path != null && StorageManager.probeNow(File(path))
+                // A temporary grant can disappear before the staged file is ready to copy.
+                if (saves && !direct && !persisted) {
+                    promise.resolve(mapOf("cancelled" to true, "permissionPersisted" to false))
+                    return@launch
+                }
+                val mode = if (direct) "direct" else "staging"
+                val name = SafStorageManager.displayName(c, tree)
+                if (saves) StorageManager.saveCustomFolder(c, tree.toString(), if (direct) path else null, mode, name)
+                // Picking a folder, even the same one again, is how a copy that failed gets tried again.
+                val stagingPath = if (!saves && !direct && persisted) {
+                    try { StorageManager.bindPicked(c, tree) } catch (_: Exception) { null }
+                } else null
+                if (saves) EngineHost.forgetCopyNoAutoRetry()
+                // Settings can restore the same persisted grant used by a one-off copy.
+                if (persisted && (saves || direct || stagingPath != null)) EngineHost.retryPickedCopies(tree.toString())
+                if (saves) com.maglev.engine.storage.GalleryHide.apply(c) // the folder changed: re-check the .nomedia
+                answered = true
+                promise.resolve(
+                    linkedMapOf(
+                        "ok" to true,
+                        "uri" to tree.toString(),
+                        "displayName" to name,
+                        "mode" to mode,
+                        "path" to (if (direct) path else null),
+                        "permissionPersisted" to persisted,
+                        "stagingPath" to stagingPath,
+                    ),
+                )
+                if (saves) EngineHost.emitStorageStatus(probeTypes = true)
             }
-            val mode = if (direct) "direct" else "staging"
-            val name = SafStorageManager.displayName(c, tree)
-            if (saves) StorageManager.saveCustomFolder(c, tree.toString(), if (direct) path else null, mode, name)
-            // Picking a folder, even the same one again, is how a copy that failed gets tried again.
-            val stagingPath = if (!saves && !direct && persisted) {
-                try { StorageManager.bindPicked(c, tree) } catch (_: Exception) { null }
-            } else null
-            if (saves) EngineHost.forgetCopyNoAutoRetry()
-            // Settings can restore the same persisted grant used by a one-off copy.
-            if (persisted && (saves || direct || stagingPath != null)) EngineHost.retryPickedCopies(tree.toString())
-            if (saves) com.maglev.engine.storage.GalleryHide.apply(c) // the folder changed: re-check the .nomedia
-            promise.resolve(
-                linkedMapOf(
-                    "ok" to true,
-                    "uri" to tree.toString(),
-                    "displayName" to name,
-                    "mode" to mode,
-                    "path" to (if (direct) path else null),
-                    "permissionPersisted" to persisted,
-                    "stagingPath" to stagingPath,
-                ),
-            )
-            if (saves) EngineHost.emitStorageStatus(probeTypes = true)
         }
     }
 

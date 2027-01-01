@@ -138,7 +138,7 @@ export const TextField = forwardRef<TextFieldRef, TextFieldProps>(function TextF
         editable={editable}
         multiline={multiline}
         placeholder={placeholder}
-        placeholderTextColor={colors.textFaint}
+        placeholderTextColor={colors.textMuted}
         // A see-through highlight, so selected text stays readable; the handles and cursor stay solid.
         selectionColor={selectionColor(colors)}
         selectionHandleColor={colors.accent}
@@ -176,7 +176,7 @@ export const TextField = forwardRef<TextFieldRef, TextFieldProps>(function TextF
           editable={editable}
           multiline={multiline}
           placeholder={placeholder}
-          placeholderTextColor={colors.textFaint}
+          placeholderTextColor={colors.textMuted}
           // A see-through highlight, so selected text stays readable; the handles and cursor stay solid.
           selectionColor={selectionColor(colors)}
           selectionHandleColor={colors.accent}

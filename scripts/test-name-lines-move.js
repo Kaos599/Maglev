@@ -49,7 +49,7 @@ check('options: full name is 0', copy.unlimitedNameLines === 'Full name' && /val
 // ---- placement: Results comes right after How search behaves, and before Show sources for
 const howAt = sp.indexOf(sectionTag('behavior'));
 const resultsAt = sp.indexOf(sectionTag('results'));
-const nextAt = sp.indexOf(sectionTag('mediaKinds'));
+const nextAt = sp.indexOf('<Sheet title={settingsBCopy.searchProviders.mediaKinds}');
 check('Results follows How search behaves', copy.behavior === 'How search behaves' && howAt !== -1 && resultsAt > howAt);
 check('Results comes before Show sources for', copy.mediaKinds === 'Show sources for' && resultsAt !== -1 && nextAt > resultsAt);
 

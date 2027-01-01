@@ -2,6 +2,7 @@ import { defineCopy } from '../utils/i18n/defineCopy.ts';
 import { msg, plural } from '../utils/i18n/messages.ts';
 
 export const transfersCopy = defineCopy('transfers', {
+  pickedFolder: 'The folder you picked',
   deletion: {
     one: plural({ one: '{{count}} transfer', other: '{{count}} transfers' }),
     titleDelete: msg<{ noun: string }>('Delete {{noun}} and files?'),

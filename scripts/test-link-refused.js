@@ -45,7 +45,7 @@ async function main() {
   check('sign-in caption is unchanged', /sign in/.test(copy.downloadCaption(auth) || ''));
   check('why-it-stopped block', copy.linkProblem(refused).title === 'Site refused' && copy.linkProblem(refused).body === REFUSED);
   check('probe body is exact', copy.probeErrorView('LINK_REFUSED', 'x', 403).body === PROBE);
-  check('in the browser sheet the refusal does not send people to the browser', copy.probeErrorView('LINK_REFUSED', 'x', 403, 'sheet').body === "The site refused this video. Play it for a moment, then try again.");
+  check('in the browser sheet the refusal does not send people to the browser', copy.probeErrorView('LINK_REFUSED', 'x', 403, 'sheet').body === "The site refused this link. Try a new link from the video page.");
   check('in the browser sheet for a file the refusal says to reload, not to play', copy.probeErrorView('LINK_REFUSED', 'x', 403, 'file').body === 'The site refused this download. Reload the page, then tap the file again.');
   check('header-like keys (RetryOrigin) are not split on the way to Rust', /isUpperCase\(\)\) k else camelToSnake/.test(read(KT + 'util/Json.kt')));
   // Kotlin splits a key to snake_case unless it starts with a capital (a header name), so no setting key may.
@@ -107,10 +107,18 @@ async function main() {
   const shown = copy.shownLink({ urlDisplay: 'https://cdn.test/s.m3u8', pageUrl: 'https://me:pw@www.youtube.com/watch?v=abc&token=zzz', fromRead: true });
   check('shownLink drops userinfo and secret query keys', shown === 'https://www.youtube.com/watch?v=abc', shown);
   check('sourceHost of the shown link is the bare host', copy.sourceHost(shown) === 'www.youtube.com');
-  // A probe failure with a 404 or 410 answer becomes HTTP_404, and only the runFile probe path uses it.
+  const { linkBatchCopy } = await import('../constants/copy.ts');
+  check('a batch sign-in explains how to recover outside the batch', /browser/i.test(linkBatchCopy.failures.AUTH_REQUIRED));
+  check('a batch refusal requests a new link without claiming login', /new link/i.test(linkBatchCopy.failures.LINK_REFUSED) && !/sign in/i.test(linkBatchCopy.failures.LINK_REFUSED));
+  check('a playlist that returned HTML is not labelled a missing video', /page/i.test(linkBatchCopy.failures.NOT_A_FILE ?? '') &&
+    !read('app/choose-videos.tsx').includes("code === 'NOT_A_FILE' || code === 'NOT_A_FILE_NO_VIDEO'"));
+  // File and stream probes preserve missing-link errors. A video read uses its own codes.
   const pq = read(KT + 'videosites/PlaylistQueue.kt');
   check('probeFailureCode maps 404 and 410 to HTTP_404', /code == "HTTP_STATUS" && \(httpStatus == 404 \|\| httpStatus == 410\)\) "HTTP_404"/.test(pq));
-  check('probeFailureCode is used by the probe path only', (pq.match(/probeFailureCode\(code,/g) || []).length === 1);
+  for (const method of ['runFile', 'runStream']) {
+    const body = pq.split('private fun ' + method + '(')[1].split('\n    private fun ')[0];
+    check(method + ' preserves the HTTP status on a failed probe', body.includes('BatchRules.probeFailureCode(code, (probe["http_status"] as? Number)?.toInt())'));
+  }
 
   // A kept link given back after a restart is sent again only on a failure that may pass. A refused, expired or
   // missing link (LINK_REFUSED, 404/410, NOT_A_FILE, a LAN address) settles it, so it is never re-sent every 5 minutes.

@@ -27,6 +27,7 @@ const browserSettingsMessages = defineCopy('browserSettings', {
   /** Hub group headers, then the section headers on each screen. */
   groups: { browsing: 'Browsing', privacySafety: 'Privacy and safety', pages: 'Your pages', more: 'More' },
   headers: {
+    toolbar: 'Toolbar',
     searchEngine: 'Search engine',
     textSize: 'Text size',
     pages: 'Pages',
@@ -59,6 +60,11 @@ const browserSettingsMessages = defineCopy('browserSettings', {
     httpsFirstSubtitle: 'Opens the secure version of a site first, and falls back to http if it fails.',
   },
   general: {
+    toolbarPosition: 'Address bar position',
+    toolbarShortcut: 'Toolbar shortcut',
+    toolbarTop: 'Top',
+    toolbarBottom: 'Bottom',
+    shortcuts: { back: 'Back', forward: 'Forward', home: 'Home', newTab: 'New tab', found: 'Found' },
     desktopSite: 'Desktop site by default',
     desktopSiteSubtitle: 'Ask sites for their desktop version by default.',
     engineCaption: 'Used when you type words instead of an address.',

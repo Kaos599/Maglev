@@ -16,6 +16,32 @@ class HistoryModeTest {
         assertNull(history.finish(index, url, desktop))
     }
 
+    @Test fun themeRebuildPreservesEntriesButInvalidatesPendingActions() {
+        visit(0, "A", false)
+        visit(1, "receipt", false, "POST")
+        visit(2, "C", true)
+        history.begin(0)
+        val stale = history.finish(0, "A", true)!!
+        val saved = history.snapshot()
+        history.clear()
+        history.restore(saved)
+        assertTrue(history.canReload(0, "A"))
+        assertFalse(history.canReload(1, "receipt"))
+        assertFalse(history.dispatch(stale, 0, "A", true))
+        history.begin(0)
+        assertNotNull(history.finish(0, "A", true))
+    }
+
+    @Test fun themeRebuildDoesNotAuthorizeAnInFlightPost() {
+        visit(0, "A", false)
+        history.begin()
+        history.request("A", "POST")
+        val saved = history.snapshot()
+        history.clear()
+        history.restore(saved)
+        assertFalse(history.canReload(0, "A"))
+    }
+
     @Test fun backAcrossModesRefreshesEachMobileEntryOnlyOnce() {
         visit(0, "A", false)
         visit(1, "B", false)

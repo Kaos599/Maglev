@@ -222,7 +222,7 @@ export default function ImportPasswords() {
     // Not said: the safe answer is to keep the file.
     const keepFirst = result.keepFileFirst;
     const keep = <Button key="keep" fullWidth label={words.keepFile} variant={keepFirst ? 'primary' : 'secondary'} disabled={deleting} onPress={() => setStep({ at: 'file', result: 'kept' })} />;
-    const remove = <Button key="delete" fullWidth label={words.deleteFile} variant={keepFirst ? 'secondary' : 'danger'} loading={deleting} disabled={deleting} onPress={() => { haptic('warn'); void removeFile(importId); }} />;
+    const remove = <Button key="delete" fullWidth label={words.deleteFile} variant={keepFirst ? 'secondary' : 'dangerFilled'} loading={deleting} disabled={deleting} onPress={() => { haptic('warn'); void removeFile(importId); }} />;
     return (
       <PasswordPage title={words.title} footer={
         <>

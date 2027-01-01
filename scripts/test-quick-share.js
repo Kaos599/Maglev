@@ -122,6 +122,12 @@ async function main() {
   const module_ = read(ENGINE_KT + 'MaglevEngineModule.kt');
   check('setGovernance saves quick share prefs', /QuickSharePrefs\.save\(/.test(module_));
   const prefs = read(ENGINE_KT + 'share/QuickSharePrefs.kt');
+  check('Quick Share caps both a pushed and a saved legacy Parts setting before starting links',
+    prefs.includes('validDownloadParts(rules["downloadParts"])') && prefs.includes('validDownloadParts(saved) ?: DEFAULT_DOWNLOAD_PARTS'));
+  check('null playlist and pair options do not bypass plain link limits',
+    read(ENGINE_KT + 'EngineHost.kt').includes('if (opts["stream"] == null && opts["parts"] == null)'));
+  check('a new direct link with its own old range count goes through the same cap',
+    read(ENGINE_KT + 'EngineHost.kt').includes('QuickSharePrefs.validDownloadParts(opts["segments"])'));
   check('Kotlin reads add_without_asking, default false', /add_without_asking/.test(prefs) && /getBoolean\(KEY_ADD_WITHOUT_ASKING, false\)/.test(prefs));
   check('prefs read the keys JS sends', /"quickAdd"/.test(prefs) && /"appearanceMode"/.test(prefs));
   // --- debrid: where a shared magnet goes (no peers before the user chose) ---
@@ -201,7 +207,7 @@ async function main() {
     const { debridSheetCopy: copy } = await import('../constants/debridSettingsCopy.ts');
     const theme = await import('../constants/theme.ts');
     const colors = {};
-    const slots = [], events = [], submissions = [], cancellations = [], disconnects = [], replies = new Map(), screen = {};
+    const slots = [], events = [], submissions = [], cancellations = [], disconnects = [], handoffs = [], replies = new Map(), screen = {};
     let cursor, nodes, writes = 0, uuid = 0, closeRequests = 0;
     const hooks = {
       useMemo(fn, deps) {
@@ -247,6 +253,7 @@ async function main() {
       '../../constants/haptics': { haptic: kind => { if (kind === 'fail') events.push(kind); } },
       '../../utils/debridCopy': { DEBRID_NAMES: { premiumize: 'Premiumize' }, isExperimentalService: () => true },
       '../../utils/debridAccounts': { activeJobCount: async () => 0, isFreeTorBox: () => false, planText: () => null },
+      '../browser/FloatingSheet': { afterSheetCloses: fn => handoffs.push(fn) },
       '../motion': { useCopied: () => [] }, '../ui': { Sheet: 'Sheet', TextField: 'Input' },
     };
     require('node:vm').runInNewContext(js, { exports: screen, require: id => modules[id] ?? {} });
@@ -450,6 +457,9 @@ async function main() {
       nodes.find(n => n.label === copy.disconnect && n.variant === 'danger').onPress();
       await settle();
       render(true, connectedAccount);
+      assert.equal(nodes.filter(n => n.type === 'Sheet' && n.visible).length, 0, 'both windows stay closed during the handoff');
+      handoffs.shift()();
+      render(true, connectedAccount);
       assert.ok(disconnectSheet().visible, 'the disconnect confirmation must be visible');
       return {
         press: nodes.find(n => n.label === copy.disconnect && n.variant === 'dangerFilled').onPress,
@@ -460,6 +470,7 @@ async function main() {
     dismissedConfirmation.dismiss();
     dismissedConfirmation.press();
     check('dismissal prevents a queued Disconnect before the next render', disconnects.length === 0);
+    handoffs.shift()();
     disconnects.splice(0).forEach(call => call.resolve({ ok: false, code: 'CANCELLED' }));
     await settle();
 
@@ -870,6 +881,14 @@ async function main() {
   check('activity finishes without starting MainActivity for the card', !/startActivity[\s\S]{0,40}MainActivity\.class/.test(act));
   check('activity adds through EngineHost add paths', /EngineHost\.addTorrent|QuickShareAdd\.add/.test(act + read(ENGINE_KT + 'share/QuickShareAdd.kt')));
   const add = read(ENGINE_KT + 'share/QuickShareAdd.kt');
+  check('a blocked torrent name gives the same local address guidance before and after Add',
+    add.includes('localTorrentAddress = meta["code"] == "LAN_ADDRESS"') &&
+    add.includes('!localTorrentAddress && loaded && restore == canRepair') &&
+    /out.code == "LAN_ADDRESS" && cls.kind == ShareKind.TORRENT_FILE -> \{\s*if \(card == null\) attachCard\(\)\s*info = info.copy\(localTorrentAddress = true\)\s*render\(\)/.test(act) &&
+    /info.localTorrentAddress -> CardState\([\s\S]{0,150}QuickShareText.LOCAL_TORRENT,[\s\S]{0,70}CardAction.PASTE_ANOTHER/.test(act) &&
+    /LOCAL_TORRENT get\(\) = text\(R\.string\.maglev_quick_local_torrent\)/.test(text) &&
+    /name="maglev_quick_local_torrent">[^<]*IP address or \.local name/.test(read('modules/maglev-engine/android/src/main/res/values/strings.xml')) &&
+    act.includes('if (info.localTorrentAddress) "maglev://add-torrent" else "maglev://add-download"'));
   check('only matching file metadata can offer repair instead of Open',
     add.includes('cls.kind == ShareKind.TORRENT_FILE && meta["can_repair"] == true') &&
     add.includes('if (info.canRepair) return null') && act.includes('info.canRepair -> CardState'));
@@ -953,7 +972,7 @@ async function main() {
     /if \(original\.action == null && original\.data != null\) original\.action = Intent\.ACTION_VIEW/.test(act));
   check('no system monospace', !/Typeface\.MONOSPACE|"monospace"/.test(read(ENGINE_KT + 'share/QuickShareCard.kt')));
 
-  // The video card: an audio-only page saves as audio, the switch needs both kinds, and Download anyway reaches the job.
+  // The video card: an audio-only page saves as audio, the switch needs both kinds, and Add anyway reaches the job.
   const flow = read(ENGINE_KT + 'share/QuickVideoFlow.kt');
   const jobs = read(ENGINE_KT + 'videosites/VideoJobs.kt');
   const sites = read(ENGINE_KT + 'videosites/VideoSites.kt');
@@ -994,17 +1013,18 @@ async function main() {
   check('video card: audio rows are not chips beside the switch', /filter \{ !hasSwitch\(\) \|\| !it\.value\.audioOnly \}/.test(flow));
   check('video card: a height the phone can\'t play is not a chip while another plays, and the card says when one was skipped',
     /\.filter \{ !\(plays && it\.value\.wontPlay\) \}/.test(flow) && /QuickShareText\.WONT_PLAY else if \(skipped\) lines \+= QuickShareText\.TALLER_WONT_PLAY/.test(flow) && /\(want == null \|\| it\.height <= want\)/.test(flow));
+  check('video choices share one admission snapshot', (flow.match(/EngineHost\.admissionSnapshot\(\)/g) || []).length === 1 && flow.includes('QuickShareAdd.lowSpace(space, it, output)'));
+  check('Ask quality uses the worker-computed admission result for its selected chip', /if \(!asks\) return if \(audio\) v\.lowAudio else v\.lowVideo/.test(flow) && /v\.askSpace\.getOrNull\(picked/.test(flow) && /info\.options\.map[\s\S]*?low\(.*?estBytes, .*?outputBytes\)/.test(flow));
   check('a known card size limit offers More options without a free-space or queue override',
     /val main = if \(tooBig\) more else if \(low != null\) VButton\(CardAction\.FREE_UP_SPACE/.test(flow) &&
     /val above: List<VButton> = if \(tooBig\) emptyList\(\) else if \(low != null\)/.test(flow));
   check('a stale card tap cannot bypass the selected audio or video file limit',
     /if \(phase == Phase.VIDEO && selectedSpace\(\)\?\.tooBigForCard == true\) return false/.test(flow) &&
     /if \(!asks\) return if \(audio\) v.lowAudio else v.lowVideo/.test(flow) &&
-    /picked == null[\s\S]{0,100}VideoSiteInfo.pick\(v.info, jobQuality\(\)\)[\s\S]{0,100}Admission.tooBigForCard\(row.outputBytes, v.askFat\)/.test(flow) &&
-    flow.includes('EngineHost.freeSpace()["fatCard"] == true') &&
-    flow.includes('low(row?.estBytes, row?.outputBytes)') && flow.includes('low(audioChoice?.needBytes, audioChoice?.outputBytes)') &&
+    /picked == null[\s\S]{0,100}v\.askSpace\.getOrNull\(picked/.test(flow) &&
+    flow.includes('low(choice?.estBytes, choice?.outputBytes)') && flow.includes('low(audioChoice?.needBytes, audioChoice?.outputBytes)') &&
     /fun download\(anyway: Boolean = false, queued: Boolean = false\) \{\s*if \(!downloadEnabled\(\)\) return/.test(flow));
-  check('video card: Download anyway passes anyway to the job, which saves it and skips only the temporary shortage, as a queued job does',
+  check('video card: Add anyway passes anyway to the job, which saves it and skips only the temporary shortage, as a queued job does',
     /CardAction\.DOWNLOAD_ANYWAY -> v\.download\(anyway = true\)/.test(act)
       && /if \(anyway\) j\.put\("anyway", true\)/.test(jobs) && /val checkRoom = !j\.optBoolean\("anyway"\) && !j\.optBoolean\("queued"\)/.test(jobs)
       && /val low = QuickShareAdd.lowSpace\(need, output\)\s*if \(low != null && \(low.tooBigForCard \|\| checkRoom\)\)/.test(jobs));
@@ -1030,7 +1050,7 @@ async function main() {
     /setOnClickListener \{ if \(it\.isEnabled\) onAction\(b\.action\) \}/.test(cardKt));
   check('card: targets are 48 dp and the sides follow the reading direction',
     !/minHeight = dp\(44\)|dp\(44\), 1f/.test(cardKt) && !/leftMargin|rightMargin|setPadding\(dp\(8\), 0, 0, 0\)/.test(cardKt));
-  check('card: on a nearly full phone Free up space is the main button and Download anyway is above it',
+  check('card: on a nearly full phone Free up space is the main button and Add anyway is above it',
     /val free = CardButton\(CardAction\.FREE_UP_SPACE[\s\S]*?primary = if \(low\.tooBigForCard\) anyway else free,\s*secondary = if \(low\.tooBigForCard\) free else anyway/.test(act) &&
     /queueButton\(\) \+ more \+ VButton\(CardAction\.DOWNLOAD_ANYWAY/.test(flow));
   check('video card: Change, Add to queue, then More options sit above Close and Download',

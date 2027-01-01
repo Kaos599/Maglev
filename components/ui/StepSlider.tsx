@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LayoutChangeEvent, StyleSheet, Text, View, type AccessibilityActionEvent } from 'react-native';
+import { LayoutChangeEvent, StyleSheet, Text, View, useWindowDimensions, type AccessibilityActionEvent } from 'react-native';
 import { GestureDetector, useExclusiveGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../../context/ThemeContext';
 import { haptic } from '../../constants/haptics';
-import { touch, type, type ThemeColors } from '../../constants/theme';
+import { monoSlotWidth, touch, type, type ThemeColors } from '../../constants/theme';
 import { perTheme } from '../../constants/perTheme';
 import { useMotion } from './useMotion';
 
@@ -33,7 +33,7 @@ const THUMB = 20;
  * One thumb on one track, snapping firmly to evenly spaced stops, drawn like RangeSlider: the part of the track up to
  * the thumb is lime. A light tick buzzes on every stop change (it follows the Vibration setting) and the thumb glides
  * between stops and grows a little while a finger is down. With `stopLabels` each stop is
- * named under the track. The whole 44 dp strip is the grab area, not just the thumb; stop labels sit inside it. Meant to sit under a label.
+ * named under the track. The whole strip is the grab area, at least 44 dp tall. The setting above always shows the current value.
  */
 export function StepSlider({ steps, index, nearestIndex, onChange, label, valueText, stopLabels }: StepSliderProps) {
   const { colors } = useTheme();
@@ -44,9 +44,11 @@ export function StepSlider({ steps, index, nearestIndex, onChange, label, valueT
   // Room at each end so a thumb at the edge keeps its whole touch target on screen.
   const inset = touch.min / 2;
   const trackW = Math.max(width - inset * 2, 0);
-  const labelled = !!stopLabels && stopLabels.length === steps;
-  // The track sits high enough in the 44 dp strip that the stop labels fit under it inside the same strip, so
-  // naming the stops adds no height.
+  const { fontScale } = useWindowDimensions();
+  // Equal cells keep the labels under the stops. Each end has only half a touch target to spare.
+  const labelW = Math.min(touch.min, trackW / last - 2);
+  const labelled = stopLabels?.length === steps && stopLabels.every(text =>
+    monoSlotWidth(text.length, type.size.xs, fontScale, type.slotAdvance) + 2 <= labelW);
   const trackCy = labelled ? 16 : touch.min / 2;
   const height = touch.min;
 
@@ -118,13 +120,10 @@ export function StepSlider({ steps, index, nearestIndex, onChange, label, valueT
   const hitStyle = useAnimatedStyle(() => ({ left: pos.value - touch.min / 2 }));
   const thumbStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 + 0.2 * active.value }] }));
 
-  const x = (i: number) => inset + (i / last) * trackW;
   const trackTop = trackCy - TRACK_H / 2;
-  const spacingPx = trackW / last;
-  const labelW = Math.max(Math.min(spacingPx, 72), touch.min);
   return (
     <GestureDetector gesture={gesture}>
-      <View style={[styles.root, { height }]} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
+      <View style={[styles.root, { minHeight: height }]} onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
         <View style={[styles.track, { top: trackTop, left: inset, width: trackW }]} />
         <Animated.View style={[styles.selected, { top: trackTop, left: inset }, fillStyle]} />
         <Animated.View
@@ -138,18 +137,16 @@ export function StepSlider({ steps, index, nearestIndex, onChange, label, valueT
         >
           <Animated.View style={[styles.thumb, thumbStyle]} />
         </Animated.View>
-        {labelled
-          ? stopLabels!.map((text, i) => (
-              <Text
-                key={i}
-                importantForAccessibility="no"
-                numberOfLines={1}
-                style={[styles.stopLabel, { top: trackCy + THUMB / 2 + 2, left: x(i) - labelW / 2, width: labelW }, i === nearest && styles.stopLabelOn]}
-              >
+        {labelled ? (
+          <View style={[styles.labels, { marginTop: trackCy + THUMB / 2 + 2, marginHorizontal: inset - labelW / 2 }]}>
+            {stopLabels.map((text, i) => (
+              <Text key={i} importantForAccessibility="no"
+                style={[styles.stopLabel, { width: labelW }, i === nearest && styles.stopLabelOn]}>
                 {text}
               </Text>
-            ))
-          : null}
+            ))}
+          </View>
+        ) : null}
       </View>
     </GestureDetector>
   );
@@ -158,11 +155,12 @@ export function StepSlider({ steps, index, nearestIndex, onChange, label, valueT
 const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     root: { justifyContent: 'flex-start', overflow: 'visible' },
-    track: { position: 'absolute', height: TRACK_H, borderRadius: TRACK_H / 2, backgroundColor: c.border },
+    track: { position: 'absolute', height: TRACK_H, borderRadius: TRACK_H / 2, backgroundColor: c.borderStrong },
     selected: { position: 'absolute', height: TRACK_H, borderRadius: TRACK_H / 2, backgroundColor: c.accent },
     hit: { position: 'absolute', width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
     thumb: { width: THUMB, height: THUMB, borderRadius: THUMB / 2, backgroundColor: c.accent, borderWidth: 2, borderColor: c.bg },
-    stopLabel: { position: 'absolute', textAlign: 'center', ...type.mono, fontSize: type.size.xs, color: c.textMuted },
+    labels: { flexDirection: 'row', justifyContent: 'space-between' },
+    stopLabel: { textAlign: 'center', ...type.mono, fontSize: type.size.xs, color: c.textMuted },
     stopLabelOn: { color: c.text },
   }),
 );

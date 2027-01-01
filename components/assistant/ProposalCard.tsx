@@ -3,6 +3,7 @@ import React, { memo, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { CARD_EXPIRED_CAPTION, type CardState } from '../../utils/assistant/cardMachine';
 import type { ProposalCardView } from '../../utils/assistant/runtime';
 import { Button, ButtonPair, Sheet } from '../ui';
@@ -114,7 +115,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
       <Text style={styles.footer}>{C.checks}</Text>
 
       {problem ? (
-        <View style={styles.problem} accessibilityRole="alert">
+        <View style={styles.problem} accessibilityRole="alert" accessibilityLiveRegion="polite">
           <PixelIcon name="warning" size={16} color={colors.danger} />
           <Text style={styles.problemText}>{problem}</Text>
         </View>
@@ -151,7 +152,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
   );
 });
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: {
       alignSelf: 'stretch',
@@ -163,7 +164,7 @@ const makeStyles = (c: ThemeColors) =>
       borderRadius: radius.md,
     },
     cardDanger: { borderColor: alpha(c.danger, 0.5) },
-    expired: { gap: spacing.xs, opacity: 0.7 },
+    expired: { gap: spacing.xs },
     expiredTitle: { ...type.bodyStrong, fontSize: type.size.base, color: c.textMuted },
     title: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text },
     facts: { gap: spacing.xs },
@@ -186,4 +187,4 @@ const makeStyles = (c: ThemeColors) =>
     sheetActions: { gap: spacing.sm },
     note: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, alignSelf: 'flex-start', paddingHorizontal: spacing.xs },
     noteText: { ...type.body, fontSize: type.size.md, color: c.textMuted },
-  });
+  }));

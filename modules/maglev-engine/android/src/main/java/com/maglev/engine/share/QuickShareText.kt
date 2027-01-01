@@ -9,6 +9,7 @@ object QuickShareText {
     val GETTING_DETAILS get() = text(R.string.maglev_quick_getting_details)
     val MAGNET_NAME get() = text(R.string.maglev_quick_magnet_name)
     val TORRENT_NAME get() = text(R.string.maglev_quick_torrent_name)
+    val LOCAL_TORRENT get() = text(R.string.maglev_quick_local_torrent)
     val ADDING get() = text(R.string.maglev_quick_adding)
     val SIZE_UNKNOWN get() = text(R.string.maglev_quick_size_unknown)
     val DOWNLOAD get() = text(R.string.maglev_quick_download)
@@ -48,6 +49,8 @@ object QuickShareText {
     val REPAIRED get() = text(R.string.maglev_quick_repaired)
     val ADDED_SERVICE_LATER get() = text(R.string.maglev_quick_added_service_later)
     val COULD_NOT_ADD get() = text(R.string.maglev_quick_could_not_add)
+    /** The queue that waits for the access to all files has no room left ([AccessHold.MAX]). */
+    val HELD_FULL get() = text(R.string.maglev_quick_held_full, AccessHold.MAX)
     val ENGINE_FAILED get() = text(R.string.maglev_quick_engine_failed)
 
     /** A file over 4 GB for a folder on a FAT32 SD card. Same words as the engine's FILE_TOO_LARGE and the app's sheets (CARD_TOO_BIG_TEXT in utils/downloadCopy.ts). */
@@ -119,6 +122,8 @@ object QuickShareText {
     fun barLine(site: String, what: String) = text(R.string.maglev_quick_bar_line, site, what)
     val STORAGE_TITLE get() = text(R.string.maglev_quick_storage_title)
     val STORAGE_BODY get() = text(R.string.maglev_quick_storage_body)
+    val ACCESS_TITLE get() = text(R.string.maglev_quick_access_title)
+    val ACCESS_BODY get() = text(R.string.maglev_quick_access_body)
     val OPEN_STORAGE get() = text(R.string.maglev_quick_open_storage)
 
     // Sign-in for video sites. Mirrors `signInCopy` in constants/copy.ts (the card's words).

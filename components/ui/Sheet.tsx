@@ -48,6 +48,8 @@ export interface SheetProps {
   hideTitle?: boolean;
   /** Icon buttons at the end of the title row. */
   headerActions?: React.ReactNode;
+  /** Show header controls on their own line when the title needs the full width. */
+  stackHeaderActions?: boolean;
   /** Takes the place of the title row (a search field). The title stays as the TalkBack heading on the drag handle. */
   titleSlot?: React.ReactNode;
   /** Back was pressed. Return true when it closed something inside the sheet; otherwise the sheet closes. */
@@ -148,6 +150,7 @@ function SheetContent({
   tight = false,
   hideTitle,
   headerActions,
+  stackHeaderActions = false,
   titleSlot,
   onBack,
   children,
@@ -446,11 +449,11 @@ function SheetContent({
         ) : (
           <>
             <View style={styles.grabber} />
-            <View style={[headerActions ? styles.titleRow : undefined, (tight || wideSubtitle) && styles.titleRowTight]}>
+            <View style={[headerActions && !stackHeaderActions ? styles.titleRow : undefined, !stackHeaderActions && (tight || wideSubtitle) && styles.titleRowTight]}>
               <View
-                style={[headerActions ? styles.titleText : undefined, (tight || wideSubtitle) && styles.titleTextTight, steadyHeader ? { minHeight: Math.ceil((tight || wideSubtitle ? STEADY_TITLE_DP : STEADY_TEXT_DP) * fontScale) + spacing.xs } : undefined]}
+                style={[headerActions && !stackHeaderActions ? styles.titleText : undefined, (tight || wideSubtitle) && styles.titleTextTight, steadyHeader ? { minHeight: Math.ceil((tight || wideSubtitle ? STEADY_TITLE_DP : STEADY_TEXT_DP) * fontScale) + spacing.xs } : undefined]}
               >
-                <Text ref={titleRef} style={styles.title} accessibilityRole="header" {...(steadyHeader ? fitLines(1) : null)}>
+                <Text ref={titleRef} style={styles.title} accessibilityRole="header" {...(steadyHeader && !stackHeaderActions ? fitLines(1) : null)}>
                   {title}
                 </Text>
                 {subtitle && !wideSubtitle ? (
@@ -464,8 +467,9 @@ function SheetContent({
                   )
                 ) : null}
               </View>
-              {headerActions}
+              {stackHeaderActions ? null : headerActions}
             </View>
+            {stackHeaderActions ? headerActions : null}
             {wideSubtitle && !tight ? (
               // Its room is kept while it is empty, and it has two lines only with large text, so nothing under it moves.
               <View style={{ minHeight: Math.ceil(17 * (fontScale > 1.15 ? 2 : 1) * fontScale) + spacing.xs }}>

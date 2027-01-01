@@ -1,5 +1,5 @@
 import type { QueueNoun } from '../utils/videoPlaylist.ts';
-import { plural } from '../utils/i18n/messages.ts';
+import { msg, plural } from '../utils/i18n/messages.ts';
 import { formatGroupedNumber } from '../utils/i18n/locale.ts';
 import { defineCopy } from '../utils/i18n/defineCopy.ts';
 import { sizeLabel } from './format.ts';
@@ -116,6 +116,34 @@ const toName = (s: string | number) => String(s);
 // ---------------------------------------------------------------------------------------------
 // Notices
 // ---------------------------------------------------------------------------------------------
+export const addFlowCopy = defineCopy('addNotice', {
+  downloadFailed: "Couldn't start the download",
+  mobileData: 'Using mobile data',
+  duplicate: {
+    actionFailed: 'Check the existing download',
+    replace: 'Replace the existing download?',
+  },
+} as const);
+
+export const sourceEditErrors = defineCopy('sourceEditErrors', {
+  save: "Couldn't save the list. Check your storage and try again.",
+  read: "Couldn't read your lists. Try opening them again.",
+  remove: "Couldn't delete the list. Try again.",
+  test: "Couldn't test this page. Check the address and try again.",
+  picker: "Couldn't open the file picker. Try again.",
+  web: "Couldn't read your saved web sources. Maglev will skip them for now.",
+} as const);
+
+const downloadOptionsNoticeMessages = defineCopy('downloadOptionsNoticeMessages', {
+  soundChanged: msg<{ label: string }>('The sound track is now {{label}}. Tap again to confirm your choice.'),
+});
+
+export const downloadOptionsNotice = defineCopy('downloadOptionsNotice', {
+  soundChanged: (label: string) => downloadOptionsNoticeMessages.soundChanged({ label }),
+  soundMissing: "We couldn't confirm the sound track. Tap again to confirm your choice.",
+  title: "Check the download options",
+} as const);
+
 export const notices = defineCopy('notices', {
   statsForgotten: 'Stats history forgotten.',
   statsForgetFailed: "Stats history couldn't be forgotten. Try again.",
@@ -186,6 +214,7 @@ export const notices = defineCopy('notices', {
   addError: {
     duplicate: 'Already in Transfers.',
     badLink: 'That link is not a valid torrent.',
+    localAddress: "Local device blocked. Use a trusted IP address or .local name.",
     failed: "Couldn't add the torrent.",
     tryAgain: 'Try again in a moment.',
   },
@@ -362,6 +391,10 @@ export const refusedSourceCopy = defineCopy('refusedSource', {
 });
 /** In Settings → Search sources, after a check was passed. */
 export const sourceCheckCopy = defineCopy('sourceCheck', {
+  clearTitle: 'Clear robot-check passes?',
+  clearNote: "Maglev will try to remove site cookies too. You may need to sign in again.",
+  cleared: 'Forgot passes for this session.',
+  remaining: 'Forgot passes for this session. Some site cookies may remain.',
   tap: 'Tap ? to open the site once',
   asking: 'Asking the source…',
   answered: (source: string | number): string => sourceCheckMessages.answered({ source }),
@@ -380,7 +413,9 @@ export const empty = defineCopy('empty', {
   settingsFeedRules: { title: 'No rules yet', body: 'A rule picks which new items to download.' },
   settingsFeedRulesNoFeeds: { title: 'No feeds followed', body: 'Follow a feed to create a rule.' },
   settingsScheduleRules: { title: 'No rules yet', body: 'Add one to pause or limit speed at certain times.' },
-  settingsSourcesNoneOn: { title: 'No sources on', body: 'Turn on a source below.' },
+  settingsSourcesMissing: { title: 'No sources found', body: 'Try another name or category.' },
+  settingsRiskyMissing: { title: 'No risky sources found', body: 'Try another name or category.' },
+  settingsSourcesNoneOn: { title: 'No sources on', body: 'Choose a source from the ones that are off.' },
   settingsSourcesNoneCover: (category: string) => ({ title: emptyMessages.settingsSourcesNoneCover.title, body: emptyMessages.settingsSourcesNoneCover.body({ category }) }),
   statsCargo: { title: 'No downloads finished this period', body: 'Finished downloads in this range show up here, by where they came from.' },
   statsSites: { title: 'No sites yet', body: 'Downloads from video sites, links and the browser show their site here. Torrents have none.' },
@@ -401,6 +436,9 @@ export const empty = defineCopy('empty', {
   },
   search: {
     unavailable: { title: 'Search unavailable', body: 'Check your connection and try again.' },
+    filtered: { title: 'No matches for these filters', body: 'Try a different result type, source or size.' },
+    listEmpty: { title: 'No sources for this search', body: 'Choose another list or category, or turn on sources in this list.' },
+    sourcesChanged: { title: 'Search sources changed', body: 'Search again to use the current sources.' },
     noSource: { title: 'No source covers this category', body: 'Turn on a source that searches it.' },
     /** Every source is off, so no category (including All) can be searched. */
     noneOn: { title: 'No sources are on', body: 'Turn on a source in Settings → Search sources.' },
@@ -490,6 +528,10 @@ export const empty = defineCopy('empty', {
  */
 /** Torrent page, Trackers tab: the count beside Add tracker, over the list. */
 export const trackerListCopy = defineCopy('trackerList', {
+  sources: 'Tracker sources',
+  retry: 'Retry',
+  edit: 'Edit address',
+  saveFailed: 'Couldn’t save your trackers. Check available storage and try again.',
   count: (n: number) => trackerListMessages.count(n),
 } as const);
 
@@ -627,7 +669,28 @@ export const historyCopy = defineCopy('history', {
   },
 } as const);
 
+export const privateModeCopy = defineCopy('privateMode', {
+  blocked: "Couldn't reopen tabs",
+  failed: "Couldn't switch tabs",
+  switching: 'Switching tabs',
+  end: 'End private browsing?',
+  start: 'Start private browsing?',
+  recovery: 'Your tabs are hidden until cleanup finishes. Retry, or restart Maglev if the browser stops responding.',
+  waiting: 'Waiting for the browser to finish.',
+  endBody: 'This closes all private tabs and groups. On some phones this signs you out of all sites. Downloaded files stay on this device.',
+  startBody: 'New tabs will be private. Regular tabs stay in memory until Maglev restarts or you clear history. Sign-in tabs close. Some phones share site cookies.',
+  retry: 'Retry',
+  transfers: 'Transfers',
+  endAction: 'End session',
+  startAction: 'Start',
+  cancel: 'Cancel',
+} as const);
+
 export const proxyUnavailable = defineCopy('proxyUnavailable', {
+  browser: 'Browser',
+  checking: 'Checking the browser connection…',
+  timedOut: 'Android is still applying your browser settings. If this continues, restart Maglev after your downloads finish.',
+  retry: 'Retry',
   title: 'Browser proxy unavailable',
   connection: 'Check that your SOCKS5 proxy is running and the address is correct.',
   login: 'Android WebView needs a SOCKS5 proxy without a login. No page was opened.',
@@ -665,7 +728,10 @@ export const browserTabs = defineCopy('browserTabs', {
   tabButtonMany: ':D',
   switcher: {
     title: 'Tabs',
-    view: 'Show tabs or groups',
+    view: 'Tabs, groups and private browsing',
+    groups: 'Groups',
+    private: 'Private',
+    closeSearch: 'Close search',
     openCount: (n: number) => browserTabsMessages.switcher.openCount({ n }),
     groupCount: (n: number) => browserTabsMessages.switcher.groupCount({ n }),
     searchTabs: 'Search open tabs',
@@ -1014,6 +1080,7 @@ export const saveToCard = defineCopy('saveToCard', {
   chipByType: 'By type',
   chipMore: 'More',
   noteDefault: 'Straight into your download folder',
+  noteDefaultStaged: 'The full download needs space on your phone before Maglev copies it here.',
   noteStaged: 'Only for this download. The full download needs space on your phone before Maglev copies it here.',
   noteUnverified: 'Couldn’t check this folder. Check that it’s available before you download.',
   noteOnlyThis: 'Only for this download',
@@ -1060,6 +1127,13 @@ export const savedFoldersCopy = defineCopy('savedFolders', {
 /** Labels on the browser's stream sheet. Not linted as notices; they are short field names. */
 export const streamSheet = defineCopy('streamSheet', {
   title: 'Video stream',
+  preview: 'Preview stream',
+  playLive: 'Play live',
+  liveNote: 'This stream is live. You can watch it here, but you can’t save it as a video.',
+  liveFailed: 'Couldn’t open the live stream. Try again or watch it on the site.',
+  liveData: 'Live playback uses mobile data until you leave the player.',
+  previewData: 'Preview uses mobile data, even if downloads wait for Wi-Fi.',
+  previewFailed: 'Couldn’t open the preview. Try again or start the download.',
   captions: 'Save subtitles only',
   reading: 'Reading the stream',
   quality: 'Quality',
@@ -1079,6 +1153,14 @@ export const onboarding = defineCopy('onboarding', {
   notifications: {
     title: 'Download notifications',
     body: 'See download progress and get notified when downloads finish.',
+  },
+  /** Setup, and alone over the app while Android's access to all files is off. */
+  allFiles: {
+    title: 'Allow access to all files',
+    body: 'Maglev requires this access to save downloads directly in your chosen folder. It also lets Maglev read, change and delete shared files outside that folder.',
+    open: 'Open settings',
+    stillOff: 'Access is still off. Turn it on for Maglev to go on.',
+    notOpened: "Android's settings didn't open. Try again.",
   },
   folder: {
     title: 'Download folder',
@@ -1108,7 +1190,7 @@ export const addMenu = defineCopy('addMenu', {
 
 /** The refusal shown inside the in-app browser, where "open the page in Maglev's browser" would send people in a circle. */
 const browserRefusal = defineCopy('browserRefusal', {
-  link: 'The site refused this video. Play it for a moment, then try again.',
+  link: 'The site refused this link. Try a new link from the video page.',
   file: 'The site refused this download. Reload the page, then tap the file again.',
 });
 export const BROWSER_LINK_REFUSED = browserRefusal.link;
@@ -1218,8 +1300,9 @@ export const linkBatchCopy = defineCopy('linkBatch', {
     NETWORK: "Can't reach this site. Check the address.",
     HTTP_404: "This page doesn't exist (404).",
     HTTP_STATUS: 'The server returned an error.',
-    AUTH_REQUIRED: 'This link needs a sign in.',
-    LINK_REFUSED: 'The site refused this link.',
+    AUTH_REQUIRED: "This link needs a sign-in or has expired. Open its page in Maglev's browser to download it there.",
+    LINK_REFUSED: 'The site refused this link. Try a new link from the page.',
+    NOT_A_FILE: "This link opened a web page. Open it in Maglev's browser to look for the file.",
     SITE_CHECK: "This site wants to check that you're a person.",
   },
   siteStopped: (site: string) => linkBatchMessages.siteStopped({ site }),
@@ -1257,6 +1340,14 @@ export const keptLinkCopy = defineCopy('keptLink', {
   lead: 'Paste the link again to continue',
   title: 'Paste the link again',
   body: "Maglev couldn't bring this link back after it closed. Paste it again, or a fresh one, to carry on from where it stopped.",
+} as const);
+
+/** A download that waits for Android's access to all files, on its row and its page. */
+export const allFilesAccessCopy = defineCopy('allFilesAccess', {
+  held: 'Maglev needs access to all files',
+  /** The same line where it stands as a sentence of its own. */
+  heldSentence: 'Maglev needs access to all files.',
+  open: 'Open settings',
 } as const);
 
 /**
@@ -1703,6 +1794,8 @@ export const photoCopy = defineCopy('photo', {
   pickAll: 'Select all',
   enlarge: (name: string) => photoMessages.enlarge({ name }),
   noPreview: 'No preview',
+  loadingPhoto: 'Loading photo…',
+  loadFailed: "Couldn't load this photo. Close and tap it again to retry.",
   unknownVideo: "This video is unavailable.",
   changed: 'The selection changed. Check your picks and tap Download again.',
   clearAll: 'Clear all',
@@ -1753,7 +1846,7 @@ export const quickShareCopy = defineCopy('quickShare', {
   sizeUnknown: 'Size unknown',
   savesTo: 'Saves to',
   download: 'Download',
-  downloadAnyway: 'Download anyway',
+  downloadAnyway: 'Add anyway',
   openInMaglev: 'Open in Maglev',
   freeUpSpace: 'Free up space',
   findVideos: 'Find media on this page',
@@ -2112,6 +2205,8 @@ export const longNameCopy = defineCopy('longName', {
 // endregion long names
 
 export const remindersCopy = defineCopy('reminders', {
+  problemTitle: 'Check reminder settings',
+
   title: 'Want occasional reminders?',
   choose: 'Occasional reminders',
   body: 'Tips, updates and ways to support Maglev. At most once every 14 days. Download alerts stay the same.',
@@ -2607,7 +2702,9 @@ export const signInCopy = defineCopy('signIn', {
   settingsRowNone: 'None yet',
   settingsRowMore: (site: string, n: number) => signInMessages.settingsRowMore({ site, n }),
   pageIntro:
-    'Used only when a video needs it, for that site only. The downloader gets a copy of your sign-in, deleted after.',
+    'By default, Maglev signs in only when needed. Tap a site to change this for playlists. Each sign-in copy is deleted after use.',
+  playlistFirst: 'Sign in first for playlists',
+  playlistFirstHint: 'Use your account on this site for playlists and their videos, even when public. Turn off to sign in only when needed.',
   /** The status word of a site's row (`SignInStatusWord`). */
   status: {
     signedIn: 'Signed in',
@@ -2655,6 +2752,9 @@ export const signInCopy = defineCopy('signIn', {
   },
   replace: 'Replace',
   removeFile: 'Remove',
+  removeFileTitle: 'Remove saved cookies?',
+  removeFileBody: 'Maglev will stop using these cookies. The original file stays on your device.',
+  removeFileError: "Couldn't remove the saved cookies. Try again.",
   ytRotation:
     'For YouTube, export from a private window: sign in, go to youtube.com/robots.txt in the same tab, export, then close the window. Otherwise YouTube signs the copy out.',
   privateOffTitle: 'Turn off private browsing?',
@@ -2965,6 +3065,7 @@ export const notificationsCopy = defineCopy('notifications', {
   stopConfirmTitle: 'Stop Maglev?',
   stopConfirmBody: 'Downloads stay stopped until you open Maglev again.',
   stopConfirmAction: 'Stop',
+  stopFailureTitle: "Couldn’t stop Maglev",
   stopFailed: "Couldn't stop Maglev. Try again.",
   stopRetry: 'Try again',
 } as const);

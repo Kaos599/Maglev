@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { discoveryCopy } = require('../constants/discoveryCopy.ts');
 const { browserCopy } = require('../constants/browserCopy.ts');
+const { transfersCopy } = require('../constants/transfersCopy.ts');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
@@ -145,6 +146,7 @@ check('PressableScale, Toggle and SectionHeader draw the focus ring', ['componen
   const src = strip(read(f));
   return /useFocusRing\(/.test(src) && /onFocus=\{/.test(src) && /onBlur=\{/.test(src) && /focusStyle/.test(src);
 }));
+check('torrent detail retains a labelled underline tab list', /<SegmentedControl variant="underline" options=\{TABS\} value=\{tab\} onChange=\{setTab\} accessibilityLabel=\{transfersCopy\.torrentPage\.detailSection\}/.test(detail) && transfersCopy.torrentPage.detailSection === 'Detail section');
 check('SegmentedControl keeps the ring inside its clipped segment', /focusRingOffset=\{-2\}/.test(strip(read('components/ui/SegmentedControl.tsx'))));
 {
   // Focus goes back to the opener after every kind of overlay, and a late hand-back never takes focus from a newer one.
@@ -171,12 +173,44 @@ check('SegmentedControl keeps the ring inside its clipped segment', /focusRingOf
     && /if \(visible && !pendingOpen\.current\) \{\s*focusNode\(titleRef\.current, 100\);\s*\}\s*\}, \[title, visible, focusNode\]\)/.test(sheet));
   const srch = read('app/(tabs)/search.tsx');
   const srcs = read('app/settings/search-providers.tsx');
-  check('the Cloudflare check hands focus back itself: Fix, then the sources line, in Search; the "?" or the row in Settings', /returnFocusRef=\{fixReturnRef\}/.test(srch) && /return fixBtnRef\.current \?\? noteBtnRef\.current \?\? inputRef\.current;/.test(srch) && !/focusView\(fixBtnRef\.current\)/.test(srch) && /returnFocusRef=\{checkReturnRef\}/.test(srcs) && /return checkBtns\.current\.get\(id\) \?\? onRows\.current\.get\(id\) \?\? null;/.test(srcs));
+  check('the Cloudflare check hands focus back itself: Fix, then the sources line, in Search; the "?", row or On tab in Settings', /returnFocusRef=\{fixReturnRef\}/.test(srch) && /return fixBtnRef\.current \?\? noteBtnRef\.current \?\? inputRef\.current;/.test(srch) && !/focusView\(fixBtnRef\.current\)/.test(srch) && /returnFocusRef=\{checkReturnRef\}/.test(srcs) && /return checkBtns\.current\.get\(id\) \?\? onRows\.current\.get\(id\) \?\? onGroupRef\.current;/.test(srcs) && /value: 'on'[^}]*pressableRef: onGroupRef/.test(srcs));
   const bar = read('components/transfers/MessageBar.tsx');
   check('an open message that a swipe hides also has a Hide button', /\{canHide \? <Button label=\{copy\.hide\} variant="ghost" accessibilityLabel=\{copy\.hideOne\} onPress=\{hideByButton\} \/> : null\}/.test(bar));
 }
 check('progress and count text use tabular-nums', /summary: \{[^}]*tabular-nums/.test(search) && /age: \{[^}]*tabular-nums/.test(row));
 
+const groupStrip = read('components/browser/GroupStrip.tsx');
+for (const name of ['tile', 'chip']) {
+  check(name + ' uses a high-contrast idle edge', new RegExp(name + ': [{][^}]*borderColor: c[.]borderStrong').test(groupStrip));
+}
+check('warning captions announce changes', read('components/settings/SettingsParts.tsx').includes("accessibilityLiveRegion={tone === 'warning' ? 'polite' : 'none'}"));
+const languages = read('components/subtitles/SubtitleSheet.tsx');
+check('subtitle tabs name the list and select languages as tabs', discoveryCopy.search.subtitleTabsLabel === 'Subtitle languages' && /accessibilityRole="tablist" accessibilityLabel=\{discoveryCopy\.search\.subtitleTabsLabel\}/.test(languages) &&
+  /label=\{languageName\(code\)\} role="tab"/.test(languages) && /label=\{OTHER_LANGUAGE_TAB\} role="tab"/.test(languages));
+const listRow = read('components/ui/ListRow.tsx');
+check('settings/VideoSiteUpdates keeps the visible label in the accessible name', read('components/settings/VideoSiteUpdates.tsx').includes('accessibilityLabel={settingsBCopy.videoUpdates.autoUpdateAccessibility}')
+  && /autoUpdate: "Update automatically",\s*autoUpdateAccessibility: "Update automatically"/.test(read('constants/settingsBCopy.ts')));
+check('disclosures speak and display their expanded state', /accessibilityState=\{[^\n]*expanded/.test(listRow)
+  && /expanded \? 'chevron-down' : 'chevron-right'/.test(listRow));
+for (const file of ['app/settings/browser-blocklists', 'app/settings/video-sites-sign-in', 'app/settings/search-providers']) {
+  const count = file.endsWith('search-providers') ? 2 : 1;
+  check(file + ' passes disclosure state', (read(file + '.tsx').match(/expanded=\{/g) ?? []).length >= count);
+}
+for (const file of ['app/add-download', 'app/download-options', 'app/settings/browser-general', 'app/settings/browser-blocking',
+  'components/add/SaveToCard', 'components/detail/PrioritySheet', 'components/browser/StreamSheet']) {
+  const groups = read(file + '.tsx').match(/<View[^>]*accessibilityRole="radiogroup"[^>]*>/g) ?? [];
+  check(file + ' labels every radio group', groups.length && groups.every(view => view.includes('accessibilityLabel=')));
+}
+// The accessible name starts with (or is) the words on screen.
+for (const [file, label, name, visible, spoken] of [
+  ['search/ResultPreviewSheet', 'openPage', 'openSourcePage', discoveryCopy.search.openPage, discoveryCopy.search.openSourcePage],
+  ['feeds/RuleEditorSheet', 'skipLabel', 'skipLabel', discoveryCopy.feeds.skipLabel, discoveryCopy.feeds.skipLabel],
+]) {
+  const group = file.startsWith('search') ? 'search' : 'feeds';
+  check(file + ' keeps the visible label in the accessible name', spoken.startsWith(visible)
+    && visible === (group === 'search' ? 'Open page' : 'Skip titles with')
+    && new RegExp('label=\\{discoveryCopy\\.' + group + '\\.' + label + '\\}[^\\n]*?(\\n[^<]*?)?accessibilityLabel=\\{discoveryCopy\\.' + group + '\\.' + name + '\\}').test(read('components/' + file + '.tsx')));
+}
 if (failed) {
   console.error(`\n${failed} failed`);
   process.exit(1);

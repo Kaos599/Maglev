@@ -21,6 +21,7 @@ const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');
 const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
 const host = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
 const log = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/DebugLog.kt');
+const boost = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/network/BoostController.kt');
 const paths = read('modules/maglev-engine/android/src/main/res/xml/file_paths.xml');
 const rustLog = read('native/maglev-core/src/android_log.rs');
 const rustJni = read('native/maglev-core/src/jni.rs');
@@ -43,6 +44,15 @@ check('log file lives in cache/debug and replaces older ones', /File\(c\.cacheDi
 check('file holds version, device, Android, settings and 2,000 logcat lines',
   /info\.versionName/.test(log) && /Build\.MANUFACTURER/.test(log) && /Build\.MODEL/.test(log) && /Build\.VERSION\.SDK_INT/.test(log)
   && /MAX_LOGCAT_LINES = 2000/.test(log) && /"logcat", "-d", "-v", "threadtime", "--pid"/.test(log));
+check('Boost diagnostics are exported before the redacted logcat tail',
+  host.includes('boost?.diagnostics()') && host.includes('DebugLog.export(c, cfg, boostDiagnostics)')
+  && /== Boost ==[\s\S]+DebugLogRedactor.redact\(head.toString/.test(log));
+const boostExport = boost.match(/fun diagnostics\(\):[^\n]+\n([\s\S]*?)^    }/m)?.[1] ?? '';
+check('Boost export uses the last normal status poll without calling native code',
+  boostExport.includes('lastNativeDiagnostics') && !boostExport.includes('NativeCore')
+  && /private fun readStatusLocked\(\)[\s\S]+lastNativeDiagnostics = BoostPolicy.nativeDiagnostics\(res\)/.test(boost));
+check('Boost export labels relay reads separately from mobile received bytes',
+  boost.includes('"relay_read_bytes"') && boost.includes('"mobile_received_bytes"'));
 check('size is capped near 2 MB and the text is redacted', /MAX_BYTES = 2 \* 1024 \* 1024/.test(log) && /capBytes\(DebugLogRedactor\.redact\(logcat\(\)(, secrets)?\)/.test(log));
 check('redactor covers query, Cookie, Authorization and sk- keys', /\\\?\[\^\\s"'<>\]\*/.test(log) && /Cookie/.test(log) && /Authorization/.test(log) && /sk-/.test(log));
 check('config secrets are removed by key name', /password\|passwd\|cookie\|api_\?key/.test(log));

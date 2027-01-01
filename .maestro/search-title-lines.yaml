@@ -7,7 +7,7 @@ name: search-title-lines
 - runFlow: subflows/onboard-if-needed.yaml
 - tapOn: "Search"                                   # from app/(tabs)/_layout.tsx:169
 - tapOn:
-    text: "Search torrents"                         # from app/(tabs)/search.tsx:743
+    text: "Search files and torrents"                         # from app/(tabs)/search.tsx:743
 - inputText: "debian"
 - pressKey: Enter
 - extendedWaitUntil:
@@ -22,6 +22,12 @@ name: search-title-lines
 - extendedWaitUntil:
     visible: "Search sources"                       # page title (the Settings list is gone, so this is not the row)
     timeout: 10000
+- tapOn: "Manage sources"
+- scrollUntilVisible:
+    element: "Search options.*"
+    direction: DOWN
+    timeout: 20000
+- tapOn: "Search options.*"
 - scrollUntilVisible:
     element: "Result name lines"                    # NEW: depends on result-name-lines change (app/settings/search-providers.tsx:245)
     direction: DOWN
@@ -41,6 +47,12 @@ name: search-title-lines
     file: subflows/open-settings-row.yaml
     env:
       ROW: "Search sources"
+- tapOn: "Manage sources"
+- scrollUntilVisible:
+    element: "Search options.*"
+    direction: DOWN
+    timeout: 20000
+- tapOn: "Search options.*"
 - scrollUntilVisible:
     element: "Result name lines"                    # NEW: depends on result-name-lines change (search-providers.tsx:245)
     direction: DOWN
@@ -60,6 +72,12 @@ name: search-title-lines
     file: subflows/open-settings-row.yaml
     env:
       ROW: "Search sources"
+- tapOn: "Manage sources"
+- scrollUntilVisible:
+    element: "Search options.*"
+    direction: DOWN
+    timeout: 20000
+- tapOn: "Search options.*"
 - scrollUntilVisible:
     element: "Result name lines"                    # NEW: depends on result-name-lines change (search-providers.tsx:245)
     direction: DOWN
@@ -79,6 +97,12 @@ name: search-title-lines
     file: subflows/open-settings-row.yaml
     env:
       ROW: "Search sources"
+- tapOn: "Manage sources"
+- scrollUntilVisible:
+    element: "Search options.*"
+    direction: DOWN
+    timeout: 20000
+- tapOn: "Search options.*"
 - scrollUntilVisible:
     element: "Result name lines"                    # NEW: depends on result-name-lines change (search-providers.tsx:245)
     direction: DOWN

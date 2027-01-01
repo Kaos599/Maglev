@@ -6,7 +6,7 @@ name: search-watch
 - runFlow: subflows/onboard-if-needed.yaml
 - tapOn: "Search"
 - tapOn:
-    text: "Search torrents"
+    text: "Search files and torrents"
 - inputText: "Sintel"
 - pressKey: Enter
 - extendedWaitUntil:

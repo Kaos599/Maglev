@@ -43,7 +43,7 @@ export function PrioritySheet({ visible, onClose, title, subtitle, current, onSe
   return (
     <Sheet visible={visible} onClose={onClose} title={title} subtitle={subtitle}>
       {error ? <Banner tone="warning" title={error} /> : null}
-      <View style={styles.cards} accessibilityRole="radiogroup">
+      <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={title}>
         <RadioCard
           title={transfersCopy.detail.priority.downloadFirst}
           description={transfersCopy.detail.priority.downloadFirstDescription}

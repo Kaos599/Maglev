@@ -152,6 +152,7 @@ test-download-limit-snapshot|downloads|A link download reports its own limit, so
 test-clipboard-prompt|downloads|Copied-link prompt: copy, Not now persists, toggle gates the read, routing.
 test-info-hash|torrents|A bare info hash is accepted as a magnet; hashes inside other text are not.
 test-download-parts|downloads|Parts per link download: pref, Settings row, segments sent with every add.
+test-auto-parts-upgrade|downloads|One-time Auto offer, existing installs and foreground eligibility.
 test-auto-retry|downloads|Retry failed downloads automatically: setting, scheduler, codes, rounds.
 test-hide-gallery|settings,downloads|Hide downloads from gallery: setting, governance payload, .nomedia.
 test-about-extras|ui|Website link, licence page and What's new for the installed version.
@@ -197,6 +198,11 @@ test-bundle-slim|build|The mock engine is folded out of release bundles.
 test-transfers-hooks|transfers|Transfers screens read only the engine slices they show.
 test-stream-headers|engine|Stream downloads send Referer, Origin, user agent and cookies, and Rust applies them to every request.
 test-network-change|engine|A default-network change reaches Rust.
+test-underline|ui|Section tabs reveal the active label and keep accessible counts.
+test-private-selector|browser|Private browsing waits for cleanup before restoring regular tabs.
+test-browser-toolbar|browser|Browser toolbar position and shortcuts follow saved choices.
+test-settings-layout|ui,settings|Scaled slider labels, headings, dialog focus and filter list removal.
+test-destructive-sheet-flows|ui,settings|Confirmed rule and cookies removal and one-window schedule editing.
 test-design-system|ui|Code follows DESIGN.md and DESIGN.md follows code.
 test-textfield|ui|The TextField component keeps its source contract.
 test-session-hand-off|downloads,browser|A download a site stopped goes on after you do its check or sign in on its page: one try per changed session, never from a private tab.
@@ -262,6 +268,8 @@ test-search-general|search|General torrent providers parse recorded pages.
 test-search-dht|search|DHT and meta providers parse recorded pages.
 test-search-anime|search|Anime providers parse recorded captures.
 test-search-niche|search|Games, books and regional providers parse recorded pages.
+test-search-source-lists|search|Named lists narrow enabled sources without widening an empty selection.
+test-search-web|search|Opt-in directory and site searches, URL validation and direct-file parsing.
 test-search-direct|search|Direct-file results (not torrents).
 test-search-outage|search|A 503 is an outage, not a bot check; failed sources are counted and listed.
 test-sources-books|search|Gutenberg and LibriVox providers.

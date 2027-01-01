@@ -40,7 +40,7 @@ async function test() {
     'react-native': { StyleSheet: { create: (s) => s } },
     'expo-modules-core': { Platform: { OS: 'android' }, requireOptionalNativeModule: () => native, requireNativeViewManager: () => null },
   });
-  const { usePageIcons, useSiteIcons, forgetSiteIcons } = load('utils/browser/siteIcons.ts', {
+  const { usePageIcons, useSiteIcons, useSiteIconSync, forgetSiteIcons } = load('utils/browser/siteIcons.ts', {
     react, 'maglev-engine': bridge, './tabs': { MAX_TABS: 50 }, './bookmarks': { useBookmarks: () => bookmarks },
   });
   const answer = async (index, icons) => {
@@ -89,7 +89,11 @@ async function test() {
 
   state = deps = undefined;
   native.syncSiteIcons = () => new Promise((resolve) => calls.push({ resolve }));
+  useSiteIconSync(true);
+  assert.equal(state, undefined, 'browser sync has no icon state');
+  deps = undefined;
   useSiteIcons(null);
+  assert.equal(calls.length, 7, 'matching browser and bookmark syncs share the pending native call');
   await answer(6, { 'e.test': 'file:///saved.png' });
   assert.equal(useSiteIcons(null)['e.test'], 'file:///saved.png');
   useSiteIcons(['e.test']);

@@ -30,6 +30,8 @@ export interface ListRowProps {
   destructive?: boolean;
   /** Radio semantics: shows a check on the selected row and no chevron. Pass true/false to opt in. */
   selected?: boolean;
+  /** Set on a disclosure that opens content on this page. */
+  expanded?: boolean;
   disabled?: boolean;
   accessibilityLabel?: string;
   accessibilityHint?: string;
@@ -59,6 +61,7 @@ function ListRowBody({
   onPress,
   destructive,
   selected,
+  expanded,
   disabled,
   accessibilityLabel,
   accessibilityHint,
@@ -155,7 +158,7 @@ function ListRowBody({
           ) : null}
           {onPress ? (
             <View>
-              <PixelIcon name="chevron-right" size={16} color={colors.textFaint} />
+              <PixelIcon name={expanded ? 'chevron-down' : 'chevron-right'} size={16} color={colors.textFaint} />
             </View>
           ) : null}
         </>
@@ -184,7 +187,7 @@ function ListRowBody({
       accessibilityRole={selected !== undefined ? 'radio' : 'button'}
       accessibilityLabel={accessibilityLabel ?? [title, experimental ? commonCopy.experimental : null, value, subtitle].filter(Boolean).join(', ')}
       accessibilityHint={accessibilityHint}
-      accessibilityState={selected !== undefined ? { disabled: !!disabled, selected, checked: selected } : { disabled: !!disabled }}
+      accessibilityState={selected !== undefined ? { disabled: !!disabled, selected, checked: selected } : { disabled: !!disabled, expanded }}
       style={(pressed) => [styles.row, pressed && styles.pressed, disabled && styles.disabled]}
     >
       {body}

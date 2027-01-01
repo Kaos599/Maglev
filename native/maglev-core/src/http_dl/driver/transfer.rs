@@ -21,11 +21,6 @@ pub(super) fn proposed_name(rec: &DlRecord, fallback: &str, content_type: Option
     name.to_owned()
 }
 
-/// Only an unnamed row needs this index. Equal names in different folders are independent.
-pub(super) fn reserved_names(records: &BTreeMap<String, DlRecord>, folder: &str) -> std::collections::HashSet<String> {
-    records.values().filter(|r| !r.name.is_empty() && r.folder == folder).map(|r| r.name.clone()).collect()
-}
-
 /// The machine event for a share link read that failed while downloading (the network and busy cases retry).
 fn share_read_event(d: &Downloads, id: &str, f: ProbeFail) -> Event {
     match f {
@@ -86,9 +81,7 @@ impl Downloads {
                 // The hold is read, acted on and cleared under one lock, so a resume can't land between the read and
                 // the pause and be lost (`resume` takes the same lock).
                 let _start = self.start_lock.lock();
-                let (start_paused, space_ok) = self
-                    .update(&id, |r, _| (r.start_paused || held, fits(r.size, r.held, free_space(Path::new(&r.folder)))))
-                    .unwrap_or((false, true));
+                let start_paused = held || self.update(&id, |r, _| r.start_paused).unwrap_or(false);
                 // The slot is checked and taken under one lock, so two starts can't both pass the cap.
                 let (state, _) = {
                     let slot_free = self.has_free_slot(&self.inner.lock());
@@ -98,7 +91,7 @@ impl Downloads {
                         // itself once there is room, and start a download the user asked to keep waiting.
                         Event::ProbeOk { slot_free: false, gov_allows: true, space_ok: true }
                     } else {
-                        let space_ok = space_ok && !self.copy_start_blocked(&id);
+                        let space_ok = !self.resume_admission(&id).held;
                         Event::ProbeOk { slot_free, gov_allows, space_ok }
                     };
                     self.admit_probe(&id, ev, body)
@@ -222,7 +215,7 @@ impl Downloads {
         let taken_by_others = wanted.as_ref()
             .and_then(|_| inner.records.get(id))
             .filter(|rec| kept.is_none() && rec.name.is_empty())
-            .map(|rec| reserved_names(&inner.records, &rec.folder))
+            .map(|rec| self.reserved_names(inner, Path::new(&rec.folder), Some(id)))
             .unwrap_or_default();
         if let Some(rec) = inner.records.get_mut(id) {
             rec.size = reply.info.size;
@@ -236,15 +229,15 @@ impl Downloads {
             // Reserve exactly the name inspected above. A resumed transfer keeps its existing part.
             } else if let Some(wanted) = wanted.filter(|_| rec.name.is_empty()) {
                 let folder = PathBuf::from(&rec.folder);
-                let free = |n: &str| {
-                    final_path(&folder, n).exists()
-                        || part_path(&folder, n).exists()
-                        || !duplicates::absent(&sidecar_path(&folder, n))
-                        || taken_by_others.contains(n)
-                };
+                let taken = |n: &str| duplicates::name_taken(&folder, n, &taken_by_others, None);
                 // A name another transfer of this list holds is never adopted.
-                let found = if taken_by_others.contains(&wanted) { Inspect::Fresh } else { found };
-                Downloads::apply_inspect(rec, found, &wanted, free);
+                let found = if duplicates::reserved_name(&taken_by_others, &wanted) { Inspect::Fresh } else { found };
+                Downloads::apply_inspect(rec, found, &wanted, taken)?;
+                // A deferred probe already has a download slot and skips ProbeOk.
+                if publication::pending_adoption(rec) {
+                    let held = rec.held;
+                    inner.live.entry(id.to_string()).or_default().acct = Some(held);
+                }
             }
         }
         Ok(())
@@ -353,7 +346,7 @@ impl Downloads {
             }
             // A restored or deferred download may already own a slot when its probe learns the size.
             let _admission = self.admission();
-            if self.copy_start_blocked(&id) {
+            if self.resume_admission(&id).held {
                 self.dispatch_if(&id, None, None, |r, _| (r.state == State::Downloading).then_some(Event::Enospc));
                 return;
             }
@@ -375,7 +368,10 @@ impl Downloads {
         // read is retried or ends on its error, and no part ever asks the share link's page for bytes. A file address
         // that is refused is read again; once bytes have moved on the new address, a later refusal reads it again too
         // (a long download outlives several signatures). A refusal straight after a read is judged as on any link.
-        let share = share_link::is_share_link(&self.update(&id, |r, _| r.url.clone()).unwrap_or_default());
+        let Some((url, mut credited)) = self.update(&id, |r, _| {
+            (r.url.clone(), publication::pending_adoption(r).then_some(r.held))
+        }) else { return };
+        let share = share_link::is_share_link(&url);
         // The share link was just read again and no byte has moved since.
         let mut read_again = false;
         // Reads of the share link that a refused part asked for in this transfer. A host that refuses one part for
@@ -400,6 +396,19 @@ impl Downloads {
             if !tokio::task::block_in_place(|| self.start_kept_copy(&id)) {
                 self.dispatch(&id, Event::ValidatorChanged);
                 return;
+            }
+            // A file can disappear while queued. Recheck the budget if claiming
+            // the file lost the prefix that the initial admission counted.
+            if let Some(prefix) = credited.take() {
+                let owner = tokio::task::id();
+                if self.update(&id, |r, _| r.held < prefix) == Some(true) {
+                    let _admission = self.admission();
+                    if self.resume_admission(&id).held {
+                        self.dispatch_if(&id, None, None, |r, live| owns_task(r, live, owner).then_some(Event::Enospc));
+                        return;
+                    }
+                }
+                if !self.owns_transfer(&id, owner) { return; }
             }
             // Several connections when the file allows it (and the download has not fallen back). A fallback comes
             // back here with the sidecar already cut down to the contiguous prefix, so the single connection resumes
@@ -506,7 +515,7 @@ impl Downloads {
             };
             let received = match body.take() {
                 Some(_) if !self.owns_transfer(&id, tokio::task::id()) => return,
-                Some(whole) if held == 0 && !share && !ranged && !chunked && total == whole.content_length() => Ok(*whole),
+                Some(whole) if held == 0 && !share && !ranged && !chunked && total == whole.original_length => Ok(whole.response),
                 unused => {
                     drop(unused);
                     send_following(&client, builder, &picker).await
@@ -620,7 +629,7 @@ impl Downloads {
                         // Some servers reveal the size only on the request that sends the file.
                         let _admission = self.admission();
                         self.update(&id, |rec, _| rec.size = Some(learned));
-                        if self.copy_start_blocked(&id) {
+                        if self.resume_admission(&id).held {
                             self.dispatch_if(&id, None, None, |r, _| (r.state == State::Downloading).then_some(Event::Enospc));
                             return;
                         }
@@ -898,17 +907,6 @@ impl Downloads {
         }).unwrap_or(Ok(()))
     }
 
-    /// Whether the copy to the picked folder still has room when a whole answer gives the file a new size.
-    fn copy_refuses(&self, id: &str, row: &DlRecord, size: Option<u64>) -> bool {
-        let folder = Path::new(&row.folder);
-        if size.is_none() || size == row.size || (row.delivery_tree.is_none() && self.target_bytes(folder).is_none()) {
-            return false;
-        }
-        let target = self.download_target(row.delivery_tree.as_deref());
-        let others = self.others_need(folder, Some(id), target.as_ref());
-        self.resume_bound(folder, size, row.held, others, false, target.as_ref()).held
-    }
-
     /// Publish zero before the kept prefix is overwritten: a crash after the part is sized must never turn zero-filled
     /// bytes into an apparently resumable range. Both offsets are staged outside the list lock, and published only for
     /// the task that checked the response. The list is saved between the sidecar and the resize, since a kept copy's
@@ -939,17 +937,30 @@ impl Downloads {
                 Some(Event::ValidatorChanged)
             } else if size.is_some_and(|s| too_big_for_card(s, card_fat(&folder))) {
                 Some(Event::FileTooLarge)
-            } else if !fits(Some(size.unwrap_or(len)), reusable, self.space_of(&folder).map(|s| s.free))
-                || self.copy_refuses(id, &row, size)
-            {
+            } else if self.writer_admission(
+                id, &folder, Some(size.unwrap_or_else(|| row.size.unwrap_or(0).max(len))), reusable, row.delivery_tree.as_deref(),
+            ).held {
                 Some(Event::Enospc)
             } else {
                 None
             };
-            if let Some(event) = rejection {
-                self.dispatch_if(id, None, None, |rec, live| {
-                    (live.side_epoch == ticket && owns_task(rec, live, owner)).then_some(event)
-                });
+            // Keep a newly learned length even on a storage pause so the next poll
+            // cannot immediately release it. Never change a stale task's successor.
+            let mut admitted = false;
+            self.dispatch_if(id, None, None, |rec, live| {
+                if live.side_epoch != ticket || !owns_task(rec, live, owner) {
+                    return None;
+                }
+                if matches!(rejection, None | Some(Event::Enospc)) && rec.size.is_none() {
+                    rec.size = size;
+                }
+                if size.is_none() && matches!(rejection, Some(Event::Enospc)) {
+                    live.restart_floor = Some(len);
+                }
+                admitted = rejection.is_none();
+                rejection
+            });
+            if !admitted {
                 return Ok(false);
             }
         }
@@ -1059,14 +1070,16 @@ impl Downloads {
     /// Creates the folder, decides whether the part file can be continued and opens it.
     /// `Err` carries the event to feed the machine.
     pub(super) fn prepare_part(self: &Arc<Self>, id: &str) -> Result<(File, u64), Event> {
-        let (folder, name, total, validator, resumable, url, origin) = self
+        let (folder, name, total, validator, resumable, url, origin, credited) = self
             .update(id, |r, _| {
-                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r))
+                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r),
+                    publication::pending_adoption(r).then_some(r.held))
             })
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
-        // Making the folder would answer "no permission" where the card is what's missing.
-        if card_is_out(&folder) {
-            return Err(Event::StorageGone);
+        // Making the folder would answer "no permission" where the card is what's missing. Without access to the folder
+        // the part file can look gone, and the download would start over.
+        if let Some(why) = folder_closed(&folder) {
+            return Err(why);
         }
         // A FAT32 card can never hold a file over 4 GB: refused before the part file is made, not when the write stops
         // at 4 GB, so nothing is left on the card.
@@ -1085,6 +1098,11 @@ impl Downloads {
             && side.as_ref().map(|s| s.validator == validator && s.total == total).unwrap_or(false);
         let had_data = part_len > 0 || side_held > 0;
         let held = if usable { side_held } else { 0 };
+        // The checkpoint read here and the ownership check at open can see
+        // different records. Neither may change the offset admitted for storage.
+        if credited.is_some_and(|prefix| held != prefix) {
+            return Err(Event::ValidatorChanged);
+        }
         if !usable && had_data && !resumable {
             self.update(id, |r, _| r.notice = Some(NO_RESUME_NOTICE.to_string()));
         }
@@ -1238,11 +1256,17 @@ impl Downloads {
         let mut side = Sidecar::new(&url, &name, total, validator).with_origin(origin);
         let side_path = sidecar_path(&folder, &name);
         let mut last_space = Instant::now();
+        // Feed a retained probe through the ordinary limiter, ownership and write checks.
+        let mut inspected = resp.extensions_mut().remove::<session::ProbePrefix>()
+            .into_iter().flat_map(|p| p.0).filter(|b| !b.is_empty());
         // The stall rule: the client's read timeout alone lets a server that sends one byte
         // every 40 s hold a slot forever, so the clock is read here too. `clock` lives across reconnects.
         loop {
             // SPEED_QUIET, not STALL_TICK: a body that goes quiet must stop showing its last speed.
-            let next = tokio::time::timeout(SPEED_QUIET, resp.chunk()).await;
+            let next = match inspected.next() {
+                Some(bytes) => Ok(Ok(Some(bytes))),
+                None => tokio::time::timeout(SPEED_QUIET, resp.chunk()).await,
+            };
             if stopped() {
                 return Streamed::Stopped;
             }

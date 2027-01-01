@@ -37,7 +37,7 @@ async function main() {
   check('link page has Open folder', transfersCopy.downloadPage.openFolder === 'Open folder' &&
     /<Button label=\{transfersCopy\.downloadPage\.openFolder\}[^>]*onPress=\{\(\) => actions\.openFolder\(d\.id\)\}/.test(sheet));
   check('link page has Saved to row', transfersCopy.downloadPage.savedTo === 'Saved to' &&
-    /<InfoRow\s+label=\{transfersCopy\.downloadPage\.savedTo\}\s+value=\{friendlyPath\(d\.folder\)\}\s+onPress=\{\(\) => actions\.openFolder\(d\.id\)\}/.test(sheet));
+    /<InfoRow\s+label=\{transfersCopy\.downloadPage\.savedTo\}\s+value=\{friendlyPath\(savedToFolder\(d\.folder, d\.copyTargetPath\)\)\}\s+onPress=\{\(\) => actions\.openFolder\(d\.id\)\}/.test(sheet));
   check('link page has Share when finished', transfersCopy.downloadPage.share === 'Share' &&
     /\{fileThere \? \(\s*<ButtonPair[^>]*>\s*<Button label=\{transfersCopy\.downloadPage\.share\}[^>]*onPress=\{\(\) => actions\.share\(d\.id\)\}/.test(sheet));
 
@@ -50,7 +50,7 @@ async function main() {
   check('DoneActions exports a state-independent folder button', openFolderButton.includes('maglevEngine.openFolder(id)') &&
     /<Button label=\{transfersCopy\.detailRows\.openFolder\}[^>]*onPress=\{\(\) => void onPress\(\)\}/.test(openFolderButton));
   check('torrent detail has Saved to row', transfersCopy.torrentPage.savedTo === 'Saved to' &&
-    /<InfoRow\s+label=\{transfersCopy\.torrentPage\.savedTo\}\s+value=\{friendlyPath\(snap\.outputFolder\)\}\s+onPress=\{\(\) => void openSavedFolder\(\)\}/.test(detail));
+    /<InfoRow\s+label=\{transfersCopy\.torrentPage\.savedTo\}\s+value=\{friendlyPath\(savedToFolder\(snap\.outputFolder, snap\.copyTargetPath\)\)\}\s+onPress=\{\(\) => void openSavedFolder\(\)\}/.test(detail));
 
   const ctx = read('context/EngineContext.tsx');
   check('link removal goes through the undo window', /removingDl/.test(ctx) && /removeTransfers/.test(ctx));

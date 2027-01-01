@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { DetailPeer, DetailTracker } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { formatSpeed } from '../../constants/format';
 import { IconButton } from '../ui';
 import { transfersCopy } from '../../constants/transfersCopy';
@@ -41,7 +42,7 @@ export const TrackerRow = memo(function TrackerRow({ tracker, onRemove }: { trac
   );
 });
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     row: {
       flexDirection: 'row',
@@ -84,4 +85,4 @@ const makeStyles = (c: ThemeColors) =>
     trackerUrl: { ...type.mono, fontSize: type.size.md, color: c.text, flex: 1, paddingVertical: spacing.sm },
     speeds: { flexDirection: 'row', gap: spacing.lg, marginTop: spacing.xs },
     speed: { ...type.mono, fontSize: type.size.sm },
-  });
+  }));

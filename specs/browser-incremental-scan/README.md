@@ -1,6 +1,6 @@
 # Incremental main-page scans
 
-A document always starts with a full scan. Plain link edits and insertions can share a smaller pass. The model tracks the queued nodes (dirty) separately from what changed (pending). The limit is two in the model so three links suffice to exercise overflow. The scanner allows 64. Existing item, script and report limits apply to both paths.
+A document always starts with a full scan. Plain link edits (including their download hints) and insertions can share a smaller pass. The model tracks the queued nodes (dirty) separately from what changed (pending). The limit is two in the model so three links suffice to exercise overflow. The scanner allows 64. Existing item, script and report limits apply to both paths.
 
 | Action | Code in PageScan.kt | Effect |
 | --- | --- | --- |

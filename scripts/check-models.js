@@ -369,15 +369,16 @@ function modelEnvironment(java) {
   return `tlc ${TLA_VERSION} ${JAR_SHA256}\nscript ${sha256(__filename)}\nnode ${process.version}\njava ${java.text}\n`;
 }
 
-function expectedForCheckout() {
+// Planning stops at the first reusable result. The merge gate consumes every entry.
+function* expectedForCheckout() {
   const java = javaVersion();
   if (!java || java.major < 11) throw new Error('Java 11 or newer is required to verify model results');
   const env = modelEnvironment(java);
-  return findCfgs(SPECS).map(cfg => {
+  for (const cfg of findCfgs(SPECS)) {
     const m = planModel(cfg);
     if (m.problem) throw new Error(`${m.name}: ${m.problem}`);
-    return { name: m.name, marker: markerFor(cfg, env), expected: m.expect.kind };
-  });
+    yield { name: m.name, marker: markerFor(cfg, env), expected: m.expect.kind };
+  }
 }
 
 /** The paths a feature folder's code-paths.txt lists (a trailing / means a whole folder), or [] when it has none. */

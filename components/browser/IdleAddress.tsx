@@ -48,5 +48,5 @@ const makeStyles = (c: ThemeColors) =>
     // The whole height of the bar, so the focus ring goes around a target and not a line of text.
     box: { flex: 1, minWidth: 0, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center' },
     label: { ...type.mono, flex: 1, minWidth: 0, color: c.text, fontSize: type.size.md, paddingVertical: 0 },
-    placeholder: { color: c.textFaint },
+    placeholder: { color: c.textMuted },
   });

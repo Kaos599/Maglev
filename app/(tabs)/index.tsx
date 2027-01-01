@@ -52,7 +52,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { maglevEngine, openQuickShare, type DownloadSnapshot, type VideoQueue } from 'maglev-engine';
 import { haptic } from '../../constants/haptics';
-import { useEngineActions, useEngineState, useEngineTelemetryWhile, type TransferTelemetry } from '../../context/EngineContext';
+import { useEngineActions, useEngineState, useEngineStatus, useEngineTelemetryWhile, type TransferTelemetry } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -60,6 +60,7 @@ import { transfersCopy } from '../../constants/transfersCopy';
 import { pickMainFile } from '../../utils/mainFile';
 import { openWithHelp } from '../../utils/openFile';
 import { takeNextShared } from '../../utils/shareQueue';
+import { nextHeldRoute } from '../../components/ShareHandoff';
 import type { DownloadAction } from '../../utils/downloadCopy';
 import { removalSummary, removalTarget, type RemovalTarget } from '../../utils/transferRemoval';
 import { type BulkAction, bulkSummary, splitSelection, transferSelectionKey } from '../../utils/bulkSummary';
@@ -787,12 +788,21 @@ export default function TransfersScreen() {
     if (message) showNotice({ message, error: true });
   };
 
-  // Files shared together: when this screen is focused again (the add flow closed), open the next one.
+  // Files shared together, and then whatever waited for the access to all files: when this screen is focused again (the
+  // add flow closed), open the next one.
+  const { engineStatus } = useEngineStatus();
+  const ready = engineStatus.kind === 'ready';
   useFocusEffect(
     useCallback(() => {
       const next = takeNextShared();
-      if (next) router.push({ pathname: '/add-torrent', params: { source: next } });
-    }, [router]),
+      if (next) {
+        router.push({ pathname: '/add-torrent', params: { source: next } });
+        return;
+      }
+      if (!ready) return;
+      const held = nextHeldRoute();
+      if (held) router.push(held);
+    }, [router, ready]),
   );
 
   // + opens a menu of every way in (paste, type, file, Search, Browser), not the torrent screen directly.
@@ -1157,7 +1167,7 @@ export default function TransfersScreen() {
         finishedCount={finishedCount}
         onClearFinished={() => {
           setSortOpen(false);
-          openClearFinished();
+          afterSheetCloses(openClearFinished);
         }}
       />
       <DeleteSheet visible={!!deleteChoice} count={deleteChoice ? deleteChoice.targets.length + deleteChoice.debrid.length : 0} bytes={deleteChoice?.bytes ?? 0} noFiles={deleteChoice?.noFiles} keepOnly={deleteChoice?.keepOnly} onClose={() => setDeleteChoice(null)} onConfirm={confirmDelete} />

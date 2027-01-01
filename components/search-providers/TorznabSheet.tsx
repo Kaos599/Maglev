@@ -1,9 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { settingsBCopy } from '../../constants/settingsBCopy.ts';
-import { StyleSheet, Text, View } from 'react-native';
-import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Button, ButtonPair, Sheet, TextField } from '../ui';
+import { StyleSheet, View } from 'react-native';
+import { haptic } from '../../constants/haptics';
+import { spacing } from '../../constants/theme';
+import { Banner, Button, ButtonPair, Sheet, TextField } from '../ui';
 import { torznabAddress } from '../../utils/search/providers/torznab';
 import { notices } from '../../constants/copy';
 
@@ -27,8 +27,6 @@ export function TorznabSheet({
   onClose: () => void;
   onAdd: (draft: TorznabDraft) => Promise<void>;
 }) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -55,6 +53,7 @@ export function TorznabSheet({
     try {
       await onAdd({ name: name.trim(), url: cleanUrl, apiKey: apiKey.trim() });
     } catch {
+      haptic('fail');
       setError(notices.inline.apiKeyFailed);
       setBusy(false);
     }
@@ -68,7 +67,6 @@ export function TorznabSheet({
         value={value}
         onChangeText={set}
         placeholder={placeholder}
-        mono
         accessibilityLabel={label}
         {...extra}
       />
@@ -78,13 +76,9 @@ export function TorznabSheet({
   return (
     <Sheet visible={visible} onClose={onClose} title={settingsBCopy.indexer.title} subtitle={settingsBCopy.indexer.caption}>
       {field(settingsBCopy.indexer.name, name, setName, { returnKeyType: 'next' }, settingsBCopy.indexer.namePlaceholder)}
-      {field(settingsBCopy.provider.address, url, setUrl, { keyboardType: 'url', returnKeyType: 'next', error: url.length > 0 && !validUrl(cleanUrl) ? settingsBCopy.indexer.addressError : undefined }, 'http://192.168.1.20:9117/api/v2.0/indexers/all/results/torznab')}
-      {field(settingsBCopy.indexer.key, apiKey, setApiKey, { secureTextEntry: true, returnKeyType: 'done', onSubmitEditing: submit }, settingsBCopy.indexer.keyPlaceholder)}
-      {error ? (
-        <Text style={styles.error} accessibilityLiveRegion="polite">
-          {error}
-        </Text>
-      ) : null}
+      {field(settingsBCopy.provider.address, url, setUrl, { keyboardType: 'url', mono: true, returnKeyType: 'next', error: url.length > 0 && !validUrl(cleanUrl) ? settingsBCopy.indexer.addressError : undefined }, 'http://192.168.1.20:9117/api/v2.0/indexers/all/results/torznab')}
+      {field(settingsBCopy.indexer.key, apiKey, setApiKey, { secureTextEntry: true, mono: true, returnKeyType: 'done', onSubmitEditing: submit }, settingsBCopy.indexer.keyPlaceholder)}
+      {error ? <Banner tone="danger" title={error} /> : null}
       <ButtonPair>
         <Button label={settingsBCopy.actions.add} fullWidth onPress={submit} disabled={!ready} loading={busy} />
         <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={onClose} />
@@ -93,8 +87,6 @@ export function TorznabSheet({
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
-  StyleSheet.create({
-    group: { gap: spacing.xs, marginBottom: spacing.md },
-    error: { ...type.body, fontSize: type.size.sm, color: c.danger, marginBottom: spacing.sm },
-  });
+const styles = StyleSheet.create({
+  group: { gap: spacing.xs, marginBottom: spacing.md },
+});

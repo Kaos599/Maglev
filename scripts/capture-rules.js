@@ -18,6 +18,16 @@ async function fixture() {
   return links;
 }
 
+function decodedExtension(segment) {
+  try {
+    const tail = decodeURIComponent(segment);
+    if (/[\/\\\x00-\x1f\x7f-\x9f?#]/.test(tail)) return null;
+    return /\.([a-z0-9]+)$/i.exec(tail)?.[1].toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
 /** Explain production decisions with fixed labels. Never include page text or an address. */
 function replay(links, rules) {
   const { max, visited, accepted, reports: emitted } = scanAnchors(links, BASE);
@@ -31,8 +41,9 @@ function replay(links, rules) {
     let url;
     try { url = new URL(href, BASE); } catch { return result('invalid'); }
     if (!['http:', 'https:'].includes(url.protocol)) return result('non-web');
+    if (url.username || url.password) return result('invalid');
     if (url.href.length > 2048) return result('too-long');
-    const ext = /\.([a-z0-9]+)$/i.exec(url.pathname)?.[1].toLowerCase();
+    const ext = decodedExtension(url.pathname.split('/').at(-1));
     const rule = types.get(ext);
     if (rule) {
       row.type = rule.browser ?? rule.saved;
@@ -40,7 +51,9 @@ function replay(links, rules) {
     }
     if (!accepted.has(href)) {
       if (!rule) {
-        const suffix = /\.([a-z0-9]+)(?:[?#]|$)/i.exec(url.search + url.hash)?.[1].toLowerCase();
+        let tail = url.search + url.hash;
+        try { tail = decodeURIComponent(tail); } catch {}
+        const suffix = /\.([a-z0-9]+)(?:[?#]|$)/i.exec(tail)?.[1].toLowerCase();
         return result(types.get(suffix)?.anchor ? 'query-or-fragment-only' : 'unrecognized');
       }
       if (!rule.anchor) return result('excluded');

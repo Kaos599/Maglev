@@ -230,7 +230,7 @@
     "paste": "Paste",
     "openTorrent": "Open .torrent file",
     "getInfo": "Get info",
-    "restoreBody": "Restore keeps the saved folder and file choices. A previously active download may resume. This won’t add a new torrent to the queue.",
+    "restoreBody": "Your folder and file choices stay. Previously active downloads may resume. This won’t add queue entries.",
     "restoreResume": "Restore and allow resume",
     "fileCount_one": "{{count}} file",
     "fileCount_other": "{{count}} files",
@@ -249,18 +249,16 @@
     "findSearch": "Find on Search",
     "openBrowserMenu": "Open the browser",
     "networkDuplicate": "Network settings prevent checking this link. Keep both uses the name from the link.",
-    "duplicateNameBody": "{{name}} · Edit the name above or keep both to number the new file.",
+    "duplicateNameBody": "{{name}} · edit the name above or keep both to number the new file.",
     "verifyDuplicate": "Couldn't verify the same file",
     "replace": "Replace",
-    "replaceNamed": "Replace {{name}}?",
     "progressUnchanged": "Your saved progress is unchanged.",
-    "replaceBody": "This discards the saved progress and starts the new download from zero.",
+    "replaceBody": "{{name}} will restart from zero. Saved progress will be discarded.",
     "startOver": "Start over…",
     "keepOldLink": "Keep old link",
     "fileExists": "File already exists",
     "alreadyTransfers": "Already in Transfers",
     "openItem": "Open {{name}}",
-    "autoExperimental": "Auto (experimental)",
     "gettingTorrent": "Getting torrent info…",
     "seconds": "{{seconds}} seconds",
     "magnetWait": "This can take up to a minute for magnet links.",
@@ -299,6 +297,13 @@
     "duplicateOpenFailed": "Couldn't open the file. Check the folder again.",
     "duplicateResumeFailed": "Couldn't resume. Check the link and the transfer.",
     "duplicateActionFailed": "Couldn't finish. Check Transfers and try again.",
+    "autoParts": {
+      "title": "Try Auto for downloads?",
+      "use": "Use Auto",
+      "keep_one": "Keep {{count}} part",
+      "keep_other": "Keep {{count}} parts",
+      "body": "Auto adjusts how many connections it uses as your download runs. More parts don’t always mean faster downloads."
+    },
     "mp3Variable": "Variable",
     "lossless": "Lossless",
     "bitrate": "{{rate}} kbps",
@@ -331,9 +336,7 @@
       "pickLanguage": "Pick a subtitle language, or turn Save subtitles off.",
       "updated": "Updated. Tap Download again.",
       "qualityChanged": "The quality you picked has changed.",
-      "soundTrackUnknownConfirm": "We couldn't confirm the sound track. Tap Download or Add to queue again to confirm.",
-      "soundTrackChangedConfirm": "The sound track is now {{track}}. Tap Download or Add to queue again to confirm.",
-      "qualityChangedConfirm": "The quality you picked has changed. Tap Download or Add to queue again to confirm.",
+      "qualityChangedConfirm": "The quality you picked has changed. Tap again to confirm your choice.",
       "video": "Video",
       "audio": "Audio",
       "wontPlay": "This phone's player can't play this format.",
@@ -373,6 +376,14 @@
     "browseHint": "Find a file or video on a web page",
     "multipleTitle": "Add multiple links",
     "multipleHint": "Paste a list or import a .txt file"
+  },
+  "addNotice": {
+    "downloadFailed": "Couldn't start the download",
+    "mobileData": "Using mobile data",
+    "duplicate": {
+      "actionFailed": "Check the existing download",
+      "replace": "Replace the existing download?"
+    }
   },
   "addTorrentFilter": {
     "placeholder": "Filter files",
@@ -442,6 +453,11 @@
     "otherDownloadsUsingRest": "Your other downloads are using the rest.",
     "leavesAfterOthers": "Leaves {{left}} free after your other downloads finish ({{pending}} still to come, {{spare}} kept spare)",
     "leaves": "Leaves {{left}} free ({{spare}} kept spare)"
+  },
+  "allFilesAccess": {
+    "held": "Maglev needs access to all files",
+    "heldSentence": "Maglev needs access to all files.",
+    "open": "Open settings"
   },
   "appIcon": {
     "label": "App icon",
@@ -1003,8 +1019,22 @@
       "action": "Open",
       "listed": "A download was held. You can save it from this list."
     },
+    "toolbar": {
+      "back": "Back",
+      "forward": "Forward",
+      "home": "Home",
+      "newTab": "New tab",
+      "found": "Found {{count}}",
+      "privateTabs": "Private, {{label}}"
+    },
+    "menu": {
+      "tools": "Page tools",
+      "site": "Site controls",
+      "library": "Library"
+    },
     "mediaMenuTitle": {
       "video": "Video",
+      "audio": "Audio",
       "image": "Image"
     },
     "mediaMenu": {
@@ -1013,16 +1043,21 @@
       "copyImageAddress": "Copy image address",
       "shareImageLink": "Share image link",
       "downloadVideo": "Download video",
+      "downloadAudio": "Download audio",
       "downloadStream": "Download stream",
       "savePoster": "Save preview image",
       "openVideoNewTab": "Open video in new tab",
+      "openAudioNewTab": "Open audio in new tab",
       "copyVideoAddress": "Copy video address",
+      "copyAudioAddress": "Copy audio address",
       "showFound": "Show files found on this page",
       "linkOptions": "Link options",
       "imageInline": "This image is part of the page, so Maglev can't save it from here.",
       "downloadPageVideo": "Download this video",
       "videoInline": "This video is part of the page, so Maglev can't save it from here.",
-      "videoNone": "This video has no address Maglev can save."
+      "videoNone": "This video has no address Maglev can save.",
+      "audioInline": "This audio is part of the page, so Maglev can't save it from here.",
+      "audioNone": "This audio has no address Maglev can save."
     },
     "foundHint_one": "Maglev found {{count}} file on this page",
     "foundHint_other": "Maglev found {{count}} files on this page",
@@ -1137,7 +1172,7 @@
     }
   },
   "browserRefusal": {
-    "link": "The site refused this video. Play it for a moment, then try again.",
+    "link": "The site refused this link. Try a new link from the video page.",
     "file": "The site refused this download. Reload the page, then tap the file again."
   },
   "browserSavePdf": {
@@ -1172,6 +1207,7 @@
         "more": "More"
       },
       "headers": {
+        "toolbar": "Toolbar",
         "searchEngine": "Search engine",
         "textSize": "Text size",
         "pages": "Pages",
@@ -1203,6 +1239,17 @@
         "httpsFirstSubtitle": "Opens the secure version of a site first, and falls back to http if it fails."
       },
       "general": {
+        "toolbarPosition": "Address bar position",
+        "toolbarShortcut": "Toolbar shortcut",
+        "toolbarTop": "Top",
+        "toolbarBottom": "Bottom",
+        "shortcuts": {
+          "back": "Back",
+          "forward": "Forward",
+          "home": "Home",
+          "newTab": "New tab",
+          "found": "Found"
+        },
         "desktopSite": "Desktop site by default",
         "desktopSiteSubtitle": "Ask sites for their desktop version by default.",
         "engineCaption": "Used when you type words instead of an address.",
@@ -1396,7 +1443,10 @@
     "retryDownload": "Retry",
     "switcher": {
       "title": "Tabs",
-      "view": "Show tabs or groups",
+      "view": "Tabs, groups and private browsing",
+      "groups": "Groups",
+      "private": "Private",
+      "closeSearch": "Close search",
       "searchTabs": "Search open tabs",
       "searchGroups": "Search groups and their tabs",
       "clearSearch": "Clear search",
@@ -2253,6 +2303,9 @@
       "probeWorking_one": "Working. {{count}} result.",
       "probeWorking_other": "Working. {{count}} results.",
       "probeEmpty": "Reachable. No results for the test search.",
+      "webProbeFound_one": "Found {{count}} filename containing “ubuntu”.",
+      "webProbeFound_other": "Found {{count}} filenames containing “ubuntu”.",
+      "webProbeEmpty": "Page reached. No filenames contained “ubuntu”.",
       "needsCheck_one": "{{count}} needs a quick check",
       "needsCheck_other": "{{count}} need a quick check",
       "failed_one": "{{count}} didn't respond",
@@ -2292,8 +2345,8 @@
       "sourcesLabel": "Sources, {{count}} on",
       "sourcesWithChecksLabel": "Sources, {{count}} on, some need a quick check",
       "clearSearch": "Clear search",
-      "placeholder": "Name, show, file…",
-      "searchTorrents": "Search torrents",
+      "placeholder": "Search files and torrents",
+      "searchTorrents": "Search files and torrents",
       "recentSearches": "Recent searches",
       "recent": "Recent",
       "clear": "Clear",
@@ -2301,6 +2354,16 @@
       "searchQuery": "Search {{query}}",
       "removeRecent": "Remove {{query}} from recent searches",
       "category": "Category",
+      "changeFilters": "Change filters",
+      "searchAgain": "Search again",
+      "sources": "Sources",
+      "sourceList": "Source list",
+      "findList": "Find a list",
+      "allSourceLists": "All sources",
+      "groupSourcesHint": "Group sources in Sources → Source lists.",
+      "listsReadFailed": "Couldn't read your lists. Try opening Filters again.",
+      "filters": "Filters",
+      "filtersWith": "Filters, {{summary}}",
       "riskyTitle": "Add from a risky source?",
       "addAnyway": "Add anyway",
       "cancel": "Cancel",
@@ -2323,7 +2386,7 @@
       "share": "Share",
       "copy": "Copy",
       "openPage": "Open page",
-      "openSourcePage": "Open source page in browser",
+      "openSourcePage": "Open page in browser",
       "noPublicLink": "This result has no public link to share.",
       "alreadyAdded": "Already added",
       "add": "Add",
@@ -2338,8 +2401,11 @@
       "downloadersUnknown": "downloaders unknown",
       "seeders": "{{count}} seeding",
       "downloaders": "{{count}} downloading",
-      "mediaDetails": "{{kind}}, {{size}}, {{seeders}}, {{downloaders}}, via {{via}}",
-      "mediaDetailsWithAge": "{{kind}}, {{size}}, {{seeders}}, {{downloaders}}, uploaded {{age}}, via {{via}}",
+      "mediaDetails": "{{action}}, {{kind}}, {{size}}, {{seeders}}, {{downloaders}}, via {{via}}",
+      "mediaDetailsWithAge": "{{action}}, {{kind}}, {{size}}, {{seeders}}, {{downloaders}}, uploaded {{age}}, via {{via}}",
+      "fileDetails": "{{action}}, {{kind}}, {{size}}, via {{via}}",
+      "fileDetailsWithAge": "{{action}}, {{kind}}, {{size}}, uploaded {{age}}, via {{via}}",
+      "detailsWithPage": "{{details}}, source page available",
       "noSeedersBadge": "0 seeders",
       "lowSeedersBadge": "Low seeders: 1",
       "sharingNoneHint": "Torrents download from seeders, the people sharing them. This one has none right now.",
@@ -2383,7 +2449,9 @@
       "rarelyFinish": "They rarely finish.",
       "showingResults": "Showing {{shown}} of {{total}} results",
       "reset": "Reset",
-      "done": "Done",
+      "apply": "Apply",
+      "resultType": "Result type",
+      "findSource": "Find a source",
       "subtitles": "Subtitles",
       "subtitlesTiming": "In your languages, once it starts",
       "auto": "Auto",
@@ -2397,6 +2465,7 @@
       "subtitleSearchFor": "Searching for {{name}}",
       "search": "Search",
       "back": "Back",
+      "subtitleTabsLabel": "Subtitle languages",
       "addOpenSubtitles": "Add OpenSubtitles",
       "changeLanguages": "Change languages",
       "keepBothSubtitle": "Keep both saves a second file. {{note}}",
@@ -2435,6 +2504,91 @@
       "searchingCount_one": "Searching {{count}} source",
       "searchingCount_other": "Searching {{count}} sources"
     },
+    "choices": {
+      "previousPage": "Previous page",
+      "nextPage": "Next page",
+      "page": "Page {{page}} of {{pages}}",
+      "selected": "Selected: {{name}}",
+      "noMatches": "No matches"
+    },
+    "sourceLists": {
+      "title": "Source lists",
+      "subtitle": "Group sources to use in Search filters",
+      "save": "Save",
+      "cancel": "Cancel",
+      "close": "Close",
+      "deleteTitle": "Delete list?",
+      "editTitle": "Edit list",
+      "newList": "New list",
+      "note": "Only sources that are on can answer. Lists don't change your watches.",
+      "deleteList": "Delete list",
+      "name": "List name",
+      "nameTaken": "Choose a different name.",
+      "chooseSources": "Choose at least one source. Only sources that are on will be searched.",
+      "removeUnavailable": "Remove unavailable sources ({{count}})",
+      "filterSources": "Filter sources",
+      "offName": "{{name}} (off)",
+      "findList": "Find a list",
+      "editNamed": "Edit {{name}}"
+    },
+    "webSources": {
+      "showInWebsiteSearch": "Show {{name}}, {{host}} in website search",
+      "searchSource": "Search {{name}}, {{host}}",
+      "directoryNote": "Maglev reads this directory and matches names on your phone. Test looks for “ubuntu” locally.",
+      "searchNote": "Turning this on sends your searches to this site. Test sends “ubuntu” once.",
+      "websiteNote": "This site only receives your query when you choose it under Search a website.",
+      "removeSource": "Remove source",
+      "cancel": "Cancel",
+      "test": "Test",
+      "remove": "Remove",
+      "imported_one": "Imported {{count}} source.",
+      "imported_other": "Imported {{count}} sources.",
+      "title": "Web sources",
+      "subtitle": "Add a file source or website shortcut",
+      "onCount": "{{count}} on",
+      "addTitle": "Add web source",
+      "reviewTitle": "Review sources",
+      "tryAgain": "Try again",
+      "close": "Close",
+      "checkAddresses": "Check each address before importing. All sources start off. Turn on only the ones you trust.",
+      "directoryPreview": "Directory. Maglev matches file names on your phone.",
+      "searchPreview": "File search. When enabled, this site receives your searches.",
+      "websitePreview": "Website. Your search goes here only when you choose this site.",
+      "importCount_one": "Import {{count}} source",
+      "importCount_other": "Import {{count}} sources",
+      "sourceType": "Source type",
+      "kinds": {
+        "directory": "Directory",
+        "search": "File search",
+        "website": "Website"
+      },
+      "nameLabel": "Name",
+      "namePlaceholder": "My library",
+      "addressLabel": "Address",
+      "directoryAddressError": "Use a public HTTPS page without search parameters.",
+      "queryAddressError": "Use a public HTTPS page with one parameter, like ?q={{token}}.",
+      "directoryHelp": "Search file names on your phone.",
+      "queryHelp": "Use {{token}} where the site expects your search words.",
+      "websiteNewNote": "Open this search in the browser from Search a website. New sources start off.",
+      "fileNewNote": "Use a public page with direct links to files on the same site. Leave out private links and passwords. New sources start off.",
+      "addSource": "Add source",
+      "sectionNote": "File sources work in All and Other. Website shortcuts appear under Search a website. Watches skip both.",
+      "importJson": "Import JSON",
+      "find": "Find a web source",
+      "redirected": "The site redirected. Use the final address instead.",
+      "checkSourceAddress": "Check the source address and try again.",
+      "notAFileList": "Use a web page that lists files.",
+      "pageTooLarge": "Try a smaller page. This one is over 1 MB.",
+      "loadFailed": "Could not load the page. Check the address and try again.",
+      "checkAddress": "Check the web address.",
+      "fileUnreadable": "Could not read that file. Choose a JSON file stored on your phone.",
+      "fileTooLarge": "Choose a JSON file no larger than 32 KB."
+    },
+    "websiteSearch": {
+      "button": "Search a website",
+      "choose": "Choose where to send “{{query}}”. Add more websites in Sources.",
+      "searchOn": "Search on {{name}}"
+    },
     "feeds": {
       "removeTitle": "Remove {{name}}?",
       "removeUntitled": "Remove feed?",
@@ -2466,6 +2620,7 @@
       "addFeed": "Add feed",
       "ruleNew": "New rule",
       "ruleEdit": "Edit rule",
+      "ruleDeleteTitle": "Delete rule?",
       "ruleName": "Name",
       "ruleNameLabel": "Rule name",
       "ruleNameExample": "For example, {{name}}",
@@ -2474,7 +2629,6 @@
       "includeLabel": "Title must include",
       "includeAccessibility": "Words the title must include",
       "skipLabel": "Skip titles with",
-      "skipAccessibility": "Words that skip a title",
       "skipExistingTitle": "Skip episodes I already have",
       "skipExistingSubtitle": "Get each episode once, even when other qualities appear.",
       "startPaused": "Start paused",
@@ -2488,12 +2642,12 @@
       "previewCount_one": "{{count}} item matches right now",
       "previewCount_other": "{{count}} items match right now",
       "moreMatches": "and {{count}} more",
-      "ruleHelp": "New items are added when feeds are checked. Items already in the feed now are not downloaded.",
+      "ruleHelp": "New items are added when feeds are checked. Items already in the feed aren't downloaded.",
       "deleteRule": "Delete rule",
       "save": "Save",
-      "invalidInclude": "That pattern is not valid, so it matches nothing.",
+      "invalidInclude": "That pattern isn't valid, so it matches nothing.",
       "enterWord": "Enter at least one word.",
-      "invalidExclude": "That pattern is not valid, so it skips nothing.",
+      "invalidExclude": "That pattern isn't valid, so it skips nothing.",
       "includeHelp": "Every word must appear. Advanced: use /pattern/ for a pattern.",
       "excludeHelp": "Any one word is enough to skip."
     }
@@ -2648,6 +2802,13 @@
     "refusedPaste": "Site refused · Paste new link",
     "expiredPaste": "Link expired · Paste new link"
   },
+  "downloadOptionsNotice": {
+    "soundMissing": "We couldn't confirm the sound track. Tap again to confirm your choice.",
+    "title": "Check the download options"
+  },
+  "downloadOptionsNoticeMessages": {
+    "soundChanged": "The sound track is now {{label}}. Tap again to confirm your choice."
+  },
   "empty": {
     "settingsFeedRules": {
       "title": "No rules yet",
@@ -2661,9 +2822,17 @@
       "title": "No rules yet",
       "body": "Add one to pause or limit speed at certain times."
     },
+    "settingsSourcesMissing": {
+      "title": "No sources found",
+      "body": "Try another name or category."
+    },
+    "settingsRiskyMissing": {
+      "title": "No risky sources found",
+      "body": "Try another name or category."
+    },
     "settingsSourcesNoneOn": {
       "title": "No sources on",
-      "body": "Turn on a source below."
+      "body": "Choose a source from the ones that are off."
     },
     "statsCargo": {
       "title": "No downloads finished this period",
@@ -2708,6 +2877,18 @@
       "unavailable": {
         "title": "Search unavailable",
         "body": "Check your connection and try again."
+      },
+      "filtered": {
+        "title": "No matches for these filters",
+        "body": "Try a different result type, source or size."
+      },
+      "listEmpty": {
+        "title": "No sources for this search",
+        "body": "Choose another list or category, or turn on sources in this list."
+      },
+      "sourcesChanged": {
+        "title": "Search sources changed",
+        "body": "Search again to use the current sources."
       },
       "noSource": {
         "title": "No source covers this category",
@@ -3146,6 +3327,10 @@
     "addList": "Add list address",
     "addListSubtitle": "A link to a hosts file.",
     "addListInvalid": "Use an address that starts with https.",
+    "removeTitle": "Remove filter list?",
+    "removeAction": "Remove",
+    "cancel": "Cancel",
+    "removeNote": "To use this list again, you'll need to add its address.",
     "remove": "Remove {{name}}",
     "credit": "Lists come from the projects that make them: easylist.to, uBlock Origin and StevenBlack on GitHub.",
     "downloadedNote": "A list you turn on is downloaded to your phone from its authors. The list of lists comes from uBlock Origin, at a version a day old or more.",
@@ -3638,8 +3823,9 @@
       "NETWORK": "Can't reach this site. Check the address.",
       "HTTP_404": "This page doesn't exist (404).",
       "HTTP_STATUS": "The server returned an error.",
-      "AUTH_REQUIRED": "This link needs a sign in.",
-      "LINK_REFUSED": "The site refused this link.",
+      "AUTH_REQUIRED": "This link needs a sign-in or has expired. Open its page in Maglev's browser to download it there.",
+      "LINK_REFUSED": "The site refused this link. Try a new link from the page.",
+      "NOT_A_FILE": "This link opened a web page. Open it in Maglev's browser to look for the file.",
       "SITE_CHECK": "This site wants to check that you're a person."
     },
     "shareGone": "This shared list isn't here any more."
@@ -4004,6 +4190,7 @@
     "addError": {
       "duplicate": "Already in Transfers.",
       "badLink": "That link is not a valid torrent.",
+      "localAddress": "Local device blocked. Use a trusted IP address or .local name.",
       "failed": "Couldn't add the torrent.",
       "tryAgain": "Try again in a moment."
     },
@@ -4158,6 +4345,7 @@
     "stopConfirmTitle": "Stop Maglev?",
     "stopConfirmBody": "Downloads stay stopped until you open Maglev again.",
     "stopConfirmAction": "Stop",
+    "stopFailureTitle": "Couldn’t stop Maglev",
     "stopFailed": "Couldn't stop Maglev. Try again.",
     "stopRetry": "Try again"
   },
@@ -4170,6 +4358,13 @@
     "notifications": {
       "title": "Download notifications",
       "body": "See download progress and get notified when downloads finish."
+    },
+    "allFiles": {
+      "title": "Allow access to all files",
+      "body": "Maglev requires this access to save downloads directly in your chosen folder. It also lets Maglev read, change and delete shared files outside that folder.",
+      "open": "Open settings",
+      "stillOff": "Access is still off. Turn it on for Maglev to go on.",
+      "notOpened": "Android's settings didn't open. Try again."
     },
     "folder": {
       "title": "Download folder",
@@ -4608,6 +4803,8 @@
     "notTicked": "not ticked",
     "pickAll": "Select all",
     "noPreview": "No preview",
+    "loadingPhoto": "Loading photo…",
+    "loadFailed": "Couldn't load this photo. Close and tap it again to retry.",
     "unknownVideo": "This video is unavailable.",
     "changed": "The selection changed. Check your picks and tap Download again.",
     "clearAll": "Clear all",
@@ -4769,7 +4966,27 @@
     "toDownload_other": "{{count}} songs to download",
     "capNote": "Only the first {{limit}} of {{picked}} songs are added at once. Pick the rest again afterwards."
   },
+  "privateMode": {
+    "blocked": "Couldn't reopen tabs",
+    "failed": "Couldn't switch tabs",
+    "switching": "Switching tabs",
+    "end": "End private browsing?",
+    "start": "Start private browsing?",
+    "recovery": "Your tabs are hidden until cleanup finishes. Retry, or restart Maglev if the browser stops responding.",
+    "waiting": "Waiting for the browser to finish.",
+    "endBody": "This closes all private tabs and groups. On some phones this signs you out of all sites. Downloaded files stay on this device.",
+    "startBody": "New tabs will be private. Regular tabs stay in memory until Maglev restarts or you clear history. Sign-in tabs close. Some phones share site cookies.",
+    "retry": "Retry",
+    "transfers": "Transfers",
+    "endAction": "End session",
+    "startAction": "Start",
+    "cancel": "Cancel"
+  },
   "proxyUnavailable": {
+    "browser": "Browser",
+    "checking": "Checking the browser connection…",
+    "timedOut": "Android is still applying your browser settings. If this continues, restart Maglev after your downloads finish.",
+    "retry": "Retry",
     "title": "Browser proxy unavailable",
     "connection": "Check that your SOCKS5 proxy is running and the address is correct.",
     "login": "Android WebView needs a SOCKS5 proxy without a login. No page was opened.",
@@ -4807,7 +5024,7 @@
     "sizeUnknown": "Size unknown",
     "savesTo": "Saves to",
     "download": "Download",
-    "downloadAnyway": "Download anyway",
+    "downloadAnyway": "Add anyway",
     "openInMaglev": "Open in Maglev",
     "freeUpSpace": "Free up space",
     "findVideos": "Find media on this page",
@@ -5207,6 +5424,7 @@
     "useFor": "Use this link for {{name}}"
   },
   "reminders": {
+    "problemTitle": "Check reminder settings",
     "title": "Want occasional reminders?",
     "choose": "Occasional reminders",
     "body": "Tips, updates and ways to support Maglev. At most once every 14 days. Download alerts stay the same.",
@@ -5294,6 +5512,17 @@
       "range": "{{low}}–{{high}}",
       "rangeSingleUnit": "{{low}}–{{high}} {{unit}}"
     },
+    "kinds": {
+      "all": "All",
+      "file": "Files",
+      "torrent": "Torrents",
+      "video": "Videos",
+      "page": "With page"
+    },
+    "fileType": {
+      "file": "File",
+      "book": "EPUB · Book {{number}}"
+    },
     "preview": {
       "link": {
         "share": "Share link",
@@ -5307,6 +5536,8 @@
         "getting": "Getting the magnet link…",
         "retry": "Couldn't get the magnet link. Try again."
       },
+      "type": "Type",
+      "torrent": "Torrent",
       "people": "People",
       "added": "Added",
       "unknown": "Unknown",
@@ -5470,6 +5701,7 @@
     "chipByType": "By type",
     "chipMore": "More",
     "noteDefault": "Straight into your download folder",
+    "noteDefaultStaged": "The full download needs space on your phone before Maglev copies it here.",
     "noteStaged": "Only for this download. The full download needs space on your phone before Maglev copies it here.",
     "noteUnverified": "Couldn’t check this folder. Check that it’s available before you download.",
     "noteOnlyThis": "Only for this download",
@@ -5592,12 +5824,12 @@
     },
     "backup": {
       "historyPrivacyHint": "Normal browsing history includes sites and page paths, visit times and counts, but no page titles. Anyone with the file can read them.",
-      "partialFileNamed": "A partial file ({{name}}) may remain in the chosen folder. It may contain readable data; remove it if you do not want to keep it.",
-      "partialFileUnnamed": "A partial file may remain in the chosen folder. It may contain readable data; remove it if you do not want to keep it.",
+      "partialFileNamed": "A partial file ({{name}}) may remain in the folder with readable data. Remove it if you don't want to keep it.",
+      "partialFileUnnamed": "A partial file may remain in the folder with readable data. Remove it if you don't want to keep it.",
       "exportFolderFailed": "Couldn't write to that folder. Pick another folder or try again.",
       "exportDataFailed": "Couldn't prepare the selected data. Try again.",
       "exportRecovery": "Try again and check the selected data and folder.",
-      "restoreRecovery": "Some selected data may already have been restored. Check it before trying again.",
+      "restoreRecovery": "Some data may already have been restored. Check before trying again.",
       "startAllFailed": "Couldn't start all downloads",
       "startAllRecovery": "Some may already have started. Check them before trying again.",
       "automaticBackups": "Automatic backups",
@@ -5605,10 +5837,15 @@
       "hourlyBackups": "Hourly backups",
       "lastSaved": "Last saved {{when}}",
       "noAutomaticBackupYet": "No automatic backup yet",
-      "hourlyBackupHint": "Android may delay backups until you’re online. Restore encrypted copies here before uninstalling or clearing app data. Export manually to move to another device.",
+      "safeguardHint": "Maglev keeps the first verified backup as a safeguard in its original folder. Later backups replace only the latest hourly copy.",
+      "safeguardSaved": "Safeguard saved {{when}}. Use Restore from backup and choose {{file}}.",
+      "safeguardSavedIn": "Safeguard saved {{when}}. Use Restore from backup and choose {{file}} in {{folder}}.",
+      "safeguardSavedOriginal": "Safeguard saved {{when}}. Use Restore from backup and choose the original backup.",
+      "safeguardSavedOriginalIn": "Safeguard saved {{when}}. Use Restore from backup and choose the original backup in {{folder}}.",
+      "hourlyBackupHint": "Android may delay backups until you’re online. Only this installation can open these encrypted copies. Restore before uninstalling or clearing app data. Export manually to move to another device.",
       "selected": "Selected: {{contents}}",
       "cancel": "Cancel",
-      "retainedFileHint": "Maglev left an unfinished or changed file in your folder. Keep your last working copy. Automatic backups can continue.",
+      "retainedFileHint": "Maglev skipped cleanup. Check your backup folder for extra files. Keep your last working copy. Automatic backups can continue.",
       "renewFolderHint": "Backup unfinished. Choose the same folder again to renew access. Keep the previous copy until the next backup succeeds.",
       "historyRestoreFailed": "Browsing history couldn't be fully restored. Some pages may already have been added.",
       "historyRestored": "Browsing history: {{count}} added.",
@@ -5651,13 +5888,13 @@
       "updating": "Updating…",
       "updatedAt": "Updated {{date}}",
       "noListImportedYet": "No list imported yet",
-      "refreshScheduleFailed": "List saved. Android couldn’t update the refresh schedule. Check background permissions and try again.",
-      "permissionsHint": "Check storage and background permissions, then try again.",
+      "refreshScheduleFailed": "List saved. Check background permissions to schedule updates.",
       "refreshFailed": "Couldn’t update. Your previous list is still in use.",
       "importFailed": "Couldn’t import the list. Check the address and try again."
     },
     "downloads": {
       "addingAndFinishing": "Adding and finishing",
+      "torrents": "Torrents",
       "addingDownloads": "Adding downloads",
       "defaultTrackersHint": "Add trackers to new public torrents.",
       "linkDownloads": "Link downloads",
@@ -5868,7 +6105,6 @@
       "title": "Search sources",
       "unlimitedNameLines": "Full name",
       "didNotAnswer": "Didn't answer",
-      "intro": "Maglev asks every source you turn on at the same time. Open a source to set which one wins when two return the same torrent.",
       "needsSiteCheck": "Needs a quick check",
       "visibility": "What sources to show",
       "showAdultSources": "Show adult sources",
@@ -5888,12 +6124,26 @@
       "resultNameLines": "Result name lines",
       "resultNameLinesCaption": "How many lines a long result name can use in Search.",
       "mediaKinds": "Show sources for",
+      "showSourcesForCategory": "Show sources for {{category}}",
+      "showingSourcesFor": "Showing sources for {{category}}",
+      "manageSources": "Manage sources",
+      "hide": "Hide",
+      "hideSettingsHint": "Hide source settings",
+      "manageHint": "Add web sources, connect a server, edit lists or change search options",
+      "webSources": "Web sources",
+      "sourceLists": "Source lists",
+      "searchOptions": "Search options",
+      "hideOptions": "Hide options",
+      "optionsSummary": "Adult sources, warnings and search behaviour",
+      "findSource": "Find a source",
+      "clearSearch": "Clear source search",
+      "sourceGroups": "Source groups",
+      "riskySources": "Risky",
+      "clearPasses": "Clear passes",
       "disabledSources": "Off",
-      "ownIndexer": "Your own indexer",
       "connectIndexer": "Connect Jackett or Prowlarr",
       "connectIndexerCaption": "Search any tracker your server supports, including private ones",
       "thirdPartyNotice": "Maglev doesn't host or index anything. Sources are third-party websites; you're responsible for what you download.",
-      "enabledSources": "On · {{count}}",
       "adultSourcesVisible": "Adult sources are listed under Off",
       "adultSourcesHidden": "Hidden until you turn this on"
     },
@@ -6031,6 +6281,7 @@
       "limitRequired": "Pick a download or upload limit.",
       "dayRequired": "Pick at least one day.",
       "delete": "Delete rule",
+      "deleteTitle": "Delete rule?",
       "newTitle": "New rule",
       "editTitle": "Edit rule",
       "startTime": "Start time",
@@ -6075,7 +6326,7 @@
       "addressError": "The address must start with http:// or https://",
       "key": "API key",
       "keyPlaceholder": "Paste from your server",
-      "title": "Connect an indexer",
+      "title": "Connect a search server",
       "caption": "Jackett or Prowlarr, on your network or hosted."
     },
     "densityPreview": {
@@ -6106,7 +6357,7 @@
     "parts": {
       "fileParts": "Parts per download",
       "videoParts": "Video stream parts at once",
-      "experimentalAuto": "Auto (experimental)"
+      "auto": "Auto"
     },
     "queue": {
       "limitsWhileStopped": "Only for torrents set to keep sharing in their own options.",
@@ -6156,7 +6407,7 @@
       "intro": "Sites change often, so Maglev gets the newest video reader from GitHub.",
       "title": "Video support",
       "autoUpdate": "Update automatically",
-      "autoUpdateAccessibility": "Update the video reader automatically",
+      "autoUpdateAccessibility": "Update automatically",
       "mobileData": "Update on mobile data",
       "reader": "Video reader",
       "checkReaderAccessibility": "Check now: Video reader",
@@ -6400,12 +6651,19 @@
       "storage-hide-gallery": "photos | gallery | video | media | pictures | scan | hide | apps",
       "downloads-offer-links": "offer to download copied links | clipboard | copied | copy | paste | links | magnet | share | ask",
       "downloads-default-trackers": "torrent | public torrents | announce | add trackers",
+      "browser-toolbar-position": "toolbar | top | bottom",
+      "browser-toolbar-shortcut": "pin | back | forward | home | new tab | found",
+      "search-manage": "manage search sources | add sources | source settings",
+      "search-lists": "group sources | search filters | edit lists | new list",
+      "search-web": "file directory | direct downloads | ddl | search url | website | import json | import sources",
+      "search-options": "search preferences | source warnings | search behavior",
+      "video-sites-playlist-first": "sign in first for playlists | playlist sign in | playlist account | public playlists",
       "trackers-built-in": "torrent | built in | announce",
       "trackers-custom": "torrent | manual | paste | tracker addresses",
       "trackers-import": "import tracker list | HTTPS | tracker link",
       "trackers-daily": "daily tracker refresh | automatic | schedule",
       "trackers-refresh": "refresh trackers now | update tracker list",
-      "downloads-parts": "parts | threads | split | segments | connections | faster | speed | link | auto | automatic | adaptive | experimental",
+      "downloads-parts": "parts | threads | split | segments | connections | faster | speed | link | auto | automatic | adaptive | 32",
       "downloads-stream-chunks": "video stream chunks at once | video pieces at once | chunks | stream | chunks | segments | hls | dash | video | faster | speed | memory | parallel",
       "downloads-retry": "retry | again | failed | fail | tries | attempts | error | auto retry | custom | minutes | wait",
       "downloads-keep-trying": "keep trying | never give up | never stop | retry | keep | tries | forever | unlimited | stop | after 3 tries",
@@ -6554,7 +6812,9 @@
     },
     "settingsRow": "Sites that use your account",
     "settingsRowNone": "None yet",
-    "pageIntro": "Used only when a video needs it, for that site only. The downloader gets a copy of your sign-in, deleted after.",
+    "pageIntro": "By default, Maglev signs in only when needed. Tap a site to change this for playlists. Each sign-in copy is deleted after use.",
+    "playlistFirst": "Sign in first for playlists",
+    "playlistFirstHint": "Use your account on this site for playlists and their videos, even when public. Turn off to sign in only when needed.",
     "status": {
       "signedIn": "Signed in",
       "notSignedIn": "Not signed in",
@@ -6592,6 +6852,9 @@
     },
     "replace": "Replace",
     "removeFile": "Remove",
+    "removeFileTitle": "Remove saved cookies?",
+    "removeFileBody": "Maglev will stop using these cookies. The original file stays on your device.",
+    "removeFileError": "Couldn't remove the saved cookies. Try again.",
     "ytRotation": "For YouTube, export from a private window: sign in, go to youtube.com/robots.txt in the same tab, export, then close the window. Otherwise YouTube signs the copy out.",
     "privateOffTitle": "Turn off private browsing?",
     "privateOffBody": "This signs you out of every site in Maglev's browser.",
@@ -6736,6 +6999,10 @@
     }
   },
   "sourceCheck": {
+    "clearTitle": "Clear robot-check passes?",
+    "clearNote": "Maglev will try to remove site cookies too. You may need to sign in again.",
+    "cleared": "Forgot passes for this session.",
+    "remaining": "Forgot passes for this session. Some site cookies may remain.",
     "tap": "Tap ? to open the site once",
     "asking": "Asking the source…",
     "noAnswer": "Passed, but it didn't answer. Tap ? to try again."
@@ -6750,6 +7017,14 @@
     },
     "offSources_one": "{{count}} more source is off.",
     "offSources_other": "{{count}} more sources are off."
+  },
+  "sourceEditErrors": {
+    "save": "Couldn't save the list. Check your storage and try again.",
+    "read": "Couldn't read your lists. Try opening them again.",
+    "remove": "Couldn't delete the list. Try again.",
+    "test": "Couldn't test this page. Check the address and try again.",
+    "picker": "Couldn't open the file picker. Try again.",
+    "web": "Couldn't read your saved web sources. Maglev will skip them for now."
   },
   "spaceCheck": {
     "checkAgain": "Check again",
@@ -7141,6 +7416,13 @@
   },
   "streamSheet": {
     "title": "Video stream",
+    "preview": "Preview stream",
+    "playLive": "Play live",
+    "liveNote": "This stream is live. You can watch it here, but you can’t save it as a video.",
+    "liveFailed": "Couldn’t open the live stream. Try again or watch it on the site.",
+    "liveData": "Live playback uses mobile data until you leave the player.",
+    "previewData": "Preview uses mobile data, even if downloads wait for Wi-Fi.",
+    "previewFailed": "Couldn’t open the preview. Try again or start the download.",
     "captions": "Save subtitles only",
     "reading": "Reading the stream",
     "quality": "Quality",
@@ -8045,11 +8327,18 @@
     "alreadySaved": "That .torrent file is already in Transfers.",
     "saveFailed": "Couldn't save the .torrent file."
   },
+  "trackerList": {
+    "sources": "Tracker sources",
+    "retry": "Retry",
+    "edit": "Edit address",
+    "saveFailed": "Couldn’t save your trackers. Check available storage and try again."
+  },
   "trackerListMessages": {
     "count_one": "{{count}} tracker",
     "count_other": "{{count}} trackers"
   },
   "transfers": {
+    "pickedFolder": "The folder you picked",
     "deletion": {
       "one_one": "{{count}} transfer",
       "one_other": "{{count}} transfers",

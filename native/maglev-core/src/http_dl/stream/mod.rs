@@ -19,7 +19,7 @@ pub mod plan;
 pub use plan::StreamProbe;
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -190,14 +190,14 @@ pub struct ByteBudget {
     most: u64,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Default)]
 struct BudgetSeg {
     /// Its size as far as it is known (a byte range, the reply's `Content-Length`, or how much of it there was).
     size: Option<u64>,
     /// What it took; 0 until its body may be read.
     held: u64,
     /// The bytes of its body that have come in so far.
-    got: u64,
+    got: Option<Arc<AtomicU64>>,
     /// Its request is open, and there was no room for its body or for more of it.
     waits: bool,
 }
@@ -276,19 +276,22 @@ impl ByteBudget {
         }
     }
 
-    /// `bytes` more of segment `seq`'s body have come in.
-    pub fn came(&self, seq: usize, bytes: u64) {
-        self.change(seq, |s| s.got += bytes);
+    /// Counts bytes for the current request. A retry opens a fresh counter.
+    pub(super) fn progress(&self, seq: usize) -> Option<Arc<AtomicU64>> {
+        // A retry can reclaim its reserved place before another open. Allocate only when the body starts.
+        let mut all = self.memory.inner.lock();
+        let seg = all.streams.get_mut(&self.id)?.get_mut(&seq)?;
+        Some(seg.got.get_or_insert_with(Default::default).clone())
     }
 
     /// How much of segment `seq`'s body has come in, 0 before its request.
     pub fn got(&self, seq: usize) -> u64 {
-        self.read(seq).map_or(0, |s| s.got)
+        self.read(seq, |s| s.got.as_ref().map_or(0, |got| got.load(Ordering::Relaxed))).unwrap_or(0)
     }
 
     /// Segment `seq` only waits for room: its request is open, and nothing is read before earlier segments are written.
     pub fn waits(&self, seq: usize) -> bool {
-        self.read(seq).is_some_and(|s| s.waits)
+        self.read(seq, |s| s.waits).unwrap_or(false)
     }
 
     /// Segment `seq` was refused, or its request ended without all of it: its bytes are free, and it is asked for again
@@ -312,8 +315,8 @@ impl ByteBudget {
         self.memory.inner.lock().streams.get(&self.id).map_or(0, |segs| segs.values().map(|s| s.held).sum())
     }
 
-    fn read(&self, seq: usize) -> Option<BudgetSeg> {
-        self.memory.inner.lock().streams.get(&self.id)?.get(&seq).copied()
+    fn read<T>(&self, seq: usize, f: impl FnOnce(&BudgetSeg) -> T) -> Option<T> {
+        self.memory.inner.lock().streams.get(&self.id)?.get(&seq).map(f)
     }
 
     fn change(&self, seq: usize, f: impl FnOnce(&mut BudgetSeg)) {
@@ -923,6 +926,48 @@ mod tests {
         (result, requests)
     }
 
+    #[tokio::test]
+    async fn dash_reordered_manifest_fetches_selected_bytes() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/master.mpd", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut reads = 0;
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut lines = BufReader::new(&mut socket).lines();
+                let request = lines.next_line().await.unwrap().unwrap();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if line.is_empty() { break; }
+                }
+                let body = match request.split_whitespace().nth(1).unwrap() {
+                    "/master.mpd" => {
+                        reads += 1;
+                        let a = r#"<Representation id="a" height="720" bandwidth="800"><BaseURL>a.mp4</BaseURL></Representation>"#;
+                        let b = r#"<Representation id="b" height="720" bandwidth="800"><BaseURL>b.mp4</BaseURL></Representation>"#;
+                        let rows = if reads == 1 { [a, b] } else { [b, a] };
+                        format!(r#"<MPD mediaPresentationDuration="PT4S"><Period><AdaptationSet mimeType="video/mp4">{}</AdaptationSet></Period></MPD>"#, rows.concat())
+                    }
+                    "/a.mp4" => String::from("selected"),
+                    "/b.mp4" => String::from("other"),
+                    _ => panic!("unexpected request {request}"),
+                };
+                let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let ctx = fetch::ReqCtx {
+            client: crate::http_dl::client::Client::new(), asked_password: Default::default(), origin_host: "127.0.0.1".into(), origin_https: false, origin_port: None,
+            user_agent: None, referer: None, origin: None, cookie: None, auth: None, host_cookies: Vec::new(),
+        };
+        let choices = probe(&ctx, &url, true).await.unwrap();
+        let spec = StreamSpec { kind: StreamKind::Dash, variant_id: choices.variants[0].id.clone(), audio_id: None };
+        let resolved = resolve(&ctx, &url, &spec).await.unwrap();
+        let item = &resolved.tracks[0].items[0];
+        let bytes = fetch::fetch_vec(&ctx, &item.url, item.range, 1024).await.unwrap();
+        server.abort();
+        assert_eq!(bytes, b"selected");
+    }
+
     async fn resolve_overlapping_playlists(video_status: u16, audio_status: u16) -> (Result<Resolved, ResolveFail>, bool) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         use tokio::sync::Barrier;
@@ -1144,10 +1189,34 @@ mod tests {
         b.release(0);
         // A body that broke gives its bytes back, and what is known of its size stays.
         assert!(b.try_take(1, 8 * MIB));
-        b.came(1, 5);
+        b.progress(1).unwrap().store(5, Ordering::Relaxed);
+        assert_eq!(b.got(1), 5);
         b.ask_again(1);
         assert_eq!((b.held(), b.got(1)), (8 * MIB, 0));
         assert!(!b.try_take(3, 8 * MIB));
+    }
+
+    #[test]
+    fn stale_progress_does_not_count_for_a_retry_or_reopened_segment() {
+        let budget = ByteBudget::new(16 * MIB);
+        budget.open(0, None);
+        let first = budget.progress(0).unwrap();
+        first.store(7, Ordering::Relaxed);
+        assert_eq!(budget.got(0), 7);
+
+        budget.ask_again(0);
+        first.store(20, Ordering::Relaxed);
+        assert_eq!(budget.got(0), 0);
+        budget.open(0, None);
+        let retry = budget.progress(0).unwrap();
+        retry.store(3, Ordering::Relaxed);
+        first.store(40, Ordering::Relaxed);
+        assert_eq!(budget.got(0), 3);
+
+        budget.release(0);
+        budget.open(0, None);
+        retry.store(50, Ordering::Relaxed);
+        assert_eq!(budget.got(0), 0);
     }
 
     // Three streams on a phone that is low on memory: with a memory for each they held three times 96 MiB.

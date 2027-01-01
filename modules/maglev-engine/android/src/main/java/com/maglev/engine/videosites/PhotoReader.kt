@@ -197,7 +197,7 @@ object PhotoReader {
         val stop = current.get()
         if (stop?.over() == true) return false
         val u = publicHttps(url) ?: return false
-        val conn = u.openConnection() as HttpURLConnection
+        val conn = OwnNetwork.connection(u, null)
         stop?.track(conn)
         // A redirect could lead to a local address the host check never saw: it counts as not reachable.
         conn.instanceFollowRedirects = false
@@ -225,7 +225,7 @@ object PhotoReader {
             if (stop?.over() == true) return null
             val u = publicHttps(next) ?: return null
             if (redditOnly && u.host !in setOf("www.reddit.com", "reddit.com")) return null
-            val conn = u.openConnection() as HttpURLConnection
+            val conn = OwnNetwork.connection(u, null)
             stop?.track(conn)
             try {
                 conn.instanceFollowRedirects = false

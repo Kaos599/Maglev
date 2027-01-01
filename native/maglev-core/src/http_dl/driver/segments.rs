@@ -939,7 +939,10 @@ impl Downloads {
     /// Decides between one connection and several, and cleans the sidecar for the one chosen. Blocking file IO.
     pub(super) fn choose_parts(&self, id: &str) -> Parts {
         let Some((folder, name, total, validator, resumable, parts_ok, split_off, requested)) = self.update(id, |r, _| {
-            (
+            // A credited adoption is always a single prefix. Replanning from a
+            // replaced checkpoint could shrink it and overwrite the proof before open.
+            if publication::pending_adoption(r) { return None; }
+            Some((
                 PathBuf::from(&r.folder),
                 r.name.clone(),
                 r.size,
@@ -948,8 +951,8 @@ impl Downloads {
                 r.parts_ok,
                 r.split_off,
                 r.segments,
-            )
-        }) else {
+            ))
+        }).flatten() else {
             return Parts::Single;
         };
         // A removable card is written in order, over one connection: a part far ahead makes FAT and exFAT fill the gap
@@ -3042,8 +3045,12 @@ mod tests {
         admitted: AtomicUsize,
         /// 429s sent.
         refused: AtomicUsize,
+        /// Request times in the order RefuseFirst decides which parts to refuse.
+        part_requests: Mutex<Vec<Instant>>,
         /// When the first part was asked for.
         first_part: Mutex<Option<Instant>>,
+        /// First part accepted after the initial one in `BusyAfterFirst`.
+        retry_accepted_at: Mutex<Option<Instant>>,
         /// `TailBreaks`: the tail's first body has been cut.
         tail_broke: std::sync::atomic::AtomicBool,
         /// `SilentFirst`: the request after the silent body has been refused.
@@ -3294,6 +3301,11 @@ mod tests {
             Mode::BusyAfterFirst(secs) if part => {
                 let mut first = st.first_part.lock();
                 let busy = first.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
+                // The first response can send its headers after a concurrent refusal. Timestamp
+                // the next accepted request here so the first response cannot look like a retry.
+                if first.is_some() && !busy {
+                    st.retry_accepted_at.lock().get_or_insert_with(Instant::now);
+                }
                 first.get_or_insert_with(Instant::now);
                 busy.then_some(secs)
             }
@@ -3337,7 +3349,11 @@ mod tests {
                     false
                 }
             }
-            Mode::RefuseFirst(n) if part => st.refused.load(Ordering::SeqCst) < n,
+            Mode::RefuseFirst(n) if part => {
+                let mut requests = st.part_requests.lock();
+                requests.push(Instant::now());
+                requests.len() <= n
+            }
             _ => false,
         };
         if too_many {
@@ -4350,7 +4366,11 @@ mod tests {
         }
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
         assert_eq!(stats.refused.load(Ordering::SeqCst), 4);
-        assert!(t0.elapsed() >= Duration::from_millis(950), "did not wait Retry-After: {:?}", t0.elapsed());
+        // Compare the last refusal with the very next request. The slow response
+        // bodies alone take longer than Retry-After, even if the retry is early.
+        let requests = stats.part_requests.lock();
+        let waited = requests[4] - requests[3];
+        assert!(waited >= Duration::from_secs(1), "retried after {waited:?} despite Retry-After: 1");
         assert!(drained, "no idle interval after a full refusal");
         assert_eq!(stats.wifi_max.load(Ordering::SeqCst), 1, "server served concurrent retries");
         assert_eq!(most_after, 1, "more than one part at a time after a full refusal");
@@ -5132,7 +5152,7 @@ mod tests {
         let refused = stats.refused.load(Ordering::SeqCst);
         assert!((1..=2).contains(&refused), "the server refused {refused}");
         let last = stats.refused_at.lock().expect("a part was refused");
-        let next = stats.windows.lock().iter().map(|w| w.2).filter(|t| *t > last).min().expect("it was served later");
+        let next = stats.retry_accepted_at.lock().expect("it was served later");
         assert!(next - last >= Duration::from_secs(5), "asked again after {:?}", next - last);
         assert!(d.inner.lock().records.values().all(|r| !r.split_off));
         let _ = std::fs::remove_dir_all(&dir);

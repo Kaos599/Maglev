@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { TabThumbnail } from 'maglev-engine';
 import { FlatList, Keyboard, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { browserCopy as bc } from '../../constants/browserCopy';
@@ -24,7 +24,8 @@ import {
   type TabGroup,
   type TabsState,
 } from '../../utils/browser/tabs';
-import { EmptyBlock, IconButton, ListRow, PressableScale, SegmentedControl, Sheet, TextField } from '../ui';
+import { Button, ButtonPair, EmptyBlock, IconButton, ListRow, PressableScale, SegmentedControl, Sheet, TextField } from '../ui';
+import { FloatingActionButton } from '../FloatingActionButton';
 import { afterSheetCloses } from './FloatingSheet';
 import { overlayComing, returnFocusTo } from '../../utils/lastPressed';
 import { GroupDot, colourName, groupTitle } from './groupParts';
@@ -49,6 +50,7 @@ export interface TabSwitcherProps {
   onClose: (id: string) => void;
   /** A new tab, in `groupId` when given ("+" on a group page). */
   onNewTab: (groupId?: string, replacement?: Tab) => void;
+  onPrivateChange: (next: boolean) => void;
   onCloseAll: (section: Section, onUndo: () => void) => void;
   /** Live document ids are tied to this render's tab records, never restored by address. */
   previewDocuments?: ReadonlyMap<Tab, string>;
@@ -89,17 +91,26 @@ type SheetState =
   | { mode: 'edit'; groupId: string; focus: 'name' | 'colour' };
 
 /** The full-screen tab list, and the group page over it. The parent unmounts it when closed. */
-export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNewTab, onCloseAll, onDismiss, backRef, initialGroup, groups, canGroup, previewDocuments }: TabSwitcherProps) {
+export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNewTab, onCloseAll, onPrivateChange, onDismiss, backRef, initialGroup, groups, canGroup, previewDocuments }: TabSwitcherProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const [prefs] = useBrowserPrefs();
   const [section, setSection] = useState<Section>('tabs');
   const [selecting, setSelecting] = useState(false);
-  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState<string | null>(null);
+  const query = search ?? '';
+  const searchRef = useRef<View>(null);
+  const closeSearch = useCallback(() => {
+    Keyboard.dismiss();
+    setSearch(null);
+    returnFocusTo(searchRef);
+  }, []);
   const { width, fontScale } = useWindowDimensions();
   const grid = tabGrid(width - insets.left - insets.right, fontScale);
   const library = section === 'groups';
+  const tabSection = prefs.privateBrowsing ? 'private' : 'tabs';
+  const searchLabel = library ? S.searchGroups : S.searchTabs;
   const columns = library ? 1 : grid.columns;
   const recent = library && prefs.saveHistory && !prefs.privateBrowsing ? groups.recent ?? [] : [];
   const closed = shownEntries(recent.map(({ group, tabs }) => ({ kind: 'group', group, tabs })), section, query);
@@ -232,10 +243,11 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
       if (editorBackRef.current?.()) return;
       if (selecting) setSelecting(false);
       else if (page && !initialGroup) setPage(null);
+      else if (search !== null) closeSearch();
       else onDismiss();
     };
     return () => { backRef.current = null; };
-  }, [backRef, page, initialGroup, selecting, onDismiss]);
+  }, [backRef, page, initialGroup, selecting, search, closeSearch, onDismiss]);
 
   const menuTab = tabMenu ? getTab(state, tabMenu) : undefined;
   // On a group page the menu also moves the tab one place, the same as a drag or the screen reader's actions. Focus then
@@ -432,39 +444,45 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
     // importantForAccessibility, and the list hides its own header and tabs while a group page is open.
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]} accessibilityViewIsModal>
       <View style={[styles.header, covered]} {...underGroup}>
-        <IconButton icon="back" accessibilityLabel={bc.address.close} onPress={onDismiss} />
-        <Text style={styles.heading} numberOfLines={1} accessibilityRole="header">
-          {browserTabs.switcher.title}
-        </Text>
-        <IconButton icon="plus" accessibilityLabel={browserTabs.switcher.newTab} onPress={() => newLooseTab()} />
+        <IconButton icon="back" accessibilityLabel={search === null ? S.close : S.closeSearch} onPress={search === null ? onDismiss : closeSearch} />
+        <View style={styles.center}>
+          {search === null ? (
+            <SegmentedControl<Section | 'private'>
+              variant="underline"
+              accessibilityLabel={S.view}
+              options={[
+                { value: 'tabs', label: S.title, accessibilityLabel: prefs.privateBrowsing ? S.title : bc.itemWithDetails({ title: S.title, details: S.openCount(openCount) }) },
+                { value: 'groups', label: S.groups, accessibilityLabel: S.groupCount(groupCount) },
+                { value: 'private', label: S.private, accessibilityLabel: prefs.privateBrowsing ? bc.itemWithDetails({ title: S.private, details: S.openCount(openCount) }) : S.private },
+              ]}
+              value={library ? 'groups' : tabSection}
+              onChange={next => {
+                if (next === 'groups') setSection('groups');
+                else if (next === tabSection) setSection('tabs');
+                else onPrivateChange(next === 'private');
+              }}
+            />
+          ) : (
+            <TextField
+              autoFocus
+              leadingIcon="search"
+              clearable
+              clearLabel={S.clearSearch}
+              value={query}
+              onChangeText={setSearch}
+              placeholder={searchLabel}
+              accessibilityLabel={searchLabel}
+              autoCorrect={false}
+              autoCapitalize="none"
+              spellCheck={false}
+              autoComplete="off"
+              importantForAutofill="no"
+              returnKeyType="search"
+            />
+          )}
+        </View>
+        {search === null && <IconButton icon="search" accessibilityLabel={searchLabel} pressableRef={searchRef} onPress={() => setSearch('')} />}
         <IconButton icon="more" accessibilityLabel={browserTabs.switcher.menuLabel} pressableRef={menuRef} onPress={() => setMenu('options')} />
-      </View>
-      <View style={[styles.tools, covered]} {...underGroup}>
-        <SegmentedControl<Section>
-          quiet
-          accessibilityLabel={S.view}
-          options={[
-            { value: 'tabs', label: S.openCount(openCount), icon: 'browser' },
-            { value: 'groups', label: S.groupCount(groupCount), icon: 'grid-3x2' },
-          ]}
-          value={section}
-          onChange={setSection}
-        />
-        <TextField
-          leadingIcon="search"
-          clearable
-          clearLabel={S.clearSearch}
-          value={query}
-          onChangeText={setQuery}
-          placeholder={library ? S.searchGroups : S.searchTabs}
-          accessibilityLabel={library ? S.searchGroups : S.searchTabs}
-          autoCorrect={false}
-          autoCapitalize="none"
-          spellCheck={false}
-          autoComplete="off"
-          importantForAutofill="no"
-          returnKeyType="search"
-        />
       </View>
       <FlatList
         style={covered}
@@ -483,7 +501,7 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
           ? <EmptyBlock icon="browser" title={S.noTabs} primary={{ label: S.newTab, icon: 'plus', onPress: () => newLooseTab() }} />
           : library && !groupCount && !recent.length
           ? <EmptyBlock icon="grid-3x2" title={S.noGroups} primary={{ label: G.newGroup, icon: 'plus', onPress: () => setSheet({ mode: 'create', tabId: null }) }} />
-          : <EmptyBlock icon="search" title={S.noResults} primary={{ label: S.clearSearch, onPress: () => setQuery('') }} />}
+          : <EmptyBlock icon="search" title={S.noResults} primary={{ label: S.clearSearch, onPress: () => setSearch('') }} />}
         renderItem={({ item, index }) => (
           <View style={columns === 1 && item.kind === 'group' ? undefined : { width: grid.cardWidth, height: grid.rowHeight }}>
             {index === open.length && library && <Text style={styles.shelf} accessibilityRole="header">{G.recent}</Text>}
@@ -491,21 +509,30 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
           </View>
         )}
       />
+      {!pageGroup && search === null && (library ? groupCount > 0 || recent.length > 0 : openCount > 0) && (
+        <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { right: insets.right, bottom: insets.bottom }]}>
+          <FloatingActionButton
+            accessibilityLabel={library ? G.newGroup : S.newTab}
+            onPress={library ? () => setSheet({ mode: 'create', tabId: null }) : newLooseTab}
+          />
+        </View>
+      )}
       <Sheet visible={menu === 'options' || confirming} onClose={() => setMenu(null)} returnFocusRef={menuRef}
         title={confirming ? question : browserTabs.switcher.menuLabel}
-        subtitle={confirming ? detail : undefined}>
-        {confirming ? <>
-          <ListRow title={S.cancel} onPress={() => setMenu(null)} />
-          <ListRow icon="trash" title={closeLabel} destructive onPress={() => {
+        subtitle={confirming ? detail : undefined}
+        footer={confirming ? <ButtonPair>
+          <Button icon="trash" label={closeLabel} variant="dangerFilled" guardKey={target} fullWidth onPress={() => {
             setMenu(null);
             haptic('warn');
             onCloseAll(section, () => {
               setSection(section);
-              setQuery(query);
+              setSearch(search);
             });
-            setQuery('');
+            setSearch(null);
           }} />
-        </> : <>
+          <Button label={S.cancel} variant="secondary" fullWidth onPress={() => setMenu(null)} />
+        </ButtonPair> : undefined}>
+        {!confirming ? <>
           <ListRow icon="plus" title={S.newTab} onPress={() => { setMenu(null); newLooseTab(); }} />
           <ListRow icon="grid-3x2" title={G.newGroup} onPress={() => {
             setMenu(null);
@@ -515,8 +542,8 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
           {!library && canClose && state.tabs.some(tab => canGroup(tab.id)) && (
             <ListRow icon="select" title={S.selectTabs} onPress={beginSelection} />
           )}
-          {canClose && <ListRow icon="trash" title={closeLabel} destructive onPress={() => setMenu({ target })} />}
-        </>}
+          {canClose && <ListRow icon="trash" title={closeLabel} destructive onPress={() => { haptic('warn'); setMenu({ target }); }} />}
+        </> : null}
       </Sheet>
       {menuGroup && <GroupMenu visible group={menuGroup} tabs={savedGroup?.tabs ?? groupTabs(state, menuGroup.id)}
         library={library} recent={!!savedGroup} onOpen={() => openGroup(menuGroup.id, !!savedGroup)}
@@ -612,11 +639,10 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     root: { ...StyleSheet.absoluteFill, backgroundColor: c.bg, zIndex: 10 },
     covered: { display: 'none' },
-    header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.xs, minHeight: 56 },
-    heading: { ...type.heading, flex: 1, fontSize: type.size.lg, color: c.text },
+    header: { flexDirection: 'row', alignItems: 'center', minHeight: 56 },
+    center: { flex: 1 },
     shelf: { ...type.bodyStrong, color: c.textMuted, paddingVertical: spacing.sm },
-    list: { padding: spacing.md, gap: spacing.sm },
-    tools: { gap: spacing.sm, paddingHorizontal: spacing.md, paddingTop: spacing.xs },
+    list: { padding: spacing.md, paddingBottom: 56 + spacing.lg * 2, gap: spacing.sm },
     gridRow: { gap: spacing.sm },
     row: { flex: 1, overflow: 'hidden', backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: radius.md },
     compact: { flexDirection: 'row', alignItems: 'center', flex: 0, flexGrow: 1 },

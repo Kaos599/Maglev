@@ -15,7 +15,7 @@ export interface MessageProps {
   item: TextItem;
   onTerm: (key: TokenKey) => void;
   onOpenSettings: () => void;
-  onRetry: () => void;
+  onRetry?: (errorId: string) => void;
 }
 
 /**
@@ -50,16 +50,16 @@ export const Message = memo(function Message({ item, onTerm, onOpenSettings, onR
         <View style={styles.error}>
           <View style={styles.errorRow}>
             <PixelIcon name="warning" size={20} color={colors.danger} />
-            <Text style={styles.errorText}>{item.message}</Text>
+            <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.errorText}>{item.message}</Text>
           </View>
           {item.action === 'settings' ? (
             <View style={styles.errorAction}>
               <Button label={commonCopy.actions.openSettings} variant="secondary" onPress={onOpenSettings} />
             </View>
           ) : null}
-          {item.action === 'retry' ? (
+          {item.action === 'retry' && onRetry ? (
             <View style={styles.errorAction}>
-              <Button label={commonCopy.actions.retry} variant="secondary" onPress={onRetry} />
+              <Button label={commonCopy.actions.retry} variant="secondary" onPress={() => onRetry(item.id)} />
             </View>
           ) : null}
         </View>

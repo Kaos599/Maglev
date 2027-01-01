@@ -7,6 +7,7 @@ import { signInCopy } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
 import { Button, ButtonPair, Sheet, TextField } from '../ui';
 import type { TextFieldRef } from '../ui/TextField';
+import { PlaylistSignInChoice } from './SignInSiteSheet';
 import { SIGN_IN_SETTINGS_FAILED } from '../../utils/signInSettings';
 
 interface Props {
@@ -23,6 +24,7 @@ interface Props {
 /** The Add a site sheet: one field, `Site`, and Add. A bad entry shows its error under the field. */
 export function AddSiteSheet({ visible, onClose, listed, onAdded, onOpenExisting }: Props) {
   const [text, setText] = useState('');
+  const [playlistFirst, setPlaylistFirst] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const field = useRef<TextFieldRef>(null);
@@ -30,6 +32,7 @@ export function AddSiteSheet({ visible, onClose, listed, onAdded, onOpenExisting
   useEffect(() => {
     if (visible) {
       setText('');
+      setPlaylistFirst(false);
       setError(undefined);
       setBusy(false);
     }
@@ -40,7 +43,7 @@ export function AddSiteSheet({ visible, onClose, listed, onAdded, onOpenExisting
     if (!entry || busy) return;
     setBusy(true);
     try {
-      const r = await maglevEngine.signInAddSite(entry);
+      const r = await maglevEngine.signInAddSite(entry, playlistFirst);
       if (r.ok) {
         haptic('done');
         if (listed.includes(r.site)) onOpenExisting(r.site);
@@ -64,6 +67,7 @@ export function AddSiteSheet({ visible, onClose, listed, onAdded, onOpenExisting
           label={signInCopy.siteField}
           value={text}
           onChangeText={(t) => {
+            if (t.trim() !== text.trim()) setPlaylistFirst(false);
             setText(t);
             if (error) setError(undefined);
           }}
@@ -75,6 +79,7 @@ export function AddSiteSheet({ visible, onClose, listed, onAdded, onOpenExisting
           returnKeyType="done"
           onSubmitEditing={add}
         />
+        <PlaylistSignInChoice value={playlistFirst} disabled={!text.trim() || busy} onChange={setPlaylistFirst} />
         <ButtonPair>
           <Button label={signInCopy.add} variant="primary" fullWidth disabled={!text.trim() || busy} onPress={add} />
           <Button label={signInCopy.cancel} variant="secondary" fullWidth onPress={onClose} />

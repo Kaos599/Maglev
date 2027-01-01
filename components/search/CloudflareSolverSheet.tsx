@@ -217,9 +217,9 @@ export function CloudflareSolverSheet({
     >
       <View style={styles.web}>
         {!hasWebView ? (
-          <Text style={styles.noWebView}>{noWebView.solver}</Text>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.noWebView}>{noWebView.solver}</Text>
         ) : stuck ? (
-          <Text style={styles.noWebView}>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.noWebView}>
             {stopped === 'loop' ? discoveryCopy.search.repeatingCheck : noCheck ? sourceCheckCopy.noCheck(providerName) : discoveryCopy.search.checkDidntFinish}
           </Text>
         ) : visible && ready === session ? (

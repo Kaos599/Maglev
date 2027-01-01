@@ -26,6 +26,7 @@ export interface AddressSwipeProps {
   children: React.ReactNode;
   /** The tab-count and ⋮ buttons. They sit inside the bar, so a swipe that starts on them still switches tabs. */
   trailing: React.ReactNode;
+  leading?: React.ReactNode;
   /**
    * The swipe offset in page pixels, owned by the screen and shared with the pages.
    * This component never puts it back to 0 after a switch: the screen does that when the active tab changes.
@@ -57,6 +58,7 @@ export function AddressSwipe({
   onOpenSwitcher,
   children,
   trailing,
+  leading,
   offset,
   pageWidth,
 }: AddressSwipeProps) {
@@ -221,6 +223,7 @@ export function AddressSwipe({
   return (
     <GestureDetector gesture={gesture}>
       <View style={styles.bar}>
+        {leading}
         <View style={styles.slot} onLayout={(e: LayoutChangeEvent) => (width.value = e.nativeEvent.layout.width)}>
           <Animated.View style={[styles.fill, barStyle]}>
             <GestureDetector gesture={focusTap}>

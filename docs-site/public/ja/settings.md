@@ -31,7 +31,7 @@ Maglevの**Settings**タブ上部にある検索ボックスを使うと、任�
 | Resume after restart | When downloads finish | スマホの再起動やMaglevの更新後にダウンロードを続けます。デフォルト：オン。 |
 | Start shared links right away | Adding downloads | 共有されたマグネット、 torrentファイル、ファイルリンクを、カードなしですべてのファイルごとすぐに開始します。デフォルト：オフ。ファイルマネージャーからのtorrentファイルは引き続きファイル選択を尋ね、Webページは引き続きカードを表示します。 |
 | Ask about copied links | Adding downloads | Maglevを開いたとき、クリップボードのリンクをダウンロードするか尋ねます。デフォルト：オン。Maglevがクリップボードを読むとAndroidが通知を表示します。 |
-| Parts per download | Link downloads | リンクのダウンロードで使う接続数を設定します。デフォルト：8。パーツが多いと速くなることがありますが、同時接続数を制限するサーバーではMaglevは1接続を使います。 |
+| Parts per download | Link downloads | 新規インストール時は Auto が接続数を調整します。手動では最大32分割まで選べます。更新後は以前の設定を上限32で引き継ぎ、未設定の場合は8のままです。 |
 | Video stream parts at once | Link downloads | 動画ストリームの断片を同時に取得する数を設定します。デフォルト：6。高速回線では多くすると速くなり、メモリをより使います。 |
 | Retry failed downloads | Link downloads | 失敗したリンクのダウンロードが自動で再試行するまでの待ち時間を1〜1440分またはオフで設定します。デフォルト：5分。接続不良やサーバー混雑で失敗したダウンロードだけが再試行します。 |
 | Retry with no limit | Link downloads | 失敗したダウンロードを3回で止めず、同じ待ち時間で再試行し続けます。デフォルト：オフ。Retry failed downloadsがオフでないときだけ表示されます。 |

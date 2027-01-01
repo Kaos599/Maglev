@@ -7,7 +7,10 @@ async function test() {
   const decoys = Array.from({ length: 500 }, (_, i) => '/preview/' + i + '?label=manual.pdf');
   assert.deepEqual(links([...decoys, '/real.PDF?x=1#p2']), ['https://example.org/real.PDF?x=1#p2']);
   assert.deepEqual(links(['/preview#book.epub', 'https://host.zip', '/bad.pdf.html', '/part.ts', '/part.m4s', '/picture.jpg']), []);
-  const extra = ['azw3', 'cbz', 'cbr', 'tgz', 'wmv', 'wma', 'flv', 'mpg', 'mpeg', 'ogv', 'zst', 'm4b'];
+  assert.deepEqual(links(['/folder/Report%2eP%44F?original=1', '/%E2%9C%93%2Ezip', '/a%252epdf',
+    '/preview?filename=a%2epdf', '/folder%2fbook.pdf', '/folder%5cbook.pdf', '/a.pdf/more', '/%ZZ.pdf', '/folder%C2%85Manual.pdf']),
+  ['https://example.org/folder/Report%2eP%44F?original=1', 'https://example.org/%E2%9C%93%2Ezip']);
+  const extra = ['azw3', 'cbz', 'cbr', 'tgz', 'wmv', 'wma', 'flv', 'mpg', 'mpeg', 'ogv', 'zst', 'm4b', '3gp', 'aiff', 'fb2', 'xlsm', 'zipx', 'apks', 'deb', 'msix', 'pkg', 'gguf', 'parquet', 'stl'];
   assert.deepEqual(links(extra.map(ext => '/a.' + ext)), extra.map(ext => 'https://example.org/a.' + ext));
   const { FILE_RULES } = await import('../constants/fileRegistry.ts');
   const { fileKind, isApk } = await import('../utils/fileKind.ts');
@@ -31,7 +34,7 @@ async function test() {
     }
   }
   assert.deepEqual(links(paths), expected);
-  assert.deepEqual(installers.sort(), ['apk', 'bat', 'cmd', 'dmg', 'exe', 'msi', 'scr']);
+  assert.deepEqual(installers.sort(), ['aab', 'apk', 'apkm', 'apks', 'appx', 'bat', 'cmd', 'deb', 'dmg', 'exe', 'flatpak', 'ipa', 'msi', 'msix', 'pkg', 'rpm', 'scr', 'xapk']);
   assert.equal(fileKind('folder.zip/notes.txt'), 'doc');
   assert.equal(fileKind('no-extension'), 'other');
   await require('./gen-file-registry').generate(true);

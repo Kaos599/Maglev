@@ -90,7 +90,7 @@ function check(name, cond, extra) {
     ans.unansweredReason({ ...status, state: 'blocked', failureReason: 'refused' }) === resultsCopy.providers.refused &&
     ans.unansweredReason({ ...status, state: 'blocked', failureReason: 'refused-after-check' }) === copy.refusedSourceCopy.reason &&
     ans.unansweredReason({ ...status, state: 'error', failureReason: 'network' }) === searchCopy.noConnection);
-  const { settingsBCopy: { searchProviders: providerCopy } } = await import('../constants/settingsBCopy.ts');
+  const { settingsBCopy: { searchProviders: providerCopy, states: settingsBStates } } = await import('../constants/settingsBCopy.ts');
   check('refused: the line names the source and the way out', copy.refusedSourceCopy.line('Ext') === 'Ext still refuses Maglev after the check. You can search it in the browser.' && copy.refusedSourceCopy.open('Ext') === 'Open Ext');
   const refusedList = [st('a', 'done'), ans.asRefused(st('b', 'challenge')), st('c', 'challenge')];
   const rt = ans.tallySources(refusedList);
@@ -150,6 +150,14 @@ function check(name, cond, extra) {
   const sourceSettings = strip(read('app/settings/search-providers.tsx'));
   check('settings: clearing the passes drops "passed, but it didn\'t answer"', /clearSiteChecks\(\);\s*setPassedHere\(new Set\(\)\)/.test(sourceSettings));
   check('settings: a source that asks for a check again is told to tap, not that it passed', /r\.state === 'challenge'\)\s*setPassedHere/.test(sourceSettings));
+  check('only the destructive confirmation clears passes', providerCopy.clearSiteChecks === 'Clear robot-check passes' && /destructive\s+title=\{settingsBCopy\.searchProviders\.clearSiteChecks\}[^]*?haptic\('warn'\);\s*setConfirmClear\(true\)/.test(sourceSettings) &&
+    /<Dialog\s+visible=\{confirmClear\}[^]*?variant="dangerFilled"[^]*?clearSiteChecks\(\)/.test(sourceSettings) &&
+    sourceSettings.match(/clearSiteChecks\(\)/g)?.length === 1);
+  for (const sheet of ['components/search/SortFilterSheet.tsx', 'components/browser/FoundFilterSheet.tsx']) {
+    const filter = read(sheet);
+    check(sheet + ' edits custom size within one visible sheet', filter.match(/<Sheet\b/g)?.length === 1 &&
+      /<CustomSizeForm/.test(filter) && !/showsVerticalScrollIndicator=\{false\}/.test(filter) && !/<CustomSizeSheet/.test(filter));
+  }
   const ib = read('components/ui/IconButton.tsx');
   check('IconButton: dot prop, badge kept', /dot\?: boolean/.test(ib) && /badge\?: number/.test(ib));
 
@@ -161,25 +169,39 @@ function check(name, cond, extra) {
   check('row: no seeding/downloading words on screen', !/>[^<{]*(seeding|downloading)[^<]*</.test(visible) &&
     !/>\s*\{(?:seedWords|leechWords|label|discoveryCopy\.search\.(?:seeders|downloaders))\b/.test(visible));
   check('row: accessibility label spells out seeding, downloading, uploaded and via', searchCopy.mediaDetailsWithAge({
-      kind: 'Video', size: '1 MB', seeders: searchCopy.seeders({ count: '2' }), downloaders: searchCopy.downloaders({ count: '3' }),
+      action: 'Torrent', kind: 'Video', size: '1 MB', seeders: searchCopy.seeders({ count: '2' }), downloaders: searchCopy.downloaders({ count: '3' }),
       age: 'today', via: 'Example',
-    }) === 'Video, 1 MB, 2 seeding, 3 downloading, uploaded today, via Example' &&
+    }) === 'Torrent, Video, 1 MB, 2 seeding, 3 downloading, uploaded today, via Example' &&
     /discoveryCopy\.search\.seeders\(\{ count: formatGroupedNumber\(seeders\) \}\)/.test(rowCode) &&
     /discoveryCopy\.search\.downloaders\(\{ count: formatGroupedNumber\(leechers\) \}\)/.test(rowCode) &&
-    /const label = age \? discoveryCopy\.search\.mediaDetailsWithAge\(\{ \.\.\.details, age \}\) : discoveryCopy\.search\.mediaDetails\(details\)/.test(rowCode) &&
+    /: age \? discoveryCopy\.search\.mediaDetailsWithAge\(\{ \.\.\.torrent, age \}\) : discoveryCopy\.search\.mediaDetails\(torrent\)/.test(rowCode) &&
     /accessibilityLabel=\{discoveryCopy\.search\.resultDetails\(\{ name, label \}\)\}/.test(rowCode));
   check('row: title is one line', /numberOfLines=\{1\}/.test(rowCode));
-  check('row: keeps follow, add, added, risky and dim', /onFollow/.test(rowCode) && /isLowShare/.test(rowCode) &&
+  check('row: keeps follow, add, added, and warning labels', /onFollow/.test(rowCode) && /sharingBadge\(seeders\)/.test(rowCode) &&
     searchCopy.addResult({ name: 'Example' }) === 'Add Example' && /discoveryCopy\.search\.addResult\(\{ name \}\)/.test(rowCode) &&
     searchCopy.addedResult({ name: 'Example' }) === 'Example, added' && /discoveryCopy\.search\.addedResult\(\{ name \}\)/.test(rowCode) &&
     searchCopy.riskySource({ sources: 'Example' }) === 'Risky source: Example' && /discoveryCopy\.search\.riskySource\(/.test(rowCode));
 
   console.log('\n[settings: search sources]');
   const sp = read('app/settings/search-providers.tsx');
-  check('sources: needs-a-check section on top', providerCopy.needsSiteCheck === 'Needs a quick check' && providerCopy.visibility === 'What sources to show' &&
-    /title=\{settingsBCopy\.searchProviders\.needsSiteCheck\}/.test(sp) && /title=\{settingsBCopy\.searchProviders\.visibility\}/.test(sp) &&
-    /sourceCheckCopy\.tap/.test(sp) && copy.sourceCheckCopy.tap === 'Tap ? to open the site once' &&
-    sp.indexOf('settingsBCopy.searchProviders.needsSiteCheck') < sp.indexOf('settingsBCopy.searchProviders.visibility'));
+  const on = settingsBStates.on;
+  check('sources: filter names and switch between counted source tabs',
+    providerCopy.findSource === 'Find a source' && providerCopy.sourceGroups === 'Source groups' && on === 'On' && providerCopy.disabledSources === 'Off' && providerCopy.riskySources === 'Risky' &&
+    /accessibilityLabel=\{settingsBCopy\.searchProviders\.findSource\}/.test(sp) && /<SegmentedControl\s+variant="underline"[^>]*accessibilityLabel=\{settingsBCopy\.searchProviders\.sourceGroups\}[^>]*value=\{group\}[^>]*onChange=\{setGroup\}/.test(sp) &&
+    /value: 'on', label: settingsBCopy\.states\.on, count: onList\.length \+ checkList\.length/.test(sp) &&
+    /value: 'off', label: settingsBCopy\.searchProviders\.disabledSources, count: offList\.length/.test(sp) && /value: 'risky', label: settingsBCopy\.searchProviders\.riskySources, count: riskyList\.length/.test(sp));
+  const needsCheck = sp.indexOf('settingsBCopy.searchProviders.needsSiteCheck');
+  check('sources: add either kind before the list', providerCopy.connectIndexer === 'Connect Jackett or Prowlarr' && providerCopy.webSources === 'Web sources' &&
+    ['connectIndexer', 'webSources'].every(key => sp.includes('settingsBCopy.searchProviders.' + key) && sp.indexOf('settingsBCopy.searchProviders.' + key) < needsCheck));
+  check('sources: needs-a-check section on top', providerCopy.needsSiteCheck === 'Needs a quick check' && needsCheck !== -1 && /sourceCheckCopy\.tap/.test(sp) && copy.sourceCheckCopy.tap === 'Tap ? to open the site once' && needsCheck < sp.indexOf('shownOn.map'));
+  const beforeRows = sp.slice(sp.indexOf('accessibilityLabel={settingsBCopy.searchProviders.sourceGroups}'), sp.indexOf('shownOn.map'));
+  check('sources: counted tabs lead straight to rows without setup or duplicate headings',
+    !/searchOptions|mediaKinds|<SectionHeader title=\{.On|<SectionHeader title=\{settingsBCopy\.states\.on/.test(beforeRows) &&
+    !/<SectionHeader title=(?:"(?:Off|Risky)"|\{settingsBCopy\.searchProviders\.(?:disabledSources|riskySources)\})|<ScrollView horizontal/.test(sp));
+  check('sources: management is collapsed by default and search links expand the relevant settings',
+    providerCopy.manageSources === 'Manage sources' && providerCopy.mediaKinds === 'Show sources for' &&
+    sp.includes('title={settingsBCopy.searchProviders.manageSources}') && sp.includes('{managing ?') && sp.includes("focus !== 'search-category'") &&
+    sp.includes('rowKey(settingsBCopy.searchProviders.mediaKinds)') && sp.includes('returnFocusRef={filterRef}'));
   check('sources: opens the solver', /CloudflareSolverSheet/.test(sp) && /solverUrl=\{solving\.page\}/.test(sp));
   const onSolved = sp.slice(sp.indexOf('onSolved={'), sp.indexOf('/>', sp.indexOf('onSolved={')));
   check('sources: a passed check asks the source, and only an answer takes the mark away', /askAfterCheck\(/.test(onSolved) && !/needsCheck/.test(onSolved) && /if \(r\.ok\) update\(\(p\) => \(\{ needsCheck:/.test(sp));

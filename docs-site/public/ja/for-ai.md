@@ -12,7 +12,7 @@ _用意されたプロンプトを貼り付けるか、AIアシスタントにMa
 
 - **llms.txt**（インデックス）：https://harshdayal.dev/maglev/docs/llms.txt - サイトの短い概要と、各ページのタイトル・アドレス・説明を1行ずつ、さらに翻訳のある各言語のセクション。ページを選ぶのに使います。
 - **llms-full.txt**（すべての英語ページを1ファイルに）：https://harshdayal.dev/maglev/docs/llms-full.txt - すべての英語ページの全文を順番に並べ、各項目はURLで始まります。質問が複数ページにまたがるときに使います。
-- **ページごとのMarkdown**：インデックスされるページは、そのアドレスに`.md`を付けた場所にもあります。このページはhttps://harshdayal.dev/maglev/docs/for-aiなので、Markdownはhttps://harshdayal.dev/maglev/docs/for-ai.mdです。ホームページはhttps://harshdayal.dev/maglev/docs/index.mdです。言語URLの下で英語テキストしか表示しないページはインデックスされず、Markdownのコピーがないことがあります。
+- **ページごとのMarkdown**：インデックスされるページは、そのアドレスに`.md`を付けた場所にもあります。このページは[https://harshdayal.dev/maglev/docs/for-ai](https://harshdayal.dev/maglev/docs/for-ai)なので、Markdownは[https://harshdayal.dev/maglev/docs/for-ai.md](https://harshdayal.dev/maglev/docs/for-ai.md)です。ホームページは[https://harshdayal.dev/maglev/docs/index.md](https://harshdayal.dev/maglev/docs/index.md)です。言語URLの下で英語テキストしか表示しないページはインデックスされず、Markdownのコピーがないことがあります。
 - **サイトマップ**：https://harshdayal.dev/maglev/docs/sitemap-index.xml - クロールするツール向けに、サイト上のすべてのページアドレスを載せています。
 
 どれを読むにもアカウント、APIキー、非公開データは必要ありません。ページ自体と同じく公開ファイルです。

@@ -23,7 +23,7 @@ interface Props {
 }
 
 /** The link download's overflow menu, laid out like the torrent's: two quick actions, then the settings-like rows. Share and Open folder are the page's own buttons. */
-export function DownloadMoreSheet({ visible, onClose, title, onCopyLink, onDelete, onChangeLink, limitText, onSpeedLimit, follow, returnFocusRef }: Props) {
+export const DownloadMoreSheet = React.memo(function DownloadMoreSheet({ visible, onClose, title, onCopyLink, onDelete, onChangeLink, limitText, onSpeedLimit, follow, returnFocusRef }: Props) {
   const actions: IconAction[] = [];
   actions.push({ key: 'copy', icon: 'link', label: RELINK.copyLink, onPress: onCopyLink });
   actions.push({ key: 'delete', icon: 'trash', label: transfersCopy.detail.downloadMore.delete, destructive: true, onPress: onDelete });
@@ -42,4 +42,4 @@ export function DownloadMoreSheet({ visible, onClose, title, onCopyLink, onDelet
       ) : null}
     </Sheet>
   );
-}
+}, (before, next) => !before.visible && !next.visible);

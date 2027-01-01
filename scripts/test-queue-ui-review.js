@@ -87,15 +87,25 @@ async function checkQueueUi() {
   const screen = read('app/choose-videos.tsx');
   assert.match(screen, /const canStopAdding = queue.state === 'running' \|\| queue.state === 'waitingNetwork'/, 'Undo in progress cannot show a Stop adding control');
   assert.match(screen, /const canRetryStop = settled && \(cleanupPending \|\| stopFailed\)/, 'pending cleanup exposes a retry after Undo settles');
-  assert.match(screen, /<ButtonPair keepOrder>[\s\S]*?queueStopAccount[\s\S]*?C\.stopAdding[\s\S]*?<\/ButtonPair>/, 'running queue stops share an accessible pair');
+  const accountAction = screen.match(/const accountAction = ([^;]+);/)?.[1] ?? '';
+  const stopAction = screen.match(/const stopAction = ([^;]+);/)?.[1] ?? '';
+  assert.match(accountAction, /^accountStopFailed \|\| \(canStopAdding && queue\.usesAccount\) \? \(\s*<Button label=\{signInCopy\.queueStopAccount\}/);
+  assert.match(accountAction, /disabled=\{busy \|\| stopping\} onPress=\{\(\) => void stopAccount\(\)\}/);
+  assert.match(stopAction, /^canStopAdding \|\| canRetryStop \? \(\s*<Button label=\{stopping \? C\.stopping : canStopAdding \? C\.stopAdding : C\.tryAgain\}/);
+  assert.match(stopAction, /disabled=\{busy \|\| stopping\} onPress=\{\(\) => void stop\(\)\}/);
+  assert.match(screen, /accountAction && stopAction \? <ButtonPair keepOrder>\{accountAction\}\{stopAction\}<\/ButtonPair> : accountAction \?\? stopAction/,
+    'running queue stops share an accessible pair in account-first order, otherwise show only the available stop');
   assert.match(read('modules/maglev-engine/src/MaglevEngine.types.ts'), /cleanupPending\?: boolean/, 'cleanup is a typed queue bridge field');
   {
-    const start = screen.indexOf('  useEffect(() => {\n    let alive = true;', screen.indexOf('function QueueView('));
+    const start = screen.indexOf('  useEffect(() => {\n    if (!focused) return;', screen.indexOf('function QueueView('));
     const end = screen.indexOf('\n\n  const tryWithAccount', start);
     assert(start >= 0 && end > start);
     const requests = [], timers = new Map(), reload = { current: () => {} }, shown = [];
-    let nextTimer = 0;
-    const env = { id: 'q', onClose() {}, retriedPostUndo: { current: false }, reload, READ_RETRIES: 3, READ_RETRY_MS: 100, POLL_MS: 1000,
+    let nextTimer = 0, appStateChanged;
+    const env = { focused: true, lastSnapshot: { current: null }, AppState: {
+      currentState: 'active',
+      addEventListener: (_, fn) => { appStateChanged = fn; return { remove() {} }; },
+    }, id: 'q', onClose() {}, retriedPostUndo: { current: false }, reload, READ_RETRIES: 3, READ_RETRY_MS: 100, POLL_MS: 1000,
       useEffect: (fn) => fn(), setGone() {}, setQueue: (v) => shown.push(v),
       setTimeout: (fn) => { const id = ++nextTimer; timers.set(id, fn); return id; }, clearTimeout: (id) => timers.delete(id),
       maglevEngine: { videoWorkList: () => new Promise((resolve) => requests.push(resolve)) } };
@@ -130,6 +140,17 @@ async function checkQueueUi() {
     requests[6]({ ok: true, queues: [] });
     await new Promise(setImmediate);
     assert.equal(shown.at(-1), null, 'a removed receipt cannot keep showing a cleanup failure');
+    appStateChanged('background');
+    reload.current();
+    assert.equal(requests.length, 7, 'a background queue cannot poll');
+    appStateChanged('active');
+    requests[7]({ ok: true, queues: [{ id: 'q', state: 'running' }] });
+    await new Promise(setImmediate);
+    const rendered = shown.length;
+    reload.current();
+    requests[8]({ ok: true, queues: [{ id: 'q', state: 'running' }] });
+    await new Promise(setImmediate);
+    assert.equal(shown.length, rendered, 'an unchanged queue does not render again');
   }
   const countLine = screen.match(/const retryable = [^\n]+/);
   assert(countLine, 'queue details has a retry count');
@@ -157,7 +178,7 @@ async function checkQueueUi() {
       const entry = { id: 'entry' };
       let shown;
       const merge = run('(async () => {' + screen.slice(from, to) + '})', {
-        found, id: 'q', alive: true, mine: 1, generation: 1, setQueue: (value) => { shown = value; },
+        found, id: 'q', alive: true, mine: 1, generation: 1, lastSnapshot: { current: null }, setGone() {}, setQueue: (value) => { shown = value; },
         maglevEngine: { linkQueueGet: async () => ({ ok: true, queue: { state: 'running', entries: [entry] } }) },
       });
       await merge();

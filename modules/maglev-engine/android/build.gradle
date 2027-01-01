@@ -110,6 +110,12 @@ dependencies {
     implementation "androidx.media3:media3-common:$media3"
     implementation "androidx.media3:media3-datasource:$media3"
     implementation "androidx.media3:media3-extractor:$media3"
+    // https://developer.android.com/media/media3/exoplayer/network-stacks
+    implementation "androidx.media3:media3-exoplayer:$media3"
+    implementation "androidx.media3:media3-exoplayer-dash:$media3"
+    implementation "androidx.media3:media3-exoplayer-hls:$media3"
+    implementation "androidx.media3:media3-datasource-okhttp:$media3"
+    implementation "androidx.media3:media3-ui:$media3"
     implementation "androidx.media3:media3-inspector:$media3"
 
     // JVM unit tests: android.jar stubs org.json and org.xmlpull, so real implementations go on the test classpath.

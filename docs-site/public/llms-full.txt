@@ -947,7 +947,7 @@ Copy a prompt below, change the topic or the problem to yours, and send it to yo
 
 - **llms.txt** (the index): https://harshdayal.dev/maglev/docs/llms.txt - a short summary of the site and one line per page, with its title, address and description, plus a section for each language that has translations. Use it to choose a page.
 - **llms-full.txt** (every English page in one file): https://harshdayal.dev/maglev/docs/llms-full.txt - the full text of every English page in order, each entry starting with its URL. Use it when a question spans several pages.
-- **Per-page Markdown**: an indexable page is also at its address plus `.md`. This page is https://harshdayal.dev/maglev/docs/for-ai, so its Markdown is https://harshdayal.dev/maglev/docs/for-ai.md. The home page is https://harshdayal.dev/maglev/docs/index.md. A page that only shows English text under a language URL is not indexed and may have no Markdown copy.
+- **Per-page Markdown**: an indexable page is also at its address plus `.md`. This page is [https://harshdayal.dev/maglev/docs/for-ai](https://harshdayal.dev/maglev/docs/for-ai), so its Markdown is [https://harshdayal.dev/maglev/docs/for-ai.md](https://harshdayal.dev/maglev/docs/for-ai.md). The home page is [https://harshdayal.dev/maglev/docs/index.md](https://harshdayal.dev/maglev/docs/index.md). A page that only shows English text under a language URL is not indexed and may have no Markdown copy.
 - **Sitemap**: https://harshdayal.dev/maglev/docs/sitemap-index.xml - every page address on the site, for a tool that crawls.
 
 No account, API key or private data is needed to read any of them. They are public files, like the pages themselves.
@@ -1787,29 +1787,44 @@ URL: https://harshdayal.dev/maglev/docs/guides/search
 
 Search torrent sources you enable in Maglev, sort and filter results by size or seeders, and optionally connect your own Jackett or Prowlarr server.
 
-**Quick answer:** Type a title in the **Search** tab. Maglev asks every source you turned on and merges the results.
+**Quick answer:** Type a title in the **Search** tab. Maglev searches the enabled sources that match your filters.
 
 The **Search** tab searches the torrent sources you enabled in **Settings → Search sources**.
 
 ## Search and filter
 
-Type a title and search. Above the results you see how many were found and a line about the sources.
+Tap the filter icon at the top of **Search** to open **Sort and filter**. Choose a category or source list, then tap **Apply**. You can do this before typing a title. Above the results you can see how many sources answered.
+
+To make a list, go to **Settings → Search sources → Source lists → New list**. Give it a name, choose sources and tap **Save**. Go back to **Sort and filter** to pick it. Only sources in the list that are on and cover your category can answer. If none match, try a different category or turn on a source in that list.
+
+Once you have results, tap the current sort above the list to change the order. The **Source** filter shows matches from a single source.
+
+- **Files** and **Torrents** separate direct downloads from torrents. Only torrents show peer counts.
+- **Videos** includes both files and torrents. Maglev uses the file extension when available for direct files, and the category or title for torrents.
+- **With page** shows results that have a source page. Tap a result, then **Open page** to view it in the browser.
+- **Watch** is available when the background search can use the same sources and the result type is **All**.
 
 - **Best match** (the default) puts results that contain every word you typed first, then the most shared.
 - **Most shared** sorts by seeders.
 - The size slider hides results that are too small or too big, and **Custom size** takes an exact range such as 1.5 GB to 4 GB.
 - **Hide torrents no one is sharing** removes results with zero seeders.
-- **Reset** restores the default sort.
+- **Reset** selects all enabled sources, all categories and the default result filters. Tap **Apply** to use these choices or **Cancel** to keep your current search.
 
-Tap a result to open **Add torrent** with its file list, or use its menu to copy or share the magnet without adding it.
+Open a torrent to choose its files in **Add torrent**. A direct file opens the download screen.
 
 ## Sources
+
+Use **Find a source** to search the full group by name. Tap **On**, **Off** or **Risky** to switch groups. Long lists show eight entries at a time. The arrows switch pages.
 
 - **Show adult sources** keeps 18+ sources hidden until you turn it on. Their results then appear under the **Adult** chip; **Include adult results in All** mixes them into normal results.
 - **Warn about risky sources** marks results from sources known for bad uploads.
 - A source that fails repeatedly rests for a few minutes and stops slowing the search.
 - **Clear robot-check passes** forgets the "I'm not a robot" checks a site remembered.
 - Free books from Project Gutenberg and audiobooks from LibriVox are sources too. They open as normal file downloads, not torrents.
+
+## Public file directories and site search
+
+In **Settings → Search sources → Web sources**, add a public directory to match filenames on your phone. Maglev requests the page and keeps your search words on your phone. A site search URL with `{query}` sends your search words to the site. New web sources start off. Use **Test** to check a page before turning it on.
 
 ## Jackett and Prowlarr
 
@@ -1871,7 +1886,7 @@ Copy a link anywhere, then open Maglev. Transfers shows it in a bar so you can d
 
 ## What the card means
 
-The card names what it found, or says what it could not read. **This is a web page, not a file** means Maglev will open it as a page instead of downloading it. **Download anyway** is offered when Maglev can still save something from the address.
+The card names what it found, or says what it could not read. **This is a web page, not a file** means Maglev will open it as a page instead of downloading it. **Add anyway** accepts a link even when space is low. The download can wait until enough space is free.
 
 Maglev never closes silently on what another app sends. If a link cannot be read, the card explains why and offers the details so you can copy them into a bug report.
 
@@ -2039,13 +2054,19 @@ Downloads go to `Download/Maglev` in internal storage. On a new install, **Sort 
 
 A folder you pick for one download is used as it is, without type folders.
 
+## When does Maglev need a second copy?
+
+Starting with Maglev 1.9, [all files access](/maglev/docs/start/permissions) lets Maglev write new downloads directly to more folders on Android 11 and newer. If Maglev can write to the folder directly, it needs space for one copy of the file. Leave existing downloads in place when you upgrade.
+
+Some folders still require a copy, even with this permission. Maglev downloads the file to your phone first, then copies it to the folder you picked. Keep enough space for both copies until the transfer finishes.
+
 ## Free up space
 
 Maglev checks free space and pauses downloads before your phone fills up. When that happens, the storage notice offers **Free up space**. The same screen opens from a torrent's page. It shows what is free now, how much Maglev keeps free for your phone, and your finished downloads largest first, so you can remove the ones you no longer need. Removing a download deletes its files, and the screen confirms the total size first.
 
 ## Why can't I save to my SD card?
 
-An SD card formatted as **FAT32** cannot hold a single file larger than **4 GB**. Maglev doesn't refuse a bigger download when it starts, so you find out late. Most cards get each file as a copy when its download finishes: that copy fails, Maglev keeps the finished file on your phone and shows **Couldn't save to your folder**, and it tries the copy again when you pick the folder again or Maglev restarts. When Maglev writes to the card directly, the download stops at 4 GB with **File is too large for this storage** instead. Save big files to internal storage (`Download/Maglev`) or use a card formatted exFAT. Also check that Android still gives Maglev access to the folder you picked on the card.
+An SD card formatted as **FAT32** cannot hold a single file larger than **4 GB**. Maglev doesn't refuse a bigger download when it starts, so you find out late. If the card needs a copy when a download finishes and the file is too large, that copy fails, Maglev keeps the finished file on your phone and shows **Couldn't save to your folder**, and it tries the copy again when you pick the folder again or Maglev restarts. When Maglev writes to the card directly, the download stops at 4 GB with **File is too large for this storage** instead. Save big files to internal storage (`Download/Maglev`) or use a card formatted exFAT. Also check that Android still gives Maglev access to the folder you picked on the card.
 
 - **The file is over 4 GB:** the limit is per file, not per card. Use internal storage or a card formatted exFAT.
 - **The card was removed or access was taken away:** Maglev pauses the download and offers **Pick folder again**.
@@ -2412,7 +2433,7 @@ URL: https://harshdayal.dev/maglev/docs/reference/permissions
 
 Every Android permission Maglev declares, the exact feature that needs it, how to turn it off later, and the sensitive permissions Maglev never asks for.
 
-Maglev asks only for permissions a downloader needs. Most are normal permissions, which Android grants at install without a prompt. You see a prompt only for notifications (Android 13 and newer), storage (Android 10 and older), and the battery exemption when you tap **Allow** during first launch.
+Maglev asks only for permissions a downloader needs. Most are normal permissions, which Android grants at install without a prompt. You are asked only for notifications (Android 13 and newer), access to all files (Android 11 and newer), storage (Android 10 and older), and the battery exemption when you tap **Allow** during first launch. The GitHub APK from version 1.9 requires all files access on Android 11 and newer when your phone has the switch. Builds that leave this permission out use the folder picker and skip this step.
 
 ## What Maglev declares
 
@@ -2429,6 +2450,7 @@ Maglev asks only for permissions a downloader needs. Most are normal permissions
 | `POST_NOTIFICATIONS` | Shows download progress, finished notices and the service notification. On Android 13 and newer, Android asks before Maglev can post them. |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Opens the battery settings screen from first launch, so you can let Maglev keep running. Android shows its own confirmation. |
 | `WRITE_EXTERNAL_STORAGE` | Saves finished files into Download/Maglev on Android 10 and older. It is limited to those versions, so newer Android does not ask for it. |
+| All files access (MANAGE_EXTERNAL_STORAGE) | Allows Maglev to read and change files across shared storage, including files outside your chosen folder. Maglev uses this to save downloads directly to more folders. You turn it on with a switch in Android's settings, and Maglev asks again when it is off. |
 
 The engine module also declares two normal permissions: `RECEIVE_BOOT_COMPLETED`, to restart unfinished downloads after a reboot or an app update, and `POST_PROMOTED_NOTIFICATIONS`, so the download notification can appear as a Live Update on Android 16 and newer.
 
@@ -3006,9 +3028,9 @@ One row lists the ways to support the app. Maglev is free and has no ads.
 
 URL: https://harshdayal.dev/maglev/docs/settings
 
-Complete index of all 42 Settings screens and 272 options in Maglev for Android, with plain-English explanations and defaults.
+Complete index of all 42 Settings screens and 279 options in Maglev for Android, with plain-English explanations and defaults.
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 272 options across 42 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 279 options across 42 screens.
 
 ## About
 
@@ -3037,8 +3059,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Resume after restart | When downloads finish | Continues downloads after the phone restarts or Maglev updates. Default: On. |
 | Start shared links right away | Adding downloads | Starts shared magnets, torrent files and file links at once with all their files, with no card. Default: Off. A torrent file from a file manager still asks which files, and web pages still show the card. |
 | Ask about copied links | Adding downloads | Asks whether to download a link on your clipboard when you open Maglev. Default: On. Android shows a notice when Maglev reads the clipboard. |
-| Default trackers | Adding downloads | Choose the trackers Maglev adds to new public torrents. Private, duplicate and restored torrents keep their own trackers. |
-| Parts per download | Link downloads | Sets how many parts to split a link download into. Default: 8. Choose up to 256 parts. Maglev requests up to 32 at once, plus up to four with Boost. Auto (experimental) adjusts up to 16 connections, or eight with Boost. Servers without range support use one. |
+| Default trackers | Torrents | Choose the trackers Maglev adds to new public torrents. Private, duplicate and restored torrents keep their own trackers. |
+| Parts per download | Link downloads | Sets how many parts to split a link download into. Default: Auto. Auto adjusts the number of connections. Choose up to 32 parts manually. Existing installs keep their choice up to 32, or eight if no choice was saved. Servers without range support use one. |
 | Video stream parts at once | Link downloads | Sets how many pieces of a video stream are fetched at once. Default: 6. More can be faster on a fast connection and uses more memory. |
 | Retry failed downloads | Link downloads | Sets the wait before a failed link download tries again by itself, from 1 to 1440 minutes, or Off. Default: 5 min. Only downloads that failed on a bad connection or a busy server try again. |
 | Retry with no limit | Link downloads | Keeps retrying a failed download at the same wait instead of stopping after three tries. Default: Off. Only shown when Retry failed downloads is not Off. |
@@ -3199,6 +3221,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Address bar position | Toolbar | Put the address bar at the top or bottom. Editing an address and finding text use the top of the screen. Default: Top. |
+| Toolbar shortcut | Toolbar | Pin Back, Forward, Home, New tab or Found beside the address. Pinning Found hides its floating button. Default: New tab. |
 | DuckDuckGo | Search engine | The default engine: searches with DuckDuckGo when you type words instead of an address. |
 | Add search engine | Search engine | Adds your own search engine, up to eight, with %s where the search words go. Use it for an engine such as SearXNG or Kagi that isn't in the list. |
 | Google | Search engine | Searches with Google when you type words instead of an address. |
@@ -3360,9 +3384,13 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Results per source | How search behaves | The most results taken from each source in one search. Default: 50. |
 | Trusted uploaders only | How search behaves | Hides Pirate Bay uploads from ordinary members. Default: On. |
 | Hide dead torrents | How search behaves | Leaves out results no one is sharing. Default: On. |
-| Show sources for | Show sources for | Filters the On and Off lists to the sources for one kind of content, such as Movies or TV. Default: All. |
+| Show sources for | Show sources for | Tap the filter beside Find a source to narrow On, Off and Risky by category. Sources awaiting a quick check stay visible. Default: All. |
 | Result name lines | Results | How many lines a long result name can use in Search; Full name shows all of it. Default: 2 lines. |
-| Connect Jackett or Prowlarr | Your own indexer | Adds a Jackett or Prowlarr server you already run as a Torznab source, so you can search the trackers it supports, private ones included. |
+| Manage sources | General | Opens Web sources, Connect Jackett or Prowlarr, Source lists and Search options. |
+| Source lists | General | Group sources for a search. Choose a list in Sort and filter. Only sources that are on can answer. |
+| Web sources | General | Add a public directory, file search or website shortcut. Import JSON lets you review a local list before saving it. Each new source starts off. |
+| Search options | General | Show or hide settings for adult sources, warnings, search and result names. |
+| Connect Jackett or Prowlarr | Manage sources | Adds a Jackett or Prowlarr server you already run as a Torznab source, so you can search the trackers it supports, private ones included. |
 
 ## Settings
 
@@ -3374,6 +3402,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Sign in first for playlists | General | Off by default. Tap a saved site to use your account for playlists and their videos, even when public. Turn it off to sign in only when needed. |
 | Add a site | General | Adds a site whose sign-in Maglev can use for downloads; enter an address like youtube.com. |
 | Use a cookies file | General | Expands the cookies-file import: export cookies.txt on a computer, send it to your phone and import it here for sites that will not sign in in Maglev's browser. The file is kept encrypted on this phone and never backed up. |
 
@@ -3580,7 +3609,7 @@ Install Maglev on Android 7.0 or later in under a minute, pick the right APK for
 1. Open the [Maglev download page](https://harshdayal.dev/maglev#install) or the [latest release on GitHub](https://github.com/Kaos599/Maglev/releases/latest).
 2. Download the recommended APK for your phone (most phones use `arm64-v8a`; if you are unsure, pick `universal`).
 3. Open the downloaded file and tap **Install**. If Android asks, allow your browser or file manager to install apps from that source.
-4. Open **Maglev** and follow the first-launch screens to allow notifications and pick your download folder.
+4. Open **Maglev** and follow the [first-launch screens](/maglev/docs/start/permissions) to choose your download folder. From version 1.9, the GitHub APK requires **All files access** on Android 11 and newer when the switch is available.
 
 ## Only trust official sources
 
@@ -3632,21 +3661,23 @@ URL: https://harshdayal.dev/maglev/docs/start/permissions
 
 See what Maglev's first-launch permission screens ask for on Android, what happens if you allow or skip each one, and where to change them later.
 
-When you open Maglev for the first time, a few short screens set up notifications, the download folder, background running, mobile data and optional reminders. You can accept each one or move on, and every choice can be changed later.
+When you open Maglev for the first time, a few short screens set up notifications, access to all files, the download folder, background running, mobile data and optional reminders. Starting with Maglev 1.9, the GitHub APK requires **All files access** on Android 11 and newer when your phone provides the switch. This gives Maglev permission to read and change files across shared storage, including files outside your download folder.
 
 ## The steps, in order
 
-1. **Welcome.** **Get started** moves to the next step. **Skip setup** finishes setup at once and keeps the default settings.
+1. **Welcome.** **Get started** moves to the next step. **Skip setup** finishes setup at once and keeps the default settings. You still need to grant all files access where required.
 
 2. **Notifications** (Android 13 and newer only). Maglev asks to notify you when a download finishes and to show its progress. **Allow** opens Android's notification prompt. **Not now** moves on without it. On Android 12 and older this step is not shown, because those versions have no notification permission to ask for.
 
-3. **Download folder.** The screen shows where finished files go, `Download/Maglev` by default. **Use this folder** keeps it. **Choose another…** opens Android's folder picker. **Skip** keeps the current folder. On Android 10 and older, **Use this folder** also asks for storage access, because saving into a public folder needs it. If you refuse, the step shows a warning and stays open. If the folder you pick cannot be written to directly, Maglev copies each file into it when the file finishes, and the screen says so.
+3. **Allow access to all files** (Android 11 and newer only). This lets Maglev save directly to more folders without keeping a second copy on your phone. **Open settings** opens Android's page with the switch. Turn it on and go back to Maglev, and setup goes on by itself. This step has no skip. It is not shown when the access is already on, or on a phone where Android has no page for it.
 
-4. **Keep running.** Android may stop downloads to save battery. **Allow** opens Android's battery settings with a request to exempt Maglev, so downloads can keep going in the background. **Skip** leaves the setting as it is.
+4. **Download folder.** The screen shows where finished files go, `Download/Maglev` by default. **Use this folder** keeps it. **Choose another…** opens Android's folder picker. **Skip** keeps the current folder. On Android 10 and older, **Use this folder** also asks for storage access, because saving into a public folder needs it. If you refuse, the step shows a warning and stays open. If the folder you pick cannot be written to directly, Maglev copies each file into it when the file finishes, and the screen says so.
 
-5. **Mobile data.** Choose **Wi-Fi only** or **Wi-Fi and mobile data**, then tap **Continue**. **Wi-Fi and mobile data** is selected at first. **Wi-Fi only** makes downloads wait until you are on Wi-Fi. **Continue** opens the reminders screen.
+5. **Keep running.** Android may stop downloads to save battery. **Allow** opens Android's battery settings with a request to exempt Maglev, so downloads can keep going in the background. **Skip** leaves the setting as it is.
 
-6. **Want occasional reminders?** The **Occasional reminders** switch starts on unless you’ve already turned it off. Choose whether to keep it on, then tap **Continue**. If Maglev can’t save your choice, tap **Retry** or **Continue without saving**. Reminders offer tips, updates and ways to support Maglev at most once every 14 days. Download alerts stay the same. If you choose **Not now** on two reminders in a row, reminders stop for good on this installation.
+6. **Mobile data.** Choose **Wi-Fi only** or **Wi-Fi and mobile data**, then tap **Continue**. **Wi-Fi and mobile data** is selected at first. **Wi-Fi only** makes downloads wait until you are on Wi-Fi. **Continue** opens the reminders screen.
+
+7. **Want occasional reminders?** The **Occasional reminders** switch starts on unless you’ve already turned it off. Choose whether to keep it on, then tap **Continue**. If Maglev can’t save your choice, tap **Retry** or **Continue without saving**. Reminders offer tips, updates and ways to support Maglev at most once every 14 days. Download alerts stay the same. If you choose **Not now** on two reminders in a row, reminders stop for good on this installation.
 
 ## What the screens look like
 
@@ -3657,9 +3688,20 @@ When you open Maglev for the first time, a few short screens set up notification
 - Keep running: nothing changes, and Android may stop downloads while the phone is idle.
 - **Skip setup** on Welcome: all defaults apply, including downloads over mobile data.
 
+## If access to all files is off
+
+This also applies when you update from an older version of Maglev, and when you turn the access off later.
+
+- Maglev opens on **Allow access to all files** and goes on by itself once the access is on.
+- Android may close Maglev when you turn the access off. Files you already saved stay where they are.
+- Downloads that need the access wait and say **Maglev needs access to all files**. They go on from where they stopped once it is back.
+- A link you share to Maglev meanwhile waits too. It opens once the access is on.
+- You can still open an update of Maglev from its notification.
+
 ## Change a choice later
 
 - Notifications: Android Settings → Apps → Maglev → Notifications.
+- Access to all files on Android 11 and newer: Android Settings → Apps → Special app access → All files access → Maglev. The exact path depends on your phone.
 - Battery: Android Settings → Apps → Maglev → Battery, then allow unrestricted background use. The exact label depends on your Android version.
 - Download folder: in Maglev, Settings → Storage.
 - Mobile data: in Maglev, Settings → Network → Wi-Fi only.

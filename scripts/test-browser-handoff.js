@@ -124,8 +124,8 @@ async function pickerActions() {
       relinkNow.current = { id: 'waiting', done };
       accepted.current = { url: `${it.url}?probe`, userAgent: name };
       const ctx = {
-        exports: {}, token, accepted, actionAttempt, relinkNow, explicitPick,
-        it, phase: 'ready', probe: {}, variant: {}, selection: { variantId: name }, name, pageUrl: '',
+        exports: {}, token, accepted, actionAttempt, relinkNow, explicitPick, pendingPreview: { current: null },
+        it, phase: 'ready', probe: { kind: 'hls' }, variant: {}, selection: { variantId: name }, name, pageUrl: '',
         relink: { download: { id: 'waiting' } }, onRelinkDone: done, relinking: false,
         takesStream: () => true, looksLikeSameStream: () => false,
         streamHeaders: async (target, cancelled) => {
@@ -159,12 +159,12 @@ async function pickerActions() {
     ['hls', 0, 0, true], ['dash', 1024, 1, true],
   ]) {
     const waiting = { downloaded, stream: { kind: stream, segmentsDone } };
-    assert.equal(vm.runInNewContext(compact, { waiting, it: { stream }, name: 'movie.mp4', looksLikeSameStream: () => true }),
+    assert.equal(vm.runInNewContext(compact, { waiting, it: { stream: null }, probe: { kind: stream }, name: 'movie.mp4', looksLikeSameStream: () => true }),
       expected, 'a same-name HLS partial needs a reachable picker');
   }
   for (const selection of [null, { variantId: 'video', audioId: 'en' }]) {
     const variant = { mixedAudio: { defaultId: null } };
-    assert.equal(vm.runInNewContext(disabled, { it: { stream: 'hls' }, variant, selection, relinking: false }),
+    assert.equal(vm.runInNewContext(disabled, { it: { stream: null }, probe: { kind: 'hls' }, variant, selection, relinking: false }),
       !selection, 'Use must wait for a required sound choice');
   }
   {

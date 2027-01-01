@@ -90,7 +90,7 @@ impl SignIn {
 
     /// The answer to `resp`, when that is the 401 this password is for: `asked` once more, with it. `None` leaves the
     /// 401 as it is. The caller goes on from `asked`, which never held the password, so no later hop can carry it.
-    pub(super) async fn answer(&self, client: &Client, asked: &Request, resp: &mut Response) -> reqwest::Result<Option<Response>> {
+    pub(super) async fn answer(&self, client: &Client, asked: &Request, resp: &mut Response) -> Result<Option<Response>, super::redirect::SendError> {
         if resp.status().as_u16() != 401 || asked.headers().contains_key(AUTHORIZATION) || !self.fits(asked.url(), resp.headers()) {
             return Ok(None);
         }

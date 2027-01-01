@@ -36,6 +36,7 @@ data class TileModel(val state: TileUiState, val subtitle: String, val tapAction
                     "network_unvalidated" -> text(R.string.maglev_notice_child_waiting_internet)
                     "vpn_required" -> text(R.string.maglev_notice_child_waiting_vpn)
                     "seed_metered" -> text(R.string.maglev_notice_tile_seeding_wifi)
+                    StorageHealth.ACCESS_OFF -> text(R.string.maglev_notice_tile_needs_access)
                     else -> text(R.string.maglev_notice_child_waiting_wifi)
                 }
                 s.pausedByUser == 0 && s.pausedBySchedule > 0 -> text(R.string.maglev_notice_scheduled_pause)

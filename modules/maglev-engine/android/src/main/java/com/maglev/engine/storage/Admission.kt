@@ -199,14 +199,12 @@ object Admission {
         if (finished || pausedBy == PAUSED_BY_USER) 0L else (includedBytes - downloadedBytes).coerceAtLeast(0L)
 
     /**
-     * Will a link download write bytes without the person doing anything? queued, resolving, downloading, and paused
-     * by a rule (any `paused_by` but `user`) will. Paused by the user will not: a resume is checked for space again
-     * by the engine. `error` only when auto-retry would retry it. finished, verifying, needs_link and other errors
-     * will not. Port of `downloadStillWrites` in `utils/admission.ts`.
+     * A user or storage pause always goes through a fresh engine budget before a link can resume.
+     * Count other rule pauses and missing reasons conservatively. Mirrors downloadStillWrites in utils/admission.ts.
      */
     fun downloadStillWrites(state: String?, errorCode: String?, httpStatus: Int?, pausedBy: String? = null): Boolean = when (state) {
         "queued", "resolving", "downloading" -> true
-        "paused" -> pausedBy != PAUSED_BY_USER
+        "paused" -> pausedBy != PAUSED_BY_USER && pausedBy != "storage_full" && pausedBy != "storage_unavailable"
         "error" -> errorCode == "NETWORK" || errorCode == "STALLED" ||
             (errorCode == "HTTP_STATUS" && httpStatus != null && httpStatus in RETRYABLE_STATUSES)
         else -> false

@@ -47,6 +47,23 @@ async function main() {
     F.defaultFolderAccessFailed({ ...picked, permissionPersisted: undefined }) &&
     !F.defaultFolderAccessFailed({ cancelled: true }) && !F.defaultFolderAccessFailed(picked) &&
     !F.defaultFolderAccessFailed({ ...picked, mode: 'direct', permissionPersisted: false }));
+  const onboarding = read('app/onboarding.tsx');
+  check('setup explains a refused grant before dismissing the picker result',
+    /if \(defaultFolderAccessFailed\(res\)\) \{[^}]*setFolderNote\(notices.inline.folderNotDirect\);[^}]*return;\s*\}\s*if \('cancelled' in res\)/.test(onboarding));
+  const { saveRoot } = await import('../components/browser/saveTo.ts');
+  const directPick = { ...picked, mode: 'direct' };
+  const writable = { uri: picked.uri, mode: 'direct', path: '/storage/ABCD-1234/Movies' };
+  const stagedStatus = { uri: picked.uri, mode: 'staging', path: '/private/Staging' };
+  check('granting access makes subfolders available without picking again',
+    saveRoot(writable.path, F.activeDownloadFolder(picked, writable)) === writable.path);
+  check('a staged fallback hides subfolders and never exposes the private root',
+    saveRoot(stagedStatus.path, F.activeDownloadFolder(directPick, stagedStatus)) === null);
+  check('a late status for a different folder or an older snapshot keeps the picked mode',
+    F.activeDownloadFolder(picked, { ...writable, uri: 'content://other' }).mode === 'staging' &&
+    F.activeDownloadFolder(picked, { uri: picked.uri }).mode === 'staging' &&
+    F.activeDownloadFolder(directPick, null).mode === 'direct' && F.activeDownloadFolder(null, writable) === null);
+  check('Storage, setup and Save to use the same live mode',
+    [settingsPage, onboarding, read('components/add/useSaveTo.ts')].every(source => source.includes('activeDownloadFolder(settings.downloadFolder, storageStatus)')));
   const choices = await import('../utils/saveChoice.ts');
   const choice = { kind: 'folder', path: card.path, stagedLabel: card.label };
   const preview = choices.saveCardPreview({ choice, rootDisplay: 'Download/Maglev' });

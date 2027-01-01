@@ -23,11 +23,6 @@ const POPUP_CHOICES: { value: PopupPolicy; title: string; line: string; icon: Pi
 /** Trailing text for a site list row: the count, or None. */
 const countText = (n: number) => n === 0 ? browserSettingsCopy.blocking.sitesNone : String(n);
 
-/** Rows under a main switch that is off: dimmed, and still there to open. */
-function Dim({ off, children }: { off: boolean; children: React.ReactNode }) {
-  return <View style={off ? styles.dim : undefined}>{children}</View>;
-}
-
 /** Subtitle of the Blocked pop-ups row: "None", "1 site" or "N sites". */
 const siteCountText = (n: number) => n === 0 ? browserSettingsCopy.blockedPopups.none : browserSettingsCopy.blocking.sitesCount(n);
 
@@ -55,30 +50,28 @@ export default function BrowserBlockingSettings() {
             subtitle={copy.adBlockSubtitle}
             accessory={<Toggle value={prefs.adBlock} onValueChange={(adBlock) => setPrefs({ adBlock })} accessibilityLabel={copy.adBlock} />}
           />
-          <Dim off={!prefs.adBlock}>
-            <ListRow
-              title={copy.blocklists}
-              subtitle={
-                !prefs.adBlock
-                  ? copy.offSummary
-                  : filters
-                    ? copy.listsSummary(prefs.filterLists.length, listUpdated != null ? relativeTime(listUpdated) : null)
-                    : copy.blocklistsSubtitle
-              }
-              onPress={() => router.push('/settings/browser-blocklists' as never)}
-            />
-            <ListRow
-              title={copy.adSites}
-              subtitle={!prefs.adBlock ? copy.offSummary : undefined}
-              value={copy.sitesCount(prefs.allowAdsHosts.length)}
-              onPress={() => router.push('/settings/browser-ad-sites' as never)}
-            />
-          </Dim>
+          <ListRow
+            title={copy.blocklists}
+            subtitle={
+              !prefs.adBlock
+                ? copy.offSummary
+                : filters
+                  ? copy.listsSummary(prefs.filterLists.length, listUpdated != null ? relativeTime(listUpdated) : null)
+                  : copy.blocklistsSubtitle
+            }
+            onPress={() => router.push('/settings/browser-blocklists' as never)}
+          />
+          <ListRow
+            title={copy.adSites}
+            subtitle={!prefs.adBlock ? copy.offSummary : undefined}
+            value={copy.sitesCount(prefs.allowAdsHosts.length)}
+            onPress={() => router.push('/settings/browser-ad-sites' as never)}
+          />
         </Card>
       </Section>
 
       <Section title={h.popups}>
-        <View accessibilityRole="radiogroup" style={styles.radioGroup}>
+        <View accessibilityRole="radiogroup" accessibilityLabel={h.popups} style={styles.radioGroup}>
           {POPUP_CHOICES.map((c) => (
             <FocusAnchor key={c.value} anchorKey={rowKey(c.title)}>
               <RadioCard
@@ -110,5 +103,4 @@ export default function BrowserBlockingSettings() {
 
 const styles = StyleSheet.create({
   radioGroup: { gap: spacing.sm },
-  dim: { opacity: 0.5 },
 });

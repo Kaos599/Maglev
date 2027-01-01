@@ -54,6 +54,11 @@ export const resultsCopy = defineCopy('results', {
     range: msg<{ low: string; high: string }>('{{low}}–{{high}}'),
     rangeSingleUnit: msg<{ low: string; high: string; unit: string }>('{{low}}–{{high}} {{unit}}'),
   },
+  kinds: { all: 'All', file: 'Files', torrent: 'Torrents', video: 'Videos', page: 'With page' },
+  fileType: {
+    file: 'File',
+    book: msg<{ number: string }>('EPUB · Book {{number}}'),
+  },
   preview: {
     link: {
       share: 'Share link',
@@ -67,6 +72,8 @@ export const resultsCopy = defineCopy('results', {
       getting: 'Getting the magnet link…',
       retry: "Couldn't get the magnet link. Try again.",
     },
+    type: 'Type',
+    torrent: 'Torrent',
     people: 'People',
     added: 'Added',
     unknown: 'Unknown',

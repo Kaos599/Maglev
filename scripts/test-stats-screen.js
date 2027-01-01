@@ -379,14 +379,16 @@ async function main() {
     const CP = await import('../constants/copy.ts');
     const dir = fs.readdirSync(path.join(root, 'components/stats'));
     for (const f of ['Overview', 'Cargo', 'Saved', 'Speed', 'Blocker', 'Records']) check(`${f}Section is its own file`, dir.includes(`${f}Section.tsx`));
-    // The words stay plain (no train words for where downloads came from), and the section pills sit on no line.
+    // The words stay plain (no train words for where downloads came from), and the section bar has no full-width divider.
     const copyTxt = fs.readFileSync(path.join(__dirname, '../constants/copy.ts'), 'utf8');
     check('stats words are plain: Where from and Top sites, no cargo or stations', /cargo: 'Where from'/.test(copyTxt) && /title: 'Top sites'/.test(copyTxt) && !/Top stations|main station|your cargo/.test(copyTxt));
-    check('the section pills have no line under them', !/bar: \{[^}]*borderBottom/.test(fs.readFileSync(path.join(__dirname, '../app/stats.tsx'), 'utf8')));
+    check('the section bar has no full-width divider', !/bar: \{[^}]*borderBottom/.test(fs.readFileSync(path.join(__dirname, '../app/stats.tsx'), 'utf8')));
     check('the dropped StatsKit is gone and nothing imports it', !dir.includes('StatsKit.tsx') && !all.includes('StatsKit'));
     const scr2 = read('app/stats.tsx');
     check('the range control has All and the screen opens on Week and Overview', /value: 'all'/.test(scr2) && /kind: 'week'/.test(scr2) && /'overview'/.test(scr2));
-    check('the section bar sticks and every section is one chip', /stickyHeaderIndices=\{\[1\]\}/.test(scr2) && /SECTION_KEYS\.map/.test(scr2));
+    check('sticky sections use underline tabs and leave range controls alone', /stickyHeaderIndices=\{\[1\]\}/.test(scr2) && /SECTION_KEYS\.map/.test(scr2) &&
+      /<SegmentedControl variant="underline" options=\{SECTIONS\} value=\{section\} onChange=\{pickSection\}/.test(scr2) &&
+      /<SegmentedControl options=\{KINDS\} value=\{view.kind\}/.test(scr2));
     check('route params open a section or the Privacy sheet', /params\.section/.test(scr2) && /params\.sheet === 'privacy'/.test(scr2));
     check('Forget history calls the store through forgetHistory', /forgetHistory/.test(read('components/stats/PrivacySheets.tsx')));
     check('sections switch with no slide under Remove animations', /m\.disabled/.test(scr2) && /slide\.value/.test(scr2));

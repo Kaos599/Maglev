@@ -8,7 +8,12 @@
     <string name="maglev_quick_adding">Adding…</string>
     <string name="maglev_quick_size_unknown">Size unknown</string>
     <string name="maglev_quick_download">Download</string>
-    <string name="maglev_quick_download_anyway">Download anyway</string>
+    <string name="maglev_quick_download_anyway">Add anyway</string>
+    <string name="maglev_quick_local_torrent">Local device blocked. Use a trusted IP address or .local name.</string>
+    <string name="maglev_quick_held_full">Maglev is already holding %1$d things. Give it access to all files, then share this again.</string>
+    <string name="maglev_stream_preview_error">Maglev couldn’t play this stream. Go back and try another link.</string>
+    <string name="maglev_quick_access_title">Maglev needs access to all files</string>
+    <string name="maglev_quick_access_body">Allow it, then try again.</string>
     <string name="maglev_quick_open_in_maglev">Open in Maglev</string>
     <string name="maglev_quick_free_up_space">Free up space</string>
     <string name="maglev_quick_find_videos">Find media on this page</string>
@@ -267,6 +272,7 @@
 
     <string name="maglev_notice_brand" translatable="false">Maglev</string>
     <string name="maglev_notice_stop_maglev">Stop Maglev</string>
+    <string name="maglev_notice_needs_access">Maglev needs access to all files</string>
     <string name="maglev_notice_open">Open</string>
     <string name="maglev_notice_pause_all">Pause all</string>
     <string name="maglev_notice_resume_all">Resume all</string>
@@ -436,6 +442,7 @@
         <item quantity="other">%1$d not started</item>
     </plurals>
     <string name="maglev_notice_tile_low_battery">Battery low</string>
+    <string name="maglev_notice_tile_needs_access">Needs access to all files</string>
     <string name="maglev_notice_tile_waiting_for_charger">Waiting for charger</string>
     <string name="maglev_notice_tile_seeding_wifi">Seeding waits for Wi-Fi</string>
 

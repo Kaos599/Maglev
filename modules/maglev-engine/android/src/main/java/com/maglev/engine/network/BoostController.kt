@@ -133,6 +133,34 @@ internal object BoostPolicy {
         }
     }
 
+    /** The last Android policy decision and the cached native fields. */
+    fun diagnostics(state: String, native: Map<String, Any>): Map<String, Any> = buildMap {
+        put("state", state)
+        put("blocker", when (state) {
+            IDLE, WAITING, UNAVAILABLE, BOOSTING, MOBILE_FAILING -> "none"
+            else -> state
+        })
+        putAll(native)
+    }
+
+    /** Keep only allowlisted native fields for export. */
+    fun nativeDiagnostics(stats: Map<String, Any?>): Map<String, Any> = buildMap {
+        put("nativeAvailable", stats["ok"] == true)
+        if (stats["ok"] != true) return@buildMap
+        put("connectionAndByteTotalsSince", "process start")
+        for (key in listOf("handle_set", "wanted", "cap_hit", "bind_failed", "mobile_failing")) {
+            (stats[key] as? Boolean)?.let { put(key, it) }
+        }
+        for (key in listOf(
+            "mobile_bps", "mobile_conns", "bind_errno", "used_bytes", "limit_bytes",
+            "mobile_attempts", "mobile_failures", "mobile_connected", "mobile_received_bytes",
+        )) {
+            (stats[key] as? Number)?.let { put(key, it.toLong()) }
+        }
+        // Outbound reads happen before writes to the mobile socket, which can fail.
+        (stats["mobile_bytes"] as? Number)?.let { put("relay_read_bytes", it.toLong()) }
+    }
+
     /** Decimal units, as the limit chips read: 312 MB, 1 GB, 1.5 GB. */
     fun size(bytes: Long): String {
         if (bytes >= 999_500_000L) {
@@ -267,6 +295,7 @@ class BoostController(
     private var roaming = false
     private var userStopped = false
     private var engineUp = false
+    private var lastNativeDiagnostics = BoostPolicy.nativeDiagnostics(emptyMap())
 
     // What the engine last said.
     private var wanted = false
@@ -380,6 +409,7 @@ class BoostController(
             // The handle goes to 0 while the engine still counts as up, before the request is released.
             if (NativeCore.loaded && appliedHandle != 0L) setHandleLocked(0L)
             engineUp = false
+            lastNativeDiagnostics = BoostPolicy.nativeDiagnostics(emptyMap())
             wanted = false
             wantedFalseSince = 0L
             evaluateLocked()
@@ -492,6 +522,20 @@ class BoostController(
                 "hotTempC" to heat.celsius?.takeIf { state == BoostPolicy.HOT },
             )
         }
+    }
+
+    /** Export the last Android decision and native poll without advancing the native counters. */
+    fun diagnostics(): Map<String, Any> = synchronized(lock) {
+        BoostPolicy.diagnostics(state, lastNativeDiagnostics) + mapOf(
+            "enabled" to prefs.enabled,
+            "engineUp" to engineUp,
+            "wifiOrEthernet" to defaultWifi,
+            "requestActive" to (callback != null),
+            "requestFailed" to requestFailed,
+            "cellularAvailable" to (cellNet != null),
+            "cellularUsable" to cellUsable,
+            "controllerBindFailed" to bindFailed,
+        )
     }
 
     /** The notification's sub-text, or null. */
@@ -755,6 +799,7 @@ class BoostController(
     private fun readStatusLocked() {
         if (!NativeCore.loaded) return
         val res = nativeJson { NativeCore.nativeBoostStatus() }
+        lastNativeDiagnostics = BoostPolicy.nativeDiagnostics(res)
         if (res["ok"] != true) return
         usedBytes = Json.long(res["used_bytes"])
         limitBytes = Json.long(res["limit_bytes"]).takeIf { it > 0L } ?: prefs.limitBytes

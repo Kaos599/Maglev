@@ -60,10 +60,59 @@ internal object PeriodicBackup {
         val revision = state.optLong("revision")
         if (args.has("expectedRevision")) check(args.getLong("expectedRevision") == revision)
         state.put("revision", revision + 1).put("enabled", args.getBoolean("enabled"))
+        // A revoked attempt is not a failure. Keep any warning from an earlier failed attempt.
+        state.remove("attempt")
         if (args.has("folder")) {
             state.put("folder", args.getString("folder")).put("name", args.getString("name"))
                 .put("options", args.getJSONObject("options"))
         }
+    }
+
+    /** Resolve only the current attempt, including one left behind by process death. */
+    internal fun finishAttempt(state: JSONObject, saved: Boolean, revision: Long): Boolean {
+        if (!state.optBoolean("attempt") || state.optLong("revision") != revision) return false
+        state.remove("attempt")
+        state.put("failed", !saved)
+        return true
+    }
+
+    /** A document may be reachable through more than one tree grant. */
+    private fun sameDocument(left: String, right: String): Boolean {
+        val a = Uri.parse(left)
+        val b = Uri.parse(right)
+        return a.authority == b.authority && Docs.getDocumentId(a) == Docs.getDocumentId(b)
+    }
+
+    /** Reject provider aliases both before the first write and during interrupted cleanup. */
+    private fun requireUnprotected(state: JSONObject, id: String, same: (String, String) -> Boolean = ::sameDocument) {
+        for (field in listOf("current", "safeguard")) {
+            if (state.has(field)) check(!same(id, state.getJSONObject(field).getString("id")))
+        }
+    }
+
+    /** Only the locked journal supplies an existing safeguard or a verified legacy identity. */
+    internal fun publish(state: JSONObject, args: JSONObject, same: (String, String) -> Boolean = ::sameDocument) {
+        val copy = args.getJSONObject("copy")
+        val pending = state.getJSONObject("pending")
+        val current = state.optJSONObject("current")
+        val pinned = state.optJSONObject("safeguard")
+        check(!state.has("cleanup"))
+        check(copy.getString("id") == pending.getString("id"))
+        check(copy.getString("fingerprint") == pending.getString("fingerprint"))
+        requireUnprotected(state, copy.getString("id"), same)
+        check(current?.getString("id") == args.optJSONObject("old")?.getString("id"))
+        check(pinned?.getString("id") == args.optJSONObject("safeguard")?.getString("id"))
+        if (pinned == null) {
+            val seed = if (args.getBoolean("seedCurrent")) {
+                checkNotNull(current)
+                check(current.getString("fingerprint") == args.getJSONObject("old").getString("fingerprint"))
+                current
+            } else copy
+            state.put("safeguard", seed)
+        } else if (current != null && !same(current.getString("id"), pinned.getString("id"))) {
+            state.put("cleanup", current)
+        }
+        state.put("current", copy).remove("pending")
     }
 
     @Synchronized
@@ -90,6 +139,11 @@ internal object PeriodicBackup {
             }
             out.toByteArray()
         }
+        fun displayName(document: Uri): String? = runCatching {
+            resolver.query(document, arrayOf(Docs.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull()
         fun childrenOf(tree: Uri): Set<String> {
             val children = Docs.buildChildDocumentsUriUsingTree(tree, Docs.getTreeDocumentId(tree))
             val column = Docs.Document.COLUMN_DOCUMENT_ID
@@ -104,6 +158,7 @@ internal object PeriodicBackup {
         }
         // After deletion a provider can reject the child URI. Check its original tree even if setup changed.
         fun absent() = Docs.getDocumentId(uri) !in childrenOf(uri)
+        if (!running && finishAttempt(state, false, revision)) save()
         when (command) {
             "decrypt" -> return JSONObject.quote(decrypt(args.getString("text")))
             "configure" -> {
@@ -113,16 +168,13 @@ internal object PeriodicBackup {
             "claim" -> {
                 val hour = System.currentTimeMillis() / 3600000L
                 if (!enabled || running || hour <= state.optLong("hour")) return "null"
-                state.put("hour", hour).put("failed", true)
+                state.put("hour", hour).put("attempt", true)
                 save()
                 running = true
             }
             "release" -> {
                 running = false
-                if (args.optBoolean("saved") && enabled && args.optLong("revision") == revision) {
-                    state.put("failed", false)
-                    save()
-                }
+                if (finishAttempt(state, args.optBoolean("saved"), args.optLong("revision"))) save()
             }
             "load" -> Unit
             "create" -> {
@@ -130,21 +182,24 @@ internal object PeriodicBackup {
                 val tree = Uri.parse(state.getString("folder"))
                 val parent = Docs.buildDocumentUriUsingTree(tree, Docs.getTreeDocumentId(tree))
                 val existing = childrenOf(tree)
-                val file = checkNotNull(Docs.createDocument(resolver, parent, "application/octet-stream",
-                    "Maglev-${java.util.UUID.randomUUID()}.maglev"))
+                val kind = if (ref("current") == null && ref("safeguard") == null) "Safeguard" else "Hourly"
+                val fileName = "Maglev-$kind-${java.util.UUID.randomUUID()}.maglev"
+                val file = checkNotNull(Docs.createDocument(resolver, parent, "application/octet-stream", fileName))
                 check(file.authority == tree.authority && Docs.getTreeDocumentId(file) == Docs.getTreeDocumentId(tree))
                 check(Docs.getDocumentId(file) !in existing)
-                val old = ref("current")?.let { Uri.parse(it) }
-                check(old == null || old.authority != file.authority || Docs.getDocumentId(old) != Docs.getDocumentId(file))
+                requireUnprotected(state, file.toString())
                 check(checkNotNull(resolver.openInputStream(file)).use { it.read() == -1 })
-                state.put("pending", JSONObject().put("id", file.toString()).put("fingerprint", digest(byteArrayOf())))
+                state.put("pending", JSONObject().put("id", file.toString()).put("fingerprint", digest(byteArrayOf()))
+                    .put("fileName", displayName(file) ?: fileName).put("folderName", state.optString("name")))
                 save()
                 return state.getJSONObject("pending").toString()
             }
             "pending" -> return (active() && ref("pending") == id).toString()
             "write" -> {
-                check(active() && ref("pending") == id && read().isEmpty())
-                val sealed = state.optBoolean("keyUsed") || ref("current") != null || state.has("retained")
+                check(active() && ref("pending") == id)
+                requireUnprotected(state, id)
+                check(read().isEmpty())
+                val sealed = state.optBoolean("keyUsed") || ref("current") != null || state.has("safeguard") || state.has("retained")
                 val bytes = encrypt(args.getString("serialized"), sealed)
                 state.put("keyUsed", true)
                 state.getJSONObject("pending").put("fingerprint", digest(bytes))
@@ -161,15 +216,32 @@ internal object PeriodicBackup {
                 }.getOrDefault("null")
             }
             "commit" -> {
-                val copy = args.getJSONObject("copy")
-                check(active() && ref("pending") == copy.getString("id") && ref("current") == args.optJSONObject("old")?.getString("id"))
-                check(copy.getString("fingerprint") == state.getJSONObject("pending").getString("fingerprint"))
-                state.put("cleanup", state.optJSONObject("current")).put("current", copy).remove("pending")
+                check(active())
+                publish(state, args)
+                val pin = state.getJSONObject("safeguard")
+                if (!pin.has("fileName")) {
+                    // Legacy files kept their original provider names, even after a folder change.
+                    val original = Uri.parse(pin.getString("id"))
+                    pin.put("fileName", displayName(original))
+                    pin.put("folderName", displayName(Docs.buildDocumentUriUsingTree(original, Docs.getTreeDocumentId(original))))
+                }
+                save()
+                return "true"
+            }
+            "retainLegacy" -> {
+                check(active() && !state.has("safeguard") && !state.has("pending") && ref("cleanup") == id)
+                val checked = args.getJSONObject("current")
+                check(ref("current") == checked.getString("id"))
+                check(state.getJSONObject("current").getString("fingerprint") == checked.getString("fingerprint"))
+                requireUnprotected(state, id)
+                // Cancel a legacy deletion. Neither file may be removed on this migration.
+                state.put("retained", state.optLong("retained") + 1).remove("cleanup")
                 save()
                 return "true"
             }
             "retainPartial" -> {
                 check(active() && ref("pending") == id && ref("cleanup") == null && id != ref("current"))
+                requireUnprotected(state, id)
                 if (absent() || digest(read()) == state.getJSONObject("pending").getString("fingerprint")) return "false"
                 // A provider may have reused the identity. Never delete a file with different bytes.
                 state.put("retained", state.optLong("retained") + 1).remove("pending")
@@ -180,6 +252,7 @@ internal object PeriodicBackup {
             "remove", "clear" -> {
                 val field = if (ref("pending") == id) "pending" else "cleanup"
                 check(active() && ref(field) == id && id != ref("current"))
+                requireUnprotected(state, id)
                 if (command == "remove" && !absent()) {
                     val fingerprint = state.getJSONObject(field).getString("fingerprint")
                     check(digest(read()) == fingerprint)
@@ -195,6 +268,7 @@ internal object PeriodicBackup {
             else -> error("Unknown backup command")
         }
         // Only this process knows whether a claim is live. Never persist it across a crash.
+        state.remove("attempt")
         return state.put("running", running).toString()
     }
 }

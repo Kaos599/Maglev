@@ -12,7 +12,7 @@ import { GROUP_COLORS, GROUP_NAME_MAX, type GroupMeta, type Tab, type TabGroup }
 import { notePressed, overlayOpened, returnFocusTo } from '../../utils/lastPressed';
 import { NEVER_DP, useReduceMotion } from '../motion';
 import { PixelIcon } from '../PixelIcon';
-import { IconButton, ListRow, PressableScale, Sheet, TextField } from '../ui';
+import { Button, ButtonPair, IconButton, ListRow, PressableScale, Sheet, TextField } from '../ui';
 import { afterSheetCloses } from './FloatingSheet';
 import { GroupDot, colourName, groupTitle } from './groupParts';
 import { TabPreviewCard, previewTitle, tabGrid } from './TabPreviewCard';
@@ -432,11 +432,12 @@ export function GroupMenu({ visible, returnFocusRef, group, tabs, library, recen
   return (
     <Sheet visible={visible} returnFocusRef={returnFocusRef} onClose={onClose}
       title={confirmed ? G.confirmDelete(groupTitle(group, tabs.length)) : G.menuLabel}
-      subtitle={confirmed ? G.deleteDetail : undefined}>
-      {confirmed ? <>
-        <ListRow title={browserTabs.switcher.cancel} onPress={onClose} />
-        <ListRow icon="trash" title={G.deleteGroup} destructive onPress={menuRow(onDelete)} />
-      </> : <>
+      subtitle={confirmed ? G.deleteDetail : undefined}
+      footer={confirmed ? <ButtonPair>
+        <Button icon="trash" label={G.deleteGroup} variant="dangerFilled" guardKey={target} fullWidth onPress={() => { haptic('warn'); onClose(); onDelete(); }} />
+        <Button label={browserTabs.switcher.cancel} variant="secondary" fullWidth onPress={onClose} />
+      </ButtonPair> : undefined}>
+      {!confirmed ? <>
       {library && onOpen && <ListRow icon="browser" title={recent ? G.reopen : G.open} onPress={menuRow(onOpen)} />}
       {!library && <>
       {onSelectTabs && <ListRow icon="select" title={browserTabs.switcher.selectTabs} onPress={menuRow(onSelectTabs)} />}
@@ -445,8 +446,8 @@ export function GroupMenu({ visible, returnFocusRef, group, tabs, library, recen
       <ListRow icon="grid" title={G.ungroup} onPress={menuRow(onUngroup)} />
       <ListRow icon="close" title={G.closeGroup} destructive onPress={menuRow(onCloseGroup)} />
       </>}
-      <ListRow icon="trash" title={G.deleteGroup} destructive onPress={() => setDeleting(target)} />
-      </>}
+      <ListRow icon="trash" title={G.deleteGroup} destructive onPress={() => { haptic('warn'); setDeleting(target); }} />
+      </> : null}
     </Sheet>
   );
 }

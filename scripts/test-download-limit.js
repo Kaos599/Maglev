@@ -25,13 +25,13 @@ check('download mode says link, torrent copy kept', transfersCopy.detail.speedLi
 // The per-transfer limit is the Settings slider (same stops, No limit at the right end), not a row of preset chips.
 check('limit is the shared SliderSetting, no chips', /<SliderSetting/.test(sheet) && !/ChipGroup/.test(sheet) && /SPEED_STOPS/.test(sheet));
 check('Custom opens the exact-value field', transfersCopy.actions.custom === 'Custom' &&
-  /customLabel=\{transfersCopy\.actions\.custom\}\s+onCustom=\{\(\) => setCustom\('down'\)\}/.test(sheet) &&
-  /<InputSheet\s+visible=\{visible && custom !== null\}/.test(sheet) && /onSubmit=\{\(raw\) => \{\s*const mb = parseMb\(raw\);/.test(sheet));
+  /customLabel=\{transfersCopy\.actions\.custom\}\s+onCustom=\{\(\) => moveTo\('down'\)\}/.test(sheet) && /afterSheetCloses\(\(\) =>/.test(sheet) &&
+  /<InputSheet\s+visible=\{visible && !moving && custom !== null\}/.test(sheet) && /onSubmit=\{\(raw\) => \{\s*if \(handoff\.current\) return;\s*const mb = parseMb\(raw\);/.test(sheet));
 check('SliderSetting Custom can be handled by its owner', /onCustom \? onCustom\(\) : setOpen\(true\)/.test(read('components/settings/SliderSetting.tsx')));
 
 const settingSlider = read('components/settings/SliderSetting.tsx');
 check('large text can move the speed value and Custom below the label',
-  /head: \{[^}]*flexWrap: 'wrap'/.test(settingSlider) && /valueRow: \{[^}]*flexWrap: 'wrap'/.test(settingSlider));
+  /head: \{[^}]*flexWrap: 'wrap'/.test(settingSlider) && /valueButton: \{[^}]*maxWidth: '100%'[^}]*flexShrink: 0/.test(settingSlider));
 
 const ds = read('app/download/[id].tsx');
 check('download page imports SpeedLimitSheet', /SpeedLimitSheet/.test(ds));

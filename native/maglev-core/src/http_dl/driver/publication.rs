@@ -120,7 +120,12 @@ impl OwnPart {
 pub(super) fn whose(r: &super::DlRecord, path: &Path) -> Whose {
     let answer = look(r, path);
     // Asked last. With the card pulled out meanwhile, every look above finds nothing.
-    if super::card_is_out(Path::new(&r.folder)) { Whose::CannotTell(super::Event::StorageGone) } else { answer }
+    super::folder_closed(Path::new(&r.folder)).map_or(answer, Whose::CannotTell)
+}
+
+/// Inspection identified an existing partial, but the writer has not opened it yet.
+pub(super) fn pending_adoption(r: &super::DlRecord) -> bool {
+    r.adopted && r.stream.is_none() && r.part_identity.is_some() && !r.part_created && !r.part_migrated
 }
 
 fn look(r: &super::DlRecord, path: &Path) -> Whose {
@@ -129,6 +134,7 @@ fn look(r: &super::DlRecord, path: &Path) -> Whose {
     let file = match read_regular(path) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Whose::Nobody,
+        Err(e) if e.kind() == ErrorKind::PermissionDenied && refused_own(r, path) => return Whose::CannotTell(super::Event::AccessOff),
         // A folder, a link, or another app's file that Maglev may not read, in a folder that can be read.
         Err(e) if e.kind() == ErrorKind::InvalidData || e.raw_os_error() == Some(libc::ELOOP)
             || (e.kind() == ErrorKind::PermissionDenied && std::fs::read_dir(folder).is_ok()) => return Whose::NotOwn,
@@ -148,6 +154,17 @@ fn look(r: &super::DlRecord, path: &Path) -> Whose {
     // A drive can be renumbered on its own, so only the file's own number counts.
     let same = r.part_identity.is_some_and(|saved| saved.1 == id.1);
     let record = record.filter(|sc| checkpoint_matches(r, &file, sc, true));
+    // An identity observed during the probe grants no ownership by itself. Keep the
+    // original file untouched if the proof or the layout changed before the first write.
+    if pending_adoption(r) {
+        let Some(sc) = &record else { return Whose::NotOwn };
+        if !same || path != super::part_path(folder, &r.name) || sc.tail.is_none()
+            || sc.total != r.size || r.held == 0 || sc.resume_offset() != r.held
+            || !super::same_target(r, super::target_key(&sc.url))
+        {
+            return Whose::NotOwn;
+        }
+    }
     let held = record.as_ref().map_or(0, |sc| sc.held());
     let full = r.size == Some(len);
     let unnumbered = r.part_identity.is_none();
@@ -177,6 +194,21 @@ fn look(r: &super::DlRecord, path: &Path) -> Whose {
     // Only a finished part is ever moved to the other two places.
     let whole = path != super::part_path(folder, &r.name) || (full && held == len);
     Whose::Own(OwnPart { path: path.to_path_buf(), id, held, whole, older, side: record.map(|_| side) })
+}
+
+/// Whether `path` is this download's own file by its number, which can be read of a file that Android won't open while the
+/// access is off.
+#[cfg(not(unix))]
+fn refused_own(_: &super::DlRecord, _: &Path) -> bool {
+    false
+}
+
+/// See above.
+#[cfg(unix)]
+fn refused_own(r: &super::DlRecord, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    crate::folder_access::file_refused(path)
+        && r.part_identity.is_some_and(|saved| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.ino() == saved.1))
 }
 
 /// How many seconds after its saved record a part of a version up to 1.7 can last have been written. That version saved the
@@ -700,6 +732,8 @@ impl super::Downloads {
     /// Persist the descriptor identity before any caller can size or write it.
     pub(super) fn open_download_part(&self, id: &str, path: &Path, fresh: bool) -> Result<File, super::Event> {
         let row = self.update(id, |r, _| r.clone()).ok_or(super::Event::ValidatorChanged)?;
+        // If the part vanished after the claim, only its suffix has space reserved.
+        if fresh && pending_adoption(&row) { return Err(super::Event::ValidatorChanged); }
         let expected = row.part_identity;
         let map_error = |e: io::Error| {
             if matches!(e.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound | ErrorKind::InvalidData) {

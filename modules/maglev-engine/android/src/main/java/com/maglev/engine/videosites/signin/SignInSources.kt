@@ -22,6 +22,7 @@ object SignInSources {
     data class Snapshot(
         val site: String,
         val listed: Boolean,
+        val playlistFirst: Boolean,
         val declined: Boolean,
         val known: Boolean,
         val status: String,
@@ -38,6 +39,7 @@ object SignInSources {
         fun toMap(): Map<String, Any?> = mapOf(
             "site" to site,
             "listed" to listed,
+            "playlistFirst" to playlistFirst,
             "declined" to declined,
             "known" to known,
             "status" to status,
@@ -53,10 +55,10 @@ object SignInSources {
      * passes on the jar and the stale flag is clear; for a site with a login cookie (Instagram's `sessionid`), the jar has
      * it and the site's stale flag is clear (a refused read sets it; a sign-in that changes the cookie clears it); for any other site, the "signed in here" record is set and the jar still has cookies for it. Cookies from visiting a site never count.
      */
-    private fun browserKnown(c: Context, site: String, jar: List<Cookie>): Boolean =
-        if (site == SignInSites.YOUTUBE) SignInCookies.hasYoutubeAuth(jar) && !SignInStore.ytStale(c)
-        else if (SignInSites.loginCookieName(site) != null) SignInCookies.hasLoginCookie(jar, site) && !SignInStore.loginStale(c, site)
-        else SignInStore.hasHere(c, site) && jar.isNotEmpty()
+    private fun browserKnown(c: Context, site: String, jar: List<Cookie>, flags: SignInStore.SiteFlags? = null): Boolean =
+        if (site == SignInSites.YOUTUBE) SignInCookies.hasYoutubeAuth(jar) && !(flags?.stale ?: SignInStore.ytStale(c))
+        else if (SignInSites.loginCookieName(site) != null) SignInCookies.hasLoginCookie(jar, site) && !(flags?.stale ?: SignInStore.loginStale(c, site))
+        else (flags?.here ?: SignInStore.hasHere(c, site)) && jar.isNotEmpty()
 
     private fun jarOrEmpty(site: String, available: Boolean): List<Cookie> =
         if (!available) emptyList() else try { SignInCookies.jar(site) } catch (_: Throwable) { emptyList() }
@@ -101,8 +103,8 @@ object SignInSources {
         val covers = info?.sites?.contains(site) == true
         val unreadable = covers && info?.unreadable == true
         val fileOk = covers && !unreadable
-        val stale = if (yt) SignInStore.ytStale(c) else SignInStore.loginStale(c, site)
-        val browserOk = !dirty && browserKnown(c, site, jar)
+        val flags = SignInStore.siteFlags(c, site)
+        val browserOk = !dirty && browserKnown(c, site, jar, flags)
         val status = when {
             dirty -> if (fileOk) Status.FILE else Status.PRIVATE
             browserOk -> if (yt) Status.SIGNED_IN else Status.SIGNED_IN_HERE
@@ -111,18 +113,19 @@ object SignInSources {
         }
         return Snapshot(
             site = site,
-            listed = SignInStore.isListed(c, site),
-            declined = SignInStore.isDeclined(c, site),
+            listed = flags.listed,
+            playlistFirst = flags.playlistFirst,
+            declined = flags.declined,
             known = status == Status.SIGNED_IN || status == Status.SIGNED_IN_HERE || status == Status.FILE,
             status = status,
             browserAvailable = available,
             browserFound = jar.isNotEmpty(),
             browserSignedIn = SignInCookies.signedInDirect(jar, site)?.let { available && it },
-            browserHere = SignInStore.hasHere(c, site) && jar.isNotEmpty(),
+            browserHere = flags.here && jar.isNotEmpty(),
             fileCovers = covers,
             fileUnreadable = unreadable,
             privateActive = dirty,
-            stale = stale,
+            stale = flags.stale,
         )
     }
 

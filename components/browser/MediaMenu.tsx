@@ -38,6 +38,7 @@ export function MediaMenu({ hit, onClose, onSave, onStream, onOpenNewTab, onCopy
     switch (item.id) {
       case 'save-image':
       case 'download-video':
+      case 'download-audio':
       case 'save-poster':
         if (url) onSave(h, url);
         break;
@@ -71,7 +72,7 @@ export function MediaMenu({ hit, onClose, onSave, onStream, onOpenNewTab, onCopy
 
   const items = menu.items.filter((i) => (i.id !== 'link-options' || onLinkOptions) && (i.id !== 'download-page-video' || onDownloadPage));
   return (
-    <FloatingSheet visible={hit != null} onClose={onClose} title={middleTruncate(h.url ?? h.poster ?? (h.alt || (h.kind === 'video' ? browserCopy.mediaMenuTitle.video : browserCopy.mediaMenuTitle.image)))}>
+    <FloatingSheet visible={hit != null} onClose={onClose} title={middleTruncate(h.url ?? h.poster ?? (h.alt || (h.kind === 'video' ? browserCopy.mediaMenuTitle.video : h.kind === 'audio' ? browserCopy.mediaMenuTitle.audio : browserCopy.mediaMenuTitle.image)))}>
       {menu.note ? <NoteRow text={menu.note} /> : null}
       {items.map((item) => (
         <ListRow

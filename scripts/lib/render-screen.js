@@ -185,7 +185,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
       StyleSheet: { create: (s) => { if (realUi) sheetsBuilt.push(/app:\/\/([^)\s]+)/.exec(new Error().stack)?.[1]); return s; }, flatten: (s) => (realUi && Array.isArray(s) ? Object.assign({}, ...s.flat(9).filter(Boolean)) : s), hairlineWidth: 1, absoluteFill: {}, absoluteFillObject: {} },
       AppState: { get currentState() { return appState.currentState; }, addEventListener: (_e, fn) => { appState.listeners.add(fn); return { remove: () => appState.listeners.delete(fn) }; } },
       AccessibilityInfo: { getRecommendedTimeoutMillis: async (ms) => ms, isScreenReaderEnabled: async () => { asked.push('isScreenReaderEnabled'); return false; }, isReduceMotionEnabled: async () => { asked.push('isReduceMotionEnabled'); return false; }, addEventListener: (event) => { asked.push(event); return subscription(); }, announceForAccessibility: (text) => asides.push(['said', text]), setAccessibilityFocus: (handle) => asides.push(['focus', handle]) },
-      BackHandler: { addEventListener: subscription }, Keyboard: { addListener: subscription, dismiss: noop }, Linking: { addEventListener: subscription, getInitialURL: async () => null },
+      BackHandler: { addEventListener: subscription }, Keyboard: { addListener: subscription, dismiss: noop, isVisible: () => false }, Linking: { addEventListener: subscription, getInitialURL: async () => null },
       Dimensions: { get: () => ({ width: 400, height: 800, scale: 2, fontScale }), addEventListener: subscription },
       useWindowDimensions: () => ({ width: 400, height: 800, scale: 2, fontScale }), PixelRatio: { getFontScale: () => fontScale, get: () => 2, roundToNearestPixel: (n) => n },
       findNodeHandle: (node) => node?.nativeHandle, NativeModules: {}, InteractionManager: { runAfterInteractions: (fn) => { fn?.(); return { cancel: noop }; } },
@@ -252,10 +252,10 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
   const fake = {
     engineStatus: { kind: 'ready' }, defaultStoragePath: '/storage/emulated/0/Download/Maglev', restartRequired: false, configWarning: null, isNativeMode: () => true,
     start: async () => ({ kind: 'ready' }), getPermissionStatus: async () => null, getStorageStatus: async () => null,
-    listTorrents: async () => ({ ok: true, torrents: rows.torrents, downloads: rows.downloads, debridJobs: [] }),
+    listTorrents: async () => ({ ok: true, torrents: rows.torrents, downloads: rows.downloads, debridJobs: rows.debridJobs }),
     ...engine,
   };
-  const rows = { torrents: [], downloads: [] };
+  const rows = { torrents: [], downloads: [], debridJobs: [] };
   const calls = [];
   const maglevEngine = new Proxy(fake, {
     get(t, k) {
@@ -329,7 +329,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
     async tick(next) {
       Object.assign(rows, next);
       await act(async () => {
-        heard.onTelemetry?.forEach((fn) => fn({ torrents: rows.torrents, downloads: rows.downloads, debridJobs: [] }));
+        heard.onTelemetry?.forEach((fn) => fn({ torrents: rows.torrents, downloads: rows.downloads, debridJobs: rows.debridJobs }));
       });
     },
     /** The router brings the screen to the front, or puts another one over it. */

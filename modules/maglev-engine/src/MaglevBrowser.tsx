@@ -23,6 +23,11 @@ export type FoundItem = {
   mime: string | null;
   ext: string | null;
   name: string;
+  /** The page suggested this filename on a download link. */
+  declaredName?: boolean;
+  /** This page explicitly marks the full request address as a download. */
+  explicitDownload?: boolean;
+  installer?: boolean;
   size: number | null;
   width: number | null;
   height: number | null;
@@ -59,7 +64,7 @@ export type FoundItem = {
 
 export type BrowserClearOptions = { cookies: boolean; cache: boolean };
 
-export type BrowserRefusalReason = 'popup' | 'scheme' | 'ssl' | 'permission' | 'local' | 'notFound' | 'redirectNotFound';
+export type BrowserRefusalReason = 'popup' | 'scheme' | 'ssl' | 'permission' | 'local' | 'notFound' | 'redirectNotFound' | 'privateCleanup';
 
 export type BrowserPageEvent = {
   /** Changes even on a same-address reload. Older native views omit it. */

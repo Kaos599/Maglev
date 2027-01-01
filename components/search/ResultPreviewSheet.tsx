@@ -15,6 +15,7 @@ import { sharingHint, sharingWords } from './sharing';
 
 export interface ResultPreview {
   name: string;
+  fileType: string | null;
   sizeBytes?: number;
   seeders?: number;
   leechers?: number;
@@ -123,11 +124,12 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
   if (result) kept.current = { result, linkKind };
   const { result: shown, linkKind: shownKind } = kept.current;
   const wording = shownKind === 'file' ? resultsCopy.preview.link : resultsCopy.preview.magnet;
-  const hint = shown ? sharingHint(shown.seeders) : null;
+  const hint = shown && !shown.fileType ? sharingHint(shown.seeders) : null;
   const lines: [string, string][] = shown
     ? [
+        [resultsCopy.preview.type, shown.fileType ?? resultsCopy.preview.torrent],
         [discoveryCopy.search.size, shown.sizeBytes ? formatBytes(shown.sizeBytes) : resultsCopy.preview.unknown],
-        [resultsCopy.preview.people, sharingWords(shown.seeders, shown.leechers)],
+        ...(!shown.fileType ? [[resultsCopy.preview.people, sharingWords(shown.seeders, shown.leechers)] as [string, string]] : []),
         [discoveryCopy.search.source, shown.via],
         [resultsCopy.preview.added, shown.age ? resultsCopy.preview.addedAgo({ age: shown.age }) : resultsCopy.preview.unknown],
       ]
@@ -161,8 +163,8 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
             ) : null}
           </View>
         ) : null}
-        {busy && slow ? <Text style={styles.note}>{wording.getting}</Text> : failure && (!shownKind || failure === 'unavailable') ? <Text style={styles.fail}>{discoveryCopy.search.noPublicLink}</Text>
-          : failure === 'retry' ? <Text style={styles.fail}>{wording.retry}</Text> : null}
+        {busy && slow ? <Text style={styles.note}>{wording.getting}</Text> : failure && (!shownKind || failure === 'unavailable') ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.fail}>{discoveryCopy.search.noPublicLink}</Text>
+          : failure === 'retry' ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.fail}>{wording.retry}</Text> : null}
         <ButtonPair>
           <Button label={shown?.added ? discoveryCopy.search.alreadyAdded : discoveryCopy.search.add} icon="download" fullWidth disabled={shown?.added} onPress={onAdd} />
           <Button label={discoveryCopy.search.close} variant="secondary" fullWidth onPress={onClose} />

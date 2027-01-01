@@ -96,6 +96,17 @@ async function englishChecks() {
   check('bitrate retains the English fallback and precision', streamBitrate(0) === 'Bitrate unknown' && streamBitrate(50) === '<1 kbps' && streamBitrate(512000) === '0.5 Mbps');
   check('percent has one decimal', formatProgressPercent(0.42) === '42.0%');
   check('compact ETA retains all English shapes', formatEta(-1) === '—' && formatEta(1.5) === '1.5s' && formatEta(303) === '5m 3s' && formatEta(3630) === '1h 0m');
+
+  // "Saved to" names the folder the person picked, also while the file still sits in Maglev's own folder.
+  const { savedToFolder } = await import('../utils/savedTo.ts');
+  const staging = '/storage/emulated/0/Android/data/com.maglev/files/Download/Staging';
+  check('Saved to: a folder written directly shows itself', savedToFolder('/storage/emulated/0/Torrents', undefined) === '/storage/emulated/0/Torrents');
+  check('Saved to: a staged download shows where it is copied', savedToFolder(staging, '/storage/emulated/0/Torrents') === '/storage/emulated/0/Torrents');
+  check('Saved to: a cloud folder never shows the staging folder', savedToFolder(staging, null) === 'The folder you picked');
+  for (const screen of ['app/download/[id].tsx', 'app/torrent/[id].tsx']) {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', screen), 'utf8');
+    check(`${screen}: Saved to goes through savedToFolder`, /label=\{transfersCopy\.(?:downloadPage|torrentPage)\.savedTo\}\s+value=\{friendlyPath\(savedToFolder\(/.test(src));
+  }
 }
 
 async function main() {

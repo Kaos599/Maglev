@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 42 Settings screens and 272 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 42 Settings screens and 279 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 272 options across 42 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 279 options across 42 screens.
 
 ## About
 
@@ -31,8 +31,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Resume after restart | When downloads finish | Continues downloads after the phone restarts or Maglev updates. Default: On. |
 | Start shared links right away | Adding downloads | Starts shared magnets, torrent files and file links at once with all their files, with no card. Default: Off. A torrent file from a file manager still asks which files, and web pages still show the card. |
 | Ask about copied links | Adding downloads | Asks whether to download a link on your clipboard when you open Maglev. Default: On. Android shows a notice when Maglev reads the clipboard. |
-| Default trackers | Adding downloads | Choose the trackers Maglev adds to new public torrents. Private, duplicate and restored torrents keep their own trackers. |
-| Parts per download | Link downloads | Sets how many parts to split a link download into. Default: 8. Choose up to 256 parts. Maglev requests up to 32 at once, plus up to four with Boost. Auto (experimental) adjusts up to 16 connections, or eight with Boost. Servers without range support use one. |
+| Default trackers | Torrents | Choose the trackers Maglev adds to new public torrents. Private, duplicate and restored torrents keep their own trackers. |
+| Parts per download | Link downloads | Sets how many parts to split a link download into. Default: Auto. Auto adjusts the number of connections. Choose up to 32 parts manually. Existing installs keep their choice up to 32, or eight if no choice was saved. Servers without range support use one. |
 | Video stream parts at once | Link downloads | Sets how many pieces of a video stream are fetched at once. Default: 6. More can be faster on a fast connection and uses more memory. |
 | Retry failed downloads | Link downloads | Sets the wait before a failed link download tries again by itself, from 1 to 1440 minutes, or Off. Default: 5 min. Only downloads that failed on a bad connection or a busy server try again. |
 | Retry with no limit | Link downloads | Keeps retrying a failed download at the same wait instead of stopping after three tries. Default: Off. Only shown when Retry failed downloads is not Off. |
@@ -193,6 +193,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Address bar position | Toolbar | Put the address bar at the top or bottom. Editing an address and finding text use the top of the screen. Default: Top. |
+| Toolbar shortcut | Toolbar | Pin Back, Forward, Home, New tab or Found beside the address. Pinning Found hides its floating button. Default: New tab. |
 | DuckDuckGo | Search engine | The default engine: searches with DuckDuckGo when you type words instead of an address. |
 | Add search engine | Search engine | Adds your own search engine, up to eight, with %s where the search words go. Use it for an engine such as SearXNG or Kagi that isn't in the list. |
 | Google | Search engine | Searches with Google when you type words instead of an address. |
@@ -354,9 +356,13 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Results per source | How search behaves | The most results taken from each source in one search. Default: 50. |
 | Trusted uploaders only | How search behaves | Hides Pirate Bay uploads from ordinary members. Default: On. |
 | Hide dead torrents | How search behaves | Leaves out results no one is sharing. Default: On. |
-| Show sources for | Show sources for | Filters the On and Off lists to the sources for one kind of content, such as Movies or TV. Default: All. |
+| Show sources for | Show sources for | Tap the filter beside Find a source to narrow On, Off and Risky by category. Sources awaiting a quick check stay visible. Default: All. |
 | Result name lines | Results | How many lines a long result name can use in Search; Full name shows all of it. Default: 2 lines. |
-| Connect Jackett or Prowlarr | Your own indexer | Adds a Jackett or Prowlarr server you already run as a Torznab source, so you can search the trackers it supports, private ones included. |
+| Manage sources | General | Opens Web sources, Connect Jackett or Prowlarr, Source lists and Search options. |
+| Source lists | General | Group sources for a search. Choose a list in Sort and filter. Only sources that are on can answer. |
+| Web sources | General | Add a public directory, file search or website shortcut. Import JSON lets you review a local list before saving it. Each new source starts off. |
+| Search options | General | Show or hide settings for adult sources, warnings, search and result names. |
+| Connect Jackett or Prowlarr | Manage sources | Adds a Jackett or Prowlarr server you already run as a Torznab source, so you can search the trackers it supports, private ones included. |
 
 ## Settings
 
@@ -368,6 +374,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Sign in first for playlists | General | Off by default. Tap a saved site to use your account for playlists and their videos, even when public. Turn it off to sign in only when needed. |
 | Add a site | General | Adds a site whose sign-in Maglev can use for downloads; enter an address like youtube.com. |
 | Use a cookies file | General | Expands the cookies-file import: export cookies.txt on a computer, send it to your phone and import it here for sites that will not sign in in Maglev's browser. The file is kept encrypted on this phone and never backed up. |
 

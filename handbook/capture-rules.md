@@ -7,7 +7,7 @@ printf '%s\n' '["/video.m3u8","./video.m3u8","/preview?label=paper.pdf","/paper.
   npm run --silent capture:rules -- --stdin
 ```
 
-In this example, the playlist takes slot 1. The second row resolves to the same link and gets no slot. The third only names a PDF in the query. The fourth is a PDF and takes slot 2.
+In this example, the playlist takes slot 1. The second row resolves to the same link and gets no slot. The third only names a PDF in the query. The fourth is a PDF and takes slot 2. A link to `/paper%2epdf` also matches because the last path segment is decoded once for recognition.
 
 The command runs the main-frame JavaScript from `PageScan.kt` against a local document of plain anchors. It never visits a site. Use made-up examples without private links or personal data. The input limit is 4,096 strings and 256 KiB. Invalid input exits with code 2.
 

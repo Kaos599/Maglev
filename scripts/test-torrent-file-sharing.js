@@ -123,7 +123,8 @@ async function verifyAccessibleRow({ width, height, fontScale, inline }) {
     const edgeBorders = (style) => Object.keys(style ?? {}).filter((key) => /^border.*(?:Color|Width)$/.test(key));
     const dockSurface = app.find('View', (props) => props.children?.props?.testID === 'selected-files-dock');
     assert.equal(dockSurface.style[0].backgroundColor, colors.surface);
-    assert.deepEqual(edgeBorders(dockSurface.style[0]), []);
+    assert.deepEqual(edgeBorders(dockSurface.style[0]), ['borderWidth', 'borderColor']);
+    assert.equal(dockSurface.style[0].borderColor, colors.border);
     assert.deepEqual(edgeBorders(toolbar().style), []);
     assert.equal(dock().contentContainerStyle.paddingTop, 4);
     assert.equal(dock().contentContainerStyle.gap, 4);

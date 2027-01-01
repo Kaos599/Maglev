@@ -310,7 +310,9 @@ impl Downloads {
             }
             // What is on disk is the truth for how much we hold.
             if !rec.keep_pending && rec.state != State::Finished {
-                let checkpoint = if rec.keep_started {
+                let checkpoint = if rec.stream.is_some() {
+                    files::stream_checkpoint(&rec)
+                } else if rec.keep_started {
                     Self::restore_keep_checkpoint(&mut rec)
                 } else {
                     Sidecar::load(&sidecar_path(Path::new(&rec.folder), &rec.name))
@@ -480,6 +482,10 @@ impl Downloads {
 
     /// When acknowledging an add, the receipt is captured from the exact record written by this save.
     pub(super) fn save_record(&self, added: Option<(&str, &str)>) -> (bool, Option<String>) {
+        crate::persistence::on_disk(|| self.save_record_ordered(added))
+    }
+
+    fn save_record_ordered(&self, added: Option<(&str, &str)>) -> (bool, Option<String>) {
         // One save at a time, snapshot and write together: two saves racing would let an older list land after a newer
         // one, and a removed download would come back after a restart.
         let _one_at_a_time = SAVE_LOCK.lock();

@@ -93,6 +93,8 @@ object TorrentFetcher {
             val f = File(dir, "${url.hashCode().toUInt()}-${System.currentTimeMillis()}.torrent")
             f.writeBytes(bytes)
             return f.absolutePath to null
+        } catch (e: OwnNetwork.LocalAddress) {
+            return null to Json.failure("LAN_ADDRESS", "Local device blocked. Use a trusted IP address or .local name.")
         } catch (e: OwnNetwork.Refused) {
             // Not a network error: a feed match is kept for retry after one, and this link would be refused every time.
             return null to Json.failure("INVALID_SOURCE", "That link sent Maglev to a device on your own network or to this phone, so it was not followed.")

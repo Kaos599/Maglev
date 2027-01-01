@@ -49,7 +49,7 @@ const VIDEO_CODEC = /(^|,)\s*(avc[1-4]|hvc1|hev1|vp0?[89]|av01|dv[ah][1e]|mp4v|t
 
 /** True for a variant that has no picture: no height and CODECS that name no video codec. */
 export function isAudioOnly(v: StreamVariant): boolean {
-  return !hasHeight(v) && !!v.codecs?.trim() && !VIDEO_CODEC.test(v.codecs);
+  return !hasHeight(v) && typeof v.codecs === 'string' && !!v.codecs.trim() && !VIDEO_CODEC.test(v.codecs);
 }
 
 /** "1080p", "Audio only", or Low / Medium / High quality by bandwidth when the stream gives no height. */
@@ -81,7 +81,10 @@ export function audioLabel(t: StreamAudioTrack, index: number): string {
 
 /** Keep probe order and original IDs. An empty HLS group shares no tracks. */
 export function audioTracksFor(v: StreamVariant | null | undefined, tracks: readonly StreamAudioTrack[]): readonly StreamAudioTrack[] {
-  if (!v?.audioTrackIds) return tracks;
+  // A visible switch to a muxed picture must clear the previous language, even if the
+  // manifest names the same audio group. A stale pick at submission is still rejected.
+  if (!v || v.audio !== 'separate') return [];
+  if (!v.audioTrackIds) return tracks;
   const ids = new Set(v.audioTrackIds);
   return tracks.filter((t) => ids.has(t.id));
 }

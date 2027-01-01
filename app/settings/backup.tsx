@@ -1,3 +1,4 @@
+import { haptic } from '../../constants/haptics';
 import { periodic, syncPeriodic, type Schedule } from '../../utils/backup/periodic';
 import { settingsACopy } from '../../constants/settingsACopy';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
@@ -222,7 +223,7 @@ export default function BackupSettings() {
       }
       if (!res.result.ok) {
         setStep({ kind: 'idle' });
-        return setMessage({ tone: 'danger', text: res.result.message });
+        return setMessage({ tone: 'danger', text: copy.readFailed, body: res.result.message });
       }
       const backup = res.result.backup;
       setStep({
@@ -273,7 +274,10 @@ export default function BackupSettings() {
     const parts = st.parts.filter((part) => available.has(part));
     const stats = st.stats && hasStats(st.backup);
     if (!parts.length && !stats) return;
-    if (parts.includes('settings') && !st.confirming) return setStep({ ...st, parts, stats, confirming: true });
+    if (parts.includes('settings') && !st.confirming) {
+      haptic('warn');
+      return setStep({ ...st, parts, stats, confirming: true });
+    }
     void doRestore(st.backup, parts, stats);
   };
 
@@ -408,6 +412,8 @@ export default function BackupSettings() {
               accessory={<Toggle accessibilityLabel={settingsACopy.backup.hourlyBackups} value={!!schedule?.enabled}
                 disabled={changing || step.kind === 'busy' || !schedule?.options} onValueChange={on => void saveSchedule(on)} />} />
           </Card>
+          <Caption>{settingsACopy.backup.safeguardHint}</Caption>
+          {schedule?.safeguard ? <Caption>{safeguardLine(schedule.safeguard)}</Caption> : null}
           <Caption>{settingsACopy.backup.hourlyBackupHint}</Caption>
           {schedule?.options ? <Caption>{settingsACopy.backup.selected({ contents: hourlyContents(schedule.options) })}</Caption> : null}
           <Dialog visible={!!contentsChanged && !!reviewHourly} title={copy.confirmHourly} onClose={dismissReview}
@@ -418,7 +424,7 @@ export default function BackupSettings() {
             <Text style={s.lead}>{hourlyContents(proposed)}</Text>
           </Dialog>
           {schedule?.retained ? <Caption>{settingsACopy.backup.retainedFileHint}</Caption> : null}
-          {!schedule?.running && (schedule?.failed || schedule?.cleanup) ? <Caption>{settingsACopy.backup.renewFolderHint}</Caption> : null}
+          {!schedule?.running && (schedule?.failed || schedule?.cleanup) ? <Caption tone="warning">{settingsACopy.backup.renewFolderHint}</Caption> : null}
           <Caption>{copy.secrets}</Caption>
           <Caption>{copy.notIncluded}</Caption>
         </>
@@ -469,6 +475,13 @@ export default function BackupSettings() {
       {step.kind === 'done' ? <Done st={step} starting={starting} onStart={() => startAll(step, focusVersion)} onClose={() => closeDone(step, focusVersion)} /> : null}
     </SettingsPage>
   );
+}
+
+function safeguardLine(safeguard: NonNullable<Schedule['safeguard']>) {
+  const when = relativeTime(safeguard.verifiedAt);
+  const { fileName: file, folderName: folder } = safeguard;
+  if (file) return folder ? settingsACopy.backup.safeguardSavedIn({ when, file, folder }) : settingsACopy.backup.safeguardSaved({ when, file });
+  return folder ? settingsACopy.backup.safeguardSavedOriginalIn({ when, folder }) : settingsACopy.backup.safeguardSavedOriginal({ when });
 }
 
 function restoreResults(added: number, skipped: number, failed: number) {
@@ -538,10 +551,12 @@ function Done({ st, starting, onStart, onClose }: { st: Extract<Step, { kind: 'd
       {!!st.startResult?.queuesMissing ? <Caption>{settingsACopy.backup.queuesMissing({ count: st.startResult.queuesMissing })}</Caption> : null}
       {retry && retry.addedQueueIds.length > 0 ? <Caption>{settingsACopy.backup.queuesNotStarted({ count: retry.addedQueueIds.length })}</Caption> : null}
       {st.startResult === null && !addedAny && r.torrentsAdded > 0 ? <Caption>{copy.restoredTorrentsNotStarted(r.torrentsAdded)}</Caption> : null}
-      <ButtonPair>
-        {addedAny ? <Button label={st.startResult ? settingsACopy.backup.tryAgain : copy.startAll} fullWidth disabled={starting} onPress={onStart} /> : null}
-        <Button label={copy.done} variant="secondary" fullWidth onPress={onClose} />
-      </ButtonPair>
+      {addedAny ? (
+        <ButtonPair>
+          <Button label={st.startResult ? settingsACopy.backup.tryAgain : copy.startAll} fullWidth disabled={starting} onPress={onStart} />
+          <Button label={copy.done} variant="secondary" fullWidth onPress={onClose} />
+        </ButtonPair>
+      ) : <Button label={copy.done} fullWidth onPress={onClose} />}
     </>
   );
 }

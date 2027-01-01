@@ -19,6 +19,8 @@ export interface DialogProps {
   visible: boolean;
   onClose: () => void;
   title: string;
+  /** Change when a new step replaces the body or actions without changing the title. */
+  phaseKey?: string;
   /** Pixelarticons name, shown in a tinted square above the title. */
   icon?: PixelIconName;
   children?: React.ReactNode;
@@ -88,6 +90,7 @@ function DialogContent({
   visible,
   onClose,
   title,
+  phaseKey,
   icon,
   children,
   actions,
@@ -138,13 +141,22 @@ function DialogContent({
     if (windowUp.current) giveFocusBack();
   }, [giveFocusBack]);
 
-  const focusTitle = useCallback((delay: number) => {
+  const focusTitle = useCallback((delay: number, keyboardFocus = false) => {
     if (focusTimer.current) clearTimeout(focusTimer.current);
     focusTimer.current = setTimeout(() => {
+      if (keyboardFocus) titleRef.current?.focus?.();
       const tag = titleRef.current ? findNodeHandle(titleRef.current) : null;
       if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
     }, delay);
   }, []);
+
+  // Only a step change should move keyboard focus. Ordinary rerenders and typing must leave it alone.
+  const previous = useRef({ title, phaseKey });
+  useEffect(() => {
+    const changed = previous.current.title !== title || previous.current.phaseKey !== phaseKey;
+    previous.current = { title, phaseKey };
+    if (visible && changed) focusTitle(100, true);
+  }, [title, phaseKey, visible, focusTitle]);
 
   // Hand TalkBack focus back to the opener once the dialog is gone.
   const unmount = useCallback(() => {
@@ -203,9 +215,9 @@ function DialogContent({
                 <PixelIcon name={icon} size={24} color={colors.accentText} />
               </View>
             ) : null}
-            <Animated.Text ref={titleRef} style={[styles.title, titleStyle]} accessibilityRole="header">
-              {title}
-            </Animated.Text>
+            <View ref={titleRef} accessible focusable accessibilityLabel={title} accessibilityRole="header">
+              <Animated.Text style={[styles.title, titleStyle]}>{title}</Animated.Text>
+            </View>
             {children ? <View style={styles.content}>{children}</View> : null}
             {pinned ? null : buttons}
           </ScrollView>

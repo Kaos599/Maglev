@@ -90,7 +90,7 @@ export function PartsRow({ defaultParts, picked, onPick, decided = null, disable
             <Chip
               key={n}
               role="radio"
-              label={n === defaultParts ? partsRow.chipDefault(partLabel(n)) : n === 'auto' ? addCopy.autoExperimental : String(n)}
+              label={n === defaultParts ? partsRow.chipDefault(partLabel(n)) : partLabel(n)}
               selected={n === value}
               disabled={disabled}
               onPress={() => {

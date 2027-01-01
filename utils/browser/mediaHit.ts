@@ -9,7 +9,7 @@ import { browserCopy } from '../../constants/browserCopy.ts';
 import { streamKindOfLink } from '../../components/browser/streamChoice.ts';
 import { isReadableSiteUrl } from '../videoSites.ts';
 
-export type MediaKind = 'image' | 'video';
+export type MediaKind = 'image' | 'video' | 'audio';
 /** direct: a plain http(s) file. hls / dash: a manifest, handed to the stream path. blob: MediaSource or a blob: address. data: inline. none: no address at all. */
 export type VideoClass = 'direct' | 'hls' | 'dash' | 'blob' | 'data' | 'none';
 
@@ -19,7 +19,7 @@ export interface MediaHit {
   url: string | null;
   /** What the raw address was when it is not usable: blob, data, or none. Null when `url` is set. */
   unusable: 'blob' | 'data' | 'none' | null;
-  /** Videos only. */
+  /** Playback source classification for audio and video. */
   videoClass: VideoClass | null;
   /** Absolute http(s) poster address of a video. */
   poster: string | null;
@@ -32,6 +32,7 @@ export interface MediaHit {
 export type MenuItemId =
   | 'save-image'
   | 'download-video'
+  | 'download-audio'
   | 'download-stream'
   | 'download-page-video'
   | 'save-poster'
@@ -149,7 +150,7 @@ export function parseMediaHit(raw: unknown): MediaHit | null {
   if (!o || typeof o !== 'object') return null;
   const p = o as Record<string, unknown>;
   if (p.type !== 'maglev-media-hit') return null;
-  if (p.kind !== 'image' && p.kind !== 'video') return null;
+  if (p.kind !== 'image' && p.kind !== 'video' && p.kind !== 'audio') return null;
   const pageUrl = typeof p.pageUrl === 'string' && split(p.pageUrl) ? p.pageUrl : '';
   const url = resolveHttpUrl(p.src, pageUrl);
   const poster = resolveHttpUrl(p.poster, pageUrl);
@@ -157,7 +158,7 @@ export function parseMediaHit(raw: unknown): MediaHit | null {
   if (!url && !poster && p.src == null) return null;
   const unusable = url ? null : unusableKind(p.src);
   let videoClass: VideoClass | null = null;
-  if (p.kind === 'video') videoClass = url ? classifyVideoUrl(url) : unusable === 'blob' ? 'blob' : unusable === 'data' ? 'data' : 'none';
+  if (p.kind !== 'image') videoClass = url ? classifyVideoUrl(url) : unusable === 'blob' ? 'blob' : unusable === 'data' ? 'data' : 'none';
   return { kind: p.kind, url, unusable, videoClass, poster: p.kind === 'video' ? poster : null, linkHref, alt: text(p.alt), pageUrl };
 }
 
@@ -177,22 +178,25 @@ export function buildMediaMenu(hit: MediaHit): MediaMenu {
     } else note = C.imageInline;
   } else {
     const cls = hit.videoClass;
-    if (hit.url && cls === 'direct') items.push({ id: 'download-video', title: C.downloadVideo, icon: 'download', url: hit.url });
-    else if (hit.url && (cls === 'hls' || cls === 'dash')) items.push({ id: 'download-stream', title: C.downloadVideo, icon: 'stream', url: hit.url });
-    else if (isReadableSiteUrl(hit.pageUrl)) {
+    const audio = hit.kind === 'audio';
+    const downloadTitle = audio ? C.downloadAudio : C.downloadVideo;
+    if (hit.url && cls === 'direct') items.push({ id: audio ? 'download-audio' : 'download-video', title: downloadTitle, icon: 'download', url: hit.url });
+    else if (hit.url && (cls === 'hls' || cls === 'dash')) items.push({ id: 'download-stream', title: downloadTitle, icon: 'stream', url: hit.url });
+    else if (!audio && isReadableSiteUrl(hit.pageUrl)) {
       // Video sites (prototype): YouTube, X, Instagram play through blob: streams with no file address.
       // The add sheet reads the page itself and lists qualities.
       const videoUrl = hit.linkHref && isReadableSiteUrl(hit.linkHref) ? hit.linkHref : hit.pageUrl;
       items.push({ id: 'download-page-video', title: C.downloadPageVideo, icon: 'download', url: videoUrl });
     } else {
       if (hit.poster) items.push({ id: 'save-poster', title: C.savePoster, icon: 'download', url: hit.poster });
-      note = cls === 'blob' ? null : cls === 'data' ? C.videoInline : C.videoNone;
+      if (cls === 'data') note = audio ? C.audioInline : C.videoInline;
+      else if (cls !== 'blob') note = audio ? C.audioNone : C.videoNone;
       items.push({ id: 'show-found', title: C.showFound, icon: 'folder', url: null });
     }
     if (hit.url) {
       items.push(
-        { id: 'open-tab', title: C.openVideoNewTab, icon: 'plus', url: hit.url },
-        { id: 'copy', title: C.copyVideoAddress, icon: 'copy', url: hit.url },
+        { id: 'open-tab', title: audio ? C.openAudioNewTab : C.openVideoNewTab, icon: 'plus', url: hit.url },
+        { id: 'copy', title: audio ? C.copyAudioAddress : C.copyVideoAddress, icon: 'copy', url: hit.url },
       );
     }
   }

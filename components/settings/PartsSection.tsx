@@ -1,7 +1,6 @@
 import React from 'react';
 import { settingsBCopy } from '../../constants/settingsBCopy.ts';
-import { touch } from '../../constants/theme';
-import { Card, ChipGroup } from './SettingsParts';
+import { Card } from './SettingsParts';
 import { SliderSetting } from './SliderSetting';
 import {
   DOWNLOAD_PART_CHOICES,
@@ -10,23 +9,24 @@ import {
   useLinkDownloadPrefs,
 } from '../../utils/prefs/linkDownloads';
 
-// Ten stops crowd the slider on small screens. Each option gets its own full-size target.
-const partOptions = DOWNLOAD_PART_CHOICES.map(value => ({
-  value,
-  label: value === 'auto' ? settingsBCopy.parts.experimentalAuto : String(value),
-}));
+// The track uses positions so the Auto stop never becomes a numeric preference.
+const partStops = DOWNLOAD_PART_CHOICES.map((_, index) => index);
+function partLabel(index: number) {
+  const value = DOWNLOAD_PART_CHOICES[index];
+  return value === 'auto' ? settingsBCopy.parts.auto : String(value);
+}
 
 /** Parts per download: links, video sites, the browser and playlists, and the video stream parts fetched at once that go with it. Rendered on Settings > Downloads. */
 export function PartsSection() {
   const [prefs, update] = useLinkDownloadPrefs();
   return (
     <Card>
-      <ChipGroup
+      <SliderSetting
         label={settingsBCopy.parts.fileParts}
-        options={partOptions}
-        minChipWidth={touch.min}
-        value={prefs.downloadParts}
-        onChange={(downloadParts) => update({ downloadParts })}
+        stops={partStops}
+        value={DOWNLOAD_PART_CHOICES.indexOf(prefs.downloadParts)}
+        format={partLabel}
+        onChange={(index) => update({ downloadParts: DOWNLOAD_PART_CHOICES[index] })}
       />
       <SliderSetting
         label={settingsBCopy.parts.videoParts}

@@ -479,6 +479,7 @@ async function main() {
       commonCopy,
       runAllowingDevice: b.runAllowingDevice, foundTray: copy.foundTray, endNote() {}, openTransfers() {}, setTrayOpen() {},
       batchJournal: { begin: () => ({ added() {}, end() {} }), wasPrivate: () => false },
+      downloadVisit: () => () => true, batchVisit: { current: null },
     };
     const tryBatch = async (code) => {
       const seen = { starts: 0, remembered: 0, sheet: null, names: null, notice: null };
@@ -648,11 +649,11 @@ async function main() {
   check('the list is the only scroller, and draws only the rows near the screen', /<FlatList/.test(sheet) && !/ScrollView/.test(sheet) && /scroll=\{false\}/.test(sheet));
   check('the card hands its pinned part to the sheet', /footer=\{footer\}/.test(read('components/browser/FloatingSheet.tsx')));
   check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames,\s*saveOptions\(save\.target\),\s*save\.remember\)/.test(sheet));
-  check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names,\s*to,\s*accepted\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names,\s*to,\s*retryAllowed,\s*accepted\)\}/.test(scr));
+  check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names,\s*to,\s*accepted\)\s*=>\s*\{\s*if \(batchVisit\.current\?\.\(\)\) afterDownloadSheet\(\(\) => void runBatchFor\(items,\s*queued,\s*names,\s*to,\s*retryAllowed,\s*accepted\)\)/.test(scr));
   check('the batch sheet shows the one Save to card', /useSaveTo\(\{ batch: true \}\)/.test(sheet) && /<SaveToCard save=\{save\}/.test(sheet));
   check('a pick is for one batch only', /saveRef\.current\.select\(null\)/.test(sheet));
   check('a folder that can\'t be written holds Start and Add to queue', (sheet.match(/disabled=\{[^}]*save\.blocked/g) ?? []).length === 2);
-  check('Start stays pinned under the card, reachable with large text', /<FloatingSheet[^\n]*footer=\{/.test(sheet));
+  check('Start stays reachable without crowding the edited row or a narrow sheet', /footer=\{pinActions \? actions : undefined\}/.test(sheet) && /\{pinActions \? null : actions\}/.test(sheet) && /onLayout=\{centerEditor\}/.test(sheet));
   check('each file of the batch goes where the card said', /\{ \.\.\.plan\.to, /.test(read('components/browser/startBatch.ts')) && /queued, names, to,/.test(scr));
   check('Retry keeps the names of the sheet', /runBatchFor\(result\.failed,\s*queued,\s*names,\s*to,\s*allowed,\s*accepted\)/.test(scr));
 }

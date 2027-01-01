@@ -137,7 +137,7 @@ export function saveCardPreview(i: SaveCardPreviewInput): { destination: string;
   }
   switch (i.choice.kind) {
     case 'default':
-      return { destination: root, note: saveToCard.noteDefault };
+      return { destination: root, note: i.isStagingRoot ? saveToCard.noteDefaultStaged : saveToCard.noteDefault };
     case 'folder':
       if (i.choice.stagedLabel) return { destination: i.choice.stagedLabel, note: saveToCard.noteStaged };
       return { destination: friendlySavePath(i.choice.path), note: saveToCard.noteOnlyThis };

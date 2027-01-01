@@ -50,9 +50,19 @@ assert.throws(() => validateReports(expectedReports, [results[0], { ...results[1
 const temporary = fs.mkdtempSync(path.join(process.cwd(), '.model-cache-test-'));
 try {
   const cache = path.join(temporary, 'models');
-  assert.equal(hasReusableResult(expectedReports, cache), false);
+  function* firstOnly() {
+    yield expectedReports[0];
+    assert.fail('Planning continued past the first cache hit');
+  }
+  function* noReads() {
+    assert.fail('Planning computed fingerprints without cached results');
+  }
+  assert.equal(hasReusableResult(noReads(), cache), false);
+  const empty = path.join(temporary, 'empty');
+  fs.mkdirSync(path.join(empty, 'passed'), { recursive: true });
+  assert.equal(hasReusableResult(noReads(), empty), false);
   writeCache(cache, merged);
-  assert.equal(hasReusableResult(expectedReports, cache), true);
+  assert.equal(hasReusableResult(firstOnly(), cache), true);
   assert.equal(hasReusableResult([{ marker: 'new' }, expectedReports[1]], cache), true);
   assert.equal(hasReusableResult([{ marker: 'old-toolchain' }], cache), false);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cache, 'timings.json'))), merged.timings);
@@ -125,11 +135,31 @@ try {
   for (const { name, code, reuse = outcome('skipped'), intentionalSkip = false } of scopeCases) {
     for (const status of modelOutcomes) {
       const needs = { changes: { result: 'success', outputs: { code } }, reuse, sign: outcome('skipped') };
+      needs['apk-check'] = outcome('skipped');
       if (status !== undefined) needs.models = outcome(status);
       const expected = status === 'success' || (intentionalSkip && status === 'skipped') ? 0 : 1;
       const actual = runGate(run, { NEEDS: JSON.stringify(needs), MUST_SIGN: 'false' });
       if (actual.status !== expected) failures.push(`${name}, Models ${status ?? 'absent'}: expected ${expected}, got ${actual.status}`);
       else if (expected === 1) assert.match(actual.stdout, /Not passed:.*models/);
+    }
+  }
+  for (const [build, reuse, allowSkip] of [
+    ['true', outcome('skipped'), false],
+    ['true', { result: 'skipped', outputs: { found: 'true' } }, false],
+    ['true', { result: 'success', outputs: { found: 'false' } }, false],
+    ['true', { result: 'success', outputs: { found: 'true' } }, true],
+    ['false', outcome('skipped'), true],
+  ]) {
+    for (const status of modelOutcomes) {
+      const needs = {
+        changes: { result: 'success', outputs: { build_apk: build, code: 'true' } },
+        reuse, models: outcome('success'), apk: outcome('skipped'), lint: outcome('skipped'),
+      };
+      if (status !== undefined) needs['apk-check'] = outcome(status);
+      const expected = status === 'success' || (allowSkip && status === 'skipped') ? 0 : 1;
+      const actual = runGate(run, { NEEDS: JSON.stringify(needs), MUST_SIGN: 'false' });
+      assert.equal(actual.status, expected, `APK gate ${JSON.stringify(needs)}`);
+      if (expected === 1) assert.match(actual.stdout, /Not passed:.*apk-check/);
     }
   }
   assert.deepEqual(failures, []);

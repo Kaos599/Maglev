@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { Button, ButtonPair, TextField } from '../ui';
 import { RELINK } from './relink';
 import { recognisedLink } from '../../utils/linkRecognised';
@@ -79,8 +80,8 @@ export function LinkFields({
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     stack: { gap: spacing.sm },
     checking: { ...type.body, fontSize: type.size.md, color: c.textMuted },
-  });
+  }));

@@ -109,7 +109,7 @@ class FoundClassifierTest {
     }
 
     @Test fun pageOtherExtensions() {
-        for (e in listOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "torrent", "srt", "vtt", "ass")) {
+        for (e in listOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "torrent", "srt", "vtt", "ttml", "dfxp", "ass")) {
             val c = page("https://e.com/files/pack.$e")
             assertNotNull(e, c)
             assertEquals(e, "other", c!!.kind)
@@ -525,6 +525,37 @@ class FoundClassifierTest {
     private fun playlist(name: String, asked: Long?, source: String = "network") = FoundClassifier.item(
         "https://cdn.test/v/$name", Classified("video", "m3u8", "hls", false), source, "https://e.com/", "P", asked = asked,
     )!!
+
+    @Test fun aPlaylistDeclarationCanChangeUntilTheResponseConfirmsItsType() {
+        val initial = playlist("play", null, "page").copy(mime = "application/vnd.apple.mpegurl")
+        val changed = initial.copy(stream = "dash", ext = "mpd", mime = "application/dash+xml")
+        val response = initial.copy(source = "stream-sniff")
+        for (prior in listOf(initial, changed)) {
+            val t = FoundTracker()
+            t.add(initial)
+            t.drain()
+            if (prior == changed) {
+                assertTrue(t.add(changed))
+                assertEquals("dash", t.drain().single().stream)
+            }
+            assertTrue(t.add(response))
+            assertEquals("stream-sniff", t.drain().single().source)
+            assertFalse(t.add(changed))
+        }
+    }
+
+    @Test fun theRemainingFrameOwnsBothThePlaylistTypeAndTheReferer() {
+        val a = playlist("play", null, "page").copy(mime = "application/vnd.apple.mpegurl", referer = "https://a.test/")
+        val b = a.copy(stream = "dash", ext = "mpd", mime = "application/dash+xml", referer = "https://b.test/")
+        for (removeFirst in listOf(false, true)) {
+            val t = FoundTracker()
+            t.add(a, "a", 1)
+            t.add(b, "b", 1)
+            assertEquals(a, t.drain().single())
+            t.reconcile(if (removeFirst) "a" else "b", emptySet())
+            assertEquals(if (removeFirst) b else a, t.snapshot().single())
+        }
+    }
 
     @Test fun aLateRecognisedPlaylistCarriesThePlaceOfItsFirstRequest() {
         val requests = RecentRequestHeaders()

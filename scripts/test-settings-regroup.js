@@ -86,19 +86,21 @@ async function main() {
   // Downloads page.
   check('app/settings/downloads.tsx exists', exists('app/settings/downloads.tsx'));
   const dl = exists('app/settings/downloads.tsx') ? readWithTitles('app/settings/downloads.tsx') : '';
-  const dpos = ['Adding downloads', 'Link downloads', 'When downloads finish'].map((t) => dl.indexOf(`<SectionHeader title="${t}"`));
-  check('downloads.tsx has the three sections in order', dpos.every((p, i) => p > 0 && (i === 0 || p > dpos[i - 1])));
+  const dpos = ['Adding downloads', 'Link downloads', 'When downloads finish', 'Torrents'].map((t) => dl.indexOf(`<SectionHeader title="${t}"`));
+  check('downloads.tsx keeps the original section order with Torrents last', dpos.every((p, i) => p > 0 && (i === 0 || p > dpos[i - 1])));
   check('downloads.tsx title is Adding and finishing', /<SettingsPage title="Adding and finishing"/.test(dl));
-  check('downloads.tsx has Add without asking and clipboard row', /quickShareCopy\.setting\.title/.test(dl) && /<ClipboardSetting/.test(dl));
   const adding = dl.slice(dpos[0], dpos[1]);
-  check('Adding downloads opens the Default trackers page',
-    /title="Default trackers"[^>]*onPress=\{\(\) => router\.push\('\/settings\/default-trackers'/.test(adding) &&
+  check('shared links and clipboard remain the first two controls', /quickShareCopy\.setting\.title[\s\S]*<ClipboardSetting/.test(adding) &&
+    (adding.match(/<(?:ListRow|ClipboardSetting)\b/g) ?? []).length === 2);
+  const torrents = dl.slice(dpos[3]);
+  check('Torrents opens the Default trackers page',
+    /title="Default trackers"[^>]*onPress=\{\(\) => router\.push\('\/settings\/default-trackers'/.test(torrents) &&
     read('app/_layout.tsx').includes('name="settings/default-trackers"'));
   check('Advanced network does not also edit default trackers',
     !/Default trackers|trackerSettings|changeTrackers|refreshTrackers/.test(readWithTitles('app/settings/network-advanced.tsx')));
   check('downloads.tsx renders Parts then Retry', dl.indexOf('<PartsSection') > 0 && dl.indexOf('<RetrySection') > dl.indexOf('<PartsSection'));
   check('downloads.tsx has Close when done and Resume after restart', /Close when done/.test(dl) && /Resume after restart/.test(dl) && /autoExitOnComplete/.test(dl) && /resumeAfterRestart/.test(dl));
-  check('Link downloads sits between Adding and When downloads finish', dl.indexOf('<PartsSection') > dpos[1] && dl.indexOf('<RetrySection') < dpos[2]);
+  check('Parts and Retry follow the two original sharing controls', dl.indexOf('<PartsSection') > dpos[1] && dl.indexOf('<RetrySection') < dpos[2] && !dl.slice(0, dpos[1]).includes('Default trackers'));
   check('layout registers settings/downloads', read('app/_layout.tsx').includes('name="settings/downloads"'));
   check('General opens the Language page', /title: 'Language'[^}]*route: 'language'/.test(listOf('generalRows')) &&
     exists('app/settings/language.tsx') && read('app/_layout.tsx').includes('name="settings/language"'));
@@ -132,7 +134,7 @@ async function main() {
   check('every speed and downloads entry has a section', needSection.length === 0, needSection.map((e) => e.id).join());
   const sectionTitles = new Map(['speed', 'downloads', 'storage', 'network', 'feeds', 'scheduling', 'search-providers'].map((page) => {
     const src = readWithTitles(`app/settings/${page}.tsx`);
-    const headings = [...src.matchAll(/<(?:Section|SectionHeader) title="([^"]+)"/g)].map((m) => m[1]);
+    const headings = [...src.matchAll(/<(?:Section|SectionHeader|Sheet) title="([^"]+)"|<ListRow title="([^"]+)" expanded=/g)].map((m) => m[1] ?? m[2]);
     return [page, headings];
   }));
   const orphan = SETTINGS_INDEX.filter((e) => sectionTitles.has(e.page) && e.section && !sectionTitles.get(e.page).some((heading) => heading.includes(e.section)));
@@ -140,7 +142,7 @@ async function main() {
   const moved = {
     'downloads-add-without-asking': 'Adding downloads',
     'downloads-offer-links': 'Adding downloads',
-    'downloads-default-trackers': 'Adding downloads',
+    'downloads-default-trackers': 'Torrents',
     'downloads-parts': 'Link downloads',
     'downloads-retry': 'Link downloads',
     'downloads-keep-trying': 'Link downloads',

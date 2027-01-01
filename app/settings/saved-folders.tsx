@@ -3,7 +3,7 @@ import { StyleSheet } from 'react-native';
 import { Stack } from 'expo-router';
 import { savedFolderLabels } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
-import { useMaglevEngine as useEngine } from '../../context/EngineContext';
+import { useEngineActions } from '../../context/EngineContext';
 import { Button, ButtonPair, Dialog, EmptyBlock, IconButton, ListRow } from '../../components/ui';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { savedFoldersCopy } from '../../constants/copy';
@@ -16,7 +16,7 @@ import { friendlySavePath } from '../../utils/sortDestination';
  */
 export default function SavedFoldersSettings() {
   const { settings, updateSettings } = useSettings();
-  const { showNotice } = useEngine();
+  const { showNotice } = useEngineActions();
   const [confirmClear, setConfirmClear] = useState(false);
   const saved = settings.storage.savedFolders;
   const labels = useMemo(() => savedFolderLabels(saved), [saved]);

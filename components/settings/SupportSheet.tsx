@@ -75,7 +75,7 @@ export function SupportSheet({ visible, onClose }: { visible: boolean; onClose: 
               subtitle={copy.sponsors.subtitle}
               icon="heart"
               iconTone="accent"
-              accessory={<PixelIcon name="external" size={16} color={colors.textFaint} />}
+              accessory={<PixelIcon name="external" size={16} color={colors.textMuted} />}
               onPress={openSponsors}
               accessibilityHint={copy.sponsors.hint}
             />
@@ -83,7 +83,7 @@ export function SupportSheet({ visible, onClose }: { visible: boolean; onClose: 
               title={copy.kofi.title}
               subtitle={copy.kofi.subtitle}
               icon="coffee"
-              accessory={<PixelIcon name="external" size={16} color={colors.textFaint} />}
+              accessory={<PixelIcon name="external" size={16} color={colors.textMuted} />}
               onPress={openKofi}
               accessibilityHint={copy.kofi.hint}
             />

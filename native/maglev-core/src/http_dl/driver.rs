@@ -117,7 +117,7 @@ const NO_RESUME_NOTICE: &str = "This server can't resume. Starting over.";
 /// Governance tag Kotlin sends while the phone has no validated network. It pauses URL downloads only.
 const OFFLINE_TAG: &str = "offline";
 /// The text `attempt.error` carries out of the redirect policy; `is_local_redirect` looks for it.
-const LOCAL_REDIRECT_MSG: &str = "redirect to a device on the local network";
+pub(super) const LOCAL_REDIRECT_MSG: &str = "redirect to a device on the local network";
 const BLOCKED_MSG: &str = "Blocked by your Wi-Fi-only or VPN setting.";
 const AUTH_AGAIN_COPY: &str = "Sign in again: paste the link again.";
 const REFUSED_COPY: &str = "The site refused this link. Open its page again, then retry.";
@@ -167,7 +167,9 @@ pub use self::record::{DlErrInfo, DlRecord};
 // paths pointing at the http_dl modules they meant before the move.
 use super::{content_disposition, stream};
 use self::publication::{open_to_sync, Found, Whose};
-use self::files::{delete_files, delete_partial, finish_files, sniff_part, stage_name, ts_name, CutFinish};
+#[cfg(test)]
+use self::files::finish_files;
+use self::files::{delete_files, delete_partial, sniff_part, stage_name, ts_name, CutFinish};
 
 fn clip_text(s: Option<&str>, max: usize) -> String {
     s.map(str::trim).unwrap_or("").chars().filter(|c| !c.is_control()).take(max).collect()
@@ -246,6 +248,8 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
 /// Runtime only: credentials, request headers, the task and the speed meter.
 #[derive(Default)]
 struct Live {
+    /// Minimum storage to retry a rejected chunked restart. Never a file length or a resume offset.
+    restart_floor: Option<u64>,
     /// Single-use handoff to the immediately following stream transfer. Never persisted or kept while queued.
     probed_stream: Option<(Instant, String, StreamSpec, super::stream::Resolved)>,
     /// A failed write must not let the next manual action skip saving a revoked restore receipt.
@@ -660,6 +664,10 @@ pub struct TargetSpaces {
     drives: HashMap<String, String>,
     #[serde(default)]
     staging: Option<PathBuf>,
+    /// Free bytes where the ordinary staged downloads are copied to, with the same marks as the default's figure. They
+    /// keep that copy when the download folder itself is written directly by now.
+    #[serde(default)]
+    staging_free: Option<i64>,
     #[serde(default)]
     published: std::collections::HashSet<String>,
     #[serde(default)]
@@ -710,6 +718,7 @@ fn error_message(e: DlError, status: Option<u16>) -> String {
         DlError::Permission => "Maglev can't write to that folder.".to_string(),
         DlError::LocalRedirect => LOCAL_REDIRECT_COPY.to_string(),
         DlError::LanAddress => LAN_ADDRESS_COPY.to_string(),
+        DlError::AllFilesAccessOff => crate::error::ALL_FILES_ACCESS_OFF_MSG.to_string(),
         DlError::StorageUnavailable => "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in.".to_string(),
         DlError::FileTooLarge => {
             "This file is bigger than the card's format allows (4 GB). Use phone storage.".to_string()
@@ -1620,8 +1629,8 @@ impl Compared {
     /// What a part file that can't be read says. Only one that is really gone, or that ends too early, has lost its bytes.
     /// The advice then is to remove the download, and that would throw away good bytes in any other case.
     fn without(part: &Path, e: &io::Error) -> Self {
-        if part.parent().is_some_and(card_is_out) {
-            return Compared::Unreadable(Event::StorageGone);
+        if let Some(why) = part.parent().and_then(folder_closed) {
+            return Compared::Unreadable(why);
         }
         match e.kind() {
             io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof => Compared::Unknown,
@@ -1792,6 +1801,36 @@ fn is_too_large(e: &io::Error) -> bool {
 /// The folder is gone or the storage fails: ENOENT, EIO, ENXIO, ENODEV, ENOTDIR, ESTALE (a removed SD card).
 fn is_unavailable(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::NotFound || matches!(e.raw_os_error(), Some(2) | Some(5) | Some(6) | Some(19) | Some(20) | Some(116))
+}
+
+/// Why `folder` can't be used now, though its files may well be there: the card is out, or Android no longer lets Maglev
+/// make files in it. A missing file then says nothing, so no byte may be given up for it.
+fn folder_closed(folder: &Path) -> Option<Event> {
+    if card_is_out(folder) {
+        Some(Event::StorageGone)
+    } else {
+        crate::folder_access::must_wait(folder).then_some(Event::AccessOff)
+    }
+}
+
+/// Does Android refuse this download's own unfinished file while the access is off? Android 11 does that to files that
+/// Maglev made while it had the access, also in Download, where it may make new ones.
+fn own_part_refused(folder: &Path, name: &str) -> bool {
+    crate::folder_access::access_off()
+        && !name.is_empty()
+        && [".part", ".video.part", ".audio.part"].iter().any(|s| crate::folder_access::file_refused(&folder.join(format!("{name}{s}"))))
+}
+
+/// A download that waits for the access says so beside its pause.
+fn access_off_info() -> DlErrInfo {
+    let e = DlError::AllFilesAccessOff;
+    DlErrInfo { code: e.as_str().to_string(), message: error_message(e, None), http_status: None }
+}
+
+/// Does this download wait for the access to its folder?
+fn waits_for_access(r: &DlRecord) -> bool {
+    r.state == State::Paused(PauseReason::Storage)
+        && r.error.as_ref().is_some_and(|e| e.code == DlError::AllFilesAccessOff.as_str())
 }
 
 /// `io_event` where only storage can be the cause: an error with no reason of its own is not the network's.
@@ -1981,7 +2020,7 @@ pub(super) fn build_client(proxy: Option<&str>, scope: LanScope) -> Result<Clien
 /// HTTPS negotiates the first request and tries HTTP/1.1 on refusal (see `http_dl::client`).
 pub(super) fn build_client_with(proxy: Option<&str>, scope: LanScope, loopback_direct: bool) -> Result<Client, String> {
     let proxy = proxy.map(str::to_string);
-    Client::build(move |proto| build_one(proxy.as_deref(), scope.clone(), loopback_direct, proto))
+    Client::scoped(scope.clone(), move |proto| build_one(proxy.as_deref(), scope.clone(), loopback_direct, proto))
 }
 
 /// One protocol's client: `Proto::H1` speaks only HTTP/1.1; `Proto::H2` offers `h2` and `http/1.1` (ALPN) and lets
@@ -2230,7 +2269,7 @@ impl Downloads {
 
 // ---- probe request ------------------------------------------------------------------------------------------------
 
-/// `GET` with `Range: bytes=0-0`. Only the start of a web page is read, to name a check; dropping the response closes
+/// `GET` with `Range: bytes=0-0`. A bounded prefix identifies a check or a mislabeled playlist; dropping the response closes
 /// the connection.
 async fn probe_request(
     client: &Client,
@@ -2241,9 +2280,15 @@ async fn probe_request(
     probe_with_body(client, url, auth, hdrs, false).await.map(|(reply, _)| reply)
 }
 
-/// Only a full, untouched 200 can replace a fresh single-stream GET.
+/// Only a full 200 can replace a fresh single-stream GET. Keep its original
+/// length because reading a manifest prefix changes the remaining size hint.
 /// Keep this local to the probe task until admission has been decided.
-type ProbeBody = Option<Box<reqwest::Response>>;
+struct WholeProbe {
+    response: reqwest::Response,
+    original_length: Option<u64>,
+}
+
+type ProbeBody = Option<Box<WholeProbe>>;
 
 async fn probe_with_body(
     client: &Client,
@@ -2265,6 +2310,10 @@ async fn probe_with_body(
     let mut headers = read_headers(resp.headers());
     let final_url = resp.url().to_string();
     session::mark_check(&mut resp, status, &mut headers).await;
+    let original_length = resp.content_length();
+    if session::probe_manifest(&mut resp, &headers).await {
+        return Err(ProbeFail::Playlist);
+    }
     match classify_probe(status, &headers, &final_url) {
         ProbeVerdict::Ok(info) => {
             let name = with_type_extension(
@@ -2277,7 +2326,7 @@ async fn probe_with_body(
                 && !resp.headers().contains_key(reqwest::header::CONTENT_RANGE)
                 && !resp.headers().contains_key(reqwest::header::CONTENT_ENCODING)
                 && !headers.content_type.as_deref().unwrap_or_default().to_ascii_lowercase().starts_with("multipart/"))
-                .then(|| Box::new(resp));
+                .then(|| Box::new(WholeProbe { response: resp, original_length }));
             let reply = ProbeReply {
                 info, ranges_ok, name, target: target_key(&final_url),
                 final_url: display_url(&final_url), content_type: headers.content_type,

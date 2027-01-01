@@ -31,11 +31,6 @@ export default function DownloadsSettings() {
           }
         />
         <ClipboardSetting />
-        <ListRow
-          title={settingsACopy.defaultTrackers.defaultTrackers}
-          subtitle={settingsACopy.downloads.defaultTrackersHint}
-          onPress={() => router.push('/settings/default-trackers' as never)}
-        />
       </Card>
       <SectionHeader title={settingsACopy.downloads.linkDownloads} />
       <PartsSection />
@@ -51,6 +46,14 @@ export default function DownloadsSettings() {
           title={settingsACopy.downloads.resumeAfterRestart}
           subtitle={settingsACopy.downloads.resumeAfterRestartHint}
           accessory={<Toggle value={p.resumeAfterRestart} onValueChange={(v) => set({ resumeAfterRestart: v })} accessibilityLabel={settingsACopy.downloads.resumeAfterRestart} />}
+        />
+      </Card>
+      <SectionHeader title={settingsACopy.downloads.torrents} />
+      <Card>
+        <ListRow
+          title={settingsACopy.defaultTrackers.defaultTrackers}
+          subtitle={settingsACopy.downloads.defaultTrackersHint}
+          onPress={() => router.push('/settings/default-trackers' as never)}
         />
       </Card>
     </SettingsPage>

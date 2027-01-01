@@ -1579,6 +1579,28 @@ fn planned(d: &Downloads, url: &str, options: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_for_a_card_that_is_out_waits_for_the_card() {
+    // Nothing can be made on the card, also not the folder for this type. That is no reason to turn the link down.
+    let (dir, port) = (tmp("new-card-out"), serve().await);
+    let d = build(&dir, &[]);
+    let url = format!("http://127.0.0.1:{port}/new-card-out.bin");
+    let opts = r#"{"duplicate_action":"check", "name":"one.mp4", "sort":true, "folder":"/storage/0A1B-2C3D/Lane"}"#;
+    let id = d.add(&url, &planned(&d, &url, opts)).unwrap().id;
+    for _ in 0..200 {
+        if d.state_of(&id) == Some(State::Paused(PauseReason::Storage)) { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let r = d.inner.lock().records.get(&id).cloned().unwrap();
+    assert_eq!(r.state, State::Paused(PauseReason::Storage));
+    assert_eq!(r.paused_tag.as_deref(), Some(crate::scheduler::HEALTH_STORAGE_UNAVAILABLE), "not full, and not a refusal");
+    assert!(!waits_for_access(&r), "a missing card is not a missing access");
+    let sub = r.sorted_into.clone().expect("its type folder is known");
+    assert_eq!(Path::new(&r.folder), Path::new("/storage/0A1B-2C3D/Lane").join(sub));
+    assert!(!r.sort_fallback);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn duplicate_guard_checks_filename_before_probe_and_does_not_mutate() {
     let dir = tmp("duplicate-guard");
     let d = build(&dir, &["wifi_only"]);
@@ -3578,7 +3600,7 @@ async fn a_try_again_with_the_card_out_changes_nothing_and_the_next_one_works() 
             if !kept { plain_part(&d, &dir); }
             let home = rec(&d);
             d.update("dl_a", |r, _| r.folder = "/storage/0A1B-2C3D/Download/Maglev".into());
-            let _ = d.retry("dl_a");
+            assert!(d.retry("dl_a").is_err(), "{what}: retry requires the original card");
             let r = ended(&d).await;
             assert_eq!(r.state, State::Error(DlError::StorageUnavailable), "{what}");
             assert_eq!((&r.validator, &r.final_url, r.size, r.held, &r.name), (&home.validator, &home.final_url, home.size, 1000, &home.name), "{what}");

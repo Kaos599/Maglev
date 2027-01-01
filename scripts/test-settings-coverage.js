@@ -84,6 +84,7 @@ const ALLOW = {
   "video-sites-sign-in: Cookies file": "only after an import; search lands on Other ways to sign in",
   // Fixed choice lists whose options are each indexed (the stale check keeps them honest).
   "backup: copy.parts[part]": "restore parts, indexed as 'What to restore' entries",
+  "search-providers: CATEGORY_LABEL[c]": "category choices indexed through Show sources for",
   "browser-blocking: c.title": "pop-up choices, indexed as Ask, Block, Allow",
   "browser-site-rules: to": "a destination entered by the user",
   "browser-site-rules: Add destination": "per-site action, indexed through the shared site manager",

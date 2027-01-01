@@ -22,6 +22,7 @@ import {
   moveSelected,
   openInGroup,
   openTab,
+  regularTabs,
   removeFromGroup,
   restoreTabs,
   selectTab,
@@ -82,8 +83,8 @@ export type TabStoreDeps = {
   /** The "Save history" setting right now. */
   saveHistory(): boolean;
   /**
-   * Private browsing right now (optional). While on, tabs are never saved or restored; turning it on deletes the saved
-   * tabs, and turning it off drops the private tabs for one blank tab, so nothing from the session is written later.
+   * Private browsing right now (optional). Entering parks regular tabs in memory and deletes saved rows. Leaving
+   * discards the private tabs and restores the parked session if history has not been cleared.
    */
   isPrivate?(): boolean;
   /** True for a tab that must never be saved (a sign-in tab: restored, it would have no bar and no cookie note). Optional. */
@@ -108,6 +109,10 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
   let deps = initialDeps;
   let state: TabsState | null = null;
   let restoring: Promise<void> | null = null;
+  let restoreGeneration = 0;
+  let parked: TabsState | null = null;
+  let deletingSaved: Promise<void> | null = null;
+  let saveAfterDeletion = false;
   let lastSaveHistory: boolean | null = null;
   let lastPrivate: boolean | null = null;
   const isPriv = () => deps.isPrivate?.() === true;
@@ -132,12 +137,11 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
 
   function persist(next: TabsState, now = false): void {
     if (!deps.saveHistory() || isPriv()) return; // memory-only while "Save history" is off or private browsing is on
-    const all = toRows(next);
-    const rows = deps.isEphemeral ? all.rows.filter((r) => !deps.isEphemeral!(r.id)) : all.rows;
-    const activeId = rows.some((r) => r.id === all.activeId) ? all.activeId : rows[0]?.id ?? null;
-    // A sign-in tab is never saved, so a group must not be saved through it either.
-    const used = new Set(rows.map((r) => r.group).filter(Boolean));
-    const groups = all.groups.filter((g) => used.has(g.id));
+    if (deletingSaved) {
+      saveAfterDeletion = true;
+      return;
+    }
+    const { rows, activeId, groups } = toRows(next, deps.isEphemeral);
     if (!now) deps.scheduleSave(rows, activeId, groups);
     else if (deps.saveNow) deps.saveNow(rows, activeId, groups);
     else {
@@ -153,12 +157,31 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
     emit();
   }
 
-  /** Invalidate pending restoration even when there are no closed groups to display. */
-  function clearRecent(): void {
+  /** Cancel Undo callbacks and forget all closed groups. */
+  function resetUndo(): boolean {
     epoch++;
-    if (!recent.length) return;
+    if (!recent.length) return false;
     recent = [];
-    emit();
+    return true;
+  }
+
+  /** A history deletion also invalidates parked tabs and any saved rows still loading. */
+  function invalidateHistory(): void {
+    parked = null;
+    restoreGeneration++;
+    if (resetUndo()) emit();
+  }
+
+  /** A fast return to regular browsing saves the latest state once deletion has finished. */
+  function deleteSaved(): void {
+    saveAfterDeletion = false;
+    const deletion = Promise.all([deletingSaved, deps.deleteSaved()]).then(() => {
+      if (deletingSaved !== deletion) return;
+      deletingSaved = null;
+      if (saveAfterDeletion && state) persist(state, true);
+      saveAfterDeletion = false;
+    });
+    deletingSaved = deletion;
   }
 
   /** Keep whole groups, newest closures first. The combined limit is the same as the live tab list. */
@@ -192,30 +215,36 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
     return !!current && ids.length > 0 && ids.every((id) => !!getTab(current, id) && !deps.isEphemeral?.(id));
   }
 
-  /** Reacts to the "Save history" setting: off deletes the saved rows, on saves the current tabs again. */
+  /** Switch the visible session and apply changes to the history preference. */
   function onPrefs(): void {
     const priv = isPriv();
     const wasPriv = lastPrivate;
-    lastPrivate = priv;
-    if (wasPriv !== null && wasPriv !== priv) {
-      clearRecent();
-      if (priv) {
-        void deps.deleteSaved(); // nothing from before survives next to a private session
-        if (startPageOnly(state)) commit(emptyBrowser(env()));
-      } else if (state) {
-        commit(emptyBrowser(env())); // the private tabs end with the session
-      }
-      lastSaveHistory = deps.saveHistory();
-      return;
-    }
     const on = deps.saveHistory();
-    if (lastSaveHistory === on) return;
-    const was = lastSaveHistory;
+    const wasSaving = lastSaveHistory;
+    lastPrivate = priv;
     lastSaveHistory = on;
-    if (was === null) return;
-    clearRecent();
-    if (!on) void deps.deleteSaved();
-    else if (state) persist(state);
+
+    if (wasPriv !== null && wasPriv !== priv) {
+      restoreGeneration++;
+      resetUndo();
+      if (priv) {
+        parked = state && !(wasSaving && !on) ? regularTabs(state, deps.isEphemeral) : null;
+        deleteSaved();
+        commit(emptyBrowser(env()));
+      } else {
+        const next = wasSaving && !on ? null : parked;
+        parked = null;
+        commit(next ?? emptyBrowser(env()));
+      }
+    } else if (wasSaving !== null && wasSaving !== on) {
+      if (!on) {
+        invalidateHistory();
+        deleteSaved();
+      } else {
+        if (resetUndo()) emit();
+        if (state) persist(state);
+      }
+    }
   }
   let unsubPrefs: (() => void) | null = null;
 
@@ -231,7 +260,7 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
 
     getState: (): TabsState | null => state,
     getRecent: () => recent,
-    clearRecent,
+    clearRecent: invalidateHistory,
 
     /** Saves the current tabs again. Used after a tab becomes ephemeral, so the row written when it opened is replaced. */
     resave(): void {
@@ -249,12 +278,13 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
     ensureRestored(): Promise<void> {
       if (state) return Promise.resolve();
       if (!restoring) {
+        const generation = restoreGeneration;
         restoring = (async () => {
           let next: TabsState;
           try {
             // With "Save history" off nothing is read and nothing is written.
             const saved = deps.saveHistory() && !isPriv() ? await deps.load() : { tabs: [], activeId: null, groups: [] };
-            next = restoreTabs(saved.tabs, saved.activeId, env(), saved.groups ?? []);
+            next = generation === restoreGeneration ? restoreTabs(saved.tabs, saved.activeId, env(), saved.groups ?? []) : emptyBrowser(env());
           } catch {
             next = emptyBrowser(env());
           }
@@ -282,9 +312,9 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
         lastWipe = n;
         return;
       }
-      if (n === lastWipe) return;
+      if (n <= lastWipe) return;
       lastWipe = n;
-      clearRecent();
+      invalidateHistory();
       if (state) commit(emptyBrowser(env()));
     },
 
@@ -426,7 +456,10 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
     moveInGroup(tabId: string, to: number): void {
       if (state && getTab(state, tabId)) commit(moveInGroup(state, tabId, to));
     },
-    flush: (): Promise<void> => deps.flush(),
+    async flush(): Promise<void> {
+      if (deletingSaved) await deletingSaved;
+      await deps.flush();
+    },
   };
   return api;
 }

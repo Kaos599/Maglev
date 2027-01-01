@@ -302,6 +302,11 @@ export type EngineErrorCode =
   | 'STALLED'
   /** The folder or drive a download writes to is gone. */
   | 'STORAGE_UNAVAILABLE'
+  /**
+   * Android refuses new files in the folder until the person allows access to all files. The download waits and goes on by
+   * itself; the code comes beside `storage_unavailable`.
+   */
+  | 'ALL_FILES_ACCESS_OFF'
   /** The file is bigger than the folder's file system allows. */
   | 'FILE_TOO_LARGE'
   /** Saving a file into the chosen folder didn't finish (for example the .torrent export). Retry is safe. */
@@ -554,7 +559,7 @@ export interface Metadata {
 }
 
 export interface SnapshotError {
-  code: 'DISK_FULL' | 'PERMISSION' | 'MEMBER_ACCESS_DENIED' | 'METADATA_TIMEOUT' | 'FILES_MISSING' | 'TRACKER' | 'INTERNAL';
+  code: 'DISK_FULL' | 'PERMISSION' | 'MEMBER_ACCESS_DENIED' | 'METADATA_TIMEOUT' | 'FILES_MISSING' | 'TRACKER' | 'INTERNAL' | 'ALL_FILES_ACCESS_OFF';
   message: string;
 }
 
@@ -917,7 +922,7 @@ export interface GovernanceConfig {
    * it when a download with `videoTags` is added and when its video is joined.
    */
   embedInVideo?: boolean;
-  /** Parts setting (1 to 256): the range count for a download added with no `segments`. Saved for Kotlin. */
+  /** Parts setting (0 for Auto or 1 to 32): the range count for a download added with no `segments`. Saved for Kotlin. */
   downloadParts?: number;
   /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */
   streamChunks?: number;
@@ -952,7 +957,7 @@ export type DownloadState =
 export interface DownloadError {
   code: Extract<
     EngineErrorCode,
-    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'SITE_CHECK' | 'PAGE_INSTEAD' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED' | 'SHARE_PRIVATE' | 'SHARE_QUOTA' | 'SHARE_NOT_A_FILE' | 'SHARE_FOLDER' | 'SHARE_GONE' | 'SHARE_CHANGED'
+    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'SITE_CHECK' | 'PAGE_INSTEAD' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'ALL_FILES_ACCESS_OFF' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED' | 'SHARE_PRIVATE' | 'SHARE_QUOTA' | 'SHARE_NOT_A_FILE' | 'SHARE_FOLDER' | 'SHARE_GONE' | 'SHARE_CHANGED'
   >;
   message: string;
   httpStatus?: number | null;
@@ -1358,7 +1363,7 @@ export interface DownloadOptions {
   paused?: boolean;
   /** Add to queue: adds it paused and marks it `notStarted` until it is started. Kotlin reads it, Rust never sees it. */
   queued?: boolean;
-  /** 0 for Auto or 1 to 256 ranges, with up to 32 primary requests and 4 Boost requests at once. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
+  /** 0 for Auto or 1 to 32 ranges, with up to 32 primary requests and 4 Boost requests at once. Left out, the engine uses the Parts setting Kotlin was last given (Auto on a fresh install). */
   segments?: number;
   headers?: {
     Cookie?: string;
@@ -1483,6 +1488,8 @@ export interface DownloadOptions {
   lyricsPrivate?: boolean;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
   audioCoverPath?: string;
+  /** Non-private audio only. The native add consumes this thumbnail URL in memory and never saves it in a job. */
+  audioCoverUrl?: string;
   /**
    * What a video from a video site carries inside its MP4 once its video and sound are joined (or its stream rewrapped):
    * Kotlin keeps it and fetches the thumbnail when the download is added; the engine never sees it. Ignored while
@@ -1523,6 +1530,9 @@ export interface TypeFolderHealth {
 
 export interface StorageStatus {
   path: string;
+  /** The current destination for new downloads. Older snapshots can omit both fields. */
+  mode?: DownloadFolder['mode'] | 'default';
+  uri?: string | null;
   fallback: boolean;
   /** The chosen folder can't be reached: its permission is gone or the folder itself was deleted. */
   safLost: boolean;
@@ -1541,6 +1551,8 @@ export interface NativePermissionStatus {
   notifications: NotificationPermission;
   batteryUnrestricted: boolean;
   legacyStorage: 'granted' | 'denied' | 'n/a';
+  /** Android's access to all files. 'unavailable' where nobody can give it (Android 10 and older, a build without the permission). */
+  allFiles?: 'unavailable' | 'off' | 'on';
   /** Times Android killed Maglev while transfers were running (headless restarts after an unclean stop). */
   backgroundKills?: number;
   /** Manufacturer known for aggressive background killing (link to dontkillmyapp.com), else null. */
@@ -2016,7 +2028,9 @@ export interface MaglevEngineApi {
   signInStatus(siteOrUrl: string): Promise<EngineResult<SignInStatus>>;
   signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>>;
   /** Adds the site (or gives it a new `addedAt` when listed) and takes it off the declined list. */
-  signInAddSite(siteOrUrl: string): Promise<EngineResult<{ site: string }>>;
+  signInAddSite(siteOrUrl: string, playlistFirst?: boolean): Promise<EngineResult<{ site: string }>>;
+  /** Change sign-in order for playlists from an existing listed site. */
+  signInPlaylistFirst(site: string, enabled: boolean): Promise<EngineResult<{ playlistFirst: boolean }>>;
   /** The next-time question's No: the question never shows for the site again. */
   signInDeclineSite(site: string): Promise<EngineResult<{}>>;
   /** The sign-in tab's first page has loaded: Kotlin notes the cookies the jar holds for the site. */
@@ -2030,8 +2044,8 @@ export interface MaglevEngineApi {
   /** Imports a Netscape cookies.txt (a content URI), replacing any earlier file. Errors are `COOKIES_FILE_*`. */
   signInImportCookies(contentUri: string): Promise<EngineResult<{ sites: string[]; cookies: number; skipped: number }>>;
   signInRemoveCookies(): Promise<EngineResult<{}>>;
-  /** True when private browser views get their own profile (private cookies never reach the normal jar). */
-  browserPrivateIsolation(): Promise<EngineResult<{ profiles: boolean }>>;
+  /** Reports profile support and whether private views have closed and the shared cookie jar is clean. */
+  browserPrivateIsolation(retryCleanup?: boolean): Promise<EngineResult<{ profiles: boolean; ready: boolean }>>;
   /** The yt-dlp version the app downloaded itself, or null while the bundled one is in use. */
   videoSitesVersion(): Promise<string | null>;
   /** The yt-dlp version in use (null while the bundled one is) and when it was last checked (epoch ms, null if never). */
@@ -2437,6 +2451,7 @@ export interface SignInUse {
 export type SignInStatusWord = 'signedIn' | 'notSignedIn' | 'signedInHere' | 'notSignedInYet' | 'file' | 'private';
 
 export interface SignInStatus {
+  playlistFirst?: boolean;
   site: string;
   listed: boolean;
   /** You answered No to the next-time question. */

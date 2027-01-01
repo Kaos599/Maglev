@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, spacing, type } from '../../constants/theme';
+import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { perTheme } from '../../constants/perTheme';
 import { PressableScale, StepSlider } from '../ui';
 import { FocusAnchor, rowKey } from './settingsFocus';
@@ -56,7 +56,7 @@ export function SliderSetting({
   onChange: (value: number) => void;
   /** Leave out when the stops are the only allowed values. */
   typing?: SliderTyping;
-  /** Words for a button under the slider that opens the typing field ("Custom"). */
+  /** Words for a button beside the value that opens the typing field ("Custom"). */
   customLabel?: string;
   /** Names under each stop. Defaults to every stop's formatted value when there are at most 7 stops, else none. */
   stopLabels?: readonly string[];
@@ -73,41 +73,40 @@ export function SliderSetting({
   const labels = stopLabels ?? (stops.length <= MAX_LABELLED ? stops.map(format) : undefined);
   return (
     <FocusAnchor anchorKey={rowKey(label)}>
-      <View style={s.group}>
+      <View style={[s.group, (typing || onCustom) && s.editable]}>
         <View style={s.head}>
           <Text style={s.label}>{label}</Text>
-          <View style={s.valueRow}>
-            {typing && !customLabel ? (
-              <PressableScale
-                onPress={() => setOpen(true)}
-                accessibilityRole="button"
-                accessibilityLabel={settingsBCopy.slider.valueAccessibility({ label, value: text })}
-                accessibilityHint={settingsBCopy.slider.typeValueHint}
-                hitSlop={{ top: spacing.md, bottom: spacing.md, left: spacing.md, right: spacing.lg }}
-              >
-                <Text style={[s.valueText, s.valueTap]}>{text}</Text>
-              </PressableScale>
-            ) : (
-              <Text style={s.valueText} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          {(typing || onCustom) && customLabel ? (
+            <PressableScale
+              style={s.valueButton}
+              onPress={() => (onCustom ? onCustom() : setOpen(true))}
+              accessibilityRole="button"
+              accessibilityLabel={settingsBCopy.slider.customAccessibility({ action: customLabel, setting: label.toLowerCase() })}
+              accessibilityValue={{ text }}
+              hitSlop={{ top: spacing.md, bottom: spacing.md, left: spacing.sm, right: spacing.lg }}
+            >
+              <Text style={s.valueText}>
                 {text}
+                <Text style={s.dot}>{' · '}</Text>
+                <Text style={s.customText}>{customLabel}</Text>
               </Text>
-            )}
-            {(typing || onCustom) && customLabel ? (
-              <>
-                <Text style={s.dot} importantForAccessibility="no">
-                  ·
-                </Text>
-                <PressableScale
-                  onPress={() => (onCustom ? onCustom() : setOpen(true))}
-                  accessibilityRole="button"
-                  accessibilityLabel={settingsBCopy.slider.customAccessibility({ action: customLabel, setting: label.toLowerCase() })}
-                  hitSlop={{ top: spacing.md, bottom: spacing.md, left: spacing.sm, right: spacing.lg }}
-                >
-                  <Text style={s.customText}>{customLabel}</Text>
-                </PressableScale>
-              </>
-            ) : null}
-          </View>
+            </PressableScale>
+          ) : typing ? (
+            <PressableScale
+              style={s.valueButton}
+              onPress={() => setOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel={settingsBCopy.slider.valueAccessibility({ label, value: text })}
+              accessibilityHint={settingsBCopy.slider.typeValueHint}
+              hitSlop={{ top: spacing.md, bottom: spacing.md, left: spacing.md, right: spacing.lg }}
+            >
+              <Text style={[s.valueText, s.valueTap]}>{text}</Text>
+            </PressableScale>
+          ) : (
+            <Text style={s.valueText} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+              {text}
+            </Text>
+          )}
         </View>
         <StepSlider
           steps={stops.length}
@@ -146,10 +145,11 @@ export function SliderSetting({
 const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     group: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.sm, gap: spacing.xs },
-    head: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
+    editable: { paddingTop: spacing.xs },
+    head: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
     label: { ...type.bodyStrong, fontSize: type.size.base, color: c.text, flexShrink: 1 },
-    valueRow: { flexDirection: 'row', flexWrap: 'wrap', maxWidth: '100%', alignItems: 'center', gap: spacing.sm },
-    dot: { ...type.mono, fontSize: type.size.base, color: c.textMuted },
+    valueButton: { maxWidth: '100%', flexShrink: 0, minHeight: touch.min, minWidth: touch.min, justifyContent: 'center', alignItems: 'flex-end' },
+    dot: { ...type.body, fontSize: type.size.base, color: c.textMuted },
     customText: { ...type.bodyStrong, fontSize: type.size.base, color: c.accentText },
     valueTap: { color: c.accentText },
     valueText: { ...type.mono, fontSize: type.size.base, color: c.text },

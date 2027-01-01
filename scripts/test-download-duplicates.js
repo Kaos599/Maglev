@@ -260,7 +260,7 @@ async function checkDuplicates() {
   assert.ok(panel.includes('pendingConflict(current?.hit, removingDl)'));
   assert.ok(panel.includes('if (!waiting) return'));
   assert.ok(panel.includes("if (choice === 'cancel') return onCancel()"));
-  assert.ok(panel.includes("if (step !== 'confirm') return setStep('confirm')"));
+  assert.match(panel, /if \(step !== 'confirm'\) \{\s*haptic\('warn'\);\s*return setStep\('confirm'\)/);
   assert.ok(panel.includes("duplicateAction: 'replace', duplicateTicket: hit.ticket"));
   assert.ok(panel.includes("res.code === 'FILE_CHANGED') setStep('mismatch')"));
   assert.ok(!panel.includes('restart: true') && !panel.includes('removeDownload('));

@@ -43,7 +43,7 @@ if (exists('components/search/sharing.ts')) {
   check('max size filter drops big files, keeps unknown sizes', s.passesResultFilter({ seeders: 5, sizeBytes: 200 }, { hideDead: false, minBytes: 0, maxBytes: 100 }) === false && s.passesResultFilter({ seeders: 5 }, { hideDead: false, minBytes: 0, maxBytes: 100 }) === true);
 }
 check('row shows the zero-seeder badge', /sharingBadge/.test(row));
-check('row is dimmed for low sharing', /isLowShare/.test(row) && /opacity/.test(row));
+check('row identifies low sharing without dimming the text', /sharingBadge\(seeders\)/.test(row) && !/styles\.dim/.test(row));
 check('whole row opens the preview (onOpen)', /onOpen/.test(row) && /Pressable/.test(row));
 check('row keeps the quick add', discoveryCopy.search.addResult({ name: 'Example' }) === 'Add Example' &&
   /accessibilityLabel=\{discoveryCopy\.search\.addResult\(\{ name \}\)\} onPress=\{onAdd\}/.test(row));
@@ -126,7 +126,8 @@ function noticeApp() {
   const body = cut(ctx, '  const dismissNotice = useCallback(', '  /** Every change to the pending map')
     .replace('if (notice ||', 'if (current() ||').replace('[notice, putNotice]', '[]');
   const { VIEW_NOTICE_MS, viewNoticeMs } = require('../utils/viewNotice.ts');
-  const make = new Function('setTimeout', 'clearTimeout', 'setNotice', 'useEffect', 'current', 'viewNoticeMs', 'VIEW_NOTICE_MS',
+  const { saidLater } = require('../utils/accessRules.ts');
+  const make = new Function('setTimeout', 'clearTimeout', 'setNotice', 'useEffect', 'current', 'viewNoticeMs', 'VIEW_NOTICE_MS', 'saidLater',
     js(`const ERROR_NOTICE_MS = 4000; const useCallback = (f) => f;
       const ref = (current) => ({ current });
       const pendingRemoval = ref(null);
@@ -141,7 +142,7 @@ function noticeApp() {
     notice = next;
     queueMicrotask(effect);
   };
-  const api = make(() => 0, () => {}, set, (f) => { effect = f; }, () => notice, viewNoticeMs, VIEW_NOTICE_MS);
+  const api = make(() => 0, () => {}, set, (f) => { effect = f; }, () => notice, viewNoticeMs, VIEW_NOTICE_MS, saidLater);
   const flush = () => new Promise((r) => setImmediate(r));
 
   // Feeds' own add, with the downloader stopped until `app.up`.

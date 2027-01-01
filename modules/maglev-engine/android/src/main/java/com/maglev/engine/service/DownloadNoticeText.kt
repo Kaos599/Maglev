@@ -17,6 +17,8 @@ object DownloadNoticeText {
     const val NAME_MAX = 40
 
     val STOP_MAGLEV get() = text(R.string.maglev_notice_stop_maglev)
+    /** While Android's access to all files is off. A tap opens Maglev, which asks for it. */
+    val NEEDS_ACCESS get() = text(R.string.maglev_notice_needs_access)
     val OPEN get() = text(R.string.maglev_notice_open)
     val PAUSE_ALL get() = text(R.string.maglev_notice_pause_all)
     val RESUME_ALL get() = text(R.string.maglev_notice_resume_all)
@@ -151,12 +153,16 @@ object DownloadNoticeText {
             s.seeding > 0 -> quantity(R.plurals.maglev_notice_state_seeding_torrents, s.seeding, s.seeding)
             rulesOnly(s) && s.ruleReason == "seed_metered" -> text(R.string.maglev_notice_state_seeding_wifi)
             rulesOnly(s) && s.ruleReason == "storage_full" -> StorageGuard.PAUSED_TITLE
+            rulesOnly(s) && s.ruleReason == StorageHealth.ACCESS_OFF -> NEEDS_ACCESS
             rulesOnly(s) -> pausedForRule(s.ruleReason)
             s.busy == 0 && s.pausedBySchedule > 0 -> text(R.string.maglev_notice_scheduled_pause)
             s.busy == 0 && s.pausedByUser > 0 -> quantity(R.plurals.maglev_notice_state_paused_count, s.pausedByUser, s.pausedByUser)
             else -> text(R.string.maglev_notice_brand)
         }
     }
+
+    /** The line that asks for the access in a notice with this [title], or null when nothing is to be asked or the title does it. */
+    fun accessLine(title: String, off: Boolean): String? = NEEDS_ACCESS.takeIf { off && title != it }
 
     /** "3 downloads will go on by themselves". */
     fun goOnByThemselves(count: Int): String =

@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AppState, FlatList, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
 import { useLeaveScreen } from '../utils/useLeaveScreen';
 import { consumeTrustedShare, maglevEngine, sanitizeFileName, type SignInMode, type SignInUse } from 'maglev-engine';
@@ -10,11 +10,13 @@ import { useEngineActions, useEngineFact, useEngineState, type EngineTelemetryVa
 import { useSettings } from '../context/SettingsContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
-import { audioCopy, empty, mobileDataLine, notices, photoCopy, queueCopy, videoReadErrorTitle } from '../constants/copy';
+import { perTheme } from '../constants/perTheme';
+import { audioCopy, downloadOptionsNotice, empty, mobileDataLine, notices, photoCopy, queueCopy, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
-import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
+import { ArrivalSlide, useArrivalClock } from '../components/ui/ArrivalSlide';
 import { Banner, Button, ButtonPair, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, SegmentedControl, SelectionRow, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
 import { PixelIcon } from '../components/PixelIcon';
+import { MIN_PINNED_HEIGHT } from '../components/ui/Screen';
 import { useKeyboardInset } from '../components/assistant/useKeyboardInset';
 import { noteStarted, visitOf } from '../components/browser/foundButtonMarks';
 import { ChipGroup } from '../components/settings/SettingsParts';
@@ -38,14 +40,13 @@ import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import { startFailedNotice } from '../utils/startFailedNotice';
 import { queuedNotice } from '../utils/queueNotice';
 import {
-  OPTIONS_COPY as C, activeModeOf, allQueueQuality, answerIsFresh, clockText, containerName, modeChoices, modeOptions, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, bulkOff, postEntries, postId, postItemTiles, postChangedSince, postPickKey, postVideoOrigin, reconcilePostOff, splitSubtitles,
-  subtitleSummary, youllGet, type DownloadMode, type PostItemTile,
+  OPTIONS_COPY as C, activeModeOf, allQueueQuality, answerIsFresh, clockText, containerName, fullPhotoLinks, modeChoices, modeOptions, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, bulkOff, postEntries, postId, postItemTiles, postChangedSince, postPickKey, postVideoOrigin, reconcilePostOff, splitSubtitles,
+  subtitleSummary, tilePicture, youllGet, type DownloadMode, type PostItemTile,
 } from '../utils/downloadOptions';
 import {
   MP3_BITRATES, OPUS_NOTE, audioLadder, audioOptionFor, audioSaveOf, effectiveFormat, fallbackNote, formatsOffered, mp3AboveSource, mp3Kbps,
   pickRung, resolvedFormat, rungEstimate, rungLabel, sourceFor, type AudioFormatPref, type AudioRung, type AudioSave, type Mp3BitratePref,
 } from '../utils/audioLadder';
-import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   READ_WITH_ACCOUNT, applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, optionSoundIdentity, audioLanguageOption, partsOption, phoneTrackKey, soundAfterLanguageChange, soundChoice, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
@@ -144,9 +145,13 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const { colors } = useTheme();
   // Edge-to-edge Android does not resize for the keyboard, so lift the list and the Download button by what it covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
+  const { height, fontScale } = useWindowDimensions();
+  const pinActions = height - kbInset >= MIN_PINNED_HEIGHT;
+  const stackExt = fontScale >= 1.295;
+
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { onMeteredNetwork } = useEngineState();
+  const { onMeteredNetwork, networkOnline } = useEngineState();
   const { probeStream, startDownload, showNotice, restartEngine } = useEngineActions();
   const { settings } = useSettings();
   // The Video sites defaults are where this screen starts; every change below is for this download only.
@@ -178,13 +183,13 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const requestedPost = useRef('');
   const quietChoice = useRef<ReturnType<typeof optionSoundIdentity>>(null);
   const requestedTrack = useRef<ReturnType<typeof optionSoundIdentity>>(null);
-  const [visibleItems, setVisibleItems] = useState<Set<number>>(() => new Set());
-  const showItems = useCallback(({ viewableItems }: { viewableItems: { item: PostItemTile }[] }) => {
-    setVisibleItems(new Set(viewableItems.map(({ item }) => item.position)));
-  }, []);
-  const [preview, setPreview] = useState<PostItemTile | null>(null);
+  const [preview, setPreview] = useState<PictureRequest | null>(null);
   const [reviewSingle, setReviewSingle] = useState(false);
   const [itemOff, setItemOff] = useState<number[]>([]);
+  const togglePostTile = useCallback((position: number, next: boolean) => {
+    setItemOff((off) => (next ? off.filter((x) => x !== position) : [...off, position]));
+  }, []);
+
   // The switch was tapped on this screen: until then a post with photos and videos stays on All, whatever Save as says.
   const [modeTouched, setModeTouched] = useState(false);
   const modeRef = useRef({ mode, touched: modeTouched, pickKey, visible: null as ReturnType<typeof optionSoundIdentity> });
@@ -270,9 +275,39 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   // Two tiles a row, or one when large text leaves too little room for two.
   const narrow = useNarrowText();
   // The tiles slide in as the list arrives, like the files of a torrent.
-  const itemsArriving = useArrival(itemMode);
+  const itemsArriving = useArrivalClock(itemMode);
   // The preview grid's tiles, kept while nothing they show changes: typing a file name does not rebuild them.
   const itemTiles = useMemo(() => postItemTiles(photos, activeMode === 'all' ? videoItems : [], itemOff), [photos, videoItems, itemOff, activeMode]);
+  const focused = useIsFocused();
+  const [foreground, setForeground] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    setForeground(AppState.currentState === 'active');
+    return () => sub.remove();
+  }, []);
+  const active = focused && foreground && networkOnline;
+  // The engine initially reports unknown networks as unmetered. Require a positive
+  // check before loading original photos under Wi-Fi only.
+  const checkWifi = active && settings.network.wifiOnly && !onMeteredNetwork && info?.site === 'Instagram' && photos.length > 0;
+  const [unmetered, setUnmetered] = useState(false);
+  useEffect(() => {
+    let current = true;
+    setUnmetered(false);
+    if (checkWifi) {
+      void maglevEngine.getNetworkState().then(state => {
+        if (current) setUnmetered(state.ok && state.connected && !state.metered);
+      }).catch(() => {});
+    }
+    return () => { current = false; };
+  }, [checkWifi]);
+  const fullLinks = useMemo(() => fullPhotoLinks(raw, photos, {
+    active, wifiOnly: settings.network.wifiOnly, unmetered: checkWifi && unmetered,
+    privateOpen, account: accountOn || !!signInUse?.used || accountExpired, proxy: settings.network.proxy.enabled, vpnOnly: settings.network.vpnOnly,
+  }), [raw, photos, active, privateOpen, accountOn, signInUse, accountExpired, settings.network.proxy.enabled, settings.network.vpnOnly, settings.network.wifiOnly, checkWifi, unmetered]);
+  const revoked = !!preview?.full && fullLinks.get(preview.position) !== preview.preview;
+  useEffect(() => {
+    if (revoked) setPreview(null);
+  }, [revoked]);
   // Explicitly switching to Photo picks the sole image unless a refreshed set needs review.
   const photoPicks = !reviewSingle && photos.length === 1 && activeMode === 'photo' ? photos : photos.filter((p) => !itemOff.includes(p.position));
   const videoPicks = itemTiles.filter(t => t.kind === 'video' && t.checked);
@@ -764,72 +799,64 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       const joined = partsOption(picked);
       // The file the engine writes: what the ladder's save says, or MP3 / the site's own extension when there is no ladder.
       const outExt = audioSave && activeMode === 'audio' ? audioSave.ext : activeMode === 'audio' && audioFormat === 'mp3' ? 'mp3' : picked.ext;
-      // An MP3, an Opus file or an M4A carries the video's title, its artist, its album and its thumbnail. The thumbnail
-      // is fetched to a cache file the engine copies when the download is added, so the file goes again right after.
+      // Audio tags include the title, artist and album. Kotlin fetches the thumbnail alongside the transfer.
       // Best quality converts too when the best file is Opus (the rewrap), so it is the save that says so, not the chip.
       // With no ladder, an Audio only row taken out of a video or a playlist ends as an M4A Maglev writes, so it is tagged.
       const rowM4a = !!(picked.extractAudio || picked.stream || picked.ext.toLowerCase() === 'm4a');
       const savedConversion = audioSave ? audioSave.audioFormat : audioFormat === 'mp3' ? 'mp3' : rowM4a ? 'm4a' : null;
       const convertTo = activeMode === 'audio' && !joined ? savedConversion : null;
-      const cover = convertTo && !privateOpen ? await fetchCover(info.thumbnail, info.id || String(readAt)) : null;
-      const coverFile = coverPath(cover);
-      let res;
-      try {
-        const base = {
-          ...audioLanguageOption(picked),
-          headers: engineHeaders(picked.video),
-          pageUrl: spotlight ?? url,
-          ...(spotlight && activeMode === 'audio' ? { sound: true } : {}),
-          fromRead: true,
-          // Saving the whole post later finds this video by its mark. Its file link changes on every read.
-          ...(activeMode === 'video' ? { origin: postVideoOrigin(info, url) } : {}),
-          // Sound saves say how they were saved; a picture save says its height. Kept for the Stats screen.
-          ...statsOption({
-            via: 'video',
-            format: activeMode === 'audio' ? audioFormatOf(convertTo, !(audioFormat === 'm4a' || audioSave?.extractAudio || picked.extractAudio), outExt) : videoFormat(picked.height),
-            durationSec: durationSec ?? undefined,
-            ...(privateOpen ? { noSite: true, ...(accountOn ? { account: true } : {}) } : {}),
-          }),
-          name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${outExt}`,
-          ...saveOptions(save.target),
-          ...(queued ? { paused: true, queued: true } : {}),
-          // A video Maglev joins (or rewraps from a stream) carries its title, channel, date, description, chapters and
-          // thumbnail inside the file, with the subtitles asked for below, when the Video sites setting says so.
-          // VideoEmbed fetches the thumbnail separately, so leave its address out on a private save.
-          ...(activeMode === 'video' && (joined || picked.stream) && videoPrefs.embedInVideo ? { videoTags: videoTagsOf(privateOpen ? { ...info, thumbnail: null } : info) } : {}),
-        };
-        // A site that only streams: the row is a playlist, saved by the stream path. Its MP3 and tag options go along,
-        // since the sound is converted or tagged after the stream is saved, just as for a plain file.
-        const artist = info.artist ?? info.uploader;
-        const withMp3 = convertTo
-          ? {
-              audioFormat: convertTo,
-              ...(convertTo === 'mp3' ? { mp3Bitrate: audioSave?.mp3Bitrate ?? mp3Kbps(mp3Rate) } : {}),
-              audioTitle: info.title,
-              ...(artist ? { audioArtist: artist } : {}),
-              ...(info.album ? { audioAlbum: info.album } : {}),
-              ...(info.trackNumber ? { audioTrack: info.trackNumber } : {}),
-              ...(coverFile ? { audioCoverPath: coverFile } : {}),
-              ...(info.lyricsCaptions ? { lyricsCaptions: info.lyricsCaptions } : {}),
-              ...(info.lyricsTrack ? { lyricsTrack: info.lyricsTrack } : {}),
-              ...(info.artist ? { lyricsArtist: info.artist } : {}),
-              ...(info.lyricsLead ? { lyricsLead: info.lyricsLead } : {}),
-              ...(privateOpen || info.lyricsPrivate ? { lyricsPrivate: true } : {}),
-            }
-          : {};
-        res = picked.stream
-          ? await startVideoSiteStream({ probeStream, startDownload }, picked, { ...base, ...withMp3 })
-          : await startDownload(picked.video.url, {
-              ...base,
-              // A joined pair is fetched in ranged chunks by the stream code, which takes no parts; a single file takes the setting.
-              // An M4A taken out of a video still says so: the engine keeps a plain sound file as it is when the tags
-              // can't be written, but must copy a video's sound out.
-              ...(joined ? { parts: joined } : picked.extractAudio && (!convertTo || convertTo === 'm4a') ? { extractAudio: true, ...partsSegments() } : partsSegments()),
-              ...withMp3,
-            });
-      } finally {
-        dropCover(cover);
-      }
+      const base = {
+        ...audioLanguageOption(picked),
+        headers: engineHeaders(picked.video),
+        pageUrl: spotlight ?? url,
+        ...(spotlight && activeMode === 'audio' ? { sound: true } : {}),
+        fromRead: true,
+        // Saving the whole post later finds this video by its mark. Its file link changes on every read.
+        ...(activeMode === 'video' ? { origin: postVideoOrigin(info, url) } : {}),
+        // Sound saves say how they were saved; a picture save says its height. Kept for the Stats screen.
+        ...statsOption({
+          via: 'video',
+          format: activeMode === 'audio' ? audioFormatOf(convertTo, !(audioFormat === 'm4a' || audioSave?.extractAudio || picked.extractAudio), outExt) : videoFormat(picked.height),
+          durationSec: durationSec ?? undefined,
+          ...(privateOpen ? { noSite: true, ...(accountOn ? { account: true } : {}) } : {}),
+        }),
+        name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${outExt}`,
+        ...saveOptions(save.target),
+        ...(queued ? { paused: true, queued: true } : {}),
+        // A video Maglev joins (or rewraps from a stream) carries its title, channel, date, description, chapters and
+        // thumbnail inside the file, with the subtitles asked for below, when the Video sites setting says so.
+        // VideoEmbed fetches the thumbnail separately, so leave its address out on a private save.
+        ...(activeMode === 'video' && (joined || picked.stream) && videoPrefs.embedInVideo ? { videoTags: videoTagsOf(privateOpen ? { ...info, thumbnail: null } : info) } : {}),
+      };
+      // A site that only streams: the row is a playlist, saved by the stream path. Its MP3 and tag options go along,
+      // since the sound is converted or tagged after the stream is saved, just as for a plain file.
+      const artist = info.artist ?? info.uploader;
+      const withMp3 = convertTo
+        ? {
+            audioFormat: convertTo,
+            ...(convertTo === 'mp3' ? { mp3Bitrate: audioSave?.mp3Bitrate ?? mp3Kbps(mp3Rate) } : {}),
+            audioTitle: info.title,
+            ...(artist ? { audioArtist: artist } : {}),
+            ...(info.album ? { audioAlbum: info.album } : {}),
+            ...(info.trackNumber ? { audioTrack: info.trackNumber } : {}),
+            ...(!privateOpen && info.thumbnail ? { audioCoverUrl: info.thumbnail } : {}),
+            ...(info.lyricsCaptions ? { lyricsCaptions: info.lyricsCaptions } : {}),
+            ...(info.lyricsTrack ? { lyricsTrack: info.lyricsTrack } : {}),
+            ...(info.artist ? { lyricsArtist: info.artist } : {}),
+            ...(info.lyricsLead ? { lyricsLead: info.lyricsLead } : {}),
+            ...(privateOpen || info.lyricsPrivate ? { lyricsPrivate: true } : {}),
+          }
+        : {};
+      const res = picked.stream
+        ? await startVideoSiteStream({ probeStream, startDownload }, picked, { ...base, ...withMp3 })
+        : await startDownload(picked.video.url, {
+            ...base,
+            // A joined pair is fetched in ranged chunks by the stream code, which takes no parts; a single file takes the setting.
+            // An M4A taken out of a video still says so: the engine keeps a plain sound file as it is when the tags
+            // can't be written, but must copy a video's sound out.
+            ...(joined ? { parts: joined } : picked.extractAudio && (!convertTo || convertTo === 'm4a') ? { extractAudio: true, ...partsSegments() } : partsSegments()),
+            ...withMp3,
+          });
       if (res.ok) {
         noteAdded(res.id);
         closing = true;
@@ -881,7 +908,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       if (asked?.rate && !sound?.rate) setTier(null);
       setAddError(rateChanged || (qualityChanged && asked?.key === sound?.key) || (sound && asked && !sound.label && !asked.label)
         ? C.qualityChangedConfirm
-        : sound?.label ? C.soundTrackChangedConfirm({ track: sound.label }) : C.soundTrackUnknownConfirm);
+        : sound?.label ? downloadOptionsNotice.soundChanged(sound.label) : downloadOptionsNotice.soundMissing);
       return;
     }
     if (!picked && !itemMode) return;
@@ -1032,7 +1059,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
         actionBeside
       />
     ) : (
-      <Banner tone="danger" title={addError} />
+      <Banner tone="danger" title={downloadOptionsNotice.title} body={addError} />
     )
   ) : null;
 
@@ -1092,7 +1119,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
           <Text style={styles.label}>{single ? photoCopy.label : all ? photoCopy.itemsLabel : photoCopy.listLabel}</Text>
         </View>
         {single ? (
-          <View style={styles.cards} accessibilityRole="radiogroup">
+          <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={photoCopy.label}>
             <RadioCard title={photoCopy.one(photos[0].width, photos[0].height)} icon="file-image" selected onPress={() => haptic('select')} />
           </View>
         ) : (
@@ -1126,68 +1153,54 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
           multiline
           minLines={1}
           // Only the extension: the numbered names are explained under the field, and a longer suffix got cut off beside a wrapped name.
-          trailing={<Text style={styles.ext}>{dotExt(firstExt)}</Text>}
+          trailing={stackExt ? undefined : <Text style={styles.ext}>{dotExt(firstExt)}</Text>}
           error={nameError ?? undefined}
           accessibilityLabel={addCopy.fileName}
         />
+        {stackExt ? <Text style={styles.meta}>{addCopy.extension({ ext: dotExt(firstExt) })}</Text> : null}
         {single ? null : <Text style={styles.meta}>{all ? photoCopy.itemNamesHint : photoCopy.namesHint(firstExt)}</Text>}
         {all ? <Text style={styles.meta}>{photoCopy.allOneByOne(allQueueQuality(videoPrefs.streamQuality))}</Text> : null}
         {destBlock}
         {addErrorBlock}
       </View>
     );
+    const actions = (
+      <View style={styles.footer}>
+        <Text style={styles.footerSize} accessibilityLiveRegion="polite">{summary}</Text>
+        <ButtonPair>
+          <Button
+            label={C.download}
+            size="lg"
+            fullWidth
+            loading={adding || startAfterRead}
+            disabled={adding || nameProblem !== null || itemCount === 0 || save.blocked}
+            onPress={() => void download()}
+          />
+          <Button label={addCopy.cancel} variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
+      </View>
+    );
     return (
       <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
         <View ref={kbRef} style={[styles.fill, { paddingBottom: kbInset }]}>
-          <FlatList
-            key={`items-${columns}`}
-            data={single ? [] : tiles}
-            keyExtractor={(t) => `${t.kind}-${t.position}`}
-            numColumns={columns}
-            columnWrapperStyle={columns > 1 ? styles.gridRow : undefined}
-            contentContainerStyle={styles.gridContent}
-            ListHeaderComponent={listHeader}
-            ListFooterComponent={listFooter}
-            extraData={adding}
-            keyboardShouldPersistTaps="handled"
-            // FlatList prepares rows ahead of the viewport. Only visible rows request images.
-            onViewableItemsChanged={showItems}
-            viewabilityConfig={{ itemVisiblePercentThreshold: 1 }}
-            initialNumToRender={4}
-            maxToRenderPerBatch={4}
-            windowSize={5}
-            renderItem={({ item, index }) => (
-              <View style={[styles.tileCell, columns > 1 && styles.tileCellHalf]}>
-                <ArrivalSlide index={itemsArriving ? index : undefined}>
-                  <PostTile
-                    tile={privateOpen ? { ...item, preview: null } : item}
-                    visible={visibleItems.has(item.position)}
-                    onPreview={() => setPreview(item)}
-                    disabled={adding}
-                    onToggle={(next) => setItemOff((off) => (next ? off.filter((x) => x !== item.position) : [...off, item.position]))}
-                  />
-                </ArrivalSlide>
-              </View>
-            )}
+          <PostGrid
+            key={columns}
+            columns={columns}
+            fullLinks={fullLinks}
+            tiles={single ? EMPTY_POST_TILES : tiles}
+            header={listHeader}
+            footer={pinActions ? listFooter : <>{listFooter}{actions}</>}
+            disabled={adding}
+            privateOpen={privateOpen}
+            arriving={itemsArriving}
+            onPreview={setPreview}
+            onToggle={togglePostTile}
           />
 
-          <Sheet visible={!!preview} title={preview?.name ?? ''} onClose={() => setPreview(null)}>
-            {preview?.preview && !privateOpen ? <Image source={{ uri: preview.preview }} style={styles.enlarged} resizeMode="contain" accessible={false} /> : null}
+          <Sheet visible={!!preview && !revoked} title={preview?.name ?? ''} onClose={() => setPreview(null)}>
+            {preview?.preview && !privateOpen ? (!revoked && <EnlargedPhoto uri={preview.preview} />) : null}
           </Sheet>
-          <View style={styles.footer}>
-            <Text style={styles.footerSize} accessibilityLiveRegion="polite">{summary}</Text>
-            <ButtonPair>
-              <Button
-                label={C.download}
-                size="lg"
-                fullWidth
-                loading={adding || startAfterRead}
-                disabled={adding || nameProblem !== null || itemCount === 0 || save.blocked}
-                onPress={() => void download()}
-              />
-              <Button label={addCopy.cancel} variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
-            </ButtonPair>
-          </View>
+          {pinActions ? actions : null}
         </View>
       </Screen>
     );
@@ -1225,6 +1238,20 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   });
   const meta = [siteName, info.durationSec ? clockText(info.durationSec) : null].filter(Boolean).join(' · ');
   const blocked = adding || doesntFit || nameProblem !== null || needsLanguage || save.blocked;
+  const actions = (
+      <View style={styles.footer}>
+        <Text style={styles.footerSize} accessibilityLiveRegion="polite">{!audioMode && picked.audio ? summary : `${C.youllGet} ${summary}`}</Text>
+        {/* A batch of photos or a whole post goes through the playlist queue, which has its own list. A full phone still
+            allows this: it downloads nothing. */}
+        {itemMode || kbInset > 0 ? null : (
+          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={(adding || startAfterRead) && queuedAdd} disabled={((adding || startAfterRead) && !queuedAdd) || nameProblem !== null || needsLanguage || save.blocked} onPress={() => void download(true)} />
+        )}
+        <ButtonPair>
+          <MorphButton label={C.download} morphed={(adding || startAfterRead) && !queuedAdd} disabled={blocked || ((adding || startAfterRead) && queuedAdd)} onPress={() => void download()} />
+          <Button label={addCopy.cancel} variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
+      </View>
+  );
   return (
     <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
       <View ref={kbRef} style={[styles.fill, { paddingBottom: kbInset }]}>
@@ -1274,7 +1301,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
         <View style={styles.labelRow}>
           <Text style={styles.label}>{audioMode ? (ladderMode ? audioCopy.sourceQuality : C.audio) : C.video}</Text>
         </View>
-        <View style={styles.cards} accessibilityRole="radiogroup">
+        <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={audioMode ? (ladderMode ? audioCopy.sourceQuality : C.audio) : C.video}>
           {audioMode && ladderMode
             ? ladder.map((r) => (
                 <RadioCard
@@ -1341,29 +1368,20 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
           mono
           multiline
           minLines={1}
-          trailing={<Text style={styles.ext}>{dotExt(outExtShown)}</Text>}
+          trailing={stackExt ? undefined : <Text style={styles.ext}>{dotExt(outExtShown)}</Text>}
           error={nameError ?? undefined}
           accessibilityLabel={addCopy.fileName}
         />
+        {stackExt ? <Text style={styles.meta}>{addCopy.extension({ ext: dotExt(outExtShown) })}</Text> : null}
         {destBlock}
 
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
         {addErrorBlock}
+        {pinActions ? null : actions}
       </ScrollView>
 
-      <View style={styles.footer}>
-        <Text style={styles.footerSize} accessibilityLiveRegion="polite">{!audioMode && picked.audio ? summary : `${C.youllGet} ${summary}`}</Text>
-        {/* A batch of photos or a whole post goes through the playlist queue, which has its own list. A full phone still
-            allows this: it downloads nothing. */}
-        {itemMode || kbInset > 0 ? null : (
-          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={(adding || startAfterRead) && queuedAdd} disabled={((adding || startAfterRead) && !queuedAdd) || nameProblem !== null || needsLanguage || save.blocked} onPress={() => void download(true)} />
-        )}
-        <ButtonPair>
-          <MorphButton label={C.download} morphed={(adding || startAfterRead) && !queuedAdd} disabled={blocked || ((adding || startAfterRead) && queuedAdd)} onPress={() => void download()} />
-          <Button label={addCopy.cancel} variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
-        </ButtonPair>
-      </View>
+      {pinActions ? actions : null}
       </View>
 
       <Sheet visible={langOpen} onClose={() => setLangOpen(false)} title={C.soundLanguage}>
@@ -1392,39 +1410,137 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   );
 }
 
-/** Keep inspection separate from the checkbox so opening a picture never changes the queue. */
-function PostTile({ tile, visible, disabled, onToggle, onPreview }: {
-  visible: boolean;
-  tile: PostItemTile;
+const POST_VIEWABILITY = { itemVisiblePercentThreshold: 1 };
+type PictureRequest = PostItemTile & { full?: true };
+
+/** A failed load stays visible until dismissal. A new press mounts a fresh request. */
+function EnlargedPhoto({ uri }: { uri: string }) {
+  const { colors } = useTheme();
+  const styles = makeStyles(colors);
+  const [phase, setPhase] = useState<'loading' | 'shown' | 'failed'>('loading');
+  return (
+    <View style={styles.enlarged}>
+      {phase !== 'failed' ? (
+        <Image
+          source={{ uri }}
+          style={styles.tileImage}
+          resizeMode="contain"
+          resizeMethod="resize"
+          onLoad={() => setPhase('shown')}
+          onError={() => setPhase('failed')}
+          accessible={false}
+        />
+      ) : null}
+      {phase !== 'shown' ? (
+        <Text accessibilityLiveRegion="polite" style={styles.pictureStatus}>
+          {phase === 'loading' ? photoCopy.loadingPhoto : photoCopy.loadFailed}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+const EMPTY_POST_TILES: PostItemTile[] = [];
+const postTileKey = (tile: PostItemTile) => `${tile.kind}-${tile.position}`;
+
+/** Viewport changes belong to the grid, so scrolling leaves the rest of Download options alone. */
+function PostGrid({ columns, fullLinks, tiles, header, footer, disabled, privateOpen, arriving, onPreview, onToggle }: {
+  columns: number;
+  fullLinks: ReadonlyMap<number, string>;
+  tiles: PostItemTile[];
+  header: React.ReactElement;
+  footer: React.ReactElement;
   disabled: boolean;
-  onToggle: (next: boolean) => void;
-  onPreview: () => void;
+  privateOpen: boolean;
+  arriving: () => boolean;
+  onPreview: (tile: PictureRequest) => void;
+  onToggle: (position: number, next: boolean) => void;
+}) {
+  const { colors } = useTheme();
+  const styles = makeStyles(colors);
+  const [visibleItems, setVisibleItems] = useState<Set<number>>(() => new Set());
+  const showItems = useCallback(({ viewableItems }: { viewableItems: { item: PostItemTile }[] }) => {
+    const next = new Set(viewableItems.map(({ item }) => item.position));
+    setVisibleItems((previous) => next.size === previous.size && [...next].every((position) => previous.has(position)) ? previous : next);
+  }, []);
+  const renderTile = useCallback(({ item, index }: { item: PostItemTile; index: number }) => (
+    <View style={[styles.tileCell, columns > 1 && styles.tileCellHalf]}>
+      <ArrivalSlide index={arriving() ? index : undefined}>
+        <PostTile
+          tile={item}
+          fullUrl={fullLinks.get(item.position)}
+          visible={visibleItems.has(item.position)}
+          privateOpen={privateOpen}
+          disabled={disabled}
+          onPreview={onPreview}
+          onToggle={onToggle}
+        />
+      </ArrivalSlide>
+    </View>
+  ), [arriving, columns, disabled, fullLinks, onPreview, onToggle, privateOpen, styles, visibleItems]);
+  return (
+    <FlatList
+      data={tiles}
+      keyExtractor={postTileKey}
+      numColumns={columns}
+      columnWrapperStyle={columns > 1 ? styles.gridRow : undefined}
+      contentContainerStyle={styles.gridContent}
+      ListHeaderComponent={header}
+      ListFooterComponent={footer}
+      keyboardShouldPersistTaps="handled"
+      // FlatList prepares rows ahead of the viewport. Only visible rows request images.
+      onViewableItemsChanged={showItems}
+      viewabilityConfig={POST_VIEWABILITY}
+      initialNumToRender={4}
+      maxToRenderPerBatch={4}
+      windowSize={5}
+      renderItem={renderTile}
+    />
+  );
+}
+
+/** Keep inspection separate from the checkbox so opening a picture never changes the queue. */
+const PostTile = memo(function PostTile({ tile, fullUrl, visible, privateOpen, disabled, onToggle, onPreview }: {
+  visible: boolean;
+  fullUrl?: string;
+  tile: PostItemTile;
+  privateOpen: boolean;
+  disabled: boolean;
+  onToggle: (position: number, next: boolean) => void;
+  onPreview: (tile: PictureRequest) => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [failed, setFailed] = useState<string | null>(null);
-  const uri = tile.preview === failed ? null : tile.preview;
+  const uri = privateOpen || tile.preview === failed ? null : tile.preview;
+  const [failedOriginal, setFailedOriginal] = useState<string | null>(null);
+  useEffect(() => {
+    if (!fullUrl) setFailedOriginal(null);
+  }, [fullUrl]);
+  const original = !uri && tile.kind === 'photo' && !privateOpen ? fullUrl : undefined;
+  const picture = tilePicture(visible, uri, original, failedOriginal);
   return (
     <View style={[styles.tile, tile.checked && styles.tileOn]}>
       <PressableScale
+        key={picture ?? undefined}
         style={styles.tilePicture}
-        disabled={disabled || !uri}
+        disabled={disabled || !picture}
         accessibilityRole="button"
-        accessibilityLabel={uri ? photoCopy.enlarge(tile.name) : photoCopy.noPreview}
-        onPress={onPreview}
+        accessibilityLabel={picture ? photoCopy.enlarge(tile.name) : photoCopy.noPreview}
+        onPress={() => onPreview(original ? { ...tile, preview: original, full: true } : tile)}
       >
-        {visible && uri ? (
+        {picture ? (
           <Image
-            source={{ uri }}
+            source={{ uri: picture }}
             style={styles.tileImage}
             resizeMode="cover"
             resizeMethod="resize"
-            onError={() => setFailed(uri)}
+            onError={() => uri ? setFailed(uri) : setFailedOriginal(picture)}
             accessibilityIgnoresInvertColors
             accessible={false}
           />
         ) : null}
-        {!uri && tile.kind === 'photo' ? <Text style={styles.tileDetail}>{photoCopy.noPreview}</Text> : null}
+        {visible && !picture && tile.kind === 'photo' ? <Text style={styles.tileDetail}>{photoCopy.noPreview}</Text> : null}
         {tile.kind === 'video' ? (
           <View style={styles.tilePlay} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
             <View style={styles.tilePlayBadge}>
@@ -1434,7 +1550,7 @@ function PostTile({ tile, visible, disabled, onToggle, onPreview }: {
         ) : null}
       </PressableScale>
       <PressableScale
-        onPress={() => onToggle(!tile.checked)}
+        onPress={() => onToggle(tile.position, !tile.checked)}
         disabled={disabled || !tile.selectable}
         haptic="select"
         accessibilityRole="checkbox"
@@ -1450,7 +1566,7 @@ function PostTile({ tile, visible, disabled, onToggle, onPreview }: {
       </PressableScale>
     </View>
   );
-}
+});
 
 function SubtitleRow({ language, note, checked, onChange, styles }: {
   language: string;
@@ -1473,7 +1589,7 @@ function SubtitleRow({ language, note, checked, onChange, styles }: {
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     fill: { flex: 1 },
     content: { padding: spacing.lg, gap: spacing.md },
@@ -1511,7 +1627,8 @@ const makeStyles = (c: ThemeColors) =>
     tileOn: { borderColor: c.accent, backgroundColor: alpha(c.accent, 0.08) },
     tilePicture: { alignItems: 'center', justifyContent: 'center', width: '100%', aspectRatio: 4 / 3, backgroundColor: c.bg },
     tileImage: { width: '100%', height: '100%' },
-    enlarged: { width: '100%', aspectRatio: 1 },
+    enlarged: { width: '100%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center' },
+    pictureStatus: { ...type.body, position: 'absolute', textAlign: 'center', color: c.text },
     tileTick: { width: 24, height: 24, borderRadius: radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
     tileTickOn: { backgroundColor: c.accent, borderColor: c.accent },
     tileTickOff: { backgroundColor: c.overlay, borderColor: c.borderStrong },
@@ -1520,4 +1637,4 @@ const makeStyles = (c: ThemeColors) =>
     tileText: { padding: spacing.md, gap: spacing.xs },
     tileName: { ...type.bodyStrong, fontSize: type.size.md, color: c.text },
     tileDetail: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-  });
+  }));

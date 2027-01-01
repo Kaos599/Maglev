@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Private browsing: one browser setting that stops history and saved tabs, hides history suggestions, bypasses the page
-// cache and wipes the cookies of the sites visited when the browser is left (without touching Search's cookies).
+// cache and relies on native isolation or the shared-jar marker for cleanup.
 // Pure logic runs against the TypeScript sources (Node 22.18+); wiring is checked by reading the source.
 process.removeAllListeners('warning');
 const fs = require('fs');
@@ -76,61 +76,18 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   check('searchKeepHosts covers sources, mirrors, custom mirrors, Torznab and site checks',
     ['nyaa.si', 'nyaa.land', 'my-mirror.net', 'torz.example.org', '1337x.to'].every((h) => keep.includes(h)), keep.join(','));
 
-  // ---- session: remember, persist, wipe at start ----
-  const store = new Map();
-  const cleared = [];
-  let cacheCleared = 0;
-  const mk = () =>
-    ph.createPrivateSession({
-      kvGet: (k) => (store.has(k) ? store.get(k) : null),
-      kvSet: (k, v) => store.set(k, v),
-      clearCookies: async (urls) => { cleared.push(urls); return urls.length; },
-      clearCache: async () => { cacheCleared++; },
-      keepHosts: () => ['nyaa.si'],
-    });
-  const s1 = mk();
-  s1.note('https://www.site-a.com/page');
-  s1.note('https://site-a.com/other');
-  s1.note('https://nyaa.si/');
-  s1.note('about:blank');
-  check('hosts are remembered once each, web only', same(s1.pending().sort(), ['nyaa.si', 'site-a.com', 'www.site-a.com']));
-  const persisted = JSON.parse(store.get(ph.PRIVATE_HOSTS_KEY));
-  check('the list is persisted as host names only', same(persisted.sort(), ['nyaa.si', 'site-a.com', 'www.site-a.com']) && !JSON.stringify(persisted).includes('/page'));
-  check('nothing is wiped before the browser is left', cleared.length === 0);
-
-  // Simulated kill: a new session object (a fresh process) reads the persisted list and wipes it at start.
-  const s2 = mk();
-  check('a new process sees the leftover hosts', same(s2.pending().sort(), ['nyaa.si', 'site-a.com', 'www.site-a.com']));
-  const removed = await s2.wipe();
-  check('wipe expires cookies for the visited hosts only (search host skipped)', cleared.length === 1 && same(cleared[0].slice().sort(), ['https://site-a.com/', 'https://www.site-a.com/']), JSON.stringify(cleared));
-  check('wipe returns the count and empties the page cache', removed === 2 && cacheCleared === 1);
-  check('the persisted list is deleted after the wipe', same(JSON.parse(store.get(ph.PRIVATE_HOSTS_KEY)), []) && s2.pending().length === 0);
-  await s2.wipe();
-  check('an empty list wipes nothing (no needless cache clear)', cleared.length === 1 && cacheCleared === 1);
-  const s3 = mk();
-  check('the next start finds nothing', s3.pending().length === 0);
-
-  let cacheRuns = 0;
-  const fStore = new Map();
-  const mkFail = (cookieOk) => ph.createPrivateSession({
-    kvGet: (k) => (fStore.has(k) ? fStore.get(k) : null), kvSet: (k, v) => fStore.set(k, v),
-    clearCookies: async () => { if (!cookieOk) throw new Error('x'); return 1; }, clearCache: async () => { cacheRuns++; }, keepHosts: () => [],
-  });
-  const sFail = mkFail(false);
-  sFail.note('https://a.com/');
-  let threw = false;
-  try { await sFail.wipe(); } catch { threw = true; }
-  check('a failing cookie clear does not throw and the cache is still emptied', !threw && cacheRuns === 1);
-  check('a failing cookie clear keeps the host list so the next start retries', sFail.pending().includes('a.com') && JSON.parse(fStore.get(ph.PRIVATE_HOSTS_KEY)).includes('a.com'));
-  const sRetry = mkFail(true);
-  await sRetry.wipe();
-  check('the retry succeeds and then drops the list', sRetry.pending().length === 0);
-  const sCacheFail = ph.createPrivateSession({
-    kvGet: () => null, kvSet: () => {}, clearCookies: async () => 1, clearCache: async () => { throw new Error('c'); }, keepHosts: () => [],
-  });
-  sCacheFail.note('https://b.com/');
-  await sCacheFail.wipe();
-  check('a failing cache clear does not keep the cookie list', sCacheFail.pending().length === 0);
+  const sess = read('utils/browser/privateSession.ts');
+  const startup = read('app/_layout.tsx');
+  const engine = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+  check('startup removes the old private host list without expiring regular cookies',
+    startup.includes('forgetLegacyPrivateHosts()') && sess.includes('kvRemove(PRIVATE_HOSTS_KEY)') &&
+    !sess.includes('clearCookies') && !sess.includes('clearBrowserData'));
+  check('the native marker owns recovery after a killed session and requires full cache and cookie cleanup',
+    read(engine + 'EngineHost.kt').includes('PrivateMarker.runCleanup(c)') &&
+    read(engine + 'videosites/signin/PrivateMarker.kt').includes('cookies = true, cache = true, onCookieFailure'));
+  check('profile sessions clear their own private cache and cookies when the last private view closes',
+    read(engine + 'browser/MaglevBrowserView.kt').includes('emptyPrivateCache()') &&
+    read(engine + 'browser/PrivateProfiles.kt').includes('if (last && name != null) onMain { empty(name, used) }'));
 
   // ---- history gated ----
   const hs = read('utils/history/store.ts');
@@ -190,18 +147,11 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
   // ---- screen wiring ----
   const br = read('app/browser.tsx');
-  const guardedNotes = br.match(/if \(getBrowserPrefs\(\)\.privateBrowsing && !signInForTab\(id\)\) (?:for \([^)]+\) )?privateSession\.note\(/g) ?? [];
-  check('hosts are noted only while private (page, found files, downloads)',
-    guardedNotes.length === 3 && (br.match(/privateSession\.note\(/g) ?? []).length === guardedNotes.length);
+  check('private hostnames are no longer collected', !br.includes('privateSession.note(') && !sess.includes('kvSet(PRIVATE_HOSTS_KEY'));
   check('private tabs cannot save a redirect exception', /if \(!pair \|\| getBrowserPrefs\(\)\.privateBrowsing\) return;/.test(br) &&
     /onAllowRedirect=\{prefs\.privateBrowsing \? undefined :/.test(br));
-  check('leaving the browser (unmount) wipes, tab-bar blur does not', /useEffect\(\s*\(\) => \{[\s\S]{0,200}mountedScreens \+= 1[\s\S]{0,500}privateSession\.wipe\(\)/.test(br) && !/useFocusEffect\(\s*useCallback\(\s*\(\) => \(\) => \{\s*setTimeout/.test(br));
-  check('app start wipes a killed session', /privateSession\.wipe\(\)/.test(read('app/_layout.tsx')));
-  const sess = read('utils/browser/privateSession.ts');
-  check('the wipe uses clearCookies, never the whole jar', /clearCookies/.test(sess) && !/cookies: true/.test(sess));
-  check('the wipe keeps enabled search sources and site checks', /enabledProviders/.test(sess) && /clearances/.test(sess));
-  check('a failed cookie clear is not swallowed (the list stays)', /if \(cookiesOk\)/.test(read('utils/browser/privateHosts.ts')));
-  check('the cache clear leaves cookies alone', /cookies: false, cache: true/.test(sess));
+  check('site choices reset after unmount, not tab-bar blur', /mountedScreens === 0\) \{\s*endPrivateSiteChoices\(\)/.test(br));
+  check('manual site clearing keeps enabled search sources and site checks', /enabledProviders/.test(sess) && /clearances/.test(sess));
   check('indicator shown while private', /prefs\.privateBrowsing \? \(\s*<PixelIcon name="shield"/.test(br));
 
   // ---- settings ----
@@ -545,6 +495,27 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     check('fresh links for a private download are read without your account', /const signIn = privateReadMode\(null, d\.stats\?\.noSite === true && d\.stats\.account !== true\);[\s\S]*videoSitesResolve\(readUrl, undefined, true, signIn\)/.test(read('components/transfers/useVideoSiteRefresh.ts')));
 
     const eng = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+    const isolation = /AsyncFunction\("browserPrivateIsolation"\)[\s\S]*?\n        \}/.exec(read(eng + 'MaglevEngineModule.kt'))?.[0] ?? '';
+    check('regular tabs can return only after private profile views close and the shared cookie jar is clean',
+      /"profiles" to PrivateProfiles\.supported\(\)/.test(isolation) &&
+      /"ready" to \(!PrivateProfiles\.anyOpen\(\) && !PrivateMarker\.isDirty\(c\)\)/.test(isolation));
+    check('only an explicit retry with no private profiles open asks for another shared-jar cleanup',
+      /retryCleanup: Boolean\?/.test(isolation) &&
+      /if \(retryCleanup == true && !PrivateProfiles\.anyOpen\(\)\) PrivateMarker\.runCleanup\(c\)/.test(isolation));
+    const marker = read(eng + 'videosites/signin/PrivateMarker.kt');
+    const browserData = read(eng + 'browser/BrowserData.kt');
+    check('a new legacy session waits for the previous marker and removal to finish',
+      marker.includes('check(!cleanupInFlight && (count > 0 || !s.dirty))'));
+    check('a legacy wipe checks for remaining cookies after flushing and fails closed on rejected dispatch',
+      /cm\.flush\(\)\s+if \(onCookieFailure != null && cm\.hasCookies\(\)\)/.test(browserData) &&
+      browserData.includes('!Handler(Looper.getMainLooper()).post(run)') &&
+      browserData.includes('onCookieFailure?.invoke()'));
+    check('shared-jar cleanup is single-flight and a failed attempt leaves the marker dirty',
+      /s\.dirty && count == 0 && !cleanupInFlight/.test(marker) &&
+      /onCookieFailure = \{ finish\(false\) \}/.test(marker) &&
+      /success && !clearLocked\(c, token\)/.test(marker) &&
+      /finally \{\s*cleanupInFlight = false/.test(marker) &&
+      /onCookieFailure \?: done/.test(browserData));
     check('a pasted or shared link gets no session while a private tab is open',
       /fun anyOpen\(\): Boolean = synchronized\(lock\) \{ open > 0 \}/.test(read(eng + 'browser/PrivateProfiles.kt')) &&
       /privateNow: Boolean = PrivateProfiles\.anyOpen\(\)/.test(read(eng + 'share/LinkSignIn.kt')) &&
@@ -557,7 +528,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       /peek\.thumbnail && !privatePage && failedThumb/.test(add) && (add.match(/<Image\b/g) || []).length === 1 &&
       choose.includes('const privatePage = privateOpen || privatePageUrl === url;') &&
       /<RowThumb uri=\{privatePage \? null : item\.thumbnail\}/.test(choose) && (choose.match(/<Image\b/g) || []).length === 1 &&
-      /const thumbUri = privateOpen \? null :/.test(options) && /tile=\{privateOpen \? \{ \.\.\.item, preview: null \} : item\}/.test(options) &&
+      /const thumbUri = privateOpen \? null :/.test(options) && /<PostGrid[\s\S]*?privateOpen=\{privateOpen\}/.test(options) && /<PostTile[\s\S]*?privateOpen=\{privateOpen\}/.test(options) &&
+      /const uri = privateOpen \|\| tile\.preview === failed \? null : tile\.preview/.test(options) &&
       /preview\?\.preview && !privateOpen \?/.test(options) && (options.match(/<Image\b/g) || []).length === 3);
 
     // A link pasted while a private view is open gets no session on the first check, and none on the quality sheet after it.

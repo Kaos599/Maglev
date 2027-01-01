@@ -15,7 +15,7 @@ import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { Caption, Card, Section, SettingsPage, friendlyPath } from '../../components/settings/SettingsParts';
 import { RenameTypeFolderSheet } from '../../components/settings/RenameTypeFolderSheet';
 import { banners, notices, savedFoldersCopy, sortByTypeCopy } from '../../constants/copy';
-import { defaultFolderAccessFailed } from '../../utils/downloadFolder';
+import { activeDownloadFolder, defaultFolderAccessFailed } from '../../utils/downloadFolder';
 import { haptic } from '../../constants/haptics';
 
 const hideCopy = {
@@ -32,10 +32,10 @@ export default function StorageSettings() {
   const [liveStorageStatus, setLiveStorageStatus] = useState<StorageStatus | null>(null);
   const [error, setError] = useState<{ kind: 'pick' | 'reset'; message: string } | null>(null);
   const [editingCategory, setEditingCategory] = useState<SortCategoryId | null>(null);
-  const folder = settings.downloadFolder;
   const sortByType = settings.storage.sortByType;
   const folders = sortByType.folders;
   const storageStatus = liveStorageStatus ?? contextStorageStatus;
+  const folder = activeDownloadFolder(settings.downloadFolder, storageStatus);
 
   const refreshStorageStatus = () => {
     maglevEngine.getStorageStatus().then(setLiveStorageStatus).catch(() => {});

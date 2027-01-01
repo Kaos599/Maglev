@@ -33,7 +33,7 @@ import { takePrefetchedMetadata, waitForPrefetchCancellation } from '../componen
 import { buildDownloadHeaders } from '../components/browser/downloadHeaders';
 import { pageUrlOption } from '../components/browser/pageUrlOption';
 import { cachedTorrentSource, removeCachedTorrent } from '../components/browser/torrentFile';
-import { quickShareCopy, queueCopy, torrentLinkCopy, addMenu, addTorrentFilterCopy, banners, folderViewCopy, linkBatchCopy, empty, mobileDataLine, notices, recognisedCopy, watchCopy } from '../constants/copy';
+import { addFlowCopy, quickShareCopy, queueCopy, torrentLinkCopy, addMenu, addTorrentFilterCopy, banners, folderViewCopy, linkBatchCopy, empty, mobileDataLine, notices, recognisedCopy, watchCopy } from '../constants/copy';
 import { recognisedLink } from '../utils/linkRecognised';
 import { providerMap } from '../components/search/meta';
 import { getSearchPrefs } from '../utils/prefs/search';
@@ -471,8 +471,9 @@ export default function AddTorrentScreen() {
         case 'DUPLICATE':
           showDuplicate(res.id ?? null);
           break;
+        case 'LAN_ADDRESS':
         case 'INVALID_SOURCE':
-          setMessage(INVALID_TEXT);
+          setMessage(res.code === 'LAN_ADDRESS' ? notices.addError.localAddress : INVALID_TEXT);
           setPhase('invalid');
           break;
         case 'METADATA_TIMEOUT':
@@ -1207,9 +1208,7 @@ export default function AddTorrentScreen() {
           <EmptyBlock
             icon="file"
             title={meta.name}
-            body={repickQueue
-              ? addCopy.restoreBody
-              : quickShareCopy.repairNote}
+            body={repickQueue ? addCopy.restoreBody : quickShareCopy.repairNote}
           />
           {addFailureBanner}
           <Button
@@ -1266,7 +1265,7 @@ export default function AddTorrentScreen() {
         {canSaveRaw ? <Button label={torrentLinkCopy.saveFile} icon="download" variant="secondary" fullWidth loading={savingRaw} disabled={adding} onPress={() => void saveRawTorrent()} /> : null}
         {subs.show && !debridOn ? <SubtitlesAutoRow on={subs.on} onChange={subs.setOn} disabled={adding} /> : null}
         {debridOn ? null : subs.node}
-        {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
+        {mobileNote ? <Banner tone="info" title={addFlowCopy.mobileData} body={mobileNote} /> : null}
         {sendError}
         {!debridView && addFailureBanner}
       </View>

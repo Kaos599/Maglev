@@ -3,8 +3,7 @@ import * as BackgroundTask from 'expo-background-task';
 import * as TaskManager from 'expo-task-manager';
 import { BACKUP_TASK, syncBackgroundJobs } from '../backgroundJobs';
 import { type ScheduledRun } from './scheduled';
-import { publishPeriodicBackup, recoverPeriodicBackup } from './rotation';
-import { parseBackup } from './migrate';
+import type { recoverPeriodicBackup } from './rotation';
 
 const native = requireOptionalNativeModule<{ periodicBackup(command: string, payload: string): Promise<string> }>('MaglevEngine');
 type Store = Parameters<typeof recoverPeriodicBackup>[0];
@@ -25,11 +24,12 @@ function adapter(revision: number): Store {
     create: () => run('create'),
     savePending: (_, doc) => run('pending', doc),
     writeAndClose: (doc, serialized) => run('write', { id: doc.id, serialized }),
-    async readVerified(doc) {
-      const result = await run<Awaited<ReturnType<Store['readVerified']>>>('read', doc);
-      return result && parseBackup(result.serialized).ok ? result : null;
-    },
-    commit: (_, expected, next) => run('commit', { old: expected.current, copy: next.current }),
+    readVerified: doc => run<Awaited<ReturnType<Store['readVerified']>>>('read', doc),
+    commit: (_, expected, next) => run('commit', {
+      old: expected.current, copy: next.current, safeguard: expected.safeguard,
+      seedCurrent: !!expected.current && !expected.safeguard && next.safeguard?.id === expected.current.id,
+    }),
+    retainLegacy: (current, cleanup) => run('retainLegacy', { current, id: cleanup.id }),
     retainPartial: doc => run('retainPartial', doc),
     confirmedAbsent: doc => run('absent', doc),
     removeIfUnchanged: doc => run('remove', doc),
@@ -44,6 +44,7 @@ TaskManager.defineTask(BACKUP_TASK, async () => {
     if (!claim) return Success;
     let saved = false;
     try {
+      const { publishPeriodicBackup, recoverPeriodicBackup } = await import('./rotation');
       const store = adapter(claim.revision);
       if (!claim.options || !await recoverPeriodicBackup(store)) return Failed;
       if (claim.options.parts.some(part => part === 'downloads' || part === 'torrents')) {

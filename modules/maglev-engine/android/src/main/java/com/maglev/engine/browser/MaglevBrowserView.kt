@@ -5,7 +5,6 @@ import com.maglev.engine.browser.filters.BridgePage
 import com.maglev.engine.browser.filters.CosmeticBridge
 import com.maglev.engine.browser.filters.CosmeticScripts
 import com.maglev.engine.browser.filters.FilterStore
-import com.maglev.engine.browser.filters.FilterVerdict
 import com.maglev.engine.browser.filters.ListNames
 import com.maglev.engine.browser.filters.RedirectResponse
 import com.maglev.engine.browser.filters.RequestType
@@ -1017,7 +1016,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             try {
                 if (PrivateMarker.unmark(context)) {
                     // The last private view is gone: every cookie goes, then the marker clears (`PrivateMarker.runCleanup`).
-                    PrivateMarker.runCleanup(context) { done -> BrowserData.clear(context, null, true, false) { done() } }
+                    PrivateMarker.runCleanup(context)
                 }
             } catch (t: Throwable) {
                 Log.w(PRIVACY_TAG, "private cleanup not started: ${t.javaClass.simpleName}")
@@ -1090,6 +1089,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         val address = webView.url ?: curUrl
         val flags = history.snapshot()
+        val modes = historyMode.snapshot()
         if (!swapWebView(webView)) return
         val restored = try {
             webView.restoreState(bundle)
@@ -1103,6 +1103,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         expectMain(restored.currentItem?.url)
         history.restore(flags)
+        historyMode.restore(modes)
         emitPage()
     }
 
@@ -1292,6 +1293,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /** Called after all props of an update are set. Loads the url prop when it changed. */
     fun applyProps() {
         if (destroyed) return
+        // A restored document would also start requests. Wait for the previous shared jar to finish clearing.
+        if (privateRefused) {
+            refuse("", "privateCleanup")
+            return
+        }
         enableSiteIconsIfAllowed()
         requestThumbnail()
         val u = pendingUrl ?: return
@@ -2783,11 +2789,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // A file the page built itself has no address to fetch: it is copied out of the page (blob:) or decoded (data:).
         val isBlob = url.startsWith("blob:", ignoreCase = true)
         if (isBlob || url.startsWith("data:", ignoreCase = true)) {
+            if (isBlob) fileJobs.fromBlobDownload(url, disposition, mime) else fileJobs.fromDataDownload(url, disposition)
             if (loading) {
                 loading = false
                 emitPage()
             }
-            if (isBlob) fileJobs.fromBlobDownload(url, disposition, mime) else fileJobs.fromDataDownload(url, disposition)
             return
         }
         val norm = FoundClassifier.normalize(url) ?: return
@@ -2798,6 +2804,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val size = if (length > 0) length else null
         httpAuth.ended(url, mainRequestUrl)
         finishHttpAuth(url, true)
+        val tapped = DownloadRules.tapped(tapAge(), dlTapUses, pendingUserNav, vouchEpoch == docEpoch, loading)
         // A navigation that became a download never reaches onPageFinished.
         if (loading) {
             loading = false
@@ -2812,7 +2819,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val typedReferer = if (typed) loadReferer else null
         val noReferer = typed && loadReferer == null
         if (typed) clearTypedLoad()
-        val tapped = DownloadRules.tapped(tapAge(), dlTapUses, pendingUserNav, vouchEpoch == docEpoch, loading)
         dlTapUses++
         pendingUserNav = false
         onDownloadRequest(
@@ -3456,6 +3462,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                             return blankPage()
                         }
                     }
+                    // Give the cache the document's network round trip before the first subresource.
+                    CnameUncloak.prefetch(host)
                 }
             } else {
                 val page = pageHost
@@ -3799,8 +3807,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             frameScanners.clear()
             sniffers.clear()
             historyChanged = false
-            // Start the lookups for this site's remembered names now, so the first request finds them answered.
-            CnameUncloak.prefetch(pageHost)
+            // Redirect destinations can skip interception. Requests already in flight are coalesced.
+            if (blockingOn(pageHost)) CnameUncloak.prefetch(pageHost)
             // Where the WebView outlives private browsing, its private pages end here.
             if (privateDocument && !privateMode) cosmetic.dropPrivate()
             // "Reload without blocking" lasts one visit: another site ends it.
@@ -4427,22 +4435,21 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val types = RequestType.candidates(false, headers, url)
             val type = types.first()
             val from = if (frame != null && type !in LOADED_BY_STYLESHEETS) frame else source
-            val verdict = FilterVerdict.candidates(types) { FilterStore.verdict(url, from, it, method) }
+            val verdict = FilterStore.candidates(url, from, types, method)
             if (!verdict.blocked) {
                 // The lists let the name through, but it may be a site's own subdomain that is a CNAME for a tracker.
                 // A video or a player's playlist on the site's own subdomain is not checked this way: it is first-party
                 // to the page, and its CDN's name (a third party) is on lists for other reasons. Whatever goes wrong in
                 // the uncloak step, the request loads as it would have.
                 try {
-                    if ("media" !in types && CnameUncloak.eligible(host, page)) {
-                        CnameUncloak.noteHost(host, page)
-                        for (target in CnameUncloak.targetsFor(host)) {
+                    if ("media" !in types) {
+                        for (target in CnameUncloak.targetsForRequest(host, page)) {
                             val swapped = CnameUncloak.swapHost(url, target) ?: continue
                             // A site's own XHR stays first-party under its CDN's name, so only rules for that name whatever
                             // the party block it. A request that may be a script is judged from the page: that is how a
                             // tracker hidden behind the site's name looks, and most rules for one are `$third-party`.
                             val cnameFrom = if (RequestType.isFetch(types, headers)) "https://$target/" else from
-                            val cnameVerdict = FilterVerdict.candidates(types) { FilterStore.verdict(swapped, cnameFrom, it, method) }
+                            val cnameVerdict = FilterStore.candidates(swapped, cnameFrom, types, method)
                             if (cnameVerdict.blocked) {
                                 val stub = cnameVerdict.replacement { RedirectResponse.responseFor(swapped, cnameFrom, it, method) }
                                 if (!privateTab) logBlocked(if (stub != null) "cname-redirect" else "cname", types, url, cnameFrom, target)

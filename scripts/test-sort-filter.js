@@ -35,9 +35,20 @@ check('toggle title', comp.includes('title={discoveryCopy.search.hideUnshared}')
 check('toggle subtitle', comp.includes('subtitle={discoveryCopy.search.rarelyFinish}') && copy.rarelyFinish === 'They rarely finish.');
 check('Toggle used', /<Toggle\b/.test(comp));
 check('footer count line', comp.includes('discoveryCopy.search.showingResults({ shown: shownCount, total: totalCount })') && copy.showingResults({ shown: 2, total: 8 }) === 'Showing 2 of 8 results');
-check('Done button', comp.includes('label={discoveryCopy.search.done}') && copy.done === 'Done');
-check('Reset button', /<Button label=\{discoveryCopy\.search\.reset\}[^>]*variant="secondary"[^>]*onPress=\{onReset\}/.test(comp) && copy.reset === 'Reset');
-check('Reset only when not default', /\{dirty \? <Button label=\{discoveryCopy\.search\.reset\}/.test(comp));
+check('Apply and Cancel are the only exits in the button pair', comp.includes('label={discoveryCopy.search.apply} onPress={onApply}') && comp.includes('label={discoveryCopy.search.cancel} variant="secondary" onPress={onClose}') && copy.apply === 'Apply' && copy.cancel === 'Cancel');
+const panel = search.slice(search.indexOf('<SortFilterSheet'), search.indexOf('<ResultPreviewSheet'));
+check('the sheet never mutates committed search values', !/updatePrefs|setSizeFilter|setSourceFilter|setActiveList/.test(panel));
+for (const key of ['sort','source','size','hideDead','category','list','kind']) {
+  check('sheet stages ' + key, panel.includes('draft.' + key));
+}
+check('sort shortcut opens the staged sheet at Sort', search.includes('openFilters(true)') && comp.includes('sortFirst'));
+check('the draft and committed lists both honor result type', search.includes('typeCounts?.[draft.kind]') && search.includes('matchesKind(r, resultKind)'));
+check('Reset stages defaults', panel.includes('onReset={() => setDraft(DEFAULT_FILTERS)}'));
+check('new watch and assistant queries discard an open draft', /qParam.trim\(\)\) return;\s+setSortOpen\(false\)/.test(search));
+const watch = search.split('if (fromWatch) {')[1]?.split('router.setParams')[0];
+check('a watch clears size and source even when it opens the same query', watch?.includes('setSizeFilter({})') && watch.includes('setSourceFilter(null)'));
+check('Reset button', comp.includes('label={discoveryCopy.search.reset}') && comp.includes('ghost') && copy.reset === 'Reset');
+check('Reset only when not default', /showReset|isDirty|dirty/.test(comp));
 check('search.tsx resets the size filter to none', /setSizeFilter\(\{\}\)/.test(search));
 check('radiogroup roles', (comp.match(/accessibilityRole="radiogroup"/g) || []).length >= 2);
 const sortBlock = (comp.match(/SORT_ORDER\.map[\s\S]*?\n\s+\)\)\}/) || [''])[0];
@@ -52,7 +63,7 @@ check('search.tsx no old inline hide chip', !search.includes('Hide no one sharin
 check('search.tsx no inline "Sort and filter" Sheet', !/<Sheet[^>]*title=(?:"Sort and filter"|\{discoveryCopy\.search\.sortAndFilter\})/.test(search));
 // The sheet's hide toggle and Settings > Search sources > Hide dead torrents are one saved setting.
 check('sheet hide toggle reads the saved hideDead pref', /const hideNoShare = prefs\.hideDead;/.test(search));
-check('sheet hide toggle writes the saved hideDead pref', /updatePrefs\(\{ hideDead \}\)/.test(search));
+check('Apply persists the hide toggle with the chosen sort and category', search.includes('updatePrefs({ lastCategory: draft.category, sort: draft.sort, hideDead: draft.hideDead })'));
 check('no separate session-only hide state', !/\[hideNoShare, setHideNoShare\] = useState/.test(search));
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }

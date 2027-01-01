@@ -15,6 +15,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RemovalQueueTest {
+    @Test fun fullCopySlotsKeepUnstartedRowsAvailableToRemove() {
+        val copies = CopyOwners(maxActive = 2)
+        val poll = copies.snapshot()
+        val torrent = checkNotNull(copies.start(poll, "torrent", null))
+        val download = checkNotNull(copies.start(poll, "download:link", null))
+        assertNull(copies.start(poll, "waiting", null))
+        assertFalse("no reservation while the slot is full", "waiting" in copies)
+        copies.retire("waiting", false) {}
+        copies.finish(torrent)
+        assertNull("the old observation cannot start a removed row", copies.start(poll, "waiting", null))
+        assertNotNull(copies.start(copies.snapshot(), "replacement", null))
+        copies.finish(download)
+    }
+
     private val owners = CopyOwners()
     private val shared = setOf("file:/shared")
     private val other = setOf("file:/other")

@@ -19,11 +19,11 @@ const check = (name, ok) => {
 
   const sp = read('app/settings/search-providers.tsx');
   const { settingsBCopy } = await import('../constants/settingsBCopy.ts');
-  check('settings: category chips as a radio group', settingsBCopy.searchProviders.mediaKinds === 'Show sources for'
-    && /accessibilityRole="radiogroup" accessibilityLabel=\{settingsBCopy\.searchProviders\.mediaKinds\}/.test(sp) && /role="radio"/.test(sp));
+  check('settings: category sheet as a radio group', settingsBCopy.searchProviders.mediaKinds === 'Show sources for'
+    && /accessibilityRole="radiogroup" accessibilityLabel=\{settingsBCopy\.searchProviders\.mediaKinds\}/.test(sp) && sp.includes('<ListRow key={c} title={CATEGORY_LABEL[c]} selected={category === c}') && sp.includes('setCategory(c); setFilterOpen(false)'));
   check('settings: On and Off lists are filtered', /shownOn\.map/.test(sp) && /shownOff\.map/.test(sp));
   check('settings: needs-a-check list is not filtered', /checkList\.map/.test(sp) && !/checkList[^\n]*providerCovers/.test(sp));
-  check('settings: adult chip only when adult sources are shown', /c !== 'adult' \|\| prefs\.adult/.test(sp));
+  check('settings: adult filter only when adult sources are shown', /c !== 'adult' \|\| prefs\.adult/.test(sp));
 
   const st = read('app/(tabs)/settings.tsx');
   const { settingsACopy } = await import('../constants/settingsACopy.ts');
