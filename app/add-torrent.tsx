@@ -1,4 +1,5 @@
 import React, { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { engineText } from '../utils/engineText';
 import { privateFileHash, privateMagnet } from '../utils/search/magnet';
 import { noteMagnetSource } from '../utils/search/addedFrom';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
@@ -492,7 +493,7 @@ export default function AddTorrentScreen() {
             setPhase('error');
             break;
           }
-          setMessage(res.debugMessage || notices.addTorrent.addFailed);
+          setMessage(engineText(res, notices.addTorrent.addFailed));
           setPhase('error');
           break;
         default:
@@ -505,7 +506,7 @@ export default function AddTorrentScreen() {
             }
           }
           setAddStopped(isEngineStopped(res));
-          setMessage(isEngineStopped(res) ? engineStoppedBody(res) : res.debugMessage || notices.addTorrent.addFailed);
+          setMessage(isEngineStopped(res) ? engineStoppedBody(res) : engineText(res, notices.addTorrent.addFailed));
           setPhase('error');
       }
     },
@@ -840,7 +841,7 @@ export default function AddTorrentScreen() {
   const failAdd = (res: { code?: string; debugMessage?: string }): string | undefined => {
     const stopped = isEngineStopped(res);
     setAddStopped(stopped);
-    return stopped ? engineStoppedBody(res) : res.debugMessage;
+    return stopped ? engineStoppedBody(res) : engineText(res, '') || undefined;
   };
 
   const startEngineAndRetry = async () => {

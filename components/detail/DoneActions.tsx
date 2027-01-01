@@ -4,6 +4,7 @@ import { maglevEngine, type DetailFile } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
+import { engineText } from '../../utils/engineText';
 import { OPEN_FOLDER_FAILED_TEXT } from '../../utils/downloadCopy';
 import { fileKind, opensInstaller, openLabel } from '../../utils/fileKind';
 import { openWithHelp } from '../../utils/openFile';
@@ -38,7 +39,7 @@ export function DoneActions({ id, files, selecting, onNotice }: DoneActionsProps
   const report = async (call: Promise<Result>, fallback: string) => {
     try {
       const res = await call;
-      if (!res.ok) onNotice({ tone: 'danger', text: res.debugMessage || fallback });
+      if (!res.ok) onNotice({ tone: 'danger', text: engineText(res, fallback) });
     } catch {
       onNotice({ tone: 'danger', text: fallback });
     }
@@ -90,7 +91,7 @@ export function OpenFolderButton({ id, onNotice }: { id: string; onNotice: DoneA
   const onPress = async () => {
     try {
       const res = await maglevEngine.openFolder(id);
-      if (!res.ok) onNotice({ tone: 'danger', text: res.debugMessage || OPEN_FOLDER_FAILED_TEXT });
+      if (!res.ok) onNotice({ tone: 'danger', text: engineText(res, OPEN_FOLDER_FAILED_TEXT) });
     } catch {
       onNotice({ tone: 'danger', text: OPEN_FOLDER_FAILED_TEXT });
     }

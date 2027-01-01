@@ -6,6 +6,7 @@
 import { banners, existingFilesCopy, longerFileCopy } from '../../constants/copy.ts';
 import { STALE_FILE_SELECTION, type FileRemovalTarget } from './removeFilesMachine.ts';
 import { transfersCopy } from '../../constants/transfersCopy.ts';
+import { unitsCopy } from '../../constants/unitsCopy.ts';
 import { browserCopy } from '../../constants/browserCopy.ts';
 
 export type ResolveAction = 'stop' | 'again' | 'folder' | 'recheck' | 'skip_mismatch' | 'replace_mismatch';
@@ -379,12 +380,12 @@ export function healthLabel(tag: string | null | undefined): string | undefined 
   }
 }
 
-/** "45s", "3m 05s", "1h 02m". */
+/** "45s", "3m 05s", "1h 02m" in English, each language's own units elsewhere. */
 export function formatElapsed(secs: number): string {
   const s = Math.max(0, Math.floor(secs));
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
-  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`;
+  if (s < 60) return unitsCopy.eta.compactSeconds({ seconds: String(s) });
+  if (s < 3600) return unitsCopy.eta.compactMinutesSeconds({ minutes: Math.floor(s / 60), seconds: String(s % 60).padStart(2, '0') });
+  return unitsCopy.eta.compactHoursMinutes({ hours: Math.floor(s / 3600), minutes: String(Math.floor((s % 3600) / 60)).padStart(2, '0') });
 }
 
 /** The line while a magnet looks for its metadata. */

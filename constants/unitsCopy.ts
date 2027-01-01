@@ -29,7 +29,7 @@ export const unitsCopy = defineCopy('units', {
     unknown: '—', // The transfer rows use this placeholder to clear their last ETA.
     compactSeconds: msg<{ seconds: string }>('{{seconds}}s'),
     compactMinutesSeconds: msg<{ minutes: number; seconds: string }>('{{minutes}}m {{seconds}}s'),
-    compactHoursMinutes: msg<{ hours: number; minutes: number }>('{{hours}}h {{minutes}}m'),
+    compactHoursMinutes: msg<{ hours: number; minutes: number | string }>('{{hours}}h {{minutes}}m'),
     underMinute: '<1 min',
     minutes: plural({ one: '{{count}} min', other: '{{count}} min' }),
     hours: plural({ one: '{{count}} h', other: '{{count}} h' }),

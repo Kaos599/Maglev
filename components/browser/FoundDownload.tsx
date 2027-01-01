@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { getCookies, getDownloadCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type SortPreviewRequest, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
+import { engineText } from '../../utils/engineText';
 import { isEngineStopped } from '../../utils/addErrorNotice';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -337,7 +338,7 @@ export function FoundDownloadSheet({
       }
       haptic('fail');
       save.noteAddFailure(res.code);
-      setMessage(res.debugMessage || notices.inline.startDownloadFailed);
+      setMessage(engineText(res, notices.inline.startDownloadFailed));
       startedRef.current = false;
       setPhase('ready');
     } catch {

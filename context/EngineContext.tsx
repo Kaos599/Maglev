@@ -27,6 +27,7 @@ import {
   type TorrentTelemetry,
   type UrlProbe,
 } from 'maglev-engine';
+import { engineText } from '../utils/engineText';
 import { afterFirstFrame } from '../utils/afterFirstFrame';
 import { saidLater } from '../utils/accessRules';
 import { etaSecs, smoothRate } from '../utils/rates';
@@ -1575,7 +1576,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const downloadCall = useCallback(
     async (action: keyof typeof engineActionMessages.download, call: () => Promise<ResumeResult>) => {
       const res = await call();
-      if (!res.ok) showNotice({ message: res.debugMessage || engineActionMessages.download[action], error: true });
+      if (!res.ok) showNotice({ message: engineText(res, engineActionMessages.download[action]), error: true });
       else if (res.held) showHeldNotice(res.forOthers, action === 'retry');
       return res.ok;
     },

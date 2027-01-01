@@ -9,6 +9,7 @@ import { CARD_GAP, TransferCard } from '../../components/TransferCard';
 import { DownloadCard } from '../../components/transfers/DownloadCard';
 import { DebridCard } from '../../components/transfers/DebridCard';
 import { useDebridActions } from '../../components/debrid/useDebridActions';
+import { engineText } from '../../utils/engineText';
 import { debridRemoveNote, type DebridRowActionKind } from '../../utils/debridCopy';
 import { closeOpenSwipe } from '../../components/transfers/SwipeRow';
 import { useDownloadActions } from '../../components/transfers/useDownloadActions';
@@ -597,7 +598,7 @@ export default function TransfersScreen() {
   const onResumeAnyway = useCallback(
     (id: string) => {
       void maglevEngine.resumeAnyway(id).then((res) => {
-        if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
+        if (!res.ok) showNotice({ message: engineText(res, notices.common.retryFailed) });
         else if (res.held) resumeHeldNotice(res.forOthers);
       });
     },
@@ -648,7 +649,7 @@ export default function TransfersScreen() {
   const onKeepTrying = useCallback(
     (id: string) => {
       void maglevEngine.setHealth(id, '').then((res) => {
-        if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
+        if (!res.ok) showNotice({ message: engineText(res, notices.common.retryFailed) });
       });
     },
     [showNotice],

@@ -12,6 +12,7 @@ import { streamBitrate } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
 import { banners, copiedCopy, foundTray, mobileDataLine, notices, queueCopy, streamSheet } from '../../constants/copy';
 import { useCopied } from '../motion';
+import { engineText } from '../../utils/engineText';
 import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { duplicateNotice } from '../../utils/duplicateNotice';
@@ -448,7 +449,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       const say = () => showNotice(startFailedNotice(res));
       if (navigation.isFocused()) keepUnread(say);
       else say();
-      setMessage(res.debugMessage || notices.inline.startDownloadFailed);
+      setMessage(engineText(res, notices.inline.startDownloadFailed));
       release();
       setPhase('ready');
     } catch {

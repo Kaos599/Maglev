@@ -6,6 +6,7 @@
  * needs a choice there (Needs your choice), not Resume. Resume is not offered for it, "Resume all" and bulk Resume
  * skip it, and a Resume that reaches the engine anyway explains itself.
  */
+import { engineText } from '../../utils/engineText.ts';
 import { engineActionMessages } from '../../constants/coreMessagesCopy.ts';
 import { allFilesAccessCopy, notices } from '../../constants/copy.ts';
 import { transfersCopy } from '../../constants/transfersCopy.ts';
@@ -29,12 +30,12 @@ export function resumeFailureNotice(
   torrent: { pausedBy?: string | null; health?: string | null } | undefined,
   label: string | undefined,
 ): ResumeNotice {
+  const message = label === undefined ? engineActionMessages.torrent.resumeUnnamed : notices.engine.resumeFailed(label);
   // FILES_MISSING always leads to the page: the engine tags the torrent in the same call, so the row may not show
   // the tag yet when the toast appears.
-  if (res.code === 'FILES_MISSING' && res.debugMessage) return { message: res.debugMessage, openTorrent: true };
-  if (res.code === 'UNSUPPORTED' && torrent && isHeldByFiles(torrent) && res.debugMessage) return { message: res.debugMessage, openTorrent: true };
+  if (res.code === 'FILES_MISSING' && res.debugMessage) return { message: engineText(res, message), openTorrent: true };
+  if (res.code === 'UNSUPPORTED' && torrent && isHeldByFiles(torrent) && res.debugMessage) return { message: engineText(res, message), openTorrent: true };
   if (res.code === 'ALL_FILES_ACCESS_OFF') return { message: allFilesAccessCopy.heldSentence, openTorrent: true };
-  const message = label === undefined ? engineActionMessages.torrent.resumeUnnamed : notices.engine.resumeFailed(label);
   return { message, openTorrent: false };
 }
 

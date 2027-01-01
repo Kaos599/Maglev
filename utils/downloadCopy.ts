@@ -4,6 +4,7 @@
  */
 import type { DownloadSnapshot } from 'maglev-engine';
 import { formatBytes, formatCompactAmount, formatSpeed } from '../constants/format.ts';
+import { engineText } from './engineText.ts';
 import { formatEta, smoothRate } from './rates.ts';
 import { doneLead } from './stats/format.ts';
 import { displayHold, reasonFor, waitsForAccess, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
@@ -652,7 +653,7 @@ function errorLine(d: DownloadSnapshot): string {
     case 'stalled':
       return STALLED_ERROR_TEXT;
     default:
-      return d.error?.message || downloadCopy.unexpectedStatus;
+      return engineText(d.error, downloadCopy.unexpectedStatus);
   }
 }
 
@@ -925,9 +926,9 @@ export function probeErrorView(
   if (k === 'NOT_A_FILE') return { body: NOT_A_FILE_BODY, primary: 'pasteAnother' };
   if (k === 'AUTH_REQUIRED') return { body: AUTH_BODY, primary: 'pasteAnother' };
   if (k === 'LINK_REFUSED') return { body: LINK_REFUSED_PROBE_BODY, primary: 'pasteAnother' };
-  const body = message || downloadCopy.unexpectedProblem;
   // A share link the engine read and found no file behind: its own words, and Retry only where waiting can help.
-  if (k === 'SHARE_PRIVATE' || k === 'SHARE_NOT_A_FILE' || k === 'SHARE_FOLDER' || k === 'SHARE_GONE') return { body, primary: 'pasteAnother' };
+  if (k === 'SHARE_PRIVATE' || k === 'SHARE_NOT_A_FILE' || k === 'SHARE_FOLDER' || k === 'SHARE_GONE') return { body: message || downloadCopy.unexpectedProblem, primary: 'pasteAnother' };
+  const body = engineText({ code: k, message, httpStatus }, downloadCopy.unexpectedProblem);
   // A missing file will not appear on a second try; a network drop or a busy server might.
   if (k === 'HTTP_STATUS' && isFinal4xx(httpStatus)) return { body, primary: 'pasteAnother' };
   return { body, primary: 'retry' };
@@ -985,7 +986,7 @@ export function linkProblem(d: DownloadSnapshot): { title: string; body: string 
   if (d.error?.code === 'LINK_REFUSED') return { title: downloadCopy.siteRefused, body: LINK_REFUSED_TEXT };
   if (d.error?.code === 'SITE_CHECK') return { title: downloadCopy.siteRefused, body: sessionCopy.checkOnly };
   if (d.error?.code === 'PAGE_INSTEAD') return { title: downloadCopy.siteRefused, body: sessionCopy.pageInstead.body };
-  return { title: downloadCopy.linkExpired, body: d.error?.message || downloadCopy.serverNoLongerAccepts };
+  return { title: downloadCopy.linkExpired, body: engineText(d.error, downloadCopy.serverNoLongerAccepts) };
 }
 
 /**
