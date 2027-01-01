@@ -342,6 +342,8 @@ fn free_lane(window: &Window, mobile: bool, n: usize) -> usize {
 struct StreamLanes {
     base: Option<Client>,
     contexts: Vec<ReqCtx>,
+    /// Set once the server sent a whole file for a part of it: then its segments come one by one from one answer.
+    whole: Option<Arc<fetch::WholeFile>>,
 }
 
 impl StreamLanes {
@@ -349,6 +351,7 @@ impl StreamLanes {
         if self.base.as_ref().is_none_or(|base| !base.shares_pool(&client)) {
             self.contexts.clear();
             self.base = Some(client);
+            if let Some(whole) = &self.whole { whole.hang_up(); }
         }
     }
 
@@ -1779,7 +1782,10 @@ impl Downloads {
                     }
                     TrackEnd::Stalled => {
                         // A network change can leave an idle connection half open.
+                        let whole = lanes[0].whole.take();
+                        if let Some(whole) = &whole { whole.hang_up(); }
                         lanes = Default::default();
+                        lanes[0].whole = whole;
                         if !self.stall_retry(&id, Some(&mut clock)).await {
                             return;
                         }
@@ -1889,10 +1895,16 @@ impl Downloads {
         range: Option<(u64, u64)>,
         seq: usize,
         budget: &Arc<stream::ByteBudget>,
+        whole: Option<Arc<fetch::WholeFile>>,
     ) -> JoinHandle<Fetched> {
         let (cx, b, url) = (ctx.clone(), budget.clone(), url.to_string());
         b.open(seq, range.map(|(_, len)| len));
-        self.handle.spawn(async move { fetch::fetch_segment(&cx, &url, range, MAX_SEGMENT_BYTES, &b, seq).await })
+        self.handle.spawn(async move {
+            match (whole, range) {
+                (Some(whole), Some(range)) => whole.fetch(&cx, &url, range, MAX_SEGMENT_BYTES, &b, seq).await,
+                _ => fetch::fetch_segment(&cx, &url, range, MAX_SEGMENT_BYTES, &b, seq).await,
+            }
+        })
     }
 
     /// Looks at the segments fetched over mobile data. One that ended in a miss goes back to Wi-Fi without counting as
@@ -2124,6 +2136,14 @@ impl Downloads {
                 }
             }
             let ahead = limit == 0 && self.global_down_bps().is_none() && quiet < AHEAD_QUIET;
+            let ignored = |f: &Flight| !f.mobile && item(f.seq).range.is_some() && matches!(f.result, Some(Ok(Err(FetchFail::RangeIgnored))));
+            if wifi_lanes.whole.is_none() && window.0.iter().any(ignored) {
+                wifi_lanes.whole = Some(Default::default());
+                for f in window.0.iter_mut().filter(|f| !f.mobile && item(f.seq).range.is_some()) {
+                    f.stop(budget).await;
+                }
+            }
+            let whole = wifi_lanes.whole.clone();
             refused = window.settle(room, budget, 0).or(refused);
             // Offline every request fails, which says nothing about a segment: the track ends and the download waits.
             if window.failed().is_some() && !self.is_offline() {
@@ -2148,7 +2168,7 @@ impl Downloads {
                     break;
                 }
                 let f = &window.0[i];
-                if !f.ready(now) {
+                if !f.ready(now) || (i != 0 && whole.is_some() && item(f.seq).range.is_some()) {
                     continue;
                 }
                 let flying = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight);
@@ -2158,12 +2178,15 @@ impl Downloads {
                 }
                 let seq = f.seq;
                 let (l, cx) = wifi_lanes.context(&wifi_ctx, window, false, most + 1);
-                let handle = self.spawn_piece(cx, &item(seq).url, item(seq).range, seq, budget);
+                let handle = self.spawn_piece(cx, &item(seq).url, item(seq).range, seq, budget, whole.clone());
                 window.0[i].handle = Some(handle);
                 window.0[i].lane = l;
                 window.0[i].asked = Instant::now();
             }
             while failed.is_none() && refused.is_none() && next < total && window.open_wifi() < room.now {
+                if whole.is_some() && item(next).range.is_some() && !window.0.is_empty() {
+                    break;
+                }
                 let weight = stream::segment_weight(item(next).range, biggest_seen[order.position(next).0]);
                 let flying = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight);
                 let arrived = window.0.iter().filter(|f| !f.mobile).filter_map(Flight::arrived);
@@ -2171,7 +2194,7 @@ impl Downloads {
                     break;
                 }
                 let (l, cx) = wifi_lanes.context(&wifi_ctx, window, false, most + 1);
-                let handle = self.spawn_piece(cx, &item(next).url, item(next).range, next, budget);
+                let handle = self.spawn_piece(cx, &item(next).url, item(next).range, next, budget, whole.clone());
                 window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: false, result: None, lane: l, asked: Instant::now(), tries: 0, gone: 0, after: None });
                 next += 1;
             }
@@ -2190,6 +2213,7 @@ impl Downloads {
             // Mobile data takes the next new segments on top of the Wi-Fi slots.
             if let Some(m) = boost.as_ref() {
                 let open = mobile_available
+                    && whole.is_none()
                     && !m.off
                     && failed.is_none()
                     && boost::enabled()
@@ -2203,7 +2227,7 @@ impl Downloads {
                 {
                     let weight = stream::segment_weight(item(next).range, biggest_seen[order.position(next).0]);
                     let (l, cx) = mobile_lanes.context(&m.ctx, window, true, m.cap.max(1));
-                    let handle = self.spawn_piece(cx, &item(next).url, item(next).range, next, budget);
+                    let handle = self.spawn_piece(cx, &item(next).url, item(next).range, next, budget, None);
                     window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: true, result: None, lane: l, asked: Instant::now(), tries: 0, gone: 0, after: None });
                     next += 1;
                 }
@@ -2327,11 +2351,12 @@ impl Downloads {
             clock.on_bytes(Instant::now(), len.saturating_sub(front_counted));
             front_seen = None;
             front_counted = 0;
+            let thrown = whole.as_ref().map_or(0, |w| w.take_unpaid());
             // The session's limiter is shared with torrents (same code as `stream_body`).
             if let (Some(session), Some(bps)) = (self.session.as_ref(), self.global_down_bps()) {
                 let step_max = bps.get().min(16 * 1024) as usize;
                 let waiting_since = Instant::now();
-                let mut left = slice.len();
+                let mut left = slice.len() + thrown as usize;
                 while left > 0 {
                     let n = left.min(step_max.max(1));
                     if let Some(nz) = NonZeroU32::new(n as u32) {
@@ -2409,7 +2434,7 @@ impl Downloads {
             }
             if limit > 0 {
                 let got = held;
-                let wait = pacer.reserve(Instant::now(), got - paced, limit);
+                let wait = pacer.reserve(Instant::now(), got - paced + thrown, limit);
                 paced = got;
                 if !wait.is_zero() {
                     tokio::time::sleep(wait).await;
@@ -3541,6 +3566,126 @@ mod tests {
     fn locked(plain: &[u8]) -> Vec<u8> {
         use aes::cipher::{block_padding::Pkcs7, BlockEncryptMut, KeyIvInit};
         cbc::Encryptor::<aes::Aes128>::new(&PIECE_KEY.into(), &[0u8; 16].into()).encrypt_padded_vec_mut::<Pkcs7>(plain)
+    }
+
+    /// Serves a playlist at `/index.m3u8` and everything else from `answer`, which gets the path, the range and how often
+    /// that path and range were asked for before. Gives back the port and what was asked for.
+    #[allow(clippy::type_complexity)]
+    async fn serve_parts(
+        playlist: String, answer: impl Fn(&str, Option<(usize, usize)>, usize) -> (u16, Vec<u8>) + Send + Sync + 'static,
+    ) -> (u16, Arc<Mutex<Vec<(String, Option<(usize, usize)>)>>>) {
+        let seen: Arc<Mutex<Vec<(String, Option<(usize, usize)>)>>> = Arc::default();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let (port, log, answer) = (listener.local_addr().unwrap().port(), seen.clone(), Arc::new(answer));
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let (log, answer, playlist) = (log.clone(), answer.clone(), playlist.clone());
+                tokio::spawn(async move {
+                    let (mut buf, mut tmp) = (Vec::new(), [0u8; 2048]);
+                    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match sock.read(&mut tmp).await {
+                            Ok(n) if n > 0 => buf.extend_from_slice(&tmp[..n]),
+                            _ => return,
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&buf).to_ascii_lowercase();
+                    let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    let range = text.lines().find_map(|l| l.strip_prefix("range: bytes=")).and_then(|r| {
+                        let (a, b) = r.trim().split_once('-')?;
+                        Some((a.parse().ok()?, b.parse().ok()?))
+                    });
+                    let before = {
+                        let mut log = log.lock();
+                        let asked = (path.clone(), range);
+                        let before = log.iter().filter(|a| **a == asked).count();
+                        log.push(asked);
+                        before
+                    };
+                    let (status, body) = if path == "/index.m3u8" { (200, playlist.into_bytes()) } else { answer(&path, range, before) };
+                    let head = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = sock.write_all(head.as_bytes()).await;
+                    let _ = sock.write_all(&body).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        (port, seen)
+    }
+
+    /// Downloads that playlist until it is finished or has stopped, and gives the saved bytes and the last state.
+    async fn save_parts(tag: &str, port: u16) -> (Option<Vec<u8>>, Value) {
+        let d = dir(tag);
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        let url = format!("http://127.0.0.1:{port}/index.m3u8");
+        m.add(&url, &json!({"stream":{"kind":"hls","variantId":plan::media_variant_id(&url)},"stream_chunks":4}).to_string()).unwrap();
+        let t0 = Instant::now();
+        let last = loop {
+            let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
+            if cur["state"] == "verifying" && cur["mux_needed"] == true {
+                m.finish_mux(cur["id"].as_str().unwrap(), false, None).unwrap();
+            } else if ["finished", "error", "needs_link"].iter().any(|s| cur["state"] == *s) {
+                break cur;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {cur}");
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        };
+        let saved = (last["state"] == "finished").then(|| std::fs::read(d.join(last["name"].as_str().unwrap())).unwrap());
+        m.shutdown();
+        let _ = std::fs::remove_dir_all(&d);
+        (saved, last)
+    }
+
+    fn list(count: usize) -> String {
+        let items: String = (0..count).map(|i| format!("#EXTINF:2,\n{i}.ts\n")).collect();
+        format!("#EXTM3U\n{items}#EXT-X-ENDLIST\n")
+    }
+
+    fn part_at(path: &str) -> Vec<u8> {
+        piece(path.trim_start_matches('/').trim_end_matches(".ts").parse().unwrap())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_segment_without_video_is_asked_for_again_and_an_empty_end_is_left_out() {
+        let _g = crate::boost::test_lock();
+        crate::boost::set_enabled(false);
+        let (port, seen) = serve_parts(list(6), |path, _, before| match (path, before) {
+            ("/1.ts", 0) => (200, vec![]),
+            ("/2.ts", 0) => (200, b"<!doctype html><title>Busy</title>".to_vec()),
+            ("/3.ts", 0) => (200, b"{\"error\":\"busy\"}".to_vec()),
+            ("/4.ts", 0) => (403, vec![]),
+            ("/5.ts", _) => (200, vec![]),
+            _ => (200, part_at(path)),
+        }).await;
+        let (saved, last) = save_parts("odd-answers", port).await;
+        assert!(saved.as_deref() == Some(&(0..5).flat_map(piece).collect::<Vec<u8>>()[..]), "{last}");
+        let asked = |p: &str| seen.lock().iter().filter(|(q, _)| q == p).count();
+        assert_eq!([asked("/1.ts"), asked("/2.ts"), asked("/3.ts"), asked("/4.ts")], [2; 4]);
+        assert_eq!(asked("/5.ts"), 1 + SEGMENT_RETRIES as usize);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_server_that_refuses_every_segment_is_given_up_after_a_few_requests() {
+        let _g = crate::boost::test_lock();
+        crate::boost::set_enabled(false);
+        let (port, seen) = serve_parts(list(200), |_, _, _| (403, vec![])).await;
+        let (saved, last) = save_parts("all-refused", port).await;
+        assert!(saved.is_none() && last["state"] != "finished", "{last}");
+        assert!(seen.lock().len() < 40, "{}", seen.lock().len());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_file_that_only_comes_whole_is_read_once_for_all_its_segments() {
+        let _g = crate::boost::test_lock();
+        crate::boost::set_enabled(false);
+        let file: Vec<u8> = (0..40).flat_map(piece).collect();
+        let items: String = (0..40).map(|i| format!("#EXTINF:2,\n#EXT-X-BYTERANGE:{PIECE_LEN}@{}\nall.ts\n", i * PIECE_LEN)).collect();
+        let body = file.clone();
+        let (port, seen) = serve_parts(format!("#EXTM3U\n{items}#EXT-X-ENDLIST\n"), move |_, _, _| (200, body.clone())).await;
+        let (saved, last) = save_parts("whole-only", port).await;
+        assert!(saved.as_deref() == Some(&file[..]), "{last}");
+        let seen = seen.lock();
+        assert_eq!(seen.iter().filter(|(p, r)| p == "/all.ts" && r.is_none()).count(), 1);
+        assert!(seen.len() < 10, "{seen:?}");
     }
 
     /// The segments of the one-link stream: the first is more than four times the size of the others.

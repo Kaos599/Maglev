@@ -269,6 +269,99 @@ async fn fetch_vec_in(
     Ok(out)
 }
 
+/// The most that is thrown away for one download to get to the next segment of a file the server only sends whole.
+const MAX_THROWN_BYTES: u64 = 128 * 1024 * 1024;
+
+/// A file the server sends whole, whatever range it is asked for. Its segments are read one after the other from one
+/// answer, so the file comes over the network once and not once for every segment.
+#[derive(Default)]
+pub struct WholeFile {
+    answer: tokio::sync::Mutex<Option<Answer>>,
+    thrown: std::sync::atomic::AtomicU64,
+    unpaid: std::sync::atomic::AtomicU64,
+}
+
+struct Answer {
+    url: String,
+    resp: reqwest::Response,
+    /// Where `rest`, what has come and was not used yet, begins in the file.
+    at: u64,
+    rest: Vec<u8>,
+}
+
+impl WholeFile {
+    /// Ends the answer, for a connection that can't be used any more. What was thrown away still counts.
+    pub fn hang_up(&self) {
+        if let Ok(mut answer) = self.answer.try_lock() {
+            *answer = None;
+        }
+    }
+
+    /// The bytes thrown away since the last call. A speed limit counts them too.
+    pub fn take_unpaid(&self) -> u64 {
+        self.unpaid.swap(0, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn throw(&self, bytes: u64) -> Result<(), FetchFail> {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.unpaid.fetch_add(bytes, Relaxed);
+        if self.thrown.fetch_add(bytes, Relaxed) + bytes > MAX_THROWN_BYTES { Err(FetchFail::TooBig) } else { Ok(()) }
+    }
+
+    /// Like `fetch_segment`, for `len` bytes from `from`. Only the segment next to write may ask, or the answer would be
+    /// past the one before it. A request that ends early takes the answer with it, and the next one starts a new one.
+    pub async fn fetch(
+        &self, ctx: &ReqCtx, url: &str, (from, len): (u64, u64), cap: u64, budget: &super::ByteBudget, seq: usize,
+    ) -> Result<Vec<u8>, FetchFail> {
+        if len > cap {
+            return Err(FetchFail::TooBig);
+        }
+        let progress = budget.progress(seq);
+        budget.take(seq, len).await;
+        let mut slot = self.answer.lock().await;
+        let mut answer = match slot.take().filter(|a| a.url == url && a.at <= from) {
+            Some(answer) => answer,
+            None => {
+                let resp = open(ctx, url, None).await?;
+                let mut answer = Answer { url: url.to_string(), resp, at: 0, rest: Vec::new() };
+                // A page is told by its start, which is not in the piece that is asked for.
+                while answer.rest.len() < PAGE_START_BYTES {
+                    let Some(chunk) = answer.resp.chunk().await.map_err(FetchFail::Body)? else { break };
+                    answer.rest.extend_from_slice(&chunk);
+                }
+                let start = &answer.rest[..answer.rest.len().min(PAGE_START_BYTES)];
+                if is_document(&String::from_utf8_lossy(start)) || matches!(start.trim_ascii_start().first(), Some(b'{' | b'[')) {
+                    return Err(FetchFail::Page);
+                }
+                answer
+            }
+        };
+        let mut out: Vec<u8> = Vec::new();
+        let _ = out.try_reserve_exact(len as usize);
+        let mut skipped = 0;
+        loop {
+            let skip = from.saturating_sub(answer.at).min(answer.rest.len() as u64) as usize;
+            self.throw(skip as u64)?;
+            skipped += skip as u64;
+            let end = skip + (len as usize - out.len()).min(answer.rest.len() - skip);
+            out.extend_from_slice(&answer.rest[skip..end]);
+            answer.rest.drain(..end);
+            answer.at += end as u64;
+            // The way to the segment counts as its progress, or a long one would look like a dead connection.
+            if let Some(progress) = &progress {
+                progress.store(skipped + out.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
+            if out.len() as u64 == len {
+                break;
+            }
+            let Some(chunk) = answer.resp.chunk().await.map_err(FetchFail::Body)? else { return Err(FetchFail::Short) };
+            answer.rest.extend_from_slice(&chunk);
+        }
+        *slot = Some(answer);
+        Ok(out)
+    }
+}
+
 /// `len` bytes from `from` of a file that must be exactly `total` long. `RangeIgnored` when the server can't send a range
 /// or doesn't say how long the file is; `Short` when it is another length.
 pub async fn fetch_slice(ctx: &ReqCtx, url: &str, total: u64, from: u64, len: u64) -> Result<Vec<u8>, FetchFail> {
