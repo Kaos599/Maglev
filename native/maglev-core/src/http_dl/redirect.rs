@@ -18,6 +18,7 @@
 //! `Request::{new, url, method, headers, headers_mut}`, `Response::{status, headers}`.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, COOKIE, LOCATION, ORIGIN, PROXY_AUTHORIZATION};
@@ -78,6 +79,8 @@ impl std::error::Error for SendError {
 pub struct CookiePicker {
     /// Noted from the final answer, for whoever judges the refusal.
     pub asked_password: AskedPassword,
+    /// Some server on the way has answered a request made with this picker, if only with a redirect.
+    pub answered: Arc<AtomicBool>,
     pub host_cookies: Vec<HostCookie>,
     pub link_cookie: Option<String>,
     pub link_host: String,
@@ -106,6 +109,7 @@ impl CookiePicker {
     pub fn for_link(link_url: &str, link_cookie: Option<&str>, host_cookies: &[HostCookie]) -> Self {
         Self {
             asked_password: AskedPassword::default(),
+            answered: Arc::default(),
             host_cookies: host_cookies.to_vec(),
             link_cookie: link_cookie.map(str::to_string),
             link_host: host_lower(link_url),
@@ -235,6 +239,7 @@ async fn follow(
         // Kept for the next hop; the request itself is consumed by `execute`. Our requests have no body.
         let mut sent = copy_of(&req);
         let mut resp = client.execute_with(req, switch && alt.is_none()).await?;
+        picker.answered.store(true, Relaxed);
         if let Some(a) = alt.take() {
             if matches!(resp.status().as_u16(), 400 | 403) {
                 info!("redirect to {} answered {} without Origin; one retry with it", host_lower(a.url().as_str()), resp.status().as_u16());
