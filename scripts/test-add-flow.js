@@ -800,10 +800,14 @@ async function blockedStartFlow() {
     };
     const start = new Function(...Object.keys(inputs), code + '\nreturn start;')(...Object.values(inputs));
     await start(true, false, decision);
+    check('an add after a failed check sends no size from an earlier link', calls[0].opts.seenSize === undefined);
     check(`blocked Add ${decision.duplicateAction ?? 'without conflict'} sends the original link and derives its name from that link`,
       calls.length === 1 && calls[0].url === inputs.urlRef.current && calls[0].opts.name === 'new.bin' &&
       named.length === 1 && named[0] === inputs.urlRef.current &&
       calls[0].opts.duplicateAction === (decision.duplicateAction ?? 'check') && calls[0].opts.duplicatePlan === 'plan');
+    inputs.startingRef.current = false;
+    await start(false, true, decision);
+    check('Add to queue sends the size the check found', calls[1].opts.queued === true && calls[1].opts.seenSize === 4);
   }
 }
 
