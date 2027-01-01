@@ -15,8 +15,9 @@ import java.util.UUID
  * MaglevBrowserView.onNamedPlaylist for what an address has to pass.
  *
  * What the page gets is its own: the same promise, answer object and errors. The look works on a clone, taken when the
- * page starts to read, and only when type and size allow a playlist. A long answer read piece by piece is left alone. It stops after the first bytes unless those are a
- * playlist's, and after [MAX_TEXT] bytes in any case. Requests, what they send and their headers are never read.
+ * page starts to read, and only when type and size allow a playlist. It stops after the first bytes unless those are a
+ * playlist's, and after [MAX_TEXT] bytes in any case. An answer of unknown size that is read piece by piece is left alone.
+ * Requests, what they send and their headers are never read.
  *
  * A page that looks for it can tell: a wrapped function prints as native code without its name, and an error thrown
  * in one has one more line in its trace.
