@@ -154,7 +154,7 @@ async function main() {
     .replace('${playing(obj)}', () => (obj === 'maglevSniff' ? playingJs : ''))
     .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, obj)
     .replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40').replace(/\$PROBE_CONCURRENCY/g, '3')
-    .replace(/\$PROBE_TIMEOUT_MS/g, '4000')
+    .replace(/\$MAX_NAME_READS/g, '32').replace(/\$PROBE_TIMEOUT_MS/g, '4000')
     .replace(/\$MAX_PLAYING_URLS/g, '10').replace(/\$MAX_PLAYING_CHARS/g, '7168').replace(/\$PLAYING_WAIT_MS/g, '1000');
   const HLS = 'application/vnd.apple.mpegurl';
   const cdn = 'https://cdn.test/';
@@ -551,6 +551,12 @@ async function main() {
     f.tick(5000);
     assert.strictEqual(f.said.length, 1);
   });
+  check('only the main frame says when its document began', () => {
+    const from = Date.now(), { ready, began, at } = openFrame(assemble, 'maglevSniff', 'A', true).other[0];
+    assert(ready === true && Number.isInteger(began) && began >= from && began <= Date.now());
+    assert(/^https:\/\/[^#]+$/.test(at), 'and at which address: ' + at);
+    assert.deepStrictEqual(openFrame(assemble).other[0], { ready: true });
+  });
   check('a frame that goes says so, and reports again if it comes back', () => {
     const f = openFrame(assemble), video = media('VIDEO', cdn + 'clip.mp4');
     f.play(video);
@@ -776,9 +782,9 @@ async function main() {
   });
   check('network and response reports share admission without stopping requests or playback', () => {
     const network = body('noteNetwork'), sniff = body('onSniffMessage'), reset = body('resetPageState');
-    assert.ok(/c\.stream != null && !manifestAdmissions\.admit\(url\)/.test(network));
-    assert.ok(/sniffDocument != documentId[\s\S]*!manifestAdmissions\.admit\(url\)/.test(sniff));
-    assert.ok(sniff.indexOf('playing.report(reply, m.playing)') < sniff.indexOf('manifestAdmissions.admit(url)'));
+    assert.ok(/if \(c\.stream != null\) \{\s+if \(synchronized\(tracker\) \{ addStream\(item\) \}\) scheduleFlush\(\)\s+return/.test(network));
+    assert.ok(/sniffDocument != documentId[\s\S]*addStream\(item\)/.test(sniff) && /manifestAdmissions\.admit\(item\.url/.test(body('addStream')));
+    assert.ok(sniff.indexOf('playing.report(reply, m.playing)') < sniff.indexOf('addStream(item)'));
     assert.ok(reset.indexOf('manifestAdmissions.clear()') < reset.indexOf('noteNetwork(early.url'));
     assert.ok(/noteNetwork\(url, request\.requestHeaders[\s\S]*?return null/.test(view));
   });
@@ -837,8 +843,8 @@ async function main() {
   });
   check('every frame channel is asked again, and a frame that goes takes its mark along', () => {
     assert.ok(/for \(\(reply, main\) in sniffers\) bindSniffer\(reply, main\)/.test(body('bindSniffers')));
-    assert.ok(/resetPageState\(\)\s*emitPage\(\)[\s\S]*?bindSniffers\(\)/.test(view));
-    assert.ok(/"gone":true[\s\S]{0,140}?playing\.gone\(reply\)\s*schedulePlaying\(\)\s*return/.test(body('onSniffMessage')));
+    assert.ok(/resetPageState\(movedTo = url\)\s*emitPage\(\)[\s\S]*?bindSniffers\(\)/.test(view));
+    assert.ok(/"gone":true[\s\S]{0,140}?playing\.gone\(reply\)\s*letGo\(carried\.gone\(reply\)\)\s*schedulePlaying\(\)\s*return/.test(body('onSniffMessage')));
   });
 
   check('bars move only in a playing row on screen, any other playing row has a still icon', () => {

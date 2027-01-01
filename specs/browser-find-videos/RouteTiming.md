@@ -48,3 +48,6 @@ TLC 2.19 with one worker generated 5,364 states and explored 1,836 distinct stat
 The model starts with a trusted first binding and follows one gap before the next successful binding. It allows repeated proposals and retains one arbitrary native echo across changes. It abstracts rejected messages as no change. It assumes distinct document IDs, non-reused visit numbers, trusted registration, faithful message encoding and current child bindings. It excludes post-bind duplicates, timing record eviction, URL parsing, network eligibility and queue budgets.
 
 Preserved and CanConfirm check availability of a current proposal and its confirmation steps. A stale same-address proposal can displace a current pending proposal before its echo arrives. The current proposal may need to be sent again. The model permits retries and proves no eventual delivery or binding. Deadlock checking remains enabled with explicit terminal stuttering.
+
+Recovered also covers a busy page. The browser's own list stops at 250 entries, so the top frame goes on listening between
+the address change and the new binding, holds at most 1,000 entries and judges them once the app has confirmed the page.

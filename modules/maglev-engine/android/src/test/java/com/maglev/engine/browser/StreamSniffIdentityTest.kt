@@ -46,8 +46,8 @@ class StreamSniffIdentityTest {
 
     @Test fun hostAndPageCapsStillCountEveryAdmission() {
         val gate = StreamSniffGate()
-        for (n in 1..8) assertTrue(gate.admit("https://media.test/manifest?channel=$n"))
-        assertFalse(gate.admit("https://media.test:443/manifest?channel=9"))
+        for (n in 1..StreamSniffGate.MAX_PER_HOST) assertTrue(gate.admit("https://media.test/manifest?channel=$n"))
+        assertFalse(gate.admit("https://media.test:443/manifest?channel=0"))
         val page = StreamSniffGate()
         for (n in 1..100) assertTrue(page.admit("https://host$n.test/manifest"))
         assertFalse(page.admit("https://host101.test/manifest"))

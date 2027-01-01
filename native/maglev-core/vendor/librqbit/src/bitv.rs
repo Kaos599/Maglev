@@ -1,10 +1,13 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Context;
 use bitvec::{boxed::BitBox, order::Msb0, slice::BitSlice, vec::BitVec};
 use tracing::debug_span;
 
-use crate::{spawn_utils::BlockingSpawner, storage::filesystem::OurFileExt};
+use crate::{
+    spawn_utils::BlockingSpawner,
+    storage::{Synced, UnsyncedFiles, filesystem::OurFileExt},
+};
 
 pub trait BitV: Send + Sync {
     fn as_slice(&self) -> &BitSlice<u8, Msb0>;
@@ -12,17 +15,21 @@ pub trait BitV: Send + Sync {
     fn into_dyn(self) -> Box<dyn BitV>;
     fn as_bytes(&self) -> &[u8];
     fn flush(&mut self, flush_async: bool) -> anyhow::Result<()>;
+    /// MAGLEV PATCH (hunk 41): from now on every save syncs these files first. Nothing to do for one that is not saved.
+    fn sync_first(&mut self, _files: Arc<UnsyncedFiles>) {}
 }
 
 pub type BoxBitV = Box<dyn BitV>;
 
 struct DiskFlushRequest {
     snapshot: BitBox<u8, Msb0>,
+    unsynced: Option<Arc<UnsyncedFiles>>,
 }
 
 pub struct DiskBackedBitV {
     bv: BitBox<u8, Msb0>,
     flush_tx: tokio::sync::mpsc::UnboundedSender<DiskFlushRequest>,
+    unsynced: Option<Arc<UnsyncedFiles>>,
 }
 
 impl Drop for DiskBackedBitV {
@@ -31,6 +38,7 @@ impl Drop for DiskBackedBitV {
             .flush_tx
             .send(DiskFlushRequest {
                 snapshot: self.bv.clone(),
+                unsynced: self.unsynced.clone(),
             })
             .is_err()
         {
@@ -61,6 +69,11 @@ impl DiskBackedBitV {
             .await
             .with_context(|| format!("error opening {filename:?}"))?;
 
+        // MAGLEV PATCH (hunk 41): what the file holds. All of it is on the disk.
+        let mut saved = bv.clone();
+        // A sync failed: pieces written since the last good save may be gone, and no later sync would say so.
+        let mut lost = false;
+
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DiskFlushRequest>();
         librqbit_core::spawn_utils::spawn(
             debug_span!("diskbitv-flusher", ?filename),
@@ -72,6 +85,23 @@ impl DiskBackedBitV {
                     };
                     while let Ok(r) = rx.try_recv() {
                         req = r;
+                    }
+
+                    // MAGLEV PATCH (hunk 41): the pieces' bytes first, then the bitfield that names them. The snapshot is
+                    // older than this sync, so the sync covers every piece in it. Taking only the newest waiting
+                    // snapshot keeps it to one sync per save, however slow the disk is. Not on the spawner: its few
+                    // permits are for reading and writing pieces, which go on meanwhile.
+                    let synced = match req.unsynced.take() {
+                        Some(files) if !lost => tokio::task::spawn_blocking(move || files.sync())
+                            .await
+                            .unwrap_or(Synced::Lost),
+                        Some(_) => Synced::Lost,
+                        None => Synced::Done,
+                    };
+                    lost |= synced == Synced::Lost;
+                    if synced != Synced::Done {
+                        // No new piece may be named, but one that is not had any more must still go.
+                        req.snapshot &= saved.as_bitslice();
                     }
 
                     if let Err(e) = spawner
@@ -93,12 +123,13 @@ impl DiskBackedBitV {
                     {
                         tracing::error!(?filename, "error fsyncing bitv: {e:#}");
                     }
+                    saved = req.snapshot;
                 }
 
                 Ok::<_, anyhow::Error>(())
             },
         );
-        Ok(Self { bv, flush_tx: tx })
+        Ok(Self { bv, flush_tx: tx, unsynced: None })
     }
 }
 
@@ -141,8 +172,13 @@ impl BitV for DiskBackedBitV {
     fn flush(&mut self, _flush_async: bool) -> anyhow::Result<()> {
         let req = DiskFlushRequest {
             snapshot: self.bv.clone(),
+            unsynced: self.unsynced.clone(),
         };
         self.flush_tx.send(req).context("flusher task is dead")
+    }
+
+    fn sync_first(&mut self, files: Arc<UnsyncedFiles>) {
+        self.unsynced = Some(files);
     }
 
     fn into_dyn(self) -> Box<dyn BitV> {
@@ -165,6 +201,10 @@ impl BitV for Box<dyn BitV> {
 
     fn flush(&mut self, flush_async: bool) -> anyhow::Result<()> {
         (**self).flush(flush_async)
+    }
+
+    fn sync_first(&mut self, files: Arc<UnsyncedFiles>) {
+        (**self).sync_first(files)
     }
 
     fn into_dyn(self) -> Box<dyn BitV> {

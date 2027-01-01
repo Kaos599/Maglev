@@ -19,6 +19,7 @@ import com.maglev.engine.RestartEntry
 import com.maglev.engine.RestartEntryKind
 import com.maglev.engine.browser.HistoryWipe
 import com.maglev.engine.storage.AllFilesAccess
+import com.maglev.engine.videosites.LinkRefresh
 
 /**
  * Foreground service (specialUse on API 34+, dataSync below) that keeps the process alive while torrents run.
@@ -225,10 +226,13 @@ class MaglevTorrentService : Service() {
 
     /** Called from the engine poller. Thread-safe. The notification itself goes through [NoticePoster]. */
     fun onSummary(s: TransferSummary, notice: DownloadNoticeModel.Notice) {
+        LinkRefresh.onServicePoll(applicationContext)
+        // Reading a page is no transfer, so the summary doesn't show it, and a sleeping phone would stall it.
+        val readingPage = LinkRefresh.working()
         handler.post {
             val at = SystemClock.elapsedRealtime()
             if (s.upBps > UPLOAD_LOCK_BPS) lastFastUpAt = at
-            updateLocks(wantsLocks(s, lastFastUpAt, at))
+            updateLocks(wantsLocks(s, lastFastUpAt, at) || readingPage)
             if (isForeground) NoticePoster.postSummary(notice)
         }
     }
@@ -298,6 +302,7 @@ class MaglevTorrentService : Service() {
         releaseLocks()
         isForeground = false
         instance = null
+        LinkRefresh.onServiceStopped()
         // The notices of single downloads aren't the service's, so Android keeps them: the poster removes them (on its
         // own thread, which this destroy can't take down). The batch-done notice is a finished notice and stays.
         NoticePoster.cancelBand()

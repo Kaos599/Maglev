@@ -43,6 +43,7 @@ import com.maglev.engine.update.UpdateNotices
 import com.maglev.engine.update.UpdateAudit
 import com.maglev.engine.update.UpdatePicker
 import com.maglev.engine.update.UpdateStore
+import com.maglev.engine.videosites.LinkRefresh
 import com.maglev.engine.videosites.VideoSites
 import com.maglev.engine.videosites.signin.PrivateMarker
 import com.maglev.engine.videosites.signin.SignInCodes
@@ -301,6 +302,7 @@ class MaglevEngineModule : Module() {
         OnActivityEntersForeground {
             AppUpdater.inForeground = true
             Passwords.front(true)
+            LinkRefresh.onScreen(true)
             EngineHost.onForeground()
             FilterStore.onScreen()
         }
@@ -309,6 +311,7 @@ class MaglevEngineModule : Module() {
         OnActivityEntersBackground {
             AppUpdater.inForeground = false
             Passwords.front(false)
+            LinkRefresh.onScreen(false)
             EngineHost.onBackground()
             FilterStore.leftScreen()
             context?.let { AppIconManager.applyPending(it) }
@@ -446,7 +449,7 @@ class MaglevEngineModule : Module() {
             EngineHost.removeFromList(id, deleteFiles, transferInstance, download = true) { promise.resolve(Json.camelize(it)) }
         }
         AsyncFunction("refreshDownloadUrl") { id: String, url: String, options: Map<String, Any?>?, promise: Promise ->
-            io(promise) { EngineHost.refreshDownloadUrl(id, url, options ?: emptyMap()) }
+            io(promise) { LinkRefresh.screenGives(id) { EngineHost.refreshDownloadUrl(id, url, options ?: emptyMap()) } }
         }
         AsyncFunction("setDownloadLimits") { id: String, limits: Map<String, Any?>, promise: Promise ->
             engine(promise) { EngineHost.setDownloadLimits(id, limits) }
@@ -1413,12 +1416,13 @@ class MaglevEngineModule : Module() {
         // The read runs under its own process id; [readId] lets the caller kill it with videoSitesCancel. The hold is
         // registered here, on the caller's thread, so a cancel that arrives before the read starts still stops it.
         // [fresh] skips the 10-minute read cache (a refresh of expired links, or Try again).
+        // A fresh link for a waiting download names it in [readId] and answers BUSY while it isn't the screen's turn ([LinkRefresh]).
         // [signIn] is "auto" (default), "on" or "off"; see specs/video-sites-cookies. The answer also carries `signIn`
         // (`{used, site, source, stale}`), and a sign-in error carries `details.site` (and `details.source`).
         AsyncFunction("videoSitesResolve") { url: String, readId: String?, fresh: Boolean?, signIn: String?, promise: Promise ->
             val holder = readId ?: VideoSites.newHolder()
-            VideoSites.reserve(holder)
-            videoSitesLookup(promise) { VideoSites.read(it, url, holder, fresh == true, null, signIn) }
+            if (!LinkRefresh.isScreenRead(holder)) VideoSites.reserve(holder)
+            videoSitesLookup(promise) { c -> LinkRefresh.screenRead(c, holder) { VideoSites.read(c, url, holder, fresh == true, null, signIn) } }
         }
 
         // Download options' read (`YouTapMoreOptions`, `OptionsReadsAgain`, `YouRetryOptions`). [takeOver] is the holder the

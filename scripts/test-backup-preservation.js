@@ -1759,19 +1759,24 @@ test('missing or unreadable download snapshot does not prevent independent brows
   }
 });
 
-test('a backup refuses ambiguous or unproved ordinary download addresses', async t => {
+test('a backup saves a repeated link once, and counts an unproved address without writing it', async t => {
   const plain = {id: 'a', name: 'File', state: 'paused', urlDisplay: 'https://example.invalid/file', backupLinkWhole: true};
-  for (const downloads of [
-    [plain, {...plain, id: 'b', name: 'Another file'}],
-    [{...plain, backupLinkWhole: undefined}],
-    [{...plain, backupLinkWhole: false}],
+  for (const [downloads, count, omitted] of [
+    [[plain, {...plain, id: 'b', name: 'Another file'}], 1, undefined],
+    [[{...plain, backupLinkWhole: undefined}], 0, 1],
+    [[{...plain, backupLinkWhole: false}], 0, 1],
   ]) {
     const f = fixture(t);
     f.seed(K.browser, {desktopMode: true});
     f.engine.listTorrents = async () => ({ok: true, torrents: [], downloads});
-    assert.deepEqual(await f.io.exportBackup({parts: ['browser', 'downloads']}), {ok: false, folder: false, reason: 'transfers'});
-    assert.equal(f.files.length, 0);
-    assert.equal((await f.io.exportBackup({parts: ['browser']})).ok, true);
+    const receipt = await f.io.exportBackup({parts: ['browser', 'downloads']});
+    assert.equal(receipt.ok, true);
+    assert.equal(receipt.count, count);
+    assert.equal(receipt.omittedDownloadLinks, omitted);
+    const {written} = f.files.at(-1);
+    assert.equal(JSON.parse(written).omittedDownloadLinks, omitted);
+    assert.equal(written.split('example.invalid').length - 1, count);
+    assert.doesNotMatch(written, /savedLinkUnsure|"ids"/);
   }
   const f = fixture(t);
   f.engine.listTorrents = async () => ({ok: true, torrents: [], downloads: [
@@ -2378,7 +2383,7 @@ test('scheduled settings keep valid legacy migrations and omit device-only proxy
   f.seed(settingsKey, { version: 3, settings });
   f.reboot();
   const io = ioModule({ ...f.mocks, 'expo-modules-core': { requireOptionalNativeModule: () => f.engine } });
-  const text = await collectScheduledBackup(io.collectBackup, { parts: ['settings'], includeStats: false });
+  const { serialized: text } = await collectScheduledBackup(io.collectBackup, { parts: ['settings'], includeStats: false });
   const saved = JSON.parse(text).settings.settings;
   assert.equal(saved.bandwidth.maxConnectionsPerTorrent, 60);
   assert.equal(saved.network.listeningPort, 6882);

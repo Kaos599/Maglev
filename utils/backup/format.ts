@@ -130,6 +130,8 @@ export interface BackupVideo {
 
 export interface BackupDownload {
   publicStats?: PublicStats;
+  /** Scheduled copies only: the ids of the listed downloads with this link, so the next copy can keep it for them. */
+  ids?: string[];
   url: string;
   /** Set for a download that came from a video site or a saved stream. Absent for a plain file link. */
   video?: BackupVideo;
@@ -153,6 +155,8 @@ export interface Backup {
   downloads: BackupDownload[];
   /** Number of download rows that could not be saved with an intact target and media choice. */
   omittedDownloadLinks?: number;
+  /** An older copy has a link that may belong to one of those rows, and nothing settles which. Never exported. */
+  savedLinkUnsure?: true;
   /** Categories intentionally included in this file; absent on older backups. */
   parts?: BackupPart[];
   /** Normal history, only on explicit export. Sensitive-looking paths, queries and titles are omitted. */

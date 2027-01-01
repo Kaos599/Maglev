@@ -6,8 +6,18 @@ import type { DownloadSnapshot } from 'maglev-engine';
 import { audioOptionFor, audioSaveOf, type AudioCodec, type AudioFormatPref, type AudioSource } from './audioLadder.ts';
 import { isReadableSiteUrl, isVideoSiteUrl, photoAtPage, photoIdentity, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto } from './videoSites.ts';
 
-/** One automatic try per download per hour. */
-export const REFRESH_COOLDOWN_MS = 60 * 60 * 1000;
+/**
+ * How often the screen asks for its turn to read a waiting download's page again. Kotlin (`LinkRefresh.kt`) decides
+ * whether the next try is due and answers `BUSY` until then, so this only keeps the asking down.
+ */
+export const REFRESH_ASK_MS = 30 * 1000;
+
+let refreshReads = 0;
+
+/** Names a read by its download, so Kotlin keeps the service's own refresh off it. `auto` waits its turn; your tap doesn't. */
+export function refreshReadId(id: string, auto: boolean): string {
+  return `${auto ? 'refresh-auto' : 'refresh-tap'}:${id}:${Date.now()}-${++refreshReads}`;
+}
 
 /**
  * What quality a download was saved at, from its name ("Title 1080p.mp4", "Title 2160p HDR.mp4"). An audio file ends in .m4a, or has no
@@ -206,13 +216,13 @@ export function refreshFailed(id: string): boolean {
   return readFailed.has(id);
 }
 
-/** True for a `needs_link` download we can read again, whose link was refused or expired, with no try in the last hour. */
-export function shouldRefresh(d: DownloadSnapshot, lastTryMs: number | undefined, nowMs: number): boolean {
+/** True for a `needs_link` download we can read again, whose link was refused or expired, when it is time to ask (`REFRESH_ASK_MS`). */
+export function shouldRefresh(d: DownloadSnapshot, lastAskMs: number | undefined, nowMs: number): boolean {
   if (d.state !== 'needs_link') return false;
   const code = d.error?.code;
   if (code !== 'LINK_REFUSED' && code !== 'LINK_EXPIRED') return false;
   if (!canReadPageAgain(d)) return false;
-  return lastTryMs === undefined || nowMs - lastTryMs >= REFRESH_COOLDOWN_MS;
+  return lastAskMs === undefined || nowMs - lastAskMs >= REFRESH_ASK_MS;
 }
 
 /**

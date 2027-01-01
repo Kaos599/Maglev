@@ -8,14 +8,19 @@ static archive, terminal and readline libraries, documentation tools and CPython
   rewrite <file>  Rewrites the zip in place without the entries in REMOVE. Runs from the app's Gradle build (see
                   plugins/withSizeReduction.js) after the native libraries are merged and before they are packaged.
                   Fails when a rule matches nothing (the library changed shape), when something that stays still needs
-                  a removed library, or when a symlink would dangle. A zip it already rewrote is only checked.
+                  a removed library, or when a symlink would dangle. It also takes the root certificates in
+                  REMOVED_ROOTS out of the TLS bundle, and fails when one is not there to remove. A zip it already
+                  rewrote is only checked.
   check <file>    Checks a zip (the build's or one taken out of an APK): every removed entry is gone, the entries yt-dlp
-                  needs are there, and nothing dangles. Used by CI on the built APKs.
+                  needs are there, nothing dangles and no removed root certificate is trusted. Used by CI on the built APKs.
 
 Run it with `python3 -I`. Standard library only, so it needs nothing installed on a build machine.
 """
+import base64
 import fnmatch
+import hashlib
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -78,6 +83,47 @@ REQUIRED = [
     "usr/lib/python3.*/lib-dynload/select.cpython-*.so", "usr/lib/python3.*/lib-dynload/_json.cpython-*.so",
     "usr/lib/python3.*/site-packages/Cryptodome/__init__.py",
 ]
+
+
+# The certificate bundle OpenSSL verifies every connection against, and the roots in it that must not be trusted.
+# A root is named by the SHA-256 of its certificate (`openssl x509 -noout -fingerprint -sha256`), not by the comment
+# above it in the bundle. When the library ships a bundle without one of these, the rewrite fails: drop the line then.
+CA_BUNDLE = "usr/etc/tls/cert.pem"
+REMOVED_ROOTS = {
+    # emSign ECC Root CA - G3: the keys of intermediates under it were stolen (GHSA-6q48-6c7w-9gw2).
+    "86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b": "emSign ECC Root CA - G3",
+}
+
+# One certificate of the bundle, with its title, underline and trailing blank line when it has them.
+PEM_ENTRY = re.compile(
+    rb"(?:^[^\r\n]*\r?\n=+\r?\n)?^-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----[ \t\r]*\n?(?:\r?\n)?",
+    re.MULTILINE | re.DOTALL)
+
+
+def fingerprint(entry):
+    return hashlib.sha256(base64.b64decode(b"".join(entry.group(1).split()), validate=True)).hexdigest()
+
+
+def without_removed_roots(bundle):
+    """The bundle with the REMOVED_ROOTS certificates cut out, and the fingerprints that were cut."""
+    cut = set()
+
+    def keep(entry):
+        found = fingerprint(entry)
+        if found not in REMOVED_ROOTS:
+            return entry.group(0)
+        cut.add(found)
+        return b""
+
+    return PEM_ENTRY.sub(keep, bundle), cut
+
+
+def bundle_problems(bundle):
+    """A removed root still trusted, or a bundle this script can no longer read."""
+    prints = [fingerprint(entry) for entry in PEM_ENTRY.finditer(bundle)]
+    if not prints or len(prints) != bundle.count(b"-----BEGIN "):
+        return ["%s holds certificates this script cannot read" % CA_BUNDLE]
+    return ["%s still trusts %s" % (CA_BUNDLE, REMOVED_ROOTS[p]) for p in prints if p in REMOVED_ROOTS]
 
 
 def log(msg):
@@ -160,6 +206,8 @@ def check(path):
         errors = ["still has %s (%s)" % (n, why) for why, pats in REMOVE for n in matching(names, pats)]
         errors += ["lost the required entry %s" % p for p in REQUIRED if not matching(names, [p])]
         errors += problems(zf, names)
+        if CA_BUNDLE in names:
+            errors += bundle_problems(zf.read(CA_BUNDLE))
     if errors:
         raise SystemExit("slim-python: %s failed:\n  %s" % (path, "\n  ".join(errors)))
     log("%s: ok (%d entries, %d bytes)" % (path, len(names), os.path.getsize(path)))
@@ -182,6 +230,14 @@ def rewrite(path):
                 raise SystemExit("slim-python: no entry matches the rule '%s' %s; the runtime changed shape, "
                                  "review REMOVE in scripts/slim-python-runtime.py" % (why, pats))
             drop.update(hit)
+        if CA_BUNDLE not in names:
+            raise SystemExit("slim-python: no %s; the runtime changed shape, review CA_BUNDLE in "
+                             "scripts/slim-python-runtime.py" % CA_BUNDLE)
+        bundle, cut = without_removed_roots(zf.read(CA_BUNDLE))
+        absent = [name for print_, name in REMOVED_ROOTS.items() if print_ not in cut]
+        if absent:
+            raise SystemExit("slim-python: %s is not in %s to remove; review REMOVED_ROOTS in "
+                             "scripts/slim-python-runtime.py" % (", ".join(absent), CA_BUNDLE))
         keep = [n for n in names if n not in drop]
         errors = problems(zf, keep)
         if errors:
@@ -195,7 +251,7 @@ def rewrite(path):
                 for info in zf.infolist():
                     if info.filename in drop:
                         continue
-                    data = zf.read(info)
+                    data = bundle if info.filename == CA_BUNDLE else zf.read(info)
                     new = zipfile.ZipInfo(info.filename, info.date_time)
                     new.external_attr = info.external_attr
                     new.create_system = info.create_system

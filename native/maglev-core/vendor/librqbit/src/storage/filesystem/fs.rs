@@ -12,7 +12,7 @@ use crate::{
     torrent_state::{ManagedTorrentShared, TorrentMetadata},
 };
 
-use crate::storage::{StorageFactory, TorrentStorage};
+use crate::storage::{StorageFactory, TorrentStorage, UnsyncedFiles};
 
 use super::{directories::Directories, opened_file::OpenedFile};
 
@@ -53,6 +53,7 @@ impl StorageFactory for FilesystemStorageFactory {
             opened_files: Default::default(),
             directories: Directories::new(shared.options.output_folder.clone()),
             read_only: shared.options.read_only_files,
+            unsynced: Default::default(),
         })
     }
 
@@ -67,6 +68,8 @@ pub struct FilesystemStorage {
     pub(crate) opened_files: Vec<OpenedFile>,
     /// MAGLEV PATCH (hunk 35): see `AddTorrentOptions::read_only_files`.
     pub(crate) read_only: bool,
+    /// MAGLEV PATCH (hunk 41): shared with the storage that takes over on pause, and with the bitfield's flusher.
+    unsynced: std::sync::Arc<UnsyncedFiles>,
 }
 
 impl FilesystemStorage {
@@ -81,6 +84,7 @@ impl FilesystemStorage {
             output_folder: self.output_folder.clone(),
             directories: self.directories.clone(),
             read_only: self.read_only,
+            unsynced: self.unsynced.clone(),
         })
     }
 
@@ -105,12 +109,14 @@ impl TorrentStorage for FilesystemStorage {
         self.check_writable()?; // MAGLEV PATCH (hunk 35)
         let of = self.opened_files.get(file_id).context("no such file")?;
         #[cfg(windows)]
-        return of.try_mark_sparse()?.pwrite_all(offset, buf);
+        let written = of.try_mark_sparse()?.pwrite_all(offset, buf);
         // MAGLEV PATCH (hunk 25): a skipped or closed file is created/opened by its path on first write.
         #[cfg(unix)]
-        return of.pwrite_all(offset, buf);
+        let written = of.pwrite_all(offset, buf);
         #[cfg(not(any(unix, windows)))]
-        return of.lock_or_open(true)?.pwrite_all(offset, buf);
+        let written = of.lock_or_open(true)?.pwrite_all(offset, buf);
+        self.note_unsynced(file_id); // MAGLEV PATCH (hunk 41): after the write, see `UnsyncedFiles::note`
+        written
     }
 
     fn pwrite_all_vectored(
@@ -122,11 +128,13 @@ impl TorrentStorage for FilesystemStorage {
         self.check_writable()?; // MAGLEV PATCH (hunk 35)
         let of = self.opened_files.get(file_id).context("no such file")?;
         #[cfg(windows)]
-        return of.try_mark_sparse()?.pwrite_all_vectored(offset, bufs);
+        let written = of.try_mark_sparse()?.pwrite_all_vectored(offset, bufs);
         #[cfg(unix)]
-        return of.pwrite_all_vectored(offset, bufs);
+        let written = of.pwrite_all_vectored(offset, bufs);
         #[cfg(not(any(unix, windows)))]
-        return of.lock_or_open(true)?.pwrite_all_vectored(offset, bufs); // MAGLEV PATCH (hunk 25)
+        let written = of.lock_or_open(true)?.pwrite_all_vectored(offset, bufs); // MAGLEV PATCH (hunk 25)
+        self.note_unsynced(file_id); // MAGLEV PATCH (hunk 41)
+        written
     }
 
     fn remove_file(&self, _file_id: usize, filename: &Path) -> anyhow::Result<()> {
@@ -195,6 +203,17 @@ impl TorrentStorage for FilesystemStorage {
         Ok(())
     }
 
+    /// MAGLEV PATCH (hunk 41): files that are only read are not ours to open for writing, and have nothing to sync.
+    fn unsynced_files(&self) -> Option<std::sync::Arc<UnsyncedFiles>> {
+        (!self.read_only).then(|| self.unsynced.clone())
+    }
+
+    fn note_unsynced(&self, file_id: usize) {
+        if let Some(file) = self.opened_files.get(file_id) {
+            self.unsynced.note(file_id, || file.path());
+        }
+    }
+
     fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
         Ok(Box::new(Self {
             opened_files: self
@@ -205,6 +224,7 @@ impl TorrentStorage for FilesystemStorage {
             output_folder: self.output_folder.clone(),
             directories: self.directories.clone(),
             read_only: self.read_only,
+            unsynced: self.unsynced.clone(),
         }))
     }
 
@@ -244,6 +264,9 @@ impl TorrentStorage for FilesystemStorage {
             output_folder: self.output_folder.clone(),
             directories: self.directories.clone(),
             read_only: self.read_only,
+            // MAGLEV PATCH (hunk 41): its own list. The failed run may still be saving, and would take the notes of the
+            // full check that comes now; and its failed sync is over once that check is done.
+            unsynced: Default::default(),
         }))
     }
 }
@@ -331,4 +354,47 @@ impl FilesystemStorage {
 
         Ok(files)
     }
+}
+
+/// MAGLEV PATCH (hunk 41): a saved bitfield never names a piece whose file could not be synced.
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pieces_are_saved_only_after_their_files_are_synced() -> anyhow::Result<()> {
+    use crate::bitv::{BitV, DiskBackedBitV};
+
+    let dir = tempfile::tempdir()?;
+    let bits = dir.path().join("t.bitv");
+    std::fs::write(&bits, [0b1100_0000])?;
+    let card = dir.path().join("card");
+    let data = card.join("data");
+
+    let unsynced = std::sync::Arc::new(UnsyncedFiles::default());
+    let mut have = DiskBackedBitV::new(bits.clone(), crate::spawn_utils::BlockingSpawner::new(1)).await?;
+    have.sync_first(unsynced.clone());
+
+    // The folder is gone, so the sync has to wait. A new piece stays out, one that is not had any more goes.
+    unsynced.note(0, || data.clone());
+    have.as_slice_mut().set(2, true);
+    have.as_slice_mut().set(0, false);
+    have.flush(true)?;
+    for _ in 0..100 {
+        if std::fs::read(&bits)? == [0b0100_0000] {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(std::fs::read(&bits)?, [0b0100_0000]);
+
+    // The file can be reached again: the next save syncs it and names the piece.
+    std::fs::create_dir(&card)?;
+    std::fs::write(&data, b"bytes")?;
+    have.flush(true)?;
+    for _ in 0..100 {
+        if std::fs::read(&bits)? == [0b0110_0000] {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(std::fs::read(&bits)?, [0b0110_0000]);
+    Ok(())
 }
