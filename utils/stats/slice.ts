@@ -318,10 +318,6 @@ export function blockerOf(s: Slice, daily: readonly DailyRow[] = s.daily) {
 }
 
 /** The reliability, network and time rows of the Departure board. */
-export function boardOf(s: Slice, daily: readonly DailyRow[] = s.daily, tz?: number) {
-  return prepareBoard(s, tz)(daily);
-}
-
 function prepareBoard(s: Slice, tz?: number) {
   const activeFor = prepareActiveSecs(s.rows, s.range as StatsRange, s.monthly, tz);
   const finishedFolded = sum(s.monthly.map((m) => m.finished));
