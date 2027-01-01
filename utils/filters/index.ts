@@ -29,6 +29,7 @@ export { getUboLists, refreshUboCatalog, subscribeUboLists, useUboLists } from '
 let status: FilterStatus | null = null;
 let started = false;
 let sentConfig = '';
+let configRequest = 0;
 let seenRevert = 0;
 let seenFailed = new Set<string>();
 /**
@@ -45,8 +46,17 @@ function emit() {
   listeners.forEach((l) => l());
 }
 
+/** Only Settings needs live rule counts. Asking for them at launch would load the lists even for file downloads. */
+function requestStatus() {
+  const before = status;
+  void filtersStatus().then((r) => {
+    if (r.ok && status === before) onStatus(r);
+  });
+}
+
 function subscribe(l: () => void): () => void {
   listeners.add(l);
+  if (started && listeners.size === 1) requestStatus();
   return () => {
     listeners.delete(l);
   };
@@ -61,6 +71,9 @@ export function useFilterStatus(): FilterStatus | null {
 
 /** Native changed switches by itself: mirror them into the saved prefs, so the screen and the next start agree. */
 function onStatus(next: FilterStatus) {
+  // First load only moves forward. Both deferred and in-progress snapshots can arrive after it finishes.
+  if (next.state === 'starting' && status && status.state !== 'starting') return;
+  if (next.loadsWithBrowser && status && !status.loadsWithBrowser) return;
   status = next;
   const prefs = getBrowserPrefs();
   const failed = new Set(next.lists.filter((l) => l.failed === 'download' || l.failed === 'refused' || l.failed === 'load').map((l) => l.id));
@@ -94,8 +107,10 @@ function syncConfig() {
   const key = JSON.stringify(config);
   if (key === sentConfig) return;
   sentConfig = key;
+  // Toggling back can send the same switches twice while the first reply is still in flight.
+  const request = ++configRequest;
   void filtersConfigure(config).then((r) => {
-    if (r.ok) onStatus(r);
+    if (r.ok && request === configRequest) onStatus(r);
   });
 }
 
@@ -133,9 +148,15 @@ export function toggleFilterList(id: string, on: boolean): void {
 export function startFilters(): () => void {
   if (started) return () => {};
   started = true;
-  const off = addFilterStatusListener(onStatus);
+  const off = addFilterStatusListener((next) => {
+    // Native can finish applying the latest configuration before its promise resolves.
+    ++configRequest;
+    onStatus(next);
+  });
   applyAutoLists();
   syncConfig();
+  // A restored screen can subscribe before the updater starts after the first frame.
+  if (listeners.size > 0) requestStatus();
   const unsub = subscribeBrowserPrefs(syncConfig);
   const unsubCatalog = subscribeUboLists(() => {
     applyAutoLists();
@@ -143,9 +164,6 @@ export function startFilters(): () => void {
   });
   const appState = AppState.addEventListener('change', (next) => {
     if (next === 'active') applyAutoLists();
-  });
-  void filtersStatus().then((r) => {
-    if (r.ok && status == null) onStatus(r);
   });
   return () => {
     off();

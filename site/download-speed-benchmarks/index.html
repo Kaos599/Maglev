@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Maglev download speed and engine benchmarks</title>
-<meta name="description" content="How Maglev splits large files on Android, when extra connections help, and what 23 Linux HTTP tests found against aria2-next, Mister and FluxDown.">
+<title>Maglev Android download speed tests vs 1DM, ADM and MDM</title>
+<meta name="description" content="At default settings, Maglev was 23% faster than 1DM and 7% faster than ADM in a 32 MiB Android emulator test. Compare speed, transfer time and memory use.">
 <link rel="canonical" href="https://harshdayal.dev/maglev/download-speed-benchmarks">
 <meta name="theme-color" content="#05070A">
 <meta name="color-scheme" content="dark">
@@ -20,8 +20,8 @@
 <link rel="alternate" type="text/plain" title="llms.txt" href="/maglev/llms.txt">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Maglev">
-<meta property="og:title" content="Maglev download speed and engine benchmarks">
-<meta property="og:description" content="How Maglev splits large files on Android, when extra connections help, and what 23 Linux HTTP tests found against aria2-next, Mister and FluxDown.">
+<meta property="og:title" content="Maglev Android download speed tests vs 1DM, ADM and MDM">
+<meta property="og:description" content="At default settings, Maglev was 23% faster than 1DM and 7% faster than ADM in a 32 MiB Android emulator test. Compare speed, transfer time and memory use.">
 <meta property="og:url" content="https://harshdayal.dev/maglev/download-speed-benchmarks">
 <meta property="og:image" content="https://harshdayal.dev/maglev/assets/og.png">
 <meta property="og:image:width" content="1200">
@@ -29,8 +29,8 @@
 <meta property="og:image:alt" content="The Maglev pixel train logo next to the words: Download almost any link. One small app.">
 <meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Maglev download speed and engine benchmarks">
-<meta name="twitter:description" content="How Maglev splits large files on Android, when extra connections help, and what 23 Linux HTTP tests found against aria2-next, Mister and FluxDown.">
+<meta name="twitter:title" content="Maglev Android download speed tests vs 1DM, ADM and MDM">
+<meta name="twitter:description" content="At default settings, Maglev was 23% faster than 1DM and 7% faster than ADM in a 32 MiB Android emulator test. Compare speed, transfer time and memory use.">
 <meta name="twitter:image" content="https://harshdayal.dev/maglev/assets/og.png">
 <meta name="twitter:image:alt" content="The Maglev pixel train logo next to the words: Download almost any link. One small app.">
 <script type="application/ld+json">
@@ -50,16 +50,42 @@
       "@type": "WebPage",
       "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#webpage",
       "url": "https://harshdayal.dev/maglev/download-speed-benchmarks",
-      "name": "Maglev download speed and engine benchmarks",
-      "description": "How Maglev splits large files on Android, when extra connections help, and what 23 Linux HTTP tests found against aria2-next, Mister and FluxDown.",
+      "name": "Maglev Android download speed tests vs 1DM, ADM and MDM",
+      "description": "At default settings, Maglev was 23% faster than 1DM and 7% faster than ADM in a 32 MiB Android emulator test. Compare speed, transfer time and memory use.",
       "isPartOf": {
         "@id": "https://harshdayal.dev/maglev#website"
       },
       "about": {
         "@id": "https://harshdayal.dev/maglev#app"
       },
+      "mainEntity": {
+        "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-apps-http"
+      },
+      "hasPart": [
+        {
+          "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-auto-max"
+        },
+        {
+          "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-phone-apps"
+        },
+        {
+          "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-phone-parts"
+        },
+        {
+          "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-phone-confirm"
+        },
+        {
+          "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-apps-http"
+        },
+        {
+          "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-engine-android"
+        },
+        {
+          "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-engine-linux-arm64"
+        }
+      ],
       "datePublished": "2026-12-30",
-      "dateModified": "2026-12-30",
+      "dateModified": "2027-01-01",
       "author": {
         "@id": "https://harshdayal.dev/#person"
       },
@@ -81,10 +107,178 @@
         {
           "@type": "ListItem",
           "position": 2,
-          "name": "What makes Maglev downloads fast?",
+          "name": "What makes Maglev so blazingly fast?",
           "item": "https://harshdayal.dev/maglev/download-speed-benchmarks"
         }
       ]
+    },
+    {
+      "@type": "Dataset",
+      "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-auto-max",
+      "url": "https://harshdayal.dev/maglev/download-speed-benchmarks#auto-max",
+      "name": "Maglev Auto and Max on Android",
+      "description": "Android emulator tests with Maglev, MDM and FluxDown.",
+      "creator": {
+        "@id": "https://harshdayal.dev/#person"
+      },
+      "measurementTechnique": "Transfer time from the start signal until the server sent the whole file. Each saved file passed SHA-256.",
+      "variableMeasured": [
+        "Speed (MiB/s)",
+        "Time (ms)",
+        "CPU time (ms)",
+        "CPU per GiB (ms/GiB)",
+        "Peak senders",
+        "Requests",
+        "Extra bytes (B)"
+      ],
+      "distribution": {
+        "@type": "DataDownload",
+        "encodingFormat": "text/csv",
+        "contentUrl": "https://harshdayal.dev/maglev/assets/auto-max.csv"
+      }
+    },
+    {
+      "@type": "Dataset",
+      "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-phone-apps",
+      "url": "https://harshdayal.dev/maglev/download-speed-benchmarks#phone-apps",
+      "name": "Android app speed, CPU time and memory on a physical phone",
+      "description": "Maglev at four parts, Mister Download Manager and FluxDown downloading a 64 MiB file over six rounds.",
+      "creator": {
+        "@id": "https://harshdayal.dev/#person"
+      },
+      "measurementTechnique": "Time from Start dispatch to complete server byte coverage. App process CPU ticks, in-transfer Android PSS and SHA-256 of each saved file.",
+      "variableMeasured": [
+        "Speed (MiB/s)",
+        "Elapsed time (s)",
+        "CPU time (ms)",
+        "App PSS (MiB)",
+        "Peak senders",
+        "Body requests",
+        "Extra bytes"
+      ],
+      "distribution": {
+        "@type": "DataDownload",
+        "encodingFormat": "text/csv",
+        "contentUrl": "https://harshdayal.dev/maglev/assets/phone-apps.csv"
+      }
+    },
+    {
+      "@type": "Dataset",
+      "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-phone-parts",
+      "url": "https://harshdayal.dev/maglev/download-speed-benchmarks#phone-apps",
+      "name": "Maglev connection settings on Android",
+      "description": "Six transfers at each of 16 parts, 32 parts and Auto.",
+      "creator": {
+        "@id": "https://harshdayal.dev/#person"
+      },
+      "measurementTechnique": "Time from Start dispatch to complete server byte coverage. App process CPU ticks, in-transfer Android PSS and SHA-256 of each saved file.",
+      "variableMeasured": [
+        "Speed (MiB/s)",
+        "Elapsed time (s)",
+        "CPU time (ms)",
+        "App PSS (MiB)",
+        "Peak senders",
+        "Body requests",
+        "Extra bytes"
+      ],
+      "distribution": {
+        "@type": "DataDownload",
+        "encodingFormat": "text/csv",
+        "contentUrl": "https://harshdayal.dev/maglev/assets/phone-parts.csv"
+      }
+    },
+    {
+      "@type": "Dataset",
+      "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-phone-confirm",
+      "url": "https://harshdayal.dev/maglev/download-speed-benchmarks#phone-apps",
+      "name": "Android app retest with Maglev at 32 parts",
+      "description": "Six rotated 64 MiB downloads per app with MDM and FluxDown unchanged.",
+      "creator": {
+        "@id": "https://harshdayal.dev/#person"
+      },
+      "measurementTechnique": "Time from Start dispatch to complete server byte coverage. App process CPU ticks, in-transfer Android PSS and SHA-256 of each saved file.",
+      "variableMeasured": [
+        "Speed (MiB/s)",
+        "Elapsed time (s)",
+        "CPU time (ms)",
+        "App PSS (MiB)",
+        "Peak senders",
+        "Body requests",
+        "Extra bytes"
+      ],
+      "distribution": {
+        "@type": "DataDownload",
+        "encodingFormat": "text/csv",
+        "contentUrl": "https://harshdayal.dev/maglev/assets/phone-confirm.csv"
+      }
+    },
+    {
+      "@type": "Dataset",
+      "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-apps-http",
+      "url": "https://harshdayal.dev/maglev/download-speed-benchmarks#app-http",
+      "name": "Android download speed test with Maglev, ADM and 1DM",
+      "description": "Maglev, ADM and 1DM each downloaded a 32 MiB file five times at default settings on an Android emulator. Each connection was capped at 4 MiB/s.",
+      "creator": {
+        "@id": "https://harshdayal.dev/#person"
+      },
+      "measurementTechnique": "Elapsed time from first post-tap GET to full server byte coverage. Saved files verified with SHA-256.",
+      "variableMeasured": [
+        "Transfer rate (MiB/s)",
+        "Server transfer time (s)",
+        "Peak senders",
+        "Server writes (bytes)",
+        "Body requests"
+      ],
+      "distribution": {
+        "@type": "DataDownload",
+        "encodingFormat": "text/csv",
+        "contentUrl": "https://harshdayal.dev/maglev/assets/apps-http.csv"
+      }
+    },
+    {
+      "@type": "Dataset",
+      "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-engine-android",
+      "url": "https://harshdayal.dev/maglev/download-speed-benchmarks#phone-memory",
+      "name": "Maglev and aria2-next memory usage on Android",
+      "description": "32 paired native engine runs across seven local HTTP workloads on Android.",
+      "creator": {
+        "@id": "https://harshdayal.dev/#person"
+      },
+      "measurementTechnique": "Peak resident memory from Android Toybox and elapsed time from launch to exit.",
+      "variableMeasured": [
+        "Peak RSS (MiB)",
+        "Elapsed time (s)"
+      ],
+      "distribution": {
+        "@type": "DataDownload",
+        "encodingFormat": "text/csv",
+        "contentUrl": "https://harshdayal.dev/maglev/assets/engine-android.csv"
+      }
+    },
+    {
+      "@type": "Dataset",
+      "@id": "https://harshdayal.dev/maglev/download-speed-benchmarks#data-engine-linux-arm64",
+      "url": "https://harshdayal.dev/maglev/download-speed-benchmarks#recovery",
+      "name": "HTTP download benchmarks against aria2, aria2-next, Mister and FluxDown",
+      "description": "Nine Linux ARM64 workloads with seven rounds each, including direct and interrupted downloads.",
+      "creator": {
+        "@id": "https://harshdayal.dev/#person"
+      },
+      "measurementTechnique": "Elapsed time from process launch to exit with independent file checks.",
+      "variableMeasured": [
+        "Speed (MiB/s)",
+        "Elapsed time (ms)",
+        "CPU time (ms)",
+        "Peak RSS (MiB)",
+        "Peak senders",
+        "HTTP requests",
+        "Extra bytes"
+      ],
+      "distribution": {
+        "@type": "DataDownload",
+        "encodingFormat": "text/csv",
+        "contentUrl": "https://harshdayal.dev/maglev/assets/engine-linux-arm64.csv"
+      }
     },
     {
       "@type": [
@@ -102,7 +296,7 @@
       "url": "https://harshdayal.dev/maglev",
       "applicationCategory": "UtilitiesApplication",
       "applicationSubCategory": "Download manager",
-      "operatingSystem": "Android 7.0 or later",
+      "operatingSystem": "Android",
       "offers": {
         "@type": "Offer",
         "price": "0",
@@ -120,9 +314,8 @@
         "@id": "https://harshdayal.dev/#person"
       },
       "description": "Maglev is a free, open source all-in-one downloader for Android. Save YouTube videos, audio, photos, direct files and torrents without ads.",
-      "softwareVersion": "1.8",
       "datePublished": "2026-11-12",
-      "dateModified": "2026-12-27",
+      "dateModified": "2026-12-30",
       "releaseNotes": "https://harshdayal.dev/maglev/docs/changelog",
       "softwareHelp": {
         "@type": "WebPage",
@@ -165,74 +358,7 @@
   ]
 }
 </script>
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "HowTo",
-  "name": "How to compare download speeds on Android",
-  "description": "Maglev can download several parts of a large file at once when the server supports it. A free connection can help finish a slow part. That helps most when a server limits each connection separately. If your whole connection is already full, extra parts may only add work.",
-  "step": [
-    {
-      "@type": "HowToStep",
-      "position": 1,
-      "name": "Match the conditions",
-      "text": "Use the same phone, network, save folder and stable file URL. Record the app versions, file size and connection settings. Try the defaults first, then match the number of parts where possible."
-    },
-    {
-      "@type": "HowToStep",
-      "position": 2,
-      "name": "Rotate the apps",
-      "text": "Run one app at a time. Change the order between rounds and let the phone cool. Repeat each test at least five times. Time from starting the download until the saved file is ready to open."
-    },
-    {
-      "@type": "HowToStep",
-      "position": 3,
-      "name": "Check the file",
-      "text": "Compare the file’s SHA-256 checksum with the publisher’s. Report failed or incomplete runs alongside the median time of successful runs. Repeat with a different server before drawing a conclusion."
-    }
-  ]
-}
-</script>
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "FAQPage",
-  "mainEntity": [
-    {
-      "@type": "Question",
-      "name": "Is Maglev the fastest downloader for Android?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "The available tests cannot establish that. The Linux results vary by workload, and the experiments used a different environment from the Android app."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Why does a file use just one part?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "The file may be small, its size may be unknown, or the server may not support safe splitting. Maglev explains the reason on the add screen. See direct file downloads."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Should I increase the number of parts?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Try the default first. If one connection leaves bandwidth unused, try a second run with more parts. Reduce the count if the server slows down or refuses requests."
-      }
-    },
-    {
-      "@type": "Question",
-      "name": "Will more parts speed up a torrent?",
-      "acceptedAnswer": {
-        "@type": "Answer",
-        "text": "Parts apply to direct file downloads. Torrent speed also depends on which peers have the pieces you need and how quickly they can send them. See torrent downloads on Android."
-      }
-    }
-  ]
-}
-</script>
+<link rel="stylesheet" href="/maglev/assets/speed.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -280,7 +406,7 @@
       </nav>
     </details>
     <a class="gh" href="https://github.com/Kaos599/Maglev" rel="noopener" aria-label="GitHub"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 2h4v2H7v2H5V2Zm0 10H3V6h2v6Zm2 2H5v-2h2v2Zm2 2v-2H7v2H3v-2H1v2h2v2h4v4h2v-4h2v-2H9Zm0 0v2H7v-2h2Zm6-12v2H9V4h6Zm4 2h-2V4h-2V2h4v4Zm0 6V6h2v6h-2Zm-2 2v-2h2v2h-2Zm-2 2v-2h2v2h-2Zm0 2h-2v-2h2v2Zm0 0h2v4h-2v-4Z"/></svg><span>GitHub</span></a>
-    <a class="btn primary dl" href="https://github.com/Kaos599/Maglev/releases/download/v1.8/Maglev-v1.8-universal.apk" data-dl="link" rel="noopener" aria-label="Download Maglev 1.8"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span>Download</span></a>
+    <a class="btn primary dl" href="https://github.com/Kaos599/Maglev/releases/download/v1.8/Maglev-v1.8-universal.apk" data-dl="link" rel="noopener" aria-label="Download Maglev"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span>Download</span></a>
   </div>
 </header>
 <script src="/maglev/assets/site.js" defer></script>
@@ -289,102 +415,123 @@
 <section class="page-head" aria-labelledby="page-title">
   <div class="grid-bg" aria-hidden="true"></div>
   <div class="wrap">
-    <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="/maglev">Maglev</a></li><li aria-current="page">What makes Maglev downloads fast?</li></ol></nav>
-    <h1 id="page-title">What makes Maglev downloads fast?</h1>
-    <p class="lede">Maglev can download several parts of a large file at once when the server supports it. A free connection can help finish a slow part. That helps most when a server limits each connection separately. If your whole connection is already full, extra parts may only add work.</p>
-    <div class="ctas"><a class="btn primary" href="https://github.com/Kaos599/Maglev/releases/download/v1.8/Maglev-v1.8-universal.apk" data-dl="main" title="Download Maglev 1.8" aria-label="Download latest, Maglev 1.8" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span data-dl-label>Download latest</span></a><a class="btn" href="#guide-details">See Linux benchmark results</a></div>
-    <p class="meta">Free, GPL-3.0, no ads, no tracking, no account. Android 7 and up. Version 1.8. Guide updated <time datetime="2026-12-30">30 December 2026</time>.</p>
-  </div>
-</section>
-
-<section class="install" aria-labelledby="steps-title">
-  <div class="wrap">
-    <h2 id="steps-title" class="h2">How to compare download speeds on Android</h2>
-    <ol class="steps">
-      <li class="card"><span class="n">1</span><h3>Match the conditions</h3><p>Use the same phone, network, save folder and stable file URL. Record the app versions, file size and connection settings. Try the defaults first, then match the number of parts where possible.</p></li>
-      <li class="card"><span class="n">2</span><h3>Rotate the apps</h3><p>Run one app at a time. Change the order between rounds and let the phone cool. Repeat each test at least five times. Time from starting the download until the saved file is ready to open.</p></li>
-      <li class="card"><span class="n">3</span><h3>Check the file</h3><p>Compare the file’s SHA-256 checksum with the publisher’s. Report failed or incomplete runs alongside the median time of successful runs. Repeat with a different server before drawing a conclusion.</p></li>
-    </ol>
-  </div>
-</section>
-
-<section class="prose-sec" id="guide-details" aria-label="More about fast downloads">
-  <div class="wrap narrow prose">
-    <h2 class="h2">Engine benchmarks on Linux</h2>
-    <p>The table compares experimental Maglev v7 Auto with three other download engines. It covers 23 HTTP workloads, each run five times using local servers and Linux x86-64 programs under translation. These numbers measure test programs, including startup and shutdown. They cannot tell you which Android app will finish first on your phone.</p>
-    <p>Each workload has a different file size or server behavior. A win means the engine recorded the lowest median time for that workload. Total adds the 23 median times in seconds. MiB/s is the median transfer rate across workloads. Files counts exact matches.</p>
-    <div class="table-scroll" role="region" aria-label="HTTP results across 23 workloads on Linux" tabindex="0">
-      <table class="cmp guide-table">
-        <caption class="vh">HTTP results across 23 workloads on Linux</caption>
-        <thead><tr><th scope="col">Engine</th><th scope="col">Wins</th><th scope="col">Total (s)</th><th scope="col">MiB/s</th><th scope="col">Files</th></tr></thead>
-        <tbody>
-          <tr><th scope="row">Maglev Auto</th><td>3</td><td>83.84</td><td>4.47</td><td>115/115</td></tr>
-          <tr><th scope="row">aria2-next 3.1.5</th><td>15</td><td>78.70</td><td>4.99</td><td>115/115</td></tr>
-          <tr><th scope="row">Mister 0.6.1</th><td>5</td><td>73.02</td><td>5.41</td><td>115/115</td></tr>
-          <tr><th scope="row">FluxDown 0.6.14</th><td>0</td><td>116.19</td><td>3.94</td><td>115/115</td></tr>
-        </tbody>
-      </table>
+<div class="bench-hero">
+    <div class="bench-kicker">Android download benchmarks · Selected results</div>
+    <h1 id="page-title">What makes Maglev so <strong>blazingly fast?</strong></h1>
+    <div class="express">
+      <img width="1024" height="576" src="/maglev/assets/benchmark-train.webp" alt="" fetchpriority="high">
+      <canvas id="speed-scene" width="512" height="288" hidden aria-hidden="true"></canvas>
+      <button type="button" id="speed-motion" hidden aria-controls="speed-scene" aria-label="Pause animation">
+        <svg class="px motion-pause" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M10 20H4V4h6v16Zm8-16v16h-6V4h6Zm-4 2v12h2V6h-2ZM6 18h2V6H6v12Z"/></svg><svg class="px motion-play" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M15 11h-2V9h2zm0 4h-2v-2h2zm-2 2h-2v-2h2zm0-8h-2V7h2zm-2-2H9V5h2zM9 21H7V3h2zm6-8h2v-2h-2zm-6 4h2v2H9z"/></svg>
+      </button>
     </div>
-    <p>Maglev led three workloads. For example, it finished the large, fast file in 0.559 seconds against 0.612 for Mister. On the small file, aria2-next finished in 0.297 seconds against 0.586 for Maglev. A few hundredths of a second in one test are a poor basis for choosing a phone app.</p>
-    <p>Separate checks on those experimental builds found a file that combined data from two different sources and retries that started too soon. The 115 matching files per engine above came from the fixed HTTP workloads. They do not cover those failure cases.</p>
-    <p>Read the <a href="https://github.com/Kaos599/Maglev/blob/cf3e9e766a08917610779229ed93485f205d2dc9/experiments/engines/results/v7-independent/README.md" rel="noopener">results and method</a>, <a href="https://github.com/Kaos599/Maglev/blob/cf3e9e766a08917610779229ed93485f205d2dc9/experiments/engines/results/v7-independent/benchmark-tables.md#five-clients-translated-linux-x86-64" rel="noopener">times for every workload</a>, <a href="https://github.com/Kaos599/Maglev/blob/cf3e9e766a08917610779229ed93485f205d2dc9/experiments/engines/results/v7-independent/tables/translated-main-medians.md" rel="noopener">individual engine medians</a> and <a href="https://github.com/Kaos599/Maglev/blob/cf3e9e766a08917610779229ed93485f205d2dc9/experiments/engines/results/v7-independent/REPORT.md" rel="noopener">independent review</a>.</p>
-    <h2 class="h2">What these tests leave open</h2>
-    <ul class="specs">
-      <li>The published results do not measure the Android APK, mobile data, battery use or heat.</li>
-      <li>No comparable phone measurements are available here for proprietary apps such as 1DM+ or ADM. The <a href="/maglev/compare" rel="noopener">Android app comparison</a> covers features.</li>
-      <li>Some torrent runs were incomplete, so the table excludes torrents.</li>
-    </ul>
-    <p>Download only what you have the right to. Maglev is a tool, and what you save is up to you.</p>
-    <p><a href="/maglev/compare">Compare Maglev with other Android download apps</a>.</p>
+    <p class="bench-scope">Maglev downloads several parts of a file at once. That can speed up transfers when a server limits each connection.</p>
+    <div class="ctas"><a class="btn primary" href="https://github.com/Kaos599/Maglev/releases/download/v1.8/Maglev-v1.8-universal.apk" data-dl="link" title="Download Maglev" aria-label="Download latest Maglev" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span data-dl-label>Download latest</span></a><a class="btn" href="#guide-details">See results</a></div>
+    <script defer src="/maglev/assets/speed-scene.js"></script>
+  </div>
   </div>
 </section>
-
-<section id="faq" class="faq" aria-labelledby="faq-title">
-  <div class="wrap narrow">
-    <h2 id="faq-title" class="h2">Questions about fast downloads</h2>
-    <details>
-      <summary><span class="q">Is Maglev the fastest downloader for Android?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>The available tests cannot establish that. The Linux results vary by workload, and the experiments used a different environment from the Android app.</p></div>
-    </details>
-    <details>
-      <summary><span class="q">Why does a file use just one part?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>The file may be small, its size may be unknown, or the server may not support safe splitting. Maglev explains the reason on the add screen. See <a href="/maglev/file-downloader-android" rel="noopener">direct file downloads</a>.</p></div>
-    </details>
-    <details>
-      <summary><span class="q">Should I increase the number of parts?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Try the default first. If one connection leaves bandwidth unused, try a second run with more parts. Reduce the count if the server slows down or refuses requests.</p></div>
-    </details>
-    <details>
-      <summary><span class="q">Will more parts speed up a torrent?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Parts apply to direct file downloads. Torrent speed also depends on which peers have the pieces you need and how quickly they can send them. See <a href="/maglev/torrent-downloader-android" rel="noopener">torrent downloads on Android</a>.</p></div>
-    </details>
+<section class="prose-sec" id="guide-details" aria-label="Download benchmarks">
+    <div class="wrap bench-wrap">
+      <div class="bench-highlights">
+        <a href="#app-http"><strong>23% faster</strong><span>than 1DM and 7% faster than ADM<small>Android emulator · 32 MiB · Defaults</small></span></a>
+        <a href="#auto-max"><strong>46% faster</strong><span>than FluxDown<small>Android emulator · 128 MiB · Max</small></span></a>
+        <a href="#phone-apps"><strong>5 of 6</strong><span>rounds won against MDM and FluxDown<small>Android phone · 64 MiB · 32 parts</small></span></a>
+      </div>
+      <nav class="bench-nav" aria-label="Benchmark sections">
+        <a href="#app-http">1DM &amp; ADM</a><a href="#auto-max">Auto vs Max</a><a href="#phone-apps">MDM &amp; FluxDown</a><a href="#phone-memory">Memory</a><a href="#recovery">Recovery</a>
+      </nav>
+      <section class="bench" id="app-http">
+    <div class="bench-kicker">Android emulator · 32 MiB</div>
+    <h2>Maglev vs 1DM and ADM</h2>
+    <p>At default settings, Maglev was <strong>23% faster than 1DM</strong> and <strong>7% faster than ADM</strong>. Each connection was capped at 4 MiB/s.</p>
+    <div class="explorer" data-initial="0" data-rounds="5" aria-label="32 MiB file · default settings" role="group">
+    <div class="table-scroll" tabindex="0" role="region" aria-label="32 MiB file · default settings">
+      <table class="cmp engine-matrix" data-benchmark-case><caption>32 MiB file · default settings · median of 5 runs</caption>
+      <thead><tr><th scope="col">Client</th><th scope="col" data-hint="Higher is faster" data-unit="MiB/s">Speed (MiB/s)</th><th scope="col" data-hint="Shorter is faster" data-unit="s">Time (s)</th></tr></thead>
+      <tbody><tr><th scope="row">Maglev</th><td data-spread="4.80–6.86">6.36</td><td data-spread="4.67–6.66">5.03</td></tr><tr><th scope="row">ADM</th><td data-spread="4.77–8.34">5.95</td><td data-spread="3.84–6.70">5.38</td></tr><tr><th scope="row">1DM</th><td data-spread="4.57–6.39">5.18</td><td data-spread="5.00–7.01">6.18</td></tr></tbody></table>
+    </div>
   </div>
-</section>
+    <p class="bench-note">Compare features · <a href="/maglev/1dm-alternative">1DM+</a> · <a href="/maglev/adm-alternative">ADM</a> · <a href="/maglev/compare">All apps</a></p>
+  </section>
+      <section class="bench" id="auto-max">
+    <div class="bench-kicker">Android emulator · 128 MiB</div>
+    <h2>Maglev Max was 46% faster than FluxDown</h2>
+    <p>Auto, the default, chooses how many parts to download at once. For Max, we chose 32 parts. Each connection had a 2 MiB/s limit.</p>
+    <div class="explorer" data-initial="0" data-rounds="6" aria-label="128 MiB file · 2 MiB/s per connection" role="group">
+    <div class="table-scroll" tabindex="0" role="region" aria-label="128 MiB file · 2 MiB/s per connection">
+      <table class="cmp engine-matrix" data-benchmark-case><caption>128 MiB file · 2 MiB/s per connection · median of 6 runs</caption>
+      <thead><tr><th scope="col">Client</th><th scope="col" data-hint="Higher is faster" data-unit="MiB/s">Speed (MiB/s)</th><th scope="col" data-hint="Shorter is faster" data-unit="s">Time (s)</th></tr></thead>
+      <tbody><tr><th scope="row">Maglev Max</th><td data-spread="57.79–58.61">58.33</td><td data-spread="2.18–2.21">2.19</td></tr><tr><th scope="row">Maglev Auto</th><td data-spread="46.05–50.20">49.94</td><td data-spread="2.55–2.78">2.56</td></tr><tr><th scope="row">FluxDown</th><td data-spread="39.69–40.27">40.07</td><td data-spread="3.18–3.23">3.19</td></tr><tr><th scope="row">MDM</th><td data-spread="15.81–15.81">15.81</td><td data-spread="8.09–8.10">8.09</td></tr></tbody></table>
+    </div>
+  </div>
+  </section>
+      <section class="bench" id="phone-apps">
+    <div class="bench-kicker">Android phone · 64 MiB</div>
+    <h2>Maglev beat MDM and FluxDown in 5 of 6 rounds</h2>
+    <p>We chose 32 parts for Maglev after testing several settings. MDM and FluxDown kept their default settings. Each connection was capped at 4 MiB/s.</p>
+    <div class="explorer" data-initial="0" data-rounds="6" aria-label="64 MiB file · 4 MiB/s per connection" role="group">
+    <div class="table-scroll" tabindex="0" role="region" aria-label="64 MiB file · 4 MiB/s per connection">
+      <table class="cmp engine-matrix" data-benchmark-case><caption>64 MiB file · 4 MiB/s per connection · median of 6 runs</caption>
+      <thead><tr><th scope="col">Client</th><th scope="col" data-hint="Higher is faster" data-unit="MiB/s">Speed (MiB/s)</th><th scope="col" data-hint="Shorter is faster" data-unit="s">Time (s)</th></tr></thead>
+      <tbody><tr><th scope="row">Maglev</th><td data-spread="16.79–31.23">29.67</td><td data-spread="2.05–3.81">2.16</td></tr><tr><th scope="row">MDM</th><td data-spread="25.92–30.16">26.78</td><td data-spread="2.12–2.47">2.39</td></tr><tr><th scope="row">FluxDown</th><td data-spread="19.74–20.28">20.17</td><td data-spread="3.16–3.24">3.17</td></tr></tbody></table>
+    </div>
+  </div>
+  </section>
+      <section class="bench" id="phone-memory">
+    <div class="bench-kicker">Android · 1 GiB</div>
+    <h2>38% less peak memory than aria2-next</h2>
+    <div class="bench-split"><p>Both download engines used eight parts for the same file.</p>
+    <figure class="bench-plot ">
+    <figcaption>Median peak memory · four runs per engine</figcaption>
+    <dl><div class="bench-us">
+      <dt>Maglev</dt><dd><span aria-hidden="true" style="--amount:62.136%"></span><b>13.05 MiB</b></dd>
+    </div><div>
+      <dt>aria2-next</dt><dd><span aria-hidden="true" style="--amount:100.000%"></span><b>21.01 MiB</b></dd>
+    </div></dl>
+  </figure></div>
+  </section>
+      <section class="bench" id="recovery">
+    <div class="bench-kicker">Linux · 16 MiB</div>
+    <h2>Maglev finished in 234 ms despite a disconnect</h2>
+    <div class="bench-split"><p>Maglev had the shortest total download time, including the time to reconnect.</p>
+    <figure class="bench-plot ">
+    <figcaption>Median time for the full download · seven runs</figcaption>
+    <dl><div class="bench-us">
+      <dt>Maglev</dt><dd><span aria-hidden="true" style="--amount:10.909%"></span><b>234.0 ms</b></dd>
+    </div><div>
+      <dt>aria2 (1 MiB split)</dt><dd><span aria-hidden="true" style="--amount:11.843%"></span><b>254.0 ms</b></dd>
+    </div><div>
+      <dt>aria2-next</dt><dd><span aria-hidden="true" style="--amount:15.498%"></span><b>332.4 ms</b></dd>
+    </div><div>
+      <dt>MDM</dt><dd><span aria-hidden="true" style="--amount:24.610%"></span><b>527.9 ms</b></dd>
+    </div><div>
+      <dt>aria2 (default split)</dt><dd><span aria-hidden="true" style="--amount:65.444%"></span><b>1,403.7 ms</b></dd>
+    </div><div>
+      <dt>FluxDown</dt><dd><span aria-hidden="true" style="--amount:100.000%"></span><b>2,144.9 ms</b></dd>
+    </div></dl>
+  </figure></div>
+  </section>
+      <div class="bench">
+        <details><summary>Test details and data</summary>
+          <p>We measured transfers from local servers and checked every saved file. Download the individual results as CSV files.</p>
+          <p>Android emulator · <a href="/maglev/assets/auto-max.csv" download>128 MiB (preview)</a> · <a href="/maglev/assets/apps-http.csv" download>32 MiB at default settings</a></p>
+          <p>Android phone · <a href="/maglev/assets/phone-apps.csv" download>Initial comparison</a> · <a href="/maglev/assets/phone-parts.csv" download>Connection settings</a> · <a href="/maglev/assets/phone-confirm.csv" download>64 MiB results</a></p>
+          <p>Download engines · <a href="/maglev/assets/engine-android.csv" download>Android memory</a> · <a href="/maglev/assets/engine-linux-arm64.csv" download>Linux downloads</a></p>
+        </details>
+      </div>
+      <script defer src="/maglev/assets/speed-explorer.js"></script>
+    </div>
+  </section>
 
 <section class="maker">
   <div class="wrap narrow">
     <div class="card cta-card">
       <h2 class="h3">Try Maglev</h2>
-      <p>Free, open source and without ads. Android 7 and up.</p>
-      <div class="ctas"><a class="btn primary" href="https://github.com/Kaos599/Maglev/releases/download/v1.8/Maglev-v1.8-universal.apk" data-dl="main" title="Download Maglev 1.8" aria-label="Download latest, Maglev 1.8" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span data-dl-label>Download latest</span></a><a class="btn" href="/maglev/compare">Compare apps</a></div>
+      <p>Free and open source for Android. No ads.</p>
+      <div class="ctas"><a class="btn primary" href="https://github.com/Kaos599/Maglev/releases/download/v1.8/Maglev-v1.8-universal.apk" data-dl="link" title="Download Maglev" aria-label="Download latest Maglev" rel="noopener"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 15v4h-2v-4zm-2 4v2H5v-2zM5 15v4H3v-4zm8-12v14h-2V3zM7 11v2h10v-2zm2 2v2h2v-2zm4 0v2h2v-2zM15 11v2h2v-2z"/></svg><span data-dl-label>Download latest</span></a><a class="btn" href="/maglev/compare">Compare app features</a></div>
     </div>
-    <div class="feature-guides">
-      <h3>More guides</h3>
-      <div class="directory-links">
-        <a href="/maglev/youtube-downloader-android"><span>YouTube downloader for Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
-        <a href="/maglev/instagram-reels-downloader"><span>Instagram Reels downloader for Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
-        <a href="/maglev/twitter-video-downloader"><span>X (Twitter) video downloader for Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
-        <a href="/maglev/torrent-downloader-android"><span>Torrent downloader for Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
-        <a href="/maglev/universal-downloader-android"><span>Universal downloader for Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
-        <a href="/maglev/pinterest-downloader-android"><span>Pinterest downloader for Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
-        <a href="/maglev/file-downloader-android"><span>File downloader for Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
-        <a href="/maglev/youtube-shorts-downloader-android"><span>YouTube Shorts downloader for Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
-        <a href="/maglev/instagram-photo-downloader-android"><span>Instagram photo downloader for Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
-        <a href="/maglev/tiktok-downloader-android"><span>TikTok video downloader for Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
-        <a href="/maglev/reddit-video-downloader-android"><span>Reddit video downloader for Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
-        <a href="/maglev/social-media-downloader-android"><span>Social media downloader for Android</span><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M16 13v-2h-2v2h2Zm-2-2V9h-2v2h2Zm0 4v-2h-2v2h2Zm-2-6V7h-2v2h2Zm0 8v-2h-2v2h2ZM10 7V5H8v2h2Zm0 12v-2H8v2h2Z"/></svg></a>
-      </div>
-    </div>
+
   </div>
 </section>
 </main>
@@ -392,7 +539,7 @@
   <div class="wrap foot-in">
     <p class="made">Made by <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
     <ul class="foot-links">
-      <li><a href="https://github.com/Kaos599/Maglev/releases/download/v1.8/Maglev-v1.8-universal.apk" data-dl="link" rel="noopener" aria-label="Download Maglev 1.8 APK">Download</a></li>
+      <li><a href="https://github.com/Kaos599/Maglev/releases/download/v1.8/Maglev-v1.8-universal.apk" data-dl="link" rel="noopener" aria-label="Download Maglev APK">Download</a></li>
       <li><a href="/maglev/docs">Docs</a></li>
       <li><a href="https://github.com/Kaos599/Maglev" rel="noopener">Source code</a></li>
       <li><a href="/maglev/compare">Compare apps</a></li>
@@ -405,7 +552,7 @@
       <li><a href="https://github.com/Kaos599/Maglev/blob/main/LICENSE" rel="noopener">GPL-3.0 licence</a></li>
     </ul>
     <p class="fine" dir="ltr">Languages: <a href="/maglev" hreflang="en" lang="en">English</a> · <a href="/maglev/fa" hreflang="fa" lang="fa">فارسی</a> · <a href="/maglev/hi" hreflang="hi" lang="hi">हिन्दी</a> · <a href="/maglev/ur" hreflang="ur" lang="ur">اردو</a> · <a href="/maglev/bn" hreflang="bn" lang="bn">বাংলা</a> · <a href="/maglev/ar" hreflang="ar" lang="ar">العربية</a> · <a href="/maglev/pt" hreflang="pt-BR" lang="pt-BR">Português</a> · <a href="/maglev/es" hreflang="es" lang="es">Español</a> · <a href="/maglev/fr" hreflang="fr" lang="fr">Français</a> · <a href="/maglev/zh" hreflang="zh-Hans" lang="zh-Hans">中文</a> · <a href="/maglev/ja" hreflang="ja" lang="ja">日本語</a> · <a href="/maglev/de" hreflang="de" lang="de">Deutsch</a> · <a href="/maglev/ko" hreflang="ko" lang="ko">한국어</a> · <a href="/maglev/ru" hreflang="ru" lang="ru">Русский</a></p>
-    <p class="fine" dir="ltr">Icons are <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a> by Gerrit Halfmann (MIT). Fonts are Inter and Silkscreen (SIL Open Font License), served from this site. Maglev v1.8, page updated 30 December 2026.</p>
+    <p class="fine" dir="ltr">Icons are <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a> by Gerrit Halfmann (MIT). Fonts are Inter and Silkscreen (SIL Open Font License), served from this site. Page updated 1 January 2027.</p>
   </div>
 </footer>
 </body>

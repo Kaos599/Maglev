@@ -11,8 +11,12 @@ Width == IF trial THEN 4 ELSE 2
 Init == /\ phase = "reading"
         /\ queued \in 0..5
         /\ trial \in BOOLEAN
-        /\ speed \in {"incomplete", "flat", "gain"}
-        /\ block \in {"open", "limited", "backoff", "mobile", "waiting"}
+        \* A full sample with >5% but <50% gain on a pending short
+        \* startup trial keeps its current width. "gain" earns growth.
+        /\ speed \in (IF trial THEN {"incomplete", "flat", "modest", "gain"}
+                     ELSE {"incomplete", "flat", "gain"})
+        \* "silent": a sibling that had moved brings nothing any more, so its slot says nothing about the width.
+        /\ block \in {"open", "limited", "backoff", "mobile", "waiting", "silent"}
         /\ attempt = 1
         /\ proof \in {0, 1}
         /\ cap = Width
@@ -30,11 +34,12 @@ Write == /\ phase = "reading" /\ proof < attempt
 Finish == /\ phase = "reading"
           /\ phase' = "joined"
           /\ running' = running - 1
-          /\ cap' = IF Mode = "tick" \/ block # "open" \/ speed = "incomplete"
+          /\ cap' = IF Mode = "tick" \/ (block # "open" /\ ~(Mode = "silent" /\ block = "silent")) \/ speed = "incomplete"
                         \/ (IF Mode = "stale" THEN proof = 0 ELSE proof # attempt)
                         \/ (Mode = "skipLast" /\ queued < 2)
                     THEN cap
                     ELSE IF trial /\ speed = "flat" THEN 2
+                    ELSE IF speed = "modest" /\ Mode # "growModest" THEN cap
                     ELSE IF queued >= 2 THEN 2 * cap ELSE cap
           /\ UNCHANGED <<queued, trial, speed, block, attempt, proof>>
 
@@ -52,5 +57,7 @@ UsesOpportunity == (phase = "refilled" /\ queued >= 2 /\ proof = attempt
                     /\ speed = "gain" /\ block = "open") => running > Width
 DrainsFlatTrial == (phase = "refilled" /\ proof = attempt /\ trial /\ queued > 0
                     /\ speed = "flat" /\ block = "open") => running = Width - 1
+KeepsModestTrial == (phase = "refilled" /\ trial /\ proof = attempt
+                     /\ speed = "modest" /\ block = "open") => cap = Width
 NoSpareWork == queued <= 1 => cap <= Width
 ============================================================================

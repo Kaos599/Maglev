@@ -721,7 +721,7 @@ export type FilterStatus = {
   reverted: string[] | null;
   revertCount: number;
   lastUpdate: FilterUpdateResult | null;
-  /** No engine was started: this phone (no working WebView, or 2 GB) loads it when the browser first opens. */
+  /** The list switches are known, but nothing has requested the filter engine yet. */
   loadsWithBrowser?: boolean;
 };
 
