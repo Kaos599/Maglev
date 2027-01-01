@@ -149,16 +149,22 @@ async function runWeblateTests() {
     }
   }
   const sensitive = new Set([...decisions.groups.values()].flat().map(({ id }) => id));
-  for (const key of ['storage.confirmTitle', 'storage.removeAction', 'storageMessages.confirmBody',
-    'storageMessages.removeSelected', 'storage.removeFailed', 'debridDetail.removeTitle', 'debridDetail.removeDelete',
-    'debridDetail.removeKeep', 'transfers.torrentPage.filesRemove', 'transfers.torrentPage.filesRemoveShort',
-    'transfers.actions.delete', 'transfers.torrentMenu.delete', 'transfers.detail.downloadMore.delete',
-    'privateMode.startBody', 'signIn.ytRisk', 'session.signin.title', 'debridSheet.disconnectBody', 'update.unsigned.cancel',
-    'existingFiles.buttons.replace', 'siteSheet.clear', 'passwordMessages.entry.deleteBody', 'string.maglev_password_unlock_fill',
-    'string.maglev_debrid_alert_sign_in', 'string.maglev_update_install',
-    ...Object.keys(JSON.parse(read('locales/en.json')).decision.cancel).map((name) => 'decision.cancel.' + name)]) {
+  for (const key of ['transfers.deletion.permanent', 'storage.someMayStay', 'debridDetail.removeTitle', 'debridDetail.removeDelete',
+    'debridDetail.removeKeep', 'transfers.detail.fileRemoval.title', 'relink.choiceBody', 'addFlow.replaceBody',
+    'privateMode.startBody', 'signIn.ytRisk', 'debridSheet.disconnectBody', 'update.unsigned.cancel', 'history.sheet.clear',
+    'existingFiles.buttons.replace', 'passwordMessages.entry.deleteBody', 'passwords.export.body', 'string.maglev_password_unlock_fill',
+    'backup.settingsConfirm.body', 'aboutExtras.support.upi.note', 'onboarding.allFiles.body',
+    ...['cancel', 'confirm'].flatMap((part) => Object.keys(JSON.parse(read('locales/en.json')).decision[part]).map((name) => 'decision.' + part + '.' + name))]) {
     assert.ok(sensitive.has(key), key);
   }
+  // Labels, lists, empty states and status lines ship from the draft. Protecting them kept a quarter of the app in English.
+  for (const key of ['discovery.feeds.removeTitle', 'filterLists.remove', 'transfers.detail.trackers.removed', 'watch.delete',
+    'common.assistantUi.provider.model', 'update.card.install', 'debridSettings.pageTitle', 'signIn.addSite', 'passwords.title',
+    'passwords.cancel', 'subtitleSettings.account.title', 'backup.parts.torrents', 'siteSheet.title', 'string.maglev_debrid_alert_sign_in',
+    'string.maglev_update_install']) {
+    assert.ok((decisions.ui.has(key) || decisions.android.has(key)) && !sensitive.has(key), key);
+  }
+  assert.ok(sensitive.size < 450, sensitive.size + ' protected messages');
   await buildRelease('--check');
   console.log('  ok   Drafts ship without their sensitive groups, and both release catalogs are current');
 }

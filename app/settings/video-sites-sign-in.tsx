@@ -17,6 +17,7 @@ import { AddSiteSheet } from '../../components/settings/AddSiteSheet';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { signInStatusLabel } from '../../utils/signIn';
 import { coveredList, importErrorLine, isSignInWarning, shortDate } from '../../utils/signInSettings';
+import { decisionCopy } from '../../constants/decisionCopy';
 
 interface ImportResult {
   sites: number;
@@ -217,8 +218,8 @@ export default function VideoSitesSignIn() {
         onClose={cancelRemoval}
         actions={
           <ButtonPair>
-            <Button label={signInCopy.removeFile} variant="dangerFilled" guardKey="remove-cookies" fullWidth loading={removing} onPress={removeFile} />
-            <Button label={signInCopy.cancel} variant="secondary" fullWidth disabled={removing} onPress={cancelRemoval} />
+            <Button label={decisionCopy.confirm.cookiesFile} variant="dangerFilled" guardKey="remove-cookies" fullWidth loading={removing} onPress={removeFile} />
+            <Button label={decisionCopy.cancel.cookiesFile} variant="secondary" fullWidth disabled={removing} onPress={cancelRemoval} />
           </ButtonPair>
         }
       >

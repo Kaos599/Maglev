@@ -250,6 +250,7 @@ async function main() {
       '../../context/EngineContext': { useEngineActions: () => ({ showNotice: () => events.push('notice') }) },
       '../../constants/theme': theme,
       '../../constants/debridSettingsCopy': { debridSheetCopy: copy },
+      '../../constants/decisionCopy': { decisionCopy: { confirm: { debridAccount: copy.disconnect }, cancel: { debridAccount: copy.cancel } } },
       '../../constants/haptics': { haptic: kind => { if (kind === 'fail') events.push(kind); } },
       '../../utils/debridCopy': { DEBRID_NAMES: { premiumize: 'Premiumize' }, isExperimentalService: () => true },
       '../../utils/debridAccounts': { activeJobCount: async () => 0, isFreeTorBox: () => false, planText: () => null },

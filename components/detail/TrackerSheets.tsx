@@ -4,7 +4,6 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { perTheme } from '../../constants/perTheme';
 import { Button, ButtonPair, Sheet, TextField } from '../ui';
-import { decisionCopy } from '../../constants/decisionCopy';
 import { transfersCopy } from '../../constants/transfersCopy';
 
 interface AddProps {
@@ -84,7 +83,7 @@ export function RemoveTrackerSheet({ url, last, busy, onClose, onRemove }: Remov
       <View style={s.stack}>
         <ButtonPair>
           <Button label={transfersCopy.detail.trackers.remove} variant="dangerFilled" fullWidth loading={busy} onPress={onRemove} />
-          <Button label={decisionCopy.cancel.tracker} variant="secondary" fullWidth disabled={busy} onPress={onClose} />
+          <Button label={transfersCopy.detail.trackers.cancel} variant="secondary" fullWidth disabled={busy} onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>

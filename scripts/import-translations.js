@@ -7,7 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { XML } = require('expo/config-plugins');
+const { unescapeAndroid } = require('./lib/placeholder-signature');
 const { flattenCatalog, hasVisibleText } = require('../utils/i18n/catalogs.ts');
 const { sourceMessages, readJson, androidMessages, checkTargets, placeholderSignature, TARGET_FORMS } = require('./check-translation-batch');
 
@@ -179,7 +179,7 @@ function releaseFiles(locale, source, draft, live, drafted) {
       const key = android ? id.split('.')[1] : id;
       const message = messages[kind].get(id);
       const approval = Object.hasOwn(live.approved[kind], key) ? live.approved[kind][key] : undefined;
-      const displayed = (values) => android ? values.map(XML.unescapeAndroidString) : values;
+      const displayed = (values) => android ? values.map(unescapeAndroid) : values;
       const isApproved = message && approval && Number.isSafeInteger(approval.id) && approval.id > 0 &&
         approval.digest === digest(locale, kind, key, displayed(sourceForms(source)), displayed(message.texts));
       if (!message) left.missing += 1;

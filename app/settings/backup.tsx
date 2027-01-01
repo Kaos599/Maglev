@@ -22,6 +22,7 @@ import { exportOptions, getIncludeStats, hasStats, restoreParts, setIncludeStats
 import { DEBRID_NAMES } from '../../utils/debridCopy';
 import type { DebridService } from 'maglev-engine';
 import { hasStartTargets, startAdded, type RestoreResult, type StartAddedResult } from '../../utils/backup/import';
+import { decisionCopy } from '../../constants/decisionCopy';
 
 type Step =
   | { kind: 'idle' }
@@ -428,7 +429,7 @@ export default function BackupSettings() {
           <Dialog visible={!!contentsChanged && !!reviewHourly} title={copy.confirmHourly} onClose={dismissReview}
             actions={<ButtonPair>
               <Button label={copy.applyHourly} fullWidth guardKey="applyHourly" onPress={() => void saveSchedule('contents')} />
-              <Button label={settingsACopy.backup.cancel} variant="secondary" fullWidth onPress={dismissReview} />
+              <Button label={decisionCopy.cancel.backup} variant="secondary" fullWidth onPress={dismissReview} />
             </ButtonPair>}>
             <Text style={s.lead}>{hourlyContents(proposed)}</Text>
           </Dialog>
@@ -474,7 +475,7 @@ export default function BackupSettings() {
               disabled={step.parts.length === 0 && !step.stats}
               onPress={() => onRestore(step)}
             />
-            <Button label={settingsACopy.backup.cancel} variant="secondary" fullWidth onPress={() => { if (working.current || step.generation !== restoreGeneration.current) return; restoreGeneration.current++; forgetHistory(); setStep({ kind: 'idle' }); }} />
+            <Button label={step.confirming ? decisionCopy.cancel.backup : settingsACopy.backup.cancel} variant="secondary" fullWidth onPress={() => { if (working.current || step.generation !== restoreGeneration.current) return; restoreGeneration.current++; forgetHistory(); setStep({ kind: 'idle' }); }} />
           </ButtonPair>
         </>
       ) : null}

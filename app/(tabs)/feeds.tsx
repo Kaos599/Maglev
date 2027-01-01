@@ -28,7 +28,6 @@ import {
   setFeedsNewCount,
 } from '../../utils/feeds';
 import { syncFeedAutomationToNative } from '../../utils/prefs/feedAutomation';
-import { decisionCopy } from '../../constants/decisionCopy.ts';
 import { banners, empty, notices } from '../../constants/copy';
 import { RefreshTrain, renderRefreshScroll } from '../../components/transfers/RefreshTrain';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
@@ -315,7 +314,7 @@ export default function FeedsScreen() {
         <View style={styles.stack}>
           <ButtonPair>
             <Button label={discoveryCopy.feeds.remove} variant="dangerFilled" fullWidth onPress={() => removing && removeFeed(removing)} />
-            <Button label={decisionCopy.cancel.feed} variant="secondary" fullWidth onPress={() => setRemoving(null)} />
+            <Button label={discoveryCopy.feeds.cancel} variant="secondary" fullWidth onPress={() => setRemoving(null)} />
           </ButtonPair>
         </View>
       </Sheet>

@@ -217,7 +217,7 @@ async function main() {
       await started.unmount();
     }
   }
-  // With no approval yet, a question about deleting is English down to its last button, while the rest is translated.
+  // With no approval yet, a question about files or money is English down to its last button, while the rest is translated.
   data.set('maglev_settings', JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, settings: { appearance: { appLanguage: 'es' } } }));
   const spanish = open();
   const question = (name, file, props) => [name, () => spanish.React.createElement(spanish.use(file)[name], props)];
@@ -229,7 +229,7 @@ async function main() {
   const translated = new Set(texts.filter((t) => /^[¿A-ZÁÉÍÓÚÑ]/.test(t)));
   for (const [name, make] of [
     question('ClearFinishedSheet', 'components/transfers/ClearFinishedSheet', { visible: true, count: 2, onClose: noop, onConfirm: noop }),
-    question('RuleRemoval', 'components/settings/RuleRemoval', { target: 'x', onCancel: noop, onConfirm: noop }),
+    question('MobileDataSheet', 'components/search/MobileDataSheet', { note: 'x', onConfirm: noop, onClose: noop }),
   ]) {
     await (mounted ? spanish.show(make()) : spanish.mount(make()));
     mounted = true;
@@ -237,6 +237,9 @@ async function main() {
     assert.ok(labels.includes('Cancel'), name + ': ' + labels);
     for (const label of labels) assert.ok(!translated.has(label), name + ' shows ' + label);
   }
+  // A question that costs nothing but a rule is translated down to its last button too.
+  await spanish.show(question('RuleRemoval', 'components/settings/RuleRemoval', { target: 'x', onCancel: noop, onConfirm: noop })[1]());
+  for (const { label } of spanish.all('Button')) assert.ok(translated.has(label), 'RuleRemoval shows ' + label);
   await spanish.unmount();
   const { engineText } = spanish.use('utils/engineText');
   const failures = shown.linkBatch.failures;

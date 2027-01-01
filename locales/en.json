@@ -2301,21 +2301,25 @@
     "retrying": "{{service}} isn't answering. Trying again in {{mins}} min."
   },
   "decision": {
+    "confirm": {
+      "cookiesFile": "Remove",
+      "debridAccount": "Disconnect",
+      "password": "Delete"
+    },
     "cancel": {
+      "addAnyway": "Cancel",
       "assistantChange": "Cancel",
       "assistantChat": "Cancel",
+      "backup": "Cancel",
       "clearFinished": "Cancel",
       "clearSite": "Cancel",
+      "cookiesFile": "Cancel",
+      "debridAccount": "Cancel",
       "duplicate": "Cancel",
       "existingFiles": "Cancel",
-      "feed": "Cancel",
+      "password": "Cancel",
       "robotChecks": "Cancel",
-      "rule": "Cancel",
-      "sourceList": "Cancel",
-      "tabGroup": "Cancel",
-      "tracker": "Cancel",
-      "watch": "Cancel",
-      "webSource": "Cancel"
+      "siteAccount": "Cancel"
     }
   },
   "discovery": {
@@ -7875,6 +7879,7 @@
     "findSubtitles": "Find subtitles…",
     "fileNotStarted": "When this file starts",
     "sheetTitle": "Subtitles",
+    "noticeTitle": "Subtitles",
     "download": "Download {{language}} subtitle",
     "downloadWait": "Download",
     "downloadPick": "Pick a subtitle",

@@ -76,7 +76,7 @@ function check(name, fn) {
         AccessibilityInfo: { announceForAccessibility: (t) => spoken.push([app.currentState, t]) } },
       'expo-router': { Stack: { Screen: 'Screen' }, useLocalSearchParams: () => ({ id: 'p1' }), useRouter: () => ({ back: () => gone.push('back'), push() {}, replace() {} }), useFocusEffect: (fn) => { onFocus = fn; } },
       'expo-clipboard': {}, 'maglev-engine': { PasswordBox: 'PasswordBox', onPasswordBoxFocus: hear('box'), finishPhoneSignIn: async () => {}, maglevEngine: { onNetworkChanged: hear('network'), addBlocksListener: hear('blocks') } },
-      passwordCopy: { passwordCopy: copy }, joinedListCopy: joinedLists, 'settingsBCopy.ts': settingsCopy, 'locale.ts': locale,
+      passwordCopy: { passwordCopy: copy }, decisionCopy: require('../constants/decisionCopy.ts'), joinedListCopy: joinedLists, 'settingsBCopy.ts': settingsCopy, 'locale.ts': locale,
       haptics: { haptic() {} }, theme: { radius: {}, spacing: {}, touch: {}, type: { body: {}, size: {} } },
       ThemeContext: { useTheme: () => ({ colors: {} }) }, EngineContext: { useEngineActions: () => ({ showNotice: (n, ms) => { notices.push(n.message); stays.push(ms); } }) }, openFile: { ACTION_NOTICE_MS },
       ui: names, SettingsParts: names, PasswordField: names, PasswordPage: names, useTell: { useTell: () => (reply, actions) => failures.push(actions) },

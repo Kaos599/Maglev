@@ -23,6 +23,7 @@ const settings = read('app/settings/browser-general.tsx');
 const index = read('utils/settingsIndex.ts');
 const { browserTabs } = require('../constants/copy.ts');
 const { browserCopy } = require('../constants/browserCopy.ts');
+const { decisionCopy } = require('../constants/decisionCopy.ts');
 
 // ---- start page and bookmarks ----
 check('a blank tab mounts StartPage', /<StartPage[\s\S]{0,300}privateMode=\{prefs\.privateBrowsing\}/.test(scr) && /\{!hasPage \? \(\s*<StartPage/.test(scr));
@@ -70,7 +71,7 @@ check('the site clear keeps saved sign-ins and says so', !/savedSignIns/.test(sc
 check('Kotlin: clearSiteStorage clears local and session storage and is a view command', /localStorage\.clear\(\);sessionStorage\.clear\(\)/.test(kt) && /AsyncFunction\("clearSiteStorage"/.test(mod));
 check('TS: clearSiteStorage is on the ref', /clearSiteStorage\(\): Promise<void>;/.test(wrap) && /clearSiteStorage: \(\) => nativeRef\.current\?\.clearSiteStorage\(\)/.test(wrap));
 check('screen: cookies of the host and parents, minus Search hosts, then storage, then reload, then the notice, which says cleared only when it is', /clearNormalSite\(url, \{ clearCookies, keepHosts, cookiesLeft \}\)[\s\S]*?clearSiteStorage\(\)[\s\S]*?\.reload\(\)[\s\S]*?done !== 'cleared'[\s\S]*?clearSiteFailed[\s\S]*?clearSiteDone/.test(scr) && /hostsToClear\(url, keep\)/.test(read('utils/browser/privateHosts.ts')) && /export function keepHosts/.test(read('utils/browser/privateSession.ts')));
-check('screen: the row asks first, in a Dialog, with a danger Clear and Cancel', /<Dialog\s+visible=\{clearSiteOpen\}[\s\S]*?clearSiteTitle[\s\S]*?clearSiteAction\}\s+variant="dangerFilled"[\s\S]*?label=\{bc\.address\.cancel\}[^>]*onPress=\{\(\) => setClearSiteOpen\(false\)\}/.test(scr) && browserCopy.address.cancel === 'Cancel' && /clearSiteBody\(pageHost\)/.test(scr));
+check('screen: the row asks first, in a Dialog, with a danger Clear and Cancel', /<Dialog\s+visible=\{clearSiteOpen\}[\s\S]*?clearSiteTitle[\s\S]*?clearSiteAction\}\s+variant="dangerFilled"[\s\S]*?label=\{decisionCopy\.cancel\.clearSite\}[^>]*onPress=\{\(\) => setClearSiteOpen\(false\)\}/.test(scr) && decisionCopy.cancel.clearSite === 'Cancel' && /clearSiteBody\(pageHost\)/.test(scr));
 check('screen: Clear data is for http(s) pages and opens the Dialog, not the action', /isWebPage = \/\^https\?:\\\/\\\//.test(scr) && /onClear=\{\s*isWebPage[\s\S]{0,200}setClearSiteOpen\(true\)/.test(scr));
 check('copy follows the agreed copy', browserTabs.thisPage.clearSiteRow === "Clear this site's data" &&
   browserTabs.thisPage.clearSiteDone === "Cleared this site's data" &&

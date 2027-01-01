@@ -25,10 +25,11 @@ try {
   for (const dir of fs.readdirSync(res).filter(isTranslation)) {
     assert.doesNotMatch(read(dir + '/strings.xml'), /<string [^>]*>[@?]/, dir + ' has an unescaped resource reference');
   }
-  // Unapproved text about passwords and updates never reaches Android.
+  // An unapproved unlock prompt never reaches Android.
   if (!approved.includes('es')) {
     assert.match(read('values-es/strings.xml'), /maglev_quick_download/);
-    assert.doesNotMatch(read('values-es/strings.xml'), /maglev_password_unlock_|maglev_update_install|maglev_process_text/);
+    assert.match(read('values-es/strings.xml'), /maglev_update_install/);
+    assert.doesNotMatch(read('values-es/strings.xml'), /maglev_password_unlock_/);
   }
 
   fs.mkdirSync(path.join(release, 'android/values-es'), { recursive: true });

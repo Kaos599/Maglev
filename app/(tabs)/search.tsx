@@ -57,6 +57,7 @@ import { addWatchToStore } from '../../utils/watch/store';
 import { Reveal } from '../../components/motion';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import { noteOrigin } from '../../utils/stats/sourceStore';
+import { decisionCopy } from '../../constants/decisionCopy';
 
 interface SearchFilters {
   kind: ResultKind;
@@ -1277,7 +1278,7 @@ function SearchScreen() {
                 if (r) void handleAdd(r);
               }}
             />
-            <Button label={discoveryCopy.search.cancel} variant="secondary" fullWidth onPress={() => setConfirm(null)} />
+            <Button label={decisionCopy.cancel.addAnyway} variant="secondary" fullWidth onPress={() => setConfirm(null)} />
           </ButtonPair>
         </View>
       </Sheet>

@@ -7461,7 +7461,8 @@
     "statusSaved": "已保存 {{count}} 项",
     "statusNeedsYou_other": "{{count}} 项需要你处理",
     "statusGetting": "正在获取 {{count}} 项",
-    "episodeTitle": "{{code}} · {{title}}"
+    "episodeTitle": "{{code}} · {{title}}",
+    "noticeTitle": "字幕"
   },
   "tabs": {
     "label": "标签页",
@@ -9411,20 +9412,24 @@
   },
   "decision": {
     "cancel": {
+      "addAnyway": "取消",
       "assistantChange": "取消",
       "assistantChat": "取消",
+      "backup": "取消",
       "clearFinished": "取消",
       "clearSite": "取消",
+      "cookiesFile": "取消",
+      "debridAccount": "取消",
       "duplicate": "取消",
       "existingFiles": "取消",
-      "feed": "取消",
+      "password": "取消",
       "robotChecks": "取消",
-      "rule": "取消",
-      "sourceList": "取消",
-      "tabGroup": "取消",
-      "tracker": "取消",
-      "watch": "取消",
-      "webSource": "取消"
+      "siteAccount": "取消"
+    },
+    "confirm": {
+      "cookiesFile": "移除",
+      "debridAccount": "断开连接",
+      "password": "删除"
     }
   }
 }

@@ -79,7 +79,7 @@ export function ExistingFilesSheet({ sheet, onClose, onButton, error, busy }: Pr
         </View>
       ))}
       {sheet?.details ? (
-        <Collapsible open={detailsOpen} onToggle={() => setDetailsOpen((o) => !o)} accessibilityLabel={transfersCopy.detailRows.details} header={<Text style={styles.detailsHead}>{transfersCopy.detailRows.details}</Text>}>
+        <Collapsible open={detailsOpen} onToggle={() => setDetailsOpen((o) => !o)} accessibilityLabel={C.details} header={<Text style={styles.detailsHead}>{C.details}</Text>}>
           <Text style={styles.details}>{sheet.details}</Text>
         </Collapsible>
       ) : null}

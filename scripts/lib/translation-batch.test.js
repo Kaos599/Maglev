@@ -72,21 +72,16 @@ async function checkLiveSensitiveKeys() {
   };
   const catalog = JSON.parse(source.ui);
   const examples = {
-    'clear saved folders': ['savedFolders.clearTitle', 'savedFolders.caption', 'savedFolders.keep'],
     'clear finished transfers': ['transfers.transferList.clearBody', 'transfers.transferList.clear'],
-    'delete tab group': ['browserTabsMessages.groups.confirmDelete.named', 'browserTabs.groups.deleteDetail',
-      'decision.cancel.tabGroup'],
-    'delete watch': ['watch.deleteBody', 'watch.deleteTitle', 'decision.cancel.watch'],
-    'transfer deletion': ['download.fileGone', 'download.fileMayStay', 'download.partMayStay', 'debridDetail.copyStays',
+    'remove a transfer and its files': ['download.fileGone', 'download.fileMayStay', 'download.partMayStay', 'debridDetail.copyStays',
       'debridDetail.premiumizeRemoveNote', 'debridDetail.premiumizeCheckNote', 'debridDetail.removeAlso', 'debridDetail.removeStays'],
-    'torrent file removal': ['banners.detail.removeFailed.title'],
-    'saved passwords': ['passwords.noName'],
-    'clear browsing data': ['passwords.cancel', 'notices.browser.historyCleared', 'notices.browser.dataCleared',
-      'notices.browser.historyClearFailed', 'notices.browser.dataClearFailed'],
-    'onboarding permissions': ['reminders.title'],
-    'backup privacy': ['settingsA.backup.historyPrivacyHint'],
-    'forget stats history': ['stats.forget.title', 'stats.forget.body', 'stats.forget.confirm', 'stats.forget.cancel',
-      'stats.privacy.forget', 'stats.privacy.title', 'notices.statsForgotten', 'notices.statsForgetFailed'],
+    'saved passwords': ['passwords.export.title', 'passwords.entry.deleteTitle', 'decision.cancel.password', 'decision.confirm.password'],
+    'clear browsing data': ['history.sheet.clear', 'passwords.clear.line', 'decision.cancel.clearSite'],
+    'mobile data|add anyway': ['mobileDataMessages.size', 'discovery.search.addAnyway'],
+    'access to all files': ['onboarding.allFiles.title'],
+    'restore over settings': ['backup.settingsConfirm.title', 'decision.cancel.backup'],
+    'what a backup file holds': ['settingsA.backup.historyPrivacyHint'],
+    'forget stats history': ['stats.forget.title', 'stats.forget.body', 'stats.forget.confirm', 'stats.forget.cancel'],
   };
   for (const [flow, keys] of Object.entries(examples)) {
     for (const id of keys) {
@@ -100,7 +95,7 @@ async function checkLiveSensitiveKeys() {
       input.review.ui = { [id]: { source: english, target } };
       input.review.android = {};
       input.android = '<resources/>';
-      await assert.rejects(() => verify(input), new RegExp(`Incomplete ${flow} group`), id);
+      await assert.rejects(() => verify(input), new RegExp(`Incomplete (${flow}) group`), id);
     }
   }
 }
@@ -138,13 +133,13 @@ async function checkCompleteLocale() {
     await assert.rejects(check([first, later], {
       readRevision: (id) => id === revision ? current : { ...current, android: '<resources/>' },
     }), /maglev_test_label.*source/i);
-    const sensitive = { ...current, ui: JSON.stringify({ ...englishUi, backup: { first: 'First', last: 'Last' } }) };
+    const sensitive = { ...current, ui: JSON.stringify({ ...englishUi, transfers: { deletion: { first: 'First', last: 'Last' } } }) };
     await assert.rejects(check([
-      { ...first, ui: { ...first.ui, 'backup.first': { source: 'First', target: 'A' } } },
-      { ...second, ui: { 'backup.last': { source: 'Last', target: 'B' } } },
+      { ...first, ui: { ...first.ui, 'transfers.deletion.first': { source: 'First', target: 'A' } } },
+      { ...second, ui: { 'transfers.deletion.last': { source: 'Last', target: 'B' } } },
     ], {
-      current: sensitive, readRevision: () => sensitive, ui: JSON.stringify({ ...ui, backup: { first: 'A', last: 'B' } }),
-    }), /incomplete backup privacy/i);
+      current: sensitive, readRevision: () => sensitive, ui: JSON.stringify({ ...ui, transfers: { deletion: { first: 'A', last: 'B' } } }),
+    }), /incomplete remove a transfer/i);
   }
 }
 
@@ -274,11 +269,11 @@ async function runTranslationBatchTests() {
       f.review.android['string.maglev_test_fixed'] = { source: 'Fixed', target: 'A' };
     }, /maglev_test_fixed.*source/i],
     ['partial group spanning UI and Android', (f) => {
-      f.current.ui = JSON.stringify({ ...englishUi, passwords: { clear: { title: 'Clear' } } });
+      f.current.ui = JSON.stringify({ ...englishUi, passwords: { export: { title: 'Clear' } } });
       f.current.android = englishAndroid.replace('</resources>', '<string name="maglev_password_unlock_delete_all">Clear all</string></resources>');
       f.readRevision = () => f.current;
-      f.ui.passwords = { clear: { title: 'Review A' } };
-      f.review.ui['passwords.clear.title'] = { source: 'Clear', target: 'Review A' };
+      f.ui.passwords = { export: { title: 'Review A' } };
+      f.review.ui['passwords.export.title'] = { source: 'Clear', target: 'Review A' };
     }, /incomplete.*maglev_password_unlock_delete_all/i],
     ['partial sensitive group', (f) => {
       const source = { ...englishUi, transfers: { deletion: { remove: 'Remove', cancel: 'Cancel' } } };
@@ -311,18 +306,18 @@ async function runTranslationBatchTests() {
 
   const shared = fixture();
   const sharedSource = { ...shared.current, ui: JSON.stringify({
-    ...englishUi, passwords: { cancel: 'Cancel', entry: { delete: 'Delete' }, export: { action: 'Export' } },
+    ...englishUi, passwords: { noName: 'No username', entry: { deleteTitle: 'Delete' }, export: { title: 'Cancel', action: 'Export' } },
   }) };
-  const need = missingSensitiveReviewKeys(sharedSource, { ui: ['passwords.entry.delete'], android: [] });
-  assert.deepEqual(need.map(({ kind, id }) => `${kind}:${id}`).sort(), ['ui:passwords.cancel', 'ui:passwords.export.action']);
+  const need = missingSensitiveReviewKeys(sharedSource, { ui: ['passwords.entry.deleteTitle', 'passwords.noName'], android: [] });
+  assert.deepEqual(need.map(({ kind, id }) => `${kind}:${id}`).sort(), ['ui:passwords.export.action', 'ui:passwords.export.title']);
   assert.throws(() => missingSensitiveReviewKeys(sharedSource, { ui: ['list.unknown'], android: [] }), /unknown.*list.unknown/i);
   shared.current = sharedSource;
   shared.readRevision = () => sharedSource;
-  shared.ui.passwords = { cancel: 'Review A', entry: { delete: 'Review B' } };
-  shared.review.ui['passwords.cancel'] = { source: 'Cancel', target: 'Review A' };
-  shared.review.ui['passwords.entry.delete'] = { source: 'Delete', target: 'Review B' };
+  shared.ui.passwords = { export: { title: 'Review A' }, entry: { deleteTitle: 'Review B' } };
+  shared.review.ui['passwords.export.title'] = { source: 'Cancel', target: 'Review A' };
+  shared.review.ui['passwords.entry.deleteTitle'] = { source: 'Delete', target: 'Review B' };
   await assert.rejects(() => verify(shared), /Incomplete saved passwords group.*passwords.export.action/i);
-  shared.ui.passwords.export = { action: 'Review C' };
+  shared.ui.passwords.export.action = 'Review C';
   shared.review.ui['passwords.export.action'] = { source: 'Export', target: 'Review C' };
   await verify(shared);
   await checkLiveSensitiveKeys();

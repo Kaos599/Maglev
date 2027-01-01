@@ -83,6 +83,7 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
     '../../constants/copy': { backupCopy: copy },
     '../../constants/settingsACopy': settingsCopy,
     '../../constants/joinedListCopy': joinedLists,
+    '../../constants/decisionCopy': require('../constants/decisionCopy.ts'),
     '../../utils/i18n/switchLanguage': { holdLanguageReload: () => () => {} },
     '../../constants/haptics': { haptic: (verb) => calls.haptics.push(verb) },
     '../../modules/maglev-engine/src/sortFolders': { DEFAULT_SORT_FOLDERS: {} },

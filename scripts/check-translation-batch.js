@@ -5,8 +5,7 @@ const { execFileSync } = require('node:child_process');
 const { createRequire } = require('node:module');
 const { isDeepStrictEqual } = require('node:util');
 const ts = require('typescript');
-const { XML } = require('expo/config-plugins');
-const { placeholderNames, androidTokens } = require('./lib/placeholder-signature');
+const { placeholderNames, androidTokens, unescapeAndroid } = require('./lib/placeholder-signature');
 const { flattenCatalog } = require('../utils/i18n/catalogs.ts');
 const { PLURAL_CATEGORIES } = require('../utils/i18n/pluralRules.ts');
 
@@ -21,154 +20,130 @@ const TARGET_FORMS = { es: ['one', 'many', 'other'], ko: ['other'], 'zh-Hans': [
 const INVALID_TEXT_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ufffe\uffff\p{Surrogate}]/u;
 const PLURAL_SUFFIX = new RegExp(`_(${PLURAL_CATEGORIES.join('|')})$`);
 
-// Stable keys and whole copy subtrees that are read together at a sensitive decision. A name ending in * matches by prefix.
-// Each list holds the question, every button under it and what Maglev says afterwards, so no language shows half of it.
+// Questions where a wrong word could cost someone files, money, an account or privacy, or allow something by mistake.
+// A name is a stable key, a whole subtree, or a prefix when it ends in *. Each list holds the question, every button under it
+// and the lines that say what happens, so no language shows half of it. Labels, explanations, lists and status lines stay out.
 const SENSITIVE_FLOWS = {
-  // Deleting and replacing
-  'clear saved folders': {
-    ui: ['savedFolders.clearTitle', 'savedFolders.clearBody', 'savedFolders.clearAll', 'savedFolders.keep', 'savedFolders.caption',
-      'savedFoldersMessages'],
-  },
+  // Files
   'clear finished transfers': {
-    ui: ['transfers.transferList.clearTitle', 'transfers.transferList.clearBody', 'transfers.transferList.clear',
-      'transfersMenu.clearFinished', 'transfersMenu.clearFinishedBody', 'transfers.sort.clearFinished', 'decision.cancel.clearFinished'],
+    ui: ['transfers.transferList.clearTitle', 'transfers.transferList.clearBody', 'transfers.transferList.clear', 'decision.cancel.clearFinished'],
   },
-  'delete tab group': {
-    ui: ['browserTabsMessages.groups.confirmDelete', 'browserTabs.groups.deleteDetail', 'browserTabs.groups.deleteGroup',
-      'browserTabsMessages.groups.deleted', 'decision.cancel.tabGroup'],
+  'remove a transfer and its files': {
+    ui: ['transfers.deletion', 'storage.someMayStay', 'debridDetail.removeTitle', 'debridDetail.removeKeep', 'debridDetail.removeDelete',
+      'debridDetail.removeAlso', 'debridDetail.removeStays', 'debridDetail.copyStays', 'debridDetail.premiumizeRemoveNote',
+      'debridDetail.premiumizeCheckNote', 'download.removeFromList', 'download.removeKeepFile', 'download.removeDeleteFile',
+      'download.removeKeepPartial', 'download.removeDeletePartial', 'download.fileGone', 'download.fileMayStay', 'download.partMayStay'],
   },
-  'delete watch': { ui: ['watch.deleteTitle', 'watch.deleteBody', 'watch.delete', 'decision.cancel.watch'] },
-  'delete feed or rule': {
-    ui: ['discovery.feeds.removeTitle', 'discovery.feeds.removeUntitled', 'discovery.feeds.removeSubtitle', 'discovery.feeds.remove',
-      'settingsA.feeds.feedRemoved', 'discovery.feeds.ruleDeleteTitle', 'discovery.feeds.deleteRule',
-      'settingsB.rule.delete', 'settingsB.rule.deleteTitle', 'decision.cancel.feed', 'decision.cancel.rule'],
+  'remove files of a torrent': { ui: ['transfers.detail.fileRemoval'] },
+  'replace a download': {
+    ui: ['addFlow.fileExists', 'addFlow.alreadyTransfers', 'addFlow.duplicateActions', 'addFlow.networkDuplicate', 'addFlow.duplicateNameBody',
+      'addFlow.verifyDuplicate', 'addFlow.replace', 'addFlow.replaceBody', 'addFlow.progressUnchanged', 'addFlow.startOver', 'addFlow.keepOldLink',
+      'addNotice.duplicate.replace', 'decision.cancel.duplicate'],
   },
-  'delete search source': {
-    ui: ['discovery.webSources.removeSource', 'discovery.webSources.remove', 'discovery.sourceLists.deleteTitle',
-      'discovery.sourceLists.deleteList', 'sourceEditErrors.remove', 'settingsB.provider.removeIndexer',
-      'decision.cancel.webSource', 'decision.cancel.sourceList'],
+  'files already in the folder': {
+    ui: ['existingFile.notNow', 'existingFile.finished', 'existingFile.part', 'existingFile.details', 'existingFileMessages',
+      'existingFiles.filesHere', 'existingFiles.cantUse', 'existingFiles.buttons', 'existingFilesMessages.filesHere',
+      'existingFilesMessages.differ', 'existingFilesMessages.cantUse', 'decision.cancel.existingFiles'],
   },
-  'remove filter list': {
-    ui: ['filterLists.removeTitle', 'filterLists.removeAction', 'filterLists.removeNote', 'filterLists.remove', 'filterLists.cancel'],
-  },
-  'remove tracker': {
-    ui: ['transfers.detail.trackers.removeTitle', 'transfers.detail.trackers.removeBody', 'transfers.detail.trackers.last',
-      'transfers.detail.trackers.remove', 'transfers.detail.trackers.removed', 'transfers.trackers.removed',
-      'transfers.detailRows.removeTracker', 'transfers.torrentPage.removeTrackerFailed', 'decision.cancel.tracker'],
-  },
-  'storage removal': {
-    ui: ['storage.confirmTitle', 'storage.removeAction', 'storageMessages.confirmBody',
-      'storageMessages.removeSelected', 'storageMessages.removed', 'storage.removeFailed', 'noticesMessages.storage.filesStayed'],
-  },
-  'transfer deletion': {
-    ui: ['transfers.actions.remove', 'transfers.deletion', 'banners.detail.deleteFailed', 'storage.someMayStay',
-      'transfers.actions.delete', 'transfers.torrentMenu.delete', 'transfers.detail.downloadMore.delete',
-      'transfers.transferControls.remove', 'transfers.fileHealth.remove', 'workRow.remove', 'settingsA.interface.swipeToPauseOrRemove',
-      'debridDetail.removeTitle', 'debridDetail.removeDelete', 'debridDetail.removeKeep',
-      'download.removeFromList', 'download.removeKeepFile', 'download.removeDeleteFile', 'download.actions.remove',
-      'download.removeKeepPartial', 'download.removeDeletePartial', 'download.fileGone',
-      'download.fileMayStay', 'download.partMayStay', 'debridDetail.copyStays', 'debridDetail.removeAlso',
-      'debridDetail.removeStays', 'debridDetail.premiumizeRemoveNote', 'debridDetail.premiumizeCheckNote',
-      'debridDetail.checkCopies', 'debridDetail.stillOnPremiumize', 'debridDetail.stillOnService', 'debridDetail.handedMayStay',
-      'debridStatus.remove', 'debridStatus.removing', 'debridStatus.removePartial', 'debridStatus.removeJobStayed',
-      'debridStatus.waitingAnswer', 'debridStatus.waitingAnswerNotice',
-      'engineActions.bulk.delete', 'engineActions.bulk.remove', 'noticesMessages.engine.removed', 'noticesMessages.engine.removedMany',
-      'noticesMessages.engine.removeFailed', 'noticesMessages.engine.removeFailedMany', 'noticesMessages.bulk.removed',
-      'noticesMessages.bulk.unconfirmedRemoval', 'notices.inline.removeTorrentFailed', 'messageBar.notices.undoFailed',
-      'messageBar.notices.videoCancelFailed', 'messageBar.notices.videoCancelPartial', 'linkBatch.removalUnconfirmed'],
-  },
-  'torrent file removal': {
-    ui: ['transfers.detail.fileRemoval', 'transfers.fileErrors', 'banners.detail.removeFailed',
-      'transfers.torrentPage.filesRemove', 'transfers.torrentPage.filesRemoveShort', 'transfers.fileActions.remove',
-      'transfers.detail.priority.removeFile', 'notices.detail.keepOneFile', 'notices.detail.finishedCantSkip',
-      'noticesMessages.detail.skippedSome'],
-  },
-  'replace or restart a file': {
-    ui: ['existingFile', 'existingFileMessages', 'existingFiles', 'existingFilesMessages', 'addNotice.duplicate',
-      'addFlow.duplicateActions', 'addFlow.networkDuplicate', 'addFlow.duplicateNameBody', 'addFlow.verifyDuplicate',
-      'addFlow.replace', 'addFlow.progressUnchanged', 'addFlow.replaceBody', 'addFlow.startOver', 'addFlow.keepOldLink',
-      'addFlow.duplicateOpenFailed', 'addFlow.duplicateResumeFailed', 'addFlow.duplicateActionFailed',
-      'relink.keepOld', 'relink.startOver', 'relink.choiceBody', 'relink.differentFile',
-      'decision.cancel.duplicate', 'decision.cancel.existingFiles'],
-  },
+  'start over with a new link': { ui: ['relink.keepOld', 'relink.startOver', 'relink.choiceBody', 'relink.differentFile'] },
   'replace subtitles': {
     ui: ['subtitles.nameTaken', 'subtitles.replace', 'subtitles.keepBoth', 'subtitles.keepBothNote', 'subtitles.copiesFull',
       'subtitles.cancel', 'discovery.search.keepBothSubtitle'],
   },
+  'restore over settings': {
+    ui: ['backup.settingsConfirm', 'backup.scheduleNote', 'backup.confirmHourly', 'backup.applyHourly', 'decision.cancel.backup'],
+  },
+  // Money
+  'mobile data': {
+    ui: ['mobileDataMessages', 'onboarding.mobileData', 'common.onboarding.wifiOnly', 'common.onboarding.waitForWifi',
+      'common.onboarding.wifiMobile', 'common.onboarding.mobileDataSubtitle', 'common.onboarding.continue'],
+  },
+  'add anyway': {
+    ui: ['discovery.search.addMobileDataTitle', 'discovery.search.addAnywaySuffix', 'discovery.search.riskyTitle', 'discovery.search.addAnyway',
+      'mobileDataMessages', 'decision.cancel.addAnyway'],
+  },
+  'support payments': {
+    ui: ['aboutExtras.support.sheetTitle', 'aboutExtras.support.intro', 'aboutExtras.support.sponsors', 'aboutExtras.support.kofi',
+      'aboutExtras.support.upi'],
+  },
   // Permissions
-  'onboarding permissions': {
-    ui: ['onboarding.notifications', 'onboarding.folder', 'onboarding.background', 'onboarding.mobileData',
-      'common.onboarding', 'reminders', 'allFilesAccess', 'onboarding.allFiles', 'banners.settings.notificationsOff',
-      'banners.settings.batteryRestricted'],
+  'access to all files': {
+    ui: ['onboarding.allFiles', 'allFilesAccess'],
     android: ['string.maglev_quick_held_full', 'string.maglev_quick_access_title', 'string.maglev_quick_access_body',
-      'string.maglev_notice_needs_access', 'string.maglev_notice_child_waiting_access', 'string.maglev_notice_tile_needs_access'],
+      'string.maglev_notice_needs_access'],
   },
   'allow a device on the network': {
-    ui: ['download.lanAddress', 'download.lanBody', 'download.allowDevice', 'download.allowDeviceFailed', 'addFlow.allowDevice',
-      'browser.download.allowDevice'],
-    android: ['string.maglev_quick_error_title_lan_address', 'string.maglev_quick_error_body_lan_address'],
+    ui: ['download.lanAddress', 'download.lanBody', 'download.allowDevice', 'addFlow.allowDevice', 'browser.download.allowDevice'],
+  },
+  'allow a pop-up or redirect': {
+    ui: ['browserTabs.popup.windowTitle', 'browserTabs.popup.redirectTitle', 'browserTabs.popup.appTitle', 'browserTabs.popup.open',
+      'browserTabs.popup.block', 'browserTabsMessages.popup', 'browserSettings.browserSettings.popupCard.block',
+      'browserSettings.browserSettings.popupCard.allowOnce', 'browserSettings.browserSettings.popupCard.alwaysAllow*'],
+  },
+  'download an app installer': { ui: ['banners.browser.installer'] },
+  'check for updates without the signature': {
+    ui: ['update.unsigned.dialogTitle', 'update.unsigned.dialogBody', 'update.unsigned.confirm', 'update.unsigned.cancel'],
   },
   // Privacy
-  'browser privacy': {
-    ui: ['aboutExtras.privacy', 'aboutExtras.debugLog', 'browserSettings.browserSettings.privacy', 'history.settings', 'privateMode',
-      'notices.browser.privateRefusal', 'notices.browser.permission', 'browserSettings.browserSettings.headers',
-      'browserSettings.browserSettings.siteRules', 'browserSettings.browserSettings.popupCard',
-      'browserSettings.browserSettings.blockedPopups', 'browserSettings.popupShort', 'browserTabsMessages.popup', 'browserTabs.popup',
-      'siteSheet', 'siteSheetMessages', 'pageMenu.siteCookies'],
-  },
+  'private browsing': { ui: ['privateMode'] },
   'what Maglev sends': {
-    ui: ['subtitles.autoTitle', 'subtitles.autoBody', 'subtitles.autoTurnOn', 'subtitles.autoSubtitle', 'subtitles.notNow',
-      'subtitles.privacyLine', 'subtitles.privacyNotice', 'audio.lyricsSent', 'browser.earlyQuality'],
+    ui: ['subtitles.noticeTitle', 'subtitles.privacyNotice', 'subtitles.continue', 'subtitles.notNow', 'subtitles.autoTitle',
+      'subtitles.autoBody', 'subtitles.autoTurnOn'],
+  },
+  'share the debug log': {
+    ui: ['aboutExtras.debugLog.dialogTitle', 'aboutExtras.debugLog.dialogBody', 'aboutExtras.debugLog.share', 'aboutExtras.debugLog.cancel'],
+  },
+  'what a backup file holds': {
+    ui: ['backup.fileAccess', 'backup.encryptedFileAccess', 'backup.historyNote', 'backup.secrets', 'backup.includeStats.note',
+      'backup.includeStats.restoreNote', 'settingsA.backup.historyPrivacyHint', 'settingsA.backup.partialFile*'],
   },
   'clear browsing data': {
-    ui: ['history.sheet', 'history.clear', 'history.clearLabel', 'history.remove', 'historyMessages', 'browser.history.clearIncomplete',
-      'passwords.cancel', 'passwords.clear', 'passwords.page.unreadable', 'settingsB.passwords.clearIncomplete', 'notices.browser.historyCleared',
-      'notices.browser.historyRemoved', 'notices.browser.historyRemoveFailed', 'noticesMessages.browser.historyHostRemoved',
-      'notices.browser.dataCleared', 'notices.browser.historyClearFailed', 'notices.browser.dataClearFailed',
-      'browserTabs.thisPage.clearSite*', 'browserTabsMessages.thisPage.clearSite*', 'decision.cancel.clearSite'],
+    ui: ['history.sheet', 'passwords.clear', 'browserTabs.thisPage.clearSiteTitle', 'browserTabs.thisPage.clearSiteLive',
+      'browserTabs.thisPage.clearSiteSignIns', 'browserTabs.thisPage.clearSiteAction', 'browserTabsMessages.thisPage.clearSiteBody',
+      'decision.cancel.clearSite'],
   },
   'forget robot checks': {
-    ui: ['sourceCheck.clearTitle', 'sourceCheck.clearNote', 'sourceCheck.remaining', 'sourceCheckMessages.clear',
-      'settingsB.searchProviders.clearPasses', 'settingsB.searchProviders.clearSiteChecks', 'decision.cancel.robotChecks'],
+    ui: ['sourceCheck.clearTitle', 'sourceCheck.clearNote', 'sourceCheckMessages.clear', 'settingsB.searchProviders.clearPasses',
+      'decision.cancel.robotChecks'],
   },
-  'forget stats history': { ui: ['stats.forget', 'stats.privacy', 'notices.statsForgotten', 'notices.statsForgetFailed'] },
-  'assistant chat and key': {
-    ui: ['common.assistantUi.notice', 'common.assistantUi.gate', 'common.assistantUi.proposal', 'common.assistantUi.provider',
-      'common.assistantUi.clear', 'common.assistantUi.clearChat', 'common.assistantUi.confirmClear', 'common.assistantUi.clearEffect',
-      'common.assistantUi.savedOnPhone', 'settingsB.assistant', 'decision.cancel.assistantChange', 'decision.cancel.assistantChat'],
+  'forget stats history': { ui: ['stats.forget'] },
+  'assistant notice': { ui: ['common.assistantUi.notice'] },
+  'assistant actions': { ui: ['common.assistantUi.proposal', 'decision.cancel.assistantChange'] },
+  'clear the assistant chat': {
+    ui: ['common.assistantUi.confirmClear', 'common.assistantUi.clearEffect', 'common.assistantUi.clearChat', 'decision.cancel.assistantChat'],
   },
-  // Passwords, sign-in and accounts
+  // Passwords and accounts
   'saved passwords': {
-    ui: ['passwords', 'passwordMessages', 'settingsB.passwords', 'accountControls.passwordFailure'],
+    ui: ['passwords.entry.deleteTitle', 'passwordMessages.entry.deleteBody', 'passwords.page.unreadable.askTitle', 'passwords.page.unreadable.askBody',
+      'passwords.page.unreadable.action', 'passwords.page.lockLine', 'passwords.undoImport.title', 'passwords.undoImport.action',
+      'passwordMessages.undoImport.added*', 'passwordMessages.undoImport.replaced', 'passwords.export.title', 'passwords.export.body',
+      'passwords.export.spreadsheet', 'passwords.export.action', 'passwords.fill.otherTitle', 'passwords.fill.otherYes',
+      'passwordMessages.fill.otherBody', 'decision.confirm.password', 'decision.cancel.password'],
     android: ['string.maglev_password_unlock_*'],
   },
-  'sign-in and cookies': {
-    ui: ['signIn', 'signInMessages', 'accountControls.signIn', 'session', 'sessionMessages', 'download.authRequired', 'download.authBody',
-      'download.signInOnSite', 'download.privateLink', 'quickShare.video.errorTitles.*LOGIN', 'quickShare.video.errorTitles.*SIGN_IN*',
-      'quickShare.video.errorTitles.SITE_RATE_LIMITED', 'videoSiteUi.errors.*LOGIN',
-      'videoSiteUi.errors.*SIGN_IN*', 'videoSiteUi.errors.SITE_RATE_LIMITED', 'videoSiteUi.variants'],
-    android: ['string.maglev_quick_*sign_in*', 'string.maglev_quick_*account*', 'string.maglev_quick_signed_in_to',
-      'string.maglev_quick_*cookies*', 'string.maglev_quick_other_ways', 'string.maglev_quick_yt_risk', 'string.maglev_quick_error_*login*',
-      'string.maglev_quick_error_*rate_limited', 'string.maglev_video_notice_private_browsing',
-      'string.maglev_video_notice_import_cookies_again', 'string.maglev_video_notice_*rate_limited', 'string.maglev_video_notice_sign_in_*'],
+  'save a password': {
+    ui: ['passwords.offer.save', 'passwords.offer.update', 'passwords.offer.new', 'passwords.offer.pick', 'passwords.offer.otherHint',
+      'passwords.offer.notNow', 'passwords.offer.yes', 'passwords.offer.updateYes', 'passwords.offer.never', 'passwords.offer.details',
+      'passwords.offer.fewer', 'passwordMessages.offer'],
   },
-  'OpenSubtitles account': {
-    ui: ['subtitleSettings.account', 'subtitleSettings.opensubtitles', 'settingsB.openSubtitles', 'discovery.search.openSubtitles*'],
+  'delete an imported password file': {
+    ui: ['passwords.import.deleteTitle', 'passwordMessages.import.deleteBody', 'passwordMessages.import.keepBody', 'passwords.import.lockLine',
+      'passwords.import.keepFile', 'passwords.import.deleteFile'],
   },
-  'debrid account and payment': {
-    ui: ['debridSheet', 'debridSettings', 'debridErrors', 'debridAdd', 'debridDetail.askExisting', 'debridDetail.askExistingOrDirect',
-      'debridDetail.askNew', 'debridDetail.askNewOrDirect', 'debridStatus.signIn', 'debridStatus.signInto', 'debridStatus.limit'],
-    android: ['string.maglev_debrid_*'],
+  'use my account on a site': {
+    ui: ['signIn.yes', 'signIn.no', 'signIn.ytRisk', 'signInMessages.askNextTime', 'signInMessages.queueUseAccount', 'signInMessages.queueNextTime'],
+    android: ['string.maglev_quick_account_note', 'string.maglev_quick_yt_risk', 'string.maglev_quick_use_my_youtube_account',
+      'string.maglev_quick_use_my_account'],
   },
-  'support payments': { ui: ['aboutExtras.support'], android: ['string.maglev_news_sponsor', 'string.maglev_news_support*'] },
-  // Updates, installs, backup and restore
-  'update and install': {
-    ui: ['update', 'updateMessages', 'settingsB.updates', 'settingsB.videoUpdates', 'videoSiteUpdates', 'videoSiteUi.errors.VIDEO_SITES_*',
-      'quickShare.video.errorTitles.VIDEO_SITES_*', 'quickShare.video.updateNow', 'download.videoUpdateLead', 'download.videoUpdateBody',
-      'download.actions.install', 'transfers.actions.install', 'banners.browser.installer'],
-    android: ['string.maglev_update_*', 'string.maglev_quick_update_now', 'string.maglev_quick_error_*video_sites_outdated'],
+  'stop using my account on a site': {
+    ui: ['signInMessages.removeTitle', 'signInMessages.removeSignOutCaption', 'signIn.removeSignOutCaptionGoogle', 'signIn.removeKeep',
+      'signIn.removeSignOut', 'signIn.removeKeepLabel', 'signIn.removeSignOutLabel', 'decision.cancel.siteAccount'],
   },
-  'backup privacy': { ui: ['backup', 'backupFile', 'backupMessages', 'settingsA.backup'] },
+  'remove saved cookies': { ui: ['signIn.removeFileTitle', 'signIn.removeFileBody', 'decision.confirm.cookiesFile', 'decision.cancel.cookiesFile'] },
+  'debrid account': {
+    ui: ['debridSheet.disconnectTitle', 'debridSheet.disconnectBody', 'debridSheet.disconnectJobs', 'debridSettings.removeDoneTitle',
+      'debridSettings.removeDoneSubtitle', 'debridSettings.seesNote', 'decision.confirm.debridAccount', 'decision.cancel.debridAccount'],
+  },
 };
 
 const fail = (message) => { throw new Error(message); };
@@ -294,7 +269,7 @@ function androidDisplay(text, id) {
     if (char === "'" && !quoted) fail(`${id}: unescaped Android apostrophe`);
   }
   if (quoted) fail(`${id}: unclosed Android quote`);
-  return XML.unescapeAndroidString(text);
+  return unescapeAndroid(text);
 }
 
 function placeholderSignature(text, id, android) {

@@ -7879,7 +7879,8 @@
     "statusNeedsYou_many": "{{count}} te necesitan",
     "statusNeedsYou_other": "{{count}} te necesitan",
     "statusGetting": "{{count}} obteniéndose",
-    "episodeTitle": "{{code}} · {{title}}"
+    "episodeTitle": "{{code}} · {{title}}",
+    "noticeTitle": "Subtítulos"
   },
   "tabs": {
     "label": "Pestañas",
@@ -9863,20 +9864,24 @@
   },
   "decision": {
     "cancel": {
+      "addAnyway": "Cancelar",
       "assistantChange": "Cancelar",
       "assistantChat": "Cancelar",
+      "backup": "Cancelar",
       "clearFinished": "Cancelar",
       "clearSite": "Cancelar",
+      "cookiesFile": "Cancelar",
+      "debridAccount": "Cancelar",
       "duplicate": "Cancelar",
       "existingFiles": "Cancelar",
-      "feed": "Cancelar",
+      "password": "Cancelar",
       "robotChecks": "Cancelar",
-      "rule": "Cancelar",
-      "sourceList": "Cancelar",
-      "tabGroup": "Cancelar",
-      "tracker": "Cancelar",
-      "watch": "Cancelar",
-      "webSource": "Cancelar"
+      "siteAccount": "Cancelar"
+    },
+    "confirm": {
+      "cookiesFile": "Quitar",
+      "debridAccount": "Desconectar",
+      "password": "Eliminar"
     }
   }
 }

@@ -9,6 +9,10 @@
       "title": "ウェブサイト",
       "hint": "ブラウザでMaglevのウェブサイトを開きます"
     },
+    "privacy": {
+      "title": "プライバシーポリシー",
+      "hint": "ブラウザでプライバシーポリシーを開きます"
+    },
     "reddit": {
       "title": "Redditのコミュニティ",
       "hint": "RedditのMaglevコミュニティを開きます"
@@ -34,10 +38,30 @@
       "builtWith": "使用しているもの",
       "rowHint": "プロジェクトのページを開きます"
     },
+    "debugLog": {
+      "title": "デバッグログをエクスポート",
+      "subtitle": "不具合の報告用",
+      "failed": "デバッグログを作成できませんでした。"
+    },
     "notes": {
       "title": "新機能",
       "noneTitle": "リリースノートはありません",
       "none": "このバージョンのリリースノートはありません。"
+    },
+    "support": {
+      "row": {
+        "title": "Maglevを応援",
+        "subtitle": "無料で広告なしの状態を保つために",
+        "hint": "Maglevを応援する方法を開きます"
+      },
+      "ticket": {
+        "top": "無料 · 広告なし · オープンソース",
+        "title": "Maglevが気に入ったら、応援してください",
+        "body": "GitHub Sponsors、Ko-fi、UPIがあります。どんな金額も続ける力になります。",
+        "stub": "チップ",
+        "label": "Maglevが気に入ったら、応援してください",
+        "hint": "応援の方法を開きます"
+      }
     },
     "carousel": {
       "region": "お知らせ、2件",
@@ -75,6 +99,50 @@
       },
       "short": "{{month}}{{day}}日",
       "withYear": "{{year}}年{{month}}{{day}}日"
+    },
+    "passwordFailure": {
+      "labels": {
+        "open": "開く",
+        "import": "インポート",
+        "pickFile": "ファイルを選択",
+        "pickAnother": "別のファイルを選択",
+        "pickFolder": "フォルダを選択"
+      },
+      "unlockFailed": "本人確認できませんでした。",
+      "unlockLocked": "試行回数が多すぎます。スマホをロックしてから解除し、もう一度お試しください。",
+      "usePin": "今回は、PIN、パターン、またはパスワードを使ってください。",
+      "storeUnreadable": "Maglevは保存済みのパスワードを読み込めません。",
+      "writeFailed": "保存できませんでした。スマホの空き容量がいっぱいかもしれません。何も変更されていません。",
+      "clearPartial": "パスワードは削除されましたが、消去が完了していません。もう一度お試しください。",
+      "clearChanged": "保存済みのパスワードが変わりました。もう一度消去する前に確認してください。",
+      "gone": "このパスワードはもう保存されていません。",
+      "exists": "その名前は、このサイトにすでに保存されています。",
+      "badAddress": "{{example}}のようなウェブサイトのアドレスを入力してください。",
+      "notSecure": "このアドレスは安全ではないため、Maglevはパスワードを保存も入力もしません。",
+      "empty": "パスワードを入力してください。",
+      "tooLong": "長すぎて保存できません。",
+      "pickAccount": "どのアカウントのものかを選択してください。",
+      "pageChanged": "ページが変わったため、何も入力されませんでした。入力欄をもう一度タップしてください。",
+      "offerGone": "保存するものがもう残っていません。",
+      "importGone": "ファイルを選び直してください。",
+      "fileUnreadable": "Maglevはそのファイルを読み込めませんでした。",
+      "fileEmpty": "そのファイルにはパスワードがありません。",
+      "fileTooBig": "そのファイルは大きすぎます。",
+      "fileLocked": "そのファイルはパスワードで保護されています。パスワードなしでエクスポートし直してください。",
+      "fileNotPasswords": "そのファイルには、アドレス、名前、パスワードの列がありません。",
+      "undoGone": "このインポートは、もう元に戻せません。",
+      "exportFailed": "ファイルを書き込めませんでした。別のフォルダを選択してください。",
+      "needsAndroid": "保存済みのパスワードには、Androidアプリが必要です。"
+    },
+    "signIn": {
+      "browserAction": "Maglevのブラウザで開く",
+      "unknownSite": "このサイト",
+      "postNeedsAccount": "この投稿にはアカウントが必要です",
+      "postRefused": "このアカウントではこの投稿を表示できません",
+      "settingsFailed": "うまくいきませんでした。もう一度お試しください。",
+      "coveredPair": "{{first}}と{{second}}",
+      "coveredThree": "{{first}}、{{second}}、{{third}}",
+      "coveredMore": "{{first}}、{{second}}、{{third}}ほか{{count}}件"
     },
     "trackers": {
       "reasons": {
@@ -147,8 +215,6 @@
     "openTorrentMenu": ".torrentファイルを開く",
     "findSearch": "検索で探す",
     "openBrowserMenu": "ブラウザを開く",
-    "fileExists": "ファイルはすでにあります",
-    "alreadyTransfers": "転送にすでにあります",
     "openItem": "「{{name}}」を開く",
     "gettingTorrent": "トレントの情報を取得中…",
     "seconds": "{{seconds}}秒",
@@ -175,6 +241,9 @@
     "retry": "再試行",
     "videoChoice": "動画 {{quality}}",
     "automatic": "自動",
+    "duplicateOpenFailed": "ファイルを開けませんでした。保存先のフォルダを確認してください。",
+    "duplicateResumeFailed": "再開できませんでした。リンクと転送を確認してください。",
+    "duplicateActionFailed": "完了できませんでした。転送を確認して、もう一度お試しください。",
     "autoParts": {
       "title": "ダウンロードで「自動」を試しますか？",
       "use": "「自動」を使う",
@@ -256,7 +325,10 @@
   },
   "addNotice": {
     "downloadFailed": "ダウンロードを開始できませんでした",
-    "mobileData": "モバイルデータを使用中"
+    "mobileData": "モバイルデータを使用中",
+    "duplicate": {
+      "actionFailed": "既存のダウンロードを確認してください"
+    }
   },
   "addTorrentFilter": {
     "placeholder": "ファイルを絞り込む",
@@ -368,6 +440,7 @@
     "mp3Caption": "元の音質を超えると、ファイルは大きくなりますが、音は良くなりません。",
     "lyricsLabel": "歌詞",
     "lyricsCaption": "歌詞を曲と一緒に保存します。",
+    "lyricsSent": "サイトに歌詞がない場合や遅い場合は、タイトル、アーティスト、アルバム、長さで、オンラインから歌詞を探します。非公開の動画には使いません。",
     "mp3Rates": {
       "variable": "可変"
     },
@@ -380,8 +453,129 @@
   "audioMessages": {
     "mp3Above": "元より高いビットレート（{{kbps}} kbps）です。大きくなるだけで、音質は良くなりません。"
   },
+  "backup": {
+    "title": "バックアップと復元",
+    "restoredQueueTitle": "復元したダウンロード",
+    "export": {
+      "title": "バックアップをエクスポート",
+      "subtitle": "設定、ブックマーク、リストを1つのファイルに保存します。"
+    },
+    "restore": {
+      "title": "バックアップから復元",
+      "subtitle": "このスマホからバックアップファイルを選んでください。"
+    },
+    "includeStats": {
+      "title": "統計を含める",
+      "restore": "統計"
+    },
+    "exportPartsHeader": "バックアップする内容",
+    "selectNone": "選択を解除",
+    "selectStandard": "標準を選ぶ",
+    "chooseFolder": "上で選んだ内容を保存するフォルダを選んでください。閲覧履歴は含みません。",
+    "renewFolder": "フォルダを選ぶか、アクセスを更新してください。1時間ごとのバックアップの内容は変わりません。",
+    "reviewHourly": "選択内容を確認",
+    "scheduleLoadFailed": {
+      "text": "自動バックアップを読み込めませんでした",
+      "body": "この画面を開き直して、もう一度お試しください。"
+    },
+    "scheduleSaveFailed": {
+      "text": "自動バックアップを設定できませんでした",
+      "body": "フォルダへのアクセスを確認し、バックグラウンドでの作業を許可してから、もう一度お試しください。"
+    },
+    "never": "まだバックアップがありません",
+    "notIncluded": "プライベートブラウジングの履歴、プライベートなトレント、プライバシーが不明なトレント、ダウンロードしたファイル、チャット履歴、クラッシュログは、バックアップに含まれません。",
+    "exportDone": "バックアップを保存しました",
+    "exportFailed": "バックアップを保存できませんでした",
+    "exportFailedFolder": "そのフォルダはもうありません。別のフォルダを選んでください。",
+    "exportEmpty": "この選択にはバックアップするものがありません。別のカテゴリを選んでください。",
+    "exportTransfersFailed": "選んだ転送をすべて読み込めませんでした。もう一度試すか、それらを除いてください。",
+    "exportFailedOther": "もう一度試すか、別のフォルダを選んでください。",
+    "readFailed": "そのファイルを読み込めませんでした",
+    "restoreFailed": "バックアップを復元できませんでした",
+    "previewTitle": "このバックアップを復元",
+    "partsHeader": "復元する内容",
+    "parts": {
+      "settings": "設定",
+      "browser": "ブラウザの設定",
+      "bookmarks": "ブックマークとフォルダ",
+      "history": "閲覧履歴",
+      "search": "検索元",
+      "feeds": "フィード、ルール、ウォッチ中のタイトル",
+      "schedule": "スケジュール",
+      "assistant": "アシスタントの設定",
+      "torrents": "トレント",
+      "downloads": "ダウンロード"
+    },
+    "feedRulesNote": "新しいフィードのルールは最初オフです。フィードでオンにしてください。",
+    "torrentsNote": "トレントとダウンロードは一時停止の状態で追加されます。ファイルはバックアップに含まれません。Maglevは、保存されているフォルダを先に確認します。見つからないフォルダや、デフォルトの保存先のための一時コピーは、このスマホのデフォルトのフォルダを使います。",
+    "restoreAction": "復元",
+    "preparing": "バックアップを準備中",
+    "opening": "バックアップを開いています",
+    "restoring": "復元中",
+    "doneTitle": "復元が完了しました",
+    "openDebrid": "Debridサービスを開く",
+    "secretRemoved": {
+      "assistantKey": "アシスタントに保存されていたキーは削除されました。このバックアップは別のプロバイダーまたはアドレスを使っているためです。設定 › アシスタントでキーを追加してください。",
+      "proxyLogin": "プロキシのユーザー名とパスワードは削除されました。このバックアップは別のプロキシアドレスを使っているためです。設定 › ネットワーク › 詳細設定で追加してください。",
+      "proxyLoginNoProxy": "プロキシのユーザー名とパスワードは削除されました。このバックアップはプロキシを使っていないためです。再び使うには、設定 › ネットワーク › 詳細設定で設定してください。",
+      "feedKey": "一部のフィードのリンクに、プライベートキーやほかのログイン情報がありません。フィードで、影響を受けるフィードをそれぞれ外し、完全なリンクで追加し直してください。"
+    },
+    "folderUnavailable": "保存されたフォルダを確認できませんでした。フォルダを選び直して、復元をもう一度お試しください。",
+    "restartNote": "変更の一部は、Maglevを再起動すると表示されます。",
+    "startAll": "すべて開始",
+    "done": "完了"
+  },
+  "backupFile": {
+    "preview": {
+      "torrents_other": "{{count}}件のトレント",
+      "downloads_other": "{{count}}件のダウンロード",
+      "searchSources_other": "{{count}}件の検索元",
+      "feeds_other": "{{count}}件のフィード",
+      "bookmarks_other": "{{count}}件のブックマーク",
+      "history_other": "{{count}}件の閲覧履歴",
+      "settings": "設定",
+      "browser": "ブラウザの設定",
+      "schedule": "スケジュール",
+      "assistant": "アシスタントの設定",
+      "stats": "統計",
+      "preferencesOnly": "このバックアップには保存した設定が含まれています。",
+      "empty": "このバックアップは空です。",
+      "summary": "このバックアップには{{items}}が含まれています。",
+      "appendItem": "{{items}}、{{item}}",
+      "appendLast": "{{items}}と{{last}}"
+    },
+    "read": {
+      "notBackup": "Maglevのバックアップではありません。",
+      "tooNew": "このバックアップは新しいバージョンのMaglevで作られています。アプリをアップデートして、もう一度お試しください。"
+    }
+  },
+  "backupMessages": {
+    "exportAction": "バックアップをエクスポート（{{n}}）",
+    "last": "前回のバックアップ：{{when}}",
+    "exportOmittedDownloads_other": "{{count}}件のダウンロードリンクは、このバックアップから除外されました。",
+    "added": "{{n}}件追加",
+    "skipped": "{{n}}件はすでにあるためスキップ",
+    "failed": "{{n}}件は追加できませんでした",
+    "queued_other": "{{count}}件のダウンロードを読み込み中です。準備ができたら転送一覧に表示されます。",
+    "expired_other": "{{count}}件のダウンロードは、リンクの期限が切れているため復元できませんでした。",
+    "signInAgain": "{{name}}に再度ログインしてください",
+    "defaultFolder": "{{n}}件は、このスマホのデフォルトのフォルダを使うように設定されました",
+    "sortFoldersReset": {
+      "singular": "復元しました。フォルダ名が正しくなかったため、{{folder}}はデフォルトに戻りました。",
+      "multiple": "復元しました。正しくないフォルダ名があったため、{{folders}}はデフォルトに戻りました。"
+    },
+    "started": "{{n}}件を開始しました",
+    "restoredTorrentsNotStarted_other": "復元した{{count}}件のトレントを開始できませんでした。転送一覧を確認してください。"
+  },
   "banners": {
     "settings": {
+      "notificationsOff": {
+        "title": "通知がオフです",
+        "body": "バックグラウンドではダウンロードが止まることがあります。"
+      },
+      "batteryRestricted": {
+        "title": "バッテリーの制限により、ダウンロードが止まることがあります"
+      },
       "legacyStorageDenied": {
         "title": "ストレージへのアクセスが拒否されました",
         "body": "代わりに、ファイルはアプリのストレージに保存されます。"
@@ -453,6 +647,12 @@
       },
       "torrentProblem": {
         "title": "このトレントに問題があります"
+      },
+      "deleteFailed": {
+        "title": "削除できませんでした"
+      },
+      "removeFailed": {
+        "title": "一覧から外せませんでした"
       },
       "shareFailed": {
         "title": "共有できませんでした"
@@ -652,10 +852,16 @@
       }
     },
     "history": {
+      "clearIncomplete": "パスワードは削除されているかもしれませんが、消去が完了しませんでした。もう一度お試しください。",
       "sectionLabel": "{{title}}、{{count}}",
       "rowLabel": "{{title}}、{{host}}、{{time}}"
     },
     "itemWithDetails": "{{title}}、{{details}}",
+    "earlyQuality": {
+      "stop": "早めの画質確認を停止",
+      "start": "早めに画質を確認",
+      "detail": "このブラウザのセッション中、動画ごとに2秒後に{{provider}}へ接続します。アカウントは使いません。データを使います。"
+    },
     "download": {
       "title": "ダウンロード",
       "name": "名前",
@@ -878,6 +1084,11 @@
     "failed": "印刷画面を開けませんでした。もう一度お試しください。"
   },
   "browserSettings": {
+    "popupShort": {
+      "ask": "毎回確認",
+      "block": "ブロック",
+      "allow": "許可"
+    },
     "browserSettings": {
       "hubTitle": "ブラウザ",
       "sections": {
@@ -894,12 +1105,34 @@
         "pages": "自分のページ",
         "more": "その他"
       },
+      "headers": {
+        "toolbar": "ツールバー",
+        "searchEngine": "検索エンジン",
+        "textSize": "文字サイズ",
+        "pages": "ページ",
+        "ads": "広告",
+        "popups": "ポップアップとリダイレクト",
+        "history": "履歴",
+        "cookies": "Cookieとサイトデータ",
+        "blankTab": "空白のタブ",
+        "foundFiles": "見つかったファイル",
+        "security": "セキュリティ",
+        "blockList": "ブロックリスト",
+        "listAddresses": "リストのアドレス",
+        "otherApps": "ほかのアプリからのリンク"
+      },
       "popupLines": {
         "ask": "ポップアップを開く前に、確認のカードが表示されます。",
         "block": "ポップアップは開きません。",
         "allow": "ポップアップは新しいタブで開きます。"
       },
       "textPreview": "いろはにほへと、ちりぬるを。",
+      "privacy": {
+        "blockCookies": "ほかのサイトからのCookieをブロック",
+        "blockCookiesSubtitle": "ページをまたいで、ほかのサイトに追跡されるのを防ぎます。",
+        "gpc": "サイトに、自分のデータを販売・共有しないよう求める",
+        "gpcSubtitle": "開いたすべてのサイトに伝えます。一部のサイトは、自分で開いたページでしか見ません。"
+      },
       "advanced": {
         "httpsFirst": "可能な場合はhttpsを使う",
         "httpsFirstSubtitle": "サイトの安全な版を先に開き、失敗したらhttpで開きます。"
@@ -967,6 +1200,35 @@
         "offHint": "ページは広告とトラッカーを含めて読み込まれます。",
         "siteRules": "サイトごとの設定"
       },
+      "siteRules": {
+        "add": "サイトを追加",
+        "addHint": "ポップアップ、リダイレクト、Cookieの設定をするサイトのアドレスを入力してください。",
+        "invalidSite": "サイトのアドレスを入力してください。",
+        "empty": {
+          "title": "サイトが追加されていません",
+          "body": "ポップアップ、リダイレクト、Cookieの個別の設定があるサイトが、ここに表示されます。"
+        },
+        "popups": "ポップアップ",
+        "useDefault": "ブラウザのデフォルトを使う",
+        "useDefaultHint": "ブラウザの設定のポップアップの選択に従います。",
+        "popupAllowed": "ポップアップを許可",
+        "popupBlocked": "ポップアップをブロック",
+        "redirectsBlocked": "リダイレクトをブロック",
+        "cookiesAllowed": "ほかのサイトからのCookieを許可",
+        "reset": "サイトの設定をリセット",
+        "allowRedirect": "常に許可",
+        "redirectScope": "{{from}}から{{to}}へ",
+        "destinations": "許可したリダイレクト先",
+        "addDestination": "リダイレクト先を追加",
+        "addDestinationHint": "{{host}}がこのアドレスへ移動できるようにします。",
+        "addSubmit": "追加",
+        "remove": "外す",
+        "destinationPlaceholder": "example.com",
+        "from": "{{host}}から",
+        "removeDestination": "{{from}}から{{to}}へのリダイレクトを外す",
+        "sameDestination": "別のサイトのアドレスを入力してください。",
+        "duplicateDestination": "このリダイレクトはすでに許可されています。"
+      },
       "blocklists": {
         "unavailable": "このビルドではフィルターリストは利用できません。"
       },
@@ -1000,6 +1262,10 @@
         },
         "blockInstead": "代わりにブロック"
       },
+      "popupCard": {
+        "blockedOn": "{{host}}でポップアップをブロックしました",
+        "undo": "元に戻す"
+      },
       "popupSite": {
         "ask": "毎回確認",
         "allow": "許可",
@@ -1009,6 +1275,36 @@
           "allow": "ここでは常に許可します",
           "block": "ここでは常にブロックします"
         }
+      },
+      "blockedPopups": {
+        "title": "ブロックしたポップアップ",
+        "row": "ブロックしたポップアップ",
+        "none": "なし",
+        "empty": {
+          "title": "まだブロックしたものはありません",
+          "body": "ブロックしたポップアップは、発信元のサイトと一緒にここに表示されます。"
+        },
+        "countLineLast": "{{count}}件をブロック · 最後：{{last}}",
+        "countLine_other": "{{count}}件をブロック",
+        "alwaysBlocked": "常にブロック",
+        "kinds": {
+          "window": "ポップアップ",
+          "redirect": "リダイレクト",
+          "app": "別のアプリを開く"
+        },
+        "siteTitle": "ブロックしたリンク",
+        "siteEmpty": {
+          "title": "ブロックしたリンクはありません",
+          "body": "このサイトでは、ブロックしたポップアップは保存されていません。"
+        },
+        "copyHint": "リンクをタップするか、長押しするとコピーできます。",
+        "copied": "リンクをコピーしました。",
+        "unblock": "ブロックを解除",
+        "unblockBody": "常にブロックする設定は解除されます。次にポップアップが開くときは、改めて確認します。",
+        "allowInstead": "代わりに許可",
+        "allowInsteadBody": "このサイトからのポップアップは、開くことが許可されます。",
+        "clearLog": "記録を消去",
+        "clearLogBody": "このサイトについて保存されたブロックしたリンクを消去します。ブロック自体は残ります。"
       }
     },
     "hubSummary": {
@@ -1087,8 +1383,15 @@
     },
     "openedInNewTab": "新しいタブで開きました。",
     "switchTo": "切り替え",
+    "popup": {
+      "noApp": "このリンクを開けるアプリはありません。"
+    },
     "thisPage": {
-      "popupsRow": "ポップアップ"
+      "popupsRow": "ポップアップ",
+      "clearSiteRow": "このサイトのデータを消去",
+      "clearSiteDone": "このサイトのデータを消去しました",
+      "clearSiteEnded": "そのプライベートセッションは終了しています。ほかのデータは消去されていません。",
+      "clearSiteFailed": "このサイトのデータを消去できませんでした。"
     },
     "settings": {
       "section": "ポップアップとリダイレクト",
@@ -1120,6 +1423,8 @@
       "ungroup": "グループを解除",
       "closeGroup": "グループを閉じる",
       "openTab": "タブを開く",
+      "deleteGroup": "グループを削除",
+      "deleteDetail": "グループとそのタブをライブラリから削除します。",
       "recent": "最近閉じたもの",
       "reopen": "再び開く",
       "open": "開く",
@@ -1172,12 +1477,20 @@
     },
     "groups": {
       "count_other": "{{count}}件のタブ",
+      "confirmDelete": {
+        "named": "「{{name}}」を削除しますか？",
+        "unnamed": "このグループを削除しますか？"
+      },
       "reopenLabel_other": "{{name}}を再度開く、{{count}}件のタブ",
       "closedSelected": {
         "singular": "タブを閉じました。",
         "multiple": "{{n}}件のタブを閉じました。"
       },
       "tabMenuLabel": "{{title}}のオプション、{{of}}件中{{at}}件目",
+      "deleted": {
+        "named": "「{{name}}」を削除しました。",
+        "unnamed": "グループを削除しました。"
+      },
       "closed": {
         "named": "「{{name}}」を閉じました。",
         "unnamed": "グループを閉じました。"
@@ -1271,8 +1584,15 @@
       "whatsInside": "中身。{{summary}}",
       "whatsInsideTitle": "中身",
       "title": "アシスタント",
+      "gate": {
+        "noKey": "「設定」→「アシスタント」でAPIキーを追加してください。",
+        "disabled": "アシスタントはオフになっています。「設定」→「アシスタント」でオンにしてください。",
+        "notAccepted": "「設定」→「アシスタント」で注意事項を読んで同意すると、始められます。"
+      },
       "capabilities": "アシスタントにできること",
+      "clear": "消去",
       "sentToProvider": "メッセージとダウンロードの名前は{{provider}}に送られます。",
+      "savedOnPhone": "このチャットは、「消去」をタップするまでスマホに保存されます。",
       "capabilitiesQuestion": "何ができますか？",
       "alsoCalled": "{{aliases}}とも呼ばれます",
       "phoneNote": "スマホでの注意： ",
@@ -1291,7 +1611,74 @@
         "chooseFiles": "ファイルを選択",
         "askAbout": "これについて質問"
       },
-      "working": "アシスタントが処理中です"
+      "working": "アシスタントが処理中です",
+      "provider": {
+        "provider": "プロバイダー",
+        "apiKey": "APIキー",
+        "pasteKey": "キーを貼り付け",
+        "keyPrivacy": "このスマホの安全な保存領域に保管されます。プロバイダー以外には送られません。",
+        "model": "モデル",
+        "modelName": "モデル名",
+        "exampleModel": "サーバーのモデル名（例：llama3.1）",
+        "free": "無料",
+        "paid": "有料",
+        "modelPrice": "{{model}} · {{price}}",
+        "otherModel": "その他…",
+        "pickFirst": "迷ったら、一番上を選んでください。",
+        "currentModel": "モデル、{{model}}",
+        "opensModels": "モデル一覧を開きます",
+        "chooseModel": "モデルを選択",
+        "freeModelLimits": "無料のモデルは遅い場合があり、1日の利用に上限があります。",
+        "search": "検索",
+        "searchHint": "名前、またはprovider/name",
+        "priceFilter": "無料または有料のモデル",
+        "noModels": "一致するモデルはありません。",
+        "loadingModels": "モデルを読み込んでいます。",
+        "usesTools": "ツールを使用",
+        "autoModel": "Maglevが無料のモデルを選ぶようOpenRouterに任せます · ツールを使用",
+        "useModelName": "このモデル名を使う",
+        "signIn": "OpenRouterでログイン",
+        "signInHint": "1つのアカウントで多くのAIモデルを使えます。openrouter.aiでログインしてから、表示されたコードを貼り付けてください。",
+        "terminalNote": "OpenRouterのページには、コードをターミナルに貼り付けるよう書かれている場合があります。その場合は、代わりにここのMaglevへ貼り付けてください。",
+        "gettingKey": "キーを取得しています…",
+        "finishSignIn": "OpenRouterで完了してください",
+        "codeHint": "ログインして「許可」をタップしてください。OpenRouterがコードを表示します。コピーして戻り、「貼り付けて送信」をタップしてください。コードの有効期限は10分です。",
+        "codeLabel": "OpenRouterのコード",
+        "pasteCode": "コードを貼り付け",
+        "pasteAndSubmit": "貼り付けて送信",
+        "submitCode": "コードを送信",
+        "missingCode": "OpenRouterに表示されたコードを貼り付けてください。",
+        "localName": "「.local」の名前ではなく、コンピューターのアドレス（192.168.1.20など）を使ってください。",
+        "sentToAddress": "入力したアドレスに送られます。",
+        "sentToProvider": "質問と、質問対象のダウンロードは{{provider}}に送られます。",
+        "yourServer": "自分のサーバー",
+        "removeKey": "キーを削除",
+        "change": "変更",
+        "addKey": "アシスタントを使うには、キーを追加してください",
+        "anotherProvider": "別のプロバイダーを使うか、キーを貼り付けてください",
+        "fixSettings": "設定を直す",
+        "address": "アドレス",
+        "addressHint": "サーバーを動かしているコンピューターのアドレスです。自宅のネットワーク内ならhttpで使えます。",
+        "testing": "テスト中",
+        "testModel": "モデルをテスト"
+      }
+    },
+    "onboarding": {
+      "appStorage": "アプリの保存先",
+      "getStarted": "始める",
+      "skipSetup": "設定をスキップ",
+      "allow": "許可",
+      "notNow": "後で",
+      "currentFolder": "現在のフォルダ {{folder}}",
+      "finishedFilesCopied": "完了したファイルは、ここにコピーされます。",
+      "chooseAnother": "別のフォルダを選択…",
+      "useThisFolder": "このフォルダを使う",
+      "skip": "スキップ",
+      "openBatterySettings": "バッテリーの設定を開く",
+      "retry": "再試行",
+      "continueWithoutSaving": "保存せずに続ける",
+      "finishSetup": "設定を完了",
+      "stepOf": "ステップ{{step}}/{{total}}"
     },
     "experimental": "試験運用",
     "stats": {
@@ -1465,6 +1852,36 @@
       "order": "最小は最大より小さくしてください"
     }
   },
+  "debridAdd": {
+    "debridLabel": "Debrid · {{service}}",
+    "debridCaption": "{{service}}で取得してから、スマホに保存します",
+    "choiceLabel": "ダウンロード方法",
+    "serviceSheetTitle": "Debridサービス",
+    "chooseService": "サービスを選ぶ",
+    "checking": "{{service}}を確認中",
+    "ready": "{{service}}で準備完了",
+    "checkFailed": "{{service}}を確認できませんでした",
+    "willCheck": "{{service}}が、これを持っているかを確認します。",
+    "notThereTitle": "{{service}}にはまだありません",
+    "notThereBody": "{{service}}で取得できます。その場合、そちらの同時ダウンロード枠を1つ使います。または、共有している人から直接ダウンロードすることもできます。",
+    "fetchIt": "{{service}}で取得",
+    "sendTo": "{{service}}に送る",
+    "download": "ダウンロード",
+    "sent": "{{service}}に送りました。",
+    "useMaglev": "{{service}}にはありません。直接ダウンロードします。",
+    "queueNeedsDirect": "キューで待てるのは直接ダウンロードだけです。上の{{direct}}を選んでください。",
+    "sizeUnknown": "{{service}}に届くまで、サイズは不明です",
+    "fileOnly": "{{service}}は、まだ.torrentファイルを受け付けられません。代わりに直接ダウンロードしてください。",
+    "sendFailed": "{{service}}に送れませんでした。",
+    "alreadyThere": "このトレントは、すでに転送にあります。",
+    "signInAgainTitle": "{{service}}に、もう一度ログインが必要です",
+    "checkingAccountTitle": "{{service}}のアカウントを確認中",
+    "checkingAccountBody": "このトレントは、{{service}}の応答を待っています。直接ダウンロードすることもできます。",
+    "openAccount": "{{service}}の設定を開く",
+    "unreadableTitle": "{{service}}のアカウントを読み込めませんでした",
+    "blockedBody": "トレントは{{service}}でダウンロードする設定です。引き続き使うにはログインするか、このトレントは直接ダウンロードしてください。",
+    "signIn": "ログイン"
+  },
   "debridDetail": {
     "loading": "読み込み中…",
     "missingTitle": "この転送はもうありません",
@@ -1472,6 +1889,10 @@
     "back": "転送に戻る",
     "filesHeading": "ファイル",
     "noFiles": "サービスがトレントを取得すると、ファイル一覧が表示されます。",
+    "askExisting": "このトレントはすでに{{service}}のアカウントにあり、Maglevはそのまま残します。{{service}}が取得するまで待ってください。",
+    "askExistingOrDirect": "このトレントはすでに{{service}}のアカウントにあり、Maglevはそのまま残します。{{service}}が取得するまで待つか、共有している人から直接ダウンロードできます。",
+    "askNew": "{{service}}で取得できます。その場合、そちらの同時ダウンロード枠を1つ使います。",
+    "askNewOrDirect": "{{service}}で取得できます。その場合、そちらの同時ダウンロード枠を1つ使います。または、共有している人から直接ダウンロードすることもできます。",
     "moreFiles": "さらにファイルをダウンロード",
     "moreHint": "選んでいないファイルだけが一覧に表示されます。前回のダウンロードはそのまま残ります。",
     "manage": "{{service}}のファイルを管理",
@@ -1481,22 +1902,171 @@
     "copyMagnet": "マグネットリンクをコピー",
     "magnetCopied": "マグネットリンクをコピーしました",
     "magnetFailed": "マグネットリンクをコピーできませんでした",
+    "checkCopies": "キャンセルした転送は、{{service}}に残っている場合があります。",
+    "stillOnPremiumize": "転送またはファイルがPremiumizeに残っている場合があります。アカウントを確認してください。",
+    "stillOnService": "コピーが{{service}}に残っている場合があります。使ったアカウントを確認してください。",
     "openService": "{{service}}を開く",
     "archives_other": "届いたままの形で保存：{{ext}}ファイル{{count}}件",
     "fileSkipped": "ダウンロードしません",
     "fileWaiting": "リンクを待っています",
     "handedToMaglev": "Maglevで直接ダウンロードしています。",
+    "handedMayStay": "Maglevで直接ダウンロードしています。コピーが{{service}}に残る場合があります。",
     "actionFailed": "操作できませんでした。もう一度お試しください。"
+  },
+  "debridErrors": {
+    "vpnCheck": "別のVPNサーバーを試すか、「設定」で「VPN経由のみダウンロード」をオフにして、VPNを切ってください。",
+    "checkTitle": "{{service}}のアカウントを確認できませんでした",
+    "checkBody": "{{service}}から応答がありましたが、Maglevはその内容を使えません。もう一度確認するか、ログインし直してください。",
+    "signedOut": "{{service}}からログアウトされました",
+    "signInAgain": "続けるには、もう一度ログインしてください。",
+    "earlierDownloadsKept": "以前のダウンロードは、まだ転送一覧にあります。",
+    "wantsConfirm": "{{service}}がこのログインの確認を求めています",
+    "emailSent": "{{service}}から届いたメールを開いてから、もう一度お試しください。",
+    "accountClosed": "{{service}}がこのアカウントを閉じました",
+    "disconnectDirect": "連携を解除するか、代わりに直接ダウンロードしてください。",
+    "disconnectSettings": "「設定」でこのアカウントの連携を解除してください。",
+    "planDisallows": "{{service}}のプランでは、これはできません",
+    "directDownload": "代わりに直接ダウンロードしてください。",
+    "planNoApps": "{{service}}のプランでは、アプリから使えません",
+    "switchPaid": "直接ダウンロードするか、有料の{{service}}プランに切り替えてください。",
+    "switchPaidOnly": "有料の{{service}}プランに切り替えてください。",
+    "tooBig": "{{service}}のプランではサイズが大きすぎます",
+    "freePlanLimit": "{{service}}の無料アカウントでは、トレントは10 GBまでです。直接ダウンロードするか、有料の{{service}}プランを使ってください。",
+    "sizeLimit": "このトレントは、{{service}}のプランのサイズ上限を超えています。代わりに直接ダウンロードしてください。",
+    "premiumLimit": "Premiumizeの上限に達しました",
+    "premiumLimitBody": "Premiumizeでフェアユースのポイントとサービスの上限を確認してから、もう一度お試しください。",
+    "accountFull": "{{service}}のアカウントがいっぱいです",
+    "allActive": "有効なダウンロードがすべて使用中です。1件終わったら、もう一度お試しください。",
+    "quotaTitle": "今日の{{service}}のダウンロード上限に達しました",
+    "tryLaterDirect": "後でもう一度試すか、直接ダウンロードしてください。",
+    "tryLater": "後でもう一度お試しください。",
+    "notAnswering": "{{service}}が応答していません",
+    "tryByItself": "Maglevが自動で再試行します。",
+    "failedFetch": "{{service}}がこのトレントを取得できませんでした",
+    "noPeers": "共有している人がいない可能性があります。",
+    "refused": "{{service}}がこのトレントを受け付けませんでした",
+    "tryNetwork": "別のネットワークを試してください。",
+    "vpnDirect": "Maglevの「VPN経由のみダウンロード」設定により、VPN接続が必要です。代わりに直接ダウンロードしてください。",
+    "vpnOff": "VPNを切るか、別のネットワークを試してください。",
+    "networkTitle": "{{service}}がこのネットワークを許可していません",
+    "torrentGone": "このトレントは{{service}}にもうありません",
+    "removedThere": "そちらで削除されました。",
+    "otherAccount": "これは別の{{service}}アカウントで送信されました",
+    "sendAgainCurrent": "今使っているアカウントで、もう一度送信してください。",
+    "accountUnknown": "Maglevは、これがどの{{service}}アカウントで送信されたか判断できません",
+    "otherAccountBody": "今使っているアカウントで、もう一度送信してください。{{service}}にはすでにコピーがあるかもしれません。",
+    "premiumResponse": "Premiumizeの応答を確認できませんでした",
+    "premiumResponseBody": "Premiumizeのアカウントを確認してください。トレントがなければ、ここで一覧から外してから、もう一度追加してください。",
+    "problem": "{{service}}で問題が発生しました",
+    "somethingWrong": "問題が起きました。もう一度試すか、直接ダウンロードしてください。"
+  },
+  "debridSettings": {
+    "rowTitle": "Debridサービス",
+    "pageTitle": "Debridサービス",
+    "hubOff": "オフ",
+    "hubSignIn": "もう一度ログイン",
+    "intro": "トレントを代わりにダウンロードし、そのファイルを高速な回線で送る有料サービスです。任意です。",
+    "servicesHeader": "サービス",
+    "notConnected": "未連携",
+    "signedOut": "ログアウト済み · もう一度ログインしてください",
+    "checkingAccount": "アカウントを確認中",
+    "connectedAsName": "{{name}}として連携中",
+    "connected": "連携中",
+    "connectedAsNamePlan": "{{name}}として連携中 · {{plan}}",
+    "connectedAsPlan": "連携中 · {{plan}}",
+    "planFree": "無料プラン",
+    "planTrial": "試用",
+    "planPremium": "プレミアム",
+    "premiumUntil": "{{date}}までプレミアム",
+    "addingHeader": "トレントの追加",
+    "useDebridTitle": "Debridを使う",
+    "useDebridSubtitle": "トレントを追加するときに、「直接」または「Debrid」を表示します。",
+    "defaultTitle": "新しいトレントのデフォルト",
+    "defaultCaption": "トレントを追加するときに変更できます。",
+    "defaultPrivacy": "Debridを使う場合、マグネットリンクはピアを通じて調べられません。",
+    "directLabel": "直接",
+    "debridLabel": "Debrid · {{service}}",
+    "directCaption": "共有している人から",
+    "debridCaption": "{{service}}で取得してから、スマホに保存します",
+    "downloadDirectly": "直接ダウンロード",
+    "notCachedTitle": "サービスにない場合",
+    "notCachedCaption": "取得には、アカウントの有効なダウンロードを1件使います。",
+    "notCachedAsk": "毎回確認",
+    "notCachedFetch": "サービスで取得",
+    "notCachedMaglev": "直接ダウンロード",
+    "bannerTitle": "{{service}}からログアウトされました",
+    "bannerBody": "転送を続けるには、もう一度ログインしてください。",
+    "bannerAction": "もう一度ログイン",
+    "experimentalNote": "試験運用です。それぞれ有料プランが必要で、すべてのアカウントで動くとは限りません。",
+    "torboxFreeNote": "TorBoxは、アプリで使うには有料プランが必要です。"
+  },
+  "debridSheet": {
+    "fairUse": "フェアユースの{{percent}}%を使用中",
+    "boosterPoints_other": "ブースターポイント{{count}}",
+    "connectTitle": "{{service}}と連携",
+    "connectBody": "{{service}}のウェブサイトでログインするか、APIキーを貼り付けてください。",
+    "connectBodyKeyOnly": "{{service}}のAPIキーを貼り付けてください。",
+    "experimental": "試験運用：有料の{{service}}プランが必要で、すべてのアカウントで動くとは限りません。うまくいったかどうか、GitHubで教えてください。",
+    "signInButton": "ログイン",
+    "pasteKeyButton": "APIキーを入力",
+    "signedOutBody": "{{service}}からログアウトされました。転送を続けるには、もう一度ログインしてください。",
+    "openBody": "{{service}}を開いて、この{{word}}を入力してください。",
+    "codeWord": {
+      "torbox": "コード",
+      "realdebrid": "コード",
+      "offcloud": "コード",
+      "premiumize": "コード"
+    },
+    "openSite": "サイトを開く",
+    "openService": "{{service}}を開く",
+    "copyButton": "{{word}}をコピー",
+    "pinCopied": "PINをコピーしました。",
+    "codeCopied": "コードをコピーしました。",
+    "copyFailed": "コピーできませんでした。テキストを選んでコピーしてください。",
+    "openFailed": "{{service}}を開けませんでした。コードをコピーして、ご自分で開いてください。",
+    "footer": "このコードは{{minutes}}分間有効です。",
+    "footerPin": "このPINは10分間有効です。",
+    "expired": "その{{word}}は期限切れです。",
+    "newCode": "新しい{{word}}を取得",
+    "denied": "{{service}}でのログインがキャンセルされました。",
+    "tryAgain": "再試行",
+    "noNetwork": "{{service}}に接続できませんでした。接続を確認してください。",
+    "waiting": "承認をお待ちしています…",
+    "keyLabel": "APIキー",
+    "keyHelp": {
+      "torbox": "TorBoxの「設定」、「APIキー」で見つけられます。",
+      "alldebrid": "alldebrid.com/apikeysで見つけられます。",
+      "realdebrid": "real-debrid.com/apitokenでプライベートなAPIトークンを見つけられます。",
+      "offcloud": "Offcloudの「アカウント」、「APIキー」で見つけられます。",
+      "premiumize": "Premiumizeの「アカウント」、「APIキー」で見つけられます。"
+    },
+    "connect": "連携する",
+    "keyRefused": "{{service}}はこのキーを受け付けませんでした。",
+    "back": "戻る",
+    "close": "閉じる",
+    "connected": "{{service}}と連携しました。",
+    "checkingBody": "Maglevが{{service}}のアカウントを確認しています。応答があるまで転送は待機します。",
+    "checkAgain": "もう一度確認",
+    "signInAgain": "もう一度ログイン",
+    "linesName": "{{name}}として連携中",
+    "linesPlan": "プラン：{{plan}}",
+    "disconnect": "連携を解除",
+    "cancel": "キャンセル",
+    "disconnected": "{{service}}との連携を解除しました。",
+    "stopped_other": "{{service}}の転送を{{count}}件停止しました。",
+    "disconnectFailed": "連携を解除できませんでした。もう一度お試しください。"
   },
   "debridStatus": {
     "actionWait": "{{service}}を待つ",
     "actionFetch": "{{service}}で取得",
     "direct": "直接ダウンロード",
+    "remove": "外す",
     "retry": "再試行",
     "chooseFiles": "ファイルを選択",
     "downloadAll": "すべてダウンロード",
     "pause": "一時停止",
     "resume": "再開",
+    "signIn": "もう一度ログイン",
     "sendAgain": "もう一度送る",
     "disconnect": "連携を解除",
     "open": "開く",
@@ -1504,20 +2074,27 @@
     "share": "共有",
     "freshLinkGeneric": "新しいリンクを取得中",
     "removeChanged": "この転送の状態が変わりました。もう一度選択してください。",
+    "removePartial": "転送を一覧から外しました。ファイルの削除は確認できませんでした。",
+    "removeJobStayed": "この転送は一覧に残っています。一部のダウンロードは外されました。",
     "removeJobStayedUnconfirmed": "この転送は一覧に残っています。一部のダウンロードの削除は確認できませんでした。",
     "via": "{{service}}経由",
     "checking": "{{service}}を確認中",
     "sending": "{{service}}に送信中",
     "addCheck": "{{service}}からの応答を待っています。{{mins}}分後に確認します。",
+    "waitingAnswer": "{{service}}の応答を待ってから外します",
+    "waitingAnswerNotice": "{{service}}の応答を待ってから外します。",
     "alreadyThere": "{{service}}にはありますが、まだ準備ができていません",
     "doesNotHave": "{{service}}にはまだありません",
+    "limit": "{{service}}のアカウントがいっぱいです",
     "fetching": "{{service}}が取得しています",
     "noPeers": "{{service}}では、まだ共有している人が見つかりません",
     "chooseOn": "先に{{service}}でファイルを選んでください",
     "ready": "{{service}}で準備完了 · ファイルを選ぶ",
     "getLink": "{{service}}からリンクを取得中",
     "freshLink": "{{service}}から新しいリンクを取得中",
+    "signInto": "{{service}}に、もう一度ログインしてください",
     "failed": "{{service}}で取得できませんでした",
+    "removing": "{{service}}から外しています",
     "downloaded": "ダウンロード済み",
     "paused": "一時停止中",
     "offline": "接続を待っています",
@@ -1583,8 +2160,6 @@
       "listsReadFailed": "リストを読み込めませんでした。フィルターをもう一度開いてください。",
       "filters": "フィルター",
       "filtersWith": "フィルター、{{summary}}",
-      "riskyTitle": "危険な検索元から追加しますか？",
-      "addAnyway": "このまま追加",
       "cancel": "キャンセル",
       "cloudflareTitle": "{{provider}}を確認",
       "cloudflareSubtitle": "Cloudflareが、人が操作しているかを確認しています。チェックボックスが表示されたら、チェックを入れてください。",
@@ -1600,8 +2175,6 @@
       "newEpisodesInFeeds": "新しいエピソードはフィードに表示されます。",
       "downloadNewEpisodes": "新しいエピソードを自動でダウンロード",
       "autoFeedsSubtitle": "フィードの自動ダウンロードもオンになります。",
-      "addMobileDataTitle": "モバイルデータで追加しますか？",
-      "addAnywaySuffix": "{{note}} このまま追加しますか？",
       "share": "共有",
       "copy": "コピー",
       "openPage": "ページを開く",
@@ -1686,6 +2259,17 @@
       "subtitleTabsLabel": "字幕の言語",
       "addOpenSubtitles": "OpenSubtitlesを追加",
       "changeSubtitleLanguages": "字幕の言語を変更",
+      "openSubtitlesKeyPrompt": "OpenSubtitlesのAPIキーを貼り付けてください。",
+      "openSubtitlesKeyRejected": "OpenSubtitlesがこのキーを受け付けませんでした。opensubtitles.comで確認してください。",
+      "openSubtitlesRateLimit": "リクエストが多すぎます。少し待ってから、もう一度テストしてください。",
+      "openSubtitlesReachFailed": "今はOpenSubtitlesに接続できませんでした。",
+      "openSubtitlesTimeout": "OpenSubtitlesの応答に時間がかかりすぎました。",
+      "openSubtitlesConnection": "OpenSubtitlesに接続できませんでした。接続を確認してください。",
+      "openSubtitlesCredentials": "OpenSubtitlesのユーザー名とパスワードを確認してください。",
+      "openSubtitlesLoginRateLimit": "リクエストが多すぎます。1分ほど待ってから、もう一度お試しください。",
+      "openSubtitlesLoginFailed": "今はOpenSubtitlesにログインできませんでした。",
+      "openSubtitlesUnexpectedLogin": "OpenSubtitlesから予期しないログインの応答がありました。",
+      "openSubtitlesLoginTimeout": "ログインに時間がかかりすぎました。もう一度お試しください。",
       "resultChanged": "検索結果が変わりました。もう一度「追加」をタップしてください。",
       "openFeeds": "フィードを開く",
       "fixLine_other": "{{count}}件の検索元は確認が必要です。確認すると、検索結果が増えます。",
@@ -1695,6 +2279,13 @@
       "noResults": "結果がありません",
       "recentSearchesCleared": "最近の検索を消去しました",
       "recentRemoved": "「{{query}}」を外しました",
+      "openSubtitlesNeedsKey": "無料のAPIキーが必要です",
+      "openSubtitlesCheckingKey": "APIキーを確認中…",
+      "openSubtitlesRejectedKey": "キーが拒否されました · タップして修正",
+      "openSubtitlesTurnedOff": "オフ",
+      "openSubtitlesOutOfDownloads": "{{reset}}までダウンロードできません（上限に達しました）",
+      "openSubtitlesRemaining": "連携中 · 今日はあと{{remaining}}件（上限{{limit}}件）",
+      "openSubtitlesConnected": "連携中",
       "recentCount_other": "最近の検索、{{count}}件",
       "retry": "再試行",
       "searchingCount_other": "{{count}}件の検索元を検索中"
@@ -1712,9 +2303,11 @@
       "save": "保存",
       "cancel": "キャンセル",
       "close": "閉じる",
+      "deleteTitle": "リストを削除しますか？",
       "editTitle": "リストを編集",
       "newList": "新しいリスト",
       "note": "応答するのは、オンになっている検索元だけです。リストを変えても、ウォッチには影響しません。",
+      "deleteList": "リストを削除",
       "name": "リスト名",
       "nameTaken": "別の名前を選んでください。",
       "chooseSources": "検索元を1つ以上選んでください。オンになっている検索元だけを検索します。",
@@ -1730,8 +2323,10 @@
       "directoryNote": "Maglevはこのディレクトリを読み込み、スマホ内のファイル名と照合します。テストでは「ubuntu」を端末内で探します。",
       "searchNote": "オンにすると、検索内容がこのサイトに送られます。テストでは「ubuntu」を1回送信します。",
       "websiteNote": "このサイトには、「ウェブサイトを検索」で選んだときだけ検索語が送られます。",
+      "removeSource": "検索元を削除",
       "cancel": "キャンセル",
       "test": "テスト",
+      "remove": "削除",
       "imported_other": "{{count}}件の検索元をインポートしました。",
       "title": "ウェブ検索元",
       "subtitle": "ファイルの検索元やウェブサイトのショートカットを追加します",
@@ -1791,6 +2386,10 @@
       "searchOn": "{{name}}で検索"
     },
     "feeds": {
+      "removeTitle": "「{{name}}」を一覧から外しますか？",
+      "removeUntitled": "フィードを一覧から外しますか？",
+      "removeSubtitle": "追加済みのトレントは、転送の一覧に残ります。",
+      "remove": "フィードを外す",
       "cancel": "キャンセル",
       "screenTitle": "フィード",
       "newFeed": "新しいフィード",
@@ -1816,6 +2415,7 @@
       "addFeed": "フィードを追加",
       "ruleNew": "新しいルール",
       "ruleEdit": "ルールを編集",
+      "ruleDeleteTitle": "ルールを削除しますか？",
       "ruleName": "名前",
       "ruleNameLabel": "ルール名",
       "ruleNameExample": "例：{{name}}",
@@ -1837,6 +2437,7 @@
       "previewCount_other": "今、{{count}}件が一致しています",
       "moreMatches": "ほか{{count}}件",
       "ruleHelp": "フィードを確認すると新しい項目が追加されます。フィードにすでにある項目はダウンロードされません。",
+      "deleteRule": "ルールを削除",
       "save": "保存",
       "invalidInclude": "このパターンは無効なため、何にも一致しません。",
       "enterWord": "語を1つ以上入力してください。",
@@ -1859,6 +2460,7 @@
     "stalled": "サーバーの応答を待っています",
     "connecting": "サーバーに接続中",
     "stalledError": "サーバーがデータの送信を止めました。",
+    "authRequired": "このリンクはもう一度ログインする必要があります。リンクを貼り付け直してください。",
     "noApp": "このスマホには、このファイルを開けるアプリがありません。",
     "folderUnreadable": "Maglevはそのフォルダを開けなくなりました。",
     "noAppHelp": "このファイルを開けるアプリがありません。",
@@ -1866,10 +2468,12 @@
     "fileMissingLead": "Maglevの外でファイルが削除されました",
     "fileMissingBody": "ファイルは、Maglevの外で削除されたか移動されました。もう一度ダウンロードするか、一覧から外してください。",
     "probeBlocked": "今は、ネットワークの設定によりダウンロードがブロックされています。設定を開いて変更するか、このまま追加すると、ダウンロードが許可されたときに開始されます。",
+    "authBody": "このサイトはログインを求めています。ブラウザでサイトにログインし、ダウンロードのリンクをコピーし直して、ここに貼り付けてください。",
     "linkRefusedBody": "サイトがこのリンクを拒否しました。そのページをもう一度開いてから、再試行してください。",
     "linkRefusedProbe": "サイトがこのリンクを拒否しました。Maglevのブラウザでページを開いて、そこからダウンロードを始めるか、新しいリンクを貼り付けてください。",
     "noConnection": "接続がありません",
     "connectionRetry": "接続を確認して、もう一度お試しください。",
+    "allowDeviceFailed": "その端末を許可できませんでした。",
     "unexpectedStatus": "問題が起きました",
     "unexpectedProblem": "問題が起きました。",
     "gettingInfo": "情報を取得中",
@@ -1885,9 +2489,11 @@
       "restart": "最初からやり直す",
       "downloadAgain": "もう一度ダウンロード",
       "open": "開く",
+      "install": "インストール",
       "pasteAnother": "別のリンクを貼り付け",
       "freshLink": "更新",
       "debridFresh": "新しいリンクを取得",
+      "remove": "外す",
       "pickFolder": "フォルダを選び直す",
       "openSettings": "設定を開く",
       "changeSettings": "設定で変更",
@@ -1906,10 +2512,13 @@
     "moved": "スマホの{{folder}}に移動しました。",
     "safeInMaglev": "ファイルはMaglevの中に安全に保管されています。保存先で同じフォルダをもう一度選ぶと、アクセスが戻ります。Maglevはもう一度コピーします。",
     "freshLinkFailed": "更新できませんでした。接続を確認するか、新しいリンクを貼り付けてください。",
+    "videoUpdateLead": "動画サイトの更新が必要です",
+    "videoUpdateBody": "動画サイトの更新が必要です。「更新」をタップして最新の動画リーダーを入れ、もう一度お試しください。",
     "pasteNew": "新しいリンクを貼り付け",
     "folderOpenFailed": "フォルダを開けませんでした。",
     "shareFailed": "このファイルを共有できませんでした。",
     "linkCopied": "リンクをコピーしました",
+    "privateLink": "このリンクは自分のアカウント専用です",
     "noResume": "このサーバーは再開に対応していません。一時停止すると最初からやり直しになります。",
     "otherFile": "このリンクは別のファイルを指しています · 最初からやり直す",
     "changedFile": "ダウンロード中にサーバー上のファイルが変わりました · もう一度ダウンロード",
@@ -1932,6 +2541,7 @@
     "fileNotThere": "そのファイルは、もうありません。",
     "cannotOpenFile": "そのファイルを開けませんでした。",
     "webPageNotFile": "これはファイルではなくウェブページです。そのページを開き、ページ内のダウンロードボタンを使ってください。",
+    "signInOnSite": "このサイトはログインを求めています。サイトでログインしてから、もう一度ダウンロードボタンを使ってください。",
     "needsSignin": "ログインが必要",
     "siteRefused": "サイトが拒否しました",
     "linkExpired": "リンクの期限切れ",
@@ -2260,6 +2870,14 @@
       "resume": {
         "partial": "{{done}}件を再開しました。{{failed}}件は完了できませんでした。",
         "none": "{{failed}}件を再開できませんでした。"
+      },
+      "delete": {
+        "partial": "{{done}}件を削除しました。{{failed}}件は完了できませんでした。",
+        "none": "{{failed}}件を削除できませんでした。"
+      },
+      "remove": {
+        "partial": "{{done}}件を一覧から外しました。{{failed}}件は完了できませんでした。",
+        "none": "{{failed}}件を一覧から外せませんでした。"
       }
     }
   },
@@ -2276,6 +2894,30 @@
       "copySlowStart": "起動が遅かったときのレポートをコピー",
       "clear": "クラッシュログを消去",
       "clearSlowStart": "起動が遅かったときの記録を消去"
+    }
+  },
+  "existingFile": {
+    "status": "すでにあります · 選択",
+    "choose": "選択",
+    "keptNotice": "すでにあったファイルを残しました。",
+    "failed": "操作できませんでした。もう一度お試しください。"
+  },
+  "existingFiles": {
+    "checking": {
+      "title": "ファイルを確認中",
+      "ready": "準備完了",
+      "different": "違いあり",
+      "checking": "確認中",
+      "waiting": "待機中",
+      "toDownload": "ファイルなし",
+      "cancel": "キャンセル"
+    }
+  },
+  "existingFilesMessages": {
+    "readyLead": "{{ready}}件準備完了 · 残り{{toGo}}件",
+    "checking": {
+      "bar": "{{total}}件中{{done}}件を確認済み",
+      "notHere_other": "{{count}}件のファイル"
     }
   },
   "feedsTabOff": {
@@ -2393,6 +3035,11 @@
     "addList": "リストのアドレスを追加",
     "addListSubtitle": "hostsファイルへのリンクです。",
     "addListInvalid": "httpsで始まるアドレスを使ってください。",
+    "removeTitle": "フィルターリストを外しますか？",
+    "removeAction": "外す",
+    "cancel": "キャンセル",
+    "removeNote": "このリストを再び使うには、アドレスを追加し直す必要があります。",
+    "remove": "{{name}}を外す",
     "credit": "リストは作成プロジェクトから提供されています：easylist.to、GitHub上のuBlock OriginとStevenBlack。",
     "downloadedNote": "オンにしたリストは、作成者からスマホにダウンロードされます。リストの一覧は、1日以上前のバージョンのuBlock Originから取得されます。",
     "fallbackName": "追加したリスト"
@@ -3011,6 +3658,8 @@
     "menuRow": "履歴",
     "searchPlaceholder": "履歴を検索",
     "searchLabel": "履歴を検索",
+    "clear": "履歴を消去",
+    "clearLabel": "履歴を消去",
     "expandHint": "この日のページを表示します",
     "collapseHint": "この日のページを隠します",
     "rangesLabel": "期間へ移動",
@@ -3021,6 +3670,7 @@
       "month": "今月",
       "older": "それ以前"
     },
+    "remove": "削除",
     "loadMore": "さらに読み込み中",
     "retry": "再試行",
     "suggestionsLabel": "履歴からの候補",
@@ -3032,7 +3682,34 @@
       "label": "最近のページ",
       "seeAll": "すべて表示",
       "seeAllLabel": "履歴をすべて表示"
+    },
+    "settings": {
+      "section": "履歴",
+      "private": "プライベートブラウジング",
+      "privateSubtitle": "履歴やタブは残りません。離れるとCookieは消去されます。サイトのストレージとサードパーティのCookieは残る場合があります。",
+      "privateIndicator": "プライベートブラウジングがオンです",
+      "keepSiteChoices": "プライベートタブでのポップアップと広告の選択を残す",
+      "keepSiteChoicesSubtitle": "オフ：プライベートタブで許可またはブロックしたサイトは、プライベートブラウジングを終えると元に戻ります。",
+      "save": "履歴を保存",
+      "saveSubtitle": "このスマホで開いたページを残します。",
+      "savePrivateNote": "プライベートブラウジングがオンの間は、何も保存されません。",
+      "suggest": "履歴から候補を表示",
+      "suggestSubtitle": "アドレスを入力している間、一致するページを表示します。",
+      "suggestPrivateNote": "プライベートブラウジングがオンの間は表示されません。",
+      "clearOnClose": "Maglevを終了するときに履歴を消去",
+      "open": "履歴",
+      "clear": "履歴を消去"
     }
+  },
+  "historyMessages": {
+    "todayDate": "今日 · {{date}}",
+    "yesterdayDate": "昨日 · {{date}}",
+    "pageCount": {
+      "atLeast": "{{count}}ページ以上",
+      "exact_other": "{{count}}ページ"
+    },
+    "rowMenuLabel": "{{title}}のオプション",
+    "removeHost": "{{host}}の履歴をすべて削除"
   },
   "joinedList": {
     "next": "{{list}}、{{item}}",
@@ -3102,6 +3779,7 @@
       "adding": "追加中…"
     },
     "summaryUndone": "追加したリンクを一覧から外しました。",
+    "removalUnconfirmed": "一覧から外れたか確認できていません",
     "undoRetryFailed": "ダウンロードを一覧から外しきれませんでした。",
     "summaryUndoIncomplete": "すべて外れたことを確認できませんでした。転送を確認してください。",
     "detailsTitle": "リンク",
@@ -3249,6 +3927,9 @@
     "notices": {
       "hidden": "メッセージを非表示にしました。",
       "needsYou": "追加できなかった動画やリンクは、今後は通知でお知らせします。",
+      "undoFailed": "追加したリンクを外せませんでした。もう一度お試しください。",
+      "videoCancelFailed": "動画を外せませんでした。転送を確認してください。",
+      "videoCancelPartial": "動画を転送の一覧から外しました。ファイルの削除は確認できませんでした。",
       "undoEnded": "元に戻す操作は終了しました。追加したリンクはそのままです。"
     },
     "undo": "元に戻す",
@@ -3310,11 +3991,6 @@
     },
     "label_other": "メッセージバー、{{count}}件の項目。{{line}}",
     "hideArrival": "「{{line}}」を隠す"
-  },
-  "mobileDataMessages": {
-    "wifiOnly": "Wi-Fi接続を待ちます。",
-    "size": "モバイルデータ接続中です。サイズは{{size}}です。",
-    "links_other": "モバイルデータ接続中です。{{count}}件のリンクがあります。サイズは、確認後にそれぞれ分かります。"
   },
   "network": {
     "boost": {
@@ -3416,6 +4092,8 @@
     "solver": "この確認には、Android System WebViewかChromeが必要です。どちらかをオンにしてから、戻ってきてください。それでも開かない場合は、最近使ったアプリからMaglevを閉じて、もう一度開いてください。"
   },
   "notices": {
+    "statsForgotten": "統計の履歴を破棄しました。",
+    "statsForgetFailed": "統計の履歴を破棄できませんでした。もう一度お試しください。",
     "statsTicketFailed": "チケットを共有できませんでした。もう一度お試しください。",
     "common": {
       "retryFailed": "再試行できませんでした。"
@@ -3432,6 +4110,7 @@
       "folderNotDirect": "このフォルダへのアクセスを維持できません。選び直すか、別のフォルダを選んでください。",
       "storageRefused": "ストレージへのアクセスが拒否されました。代わりにファイルはアプリの保存先に保存されます。",
       "readFileFailed": "そのファイルを読み込めませんでした。別のファイルを選んでください。",
+      "removeTorrentFailed": "このトレントを一覧から外せませんでした。もう一度お試しください。",
       "shareFailed": "共有できませんでした。もう一度お試しください。",
       "resumeFailed": "トレントを再開できませんでした。",
       "streamFailed": "ストリーミング再生を開始できませんでした。",
@@ -3461,6 +4140,7 @@
     "browser": {
       "popup": "ポップアップをブロックしました。",
       "scheme": "ほかのアプリを開くリンクをブロックしました。",
+      "permission": "カメラ、マイク、位置情報の要求をブロックしました。",
       "drm": "この動画は保護されているため、Maglevは保存できません。",
       "fileBusy": "ページからファイルを取得しています。",
       "interruptedDownload": "ページによってダウンロードが中断されました。",
@@ -3470,8 +4150,18 @@
       "fileNoSpace": "このファイルを保存するための空き容量が足りません。",
       "linkCopied": "リンクをコピーしました。",
       "linkCopyFailed": "リンクをコピーできませんでした。",
+      "privateRefusal": {
+        "closed": "そのプライベートセッションは終了しました。ページを開いて、もう一度ログインしてください。",
+        "none": "これはプライベートとして扱われたため、ログイン情報は付いていません。"
+      },
       "addedToTransfers": "転送に追加しました。",
       "listAddressAdded": "リストのアドレスを追加しました。",
+      "dataCleared": "閲覧データを消去しました。",
+      "dataClearFailed": "閲覧データを消去できませんでした。",
+      "historyCleared": "履歴を消去しました。",
+      "historyClearFailed": "履歴を消去できませんでした。",
+      "historyRemoved": "履歴から削除しました。",
+      "historyRemoveFailed": "そのページを履歴から削除できませんでした。",
       "historyRestoreFailed": "元に戻せませんでした。",
       "listError": {
         "BLOCKED": "ネットワークの設定でブロックされています。",
@@ -3491,6 +4181,8 @@
       "addFailed": "問題が起きました。もう一度お試しください。"
     },
     "detail": {
+      "keepOneFile": "少なくとも1件のファイルを残してください。",
+      "finishedCantSkip": "完了したファイルはスキップできません。削除するには「外す」を使ってください。",
       "priorityFailed": "ファイルの優先度を変更できませんでした。",
       "lookingForPeers": "ほかのピアを探しています。",
       "peersFailed": "ほかのピアを探せませんでした。",
@@ -3513,11 +4205,20 @@
   },
   "noticesMessages": {
     "engine": {
+      "removed": "「{{name}}」を一覧から外しました。",
+      "removedMany": "{{count}}件の転送を一覧から外しました。",
+      "removeFailed": "「{{name}}」を一覧から外せませんでした。もう一度お試しください。",
+      "removeFailedMany": "{{count}}件の転送を一覧から外せませんでした。もう一度お試しください。",
       "pauseFailed": "「{{label}}」を一時停止できませんでした。もう一度お試しください。",
       "resumeFailed": "「{{label}}」を再開できませんでした。もう一度お試しください。"
     },
     "bulk": {
-      "unconfirmedFiles": "{{count}}件のファイル削除を確認できませんでした。"
+      "removed": "{{count}}件を一覧から外しました。",
+      "unconfirmedFiles": "{{count}}件のファイル削除を確認できませんでした。",
+      "unconfirmedRemoval": {
+        "singular": "一覧から外したことを確認できませんでした。もう一度試す前に、転送を確認してください。",
+        "multiple": "{{count}}件を一覧から外したことを確認できませんでした。もう一度試す前に、転送を確認してください。"
+      }
     },
     "search": {
       "following": "「{{title}}」のフォローを開始しました。",
@@ -3534,10 +4235,24 @@
         "failed": "{{failed}}件が失敗しました。"
       },
       "adsAllowed": "{{site}}で広告ブロックをオフにしました。",
-      "adsBlocked": "{{site}}で広告ブロックをオンにしました。"
+      "adsBlocked": "{{site}}で広告ブロックをオンにしました。",
+      "historyHostRemoved": {
+        "singular": "{{host}}のページを{{count}}件、履歴から削除しました。",
+        "multiple": "{{host}}のページを{{count}}件、履歴から削除しました。"
+      }
     },
     "detail": {
+      "skippedSome": {
+        "singular": "{{n}}件のファイルをスキップしました。完了したファイルはスキップできません。「外す」を使ってください。",
+        "multiple": "{{n}}件のファイルをスキップしました。完了したファイルはスキップできません。「外す」を使ってください。"
+      },
       "retryIn": "{{seconds}}秒後にもう一度お試しください。"
+    },
+    "storage": {
+      "filesStayed": {
+        "singular": "{{folder}}に1件のファイルが残っています。ファイル管理アプリで削除してください。",
+        "multiple": "{{folder}}に{{n}}件のファイルが残っています。ファイル管理アプリで削除してください。"
+      }
     }
   },
   "notificationPreview": {
@@ -3576,6 +4291,18 @@
       "title": "ほとんどのリンクをダウンロード",
       "body": "Maglevに共有するか、ここに貼り付けてください。トレントにも対応しています。",
       "detail": "複数の検索元をまとめて検索し、ブラウザで動画を見つけ、フィードで新しいリリースを追いかけられます。"
+    },
+    "notifications": {
+      "title": "ダウンロードの通知",
+      "body": "ダウンロードの進捗を確認でき、完了したときに通知を受け取れます。"
+    },
+    "folder": {
+      "title": "保存先フォルダ",
+      "body": "このフォルダは、設定からいつでも変更できます。"
+    },
+    "background": {
+      "title": "バックグラウンドでのダウンロード",
+      "body": "Androidは、バッテリーを節約するためにダウンロードを一時停止することがあります。"
     }
   },
   "pageMenu": {
@@ -3587,6 +4314,7 @@
     "share": "共有",
     "desktopSite": "PC版サイト",
     "savePdf": "PDFとして保存",
+    "siteCookies": "ほかのサイトのCookieを許可",
     "siteCookiesOff": "オフ。プレーヤーやログインがここで動かない場合はオンにしてください。",
     "siteSettings": "サイトの設定",
     "browserSettings": "ブラウザの設定",
@@ -3626,6 +4354,294 @@
     "readDefault": "分割、{{n}}、デフォルト設定",
     "readPicked": "分割、{{n}}、このダウンロードだけ",
     "readDecided": "分割、{{n}}、{{why}}"
+  },
+  "passwordMessages": {
+    "area": "サイトでは{{name}}と呼ばれています",
+    "charge": {
+      "phoneNow": "保存を確認するのはMaglevではなく{{app}}です。",
+      "line": "{{app}}がパスワードを保存し、入力します。"
+    },
+    "page": {
+      "savedCount": "{{count}}件保存済み",
+      "savedEmpty": "まだ保存されていません",
+      "savedUnused": "{{count}}件保存済み。{{app}}を選んでいる間は使われません",
+      "neverCount_other": "{{count}}サイト",
+      "neverEmpty": "なし",
+      "lost": {
+        "title_other": "{{count}}件のパスワードが消えました",
+        "body": "画面ロックがオフになりました。もう一度入力するか、インポートしてください。",
+        "action": "見る"
+      },
+      "undoAdded_other": "{{count}}件のパスワードを追加しました",
+      "undoReplaced_other": "{{count}}件のパスワードを置き換えました",
+      "undoAddedAndReplaced_other": "{{count}}件のパスワードを追加、{{replaced}}件を置き換えました"
+    },
+    "undoImport": {
+      "doneKept_other": "インポートを元に戻しました。その後に変更された{{count}}件のパスワードは残しました。"
+    },
+    "entry": {
+      "usedOn": "{{origin}}用に保存されています。Maglevは、ほかの場所で入力する前に確認します。パスワードの表示中はスクリーンショットをオフにします。",
+      "restoreWorked": "今保存されているものも残します。",
+      "restoreUnchecked": "今保存されているものはまだ動作確認できていません。これも残します。",
+      "keptOldRenamed": "ユーザー名を保存しました。パスワードは古いままです。",
+      "keptOldUnchanged": "変更はありません。パスワードは古いままです。"
+    },
+    "never": {
+      "remove": "{{host}}を外す"
+    },
+    "fill": {
+      "label": "{{name}}を入力",
+      "announce_other": "キーボードの上に保存済みのログイン情報が{{count}}件あります"
+    },
+    "box": {
+      "title": "{{host}}にログイン"
+    },
+    "import": {
+      "sources": {
+        "chrome": {
+          "title": "Chrome、Edge、Brave、Google",
+          "line": "パスワードの設定で「パスワードをエクスポート」を選び、ファイルを選択してください。"
+        },
+        "firefox": {
+          "line": "パソコンで「パスワード」、「エクスポート」の順に選び、ファイルを選択してください。"
+        },
+        "bitwarden": {
+          "line": "「設定」、「ボールトをエクスポート」の順に選び、暗号化なしでエクスポートしてから、ファイルを選択してください。"
+        },
+        "1password": {
+          "line": "パソコンでCSVとしてエクスポートして、ファイルを選択してください。"
+        },
+        "other": {
+          "title": "別のアプリ",
+          "line": "アドレス、名前、パスワードが入ったCSVファイル。"
+        }
+      },
+      "inFile_other": "このファイルには{{count}}件のパスワードがあります",
+      "more": "ほか{{count}}件",
+      "forDiffers_other": "{{count}}件のパスワードが競合しています",
+      "run_other": "{{count}}件のパスワードをインポート",
+      "done_other": "{{count}}件のパスワードをインポートしました",
+      "replaced_other": "{{count}}件のパスワードを置き換えました。古いものは以前のパスワードとして残ります。",
+      "why": {
+        "app_other": "{{count}}件はウェブサイトではなくアプリのものです。",
+        "http_other": "{{count}}件は安全ではないアドレス用です。",
+        "noAddress_other": "{{count}}件にはアドレスがありません。",
+        "noPassword_other": "{{count}}件にはパスワードがありません。",
+        "tooLong_other": "{{count}}件は長すぎて保存できません。",
+        "unreadable_other": "{{count}}行は確実には読み込めません。",
+        "notSite_other": "{{count}}件はウェブサイトではないアドレスです。",
+        "notLogin_other": "{{count}}件はメモ、カード、IDです。",
+        "other_other": "{{count}}件はインポートできません。"
+      },
+      "line": "{{line}}行目",
+      "also": {
+        "note_other": "{{count}}件のメモはファイルに残ります。",
+        "code_other": "{{count}}件のワンタイムコードのキーはファイルに残ります。",
+        "passkey_other": "{{count}}件のパスキーはファイルに残ります。",
+        "address_other": "ほかに{{count}}件のアドレスはファイルに残ります。"
+      },
+      "repeated_other": "{{count}}行は、ほかの行と同じ内容です。"
+    },
+    "export": {
+      "lost_other": "画面ロックをオフにして消えた{{count}}件のパスワードはエクスポートできません。",
+      "done_other": "{{count}}件のパスワードを{{name}}にエクスポートしました。",
+      "unopened_other": " ほか{{count}}件はファイルに含まれていません。スマホでは開けませんでした。"
+    }
+  },
+  "passwords": {
+    "title": "パスワード",
+    "menuRow": "パスワード",
+    "hubSubtitle": "保存済みのログインと、それを保存しているアプリ",
+    "noName": "ユーザー名なし",
+    "hidden": "パスワード、非表示",
+    "showLabel": "パスワードを表示",
+    "hideLabel": "パスワードを隠す",
+    "username": "ユーザー名",
+    "password": "パスワード",
+    "cancel": "キャンセル",
+    "save": "保存",
+    "undo": "元に戻す",
+    "loading": "読み込み中",
+    "tryAgain": "再試行",
+    "needsAndroid": "保存済みのパスワードには、Androidアプリが必要です",
+    "unknownError": "うまくいきませんでした。もう一度お試しください。",
+    "phoneApp": "スマホのパスワードアプリ",
+    "charge": {
+      "section": "保存と自動入力の担当",
+      "phoneLine": "このスマホに設定されているパスワードアプリです。",
+      "noPhoneApp": "パスワードアプリなし",
+      "noPhoneLine": "このスマホには設定されていません。Androidの設定で選べます。",
+      "maglevLine": "このスマホ内だけに保存され、指紋または画面ロックで守られます。",
+      "maglevNow": "保存の確認はMaglevが行います。スマホのパスワードアプリは確認しません。",
+      "nextPage": "開いているページは、読み込み直した後に反映されます。",
+      "change": "変更"
+    },
+    "page": {
+      "section": "Maglevに保存済み",
+      "asking": "パスワードの保存を確認する",
+      "askingLine": "すべてのサイトで有効です。オフでも自動入力は使えます。",
+      "askingPhone": "スマホのパスワードアプリを選んでいる間は使われません。",
+      "saved": "保存済みのパスワード",
+      "import": "パスワードをインポート",
+      "importLine": "ブラウザやパスワードアプリからインポートします。",
+      "export": "パスワードをエクスポート",
+      "exportLine": "誰でも読めるファイルになります。",
+      "never": "確認しないサイト",
+      "noLock": {
+        "title": "画面ロックがありません",
+        "body": "このスマホには画面ロックがないため、Maglevはパスワードを安全に保てません。先に設定してください。",
+        "action": "設定を開く"
+      },
+      "oldWebView": {
+        "title": "Android System WebViewを更新",
+        "body": "ここでパスワードを保存・自動入力するには、Android System WebViewを更新してください。",
+        "action": "設定を開く"
+      },
+      "busy": {
+        "title": "パスワードを開けませんでした",
+        "body": "スマホがパスワードを開けませんでした。もう一度お試しください。"
+      },
+      "unreadable": {
+        "title": "パスワードを読み込めません",
+        "body": "これが直るまで、Maglevは新しいパスワードを保存できません。もう一度試しても直らない場合は、削除してやり直してください。",
+        "delete": "保存済みのパスワードを削除",
+        "done": "保存済みのパスワードを削除しました。"
+      },
+      "undoImport": "直前のインポートを元に戻す"
+    },
+    "undoImport": {
+      "done": "インポートを元に戻しました。"
+    },
+    "list": {
+      "title": "保存済みのパスワード",
+      "search": "パスワードを検索",
+      "add": "パスワードを追加",
+      "empty": {
+        "title": "保存済みのパスワードはありません",
+        "body": "サイトにログインすると、Maglevが保存を確認します。ここから追加することもできます。"
+      },
+      "emptyPhone": {
+        "title": "保存済みのパスワードはありません",
+        "body": "スマホのパスワードアプリが選ばれています。ここからパスワードを追加したりインポートしたりすることもできます。"
+      },
+      "noMatch": {
+        "title": "一致するものがありません",
+        "body": "ほかの語で試してください。"
+      },
+      "erased": "パスワードは消去済み"
+    },
+    "entry": {
+      "gone": {
+        "title": "保存されていません",
+        "body": "このパスワードは削除されました。"
+      },
+      "copyName": "ユーザー名をコピー",
+      "copyPassword": "パスワードをコピー",
+      "nameCopied": "ユーザー名をコピーしました。",
+      "passwordCopied": "パスワードをコピーしました。",
+      "edit": "編集",
+      "delete": "削除",
+      "restore": "前のパスワードを使う",
+      "restored": "前のパスワードに戻りました。",
+      "lost": "画面ロックをオフにした際に、このパスワードは消去されました。もう一度入力してください。",
+      "deleted": "パスワードを削除しました。",
+      "saved": "保存しました。",
+      "editTitle": "パスワードを編集",
+      "editLine": "変更されるのはMaglevに保存された内容だけで、サイト上のパスワードは変わりません。",
+      "unchanged": "空欄のままにすると、保存済みのものを残します。",
+      "cleared": "Maglevを離れたときに消去されました。もう一度入力するか、空欄のままにして保存済みのものを残してください。"
+    },
+    "add": {
+      "title": "パスワードを追加",
+      "address": "アドレス",
+      "addressHelp": "ほかの場所で自動入力する前に、Maglevが確認します。",
+      "done": "パスワードを保存しました。"
+    },
+    "never": {
+      "title": "確認しないサイト",
+      "caption": "Maglevは、これらのサイトでは保存を確認しません。外すと、また確認するようになります。",
+      "removed": "このサイトでは、Maglevがまた確認するようになります。",
+      "empty": {
+        "title": "サイトはありません",
+        "body": "Maglevが保存を確認したときに「このサイトでは確認しない」をタップすると、ここに表示されます。"
+      }
+    },
+    "offer": {
+      "saved": "パスワードを保存しました。",
+      "updated": "パスワードを更新しました。",
+      "same": "このパスワードはすでに保存されています。",
+      "neverDone": "このサイトでは今後確認しません。"
+    },
+    "fill": {
+      "all": "すべて",
+      "allLabel": "保存済みのすべてのパスワード",
+      "searchTitle": "パスワードを自動入力"
+    },
+    "box": {
+      "notSecure": "この接続は安全ではありません。パスワードが他人に見られるおそれがあります。",
+      "saved": "このサイト用に保存されています。タップしてログインします。",
+      "refused": "サイトがそのユーザー名またはパスワードを受け付けませんでした。もう一度お試しください。",
+      "save": "パスワードを保存",
+      "saveLine": "このユーザー名で保存済みのものがあれば、更新されます。",
+      "colon": "コロン（:）を含まないユーザー名を使ってください。",
+      "signIn": "ログイン",
+      "notSaved": "ログインしましたが、パスワードは保存されませんでした。"
+    },
+    "download": {
+      "signingIn": "ログインしています",
+      "refused": "サイトがそのパスワードを受け付けませんでした。保存済みのパスワードで確認してください。",
+      "otherFile": "サイトでは、今そこに別のファイルがあります。",
+      "wrongLink": "そのリンクは別のファイルです。同じファイルの新しいリンクを貼り付けてください。"
+    },
+    "import": {
+      "title": "パスワードをインポート",
+      "from": "どこからインポートしますか？",
+      "failed": "インポートできませんでした",
+      "reading": "ファイルを読み込んでいます",
+      "working": "インポート中",
+      "checkTitle": "インポートの前に確認",
+      "new": "新規",
+      "same": "Maglevに保存済み",
+      "differs": "Maglevには別のパスワードがあります",
+      "leftOut": "除外",
+      "details": "詳細",
+      "fewer": "非表示",
+      "keep": "Maglevのものを残す",
+      "replace": "ファイルのものを使う",
+      "replaceLine": "Maglevのパスワードは、前のものとして残されます。指紋または画面ロックの確認が必要です。",
+      "notKept": "メモ、カード、コード、パスキーはインポートされません。",
+      "nothing": {
+        "title": "インポートするものはありません",
+        "body": "このファイルにある、Maglevで読めるパスワードはすべて保存済みです。"
+      },
+      "changed": "保存済みのパスワードが変わりました。もう一度確認してください。",
+      "doneLine": "Maglevの中でロックして保管されています。",
+      "fileResult": {
+        "deleted": {
+          "title": "ファイルを削除しました",
+          "body": "クラウドフォルダやゴミ箱にコピーが残っている場合があります。そちらも削除してください。"
+        },
+        "notAllowed": {
+          "title": "ファイルを削除できませんでした",
+          "body": "このファイルを管理しているアプリが、Maglevによる削除を許可していません。ファイルマネージャーで削除してください。"
+        },
+        "failed": {
+          "title": "ファイルを削除できませんでした",
+          "body": "まだ残っている可能性があります。ファイルマネージャーで探してください。"
+        },
+        "kept": {
+          "title": "ファイルを残しました",
+          "body": "不要になったら、自分で削除してください。"
+        }
+      },
+      "finish": "完了",
+      "thisFile": "このファイル",
+      "cut": "このファイルは途中で切れているため、一部のパスワードがインポートされていない可能性があります。"
+    },
+    "export": {
+      "half": "エクスポートが完了しませんでした",
+      "halfDone": "自分で削除しました"
+    }
   },
   "photo": {
     "label": "写真",
@@ -3883,6 +4899,7 @@
       "getPlaylist": "プレイリストを取得",
       "chooseVideos": "動画を選ぶ",
       "openInBrowser": "ブラウザ",
+      "updateNow": "今すぐ更新",
       "addingToMaglev": "Maglevに追加中",
       "slowTitle": "このサイトは時間がかかりすぎています",
       "slowBody": "Maglevはもう少し試し続けます。Maglevのブラウザで開くこともできます。",
@@ -3904,12 +4921,24 @@
         "SITE_NO_FORMAT": "Maglevではこの動画を保存できません",
         "SITE_PROTECTED": "この動画はロックされています",
         "SITE_UNAVAILABLE": "この動画は利用できません",
+        "SITE_NEEDS_LOGIN": "アカウントが必要です",
+        "SITE_SIGN_IN_REFUSED": "このアカウントではこの動画を見られません",
+        "SITE_BLOCKED_WITH_SIGN_IN": "YouTubeがブロックしました",
+        "SITE_RATE_LIMITED": "今はダウンロードが多すぎます",
+        "SITE_MAY_NEED_LOGIN": "アカウントが必要かもしれません",
+        "SIGN_IN_PRIVATE": "プライベートブラウジングがオンです",
+        "SIGN_IN_BROWSER_UNSUPPORTED": "Maglevのブラウザは使えません",
+        "SIGN_IN_MISSING": "アカウントが必要です",
+        "SIGN_IN_MISSING_FILE": "Cookieファイルにありません",
+        "SIGN_IN_FILE_UNREADABLE": "Cookieファイルをもう一度インポートしてください",
+        "SIGN_IN_UNAVAILABLE": "アカウントを使えませんでした",
         "SITE_NO_VIDEO": "ここにはメディアがありません",
         "SITE_SNAPCHAT_DOWN": "後でもう一度Snapchatをお試しください",
         "SITE_SNAPCHAT_STORY": "MaglevはこれをSnapchatから保存できません",
         "STREAM_LIVE": "これはライブ配信です",
         "SITE_UPCOMING": "この動画はまだ始まっていません",
         "NETWORK": "オフラインです",
+        "VIDEO_SITES_OUTDATED": "動画の対応に更新が必要です",
         "SITE_RESTORE_PENDING": "Maglevを再起動してください",
         "SITE_READER_FAILED": "動画リーダーを開始できませんでした",
         "SITE_JS_ENGINE_FAILED": "このスマホではYouTubeを読み込めません",
@@ -4209,6 +5238,18 @@
     "waitingBody": "Maglevは{{name}}に、そのリンクを使います。",
     "useFor": "{{name}}にこのリンクを使う"
   },
+  "reminders": {
+    "problemTitle": "リマインダーの設定を確認してください",
+    "title": "ときどきリマインダーを受け取りますか？",
+    "choose": "ときどきのリマインダー",
+    "body": "ヒント、アップデート、Maglevを応援する方法をお送りします。お知らせは最大で14日に1回です。ダウンロードの通知はこれまでどおりです。",
+    "settingsBody": "ときどきのヒント、アップデート、Maglevを応援する方法。",
+    "stop": "「後で」を2回続けて選ぶと、リマインダーは完全に止まります。",
+    "locked": "オフ · ロック中。「後で」を2回選んだため、リマインダーは完全に止まりました。",
+    "blocked": "Androidがこのリマインダーをブロックしています。",
+    "unavailable": "リマインダーを確認できませんでした。もう一度お試しください。",
+    "failed": "選択を保存できませんでした。もう一度お試しください。"
+  },
   "results": {
     "categories": {
       "all": "すべて",
@@ -4499,13 +5540,74 @@
   "savedFolders": {
     "title": "保存したフォルダ",
     "subtitle": "1件のダウンロードのために選んだフォルダ",
+    "caption": "フォルダを外しても、一覧から消えるだけです。ファイルはそのまま残ります。",
+    "clearAll": "すべて消去",
+    "clearTitle": "保存したフォルダをすべて消去しますか？",
+    "clearBody": "Maglevはこれらのフォルダの記録を破棄します。ファイルはそのまま残ります。",
+    "keep": "残す",
     "undo": "元に戻す",
     "emptyTitle": "保存したフォルダはまだありません",
     "emptyBody": "ダウンロードを追加するとき「その他」からフォルダを選ぶと、最近使ったフォルダがここに残ります。"
   },
+  "savedFoldersMessages": {
+    "remove": "{{name}}を外す",
+    "removed": "「{{name}}」を一覧から外しました。",
+    "cleared_other": "保存したフォルダを{{count}}件消去しました。"
+  },
   "search": {
     "turnOnMore": "ほかの検索元をオンにする",
     "addSources": "検索元を追加"
+  },
+  "session": {
+    "check": {
+      "lead": "操作が必要です",
+      "title": "サイトが人間かどうかの確認を求めています",
+      "body": "ページを開いて確認を行ってください。その後、ダウンロードは自動で続きます。"
+    },
+    "signin": {
+      "lead": "ログインが必要",
+      "title": "ログインが必要です",
+      "body": "サイトでログインしてください。その後、ダウンロードは自動で続きます。"
+    },
+    "refused": {
+      "lead": "サイトが拒否しました",
+      "title": "サイトが拒否しました",
+      "body": "サイトがこのリンクを拒否しました。"
+    },
+    "pageInstead": {
+      "lead": "サイトが拒否しました",
+      "title": "サイトが拒否しました",
+      "body": "サイトがファイルの代わりにウェブページを送ってきました。"
+    },
+    "other": {
+      "lead": "操作が必要です",
+      "title": "サイトがファイルを送りませんでした",
+      "body": "ページを開いて、サイトの指示に従ってください。その後、ダウンロードは自動で続きます。"
+    },
+    "openPage": "ページを開く",
+    "signIn": "ログイン",
+    "over": "サイトはまだ拒否しています。新しいリンクを貼り付けるか、ページからファイルを探し直してください。",
+    "checkOnly": "サイトが人間かどうかの確認を求めています。ページからファイルを探し直すか、新しいリンクを貼り付けてください。",
+    "strip": {
+      "check": "このページで確認を行ってください。その後、ダウンロードは続きます。",
+      "signin": "このページでログインしてください。その後、ダウンロードは続きます。",
+      "page": "このページで、サイトの指示に従ってください。その後、ダウンロードは続きます。",
+      "refused": "このページで、サイトの指示に従ってください。その後、ダウンロードは続きます。"
+    },
+    "tryAgain": "ダウンロードをもう一度試す",
+    "stripOver": "サイトはまだ拒否しています。このページのファイルをタップするか、新しいリンクを貼り付けてください。",
+    "stopped": "ダウンロードが停止しました。開くと理由を確認できます。",
+    "back": "ダウンロードに戻る",
+    "beforeStart": "サイトが人間かどうかの確認を求めています。ページで確認してから、もう一度ファイルをタップしてください。",
+    "beforeAdd": "サイトが人間かどうかの確認を求めています。ページを開いて確認してから、そこでファイルをタップしてください。"
+  },
+  "sessionMessages": {
+    "stripWait": {
+      "minutes_other": "サイトはまだ応答できません。{{count}}分後にもう一度お試しください。",
+      "seconds_other": "サイトはまだ応答できません。{{count}}秒後にもう一度お試しください。"
+    },
+    "taken": "{{name}}のダウンロードを再開しました。",
+    "takenPaused": "リンクが再び使えるようになりました。{{name}}は引き続き一時停止中です。"
   },
   "settingsA": {
     "about": {
@@ -4526,6 +5628,44 @@
       "usageNoticeHint": "次にアシスタントのタブを開いたときに表示されます。",
       "experimentalHint": "試験運用中です。誤ることがあり、機能は変わる場合があります。",
       "provider": "プロバイダー"
+    },
+    "backup": {
+      "exportFolderFailed": "そのフォルダに書き込めませんでした。別のフォルダを選ぶか、もう一度お試しください。",
+      "exportDataFailed": "選んだデータを準備できませんでした。もう一度お試しください。",
+      "exportRecovery": "もう一度試して、選んだデータとフォルダを確認してください。",
+      "restoreRecovery": "一部のデータはすでに復元されている可能性があります。再試行する前に確認してください。",
+      "startAllFailed": "すべてのダウンロードを開始できませんでした",
+      "startAllRecovery": "一部はすでに開始されている場合があります。もう一度試す前に確認してください。",
+      "automaticBackups": "自動バックアップ",
+      "backupFolderAndContents": "バックアップフォルダと内容",
+      "hourlyBackups": "1時間ごとのバックアップ",
+      "lastSaved": "前回の保存 {{when}}",
+      "noAutomaticBackupYet": "自動バックアップはまだありません",
+      "safeguardHint": "Maglevは、最初に確認できたバックアップを、保険として元のフォルダに残します。以降のバックアップで置き換わるのは、1時間ごとの最新のコピーだけです。",
+      "safeguardSaved": "保険用のバックアップを{{when}}に保存しました。「バックアップから復元」で、{{file}}を選んでください。",
+      "safeguardSavedIn": "保険用のバックアップを{{when}}に保存しました。「バックアップから復元」で、{{folder}}の{{file}}を選んでください。",
+      "safeguardSavedOriginal": "保険用のバックアップを{{when}}に保存しました。「バックアップから復元」で、最初のバックアップを選んでください。",
+      "safeguardSavedOriginalIn": "保険用のバックアップを{{when}}に保存しました。「バックアップから復元」で、{{folder}}の最初のバックアップを選んでください。",
+      "hourlyBackupHint": "Androidは、オンラインになるまでバックアップを遅らせることがあります。暗号化されたこのコピーを開けるのは、今インストールしているこのMaglevだけです。アンインストールやアプリデータの消去の前に復元してください。別の端末に移すには、手動でエクスポートしてください。",
+      "selected": "選択中：{{contents}}",
+      "cancel": "キャンセル",
+      "retainedFileHint": "Maglevは古いファイルの削除を見送りました。バックアップフォルダに余分なファイルがないか確認してください。最後に正常に使えたコピーは残してください。自動バックアップは引き続き行えます。",
+      "renewFolderHint": "バックアップは完了していません。同じフォルダをもう一度選ぶと、アクセスが更新されます。次のバックアップが成功するまで、前のコピーは残してください。",
+      "historyRestoreFailed": "閲覧履歴を完全には復元できませんでした。一部のページはすでに追加されている場合があります。",
+      "historyRestored": "閲覧履歴：{{count}}件を追加しました。",
+      "historySkipped": "{{count}}件は、訪問日が無効か90日より前だったため飛ばしました。",
+      "statsRestoreFailed": "統計を完全には復元できませんでした。一部のデータはすでに復元されている場合があります。",
+      "partRestoreFailed": "{{part}}を完全には復元できませんでした。",
+      "restoreSummary": "{{part}}: {{results}}。",
+      "restoreDetail": "{{result}}。",
+      "restoreIncomplete": "復元が完了していません",
+      "waitingForSpace": "「すべて開始」で空き容量待ちになったダウンロード：{{count}}件。",
+      "downloadsNotStarted": "開始できなかったダウンロード：{{count}}件。",
+      "resumeIndividuallyHint": "復元されたダウンロードは転送で確認してください。必要なものは1つずつ再開してください。",
+      "downloadsMissing": "利用できなくなったダウンロード：{{count}}件。",
+      "queuesMissing": "利用できなくなったキュー：{{count}}件。",
+      "queuesNotStarted": "開始できなかったキュー：{{count}}件。",
+      "tryAgain": "再試行"
     },
     "browserBlockedPopupsSite": {
       "copyLinkHint": "このリンクをコピーします"
@@ -4576,6 +5716,7 @@
       "checkIntervalMinutes": "{{minutes}}分",
       "ruleSubtitle": "{{include}} · {{feeds}}",
       "anyTitle": "すべて",
+      "feedRemoved": "フィードを一覧から外しました",
       "rules": "ルール",
       "untitledRule": "名前のないルール",
       "off": "オフ",
@@ -4630,6 +5771,7 @@
       "fileNameLinesHint": "トレントのファイル一覧で長い名前を表示する行数です。",
       "speedTotals": "速度の合計",
       "speedTotalsHint": "転送の上に、合計速度とすべて一時停止を表示します。",
+      "swipeToPauseOrRemove": "スワイプで一時停止または一覧から外す",
       "swipeActionsHint": "転送で使えます。ファイルは残ります。",
       "vibration": "振動",
       "showFileTypeIconsInTransfers": "転送でファイル形式のアイコンを表示"
@@ -4773,6 +5915,7 @@
       "includeAdultCaption": "オフにすると、アダルト向けの結果は「アダルト」のチップだけに表示されます。",
       "warnUnsafe": "危険な検索元に警告",
       "warnUnsafeCaption": "偽物や有害なファイルで知られる検索元の結果に印を付けます。",
+      "clearSiteChecks": "ロボット確認の通過を消去",
       "behavior": "検索の動作",
       "waitForSlowSources": "遅い検索元を待つ",
       "resultsPerSource": "検索元ごとの結果数",
@@ -4835,6 +5978,20 @@
       "collapse": "たたむ",
       "expand": "展開"
     },
+    "openSubtitles": {
+      "clearKey": "APIキーを消去",
+      "signedInWithLevel": "{{username}}としてログイン中 · {{level}}",
+      "keyPlaceholder": "キーを貼り付け",
+      "username": "ユーザー名",
+      "usernamePlaceholder": "OpenSubtitlesのユーザー名",
+      "password": "パスワード",
+      "passwordPlaceholder": "24時間有効なトークンを取得するときに一度だけ使います",
+      "signedInAs": "{{username}}としてログイン中",
+      "tokenRenewsAt": "トークンの更新：{{time}}",
+      "downloadsLeft": "ダウンロード残り{{left}}/{{limit}}件",
+      "downloadsPerDay": "1日{{limit}}件まで",
+      "resetsAt": "{{time}}にリセット"
+    },
     "power": {
       "batteryCutoffValue": "{{percent}}%",
       "batteryCutoffError": "0から100までの整数を入力してください。",
@@ -4883,6 +6040,15 @@
       "sourcesSection": "提供元",
       "addLanguage": "{{language}}を追加"
     },
+    "updates": {
+      "whenFound": "アップデートが見つかったとき",
+      "listCaption": "広告ブロックのリスト、検索元、トラッカーです。",
+      "progress": "{{action}} {{percent}}%",
+      "title": "アップデート",
+      "appSection": "アプリ",
+      "appVersion": "アプリのバージョン",
+      "listsSection": "リスト"
+    },
     "rule": {
       "allDayExplanation": "開始と終了が同じなので、終日実行されます。",
       "overnightExplanation": "{{start}}から翌朝{{end}}まで夜通し実行されます。曜日は開始する日を指します。",
@@ -4915,6 +6081,8 @@
       "limitSpeed": "速度を制限",
       "limitRequired": "ダウンロードかアップロードの上限を選んでください。",
       "dayRequired": "少なくとも1つ曜日を選んでください。",
+      "delete": "ルールを削除",
+      "deleteTitle": "ルールを削除しますか？",
       "newTitle": "新しいルール",
       "editTitle": "ルールを編集",
       "startTime": "開始時刻",
@@ -4939,6 +6107,7 @@
       "addressCaption": "このアドレスがネットワークでブロックされている場合は、ミラーを使ってください。",
       "resetAddress": "リセット",
       "resetAddressAccessibility": "アドレスをデフォルトに戻す",
+      "removeIndexer": "インデクサーを削除",
       "mediaKinds": "使う対象",
       "priority": "優先度",
       "moveUp": "上へ移動",
@@ -5033,6 +6202,37 @@
       "title": "Maglevは気に入りましたか？スターを付けてください",
       "caption": "GitHubで一瞬で済み、ほかの人がアプリを見つけやすくなります。",
       "accessibilityLabel": "Maglevは気に入りましたか？GitHubでスターを付けてください"
+    },
+    "videoUpdates": {
+      "intro": "サイトは頻繁に変わるため、MaglevはGitHubから最新の動画リーダーを取得します。",
+      "title": "動画のサポート",
+      "autoUpdate": "自動で更新",
+      "autoUpdateAccessibility": "自動で更新",
+      "mobileData": "モバイルデータで更新",
+      "reader": "動画リーダー",
+      "checkReaderAccessibility": "今すぐ確認：動画リーダー",
+      "daily": "1日1回。",
+      "dailyOnWifi": "Wi-Fi接続時に1日1回。"
+    },
+    "passwords": {
+      "clearIncomplete": "パスワードは削除されましたが、消去が完了していません。保存済みのパスワードを確認して、もう一度お試しください。",
+      "clearNewerRemain": "パスワードは消去されましたが、新しいパスワードや例外が残っている可能性があります。先に確認してください。もう一度消去すると、保存済みのパスワードと例外がすべて削除されます。",
+      "previousClearUnconfirmed": "前回の消去は確認されていません。パスワードが削除された可能性があります。先に確認してください。もう一度消去すると、保存済みのパスワードと例外がすべて削除されます。",
+      "removeUnconfirmed": "パスワードは削除されましたが、変更はまだ確認されていません。もう一度お試しください。"
+    },
+    "assistant": {
+      "openRouterNote": "キーは1つで、多くのモデルが使えます。OpenRouterにログインするか、キーを貼り付けてください。",
+      "openAiNote": "OpenAIプラットフォームで発行したOpenAI APIキーです。",
+      "anthropicNote": "OpenAI互換のレイヤー経由でClaudeを使います。Anthropicはこのレイヤーをテスト用のツールと位置付けており、本番用APIではありません。",
+      "groqNote": "高速なホスト型モデルです。無料枠には1日のトークン上限があります。",
+      "geminiNote": "Google AI Studioのキーを、OpenAI互換のエンドポイント経由で使います。",
+      "customNote": "Ollamaまたは任意のOpenAI互換サーバーです。プライベートなアドレスではhttpを使う場合があります。",
+      "httpsRequired": "このアドレスはhttps://で始まる必要があります",
+      "localAddressError": "192.168.1.20のようなコンピューターのアドレスを入力してください。.localの名前は使えません。",
+      "autoFreeModel": "自動（無料モデルのいずれか）",
+      "anthropicLabel": "Anthropic（互換）",
+      "geminiLabel": "Gemini（OpenAI互換）",
+      "customLabel": "カスタム（ネットワーク内のOllama）"
     },
     "states": {
       "on": "オン",
@@ -5373,6 +6573,141 @@
       "stats-open": "統計 | stats"
     }
   },
+  "signIn": {
+    "needsTitle": "この動画にはアカウントが必要です",
+    "needsTitleShort": "アカウントが必要です",
+    "mayNeedAccountBody": "この投稿にはログインが必要かもしれません。または削除されている可能性があります。",
+    "signIn": "ログイン",
+    "signInToCaption": "Maglevのブラウザを開きます。終わったら、ここに戻ってください。",
+    "tryWithAccount": "自分のアカウントで再試行",
+    "anotherAccount": "別のアカウントでログイン",
+    "otherWays": "Cookieファイルを使う",
+    "otherWaysCaption": "ここでログインできないサイト向け",
+    "optionsRow": "自分のアカウント",
+    "optionsDontUse": "使わない",
+    "optionsUse": "自分のアカウントを使う",
+    "optionsExpired": "アカウントの選択は期限切れです",
+    "optionsExpiredBody": "このページはアカウントを使って読み込まれました。そこからダウンロードするには、もう一度使ってください。",
+    "tabBar": "ログインできましたか？動画に戻る",
+    "tabNotPrivate": "このタブはプライベートではないため、ログインしたままになります。プライベートタブはプライベートのままです。",
+    "privateSignInTitle": "プライベートブラウジングがオンです",
+    "privateSignInBody": "このスマホでは、ログインはブラウザを離れるまでしか有効になりません。",
+    "openSettings": "設定を開く",
+    "close": "閉じる",
+    "tryAgain": "再試行",
+    "openCookiesFile": "Cookieファイルを開く",
+    "queueTryWithAccount": "これらを自分のアカウントで再試行",
+    "queueListStopped": "リストが停止しました",
+    "queueRetryFailed": "もう一度実行できませんでした。",
+    "queueStopAccount": "自分のアカウントの使用を止める",
+    "listStoppedReasons": {
+      "SITE_RATE_LIMITED": "YouTubeがアカウントを最大1時間制限しています。",
+      "SIGN_IN_PRIVATE": "プライベートブラウジングがオンです。",
+      "SIGN_IN_FILE_UNREADABLE": "Cookieファイルをもう一度インポートしてください。",
+      "SIGN_IN_BROWSER_UNSUPPORTED": "Maglevのブラウザは、このスマホではログイン情報を共有できません。"
+    },
+    "settingsRow": "自分のアカウントを使うサイト",
+    "settingsRowNone": "まだありません",
+    "pageIntro": "デフォルトでは、必要なときだけMaglevがログインします。プレイリストでこれを変更するには、サイトをタップしてください。ログイン用のコピーは、使ったあとに削除されます。",
+    "playlistFirst": "プレイリストは先にログイン",
+    "playlistFirstHint": "公開されているものも含め、プレイリストとその動画にはこのサイトのアカウントを使います。オフにすると、必要なときだけログインします。",
+    "status": {
+      "signedIn": "ログイン中",
+      "notSignedIn": "ログインしていません",
+      "signedInHere": "ここでログイン中",
+      "notSignedInYet": "まだログインしていません",
+      "file": "Cookieファイルを使用中",
+      "private": "使うにはプライベートブラウジングをオフにしてください"
+    },
+    "addSite": "サイトを追加",
+    "siteField": "サイト",
+    "add": "追加",
+    "siteBad": "Maglevでアカウントを使えないサイトです。youtube.comのようなアドレスを入力してください。",
+    "stopUsing": "自分のアカウントの使用を止める",
+    "cancel": "キャンセル",
+    "otherIntro": "サイトがMaglevのブラウザでのログインを許可しない場合は、パソコンで得たログイン情報を、Cookieファイルとして持ち込めます。",
+    "otherStep1": "パソコンで、ChromeかFirefoxからそのサイトにログインします。",
+    "otherStep2": "「cookies.txt」ファイルを保存できるブラウザのアドオンを使います。",
+    "otherStep3": "ファイルをスマホに送り、ここで「Cookieファイルをインポート」をタップします。",
+    "importRow": "Cookieファイルをインポート",
+    "importCaption": "Maglevはこのスマホで暗号化して保存し、バックアップには含めません。",
+    "fileRow": "Cookieファイル",
+    "fileUnreadable": "Cookieファイルをもう一度インポートしてください",
+    "importErrors": {
+      "COOKIES_FILE_UNREADABLE": "Maglevはそのファイルを開けませんでした。",
+      "COOKIES_FILE_TOO_BIG": "そのファイルは、Cookieファイルとしては大きすぎます。",
+      "COOKIES_FILE_JSON": "これはJSON形式のCookieファイルです。代わりに、cookies.txt（Netscape形式）としてエクスポートしてください。",
+      "COOKIES_FILE_NOT_NETSCAPE": "これはcookies.txtファイルではありません。Netscape形式でエクスポートしてください。",
+      "COOKIES_FILE_EMPTY": "そのファイルには、Maglevが使えるCookieがありません。期限が切れた可能性があります。",
+      "SAVE_FAILED": "今は保存できませんでした。もう一度お試しください。"
+    },
+    "replace": "差し替える",
+    "removeFile": "外す",
+    "removeFileError": "保存したCookieを削除できませんでした。もう一度お試しください。",
+    "ytRotation": "YouTubeの場合は、プライベートウィンドウからエクスポートしてください。同じタブでログインしてからyoutube.com/robots.txtを開き、エクスポートしてからウィンドウを閉じます。そうしないと、YouTubeがコピーのログインを解除します。",
+    "privateOffTitle": "プライベートブラウジングをオフにしますか？",
+    "privateOffBody": "Maglevのブラウザで、すべてのサイトからログアウトします。",
+    "privateOffYes": "オフにする",
+    "privateOffNo": "オンのままにする",
+    "titles": {
+      "SITE_NEEDS_LOGIN": "この動画にはアカウントが必要です",
+      "SITE_SIGN_IN_REFUSED": "このアカウントではこの動画を見られません",
+      "SITE_BLOCKED_WITH_SIGN_IN": "YouTubeがブロックしました",
+      "SITE_RATE_LIMITED": "今はダウンロードが多すぎます",
+      "SITE_MAY_NEED_LOGIN": "アカウントが必要かもしれません",
+      "SIGN_IN_PRIVATE": "プライベートブラウジングがオンです",
+      "SIGN_IN_BROWSER_UNSUPPORTED": "Maglevのブラウザは使えません",
+      "SIGN_IN_MISSING": "この動画にはアカウントが必要です",
+      "SIGN_IN_FILE_UNREADABLE": "Cookieファイルをもう一度インポートしてください",
+      "SIGN_IN_UNAVAILABLE": "アカウントを使えませんでした"
+    },
+    "openInBrowser": "ブラウザ",
+    "notInCookiesFile": "Cookieファイルにありません"
+  },
+  "signInMessages": {
+    "needsBody": "{{site}}は、ログインした人にだけこの動画を表示します。",
+    "signInTo": "{{site}}にログイン",
+    "signedInTo": "{{site}}にログイン中",
+    "queueListStoppedLine": "リストが停止しました。{{reason}}",
+    "queueNeedAccount": "{{n}}件はアカウントが必要です",
+    "listStoppedRateLimited": {
+      "site": "{{site}}が、今だけアカウントまたは接続を制限しています。",
+      "withoutSite": "YouTubeがアカウントを最大1時間制限しています。"
+    },
+    "listStoppedNotSignedIn": "Maglevは{{site}}にログインしていません。",
+    "settingsRowMore": "{{site}}ほか{{n}}件",
+    "fileCovers": "{{list}}に対応しています。{{date}}にインポートしました。",
+    "imported_other": "{{count}}サイトのCookieをインポートしました。"
+  },
+  "siteSheet": {
+    "title": "サイトの設定",
+    "secure": "安全な接続",
+    "notSecure": "安全ではありません",
+    "adsSection": "広告とトラッカー",
+    "adsToggle": "このサイトでのブロック",
+    "adsOff": "オフです。このサイトでは広告とトラッカーが読み込まれます。",
+    "cookiesSection": "Cookie",
+    "popupsSection": "ポップアップとリダイレクト",
+    "ask": "毎回確認",
+    "allow": "許可",
+    "block": "ブロック",
+    "askHint": "ポップアップを開く前に、確認のカードが表示されます。",
+    "allowHint": "このサイトのポップアップは新しいタブで開きます。",
+    "blockHint": "このサイトのポップアップは開きません。",
+    "redirectToggle": "自動のリダイレクトをブロック",
+    "redirectHint": "このサイトが自動的に別のサイトへ移動させるのを止めます。",
+    "redirectBlocked": "リダイレクトをブロックしました",
+    "redirectChoices": "ブロックしたリダイレクト",
+    "redirectUnavailable": "もう一度開くことはできません",
+    "redirectOpenOnce": "1回だけ開く",
+    "redirectApp": "別のアプリ",
+    "clear": "このサイトのデータを消去",
+    "padlockLabel": "サイトの設定"
+  },
+  "siteSheetMessages": {
+    "blockedOnPage": "このページで{{n}}件をブロック",
+    "redirectFrom": "{{host}}から"
+  },
   "snapchat": {
     "downTitle": "後でもう一度Snapchatをお試しください",
     "down": "Snapchatは今使えません。Maglevは動画リーダーを自動で更新します。後でもう一度お試しください。",
@@ -5448,6 +6783,7 @@
   },
   "sourceCheck": {
     "cleared": "このセッションのロボット確認の通過を破棄しました。",
+    "remaining": "このセッションのロボット確認の通過を破棄しました。一部のサイトのCookieが残っている場合があります。",
     "tap": "? をタップすると、サイトを一度開きます",
     "asking": "検索元に問い合わせています…",
     "noAnswer": "確認は通過しましたが、応答がありませんでした。? をタップしてもう一度お試しください。"
@@ -5460,6 +6796,7 @@
   "sourceEditErrors": {
     "save": "リストを保存できませんでした。空き容量を確認して、もう一度お試しください。",
     "read": "リストを読み込めませんでした。もう一度開いてみてください。",
+    "remove": "リストを削除できませんでした。もう一度お試しください。",
     "test": "このページをテストできませんでした。アドレスを確認して、もう一度お試しください。",
     "picker": "ファイル選択画面を開けませんでした。もう一度お試しください。",
     "web": "保存したウェブ検索元を読み込めませんでした。Maglevは今のところ、これらをスキップします。"
@@ -5700,6 +7037,32 @@
       "shareCard": "今年のカードを共有",
       "keepsLabel": "統計が保存する内容"
     },
+    "privacy": {
+      "title": "統計が保存する内容",
+      "rows": {
+        "title": "完了したダウンロードごとに1行",
+        "keep": "1年",
+        "what": "サイズ、時間、Wi-Fiとモバイルのデータ量、再試行回数、種類、ファイル名、取得元、サイト名（ホストのみ）、形式、長さ。"
+      },
+      "days": {
+        "title": "日ごとの合計",
+        "keep": "破棄するまで",
+        "what": "データ量、完了数、失敗数、使った時間、ブロックした広告とトラッカー（合計のみ）。"
+      },
+      "months": {
+        "title": "月ごとの合計",
+        "keep": "破棄するまで",
+        "what": "1年より古い行は、ここにまとめられます。"
+      },
+      "names": "ファイル名はこのスマホにだけ残ります。共有するチケットには含まれません。",
+      "never": "保存しない内容：ページのアドレス、ページのタイトル、検索ワード。",
+      "backup": "統計は、チェックを入れると、新しいデータも含めてバックアップに入ります。",
+      "forget": "履歴を破棄",
+      "close": "閉じる",
+      "keep": "統計を保存",
+      "keepOn": "新しいダウンロードは、このスマホで数えられます。",
+      "keepOff": "オフ：新しいものは数えません。保存済みの内容は、破棄するまで残ります。"
+    },
     "off": {
       "title": "統計はオフです",
       "body": "Maglevは現在、統計を記録していません。",
@@ -5800,10 +7163,18 @@
     "listTitle": "完了したダウンロード（大きい順）",
     "emptyTitle": "完了したダウンロードはありません",
     "emptyBody": "完了したダウンロードが、大きい順にここに表示されます。",
+    "removeAction": "一覧から外してファイルを削除",
+    "confirmTitle": "スマホからファイルを削除しますか？",
     "yourFolder": "自分のフォルダ",
     "yourFolders": "自分のフォルダ",
+    "removeFailed": "すべては削除できませんでした。もう一度お試しください。",
     "selectNone": "選択を解除",
     "selectAll": "すべて選択"
+  },
+  "storageMessages": {
+    "removeSelected": "削除内容を確認（{{n}}）",
+    "confirmBody_other": "{{count}}件の項目を一覧から外し、スマホから最大{{size}}を削除します。元に戻せません。",
+    "removed_other": "{{count}}件の項目を外しました。"
   },
   "streamSheet": {
     "title": "動画ストリーム",
@@ -5847,6 +7218,52 @@
       "matchesBy": "字幕の探し方",
       "spokenLanguages": "言語",
       "website": "ウェブサイト"
+    },
+    "account": {
+      "title": "OpenSubtitlesのアカウント",
+      "subtitle": "ログインすると、1日の上限が増えます"
+    },
+    "opensubtitles": {
+      "addTitle": "OpenSubtitlesを追加",
+      "addSubtitle": "無料のAPIキーが必要です",
+      "enableTitle": "OpenSubtitlesを使う",
+      "enableSubtitle": "ファイルのフィンガープリントとタイトルで検索します",
+      "enableNeedKey": "先に下でAPIキーを追加してください",
+      "keySection": "APIキー",
+      "keyHelp": "opensubtitles.comのAPI Consumersで無料のキーを作成します。安全なストレージに保管されます。",
+      "testAndSave": "テストしてキーを保存",
+      "recheck": "再確認",
+      "removeKey": "キーを削除",
+      "testing": "テスト中",
+      "accountSection": "アカウント",
+      "modeKeyOnly": "キーのみ · 1日5件",
+      "modeAccount": "無料アカウント · 1日20件",
+      "anonNote": "ログインしない場合、1日5件までダウンロードできます。",
+      "passwordNote": "パスワードは一度だけ、24時間有効なトークンと交換されます。パスワードは保存されません。",
+      "signIn": "ログイン",
+      "signingIn": "ログインしています",
+      "signOut": "ログアウト",
+      "quotaSection": "今日の利用枠",
+      "useForAutoTitle": "自動の字幕に使う",
+      "useForAutoSubtitle": "1日の上限まで、完全に一致する字幕をダウンロードします。",
+      "privacyCaption": "検索すると、ファイル名と完了した動画の64 KBのフィンガープリントがOpenSubtitlesに送られます。入力した名前だけで検索した場合は、フィンガープリントは送られません。",
+      "banners": {
+        "rejectedTitle": "OpenSubtitlesがこのキーを受け付けませんでした",
+        "rejectedBody": "もう一度貼り付けるか、opensubtitles.comで新しいコンシューマーキーを作成してください。",
+        "badCredentialsTitle": "ログインできませんでした",
+        "badCredentialsBody": "OpenSubtitlesのユーザー名とパスワードを確認して、もう一度お試しください。",
+        "exhaustedTitle": "今日のOpenSubtitlesのダウンロード上限に達しました",
+        "offlineTitle": "OpenSubtitlesに接続できませんでした",
+        "offlineBody": "接続を確認してから、もう一度テストしてください。",
+        "tokenExpiredTitle": "OpenSubtitlesのログインの期限が切れました",
+        "tokenExpiredBody": "1日20件のダウンロードを使うには、もう一度ログインしてください。",
+        "saveFailedTitle": "このスマホにキーを保存できませんでした",
+        "saveFailedBody": "もう一度お試しください。"
+      },
+      "sheet": {
+        "rejectedTitle": "OpenSubtitlesがこのキーを受け付けませんでした",
+        "openSettings": "設定を開く"
+      }
     }
   },
   "subtitleSettingsMessages": {
@@ -5879,6 +7296,7 @@
       "prefer": "優先",
       "avoid": "避ける"
     },
+    "privacyLine": "字幕を探すと、動画のファイル名と、正確なファイルを特定する短いコードが、使用する提供元に送信されます。提供元は、何を見ているかを知ることができます。「字幕を探す」をタップするまで何も送信されません。",
     "turnedOffByMaglev": "Maglevがオフにしました",
     "findSubtitles": "字幕を探す…",
     "fileNotStarted": "このファイルの開始後に利用できます",
@@ -5903,7 +7321,6 @@
     "hearingImpaired": "聴覚障がい者向け",
     "noOtherRows": "この言語で試せるほかの字幕はありません。",
     "safUnavailable": "ファイル選択で選んだフォルダでは、まだ利用できません",
-    "continue": "続ける",
     "searchingSources_other": "検索中… {{count}}件中{{asked}}件",
     "subtitleCount_other": "字幕{{count}}件",
     "noAnswerTail": " · {{n}}件は応答なし",
@@ -5953,6 +7370,7 @@
     "pickAnother": "別のものを選ぶ",
     "wrongApp": "そのファイルは別のアプリのものです。代わりに2つ目のコピーを保存しますか？",
     "useAnotherSource": "別の提供元を使う",
+    "autoSubtitle": "選んだ言語で、Maglevを開いている間",
     "gettingSubtitles": "字幕を取得中",
     "subtitlesSaved": "字幕を保存しました",
     "subtitlesPick": "字幕：1つ選んでください",
@@ -6700,6 +8118,7 @@
         "notDownloaded": "ダウンロードしません。",
         "savedLeaves": "ダウンロードしません。{{saved}}を節約でき、空き容量は{{free}}残ります。",
         "saved": "ダウンロードしません。{{saved}}を節約できます。",
+        "removeFile": "ファイルを削除",
         "priorityNote": "変更はすぐに反映されます。いつでも変更できます。"
       },
       "speedLimit": {
@@ -6716,14 +8135,20 @@
       "trackers": {
         "invalid": "トラッカーのアドレスではありません：{{address}}",
         "empty": "トラッカーのアドレスを1つ以上貼り付けてください。",
+        "removed": "トラッカーを外しました。",
         "addTitle": "トラッカーを追加",
         "addSubtitle": "1行に1つずつアドレスを入力してください。http://、https://、udp://のいずれかで始めます。",
         "addressesLabel": "トラッカーのアドレス（1行に1つ）",
         "add": "追加",
         "addCount": "{{count}}件を追加",
+        "removeTitle": "このトラッカーを外しますか？",
+        "last": "これが最後のトラッカーです。トラッカーがなくてもピアは見つかりますが、時間がかかることがあります。",
+        "removeBody": "Maglevはこのトラッカーにピアを尋ねなくなります。ほかのトラッカーは引き続き使われます。",
+        "remove": "外す",
         "cancel": "キャンセル"
       },
       "downloadMore": {
+        "delete": "削除",
         "changeLink": "リンクを変更…",
         "speedLimit": "速度制限",
         "speedLimitA11y": "速度制限、{{limit}}。速度制限の設定を開きます。"
@@ -6755,6 +8180,7 @@
       "storageGone": "SDカードがありません。",
       "noPeers": "まだ共有している人がいません",
       "keepTrying": "引き続き試す",
+      "remove": "外す",
       "needsChoice": "選択が必要",
       "filesChanged": "ファイルが変わりました"
     },
@@ -6769,6 +8195,7 @@
     "trackers": {
       "invalid": "トラッカーのアドレスではありません：{{address}}",
       "empty": "トラッカーのアドレスを1つ以上貼り付けてください。",
+      "removed": "トラッカーを外しました。",
       "added_other": "トラッカーを{{count}}件追加しました。{{skipped}}",
       "skipped_other": " すでに一覧にある{{count}}件をスキップしました。"
     },
@@ -6781,6 +8208,7 @@
       "title": "並べ替え順",
       "ascending": "昇順",
       "descending": "降順",
+      "clearFinished": "完了したものを一覧から外す",
       "done": "完了{{count}}件"
     },
     "empty": {
@@ -6808,6 +8236,7 @@
       "title": "トレントの操作",
       "shareMagnet": "マグネットリンクを共有",
       "copyMagnet": "マグネットをコピー",
+      "delete": "削除",
       "speedLimit": "速度制限",
       "noLimit": "制限なし",
       "stopWhenDone": "完了したら停止",
@@ -6867,7 +8296,8 @@
       "timing": "所要時間",
       "fromTo": "追加から完了まで",
       "waiting": "キュー待ち、一時停止、待機中",
-      "unknownClient": "不明なクライアント"
+      "unknownClient": "不明なクライアント",
+      "removeTracker": "トラッカー{{url}}を外す"
     },
     "downloadPage": {
       "title": "ダウンロード",
@@ -6895,10 +8325,13 @@
       "filesFirst": "これらを先にダウンロード",
       "filesNormal": "これらを通常どおりダウンロード",
       "filesSkip": "これらはダウンロードしない",
+      "filesRemove": "これらのファイルをスマホから削除",
+      "filesRemoveShort": "削除",
       "title": "トレント",
       "torrentNotFound": "トレントが見つかりません。",
       "addTrackersFailed": "トラッカーを追加できませんでした。",
       "addTrackersRetry": "トラッカーを追加できませんでした。もう一度お試しください。",
+      "removeTrackerFailed": "トラッカーを外せませんでした。",
       "pause": "一時停止",
       "retry": "再試行",
       "resume": "再開",
@@ -6961,17 +8394,24 @@
       "stream": "ストリーミング再生",
       "deletedOutside": "このファイルはMaglevの外で削除されました。このページのバナーに対処方法があります。",
       "available": "ファイルのダウンロードが終わると使えます。",
+      "remove": "ファイルを削除",
       "percent": "{{value}}%"
+    },
+    "transferControls": {
+      "remove": "外す"
     },
     "actions": {
       "open": "開く",
+      "install": "インストール",
       "select": "選択",
       "deselect": "選択を解除",
       "details": "詳細",
       "choose": "選択",
+      "remove": "外す",
       "pause": "一時停止",
       "resume": "再開",
       "share": "共有",
+      "delete": "削除",
       "retry": "再試行",
       "back": "戻る",
       "pickAgain": "フォルダを選び直す",
@@ -7039,6 +8479,24 @@
       "selectionChanged": "一部のファイルは、もう共有できる状態ではありません。選択を確認して、もう一度お試しください。",
       "selectionUnreadable": "Maglevは一部のファイルを読み込めません。フォルダを確認して、もう一度お試しください。",
       "noApp": "これらのファイルを受け取れるアプリがありません。"
+    },
+    "fileErrors": {
+      "folderAlreadyPicked": "このトレントには、すでにフォルダがあります。",
+      "wrongFolder": "それらのファイルは、そのフォルダにありません。",
+      "unwritableFolder": "Maglevはそのフォルダに書き込めません。別のフォルダを選択してください。",
+      "waiting": "移動または確認が終わるまでお待ちください。",
+      "torrentGone": "このトレントはありません。",
+      "failed": "操作できませんでした。もう一度お試しください。",
+      "pickerFailed": "フォルダの選択画面を開けませんでした。もう一度お試しください。",
+      "notOnPhone": "削除するものがありません。それらのファイルはスマホにありません。",
+      "selectionChanged": "ファイルが変更されました。選び直してください。",
+      "deleteFailed": "ファイルを削除できませんでした。フォルダがまだあるか確認してください。",
+      "removeFailed": "それらのファイルを削除できませんでした。",
+      "freed": "{{size}}の空き容量を確保しました。",
+      "moveNoSpace": "その場所には十分な空き容量がありません。空き容量を増やすか、別のフォルダを選択してください。",
+      "moveTorrentGone": "このトレントは、もう一覧にありません。",
+      "moveBusy": "今はこのトレントを移動できません。少し待ってから、もう一度お試しください。",
+      "moveFailed": "ファイルを移動できませんでした。もう一度お試しください。"
     },
     "amount": {
       "of": "{{part}} / {{total}}",
@@ -7119,6 +8577,8 @@
     "resumeAllBody": "一時停止中のダウンロードをすべて再開します。",
     "select": "選択…",
     "selectBody": "一時停止、再開、または一覧から外すダウンロードを複数選びます。",
+    "clearFinished": "完了したものを一覧から外す…",
+    "clearFinishedBody": "完了したダウンロードを一覧から外します。",
     "clearFinishedNone": "完了したダウンロードはまだありません。",
     "openFolder": "保存先フォルダを開く",
     "openFolderBody": "ファイルアプリでダウンロードを表示します。",
@@ -7164,6 +8624,134 @@
       "overDay": "1日以上"
     }
   },
+  "update": {
+    "versionBadge": "アップデートあり",
+    "check": {
+      "title": "アップデートを確認",
+      "checking": "確認中…",
+      "upToDate": "最新版を使用しています",
+      "failed": "確認できませんでした。もう一度お試しください。",
+      "unverified": "アップデートの情報を検証できませんでした",
+      "noKey": "このビルドではアップデートを確認できません"
+    },
+    "unsigned": {
+      "title": "別の方法でアップデートを確認",
+      "subtitle": "通常の確認が失敗したときだけ使ってください。Maglevは先に確認を求めます。"
+    },
+    "updatesRow": {
+      "title": "アップデート",
+      "autoCheck": "自動で確認",
+      "autoCheckHint": "1日1回、MaglevがGitHubに最新版を問い合わせます。"
+    },
+    "modes": {
+      "ask": {
+        "title": "知らせる",
+        "description": "新しいバージョンが出たら通知します。"
+      },
+      "download": {
+        "title": "Wi-Fiでダウンロードしてから確認",
+        "description": "ファイルはWi-Fi接続時にダウンロードされます。インストールする時期は自分で選べます。"
+      },
+      "auto": {
+        "title": "自動でインストール",
+        "description": "Wi-Fi接続時にダウンロードし、転送していないときにインストールします。"
+      }
+    },
+    "card": {
+      "whatsNew": "新機能",
+      "noNotes": "リリースノートはありません。",
+      "download": "ダウンロード",
+      "unsigned": "アップデートの署名なしで見つかりました。インストールの前に、Maglevがファイルを引き続き確認します。インストールは自分で確定してください。",
+      "later": "後で",
+      "openNetwork": "ネットワークの設定を開く",
+      "skip": "このバージョンをスキップ",
+      "checkAgain": "もう一度確認",
+      "stillNewest": "これが最新のバージョンです。",
+      "checkAgainFailed": "確認できませんでした。しばらくしてからお試しください。",
+      "install": "インストール",
+      "retry": "再試行",
+      "allowInstalls": "インストールを許可",
+      "downloading": "ダウンロード中",
+      "waitingForWifi": "Wi-Fi待ち",
+      "waitingForWifiRule": "Wi-Fi待ち。「設定」→「ネットワーク」で「Wi-Fiのみ」がオンです。",
+      "installing": "インストール中",
+      "confirm": "Androidに表示される画面で確定してください。"
+    },
+    "blockedBy": {
+      "wifi": "「Wi-Fiのみ」がオンのため、Wi-Fiに接続されるまで待ちます。Wi-Fiに接続するか、「設定」→「ネットワーク」で変更してください。",
+      "vpn": "「VPN経由のみダウンロード」がオンのため、VPNが接続されるまで待ちます。VPNをオンにするか、「設定」→「ネットワーク」で変更してください。"
+    },
+    "refusals": {
+      "missing file": "ダウンロードしたファイルが壊れています。",
+      "size mismatch": "ダウンロードしたファイルが壊れています。",
+      "sha256 mismatch": "ダウンロードしたファイルが壊れています。",
+      "unreadable package": "ダウンロードしたファイルが壊れています。",
+      "installed app unreadable": "Maglevはインストール済みのアプリを読み込めませんでした。",
+      "installed signer unreadable": "Maglevはインストール済みのアプリを読み込めませんでした。",
+      "not a release copy": "このMaglevは自分で更新できません。GitHubからリリース版をインストールしてください。",
+      "wrong package": "Maglevのアップデートではありません。",
+      "different signer": "Maglevの署名ではありません。",
+      "signer unreadable": "Maglevの署名ではありません。",
+      "versionCode not the manifest's": "案内されたリリースと一致しません。",
+      "versionCode not the tag's": "案内されたリリースと一致しません。",
+      "pulled": "このリリースは取り下げられました。",
+      "not newer": "このバージョンより新しくありません。",
+      "needs a newer Android": "新しいバージョンのAndroidが必要です。",
+      "no code for this phone's ABI": "このスマホ向けにはビルドされていません。",
+      "too large": "サイズが大きすぎます。",
+      "unexpected address": "想定外のアドレスから届きました。"
+    },
+    "notices": {
+      "invalid": "このアップデートはMaglevの確認を通らなかったため、インストールしませんでした。",
+      "needsPermission": "アップデートをインストールするには、Maglevがアプリをインストールすることを許可してください。",
+      "restartWarning": "インストールのためMaglevを閉じます。通知をタップすると、もう一度開きます。",
+      "downloadFailed": "アップデートをダウンロードできませんでした。もう一度お試しください。",
+      "blocked": "今はダウンロードできません。接続を確認して、もう一度お試しください。",
+      "storageFull": "アップデートに必要な空き容量がありません。",
+      "installFailed": "Androidがアップデートをインストールできませんでした。もう一度お試しください。",
+      "cantInstallHere": "このアップデートは、このスマホではインストールできません。",
+      "notOffered": "このアップデートは、もう提供されていません。もう一度確認しています。",
+      "androidBlocked": "Androidがアップデートをブロックしました。タップして、もう一度お試しください。",
+      "checkFirst": "アップデートをもう一度確認できませんでした。しばらくしてからお試しください。",
+      "installDidntFinish": "インストールが完了しませんでした。「インストール」をタップして、もう一度お試しください。"
+    },
+    "hints": {
+      "firstUpdate": "最初のアップデートは、Androidが確認を求めます。その後は、アップデートを自動でインストールできます。"
+    },
+    "foreign": {
+      "body": "このMaglevは別の人がビルドしたもので、自分で更新できません。GitHubからバージョンを一度インストールすると、その後は更新できます。",
+      "button": "GitHubを開く",
+      "devBuild": "これはデバッグ用のビルドのため、自分では更新されません。"
+    },
+    "report": {
+      "title": "不具合を報告",
+      "subtitle": "GitHubを開きます"
+    }
+  },
+  "updateMessages": {
+    "check": {
+      "busy": {
+        "withTime": "GitHubが混雑しています。{{time}}以降にもう一度お試しください。",
+        "later": "GitHubが混雑しています。後でもう一度お試しください。"
+      }
+    },
+    "newerAndroid": "Maglev {{version}}にはAndroid {{needs}}が必要です。このスマホは{{stays}}のままになります（Android {{here}}向けの最後のバージョンです）。",
+    "available": "Maglev {{version}}が利用できます",
+    "managedBy": {
+      "accrescent": "アップデートはAccrescentから提供されます。",
+      "store": "アップデートは、Maglevをインストールしたアプリストアから提供されます。",
+      "fdroid": "アップデートはF-Droidから提供されます。",
+      "obtainium": "アップデートはObtainiumから提供されます。",
+      "play": "アップデートはGoogle Playから提供されます。"
+    },
+    "card": {
+      "title": "Maglev {{version}}",
+      "ready": "Maglev {{version}}の準備ができました"
+    },
+    "notices": {
+      "checkFirstAt": "アップデートを再確認できませんでした。{{time}}以降にもう一度お試しください。"
+    }
+  },
   "videoReadErrorMessages": {
     "videoReadErrorTitle": {
       "network": "オフラインです",
@@ -7196,9 +8784,12 @@
   "videoSiteUi": {
     "errors": {
       "SITE_NOT_SUPPORTED": "ここにはMaglevで保存できるメディアがありません。Maglevのブラウザで開いて確認してください。",
+      "SITE_NEEDS_LOGIN": "このサイトは、ログインした人にだけこの動画を表示します。",
       "SITE_FAILED": "この動画を読み込めませんでした。もう一度お試しください。",
       "SITE_NO_VIDEO": "Maglevがここで保存できるメディアはありません。Maglevのブラウザで開いて確認してください。",
       "SITE_NO_FORMAT": "このサイトは、Maglevがまだ保存できない形式で提供しています。Maglevのブラウザで開き、別の配信を探してください。",
+      "VIDEO_SITES_UNAVAILABLE": "このビルドでは動画サイトは利用できません。",
+      "VIDEO_SITES_OUTDATED": "動画リーダーは、アプリに同梱されていたバージョンのままで、サイト側がそれを拒否しています。MaglevはWi-Fi接続時に新しいバージョンを自動で入手します。すぐに入手するには「今すぐ更新」をタップしてください。",
       "SITE_STREAM_ONLY": "このサイトは動画を小分けにして送ります。Maglevのブラウザで開いて再生し、「見つかったファイル」にある動画をタップしてください。",
       "SITE_PROTECTED": "このサイトは動画をロックしているため、Maglevは保存できません。",
       "SITE_UNAVAILABLE": "非公開、削除済み、または現在の地域でブロックされている可能性があります。",
@@ -7207,12 +8798,37 @@
       "PLAYLIST_EMPTY": "空か、中のすべての動画が非公開または削除済みです。",
       "READ_TIMEOUT": "サイトが時間内に応答しませんでした。もう一度お試しください。",
       "LAN_ADDRESS": "Maglevは、自分のネットワーク内のアドレスからはメディアを読み込みません。",
+      "SITE_SIGN_IN_REFUSED": "このアカウントでは、この動画を見られません。会員限定または非公開の可能性があります。",
+      "SITE_BLOCKED_WITH_SIGN_IN": "YouTubeは、アカウントでログインしていてもこの動画をブロックしました。もう一度ログインしても解決しません。しばらくしてからお試しください。",
+      "SITE_RATE_LIMITED": "YouTubeが、アカウントまたは接続を最大1時間制限しています。しばらくしてからお試しください。",
+      "SIGN_IN_PRIVATE": "アカウントを使うには、プライベートブラウジングをオフにしてください。このスマホでは、オフにするとMaglevのブラウザ内のすべてのサイトからもログアウトされます。",
+      "SIGN_IN_BROWSER_UNSUPPORTED": "Maglevのブラウザは、このスマホではログイン情報を共有できません。",
+      "SIGN_IN_MISSING": "このサイトは、ログインした人にだけこの動画を表示します。",
+      "SIGN_IN_FILE_UNREADABLE": "Maglevは、インポートしたCookieファイルをもう開けません。",
+      "SIGN_IN_UNAVAILABLE": "今はアカウントを使えませんでした。もう一度お試しください。",
       "NETWORK": "インターネットに接続してから、もう一度お試しください。",
       "SITE_RESTORE_PENDING": "以前の動画リーダーを復元するため、Maglevを再起動してください。その後、リンクをもう一度開いてください。",
       "SITE_READER_FAILED": "動画リーダーを起動できませんでした。Androidの設定で「アプリ」→「Maglev」→「ストレージ」を開いてください。MaglevがSDカードにある場合は、アプリを本体ストレージへ移してください。保存先フォルダはそのままにして、もう一度お試しください。",
       "SITE_JS_ENGINE_FAILED": "YouTubeの補助機能のチェックに失敗しました。MaglevがSDカードにある場合は、アプリを本体ストレージへ移してから、もう一度お試しください。保存先フォルダはそのままにしてください。",
       "SITE_BLOCKS_READER": "このサイトは、今はMaglevがこのページを読み込むことを許可していません。代わりに、Maglevのブラウザで開いてください。",
+      "SITE_MAY_NEED_LOGIN": "このサイトでは、この投稿が表示されませんでした。アカウントが必要か、削除された可能性があります。",
       "SITE_PHOTOS_REFUSED": "この投稿に動画はありません。写真が含まれていても、XはMaglevでの読み込みを許可していません。Maglevのブラウザで開くと見られます。"
+    },
+    "variants": {
+      "noMediaInPost": "保存できる写真や動画が見つかりませんでした。Maglevのブラウザで投稿を開いてください。",
+      "postNeedsLogin": "{{site}}は、ログインした人にだけこの投稿を表示します。",
+      "postNeedsLoginUnknownSite": "このサイトは、ログインした人にだけこの投稿を表示します。",
+      "videoNeedsLogin": "{{site}}は、ログインした人にだけこの動画を表示します。",
+      "postMayNeedLogin": "{{site}}で、この投稿が表示されませんでした。アカウントが必要か、削除された可能性があります。",
+      "postSignInRefused": "{{site}}アカウントでは、この投稿を見られません。会員限定または非公開の可能性があります。",
+      "postSignInRefusedUnknownSite": "このアカウントでは、この投稿を見られません。会員限定または非公開の可能性があります。",
+      "videoSignInRefused": "{{site}}アカウントでは、この動画を見られません。会員限定または非公開の可能性があります。",
+      "cookiesMissing": "インポートしたCookieファイルに、{{site}}の情報がありません。",
+      "cookiesMissingUnknownSite": "インポートしたCookieファイルに、このサイトの情報がありません。",
+      "rateLimited": "{{site}}が、今はアカウントまたは接続を制限しています。しばらくしてからお試しください。",
+      "failedSong": "この曲を読み込めませんでした。もう一度お試しください。",
+      "failedPage": "このリンクを読み込めませんでした。もう一度お試しください。",
+      "failedPost": "この投稿を読み込めませんでした。もう一度お試しください。"
     },
     "reading": {
       "video": "動画を読み込んでいます…",
@@ -7290,6 +8906,39 @@
       "esEs": "スペイン語（スペイン）"
     }
   },
+  "videoSiteUpdates": {
+    "builtIn": "まだアプリに同梱されていたバージョンのままで、サイトによっては拒否されます。Wi-Fi接続時に更新されます。または「今すぐ確認」をタップしてください。",
+    "results": {
+      "blocked": "現在のネットワーク設定により、このダウンロードはブロックされています。",
+      "rolledBack": "前回の確認で、以前の動画リーダーに戻しました。「今すぐ確認」をタップして、もう一度お試しください。",
+      "unavailable": "動画リーダーの起動時チェックに失敗しました。Androidの設定 → アプリ → Maglev → ストレージを開いてください。MaglevがSDカードにある場合は、「変更」→「内部ストレージ」をタップしてください。保存先フォルダはそのままにしてください。その後、もう一度お試しください。",
+      "slowStart": "動画リーダーの起動に時間がかかりすぎました。「今すぐ確認」をタップして、もう一度お試しください。",
+      "waiting": "確認に時間がかかっています。まだ完了する可能性があります。「今すぐ確認」をタップして、もう一度確認してください。",
+      "rolledBackError": "エラーで止まりました。",
+      "rolledBackTimeout": "時間がかかりすぎました。",
+      "failedWhy": "前回の確認が完了しませんでした：{{why}}",
+      "failedLater": "前回の確認が完了しませんでした。Maglevは後で再試行します。"
+    },
+    "notices": {
+      "updatedVersion": "動画リーダーを{{version}}に更新しました",
+      "updatedNewest": "動画リーダーを最新バージョンに更新しました",
+      "currentVersion": "動画リーダーは最新です（{{version}}）",
+      "current": "動画リーダーは最新です",
+      "blocked": "現在のネットワーク設定により、このダウンロードはブロックされています。",
+      "unavailable": "動画リーダーの起動時チェックに失敗しました。Maglevのインストール先を確認してください。",
+      "failed": "動画リーダーを確認できませんでした。もう一度お試しください。"
+    },
+    "add": {
+      "updateNow": "今すぐ更新",
+      "updating": "動画対応を更新しています…",
+      "updateFailed": "動画対応を更新できませんでした。もう一度試すか、設定で動画リーダーを確認してください。"
+    },
+    "readerLineBuiltInChecked": "同梱バージョン · 確認済み {{checked}}",
+    "readerLineBuiltInUnchecked": "同梱バージョン · まだ確認していません",
+    "readerLineVersionChecked": "バージョン {{version}} · 確認済み {{checked}}",
+    "readerLineVersionUnchecked": "バージョン {{version}} · まだ確認していません",
+    "readerStartTimeout": "動画リーダーの起動に時間がかかりすぎました。「{{updateNow}}」をタップして、もう一度お試しください。"
+  },
   "videoSites": {
     "shareAction": {
       "label": "リンクを共有したとき",
@@ -7328,6 +8977,9 @@
     "pause": "一時停止",
     "resume": "再開",
     "paused": "一時停止中",
+    "delete": "削除",
+    "deleteTitle": "このウォッチを削除しますか？",
+    "deleteBody": "このウォッチの通知は届かなくなります。",
     "noneNew": "新着はまだありません",
     "every": "確認の間隔",
     "backgroundNote": "確認は少し遅れることがあります。Maglevを強制終了すると、確認は一時停止します。",
@@ -7346,6 +8998,7 @@
   },
   "workRow": {
     "links": "リンク",
+    "remove": "外す",
     "paused": "一時停止中",
     "resume": "再開",
     "freeSpace": "空き容量を確保",

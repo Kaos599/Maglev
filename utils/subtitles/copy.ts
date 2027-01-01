@@ -22,6 +22,7 @@ const subtitleCopy = defineCopy('subtitles', {
   findSubtitles: 'Find subtitles…',
   fileNotStarted: 'When this file starts',
   sheetTitle: 'Subtitles',
+  noticeTitle: 'Subtitles',
   download: msg<{ language: string }>('Download {{language}} subtitle'),
   downloadWait: 'Download',
   downloadPick: 'Pick a subtitle',
@@ -238,6 +239,8 @@ export const NO_OTHER_ROWS = subtitleCopy.noOtherRows;
 /** SAF (file picker) folders. Shown on the menu row and in Settings > Subtitles. */
 export const SAF_UNAVAILABLE = subtitleCopy.safUnavailable;
 
+// The notice is one question, so it has its own title and stays in one language. See SENSITIVE_FLOWS.
+export const NOTICE_TITLE = subtitleCopy.noticeTitle;
 export const NOTICE_CONTINUE = subtitleCopy.continue;
 export const NOTICE_NOT_NOW = subtitleCopy.notNow;
 

@@ -9,6 +9,10 @@
       "title": "網站",
       "hint": "在瀏覽器中開啟 Maglev 網站"
     },
+    "privacy": {
+      "title": "隱私權政策",
+      "hint": "在瀏覽器中開啟隱私權政策"
+    },
     "reddit": {
       "title": "Reddit 社群",
       "hint": "開啟 Maglev 的 Reddit 社群"
@@ -34,10 +38,30 @@
       "builtWith": "使用以下項目建置",
       "rowHint": "開啟專案頁面"
     },
+    "debugLog": {
+      "title": "匯出除錯記錄",
+      "subtitle": "用於錯誤回報",
+      "failed": "無法建立除錯記錄。"
+    },
     "notes": {
       "title": "最新內容",
       "noneTitle": "沒有版本更新說明",
       "none": "這個版本沒有更新說明。"
+    },
+    "support": {
+      "row": {
+        "title": "支持 Maglev",
+        "subtitle": "協助維持免費且沒有廣告",
+        "hint": "查看支持 Maglev 的方式"
+      },
+      "ticket": {
+        "top": "免費 · 無廣告 · 開放原始碼",
+        "title": "喜歡 Maglev 嗎？支持我們",
+        "body": "可透過 GitHub Sponsors、Ko-fi 或 UPI 贊助。每一份支持都能讓 Maglev 持續運作。",
+        "stub": "贊助",
+        "label": "喜歡 Maglev 嗎？支持我們",
+        "hint": "開啟支持方式"
+      }
     },
     "carousel": {
       "region": "推廣內容，2 個項目",
@@ -75,6 +99,50 @@
       },
       "short": "{{month}}{{day}}日",
       "withYear": "{{year}}年{{month}}{{day}}日"
+    },
+    "passwordFailure": {
+      "labels": {
+        "open": "開啟",
+        "import": "匯入",
+        "pickFile": "選擇檔案",
+        "pickAnother": "選擇其他檔案",
+        "pickFolder": "選擇資料夾"
+      },
+      "unlockFailed": "無法確認是你本人。",
+      "unlockLocked": "嘗試次數過多。請鎖定手機，再解鎖並重試。",
+      "usePin": "這次請使用 PIN 碼、解鎖圖形或密碼。",
+      "storeUnreadable": "Maglev 無法讀取你儲存的密碼。",
+      "writeFailed": "無法儲存。手機空間可能已滿。沒有任何內容變更。",
+      "clearPartial": "密碼已移除，但清除作業尚未完成。請重試。",
+      "clearChanged": "你儲存的密碼已變更。請確認後再清除。",
+      "gone": "這個密碼已不再儲存。",
+      "exists": "這個網站已儲存同名項目。",
+      "badAddress": "請輸入網站網址，例如 {{example}}。",
+      "notSecure": "這個網址不安全，因此 Maglev 不會為它儲存或自動填入密碼。",
+      "empty": "請輸入密碼。",
+      "tooLong": "內容太長，無法儲存。",
+      "pickAccount": "請選擇這是用於哪個帳戶。",
+      "pageChanged": "網頁已變更，因此沒有填入任何內容。請再點一次欄位。",
+      "offerGone": "已沒有可儲存的內容。",
+      "importGone": "請重新選擇檔案。",
+      "fileUnreadable": "Maglev 無法讀取這個檔案。",
+      "fileEmpty": "這個檔案沒有密碼。",
+      "fileTooBig": "這個檔案太大。",
+      "fileLocked": "這個檔案受密碼保護。請重新匯出並取消密碼保護。",
+      "fileNotPasswords": "這個檔案沒有網址、名稱和密碼欄位。",
+      "undoGone": "這次匯入已無法復原。",
+      "exportFailed": "無法寫入檔案。請選擇其他資料夾。",
+      "needsAndroid": "必須使用 Android 應用程式才能儲存密碼。"
+    },
+    "signIn": {
+      "browserAction": "在 Maglev 瀏覽器中開啟",
+      "unknownSite": "此網站",
+      "postNeedsAccount": "這則貼文需要登入你的帳戶",
+      "postRefused": "你的帳戶無法查看此內容",
+      "settingsFailed": "操作失敗，請重試。",
+      "coveredPair": "{{first}}和{{second}}",
+      "coveredThree": "{{first}}、{{second}}和{{third}}",
+      "coveredMore": "{{first}}、{{second}}、{{third}}及另外 {{count}} 個"
     },
     "trackers": {
       "reasons": {
@@ -147,8 +215,6 @@
     "openTorrentMenu": "開啟 .torrent 檔案",
     "findSearch": "前往搜尋",
     "openBrowserMenu": "開啟瀏覽器",
-    "fileExists": "檔案已存在",
-    "alreadyTransfers": "已在「傳輸」中",
     "openItem": "開啟 {{name}}",
     "gettingTorrent": "正在取得種子資訊…",
     "seconds": "{{seconds}} 秒",
@@ -175,6 +241,9 @@
     "retry": "重試",
     "videoChoice": "影片 {{quality}}",
     "automatic": "自動",
+    "duplicateOpenFailed": "無法開啟檔案。請重新檢查資料夾。",
+    "duplicateResumeFailed": "無法繼續。請檢查連結和傳輸。",
+    "duplicateActionFailed": "無法完成。請檢查「傳輸」並重試。",
     "autoParts": {
       "title": "要試試用「自動」下載嗎？",
       "use": "使用自動",
@@ -256,7 +325,10 @@
   },
   "addNotice": {
     "downloadFailed": "無法開始下載",
-    "mobileData": "正在使用行動網路"
+    "mobileData": "正在使用行動網路",
+    "duplicate": {
+      "actionFailed": "請檢查現有的下載"
+    }
   },
   "addTorrentFilter": {
     "placeholder": "篩選檔案",
@@ -368,6 +440,7 @@
     "mp3Caption": "高於來源位元率只會讓檔案變大，不會提升音質。",
     "lyricsLabel": "歌詞",
     "lyricsCaption": "將歌詞與歌曲一併儲存。",
+    "lyricsSent": "如果網站沒有歌詞或載入太慢，會依歌曲名稱、演出者、專輯和長度在線上搜尋。不適用於私人影片。",
     "mp3Rates": {
       "variable": "可變"
     },
@@ -380,8 +453,129 @@
   "audioMessages": {
     "mp3Above": "高於來源音訊（{{kbps}} kbps）：檔案較大，品質不會更好"
   },
+  "backup": {
+    "title": "備份與還原",
+    "restoredQueueTitle": "已還原的下載",
+    "export": {
+      "title": "匯出備份",
+      "subtitle": "將設定、書籤和清單儲存成一個檔案。"
+    },
+    "restore": {
+      "title": "從備份還原",
+      "subtitle": "從這支手機選擇備份檔案。"
+    },
+    "includeStats": {
+      "title": "包含統計資料",
+      "restore": "統計資料"
+    },
+    "exportPartsHeader": "備份內容",
+    "selectNone": "全部取消選取",
+    "selectStandard": "選取標準項目",
+    "chooseFolder": "選擇資料夾來儲存上述選取項目，不包含瀏覽記錄。",
+    "renewFolder": "選擇資料夾或重新授權。每小時備份的內容不會改變。",
+    "reviewHourly": "檢查選取項目",
+    "scheduleLoadFailed": {
+      "text": "無法載入自動備份",
+      "body": "重新開啟此畫面再試一次。"
+    },
+    "scheduleSaveFailed": {
+      "text": "無法設定自動備份",
+      "body": "請檢查資料夾存取權並允許背景執行，然後重試。"
+    },
+    "never": "尚無備份",
+    "notIncluded": "備份不包含無痕瀏覽記錄、私人種子、無法判斷是否為私人的種子、已下載的檔案、聊天記錄和當機記錄。",
+    "exportDone": "備份已儲存",
+    "exportFailed": "無法儲存備份",
+    "exportFailedFolder": "這個資料夾已不存在。請選擇其他資料夾。",
+    "exportEmpty": "此選取項目沒有可備份的內容。請選擇其他類別。",
+    "exportTransfersFailed": "無法讀取所有選取的傳輸。請重試或將它們排除。",
+    "exportFailedOther": "請重試，或選擇其他資料夾。",
+    "readFailed": "無法讀取該檔案",
+    "restoreFailed": "無法還原備份",
+    "previewTitle": "還原這份備份",
+    "partsHeader": "還原內容",
+    "parts": {
+      "settings": "設定",
+      "browser": "瀏覽器偏好設定",
+      "bookmarks": "書籤和資料夾",
+      "history": "瀏覽記錄",
+      "search": "搜尋來源",
+      "feeds": "動態消息、規則和追蹤的片名",
+      "schedule": "排程",
+      "assistant": "助理設定",
+      "torrents": "種子",
+      "downloads": "下載"
+    },
+    "feedRulesNote": "新的動態消息規則預設為關閉。請到「動態消息」開啟。",
+    "torrentsNote": "種子和下載會以暫停狀態新增。檔案不會包含在備份中。Maglev 會先檢查已儲存的資料夾。遺失的資料夾，以及預設位置的暫存副本，會使用這支手機的預設資料夾。",
+    "restoreAction": "還原",
+    "preparing": "正在準備備份",
+    "opening": "正在開啟備份",
+    "restoring": "正在還原",
+    "doneTitle": "還原完成",
+    "openDebrid": "開啟 Debrid 服務",
+    "secretRemoved": {
+      "assistantKey": "已移除助理儲存的金鑰，因為這份備份使用了其他服務商或位址。請到「設定 › 助理」新增金鑰。",
+      "proxyLogin": "已移除代理伺服器使用者名稱和密碼，因為這份備份使用了其他代理伺服器位址。請到「設定 › 網路 › 進階」新增。",
+      "proxyLoginNoProxy": "已移除代理伺服器使用者名稱和密碼，因為這份備份未使用代理伺服器。若要重新使用，請到「設定 › 網路 › 進階」設定。",
+      "feedKey": "部分動態消息連結缺少私人金鑰或其他登入資料。請到「動態消息」移除每個受影響的動態消息，再使用完整連結新增。"
+    },
+    "folderUnavailable": "無法驗證已儲存的資料夾。請重新選擇資料夾，再重試還原。",
+    "restartNote": "部分變更會在重新啟動 Maglev 後顯示。",
+    "startAll": "全部開始",
+    "done": "完成"
+  },
+  "backupFile": {
+    "preview": {
+      "torrents_other": "{{count}} 個種子",
+      "downloads_other": "{{count}} 項下載",
+      "searchSources_other": "{{count}} 個搜尋來源",
+      "feeds_other": "{{count}} 個動態消息",
+      "bookmarks_other": "{{count}} 個書籤",
+      "history_other": "{{count}} 個造訪過的網頁",
+      "settings": "你的設定",
+      "browser": "瀏覽器偏好設定",
+      "schedule": "你的排程",
+      "assistant": "助理偏好設定",
+      "stats": "統計資料",
+      "preferencesOnly": "此備份已儲存偏好設定。",
+      "empty": "此備份是空的。",
+      "summary": "此備份包含 {{items}}。",
+      "appendItem": "{{items}}、{{item}}",
+      "appendLast": "{{items}} 和 {{last}}"
+    },
+    "read": {
+      "notBackup": "這不是 Maglev 備份。",
+      "tooNew": "這份備份來自較新版本的 Maglev。請更新應用程式後重試。"
+    }
+  },
+  "backupMessages": {
+    "exportAction": "匯出備份（{{n}}）",
+    "last": "上次備份：{{when}}",
+    "exportOmittedDownloads_other": "{{count}} 個下載連結未納入這份備份。",
+    "added": "已新增 {{n}} 項",
+    "skipped": "已存在 {{n}} 項，已略過",
+    "failed": "有 {{n}} 項無法新增",
+    "queued_other": "正在讀取 {{count}} 項下載，準備好後會顯示在「下載」",
+    "expired_other": "有 {{count}} 項下載因連結已過期而無法還原",
+    "signInAgain": "再次登入 {{name}}",
+    "defaultFolder": "已將 {{n}} 項設為使用這支手機的預設資料夾",
+    "sortFoldersReset": {
+      "singular": "已還原。有個資料夾名稱無效，因此 {{folder}} 已改回預設值。",
+      "multiple": "已還原。有些資料夾名稱無效，因此 {{folders}} 已改回預設值。"
+    },
+    "started": "已開始 {{n}} 項",
+    "restoredTorrentsNotStarted_other": "無法啟動 {{count}} 個已還原的種子。請查看「傳輸」。"
+  },
   "banners": {
     "settings": {
+      "notificationsOff": {
+        "title": "通知已關閉",
+        "body": "在背景中下載可能會停止。"
+      },
+      "batteryRestricted": {
+        "title": "電池限制可能會停止下載"
+      },
       "legacyStorageDenied": {
         "title": "儲存空間存取遭拒",
         "body": "檔案會改存到應用程式儲存空間。"
@@ -453,6 +647,12 @@
       },
       "torrentProblem": {
         "title": "這個種子發生問題"
+      },
+      "deleteFailed": {
+        "title": "無法刪除"
+      },
+      "removeFailed": {
+        "title": "無法移除"
       },
       "shareFailed": {
         "title": "無法分享"
@@ -652,10 +852,16 @@
       }
     },
     "history": {
+      "clearIncomplete": "密碼可能已經移除，但清除作業尚未完成。請重試。",
       "sectionLabel": "{{title}}，{{count}}",
       "rowLabel": "{{title}}，{{host}}，{{time}}"
     },
     "itemWithDetails": "{{title}}，{{details}}",
+    "earlyQuality": {
+      "stop": "停止提前檢查畫質",
+      "start": "提前檢查畫質",
+      "detail": "在此瀏覽器工作階段中，每部影片播放兩秒後聯絡 {{provider}}，不使用你的帳戶。會使用網路流量。"
+    },
     "download": {
       "title": "下載",
       "name": "名稱",
@@ -878,6 +1084,11 @@
     "failed": "列印畫面未開啟。請重試。"
   },
   "browserSettings": {
+    "popupShort": {
+      "ask": "詢問",
+      "block": "封鎖",
+      "allow": "允許"
+    },
     "browserSettings": {
       "hubTitle": "瀏覽器",
       "sections": {
@@ -894,12 +1105,34 @@
         "pages": "你的網頁",
         "more": "更多"
       },
+      "headers": {
+        "toolbar": "工具列",
+        "searchEngine": "搜尋引擎",
+        "textSize": "文字大小",
+        "pages": "網頁",
+        "ads": "廣告",
+        "popups": "彈出式視窗和重新導向",
+        "history": "瀏覽記錄",
+        "cookies": "Cookie 和網站資料",
+        "blankTab": "空白分頁",
+        "foundFiles": "找到的檔案",
+        "security": "安全性",
+        "blockList": "封鎖清單",
+        "listAddresses": "清單網址",
+        "otherApps": "來自其他應用程式的連結"
+      },
       "popupLines": {
         "ask": "彈出式視窗開啟前會先顯示詢問卡片。",
         "block": "永不開啟彈出式視窗。",
         "allow": "彈出式視窗會在新分頁開啟。"
       },
       "textPreview": "敏捷的棕色狐狸跳過了懶狗。",
+      "privacy": {
+        "blockCookies": "封鎖其他網站的 Cookie",
+        "blockCookiesSubtitle": "避免其他網站跨頁追蹤你。",
+        "gpc": "要求網站不要出售或分享我的資料",
+        "gpcSubtitle": "通知你造訪的每個網站。有些網站只會在你自行開啟的網頁看到此訊號。"
+      },
       "advanced": {
         "httpsFirst": "優先使用 https",
         "httpsFirstSubtitle": "優先開啟網站的安全版本，若失敗則改用 http。"
@@ -967,6 +1200,35 @@
         "offHint": "網頁會載入廣告和追蹤器。",
         "siteRules": "有個別設定的網站"
       },
+      "siteRules": {
+        "add": "新增網站",
+        "addHint": "輸入網站網址以設定彈出式視窗、重新導向和 Cookie 選項。",
+        "invalidSite": "請輸入網站網址。",
+        "empty": {
+          "title": "尚未新增網站",
+          "body": "有個別彈出式視窗、重新導向或 Cookie 設定的網站會顯示在這裡。"
+        },
+        "popups": "彈出式視窗",
+        "useDefault": "使用瀏覽器預設值",
+        "useDefaultHint": "使用「瀏覽器設定」中的彈出式視窗選項。",
+        "popupAllowed": "已允許彈出式視窗",
+        "popupBlocked": "已封鎖彈出式視窗",
+        "redirectsBlocked": "已封鎖重新導向",
+        "cookiesAllowed": "允許其他網站的 Cookie",
+        "reset": "重設網站設定",
+        "allowRedirect": "一律允許",
+        "redirectScope": "從 {{from}} 到 {{to}}",
+        "destinations": "允許的重新導向目的地",
+        "addDestination": "新增目的地",
+        "addDestinationHint": "允許 {{host}} 將你帶到這個網址。",
+        "addSubmit": "新增",
+        "remove": "移除",
+        "destinationPlaceholder": "example.com",
+        "from": "來自 {{host}}",
+        "removeDestination": "移除從 {{from}} 到 {{to}} 的重新導向",
+        "sameDestination": "請輸入不同網站的網址。",
+        "duplicateDestination": "已允許這個重新導向。"
+      },
       "blocklists": {
         "unavailable": "此版本無法使用篩選清單。"
       },
@@ -1000,6 +1262,10 @@
         },
         "blockInstead": "改為封鎖"
       },
+      "popupCard": {
+        "blockedOn": "已封鎖 {{host}} 的彈出式視窗",
+        "undo": "復原"
+      },
       "popupSite": {
         "ask": "詢問",
         "allow": "允許",
@@ -1009,6 +1275,36 @@
           "allow": "在此一律允許",
           "block": "在此一律封鎖"
         }
+      },
+      "blockedPopups": {
+        "title": "已封鎖的彈出式視窗",
+        "row": "已封鎖的彈出式視窗",
+        "none": "無",
+        "empty": {
+          "title": "尚未封鎖任何項目",
+          "body": "你封鎖的彈出式視窗會顯示在這裡，並標示來源網站。"
+        },
+        "countLineLast": "已封鎖 {{count}} 個 · 上次 {{last}}",
+        "countLine_other": "已封鎖 {{count}} 個",
+        "alwaysBlocked": "一律封鎖",
+        "kinds": {
+          "window": "彈出式視窗",
+          "redirect": "重新導向",
+          "app": "開啟其他應用程式"
+        },
+        "siteTitle": "已封鎖的連結",
+        "siteEmpty": {
+          "title": "沒有封鎖的連結",
+          "body": "此網站沒有已儲存的封鎖彈出式視窗。"
+        },
+        "copyHint": "點選或長按連結即可複製。",
+        "copied": "已複製連結。",
+        "unblock": "解除封鎖",
+        "unblockBody": "此網站不再一律封鎖。遇到彈出式視窗時會再次詢問你。",
+        "allowInstead": "改為允許",
+        "allowInsteadBody": "將允許開啟此網站的彈出式視窗。",
+        "clearLog": "清除記錄",
+        "clearLogBody": "移除此網站已儲存的封鎖連結。封鎖設定仍會保留。"
       }
     },
     "hubSummary": {
@@ -1087,8 +1383,15 @@
     },
     "openedInNewTab": "已在新分頁開啟。",
     "switchTo": "切換",
+    "popup": {
+      "noApp": "沒有應用程式能開啟此連結。"
+    },
     "thisPage": {
-      "popupsRow": "彈出式視窗"
+      "popupsRow": "彈出式視窗",
+      "clearSiteRow": "清除此網站的資料",
+      "clearSiteDone": "已清除此網站的資料",
+      "clearSiteEnded": "該無痕工作階段已結束。沒有清除其他內容。",
+      "clearSiteFailed": "無法清除此網站的資料。"
     },
     "settings": {
       "section": "彈出式視窗和重新導向",
@@ -1120,6 +1423,8 @@
       "ungroup": "取消群組",
       "closeGroup": "關閉群組",
       "openTab": "開啟分頁",
+      "deleteGroup": "刪除群組",
+      "deleteDetail": "這會從資料庫移除群組和其中的分頁。",
       "recent": "最近關閉",
       "reopen": "重新開啟",
       "open": "開啟",
@@ -1172,12 +1477,20 @@
     },
     "groups": {
       "count_other": "{{count}} 個分頁",
+      "confirmDelete": {
+        "named": "要刪除 {{name}} 嗎？",
+        "unnamed": "要刪除此群組嗎？"
+      },
       "reopenLabel_other": "重新開啟 {{name}}，{{count}} 個分頁",
       "closedSelected": {
         "singular": "分頁已關閉。",
         "multiple": "已關閉 {{n}} 個分頁。"
       },
       "tabMenuLabel": "{{title}} 的選項，第 {{at}} 個，共 {{of}} 個",
+      "deleted": {
+        "named": "已刪除 {{name}}。",
+        "unnamed": "群組已刪除。"
+      },
       "closed": {
         "named": "已關閉 {{name}}。",
         "unnamed": "群組已關閉。"
@@ -1271,8 +1584,15 @@
       "whatsInside": "內容。{{summary}}",
       "whatsInsideTitle": "內容",
       "title": "助理",
+      "gate": {
+        "noKey": "請在「設定 → 助理」新增 API 金鑰。",
+        "disabled": "助理已關閉。請到「設定 → 助理」開啟。",
+        "notAccepted": "請先在「設定 → 助理」閱讀並接受助理通知。"
+      },
       "capabilities": "助理能做什麼",
+      "clear": "清除",
       "sentToProvider": "你的訊息和下載名稱會傳送給 {{provider}}。",
+      "savedOnPhone": "點選「清除」前，這段聊天會儲存在你的手機上。",
       "capabilitiesQuestion": "能做什麼？",
       "alsoCalled": "也稱為 {{aliases}}",
       "phoneNote": "在你的手機上： ",
@@ -1291,7 +1611,74 @@
         "chooseFiles": "選擇檔案",
         "askAbout": "詢問此項目"
       },
-      "working": "助理正在處理"
+      "working": "助理正在處理",
+      "provider": {
+        "provider": "服務商",
+        "apiKey": "API 金鑰",
+        "pasteKey": "貼上你的金鑰",
+        "keyPrivacy": "保存在這支手機的安全儲存空間中。除了服務商之外，絕不會傳送到其他地方。",
+        "model": "模型",
+        "modelName": "模型名稱",
+        "exampleModel": "伺服器上的模型名稱，例如 llama3.1",
+        "free": "免費",
+        "paid": "付費",
+        "modelPrice": "{{model}} · {{price}}",
+        "otherModel": "其他…",
+        "pickFirst": "不確定？選第一個。",
+        "currentModel": "模型，{{model}}",
+        "opensModels": "開啟模型清單",
+        "chooseModel": "選擇模型",
+        "freeModelLimits": "免費模型可能較慢，且有每日使用限制。",
+        "search": "搜尋",
+        "searchHint": "名稱或服務商/名稱",
+        "priceFilter": "免費或付費模型",
+        "noModels": "沒有符合的模型。",
+        "loadingModels": "正在載入模型。",
+        "usesTools": "使用工具",
+        "autoModel": "讓 OpenRouter 為你選擇免費模型 · 使用工具",
+        "useModelName": "使用此模型名稱",
+        "signIn": "使用 OpenRouter 登入",
+        "signInHint": "一個帳戶可使用多種 AI 模型。請在 openrouter.ai 登入，再貼上網站顯示的代碼。",
+        "terminalNote": "OpenRouter 網頁可能會要求你將代碼貼到終端機。請改為貼在 Maglev 這裡。",
+        "gettingKey": "正在取得金鑰…",
+        "finishSignIn": "在 OpenRouter 完成",
+        "codeHint": "登入並點選「允許」。OpenRouter 會顯示一組代碼。複製代碼，返回後點選「貼上並送出」。代碼有效 10 分鐘。",
+        "codeLabel": "OpenRouter 提供的代碼",
+        "pasteCode": "貼上代碼",
+        "pasteAndSubmit": "貼上並送出",
+        "submitCode": "送出代碼",
+        "missingCode": "請貼上 OpenRouter 顯示的代碼。",
+        "localName": "請使用電腦的位址（例如 192.168.1.20），不要使用 .local 名稱。",
+        "sentToAddress": "已傳送至你輸入的位址。",
+        "sentToProvider": "你的問題和你詢問的下載內容會傳送給 {{provider}}。",
+        "yourServer": "你的伺服器",
+        "removeKey": "移除金鑰",
+        "change": "變更",
+        "addKey": "新增金鑰以使用助理",
+        "anotherProvider": "使用其他服務商或貼上金鑰",
+        "fixSettings": "修正設定",
+        "address": "位址",
+        "addressHint": "執行伺服器的電腦位址。在家用網路中可使用 http。",
+        "testing": "正在測試",
+        "testModel": "測試模型"
+      }
+    },
+    "onboarding": {
+      "appStorage": "應用程式儲存空間",
+      "getStarted": "開始使用",
+      "skipSetup": "略過設定",
+      "allow": "允許",
+      "notNow": "暫時不要",
+      "currentFolder": "目前資料夾 {{folder}}",
+      "finishedFilesCopied": "完成的檔案會複製到這裡。",
+      "chooseAnother": "選擇其他…",
+      "useThisFolder": "使用此資料夾",
+      "skip": "略過",
+      "openBatterySettings": "開啟電池設定",
+      "retry": "重試",
+      "continueWithoutSaving": "不儲存並繼續",
+      "finishSetup": "完成設定",
+      "stepOf": "第 {{step}} 步，共 {{total}} 步"
     },
     "experimental": "實驗性功能",
     "stats": {
@@ -1465,6 +1852,36 @@
       "order": "最小值必須小於最大值"
     }
   },
+  "debridAdd": {
+    "debridLabel": "Debrid · {{service}}",
+    "debridCaption": "由 {{service}} 取得，然後儲存到手機",
+    "choiceLabel": "下載方式",
+    "serviceSheetTitle": "Debrid 服務",
+    "chooseService": "選擇服務",
+    "checking": "正在檢查 {{service}}",
+    "ready": "已在 {{service}} 就緒",
+    "checkFailed": "無法檢查 {{service}}",
+    "willCheck": "{{service}} 將確認是否有這個檔案。",
+    "notThereTitle": "{{service}} 目前沒有這個檔案",
+    "notThereBody": "{{service}} 可以代你取得檔案，這會使用你在該服務的一個進行中下載額度。你也可以直接從分享者下載。",
+    "fetchIt": "在 {{service}} 取得",
+    "sendTo": "傳送至 {{service}}",
+    "download": "下載",
+    "sent": "已傳送至 {{service}}。",
+    "useMaglev": "{{service}} 沒有這個檔案。改為直接下載。",
+    "queueNeedsDirect": "只有直接下載可以加入佇列。請選擇上方的 {{direct}}。",
+    "sizeUnknown": "{{service}} 取得檔案前，大小未知",
+    "fileOnly": "{{service}} 目前無法處理 .torrent 檔案。請改為直接下載。",
+    "sendFailed": "無法傳送至 {{service}}。",
+    "alreadyThere": "此種子已在「傳輸」中。",
+    "signInAgainTitle": "{{service}} 需要你重新登入",
+    "checkingAccountTitle": "正在檢查你的 {{service}} 帳戶",
+    "checkingAccountBody": "此種子正等待 {{service}} 回應。你也可以直接下載。",
+    "openAccount": "開啟 {{service}} 設定",
+    "unreadableTitle": "無法載入你的 {{service}} 帳戶",
+    "blockedBody": "種子設定為使用 {{service}} 下載。請登入以繼續使用，或直接下載這個種子。",
+    "signIn": "登入"
+  },
   "debridDetail": {
     "loading": "載入中…",
     "missingTitle": "傳輸已不存在",
@@ -1472,6 +1889,10 @@
     "back": "返回傳輸",
     "filesHeading": "檔案",
     "noFiles": "服務取得種子後，檔案清單才會顯示。",
+    "askExisting": "這個種子已在你的 {{service}} 帳戶中，Maglev 會讓它留在那裡。請等待 {{service}} 取得檔案。",
+    "askExistingOrDirect": "這個種子已在你的 {{service}} 帳戶中，Maglev 會讓它留在那裡。請等待 {{service}} 取得檔案，或直接從分享者下載。",
+    "askNew": "{{service}} 可以代你取得檔案，這會使用你在該服務的一個進行中下載額度。",
+    "askNewOrDirect": "{{service}} 可以代你取得檔案，這會使用你在該服務的一個進行中下載額度。你也可以直接從分享者下載。",
     "moreFiles": "下載更多檔案",
     "moreHint": "只會列出你尚未選取的檔案。之前下載的檔案會保留。",
     "manage": "管理 {{service}} 上的檔案",
@@ -1481,22 +1902,171 @@
     "copyMagnet": "複製磁力連結",
     "magnetCopied": "已複製磁力連結",
     "magnetFailed": "無法複製磁力連結",
+    "checkCopies": "已取消的傳輸可能仍在 {{service}} 上。",
+    "stillOnPremiumize": "Premiumize 上可能仍有傳輸或檔案。請檢查你的帳戶。",
+    "stillOnService": "{{service}} 上可能仍有副本。請檢查你使用的帳戶。",
     "openService": "開啟 {{service}}",
     "archives_other": "原樣儲存：{{count}} 個 {{ext}} 檔案。",
     "fileSkipped": "未下載",
     "fileWaiting": "正在等待連結",
     "handedToMaglev": "正在直接下載。",
+    "handedMayStay": "正在直接下載。副本可能仍留在 {{service}} 上。",
     "actionFailed": "無法完成。請重試。"
+  },
+  "debridErrors": {
+    "vpnCheck": "請改用其他 VPN 伺服器，或在「設定」關閉「僅透過 VPN 下載」，再中斷 VPN 連線。",
+    "checkTitle": "無法檢查你的 {{service}} 帳戶",
+    "checkBody": "{{service}} 已回應，但 Maglev 無法使用這個回應。請重新檢查，或再次登入。",
+    "signedOut": "{{service}} 已將你登出",
+    "signInAgain": "請重新登入以繼續。",
+    "earlierDownloadsKept": "之前的下載仍在「傳輸」中。",
+    "wantsConfirm": "{{service}} 要求確認這次登入",
+    "emailSent": "開啟 {{service}} 寄來的電子郵件，然後再試一次。",
+    "accountClosed": "{{service}} 已關閉此帳戶",
+    "disconnectDirect": "請解除連結，或改為直接下載。",
+    "disconnectSettings": "在「設定」中解除這個帳戶的連結。",
+    "planDisallows": "你的 {{service}} 方案不允許這麼做",
+    "directDownload": "請改為直接下載。",
+    "planNoApps": "你的 {{service}} 方案無法用於應用程式",
+    "switchPaid": "請直接下載，或改用 {{service}} 付費方案。",
+    "switchPaidOnly": "改用 {{service}} 付費方案。",
+    "tooBig": "超過你的 {{service}} 方案限制",
+    "freePlanLimit": "{{service}} 免費帳戶只能處理不超過 10 GB 的種子。請直接下載，或改用 {{service}} 付費方案。",
+    "sizeLimit": "這個種子超過你的 {{service}} 方案大小上限。請改為直接下載。",
+    "premiumLimit": "Premiumize 已達到限制",
+    "premiumLimitBody": "請檢查 Premiumize 的公平使用點數和服務限制，然後再試一次。",
+    "accountFull": "你的 {{service}} 帳戶已滿",
+    "allActive": "目前所有進行中的下載都在使用中。等其中一個完成後再試。",
+    "quotaTitle": "你已用完今天的 {{service}} 下載額度",
+    "tryLaterDirect": "請稍後再試，或直接下載。",
+    "tryLater": "請稍後再試。",
+    "notAnswering": "{{service}} 沒有回應",
+    "tryByItself": "Maglev 會自動重試。",
+    "failedFetch": "{{service}} 無法取得這個種子",
+    "noPeers": "可能沒有人分享這個檔案。",
+    "refused": "{{service}} 拒絕了這個種子",
+    "tryNetwork": "請改用其他網路。",
+    "vpnDirect": "Maglev 的「僅使用 VPN」設定會要求你連上 VPN。請改為直接下載。",
+    "vpnOff": "關閉 VPN 或改用其他網路。",
+    "networkTitle": "{{service}} 不允許使用這個網路",
+    "torrentGone": "這個種子已不在 {{service}} 上",
+    "removedThere": "已從該服務移除。",
+    "otherAccount": "這是透過另一個 {{service}} 帳戶傳送的",
+    "sendAgainCurrent": "請使用目前的帳戶再次傳送。",
+    "accountUnknown": "Maglev 無法辨識這是透過哪個 {{service}} 帳戶傳送的",
+    "otherAccountBody": "請使用目前的帳戶再次傳送。{{service}} 上可能已有副本。",
+    "premiumResponse": "無法確認 Premiumize 的回應",
+    "premiumResponseBody": "請檢查你的 Premiumize 帳戶。如果種子不在帳戶中，請在這裡移除後重新新增。",
+    "problem": "{{service}} 發生問題",
+    "somethingWrong": "發生問題。請重試，或直接下載。"
+  },
+  "debridSettings": {
+    "rowTitle": "Debrid 服務",
+    "pageTitle": "Debrid 服務",
+    "hubOff": "關閉",
+    "hubSignIn": "重新登入",
+    "intro": "付費服務會代你下載種子，再透過高速連結傳送檔案。選用功能。",
+    "servicesHeader": "服務",
+    "notConnected": "未連線",
+    "signedOut": "已登出 · 重新登入",
+    "checkingAccount": "正在檢查帳戶",
+    "connectedAsName": "已以 {{name}} 身分連線",
+    "connected": "已連線",
+    "connectedAsNamePlan": "已以 {{name}} 身分連線 · {{plan}}",
+    "connectedAsPlan": "已連線 · {{plan}}",
+    "planFree": "免費方案",
+    "planTrial": "試用",
+    "planPremium": "進階會員",
+    "premiumUntil": "進階會員有效期限至 {{date}}",
+    "addingHeader": "新增種子",
+    "useDebridTitle": "使用 Debrid",
+    "useDebridSubtitle": "新增種子時顯示「直接下載」或「Debrid」。",
+    "defaultTitle": "新種子的預設方式",
+    "defaultCaption": "新增種子時可以更改。",
+    "defaultPrivacy": "使用 Debrid 時，磁力連結不會透過節點查詢。",
+    "directLabel": "直接下載",
+    "debridLabel": "Debrid · {{service}}",
+    "directCaption": "從分享者取得",
+    "debridCaption": "由 {{service}} 取得，然後儲存到手機",
+    "downloadDirectly": "直接下載",
+    "notCachedTitle": "如果服務沒有這個檔案",
+    "notCachedCaption": "取得檔案會使用你帳戶的一個進行中下載額度。",
+    "notCachedAsk": "詢問",
+    "notCachedFetch": "由服務取得",
+    "notCachedMaglev": "直接下載",
+    "bannerTitle": "{{service}} 已將你登出",
+    "bannerBody": "請重新登入，讓傳輸繼續進行。",
+    "bannerAction": "重新登入",
+    "experimentalNote": "實驗性功能。每項都需要付費方案，而且不一定適用所有帳戶。",
+    "torboxFreeNote": "TorBox 需要付費方案才能使用應用程式。"
+  },
+  "debridSheet": {
+    "fairUse": "公平使用額度已使用 {{percent}}%",
+    "boosterPoints_other": "{{count}} 個 booster 點數",
+    "connectTitle": "連線至 {{service}}",
+    "connectBody": "請在 {{service}} 網站登入，或貼上 API 金鑰。",
+    "connectBodyKeyOnly": "請貼上你的 {{service}} API 金鑰。",
+    "experimental": "實驗性功能：需要 {{service}} 付費方案，而且不一定適用所有帳戶。歡迎在 GitHub 告訴我們使用情況。",
+    "signInButton": "登入",
+    "pasteKeyButton": "輸入 API 金鑰",
+    "signedOutBody": "{{service}} 已將你登出。請重新登入，讓傳輸繼續進行。",
+    "openBody": "開啟 {{service}} 並輸入這個{{word}}。",
+    "codeWord": {
+      "torbox": "代碼",
+      "realdebrid": "代碼",
+      "offcloud": "代碼",
+      "premiumize": "代碼"
+    },
+    "openSite": "開啟網站",
+    "openService": "開啟 {{service}}",
+    "copyButton": "複製{{word}}",
+    "pinCopied": "已複製 PIN。",
+    "codeCopied": "已複製代碼。",
+    "copyFailed": "無法複製。請選取文字並複製。",
+    "openFailed": "無法開啟 {{service}}。請複製代碼並自行開啟。",
+    "footer": "代碼有效時間為 {{minutes}} 分鐘。",
+    "footerPin": "PIN 有效時間為 10 分鐘。",
+    "expired": "{{word}} 已過期。",
+    "newCode": "取得新的{{word}}",
+    "denied": "已在 {{service}} 取消登入。",
+    "tryAgain": "重試",
+    "noNetwork": "無法連上 {{service}}。請檢查網路連線。",
+    "waiting": "等待你核准…",
+    "keyLabel": "API 金鑰",
+    "keyHelp": {
+      "torbox": "在 TorBox 的「設定」→「API 金鑰」中尋找。",
+      "alldebrid": "可在 alldebrid.com/apikeys 找到。",
+      "realdebrid": "到 real-debrid.com/apitoken 找到你的私人 API token。",
+      "offcloud": "在 Offcloud 的「帳戶」→「API 金鑰」中尋找。",
+      "premiumize": "在 Premiumize 的「帳戶」→「API 金鑰」中尋找。"
+    },
+    "connect": "連線",
+    "keyRefused": "{{service}} 不接受這個金鑰。",
+    "back": "返回",
+    "close": "關閉",
+    "connected": "已連線至 {{service}}。",
+    "checkingBody": "Maglev 正在檢查你的 {{service}} 帳戶。傳輸會等待服務回應。",
+    "checkAgain": "再次檢查",
+    "signInAgain": "重新登入",
+    "linesName": "已以 {{name}} 身分連線",
+    "linesPlan": "方案：{{plan}}",
+    "disconnect": "中斷連線",
+    "cancel": "取消",
+    "disconnected": "已中斷與 {{service}} 的連線。",
+    "stopped_other": "已停止 {{service}} 上的 {{count}} 個傳輸。",
+    "disconnectFailed": "無法中斷連線。請重試。"
   },
   "debridStatus": {
     "actionWait": "等待 {{service}}",
     "actionFetch": "在 {{service}} 取得",
     "direct": "直接下載",
+    "remove": "移除",
     "retry": "重試",
     "chooseFiles": "選擇檔案",
     "downloadAll": "全部下載",
     "pause": "暫停",
     "resume": "繼續",
+    "signIn": "重新登入",
     "sendAgain": "再次傳送",
     "disconnect": "中斷連線",
     "open": "開啟",
@@ -1504,20 +2074,27 @@
     "share": "分享",
     "freshLinkGeneric": "正在取得新連結",
     "removeChanged": "此傳輸已變更。請重新選取。",
+    "removePartial": "已移除工作。無法確認檔案是否已清除。",
+    "removeJobStayed": "工作仍在「傳輸」中。部分下載已移除。",
     "removeJobStayedUnconfirmed": "工作仍在「傳輸」中。無法確認部分下載是否已清除。",
     "via": "透過 {{service}}",
     "checking": "正在檢查 {{service}}",
     "sending": "正在傳送至 {{service}}",
     "addCheck": "正在等待 {{service}} 回應。{{mins}} 分鐘後再次檢查。",
+    "waitingAnswer": "等待 {{service}} 回應後再移除",
+    "waitingAnswerNotice": "等待 {{service}} 回應後再移除。",
     "alreadyThere": "{{service}} 有這個檔案，但尚未就緒",
     "doesNotHave": "{{service}} 目前沒有這個檔案",
+    "limit": "你的 {{service}} 帳戶已滿",
     "fetching": "{{service}} 正在取得檔案",
     "noPeers": "{{service}} 目前找不到任何分享者",
     "chooseOn": "請先在 {{service}} 選擇檔案",
     "ready": "已在 {{service}} 就緒 · 選擇檔案",
     "getLink": "正在向 {{service}} 取得連結",
     "freshLink": "正在向 {{service}} 取得新連結",
+    "signInto": "重新登入 {{service}}",
     "failed": "{{service}} 無法取得這個檔案",
+    "removing": "正在從 {{service}} 移除",
     "downloaded": "已下載",
     "paused": "已暫停",
     "offline": "正在等待連線",
@@ -1583,8 +2160,6 @@
       "listsReadFailed": "無法讀取你的清單。請重新開啟「篩選」。",
       "filters": "篩選",
       "filtersWith": "篩選，{{summary}}",
-      "riskyTitle": "要從有風險的來源新增嗎？",
-      "addAnyway": "仍要新增",
       "cancel": "取消",
       "cloudflareTitle": "檢查 {{provider}}",
       "cloudflareSubtitle": "Cloudflare 正在確認你是人類。如果出現方框，請勾選。",
@@ -1600,8 +2175,6 @@
       "newEpisodesInFeeds": "新劇集會出現在「動態消息」中。",
       "downloadNewEpisodes": "自動下載新劇集",
       "autoFeedsSubtitle": "這也會為動態消息啟用自動下載。",
-      "addMobileDataTitle": "要使用行動數據新增嗎？",
-      "addAnywaySuffix": "{{note}} 仍要新增嗎？",
       "share": "分享",
       "copy": "複製",
       "openPage": "開啟網頁",
@@ -1686,6 +2259,17 @@
       "subtitleTabsLabel": "字幕語言",
       "addOpenSubtitles": "新增 OpenSubtitles",
       "changeSubtitleLanguages": "變更字幕語言",
+      "openSubtitlesKeyPrompt": "請貼上你的 OpenSubtitles API 金鑰。",
+      "openSubtitlesKeyRejected": "OpenSubtitles 不接受這個金鑰。請至 opensubtitles.com 檢查。",
+      "openSubtitlesRateLimit": "要求過多。請稍候片刻再測試。",
+      "openSubtitlesReachFailed": "目前無法連上 OpenSubtitles。",
+      "openSubtitlesTimeout": "OpenSubtitles 回應逾時。",
+      "openSubtitlesConnection": "無法連上 OpenSubtitles。請檢查網路連線。",
+      "openSubtitlesCredentials": "請檢查你的 OpenSubtitles 使用者名稱和密碼。",
+      "openSubtitlesLoginRateLimit": "要求過多。請稍候一分鐘再試。",
+      "openSubtitlesLoginFailed": "OpenSubtitles 目前無法登入。",
+      "openSubtitlesUnexpectedLogin": "OpenSubtitles 傳回非預期的登入回應。",
+      "openSubtitlesLoginTimeout": "登入逾時。請重試。",
       "resultChanged": "搜尋結果已變更。請再次點選「新增」。",
       "openFeeds": "開啟動態消息",
       "fixLine_other": "{{count}} 個來源需要快速檢查。完成後會增加搜尋結果。",
@@ -1695,6 +2279,13 @@
       "noResults": "沒有結果",
       "recentSearchesCleared": "已清除最近搜尋",
       "recentRemoved": "已移除 {{query}}",
+      "openSubtitlesNeedsKey": "需要免費 API 金鑰",
+      "openSubtitlesCheckingKey": "正在檢查 API 金鑰…",
+      "openSubtitlesRejectedKey": "金鑰遭拒 · 點選以修正",
+      "openSubtitlesTurnedOff": "已關閉",
+      "openSubtitlesOutOfDownloads": "下載額度已用完，重設時間：{{reset}}",
+      "openSubtitlesRemaining": "已連線 · 今天還剩 {{remaining}}/{{limit}}",
+      "openSubtitlesConnected": "已連線",
       "recentCount_other": "最近搜尋，{{count}}",
       "retry": "重試",
       "searchingCount_other": "正在搜尋 {{count}} 個來源"
@@ -1712,9 +2303,11 @@
       "save": "儲存",
       "cancel": "取消",
       "close": "關閉",
+      "deleteTitle": "要刪除清單嗎？",
       "editTitle": "編輯清單",
       "newList": "新增清單",
       "note": "只有已啟用的來源會回應搜尋。清單不會改變你的追蹤項目。",
+      "deleteList": "刪除清單",
       "name": "清單名稱",
       "nameTaken": "請選擇其他名稱。",
       "chooseSources": "至少選擇一個來源。只會搜尋已啟用的來源。",
@@ -1730,8 +2323,10 @@
       "directoryNote": "Maglev 會讀取此目錄，並在你的手機上比對檔名。「測試」會在本機尋找「ubuntu」。",
       "searchNote": "開啟後，你的搜尋會傳送到此網站。「測試」會傳送一次「ubuntu」。",
       "websiteNote": "只有在你於「搜尋網站」中選擇此網站時，它才會收到你的查詢。",
+      "removeSource": "移除來源",
       "cancel": "取消",
       "test": "測試",
+      "remove": "移除",
       "imported_other": "已匯入 {{count}} 個來源。",
       "title": "網路來源",
       "subtitle": "新增檔案來源或網站捷徑",
@@ -1791,6 +2386,10 @@
       "searchOn": "在 {{name}} 上搜尋"
     },
     "feeds": {
+      "removeTitle": "要移除 {{name}} 嗎？",
+      "removeUntitled": "要移除動態消息嗎？",
+      "removeSubtitle": "你已新增的種子會留在清單中。",
+      "remove": "移除動態消息",
       "cancel": "取消",
       "screenTitle": "動態消息",
       "newFeed": "新增動態消息",
@@ -1816,6 +2415,7 @@
       "addFeed": "新增動態消息",
       "ruleNew": "新增規則",
       "ruleEdit": "編輯規則",
+      "ruleDeleteTitle": "要刪除規則嗎？",
       "ruleName": "名稱",
       "ruleNameLabel": "規則名稱",
       "ruleNameExample": "例如：{{name}}",
@@ -1837,6 +2437,7 @@
       "previewCount_other": "目前有 {{count}} 個符合項目",
       "moreMatches": "還有 {{count}} 個",
       "ruleHelp": "檢查動態消息時會加入新項目。動態消息中原有的項目不會下載。",
+      "deleteRule": "刪除規則",
       "save": "儲存",
       "invalidInclude": "此比對模式無效，因此不會符合任何項目。",
       "enterWord": "請至少輸入一個字詞。",
@@ -1859,6 +2460,7 @@
     "stalled": "正在等待伺服器",
     "connecting": "正在連線至伺服器",
     "stalledError": "伺服器已停止傳送資料。",
+    "authRequired": "這個連結需要你重新登入。請再次貼上連結。",
     "noApp": "這支手機沒有可開啟此檔案的應用程式。",
     "folderUnreadable": "Maglev 已無法開啟該資料夾。",
     "noAppHelp": "沒有應用程式可以開啟此檔案。",
@@ -1866,10 +2468,12 @@
     "fileMissingLead": "檔案已在 Maglev 外刪除",
     "fileMissingBody": "檔案已在 Maglev 外刪除或移動。請重新下載，或從清單移除。",
     "probeBlocked": "你的網路設定目前封鎖下載。請開啟設定進行變更，或仍要新增；允許下載時就會開始。",
+    "authBody": "此網站要求你登入。請在瀏覽器中登入網站，重新複製下載連結，再貼到這裡。",
     "linkRefusedBody": "網站拒絕這個連結。請重新開啟網站的網頁，再試一次。",
     "linkRefusedProbe": "網站拒絕這個連結。請在 Maglev 瀏覽器中開啟網頁並從那裡開始下載，或貼上新連結。",
     "noConnection": "沒有連線",
     "connectionRetry": "請檢查網路連線後重試。",
+    "allowDeviceFailed": "無法允許此裝置。",
     "unexpectedStatus": "發生問題",
     "unexpectedProblem": "發生問題。",
     "gettingInfo": "正在取得資訊",
@@ -1885,9 +2489,11 @@
       "restart": "重新開始",
       "downloadAgain": "重新下載",
       "open": "開啟",
+      "install": "安裝",
       "pasteAnother": "貼上其他連結",
       "freshLink": "更新",
       "debridFresh": "取得新連結",
+      "remove": "移除",
       "pickFolder": "重新選擇資料夾",
       "openSettings": "開啟設定",
       "changeSettings": "在「設定」中變更",
@@ -1906,10 +2512,13 @@
     "moved": "已移至手機上的 {{folder}}。",
     "safeInMaglev": "你的檔案安全保存在 Maglev 中。在「儲存位置」選擇相同資料夾即可恢復存取權限。Maglev 會重試複製。",
     "freshLinkFailed": "無法更新。請檢查網路連線，或貼上新連結。",
+    "videoUpdateLead": "影片網站需要更新",
+    "videoUpdateBody": "影片網站需要更新。點選「更新」取得最新讀取程式，然後再試一次。",
     "pasteNew": "貼上新連結",
     "folderOpenFailed": "無法開啟資料夾。",
     "shareFailed": "無法分享此檔案。",
     "linkCopied": "已複製連結",
+    "privateLink": "這個連結僅限你的帳戶使用",
     "noResume": "這部伺服器不支援續傳。暫停後會從頭開始。",
     "otherFile": "連結指向不同的檔案 · 重新開始",
     "changedFile": "下載期間伺服器上的檔案已變更 · 重新下載",
@@ -1932,6 +2541,7 @@
     "fileNotThere": "檔案已不存在。",
     "cannotOpenFile": "無法開啟此檔案。",
     "webPageNotFile": "這是網頁，不是檔案。請開啟網頁並使用網站自己的下載按鈕。",
+    "signInOnSite": "此網站要求你登入。請在網站登入，然後再次使用網站的下載按鈕。",
     "needsSignin": "需要登入",
     "siteRefused": "網站拒絕",
     "linkExpired": "連結已過期",
@@ -2260,6 +2870,14 @@
       "resume": {
         "partial": "已繼續 {{done}} 個。有 {{failed}} 個無法完成。",
         "none": "有 {{failed}} 個無法繼續。"
+      },
+      "delete": {
+        "partial": "已刪除 {{done}} 個。有 {{failed}} 個無法完成。",
+        "none": "有 {{failed}} 個無法刪除。"
+      },
+      "remove": {
+        "partial": "已移除 {{done}} 個。有 {{failed}} 個無法完成。",
+        "none": "有 {{failed}} 個無法移除。"
       }
     }
   },
@@ -2276,6 +2894,30 @@
       "copySlowStart": "複製啟動緩慢報告",
       "clear": "清除當機記錄",
       "clearSlowStart": "清除啟動緩慢備註"
+    }
+  },
+  "existingFile": {
+    "status": "已存在 · 選擇",
+    "choose": "選擇",
+    "keptNotice": "已保留原本的檔案。",
+    "failed": "無法完成。請重試。"
+  },
+  "existingFiles": {
+    "checking": {
+      "title": "正在檢查檔案",
+      "ready": "就緒",
+      "different": "不同",
+      "checking": "正在檢查",
+      "waiting": "等待中",
+      "toDownload": "不在這裡",
+      "cancel": "取消"
+    }
+  },
+  "existingFilesMessages": {
+    "readyLead": "{{ready}} 個就緒 · 還有 {{toGo}} 個",
+    "checking": {
+      "bar": "已檢查 {{done}}/{{total}} 個",
+      "notHere_other": "{{count}} 個檔案"
     }
   },
   "feedsTabOff": {
@@ -2393,6 +3035,11 @@
     "addList": "新增清單網址",
     "addListSubtitle": "主機檔案的連結。",
     "addListInvalid": "請使用以 https 開頭的網址。",
+    "removeTitle": "要移除篩選清單嗎？",
+    "removeAction": "移除",
+    "cancel": "取消",
+    "removeNote": "若要再次使用此清單，需要重新加入它的網址。",
+    "remove": "移除 {{name}}",
     "credit": "清單由製作它們的專案提供：easylist.to、uBlock Origin 和 GitHub 上的 StevenBlack。",
     "downloadedNote": "你啟用的清單會從製作者處下載到手機。清單目錄來自 uBlock Origin，版本可能至少舊一天。",
     "fallbackName": "你新增的清單"
@@ -3011,6 +3658,8 @@
     "menuRow": "瀏覽記錄",
     "searchPlaceholder": "搜尋瀏覽記錄",
     "searchLabel": "搜尋瀏覽記錄",
+    "clear": "清除瀏覽記錄",
+    "clearLabel": "清除瀏覽記錄",
     "expandHint": "顯示這一天瀏覽的網頁",
     "collapseHint": "隱藏這一天瀏覽的網頁",
     "rangesLabel": "跳至時間範圍",
@@ -3021,6 +3670,7 @@
       "month": "本月",
       "older": "更早"
     },
+    "remove": "移除",
     "loadMore": "載入更多",
     "retry": "重試",
     "suggestionsLabel": "瀏覽記錄建議",
@@ -3032,7 +3682,34 @@
       "label": "最近瀏覽的網頁",
       "seeAll": "查看全部",
       "seeAllLabel": "查看所有瀏覽記錄"
+    },
+    "settings": {
+      "section": "瀏覽記錄",
+      "private": "無痕瀏覽",
+      "privateSubtitle": "不保留瀏覽記錄或分頁。離開時會清除 Cookie。網站儲存資料和第三方 Cookie 可能仍會保留。",
+      "privateIndicator": "已開啟無痕瀏覽",
+      "keepSiteChoices": "保留無痕分頁中的快顯視窗和廣告選擇",
+      "keepSiteChoicesSubtitle": "關閉：離開無痕瀏覽後，你在無痕分頁允許或封鎖的網站會恢復原狀。",
+      "save": "儲存瀏覽記錄",
+      "saveSubtitle": "保留你在這支手機上開啟的網頁。",
+      "savePrivateNote": "開啟無痕瀏覽時不會儲存任何內容。",
+      "suggest": "根據瀏覽記錄提供建議",
+      "suggestSubtitle": "輸入網址時顯示相符的網頁。",
+      "suggestPrivateNote": "開啟無痕瀏覽時會隱藏。",
+      "clearOnClose": "關閉 Maglev 時清除瀏覽記錄",
+      "open": "瀏覽記錄",
+      "clear": "清除瀏覽記錄"
     }
+  },
+  "historyMessages": {
+    "todayDate": "今天 · {{date}}",
+    "yesterdayDate": "昨天 · {{date}}",
+    "pageCount": {
+      "atLeast": "{{count}}+ 個網頁",
+      "exact_other": "{{count}} 個網頁"
+    },
+    "rowMenuLabel": "{{title}} 的選項",
+    "removeHost": "從 {{host}} 移除全部"
   },
   "joinedList": {
     "next": "{{list}}、{{item}}",
@@ -3102,6 +3779,7 @@
       "adding": "正在新增…"
     },
     "summaryUndone": "已移除你新增的連結。",
+    "removalUnconfirmed": "尚未確認移除",
     "undoRetryFailed": "無法完成移除下載項目。",
     "summaryUndoIncomplete": "無法確認是否全部移除。請檢查「傳輸」。",
     "detailsTitle": "連結",
@@ -3249,6 +3927,9 @@
     "notices": {
       "hidden": "訊息已隱藏。",
       "needsYou": "無法新增的影片和連結現在會傳送通知。",
+      "undoFailed": "無法移除你新增的連結。請重試。",
+      "videoCancelFailed": "無法移除影片。請檢查「傳輸」。",
+      "videoCancelPartial": "已從「傳輸」移除影片。無法確認檔案是否清除。",
       "undoEnded": "復原時間已結束。你新增的連結仍保留。"
     },
     "undo": "復原",
@@ -3310,11 +3991,6 @@
     },
     "label_other": "訊息列，{{count}} 個項目。{{line}}",
     "hideArrival": "隱藏「{{line}}」"
-  },
-  "mobileDataMessages": {
-    "wifiOnly": "這項目會等待 Wi-Fi。",
-    "size": "你正在使用行動數據。大小為 {{size}}。",
-    "links_other": "你正在使用行動數據。{{count}} 個連結，大小會在檢查後顯示。"
   },
   "network": {
     "boost": {
@@ -3416,6 +4092,8 @@
     "solver": "此檢查需要 Android System WebView 或 Chrome。請啟用其中一個再返回。如果仍無法開啟，請從最近使用的應用程式關閉 Maglev，再重新開啟。"
   },
   "notices": {
+    "statsForgotten": "已清除統計記錄。",
+    "statsForgetFailed": "無法清除統計記錄。請重試。",
     "statsTicketFailed": "無法分享票券。請重試。",
     "common": {
       "retryFailed": "無法重試。"
@@ -3432,6 +4110,7 @@
       "folderNotDirect": "無法持續存取此資料夾。請重新選取或改選其他資料夾。",
       "storageRefused": "儲存空間存取遭拒。檔案會改存至應用程式儲存空間。",
       "readFileFailed": "無法讀取此檔案。請選取其他檔案。",
+      "removeTorrentFailed": "無法移除此種子。請重試。",
       "shareFailed": "無法分享。請重試。",
       "resumeFailed": "無法繼續此種子。",
       "streamFailed": "無法啟動串流。",
@@ -3461,6 +4140,7 @@
     "browser": {
       "popup": "已封鎖快顯視窗。",
       "scheme": "已封鎖開啟其他應用程式的連結。",
+      "permission": "已封鎖相機、麥克風或位置要求。",
       "drm": "此影片受到保護，Maglev 無法儲存。",
       "fileBusy": "正在從網頁取得檔案。",
       "interruptedDownload": "網頁中斷了下載。",
@@ -3470,8 +4150,18 @@
       "fileNoSpace": "儲存此檔案的空間不足。",
       "linkCopied": "已複製連結。",
       "linkCopyFailed": "無法複製連結。",
+      "privateRefusal": {
+        "closed": "此無痕瀏覽工作階段已結束。請開啟網頁並重新登入。",
+        "none": "此項目被視為無痕內容，因此沒有包含登入資訊。"
+      },
       "addedToTransfers": "已加入「傳輸」。",
       "listAddressAdded": "已新增清單網址。",
+      "dataCleared": "已清除瀏覽資料。",
+      "dataClearFailed": "無法清除瀏覽資料。",
+      "historyCleared": "已清除瀏覽記錄。",
+      "historyClearFailed": "無法清除瀏覽記錄。",
+      "historyRemoved": "已從瀏覽記錄移除。",
+      "historyRemoveFailed": "無法移除此網頁。",
       "historyRestoreFailed": "無法還原。",
       "listError": {
         "BLOCKED": "你的網路設定已封鎖。",
@@ -3491,6 +4181,8 @@
       "addFailed": "發生問題。請重試。"
     },
     "detail": {
+      "keepOneFile": "至少保留一個檔案。",
+      "finishedCantSkip": "已完成的檔案無法略過。請使用「移除」刪除。",
       "priorityFailed": "無法變更檔案優先順序。",
       "lookingForPeers": "正在尋找更多節點。",
       "peersFailed": "無法要求更多節點。",
@@ -3513,11 +4205,20 @@
   },
   "noticesMessages": {
     "engine": {
+      "removed": "已移除 {{name}}。",
+      "removedMany": "已移除 {{count}} 個傳輸項目。",
+      "removeFailed": "無法移除 {{name}}。請重試。",
+      "removeFailedMany": "無法移除 {{count}} 個傳輸項目。請重試。",
       "pauseFailed": "無法暫停 {{label}}。請重試。",
       "resumeFailed": "無法繼續 {{label}}。請重試。"
     },
     "bulk": {
-      "unconfirmedFiles": "有 {{count}} 個項目無法確認檔案是否已清除。"
+      "removed": "已移除 {{count}} 個。",
+      "unconfirmedFiles": "有 {{count}} 個項目無法確認檔案是否已清除。",
+      "unconfirmedRemoval": {
+        "singular": "無法確認移除。請先檢查「傳輸」再重試。",
+        "multiple": "無法確認移除 {{count}} 個項目。請先檢查「傳輸」再重試。"
+      }
     },
     "search": {
       "following": "正在追蹤 {{title}}。",
@@ -3534,10 +4235,24 @@
         "failed": "{{failed}} 個失敗。"
       },
       "adsAllowed": "已允許 {{site}} 的廣告。",
-      "adsBlocked": "已封鎖 {{site}} 的廣告。"
+      "adsBlocked": "已封鎖 {{site}} 的廣告。",
+      "historyHostRemoved": {
+        "singular": "已從 {{host}} 移除 {{count}} 個網頁。",
+        "multiple": "已從 {{host}} 移除 {{count}} 個網頁。"
+      }
     },
     "detail": {
+      "skippedSome": {
+        "singular": "已略過 {{n}} 個檔案。已完成的檔案無法略過，請使用「移除」。",
+        "multiple": "已略過 {{n}} 個檔案。已完成的檔案無法略過，請使用「移除」。"
+      },
       "retryIn": "請於 {{seconds}} 秒後重試。"
+    },
+    "storage": {
+      "filesStayed": {
+        "singular": "有 1 個檔案留在 {{folder}}。請在檔案管理員中刪除。",
+        "multiple": "有 {{n}} 個檔案留在 {{folder}}。請在檔案管理員中刪除。"
+      }
     }
   },
   "notificationPreview": {
@@ -3576,6 +4291,18 @@
       "title": "下載幾乎任何連結",
       "body": "分享至 Maglev，或貼在這裡。種子也能使用。",
       "detail": "一次搜尋多個來源、在瀏覽器尋找影片，並追蹤新上架內容。"
+    },
+    "notifications": {
+      "title": "下載通知",
+      "body": "查看下載進度，並在下載完成時收到通知。"
+    },
+    "folder": {
+      "title": "下載資料夾",
+      "body": "隨時可以在「設定」中變更此資料夾。"
+    },
+    "background": {
+      "title": "背景下載",
+      "body": "Android 可能會為了節省電量而暫停下載。"
     }
   },
   "pageMenu": {
@@ -3587,6 +4314,7 @@
     "share": "分享",
     "desktopSite": "桌面版網站",
     "savePdf": "另存為 PDF",
+    "siteCookies": "允許其他網站的 Cookie",
     "siteCookiesOff": "關閉。若此處的播放器或登入無法使用，請開啟。",
     "siteSettings": "網站設定",
     "browserSettings": "瀏覽器設定",
@@ -3626,6 +4354,294 @@
     "readDefault": "分段，{{n}}，你的預設",
     "readPicked": "分段，{{n}}，僅限此次下載",
     "readDecided": "分段，{{n}}，{{why}}"
+  },
+  "passwordMessages": {
+    "area": "網站將它命名為 {{name}}",
+    "charge": {
+      "phoneNow": "現在由 {{app}} 詢問是否儲存，而不是 Maglev。",
+      "line": "{{app}} 會儲存並填入你的密碼。"
+    },
+    "page": {
+      "savedCount": "已儲存 {{count}} 組",
+      "savedEmpty": "尚未儲存任何內容",
+      "savedUnused": "已儲存 {{count}} 組，選用 {{app}} 時不會使用",
+      "neverCount_other": "{{count}} 個網站",
+      "neverEmpty": "無",
+      "lost": {
+        "title_other": "已清除 {{count}} 組密碼",
+        "body": "螢幕鎖定已關閉。請重新輸入或匯入。",
+        "action": "查看"
+      },
+      "undoAdded_other": "已新增 {{count}} 組密碼",
+      "undoReplaced_other": "已取代 {{count}} 組密碼",
+      "undoAddedAndReplaced_other": "已新增 {{count}} 組密碼，並取代 {{replaced}} 組"
+    },
+    "undoImport": {
+      "doneKept_other": "已復原匯入。之後變更的 {{count}} 組密碼仍保留。"
+    },
+    "entry": {
+      "usedOn": "已儲存於 {{origin}}。Maglev 會在其他位置填入前詢問你。顯示密碼時會停用螢幕截圖。",
+      "restoreWorked": "目前儲存的密碼也會保留。",
+      "restoreUnchecked": "目前儲存的密碼尚未驗證可用，也會保留。",
+      "keptOldRenamed": "使用者名稱已儲存。密碼仍是舊的。",
+      "keptOldUnchanged": "未變更。密碼仍是舊的。"
+    },
+    "never": {
+      "remove": "移除 {{host}}"
+    },
+    "fill": {
+      "label": "填入 {{name}}",
+      "announce_other": "鍵盤上方有 {{count}} 組已儲存的登入資料"
+    },
+    "box": {
+      "title": "登入 {{host}}"
+    },
+    "import": {
+      "sources": {
+        "chrome": {
+          "title": "Chrome、Edge、Brave 或 Google",
+          "line": "在密碼設定中選擇「匯出密碼」，再選取檔案。"
+        },
+        "firefox": {
+          "line": "在電腦上依序選擇「密碼」和「匯出」，再選取檔案。"
+        },
+        "bitwarden": {
+          "line": "依序選擇「設定」和「匯出保存庫」，並選擇不加密，再選取檔案。"
+        },
+        "1password": {
+          "line": "在電腦上匯出為 CSV，再選取檔案。"
+        },
+        "other": {
+          "title": "其他應用程式",
+          "line": "任何包含網址、名稱和密碼的 CSV 檔案。"
+        }
+      },
+      "inFile_other": "此檔案有 {{count}} 組密碼",
+      "more": "還有 {{count}} 個",
+      "forDiffers_other": "{{count}} 組密碼衝突",
+      "run_other": "匯入 {{count}} 組密碼",
+      "done_other": "已匯入 {{count}} 組密碼",
+      "replaced_other": "已取代 {{count}} 組密碼。舊密碼會保留為先前密碼。",
+      "why": {
+        "app_other": "{{count}} 組屬於應用程式，而非網站。",
+        "http_other": "{{count}} 組使用不安全的網址。",
+        "noAddress_other": "{{count}} 組沒有網址。",
+        "noPassword_other": "{{count}} 組沒有密碼。",
+        "tooLong_other": "{{count}} 組太長，無法儲存。",
+        "unreadable_other": "{{count}} 列無法正確判讀。",
+        "notSite_other": "{{count}} 組的網址不是網站。",
+        "notLogin_other": "{{count}} 組是備註、卡片或身分資料。",
+        "other_other": "{{count}} 組無法匯入。"
+      },
+      "line": "第 {{line}} 行",
+      "also": {
+        "note_other": "{{count}} 則備註仍保留在檔案中。",
+        "code_other": "{{count}} 個一次性驗證碼金鑰仍保留在檔案中。",
+        "passkey_other": "{{count}} 個通行密鑰仍保留在檔案中。",
+        "address_other": "另有 {{count}} 個網址仍保留在檔案中。"
+      },
+      "repeated_other": "{{count}} 列與其他列內容相同。"
+    },
+    "export": {
+      "lost_other": "{{count}} 組密碼已因關閉螢幕鎖定而清除，無法匯出。",
+      "done_other": "已將 {{count}} 組密碼匯出至 {{name}}。",
+      "unopened_other": " {{count}} 組其他密碼不在檔案中。手機未開啟這些密碼。"
+    }
+  },
+  "passwords": {
+    "title": "密碼",
+    "menuRow": "密碼",
+    "hubSubtitle": "已儲存的登入資料，以及保存它們的應用程式",
+    "noName": "沒有使用者名稱",
+    "hidden": "密碼，已隱藏",
+    "showLabel": "顯示密碼",
+    "hideLabel": "隱藏密碼",
+    "username": "使用者名稱",
+    "password": "密碼",
+    "cancel": "取消",
+    "save": "儲存",
+    "undo": "復原",
+    "loading": "載入中",
+    "tryAgain": "重試",
+    "needsAndroid": "已儲存的密碼需要 Android 應用程式",
+    "unknownError": "無法完成。請重試。",
+    "phoneApp": "手機的密碼應用程式",
+    "charge": {
+      "section": "由誰儲存和填入",
+      "phoneLine": "這支手機設定的密碼應用程式。",
+      "noPhoneApp": "沒有密碼應用程式",
+      "noPhoneLine": "這支手機尚未設定。你可以在 Android 設定中選擇。",
+      "maglevLine": "僅保存在這支手機上，並由指紋或螢幕鎖定保護。",
+      "maglevNow": "Maglev 會詢問是否儲存，不會詢問手機的密碼應用程式。",
+      "nextPage": "已開啟的網頁會在重新載入後套用。",
+      "change": "變更"
+    },
+    "page": {
+      "section": "已儲存在 Maglev",
+      "asking": "詢問是否儲存密碼",
+      "askingLine": "適用於所有網站。關閉後仍可填入密碼。",
+      "askingPhone": "選用手機的密碼應用程式時不會使用。",
+      "saved": "已儲存的密碼",
+      "import": "匯入密碼",
+      "importLine": "從瀏覽器或密碼應用程式匯入。",
+      "export": "匯出密碼",
+      "exportLine": "匯出為任何人都能讀取的檔案。",
+      "never": "永不詢問的網站",
+      "noLock": {
+        "title": "沒有螢幕鎖定",
+        "body": "這支手機沒有螢幕鎖定，因此 Maglev 無法安全保存密碼。請先設定。",
+        "action": "開啟設定"
+      },
+      "oldWebView": {
+        "title": "更新 Android System WebView",
+        "body": "更新 Android System WebView，才能在這裡儲存和填入密碼。",
+        "action": "開啟設定"
+      },
+      "busy": {
+        "title": "無法開啟密碼",
+        "body": "手機未開啟密碼。請重試。"
+      },
+      "unreadable": {
+        "title": "無法讀取密碼",
+        "body": "問題排除前，Maglev 無法儲存新密碼。如果重試仍無效，請刪除密碼後重新開始。",
+        "delete": "刪除已儲存的密碼",
+        "done": "已刪除已儲存的密碼。"
+      },
+      "undoImport": "復原上次匯入"
+    },
+    "undoImport": {
+      "done": "已復原匯入。"
+    },
+    "list": {
+      "title": "已儲存的密碼",
+      "search": "搜尋密碼",
+      "add": "新增密碼",
+      "empty": {
+        "title": "沒有已儲存的密碼",
+        "body": "登入網站後，Maglev 會詢問是否儲存；你也可以在這裡新增。"
+      },
+      "emptyPhone": {
+        "title": "沒有已儲存的密碼",
+        "body": "已選擇手機的密碼應用程式。你仍可在這裡新增或匯入密碼。"
+      },
+      "noMatch": {
+        "title": "沒有符合項目",
+        "body": "請嘗試其他字詞。"
+      },
+      "erased": "密碼已清除"
+    },
+    "entry": {
+      "gone": {
+        "title": "已不在儲存清單中",
+        "body": "此密碼已刪除。"
+      },
+      "copyName": "複製使用者名稱",
+      "copyPassword": "複製密碼",
+      "nameCopied": "已複製使用者名稱。",
+      "passwordCopied": "已複製密碼。",
+      "edit": "編輯",
+      "delete": "刪除",
+      "restore": "使用先前的密碼",
+      "restored": "已還原先前的密碼。",
+      "lost": "螢幕鎖定關閉時已清除此密碼。請重新輸入。",
+      "deleted": "已刪除密碼。",
+      "saved": "已儲存。",
+      "editTitle": "編輯密碼",
+      "editLine": "這只會變更 Maglev 儲存的內容，不會更改你在網站上的密碼。",
+      "unchanged": "留空以保留已儲存的密碼。",
+      "cleared": "離開 Maglev 時已清除。請重新輸入，或留空以保留已儲存的密碼。"
+    },
+    "add": {
+      "title": "新增密碼",
+      "address": "網址",
+      "addressHelp": "Maglev 會在其他位置填入前詢問你。",
+      "done": "密碼已儲存。"
+    },
+    "never": {
+      "title": "永不詢問的網站",
+      "caption": "Maglev 不會在這些網站詢問是否儲存。移除網站即可再次詢問。",
+      "removed": "Maglev 會再次詢問此網站。",
+      "empty": {
+        "title": "沒有網站",
+        "body": "Maglev 詢問是否儲存密碼時，點選「永不詢問此網站」，網站就會列在這裡。"
+      }
+    },
+    "offer": {
+      "saved": "密碼已儲存。",
+      "updated": "密碼已更新。",
+      "same": "此密碼已儲存。",
+      "neverDone": "不會再詢問是否儲存此網站的密碼。"
+    },
+    "fill": {
+      "all": "全部",
+      "allLabel": "所有已儲存的密碼",
+      "searchTitle": "填入密碼"
+    },
+    "box": {
+      "notSecure": "此連線不安全。其他人可能會看到你的密碼。",
+      "saved": "已儲存於此網站。點選即可登入。",
+      "refused": "網站拒絕此使用者名稱或密碼。請重試。",
+      "save": "儲存密碼",
+      "saveLine": "若此名稱已有已儲存密碼，會更新該密碼。",
+      "colon": "使用不含冒號的使用者名稱。",
+      "signIn": "登入",
+      "notSaved": "已登入，但密碼未儲存。"
+    },
+    "download": {
+      "signingIn": "正在登入",
+      "refused": "網站拒絕此密碼。請在「已儲存的密碼」中檢查。",
+      "otherFile": "網站目前提供了不同的檔案。",
+      "wrongLink": "此連結指向不同檔案。請貼上同一檔案的新連結。"
+    },
+    "import": {
+      "title": "匯入密碼",
+      "from": "密碼來自哪裡？",
+      "failed": "無法匯入",
+      "reading": "正在讀取檔案",
+      "working": "正在匯入",
+      "checkTitle": "匯入前請檢查",
+      "new": "新增",
+      "same": "已在 Maglev 中",
+      "differs": "Maglev 中有不同的密碼",
+      "leftOut": "未匯入",
+      "details": "詳細資料",
+      "fewer": "隱藏",
+      "keep": "保留 Maglev 中的密碼",
+      "replace": "使用檔案中的密碼",
+      "replaceLine": "Maglev 中的密碼會保留為先前密碼。此操作需要指紋或螢幕鎖定驗證。",
+      "notKept": "不會匯入備註、卡片、驗證碼和通行密鑰。",
+      "nothing": {
+        "title": "沒有可匯入的內容",
+        "body": "Maglev 能讀取的內容都已經儲存。"
+      },
+      "changed": "已儲存的密碼有所變更，請重新檢查。",
+      "doneLine": "這些密碼現在已鎖在 Maglev 中。",
+      "fileResult": {
+        "deleted": {
+          "title": "已刪除檔案",
+          "body": "雲端資料夾或垃圾桶中的副本可能還在，請一併刪除。"
+        },
+        "notAllowed": {
+          "title": "無法刪除檔案",
+          "body": "檔案所在的應用程式不允許 Maglev 刪除。請在檔案管理員中刪除。"
+        },
+        "failed": {
+          "title": "無法刪除檔案",
+          "body": "檔案可能仍在。請在檔案管理員中尋找。"
+        },
+        "kept": {
+          "title": "已保留檔案",
+          "body": "不再需要時，請自行刪除。"
+        }
+      },
+      "finish": "完成",
+      "thisFile": "此檔案",
+      "cut": "此檔案內容不完整，部分密碼可能遺失。"
+    },
+    "export": {
+      "half": "匯出尚未完成",
+      "halfDone": "我已刪除"
+    }
   },
   "photo": {
     "label": "相片",
@@ -3883,6 +4899,7 @@
       "getPlaylist": "取得播放清單",
       "chooseVideos": "選擇影片",
       "openInBrowser": "瀏覽器",
+      "updateNow": "立即更新",
       "addingToMaglev": "正在加入 Maglev",
       "slowTitle": "此網站回應時間過長",
       "slowBody": "Maglev 會再嘗試一段時間。你也可以在 Maglev 瀏覽器中開啟。",
@@ -3904,12 +4921,24 @@
         "SITE_NO_FORMAT": "Maglev 無法儲存這部影片",
         "SITE_PROTECTED": "這部影片受到保護",
         "SITE_UNAVAILABLE": "找不到這部影片",
+        "SITE_NEEDS_LOGIN": "需要登入你的帳戶",
+        "SITE_SIGN_IN_REFUSED": "你的帳戶無法觀看此內容",
+        "SITE_BLOCKED_WITH_SIGN_IN": "YouTube 已封鎖此內容",
+        "SITE_RATE_LIMITED": "目前下載次數過多",
+        "SITE_MAY_NEED_LOGIN": "可能需要登入你的帳戶",
+        "SIGN_IN_PRIVATE": "已開啟無痕瀏覽",
+        "SIGN_IN_BROWSER_UNSUPPORTED": "無法使用 Maglev 瀏覽器",
+        "SIGN_IN_MISSING": "需要登入你的帳戶",
+        "SIGN_IN_MISSING_FILE": "Cookie 檔案中沒有此網站",
+        "SIGN_IN_FILE_UNREADABLE": "請重新匯入 Cookie 檔案",
+        "SIGN_IN_UNAVAILABLE": "無法使用你的帳戶",
         "SITE_NO_VIDEO": "這裡沒有媒體",
         "SITE_SNAPCHAT_DOWN": "請稍後再試 Snapchat",
         "SITE_SNAPCHAT_STORY": "Maglev 無法從 Snapchat 儲存此內容",
         "STREAM_LIVE": "這是直播",
         "SITE_UPCOMING": "這部影片尚未開始",
         "NETWORK": "目前未連線",
+        "VIDEO_SITES_OUTDATED": "影片支援需要更新",
         "SITE_RESTORE_PENDING": "請重新啟動 Maglev",
         "SITE_READER_FAILED": "影片讀取器無法啟動",
         "SITE_JS_ENGINE_FAILED": "這支手機無法讀取 YouTube",
@@ -4209,6 +5238,18 @@
     "waitingBody": "Maglev 會將此連結用於 {{name}}。",
     "useFor": "將這個連結用於 {{name}}"
   },
+  "reminders": {
+    "problemTitle": "請檢查提醒設定",
+    "title": "想收到不定期提醒嗎？",
+    "choose": "不定期提醒",
+    "body": "Maglev 的小提示、更新和支持方式。最多每 14 天一次。下載提醒維持不變。",
+    "settingsBody": "Maglev 的不定期提示、更新和支持方式。",
+    "stop": "連續兩次選擇「暫時不要」，即可永久停止提醒。",
+    "locked": "已關閉 · 已鎖定。你已連續兩次選擇「暫時不要」。提醒已永久停止。",
+    "blocked": "Android 已封鎖這些提醒。",
+    "unavailable": "無法檢查提醒。請重試。",
+    "failed": "無法儲存你的選擇。請重試。"
+  },
   "results": {
     "categories": {
       "all": "全部",
@@ -4499,13 +5540,74 @@
   "savedFolders": {
     "title": "已儲存的資料夾",
     "subtitle": "為單次下載選擇的資料夾",
+    "caption": "移除資料夾只會將它從這份清單移除。檔案仍會留在原處。",
+    "clearAll": "清空資料夾清單",
+    "clearTitle": "要清除所有已儲存的資料夾嗎？",
+    "clearBody": "Maglev 會忘記這些資料夾。檔案仍會留在原處。",
+    "keep": "保留",
     "undo": "復原",
     "emptyTitle": "尚無已儲存的資料夾",
     "emptyBody": "新增下載項目時，請從「更多」選擇資料夾。你最近使用的資料夾會保留在這裡。"
   },
+  "savedFoldersMessages": {
+    "remove": "移除 {{name}}",
+    "removed": "已移除 {{name}}。",
+    "cleared_other": "已清除 {{count}} 個已儲存的資料夾。"
+  },
   "search": {
     "turnOnMore": "開啟更多來源",
     "addSources": "新增來源"
+  },
+  "session": {
+    "check": {
+      "lead": "等待你的操作",
+      "title": "這個網站要確認你是真人",
+      "body": "請開啟網頁並完成驗證，下載就會自動繼續。"
+    },
+    "signin": {
+      "lead": "需要登入",
+      "title": "你必須先登入",
+      "body": "請在網站登入，下載就會自動繼續。"
+    },
+    "refused": {
+      "lead": "網站拒絕",
+      "title": "網站拒絕",
+      "body": "網站拒絕了這個連結。"
+    },
+    "pageInstead": {
+      "lead": "網站拒絕",
+      "title": "網站拒絕",
+      "body": "網站傳送的是網頁，不是檔案。"
+    },
+    "other": {
+      "lead": "等待你的操作",
+      "title": "網站未傳送檔案",
+      "body": "請開啟網頁並完成網站要求，下載就會自動繼續。"
+    },
+    "openPage": "開啟網頁",
+    "signIn": "登入",
+    "over": "網站仍然拒絕。請貼上新連結，或在網頁上重新尋找檔案。",
+    "checkOnly": "這個網站要確認你是真人。請在網頁上重新尋找檔案，或貼上新連結。",
+    "strip": {
+      "check": "請在這個網頁完成驗證，下載就會繼續。",
+      "signin": "請在這個網頁登入，下載就會繼續。",
+      "page": "請在這個網頁完成網站要求，下載就會繼續。",
+      "refused": "請在這個網頁完成網站要求，下載就會繼續。"
+    },
+    "tryAgain": "再試一次下載",
+    "stripOver": "網站仍然拒絕。請點選這個網頁上的檔案，或貼上新連結。",
+    "stopped": "下載已停止。請開啟查看原因。",
+    "back": "返回下載項目",
+    "beforeStart": "這個網站要確認你是真人。請在網頁上完成驗證，再次點選檔案。",
+    "beforeAdd": "這個網站要確認你是真人。請開啟網頁完成驗證，再點選網頁上的檔案。"
+  },
+  "sessionMessages": {
+    "stripWait": {
+      "minutes_other": "網站目前無法回應。請在 {{count}} 分鐘後重試。",
+      "seconds_other": "網站目前無法回應。請在 {{count}} 秒後重試。"
+    },
+    "taken": "{{name}} 已恢復下載。",
+    "takenPaused": "連結已恢復正常。{{name}} 仍處於暫停狀態。"
   },
   "settingsA": {
     "about": {
@@ -4526,6 +5628,44 @@
       "usageNoticeHint": "下次開啟助理分頁時會看到。",
       "experimentalHint": "實驗功能。結果可能有誤，功能也可能變更。",
       "provider": "服務商"
+    },
+    "backup": {
+      "exportFolderFailed": "無法寫入該資料夾。請選擇其他資料夾或重試。",
+      "exportDataFailed": "無法準備選取的資料。請重試。",
+      "exportRecovery": "請重試並檢查選取的資料和資料夾。",
+      "restoreRecovery": "部分資料可能已還原。再試一次前請先檢查。",
+      "startAllFailed": "無法開始所有下載",
+      "startAllRecovery": "部分下載可能已開始。請先檢查，再重試。",
+      "automaticBackups": "自動備份",
+      "backupFolderAndContents": "備份資料夾與內容",
+      "hourlyBackups": "每小時備份",
+      "lastSaved": "上次儲存：{{when}}",
+      "noAutomaticBackupYet": "尚無自動備份",
+      "safeguardHint": "Maglev 會將第一份已驗證的備份保留在原始資料夾中作為安全備份。之後的備份只會取代最新的每小時備份。",
+      "safeguardSaved": "已於 {{when}} 儲存安全備份。請使用「從備份還原」並選擇 {{file}}。",
+      "safeguardSavedIn": "已於 {{when}} 儲存安全備份。請使用「從備份還原」並在 {{folder}} 中選擇 {{file}}。",
+      "safeguardSavedOriginal": "已於 {{when}} 儲存安全備份。請使用「從備份還原」並選擇原始備份。",
+      "safeguardSavedOriginalIn": "已於 {{when}} 儲存安全備份。請使用「從備份還原」並在 {{folder}} 中選擇原始備份。",
+      "hourlyBackupHint": "Android 可能會延後備份，直到你連上網路。只有目前安裝的這份 Maglev 能開啟這些加密備份。解除安裝或清除應用程式資料前，請先還原。若要移到另一台裝置，請手動匯出。",
+      "selected": "已選取：{{contents}}",
+      "cancel": "取消",
+      "retainedFileHint": "Maglev 已略過清理。請檢查備份資料夾中是否有多餘的檔案。請保留最後一份可用的備份。自動備份仍可繼續。",
+      "renewFolderHint": "備份未完成。請再次選擇相同資料夾以重新授權。下次備份成功前，請保留先前的副本。",
+      "historyRestoreFailed": "無法完整還原瀏覽記錄。部分網頁可能已新增。",
+      "historyRestored": "瀏覽記錄：已新增 {{count}} 筆。",
+      "historySkipped": "因造訪日期無效或超過 90 天，已略過 {{count}} 筆。",
+      "statsRestoreFailed": "無法完整還原統計資料。部分資料可能已還原。",
+      "partRestoreFailed": "無法完整還原 {{part}}。",
+      "restoreSummary": "{{part}}：{{results}}。",
+      "restoreDetail": "{{result}}。",
+      "restoreIncomplete": "還原未完成",
+      "waitingForSpace": "「全部開始」正在等待空間：{{count}} 項。",
+      "downloadsNotStarted": "無法開始的下載：{{count}} 項。",
+      "resumeIndividuallyHint": "請在「傳輸」查看已還原的下載。需要時請逐一繼續。",
+      "downloadsMissing": "已無法使用的下載：{{count}} 項。",
+      "queuesMissing": "已無法使用的佇列：{{count}} 項。",
+      "queuesNotStarted": "無法啟動的佇列：{{count}} 項。",
+      "tryAgain": "重試"
     },
     "browserBlockedPopupsSite": {
       "copyLinkHint": "複製這個連結"
@@ -4576,6 +5716,7 @@
       "checkIntervalMinutes": "{{minutes}} 分鐘",
       "ruleSubtitle": "{{include}} · {{feeds}}",
       "anyTitle": "任何內容",
+      "feedRemoved": "已移除動態消息",
       "rules": "規則",
       "untitledRule": "未命名規則",
       "off": "關閉",
@@ -4630,6 +5771,7 @@
       "fileNameLinesHint": "用於種子檔案清單中的長名稱。",
       "speedTotals": "速度總計",
       "speedTotalsHint": "在傳輸清單上方顯示總速度和全部暫停。",
+      "swipeToPauseOrRemove": "滑動以暫停或移除",
       "swipeActionsHint": "在傳輸頁面使用。檔案會保留。",
       "vibration": "震動",
       "showFileTypeIconsInTransfers": "在傳輸中顯示檔案類型圖示"
@@ -4773,6 +5915,7 @@
       "includeAdultCaption": "關閉時，成人搜尋結果只會出現在「成人」篩選項。",
       "warnUnsafe": "提醒風險較高的來源",
       "warnUnsafeCaption": "標記來自以假冒或有害上傳內容聞名之來源的搜尋結果。",
+      "clearSiteChecks": "清除機器人驗證記錄",
       "behavior": "搜尋方式",
       "waitForSlowSources": "等待較慢的來源",
       "resultsPerSource": "每個來源的搜尋結果數",
@@ -4835,6 +5978,20 @@
       "collapse": "收合",
       "expand": "展開"
     },
+    "openSubtitles": {
+      "clearKey": "清除 API 金鑰",
+      "signedInWithLevel": "已登入為 {{username}} · {{level}}",
+      "keyPlaceholder": "貼上你的金鑰",
+      "username": "使用者名稱",
+      "usernamePlaceholder": "OpenSubtitles 使用者名稱",
+      "password": "密碼",
+      "passwordPlaceholder": "僅用於取得 24 小時權杖一次",
+      "signedInAs": "已登入為 {{username}}",
+      "tokenRenewsAt": "權杖將於 {{time}} 續期",
+      "downloadsLeft": "還可下載 {{left}} 次，共 {{limit}} 次",
+      "downloadsPerDay": "每天可下載 {{limit}} 次",
+      "resetsAt": "將於 {{time}} 重設"
+    },
     "power": {
       "batteryCutoffValue": "{{percent}}%",
       "batteryCutoffError": "請輸入 0 到 100 之間的整數。",
@@ -4883,6 +6040,15 @@
       "sourcesSection": "來源",
       "addLanguage": "新增 {{language}}"
     },
+    "updates": {
+      "whenFound": "找到更新時",
+      "listCaption": "廣告封鎖清單、搜尋來源和追蹤器。",
+      "progress": "{{action}} {{percent}}%",
+      "title": "更新",
+      "appSection": "應用程式",
+      "appVersion": "應用程式版本",
+      "listsSection": "清單"
+    },
     "rule": {
       "allDayExplanation": "開始和結束時間相同，因此這項規則會全天執行。",
       "overnightExplanation": "規則會跨夜執行，從 {{start}} 持續到隔天早上 {{end}}。日期指開始的那一天。",
@@ -4915,6 +6081,8 @@
       "limitSpeed": "限制速度",
       "limitRequired": "請選擇下載或上傳速度上限。",
       "dayRequired": "請至少選擇一天。",
+      "delete": "刪除規則",
+      "deleteTitle": "要刪除規則嗎？",
       "newTitle": "新增規則",
       "editTitle": "編輯規則",
       "startTime": "開始時間",
@@ -4939,6 +6107,7 @@
       "addressCaption": "如果這個網址在你的網路中遭到封鎖，請改用鏡像站。",
       "resetAddress": "重設",
       "resetAddressAccessibility": "將網址重設為預設值",
+      "removeIndexer": "移除索引器",
       "mediaKinds": "用於",
       "priority": "優先順序",
       "moveUp": "上移",
@@ -5033,6 +6202,37 @@
       "title": "喜歡 Maglev 嗎？給它一顆星",
       "caption": "只要花一秒在 GitHub 給星，就能幫助其他人找到這個應用程式。",
       "accessibilityLabel": "喜歡 Maglev 嗎？到 GitHub 給它一顆星"
+    },
+    "videoUpdates": {
+      "intro": "網站經常變更，因此 Maglev 會從 GitHub 取得最新的影片讀取器。",
+      "title": "影片支援",
+      "autoUpdate": "自動更新",
+      "autoUpdateAccessibility": "自動更新",
+      "mobileData": "使用行動數據更新",
+      "reader": "影片讀取器",
+      "checkReaderAccessibility": "立即檢查：影片讀取器",
+      "daily": "每天一次。",
+      "dailyOnWifi": "每天在 Wi-Fi 下檢查一次。"
+    },
+    "passwords": {
+      "clearIncomplete": "已移除密碼，但清除作業尚未完成。請檢查已儲存的密碼並重試。",
+      "clearNewerRemain": "密碼已清除，但較新的密碼或例外項目可能仍存在。請先檢查。再次清除會移除所有已儲存的密碼和例外項目。",
+      "previousClearUnconfirmed": "上次清除未確認。密碼可能已移除。請先檢查。再次清除會移除所有已儲存的密碼和例外項目。",
+      "removeUnconfirmed": "已移除密碼，但尚未確認變更。請重試。"
+    },
+    "assistant": {
+      "openRouterNote": "一把金鑰，多種模型。登入 OpenRouter，或貼上金鑰。",
+      "openAiNote": "OpenAI 平台提供的 OpenAI API 金鑰。",
+      "anthropicNote": "透過 OpenAI 相容層使用 Claude。Anthropic 將此層稱為測試工具，不是正式 API。",
+      "groqNote": "快速的代管模型。免費方案有每日 Token 上限。",
+      "geminiNote": "透過相容 OpenAI 的端點使用 Google AI Studio 金鑰。",
+      "customNote": "Ollama 或任何相容 OpenAI 的伺服器。私人位址可使用 http。",
+      "httpsRequired": "網址必須以 https:// 開頭",
+      "localAddressError": "請使用電腦的位址，例如 192.168.1.20，不要使用 .local 名稱。",
+      "autoFreeModel": "自動（任何免費模型）",
+      "anthropicLabel": "Anthropic（相容）",
+      "geminiLabel": "Gemini（相容 OpenAI）",
+      "customLabel": "自訂（網路上的 Ollama）"
     },
     "states": {
       "on": "開啟",
@@ -5373,6 +6573,141 @@
       "stats-open": "統計 | 統計資料"
     }
   },
+  "signIn": {
+    "needsTitle": "這部影片需要你的帳戶",
+    "needsTitleShort": "需要你的帳戶",
+    "mayNeedAccountBody": "這篇貼文可能需要登入，也可能已經移除。",
+    "signIn": "登入",
+    "signInToCaption": "會開啟 Maglev 瀏覽器，完成後請回到這裡。",
+    "tryWithAccount": "使用我的帳戶重試",
+    "anotherAccount": "改用其他帳戶登入",
+    "otherWays": "使用 Cookie 檔案",
+    "otherWaysCaption": "適用於無法在這裡登入的網站",
+    "optionsRow": "你的帳戶",
+    "optionsDontUse": "不使用",
+    "optionsUse": "使用我的帳戶",
+    "optionsExpired": "你的帳戶選擇已過期",
+    "optionsExpiredBody": "這個網頁是使用你的帳戶讀取的。再次使用該帳戶即可從這裡下載。",
+    "tabBar": "已登入？返回影片",
+    "tabNotPrivate": "這個分頁不是無痕模式，因此你會保持登入。你的無痕分頁仍會維持無痕。",
+    "privateSignInTitle": "已開啟無痕瀏覽",
+    "privateSignInBody": "在這支手機上，登入狀態只會保留到你離開瀏覽器為止。",
+    "openSettings": "開啟設定",
+    "close": "關閉",
+    "tryAgain": "重試",
+    "openCookiesFile": "開啟 Cookie 檔案",
+    "queueTryWithAccount": "使用我的帳戶重試這些項目",
+    "queueListStopped": "清單已停止",
+    "queueRetryFailed": "無法重新執行這些項目。",
+    "queueStopAccount": "停止使用我的帳戶",
+    "listStoppedReasons": {
+      "SITE_RATE_LIMITED": "YouTube 暫時限制你的帳戶，最長可能達一小時。",
+      "SIGN_IN_PRIVATE": "無痕瀏覽已開啟。",
+      "SIGN_IN_FILE_UNREADABLE": "請重新匯入 Cookie 檔案。",
+      "SIGN_IN_BROWSER_UNSUPPORTED": "Maglev 的瀏覽器無法在這支手機上分享登入狀態。"
+    },
+    "settingsRow": "使用你帳戶的網站",
+    "settingsRowNone": "尚無網站",
+    "pageIntro": "Maglev 預設只在需要時登入。點選網站即可變更播放清單的登入設定。每份登入資料副本使用後即刪除。",
+    "playlistFirst": "播放清單需先登入",
+    "playlistFirstHint": "即使是公開的播放清單，也使用你在此網站的帳號來讀取播放清單及其影片。關閉後只會在需要時登入。",
+    "status": {
+      "signedIn": "已登入",
+      "notSignedIn": "尚未登入",
+      "signedInHere": "已在此登入",
+      "notSignedInYet": "尚未登入",
+      "file": "使用你的 Cookie 檔案",
+      "private": "請關閉無痕瀏覽才能使用"
+    },
+    "addSite": "新增網站",
+    "siteField": "網站",
+    "add": "新增",
+    "siteBad": "這不是 Maglev 可使用你帳戶的網站。請輸入 youtube.com 這類網址。",
+    "stopUsing": "停止使用我的帳戶",
+    "cancel": "取消",
+    "otherIntro": "如果網站不允許你在 Maglev 瀏覽器中登入，可以從電腦匯出 Cookie 檔案，將登入狀態帶過來。",
+    "otherStep1": "在電腦上使用 Chrome 或 Firefox 登入網站。",
+    "otherStep2": "使用可儲存「cookies.txt」檔案的瀏覽器擴充功能。",
+    "otherStep3": "將檔案傳到手機，然後點選這裡的「匯入」。",
+    "importRow": "匯入 Cookie 檔案",
+    "importCaption": "Maglev 會在這支手機上加密保存，不會備份。",
+    "fileRow": "Cookie 檔案",
+    "fileUnreadable": "請重新匯入 Cookie 檔案",
+    "importErrors": {
+      "COOKIES_FILE_UNREADABLE": "Maglev 無法開啟這個檔案。",
+      "COOKIES_FILE_TOO_BIG": "這個檔案太大，無法作為 Cookie 檔案。",
+      "COOKIES_FILE_JSON": "這是 JSON Cookie 檔案，請改為匯出 cookies.txt（Netscape 格式）。",
+      "COOKIES_FILE_NOT_NETSCAPE": "這不是 cookies.txt 檔案，請以 Netscape 格式匯出。",
+      "COOKIES_FILE_EMPTY": "這個檔案沒有 Maglev 可用的 Cookie，可能已經過期。",
+      "SAVE_FAILED": "Maglev 暫時無法儲存，請重試。"
+    },
+    "replace": "取代",
+    "removeFile": "移除",
+    "removeFileError": "無法移除已儲存的 Cookie。請再試一次。",
+    "ytRotation": "對於 YouTube，請從無痕視窗匯出：登入，在同一個分頁前往 youtube.com/robots.txt，匯出後關閉視窗。否則 YouTube 會將副本登出。",
+    "privateOffTitle": "要關閉無痕瀏覽嗎？",
+    "privateOffBody": "這會讓你登出 Maglev 瀏覽器中的所有網站。",
+    "privateOffYes": "關閉",
+    "privateOffNo": "保持開啟",
+    "titles": {
+      "SITE_NEEDS_LOGIN": "這部影片需要你的帳戶",
+      "SITE_SIGN_IN_REFUSED": "你的帳戶無法觀看這部影片",
+      "SITE_BLOCKED_WITH_SIGN_IN": "YouTube 已封鎖",
+      "SITE_RATE_LIMITED": "目前下載次數過多",
+      "SITE_MAY_NEED_LOGIN": "可能需要你的帳戶",
+      "SIGN_IN_PRIVATE": "已開啟無痕瀏覽",
+      "SIGN_IN_BROWSER_UNSUPPORTED": "無法使用 Maglev 瀏覽器",
+      "SIGN_IN_MISSING": "這部影片需要你的帳戶",
+      "SIGN_IN_FILE_UNREADABLE": "請重新匯入 Cookie 檔案",
+      "SIGN_IN_UNAVAILABLE": "無法使用你的帳戶"
+    },
+    "openInBrowser": "瀏覽器",
+    "notInCookiesFile": "不在你的 Cookie 檔案中"
+  },
+  "signInMessages": {
+    "needsBody": "{{site}} 僅向已登入的使用者顯示這部影片。",
+    "signInTo": "登入 {{site}}",
+    "signedInTo": "已登入 {{site}}",
+    "queueListStoppedLine": "清單已停止。{{reason}}",
+    "queueNeedAccount": "{{n}} 個項目需要你的帳戶",
+    "listStoppedRateLimited": {
+      "site": "{{site}} 目前正在限制你的帳戶或連線。",
+      "withoutSite": "YouTube 暫時限制你的帳戶，最長可能達一小時。"
+    },
+    "listStoppedNotSignedIn": "Maglev 尚未登入 {{site}}。",
+    "settingsRowMore": "{{site}} 和另外 {{n}} 個網站",
+    "fileCovers": "涵蓋 {{list}}。匯入日期：{{date}}。",
+    "imported_other": "已匯入 {{count}} 個網站的 Cookie。"
+  },
+  "siteSheet": {
+    "title": "網站設定",
+    "secure": "安全連線",
+    "notSecure": "不安全",
+    "adsSection": "廣告和追蹤器",
+    "adsToggle": "在此網站封鎖",
+    "adsOff": "已關閉。廣告和追蹤器會在此載入。",
+    "cookiesSection": "Cookie",
+    "popupsSection": "彈出式視窗和重新導向",
+    "ask": "詢問",
+    "allow": "允許",
+    "block": "封鎖",
+    "askHint": "彈出視窗開啟前會先顯示卡片詢問。",
+    "allowHint": "此網站的彈出式視窗會在新分頁開啟。",
+    "blockHint": "此網站的彈出式視窗不會開啟。",
+    "redirectToggle": "封鎖自動重新導向",
+    "redirectHint": "防止此網站自動將你帶往其他網站。",
+    "redirectBlocked": "已封鎖重新導向",
+    "redirectChoices": "已封鎖的重新導向",
+    "redirectUnavailable": "無法再次開啟",
+    "redirectOpenOnce": "開啟一次",
+    "redirectApp": "其他應用程式",
+    "clear": "清除此網站的資料",
+    "padlockLabel": "網站設定"
+  },
+  "siteSheetMessages": {
+    "blockedOnPage": "此網頁已封鎖 {{n}} 項",
+    "redirectFrom": "來自 {{host}}"
+  },
   "snapchat": {
     "downTitle": "請稍後再試 Snapchat",
     "down": "Snapchat 目前無法使用。Maglev 會自行更新影片讀取器，請稍後再試。",
@@ -5448,6 +6783,7 @@
   },
   "sourceCheck": {
     "cleared": "已清除本次工作階段的驗證記錄。",
+    "remaining": "已清除本次工作階段的驗證記錄。部分網站 Cookie 可能仍會保留。",
     "tap": "點選 ? 開啟網站一次",
     "asking": "正在詢問來源…",
     "noAnswer": "已通過，但沒有回應。點選 ? 重試。"
@@ -5460,6 +6796,7 @@
   "sourceEditErrors": {
     "save": "無法儲存清單。請檢查儲存空間後再試一次。",
     "read": "無法讀取你的清單。請重新開啟。",
+    "remove": "無法刪除清單。請再試一次。",
     "test": "無法測試此頁面。請檢查網址後再試一次。",
     "picker": "無法開啟檔案選擇器。請再試一次。",
     "web": "無法讀取已儲存的網路來源。Maglev 暫時會略過它們。"
@@ -5700,6 +7037,32 @@
       "shareCard": "分享年度卡片",
       "keepsLabel": "統計資料保留項目"
     },
+    "privacy": {
+      "title": "統計資料保留內容",
+      "rows": {
+        "title": "每筆已完成下載一列",
+        "keep": "1 年",
+        "what": "大小、時間、Wi-Fi 和行動數據用量、重試次數、類型、檔名、來源、網站名稱（僅主機名稱）、格式、長度。"
+      },
+      "days": {
+        "title": "每日總計",
+        "keep": "保留至你清除為止",
+        "what": "位元組數、已完成、失敗、耗時、封鎖的廣告和追蹤器（僅總計）。"
+      },
+      "months": {
+        "title": "每月總計",
+        "keep": "保留至你清除為止",
+        "what": "超過 1 年的資料列會合併到這裡。"
+      },
+      "names": "檔名只保留在這支手機上，不會放進分享票券。",
+      "never": "永不保留：網頁網址、網頁標題、搜尋字詞。",
+      "backup": "勾選後，統計資料（包含新資料）會納入備份。",
+      "forget": "清除記錄",
+      "close": "關閉",
+      "keep": "保留統計資料",
+      "keepOn": "新下載項目會在這支手機上計入。",
+      "keepOff": "關閉：不再計入新資料。現有資料會保留，直到你清除。"
+    },
     "off": {
       "title": "統計資料已關閉",
       "body": "Maglev 目前沒有保留統計資料。",
@@ -5800,10 +7163,18 @@
     "listTitle": "已完成的下載，依檔案大小排序",
     "emptyTitle": "沒有已完成的下載",
     "emptyBody": "已完成的下載會顯示在這裡，依檔案大小排序。",
+    "removeAction": "移除並刪除檔案",
+    "confirmTitle": "要刪除手機中的檔案嗎？",
     "yourFolder": "你的資料夾",
     "yourFolders": "你的資料夾",
+    "removeFailed": "無法全部移除，請重試。",
     "selectNone": "全部取消選取",
     "selectAll": "全選"
+  },
+  "storageMessages": {
+    "removeSelected": "檢查要移除的項目（{{n}}）",
+    "confirmBody_other": "這會移除 {{count}} 個項目，並從手機刪除最多 {{size}}。無法復原。",
+    "removed_other": "已移除 {{count}} 個項目。"
   },
   "streamSheet": {
     "title": "影片串流",
@@ -5847,6 +7218,52 @@
       "matchesBy": "尋找字幕",
       "spokenLanguages": "語言",
       "website": "網站"
+    },
+    "account": {
+      "title": "OpenSubtitles 帳戶",
+      "subtitle": "登入即可提高每日上限"
+    },
+    "opensubtitles": {
+      "addTitle": "新增 OpenSubtitles",
+      "addSubtitle": "需要免費 API 金鑰",
+      "enableTitle": "使用 OpenSubtitles",
+      "enableSubtitle": "依檔案指紋和標題搜尋",
+      "enableNeedKey": "請先在下方新增 API 金鑰",
+      "keySection": "API 金鑰",
+      "keyHelp": "在 opensubtitles.com 的 API Consumers 頁面建立免費金鑰。金鑰會安全儲存。",
+      "testAndSave": "測試並儲存金鑰",
+      "recheck": "重新檢查",
+      "removeKey": "移除金鑰",
+      "testing": "正在測試",
+      "accountSection": "帳戶",
+      "modeKeyOnly": "僅使用金鑰 · 每天 5 次",
+      "modeAccount": "免費帳戶 · 每天 20 次",
+      "anonNote": "未登入時，每天可下載 5 次。",
+      "passwordNote": "僅兌換一次 24 小時權杖。絕不儲存你的密碼。",
+      "signIn": "登入",
+      "signingIn": "正在登入",
+      "signOut": "登出",
+      "quotaSection": "今日額度",
+      "useForAutoTitle": "用於自動字幕",
+      "useForAutoSubtitle": "下載符合項目，最多達每日額度上限。",
+      "privacyCaption": "搜尋時會將已完成影片的檔名和 64 KB 指紋傳送至 OpenSubtitles。手動輸入的名稱不會傳送指紋。",
+      "banners": {
+        "rejectedTitle": "OpenSubtitles 不接受這組金鑰",
+        "rejectedBody": "請重新貼上，或前往 opensubtitles.com 建立新的使用者金鑰。",
+        "badCredentialsTitle": "無法登入",
+        "badCredentialsBody": "請確認 OpenSubtitles 使用者名稱和密碼，然後重試。",
+        "exhaustedTitle": "你已用完今天的 OpenSubtitles 下載額度",
+        "offlineTitle": "無法連線至 OpenSubtitles",
+        "offlineBody": "請檢查網路連線，然後重試。",
+        "tokenExpiredTitle": "OpenSubtitles 登入已過期",
+        "tokenExpiredBody": "請重新登入，即可使用每天 20 次的下載額度。",
+        "saveFailedTitle": "無法將金鑰儲存到這支手機",
+        "saveFailedBody": "請重試。"
+      },
+      "sheet": {
+        "rejectedTitle": "OpenSubtitles 不接受這組金鑰",
+        "openSettings": "開啟設定"
+      }
     }
   },
   "subtitleSettingsMessages": {
@@ -5879,6 +7296,7 @@
       "prefer": "優先",
       "avoid": "避免"
     },
+    "privacyLine": "查詢字幕時會將影片檔名和可識別確切檔案的短代碼傳送至你使用的來源。來源可以看到你正在觀看的內容。點選「尋找字幕」前不會傳送任何資料。",
     "turnedOffByMaglev": "已由 Maglev 關閉",
     "findSubtitles": "尋找字幕…",
     "fileNotStarted": "此檔案開始時",
@@ -5903,7 +7321,6 @@
     "hearingImpaired": "聽障",
     "noOtherRows": "此語言沒有其他字幕可嘗試。",
     "safUnavailable": "透過檔案選擇器選取的資料夾目前尚不支援",
-    "continue": "繼續",
     "searchingSources_other": "正在搜尋… {{asked}}／{{count}} 個來源",
     "subtitleCount_other": "{{count}} 條字幕",
     "noAnswerTail": " · {{n}} 個來源沒有回應",
@@ -5953,6 +7370,7 @@
     "pickAnother": "選擇其他項目",
     "wrongApp": "這個檔案屬於其他應用程式。要改為儲存另一份副本嗎？",
     "useAnotherSource": "使用其他來源",
+    "autoSubtitle": "Maglev 開啟期間，依照你的語言設定",
     "gettingSubtitles": "正在取得字幕",
     "subtitlesSaved": "字幕已儲存",
     "subtitlesPick": "字幕：選擇一項",
@@ -6700,6 +8118,7 @@
         "notDownloaded": "尚未下載。",
         "savedLeaves": "尚未下載。可節省 {{saved}}，並保留 {{free}} 可用空間。",
         "saved": "尚未下載。可節省 {{saved}}。",
+        "removeFile": "移除檔案",
         "priorityNote": "變更會立即套用。你隨時可以再次調整。"
       },
       "speedLimit": {
@@ -6716,14 +8135,20 @@
       "trackers": {
         "invalid": "不是追蹤器網址：{{address}}",
         "empty": "請貼上至少一個追蹤器網址。",
+        "removed": "已移除追蹤器。",
         "addTitle": "新增追蹤器",
         "addSubtitle": "每行一個網址。請使用 http://、https:// 或 udp://。",
         "addressesLabel": "追蹤器網址，每行一個",
         "add": "新增",
         "addCount": "新增 {{count}} 個",
+        "removeTitle": "要移除此追蹤器嗎？",
+        "last": "這是最後一個追蹤器。即使沒有它仍能找到節點，但可能需要較久。",
+        "removeBody": "Maglev 會停止向此追蹤器尋找節點。其他追蹤器仍會正常運作。",
+        "remove": "移除",
         "cancel": "取消"
       },
       "downloadMore": {
+        "delete": "刪除",
         "changeLink": "變更連結…",
         "speedLimit": "速度上限",
         "speedLimitA11y": "速度上限，{{limit}}。開啟速度上限選項。"
@@ -6755,6 +8180,7 @@
       "storageGone": "SD 卡不存在。",
       "noPeers": "目前沒有人分享此內容",
       "keepTrying": "繼續嘗試",
+      "remove": "移除",
       "needsChoice": "需要你選擇",
       "filesChanged": "檔案已變更"
     },
@@ -6769,6 +8195,7 @@
     "trackers": {
       "invalid": "不是追蹤器網址：{{address}}",
       "empty": "請貼上至少一個追蹤器網址。",
+      "removed": "已移除追蹤器。",
       "added_other": "已新增 {{count}} 個追蹤器。{{skipped}}",
       "skipped_other": " 已略過 {{count}} 個已在清單中的項目。"
     },
@@ -6781,6 +8208,7 @@
       "title": "排序方式",
       "ascending": "遞增",
       "descending": "遞減",
+      "clearFinished": "清除已完成項目",
       "done": "已完成 {{count}} 項"
     },
     "empty": {
@@ -6808,6 +8236,7 @@
       "title": "種子選項",
       "shareMagnet": "分享磁力連結",
       "copyMagnet": "複製磁力連結",
+      "delete": "刪除",
       "speedLimit": "速度上限",
       "noLimit": "不限速",
       "stopWhenDone": "完成後停止",
@@ -6867,7 +8296,8 @@
       "timing": "時間",
       "fromTo": "從新增到完成",
       "waiting": "已排入佇列、已暫停或等待中",
-      "unknownClient": "未知用戶端"
+      "unknownClient": "未知用戶端",
+      "removeTracker": "移除追蹤器 {{url}}"
     },
     "downloadPage": {
       "title": "下載",
@@ -6895,10 +8325,13 @@
       "filesFirst": "優先下載這些檔案",
       "filesNormal": "一般下載這些檔案",
       "filesSkip": "不要下載這些檔案",
+      "filesRemove": "從手機刪除這些檔案",
+      "filesRemoveShort": "刪除",
       "title": "種子",
       "torrentNotFound": "找不到種子。",
       "addTrackersFailed": "無法新增追蹤器。",
       "addTrackersRetry": "無法新增追蹤器，請重試。",
+      "removeTrackerFailed": "無法移除追蹤器。",
       "pause": "暫停",
       "retry": "重試",
       "resume": "繼續",
@@ -6961,17 +8394,24 @@
       "stream": "串流",
       "deletedOutside": "此檔案已在 Maglev 以外刪除。請查看此頁的橫幅了解後續處理方式。",
       "available": "檔案下載完成後即可使用。",
+      "remove": "移除檔案",
       "percent": "{{value}} 百分比"
+    },
+    "transferControls": {
+      "remove": "移除"
     },
     "actions": {
       "open": "開啟",
+      "install": "安裝",
       "select": "選取",
       "deselect": "取消選取",
       "details": "詳細資料",
       "choose": "選擇",
+      "remove": "移除",
       "pause": "暫停",
       "resume": "繼續",
       "share": "分享",
+      "delete": "刪除",
       "retry": "重試",
       "back": "返回",
       "pickAgain": "重新選擇資料夾",
@@ -7039,6 +8479,24 @@
       "selectionChanged": "部分檔案已無法分享。請檢查選取項目後重試。",
       "selectionUnreadable": "Maglev 無法讀取部分檔案。請檢查檔案所在資料夾後重試。",
       "noApp": "沒有可接收這些檔案的應用程式。"
+    },
+    "fileErrors": {
+      "folderAlreadyPicked": "這個種子已有資料夾。",
+      "wrongFolder": "這些檔案不在該資料夾中。",
+      "unwritableFolder": "Maglev 無法寫入該資料夾。請選擇其他資料夾。",
+      "waiting": "請等待移動或檢查完成。",
+      "torrentGone": "這個種子已不存在。",
+      "failed": "無法完成。請重試。",
+      "pickerFailed": "無法開啟資料夾選擇器。請重試。",
+      "notOnPhone": "沒有可移除的內容。這些檔案不在手機上。",
+      "selectionChanged": "這些檔案已變更。請重新選取。",
+      "deleteFailed": "無法刪除檔案。請確認資料夾仍存在。",
+      "removeFailed": "無法移除這些檔案。",
+      "freed": "已釋出 {{size}}。",
+      "moveNoSpace": "該處的可用儲存空間不足。請釋出空間或選擇其他資料夾。",
+      "moveTorrentGone": "這個種子已不在你的清單中。",
+      "moveBusy": "目前無法移動這個種子。請稍後重試。",
+      "moveFailed": "無法移動檔案。請重試。"
     },
     "amount": {
       "of": "{{part}}／{{total}}",
@@ -7119,6 +8577,8 @@
     "resumeAllBody": "重新開始所有已暫停的下載。",
     "select": "選取…",
     "selectBody": "選取多個下載項目，以便暫停、繼續或移除。",
+    "clearFinished": "清除已完成項目…",
+    "clearFinishedBody": "從清單移除已完成的下載。",
     "clearFinishedNone": "目前沒有已完成的下載。",
     "openFolder": "開啟下載資料夾",
     "openFolderBody": "在檔案應用程式中顯示下載項目。",
@@ -7164,6 +8624,134 @@
       "overDay": "超過一天"
     }
   },
+  "update": {
+    "versionBadge": "有可用更新",
+    "check": {
+      "title": "檢查更新",
+      "checking": "正在檢查…",
+      "upToDate": "已是最新版本",
+      "failed": "無法檢查，請重試。",
+      "unverified": "無法驗證更新資訊",
+      "noKey": "此版本無法檢查更新"
+    },
+    "unsigned": {
+      "title": "以其他方式檢查更新",
+      "subtitle": "只有一般檢查失敗時才使用。Maglev 會先詢問。"
+    },
+    "updatesRow": {
+      "title": "更新",
+      "autoCheck": "自動檢查",
+      "autoCheckHint": "Maglev 每天會向 GitHub 查詢最新版本。"
+    },
+    "modes": {
+      "ask": {
+        "title": "通知我",
+        "description": "有新版本時通知你。"
+      },
+      "download": {
+        "title": "透過 Wi-Fi 下載後詢問",
+        "description": "透過 Wi-Fi 下載檔案，由你選擇安裝時間。"
+      },
+      "auto": {
+        "title": "自動安裝",
+        "description": "透過 Wi-Fi 下載，並在沒有傳輸時安裝。"
+      }
+    },
+    "card": {
+      "whatsNew": "最新內容",
+      "noNotes": "沒有版本資訊。",
+      "download": "下載",
+      "unsigned": "找到更新，但沒有更新簽章。Maglev 仍會在安裝前檢查檔案，並由你確認安裝。",
+      "later": "稍後",
+      "openNetwork": "開啟網路設定",
+      "skip": "略過此版本",
+      "checkAgain": "再次檢查",
+      "stillNewest": "目前已是最新版本。",
+      "checkAgainFailed": "無法檢查，請稍後重試。",
+      "install": "安裝",
+      "retry": "重試",
+      "allowInstalls": "允許安裝",
+      "downloading": "下載中",
+      "waitingForWifi": "等待 Wi-Fi",
+      "waitingForWifiRule": "正在等待 Wi-Fi。已在「設定 → 網路」開啟「僅限 Wi-Fi」。",
+      "installing": "安裝中",
+      "confirm": "請在 Android 顯示的畫面上確認。"
+    },
+    "blockedBy": {
+      "wifi": "已開啟「僅限 Wi-Fi」，因此會等待 Wi-Fi。請連上 Wi-Fi，或前往「設定 → 網路」變更。",
+      "vpn": "已開啟「僅透過 VPN 下載」，因此會等待 VPN 連線。請開啟 VPN，或前往「設定 → 網路」變更。"
+    },
+    "refusals": {
+      "missing file": "下載檔案已損毀。",
+      "size mismatch": "下載檔案已損毀。",
+      "sha256 mismatch": "下載檔案已損毀。",
+      "unreadable package": "下載檔案已損毀。",
+      "installed app unreadable": "Maglev 無法讀取已安裝的應用程式。",
+      "installed signer unreadable": "Maglev 無法讀取已安裝的應用程式。",
+      "not a release copy": "此 Maglev 版本無法自行更新。請從 GitHub 安裝正式版本。",
+      "wrong package": "這不是 Maglev 更新。",
+      "different signer": "此檔案並非由 Maglev 簽署。",
+      "signer unreadable": "此檔案並非由 Maglev 簽署。",
+      "versionCode not the manifest's": "與公告版本不符。",
+      "versionCode not the tag's": "與公告版本不符。",
+      "pulled": "此版本已撤回。",
+      "not newer": "不是比目前版本更新的版本。",
+      "needs a newer Android": "需要較新版本的 Android。",
+      "no code for this phone's ABI": "此版本不適用於這支手機。",
+      "too large": "檔案過大。",
+      "unexpected address": "檔案來自非預期的位址。"
+    },
+    "notices": {
+      "invalid": "此更新未通過 Maglev 檢查，因此未安裝。",
+      "needsPermission": "如要安裝更新，請允許 Maglev 安裝應用程式。",
+      "restartWarning": "Maglev 會關閉以安裝更新。點選通知即可重新開啟。",
+      "downloadFailed": "無法下載更新，請重試。",
+      "blocked": "目前無法下載。請檢查連線後重試。",
+      "storageFull": "更新所需空間不足。",
+      "installFailed": "Android 未安裝更新，請重試。",
+      "cantInstallHere": "此更新無法安裝在這支手機上。",
+      "notOffered": "此更新已不再提供。正在重新檢查。",
+      "androidBlocked": "Android 已封鎖更新。點一下即可重試。",
+      "checkFirst": "無法再次檢查更新，請稍後重試。",
+      "installDidntFinish": "安裝未完成。點選「安裝」即可重試。"
+    },
+    "hints": {
+      "firstUpdate": "Android 會要求你確認第一次更新。之後更新就能自動安裝。"
+    },
+    "foreign": {
+      "body": "此 Maglev 版本由其他人建置，無法自行更新。從 GitHub 安裝一次正式版本後，就能正常更新。",
+      "button": "開啟 GitHub",
+      "devBuild": "這是除錯版本，無法自行更新。"
+    },
+    "report": {
+      "title": "回報錯誤",
+      "subtitle": "開啟 GitHub"
+    }
+  },
+  "updateMessages": {
+    "check": {
+      "busy": {
+        "withTime": "GitHub 目前忙碌中，請在 {{time}} 後重試。",
+        "later": "GitHub 目前忙碌中，請稍後重試。"
+      }
+    },
+    "newerAndroid": "Maglev {{version}} 需要 Android {{needs}}。這支手機會維持在 {{stays}}，這是 Android {{here}} 可用的最後版本。",
+    "available": "Maglev {{version}} 已推出",
+    "managedBy": {
+      "accrescent": "更新由 Accrescent 提供。",
+      "store": "更新來自你安裝 Maglev 的應用程式商店。",
+      "fdroid": "更新由 F-Droid 提供。",
+      "obtainium": "更新由 Obtainium 提供。",
+      "play": "更新由 Google Play 提供。"
+    },
+    "card": {
+      "title": "Maglev {{version}}",
+      "ready": "Maglev {{version}} 已就緒"
+    },
+    "notices": {
+      "checkFirstAt": "無法再次檢查更新，請在 {{time}} 後重試。"
+    }
+  },
   "videoReadErrorMessages": {
     "videoReadErrorTitle": {
       "network": "目前離線",
@@ -7196,9 +8784,12 @@
   "videoSiteUi": {
     "errors": {
       "SITE_NOT_SUPPORTED": "這裡沒有 Maglev 能儲存的媒體。請在 Maglev 瀏覽器中開啟查看。",
+      "SITE_NEEDS_LOGIN": "此網站只向已登入的使用者顯示這部影片。",
       "SITE_FAILED": "無法讀取此影片，請重試。",
       "SITE_NO_VIDEO": "這裡沒有 Maglev 能儲存的媒體。請在 Maglev 瀏覽器中開啟查看。",
       "SITE_NO_FORMAT": "網站提供的格式目前無法由 Maglev 儲存。請在 Maglev 瀏覽器中開啟，尋找其他版本。",
+      "VIDEO_SITES_UNAVAILABLE": "此版本無法使用影片網站。",
+      "VIDEO_SITES_OUTDATED": "影片支援仍在使用隨應用程式附上的版本，網站已拒絕此版本。Maglev 會透過 Wi-Fi 自動取得新版，或點選「立即更新」。",
       "SITE_STREAM_ONLY": "此網站會將影片分成小片段傳送。請在 Maglev 瀏覽器中開啟並播放，再點選「找到的項目」中的影片。",
       "SITE_PROTECTED": "此網站已鎖定這部影片，Maglev 無法儲存。",
       "SITE_UNAVAILABLE": "內容可能是私人影片、已移除，或在你所在的地區遭到封鎖。",
@@ -7207,12 +8798,37 @@
       "PLAYLIST_EMPTY": "播放清單是空的，或其中所有影片都是私人影片或已移除。",
       "READ_TIMEOUT": "網站未及時回應，請重試。",
       "LAN_ADDRESS": "Maglev 不會讀取你自己網路中的位址所提供的媒體。",
+      "SITE_SIGN_IN_REFUSED": "你的帳戶無法觀看這部影片。影片可能僅限會員觀看或設為私人。",
+      "SITE_BLOCKED_WITH_SIGN_IN": "即使使用你的帳戶，YouTube 仍封鎖了這部影片。重新登入也無法解決，請稍後重試。",
+      "SITE_RATE_LIMITED": "YouTube 最多可能會限制你的帳戶或連線一小時，請稍後重試。",
+      "SIGN_IN_PRIVATE": "請關閉無痕瀏覽以使用你的帳戶。在這支手機上，關閉無痕瀏覽也會登出 Maglev 瀏覽器中的所有網站。",
+      "SIGN_IN_BROWSER_UNSUPPORTED": "Maglev 瀏覽器無法在這支手機上分享登入狀態。",
+      "SIGN_IN_MISSING": "此網站只向已登入的使用者顯示這部影片。",
+      "SIGN_IN_FILE_UNREADABLE": "Maglev 無法再開啟你匯入的 Cookie 檔案。",
+      "SIGN_IN_UNAVAILABLE": "Maglev 目前無法使用你的帳戶，請重試。",
       "NETWORK": "請連上網路後重試。",
       "SITE_RESTORE_PENDING": "重新啟動 Maglev 以還原先前的影片讀取器，然後再次開啟連結。",
       "SITE_READER_FAILED": "影片讀取器無法啟動。在 Android 設定中開啟「應用程式 → Maglev → 儲存空間」。如果 Maglev 安裝在 SD 卡上，請將應用程式移至內部儲存空間。下載資料夾請維持原樣，然後重試。",
       "SITE_JS_ENGINE_FAILED": "YouTube 輔助程式未通過檢查。如果 Maglev 安裝在 SD 卡上，請將應用程式移至內部儲存空間後重試。下載資料夾請維持原樣。",
       "SITE_BLOCKS_READER": "此網站目前不允許 Maglev 讀取此網頁，請改在 Maglev 瀏覽器中開啟。",
+      "SITE_MAY_NEED_LOGIN": "此網站沒有顯示這篇貼文。可能需要帳戶，也可能已移除。",
       "SITE_PHOTOS_REFUSED": "此貼文沒有影片。如果有相片，X 不允許 Maglev 讀取。請在 Maglev 瀏覽器中開啟查看。"
+    },
+    "variants": {
+      "noMediaInPost": "Maglev 找不到可儲存的相片或影片。請在 Maglev 瀏覽器中開啟此貼文。",
+      "postNeedsLogin": "{{site}} 只向已登入的使用者顯示此貼文。",
+      "postNeedsLoginUnknownSite": "此網站只向已登入的使用者顯示此貼文。",
+      "videoNeedsLogin": "{{site}} 只向已登入的使用者顯示此影片。",
+      "postMayNeedLogin": "{{site}} 沒有顯示此貼文。可能需要帳戶，也可能已移除。",
+      "postSignInRefused": "你的 {{site}} 帳戶無法查看此貼文。貼文可能僅限會員查看或設為私人。",
+      "postSignInRefusedUnknownSite": "你的帳戶無法查看此貼文。貼文可能僅限會員查看或設為私人。",
+      "videoSignInRefused": "你的 {{site}} 帳戶無法觀看此影片。影片可能僅限會員觀看或設為私人。",
+      "cookiesMissing": "你匯入的 Cookie 檔案中沒有 {{site}} 的資料。",
+      "cookiesMissingUnknownSite": "你匯入的 Cookie 檔案中沒有此網站的資料。",
+      "rateLimited": "{{site}} 目前正在限制你的帳戶或連線，請稍後重試。",
+      "failedSong": "無法讀取此歌曲，請重試。",
+      "failedPage": "無法讀取此連結，請重試。",
+      "failedPost": "無法讀取此貼文，請重試。"
     },
     "reading": {
       "video": "正在讀取影片…",
@@ -7290,6 +8906,39 @@
       "esEs": "西班牙文（西班牙）"
     }
   },
+  "videoSiteUpdates": {
+    "builtIn": "目前仍在使用應用程式內附的版本，網站已拒絕此版本。會透過 Wi-Fi 更新，或點選「立即檢查」。",
+    "results": {
+      "blocked": "你的網路設定目前封鎖了這項下載。",
+      "rolledBack": "上次記錄的檢查已還原先前的影片讀取器。點選「立即檢查」重試。",
+      "unavailable": "影片讀取器未通過啟動檢查。前往 Android 設定 → 應用程式 → Maglev → 儲存空間。如果 Maglev 安裝在 SD 卡上，請點選「變更 → 內部儲存空間」。下載資料夾請維持原樣，然後重試。",
+      "slowStart": "影片讀取器啟動時間過長。點選「立即檢查」重試。",
+      "waiting": "檢查時間過長，但可能仍會完成。點選「立即檢查」再次檢查。",
+      "rolledBackError": "遇到錯誤而停止。",
+      "rolledBackTimeout": "等待時間過長。",
+      "failedWhy": "上次檢查未完成：{{why}}",
+      "failedLater": "上次檢查未完成。Maglev 會稍後重試。"
+    },
+    "notices": {
+      "updatedVersion": "已將影片讀取器更新至 {{version}}",
+      "updatedNewest": "已將影片讀取器更新至最新版本",
+      "currentVersion": "影片讀取器已是最新版本（{{version}}）",
+      "current": "影片讀取器已是最新版本",
+      "blocked": "你的網路設定目前封鎖了這項下載。",
+      "unavailable": "影片讀取器未通過啟動檢查。請檢查 Maglev 的安裝位置。",
+      "failed": "無法檢查影片讀取器，請重試。"
+    },
+    "add": {
+      "updateNow": "立即更新",
+      "updating": "正在更新影片支援…",
+      "updateFailed": "無法更新影片支援，請重試或在設定中檢查影片讀取器。"
+    },
+    "readerLineBuiltInChecked": "內建版本 · 已於 {{checked}} 檢查",
+    "readerLineBuiltInUnchecked": "內建版本 · 尚未檢查",
+    "readerLineVersionChecked": "版本 {{version}} · 已於 {{checked}} 檢查",
+    "readerLineVersionUnchecked": "版本 {{version}} · 尚未檢查",
+    "readerStartTimeout": "影片讀取器啟動時間過長。點選 {{updateNow}} 重試。"
+  },
   "videoSites": {
     "shareAction": {
       "label": "分享連結時",
@@ -7328,6 +8977,9 @@
     "pause": "暫停",
     "resume": "繼續",
     "paused": "已暫停",
+    "delete": "刪除",
+    "deleteTitle": "要刪除此追蹤項目嗎？",
+    "deleteBody": "你將不再收到此項目的通知。",
     "noneNew": "目前沒有新內容",
     "every": "檢查間隔",
     "backgroundNote": "檢查時間可能稍有延遲。強制停止 Maglev 會暫停檢查。",
@@ -7346,6 +8998,7 @@
   },
   "workRow": {
     "links": "連結",
+    "remove": "移除",
     "paused": "已暫停",
     "resume": "繼續",
     "freeSpace": "釋出空間",

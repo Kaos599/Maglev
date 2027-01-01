@@ -3661,7 +3661,8 @@
     "statusSaved": "{{count}}件保存済み",
     "statusNeedsYou_other": "{{count}}件は確認が必要",
     "statusGetting": "{{count}}件取得中",
-    "episodeTitle": "{{code}} · {{title}}"
+    "episodeTitle": "{{code}} · {{title}}",
+    "noticeTitle": "字幕"
   },
   "quickShare": {
     "setting": {
@@ -9411,20 +9412,24 @@
   },
   "decision": {
     "cancel": {
+      "addAnyway": "キャンセル",
       "assistantChange": "キャンセル",
       "assistantChat": "キャンセル",
+      "backup": "キャンセル",
       "clearFinished": "キャンセル",
       "clearSite": "キャンセル",
+      "cookiesFile": "キャンセル",
+      "debridAccount": "キャンセル",
       "duplicate": "キャンセル",
       "existingFiles": "キャンセル",
-      "feed": "キャンセル",
+      "password": "キャンセル",
       "robotChecks": "キャンセル",
-      "rule": "キャンセル",
-      "sourceList": "キャンセル",
-      "tabGroup": "キャンセル",
-      "tracker": "キャンセル",
-      "watch": "キャンセル",
-      "webSource": "キャンセル"
+      "siteAccount": "キャンセル"
+    },
+    "confirm": {
+      "cookiesFile": "外す",
+      "debridAccount": "連携を解除",
+      "password": "削除"
     }
   }
 }

@@ -7461,7 +7461,8 @@
     "statusSaved": "{{count}}개 저장됨",
     "statusNeedsYou_other": "{{count}}개 확인 필요",
     "statusGetting": "{{count}}개 받는 중",
-    "episodeTitle": "{{code}} · {{title}}"
+    "episodeTitle": "{{code}} · {{title}}",
+    "noticeTitle": "자막"
   },
   "tabs": {
     "label": "탭",
@@ -9411,20 +9412,24 @@
   },
   "decision": {
     "cancel": {
+      "addAnyway": "취소",
       "assistantChange": "취소",
       "assistantChat": "취소",
+      "backup": "취소",
       "clearFinished": "취소",
       "clearSite": "취소",
+      "cookiesFile": "취소",
+      "debridAccount": "취소",
       "duplicate": "취소",
       "existingFiles": "취소",
-      "feed": "취소",
+      "password": "취소",
       "robotChecks": "취소",
-      "rule": "취소",
-      "sourceList": "취소",
-      "tabGroup": "취소",
-      "tracker": "취소",
-      "watch": "취소",
-      "webSource": "취소"
+      "siteAccount": "취소"
+    },
+    "confirm": {
+      "cookiesFile": "제거",
+      "debridAccount": "연결 해제",
+      "password": "삭제"
     }
   }
 }
