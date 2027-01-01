@@ -38,11 +38,29 @@ new selection. Preserved rejects resetting an edit on retry; Fresh requires a ne
 with its own default. The browser UI regression runs the synchronous probe setup itself.
 
 
-[StreamCapacity](StreamCapacity.tla) exposes the unresolved admission tradeoff using a two-entry abstraction of
-the host cap. Two opaque query values can be a rotation or distinct selections. Rejecting the next observation
-can lose a new stream; evicting an earlier one can lose a distinct stream. The implementation has no evidence to
-identify credentials. StreamSniffIdentityTest checks that a burst of related requests leaves room for
-another channel without combining their identities.
+[StreamCapacity](StreamCapacity.tla) follows four videos of one server that share two places. A full server's oldest row makes room
+for the newest (`ManifestAdmissions`), because the newest is most likely the video just opened. The one that plays never
+goes, and a row that made room comes back once, so channels that are all asked for in turn come to rest. Qualities named by
+a main playlist take no place. Reject refuses the newest, Evict drops the one that plays and Thrash lets rows return
+for ever. Addresses that differ only in a token or a reload field still share four places, and a fifth is refused there:
+a live player asks for a new one every second.
+
+[StreamFeed](StreamFeed.tla) follows a page with several videos, where each has a main playlist and one that the main one
+names. They are asked for in any order, and all of them take a place until the main one has been read. Ask is
+`ManifestAdmissions.admit`. Read is `ManifestAdmissions.names`, when the page script has read a main playlist: what it
+names gives its place back, and `FoundTracker.restore` brings back a row that had made room. Files counts playlists
+instead of videos. Ignore doesn't listen to a main playlist that had to make room, and Forget frees the place but brings
+nobody back: each loses a video. A server has 40 places, enough for a feed of a dozen videos that nobody can read. The
+script reads eight playlists and two more for every main one it finds, 32 at most, most of them from the browser's own
+copy. In the background the list asks each server for the size of eight streams.
+
+[CarriedVideo](CarriedVideo.tla) covers an address change inside the page. Only the row of what plays crosses it, with its
+main playlist and its own title. Its frame is asked again: the row goes when nobody answers in three seconds, or when that
+player plays something else, and a pause keeps it. It crosses a second change too, makes no room for other playlists, and
+belongs to the new view once that asks for it itself. Clear drops the video that plays, All shows the old view's files as
+the new page's, Keep ignores the next video, Trust never asks, Twice forgets the row at a second change, Crowd lets other
+playlists push it out and Disown drops a row the new view asked for. The model has two changes; `CarriedRows` stops after
+three without an answer.
 
 [StreamIdentity](StreamIdentity.tla) models three admissions per host and two per group.
 Key represents the exact request in StreamSniffGate and the HLS row in Files. Different rejects
@@ -297,7 +315,7 @@ lock. Only a matching main request can carry its URL and discovery headers
 across Start. A failed page cannot show them. Start maps to onPageStarted
 and resetPageState, which consumes the saved observation once after clearing
 the old tracker. A healthy page can show a direct download that never starts
-a page. Child requests always need their original nonce.
+a page. EarlyRequest covers the requests that the page's own elements make.
 
 Retire covers a later navigation, failure, Stop or history replacement.
 Current requires the matching main result on either side of Start. Isolated
@@ -312,6 +330,38 @@ port, or carry another query. Matches maps to the navigation address used
 by expect, filtered and start. LiteralAddress loses a matching request in
 two steps. The JVM fixtures check the concrete HTTP and HTTPS spellings,
 including raw query differences that file deduplication would discard.
+
+EarlyRequest covers what a page asks for before the app hears that it started.
+WebView queues the page start on the main thread when the document is already
+there, while its requests reach shouldInterceptRequest on another thread. The
+start clears the list, so a video that only its own request shows was lost.
+
+| Action | Code |
+|---|---|
+| Begin, BeginLeft | The document exists and its document-start script runs (`began` in StreamSniff) |
+| Ask | shouldInterceptRequest notes the time before filtering |
+| Filter | The end of shouldInterceptRequest, under the tracker lock: listed, held or given back by `EarlyRequests.hold` |
+| Hear, HearLeft | The main frame's `ready` in onSniffMessage, `documentBegan`, with the document's address |
+| Start | onPageStarted: resetPageState, then `EarlyRequests.started` |
+
+Hear and Start come in either order. Isolated keeps the old page's requests out
+of the new list, also when both pages are of one site. Complete gives the new
+page its own. Listening keeps the frame registered when it spoke first.
+EarlyRequestDrop is the older design, which forgot them all. EarlyRequestAll
+hands over everything that waited. EarlyRequestArrival compares with the moment
+the word was heard, not with the moment the document began. EarlyRequestForget
+clears the frames at the page start even when they are the new page's.
+
+A page that was given up for another one can still come first, when its document
+was already on its way. Its start is never told, but its script speaks, and it
+began after the new page was asked for. EarlyRequestNameless takes that word for
+the new page's and lists the other one's files there. So the word carries the
+document's address, and `EarlyRequests` knows the addresses that were given up.
+
+The model assumes one clock and a start that matches the approved address. A
+failed load, a start at another address and an address change inside the page
+drop what waits. A WebView without document-start scripts never says when its
+document began and keeps the older behaviour. FoundClassifierTest checks these.
 
 ### Late main-frame callbacks
 
