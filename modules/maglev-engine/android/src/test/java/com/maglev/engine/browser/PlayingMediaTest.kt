@@ -137,4 +137,19 @@ class PlayingMediaTest {
         assertTrue(rows.gone("frame").isEmpty())
         assertEquals(setOf("film"), rows.gone("main"))
     }
+
+    @Test fun carriedRowsCrossAgainBeforeTheirFrameAnswered() {
+        val rows = CarriedRows<String>()
+        rows.start(mapOf("film" to "main"))
+        repeat(3) {
+            assertEquals(setOf("film"), rows.crossing().keys)
+            rows.start(rows.crossing())
+        }
+        assertTrue("a frame that never answers does not hold a row for ever", rows.crossing().isEmpty())
+        assertEquals("until then it makes no room", setOf("film"), rows.rows())
+        rows.start(mapOf("film" to "main"))
+        rows.plays("main", setOf("film"))
+        rows.plays("main", emptySet())
+        assertEquals("a paused one is asked about again", setOf("film"), rows.crossing().keys)
+    }
 }

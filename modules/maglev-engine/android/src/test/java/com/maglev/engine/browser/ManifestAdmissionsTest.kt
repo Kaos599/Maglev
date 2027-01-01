@@ -107,4 +107,13 @@ class ManifestAdmissionsTest {
             pool.shutdownNow()
         }
     }
+
+    @Test fun aQualityThatPlaysKeepsItsPlaceAmongHundreds() {
+        val admissions = ManifestAdmissions()
+        val main = id("https://media.invalid/p0/master.m3u8")
+        val parts = (0..ManifestAdmissions.MAX_PARTS).map { "https://media.invalid/p0/$it.m3u8" }
+        val out = mutableListOf<String>()
+        for (p in parts) assertTrue(admissions.admit(p, main = main, keep = { it == id(parts[0]) }, drop = { out.add(it) }))
+        assertEquals(listOf(id(parts[1])), out)
+    }
 }

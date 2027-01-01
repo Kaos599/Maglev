@@ -55,16 +55,27 @@ internal class PlayingFrames<F : Any> {
 /**
  * The rows that crossed an address change inside the page, each with the frame whose player had it. The next view often
  * takes that player over. So a row stays only when its frame, asked again, still plays it, and it goes when that frame
- * plays something else instead. A pause says nothing: somebody may stop a video to save it. Main thread.
+ * plays something else instead. A pause says nothing: somebody may stop a video to save it. The address can change again
+ * before the frame has answered, so its rows cross once more, but not for ever: a frame may never answer. Main thread.
  */
 internal class CarriedRows<F : Any> {
     private val frames = HashMap<String, F>()
     private val confirmed = HashSet<String>()
+    /** Address changes in a row that came before an answer. */
+    private var unanswered = 0
 
     fun start(rows: Map<String, F>) {
+        val again = rows.keys.any { it in frames && it !in confirmed }
+        val before = unanswered
         clear()
+        if (again) unanswered = before + 1
         frames.putAll(rows)
     }
+
+    /** The rows to take along when the address changes again. */
+    fun crossing(): Map<String, F> = if (unanswered < MAX_UNANSWERED) frames.toMap() else frames.filterKeys { it in confirmed }
+
+    fun rows(): Set<String> = frames.keys.toSet()
 
     fun isEmpty(): Boolean = frames.isEmpty()
 
@@ -91,5 +102,10 @@ internal class CarriedRows<F : Any> {
     fun clear() {
         frames.clear()
         confirmed.clear()
+        unanswered = 0
+    }
+
+    private companion object {
+        const val MAX_UNANSWERED = 3
     }
 }

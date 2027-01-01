@@ -838,7 +838,7 @@ async function main() {
   check('every frame channel is asked again, and a frame that goes takes its mark along', () => {
     assert.ok(/for \(\(reply, main\) in sniffers\) bindSniffer\(reply, main\)/.test(body('bindSniffers')));
     assert.ok(/resetPageState\(movedTo = url\)\s*emitPage\(\)[\s\S]*?bindSniffers\(\)/.test(view));
-    assert.ok(/"gone":true[\s\S]{0,140}?playing\.gone\(reply\)\s*playingRows = rowsOf\(playing\.all\(\)\)\s*letGo\(carried\.gone\(reply\)\)\s*schedulePlaying\(\)\s*return/.test(body('onSniffMessage')));
+    assert.ok(/"gone":true[\s\S]{0,140}?playing\.gone\(reply\)\s*letGo\(carried\.gone\(reply\)\)\s*schedulePlaying\(\)\s*return/.test(body('onSniffMessage')));
   });
 
   check('bars move only in a playing row on screen, any other playing row has a still icon', () => {

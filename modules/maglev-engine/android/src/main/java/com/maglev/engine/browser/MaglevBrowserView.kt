@@ -124,7 +124,7 @@ internal class ManifestAdmissions(private val gate: StreamSniffGate = StreamSnif
         if (main != null && main in dropped) return false
         if (id in gate || id in parts) return true
         if (main != null) {
-            addPart(id, drop)
+            addPart(id, keep, drop)
             return true
         }
         if (id in dropped && id in returned) return false
@@ -140,17 +140,20 @@ internal class ManifestAdmissions(private val gate: StreamSniffGate = StreamSnif
     }
 
     /** The main playlist at row [main] names [urls]: those give their places back. */
-    @Synchronized fun names(main: String, urls: Collection<String>, drop: (String) -> Unit = {}) {
+    @Synchronized fun names(main: String, urls: Collection<String>, keep: (String) -> Boolean = { false }, drop: (String) -> Unit = {}) {
         if (main in dropped) return
         for (url in urls) {
             val id = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf) ?: continue
-            if (id != main && gate.release(id)) addPart(id, drop)
+            if (id != main && gate.release(id)) addPart(id, keep, drop)
         }
     }
 
-    private fun addPart(id: String, drop: (String) -> Unit) {
+    private fun addPart(id: String, keep: (String) -> Boolean, drop: (String) -> Unit) {
         parts.add(id)
-        if (parts.size > MAX_PARTS) parts.first().let { parts.remove(it); drop(it) }
+        if (parts.size <= MAX_PARTS) return
+        val oldest = parts.firstOrNull { !keep(it) } ?: return
+        parts.remove(oldest)
+        drop(oldest)
     }
 
     private fun remember(ids: LinkedHashSet<String>, id: String) {
@@ -237,10 +240,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val playing = PlayingFrames<JavaScriptReplyProxy>()
     private val playingRunnable = Runnable { tellPlaying() }
     private var playingTold = 0L
-    // The rows of what plays, for the request threads: they never make room for another playlist.
+    // The rows of what plays or came along, for the request threads: they never make room for another playlist.
     @Volatile private var playingRows: Set<String> = emptySet()
     private val carried = CarriedRows<JavaScriptReplyProxy>()
     private val carriedRunnable = Runnable { letGo(carried.settle()) }
+    // A stream came along with its player, so its numbered pieces are still no files. Apart from [hlsSeen], which says
+    // that this view has a stream: a film of the new view may have an address that only looks like a piece.
+    @Volatile private var carriedHls = false
     private val blockedPage = AtomicInteger(0)
     private val blockedTotal = AtomicInteger(0)
     // Per page load: blocked requests by host (hosts only, never a path or query), so the debug log can show whether
@@ -2291,7 +2297,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // A private tally is cleared, never logged.
         if (tallyPrivate) clearBlockedTally() else logBlockedHosts()
         tallyPrivate = privateMode
-        val still: Map<String, JavaScriptReplyProxy> = if (movedTo == null) emptyMap() else playing.rows(::rowsOf)
+        // The address can change again before the frames have answered for the last change.
+        val still: Map<String, JavaScriptReplyProxy> = if (movedTo == null) emptyMap() else carried.crossing() + playing.rows(::rowsOf)
         mainHandler.removeCallbacks(carriedRunnable)
         synchronized(tracker) {
             newNonce()
@@ -2299,6 +2306,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val stayed: Set<String> = if (movedTo == null) emptySet() else tracker.carry(still.keys, movedTo)
             if (movedTo == null) tracker.clear()
             carried.start(still.filterKeys { it in stayed })
+            playingRows = carried.rows()
             val streams = tracker.snapshot().filter { it.stream != null }
             for (row in streams) manifestAdmissions.admit(row.url, tracker.mainRow(row.url))
             recentHeaders.clear()
@@ -2307,8 +2315,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             blobOwed = false
             lockedSeen = false
             scripted.clear()
-            // The pieces of a stream that plays on are still no files.
-            hlsSeen = streams.any { it.stream == "hls" }
+            hlsSeen = false
+            carriedHls = streams.any { it.stream == "hls" }
             if (freshLoad) loadFailed = false
             val early = mainRequests.start(startingUrl)
             if (early != null && !loadFailed) noteNetwork(early.url, early.headers, mainFrame = true)
@@ -2454,10 +2462,18 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             .mapNotNullTo(linkedSetOf()) { FoundClassifier.requestAddress(it)?.let(FoundClassifier::idOf) },
     )
 
+    /** What never makes room now: what plays, and what came along and may only be paused. */
+    private fun noteKept() {
+        playingRows = rowsOf(playing.all()) + carried.rows()
+    }
+
     /** Rows that came along with a player which has moved on since. */
     private fun letGo(rows: Set<String>) {
-        if (rows.isEmpty() || destroyed) return
-        if (tracker.drop(rows).isNotEmpty()) scheduleFlush()
+        if (destroyed) return
+        noteKept()
+        if (rows.isEmpty()) return
+        if (carried.isEmpty()) carriedHls = false
+        if (tracker.dropMoved(rows).isNotEmpty()) scheduleFlush()
         noteBlob()
     }
 
@@ -2624,7 +2640,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             sniffers.remove(reply)
             inspections.remove(reply)
             playing.gone(reply)
-            playingRows = rowsOf(playing.all())
             letGo(carried.gone(reply))
             schedulePlaying()
             return
@@ -2656,7 +2671,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // The page's own world gets no playback part, so there such a message is the page's own.
             if (!legacySniff && reply in sniffers) {
                 playing.report(reply, m.playing)
-                playingRows = rowsOf(playing.all())
                 letGo(carried.plays(reply, rowsOf(m.playing)))
                 schedulePlaying()
             }
@@ -2687,7 +2701,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             synchronized(tracker) {
                 var changed = tracker.names(url, m.names)
                 val main = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf) ?: return
-                manifestAdmissions.names(main, m.names) { if (makeRoom(it)) changed = true }
+                val keep = tracker.withMains(playingRows)
+                manifestAdmissions.names(main, m.names, { it in keep }) { if (makeRoom(it)) changed = true }
                 if (changed) scheduleFlush()
             }
             return
@@ -2754,7 +2769,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (!seen.byGet || (size == 0L && !seen.whole && !complete)) return
         val c = FoundClassifier.classifyWhole(url, mime) ?: return
         val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
-        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, mime = mime, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return
+        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, mime = mime, size = size.takeIf { it > 0L }, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return
         scripted[item.id] = ScriptedFile(reply, seen.whole)
         tracker.setPageUserAgents(null, currentUserAgent)
         // The frame looks once, so Scan again needs its own copy.
@@ -3598,6 +3613,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 val accepted = if (request.isForMainFrame) {
                     mainRequests.filtered(navigation, url, request.requestHeaders, pageNonce == nonce, loadFailed)
                 } else pageNonce == nonce && !loadFailed
+                // The frame script can't see how the page asked. A second request without what was sent is never made.
+                if (repeatsPost(url, request.requestHeaders)) return refusedLook()
                 if (accepted) posted.note(request.method, url)
                 if (accepted) {
                     if (navigation != null && request.isForMainFrame && request.method == "GET") {
@@ -3871,6 +3888,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             synchronized(tracker) {
                 newNonce()
                 tracker.clear()
+                carried.clear()
                 recentHeaders.clear()
                 posted.clear()
                 mainRequests.expect(null)
@@ -4246,6 +4264,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         ByteArrayInputStream("<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><title></title>".toByteArray()),
     )
 
+    /** Whether this is StreamSniff's own look at an address the page only ever sent something to. */
+    private fun repeatsPost(url: String, headers: Map<String, String>?): Boolean =
+        headers != null && headers.any { (k, v) -> k.equals("Accept", ignoreCase = true) && v == StreamSniff.INSPECTION_ACCEPT } &&
+            url in posted && recentHeaders.get(url)?.byGet != true
+
+    private fun refusedLook() = WebResourceResponse(
+        "text/plain", "utf-8", 403, "Forbidden", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0)),
+    )
+
     /** A sub-resource or main request the page made. Background thread. */
     private fun noteNetwork(url: String, headers: Map<String, String>?, mainFrame: Boolean = false, method: String = "GET") {
         var accept: String? = null
@@ -4265,7 +4292,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (accept == StreamSniff.INSPECTION_ACCEPT) return
         val hasRange = range != null
         val asked = requestsSeen.incrementAndGet()
-        val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen)
+        val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen || carriedHls)
         val session = pageSession()
         // A private page can outlive its session when the setting goes off; that session's addresses are forgotten by then.
         val listed = if (session == null) !fromPrivate() else session == privateSession

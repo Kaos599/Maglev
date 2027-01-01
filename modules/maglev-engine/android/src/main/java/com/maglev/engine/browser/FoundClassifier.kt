@@ -439,7 +439,8 @@ internal object StreamPieces {
     }
 
     /**
-     * The ids among [items] that are pieces of a stream there. [own] holds the ids known to be files of their own.
+     * The ids among [items] that are pieces of a stream there. [own] holds the ids known to be files of their own, and
+     * one whose full size was read from its first bytes is a file too.
      * [counted] keeps the numberings seen counting on, so the last piece left of a long run is still one.
      *
      * A page can build its playlist itself, and then no stream is listed. Three pieces in a row that look like pieces
@@ -447,7 +448,7 @@ internal object StreamPieces {
      */
     fun of(items: Collection<FoundItem>, own: Set<String>, counted: MutableSet<String>): Set<String> {
         val streams = items.filter { it.stream != null }.mapNotNull { s -> place(s.url)?.let { s to it } }
-        val files = items.filter { it.stream == null && it.asked != null && it.id !in own && (it.kind == "video" || it.kind == "audio") }
+        val files = items.filter { it.stream == null && it.size == null && it.asked != null && it.id !in own && (it.kind == "video" || it.kind == "audio") }
             .mapNotNull { f -> place(f.url)?.let { f to it } }
         val numbers = HashMap<String, MutableSet<Long>>()
         val runsOf = files.associate { (f, p) -> f.id to runs(p, f.ext) }
@@ -493,6 +494,8 @@ class FoundTracker(
     private val own = mutableSetOf<String>()
     // Rows the page or a frame names itself. They don't go when a server has too many playlists.
     private val declared = mutableSetOf<String>()
+    // Rows that came along when the page changed its address, until the new view asks for them itself.
+    private val moved = mutableSetOf<String>()
     // Pieces of a stream, kept out of the list. Worked out again for every batch, so they return if their stream goes.
     private val pieces = mutableSetOf<String>()
     private val counted = mutableSetOf<String>()
@@ -536,6 +539,8 @@ class FoundTracker(
         val item = if (hit.asked != null) hit else hit.copy(asked = askedAt(hit.url)?.takeIf {
             hit.stream == "hls" || FoundClassifier.idOf(hit.url) == hit.id
         })
+        moved.remove(item.id)
+        mainOf[item.id]?.let { moved.remove(it) }
         val prev = items[item.id]
         if (prev == null && item.source != "network" && item.stream == null && items.size >= cap && item.id in madeRoom) return false
         // A small picture that only "Show all images" lists never takes a file's place, and one page adds only so many.
@@ -626,6 +631,7 @@ class FoundTracker(
         items.remove(id)
         own.remove(id)
         declared.remove(id)
+        moved.remove(id)
         pieces.remove(id)
         frameOwners.remove(id)
         requestUas.remove(id)
@@ -634,9 +640,8 @@ class FoundTracker(
     }
 
     /**
-     * Takes rows out to make room for newer ones, or because the player that carried them here moved on. What a main
-     * playlist names goes with it, or its qualities would turn up as rows of their own. A row the page names itself
-     * stays. Answers the ids that went.
+     * Takes rows out to make room for newer ones. What a main playlist names goes with it, or its qualities would turn up
+     * as rows of their own. A row the page names itself stays. Answers the ids that went.
      */
     @Synchronized
     fun drop(ids: Set<String>): Set<String> {
@@ -645,6 +650,10 @@ class FoundTracker(
         gone.forEach(::withdraw)
         return gone
     }
+
+    /** [drop] for rows whose player moved on. One the new view asked for as well is its own by now and stays. */
+    @Synchronized
+    fun dropMoved(ids: Set<String>): Set<String> = drop(ids.filterTo(hashSetOf()) { it in moved })
 
     /**
      * The page changed its address without loading again. Everything of the old view goes but the rows [ids] of what
@@ -657,6 +666,7 @@ class FoundTracker(
         val rows = items.values.filter { it.id in stay }
         val names = mainOf.filterValues { it in stay }
         val uas = requestUas.filterKeys { it in stay }
+        val files = own.filter { it in stay }
         val frame = frameUa
         val settings = settingsUa
         clear()
@@ -666,7 +676,9 @@ class FoundTracker(
         settingsUa = settings
         mainOf.putAll(names)
         requestUas.putAll(uas)
+        own.addAll(files)
         for (row in rows) {
+            moved.add(row.id)
             val moved = row.copy(pageUrl = pageUrl, referer = row.referer ?: row.pageUrl.takeUnless { row.noReferer })
             items[row.id] = moved
             pending.add(moved)
@@ -824,6 +836,7 @@ class FoundTracker(
         counted.clear()
         own.clear()
         declared.clear()
+        moved.clear()
         pending.clear()
     }
 

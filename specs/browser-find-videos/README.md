@@ -47,8 +47,11 @@ a live player asks for a new one every second.
 
 [CarriedVideo](CarriedVideo.tla) covers an address change inside the page. Only the row of what plays crosses it, with its
 main playlist and its own title. Its frame is asked again: the row goes when nobody answers in three seconds, or when that
-player plays something else, and a pause keeps it. Clear drops the video that plays, All shows the old view's files as the new
-page's, Keep ignores the next video and Trust never asks.
+player plays something else, and a pause keeps it. It crosses a second change too, makes no room for other playlists, and
+belongs to the new view once that asks for it itself. Clear drops the video that plays, All shows the old view's files as
+the new page's, Keep ignores the next video, Trust never asks, Twice forgets the row at a second change, Crowd lets other
+playlists push it out and Disown drops a row the new view asked for. The model has two changes; `CarriedRows` stops after
+three without an answer.
 
 [StreamIdentity](StreamIdentity.tla) models three admissions per host and two per group.
 Key represents the exact request in StreamSniffGate and the HLS row in Files. Different rejects
