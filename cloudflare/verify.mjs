@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 /** Verify every public file, including 404 templates, separately from nonexistent URLs. */
 export function previewChecks(hashes) {
-  for (const file of ['index.html', 'docs/index.html', 'lists/sources.json', 'lists/sources.json.sig']) {
+  for (const file of ['index.html', '404.html', 'docs/index.html', 'docs/404.html', 'lists/sources.json', 'lists/sources.json.sig']) {
     assert.ok(hashes[file], 'missing ' + file);
   }
   const paths = new Set();
@@ -20,11 +20,15 @@ export function previewChecks(hashes) {
     paths.add(path);
     checks.push({ path, file, status: 200, sha256 });
   }
+  // Cloudflare resolves an unknown URL to the closest ancestor's 404.html.
+  const errors = checks.filter(({ file }) => /(^|\/)404\.html$/.test(file));
   checks.push(
+    ...errors.map(({ path, file, sha256 }) => ({ path: path.replace(/404$/, 'missing-check'), file, sha256, status: 404 })),
     { path: '/maglev?utm_source=check', file: 'index.html', status: 200, sha256: hashes['index.html'] },
     { path: '/maglev/?utm_source=check', location: '/maglev?utm_source=check', status: 307 },
     { path: '/maglev/docs/', location: '/maglev/docs', status: 307 },
-    ...['/maglevx', '/maglev/missing-check', '/maglev/fdroid/repo/index-v1.jar'].map(path => ({ path, status: 404 })),
+    { path: '/maglevx', status: 404 },
+    { path: '/maglev/fdroid/repo/index-v1.jar', status: 404, file: '404.html', sha256: hashes['404.html'] },
   );
   return checks;
 }

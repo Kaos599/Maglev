@@ -15,6 +15,8 @@ function fixture(t) {
   mkdirSync(join(src, 'lists'));
   mkdirSync(join(src, 'fdroid'));
   writeFileSync(join(src, 'index.html'), 'landing');
+  writeFileSync(join(src, '404.html'), 'missing page');
+  writeFileSync(join(src, 'docs', '404.html'), 'missing docs');
   writeFileSync(join(src, 'docs', 'index.html'), 'docs');
   const body = Buffer.from('{"serial":42}\n');
   writeFileSync(join(src, 'lists', 'sources.json'), body);
@@ -37,6 +39,7 @@ test('rejects missing docs and altered signed bytes before creating output', t =
   const f = fixture(t); rmSync(join(f.src, 'docs'), { recursive: true });
   assert.throws(() => stage(f.src, f.dest, f.key), /docs/); assert.equal(existsSync(f.dest), false);
   mkdirSync(join(f.src, 'docs')); writeFileSync(join(f.src, 'docs', 'index.html'), 'docs');
+  writeFileSync(join(f.src, 'docs', '404.html'), 'missing docs');
   writeFileSync(join(f.src, 'lists', 'sources.json'), '{}');
   assert.throws(() => stage(f.src, f.dest, f.key), /signature/); assert.equal(existsSync(f.dest), false);
 });
@@ -87,6 +90,7 @@ test('Pages only publishes a verified preview, never a route or production uploa
   assert.equal(config.name, 'maglev-static-preview');
   assert.equal(config.assets.base_path, '/maglev');
   assert.equal(config.assets.html_handling, 'drop-trailing-slash');
+  assert.equal(config.assets.not_found_handling, '404-page');
   assert.equal(config.preview_urls, false);
   for (const field of ['route', 'routes', 'main']) assert.ok(!(field in config));
   const workflow = readFileSync(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8');
@@ -104,4 +108,11 @@ test('only the public preview assets allow credential-free cross-origin reads', 
   assert.deepEqual(rules.filter(rule => /access-control/i.test(rule)), [
     '/maglev/assets/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *',
   ]);
+});
+
+test('missing error templates prevent a preview with blank error pages', t => {
+  const f = fixture(t);
+  rmSync(join(f.src, 'docs', '404.html'));
+  assert.throws(() => stage(f.src, f.dest, f.key), /docs\/404/);
+  assert.equal(existsSync(f.dest), false);
 });

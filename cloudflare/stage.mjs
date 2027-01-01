@@ -43,7 +43,7 @@ export function stage(source, destination, publicKey, target = 'preview') {
   }
   walk(src);
   const names = new Set(files.map(f => f.path));
-  for (const path of ['index.html', 'docs/index.html', 'lists/sources.json', 'lists/sources.json.sig']) {
+  for (const path of ['index.html', '404.html', 'docs/index.html', 'docs/404.html', 'lists/sources.json', 'lists/sources.json.sig']) {
     if (!names.has(path)) throw new Error(`missing required file: ${path}`);
   }
   const body = readFileSync(join(src, 'lists/sources.json'));

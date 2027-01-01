@@ -4,14 +4,14 @@ import { test } from 'node:test';
 import { previewChecks, checkResponse } from './verify.mjs';
 
 const sha = createHash('sha256').update('expected').digest('hex');
-const files = ['index.html', '404.html', 'docs/index.html', 'docs/fr/404.html', 'docs/fr/intro.html', 'llms.txt',
+const files = ['index.html', '404.html', 'docs/index.html', 'docs/404.html', 'docs/fr/404.html', 'docs/fr/intro.html', 'llms.txt',
   'lists/sources.json', 'lists/sources.json.sig', '_headers'];
 const manifest = Object.fromEntries(files.map(file => [file, sha]));
 
 test('checks every uploaded asset, including error documents, at its mounted path', () => {
   const checks = previewChecks(manifest);
   assert.deepEqual(checks.slice(0, files.length - 1).map(check => check.path), [
-    '/maglev', '/maglev/404', '/maglev/docs', '/maglev/docs/fr/404', '/maglev/docs/fr/intro',
+    '/maglev', '/maglev/404', '/maglev/docs', '/maglev/docs/404', '/maglev/docs/fr/404', '/maglev/docs/fr/intro',
     '/maglev/llms.txt', '/maglev/lists/sources.json', '/maglev/lists/sources.json.sig',
   ]);
   assert.ok(checks.some(check => check.path === '/maglev/fdroid/repo/index-v1.jar' && check.status === 404));
@@ -51,4 +51,17 @@ test('asset requests require anonymous CORS and signed lists stay same-origin', 
   assert.throws(() => checkResponse(asset, { ...response, allowCredentials: 'true' }));
   const list = { ...asset, file: 'lists/sources.json' };
   assert.throws(() => checkResponse(list, { ...response, cacheControl: 'public, max-age=0, must-revalidate' }));
+});
+
+test('missing pages serve their nearest noindex error document with status 404', () => {
+  const checks = previewChecks(manifest);
+  for (const dir of ['', 'docs/', 'docs/fr/']) {
+    const check = checks.find(row => row.path === '/maglev/' + dir + 'missing-check');
+    assert.equal(check.file, dir + '404.html');
+    const response = { status: 404, sha256: sha, robots: 'noindex', contentType: 'text/html', cacheControl: 'public, max-age=0, must-revalidate' };
+    checkResponse(check, response);
+    for (const override of [{ status: 200 }, { sha256: 'empty' }, { robots: '' }, { contentType: 'text/plain' }]) {
+      assert.throws(() => checkResponse(check, { ...response, ...override }));
+    }
+  }
 });
