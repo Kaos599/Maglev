@@ -30,8 +30,8 @@
 //!   specs/link-downloads/RefusedPart.tla.
 //! - A link can lead to a fresh address with every request, and each can be good for one or two requests only. Bytes from a new
 //!   address are compared with those on disk before they join, and such an address has no request left for that. So after two
-//!   refused comparisons the parts go on one at a time in the order of the file, and each request also covers the saved bytes
-//!   next to the gap (`Edges`): its own answer proves that it is the same file. Model:
+//!   refused comparisons every part stops, and one connection goes on in the order of the file. Each request also covers the
+//!   saved bytes next to the gap (`Edges`): its own answer proves that it is the same file. Model:
 //!   specs/adaptive-connections/ShortAddress.tla.
 //! - Anything else unexpected on a segment (200, 416, a Content-Range that does not match, a changed
 //!   validator), or a refusal of parts by a server that does serve one connection while no byte is saved behind the
@@ -133,9 +133,9 @@ const MAX_COMPARED: usize = 16;
 /// Comparisons in a row that an address may leave unanswered. One can be chance. After this many the addresses of the link are
 /// good for too few requests, and every answer has to prove itself (`Edges`).
 const MAX_UNANSWERED: u32 = 2;
-/// `DlRecord.validator_target` while the front of the file came from an address that nothing on disk was compared with. No
-/// address has this key, so whoever goes on compares first.
-const UNPROVEN: [u8; 32] = [0; 32];
+/// How often in a row a part asks again when a comparison met no server at all or a busy one. The network can be gone for a
+/// moment, and that says nothing about the address. The waits in between grow to half a minute in all.
+const MAX_UNREACHED: u32 = 5;
 /// How often a part that got the whole file or an odd status is asked for again before the split is in question.
 const UNRANGED_RETRIES: u32 = 2;
 /// A part keeps at least what it fetches in this many seconds: the taker's connection opens and asks meanwhile.
@@ -567,8 +567,9 @@ pub(super) struct PartsShared {
     /// The most bytes one request asks for, or None for the whole rest of a part. Applied to every lane.
     piece: Option<u64>,
     targets: Mutex<Targets>,
-    /// The link's addresses are good for too few requests to compare them (`MAX_UNANSWERED`). Never unset in a run.
-    in_order: AtomicBool,
+    /// Bytes received that only repeat saved ones (`Edges`), not yet counted by the coordinator. They are no progress, but the
+    /// connection that brings them has not stalled.
+    repeated: AtomicU64,
     /// One comparison at a time, never while `targets` is locked.
     comparing: tokio::sync::Mutex<()>,
     /// The parts of this run that began as a taken tail. Only locked while `segs` is, or alone.
@@ -614,7 +615,7 @@ impl PartsShared {
             share: false,
             piece: None,
             targets: Mutex::new(Targets { compared: Some(0), ..Targets::default() }),
-            in_order: AtomicBool::new(false),
+            repeated: AtomicU64::new(0),
             comparing: tokio::sync::Mutex::new(()),
             taken: Mutex::new(HashSet::new()),
             resting: AtomicU32::new(0),
@@ -805,7 +806,8 @@ enum SegEnd {
     /// A part was answered several times with the whole file, or with a status that says nothing about the link.
     /// When bytes are saved behind the first gap, one byte asked for alone tells whether the server gives ranges at all.
     Unranged,
-    /// The link's addresses are good for too few requests (`PartsShared::in_order`): the part goes back to the queue.
+    /// The link's addresses are good for too few requests to compare them: from now on every answer has to prove itself
+    /// (`Outcome::InOrder`).
     InOrder,
     /// An error the machine must hear about (storage, the local-network refusal).
     Fatal(Event),
@@ -954,7 +956,8 @@ enum Lane {
     Primary,
     Trial,
     Mobile,
-    /// Nothing runs beside it, and every byte before its part is on disk (`PartsShared::in_order`).
+    /// Nothing runs beside it, every byte before its part is on disk, and its answer is compared with the saved bytes on both
+    /// sides (`Edges`).
     Alone,
 }
 
@@ -1034,6 +1037,8 @@ enum Outcome {
     Refused,
     /// It was one connection more: the parts go on one at a time.
     OneByOne,
+    /// No address serves a comparison. Every part stops, and one connection fills the gaps in the order of the file.
+    InOrder,
     Expired,
     Page,
     Check(u16),
@@ -1214,15 +1219,18 @@ impl Downloads {
         parts.refresh_direct = may_refresh && has_direct;
         parts.share = has_direct;
         parts.piece = piece;
-        if held_of(&parts.snapshot()) > 0 {
-            self.update(id, |r, _| {
-                let mut targets = parts.targets.lock();
-                match r.validator_target {
-                    Some(target) => targets.known.push(target),
-                    None => targets.old_address = Some(saved_address(r)),
-                }
-            });
-        }
+        let start = parts.snapshot();
+        // The parts go one at a time in the order of the file, and each answer proves itself (`Lane::Alone`). Never unset in a run. A
+        // gap that was filled like that in an earlier run is closed like that: only its two ends tell whether its bytes belong there.
+        let mut in_order = held_of(&start) > 0 && self.update(id, |r, _| {
+            let mut targets = parts.targets.lock();
+            match r.validator_target {
+                Some(target) => targets.known.push(target),
+                None => targets.old_address = Some(saved_address(r)),
+            }
+            let front = contiguous_prefix(&start);
+            front > 0 && unproven_from(r).is_some_and(|from| from != front)
+        }).unwrap_or(false);
         let shared = Arc::new(parts);
         self.update(id, |r, live| {
             live.parts = Some(shared.clone());
@@ -1270,18 +1278,30 @@ impl Downloads {
         let mut one_by_one = false;
         // Per part: where it stood when its silent connection was replaced, and how often that happened there.
         let mut replaced: HashMap<usize, (u64, u32)> = HashMap::new();
+        // `PartsShared::bytes` at the last stall. Only new bytes since then forgive it.
+        let mut bytes_at_stall = 0u64;
+        // Only refused ranges need storage. Each is owned by exactly one queue or worker, also when the parts start again.
+        let mut deferred: Vec<(usize, Instant)> = Vec::new();
 
         // Free lanes, Wi-Fi then mobile: clients that ended parts gave back, each with its own connection pool.
         let mut lanes: [Vec<Client>; 2] = Default::default();
         let mut adaptive = (automatic && room.now < conns)
             .then(|| AdaptiveSlots::new(conns, Instant::now(), shared.bytes.load(Ordering::Relaxed)));
         loop {
+            if in_order {
+                one_by_one = true;
+                adaptive = None;
+                takeovers = false;
+                (room.now, room.most) = (1, 1);
+                mobile = None;
+                _want = None;
+            }
             let mut set: JoinSet<(usize, SegEnd)> = JoinSet::new();
             let mut running: HashMap<Id, Running> = HashMap::new();
             let (mut wifi_n, mut mobile_n) = (0usize, 0usize);
             // Queue only unfinished ranges so completed ones cannot skew mobile admission on resume.
             let mut waiting: VecDeque<usize> = shared.segs.lock().iter().enumerate()
-                .filter_map(|(idx, s)| (s.pos <= s.end).then_some(idx)).collect();
+                .filter_map(|(idx, s)| (s.pos <= s.end && deferred.iter().all(|d| d.0 != idx)).then_some(idx)).collect();
             // Parts whose mobile task was told to stop. Each goes back to the queue only once that task has ended, so
             // a part never has a Wi-Fi task and a mobile task writing at once.
             let mut stopped: HashSet<usize> = HashSet::new();
@@ -1291,8 +1311,6 @@ impl Downloads {
             let mut cutting: HashSet<usize> = HashSet::new();
             // Taken tails the server did not give again, and parts out of tries. They wait until nothing else is left to do.
             let mut aside: Vec<usize> = Vec::new();
-            // Only refused ranges need storage. Each is owned by exactly one queue or worker.
-            let mut deferred: Vec<(usize, Instant)> = Vec::new();
             // How often in a row a request with nothing beside it was refused: for a tail with nothing else left to do, or
             // for any part once there is only one connection.
             let mut refused_itself = 0u32;
@@ -1301,7 +1319,7 @@ impl Downloads {
             // One periodic snapshot at a time. Drain it before any terminal
             // flush or change of layout owner.
             let mut saves: JoinSet<(Sidecar, Option<Event>)> = JoinSet::new();
-            let outcome = loop {
+            let outcome = 'run: loop {
                 let now = Instant::now();
                 deferred.retain(|&(idx, until)| {
                     if now < until { return true; }
@@ -1311,20 +1329,7 @@ impl Downloads {
                 if running.is_empty() && waiting.is_empty() && deferred.is_empty() {
                     waiting.extend(aside.drain(..));
                 }
-                let in_order = shared.in_order.load(Ordering::Relaxed);
                 if in_order {
-                    // What runs already may finish. After that one request at a time asks for the first gap.
-                    one_by_one = true;
-                    adaptive = None;
-                    takeovers = false;
-                    (room.now, room.most) = (1, 1);
-                    if mobile_n == 0 {
-                        mobile = None;
-                        _want = None;
-                    } else if let Some(m) = mobile.as_mut() {
-                        m.off = true;
-                    }
-                    waiting.extend(aside.drain(..));
                     let layout = shared.segs.lock();
                     waiting.make_contiguous().sort_unstable_by_key(|&idx| layout[idx].start);
                 }
@@ -1336,13 +1341,26 @@ impl Downloads {
                     // One in, one out: a free slot goes to the next waiting segment at once, lowest index first. That
                     // another connection was refused doesn't matter for a slot the server gives (`Room`).
                     while wifi_n < room.now {
-                        if in_order && !(running.is_empty() && deferred.is_empty()) {
-                            break;
-                        }
                         let Some(idx) = waiting.pop_front() else { break };
                         let s = shared.segs.lock()[idx].clone();
                         if s.pos > s.end {
                             continue;
+                        }
+                        if in_order {
+                            // The bytes before a gap prove its answer. So a range the server told to wait holds up those behind
+                            // it, and no other.
+                            let held_up = {
+                                let layout = shared.segs.lock();
+                                deferred.iter().any(|&(d, _)| layout[d].start < s.start)
+                            };
+                            // An older layout must not be saved after the one that goes with the mark.
+                            if held_up || !saves.is_empty() {
+                                waiting.push_front(idx);
+                                break;
+                            }
+                            if let Some(ev) = self.mark_gap(id, &shared, &mut side, &side_path, s.pos) {
+                                break 'run Outcome::Event(ev);
+                            }
                         }
                         let trial = room.next_try.is_none() && adaptive.as_ref().and_then(|a| a.trial).is_some_and(|(base, _)| wifi_n >= base);
                         let lane = if in_order { Lane::Alone } else if trial { Lane::Trial } else { Lane::Primary };
@@ -1479,7 +1497,6 @@ impl Downloads {
                         // request for it before the takeover. So it stops nobody and waits until the others are done, and
                         // is judged like any other part only then.
                         // In the order of the file it is a part like any other, since those behind it need its bytes.
-                        let in_order = shared.in_order.load(Ordering::Relaxed);
                         let tail = !in_order && shared.is_taken(idx) && end.as_ref().is_some_and(SegEnd::ends_the_run);
                         if tail {
                             takeovers = false;
@@ -1496,10 +1513,8 @@ impl Downloads {
                         }
                         match end {
                             None => {}
-                            Some(SegEnd::InOrder) => waiting.push_back(idx),
-                            // It ran beside others from before the change, so its used-up address is not the server's word.
-                            Some(SegEnd::Fallback { refused: Some(_) }) if in_order && !running.is_empty() => waiting.push_back(idx),
-                            Some(SegEnd::Fallback { refused: Some(status) }) if tail || one_by_one || in_order => {
+                            Some(SegEnd::InOrder) => break Outcome::InOrder,
+                            Some(SegEnd::Fallback { refused: Some(status) }) if tail || one_by_one => {
                                 if refused_itself < TAIL_REFUSALS {
                                     waiting.push_back(idx);
                                     resume_at = Some(Instant::now() + backoff_delay(refused_itself, None, jitter()));
@@ -1626,8 +1641,9 @@ impl Downloads {
                         let bytes = shared.bytes.load(Ordering::Relaxed);
                         let delta = bytes.saturating_sub(last_bytes);
                         last_bytes = bytes;
-                        if delta > 0 {
-                            clock.on_bytes(now, delta);
+                        let repeated = shared.repeated.swap(0, Ordering::Relaxed);
+                        if delta + repeated > 0 {
+                            clock.on_bytes(now, delta + repeated);
                         }
                         // Waiting out the server's Retry-After, tick by tick, is not a stall either.
                         let held_back = resume_at.is_some() || shared.retry_until.lock().is_some_and(|t| t > now)
@@ -1641,7 +1657,7 @@ impl Downloads {
                             let live_tasks = u64::from(shared.active().max(1));
                             clock.excuse(Duration::from_millis(waited / live_tasks), now);
                         }
-                        if !held_back && self.stall_step(id, limit, &mut clock) {
+                        if !held_back && self.check_body_stall(id, limit, &mut clock, bytes > bytes_at_stall) {
                             break Outcome::Stalled;
                         }
                         let dt = last_report.elapsed().as_secs_f64().max(0.001);
@@ -1859,6 +1875,13 @@ impl Downloads {
                     tick.reset();
                     last_report = Instant::now();
                 }
+                // All parts have stopped, so nothing asked for before the change is judged by the rules after it. Each goes on from what
+                // it has written. What a worker was told to wait for counts for the only connection too.
+                Outcome::InOrder => {
+                    in_order = true;
+                    resume_at = resume_at.max(*shared.retry_until.lock());
+                    lanes = [vec![client.clone()], Vec::new()];
+                }
                 Outcome::Expired => {
                     if let Some(ev) = self.flush_parts(id, &shared, &mut side, &side_path) {
                         self.sync_failed(id, ev);
@@ -1905,6 +1928,7 @@ impl Downloads {
                     // A stall is often a network change (a Wi-Fi roam): the free lanes' idle connections may be half
                     // open and would each wait out the read timeout, so the next parts start on new ones.
                     lanes = Default::default();
+                    bytes_at_stall = shared.bytes.load(Ordering::Relaxed);
                     if let Some(ev) = self.flush_parts(id, &shared, &mut side, &side_path) {
                         self.sync_failed(id, ev);
                         return PartsEnd::Stop;
@@ -2194,7 +2218,10 @@ impl Downloads {
     /// May bytes from this target join the file? It gave the saved ETag and size, but a tag vouches for one address only, so
     /// the bytes on disk are compared with a target that is new to this run, once. Mobile data never compares: a part that
     /// ended at another target there goes back to Wi-Fi. `Err` says how the part ends, or `None` when it asks the link again.
-    async fn part_target(&self, id: &str, client: &Client, shared: &PartsShared, actual: &str, mobile: bool) -> Result<(), Option<SegEnd>> {
+    /// `attempts`: how often in a row it did that.
+    async fn part_target(
+        &self, id: &str, client: &Client, shared: &PartsShared, actual: &str, mobile: bool, attempts: u32,
+    ) -> Result<(), Option<SegEnd>> {
         let asked = self.update(id, |r, live| (response_target(r, live, actual), safe_url(response_url(r, live, actual))));
         let Some((key, address)) = asked else {
             return Err(Some(SegEnd::Stopped));
@@ -2215,9 +2242,6 @@ impl Downloads {
         }
         // A part on mobile data has nothing to wait for here, and a comparison can take a minute.
         let _turn = if mobile { None } else { Some(shared.comparing.lock().await) };
-        if shared.in_order.load(Ordering::Relaxed) {
-            return Err(Some(SegEnd::InOrder));
-        }
         let first = {
             let mut targets = shared.targets.lock();
             if targets.known.contains(&key) {
@@ -2232,12 +2256,8 @@ impl Downloads {
                 targets.known.push(key);
             } else if mobile {
                 return Err(Some(SegEnd::MobileRefused));
-            } else if let Some(compared) = &mut targets.compared {
-                if *compared >= MAX_COMPARED {
-                    shared.in_order.store(true, Ordering::Relaxed);
-                    return Err(Some(SegEnd::InOrder));
-                }
-                *compared += 1;
+            } else if targets.compared.is_some_and(|n| n >= MAX_COMPARED) {
+                return Err(Some(SegEnd::InOrder));
             }
             first
         };
@@ -2254,25 +2274,26 @@ impl Downloads {
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             };
-            match self.compare_target(id, client, &ranges, actual).await {
-                Recheck::Same => {}
-                Recheck::Differs => return Err(Some(SegEnd::Fatal(Event::ValidatorChanged))),
-                // The signed address ran out meanwhile, or nothing could be compared: the link gives a fresh one. Twice in a
-                // row means that no address of this link has a request left for it, and asking on would never end.
-                Recheck::Refused(_) | Recheck::Page | Recheck::Unreachable => {
-                    if self.is_offline() {
-                        return Err(None);
-                    }
-                    let mut targets = shared.targets.lock();
-                    targets.unanswered += 1;
-                    if targets.unanswered < MAX_UNANSWERED {
-                        return Err(None);
-                    }
-                    shared.in_order.store(true, Ordering::Relaxed);
-                    return Err(Some(SegEnd::InOrder));
-                }
+            let found = self.compare_target(id, client, &ranges, actual).await;
+            let offline = self.is_offline();
+            if matches!(found, Recheck::Unreachable) {
+                return Err((attempts >= MAX_UNREACHED && !offline).then_some(SegEnd::InOrder));
             }
             let mut targets = shared.targets.lock();
+            if let Some(compared) = &mut targets.compared {
+                *compared += 1;
+            }
+            match found {
+                Recheck::Same => {}
+                Recheck::Differs => return Err(Some(SegEnd::Fatal(Event::ValidatorChanged))),
+                _ if offline => return Err(None),
+                // The signed address ran out meanwhile: the link gives a fresh one. Twice in a row means that no address of this
+                // link has a request left for it, and asking on would never end.
+                _ => {
+                    targets.unanswered += 1;
+                    return Err((targets.unanswered >= MAX_UNANSWERED).then_some(SegEnd::InOrder));
+                }
+            }
             targets.unanswered = 0;
             targets.old_address = None;
             targets.known.push(key);
@@ -2295,29 +2316,48 @@ impl Downloads {
         })
     }
 
-    /// The front of the file is about to come from `target` with nothing before it to compare. When other parts have bytes, no
-    /// address vouches for all of them until the gap between is closed. That is saved before the first byte, so it also
-    /// holds after Android has closed Maglev.
-    fn front_from(&self, id: &str, shared: &PartsShared, target: &str) {
-        let others = held_of(&shared.snapshot()) > 0;
-        self.update(id, |r, live| {
-            let key = if others { UNPROVEN } else { response_target(r, live, target) };
-            r.validator_target = Some(key);
-        });
-        if others {
-            self.save();
+    /// The gap at `pos` is about to be filled, and there are bytes behind it. An answer is compared with the bytes before it only, until the last one reaches
+    /// those behind the gap, so up to then no address vouches for what comes (`unproven`). That is saved before the first byte, and
+    /// so it also holds after a pause, a new link, or when Android has closed Maglev. The layout is saved first: the bytes before the
+    /// mark are then always proven ones. An event is the reason to stop.
+    fn mark_gap(&self, id: &str, shared: &PartsShared, side: &mut Sidecar, path: &Path, pos: u64) -> Option<Event> {
+        let marked = self.update(id, |r, _| unproven_from(r))?;
+        let behind = complete_ranges(&shared.snapshot()).iter().any(|r| r.0 > pos);
+        if !behind || marked.is_some_and(|from| from <= pos) {
+            return None;
         }
+        if let Some(ev) = self.flush_parts(id, shared, side, path) {
+            return Some(ev);
+        }
+        // A mark behind the gap says nothing about what is before it.
+        let from = if marked.is_some() { 0 } else { pos.min(side.contiguous_prefix()) };
+        self.update(id, |r, _| r.validator_target = Some(unproven(from)));
+        (!self.save()).then_some(Event::StorageGone)
     }
 
-    /// The answer for part `idx` has other bytes than the file. A front that nothing vouched for goes with it, so what stays on
-    /// disk is from one file.
-    fn drop_unproven_front(&self, id: &str, shared: &PartsShared, idx: usize) {
-        if self.update(id, |r, _| r.validator_target == Some(UNPROVEN)) == Some(true) {
-            let mut segs = shared.segs.lock();
-            let last = segs[idx].end;
-            for s in segs.iter_mut().filter(|s| s.end <= last) {
-                s.pos = s.start;
+    /// The bytes of a gap without a mark come from `source`, so nothing is on disk behind it, and `source` had the bytes before it:
+    /// from now on that address vouches for the file. Saved before its first byte, or the address from before could add to it
+    /// without a comparison after a kill. False when it can't be saved.
+    fn follow(&self, id: &str, source: &str) -> bool {
+        let changed = self.update(id, |r, live| {
+            let key = Some(response_target(r, live, source));
+            let other = unproven_from(r).is_none() && r.validator_target != key;
+            if other {
+                r.validator_target = key;
             }
+            other
+        });
+        changed != Some(true) || self.save()
+    }
+
+    /// The answer for part `idx` has other bytes than the file. What nothing vouched for goes with it, back to where its gap began,
+    /// so what stays on disk is from one file.
+    fn drop_unproven(&self, id: &str, shared: &PartsShared, idx: usize) {
+        let Some(Some(from)) = self.update(id, |r, _| unproven_from(r)) else { return };
+        let mut segs = shared.segs.lock();
+        let last = segs[idx].end;
+        for s in segs.iter_mut().filter(|s| s.end >= from && s.end <= last) {
+            s.pos = s.pos.min(s.start.max(from));
         }
     }
 
@@ -2386,7 +2426,7 @@ impl Downloads {
             if self.state_of(id) != Some(State::Downloading) {
                 return SegEnd::Stopped;
             }
-            let in_order = take.is_none() && shared.in_order.load(Ordering::Relaxed);
+            let in_order = kind == Lane::Alone;
             let edges = if in_order {
                 match self.edges(id, shared, pos, end) {
                     Ok(edges) => edges,
@@ -2395,9 +2435,9 @@ impl Downloads {
             } else {
                 Edges::default()
             };
-            // Nothing before it to compare: the part waits until the ones before it are done. Only the front of the file has none.
-            if in_order && edges.before.is_empty() && (pos > 0 || kind != Lane::Alone) {
-                return if kind == Lane::Alone { SegEnd::Fallback { refused: None } } else { SegEnd::InOrder };
+            // Only the front of the file has nothing before it to compare.
+            if in_order && edges.before.is_empty() && pos > 0 {
+                return SegEnd::Fallback { refused: None };
             }
             let (ask_from, ask_to) = (pos - edges.before.len() as u64, end + edges.after.len() as u64);
             let Some((builder, picker)) = self.build_part_get(id, client, ask_from, ask_to, &shared.validator) else {
@@ -2461,13 +2501,9 @@ impl Downloads {
                 }
             }
             let mut reply = judge_part(status, &headers, ask_from, ask_to, shared.total, &shared.validator);
-            if in_order {
-                if matches!(reply, PartReply::Body) && edges.before.is_empty() {
-                    self.front_from(id, shared, resp.url().as_str());
-                }
-            } else if matches!(reply, PartReply::Body) && !shared.validator.is_empty() {
+            if !in_order && matches!(reply, PartReply::Body) && !shared.validator.is_empty() {
                 let target = resp.url().as_str().to_owned();
-                match self.part_target(id, client, shared, &target, mobile).await {
+                match self.part_target(id, client, shared, &target, mobile, attempts).await {
                     Ok(()) => {}
                     // The tail it asked for still belongs to the slow part, so whatever it met stops nothing.
                     Err(_) if take.is_some() => return SegEnd::NotTaken(NotTaken::Odd),
@@ -2527,6 +2563,8 @@ impl Downloads {
             // asked for, and a write covers only what the part still owns.
             let request_start = pos;
             let source = resp.url().as_str().to_owned();
+            // With nothing on disk behind the gap the file follows this address, once the bytes before the gap were equal.
+            let mut follows = in_order;
             // The next byte the answer brings, and the last one of the range.
             let mut at = ask_from;
             let mut closing = [0u8; 1];
@@ -2578,7 +2616,7 @@ impl Downloads {
                 let first = at;
                 at += len;
                 if !agrees(&chunk, first, &edges.before, ask_from) || !agrees(&chunk, first, &edges.after, end + 1) {
-                    self.drop_unproven_front(id, shared, idx);
+                    self.drop_unproven(id, shared, idx);
                     return SegEnd::Fatal(Event::ValidatorChanged);
                 }
                 // A gap closes only once the bytes behind it were compared too. Until then its last byte is not written, so a
@@ -2589,16 +2627,16 @@ impl Downloads {
                 }
                 let within = |to: u64| to.saturating_sub(first).min(len) as usize;
                 let own = &chunk[within(request_start)..within(if joins { end } else { end + 1 })];
+                if follows && !own.is_empty() {
+                    follows = false;
+                    if !self.follow(id, &source) {
+                        return SegEnd::Fatal(Event::StorageGone);
+                    }
+                }
                 let now = Instant::now();
                 let mut stored = wb.push(own, now, &mut write);
                 if joins && at > ask_to && stored.is_ok() {
                     stored = wb.push(&closing, now, &mut write);
-                    // Both sides are equal to this address, so it vouches for a front that nothing did.
-                    self.update(id, |r, live| {
-                        if r.validator_target == Some(UNPROVEN) {
-                            r.validator_target = Some(response_target(r, live, &source));
-                        }
-                    });
                 }
                 let last = shared.active_end(idx, part_end);
                 if stored.is_ok() && (wb.due(now) || wb.received() > last) {
@@ -2610,8 +2648,17 @@ impl Downloads {
                 }
                 // Speed and the stall clock count what arrived; progress counts what is written.
                 shared.bytes.fetch_add(own.len() as u64, Ordering::Relaxed);
+                shared.repeated.fetch_add(len - own.len() as u64, Ordering::Relaxed);
                 self.pace_parts(shared, len).await;
                 if pos > last {
+                    if joins {
+                        // Both sides are equal to this address, so it vouches for what nothing did.
+                        self.update(id, |r, live| {
+                            if unproven_from(r).is_some() {
+                                r.validator_target = Some(response_target(r, live, &source));
+                            }
+                        });
+                    }
                     return SegEnd::Done;
                 }
             };
@@ -4471,6 +4518,249 @@ mod tests {
         // The probe used the first address up, so the second one gives the first part.
         let rule = FewUses { uses: 1, other_from: 2, ..FEW };
         tokio::join!(one("other", rule), one("other-front", FewUses { front_waits: true, ..rule }));
+    }
+
+    /// What a scripted server does with one request.
+    enum Say {
+        To(String),
+        /// The range, but it stops after `most` bytes and then breaks off, or goes silent with `hang`. `other`: of another file.
+        Bytes { other: bool, most: u64, hang: bool },
+        Whole,
+        Status(&'static str),
+        Drop,
+    }
+
+    const FILE: Say = Say::Bytes { other: false, most: u64::MAX, hang: false };
+    const REFUSES: Say = Say::Status("403 Forbidden");
+    const MIB: u64 = 1024 * 1024;
+
+    fn fresh_address(given: &AtomicUsize) -> Say {
+        Say::To(format!("/s/{}", given.fetch_add(1, Ordering::SeqCst)))
+    }
+
+    /// Only a comparison asks for so little.
+    fn compares(a: u64, b: u64) -> bool {
+        b > a && b - a < OVERLAP_SLICE
+    }
+
+    /// `say` gets the path and the range, and answers after that many milliseconds. Every answer has the same tag and size. The
+    /// other file has the same first `same` bytes. Gives the address and the range of every request.
+    #[allow(clippy::type_complexity)]
+    async fn serve_script(
+        data: Arc<Vec<u8>>, same: u64, say: impl Fn(&str, u64, u64) -> (u64, Say) + Send + Sync + 'static,
+    ) -> (u16, Arc<Mutex<Vec<(String, u64, u64)>>>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked: Arc<Mutex<Vec<(String, u64, u64)>>> = Arc::default();
+        let other: Arc<Vec<u8>> = Arc::new(data.iter().enumerate().map(|(i, b)| if (i as u64) < same { *b } else { !b }).collect());
+        let (say, seen) = (Arc::new(say), asked.clone());
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let (data, other, say, seen) = (data.clone(), other.clone(), say.clone(), seen.clone());
+                tokio::spawn(async move {
+                    let mut head = Vec::new();
+                    while !head.ends_with(b"\r\n\r\n") {
+                        head.push(sock.read_u8().await?);
+                    }
+                    let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                    let path = head.split(' ').nth(1).unwrap_or_default().to_string();
+                    let last = data.len() as u64 - 1;
+                    let range = head.lines().find_map(|l| l.strip_prefix("range: bytes=")).unwrap_or("0-").to_string();
+                    let (a, b) = range.split_once('-').unwrap();
+                    let (mut a, mut b) = (a.parse::<u64>().unwrap(), b.trim().parse::<u64>().unwrap_or(last));
+                    seen.lock().push((path.clone(), a, b));
+                    let (wait, what) = say(&path, a, b);
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                    let mut line = format!("206 Partial Content\r\nContent-Range: bytes {a}-{b}/{}", last + 1);
+                    let (bytes, most, hang) = match what {
+                        Say::Drop => return Ok(()),
+                        Say::To(to) => {
+                            let reply = format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            sock.write_all(reply.as_bytes()).await?;
+                            return sock.shutdown().await;
+                        }
+                        Say::Status(status) => {
+                            let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            sock.write_all(reply.as_bytes()).await?;
+                            return sock.shutdown().await;
+                        }
+                        Say::Whole => {
+                            (a, b) = (0, last);
+                            line = "200 OK".to_string();
+                            (&data, u64::MAX, false)
+                        }
+                        Say::Bytes { other: false, most, hang } => (&data, most, hang),
+                        Say::Bytes { most, hang, .. } => (&other, most, hang),
+                    };
+                    let reply = format!(
+                        "HTTP/1.1 {line}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: {ETAG}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        b - a + 1
+                    );
+                    sock.write_all(reply.as_bytes()).await?;
+                    let stop = b.min(a.saturating_add(most - 1));
+                    for block in bytes[a as usize..=stop as usize].chunks(64 * 1024) {
+                        sock.write_all(block).await?;
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    if hang {
+                        tokio::time::sleep(Duration::from_secs(300)).await;
+                    }
+                    sock.shutdown().await
+                });
+            }
+        });
+        (port, asked)
+    }
+
+    /// Waits until so many bytes are written.
+    async fn wait_held(d: &Arc<Downloads>, least: u64) {
+        let t0 = Instant::now();
+        loop {
+            let snap = d.snapshots().first().cloned().unwrap_or(Value::Null);
+            if snap["downloaded"].as_u64() >= Some(least) {
+                return;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(20), "not {least} bytes yet: {snap}");
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    /// A gap is half filled with bytes of another file that has the same tag and size, and you pause. After that the link leads to
+    /// an address that answers everything with the first file. `front`: the gap is at the front of the file, and the address
+    /// comes with a new link. Else the two files are equal up to the gap, and the address is the one the first bytes came from.
+    async fn half_filled(tag: &str, front: bool) {
+        let dir = tmpdir(&format!("half-{tag}"));
+        let data = Arc::new(sample(BIG));
+        let third = plan_split(BIG as u64, 4)[2].start;
+        let same = if front { 0 } else { MIB };
+        let back = Arc::new(AtomicBool::new(false));
+        let (good, given) = (back.clone(), AtomicUsize::new(0));
+        let (port, _) = serve_script(data.clone(), same, move |path, a, b| {
+            let good = good.load(Ordering::SeqCst);
+            match path {
+                "/link" if good || (a == third && b > a) || (a == 0 && !front) => (0, Say::To("/k".into())),
+                "/link" => (0, fresh_address(&given)),
+                "/k" | "/k2" => (0, Say::Bytes { other: false, most: if good { u64::MAX } else { MIB }, hang: false }),
+                _ if compares(a, b) => (0, REFUSES),
+                _ => (300, Say::Bytes { other: true, most: same.saturating_sub(a) + MIB / 2, hang: true }),
+            }
+        })
+        .await;
+        let d = manager(&dir);
+        let id = d.add(&format!("http://127.0.0.1:{port}/link"), r#"{"segments":4,"name":"big.bin"}"#).unwrap().id;
+        wait_held(&d, same + MIB + MIB / 4).await;
+        d.pause(&id).unwrap();
+        super::super::tests::stop_saved(&d, &id);
+        back.store(true, Ordering::SeqCst);
+        if front {
+            d.refresh_url(&id, &format!("http://127.0.0.1:{port}/k2"), "").await.unwrap();
+        }
+        let _ = d.resume(&id);
+        let snap = wait_for(&d, "error").await;
+        assert_eq!(snap["error"]["code"].as_str(), Some("FILE_CHANGED"), "{tag}: {snap}");
+        let part = std::fs::read(part_path(&dir, "big.bin")).unwrap();
+        let saved = Sidecar::load(&sidecar_path(&dir, "big.bin")).expect("sidecar").segments;
+        assert!(held_of(&saved) >= same + MIB, "{tag}: proven bytes are gone: {saved:?}");
+        let whole = saved.iter().all(|s| part[s.start as usize..s.pos as usize] == data[s.start as usize..s.pos as usize]);
+        assert!(whole, "{tag}: bytes of two files were joined: {saved:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_new_link_does_not_vouch_for_a_front_nobody_compared() {
+        half_filled("front", true).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_first_address_does_not_close_a_gap_that_another_one_half_filled() {
+        half_filled("gap", false).await;
+    }
+
+    /// The last range has to wait a minute. Those before it don't, also when they have to come one at a time.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_range_that_has_to_wait_holds_up_only_those_behind_it() {
+        let dir = tmpdir("script-wait");
+        let data = Arc::new(sample(BIG));
+        let last = plan_split(BIG as u64, 4)[3].start;
+        let (given, told) = (AtomicUsize::new(0), AtomicBool::new(false));
+        let (port, asked) = serve_script(data.clone(), 0, move |path, a, b| match path {
+            "/link" => (0, fresh_address(&given)),
+            _ if compares(a, b) => (500, REFUSES),
+            _ if a >= last && !told.swap(true, Ordering::SeqCst) => (0, Say::Status("429 Too Many Requests\r\nRetry-After: 60")),
+            _ => (0, FILE),
+        })
+        .await;
+        let d = manager(&dir);
+        let id = d.add(&format!("http://127.0.0.1:{port}/link"), r#"{"segments":4,"name":"big.bin"}"#).unwrap().id;
+        wait_held(&d, last).await;
+        assert_eq!(asked.lock().iter().filter(|(path, a, _)| path != "/link" && *a >= last).count(), 1, "the wait was cut short");
+        d.pause(&id).unwrap();
+        super::super::tests::stop_saved(&d, &id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The last part began beside others, and its address sends the whole file until the parts before it are done. That is no reason
+    /// to end the split once the parts go one at a time.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_part_from_before_the_change_does_not_end_the_split() {
+        let dir = tmpdir("script-older");
+        let data = Arc::new(sample(BIG));
+        let plan = plan_split(BIG as u64, 4);
+        let (third, last) = (plan[2].start, plan[3].start);
+        let (given, kept, ready) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicBool::new(false));
+        let (port, _) = serve_script(data.clone(), 0, move |path, a, b| {
+            if a + OVERLAP_SLICE == third && !compares(a, b) {
+                ready.store(true, Ordering::SeqCst);
+            }
+            match path {
+                "/link" if a >= last => (0, Say::To("/keep".into())),
+                "/link" => (0, fresh_address(&given)),
+                "/keep" if kept.fetch_add(1, Ordering::SeqCst) == 0 => (0, Say::Bytes { other: false, most: MIB, hang: false }),
+                "/keep" if !ready.load(Ordering::SeqCst) => (0, Say::Whole),
+                "/keep" => (0, FILE),
+                _ if compares(a, b) => (0, REFUSES),
+                _ => (300, FILE),
+            }
+        })
+        .await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/link"), r#"{"segments":4,"name":"big.bin"}"#).unwrap();
+        wait_for(&d, "finished").await;
+        assert!(std::fs::read(dir.join("big.bin")).unwrap() == *data, "wrong bytes");
+        assert!(d.inner.lock().records.values().all(|r| !r.split_off), "the split ended");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The first three comparisons lose their connection. That says nothing about the addresses, so the parts stay side by side.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_short_loss_of_the_network_does_not_end_the_parallel_parts() {
+        let dir = tmpdir("script-lost");
+        let data = Arc::new(sample(BIG));
+        let (given, met) = (AtomicUsize::new(0), Mutex::new(Vec::<String>::new()));
+        let (port, asked) = serve_script(data.clone(), 0, move |path, a, b| {
+            if path == "/link" {
+                return (0, fresh_address(&given));
+            }
+            if !compares(a, b) {
+                return (0, FILE);
+            }
+            let mut met = met.lock();
+            let nth = met.iter().position(|p| p == path).unwrap_or(met.len());
+            if nth == met.len() {
+                met.push(path.to_string());
+            }
+            (0, if nth < 3 { Say::Drop } else { FILE })
+        })
+        .await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/link"), r#"{"segments":4,"name":"big.bin"}"#).unwrap();
+        wait_for(&d, "finished").await;
+        assert!(std::fs::read(dir.join("big.bin")).unwrap() == *data, "wrong bytes");
+        // Only a part that proves itself asks for the saved bytes before it as well.
+        let plan = plan_split(BIG as u64, 4);
+        let alone = asked.lock().iter().any(|&(_, a, b)| !compares(a, b) && plan.iter().any(|s| s.start == a + OVERLAP_SLICE));
+        assert!(!alone, "{:?}", asked.lock());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

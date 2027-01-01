@@ -391,6 +391,21 @@ fn proven_target(rec: &DlRecord) -> [u8; 32] {
     rec.validator_target.unwrap_or_else(|| target_key(rec.final_url.as_deref().unwrap_or(&rec.url)))
 }
 
+/// `DlRecord.validator_target` while the bytes from this offset up to the first gap were not compared with those behind the gap.
+/// One connection at a time fills it then (`Lane::Alone`, `Edges`), from addresses that are good for a request or two. No address has
+/// such a key, so a run that knows nothing of this compares as well before it adds anything.
+fn unproven(from: u64) -> [u8; 32] {
+    let mut key = [0; 32];
+    key[24..].copy_from_slice(&from.to_be_bytes());
+    key
+}
+
+/// Where the bytes begin that no address vouches for yet (`unproven`), if there are any.
+fn unproven_from(rec: &DlRecord) -> Option<u64> {
+    let (none, from) = rec.validator_target.as_ref()?.split_at(24);
+    none.iter().all(|b| *b == 0).then(|| from.iter().fold(0u64, |n, b| (n << 8) | u64::from(*b)))
+}
+
 /// The address a request for bytes goes to: the share link's file address when one was found, else the link itself.
 fn target_url(rec: &DlRecord, live: &Live) -> String {
     live.direct.as_ref().map(|d| d.url.clone()).unwrap_or_else(|| rec.url.clone())
@@ -1329,8 +1344,9 @@ impl NewLinkBind<'_> {
         // The same link, asked again or given back, can lead to another target, and nothing compared the bytes on disk with
         // that one yet. Another link was just checked against the saved file, so the target that answered for it is taken,
         // and the download goes on with no further request. An answer from any other target is still compared first.
+        // A tag or a few slices never prove bytes that no address vouches for, so those stay marked until their gap is closed.
         let same_link = self.opts.kept_link || rec.url == self.clean.as_str();
-        rec.validator_target = Some(if same_link { kept_target(rec, self.final_url, self.target) } else { self.target });
+        rec.validator_target = Some(if same_link || unproven_from(rec).is_some() { kept_target(rec, self.final_url, self.target) } else { self.target });
         rec.url = self.clean.to_string();
         rec.final_url = Some(self.final_url.to_string());
         rec.status = None;
