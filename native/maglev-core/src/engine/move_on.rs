@@ -100,9 +100,29 @@ impl Note {
         shut(&self.saved).is_some() || !self.saved.is_dir()
     }
 
-    /// The saved files as they were when they were read, as far as this can be told after a restart.
-    fn saved_looks_the_same(&self) -> bool {
-        self.files.iter().all(|f| Look::at(&self.saved.join(&f.rel)).is_ok_and(|now| f.look.same_after_start(&now)))
+    fn on_card(&self) -> bool {
+        #[cfg(test)]
+        if crate::folder_access::tests::card_root(&self.saved).is_some() {
+            return true;
+        }
+        crate::http_dl::rules::on_removable_card(&self.saved)
+    }
+
+    /// FAT drops subsecond precision and the odd second on remount. This only
+    /// admits a read-only piece check, never a write or cleanup by timestamp.
+    fn saved_candidate(&self) -> bool {
+        let card = self.on_card();
+        self.files.iter().all(|f| Look::at(&self.saved.join(&f.rel)).is_ok_and(|now| {
+            f.look.same_after_start(&now) || (card && f.look.size == now.size
+                && now.mtime == (f.look.mtime.0 & !1, 0))
+        }))
+    }
+
+    /// Part of the staging folder may already have been freed before the interruption.
+    fn staged_intact(&self) -> bool {
+        !self.files.is_empty() && self.files.iter().all(|f| {
+            Look::at(&self.staged.join(&f.rel)).is_ok_and(|now| self.staged_looks.get(&f.rel) == Some(&now))
+        })
     }
 
     /// Nothing about the saved files changed since they were read in this run.
@@ -147,8 +167,8 @@ fn note_ids(session_dir: &Path) -> Vec<String> {
 /// none runs before its saved copy was read again. Every other note ends here:
 /// - one that can't be read, whose torrent is gone, or whose torrent has another folder says nothing any more;
 /// - a row that still names the first folder never switched;
-/// - when a saved file changed or is gone, the row goes back to the first copy. Files of it that were freed already are
-///   then missing, and the person is asked. With nothing left of it the row stays, and the saved files are only read.
+/// - when a saved file changed or is gone, only an intact private first copy is eligible for rollback.
+///   Otherwise the row stays read-only and the person is asked.
 pub(super) fn recover(session_dir: &Path) -> HashSet<String> {
     let mut open = HashSet::new();
     let ids = note_ids(session_dir);
@@ -180,12 +200,17 @@ pub(super) fn recover(session_dir: &Path) -> HashSet<String> {
             continue;
         }
         // Files can look gone in a folder Android closed. The torrent waits, and this is looked at when it opens.
-        if note.unavailable() || note.saved_looks_the_same() {
+        if note.unavailable() || note.saved_candidate() {
+            // The restore may run after a remount. Do not let initialization
+            // create, resize or repair a card file before verification.
+            if note.on_card() {
+                changed |= row.insert("read_only_files".into(), true.into()) != Some(true.into());
+            }
             changed |= row.insert("is_paused".into(), true.into()) != Some(true.into());
             open.insert(id);
             continue;
         }
-        let staged = note.staged.to_str().filter(|_| !shared && note.staged_has_any());
+        let staged = note.staged.to_str().filter(|_| !shared && note.staged_intact());
         // Without its record of pieces the files are read whole before anything is taken for granted.
         if let Err(e) = std::fs::remove_file(session_dir.join(format!("{id}.bitv"))) {
             if e.kind() != io::ErrorKind::NotFound {
@@ -773,17 +798,33 @@ impl MaglevEngine {
         }
     }
 
-    /// Back to the first copy. What was freed of it is missing there, and Maglev may download that again, since the folder is
-    /// its own. With nothing left of it the torrent stays with the saved files and only reads them.
+    /// Never resume on a partial or shared staging set. Keep the changed saved files read-only instead.
     fn go_back(&self, id: &str, h: &Handle20, note: &Note) {
         self.saved_reads.lock().remove(id);
         if self.shutting_down.load(Ordering::SeqCst) || note.unavailable() {
             return;
         }
-        let staged = note.staged_has_any() && self.shared_staging(id, note, &SavedElsewhere::new()).is_empty();
+        let staged = note.staged_intact() && self.shared_staging(id, note, &SavedElsewhere::new()).is_empty();
         let (folder, only_read) = if staged { (&note.staged, false) } else { (&note.saved, true) };
         match self.handle.block_on(self.repoint(id, h, folder, None, only_read)) {
-            Ok(_) => self.settled(id),
+            Ok(_) => {
+                let changed = only_read && self.meta.lock().update(id, |m| {
+                    if !waits_for_storage(m) {
+                        return false;
+                    }
+                    m.health = Some(HEALTH_FILES_CHANGED.into());
+                    m.access_off = false;
+                    m.closed_files = None;
+                    if m.paused_by.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
+                        m.paused_by = None;
+                    }
+                    true
+                }) == Some(true);
+                if changed {
+                    self.save_meta();
+                }
+                self.settled(id);
+            }
             Err(e) => warn!("could not leave the saved copy of {id}: {e}"),
         }
     }
@@ -858,7 +899,7 @@ impl MaglevEngine {
         // A handle opened with keep_missing_files while the directory was away still
         // counts its pieces as missing. Only a read of the returned files can judge them.
         let reopen = state == RqState::Error || !(real_finished(&h, &stats) || nothing_selected(&h));
-        let plan = Self::plan_between(&h, &note.staged, &note.saved).filter(|_| note.saved_looks_the_same());
+        let plan = Self::plan_between(&h, &note.staged, &note.saved).filter(|_| note.saved_candidate());
         let Some(plan) = plan else {
             let _moving = self.mark_moving_on(id, &h)?;
             self.go_back(id, &h, &note);
@@ -876,15 +917,17 @@ impl MaglevEngine {
         if note.unavailable() {
             return Some(MoveOnResult::Later);
         }
+        let _claim = self.claim_both(&plan)?;
         if seen != Seen::Whole {
             self.go_back(id, &h, &note);
             return Some(MoveOnResult::Differs);
         }
-        let _claim = self.claim_both(&plan)?;
         let read = self.saved_reads.lock().get(id).cloned()?;
         let verified = Note { files: read.files, ..note };
-        if reopen {
-            let reopened = self.handle.block_on(self.repoint(id, &h, &verified.saved, Some(&verified), verified.unproven));
+        if reopen || (h.maglev_read_only() && !verified.unproven) {
+            let saved: Vec<_> = plan.real_files().map(|(rel, _)| plan.saved.join(rel)).collect();
+            let only_read = verified.unproven || !self.used_elsewhere(id, &saved, &SavedElsewhere::new()).is_empty();
+            let reopened = self.handle.block_on(self.repoint(id, &h, &verified.saved, Some(&verified), only_read));
             let Ok(current) = reopened else { return Some(MoveOnResult::Later) };
             return Some(self.finish_move_on(id, &current, &verified));
         }
@@ -901,7 +944,7 @@ impl MaglevEngine {
         if note.unavailable() {
             return Err(EngineError::new(ErrorCode::StorageUnavailable, "Reconnect the saved folder and try again."));
         }
-        if note.saved_looks_the_same()
+        if note.saved_candidate()
             || !self.session.deferred_folders().iter().any(|(key, folder, _)| key == id && *folder == note.saved)
         {
             return Ok(());
@@ -936,7 +979,7 @@ impl MaglevEngine {
         let stale = Self::parse_id(id).ok().and_then(|(_, hash)| self.find(hash))
             .is_some_and(|h| !real_finished(&h, &h.stats()) && !nothing_selected(&h));
         let back = self.saved_row_folder(id).as_deref() == Some(note.saved.as_path())
-            && (stale || note.unavailable() || !note.saved_looks_the_same());
+            && (stale || note.unavailable() || !note.saved_candidate());
         self.settle_move_ons();
         back
     }
@@ -1415,6 +1458,53 @@ mod tests {
     }
 
     #[test]
+    fn a_fat_timestamp_only_admits_a_full_piece_check() {
+        for (absent, corrupt) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut f = Fixture::new(&format!("move-on-fat-{absent}-{corrupt}"));
+            let card = crate::folder_access::tests::Card::new(&f.saved);
+            let path = f.saved.join("a.bin");
+            let stamp = |seconds, nanos| {
+                let time = std::time::UNIX_EPOCH + Duration::new(seconds, nanos);
+                std::fs::File::open(&path).unwrap().set_modified(time).unwrap();
+            };
+            stamp(1_790_000_001, 30_000_127);
+            f.switched();
+            f.engine.shutdown().unwrap();
+            std::fs::remove_file(f.staged.join("a.bin")).unwrap();
+            if corrupt {
+                std::fs::write(&path, vec![9; 16_384]).unwrap();
+            }
+            let note = Note::load(&f.engine.session_dir, &f.id).unwrap();
+            stamp(1_790_000_000, 1_000_000);
+            assert!(!note.saved_candidate(), "an arbitrary difference is not FAT rounding");
+            stamp(1_790_000_000, 0);
+            assert!(note.saved_candidate() && !note.saved_is_as_read());
+            if absent {
+                card.pull();
+            }
+            f.restart();
+            if absent {
+                assert!(f.noted());
+                card.put_back();
+                let _ = f.engine.set_health(&f.id, "");
+            }
+            f.until("verification after FAT rounding", || !f.noted());
+            if corrupt {
+                let h = f.handle();
+                assert!(waits_for_answer(&h, &h.stats()));
+                assert_eq!(h.output_folder(), f.saved);
+                assert_eq!(std::fs::read(&path).unwrap(), vec![9; 16_384]);
+                assert!(f.staged.join("b.bin").exists() && f.staged.join("c.bin").exists());
+            } else {
+                f.shares_from(&f.saved);
+                assert!(!f.staged.exists());
+                assert!(!f.handle().maglev_read_only());
+            }
+            f.end();
+        }
+    }
+
+    #[test]
     fn a_missing_card_keeps_the_saved_row_and_partially_freed_journal() {
         let f = Fixture::new("move-on-card-restart");
         f.switched();
@@ -1800,8 +1890,8 @@ mod tests {
             f.until("the note ends", || !f.noted());
             f.until("the torrent may run", || !f.engine.unsettled.lock().contains(&f.id));
             let h = f.handle();
-            assert_eq!(h.maglev_read_only(), freed == 3);
-            assert_eq!(h.output_folder(), if freed == 3 { &f.saved } else { &f.staged });
+            assert!(h.maglev_read_only() && waits_for_answer(&h, &h.stats()));
+            assert_eq!(h.output_folder(), f.saved, "partial staging cannot resume the torrent");
             assert!(!real_finished(&h, &h.stats()), "a file is missing or changed, and that is not hidden");
             for _ in 0..3 {
                 f.engine.run(OP_TIMEOUT, f.engine.tick_soon()).unwrap();
