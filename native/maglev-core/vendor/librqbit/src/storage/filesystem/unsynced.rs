@@ -9,7 +9,7 @@
 
 use std::{
     collections::HashMap,
-    fs::OpenOptions,
+    fs::{File, OpenOptions},
     io::ErrorKind,
     path::{Path, PathBuf},
 };
@@ -42,7 +42,16 @@ impl UnsyncedFiles {
 
     /// Blocks on the disk. Never call it with a torrent's state locked.
     pub fn sync(&self) -> Synced {
-        self.sync_with(|path| OpenOptions::new().write(true).open(path)?.sync_data())
+        self.sync_with(Self::sync_file)
+    }
+
+    fn sync_file(path: &Path) -> std::io::Result<()> {
+        // The full check may have read a file we can't write to. Linux syncs through a read-only handle as well.
+        let file = OpenOptions::new().write(true).open(path).or_else(|e| match e.kind() {
+            ErrorKind::PermissionDenied => File::open(path),
+            _ => Err(e),
+        })?;
+        file.sync_data()
     }
 
     fn sync_with(&self, sync_one: impl Fn(&Path) -> std::io::Result<()>) -> Synced {
@@ -110,6 +119,20 @@ mod tests {
         assert_eq!(files.files.lock().len(), 3);
         assert_eq!(files.sync_with(|_| Ok(())), Synced::Done);
         assert!(files.files.lock().is_empty());
+    }
+
+    /// A torrent over files that can only be read must still start after its full check.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_can_only_be_read_is_synced() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("read-only");
+        std::fs::write(&path, b"bytes").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let files = UnsyncedFiles::default();
+        files.note(1, || path);
+        assert_eq!(files.sync(), Synced::Done);
     }
 
     #[test]
