@@ -115,6 +115,8 @@ const TAIL_REFUSALS: u32 = 3;
 const OTHERS_MOVE: Duration = Duration::from_secs(1);
 /// How often in a row a part's connection is replaced with no new byte in between. After that the stall rule judges it.
 const MAX_REPLACED: u32 = 3;
+/// How long a part waits for the first saved bytes when its answer came from another target than the first part's.
+const TARGET_WAIT: Duration = Duration::from_secs(10);
 /// How often a part that got the whole file or an odd status is asked for again before the split is in question.
 const UNRANGED_RETRIES: u32 = 2;
 /// A part keeps at least what it fetches in this many seconds: the taker's connection opens and asks meanwhile.
@@ -545,6 +547,10 @@ pub(super) struct PartsShared {
     share: bool,
     /// The most bytes one request asks for, or None for the whole rest of a part. Applied to every lane.
     piece: Option<u64>,
+    /// The targets whose bytes this run may join. The first one of a file with nothing saved is free to choose.
+    targets: Mutex<Vec<[u8; 32]>>,
+    /// One comparison at a time, never while `targets` is locked.
+    comparing: tokio::sync::Mutex<()>,
     /// The parts of this run that began as a taken tail. Only locked while `segs` is, or alone.
     taken: Mutex<HashSet<usize>>,
 }
@@ -557,6 +563,8 @@ impl PartsShared {
             refresh_direct: false,
             share: false,
             piece: None,
+            targets: Mutex::new(Vec::new()),
+            comparing: tokio::sync::Mutex::new(()),
             taken: Mutex::new(HashSet::new()),
             resting: AtomicU32::new(0),
             retry_until: Mutex::new(None),
@@ -1151,6 +1159,9 @@ impl Downloads {
         parts.refresh_direct = may_refresh && has_direct;
         parts.share = has_direct;
         parts.piece = piece;
+        if held_of(&parts.snapshot()) > 0 {
+            parts.targets = Mutex::new(self.update(id, |r, _| proven_target(r)).into_iter().collect());
+        }
         let shared = Arc::new(parts);
         self.update(id, |r, live| {
             live.parts = Some(shared.clone());
@@ -2088,6 +2099,51 @@ impl Downloads {
         true
     }
 
+    /// May bytes from this target join the file? It gave the saved ETag and size, but a tag vouches for one address only, so
+    /// the bytes on disk are compared with a target that is new to this run.
+    async fn part_target(&self, id: &str, client: &Client, shared: &PartsShared, actual: &str) -> Recheck {
+        let Some(key) = self.update(id, |r, live| response_target(r, live, actual)) else {
+            return Recheck::Unreachable;
+        };
+        if shared.targets.lock().contains(&key) {
+            return Recheck::Same;
+        }
+        let _resting = Resting::new(&shared.resting);
+        let _turn = shared.comparing.lock().await;
+        let first = {
+            let mut known = shared.targets.lock();
+            if known.contains(&key) {
+                return Recheck::Same;
+            }
+            let first = known.is_empty();
+            if first {
+                known.push(key);
+            }
+            first
+        };
+        if !first {
+            // Another target was first and has not written yet: wait for its bytes, since nothing else can tell.
+            let since = Instant::now();
+            let ranges = loop {
+                let ranges = complete_ranges(&shared.snapshot());
+                if !ranges.is_empty() {
+                    break ranges;
+                }
+                if since.elapsed() >= TARGET_WAIT {
+                    return Recheck::Unreachable;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            };
+            let found = self.compare_target(id, client, &ranges, actual).await;
+            if !matches!(found, Recheck::Same) {
+                return found;
+            }
+            shared.targets.lock().push(key);
+        }
+        self.update(id, |r, _| r.validator_target = Some(key));
+        Recheck::Same
+    }
+
     /// The global limit is the session's limiter, shared with torrents and every other segment.
     async fn throttle_global(&self, shared: &PartsShared, len: usize) {
         let (Some(session), Some(bps)) = (self.session.as_ref(), self.global_down_bps()) else {
@@ -2211,10 +2267,22 @@ impl Downloads {
                 }
             }
             let mut reply = judge_part(status, &headers, pos, end, shared.total, &shared.validator);
-            if matches!(reply, PartReply::Body) && !shared.validator.is_empty()
-                && self.update(id, |r, live| response_matches(r, live, resp.url().as_str())) != Some(true)
-            {
-                return SegEnd::Fatal(Event::ValidatorChanged);
+            if matches!(reply, PartReply::Body) && !shared.validator.is_empty() {
+                let target = resp.url().as_str().to_owned();
+                match self.part_target(id, client, shared, &target).await {
+                    Recheck::Same => {}
+                    Recheck::Differs => return SegEnd::Fatal(Event::ValidatorChanged),
+                    _ if mobile => return SegEnd::MobileLost,
+                    _ if take.is_some() => return SegEnd::NotTaken(NotTaken::Odd),
+                    // The signed address ran out meanwhile, or nothing could be compared: the link gives a fresh one.
+                    _ => {
+                        drop(resp);
+                        if !self.part_retry(shared, &mut attempts, None).await {
+                            return SegEnd::Exhausted;
+                        }
+                        continue;
+                    }
+                }
             }
             if let Some(t) = take.take() {
                 match t.answered(shared, reply) {

@@ -5,6 +5,8 @@ use tokio::net::{TcpListener, TcpStream};
 const ID: &str = "dl_resume";
 const NAME: &str = "fixture.bin";
 const ETAG: &str = "\"fixture\"";
+/// A date the record knows to be older than the answer that named it (`DlRecord::date_strong`).
+const SETTLED_DATE: &str = "Wed, 01 Jan 2025 06:07:08 GMT";
 const PART: &[u8] = b"orig";
 const BODY: &[u8] = b"original";
 
@@ -57,6 +59,7 @@ impl Fixture {
                 held: PART.len() as u64,
                 validator: validator.map(str::to_owned),
                 resumable: true,
+                date_strong: validator == Some(SETTLED_DATE),
                 ..DlRecord::default()
             });
             downloads.start_task(inner.live.entry(ID.into()).or_default(), ID, false);
@@ -633,19 +636,63 @@ async fn a_date_only_media_link_can_request_one_whole_bounded_body() {
     assert!(!append && !chunked);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn equal_tag_on_a_different_redirect_target_cannot_extend_a_saved_prefix() {
+/// The link leads to another signed target with the same strong ETag and size. `saved`: what that target has where the part
+/// file holds bytes already.
+async fn resume_on_another_target(saved: &[u8]) -> Fixture {
     let fixture = Fixture::start(false).await;
     let (mut first, _) = fixture.request().await;
     first.write_all(b"HTTP/1.1 302 Found\r\nLocation: /videoplayback?other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
     let (mut next, request) = fixture.request().await;
     assert!(request.starts_with("get /videoplayback?other "));
     assert!(request.contains("range: bytes=4-\r\n"));
-    next.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-7/8\r\nETag: \"fixture\"\r\nContent-Length: 4\r\nConnection: close\r\n\r\nxxxx").await.unwrap();
+    next.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-7/8\r\nETag: \"fixture\"\r\nContent-Length: 4\r\nConnection: close\r\n\r\ninal").await.unwrap();
+    let (mut look, request) = fixture.request().await;
+    assert!(request.starts_with("get /videoplayback?other ") && request.contains("range: bytes=0-3\r\n"), "{request}");
+    look.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/8\r\nETag: \"fixture\"\r\nContent-Length: 4\r\nConnection: close\r\n\r\n").await.unwrap();
+    look.write_all(saved).await.unwrap();
     fixture.wait_for_stop().await;
+    fixture
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn equal_tag_on_another_target_with_other_bytes_cannot_extend_a_saved_prefix() {
+    let fixture = resume_on_another_target(b"xxxx").await;
     assert_eq!(fixture.downloads.state_of(ID), Some(State::Error(DlError::FileChanged)));
     fixture.assert_partial();
     assert!(!final_path(&fixture.dir, NAME).exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_signed_target_with_the_same_bytes_goes_on_from_the_saved_prefix() {
+    let fixture = resume_on_another_target(PART).await;
+    assert_eq!(fixture.finished_bytes().as_deref(), Some(BODY));
+}
+
+/// A server with only a date. The saved bytes are compared first, and the rest has to carry the very date and size.
+async fn resume_by_date(saved: &[u8], date: &str) -> Fixture {
+    let fixture = Fixture::with_validator(false, Some(SETTLED_DATE)).await;
+    let (mut look, request) = fixture.request().await;
+    assert!(request.contains("range: bytes=0-3\r\n"), "{request}");
+    look.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/8\r\nContent-Length: 4\r\nConnection: close\r\n\r\n").await.unwrap();
+    look.write_all(saved).await.unwrap();
+    if saved == PART {
+        let (mut next, request) = fixture.request().await;
+        assert!(request.contains("range: bytes=4-\r\n") && !request.contains("if-range"), "{request}");
+        next.write_all(format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-7/8\r\nLast-Modified: {date}\r\nContent-Length: 4\r\nConnection: close\r\n\r\ninal").as_bytes()).await.unwrap();
+    }
+    fixture.wait_for_stop().await;
+    fixture
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_settled_date_resumes_only_onto_equal_bytes_of_the_same_date() {
+    let same = resume_by_date(PART, SETTLED_DATE).await;
+    assert_eq!(same.finished_bytes().as_deref(), Some(BODY));
+    for (saved, date) in [(PART, "Thu, 02 Jan 2025 00:00:00 GMT"), (b"xxxx".as_slice(), SETTLED_DATE)] {
+        let other = resume_by_date(saved, date).await;
+        assert_eq!(other.downloads.state_of(ID), Some(State::Error(DlError::FileChanged)));
+        other.assert_partial();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

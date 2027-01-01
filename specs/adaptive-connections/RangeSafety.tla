@@ -5,11 +5,14 @@ VARIABLES phase, time, bound, mixed, early
 vars == <<phase, time, bound, mixed, early>>
 Init == /\ phase = "prefix" /\ time = 0 /\ bound = 0 /\ mixed = FALSE /\ early = FALSE
 
-\* A prefix survives a reconnect or resume. Both resources give the same tag.
+\* A prefix survives a reconnect or resume. Both resources give the same tag, or the
+\* same date. Signed redirects change the target of one file, so the saved bytes are
+\* compared with a new target, and only equal ones are joined.
 Body == /\ phase = "prefix"
-        /\ \E sameTarget \in BOOLEAN :
-              /\ mixed' = (~sameTarget /\ TrustTag)
-              /\ phase' = IF sameTarget \/ TrustTag THEN "done" ELSE "stop"
+        /\ \E sameTarget, sameBytes \in BOOLEAN :
+              /\ sameTarget => sameBytes
+              /\ mixed' = (~sameBytes /\ TrustTag)
+              /\ phase' = IF sameBytes \/ TrustTag THEN "done" ELSE "stop"
         /\ UNCHANGED <<time, bound, early>>
 
 \* The sibling names the longer delay. An old write cannot prove current service.

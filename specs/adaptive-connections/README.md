@@ -42,7 +42,7 @@ It checks the refill decision between ticks. It cannot establish a speedup.
 
 ## Redirect targets and interrupted waits
 
-An ETag is scoped to a resource. In RangeSafety, Body models accepting the rest of a saved prefix. The same tag on another target fails OneTarget when TrustTag is enabled. The driver checks the effective request URI, including the query, before any validated split or single response contributes bytes. The display URL alone cannot establish identity.
+An ETag is scoped to a resource. In RangeSafety, Body models accepting the rest of a saved prefix. The same tag on another target fails OneTarget when TrustTag is enabled. The driver checks the effective request URI, including the query, before any validated split or single response contributes bytes. A signed redirect changes that URI every few minutes, so another target is compared with up to six slices of the saved bytes, the last ones before the join among them, and joined only when they are equal. A Last-Modified date at least a minute older than the answer that named it goes the same way: compared first, then a plain Range whose answer repeats the date and the size. The model takes the comparison as exact. In the code a change between two slices that keeps the tag or date and the size is not seen.
 
 Wait and Reconnect model a longer refusal followed by a shorter one. The current request must have written bytes for the coordinator to count it as served. Cancel models a split falling back while a worker waits after an error. The coordinator joins all workers and keeps the latest applicable deadline before replacing the split. The Stale and Forget controls each violate Deadline.
 

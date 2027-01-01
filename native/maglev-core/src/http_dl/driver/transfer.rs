@@ -218,12 +218,15 @@ impl Downloads {
             .map(|rec| self.reserved_names(inner, Path::new(&rec.folder), Some(id)))
             .unwrap_or_default();
         if let Some(rec) = inner.records.get_mut(id) {
+            let kept = (rec.held > 0).then(|| proven_target(rec));
             rec.size = reply.info.size;
             rec.validator = reply.info.validator.clone();
+            // A date that is old by now says nothing about bytes that were saved while it was new.
+            rec.date_strong = reply.date_strong && (rec.held == 0 || rec.date_strong);
             rec.resumable = reply.info.resumable;
             rec.parts_ok = reply.ranges_ok;
             rec.final_url = Some(reply.final_url.clone());
-            rec.validator_target = Some(reply.target);
+            rec.validator_target = Some(kept.unwrap_or(reply.target));
             if let Some(name) = kept {
                 rec.name = name;
             // Reserve exactly the name inspected above. A resumed transfer keeps its existing part.
@@ -465,6 +468,8 @@ impl Downloads {
         let mut clock = StallClock::new(Instant::now());
         // The next chunk of a chunked transfer follows its own previous one in the same breath: no new look at the file.
         let mut skip_recheck = false;
+        // A signed address was refused when its bytes were compared, and the link was asked for a fresh one.
+        let mut target_again = false;
         let mut peak = held;
         loop {
             if self.state_of(&id) != Some(State::Downloading) {
@@ -479,7 +484,9 @@ impl Downloads {
             }
             // A record with no validator is continued on trust of equal bytes, so every resume asks the link first.
             let bare = self.update(&id, |r, _| r.resumable && r.validator.is_none() && r.size.is_some()).unwrap_or(false);
-            if bare && held > 0 && !skip_recheck {
+            // So is one with only a date: servers compare a date in `If-Range` loosely, so its bytes are compared instead.
+            let dated = self.update(&id, |r, _| dated_resume(r)).unwrap_or(false);
+            if (bare || dated) && held > 0 && !skip_recheck {
                 match self.recheck_bare(&id, &client, &[(0, held)]).await {
                     // A resume's look never reports a refusal (`recheck_bare`): the request that follows judges it.
                     Recheck::Same | Recheck::Refused(_) => {}
@@ -604,16 +611,51 @@ impl Downloads {
                     return;
                 }
             }
-            let changed_target = matches!(status, 200 | 206)
-                && validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
-                && self.update(&id, |r, live| response_matches(r, live, resp.url().as_str())) != Some(true);
-            let reply = if bare_changed || changed_target {
+            let dated_range = dated && judged_ranged && held > 0;
+            let reply = if bare_changed {
                 Reply::Event(Event::ValidatorChanged)
             } else if sent_whole {
                 Reply::Event(Event::Got200OnResume)
+            } else if dated_range && status == 206
+                && validator.as_deref().is_some_and(|v| crate::http_dl::rules::dated_range_holds(&headers, total, v))
+            {
+                // The date and the size are the saved ones, and the bytes before this range were just compared.
+                judge_get(status, &headers, held, total, None, true)
+            } else if dated_range && matches!(status, 206 | 416) && Some(held) != total {
+                Reply::Event(Event::ValidatorChanged)
             } else {
                 judge_get(status, &headers, held, total, validator.as_deref(), judged_ranged)
             };
+            // The same strong ETag and size from another target than the saved bytes came from.
+            let target = resp.url().as_str().to_owned();
+            if validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
+                && matches!(reply, Reply::Body { .. } | Reply::Event(Event::Got200OnResume))
+                && self.update(&id, |r, live| response_matches(r, live, &target)) != Some(true)
+            {
+                if held > 0 {
+                    match self.compare_target(&id, &client, &[(0, held)], &target).await {
+                        Recheck::Same => target_again = false,
+                        Recheck::Differs => {
+                            self.dispatch(&id, Event::ValidatorChanged);
+                            return;
+                        }
+                        Recheck::Refused(_) | Recheck::Page if !target_again => {
+                            target_again = true;
+                            if share {
+                                self.update(&id, |_, l| l.direct = None);
+                            }
+                            continue;
+                        }
+                        Recheck::Refused(_) | Recheck::Page | Recheck::Unreachable => {
+                            if !self.transient(&id, None).await {
+                                return;
+                            }
+                            continue;
+                        }
+                    }
+                }
+                self.update(&id, |r, live| r.validator_target = Some(response_target(r, live, &target)));
+            }
             // Both open-ended and bounded ranges can be answered with the whole file.
             // Until the first chunk passes admission the only safe retry point is the old one.
             let restart = matches!(status, 200 | 206) && held > 0
@@ -1153,6 +1195,11 @@ impl Downloads {
             let mut b = hdrs.apply(client.get(url.as_str()).header(ACCEPT_ENCODING, "identity"), url.as_str());
             if let Some((u, p)) = bytes_auth(live) {
                 b = b.basic_auth(u, Some(p));
+            }
+            // `Downloads::recheck_bare` just compared the bytes on disk, and the answer has to repeat the date and the size.
+            if held > 0 && dated_resume(rec) {
+                let b = b.header(RANGE, format!("bytes={held}-"));
+                return (b, hdrs.picker(url.as_str()), true, rec.size, rec.validator.clone(), false);
             }
             // A Last-Modified second can cover two different representations. Keep the old
             // prefix until a whole response passes restart admission, never append to it.

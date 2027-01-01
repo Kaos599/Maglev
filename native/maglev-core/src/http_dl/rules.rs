@@ -16,6 +16,8 @@ pub struct Headers {
     pub accept_ranges: Option<String>,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
+    /// When the server sent the answer.
+    pub date: Option<String>,
     pub content_disposition: Option<String>,
     pub retry_after: Option<String>,
     /// The answer is clearly a check that a person is there. It only picks the words and the button.
@@ -60,11 +62,24 @@ pub(super) fn strong_etag(value: &str) -> bool {
         .is_some_and(|s| s.bytes().all(|b| b == b'!' || (b'#'..=b'~').contains(&b)))
 }
 
+/// A file can change twice within the second its date names. The date stands for one version only when the answer was sent
+/// well after that second (RFC 9110, 8.8.2.2).
+pub(super) fn date_is_strong(h: &Headers) -> bool {
+    let at = |v: &Option<String>| v.as_deref().and_then(|v| httpdate::parse_http_date(v.trim()).ok());
+    matches!((at(&h.date), at(&h.last_modified)), (Some(sent), Some(changed))
+        if sent.duration_since(changed).is_ok_and(|age| age >= Duration::from_secs(60)))
+}
+
+/// Does this 206 carry the size and the very date the record holds? Its start is checked by `judge_response`.
+pub(super) fn dated_range_holds(h: &Headers, total: Option<u64>, stored: &str) -> bool {
+    bare_resume_holds(h, total) && h.last_modified.as_deref().map(str::trim) == Some(stored)
+}
+
 pub(super) fn range_matches(h: &Headers, stored: &str) -> bool {
     strong_etag(stored) && h.etag.as_deref().map(str::trim) == Some(stored)
 }
 
-/// Keep dates for comparing full responses and refreshed links, never for joining ranges.
+/// A date joins ranges only under `date_is_strong`, and only after the bytes on disk were compared with the link.
 pub fn pick_validator(etag: Option<&str>, last_modified: Option<&str>) -> Option<String> {
     if let Some(e) = etag.map(str::trim) {
         if !e.is_empty() && !e.starts_with("W/") && !e.starts_with("w/") {
@@ -1287,6 +1302,19 @@ mod tests {
     }
 
     // ---- validators and parsing ----
+
+    #[test]
+    fn a_date_names_one_version_only_a_minute_after_it() {
+        let sent = |date: Option<&str>| Headers {
+            last_modified: Some("Mon, 01 Jan 2024 00:00:00 GMT".into()),
+            date: date.map(Into::into),
+            ..h()
+        };
+        assert!(date_is_strong(&sent(Some("Mon, 01 Jan 2024 00:01:00 GMT"))));
+        for date in [None, Some("Mon, 01 Jan 2024 00:00:59 GMT"), Some("Sun, 31 Dec 2023 00:00:00 GMT"), Some("soon")] {
+            assert!(!date_is_strong(&sent(date)), "{date:?}");
+        }
+    }
 
     #[test]
     fn strong_etag_is_preferred_and_weak_is_not_used() {
