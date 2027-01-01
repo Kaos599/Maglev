@@ -445,12 +445,8 @@
     "options": {
       "system": {
         "label": "手机语言"
-      },
-      "en": {
-        "label": "英语"
       }
-    },
-    "caption": "目前仅提供英语。"
+    }
   },
   "audio": {
     "qualityLabel": "音质",
@@ -1836,7 +1832,6 @@
         "quarter": "季度"
       },
       "about": "这是什么？",
-      "cityHelp": "每栋楼代表一段时间（单位：{{unit}}）。楼越高，下载量越大。列车指示当前的{{unit}}：沿轨道拖动即可切换。",
       "cityLabel": "{{title}}的像素城市。每栋楼代表一个时间段，按{{unit}}统计。",
       "dragTrain": "拖动列车，按{{unit}}查看下载量",
       "busiestUnit": "最繁忙的{{unit}}",
@@ -3180,7 +3175,6 @@
     "outsideSize": "超出大小范围",
     "playing": "正在播放",
     "sizeUnknown": "大小未知",
-    "about": "约",
     "types": {
       "all": "全部",
       "video": "视频",
@@ -3284,8 +3278,6 @@
       "waiting": "{{waiting}} 个已暂停或等待",
       "finished": "已完成 {{finished}} 个"
     },
-    "buttonMovedVertical": "“已找到”按钮已移动（{{dir}}）",
-    "buttonMoved": "“已找到”按钮已移动（{{side}}）",
     "count": "此网页找到 {{n}} 个",
     "countFull": "已找到 {{n}} 个 · 列表已满（上限 {{most}}）",
     "countWithSmall": "此网页找到 {{n}} 个 · 显示 {{small}} 个小文件",
@@ -3947,8 +3939,7 @@
       "removeFailed": "无法移除 {{name}}。请重试。",
       "removeFailedMany": "无法移除 {{count}} 个传输。请重试。",
       "pauseFailed": "无法暂停 {{label}}。请重试。",
-      "resumeFailed": "无法继续 {{label}}。请重试。",
-      "downloadActionFailed": "“{{verb}}”操作失败。请重试。"
+      "resumeFailed": "无法继续 {{label}}。请重试。"
     },
     "bulk": {
       "removed": "已移除 {{count}} 项。",
@@ -3956,9 +3947,7 @@
       "unconfirmedRemoval": {
         "singular": "无法确认是否移除。请检查传输后再重试。",
         "multiple": "无法确认是否移除了 {{count}} 项。请检查传输后再重试。"
-      },
-      "someFailed": "“{{verb}}”完成 {{done}} 项。{{failed}} 项未能完成。",
-      "allFailed": "“{{verb}}”操作失败：{{failed}} 项。"
+      }
     },
     "search": {
       "following": "正在关注 {{title}}。",
@@ -4122,8 +4111,6 @@
     "undoImport": {
       "added_other": "将移除导入的 {{count}} 个密码。没有文件就无法恢复导入的密码。",
       "replaced_other": "将 {{count}} 个被替换的密码恢复为旧密码。没有文件就无法恢复导入的密码。",
-      "addedAndReplaced_other": "将移除导入的 {{count}} 个密码，并{{replaced}}。没有文件就无法恢复导入的密码。",
-      "replacementReturns_other": "将 {{count}} 个被替换的密码恢复为旧密码",
       "doneKept_other": "已撤销导入。之后更改的 {{count}} 个密码仍保留。"
     },
     "entry": {
@@ -6670,7 +6657,6 @@
       "dataSaved": "数据未加载",
       "timeSaved": "节省的等待时间",
       "estimate": "估算",
-      "about": "约",
       "howTitle": "估算方式",
       "how": "每个被拦截的请求按约 24 KB 和 0.3 秒计算，这是广告和跟踪器请求的平均值。不计入隐藏的 Cookie 提示。各网站的实际数据差异很大，因此数值经过取整，并始终标为“约”。"
     },
@@ -6883,9 +6869,7 @@
           "afterDark": "大多在深夜。"
         }
       }
-    },
-    "prev": "上一个{{k}}",
-    "next": "下一个{{k}}"
+    }
   },
   "storage": {
     "pausedTitle": "已暂停：手机存储空间快满了",

@@ -455,12 +455,8 @@
     "options": {
       "system": {
         "label": "Idioma del teléfono"
-      },
-      "en": {
-        "label": "Inglés"
       }
-    },
-    "caption": "Por ahora, el inglés es el único idioma disponible."
+    }
   },
   "audio": {
     "qualityLabel": "Calidad de audio",
@@ -1918,7 +1914,6 @@
         "quarter": "trimestre"
       },
       "about": "¿Qué es esto?",
-      "cityHelp": "Cada edificio representa el volumen de descargas por {{unit}}. Cuanto más alto, más se descargó. Arrastra el tren por las vías para consultar cada {{unit}}.",
       "cityLabel": "Ciudad pixelada de {{title}}. Un edificio por {{unit}}.",
       "dragTrain": "Arrastra el tren para consultar cada {{unit}}",
       "busiestUnit": "Máxima actividad ({{unit}})",
@@ -3328,7 +3323,6 @@
     "outsideSize": "Fuera del tamaño elegido",
     "playing": "Reproduciendo",
     "sizeUnknown": "Tamaño desconocido",
-    "about": "aprox.",
     "types": {
       "all": "Todos",
       "video": "Vídeo",
@@ -3434,8 +3428,6 @@
       "waiting": "{{waiting}} en pausa o en espera",
       "finished": "Terminados: {{finished}}"
     },
-    "buttonMovedVertical": "El botón Encontrados se movió ({{dir}})",
-    "buttonMoved": "El botón Encontrados cambió de lado ({{side}})",
     "count": "Encontrados en esta página: {{n}}",
     "countFull": "Encontrados: {{n}} · la lista está llena con {{most}}",
     "countWithSmall": "Encontrados en esta página: {{n}} · pequeños mostrados: {{small}}",
@@ -4167,8 +4159,7 @@
       "removeFailed": "No se pudo quitar {{name}}. Inténtalo de nuevo.",
       "removeFailedMany": "No se pudieron quitar {{count}} transferencias. Inténtalo de nuevo.",
       "pauseFailed": "No se pudo pausar {{label}}. Inténtalo de nuevo.",
-      "resumeFailed": "No se pudo reanudar {{label}}. Inténtalo de nuevo.",
-      "downloadActionFailed": "No se pudo completar la acción ({{verb}}). Inténtalo de nuevo."
+      "resumeFailed": "No se pudo reanudar {{label}}. Inténtalo de nuevo."
     },
     "bulk": {
       "removed": "Quitadas: {{count}}.",
@@ -4176,9 +4167,7 @@
       "unconfirmedRemoval": {
         "singular": "No se pudo confirmar que se quitara. Comprueba Transferencias antes de volver a intentarlo.",
         "multiple": "No se pudo confirmar que se quitaran {{count}} elementos. Comprueba Transferencias antes de volver a intentarlo."
-      },
-      "someFailed": "{{verb}}: {{done}}. Sin completar: {{failed}}.",
-      "allFailed": "Sin completar ({{verb}}): {{failed}}."
+      }
     },
     "search": {
       "following": "Sigues a {{title}}.",
@@ -4362,12 +4351,6 @@
       "replaced_one": "{{count}} contraseña reemplazada volverá a ser la anterior. No podrás recuperar las contraseñas importadas sin el archivo.",
       "replaced_many": "{{count}} contraseñas reemplazadas volverán a ser las anteriores. No podrás recuperar las contraseñas importadas sin el archivo.",
       "replaced_other": "{{count}} contraseñas reemplazadas volverán a ser las anteriores. No podrás recuperar las contraseñas importadas sin el archivo.",
-      "addedAndReplaced_one": "Se quitará {{count}} contraseña importada y {{replaced}}. No podrás recuperar las contraseñas importadas sin el archivo.",
-      "addedAndReplaced_many": "Se quitarán {{count}} contraseñas importadas y {{replaced}}. No podrás recuperar las contraseñas importadas sin el archivo.",
-      "addedAndReplaced_other": "Se quitarán {{count}} contraseñas importadas y {{replaced}}. No podrás recuperar las contraseñas importadas sin el archivo.",
-      "replacementReturns_one": "{{count}} contraseña reemplazada volverá a ser la anterior",
-      "replacementReturns_many": "{{count}} contraseñas reemplazadas volverán a ser las anteriores",
-      "replacementReturns_other": "{{count}} contraseñas reemplazadas volverán a ser las anteriores",
       "doneKept_one": "Se deshizo la importación. Se conservó {{count}} contraseña que cambió después.",
       "doneKept_many": "Se deshizo la importación. Se conservaron {{count}} contraseñas que cambiaron después.",
       "doneKept_other": "Se deshizo la importación. Se conservaron {{count}} contraseñas que cambiaron después."
@@ -7024,7 +7007,6 @@
       "dataSaved": "Datos no cargados",
       "timeSaved": "Tiempo de espera ahorrado",
       "estimate": "Estimación",
-      "about": "aprox.",
       "howTitle": "Cómo se calculan las estimaciones",
       "how": "Cada solicitud bloqueada equivale a unos 24 KB y 0,3 segundos, el promedio de las solicitudes de anuncios y rastreadores. No se cuentan los avisos de cookies ocultos. Las cifras reales varían mucho según el sitio, por eso se redondean y siempre se indican como «aprox.»."
     },
@@ -7259,9 +7241,7 @@
           "afterDark": "Sobre todo de noche."
         }
       }
-    },
-    "prev": "Anterior: {{k}}",
-    "next": "Siguiente: {{k}}"
+    }
   },
   "storage": {
     "pausedTitle": "En pausa: queda poco espacio en el teléfono",

@@ -134,6 +134,21 @@ async function main() {
   } finally {
     await both.unmount();
   }
+  // A fresh start in each language shows that language's text, from its own bundled file.
+  for (const tag of ['es', 'ko', 'zh-Hans', 'zh-Hant', 'ja']) {
+    data.set('maglev_settings', JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, settings: { appearance: { appLanguage: tag } } }));
+    const started = open();
+    await started.mount(language(started));
+    try {
+      assert.equal(started.use('utils/i18n/locale').uiLocale(), tag);
+      const label = require('../locales/' + tag + '.json').appLanguage.label;
+      assert.notEqual(label, 'Language');
+      assert.equal(started.find('Screen').title, label);
+      assert.ok(choice(started, 'English'), 'a language keeps its own name');
+    } finally {
+      await started.unmount();
+    }
+  }
   data.set('maglev_settings', kept);
 
   const restarted = open();

@@ -2711,7 +2711,6 @@
     "outsideSize": "サイズの範囲外",
     "playing": "再生中",
     "sizeUnknown": "サイズ不明",
-    "about": "約",
     "types": {
       "all": "すべて",
       "video": "動画",
@@ -3846,8 +3845,7 @@
       "removeFailed": "「{{name}}」を一覧から外せませんでした。もう一度お試しください。",
       "removeFailedMany": "{{count}}件の転送を一覧から外せませんでした。もう一度お試しください。",
       "pauseFailed": "「{{label}}」を一時停止できませんでした。もう一度お試しください。",
-      "resumeFailed": "「{{label}}」を再開できませんでした。もう一度お試しください。",
-      "downloadActionFailed": "{{verb}}できませんでした。もう一度お試しください。"
+      "resumeFailed": "「{{label}}」を再開できませんでした。もう一度お試しください。"
     },
     "bulk": {
       "removed": "{{count}}件を一覧から外しました。",
@@ -3855,9 +3853,7 @@
       "unconfirmedRemoval": {
         "singular": "一覧から外したことを確認できませんでした。もう一度試す前に、転送を確認してください。",
         "multiple": "{{count}}件を一覧から外したことを確認できませんでした。もう一度試す前に、転送を確認してください。"
-      },
-      "someFailed": "{{verb}}：{{done}}件。{{failed}}件は完了できませんでした。",
-      "allFailed": "{{failed}}件を{{verb}}できませんでした。"
+      }
     },
     "search": {
       "following": "「{{title}}」のフォローを開始しました。",
@@ -4419,7 +4415,6 @@
         "quarter": "四半期"
       },
       "about": "これは何ですか？",
-      "cityHelp": "建物は{{unit}}ごとに1つです。高いほどダウンロードが多いことを表します。列車は表示中の{{unit}}を示します。レールに沿ってドラッグできます。",
       "cityLabel": "{{title}}のピクセルの街。建物は{{unit}}ごとに1つです。",
       "dragTrain": "列車をドラッグして、各{{unit}}を確認",
       "busiestUnit": "最も忙しい{{unit}}",
@@ -4470,8 +4465,6 @@
     "undoImport": {
       "added_other": "インポートした{{count}}件のパスワードは削除されます。ファイルがなければ、インポートしたパスワードは元に戻せません。",
       "replaced_other": "置き換えた{{count}}件のパスワードは、元のパスワードに戻ります。ファイルがなければ、インポートしたものは元に戻せません。",
-      "addedAndReplaced_other": "インポートした{{count}}件のパスワードは削除され、{{replaced}}。ファイルがなければ、インポートしたパスワードは元に戻せません。",
-      "replacementReturns_other": "置き換えた{{count}}件は、元のパスワードに戻ります",
       "doneKept_other": "インポートを元に戻しました。その後に変更された{{count}}件のパスワードは残しました。"
     },
     "entry": {
@@ -5013,9 +5006,7 @@
           "afterDark": "ほとんどは夜に行われました。"
         }
       }
-    },
-    "prev": "前の{{k}}",
-    "next": "次の{{k}}"
+    }
   },
   "debridSettings": {
     "rowTitle": "Debridサービス",
@@ -5277,12 +5268,8 @@
     "options": {
       "system": {
         "label": "スマホの言語"
-      },
-      "en": {
-        "label": "English"
       }
-    },
-    "caption": "現在は英語のみ利用できます。"
+    }
   },
   "playlistSongs": {
     "title": "曲を選ぶ",
@@ -5870,7 +5857,6 @@
       "dataSaved": "読み込まなかったデータ",
       "timeSaved": "待たなかった時間",
       "estimate": "推定",
-      "about": "約",
       "howTitle": "推定のしくみ",
       "how": "ブロックしたリクエスト1件は、約24 KB・0.3秒として数えます（広告とトラッカーの平均です）。隠したCookieバナーは数えません。実際の値はサイトごとに大きく異なるため、丸めて常に「約」と表示します。"
     },
@@ -6111,8 +6097,6 @@
       "waiting": "{{waiting}}件が一時停止中または待機中",
       "finished": "{{finished}}件完了"
     },
-    "buttonMovedVertical": "「見つかった」ボタンを移動しました：{{dir}}",
-    "buttonMoved": "「見つかった」ボタンを移動しました：{{side}}",
     "count": "このページで{{n}}件見つかりました",
     "countFull": "{{n}}件見つかりました · 一覧は{{most}}件でいっぱいです",
     "countWithSmall": "このページで{{n}}件見つかりました · 小さいもの{{small}}件を表示中",

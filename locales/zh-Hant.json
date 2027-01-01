@@ -445,12 +445,8 @@
     "options": {
       "system": {
         "label": "手機語言"
-      },
-      "en": {
-        "label": "English"
       }
-    },
-    "caption": "目前只有英文可用。"
+    }
   },
   "audio": {
     "qualityLabel": "音訊品質",
@@ -1836,7 +1832,6 @@
         "quarter": "季"
       },
       "about": "這是什麼？",
-      "cityHelp": "每棟建築代表一{{unit}}。越高代表下載量越多。小火車指向目前查看的那一{{unit}}：沿著軌道拖曳即可切換。",
       "cityLabel": "{{title}}的像素城市。每棟建築代表一{{unit}}。",
       "dragTrain": "拖曳小火車，逐一查看每一{{unit}}",
       "busiestUnit": "下載最多的那一{{unit}}",
@@ -3180,7 +3175,6 @@
     "outsideSize": "超出大小範圍",
     "playing": "播放中",
     "sizeUnknown": "大小不明",
-    "about": "約",
     "types": {
       "all": "全部",
       "video": "影片",
@@ -3284,8 +3278,6 @@
       "waiting": "{{waiting}} 個已暫停或等待中",
       "finished": "{{finished}} 個已完成"
     },
-    "buttonMovedVertical": "「找到」按鈕已移動（{{dir}}）",
-    "buttonMoved": "「找到」按鈕已移至另一側（{{side}}）",
     "count": "此網頁找到 {{n}} 個",
     "countFull": "此網頁找到 {{n}} 個 · 清單已滿，最多 {{most}} 個",
     "countWithSmall": "此網頁找到 {{n}} 個 · 顯示 {{small}} 個小型檔案",
@@ -3947,8 +3939,7 @@
       "removeFailed": "無法移除 {{name}}。請重試。",
       "removeFailedMany": "無法移除 {{count}} 個傳輸項目。請重試。",
       "pauseFailed": "無法暫停 {{label}}。請重試。",
-      "resumeFailed": "無法繼續 {{label}}。請重試。",
-      "downloadActionFailed": "操作失敗（{{verb}}）。請重試。"
+      "resumeFailed": "無法繼續 {{label}}。請重試。"
     },
     "bulk": {
       "removed": "已移除 {{count}} 個。",
@@ -3956,9 +3947,7 @@
       "unconfirmedRemoval": {
         "singular": "無法確認移除。請先檢查「傳輸」再重試。",
         "multiple": "無法確認移除 {{count}} 個項目。請先檢查「傳輸」再重試。"
-      },
-      "someFailed": "{{verb}}：{{done}} 個完成，{{failed}} 個無法完成。",
-      "allFailed": "{{failed}} 個項目操作失敗（{{verb}}）。"
+      }
     },
     "search": {
       "following": "正在追蹤 {{title}}。",
@@ -4122,8 +4111,6 @@
     "undoImport": {
       "added_other": "已匯入的 {{count}} 組密碼將被移除。沒有檔案就無法還原匯入的密碼。",
       "replaced_other": "{{count}} 組被取代的密碼將還原為舊密碼。沒有檔案就無法還原匯入的密碼。",
-      "addedAndReplaced_other": "已匯入的 {{count}} 組密碼將被移除，且{{replaced}}。沒有檔案就無法還原匯入的密碼。",
-      "replacementReturns_other": "{{count}} 組被取代的密碼將還原為舊密碼",
       "doneKept_other": "已復原匯入。之後變更的 {{count}} 組密碼仍保留。"
     },
     "entry": {
@@ -6670,7 +6657,6 @@
       "dataSaved": "未載入的資料",
       "timeSaved": "節省的等待時間",
       "estimate": "估算",
-      "about": "約",
       "howTitle": "估算方式",
       "how": "每個遭封鎖的要求約計 24 KB 和 0.3 秒，這是廣告與追蹤器要求的平均值。隱藏的 Cookie 提示不計入。每個網站的實際數字差異很大，因此數值經過四捨五入，並一律標示「約」。"
     },
@@ -6883,9 +6869,7 @@
           "afterDark": "大多在夜深時。"
         }
       }
-    },
-    "prev": "上一段期間（{{k}}）",
-    "next": "下一段期間（{{k}}）"
+    }
   },
   "storage": {
     "pausedTitle": "已暫停：手機儲存空間即將用完",

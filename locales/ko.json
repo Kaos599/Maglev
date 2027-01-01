@@ -445,12 +445,8 @@
     "options": {
       "system": {
         "label": "휴대전화 언어"
-      },
-      "en": {
-        "label": "영어"
       }
-    },
-    "caption": "현재 사용할 수 있는 언어는 영어뿐입니다."
+    }
   },
   "audio": {
     "qualityLabel": "오디오 품질",
@@ -1836,7 +1832,6 @@
         "quarter": "분기"
       },
       "about": "이 항목은 무엇인가요?",
-      "cityHelp": "건물 하나가 1{{unit}}입니다. 높을수록 다운로드량이 많습니다. 열차가 보여 주는 {{unit}}: 선로를 따라 끌어 옮기세요.",
       "cityLabel": "{{title}}의 픽셀 도시. 건물 하나가 1{{unit}}입니다.",
       "dragTrain": "열차를 끌어 {{unit}}별로 확인하세요",
       "busiestUnit": "최고 {{unit}}",
@@ -3180,7 +3175,6 @@
     "outsideSize": "크기 범위 밖",
     "playing": "재생 중",
     "sizeUnknown": "크기 알 수 없음",
-    "about": "약",
     "types": {
       "all": "전체",
       "video": "동영상",
@@ -3284,8 +3278,6 @@
       "waiting": "일시정지 또는 대기 중 {{waiting}}",
       "finished": "완료 {{finished}}"
     },
-    "buttonMovedVertical": "찾음 버튼을 옮겼습니다: {{dir}}",
-    "buttonMoved": "찾음 버튼을 옮겼습니다: {{side}}",
     "count": "이 페이지에서 {{n}}개 찾음",
     "countFull": "이 페이지에서 {{n}}개 찾음 · 목록 최대 {{most}}개",
     "countWithSmall": "이 페이지에서 {{n}}개 찾음 · 작은 파일 {{small}}개 표시",
@@ -3947,8 +3939,7 @@
       "removeFailed": "{{name}}을(를) 제거하지 못했습니다. 다시 시도하세요.",
       "removeFailedMany": "전송 {{count}}개를 제거하지 못했습니다. 다시 시도하세요.",
       "pauseFailed": "{{label}}을(를) 일시정지하지 못했습니다. 다시 시도하세요.",
-      "resumeFailed": "{{label}}을(를) 다시 시작하지 못했습니다. 다시 시도하세요.",
-      "downloadActionFailed": "작업({{verb}})을 완료하지 못했습니다. 다시 시도하세요."
+      "resumeFailed": "{{label}}을(를) 다시 시작하지 못했습니다. 다시 시도하세요."
     },
     "bulk": {
       "removed": "{{count}}개 제거됨.",
@@ -3956,9 +3947,7 @@
       "unconfirmedRemoval": {
         "singular": "제거를 확인하지 못했습니다. 다시 시도하기 전에 전송을 확인하세요.",
         "multiple": "{{count}}개 제거를 확인하지 못했습니다. 다시 시도하기 전에 전송을 확인하세요."
-      },
-      "someFailed": "{{done}}개 처리됨({{verb}}). {{failed}}개는 완료하지 못했습니다.",
-      "allFailed": "{{failed}}개 작업({{verb}})을 완료하지 못했습니다."
+      }
     },
     "search": {
       "following": "{{title}} 팔로우 중.",
@@ -4122,8 +4111,6 @@
     "undoImport": {
       "added_other": "가져온 비밀번호 {{count}}개가 삭제됩니다. 파일이 없으면 복구할 수 없습니다.",
       "replaced_other": "교체된 비밀번호 {{count}}개가 이전 값으로 돌아갑니다. 파일이 없으면 가져온 항목을 복구할 수 없습니다.",
-      "addedAndReplaced_other": "가져온 비밀번호 {{count}}개가 삭제되고, {{replaced}}. 파일이 없으면 가져온 항목을 복구할 수 없습니다.",
-      "replacementReturns_other": "교체된 항목 {{count}}개가 이전 비밀번호로 돌아갑니다",
       "doneKept_other": "가져오기를 실행 취소했습니다. 그 후 변경된 비밀번호 {{count}}개는 그대로 유지됩니다."
     },
     "entry": {
@@ -6670,7 +6657,6 @@
       "dataSaved": "데이터 로드 안 됨",
       "timeSaved": "기다리지 않은 시간",
       "estimate": "추정치",
-      "about": "약",
       "howTitle": "추정치 계산 방법",
       "how": "차단된 요청 하나당 약 24 KB와 0.3초로 계산합니다. 광고 및 추적기 요청의 평균값입니다. 숨겨진 쿠키 알림은 포함하지 않습니다. 사이트마다 실제 수치가 크게 달라 반올림하며 항상 \"약\"으로 표시합니다."
     },
@@ -6883,9 +6869,7 @@
           "afterDark": "대부분 밤늦게."
         }
       }
-    },
-    "prev": "이전 {{k}}",
-    "next": "다음 {{k}}"
+    }
   },
   "storage": {
     "pausedTitle": "일시정지됨: 휴대전화 저장 공간이 거의 가득 참",
