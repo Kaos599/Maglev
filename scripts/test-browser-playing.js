@@ -553,8 +553,9 @@ async function main() {
     assert.strictEqual(f.said.length, 1);
   });
   check('only the main frame says when its document began', () => {
-    const from = Date.now(), { ready, began } = openFrame(assemble, 'maglevSniff', 'A', true).other[0];
+    const from = Date.now(), { ready, began, at } = openFrame(assemble, 'maglevSniff', 'A', true).other[0];
     assert(ready === true && Number.isInteger(began) && began >= from && began <= Date.now());
+    assert(/^https:\/\/[^#]+$/.test(at), 'and at which address: ' + at);
     assert.deepStrictEqual(openFrame(assemble).other[0], { ready: true });
   });
   check('a frame that goes says so, and reports again if it comes back', () => {

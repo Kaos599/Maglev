@@ -1218,9 +1218,15 @@ object StreamSniff {
     var HAS_TYPE = typeof PerformanceResourceTiming === 'function' && 'contentType' in PerformanceResourceTiming.prototype;
     var NOT_LIST = /\.(?:m3u8|mpd|js|mjs|css|json|html?|wasm|woff2?|ttf|otf|ico|mp4|m4s|m4a|ts|aac|mp3|vtt|srt|ttml|dfxp)$/i;
     function send(o){ try { post.call(h, stringify.call(J, o)); } catch (e) {} }
-    // When this document began. The app saw its first requests before it heard of the page, and tells them by this.
+    // When this document began, and its address. The app saw its first requests before it heard of the page, and tells
+    // them by this. An address that is too long or would need escaping is left out.
     var clock = Date.now, began = clock();
-    function arrive(){ send(window === window.top ? { ready: true, began: began } : { ready: true }); }
+    function arrive(){
+      var word = { ready: true }, at = window === window.top ? String(window.location.href).split('#')[0] : '';
+      if (window === window.top) word.began = began;
+      if (/^[!#-\[\]-~]{1,2048}$/.test(at)) word.at = at;
+      send(word);
+    }
     var owner = '', observer = null, detached = false, first = true, earlyBlob = false;
     function report(u, t, generation, timingOnly){
       if (!generation || generation !== owner) return;
@@ -2123,11 +2129,15 @@ object StreamSniff {
 })();
 """
 
-    private val READY = Regex("""\{"ready":true(?:,"began":(\d{1,15}))?\}""")
+    private val READY = Regex("""\{"ready":true(?:,"began":(\d{1,15})(?:,"at":"([^"\\]{1,2048})")?)?\}""")
 
-    /** A frame's first message: when its document began, or 0 when it doesn't say. Null for any other message. */
-    fun ready(data: String?): Long? =
-        data?.let(READY::matchEntire)?.let { it.groupValues[1].toLongOrNull() ?: 0L }
+    /** A frame's first message. [began]: when its document began, or 0 when it doesn't say. [address]: where it is, if told. */
+    data class Ready(val began: Long, val address: String? = null)
+
+    /** Null for any other message. */
+    fun ready(data: String?): Ready? = data?.let(READY::matchEntire)?.let {
+        Ready(it.groupValues[1].toLongOrNull() ?: 0L, it.groupValues[2].ifEmpty { null })
+    }
 
     /** Validates one message. Null when it is too big, not JSON or holds nothing usable. */
     fun parse(data: String?, documentId: String): SniffMessage? {

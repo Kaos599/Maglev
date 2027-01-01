@@ -365,10 +365,10 @@ start clears the list, so a video that only its own request shows was lost.
 
 | Action | Code |
 |---|---|
-| Begin | The document exists and its document-start script runs (`began` in StreamSniff) |
+| Begin, BeginLeft | The document exists and its document-start script runs (`began` in StreamSniff) |
 | Ask | shouldInterceptRequest notes the time before filtering |
 | Filter | The end of shouldInterceptRequest, under the tracker lock: listed, held or given back by `EarlyRequests.hold` |
-| Hear | The main frame's `ready` in onSniffMessage, `documentBegan` |
+| Hear, HearLeft | The main frame's `ready` in onSniffMessage, `documentBegan`, with the document's address |
 | Start | onPageStarted: resetPageState, then `EarlyRequests.started` |
 
 Hear and Start come in either order. Isolated keeps the old page's requests out
@@ -378,6 +378,12 @@ EarlyRequestDrop is the older design, which forgot them all. EarlyRequestAll
 hands over everything that waited. EarlyRequestArrival compares with the moment
 the word was heard, not with the moment the document began. EarlyRequestForget
 clears the frames at the page start even when they are the new page's.
+
+A page that was given up for another one can still come first, when its document
+was already on its way. Its start is never told, but its script speaks, and it
+began after the new page was asked for. EarlyRequestNameless takes that word for
+the new page's and lists the other one's files there. So the word carries the
+document's address, and `EarlyRequests` knows the addresses that were given up.
 
 The model assumes one clock and a start that matches the approved address. A
 failed load, a start at another address and an address change inside the page
