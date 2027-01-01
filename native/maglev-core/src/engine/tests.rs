@@ -5647,6 +5647,85 @@ fn whole_delete_goes_on_after_the_media_scanner_touched_a_file() {
     std::fs::remove_dir_all(base).unwrap();
 }
 
+/// Moves only the change time of the first path. The second gets other bytes of the same length, and its old date back.
+#[cfg(unix)]
+fn touch_and_edit(touched: &std::path::Path, edited: Option<&std::path::Path>) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let changed = |path: &std::path::Path| std::fs::metadata(path).map(|m| (m.ctime(), m.ctime_nsec())).unwrap();
+    let before = [Some(touched), edited].map(|path| path.map(changed));
+    if let Some(path) = edited {
+        let date = std::fs::metadata(path).unwrap().modified().unwrap();
+        std::fs::write(path, vec![9; 16_384]).unwrap();
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(date).unwrap();
+    }
+    // The clock of a file system can tick slowly.
+    for (path, before) in [Some(touched), edited].into_iter().zip(before) {
+        let Some(path) = path else { continue };
+        while Some(changed(path)) == before {
+            std::thread::sleep(Duration::from_millis(2));
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_batch_goes_when_only_change_times_moved() {
+    for whole in [false, true] {
+        let (engine, base, id, h) = finished_torrent(if whole { "touched-batch-whole" } else { "touched-batch-selected" });
+        let instance = engine.detail(&id).unwrap().snapshot.transfer_instance.unwrap();
+        let [a, b, c] = ["a.bin", "b.bin", "c.bin"].map(|name| h.output_folder().join(name));
+        touch_and_edit(&a, None);
+        touch_and_edit(&b, None);
+        if whole {
+            // What Kotlin asks before it takes its locks. The removal then has nothing left to read.
+            assert_eq!(h.files_to_prove(None, &HashSet::new()).unwrap(), [0, 1]);
+            engine.prove_files(&id, "null", &instance, &SavedElsewhere::new()).unwrap();
+            assert!(h.files_to_prove(None, &HashSet::new()).unwrap().is_empty());
+            let result = engine.delete_instance(&id, true, &instance, false, &SavedElsewhere::new()).unwrap();
+            assert_eq!(result["files_unconfirmed"], false);
+        } else {
+            let selected = serde_json::json!([{ "index": 0, "path": "a.bin" }, { "index": 1, "path": "b.bin" }]);
+            confirm_file_removal(&engine, &id, selected, &instance).unwrap();
+        }
+        assert!(!a.exists() && !b.exists());
+        assert_eq!(c.exists(), !whole);
+        engine.shutdown().unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_edit_that_keeps_length_and_date_keeps_the_whole_batch() {
+    for whole in [false, true] {
+        let (engine, base, id, h) = finished_torrent(if whole { "dated-edit-whole" } else { "dated-edit-selected" });
+        let instance = engine.detail(&id).unwrap().snapshot.transfer_instance.unwrap();
+        let before = h.only_files();
+        let files = ["a.bin", "b.bin", "c.bin"].map(|name| h.output_folder().join(name));
+        // The first file alone would be proved, and has to stay all the same.
+        touch_and_edit(&files[0], Some(&files[1]));
+        let selected = serde_json::json!([{ "index": 0, "path": "a.bin" }, { "index": 1, "path": "b.bin" }]);
+        let asked = if whole { "null".to_owned() } else { selected.to_string() };
+        let early = engine.prove_files(&id, &asked, &instance, &SavedElsewhere::new()).unwrap_err();
+        assert_eq!(early.code, ErrorCode::StaleTransfer);
+        let error = if whole {
+            engine.delete_instance(&id, true, &instance, false, &SavedElsewhere::new()).unwrap_err()
+        } else {
+            confirm_file_removal(&engine, &id, selected, &instance).unwrap_err()
+        };
+        assert_eq!(error.code, ErrorCode::StaleTransfer);
+        for (path, byte) in files.iter().zip([1, 9, 3]) {
+            assert_eq!(std::fs::read(path).unwrap(), vec![byte; 16_384]);
+        }
+        assert_eq!(h.only_files(), before);
+        assert_eq!(engine.detail(&id).unwrap().snapshot.transfer_instance.as_deref(), Some(instance.as_str()));
+        engine.shutdown().unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn selected_file_unlink_failure_commits_only_the_removed_prefix() {
