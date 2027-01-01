@@ -326,6 +326,9 @@ console.log('a failed load (view)');
     /synchronized\(tracker\)[\s\S]*if \(request\.isForMainFrame\) earlyRequests\.asked\(url, at\)[\s\S]*blockedAnswer[\s\S]*synchronized\(tracker\)[\s\S]*!request\.isForMainFrame && \(!accepted \|\| earlyRequests\.pending\)[\s\S]*earlyRequests\.hold\(hit\)/.test(intercept) &&
     /resetPageState\(url, freshLoad\)[\s\S]*emitPage\(\)[\s\S]*synchronized\(tracker\)[\s\S]*earlyRequests\.started\(url, nonce\)[\s\S]*noteEarly\(own\)/.test(started) &&
     /if \(movedTo != null\) earlyRequests\.moved\(\) else if \(startingUrl == null\) earlyRequests\.clear\(\)/.test(reset) && critical.includes('earlyRequests.clear()'));
+  check('a page given up for another one, or stopped, is not taken for the one on its way',
+    /earlyRequests\.began\(word\.began, System\.currentTimeMillis\(\), nonce, word\.address\)/.test(view) &&
+    /mainRequests\.expect\(null\)[\s\S]*earlyRequests\.asked\(null, /.test(block(view, /fun stop\(\)/)));
   check('a document that speaks before its start is told keeps its frames, and is bound only after it',
     /if \(!ahead\) \{\s*frameScanners\.clear\(\)\s*sniffers\.clear\(\)\s*\}/.test(started) &&
     /if \(isMainFrame\) documentBegan\(began\)[\s\S]*if \(loadFailed && !ahead\) return[\s\S]*if \(!ahead && canScan\(sender\)\) bindSniffer[\s\S]*if \(loadFailed\) return/.test(sniff) &&

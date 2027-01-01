@@ -1589,7 +1589,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         navigationUrl = null
         historyMode.begin()
         pageCallbacks.stop()
-        synchronized(tracker) { mainRequests.expect(null) }
+        synchronized(tracker) {
+            mainRequests.expect(null)
+            // The start of a page that was already there is ignored from now on, so nothing may wait for it.
+            earlyRequests.asked(null, System.currentTimeMillis())
+        }
         clearTypedLoad()
         webView.stopLoading()
         applyViewport(webView)
@@ -2652,13 +2656,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun documentAhead(): Boolean = synchronized(tracker) { earlyRequests.isAhead }
 
     /**
-     * The main frame's document began [at], by the phone's clock, or 0 when its script didn't say. WebView can tell its
+     * The main frame's document began, by the phone's clock, or at 0 when its script didn't say. WebView can tell its
      * start before or after this. What the frames of the last document registered ends at the first of the two.
      */
-    private fun documentBegan(at: Long) {
-        if (at == 0L) return
+    private fun documentBegan(word: StreamSniff.Ready) {
+        if (word.began == 0L) return
         val ahead = synchronized(tracker) {
-            val own = earlyRequests.began(at, System.currentTimeMillis(), nonce)
+            val own = earlyRequests.began(word.began, System.currentTimeMillis(), nonce, word.address)
             if (prBuild && !fromPrivate()) Log.i("MaglevMedia", "document began ahead=${earlyRequests.isAhead} early=${own.size}")
             noteEarly(own)
             earlyRequests.isAhead

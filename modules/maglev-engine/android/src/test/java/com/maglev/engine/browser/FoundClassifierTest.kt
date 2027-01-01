@@ -505,10 +505,53 @@ class FoundClassifierTest {
         assertNull("an address change inside the page ends it", requests.hold(early("before", 315)))
     }
 
+    @Test fun aPageGivenUpForAnotherNeverSpeaksForIt() {
+        val b = "https://site.test/b"
+        val c = "https://site.test/c"
+        for (wordFirst in listOf(true, false)) {
+            val requests = EarlyRequests()
+            requests.asked("https://site.test/a", 10)
+            requests.began(12, 13, "-")
+            requests.started("https://site.test/a", "a")
+            // B is arriving already when the person opens C, so its document still comes, after C was asked for.
+            requests.asked(b, 100)
+            requests.asked(c, 140)
+            requests.asked(c, 141)
+            if (wordFirst) assertTrue(requests.began(150, 151, "a", "$b#top").isEmpty())
+            assertFalse(requests.isAhead)
+            requests.hold(early("filmOfB", 160, "a"))
+            assertTrue(requests.started(c, "c").isEmpty())
+            if (!wordFirst) assertTrue(requests.began(150, 290, "c", b).isEmpty())
+            requests.hold(early("filmOfC", 310))
+            assertEquals(listOf("filmOfC"), names(requests.began(300, 320, "c", c)))
+
+            // Opened again it is the page that is wanted, and a redirect may end anywhere.
+            requests.asked(c, 400)
+            requests.asked(b, 410)
+            requests.asked(c, 420)
+            requests.began(430, 431, "c", "https://site.test/elsewhere")
+            assertTrue(requests.isAhead)
+            requests.began(440, 441, "c", c)
+            requests.hold(early("again", 445, "c"))
+            assertEquals(listOf("again"), names(requests.started(c, "c2")))
+        }
+    }
+
+    @Test fun nothingWaitsForThePageOfAStoppedLoad() {
+        val requests = EarlyRequests()
+        requests.asked("https://site.test/a", 100)
+        requests.began(120, 121, "-", "https://site.test/a")
+        assertTrue(requests.isAhead)
+        requests.asked(null, 130)
+        assertFalse(requests.isAhead)
+        assertFalse(requests.pending)
+    }
+
     @Test fun aFrameSaysOnceWhenItsDocumentBegan() {
-        assertEquals(0L, StreamSniff.ready("""{"ready":true}"""))
-        assertEquals(1798826427218L, StreamSniff.ready("""{"ready":true,"began":1798826427218}"""))
-        for (other in listOf(null, "", """{"gone":true}""", """{"ready":true,"began":-1}""", """{"ready":true,"began":1.5}""",
+        assertEquals(StreamSniff.Ready(0), StreamSniff.ready("""{"ready":true}"""))
+        assertEquals(StreamSniff.Ready(1798826427218L), StreamSniff.ready("""{"ready":true,"began":1798826427218}"""))
+        assertEquals(StreamSniff.Ready(5, "https://site.test/a?b=[1]"), StreamSniff.ready("""{"ready":true,"began":5,"at":"https://site.test/a?b=[1]"}"""))
+        for (other in listOf("""{"ready":true,"at":"https://site.test/"}""", """{"ready":true,"began":5,"at":"a\"b"}""", null, "", """{"gone":true}""", """{"ready":true,"began":-1}""", """{"ready":true,"began":1.5}""",
             """{"ready":true,"began":12345678901234567890}""", """{"ready":true,"began":1}x""")) assertNull(other, StreamSniff.ready(other))
     }
 

@@ -1108,6 +1108,8 @@ internal class EarlyRequests(private val cap: Int = 256) {
     private var since: Long? = null
     // When the document on its way began, heard before its start.
     private var ahead: Long? = null
+    // Addresses given up for another one, until that page is known. A page that was already arriving can still come first.
+    private val left = LinkedHashSet<String>()
 
     /** A page is on its way, so the requests of two documents can be mixed up. */
     val pending: Boolean get() = target != null
@@ -1117,7 +1119,11 @@ internal class EarlyRequests(private val cap: Int = 256) {
 
     /** A main-frame load of [url] begins or goes on. Null: it was given up. */
     fun asked(url: String?, at: Long) {
-        target = url?.let(FoundClassifier::navigationAddress)
+        val next = url?.let(FoundClassifier::navigationAddress)
+        target?.let { left.add(it) }
+        if (left.size > MAX_LEFT) left.remove(left.first())
+        next?.let { left.remove(it) }
+        target = next
         targetAsked = at
         ahead = null
     }
@@ -1134,15 +1140,19 @@ internal class EarlyRequests(private val cap: Int = 256) {
         return null
     }
 
-    /** A main-frame document says that it began [at]. Gives the requests of [page], when that is the document. */
-    fun began(at: Long, now: Long, page: String): List<Hit> {
-        if (at > now) return emptyList()
+    /**
+     * The main-frame document at [address] says that it began [at]. Gives the requests of [page], when that is the
+     * document. A redirect can lead anywhere, so only an address that was given up tells of another document.
+     */
+    fun began(at: Long, now: Long, page: String, address: String? = null): List<Hit> {
+        if (at > now || (address != null && FoundClassifier.navigationAddress(address) in left)) return emptyList()
         if (target != null && at >= targetAsked) {
             ahead = at
             return emptyList()
         }
         if (since != null || at < pageAsked) return emptyList()
         since = at
+        left.clear()
         return release(page)
     }
 
@@ -1155,6 +1165,7 @@ internal class EarlyRequests(private val cap: Int = 256) {
         since = if (known) ahead else null
         ahead = null
         if (!known) held.clear()
+        if (!known || since != null) left.clear()
         return release(page)
     }
 
@@ -1174,9 +1185,14 @@ internal class EarlyRequests(private val cap: Int = 256) {
 
     fun clear() {
         held.clear()
+        left.clear()
         target = null
         ahead = null
         moved()
+    }
+
+    private companion object {
+        const val MAX_LEFT = 8
     }
 }
 
