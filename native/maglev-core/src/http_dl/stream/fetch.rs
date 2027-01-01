@@ -105,6 +105,7 @@ impl ReqCtx {
     pub async fn send(&self, url: &str, range: Option<(u64, u64)>) -> Result<reqwest::Response, SendError> {
         let picker = CookiePicker {
             asked_password: self.asked_password.clone(),
+            answered: Default::default(),
             host_cookies: self.host_cookies.clone(),
             link_cookie: self.cookie.clone(),
             link_host: self.origin_host.clone(),

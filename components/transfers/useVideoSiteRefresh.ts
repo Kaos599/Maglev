@@ -20,6 +20,7 @@ import {
   pickSameOption,
   pickSamePhoto,
   refreshMarksVersion,
+  refreshReadId,
   shouldRefresh,
   subscribeRefreshMarks,
 } from '../../utils/videoSiteRefresh';
@@ -49,11 +50,14 @@ type RefreshUrl = (id: string, url: string, options?: import('maglev-engine').Do
  *
  * When the read gave a link, `link` is that link and the options it went with, so "Start over with this link" sends
  * the same with `restart` (the pasted page itself is no file the engine could start).
+ *
+ * `auto` is the screen's own try. Kotlin may answer `BUSY` to it: the service is reading that page, or the next try isn't
+ * due yet. Nothing was read then, so it is no failed read.
  */
-export async function refreshVideoSiteDownload(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, updateFirst = false, page?: string): Promise<RefreshAnswer> {
-  const res = await readAgain(d, refreshDownloadUrl, updateFirst, page);
+export async function refreshVideoSiteDownload(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, updateFirst = false, page?: string, auto = false): Promise<RefreshAnswer> {
+  const res = await readAgain(d, refreshDownloadUrl, updateFirst, page, auto);
   if (res.ok) noteRefreshWorked(d.id);
-  else if (!page) noteRefreshFailed(d);
+  else if (!page && res.code !== NOT_YET.code) noteRefreshFailed(d);
   return res;
 }
 
@@ -61,6 +65,9 @@ export type RefreshAnswer = { ok: boolean; code?: string; link?: { url: string; 
 
 /** The read gave no link to try: no page, a failed read, or no row of the download's quality and kind. */
 const READ_FAILED: RefreshAnswer = { ok: false, code: 'READ_FAILED' };
+
+/** The page wasn't read: it isn't the screen's turn. */
+const NOT_YET: RefreshAnswer = { ok: false, code: 'BUSY' };
 
 /** Gives the engine the read's link and keeps its answer as given: its code says whether the link was another file. */
 async function offer(refreshDownloadUrl: RefreshUrl, id: string, url: string, options: DownloadOptions): Promise<RefreshAnswer> {
@@ -85,7 +92,7 @@ function samePostProvider(saved: string | null | undefined, page: string, site: 
   }
 }
 
-async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, updateFirst: boolean, page?: string): Promise<RefreshAnswer> {
+async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, updateFirst: boolean, page: string | undefined, auto: boolean): Promise<RefreshAnswer> {
   const pageUrl = page ?? d.pageUrl;
   if (!pageUrl) return READ_FAILED;
   // The default sign-in mode uses your account only for a site on your sign-in list that asks for it, the same rule
@@ -102,8 +109,8 @@ async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, up
     // post with videos refuses for a photo.
     const photoDownload = !hasVideoOrigin(d.origin) && (hasPhotoOrigin(d.origin) || isPhotoName(d.name)) && !d.stream;
     const readUrl = photoDownload ? postLink(pageUrl) : pageUrl;
-    const res = await maglevEngine.videoSitesResolve(readUrl, undefined, true, signIn);
-    if (!res.ok) return READ_FAILED;
+    const res = await maglevEngine.videoSitesResolve(readUrl, refreshReadId(d.id, auto), true, signIn);
+    if (!res.ok) return res.code === NOT_YET.code ? NOT_YET : READ_FAILED;
     const raw = JSON.parse(res.json);
     // A page off the list that now holds a playlist has no one video to pick, so it takes a pasted link.
     if (!listed && (raw?._type === 'playlist' || Number(raw?.playlist_count) > 1)) return READ_FAILED;
@@ -148,7 +155,8 @@ async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, up
 
 /**
  * Mounted once (root layout). While the app is in the foreground, every video-site download that needs a link because
- * the site refused it gets one automatic try per hour. On mobile data it waits when "Wi-Fi only" is on.
+ * the site refused it is read again here, when Kotlin says its next try is due. In the background the foreground service
+ * does it (`LinkRefresh.kt`), except for a private tab's download and an HDR video. On mobile data it waits when "Wi-Fi only" is on.
  */
 export function useVideoSiteRefresh(): void {
   const { downloads } = useEngineTelemetry();
@@ -156,7 +164,7 @@ export function useVideoSiteRefresh(): void {
   const { refreshDownloadUrl } = useEngineActions();
   const { settings } = useSettings();
   const [updatePrefs] = useUpdatePrefs();
-  const tries = useRef(new Map<string, number>());
+  const asks = useRef(new Map<string, number>());
   const downloadsRef = useRef(downloads);
   downloadsRef.current = downloads;
   const blocked = settings.network.wifiOnly && onMeteredNetwork;
@@ -166,9 +174,9 @@ export function useVideoSiteRefresh(): void {
       if (AppState.currentState !== 'active' || blocked) return;
       const now = Date.now();
       for (const d of list) {
-        if (!shouldRefresh(d, tries.current.get(d.id), now)) continue;
-        tries.current.set(d.id, now);
-        void refreshVideoSiteDownload(d, refreshDownloadUrl);
+        if (!shouldRefresh(d, asks.current.get(d.id), now)) continue;
+        asks.current.set(d.id, now);
+        void refreshVideoSiteDownload(d, refreshDownloadUrl, false, undefined, true);
       }
     },
     [blocked, refreshDownloadUrl],
