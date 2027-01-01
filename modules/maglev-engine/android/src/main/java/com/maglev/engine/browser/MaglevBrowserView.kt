@@ -2764,6 +2764,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val ua = seen?.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
         val item = FoundClassifier.item(url, c, "page", curUrl, curTitle, mime = m.mime, width = m.width, height = m.height, referer = referer, userAgent = ua, noReferer = seen != null && referer == null, asked = seen?.asked) ?: return
         val added = synchronized(tracker) {
+            // A full list would push its oldest file out for this one.
+            if (item.id !in tracker && tracker.size() >= FoundClassifier.MAX_ITEMS) return
             tracker.setPageUserAgents(null, currentUserAgent)
             if (item.id !in tracker) writtenLists++
             val changed = tracker.add(item)
