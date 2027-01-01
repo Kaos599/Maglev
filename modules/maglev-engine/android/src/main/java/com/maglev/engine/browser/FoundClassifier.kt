@@ -1063,6 +1063,100 @@ internal class MainRequests {
     }
 }
 
+/**
+ * Requests that came in before the app heard that their page had started. WebView tells the start from a queue on the
+ * main thread, when the new page is already there and may have asked for its video on another thread. What the last page
+ * found is forgotten at that moment, so these requests wait here until it is known whose they are.
+ *
+ * The page's own script says when its document began ([began]). A request made since then is the new page's, an earlier one
+ * the old page's. Its Referer can't tell: both pages may be of one site. Times are the phone's clock in milliseconds.
+ * The view holds its tracker lock for every operation.
+ */
+internal class EarlyRequests(private val cap: Int = 256) {
+    /** [page]: the page that already has this request, or null. [asked]: its place among all requests. */
+    class Hit(val url: String, val headers: Map<String, String>, val method: String, val asked: Long, val at: Long, val page: String?)
+
+    private val held = ArrayDeque<Hit>()
+    // The page on its way, until it starts, and when it was asked for.
+    private var target: String? = null
+    private var targetAsked = 0L
+    // The page that started last: when it was asked for, and when its document began.
+    private var pageAsked = Long.MAX_VALUE
+    private var since: Long? = null
+    // When the document on its way began, heard before its start.
+    private var ahead: Long? = null
+
+    /** A page is on its way, so the requests of two documents can be mixed up. */
+    val pending: Boolean get() = target != null
+
+    /** The next document is there already, and only its start is still to be told. */
+    val isAhead: Boolean get() = ahead != null
+
+    /** A main-frame load of [url] begins or goes on. Null: it was given up. */
+    fun asked(url: String?, at: Long) {
+        target = url?.let(FoundClassifier::navigationAddress)
+        targetAsked = at
+        ahead = null
+    }
+
+    /** Keeps [hit], or gives it back when it is already known to be of the page that started last. */
+    fun hold(hit: Hit): Hit? {
+        val start = since
+        if (target == null && start != null) return hit.takeIf { it.at >= start }
+        // Pictures, styles and frames are never listed from their request.
+        val accept = hit.headers.entries.firstOrNull { it.key.equals("Accept", ignoreCase = true) }?.value?.trim()?.lowercase().orEmpty()
+        if (accept.startsWith("image/") || accept.startsWith("text/css") || accept.startsWith("text/html")) return null
+        held.addLast(hit)
+        if (held.size > cap) held.removeFirst()
+        return null
+    }
+
+    /** A main-frame document says that it began [at]. Gives the requests of [page], when that is the document. */
+    fun began(at: Long, now: Long, page: String): List<Hit> {
+        if (at > now) return emptyList()
+        if (target != null && at >= targetAsked) {
+            ahead = at
+            return emptyList()
+        }
+        if (since != null || at < pageAsked) return emptyList()
+        since = at
+        return release(page)
+    }
+
+    /** WebView tells that [url] started, and the app calls it [page]. Gives its requests, when it is known what they are. */
+    fun started(url: String?, page: String): List<Hit> {
+        val known = url != null && target == FoundClassifier.navigationAddress(url)
+        target = null
+        // A page nobody asked for here: its requests can't be told from the old page's.
+        pageAsked = if (known) targetAsked else Long.MAX_VALUE
+        since = if (known) ahead else null
+        ahead = null
+        if (!known) held.clear()
+        return release(page)
+    }
+
+    private fun release(page: String): List<Hit> {
+        val start = since ?: return emptyList()
+        val own = held.filter { it.at >= start && it.page != page }
+        // While the next page is on its way, its requests stay.
+        if (target == null) held.clear()
+        return own
+    }
+
+    /** The page changed its address, so a request from before can't be placed any more. A page on its way stays. */
+    fun moved() {
+        since = null
+        pageAsked = Long.MAX_VALUE
+    }
+
+    fun clear() {
+        held.clear()
+        target = null
+        ahead = null
+        moved()
+    }
+}
+
 /** Main-thread callbacks can outlive their document even when the WebView is reused. */
 internal class PageCallbacks {
     private var target: String? = null

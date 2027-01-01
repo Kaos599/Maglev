@@ -551,6 +551,11 @@ async function main() {
     f.tick(5000);
     assert.strictEqual(f.said.length, 1);
   });
+  check('only the main frame says when its document began', () => {
+    const from = Date.now(), { ready, began } = openFrame(assemble, 'maglevSniff', 'A', true).other[0];
+    assert(ready === true && Number.isInteger(began) && began >= from && began <= Date.now());
+    assert.deepStrictEqual(openFrame(assemble).other[0], { ready: true });
+  });
   check('a frame that goes says so, and reports again if it comes back', () => {
     const f = openFrame(assemble), video = media('VIDEO', cdn + 'clip.mp4');
     f.play(video);

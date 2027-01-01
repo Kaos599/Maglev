@@ -218,6 +218,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Headers of recent page requests, for playlists found later by their response type (StreamSniff).
     private val recentHeaders = RecentRequestHeaders()
     private val posted = SentRequests()
+    private val earlyRequests = EarlyRequests()
     private val tracker = FoundTracker(askedAt = { recentHeaders.get(it)?.asked })
     // Numbers the page's requests, so Found can tell a main playlist from its qualities whatever is recognised first.
     private val requestsSeen = AtomicLong()
@@ -889,6 +890,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         synchronized(tracker) {
             pageCallbacks.begin(url)
             mainRequests.expect(url)
+            earlyRequests.asked(url, System.currentTimeMillis())
         }
         siteCookies.begin(url)
         archiveHandoff.clear()
@@ -2311,6 +2313,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             for (row in streams) manifestAdmissions.admit(row.url, tracker.mainRow(row.url))
             recentHeaders.clear()
             posted.clear()
+            // A page start keeps them: onPageStarted takes the new page's out.
+            if (movedTo != null) earlyRequests.moved() else if (startingUrl == null) earlyRequests.clear()
             streamFound = false
             blobOwed = false
             lockedSeen = false
@@ -2517,7 +2521,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             WebViewCompat.addWebMessageListener(w, FrameScan.WORLD_OBJECT, rules, world) { sender, m, origin, main, reply ->
                 if (sender !== webView || destroyed || main || privateMode || pageForgotten || loadFailed) return@addWebMessageListener
                 if (m.data == """{"ready":true}""") {
-                    if (frameScanners.add(reply) && pageCommitted && nonce.isNotEmpty()) {
+                    if (frameScanners.add(reply) && pageCommitted && nonce.isNotEmpty() && !documentAhead()) {
                         runCatching { reply.postMessage(nonce) }
                     }
                 } else if (m.data == """{"gone":true}""") {
@@ -2632,9 +2636,52 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
+    private fun documentAhead(): Boolean = synchronized(tracker) { earlyRequests.isAhead }
+
+    /**
+     * The main frame's document began [at], by the phone's clock, or 0 when its script didn't say. WebView can tell its
+     * start before or after this. What the frames of the last document registered ends at the first of the two.
+     */
+    private fun documentBegan(at: Long) {
+        if (at == 0L) return
+        val ahead = synchronized(tracker) {
+            val own = earlyRequests.began(at, System.currentTimeMillis(), nonce)
+            if (prBuild && !fromPrivate()) Log.i("MaglevMedia", "document began ahead=${earlyRequests.isAhead} early=${own.size}")
+            noteEarly(own)
+            earlyRequests.isAhead
+        }
+        if (ahead) {
+            frameScanners.clear()
+            sniffers.clear()
+        }
+    }
+
+    /** Requests of this page that were made before its start was told. Call it with the tracker locked. */
+    private fun noteEarly(hits: List<EarlyRequests.Hit>) {
+        if (loadFailed) return
+        for (hit in hits) {
+            posted.note(hit.method, hit.url)
+            noteNetwork(hit.url, hit.headers, method = hit.method, asked = hit.asked)
+        }
+    }
+
     /** A playlist a frame fetched, found by its response type, a player frame's blob: video, or active playback. Main thread. */
     private fun onSniffMessage(sender: WebView, data: String?, origin: Uri?, isMainFrame: Boolean, reply: JavaScriptReplyProxy) {
-        if (destroyed || sender !== webView || pageForgotten || loadFailed) return
+        if (destroyed || sender !== webView || pageForgotten) return
+        val began = StreamSniff.ready(data)
+        if (began != null) {
+            if (isMainFrame) documentBegan(began)
+            val ahead = documentAhead()
+            // After a failed load the next document can be there before its start ends the failure.
+            if (loadFailed && !ahead) return
+            if (sniffers.size < 128 && reply !in sniffers) {
+                sniffers[reply] = isMainFrame
+                // Until the start is told, [documentId] is the old page's. The commit binds the frame.
+                if (!ahead && canScan(sender)) bindSniffer(reply, isMainFrame)
+            }
+            return
+        }
+        if (loadFailed) return
         if (data == """{"gone":true}""") {
             withdrawDeclarations(reply)
             sniffers.remove(reply)
@@ -2642,13 +2689,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             playing.gone(reply)
             letGo(carried.gone(reply))
             schedulePlaying()
-            return
-        }
-        if (data == """{"ready":true}""") {
-            if (sniffers.size < 128 && reply !in sniffers) {
-                sniffers[reply] = isMainFrame
-                if (canScan(sender)) bindSniffer(reply, isMainFrame)
-            }
             return
         }
         if (reply !in sniffers || !canScan(sender)) return
@@ -3561,8 +3601,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val visit: PageCallbacks.FilterVisit?
             val approvedReload: Boolean
             val historyOwner: Any
+            val at = System.currentTimeMillis()
             synchronized(tracker) {
                 if (!currentView(view)) return null
+                if (request.isForMainFrame) earlyRequests.asked(url, at)
                 pageNonce = nonce
                 navigation = mainRequests.current
                 visit = if (request.isForMainFrame) pageCallbacks.captureFilter(url) else null
@@ -3613,6 +3655,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 val accepted = if (request.isForMainFrame) {
                     mainRequests.filtered(navigation, url, request.requestHeaders, pageNonce == nonce, loadFailed)
                 } else pageNonce == nonce && !loadFailed
+                if (!request.isForMainFrame && (!accepted || earlyRequests.pending)) {
+                    val hit = EarlyRequests.Hit(url, request.requestHeaders.orEmpty(), request.method ?: "GET",
+                        requestsSeen.incrementAndGet(), at, pageNonce.takeIf { accepted })
+                    earlyRequests.hold(hit)?.let { noteEarly(listOf(it)) }
+                }
                 // The frame script can't see how the page asked. A second request without what was sent is never made.
                 if (repeatsPost(url, request.requestHeaders)) return refusedLook()
                 if (accepted) posted.note(request.method, url)
@@ -3891,6 +3938,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 carried.clear()
                 recentHeaders.clear()
                 posted.clear()
+                earlyRequests.clear()
                 mainRequests.expect(null)
                 loadFailed = true
                 // The bar must end on an error: nothing more arrives for a load that never got a page.
@@ -3937,8 +3985,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (url == null || HttpsFirst.historyKey(url) != failedTryKey) failedTryKey = null
             pageCommitted = false
             documentSession = if (privateMode) privateSession else null
-            frameScanners.clear()
-            sniffers.clear()
             historyChanged = false
             // Start the lookups for this site's remembered names now, so the first request finds them answered.
             CnameUncloak.prefetch(pageHost)
@@ -3946,6 +3992,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (privateDocument && !privateMode) cosmetic.dropPrivate()
             // "Reload without blocking" lasts one visit: another site ends it.
             pageState = pageState.starts(pageHost, url, privateMode)
+            // The new document can have made itself known already. Then only its own frames are in here.
+            val ahead = documentAhead()
+            if (!ahead) {
+                frameScanners.clear()
+                sniffers.clear()
+            }
             enableSiteIconsIfAllowed()
             // A new top-level load starts a new document; a server redirect hop continues the current load.
             if (!redirectInFlight) loadedOnce = false
@@ -3967,6 +4019,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             loading = true
             progress = 0
             emitPage()
+            // After emitPage: a row carries the address of the page it was found on.
+            synchronized(tracker) {
+                val own = earlyRequests.started(url, nonce)
+                if (prBuild && !fromPrivate()) Log.i("MaglevMedia", "page start ahead=$ahead early=${own.size}")
+                noteEarly(own)
+            }
             // evaluateJavascript can still run in the outgoing DOM. Keep the fresh scan nonce until commit.
             injectPageTools(view)
         }
@@ -4274,7 +4332,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     )
 
     /** A sub-resource or main request the page made. Background thread. */
-    private fun noteNetwork(url: String, headers: Map<String, String>?, mainFrame: Boolean = false, method: String = "GET") {
+    private fun noteNetwork(
+        url: String, headers: Map<String, String>?, mainFrame: Boolean = false, method: String = "GET",
+        asked: Long = requestsSeen.incrementAndGet(),
+    ) {
         var accept: String? = null
         var range: String? = null
         var referer: String? = null
@@ -4291,7 +4352,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         if (accept == StreamSniff.INSPECTION_ACCEPT) return
         val hasRange = range != null
-        val asked = requestsSeen.incrementAndGet()
         val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen || carriedHls)
         val session = pageSession()
         // A private page can outlive its session when the setting goes off; that session's addresses are forgotten by then.

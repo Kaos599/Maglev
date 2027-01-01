@@ -1077,6 +1077,9 @@ object StreamSniff {
     var HAS_TYPE = typeof PerformanceResourceTiming === 'function' && 'contentType' in PerformanceResourceTiming.prototype;
     var NOT_LIST = /\.(?:m3u8|mpd|js|mjs|css|json|html?|wasm|woff2?|ttf|otf|ico|mp4|m4s|m4a|ts|aac|mp3|vtt|srt|ttml|dfxp)$/i;
     function send(o){ try { post.call(h, stringify.call(J, o)); } catch (e) {} }
+    // When this document began. The app saw its first requests before it heard of the page, and tells them by this.
+    var clock = Date.now, began = clock();
+    function arrive(){ send(window === window.top ? { ready: true, began: began } : { ready: true }); }
     var owner = '', observer = null, detached = false, first = true, earlyBlob = false;
     function report(u, t, generation, timingOnly){
       if (!generation || generation !== owner) return;
@@ -1878,9 +1881,10 @@ object StreamSniff {
     window.addEventListener('pageshow', function(event){
       if (!event.isTrusted || !event.persisted || !detached) return;
       detached = false;
-      send({ ready: true });
+      began = clock();
+      arrive();
     }, true);
-    send({ ready: true });
+    arrive();
     function notifyBlob(){
       blobSent = true;
       send({ t: 'b', n: owner });
@@ -1899,6 +1903,12 @@ object StreamSniff {
   } catch (e) {}
 })();
 """
+
+    private val READY = Regex("""\{"ready":true(?:,"began":(\d{1,15}))?\}""")
+
+    /** A frame's first message: when its document began, or 0 when it doesn't say. Null for any other message. */
+    fun ready(data: String?): Long? =
+        data?.let(READY::matchEntire)?.let { it.groupValues[1].toLongOrNull() ?: 0L }
 
     /** Validates one message. Null when it is too big, not JSON or holds nothing usable. */
     fun parse(data: String?, documentId: String): SniffMessage? {
