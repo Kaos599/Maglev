@@ -659,3 +659,38 @@ at the first other command and handles it next. Upload checks and keepalive dead
 
 In `src/stream_connect.rs`, parse SOCKS5 and SOCKS5H URL hosts before handing them to the socket resolver.
 An IPv6 literal retains brackets in a URL and loses them in the separate host and port tuple.
+
+## Pieces that are lost, and pieces that are only said to be saved (hunks 36-41)
+
+Model: `specs/torrent-pieces/`.
+
+36. `src/torrent_state/initializing.rs` `validate_fastresume`: only `Ok(true)` from `check_piece` is a good piece. Upstream
+    asked `is_err()`, so a wrong hash (`Ok(false)`) passed and the saved bitfield was trusted over damaged files.
+    Test: `peer_diag::tests::wire::a_damaged_file_is_found_at_the_next_start`.
+37. `src/piece_tracker.rs` `InflightPiece::checking`, `begin_check`; `src/torrent_state/live/mod.rs`
+    `process_received_chunk`: a piece stays in flight while its hash is checked, and can't be stolen then. Upstream took it out first, so a
+    pause or a failed read during the check left it neither queued, in flight nor had until the next start.
+38. Chokes and blocks already written. `src/torrent_state/live/mod.rs` `on_i_am_choked` forgets the requests the peer had
+    not answered (`LivePeerState::forget_inflight_requests`) and gives its pieces back. `src/chunk_tracker.rs`
+    `maglev_requeue` keeps the written chunks of a piece that goes back to the queue (a choke, a lost peer, a pause), and
+    the requester asks only for the rest (`chunk_wanted`), also after a steal. It stops asking when the piece is no
+    longer its own. A piece that failed a check once always starts from nothing (`maglev_failed_check`), so blocks from several peers can spoil it
+    only once. `begin_check` scales the time of a part to a whole piece, so the steal thresholds mean what they did.
+    Test: `peer_diag::tests::wire::a_choke_gives_the_requests_back_and_keeps_the_blocks`.
+39. `src/session.rs` `PeerRxTorrentInfo`: trackers get `left` = 16 KiB while a magnet's size is unknown, and the whole size
+    while the files are checked. Upstream sent 0, or close to it, which says "seeder".
+    Test: `peer_diag::tests::wire::a_magnet_does_not_tell_the_tracker_it_is_a_seeder`.
+40. `src/peer_connection.rs` `PEER_IDLE_LIMIT`, `maglev_owed_for`; `src/read_buf.rs` `read_message_or_wait`: the 10 s read
+    timeout now ends a peer that owes us a block or stopped inside a message. One that owes nothing may be silent for
+    150 s: keep-alives come about every two minutes, so every seed that kept us choked used to be dropped after 10 s.
+    Test: `peer_diag::tests::wire::a_silent_peer_that_owes_nothing_is_kept`.
+41. `src/storage/filesystem/unsynced.rs` (new), `src/storage/mod.rs` (`unsynced_files`, `note_unsynced`),
+    `src/storage/filesystem/{fs,opened_file}.rs`, `src/bitv.rs`, `src/torrent_state/initializing.rs` (`sync_checked_files`):
+    the files written since the last save are synced before the bitfield that names their pieces is written. Cost: one
+    `fdatasync` per written file and save, so at most every 16 MiB or 10 s (hunks 31 and 32), on a blocking thread and with no lock
+    held. Saves that pile up behind a slow disk become one. When a sync fails, no piece is added to the saved bitfield
+    until the torrent starts again. `Session::stop` still waits one second, so on a slow card the last save may be missed; those
+    pieces are then fetched again. Files that are only read (hunk 35) are left out.
+    Tests: `storage::filesystem::unsynced::tests`, `storage::filesystem::fs::pieces_are_saved_only_after_their_files_are_synced`.
+
+The unit tests in `src/piece_tracker.rs` cover hunks 37 and 38.
