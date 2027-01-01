@@ -2119,6 +2119,11 @@ impl Downloads {
             let was_mobile = window.0.pop_front().is_some_and(|f| f.mobile);
             let bytes = match joined {
                 Err(_) => return TrackEnd::Broken,
+                // The server has no such segment, and only the rounded duration said that there may be one.
+                Ok(Err(FetchFail::Status(404 | 410, _))) if {
+                    let (track, index) = order.position(written);
+                    c.tracks[track].last_optional && index + 1 == c.tracks[track].items.len()
+                } => Vec::new(),
                 Ok(Err(f)) => return end_of_fail(f),
                 Ok(Ok(b)) => b,
             };
@@ -2310,8 +2315,8 @@ mod tests {
             let origin = format!("http://{}", listener.local_addr().unwrap());
             let segment = |path| stream::Segment::plain(format!("{origin}/{path}"));
             let tracks = [
-                TrackPlan { role: stream::TrackRole::Video, items: vec![segment("v0"), segment("v1")], fmp4: true },
-                TrackPlan { role: stream::TrackRole::Audio, items: vec![segment("a0"), segment("a1")], fmp4: true },
+                TrackPlan { role: stream::TrackRole::Video, items: vec![segment("v0"), segment("v1")], fmp4: true, last_optional: false },
+                TrackPlan { role: stream::TrackRole::Audio, items: vec![segment("a0"), segment("a1")], fmp4: true, last_optional: false },
             ];
             let video_started = Arc::new(tokio::sync::Semaphore::new(0));
             let audio_started = Arc::new(tokio::sync::Semaphore::new(0));
@@ -2381,8 +2386,8 @@ mod tests {
             let audio = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let segment = |socket: &TcpListener| stream::Segment::plain(format!("http://{}/one.ts", socket.local_addr().unwrap()));
             let tracks = [
-                TrackPlan { role: stream::TrackRole::Video, items: vec![segment(&video)], fmp4: false },
-                TrackPlan { role: stream::TrackRole::Audio, items: vec![segment(&audio)], fmp4: false },
+                TrackPlan { role: stream::TrackRole::Video, items: vec![segment(&video)], fmp4: false, last_optional: false },
+                TrackPlan { role: stream::TrackRole::Audio, items: vec![segment(&audio)], fmp4: false, last_optional: false },
             ];
             tokio::spawn(async move {
                 let (mut socket, _) = video.accept().await.unwrap();
@@ -2548,7 +2553,7 @@ mod tests {
         let Ok(ctx) = d.req_ctx("dl_a") else { panic!("no request context") };
         // Nothing listens there: a request would end the run in another way.
         let items = (0..3).map(|n| stream::Segment::plain(format!("http://127.0.0.1:1/{n}.ts"))).collect();
-        let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items, fmp4: false }];
+        let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items, fmp4: false, last_optional: false }];
         let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: "http://127.0.0.1:1/index.m3u8", est: None, tracks: &tracks, reused_probe: false };
         let mut runs = vec![TrackRun { needs_sync: true, file: Arc::new(file), done: 0, bytes: 0, last_len: 0 }];
         let (budget, mut room, t0) = (Arc::new(stream::ByteBudget::new(1024)), Room::new(4), Instant::now());
@@ -2698,8 +2703,8 @@ mod tests {
         let (port, _) = rt.block_on(serve_file(128 * 1024, 5, true));
         let item = stream::Segment { url: format!("http://127.0.0.1:{port}/file.mp4"), range: None, key: None, whole_file: true };
         let tracks = [
-            TrackPlan { role: stream::TrackRole::Video, items: vec![item.clone()], fmp4: true },
-            TrackPlan { role: stream::TrackRole::Audio, items: vec![item], fmp4: true },
+            TrackPlan { role: stream::TrackRole::Video, items: vec![item.clone()], fmp4: true, last_optional: false },
+            TrackPlan { role: stream::TrackRole::Audio, items: vec![item], fmp4: true, last_optional: false },
         ];
         let ctx = local_track_context(&d, &tracks[0].items[0].url);
         let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: &tracks[0].items[0].url, est: None, tracks: &tracks, reused_probe: false };
@@ -2729,7 +2734,7 @@ mod tests {
         use super::super::tests::{gap_download, STALE_URL};
         let (_rt, dir, d, file) = gap_download("stream_checkpoint");
         let Ok(ctx) = d.req_ctx("dl_a") else { panic!("no request context") };
-        let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items: vec![], fmp4: false }];
+        let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items: vec![], fmp4: false, last_optional: false }];
         let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: STALE_URL, est: Some(1000), tracks: &tracks, reused_probe: false };
         let mut runs = [TrackRun { needs_sync: true, file: Arc::new(file), done: 3, bytes: 300, last_len: 100 }];
         d.sync_unsupported_test.store(true, Ordering::Relaxed);
@@ -2757,7 +2762,7 @@ mod tests {
             let folder = dir.clone();
             flush_across_gap(&rt, &dir, &d, event, move || {
                 let Ok(ctx) = d2.req_ctx("dl_a") else { panic!("no request context") };
-                let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items: vec![], fmp4: false }];
+                let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items: vec![], fmp4: false, last_optional: false }];
                 let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &folder, name: "a.bin", url: STALE_URL, est: Some(1000), tracks: &tracks, reused_probe: false };
                 let mut runs = [TrackRun { needs_sync: true, file: Arc::new(file), done: 3, bytes: 300, last_len: 100 }];
                 d2.flush_stream_side(&c, &mut runs);
@@ -3897,6 +3902,30 @@ index.m3u8
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dash_track_ends_before_a_segment_only_the_rounded_duration_promised() {
+        let _g = crate::boost::test_lock();
+        boost_reset();
+        let d = dir("dash-rounded");
+        let (port, stats) = serve_hls(false).await;
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        let url = format!("http://127.0.0.1:{port}/rounded.mpd");
+        let probe = m.probe_stream(&url, "{}").await.unwrap();
+        let opts = json!({"stream":{"kind":"dash","variantId":probe.variants[0].id},"stream_chunks":4});
+        let id = m.add(&url, &opts.to_string()).unwrap().id;
+        let start = Instant::now();
+        while !matches!(m.state_of(&id), Some(State::Verifying | State::Finished)) {
+            assert!(start.elapsed() < Duration::from_secs(40), "still {:?}", m.state_of(&id));
+            assert_ne!(m.state_of(&id), Some(State::NeedsLink));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(m.update(&id, |r, _| r.held), Some(3 * PIECE_LEN as u64));
+        let asked = |n: usize| stats.nets.lock().iter().filter(|(p, _)| *p == format!("/seg{n}.ts")).count();
+        assert_eq!(asked(5 * PIECES - 1), 1, "the last real one");
+        assert!(asked(5 * PIECES) > 1, "it may be a real one, so a single 404 doesn't end the track");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// The only download's snapshot once it is finished. There is no Kotlin here to rewrap it, so it ends as `.ts`.
     async fn stream_finished(m: &Arc<Downloads>, within: Duration) -> Value {
         let t0 = Instant::now();
@@ -4966,7 +4995,7 @@ index.m3u8
         }
         let ctx = m.req_ctx("dl_s").unwrap_or_else(|_| panic!("no client"));
         let item = stream::Segment { url: format!("http://127.0.0.1:{port}/film.mp4"), range: None, key: None, whole_file: true };
-        let track = stream::TrackPlan { role: stream::TrackRole::Main, items: vec![item], fmp4: true };
+        let track = stream::TrackPlan { role: stream::TrackRole::Main, items: vec![item], fmp4: true, last_optional: false };
         let saved = TrackSide { done: 1, bytes: held, total: 1, last_len: Some(held) };
         let holds = m.last_segment_holds(&ctx, &track, &saved, &file, held).await;
         let _ = std::fs::remove_dir_all(&d);
@@ -5027,7 +5056,7 @@ index.m3u8
         let ctx = m.req_ctx("dl_s").unwrap_or_else(|_| panic!("no client"));
         for whole_file in [false, true] {
             let item = stream::Segment { url: format!("http://127.0.0.1:{port}/1.m4s"), range: None, key: None, whole_file };
-            let track = stream::TrackPlan { role: stream::TrackRole::Main, items: vec![item], fmp4: true };
+            let track = stream::TrackPlan { role: stream::TrackRole::Main, items: vec![item], fmp4: true, last_optional: false };
             let saved = TrackSide { done: 1, bytes: u64::MAX, total: 1, last_len: Some(u64::MAX) };
             assert!(!m.last_segment_holds(&ctx, &track, &saved, &file, u64::MAX).await);
         }
