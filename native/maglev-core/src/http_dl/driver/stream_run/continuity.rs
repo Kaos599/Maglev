@@ -46,10 +46,12 @@ pub(crate) async fn verify<E, F: Future<Output = Result<Vec<u8>, E>>>(
     let mut remaining = held.bytes;
     let mut buffer = [0; 188 * 43];
     let mut last_len = 0;
+    let mut media = false;
     for index in 0..held.done {
         let item = fetch_item(index).await.map_err(Failure::Fetch)?;
         last_len = item.len() as u64;
-        if last_len == 0 || last_len > remaining {
+        // A server may have nothing in its last segment. Something must still show that this is the same video.
+        if (last_len == 0 && (index < init_items || index + 1 != held.total)) || last_len > remaining {
             return Err(Failure::Mismatch);
         }
         for expected in item.chunks(buffer.len()) {
@@ -61,9 +63,11 @@ pub(crate) async fn verify<E, F: Future<Output = Result<Vec<u8>, E>>>(
             }
         }
         remaining -= last_len;
+        media |= index >= init_items && last_len > 0;
     }
 
     if remaining != 0
+        || !media
         || held.last_len.is_some_and(|saved| saved != last_len)
         || local.read(&mut buffer[..1]).map_err(|_| Failure::Mismatch)? != 0
     {

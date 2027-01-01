@@ -123,7 +123,7 @@ async fn verify_captions(
         if !current() { return Err(Failure::Fetch(FetchFail::Short)); }
         let raw = fetched(ctx, budget, track, i).await.map_err(Failure::Fetch)?.ok_or(Failure::Mismatch)?;
         budget.release(i);
-        last_len = caption_at(file, at, i, &raw).ok_or(Failure::Mismatch)?;
+        last_len = if raw.is_empty() && i + 1 == held.total { 0 } else { caption_at(file, at, i, &raw).ok_or(Failure::Mismatch)? };
         at += last_len;
     }
     if at != held.bytes || held.last_len.is_some_and(|saved| saved != last_len) {
@@ -154,7 +154,10 @@ async fn fetched(
 ) -> Result<Option<Vec<u8>>, FetchFail> {
     let item = &track.items[i];
     budget.open(i, item.range.map(|(_, len)| len));
-    let mut data = fetch::fetch_segment(ctx, &item.url, item.range, MAX_SEGMENT_BYTES, budget, i).await?;
+    let mut data = match fetch::fetch_segment(ctx, &item.url, item.range, MAX_SEGMENT_BYTES, budget, i).await {
+        Err(FetchFail::Empty) => return Ok(Some(Vec::new())),
+        other => other?,
+    };
     if let Some(k) = &item.key {
         let Ok(key) = <[u8; 16]>::try_from(fetch::fetch_vec(ctx, &k.uri, None, 64).await?) else { return Ok(None) };
         let Ok(plain) = fetch::decrypt_aes128_cbc(&key, &k.iv, data) else { return Ok(None) };
@@ -280,7 +283,7 @@ pub(super) async fn holds(
         let mut bytes = vec![0u8; n];
         file.read_exact_at(&mut bytes, from).is_ok().then_some(bytes)
     };
-    let last = old.done - 1;
+    let mut last = old.done - 1;
     if track.items[last].whole_file {
         // It can be a whole film, so its middle and its end are compared. The start is mostly the format's own header.
         for (from, n) in crate::http_dl::existing::sample_slices(old.bytes).into_iter().rev().take(2) {
@@ -302,8 +305,18 @@ pub(super) async fn holds(
         let n = old.last_len.or_else(|| stream::captions::text(track.role, last, &raw).map(|t| t.len() as u64)).unwrap_or(0);
         return Ok(n > 0 && n <= old.bytes && (last > 0 || n == old.bytes) && caption_at(file, old.bytes - n, last, &raw) == Some(n));
     }
-    let Some(item) = as_written(ctx, budget, track, last).await? else { return Ok(false) };
+    let Some(mut item) = as_written(ctx, budget, track, last).await? else { return Ok(false) };
     budget.release(last);
+    if item.is_empty() {
+        // Bytes of it were saved, so this is the server's trouble of the moment.
+        if old.last_len.is_some() { return Err(FetchFail::Empty); }
+        // The stream ends with a segment that holds nothing, so the one before it ends the part.
+        if old.done != old.total || last == 0 { return Ok(false); }
+        last -= 1;
+        let Some(before) = as_written(ctx, budget, track, last).await? else { return Ok(false) };
+        budget.release(last);
+        item = before;
+    }
     let n = item.len() as u64;
     // The only saved item starts the part as well.
     if n == 0 || n > old.bytes || (last == 0 && n != old.bytes) || old.last_len.is_some_and(|saved| saved != n) {

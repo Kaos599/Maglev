@@ -95,7 +95,7 @@ fn media_reason(failure: &ResolveFail) -> MediaReason {
             FetchFail::Status(..) => MediaReason::Http,
             FetchFail::TooBig => MediaReason::TooLarge,
             FetchFail::RangeIgnored => MediaReason::Unsupported,
-            FetchFail::Send(_) | FetchFail::Body(_) | FetchFail::Short | FetchFail::Sink(_) => MediaReason::Network,
+            FetchFail::Send(_) | FetchFail::Body(_) | FetchFail::Short | FetchFail::Empty | FetchFail::Sink(_) => MediaReason::Network,
         },
     }
 }
@@ -114,7 +114,7 @@ fn probe_fail_of(r: ResolveFail, typed_host: &str) -> ProbeFail {
                 Some(Refusal::Redirect) => ProbeFail::LocalRedirect,
                 None => ProbeFail::Net,
             },
-            FetchFail::Body(_) | FetchFail::Short | FetchFail::Sink(_) => ProbeFail::Net,
+            FetchFail::Body(_) | FetchFail::Short | FetchFail::Empty | FetchFail::Sink(_) => ProbeFail::Net,
             FetchFail::TooBig | FetchFail::RangeIgnored => ProbeFail::Stream(StreamError::Unsupported),
         },
     }
@@ -226,7 +226,7 @@ fn end_of_fail(f: FetchFail) -> TrackEnd {
         FetchFail::Page => TrackEnd::Fatal(Event::StreamRefused(DlError::NotAFile)),
         FetchFail::Status(s, ra) => TrackEnd::Status(s, ra),
         FetchFail::Send(e) => TrackEnd::Send(e),
-        FetchFail::Body(_) | FetchFail::Short | FetchFail::Sink(_) => TrackEnd::Broken,
+        FetchFail::Body(_) | FetchFail::Short | FetchFail::Empty | FetchFail::Sink(_) => TrackEnd::Broken,
         FetchFail::TooBig | FetchFail::RangeIgnored => TrackEnd::Fatal(Event::StreamRefused(DlError::StreamUnsupported)),
     }
 }
@@ -252,7 +252,7 @@ struct Flight {
     asked: Instant,
     /// How often it was put back in line after a failure that often passes (`Window::retry_failed`).
     tries: u32,
-    /// How many of those in a row were for a 404 or 410.
+    /// How many of those in a row said that there is nothing there, for a segment the track may do without.
     gone: u32,
     /// It is not asked for again before this.
     after: Option<Instant>,
@@ -266,14 +266,17 @@ const SEGMENT_RETRIES: u32 = 3;
 /// every segment, and the track must end soon then, not after a few tries for each of them.
 const RETRIES_AT_ONCE: u32 = 2 * SEGMENT_RETRIES;
 
+/// A server that brought bytes this short a time ago still takes the link.
+const SERVED_LATELY: Duration = Duration::from_secs(10);
+
 /// Whether the same request may well be answered a moment later: a broken connection, a server error, or a segment that
-/// one node of a CDN doesn't have yet. `plan_expired`: a missing segment then means that the playlist has to be read
+/// one node of a CDN doesn't have yet, or for which it sent nothing or a page. `plan_expired`: a missing segment then means that the playlist has to be read
 /// again, and waiting first helps nobody. A server that names a wait of its own (`Retry-After`) is left alone by the whole
 /// transfer.
 fn may_pass(f: &FetchFail, plan_expired: bool) -> bool {
     match f {
         FetchFail::Status(404 | 410, None) => !plan_expired,
-        FetchFail::Status(408 | 500 | 502 | 504, None) | FetchFail::Body(_) | FetchFail::Short => true,
+        FetchFail::Status(408 | 500 | 502 | 504, None) | FetchFail::Body(_) | FetchFail::Short | FetchFail::Empty | FetchFail::Page => true,
         FetchFail::Send(e) => refusal(e, "").is_none(),
         _ => false,
     }
@@ -461,14 +464,14 @@ impl Window {
 
     /// Puts the segments whose Wi-Fi request failed in a way that often passes back in line, each after a wait of its own.
     /// The others go on meanwhile. One that has used up its tries, or finds `RETRIES_AT_ONCE` used up, keeps its failure
-    /// (`failed`). `optional` names a segment that may not exist (`TrackPlan::last_optional`). It is left out only after
-    /// that many tries in a row found it missing, so those are counted for it alone.
-    fn retry_failed(&mut self, budget: &stream::ByteBudget, plan_expired: bool, optional: impl Fn(usize) -> bool, now: Instant) {
-        let mut used: u32 = self.0.iter().filter(|f| f.arrived().is_none() && !optional(f.seq)).map(|f| f.tries).sum();
+    /// (`failed`). `may_lack` says whether the answer may mean that there is no such segment. It is left out only after that
+    /// many tries in a row said so, and those are counted for it alone.
+    fn retry_failed(&mut self, budget: &stream::ByteBudget, plan_expired: bool, may_lack: impl Fn(&FetchFail, usize) -> bool, now: Instant) {
+        let mut used = self.tries_used();
         for f in self.0.iter_mut().filter(|f| !f.mobile) {
             let Some(Ok(Err(e))) = &f.result else { continue };
-            let missing = matches!(e, FetchFail::Status(404 | 410, _));
-            let tried = if missing && !plan_expired && optional(f.seq) {
+            let lacking = may_lack(e, f.seq) && !(plan_expired && matches!(e, FetchFail::Status(..)));
+            let tried = if lacking {
                 if f.gone >= SEGMENT_RETRIES {
                     continue;
                 }
@@ -484,7 +487,36 @@ impl Window {
             budget.ask_again(f.seq);
             f.after = Some(now + backoff_delay(tried, None, jitter()));
             f.tries += 1;
-            f.gone = if missing { f.gone + 1 } else { 0 };
+            f.gone = if lacking { f.gone + 1 } else { 0 };
+        }
+    }
+
+    /// The tries that count for `RETRIES_AT_ONCE`.
+    fn tries_used(&self) -> u32 {
+        self.0.iter().filter(|f| f.arrived().is_none()).map(|f| f.tries.saturating_sub(f.gone)).sum()
+    }
+
+    /// A 403 for one segment from a server that serves the others, or did a moment ago (`wrote`), mostly means too many
+    /// requests at once: there are fewer from now on, as after a 503, and the segment is asked for again. It has the same
+    /// few tries as any other failure, so a link that has run out is still found out within seconds.
+    fn ease_off(&mut self, room: &mut Room, budget: &stream::ByteBudget, wrote: Option<Instant>, now: Instant) {
+        let serves = wrote.is_some_and(|t| now.saturating_duration_since(t) < SERVED_LATELY)
+            || self.0.iter().any(|f| !f.mobile && (f.arrived().is_some() || (f.handle.is_some() && budget.got(f.seq) > 0)));
+        let running = self.open_wifi();
+        let mut used = self.tries_used();
+        for f in self.0.iter_mut().filter(|f| serves && !f.mobile) {
+            if !matches!(f.result, Some(Ok(Err(FetchFail::Status(403, None))))) || f.tries >= SEGMENT_RETRIES || used >= RETRIES_AT_ONCE {
+                continue;
+            }
+            f.result = None;
+            budget.ask_again(f.seq);
+            f.after = Some(now + backoff_delay(f.tries, None, jitter()));
+            f.tries += 1;
+            f.gone = 0;
+            used += 1;
+            if running > 0 {
+                room.refused(running, f.asked, None, now);
+            }
         }
     }
 
@@ -1893,6 +1925,16 @@ impl Downloads {
             let (track, index) = order.position(seq);
             c.tracks[track].last_optional && index + 1 == c.tracks[track].items.len()
         };
+        // Some servers end a stream with a segment that holds nothing. Anywhere else that would be a hole in the video.
+        let may_lack = |f: &FetchFail, seq| match f {
+            FetchFail::Status(404 | 410, _) => optional(seq),
+            FetchFail::Empty => {
+                let (track, index) = order.position(seq);
+                let track = &c.tracks[track];
+                index + 1 == track.items.len() && index > usize::from(track.fmp4)
+            }
+            _ => false,
+        };
 
         // A proxy change can replace the cached client during a retry wait.
         let Ok(client) = self.client_for_id(c.id) else {
@@ -2031,7 +2073,8 @@ impl Downloads {
             // Offline every request fails, which says nothing about a segment: the track ends and the download waits.
             if window.failed().is_some() && !self.is_offline() {
                 let plan_expired = c.reused_probe && runs.iter().all(|r| r.done == 0 && r.bytes == 0);
-                window.retry_failed(budget, plan_expired, optional, Instant::now());
+                window.ease_off(room, budget, wrote, Instant::now());
+                window.retry_failed(budget, plan_expired, may_lack, Instant::now());
             }
             let now = Instant::now();
             // The segment next to write is always being fetched, or something that ends by itself is running
@@ -2162,7 +2205,7 @@ impl Downloads {
             let bytes = match joined {
                 Err(_) => return TrackEnd::Broken,
                 // Every try in a row said that there is no such segment.
-                Ok(Err(FetchFail::Status(404 | 410, _))) if gone >= SEGMENT_RETRIES && optional(written) => Vec::new(),
+                Ok(Err(f)) if gone >= SEGMENT_RETRIES && may_lack(&f, written) => Vec::new(),
                 Ok(Err(f)) => return end_of_fail(f),
                 Ok(Ok(b)) => b,
             };
@@ -2173,6 +2216,7 @@ impl Downloads {
             debug_assert_eq!(runs[ti].done, idx);
             let data = match &c.tracks[ti].items[idx].key {
                 None => bytes,
+                Some(_) if bytes.is_empty() => bytes,
                 Some(k) => {
                     let cached = keys.get(&k.uri).copied();
                     let key = match cached {
@@ -2196,7 +2240,7 @@ impl Downloads {
             };
 
             let role = c.tracks[ti].role;
-            let data = if matches!(role, stream::TrackRole::Vtt | stream::TrackRole::Ttml) {
+            let data = if !data.is_empty() && matches!(role, stream::TrackRole::Vtt | stream::TrackRole::Ttml) {
                 let text = if role == stream::TrackRole::Vtt {
                     let ends = tokio::task::block_in_place(|| stream::captions::saved_ends(&runs[ti].file, runs[ti].bytes));
                     let Ok((head, tail)) = ends else { return TrackEnd::Broken };
@@ -4022,7 +4066,7 @@ index.m3u8
         let answers = |w: &mut Window, statuses: &[u16]| {
             for s in statuses {
                 w.0[0].result = failed(*s);
-                w.retry_failed(&budget, false, |seq| seq == 7, Instant::now());
+                w.retry_failed(&budget, false, |_, seq| seq == 7, Instant::now());
             }
             (w.0[0].gone, w.failed())
         };
@@ -4035,7 +4079,7 @@ index.m3u8
 
         // Of many that are missing only a few are asked for again.
         let mut w = Window((0..10).map(flight).collect());
-        w.retry_failed(&budget, false, |_| false, Instant::now());
+        w.retry_failed(&budget, false, |_, _| false, Instant::now());
         assert_eq!(w.0.iter().filter(|f| f.after.is_some()).count(), RETRIES_AT_ONCE as usize);
         assert_eq!(w.failed(), Some(RETRIES_AT_ONCE as usize));
     }

@@ -60,6 +60,8 @@ pub enum FetchFail {
     Body(reqwest::Error),
     /// The body ended before the promised length.
     Short,
+    /// The server said yes and sent a segment without a single byte.
+    Empty,
     /// The body is bigger than the limit.
     TooBig,
     /// A range was asked for and the server sent the whole file.
@@ -164,7 +166,8 @@ fn range_206_matches(resp: &reqwest::Response, offset: u64, length: u64) -> bool
 }
 
 /// True when the reply is labelled a web page. A label alone is weak: PHP puts it on keys and segments too, so
-/// [`fetch_vec_in`] also looks at the bytes. Binary data can start with markup, so the bytes alone are not enough either.
+/// [`fetch_vec_in`] also looks at the bytes. For a key both must say so. No segment opens like a page, so there the
+/// bytes alone are enough, whatever the label.
 pub(crate) fn is_page_response(resp: &reqwest::Response) -> bool {
     resp.headers().get_all(CONTENT_TYPE).iter().any(|value| {
         let mime = value.as_bytes().split(|b| *b == b';').next().unwrap_or_default().trim_ascii();
@@ -249,13 +252,19 @@ async fn fetch_vec_in(
         }
         out.extend_from_slice(&chunk);
     }
-    if labelled_page && is_document(&String::from_utf8_lossy(&out[..out.len().min(PAGE_START_BYTES)])) {
+    if (labelled_page || budget.is_some()) && is_document(&String::from_utf8_lossy(&out[..out.len().min(PAGE_START_BYTES)])) {
+        return Err(FetchFail::Page);
+    }
+    if budget.is_some() && is_json(&out) {
         return Err(FetchFail::Page);
     }
     if let Some(p) = promised {
         if (out.len() as u64) != p {
             return Err(FetchFail::Short);
         }
+    }
+    if budget.is_some() && out.is_empty() {
+        return Err(FetchFail::Empty);
     }
     Ok(out)
 }
@@ -319,6 +328,12 @@ fn is_document(text: &str) -> bool {
     false
 }
 
+/// True when all of it is one JSON object or list: an error message in place of a segment.
+fn is_json(bytes: &[u8]) -> bool {
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).trim_ascii_start();
+    matches!(text.first(), Some(b'{' | b'[')) && serde_json::from_slice::<serde::de::IgnoredAny>(text).is_ok()
+}
+
 /// Decode playlist responses separately from binary segments and keys.
 fn playlist_text(bytes: Vec<u8>) -> Result<String, FetchFail> {
     let text = String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
@@ -373,6 +388,16 @@ mod tests {
             "<htmlish>", "<!DOCTYPE html5>", "", "<html", "<!DOCTYPE>html", "<!-- <html>", "><html>",
         ] {
             assert_eq!(playlist_text(other.as_bytes().to_vec()).unwrap(), other);
+        }
+    }
+
+    #[test]
+    fn only_a_whole_json_answer_counts_as_one() {
+        for error in [&b"{\"error\":\"expired\"}\n"[..], b"\xef\xbb\xbf [1]", b"{}"] {
+            assert!(is_json(error));
+        }
+        for other in [&b""[..], b"{\x00\x01", b"{} G", b"12", b"GET", b"\x47{}"] {
+            assert!(!is_json(other));
         }
     }
 
