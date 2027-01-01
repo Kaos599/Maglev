@@ -189,6 +189,36 @@ pub fn parse(text: &str, base: &str) -> Result<Doc, StreamError> {
     parse_media(&lines, base).map(Doc::Media)
 }
 
+fn parse_height_token(token: &str) -> Option<u32> {
+    let digit_len = token.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digit_len == 0 {
+        return None;
+    }
+    let after_p = token[digit_len..].strip_prefix(['p', 'P'])?;
+    if !after_p.is_empty() {
+        let fps_digits = after_p.bytes().take_while(|b| b.is_ascii_digit()).count();
+        let tail = &after_p[fps_digits..];
+        if !(1..=3).contains(&fps_digits) || (!tail.is_empty() && !tail.eq_ignore_ascii_case("fps")) {
+            return None;
+        }
+    }
+    let height: u32 = token[..digit_len].parse().ok()?;
+    (144..=8640).contains(&height).then_some(height)
+}
+
+fn parse_name_height(name: &str) -> Option<u32> {
+    let mut found = None;
+    for token in name.split(|c: char| !c.is_alphanumeric()) {
+        if let Some(h) = parse_height_token(token) {
+            if found.is_some_and(|prev| prev != h) {
+                return None;
+            }
+            found = Some(h);
+        }
+    }
+    found
+}
+
 fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
     let mut variants: Vec<Variant> = Vec::new();
     let mut subtitles = Vec::new();
@@ -205,10 +235,18 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
             }
             let Some(raw) = lines.get(j) else { break };
             let uri = resolve_url(base, raw).ok_or(StreamError::Unsupported)?;
-            let (width, height) = match attr(&attrs, "RESOLUTION").and_then(|r| r.split_once(['x', 'X'])) {
+            let (mut width, mut height) = match attr(&attrs, "RESOLUTION").and_then(|r| r.split_once(['x', 'X'])) {
                 Some((w, h)) => (w.trim().parse().ok(), h.trim().parse().ok()),
                 None => (None, None),
             };
+            if height.is_none_or(|h| h == 0) {
+                if let Some(h) = attr(&attrs, "NAME").and_then(parse_name_height) {
+                    if width == Some(0) {
+                        width = None;
+                    }
+                    height = Some(h);
+                }
+            }
             let identity_attrs = identity_attrs(&attrs, &[]);
             variants.push(Variant {
                 index: variants.len(),
@@ -601,5 +639,34 @@ https://other.test/360.m3u8\n";
         }
         text.push_str("#EXT-X-ENDLIST\n");
         assert_eq!(media(&text), Err(StreamError::Unsupported));
+    }
+
+    #[test]
+    fn master_falls_back_to_name_attribute_for_height() {
+        let text = "#EXTM3U\n\
+#EXT-X-STREAM-INF:BANDWIDTH=2500000,NAME=\"1080p\"\n1080.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=1200000,NAME=720p\n720.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=800000,NAME=\"480P HD\"\n480.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=640x360,NAME=\"999p\"\n360.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=200000,NAME=\"auto\"\nauto.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=4000000,NAME=\"1080p60\"\n1080p60.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=1800000,RESOLUTION=0x0,NAME=\"HD 720p\"\n720hd.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=600000,NAME=\"60p\"\nfps.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=600000,NAME=\"1080px\"\npx.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=600000,NAME=\"720p / 1080p\"\nambig.m3u8\n";
+        let Doc::Master(m) = parse(text, BASE).unwrap() else {
+            panic!("expected master playlist");
+        };
+        assert_eq!(m.variants.len(), 10);
+        assert_eq!((m.variants[0].width, m.variants[0].height), (None, Some(1080)));
+        assert_eq!((m.variants[1].width, m.variants[1].height), (None, Some(720)));
+        assert_eq!((m.variants[2].width, m.variants[2].height), (None, Some(480)));
+        assert_eq!((m.variants[3].width, m.variants[3].height), (Some(640), Some(360)));
+        assert_eq!((m.variants[4].width, m.variants[4].height), (None, None));
+        assert_eq!((m.variants[5].width, m.variants[5].height), (None, Some(1080)));
+        assert_eq!((m.variants[6].width, m.variants[6].height), (None, Some(720)));
+        assert_eq!((m.variants[7].width, m.variants[7].height), (None, None));
+        assert_eq!((m.variants[8].width, m.variants[8].height), (None, None));
+        assert_eq!((m.variants[9].width, m.variants[9].height), (None, None));
     }
 }

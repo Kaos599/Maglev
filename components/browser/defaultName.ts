@@ -31,16 +31,19 @@ function mimeExt(mime?: string | null): string {
   return MIME_EXTS[(mime ?? '').split(';')[0].trim().toLowerCase()] ?? '';
 }
 
+const WATCH_M3U8_PATH = /(?:^|\/)watch\/m3u8\/?$/;
+
 /**
- * Whether a download is a video playlist rather than a file: by the type the server sent, or by `.m3u8` / `.mpd` at the
- * end of the link's path. A playlist is saved through the stream sheet, since saved as a file it is only text.
+ * Whether a download is a video playlist rather than a file: by the type the server sent, or by `.m3u8` / `.mpd` (or
+ * an extensionless `/watch/m3u8` endpoint) at the end of the link's path. A playlist is saved through the stream
+ * sheet, since saved as a file it is only text.
  */
 export function playlistKind(mime?: string | null, url?: string | null): 'hls' | 'dash' | null {
   const m = (mime ?? '').split(';')[0].trim().toLowerCase();
   if (m === 'application/dash+xml') return 'dash';
   if (m === 'application/vnd.apple.mpegurl' || m === 'application/x-mpegurl' || m === 'audio/mpegurl' || m === 'audio/x-mpegurl') return 'hls';
-  const path = (url ?? '').split(/[?#]/)[0].toLowerCase();
-  if (path.endsWith('.m3u8')) return 'hls';
+  const path = (url ?? '').trim().split(/[?#]/)[0].replace(/^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/]*/i, '').toLowerCase();
+  if (path.endsWith('.m3u8') || WATCH_M3U8_PATH.test(path)) return 'hls';
   if (path.endsWith('.mpd')) return 'dash';
   return null;
 }

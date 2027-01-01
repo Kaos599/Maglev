@@ -206,6 +206,14 @@ object FoundClassifier {
 
     internal fun classifyFilename(name: String): Classified? = byExtension(PageFileName.extOf(name))
 
+    private val watchM3u8Re = Regex("(?:^|/)watch/m3u8/?$", RegexOption.IGNORE_CASE)
+
+    /** True for extensionless HLS endpoints such as `/watch/m3u8?wmsAuthSign=...`. */
+    internal fun isWatchM3u8(url: String): Boolean = watchM3u8Re.containsMatchIn(pathOf(url))
+
+    private fun byPath(url: String, ext: String? = extensionOf(url)): Classified? =
+        byExtension(ext) ?: if (isWatchM3u8(url)) Classified("video", "m3u8", "hls", false) else null
+
     private fun byExtension(ext: String?): Classified? {
         if (ext == null) return null
         return when (ext) {
@@ -228,7 +236,7 @@ object FoundClassifier {
     fun classifyNetwork(url: String, accept: String? = null, hasRange: Boolean = false, hlsSeen: Boolean = false): Classified? {
         if (normalize(url) == null) return null
         val ext = extensionOf(url)
-        val c = byExtension(ext)
+        val c = byPath(url, ext)
         if (c != null) {
             if (ext in captions) return c
             if (c.kind != "video" && c.kind != "audio") return null
@@ -257,7 +265,7 @@ object FoundClassifier {
     fun classifyLoaded(url: String, media: String, hlsSeen: Boolean): Classified? {
         if (hlsSeen || normalize(url) == null) return null
         val ext = extensionOf(url)
-        return if (byExtension(ext) == null) Classified(media, ext, null, false) else null
+        return if (byPath(url, ext) == null) Classified(media, ext, null, false) else null
     }
 
     private val wholeTypes = mapOf(
@@ -271,7 +279,7 @@ object FoundClassifier {
      */
     fun classifyWhole(url: String, mime: String): Classified? {
         val ext = wholeTypes[mime] ?: return null
-        if (normalize(url) == null || byExtension(extensionOf(url)) != null) return null
+        if (normalize(url) == null || byPath(url) != null) return null
         return Classified(mime.substringBefore('/'), ext, null, false)
     }
 
@@ -306,9 +314,8 @@ object FoundClassifier {
     fun classifyPage(url: String, hint: String? = null): Classified? {
         if (normalize(url) == null) return null
         val ext = extensionOf(url)
-        val c = byExtension(ext)
-        if (c != null) return c
-        return if (hint == "video" || hint == "audio" || hint == "image") Classified(hint, ext, null, false) else null
+        return byPath(url, ext)
+            ?: if (hint == "video" || hint == "audio" || hint == "image") Classified(hint, ext, null, false) else null
     }
 
     private fun httpHeaderUrl(raw: String?): String? {

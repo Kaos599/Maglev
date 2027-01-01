@@ -236,7 +236,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
       m = /^([\w+\/-]{16,2800})=*(?:["'`)\s]|$)/.exec(plain(s.slice(at, at + 3000)));
       if (!m) continue;
       try { u = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { continue; }
-      if (!/^https?:\/\/[^"'\s<>{}\\\x00-\x1f\x7f-\xff]+$/i.test(u) || !/\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)(?:[?#]|$)/i.test(u)) continue;
+      if (!/^https?:\/\/[^"'\s<>{}\\\x00-\x1f\x7f-\xff]+$/i.test(u) || !/(?:\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)|\/watch\/m3u8\/?)$/i.test(u.split(/[?#]/)[0].replace(/^https?:\/\/[^/]*/i, ''))) continue;
       out += '\n\0\n"' + u + '"';
       found++;
     }
@@ -246,7 +246,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
   // costs the text budget no more than a short script does.
   function around(s){
     var out = '', end = 0, m, from, to, edge = /["'\s<>]/;
-    var re = /\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)\b|\b(?:mime)?type\\*["']?\s*:\s*\\*["'](?:hls|dash|(?:application|audio).{1,16}(?:mpegurl|apple\.mpegurl|dash.{1,6}xml))\s*(?:;|\\*["'])/gi;
+    var re = /\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)\b|\\*\/watch\\*\/m3u8\b|\b(?:mime)?type\\*["']?\s*:\s*\\*["'](?:hls|dash|(?:application|audio).{1,16}(?:mpegurl|apple\.mpegurl|dash.{1,6}xml))\s*(?:;|\\*["'])/gi;
     while (out.length < 20000 && (m = re.exec(s))) {
       if (m.index < end) continue;
       from = Math.max(end, m.index - 600);
@@ -336,7 +336,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
       }
     }
     // A quoted address is an address; a bare "video.mp4" in code is not, and neither is a template with {braces}.
-    re = /["']([^"'\s<>{}]{1,2048}?\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)(?:[?#][^"'\s<>{}]*)?)["']/gi;
+    re = /["']([^"'\s<>{}]{0,2048}?(?:[^"'\s<>{}]\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)|\/watch\/m3u8\/?)(?:[?#][^"'\s<>{}]*)?)["']/gi;
     // Skip a short run of ads or pieces without spending all twenty media candidates on them.
     var inspected = 0;
     guard = 0;
@@ -347,7 +347,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
         if (!path) continue;
         guard++;
         if (/\.(?:mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)$/i.test(path)) push(list, u, 'audio');
-        else if (/\.(?:m3u8|mpd|mp4|webm)$/i.test(path)) push(list, u, 'video');
+        else if (/(?:\.(?:m3u8|mpd|mp4|webm)|\/watch\/m3u8\/?)$/i.test(path)) push(list, u, 'video');
       }
     }
   }
@@ -908,8 +908,9 @@ object StreamSniff {
     function heard(u, t, start){
       var p;
       try { p = new URL(u); } catch (e) { return; }
-      var dash = t === 'application/dash+xml' || /\.mpd$/i.test(p.pathname);
-      var list = dash || !!TYPES[t] || /\.m3u8$/i.test(p.pathname);
+      var lt = listType(u);
+      var dash = t === 'application/dash+xml' || lt === 'application/dash+xml';
+      var list = dash || !!TYPES[t] || !!lt;
       if (!list && !lists.length) return;
       var at = p.origin + p.pathname, full = u.split('#', 1)[0];
       var owned = null;
@@ -1088,7 +1089,7 @@ object StreamSniff {
     // and no piece of a stream. Those have a cap of their own, so a wall of clips leaves room for the unnamed ones.
     function loaded(u, by, t, generation){
       var path = u.split(/[?#]/)[0], named = MEDIA.test(path);
-      if (played[u] || (named ? files : loads) >= $MAX_PER_FRAME || /^(?:image|text)\//.test(t) || NOT_FILE.test(path)) return;
+      if (played[u] || (named ? files : loads) >= $MAX_PER_FRAME || /^(?:image|text)\//.test(t) || NOT_FILE.test(path) || listType(u)) return;
       played[u] = true;
       if (named) files++;
       else loads++;
@@ -1137,7 +1138,7 @@ object StreamSniff {
       if (!/^(?:text\/(?:plain|css|html|javascript|xml)|application\/(?:javascript|octet-stream|xml)|image\/(?:jpeg|png))?$/.test(t)) return;
       var url = publicUrl(u) || cachedPlayerUrl(u);
       if (!url || oneUse(u)) return;
-      if (/\.(?:m3u8|mpd|mp4|m4s|ts|aac|webm|vtt|srt|ttml|dfxp|woff2?|ttf|otf)$/i.test(url.pathname)) return;
+      if (listType(u) || /\.(?:m3u8|mpd|mp4|m4s|ts|aac|webm|vtt|srt|ttml|dfxp|woff2?|ttf|otf)$/i.test(url.pathname)) return;
       // Leave room for later playlists even when a framework loads many scripts or images via fetch.
       if (/^(?:image\/|(?:application|text)\/javascript)/.test(t) || /\.(?:m?js|png|jpe?g|webp)$/i.test(url.pathname)) {
         if (assets >= 2) return;
@@ -1161,8 +1162,10 @@ object StreamSniff {
     }
     /** A playlist by its address alone, or ''. */
     function listType(u){
-      var end = /\.(m3u8|mpd)$/i.exec(u.split(/[?#]/)[0]);
-      return !end ? '' : end[1].toLowerCase() === 'mpd' ? 'application/dash+xml' : 'application/vnd.apple.mpegurl';
+      var path = u.split(/[?#]/)[0].replace(/^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/]*/i, '');
+      var end = /\.(m3u8|mpd)$/i.exec(path);
+      if (end) return end[1].toLowerCase() === 'mpd' ? 'application/dash+xml' : 'application/vnd.apple.mpegurl';
+      return /(?:^|\/)watch\/m3u8\/?$/i.test(path) ? 'application/vnd.apple.mpegurl' : '';
     }
     // The player's own cached response can include a signed-in or redirected manifest. Never
     // replay a credentialed request on the wire, or let a service worker turn a miss into one.
@@ -1567,12 +1570,13 @@ object StreamSniff {
         }
         if (seen[u] || (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest')) continue;
         // What a service worker answered never passes the app as a request of the page, so the ending is told from here.
-        if (e.workerStart > 0 && listType(u)) {
-          report(u, listType(u), generation);
+        var lt = listType(u);
+        if (e.workerStart > 0 && lt) {
+          report(u, lt, generation);
           continue;
         }
-        if (/\.m3u8$/i.test(u.split(/[?#]/)[0])) track(u);
-        if (!HAS_TYPE && !NOT_LIST.test(u.split(/[?#]/)[0])) {
+        if (lt === 'application/vnd.apple.mpegurl') track(u);
+        if (!HAS_TYPE && !lt && !NOT_LIST.test(u.split(/[?#]/)[0])) {
           seen[u] = 1;
           probe(u);
         }
@@ -1597,7 +1601,7 @@ object StreamSniff {
           try { link = new URL(raw, document.baseURI); } catch (e) { return; }
           var url = link.href, path = link.pathname.toLowerCase();
           if ((link.protocol !== 'https:' && link.protocol !== 'http:') || link.username || link.password || url.length > 2048 ||
-              !(path.endsWith('.m3u8') || path.endsWith('.mpd'))) return;
+              !listType(url)) return;
           // Like the main scan, allow a zero-size player waiting for Play unless it looks like an ad.
           var label = (player.getAttribute('id') || '') + ' ' + (player.getAttribute('class') || '');
           if ((/\b(ads?|advertisement|preroll|beacon|pixel)\b/i.test(label) ||
