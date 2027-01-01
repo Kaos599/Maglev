@@ -44,6 +44,11 @@ pub trait PeerConnectionHandler {
     fn maglev_upload_allowed(&self) -> bool {
         true
     }
+    /// MAGLEV PATCH (hunk 40): whether a peer that said nothing for the read timeout, `answer_within`, may stay.
+    /// The default keeps the short read timeout for every silence (the metadata reader wants that).
+    fn maglev_may_stay_silent(&self, _answer_within: Duration) -> bool {
+        false
+    }
     fn should_send_bitfield(&self) -> bool;
     fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize>;
     fn on_handshake(&self, handshake: Handshake, ckind: ConnectionKind) -> anyhow::Result<()>;
@@ -74,6 +79,10 @@ pub enum WriterRequest {
     ReadChunkRequest(ChunkInfo),
     Disconnect(anyhow::Result<()>),
 }
+
+/// MAGLEV PATCH (hunk 40): how long a peer that owes us nothing may stay silent. Peers send a keep-alive about every two
+/// minutes (BEP 3), so a limit under that drops healthy peers that only keep us choked for now.
+pub const PEER_IDLE_LIMIT: Duration = Duration::from_secs(150);
 
 // MAGLEV PATCH: coalesce only ready block requests. Never wait for a batch to
 // fill, and leave the first control or upload command for the ordinary writer.
@@ -579,7 +588,12 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
 
         let reader = async move {
             loop {
-                let message = read_buf.read_message(&mut read, rwtimeout).await?;
+                // MAGLEV PATCH (hunk 40): `rwtimeout` is for a peer that owes us a block or stopped inside a message.
+                let message = read_buf
+                    .read_message_or_wait(&mut read, rwtimeout, |waited| {
+                        waited < PEER_IDLE_LIMIT && self.handler.maglev_may_stay_silent(rwtimeout)
+                    })
+                    .await?;
                 trace!("received: {:?}", &message);
 
                 // A buffered message still consumes budget, but needn't reschedule the peer by itself.

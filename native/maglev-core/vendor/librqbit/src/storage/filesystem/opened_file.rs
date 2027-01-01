@@ -276,6 +276,11 @@ impl OpenedFile {
         }
     }
 
+    /// MAGLEV PATCH (hunk 41)
+    pub(super) fn path(&self) -> PathBuf {
+        self.file.read().path.clone()
+    }
+
     /// Only used on storage taken out of service. Never pin an unlinked file while waiting for space.
     #[cfg(unix)]
     pub fn detach_after_failure(&self) {
