@@ -32,6 +32,14 @@ fn longer_saved_file_error() -> EngineError {
     )
 }
 
+/// An unavailable folder cannot prove file identity. Retry through normal checked removal once access returns.
+fn require_delete_access(h: &Handle20) -> Result<(), EngineError> {
+    if !h.maglev_read_only() && crate::folder_access::must_wait(h.output_folder()) {
+        return Err(EngineError::new(ErrorCode::AllFilesAccessOff, "Allow access to your files, then try deleting them again."));
+    }
+    Ok(())
+}
+
 fn membership_busy() -> EngineError {
     EngineError::new(ErrorCode::Unsupported, "This torrent is changing. Try again in a moment.")
 }
@@ -265,7 +273,9 @@ impl MaglevEngine {
                 }
                 return Err(EngineError::not_found());
             }
-            self.retry_saved(&id, hash, None)?;
+            if !self.meta.lock().get(&id).is_some_and(waits_for_storage) {
+                self.retry_saved(&id, hash, None)?;
+            }
         }
         self.reject_if_moving(&id)?;
         // Recheck replaces the handle under the tick lock. Wait for the current
@@ -327,6 +337,16 @@ impl MaglevEngine {
                     ErrorCode::Unsupported,
                     "Some files here are different. Choose what to do with them first.",
                 ))
+            }
+            Some(HEALTH_STORAGE_UNAVAILABLE) if self.meta.lock().get(&id).is_some_and(waits_for_access) => {
+                // You asked for it, so it goes on by itself once the folder opens.
+                self.meta.lock().update(&id, |m| {
+                    if m.paused_by.as_deref() == Some(PAUSED_BY_USER) {
+                        m.paused_by = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
+                    }
+                });
+                self.save_meta();
+                return Err(access_off_error());
             }
             Some(HEALTH_STORAGE_UNAVAILABLE) => {
                 return Err(EngineError::new(
@@ -627,10 +647,14 @@ impl MaglevEngine {
         only_files: Option<Vec<usize>>,
         folder: String,
         recheck_key: Option<String>,
+        read_only_files: bool,
     ) -> Result<(), EngineError> {
         // The file may not say it is private, so the restriction has to come from the torrent's record.
         let private = self.meta.lock().get(id).is_some_and(|m| m.private_discovery);
-        let opts = Self::readd_options(&bytes, only_files, folder, recheck_key, private);
+        let opts = AddTorrentOptions {
+            read_only_files,
+            ..Self::readd_options(&bytes, only_files, folder, recheck_key, private)
+        };
         match self.session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await {
             Ok(AddTorrentResponse::Added(_, new_handle)) => {
                 self.apply_readd_settings(id, &new_handle);
@@ -641,7 +665,7 @@ impl MaglevEngine {
         }
     }
 
-    fn readd_options(
+    pub(super) fn readd_options(
         bytes: &[u8], only_files: Option<Vec<usize>>, folder: String, recheck_key: Option<String>,
         private_discovery: bool,
     ) -> AddTorrentOptions {
@@ -659,7 +683,7 @@ impl MaglevEngine {
         }
     }
 
-    fn apply_readd_settings(&self, id: &str, h: &Handle20) {
+    pub(super) fn apply_readd_settings(&self, id: &str, h: &Handle20) {
         self.apply_saved_order(id, h);
         self.apply_saved_limits(id, h);
         self.apply_no_seed(id, h);
@@ -750,11 +774,17 @@ impl MaglevEngine {
         instance: Option<&str>,
     ) -> Result<(), EngineError> {
         self.reject_if_moving(id)?;
+        // Its first copy is still there. A check that finds the saved copy changed would download over it.
+        // Another folder would leave that copy with nobody.
+        if super::move_on::has_note(&self.session_dir, id) {
+            return Err(membership_busy());
+        }
         let bytes = h
             .with_metadata(|m| m.torrent_bytes.clone())
             .map_err(|_| EngineError::internal("This torrent has no info to check yet"))?;
         let only_files = only_files_override.or_else(|| h.only_files());
         let picked = folder.is_some();
+        let read_only_files = h.maglev_read_only() && folder.as_deref().is_none_or(|f| Path::new(f) == h.output_folder());
         let folder = folder.unwrap_or_else(|| h.output_folder().to_string_lossy().into_owned());
         // The add below sets every included file to the torrent's length before checking a piece, so a longer
         // file of the same name would lose its end. Refused before the torrent is forgotten, so it stays as it was.
@@ -818,6 +848,7 @@ impl MaglevEngine {
             let opts = AddTorrentOptions {
                 preferred_id: Some(h.id()),
                 restore_hash: Some(hash),
+                read_only_files,
                 ..Self::readd_options(&bytes, only_files, folder, recheck_key, private)
             };
             let added = self.session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await
@@ -911,22 +942,28 @@ impl MaglevEngine {
         Ok(removal)
     }
 
-    pub fn delete(&self, id: &str, delete_files: bool) -> Result<(), EngineError> {
-        if self.delete_as(id, delete_files, None, false)? {
+    #[cfg(test)]
+    pub fn delete(self: &Arc<Self>, id: &str, delete_files: bool) -> Result<(), EngineError> {
+        self.delete_unshared(id, delete_files, &SavedElsewhere::new())
+    }
+
+    #[cfg(test)]
+    pub fn delete_unshared(self: &Arc<Self>, id: &str, delete_files: bool, saved: &SavedElsewhere) -> Result<(), EngineError> {
+        if self.delete_as(id, delete_files, None, false, saved)? {
             return Err(EngineError::new(ErrorCode::Permission, "The torrent was removed, but some files couldn't be deleted"));
         }
         Ok(())
     }
 
     pub fn delete_instance(
-        &self, id: &str, delete_files: bool, transfer_instance: &str, only_unfinished: bool,
+        self: &Arc<Self>, id: &str, delete_files: bool, transfer_instance: &str, only_unfinished: bool, saved: &SavedElsewhere,
     ) -> Result<serde_json::Value, EngineError> {
-        let files_unconfirmed = self.delete_as(id, delete_files, Some(transfer_instance), only_unfinished)?;
+        let files_unconfirmed = self.delete_as(id, delete_files, Some(transfer_instance), only_unfinished, saved)?;
         Ok(serde_json::json!({ "files_unconfirmed": files_unconfirmed }))
     }
 
     fn delete_as(
-        &self, id: &str, delete_files: bool, transfer_instance: Option<&str>, only_unfinished: bool,
+        self: &Arc<Self>, id: &str, delete_files: bool, transfer_instance: Option<&str>, only_unfinished: bool, saved: &SavedElsewhere,
     ) -> Result<bool, EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         let deferred = self.session.is_restore_deferred(&id);
@@ -966,6 +1003,16 @@ impl MaglevEngine {
             task.abort();
         }
         let had_handle = !deferred && self.find(hash).is_some();
+        let left = self.first_copy(&id);
+        let mut keep = HashSet::new();
+        let mut unlink = delete_files && !only_unfinished;
+        if let Some(h) = self.find(hash).filter(|_| unlink) {
+            require_delete_access(&h)?;
+            unlink = !h.maglev_read_only();
+            if unlink {
+                keep = self.files_to_keep(&id, &h, None, saved);
+            }
+        }
         let removal = if deferred {
             self.handle.block_on(self.session.forget_deferred(hash))
                 .map(|()| false)
@@ -978,8 +1025,10 @@ impl MaglevEngine {
                 };
                 let result = if only_unfinished {
                     self.session.remove_unfinished(TorrentIdOrHash::Hash(hash), before_delete).await
+                } else if !keep.is_empty() {
+                    self.session.remove_except(TorrentIdOrHash::Hash(hash), &keep, before_delete).await
                 } else {
-                    self.session.remove_for_good(TorrentIdOrHash::Hash(hash), delete_files, before_delete).await
+                    self.session.remove_for_good(TorrentIdOrHash::Hash(hash), unlink, before_delete).await
                 };
                 match result {
                     Ok(()) => Ok(false),
@@ -1009,6 +1058,7 @@ impl MaglevEngine {
                 let _ = std::fs::remove_file(note);
             }
         })?;
+        self.forget_move_on(&id, unlink && keep.is_empty() && !files_unconfirmed, left);
         let in_meta = self.meta.lock().remove_revoked(&id, revocation).is_some();
         let _ = std::fs::remove_file(held_torrent_path(&self.session_dir, &id));
         self.forget_take_over(&id);
@@ -1172,22 +1222,36 @@ impl MaglevEngine {
 
     // ---- remove a file's data -----------------------------------------------------------------------
 
+    #[cfg(test)]
+    pub fn remove_unshared_files(
+        &self, id: &str, indices_json: &str, saved: &SavedElsewhere,
+    ) -> Result<serde_json::Value, EngineError> {
+        let indices: Vec<u32> = serde_json::from_str(indices_json).unwrap();
+        let h = self.find(Self::parse_id(id)?.1).unwrap();
+        let files = h.with_metadata(|md| indices.into_iter().map(|index| SelectedFile {
+            index, path: md.file_infos[index as usize].relative_filename.to_string_lossy().into_owned(),
+        }).collect()).unwrap();
+        let transfer_instance = self.meta.lock().get(id).unwrap().transfer_instance.clone().unwrap();
+        self.remove_selected_files(id, &FileRemovalSelection { transfer_instance, files }, false, saved)
+    }
+
     /// `nativeRemoveFiles`: the files stop downloading, their data is deleted
-    /// from disk and the pieces that overlap them lose their have bits. Returns the verified bytes freed.
+    /// from disk and the pieces that overlap them lose their have bits. Returns the verified bytes freed. A file another
+    /// download needs is only skipped. `saved`: see `SavedElsewhere`.
     ///
     /// librqbit can only rewrite the chunk tracker and delete files safely while the torrent is paused, so a
     /// live torrent is paused first and started again afterwards. The tick lock is held for the whole round
     /// trip, as in `reannounce`, so the governance pass never sees the torrent paused. `paused_by`, `queued`
     /// and `added_at` are not touched. A torrent that is checking or in error is refused with `UNSUPPORTED`.
-    pub fn remove_files(&self, id: &str, files_json: &str, transfer_instance: &str) -> Result<serde_json::Value, EngineError> {
+    pub fn remove_files(&self, id: &str, files_json: &str, transfer_instance: &str, saved: &SavedElsewhere) -> Result<serde_json::Value, EngineError> {
         let files = serde_json::from_str(files_json)
             .map_err(|_| EngineError::new(ErrorCode::InvalidSource, "The file choices couldn't be read"))?;
         let selection = FileRemovalSelection { transfer_instance: transfer_instance.to_owned(), files };
-        self.remove_selected_files(id, &selection, false)
+        self.remove_selected_files(id, &selection, false, saved)
     }
 
     pub(super) fn remove_selected_files(
-        &self, id: &str, selection: &FileRemovalSelection, settle_missing: bool,
+        &self, id: &str, selection: &FileRemovalSelection, settle_missing: bool, saved: &SavedElsewhere,
     ) -> Result<serde_json::Value, EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         let busy = || EngineError::new(
@@ -1206,10 +1270,14 @@ impl MaglevEngine {
             let h = self.find(hash).ok_or_else(crate::transfer_instance::stale)?;
             drop(meta);
 
+            if super::move_on::has_note(&self.session_dir, &id) {
+                return Err(membership_busy());
+            }
+            require_delete_access(&h)?;
             // The selected index and displayed path must agree for every file before any mutation.
             let indices: Vec<u32> = selection.files.iter().map(|file| file.index).collect();
             let folder = h.output_folder();
-            let (remove, valid, file_count, on_disk) = h.with_metadata(|md| {
+            let (remove, valid, file_count) = h.with_metadata(|md| {
                 let valid: Vec<usize> = md.file_infos.iter().enumerate()
                     .filter_map(|(index, file)| (!file.attrs.padding).then_some(index))
                     .collect();
@@ -1235,16 +1303,23 @@ impl MaglevEngine {
                         }
                     }
                 }
-                // A skipped file can hold bytes that no verified piece accounts for.
-                let on_disk = remove.iter().map(|index| {
+                Ok((remove, valid, md.file_infos.len()))
+            }).map_err(|_| EngineError::not_found())??;
+
+            let keep = if h.maglev_read_only() {
+                remove.clone()
+            } else {
+                self.files_to_keep(&id, &h, Some(&remove), saved)
+            };
+            let unlink: HashSet<usize> = remove.difference(&keep).copied().collect();
+            let on_disk = h.with_metadata(|md| {
+                unlink.iter().map(|index| {
                     match stat_path(&folder.join(&md.file_infos[*index].relative_filename)) {
                         OnDisk::Present(stamp) => stamp.size,
                         _ => 0,
                     }
-                }).sum::<u64>();
-                Ok((remove, valid, md.file_infos.len(), on_disk))
-            }).map_err(|_| EngineError::not_found())??;
-
+                }).fold(0u64, u64::saturating_add)
+            }).map_err(|_| EngineError::not_found())?;
             let was_live = match h.stats().state {
                 TorrentStatsState::Live => true,
                 TorrentStatsState::Paused => false,
@@ -1265,20 +1340,24 @@ impl MaglevEngine {
                     EngineError::new(code, message)
                 })?;
             }
-            let removed = if settle_missing {
-                // Stop does not authorize an unlink. A missing file can return while the handle pauses.
-                match h.forget_files_data(&remove) {
-                    Ok(freed) => {
-                        let only = h.only_files();
-                        let remaining = valid.into_iter().filter(|index| {
-                            !remove.contains(index) && only.as_ref().is_none_or(|included| included.contains(index))
-                        }).collect();
-                        self.session.update_only_files(&h, &remaining).await.map(|_| freed)
-                    }
-                    Err(error) => Err(error),
-                }
+            let result = if unlink.is_empty() {
+                Ok(0)
+            } else if settle_missing {
+                // Missing-file confirmation never authorizes unlinking a file that returned.
+                h.forget_files_data(&unlink)
             } else {
-                self.session.remove_files_data(&h, &remove).await
+                self.session.remove_files_data(&h, &unlink).await
+            };
+            let removed = match result {
+                Ok(freed) if settle_missing || !keep.is_empty() => {
+                    // Shared members are deselected without unlinking or forgetting their verified pieces.
+                    let only = h.only_files();
+                    let remaining = valid.into_iter().filter(|index| {
+                        !remove.contains(index) && only.as_ref().is_none_or(|included| included.contains(index))
+                    }).collect();
+                    self.session.update_only_files(&h, &remaining).await.map(|_| freed)
+                }
+                other => other,
             };
             // A torrent left with nothing selected has nothing to download: it stays paused, and the planner
             // leaves it alone until a file is ticked again.
@@ -1503,7 +1582,7 @@ mod resume_tests {
             assert!(first.is_pending());
             let wrote_early = engine.filehealth.lock().has(&id);
             engine.session.delete(TorrentIdOrHash::Hash(hash), false).await.unwrap();
-            engine.readd_at(&id, bytes.into(), None, folder.to_string_lossy().into_owned(), None).await.unwrap();
+            engine.readd_at(&id, bytes.into(), None, folder.to_string_lossy().into_owned(), None, false).await.unwrap();
             drop(tick);
             let current = engine.find(hash).unwrap();
             assert!(!Arc::ptr_eq(&old, &current));

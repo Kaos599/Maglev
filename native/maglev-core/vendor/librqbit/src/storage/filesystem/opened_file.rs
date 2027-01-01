@@ -361,6 +361,17 @@ impl OpenedFile {
         Ok(())
     }
 
+    /// Reopen a saved copy for seeding without needing write access or creating missing files.
+    pub(super) fn lock_read_only(&self) -> anyhow::Result<impl Deref<Target = File>> {
+        if self.file.read().fd.is_none() {
+            let mut state = self.file.write();
+            if state.fd.is_none() {
+                state.fd = Some(File::open(&state.path).map_err(super::MemberAccessDenied::classify)?);
+            }
+        }
+        Ok(self.lock_read()?)
+    }
+
     /// MAGLEV PATCH (hunk 25): `lock_read`, but a closed file is opened first. Writes pass
     /// `create = true`; reads and truncation pass `false` so they never make an empty file appear.
     pub fn lock_or_open(&self, create: bool) -> anyhow::Result<impl Deref<Target = File>> {

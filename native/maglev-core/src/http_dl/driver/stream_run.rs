@@ -759,7 +759,10 @@ impl Downloads {
             self.dispatch(id, Event::HashOk);
             return Ok(());
         }
-        if self.keep_as_ts(id, message) {
+        // In a folder Android closed the rewrap failed for that alone, and the `.ts` could not take its name either. It
+        // waits for the access and rewraps then.
+        let closed = self.update(id, |r, _| crate::folder_access::must_wait(Path::new(&r.folder))).unwrap_or(false);
+        if !closed && self.keep_as_ts(id, message) {
             return Ok(());
         }
         if let Some(m) = message {
@@ -1106,17 +1109,36 @@ impl Downloads {
                     return Some(Ok(Ok(())));
                 }
             }
-            let mut sc = Sidecar::new(c.url, c.name, c.est, None);
-            sc.stream = Some(StreamSide {
-                tracks: runs
-                    .iter()
-                    .zip(c.tracks.iter())
-                    .map(|(r, t)| TrackSide { done: r.done, bytes: r.bytes, total: t.items.len(), last_len: Some(r.last_len).filter(|n| *n > 0) })
-                    .collect(),
-            });
-            sc.origin = origin;
-            self.put_side(c.id, ticket, &sc, &path).map(Ok)
+            self.put_side(c.id, ticket, &Self::stream_side(c, runs, origin), &path).map(Ok)
         })
+    }
+
+    fn stream_side(c: &StreamCtx<'_>, runs: &[TrackRun], origin: Option<String>) -> Sidecar {
+        let mut sc = Sidecar::new(c.url, c.name, c.est, None);
+        sc.stream = Some(StreamSide {
+            tracks: runs
+                .iter()
+                .zip(c.tracks.iter())
+                .map(|(r, t)| TrackSide { done: r.done, bytes: r.bytes, total: t.items.len(), last_len: Some(r.last_len).filter(|n| *n > 0) })
+                .collect(),
+        });
+        sc.origin = origin;
+        sc
+    }
+
+    /// The folder may have changed while the card was out. Reserve all companion paths
+    /// before opening a new stream, including empty files belonging to other apps.
+    fn free_stream_name(&self, id: &str, folder: &Path, name: String) -> Result<String, Event> {
+        let free = {
+            let mut inner = self.inner.lock();
+            let free = self.keep_name(&inner, folder, &name, Some(id)).ok_or(Event::Eacces)?;
+            if free == name { return Ok(name); }
+            let r = inner.records.get_mut(id).ok_or(Event::StorageGone)?;
+            r.name = free.clone();
+            r.held = 0;
+            free
+        };
+        if self.save() { Ok(free) } else { Err(Event::StorageGone) }
     }
 
     /// `flush_stream_side` where a record that wasn't written doesn't matter, since the older one stays true. False when
@@ -1344,10 +1366,29 @@ impl Downloads {
 
         // Open one part file per track and decide where each continues.
         let adopted = self.update(&id, |r, _| r.adopted).unwrap_or(false);
+        let fresh = side.is_none() && !adopted && runs.is_empty();
+        let name = if !fresh {
+            name
+        } else {
+            match tokio::task::block_in_place(|| self.free_stream_name(&id, &folder, name)) {
+                Ok(name) => name,
+                Err(ev) => {
+                    self.dispatch(&id, ev);
+                    return;
+                }
+            }
+        };
         let opened = runs.len();
         for (i, t) in tracks.iter().enumerate().skip(opened) {
             let path = folder.join(plan::part_file_name(&name, t.role));
-            let file = match OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path) {
+            let mut options = OpenOptions::new();
+            options.read(true).write(true).create(true).create_new(fresh).truncate(false);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+            }
+            let file = match options.open(&path) {
                 Ok(f) => f,
                 Err(e) => {
                     self.dispatch(&id, io_event(&e, 0));
@@ -1379,6 +1420,17 @@ impl Downloads {
             return;
         }
         let c = StreamCtx { id: &id, ctx: &ctx, folder: &folder, name: &name, url: &url, est, tracks };
+        // On record before their first byte, so they are told from another app's files (`free_stream_name`).
+        if side.is_none() {
+            let saved = self.side_ticket(&id, |r| r.video.as_ref().and_then(|v| v.sidecar_origin())).and_then(|(ticket, origin)| {
+                let sc = Self::stream_side(&c, &runs, origin);
+                tokio::task::block_in_place(|| self.put_side(&id, ticket, &sc, &sidecar_path(&folder, &name)))
+            });
+            if let Some(Err(e)) = saved {
+                self.dispatch(&id, storage_event(&e));
+                return;
+            }
+        }
         // A track that starts over loses its saved position before its bytes: with Maglev closed in between, that
         // position would later count for whatever the part holds by then.
         let behind = side.as_ref().is_some_and(|s| {
@@ -2586,6 +2638,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    // A stream that waited for its folder can find another app's file at the name of a part.
+    #[test]
+    fn a_part_without_a_record_is_another_apps_and_stays() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("foreign-part");
+        let m = manager_with(&rt, &d, vec![waiting_record("dl_s", &d)]);
+        let name = || "Film 1080p.mp4".to_string();
+        assert!(matches!(m.free_stream_name("dl_s", &d, name()), Ok(n) if n == name()));
+        let theirs = d.join("Film 1080p.mp4.audio.part");
+        std::fs::write(&theirs, b"theirs").unwrap();
+        let empty = d.join("Film 1080p (1).mp4.video.part");
+        std::fs::write(&empty, b"").unwrap();
+        assert!(matches!(m.free_stream_name("dl_s", &d, name()), Ok(n) if n == "Film 1080p (2).mp4"));
+        assert_eq!(m.snapshots()[0]["name"], "Film 1080p (2).mp4");
+        assert_eq!(std::fs::metadata(empty).unwrap().len(), 0);
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"theirs");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_failed_join_is_mux_failed_and_retry_only_joins_again() {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
@@ -2700,6 +2771,28 @@ mod tests {
         let m = Downloads::build(rt.handle().clone(), None, &d, &d, None, vec![]);
         assert_eq!(m.state_of("dl_r"), Some(State::Finished));
         assert_eq!(m.snapshots()[0]["name"], "Film 1080p (1).ts");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // Without the access no new file can be made, the `.ts` neither. That says nothing about the stream, which stays an MP4.
+    #[test]
+    fn a_rewrap_in_a_folder_android_closed_waits_and_does_not_become_a_ts() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-closed");
+        let folder = d.join("Films");
+        std::fs::create_dir_all(&folder).unwrap();
+        let part = folder.join("Film 1080p.mp4.part");
+        std::fs::write(&part, b"transport stream").unwrap();
+        let shared = crate::folder_access::tests::Shared::new(&folder);
+        let m = manager_with(&rt, &d, vec![rewrap_record("dl_r", &folder)]);
+        if shared.close() {
+            m.finish_mux("dl_r", false, Some("no new file")).unwrap();
+            assert_eq!(m.state_of("dl_r"), Some(State::Paused(PauseReason::Storage)));
+            let snap = m.snapshots();
+            assert_eq!((snap[0]["name"].clone(), snap[0]["remux_to_mp4"].clone()), ("Film 1080p.mp4".into(), true.into()));
+            assert!(part.exists());
+        }
+        drop(shared);
         let _ = std::fs::remove_dir_all(&d);
     }
 

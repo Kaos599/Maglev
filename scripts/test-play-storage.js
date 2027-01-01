@@ -253,7 +253,7 @@ async function main() {
     check('readers use the recorded path and no guess when one exists', /copiedFiles\(c, key\)\?\.let \{ return listOfNotNull\(it\[rel\]\) \}/.test(cand) && /copiedUri\(c, key\) != null\) return emptyList/.test(cand));
     const rm = host.slice(host.indexOf('fun removeFiles('), host.indexOf('fun reannounce('));
     check('Remove file only deletes selected documents with proof and never guesses a path',
-      /if \(!RemovalIdentity\.matches\(transferInstance, instance\)\) return@admitting before to staleTransfer\(\)\s+val result = call \{ NativeCore\.nativeRemoveFiles\(id, Json\.toJson\(files\), transferInstance\) \}/.test(rm) &&
+      /if \(!RemovalIdentity\.matches\(transferInstance, instance\)\) return@admitting before to staleTransfer\(\)\s+val result = call \{ NativeCore\.nativeRemoveFiles\(id, Json\.toJson\(files\), transferInstance, savedElsewhere\(id\)\) \}/.test(rm) &&
       rm.includes('val rels = files.mapNotNull { it["path"] as? String }') &&
       rm.includes('if (isOk(res) && c != null && folder != null && StorageManager.isStagingPath(c, folder))') &&
       rm.includes('.filterKeys { it.relativePath in rels }') &&

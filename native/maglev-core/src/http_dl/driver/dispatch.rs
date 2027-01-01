@@ -134,6 +134,19 @@ impl Downloads {
         storage_pause_tag(tag, None)
     }
 
+    /// The tag and the reason of a storage pause. `closed`: Android refuses new files in its folder.
+    pub(super) fn note_storage_hold(&self, r: &mut DlRecord, tag: Option<&str>, closed: bool) {
+        if closed {
+            r.paused_tag = Some(crate::scheduler::HEALTH_STORAGE_UNAVAILABLE.to_string());
+            r.error = Some(access_off_info());
+            return;
+        }
+        if waits_for_access(r) {
+            r.error = None;
+        }
+        r.paused_tag = Some(self.storage_tag(r, tag));
+    }
+
     /// Picked roots override the default, including when Settings changes during a pause.
     pub(crate) fn target_bytes(&self, folder: &Path) -> Option<u64> {
         match self.target_figure(folder)? {
@@ -143,19 +156,26 @@ impl Downloads {
     }
 
     fn target_figure(&self, folder: &Path) -> Option<i64> {
-        Some(if let Some(root) = Self::picked_root(folder) {
-            self.targets.lock().free.get(root.to_string_lossy().as_ref()).copied().unwrap_or(TARGET_UNKNOWN)
-        } else if folder.starts_with(&self.default_dir) {
-            self.target_free.load(Ordering::SeqCst)
-        } else {
-            return None;
-        })
+        let targets = self.targets.lock();
+        if let Some(root) = Self::picked_root(folder) {
+            return Some(targets.free.get(root.to_string_lossy().as_ref()).copied().unwrap_or(TARGET_UNKNOWN));
+        }
+        self.staged_figure(folder, &targets)
+    }
+
+    /// The figure of the copy that ordinary staged downloads still owe. Without one of its own it is the default's.
+    fn staged_figure(&self, folder: &Path, targets: &TargetSpaces) -> Option<i64> {
+        let staged = targets.staging.as_ref().is_some_and(|root| folder.starts_with(root));
+        targets
+            .staging_free
+            .filter(|_| staged)
+            .or_else(|| folder.starts_with(&self.default_dir).then(|| self.target_free.load(Ordering::SeqCst)))
     }
 
     fn copy_drive<'a>(&self, folder: &Path, targets: &'a TargetSpaces) -> Option<&'a str> {
         let key = if let Some(root) = Self::picked_root(folder) {
             root.to_str()?
-        } else if folder.starts_with(&self.default_dir) && self.target_free.load(Ordering::SeqCst) >= 0 {
+        } else if self.staged_figure(folder, targets).is_some_and(|free| free >= 0) {
             ""
         } else {
             return None;
@@ -538,13 +558,14 @@ impl Downloads {
     }
 
     /// Apply the machine's state to a record. Download again uses a copy until its first save succeeds.
-    pub(super) fn set_record_state(&self, rec: &mut DlRecord, next: State, tag: Option<&str>) {
+    pub(super) fn set_record_state(&self, rec: &mut DlRecord, next: State, tag: Option<&str>, access_off: bool) {
         let before = rec.state;
         rec.state = next;
         match next {
             State::Paused(PauseReason::User) => rec.paused_tag = Some("user".to_string()),
             State::Paused(PauseReason::Storage) => {
-                rec.paused_tag = Some(self.storage_tag(rec, tag));
+                let closed = access_off || crate::folder_access::must_wait_lately(Path::new(&rec.folder));
+                self.note_storage_hold(rec, tag, closed);
             }
             State::Paused(_) => {
                 if before != next || tag.is_some() {
@@ -617,6 +638,16 @@ impl Downloads {
             let rec = inner.records.get_mut(id)?;
             let live = inner.live.entry(id.to_string()).or_default();
             let ev = prepare(rec, live)?;
+            // The access can go at any moment: a refused open, rename or write then holds the download and doesn't fail it.
+            // The list is locked here, so a folder tried a moment ago is not tried again.
+            let folder = Path::new(&rec.folder);
+            let ev = match ev {
+                // With the card out the same write fails as refused, as missing or with an error of its own, by the moment.
+                Event::Eacces | Event::StorageGone | Event::MuxFailed | Event::Transient { .. } if card_is_out(folder) => Event::CardOut,
+                Event::Eacces | Event::StorageGone | Event::MuxFailed
+                    if crate::folder_access::must_wait_lately(folder) || own_part_refused(folder, &rec.name) => Event::AccessOff,
+                ev => ev,
+            };
             live.sidecar_changed();
             (rec.state, ev)
         };
@@ -628,6 +659,9 @@ impl Downloads {
         };
         let rec = inner.records.get_mut(id)?;
         let live = inner.live.entry(id.to_string()).or_default();
+        if (waits_for_access(rec) || ev == Event::CardOut) && next != before {
+            rec.error = None;
+        }
         // Audio-extraction downloads always hold in Verifying with mux_needed = true until Kotlin finishes or removes them.
         if rec.extract_audio && next == State::Verifying {
             rec.mux_needed = true;
@@ -639,7 +673,7 @@ impl Downloads {
         // Count what the stretch that is ending downloaded, before the effects touch `held`.
         account_leave(rec, live, before, self.metered.load(Ordering::Relaxed));
 
-        self.set_record_state(rec, next, tag);
+        self.set_record_state(rec, next, tag, ev == Event::AccessOff);
         if !matches!(next, State::Paused(_) | State::Queued) {
             live.restart_floor = None;
         }
@@ -728,6 +762,11 @@ impl Downloads {
                 Effect::RenamePart => {
                     if let Err(msg) = files::finish_files_reserved(rec, &reserved) {
                         warn!("could not finish the download: {msg}");
+                        if crate::folder_access::must_wait(Path::new(&rec.folder)) {
+                            rec.state = State::Paused(PauseReason::Storage);
+                            self.note_storage_hold(rec, None, true);
+                            continue;
+                        }
                         rec.state = State::Error(DlError::Permission);
                         rec.error = Some(DlErrInfo {
                             code: DlError::Permission.as_str().to_string(),

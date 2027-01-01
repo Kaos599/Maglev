@@ -412,7 +412,13 @@ impl Downloads {
         if matches!(self.state_of(id), Some(State::Paused(_))) {
             // With the card out nothing can be said about the files: it stays paused, and Resume works once the card is back.
             // Before the room is asked for: a part that is gone holds nothing.
-            self.claim_part(id).map_err(|ev| storage_error(&ev))?;
+            if let Err(ev) = self.claim_part(id) {
+                // You asked for it, so it goes on by itself once the folder opens.
+                if ev == Event::AccessOff {
+                    self.dispatch(id, Event::UserResumeBlocked(PauseReason::Storage));
+                }
+                return Err(storage_error(&ev));
+            }
             let room = self.resume_admission(id);
             if !room.held {
                 let started = self.dispatch_if(id, None, None, |r, _| {
@@ -606,7 +612,7 @@ impl Downloads {
             None => Event::UserRedownload,
         };
         let (state, effects) = step(next.state, event);
-        self.set_record_state(&mut next, state, tag.as_deref());
+        self.set_record_state(&mut next, state, tag.as_deref(), false);
         self.commit_redownload(&mut inner, next)?;
         let live = inner.live.entry(id.to_string()).or_default();
         live.sidecar_changed();
@@ -641,6 +647,22 @@ impl Downloads {
         self: &Arc<Self>, inner: &mut Inner, id: &str, delete_files: bool, direct: bool,
     ) -> Result<bool, EngineError> {
         let rec = inner.records.get(id).ok_or_else(EngineError::not_found)?;
+        if delete_files && !rec.keep_pending && !rec.name.is_empty() {
+            let folder = Path::new(&rec.folder);
+            if crate::folder_access::must_wait(folder) {
+                let finished = rec.state == State::Finished;
+                let suffixes: &[&str] = if finished { &[""] } else { &[".part", ".video.part", ".audio.part", ".mux.tmp"] };
+                if suffixes.iter().any(|suffix| {
+                    !folder.join(format!("{}{suffix}", rec.name)).symlink_metadata()
+                        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                }) {
+                    return Err(EngineError::new(
+                        ErrorCode::AllFilesAccessOff,
+                        "Maglev needs access to your files to delete this one. Allow it, then try again.",
+                    ));
+                }
+            }
+        }
         let mut news = inner.news.clone();
         news.remove(id);
         let records = inner.records.values().filter(|row| row.id != id).map(persisted).collect();
@@ -825,8 +847,8 @@ impl Downloads {
         // looked at before the link is sent: one that is good for a few requests only would be used up without it.
         if opts.kept_link {
             let folder = self.update(id, |r, _| (!r.name.is_empty()).then(|| r.folder.clone())).flatten();
-            if folder.is_some_and(|folder| card_is_out(Path::new(&folder))) {
-                return Err(storage_error(&Event::StorageGone));
+            if let Some(why) = folder.and_then(|folder| folder_closed(Path::new(&folder))) {
+                return Err(storage_error(&why));
             }
         }
         if opts.restart && is_stream {
@@ -1466,10 +1488,10 @@ impl Downloads {
 
 /// What a tap says while storage keeps a cut-off finish where it is.
 pub(super) fn storage_error(ev: &Event) -> EngineError {
-    let (code, e) = if *ev == Event::StorageGone {
-        (ErrorCode::StorageUnavailable, DlError::StorageUnavailable)
-    } else {
-        (ErrorCode::Permission, DlError::Permission)
+    let (code, e) = match ev {
+        Event::StorageGone => (ErrorCode::StorageUnavailable, DlError::StorageUnavailable),
+        Event::AccessOff => (ErrorCode::AllFilesAccessOff, DlError::AllFilesAccessOff),
+        _ => (ErrorCode::Permission, DlError::Permission),
     };
     EngineError::new(code, error_message(e, None))
 }

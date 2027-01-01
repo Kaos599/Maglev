@@ -1648,6 +1648,42 @@ fn confirmed_links_charge_active_and_unpublished_copy_debt_to_their_own_drive() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// The picked folder is written directly by now, but what was staged before still has to be copied there. Its own Resume has
+// to find room for that copy, or it stops at the end with the phone full.
+#[test]
+fn a_staged_download_needs_room_for_its_copy_once_the_folder_is_written_directly() {
+    let (rt, dir) = (rt(), tmp("staged_resume_after_direct"));
+    let staging = dir.join("Staging");
+    for (free, drive, figure, held) in [
+        // On the phone: 1 GiB to download and 3 GiB to copy.
+        (3, "internal", 3 * GIB as i64, true),
+        (6, "internal", 6 * GIB as i64, false),
+        // On a card only the copy counts there.
+        (3, "0a1b-2c3d", 2 * GIB as i64, true),
+        (3, "0a1b-2c3d", 5 * GIB as i64, false),
+        (3, "0a1b-2c3d", TARGET_UNKNOWN, true),
+        (3, "", TARGET_NOT_STAGING, false),
+    ] {
+        // The engine can have started before or after the folder became a direct one.
+        for default in [staging.as_path(), Path::new("/storage/emulated/0/Torrents")] {
+            let d = Downloads::build(rt.handle().clone(), None, &dir, default, None, tags(&[]));
+            *d.space_test.lock() = Some(Space { free: free * GIB, total: 64 * GIB });
+            let mut targets = TargetSpaces { staging: Some(staging.clone()), staging_free: Some(figure), ..Default::default() };
+            if !drive.is_empty() {
+                targets.drives.insert(String::new(), drive.into());
+            }
+            d.set_target_snapshot(TARGET_NOT_STAGING, targets);
+            put(&d, "dl_staged", State::Paused(PauseReason::User), |r| {
+                r.folder = staging.join("Films").to_string_lossy().into_owned();
+                r.size = Some(3 * GIB);
+                r.held = 2 * GIB;
+            });
+            assert_eq!(d.resume_admission("dl_staged").held, held, "{free} GiB, {drive} {figure}, {default:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn legacy_staged_writer_owes_a_copy_after_switching_to_direct_on_the_same_drive() {
     let (rt, dir) = (rt(), tmp("legacy_staged_debt"));
@@ -4125,4 +4161,170 @@ fn late_storage_budget_gives_the_oldest_queued_writer_first_claim() {
     assert_eq!(d.state_of("first"), Some(State::Downloading));
     assert_eq!(d.state_of("second"), Some(State::Paused(PauseReason::Storage)));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+// A row that is gone can't be asked to delete its file again, so it stays, with its file, while Android refuses.
+#[test]
+fn a_link_stays_in_the_list_while_android_refuses_to_delete_its_file() {
+    let (rt, dir) = (rt(), tmp("refused-delete"));
+    let folder = dir.join("Films");
+    std::fs::create_dir_all(&folder).unwrap();
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    let rows = [
+        ("dl_done", State::Finished, "done.bin", "done.bin"),
+        ("dl_kept", State::Finished, "kept.bin", "kept.bin"),
+        ("dl_part", State::Paused(PauseReason::User), "part.mp4", "part.mp4.part"),
+        ("dl_lost", State::Finished, "lost.bin", ""),
+    ];
+    for (id, state, name, file) in rows {
+        if !file.is_empty() { std::fs::write(folder.join(file), b"bytes").unwrap(); }
+        put(&d, id, state, |r| {
+            r.folder = folder.to_string_lossy().into_owned();
+            r.name = name.into();
+            if id == "dl_part" {
+                r.stream = Some(StreamRec {
+                    kind: StreamKind::Hls,
+                    variant_id: "v1".into(),
+                    audio_id: None,
+                    segments_done: 1,
+                    segments_total: 9,
+                    chunks: 0,
+                });
+            }
+        });
+    }
+    let remove = |id: &str, delete: bool| {
+        assert!(d.save());
+        let token = d.update(id, |r, _| r.transfer_instance.clone()).flatten().unwrap();
+        d.remove_instance(id, delete, &token, false, true)
+    };
+    let shared = crate::folder_access::tests::Shared::new(&folder);
+    if shared.close() {
+        for id in ["dl_done", "dl_part"] {
+            assert_eq!(remove(id, true).unwrap_err().code, ErrorCode::AllFilesAccessOff, "{id}");
+        }
+        assert_eq!(d.cancel_unfinished("dl_part").unwrap_err().code, ErrorCode::AllFilesAccessOff);
+        assert_eq!(d.state_of("dl_done"), Some(State::Finished));
+        assert_eq!(d.state_of("dl_part"), Some(State::Paused(PauseReason::User)));
+        assert!(folder.join("done.bin").exists() && folder.join("part.mp4.part").exists());
+        // Nothing to delete, or nothing asked to be: the row goes as ever.
+        remove("dl_lost", true).unwrap();
+        remove("dl_kept", false).unwrap();
+        assert!(folder.join("kept.bin").exists());
+        shared.open();
+        for id in ["dl_done", "dl_part"] {
+            remove(id, true).unwrap();
+            assert_eq!(d.state_of(id), None, "{id}");
+        }
+        assert!(!folder.join("done.bin").exists() && !folder.join("part.mp4.part").exists());
+    }
+    drop(shared);
+    // Refused for another reason than this access: the row stays all the same, and the answer is a plain refusal.
+    std::fs::write(folder.join("done.bin"), b"bytes").unwrap();
+    put(&d, "dl_other", State::Finished, |r| {
+        r.folder = folder.to_string_lossy().into_owned();
+        r.name = "done.bin".into();
+    });
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(folder.join("probe"), b"").is_err() {
+        assert_eq!(remove("dl_other", true).unwrap_err().code, ErrorCode::Permission);
+        assert_eq!(d.state_of("dl_other"), Some(State::Finished));
+        assert!(folder.join("done.bin").exists());
+    }
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    remove("dl_other", true).unwrap();
+    assert!(!folder.join("done.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Pulling the card out makes a write fail in one of several ways, by the moment. The download waits for the card, says so,
+// and goes on by itself when the card is back.
+#[test]
+fn a_link_waits_for_its_card() {
+    let (rt, dir) = (rt(), tmp("card-out"));
+    let card = crate::folder_access::tests::Card::new(&dir.join("card"));
+    let folder = dir.join("card/Films");
+    std::fs::create_dir_all(&folder).unwrap();
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    let failures = [
+        ("dl_refused", State::Downloading, Event::Eacces),
+        ("dl_gone", State::Downloading, Event::StorageGone),
+        ("dl_cut", State::Downloading, Event::Transient { attempts: MAX_ATTEMPTS }),
+        ("dl_join", State::Verifying, Event::MuxFailed),
+    ];
+    for (id, state, _) in failures {
+        put(&d, id, state, |r| r.folder = folder.to_string_lossy().into_owned());
+    }
+    // Failed while the card's folder was still there.
+    put(&d, "dl_early", State::Downloading, |r| r.folder = folder.to_string_lossy().into_owned());
+    d.dispatch("dl_early", Event::StorageGone);
+    assert_eq!(d.state_of("dl_early"), Some(State::Error(DlError::StorageUnavailable)));
+    card.pull();
+    for (id, _, ev) in failures {
+        d.dispatch(id, ev);
+    }
+    // The drive that is left has room, which says nothing about the card.
+    d.govern();
+    d.govern();
+    for id in ["dl_refused", "dl_gone", "dl_cut", "dl_join", "dl_early"] {
+        assert_eq!(d.state_of(id), Some(State::Paused(PauseReason::Storage)), "{id}");
+        assert_eq!(tag_of(&d, id).as_deref(), Some("storage_unavailable"), "{id}");
+        assert!(d.inner.lock().records[id].error.is_none(), "{id}: a missing card is no missing access and no failure");
+    }
+    card.put_back();
+    // Wi-Fi only holds what is let go here, so nothing downloads.
+    d.govern();
+    for id in ["dl_refused", "dl_gone", "dl_cut", "dl_join", "dl_early"] {
+        assert_eq!(d.state_of(id), Some(State::Paused(PauseReason::Network)), "{id}");
+    }
+    drop(card);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Android can take the access to a folder away while a download writes there: files that are there can still be read and
+// written, a new one is refused. The download waits for the access and goes on by itself, it never fails.
+#[test]
+fn a_link_waits_for_the_access_to_its_folder() {
+    let (rt, dir) = (rt(), tmp("access-off"));
+    let folder = dir.join("Films");
+    std::fs::create_dir_all(&folder).unwrap();
+    let shared = crate::folder_access::tests::Shared::new(&folder);
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    let refusals = [
+        ("dl_open", State::Downloading, Event::Eacces),
+        ("dl_gone", State::Downloading, Event::StorageGone),
+        ("dl_join", State::Verifying, Event::MuxFailed),
+    ];
+    for (id, state, _) in refusals {
+        put(&d, id, state, |r| r.folder = folder.to_string_lossy().into_owned());
+    }
+    let code = |id: &str| d.inner.lock().records[id].error.as_ref().map(|e| e.code.clone());
+    if shared.close() {
+        for (id, _, ev) in refusals {
+            d.dispatch(id, ev);
+            assert_eq!(d.state_of(id), Some(State::Paused(PauseReason::Storage)), "{id}");
+            assert_eq!(tag_of(&d, id).as_deref(), Some("storage_unavailable"), "{id}");
+            assert_eq!(code(id).as_deref(), Some("ALL_FILES_ACCESS_OFF"), "{id}");
+        }
+        d.govern();
+        assert_eq!(code("dl_open").as_deref(), Some("ALL_FILES_ACCESS_OFF"), "the folder is still closed");
+        // Your pause wins and is no longer about the folder.
+        d.dispatch("dl_gone", Event::UserPause);
+        assert_eq!(code("dl_gone"), None);
+        shared.open();
+        // Wi-Fi only holds what is let go here, so nothing downloads.
+        d.govern();
+        for id in ["dl_open", "dl_join"] {
+            assert_eq!(d.state_of(id), Some(State::Paused(PauseReason::Network)), "{id}");
+            assert_eq!(code(id), None, "{id}");
+        }
+        assert_eq!(d.state_of("dl_gone"), Some(State::Paused(PauseReason::User)));
+        // The same refusal in an open folder is a failure as before.
+        put(&d, "dl_other", State::Downloading, |r| r.folder = folder.to_string_lossy().into_owned());
+        d.dispatch("dl_other", Event::Eacces);
+        assert_eq!(d.state_of("dl_other"), Some(State::Error(DlError::Permission)));
+    }
+    drop(shared);
+    let _ = std::fs::remove_dir_all(&dir);
 }

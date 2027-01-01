@@ -138,7 +138,7 @@ object StorageHealthDriver {
      */
     private fun syncNotifications(c: Context, torrents: List<HealthTorrent>) {
         val full = StorageHealth.countPaused(torrents, StorageHealth.FULL)
-        val gone = StorageHealth.countPaused(torrents, StorageHealth.UNAVAILABLE)
+        val gone = StorageHealth.countGone(torrents)
         if (full != shownFull) {
             shownFull = full
             if (full > 0) Notifications.notifyStorage(c, Notifications.ID_STORAGE_FULL, StorageHealth.fullTitle(full))
@@ -171,6 +171,21 @@ object StorageHealthDriver {
         }
     }
 
+    /** The access to all files was just given: held torrents are looked at on the next poll. */
+    fun accessGiven() = synchronized(lock) { lastMountCheckAt = 0L }
+
+    /**
+     * True when Android takes new files in [folder] again. The folder itself may be gone: letting the torrent go then ends
+     * in the engine's own answer about missing files, and holding it would never end.
+     */
+    private fun accessBack(folder: String): Boolean = try {
+        Environment.getExternalStorageState(File(folder)) in setOf(Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY) &&
+            // Where nobody can give the access, waiting for it would never end: the torrent runs and says what is wrong.
+            !(EngineHost.allFilesOff() && com.maglev.engine.storage.AllFilesAccess.closed(folder))
+    } catch (_: Exception) {
+        false
+    }
+
     /** At most every 10 s while any torrent is storage_unavailable: clear the tag where the card is back. */
     private fun recheckMounts(torrents: List<HealthTorrent>) {
         if (torrents.none { it.health == StorageHealth.UNAVAILABLE }) return
@@ -180,7 +195,7 @@ object StorageHealthDriver {
             lastMountCheckAt = now
         }
         EngineHost.ioScope.launch {
-            val ids = StorageHealth.remountTargets(torrents, ::folderMounted)
+            val ids = StorageHealth.remountTargets(torrents, ::accessBack, ::folderMounted)
             if (ids.isNotEmpty()) EngineHost.scope.launch { ids.forEach { EngineHost.setHealth(it, "") } }
         }
     }

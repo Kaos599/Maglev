@@ -6,7 +6,7 @@
  * whether the browser offers "Use this link for …" instead of a new download.
  */
 import type { ActiveBlock, DownloadSnapshot } from 'maglev-engine';
-import { RELINK } from '../../constants/copy';
+import { RELINK, allFilesAccessCopy } from '../../constants/copy';
 import { displayHold } from '../../utils/blocks/reasons';
 import { PERMISSION_TEXT } from '../../utils/downloadCopy';
 
@@ -81,6 +81,7 @@ export function relinkOutcome(res: { ok: boolean; code?: string }, state: Downlo
   if (res.code === 'ADD_AGAIN') return { kind: 'error', message: RELINK.addAgain };
   if (res.code === 'STORAGE_UNAVAILABLE') return { kind: 'error', message: RELINK.storageFailed };
   if (res.code === 'PERMISSION') return { kind: 'error', message: PERMISSION_TEXT };
+  if (res.code === 'ALL_FILES_ACCESS_OFF') return { kind: 'error', message: `${allFilesAccessCopy.held}.` };
   return { kind: 'error', message: RELINK.failed };
 }
 

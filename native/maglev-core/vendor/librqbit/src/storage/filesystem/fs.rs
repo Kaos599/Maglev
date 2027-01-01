@@ -34,6 +34,9 @@ impl MemberAccessDenied {
     }
 }
 
+/// MAGLEV PATCH (hunk 35): the error of a write to a torrent added with `AddTorrentOptions::read_only_files`.
+pub const READ_ONLY_FILES: &str = "the files of this torrent are only read";
+
 #[derive(Default, Clone, Copy)]
 pub struct FilesystemStorageFactory {}
 
@@ -49,6 +52,7 @@ impl StorageFactory for FilesystemStorageFactory {
             output_folder: shared.options.output_folder.clone(),
             opened_files: Default::default(),
             directories: Directories::new(shared.options.output_folder.clone()),
+            read_only: shared.options.read_only_files,
         })
     }
 
@@ -61,6 +65,8 @@ pub struct FilesystemStorage {
     directories: std::sync::Arc<Directories>,
     pub(crate) output_folder: PathBuf,
     pub(crate) opened_files: Vec<OpenedFile>,
+    /// MAGLEV PATCH (hunk 35): see `AddTorrentOptions::read_only_files`.
+    pub(crate) read_only: bool,
 }
 
 impl FilesystemStorage {
@@ -74,20 +80,29 @@ impl FilesystemStorage {
                 .collect::<anyhow::Result<Vec<_>>>()?,
             output_folder: self.output_folder.clone(),
             directories: self.directories.clone(),
+            read_only: self.read_only,
         })
+    }
+
+    /// MAGLEV PATCH (hunk 35)
+    fn check_writable(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.read_only, READ_ONLY_FILES);
+        Ok(())
     }
 }
 
 impl TorrentStorage for FilesystemStorage {
     fn pread_exact(&self, file_id: usize, offset: u64, buf: &mut [u8]) -> anyhow::Result<()> {
-        self.opened_files
-            .get(file_id)
-            .context("no such file")?
-            .lock_or_open(false)? // MAGLEV PATCH (hunk 25): a skipped file opens on first read
+        let file = self.opened_files.get(file_id).context("no such file")?;
+        if self.read_only {
+            return file.lock_read_only()?.pread_exact(offset, buf);
+        }
+        file.lock_or_open(false)? // MAGLEV PATCH (hunk 25): a skipped file opens on first read
             .pread_exact(offset, buf)
     }
 
     fn pwrite_all(&self, file_id: usize, offset: u64, buf: &[u8]) -> anyhow::Result<()> {
+        self.check_writable()?; // MAGLEV PATCH (hunk 35)
         let of = self.opened_files.get(file_id).context("no such file")?;
         #[cfg(windows)]
         return of.try_mark_sparse()?.pwrite_all(offset, buf);
@@ -104,6 +119,7 @@ impl TorrentStorage for FilesystemStorage {
         offset: u64,
         bufs: [IoSlice<'_>; 2],
     ) -> anyhow::Result<usize> {
+        self.check_writable()?; // MAGLEV PATCH (hunk 35)
         let of = self.opened_files.get(file_id).context("no such file")?;
         #[cfg(windows)]
         return of.try_mark_sparse()?.pwrite_all_vectored(offset, bufs);
@@ -114,11 +130,19 @@ impl TorrentStorage for FilesystemStorage {
     }
 
     fn remove_file(&self, _file_id: usize, filename: &Path) -> anyhow::Result<()> {
+        // MAGLEV PATCH (hunk 35): the torrent goes and the file stays, which is no error.
+        if self.read_only {
+            return Ok(());
+        }
         Ok(std::fs::remove_file(self.output_folder.join(filename))?)
     }
 
     fn ensure_file_length(&self, file_id: usize, len: u64) -> anyhow::Result<()> {
         let f = &self.opened_files.get(file_id).context("no such file")?;
+        if self.read_only {
+            anyhow::ensure!(f.lock_read_only()?.metadata()?.len() == len, READ_ONLY_FILES);
+            return Ok(());
+        }
         #[cfg(windows)]
         f.try_mark_sparse()?;
         // Avoid a set_len call on a file that already has the right length: it changes mtime.
@@ -150,6 +174,7 @@ impl TorrentStorage for FilesystemStorage {
     }
 
     fn remove_selected_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {
+        self.check_writable()?;
         let removed = self.opened_files
             .get(file_id)
             .context("no such file")?
@@ -179,10 +204,15 @@ impl TorrentStorage for FilesystemStorage {
                 .collect::<anyhow::Result<Vec<_>>>()?,
             output_folder: self.output_folder.clone(),
             directories: self.directories.clone(),
+            read_only: self.read_only,
         }))
     }
 
     fn remove_directory_if_empty(&self, path: &Path) -> anyhow::Result<()> {
+        // MAGLEV PATCH (hunk 35)
+        if self.read_only {
+            return Ok(());
+        }
         let path = self.output_folder.join(path);
         if !path.is_dir() {
             anyhow::bail!("cannot remove dir: {path:?} is not a directory")
@@ -213,6 +243,7 @@ impl TorrentStorage for FilesystemStorage {
             opened_files: self.open_members(shared, metadata)?,
             output_folder: self.output_folder.clone(),
             directories: self.directories.clone(),
+            read_only: self.read_only,
         }))
     }
 }
@@ -250,6 +281,11 @@ impl FilesystemStorage {
             };
             if !only_files.as_ref().map(|o| o.contains(&idx)).unwrap_or(true) {
                 // Skipped: no 0-byte file and no handle. The first write or read opens it by path.
+                files.push(OpenedFile::new(full_path, None, self.directories.clone()));
+                continue;
+            }
+            // MAGLEV PATCH (hunk 35): opened by its path on first read, so nothing is ever made here.
+            if self.read_only {
                 files.push(OpenedFile::new(full_path, None, self.directories.clone()));
                 continue;
             }

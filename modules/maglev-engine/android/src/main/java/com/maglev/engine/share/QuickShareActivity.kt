@@ -22,12 +22,17 @@ import androidx.core.view.WindowCompat
 import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
 import com.maglev.engine.debrid.DebridService
+import com.maglev.engine.permissions.PermissionHelper
+import com.maglev.engine.storage.AllFilesAccess
 import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.videosites.VideoHosts
 import com.maglev.engine.videosites.VideoJobs
 import com.maglev.engine.videosites.VideoNotices
 import com.maglev.engine.videosites.ReaderSites
-import java.util.concurrent.Executors
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.math.ln
 import kotlin.math.pow
 
@@ -40,7 +45,12 @@ import kotlin.math.pow
  */
 class QuickShareActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
-    private val worker = Executors.newCachedThreadPool() // inspect() can wait 10 s; Download must not queue behind it
+    // As many threads as it takes: inspect() can wait 10 s, and Download must not queue behind it.
+    private val worker: ExecutorService = object : ThreadPoolExecutor(0, Int.MAX_VALUE, 60L, TimeUnit.SECONDS, SynchronousQueue()) {
+        override fun execute(command: Runnable) = super.execute(Runnable {
+            AllFilesAccess.catchingFileFailure({ ui.post { workFailed() } }) { command.run() }
+        })
+    }
 
     private lateinit var original: Intent
     private lateinit var cls: ShareClass
@@ -210,6 +220,17 @@ class QuickShareActivity : Activity() {
         // A web page can start a BROWSABLE VIEW, and so can any app through the alias, so those always show the card and
         // never earn the trusted mark below. An Open with from a chat app usually carries no BROWSABLE, so the alias counts too.
         val fromBrowser = viaAlias || (original.action == Intent.ACTION_VIEW && original.hasCategory(Intent.CATEGORY_BROWSABLE))
+        // Without Android's access to all files Maglev asks for it first. The link waits in the store and opens in the app
+        // once the access is there. One from a web page keeps its rules: it is filled in, and nothing is read before a tap.
+        if (cls.kind != ShareKind.NONE && PermissionHelper.allFilesOff(applicationContext)) {
+            when {
+                aliasLink != null && cls.kind == ShareKind.WEB_PAGE -> launchApp("maglev://browser?url=" + Uri.encode(aliasLink))
+                fromBrowser && (cls.kind == ShareKind.WEB_PAGE || cls.kind == ShareKind.FILE_LINK) ->
+                    launchApp("maglev://add-download?url=" + Uri.encode(cls.source ?: ""))
+                else -> openMaglev(null)
+            }
+            return
+        }
         // Video sites: one video's page on a known site (constants/videoHosts.json, shared with the app) gets the Quick
         // card at once, reading in the background. A channel or a feed on the same site doesn't match its path rule and
         // takes the server check below. A link from a web page is not read until you tap.
@@ -413,6 +434,16 @@ class QuickShareActivity : Activity() {
         if (launcher == null || main == null) { finish(); return }
         // A link carried as the start intent would come back whenever Android rebuilt the task. Kept in the store, it is
         // read once and gone, so a later start from the launcher icon is never mistaken for this share.
+        // An update must install without the access to all files too, so its page is the one that never waits in the store.
+        if (link == UPDATES && PermissionHelper.allFilesOff(applicationContext)) {
+            try {
+                startActivity(Intent(launcher).setComponent(main).setAction(Intent.ACTION_VIEW).setData(Uri.parse(UPDATES + "?at=" + System.currentTimeMillis())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                // The notice stays, and Maglev's own page asks for the access.
+            }
+            finish()
+            return
+        }
         if (link != null && !ShareHandoff.put(applicationContext, link, trustedUrl)) {
             showHandoffFailure { launchApp(link, trustedUrl, grantRead) }
             return
@@ -1198,6 +1229,14 @@ class QuickShareActivity : Activity() {
         }
     }
 
+    /** A file call failed under the card's work. The card would wait for an answer that never comes, so it says so and closes. */
+    private fun workFailed() {
+        // The bar shows only what is already saved.
+        if (recoveryInvalidated || isFinishing || isDestroyed || bar != null) return
+        toast(QuickShareText.COULD_NOT_ADD)
+        finish()
+    }
+
     private fun toast(text: String) {
         Toast.makeText(applicationContext, text, Toast.LENGTH_SHORT).show()
     }
@@ -1224,6 +1263,7 @@ class QuickShareActivity : Activity() {
 
     private companion object {
         const val TAG = "MaglevShare"
+        const val UPDATES = "maglev://settings/updates"
 
         /** The manifest alias that makes Maglev a browser (plugins/withShareIntents.js), fully qualified like the app icon aliases. */
         const val OPEN_WEB_LINK = "com.maglev.OpenWebLink"
