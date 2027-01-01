@@ -154,7 +154,7 @@ async function main() {
     .replace('${playing(obj)}', () => (obj === 'maglevSniff' ? playingJs : ''))
     .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, obj)
     .replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40').replace(/\$PROBE_CONCURRENCY/g, '3')
-    .replace(/\$PROBE_TIMEOUT_MS/g, '4000')
+    .replace(/\$MAX_NAME_READS/g, '32').replace(/\$PROBE_TIMEOUT_MS/g, '4000')
     .replace(/\$MAX_PLAYING_URLS/g, '10').replace(/\$MAX_PLAYING_CHARS/g, '7168').replace(/\$PLAYING_WAIT_MS/g, '1000');
   const HLS = 'application/vnd.apple.mpegurl';
   const cdn = 'https://cdn.test/';

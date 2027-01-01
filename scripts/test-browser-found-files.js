@@ -148,7 +148,7 @@ async function main() {
       const assembleSniff = (objName) => sniffJs.replace('${playing(obj)}', () => (objName === 'maglevSniff' ? playingJs : ''))
         .replace(/\$MAX_PLAYING_URLS/g, '10').replace(/\$MAX_PLAYING_CHARS/g, '7168').replace(/\$PLAYING_WAIT_MS/g, '1000').replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
         .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
-        .replace(/\$MAX_NAMES/g, '64').replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+        .replace(/\$MAX_NAMES/g, '64').replace(/\$MAX_NAME_READS/g, '32').replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
       {
         const grant = '12345678-0000-4000-8000-000000000001';
         const declare = 'declare:A:' + grant;
@@ -627,6 +627,16 @@ async function main() {
           check(world + ' the main playlist is read when the second one was disguised', second.hits.length === 2 && second.calls.length === (own ? 2 : 1) && said(second).length === (own ? 1 : 0), second.calls.map(c => c.url).join(' '));
           const flood = await masked(world, [], typed(...Array.from({ length: 30 }, (_, i) => 'x' + i)), () => piece);
           check(world + ' reads eight playlists of a page at most', flood.calls.length === (own ? 8 : 0) && !said(flood).length);
+          // A feed asks for three playlists a video, and some players ask for the main one last.
+          const films = (n, ...order) => Array.from({ length: n }, (_, i) => order.map(q => i + '/' + q + '.m3u8')).flat();
+          const feedBody = url => (/main\.m3u8$/.test(url) ? '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="a",URI="snd.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=9\nhi.m3u8\n' : piece);
+          for (const [when, order, reads] of [['first', ['main', 'hi', 'snd'], 10], ['after one of its qualities', ['hi', 'main', 'snd'], 20]]) {
+            const feed = await masked(world, [], typed(...films(10, ...order)), feedBody);
+            check(world + ' tells all ten videos of a feed apart, main playlist ' + when, feed.calls.length === (own ? reads : 0) &&
+              said(feed).map(m => m.u).join() === (own ? films(10, 'main').map(u => at + u).join() : ''), feed.calls.length);
+          }
+          const endless = await masked(world, [], typed(...films(25, 'hi', 'main')), feedBody);
+          check(world + ' a feed without end is read up to a limit', endless.calls.length === (own ? 32 : 0), endless.calls.length);
           const later = await masked(world, typed(...Array.from({ length: 10 }, (_, i) => 'x' + i)), [txt], url => (url === txt[0] ? master : piece));
           check(world + ' reading playlists for names leaves the room for disguised ones', later.hits.some(m => m.u === txt[0]) && later.calls.length === (own ? 9 : 1), later.calls.length);
           const reload = (name, n) => name + (name.includes('?') ? '&' : '?') + '_HLS_msn=' + (270 + n) + '&_HLS_part=' + n;

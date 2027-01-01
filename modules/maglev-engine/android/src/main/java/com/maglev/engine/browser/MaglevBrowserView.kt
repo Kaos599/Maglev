@@ -104,15 +104,16 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Which playlists get a row, by address or by type alike. A place stands for one video: what a listed main playlist
- * names takes none. When a server has no place left the oldest row makes room, because the newest is most likely the
- * video the person just opened. Rows are known by their id, and every set here is bounded.
+ * Which playlists get a row, by address or by type alike. A place stands for one video: what a main playlist names takes
+ * none. A playlist mostly comes before anyone has read the main one, and holds a place until then. When a server has no
+ * place left the oldest row makes room, because the newest is most likely the video the person just opened. It comes back
+ * when a place turns out not to be needed. Rows are known by their id, and every set here is bounded.
  */
 internal class ManifestAdmissions(private val gate: StreamSniffGate = StreamSniffGate()) {
     private val parts = LinkedHashSet<String>()
     // Rows that made room. Each may come back once, when the page returns to its video. Nine live channels that are all
     // asked for again and again would otherwise push each other out for as long as the page is open.
-    private val dropped = LinkedHashSet<String>()
+    private val dropped = LinkedHashMap<String, StreamSniffGate.Place>()
     private val returned = LinkedHashSet<String>()
 
     /**
@@ -130,21 +131,33 @@ internal class ManifestAdmissions(private val gate: StreamSniffGate = StreamSnif
         if (id in dropped && id in returned) return false
         if (!gate.admit(url)) {
             val oldest = gate.inTheWay(url, keep) ?: return false
-            gate.release(oldest)
-            remember(dropped, oldest)
+            gate.release(oldest)?.let { dropped[oldest] = it }
+            if (dropped.size > MAX_REMEMBERED) dropped.remove(dropped.keys.first())
             drop(oldest)
             if (!gate.admit(url)) return false
         }
-        if (dropped.remove(id)) remember(returned, id)
+        if (dropped.remove(id) != null) remember(returned, id)
         return true
     }
 
-    /** The main playlist at row [main] names [urls]: those give their places back. */
-    @Synchronized fun names(main: String, urls: Collection<String>, keep: (String) -> Boolean = { false }, drop: (String) -> Unit = {}) {
-        if (main in dropped) return
+    /**
+     * The main playlist at row [main] names [urls]: those give their places back, and rows that made room take them. The
+     * main one goes first, or its qualities would stand as rows of their own. [back] hears of each row that returns.
+     */
+    @Synchronized fun names(
+        main: String, urls: Collection<String>, keep: (String) -> Boolean = { false }, back: (String) -> Unit = {}, drop: (String) -> Unit = {},
+    ) {
         for (url in urls) {
             val id = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf) ?: continue
-            if (id != main && gate.release(id)) addPart(id, keep, drop)
+            if (id == main) continue
+            // One that made room has nothing to wait for any more.
+            dropped.remove(id)
+            if (gate.release(id) != null) addPart(id, keep, drop)
+        }
+        for (id in listOf(main) + dropped.keys.reversed()) {
+            if (!gate.admit(dropped[id] ?: continue)) continue
+            dropped.remove(id)
+            back(id)
         }
     }
 
@@ -2742,7 +2755,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 var changed = tracker.names(url, m.names)
                 val main = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf) ?: return
                 val keep = tracker.withMains(playingRows)
-                manifestAdmissions.names(main, m.names, { it in keep }) { if (makeRoom(it)) changed = true }
+                manifestAdmissions.names(main, m.names, { it in keep }, { if (tracker.restore(it)) changed = true }) { if (makeRoom(it)) changed = true }
                 if (changed) scheduleFlush()
             }
             return

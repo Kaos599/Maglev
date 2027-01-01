@@ -496,6 +496,8 @@ class FoundTracker(
     private val declared = mutableSetOf<String>()
     // Rows that came along when the page changed its address, until the new view asks for them itself.
     private val moved = mutableSetOf<String>()
+    // Playlists that made room for others, by id. One comes back when another turns out to need no place.
+    private val aside = LinkedHashMap<String, FoundItem>()
     // Pieces of a stream, kept out of the list. Worked out again for every batch, so they return if their stream goes.
     private val pieces = mutableSetOf<String>()
     private val counted = mutableSetOf<String>()
@@ -604,6 +606,7 @@ class FoundTracker(
             pending.add(merged)
             return true
         }
+        aside.remove(item.id)
         requestUas[item.id] = item.userAgents
         val list = candidates(item.id)
         val stored = if (list.isEmpty()) item else item.copy(userAgent = list.first(), userAgents = list)
@@ -647,8 +650,17 @@ class FoundTracker(
     fun drop(ids: Set<String>): Set<String> {
         val rows = ids.filterTo(hashSetOf()) { it !in declared }
         val gone = (rows + mainOf.filterValues { it in rows }.keys).filterTo(hashSetOf()) { it in items && it !in declared }
+        for (id in rows) items[id]?.let { aside[id] = it }
+        while (aside.size > MAX_ASIDE) aside.remove(aside.keys.first())
         gone.forEach(::withdraw)
         return gone
+    }
+
+    /** Lists the row [id] again that [drop] took out. True when the list changed. */
+    @Synchronized
+    fun restore(id: String): Boolean {
+        val item = aside.remove(id) ?: return false
+        return id !in items && add(item)
     }
 
     /** [drop] for rows whose player moved on. One the new view asked for as well is its own by now and stays. */
@@ -837,11 +849,13 @@ class FoundTracker(
         own.clear()
         declared.clear()
         moved.clear()
+        aside.clear()
         pending.clear()
     }
 
     private companion object {
         const val MAX_NAMED = 2048
+        const val MAX_ASIDE = 256
         /** The source of what only "Show all images" lists, and how many of those one page adds (PageScan.toItem). */
         const val MORE = "page-more"
         const val MAX_MORE = 200
@@ -933,7 +947,7 @@ class SentRequests(private val cap: Int = 256) {
  * limit reserves room for other candidates without claiming that rotating addresses are the same stream. Thread-safe.
  */
 class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
-    private class Place(val id: String, val host: String, val group: String?)
+    class Place internal constructor(internal val id: String, internal val host: String, internal val group: String?)
     // By row id, oldest first. Hashes only: addresses, including signatures, do not become map keys.
     private val places = LinkedHashMap<String, Place>()
 
@@ -971,7 +985,12 @@ class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
 
     @Synchronized
     fun admit(url: String): Boolean {
-        val place = placeFor(url) ?: return false
+        return admit(placeFor(url) ?: return false)
+    }
+
+    /** Takes [place] again, one that [release] gave back. */
+    @Synchronized
+    fun admit(place: Place): Boolean {
         if (place.id in places || places.size >= MAX_PER_PAGE || hostFull(place) || groupFull(place)) return false
         places[place.id] = place
         return true
@@ -993,15 +1012,19 @@ class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
     @Synchronized
     operator fun contains(id: String): Boolean = id in places
 
-    /** Gives the place of row [id] back. True when it had one. */
+    /** Gives the place of row [id] back, and answers it. Null when it had none. */
     @Synchronized
-    fun release(id: String): Boolean = places.remove(id) != null
+    fun release(id: String): Place? = places.remove(id)
 
     @Synchronized
     fun clear() = places.clear()
 
     companion object {
-        const val MAX_PER_HOST = 8
+        /**
+         * Videos of one server. Until its main playlist has been read a video can take a place for each playlist its
+         * player asks for, mostly three, so a feed of a dozen videos fits even when none of them can be read.
+         */
+        const val MAX_PER_HOST = 40
         const val MAX_PER_PAGE = 100
         const val MAX_PER_GROUP = 4
         private val VOLATILE_FIELDS = setOf("token", "signature", "_hls_msn", "_hls_part", "_hls_skip")

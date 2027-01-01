@@ -836,6 +836,8 @@ object StreamSniff {
     const val MAX_MESSAGE_CHARS = 8 * 1024
     /** Qualities, sounds and subtitles taken from one main playlist at most. */
     const val MAX_NAMES = 64
+    /** Playlists one frame reads for what they name, at most. Its own browser cache mostly has them. */
+    const val MAX_NAME_READS = 32
 
     /** The script for the isolated world. */
     val SCRIPT = script(WORLD_OBJECT)
@@ -1115,7 +1117,7 @@ object StreamSniff {
     // Media a page plays from an element the scan cannot reach (never added to the page, or inside a web component).
     // Which playlists belong together is written in the main one only: the order a page asks for them in proves nothing.
     // Reads for that have eight places of their own, or a live player's many playlists would use up those of `reserved`.
-    var lists = [], listed = {}, total = 0, named = {}, reading = false, nameReads = 0;
+    var lists = [], listed = {}, total = 0, named = {}, reading = false, nameReads = 0, mains = 0;
     var NOT_FILE = /\.(?:ts|m3u8|mpd|jpe?g|png|gif|webp|avif|svg)$/i;
     var MEDIA = /\.(?:mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav)$/i;
     var played = {}, loads = 0, files = 0, docs = 0;
@@ -1310,11 +1312,12 @@ object StreamSniff {
     }
     /**
      * Reads the playlists in the order the page asked for them, one at a time: the main one mostly comes first, and
-     * then what it names needs no request. A playlist with no other beside it has nothing to be told apart from.
+     * then what it names needs no request. A playlist with no other beside it has nothing to be told apart from. Eight
+     * are read, and two more for each that turned out to be a main one: a feed needs one or two for every video.
      */
     function read(){
       if (!inspect || reading || total < 2 || typeof AbortController !== 'function' || typeof fetch !== 'function' || typeof TextDecoder !== 'function') return;
-      while (lists.length && nameReads < 8 && probes < $MAX_PROBES) {
+      while (lists.length && nameReads < Math.min($MAX_NAME_READS, 8 + 2 * mains) && probes < $MAX_PROBES) {
         var u = lists.shift();
         if (named[plain(u)]) continue;
         seen[u] = 1;
@@ -1381,6 +1384,7 @@ object StreamSniff {
         }
       });
       // The app refuses a message over MAX_MESSAGE_CHARS, and one address alone can take a quarter of that.
+      if (found.length) mains++;
       var part = [], base = stringify.call(J, u).length + 100, size = base;
       found.forEach(function(url){
         named[plain(url)] = true;
@@ -1789,7 +1793,7 @@ object StreamSniff {
       lists = [];
       listed = {};
       named = {};
-      total = nameReads = 0;
+      total = nameReads = mains = 0;
       reading = false;
       blobSent = false;
       earlyBlob = false;
