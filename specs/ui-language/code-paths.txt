@@ -13,6 +13,6 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/AppLanguage.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineTexts.kt
 plugins/withLanguageChanges.js
 utils/i18n/catalogs.ts
-utils/i18n/draftCatalogs.ts
-utils/i18n/draftCatalogs.pr.ts
-metro.config.js
+scripts/import-translations.js
+scripts/prepare-language-resources.js
+release-languages/languages.json

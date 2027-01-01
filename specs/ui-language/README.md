@@ -4,9 +4,9 @@ Settings → General → Language lets a person follow the phone or pick one of 
 languages Maglev has. Android 13 and later offers the same choice in its own settings.
 The choice is saved separately so a restart cannot turn “Phone's language”
 into an explicit English preference. The model uses Spanish as an example of
-a draft available only by explicit selection in a PR build. Following the phone
-can only choose a reviewed language. A preference restored without the matching
-catalog is normalized to following the phone before the first merge.
+an Experimental language: every build offers it, and only an explicit pick, in Maglev or in Android's
+settings, shows it. Following the phone can only choose an approved language. An update can withdraw
+Spanish (`Withdraw`). A saved pick of it, in any of the three places, then counts as following the phone.
 
 | Action | Code | Result |
 |---|---|---|
@@ -16,6 +16,7 @@ catalog is normalized to following the phone before the first merge.
 | TellAndroid, Agree | `AppLanguage.set` | Android first, the agreement second. |
 | Notices | `AppLanguage.tag` and `refreshTexts` | Same language with no screen open. |
 | Reload | `reloadAppAsync` | Waits while private browsing is on or a restore holds it (`private` in the model). The last hold to let go reloads. Private tabs wait for the next time Maglev opens. |
+| Withdraw | `mergeLanguage`, `AppLanguage.resolve` | The pick is dropped at the next start, and Android hears about it. Notices use English, or an approved phone language, before that start too. |
 | Reset settings | `DEFAULT_SETTINGS` | Return to following the phone. |
 
 The model assumes a successful write. Storage failure keeps the in-memory
@@ -26,6 +27,7 @@ value back to the last agreed one while the app has a newer choice it has not to
 takes a picker visit before the updated app first opens, or right after its process died in the middle
 of a tap. Both sides then agree on the app's choice, and the next pick counts again.
 
-`PhoneAlwaysWins` and `AppAlwaysWins` are the two simpler rules that lose a choice.
+`PhoneAlwaysWins` and `AppAlwaysWins` are the two simpler rules that lose a choice. `KeepsWithdrawn` keeps a pick
+the app has no text for.
 
 Run `node scripts/check-models.js specs/ui-language` and `node scripts/test-app-language.js`.
