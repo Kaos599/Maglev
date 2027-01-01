@@ -335,26 +335,62 @@ impl Live {
     }
 }
 
+/// Names the target an answer came from. A host that signs its links gives a new signature and expiry with every request, for
+/// the same file at the same address, so those values are left out (`rules::unsigned`). Joining on that is safe because every
+/// caller also needs the same strong ETag and the same size, and a tag names one version of what one address holds. Another
+/// host, path or any other key in the query is another target.
 fn target_key(url: &str) -> [u8; 32] {
-    let uri = url.split_once('#').map_or(url, |(uri, _)| uri);
+    let uri = super::rules::unsigned(url.split_once('#').map_or(url, |(uri, _)| uri));
     let mut key = [0; 32];
     key.copy_from_slice(ring::digest::digest(&ring::digest::SHA256, uri.as_bytes()).as_ref());
     key
 }
 
 // An entity tag identifies a representation of one resource. A display URL loses the query.
+// A link can lead to another mirror on every request, so another target is no other file by itself: the
+// bytes on disk are compared with it before any of its bytes join them.
 fn response_matches(rec: &DlRecord, live: &Live, actual: &str) -> bool {
+    let actual = response_url(rec, live, actual);
+    match rec.validator_target {
+        Some(target) => target == target_key(actual),
+        None => saved_address(rec) == safe_url(actual),
+    }
+}
+
+fn response_target(rec: &DlRecord, live: &Live, actual: &str) -> [u8; 32] {
+    target_key(response_url(rec, live, actual))
+}
+
+fn response_url<'a>(rec: &'a DlRecord, live: &Live, actual: &'a str) -> &'a str {
     // A share resolver renews the address of the same file ID. A further HTTP redirect
     // from that signed address still has to match the target that answered the probe.
-    let key = if live.direct.as_ref().is_some_and(|d| d.url == actual) { &rec.url } else { actual };
-    same_target(rec, target_key(key))
+    if live.direct.as_ref().is_some_and(|d| target_key(&d.url) == target_key(actual)) { &rec.url } else { actual }
+}
+
+/// Where the bytes of a record without `validator_target` came from, as far as it says. Versions before that field saved the
+/// address without its query, so that is all an answer can be held to, next to the strong ETag and the size. The first
+/// answer that passes gives the record its target.
+fn saved_address(rec: &DlRecord) -> String {
+    safe_url(rec.final_url.as_deref().unwrap_or(&rec.url))
+}
+
+/// The target a record keeps when its link was asked again and ended at `final_url`. Bytes on disk keep the one they came from:
+/// nothing has compared them with another one yet, and the transfer does that before it adds to them.
+fn kept_target(rec: &DlRecord, final_url: &str, asked: [u8; 32]) -> [u8; 32] {
+    match rec.validator_target {
+        _ if rec.held == 0 => asked,
+        None if saved_address(rec) == safe_url(final_url) => asked,
+        _ => proven_target(rec),
+    }
 }
 
 fn same_target(rec: &DlRecord, actual: [u8; 32]) -> bool {
-    match rec.validator_target {
-        Some(expected) => expected == actual,
-        None => target_key(rec.final_url.as_deref().unwrap_or(&rec.url)) == actual,
-    }
+    proven_target(rec) == actual
+}
+
+/// The target the bytes on disk came from or were compared with. An older record has only its address without the query.
+fn proven_target(rec: &DlRecord) -> [u8; 32] {
+    rec.validator_target.unwrap_or_else(|| target_key(rec.final_url.as_deref().unwrap_or(&rec.url)))
 }
 
 /// The address a request for bytes goes to: the share link's file address when one was found, else the link itself.
@@ -1295,9 +1331,10 @@ impl NewLinkBind<'_> {
     fn apply(&self, rec: &mut DlRecord, live: &mut Live) {
         let h = self.opts.headers.clone().unwrap_or_default();
         let host_cookies = h.host_cookies();
+        // Also when its ETag or bytes vouched for the new link: that look and the transfer's answer can come from two targets.
+        rec.validator_target = Some(kept_target(rec, self.final_url, self.target));
         rec.url = self.clean.to_string();
         rec.final_url = Some(self.final_url.to_string());
-        rec.validator_target = Some(self.target);
         rec.status = None;
         rec.needs_login = self.auth.is_some()
             || h.cookie.is_some()
@@ -1381,6 +1418,17 @@ fn paused_link_fit(
 /// `Downloads::recheck_bare`.
 fn can_resume(resumable: bool, validator: Option<&str>, size: Option<u64>) -> bool {
     resumable && (validator.is_some() || size.is_some())
+}
+
+/// Can a download whose server sends no strong ETag go on from the middle? The bytes on disk are compared with the link before
+/// every such resume, and the answer repeats the date (or the unquoted tag) and the size. A date has to be one that names a
+/// single version, except on YouTube: there a file is always fetched in short ranges, so the other way is one long request.
+fn dated_resume(rec: &DlRecord) -> bool {
+    use super::rules::{looks_like_date, strong_etag};
+    rec.resumable && rec.size.is_some()
+        && rec.validator.as_deref().is_some_and(|v| {
+            !strong_etag(v) && (rec.date_strong || !looks_like_date(v) || chunk_span(&rec.url).is_some())
+        })
 }
 
 /// A new link that can serve a continuation: the probe says so, or it has no ETag or date but answered the range
@@ -1677,7 +1725,7 @@ impl Downloads {
     /// `check_finished_bare` looks again at the end. Any other answer (a refusal, no ranges) is left to the request
     /// that follows, which judges it as it does for every download. Never writes.
     async fn recheck_bare(&self, id: &str, client: &Client, ranges: &[(u64, u64)]) -> Recheck {
-        self.compare_slices(id, client, ranges, false).await
+        self.compare_slices(id, client, ranges, false, None).await
     }
 
     /// The same look once every byte is in: the whole file is compared at the same spread of slices. Unlike a
@@ -1685,12 +1733,30 @@ impl Downloads {
     /// a busy host or any other answer that is not a range is `Unreachable`. Only other bytes or another total are
     /// `Differs`: a link that can't answer now never makes a whole file "changed".
     async fn check_finished_bare(&self, id: &str, client: &Client, total: u64) -> Recheck {
-        self.compare_slices(id, client, &[(0, total)], true).await
+        self.compare_slices(id, client, &[(0, total)], true, None).await
     }
 
-    async fn compare_slices(&self, id: &str, client: &Client, ranges: &[(u64, u64)], strict: bool) -> Recheck {
+    /// The same look at the one address a response came from, before its bytes join the `ranges` on disk: another target of
+    /// the link gave the saved ETag and size, and a tag vouches for one address only. `Refused` and `Page` mean that the
+    /// signed address is good for one request only or ran out: the link is asked again, which gives a fresh one.
+    async fn compare_target(&self, id: &str, client: &Client, ranges: &[(u64, u64)], actual: &str) -> Recheck {
+        self.compare_slices(id, client, ranges, true, Some(actual)).await
+    }
+
+    async fn compare_slices(
+        &self, id: &str, client: &Client, ranges: &[(u64, u64)], strict: bool, at: Option<&str>,
+    ) -> Recheck {
         let Some((url, auth, hdrs, part, total)) = self.update(id, |r, l| {
-            (target_url(r, l), bytes_auth(l).cloned(), LinkHeaders::from_live(l), part_path(Path::new(&r.folder), &r.name), r.size)
+            let link = target_url(r, l);
+            let mut hdrs = LinkHeaders::from_live(l);
+            let mut auth = bytes_auth(l).cloned();
+            let url = at.map_or_else(|| link.clone(), str::to_string);
+            // The redirect led to another site: the link's own password and cookie never went there.
+            if origin_only(&url) != origin_only(&link) {
+                hdrs.cookie = None;
+                auth = None;
+            }
+            (url, auth, hdrs, part_path(Path::new(&r.folder), &r.name), r.size)
         }) else {
             return Recheck::Same;
         };
@@ -1999,6 +2065,7 @@ fn read_headers(h: &HeaderMap) -> Headers {
         // Two ETag fields cannot identify a unique representation.
         etag: if h.get_all(ETAG).iter().nth(1).is_some() { None } else { text(ETAG) },
         last_modified: text(LAST_MODIFIED),
+        date: text(reqwest::header::DATE),
         content_disposition: text(CONTENT_DISPOSITION),
         retry_after: text(RETRY_AFTER),
         check: h.get("cf-mitigated").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"challenge")),
@@ -2124,6 +2191,8 @@ struct ProbeReply {
     final_url: String,
     target: [u8; 32],
     content_type: Option<String>,
+    /// The validator is a Last-Modified date that can name only one version (`date_is_strong`).
+    date_strong: bool,
 }
 
 enum Streamed {
@@ -2332,8 +2401,10 @@ async fn probe_with_body(
                 && !resp.headers().contains_key(reqwest::header::CONTENT_ENCODING)
                 && !headers.content_type.as_deref().unwrap_or_default().to_ascii_lowercase().starts_with("multipart/"))
                 .then(|| Box::new(WholeProbe { response: resp, original_length }));
+            let date_strong = super::rules::date_is_strong(&headers)
+                && info.validator.as_deref() == headers.last_modified.as_deref().map(str::trim);
             let reply = ProbeReply {
-                info, ranges_ok, name, target: target_key(&final_url),
+                date_strong, info, ranges_ok, name, target: target_key(&final_url),
                 final_url: display_url(&final_url), content_type: headers.content_type,
             };
             Ok((reply, body))
