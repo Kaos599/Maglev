@@ -7,6 +7,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeoutOrNull
 
+private const val PROVING_LOOK_MS = 1_000L
+
 /** One confirmation, registered before dispatch and valid for one native removal of the selected row. */
 internal class RemovalRequest(
     val key: String,
@@ -66,6 +68,8 @@ internal class RemovalRequest(
                 val answer = withTimeoutOrNull(remainingMs()) { result.await() }
                 if (answer != null) return answer
                 if (provingNanos() == proved) break
+                // The time left stands still during the read, also at nothing. Without a pause this would spin for minutes.
+                if (remainingMs() < PROVING_LOOK_MS) withTimeoutOrNull(PROVING_LOOK_MS) { result.await() }?.let { return it }
             }
         } finally {
             closeAdmission()
