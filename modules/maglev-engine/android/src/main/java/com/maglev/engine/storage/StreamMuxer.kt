@@ -616,7 +616,7 @@ object StreamMuxer {
             defaults.createExtractors().flatMap { e ->
                 when {
                     e is FragmentedMp4Extractor -> listOf(TimedFragments { empty })
-                    sound != null && e is TsExtractor -> listOf(clockedTs(sound))
+                    sound != null && e is TsExtractor -> listOf(SteadyTimes(clockedTs(sound), sound))
                     sound != null && e is AdtsExtractor -> listOf(StampedAac(sound), e)
                     else -> listOf(e)
                 }
@@ -629,7 +629,7 @@ object StreamMuxer {
 
     /** What DefaultExtractorsFactory makes for MPEG-TS in Media3 1.11.1, but with the times as they stand in the file. */
     internal fun clockedTs(sound: SoundSetup): TsExtractor = TsExtractor(
-        TsExtractor.MODE_SINGLE_PMT, 0, DefaultSubtitleParserFactory(), TimestampAdjuster(TimestampAdjuster.MODE_NO_OFFSET),
+        TsExtractor.MODE_SINGLE_PMT, 0, DefaultSubtitleParserFactory(), sound.clock,
         WatchedReaders(sound), TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES,
     )
 
@@ -651,13 +651,19 @@ object StreamMuxer {
         private var starts = false
         override fun packetStarted(pesTimeUs: Long, flags: Int) {
             starts = true
+            sound.packets++
             reader.packetStarted(pesTimeUs, flags)
         }
 
         override fun consume(data: ParsableByteArray) {
             if (starts && data.bytesLeft() > 0) sound.frame(data.data, data.position, data.bytesLeft())
             starts = false
-            reader.consume(data)
+            sound.reading = true
+            try {
+                reader.consume(data)
+            } finally {
+                sound.reading = false
+            }
         }
 
         override fun seek() = reader.seek()
@@ -741,10 +747,19 @@ object StreamMuxer {
         val ex = MediaExtractorCompat(extractors(input, watch, sound), FileDataSource.Factory())
 
         /** True when the times of [ex] are those of the stream's own clock. */
-        val onClock: Boolean get() = sound != null && (watch.chosen is TsExtractor || watch.chosen is StampedAac)
+        val onClock: Boolean get() = sound != null && (watch.chosen is SteadyTimes || watch.chosen is StampedAac)
+
+        /** True when only the tags of this AAC part say what the time is. */
+        val byTags: Boolean get() = watch.chosen is StampedAac
 
         /** True when the sound read so far came in more than one sampling rate or number of channels. */
         val soundChanged: Boolean get() = sound?.changed == true
+
+        /** The first time in an MPEG-TS part, which its length counts from. */
+        val startUs: Long? get() = sound?.startUs
+
+        /** True when the tags of this AAC part were found to say nothing. */
+        val tagsStuck: Boolean get() = sound?.stuck == true
 
         init {
             try {
@@ -1071,8 +1086,8 @@ object StreamMuxer {
                     // A track with no samples would still be written as an empty track and counted as a success.
                     if (videoSamples == 0L || (aFormat != null && audioSamples == 0L)) throw MuxException(JOIN_FAILED)
                     val short = if (clock != null) {
-                        clock.endsTooEarly(Source.VIDEO, durationOf(vMedia), rewrap) ||
-                            (aMedia != null && clock.endsTooEarly(Source.AUDIO, durationOf(aMedia), rewrap))
+                        clock.endsTooEarly(Source.VIDEO, durationOf(vMedia), rewrap, vp.startUs) ||
+                            (aMedia != null && clock.endsTooEarly(Source.AUDIO, durationOf(aMedia), rewrap, ap.startUs))
                     } else {
                         endsTooEarly(lastVideoUs, durationOf(vMedia)) || (aMedia != null && endsTooEarly(lastAudioUs, durationOf(aMedia)))
                     }
@@ -1137,6 +1152,19 @@ object StreamMuxer {
 /** Whether the AAC of a stream kept one format. An mp4 sound track states its sampling rate and channels once, for all of it. */
 internal class SoundSetup {
     private var first = -1
+    private var last = -1
+
+    /** Reads the 33-bit clock of the file, and what it said first. Pictures before the first key frame never come out as samples. */
+    val clock = TimestampAdjuster(TimestampAdjuster.MODE_NO_OFFSET)
+    var startUs: Long? = null
+
+    /** How many packets with a time of their own have begun, and whether one is being read right now. */
+    var packets = 0L
+    var reading = false
+
+    /** Set when two tags in a row hold the same time although there is sound between them, so they say nothing. */
+    var stuck = false
+
     var changed = false
         private set
 
@@ -1145,7 +1173,11 @@ internal class SoundSetup {
         if (left < 4 || b[at] != 0xFF.toByte() || b[at + 1].toInt() and 0xF6 != 0xF0) return
         // Kind of AAC and sampling rate, then channels. The bit between them is the encoder's own.
         val setup = ((b[at + 2].toInt() and 0xFD) shl 8) or (b[at + 3].toInt() and 0xC0)
-        if (first < 0) first = setup else if (setup != first) changed = true
+        // Once may be two bytes inside a frame that only look like a header, where packets and frames don't begin together.
+        if (setup == last) {
+            if (first < 0) first = setup else if (setup != first) changed = true
+        }
+        last = setup
     }
 }
 
@@ -1156,10 +1188,13 @@ internal class SoundSetup {
  */
 internal class StampedAac(private val sound: SoundSetup) : Extractor {
     private val reader = AdtsReader(false, MimeTypes.AUDIO_AAC)
-    private val clock = TimestampAdjuster(TimestampAdjuster.MODE_NO_OFFSET)
     private val head = ByteArray(TAG_HEADER)
     private val frame = ParsableByteArray()
     private var inStep = true
+
+    /** What the last tag said, and whether any sound came behind it. */
+    private var stamp = -1L
+    private var sounded = false
 
     /** Only a file that starts with such a tag. Every other AAC file is left to Media3. */
     override fun sniff(input: ExtractorInput): Boolean {
@@ -1201,7 +1236,12 @@ internal class StampedAac(private val sound: SoundSetup) : Extractor {
             }
             val tag = ByteArray(size)
             input.readFully(tag, 0, size)
-            stampOf(tag)?.let { reader.packetStarted(clock.adjustTsTimestamp(it), TsPayloadReader.FLAG_DATA_ALIGNMENT_INDICATOR) }
+            stampOf(tag)?.let {
+                if (it == stamp && sounded) sound.stuck = true
+                stamp = it
+                sounded = false
+                reader.packetStarted(sound.clock.adjustTsTimestamp(it), TsPayloadReader.FLAG_DATA_ALIGNMENT_INDICATOR)
+            }
             return Extractor.RESULT_CONTINUE
         }
         val size = frameSize()
@@ -1211,6 +1251,7 @@ internal class StampedAac(private val sound: SoundSetup) : Extractor {
             return Extractor.RESULT_CONTINUE
         }
         inStep = true
+        sounded = true
         frame.reset(size)
         input.readFully(frame.data, 0, size)
         sound.frame(frame.data, 0, size)
@@ -1396,10 +1437,15 @@ internal class StreamClock {
      * [StreamMuxer.endsTooEarly] for a stream whose clock may have jumped. Media3 takes the length from the first and the last
      * time in the file. After a jump that is no length, but it still says where on the clock the file ends, and a track read to
      * its end ends there too. With [oneFile] the length is that of both tracks, so neither may end long before the other.
+     * [startUs] is the first time in the file, when that is known: a stream that opens between two key frames has pictures
+     * there that can't be shown.
      */
-    fun endsTooEarly(source: StreamMuxer.Source, durationUs: Long?, oneFile: Boolean): Boolean {
+    fun endsTooEarly(source: StreamMuxer.Source, durationUs: Long?, oneFile: Boolean, startUs: Long? = null): Boolean {
         val t = track(source)
-        val read = t.lastUs - if (oneFile) zero else t.firstUs
+        val first = if (oneFile) zero else t.firstUs
+        // A first stamp that is far off is a wrong one, and would let a part that was cut off pass.
+        val opens = startUs?.takeIf { first - it in 0..RELATED_US } ?: first
+        val read = t.lastUs - opens
         if (breaks == 0) return StreamMuxer.endsTooEarly(read, durationUs)
         val length = end() + shift
         val allowed = maxOf(StreamMuxer.TRUNCATION_SLACK_US, length / 20)

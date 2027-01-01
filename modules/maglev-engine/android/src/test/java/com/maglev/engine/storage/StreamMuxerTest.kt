@@ -544,6 +544,8 @@ class StreamClockTest {
         val plain = join(pictures(1000.0, 1030.0), sounds(1000.0, 1030.0)).clock
         assertFalse(plain.endsTooEarly(video, 30 * second, oneFile = false))
         assertTrue(plain.endsTooEarly(video, 60 * second, oneFile = false))
+        assertFalse("30 s before the first key frame", plain.endsTooEarly(video, 60 * second, oneFile = false, startUs = 970 * second))
+        assertTrue("a first stamp that is wrong", plain.endsTooEarly(video, 60 * second, oneFile = false, startUs = 0))
     }
 
     // ---- MPEG-TS and tagged AAC, read by Media3 ----------------------------------------------------------------
@@ -654,12 +656,55 @@ class StreamClockTest {
         assertTrue(s.zipWithNext().all { (a, b) -> abs(b - a - sound) <= 1 })
     }
 
+    /** What a join reads of a stream with these times, in microseconds of its clock. */
+    private fun steady(type: Int, times: List<Long>): List<Long> {
+        val setup = SoundSetup()
+        val read = read(SteadyTimes(StreamMuxer.clockedTs(setup), setup), ts(type, times) { if (type == 0x1B) picture else adts() })
+        assertEquals("every sample comes out", read(StreamMuxer.clockedTs(SoundSetup()), ts(type, times) { if (type == 0x1B) picture else adts() }).size, read.size)
+        return if (type == 0x1B) read.distinct() else read
+    }
+
+    @Test fun oneSampleStampedWrongIsPutBackInLine() {
+        for ((type, step) in listOf(0x1B to 3600L, 0x0F to 1920L)) {
+            val times = List(80) { 900_000L + it * step }
+            for (wrong in listOf(900_000L + 90_000 * 60, 0L, times[40] - 90_000 * 4)) {
+                val read = steady(type, times.mapIndexed { i, t -> if (i == 40) wrong else t })
+                assertEquals(80, read.size)
+                assertEquals(times.filterIndexed { i, _ -> i != 40 }.map(::us), read.filterIndexed { i, _ -> i != 40 })
+                assertTrue("$type: ${read[40]}", read[40] > us(times[39]) && read[40] < us(times[41]))
+            }
+            // The last one of all.
+            val last = steady(type, times.mapIndexed { i, t -> if (i == 79) 0L else t })
+            assertTrue(abs(last.last() - us(times[79])) < 1000)
+        }
+    }
+
+    @Test fun whatIsNoMistakeKeepsItsTime() {
+        for ((type, step) in listOf(0x1B to 3600L, 0x0F to 1920L)) {
+            val before = List(40) { 9_000_000L + it * step }
+            // Back at a break, ahead after a pause, a pause with one sample behind it, and one sample alone between two pauses.
+            for (after in listOf(List(40) { it * step }, List(40) { 10_800_000L + it * step }, listOf(10_800_000L), listOf(10_800_000L) + List(40) { 12_600_000L + it * step })) {
+                assertEquals((before + after).map(::us), steady(type, before + after))
+            }
+        }
+        // The first picture after a pause is stored ahead of two that are shown before the pause.
+        val reordered = List(40) { 900_000L + it * 3600 } + listOf(1_800_000L, 900_000L + 40 * 3600, 900_000L + 41 * 3600) + List(20) { 1_800_000L + (it + 1) * 3600 }
+        assertEquals(reordered.map(::us), steady(0x1B, reordered))
+        // One picture a second, out of order, and one every ten seconds.
+        val slow = listOf(0, 4, 2, 1, 3, 8, 6, 5, 7, 12, 10, 9, 11, 16, 14, 13, 15, 20, 18, 17, 19, 24, 22, 21, 23).map { it * 90_000L }
+        assertEquals(slow.map(::us), steady(0x1B, slow))
+        assertEquals(slow.map { us(it * 10) }, steady(0x1B, slow.map { it * 10 }))
+    }
+
     @Test fun soundThatChangesItsSettingsIsNoticed() {
         val times = List(20) { it * 1920L }
         fun changed(sample: (Int) -> ByteArray) = SoundSetup().also { read(StreamMuxer.clockedTs(it), ts(0x0F, times, sample)) }.changed
         assertFalse(changed { adts() })
         assertTrue("another rate", changed { adts(rate = if (it < 10) 3 else 4) })
         assertTrue("another number of channels", changed { adts(channels = if (it < 10) 2 else 1) })
+        val setup = SoundSetup()
+        for (rate in listOf(5, 3, 3, 3, 4, 3, 3)) setup.frame(adts(rate), 0, 7)
+        assertFalse("bytes that look like a header once", setup.changed)
     }
 
     private fun tag(ticks: Long, owner: String = "com.apple.streaming.transportStreamTimestamp"): ByteArray {
@@ -692,6 +737,12 @@ class StreamClockTest {
         val setup = SoundSetup()
         read(StampedAac(setup), tag(0) + frames(10) + tag(0) + frames(10, rate = 4))
         assertTrue(setup.changed)
+    }
+
+    @Test fun tagsThatStandStillAreNoticed() {
+        fun stuck(vararg tags: Long) = SoundSetup().also { read(StampedAac(it), tags.fold(ByteArray(0)) { all, t -> all + tag(t) + frames(10) }) }.stuck
+        assertTrue(stuck(0, 0, 0))
+        assertFalse(stuck(0, 19200, 38400))
     }
 
     @Test fun soundWithoutTheClockIsLeftToMedia3() {
