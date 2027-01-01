@@ -8,11 +8,16 @@ const listeners = new Set<() => void>();
 let snapshot: WebSource[] | undefined;
 let unavailable = false;
 
+/** Compare the same request URLs the browser will use, preserving case-sensitive paths and query slots. */
+function addressOf(source: Pick<WebSource, 'url'>): string {
+  return new URL(source.url).href;
+}
+
 function validSource(row: WebSource): boolean {
   return !!row && (row.kind === 'directory' || row.kind === 'search' || row.kind === 'website') &&
     typeof row.id === 'string' && /^web:[a-z0-9-]{1,64}$/.test(row.id) && typeof row.enabled === 'boolean' &&
-    typeof row.name === 'string' && row.name.trim().length > 0 && row.name.length <= 60 &&
-    !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(row.name) &&
+    typeof row.name === 'string' && row.name.replace(/[\u200c\u200d]/g, '').trim().length > 0 && row.name.length <= 60 &&
+    !/[\x00-\x1f\x7f\u200b\u200e\u200f\u2028\u2029\ufffd\u202a-\u202e\u2066-\u2069]/.test(row.name) &&
     typeof row.url === 'string' && validWebAddress(row.kind, row.url);
 }
 
@@ -66,7 +71,7 @@ export function addWebSource({ kind, name, url }: Pick<WebSource, 'kind' | 'name
   if (rows.length >= MAX_SOURCES) throw new Error('Remove a web source before adding another.');
   const next = { kind, name: name.trim(), url: url.trim(), id: 'web:' + Date.now().toString(36), enabled: false };
   if (!validSource(next)) throw new Error('Check the name and web address.');
-  if (rows.some(s => s.url === next.url || s.id === next.id)) throw new Error('This web source is already saved.');
+  if (rows.some(s => addressOf(s) === addressOf(next) || s.id === next.id)) throw new Error('This web source is already saved.');
   save([next, ...rows]);
 }
 
@@ -81,19 +86,14 @@ function checkedDefinitions(input: unknown): WebDefinition[] {
   if (input.length + existing.length > MAX_SOURCES) {
     throw new Error('You can save up to 12 web sources. Remove a source or choose a smaller list.');
   }
-  const addresses = new Set(existing.map(row => new URL(row.url).href));
+  const addresses = new Set(existing.map(addressOf));
   return input.map((row, i) => {
     const { name, url, kind } = row ?? {};
     if (!row || Object.keys(row).length !== 3 ||
-        !validSource({ name, url, kind, id: 'web:preview', enabled: false }) ||
-        /[\u200b-\u200f\u2028\u2029\ufffd]/.test(name + url)) {
+        !validSource({ name, url, kind, id: 'web:preview', enabled: false })) {
       throw new Error(`Check source ${i + 1}. Use only a name, a kind and a public HTTPS address.`);
     }
-    const { hostname, href: address } = new URL(url);
-    if (hostname.length > 253 || hostname.split('.').some(label =>
-      !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))) {
-      throw new Error(`Check the site address in source ${i + 1}.`);
-    }
+    const address = addressOf(row);
     if (addresses.has(address)) throw new Error(`Source ${i + 1} is already in the list or saved.`);
     addresses.add(address);
     return { kind, name: name.trim(), url };

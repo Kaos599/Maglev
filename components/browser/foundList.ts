@@ -437,3 +437,10 @@ export function lookupsLeft(
   let room = o.sizeLimited ? Infinity : SORT_LOOKUP_CAP - asked.size;
   return lookupPlan(items.filter((i) => !settled(i)), o).filter((i) => asked.has(i.id) || room-- > 0);
 }
+
+export interface FilesAnchor { id: string; order: object; alignTop: true }
+
+/** Restore the visible file only if the page and filter order are unchanged. */
+export function filesReturnTarget(anchor: FilesAnchor | null, order: object): FilesAnchor | null {
+  return anchor?.order === order ? anchor : null;
+}

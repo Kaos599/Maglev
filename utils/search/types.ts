@@ -53,6 +53,8 @@ export interface SearchProvider {
   name: string;
   abbr: string;
   homepage: string;
+  /** Legacy saved aliases may refer to the same web request from different source lists. */
+  webRequestKey?: string;
   mirrors: string[];
   categories: Category[];
   nsfw: boolean;

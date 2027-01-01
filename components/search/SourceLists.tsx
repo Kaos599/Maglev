@@ -7,7 +7,9 @@ import { deleteList, LIST_NAME_LIMIT, saveList, type SourceList } from '../../ut
 import { FocusAnchor, rowKey } from '../settings/settingsFocus';
 import { NamedChoices } from './NamedChoices';
 import { notifyListEdit } from './listEdits';
-import { Button, ButtonPair, Chip, Sheet, TextField } from '../ui';
+import { haptic } from '../../constants/haptics';
+import { sourceCheckCopy } from '../../constants/copy';
+import { Banner, Button, ButtonPair, Chip, Sheet, TextField } from '../ui';
 import type { ProviderInfo } from './meta';
 
 interface Props {
@@ -44,6 +46,7 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
       setLists(rows);
       return true;
     } catch {
+      haptic('fail');
       setFailed(true);
       return false;
     }
@@ -69,7 +72,12 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
     <>
       <FocusAnchor anchorKey={rowKey('Source lists')}>
         <Button label="Lists" accessibilityLabel={title} icon="bookmark" stacked variant="ghost" buttonRef={trigger}
-          onPress={() => { setLists(readLists()); setOpen(true); }} />
+          onPress={() => {
+            const saved = readLists();
+            if (!saved) haptic('fail');
+            setLists(saved);
+            setOpen(true);
+          }} />
       </FocusAnchor>
       <Sheet
         visible={open}
@@ -85,7 +93,7 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
         variant={draft && !deleting ? 'full' : 'docked'}
         footer={draft && !deleting ? (
           <View style={styles.stack}>
-            {failed ? <Text accessibilityRole="alert" style={styles.error}>Couldn't save the list. Check your storage and try again.</Text> : null}
+            {failed ? <Banner tone="danger" title={sourceCheckCopy.listSaveFailed} /> : null}
             <ButtonPair>
               <Button label="Save" disabled={!next} onPress={save} />
               <Button label="Cancel" variant="secondary" onPress={() => {
@@ -100,12 +108,12 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
       >
         {!lists ? (
           <View style={styles.stack}>
-            <Text accessibilityRole="alert" style={styles.error}>Couldn't read your lists. Try opening them again.</Text>
+            <Banner tone="danger" title={sourceCheckCopy.listReadFailed} />
             <Button label="Close" variant="secondary" onPress={close} />
           </View>
         ) : deleting ? (
           <View style={styles.stack}>
-            {failed ? <Text accessibilityRole="alert" style={styles.error}>Couldn't delete the list. Try again.</Text> : null}
+            {failed ? <Banner tone="danger" title={sourceCheckCopy.listDeleteFailed} /> : null}
             <ButtonPair>
               <Button label="Delete list" variant="dangerFilled" guardKey="delete-list" onPress={remove} />
               <Button label="Cancel" variant="secondary" onPress={() => { setDeleting(false); setFailed(false); }} />
@@ -144,7 +152,7 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
                 </View>
               )}
             </NamedChoices>
-            {draft.previous ? <Button label="Delete list" variant="ghostDanger" onPress={() => { setFailed(false); setDeleting(true); }} /> : null}
+            {draft.previous ? <Button label="Delete list" variant="ghostDanger" onPress={() => { haptic('warn'); setFailed(false); setDeleting(true); }} /> : null}
           </View>
         ) : (
           <View style={styles.stack}>
@@ -173,7 +181,6 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    error: { ...type.body, fontSize: type.size.base, color: c.danger },
     help: { ...type.body, fontSize: type.size.base, color: c.textMuted },
     stack: { gap: spacing.md, paddingHorizontal: spacing.sm },
     wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },

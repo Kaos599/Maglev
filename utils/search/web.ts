@@ -16,7 +16,7 @@ export interface WebSource {
 const FILE_EXTENSIONS = new Set(FILE_RULES
   .filter(rule => !rule.installer && (rule.saved === 'image' || (rule.anchor && rule.saved !== 'other')))
   .flatMap(rule => rule.extensions));
-const UNCLEAR = /[\x00-\x1f\x7f\\\u202a-\u202e\u2066-\u2069]/;
+const UNCLEAR = /[\x00-\x1f\x7f\\\u200b-\u200f\u2028\u2029\ufffd\u202a-\u202e\u2066-\u2069]/;
 
 /** Restrict the placeholder to one query value. No stored credentials, arbitrary parameters or host substitutions. */
 export function validWebAddress(kind: WebSource['kind'], raw: string): boolean {
@@ -26,6 +26,8 @@ export function validWebAddress(kind: WebSource['kind'], raw: string): boolean {
   if (kind === 'directory' ? parts.length !== 1 : parts.length !== 2 || !/^[\w.-]+=\{query\}$/.test(parts[1])) return false;
   try {
     const url = new URL(raw);
+    if (url.hostname.length > 253 || url.hostname.split('.').some(label =>
+      !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))) return false;
     return !isOwnNetworkLink(raw) && !UNCLEAR.test(decodeURIComponent(url.pathname));
   } catch {
     return false;
@@ -201,6 +203,7 @@ function webProvider(source: WebSource, matchFilename: boolean): SearchProvider 
   const homepage = 'https://' + new URL(source.url).host;
   return {
     id: source.id, name: source.name, abbr: source.kind === 'directory' ? 'FD' : 'WS',
+    webRequestKey: new URL(source.url).href,
     homepage, mirrors: [homepage], categories: ['other'], nsfw: false, enabledByDefault: false, method: 'html', canPage: false,
     async search(query, category, page, ctx) {
       const term = query.trim();

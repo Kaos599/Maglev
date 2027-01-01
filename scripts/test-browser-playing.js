@@ -844,7 +844,9 @@ async function main() {
   check('bars move only in a playing row on screen, any other playing row has a still icon', () => {
     assert.ok(/playing \? \(\s*moving \? <PlayingBars[^>]*\/> : <PixelIcon name="play"/.test(tray));
     assert.ok(/moving=\{moving\.has\(item\.id\)\}/.test(tray) && /onViewableItemsChanged=\{onViewable\}/.test(tray));
-    assert.ok(/const onViewable = useCallback\([\s\S]*?\[sync\]\)/.test(tray), 'a FlatList refuses a handler that changes');
+    assert.ok(tray.includes('const firstVisible = useRef<string | undefined>(undefined)') &&
+      tray.includes('firstVisible={firstVisible}') &&
+      /const onViewable = useCallback\([\s\S]*?\[sync, firstVisible\]\)/.test(tray), 'a FlatList refuses a handler that changes');
   });
 
   if (failed) {
