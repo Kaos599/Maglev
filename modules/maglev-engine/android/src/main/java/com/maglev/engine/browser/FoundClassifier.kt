@@ -1029,13 +1029,18 @@ class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
     private fun hostFull(place: Place) = places.values.count { it.host == place.host } >= perHost
     private fun groupFull(place: Place) = place.group != null && places.values.count { it.group == place.group } >= MAX_PER_GROUP
 
+    private fun free(place: Place) = place.id !in places && places.size < MAX_PER_PAGE && !hostFull(place) && !groupFull(place)
+
     @Synchronized
     fun admit(url: String): Boolean {
-        val place = placeFor(url) ?: return false
-        if (place.id in places || places.size >= MAX_PER_PAGE || hostFull(place) || groupFull(place)) return false
+        val place = placeFor(url)?.takeIf(::free) ?: return false
         places[place.id] = place
         return true
     }
+
+    /** Whether [admit] would give [url] a place. */
+    @Synchronized
+    fun hasRoom(url: String): Boolean = placeFor(url)?.let(::free) ?: false
 
     /**
      * The row that has to go for [url] to get a place: the oldest one in its way that [keep] doesn't hold. Null when none
@@ -1052,6 +1057,9 @@ class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
 
     @Synchronized
     operator fun contains(id: String): Boolean = id in places
+
+    @Synchronized
+    fun isEmpty(): Boolean = places.isEmpty()
 
     /** Gives the place of row [id] back. True when it had one. */
     @Synchronized

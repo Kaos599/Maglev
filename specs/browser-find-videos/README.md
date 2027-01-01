@@ -128,16 +128,51 @@ gets 24 such rows. They take no other row's place, and a row that is there alrea
 private tab, since nothing is asked for and nothing is kept.
 
 [PageText](PageText.tla) has a page that changes its scripts and its address while messages are on their way. Read maps to
-`take`, Bind to `again`, Move to resetPageState and Arrive to onWrittenPlaylist. Current rejects a message of the former view
+`take`, Bind to `again`, Move to resetPageState and Arrive to onNamedPlaylist. Current rejects a message of the former view
 (Late) and a script the page no longer holds (Ghost). Told rejects an address change that loses what the page still holds
 (Forget), ReadOnce rejects reading everything on each pass (Again) and Bounded a list without a limit (Flood).
+
+## Playlists only the page's own scripts see
+
+A playlist can come as a `blob:` address, as the answer to a form, from a service worker, as JSON that may not be kept, or
+under an address with a one-time ticket. The looks above leave all of those out, because they would have to ask again. The
+page already has the answer, so `PageAnswers` takes it from there, for every site alike. It puts a small script into the
+page's own world that wraps six ways to read an answer (`text`, `json`, `arrayBuffer`, `blob`, `bytes` and `body` of a
+Response), `send` of XMLHttpRequest, and `URL.createObjectURL`. `PageAnswers.ON` turns all of it off.
+
+- It only adds. Everything else runs as before and is not told of it. An address that has a row already is left alone, and
+  a new one needs a place nobody else has to give up. When the script can't be put in, or fails, the page and the other
+  looks go on as without it.
+- The page keeps its own promise, answer and errors. The look reads a clone, and only when the page starts to read: first
+  the type and the size, then the first bytes, and the rest (64 KB at most) only if those are a playlist's. Sound, video,
+  fonts, pages, styles and scripts are not looked at, nor anything over 5 MB. An answer of unknown size that the page reads
+  piece by piece is left out as well: a copy would make the browser load all of it at once.
+- On a sign-in or payment page it reads the same: the first bytes of a data answer the page reads itself, which are
+  forgotten unless they are a playlist's. It never reads a request, what was sent with it, a form or a password.
+- It hands the text to the script in the isolated world by an event with a random name. That one judges the content, adds
+  its own frame's document and tells the app: `i: 2` for the address of the answer, and `i: 1` with `o` for the qualities it
+  names. Those count only when the page had to send something to get the playlist (`o` says from where), and always for a
+  `blob:` or `data:` address. One document hands over 32 playlists at most and a frame reports 24 addresses.
+- The page could make a text up, so the addresses pass the same checks as the ones written out in a page: ad blocking, no
+  home network from a page on the internet, and only headers of a request Maglev saw itself.
+- It asks the network for nothing and keeps nothing, so it also works in a private tab.
+- A page that looks for it can tell. A wrapped function prints as native code without its name, and an error has one more
+  line in its trace. There is no object or name of Maglev's to find.
+
+[PageAnswers](PageAnswers.tla) has one frame, three playlists, an address change and a frame that goes while reports are on
+their way. Hand maps to `judge`, Bind to `again`, Follow to resetPageState, Find to addStream and Arrive to
+onNamedPlaylist. Current rejects listing what the former view asked for (Blind), One a second row (Twice), Kept a row
+that is pushed out (Push), Gone a report of a frame that left (Ghost), and Told losing what came before the app said which
+document it is (Deaf).
+
+Left out for now: video addresses inside a JSON answer, and anything a web worker reads.
 
 Not covered, by choice: a playlist in the page that names only its pieces. It has no address of its own, and the engine
 saves from an address. The same goes for a quality whose sound is a list of its own: saved alone it would have no sound.
 
 Not covered, by choice: the look at a playlist with a misleading type, in a private tab. That tab's WebView keeps no cache
 (`LOAD_NO_CACHE`), and it then sends even a request marked `only-if-cached` to the server. So the look can't be done without
-asking a second time.
+asking a second time. What the page's own scripts read is found there too, see above.
 
 Not covered, by choice: a playlist written inside a JSON reply. It has no address, so nothing could be saved from it, and
 reading the reply again repeats the page's own request, which may work only once.
