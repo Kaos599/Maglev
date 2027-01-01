@@ -902,6 +902,46 @@ class FoundClassifierTest {
         assertEquals(listOf(main.id, null), t.drain().map { x -> x.partOf })
     }
 
+    @Test fun aTrackFileFoldsIntoTheDashListThatNamesIt() {
+        val at = "https://cdn.test/film/"
+        fun file(name: String, source: String = "network") =
+            FoundClassifier.item(at + name, net(at + name)!!, source, "https://e.com/", "P")!!
+        val list = file("dash.mpd")
+        val track = file("v576.mp4")
+        val other = file("trailer.mp4")
+        fun tracker(vararg rows: FoundItem) = FoundTracker().apply { rows.forEach { add(it) } }
+
+        val t = tracker(track, list, other)
+        assertEquals(3, t.drain().size)
+        assertTrue(t.names(list.url, listOf(track.url, at + "a128.mp4")))
+        assertTrue("the rest of the folder stays", t.drain().none { it.id == track.id || it.id == other.id })
+        assertEquals(listOf(track.id), t.drainRemoved())
+        t.add(file("a128.mp4"))
+        assertTrue("one asked for later is never shown", t.drain().isEmpty())
+
+        val named = tracker(list, track, file("v576.mp4", "page"))
+        named.names(list.url, listOf(track.url))
+        assertEquals("the page offers it itself", setOf(list.id, track.id), named.drain().map { it.id }.toSet())
+
+        val frame = Any()
+        val gone = FoundTracker()
+        gone.add(file("dash.mpd", "page"), frame, 1)
+        gone.add(track)
+        gone.names(list.url, listOf(track.url))
+        assertEquals(listOf(list.id), gone.drain().map { it.id })
+        assertTrue(gone.reconcile(frame, emptySet()))
+        assertEquals("without its list it is all there is", listOf(track.id), gone.drain().map { it.id })
+
+        val crowded = tracker(list, track)
+        crowded.names(list.url, listOf(track.url))
+        assertEquals(listOf(list.id), crowded.drain().map { it.id })
+        assertEquals("a list that makes room for others takes no file along", setOf(list.id), crowded.drop(setOf(list.id)))
+        assertEquals(listOf(track.id), crowded.drain().map { it.id })
+        assertTrue(crowded.restore(list.id))
+        assertEquals("the list comes back and stands for it again", listOf(list.id), crowded.drain().map { it.id })
+        assertTrue(track.id in crowded.drainRemoved())
+    }
+
     @Test fun namesReadFromAPlaylistAreChecked() {
         val url = "https://cdn.test/v/list?id=5"
         fun parsed(list: String, n: String = "one", u: String = url) = StreamSniff.parse("""{"t":"l","n":"$n","u":"$u","l":$list}""", "one")
@@ -1238,6 +1278,23 @@ class FoundClassifierTest {
         assertTrue("the page's own file can still be saved", film("own").id in t)
         assertFalse(film("s1").id in t)
         assertFalse(t.takeBack(listOf(film("s1").id)))
+    }
+
+    @Test fun theRowAWikiPageMadeByItselfGoesUnlessThePageNamesIt() {
+        val page = "https://wiki.test/wiki/File:A_film.webm"
+        fun report(fields: String) = PageScan.parse("""{"n":"A","documentUrl":"$page","items":[]$fields}""", "A", page)!!
+        assertTrue(report(""","wikiPage":true""").wikiPage)
+        assertFalse(report("").wikiPage)
+        fun row(source: String) = FoundClassifier.item(page, net(page)!!, source, page, "")!!
+        assertEquals(row("network").id, FoundClassifier.rowId("$page#file"))
+        val t = FoundTracker()
+        t.add(row("network"))
+        t.drain()
+        assertTrue(t.takeBack(listOf(row("network").id)))
+        assertEquals(listOf(row("network").id), t.drainRemoved())
+        t.add(row("network"))
+        t.add(row("page"))
+        assertFalse(t.takeBack(listOf(row("network").id)))
     }
 
     @Test fun aRequestForEverythingIsRemembered() {

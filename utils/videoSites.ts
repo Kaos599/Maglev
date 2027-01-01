@@ -121,6 +121,14 @@ export function isEmbeddedVideoPage(url: string): boolean {
   return /^https:\/\/www\.dailymotion\.com\/video\/[A-Za-z0-9]+$/.test(url);
 }
 
+/**
+ * A player on a page of its own (`player.example.com/…`). Without the page that shows it the site often refuses to read
+ * it again, but it names the finished files it can play, and each of those downloads by itself.
+ */
+export function isPlayerPage(url: string): boolean {
+  return /^https?:\/\/player\./i.test(url);
+}
+
 /** True for any link on a music site (JioSaavn, YouTube Music, SoundCloud, Bandcamp, Audiomack): it opens on Audio. Mirrors `VideoHosts.isMusic`. */
 export function isMusicLink(url: string): boolean {
   const host = videoSiteHost(url);
