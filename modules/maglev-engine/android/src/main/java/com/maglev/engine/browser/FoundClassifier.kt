@@ -170,6 +170,9 @@ object FoundClassifier {
         return d.take(8).joinToString("") { "%02x".format(it) }
     }
 
+    /** The id of the row a file at [url] has, or null when it is no web address. */
+    fun rowId(url: String): String? = requestAddress(fileAddress(url))?.let(::idOf)
+
     /** The lowercase extension of the last path segment ("tar.gz" gives "gz"), or null. */
     fun extensionOf(url: String): String? {
         val path = pathOf(url)
@@ -787,17 +790,17 @@ class FoundTracker(
     /** A video or audio element loaded this address by itself, so it is a whole file. True when a row returns. */
     @Synchronized
     fun loadedAlone(url: String): Boolean {
-        val id = FoundClassifier.requestAddress(FoundClassifier.fileAddress(url))?.let(FoundClassifier::idOf) ?: return false
+        val id = FoundClassifier.rowId(url) ?: return false
         return id in items && own.add(id) && id in pieces
     }
 
-    /** The playlist at [main] names those at [parts]. The first main playlist to do so stands. True when a row learns of it. */
+    /** The playlist at [main] names those at [parts], other playlists or the files of its tracks. The first main playlist to do so stands. True when a row learns of it. */
     @Synchronized
     fun names(main: String, parts: Collection<String>): Boolean {
         val mainId = FoundClassifier.requestAddress(main)?.let(FoundClassifier::idOf) ?: return false
         var changed = false
         for (part in parts) {
-            val id = FoundClassifier.requestAddress(part)?.let(FoundClassifier::idOf) ?: continue
+            val id = FoundClassifier.rowId(part) ?: continue
             if (id == mainId || id in mainOf || mainOf.size >= MAX_NAMED) continue
             mainOf[id] = mainId
             val item = items[id] ?: continue
@@ -807,9 +810,14 @@ class FoundTracker(
         return changed
     }
 
-    /** Takes the pieces of the page's streams out of the next batch, and out of the list if they were sent before. */
+    /**
+     * Takes the pieces of the page's streams out of the next batch, and out of the list if they were sent before. So do
+     * the files a DASH list names as its tracks, while the list has a row: one has no sound, the other no picture. One
+     * the page itself names or a player loaded stays.
+     */
     private fun sortOutPieces() {
-        val now = StreamPieces.of(items.values, own, counted)
+        val now = StreamPieces.of(items.values, own, counted) +
+            items.values.filter { it.stream == null && it.id !in own && mainOf[it.id]?.let { main -> items[main]?.stream } == "dash" }.map { it.id }
         val back = pieces.filter { it !in now }
         pieces.clear()
         pieces.addAll(now)

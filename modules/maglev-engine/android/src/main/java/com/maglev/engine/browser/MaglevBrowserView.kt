@@ -2941,6 +2941,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             var added = false
             if (report.userAgent != null && tracker.setPageUserAgents(report.userAgent, currentUserAgent)) added = true
             for (item in items) if (tracker.add(item)) added = true
+            // Its own request ends like a file's, so it made a row that would save the page as a broken video.
+            if (report.wikiPage && tracker.takeBack(listOfNotNull(docUrl?.let(FoundClassifier::rowId)))) added = true
             if (added) scheduleFlush()
         }
         if (report.eme) mainHandler.post {
