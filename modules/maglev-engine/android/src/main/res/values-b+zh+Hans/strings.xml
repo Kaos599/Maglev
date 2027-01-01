@@ -341,6 +341,7 @@
     <string name="maglev_notice_child_waiting_charging">等待充电</string>
     <string name="maglev_notice_child_waiting_storage">等待可用空间</string>
     <string name="maglev_notice_child_waiting_card">等待 SD 卡</string>
+    <string name="maglev_notice_child_waiting_access">等待访问所有文件的权限</string>
     <string name="maglev_notice_child_waiting_internet">等待网络连接</string>
     <string name="maglev_notice_child_waiting_wifi">等待 Wi-Fi</string>
     <string name="maglev_notice_child_waiting_vpn">等待 VPN</string>

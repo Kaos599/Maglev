@@ -377,6 +377,7 @@
     <string name="maglev_notice_child_waiting_charging">Esperando a que conectes el cargador</string>
     <string name="maglev_notice_child_waiting_storage">Esperando espacio disponible</string>
     <string name="maglev_notice_child_waiting_card">Esperando la tarjeta SD</string>
+    <string name="maglev_notice_child_waiting_access">Esperando el acceso a todos los archivos</string>
     <string name="maglev_notice_child_waiting_internet">Esperando conexión a internet</string>
     <string name="maglev_notice_child_waiting_wifi">Esperando Wi-Fi</string>
     <string name="maglev_notice_child_waiting_vpn">Esperando la VPN</string>

@@ -2484,6 +2484,7 @@
       "search": "Buscar",
       "back": "Atrás",
       "addOpenSubtitles": "Añadir OpenSubtitles",
+      "changeSubtitleLanguages": "Cambiar idiomas de subtítulos",
       "keepBothSubtitle": "Conservar ambos guarda un segundo archivo. {{note}}",
       "openSubtitlesKeyPrompt": "Pega tu clave de API de OpenSubtitles.",
       "openSubtitlesKeyRejected": "OpenSubtitles no aceptó esta clave. Compruébala en opensubtitles.com.",

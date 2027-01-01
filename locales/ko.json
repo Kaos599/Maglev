@@ -2378,6 +2378,7 @@
       "search": "검색",
       "back": "뒤로",
       "addOpenSubtitles": "OpenSubtitles 추가",
+      "changeSubtitleLanguages": "자막 언어 변경",
       "keepBothSubtitle": "둘 다 유지하면 파일 사본이 하나 더 저장됩니다. {{note}}",
       "openSubtitlesKeyPrompt": "OpenSubtitles API 키를 붙여넣으세요.",
       "openSubtitlesKeyRejected": "OpenSubtitles에서 이 키를 승인하지 않았습니다. opensubtitles.com에서 확인하세요.",

@@ -2378,6 +2378,7 @@
       "search": "搜尋",
       "back": "返回",
       "addOpenSubtitles": "新增 OpenSubtitles",
+      "changeSubtitleLanguages": "變更字幕語言",
       "keepBothSubtitle": "保留兩份會多存一個檔案。{{note}}",
       "openSubtitlesKeyPrompt": "請貼上你的 OpenSubtitles API 金鑰。",
       "openSubtitlesKeyRejected": "OpenSubtitles 不接受這個金鑰。請至 opensubtitles.com 檢查。",

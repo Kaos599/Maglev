@@ -341,6 +341,7 @@
     <string name="maglev_notice_child_waiting_charging">충전 대기 중</string>
     <string name="maglev_notice_child_waiting_storage">여유 공간을 기다리는 중</string>
     <string name="maglev_notice_child_waiting_card">SD 카드 대기 중</string>
+    <string name="maglev_notice_child_waiting_access">모든 파일 접근 권한 대기 중</string>
     <string name="maglev_notice_child_waiting_internet">인터넷 대기 중</string>
     <string name="maglev_notice_child_waiting_wifi">Wi-Fi 대기 중</string>
     <string name="maglev_notice_child_waiting_vpn">VPN 대기 중</string>

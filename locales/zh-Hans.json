@@ -2378,6 +2378,7 @@
       "search": "搜索",
       "back": "返回",
       "addOpenSubtitles": "添加 OpenSubtitles",
+      "changeSubtitleLanguages": "更改字幕语言",
       "keepBothSubtitle": "同时保留会再保存一个文件。{{note}}",
       "openSubtitlesKeyPrompt": "粘贴 OpenSubtitles API 密钥。",
       "openSubtitlesKeyRejected": "OpenSubtitles 不接受此密钥。请在 opensubtitles.com 检查。",

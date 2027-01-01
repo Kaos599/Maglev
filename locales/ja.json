@@ -6812,6 +6812,7 @@
       "search": "検索",
       "back": "戻る",
       "addOpenSubtitles": "OpenSubtitlesを追加",
+      "changeSubtitleLanguages": "字幕の言語を変更",
       "keepBothSubtitle": "両方を残すと、ファイルがもう1つ保存されます。{{note}}",
       "openSubtitlesKeyPrompt": "OpenSubtitlesのAPIキーを貼り付けてください。",
       "openSubtitlesKeyRejected": "OpenSubtitlesがこのキーを受け付けませんでした。opensubtitles.comで確認してください。",

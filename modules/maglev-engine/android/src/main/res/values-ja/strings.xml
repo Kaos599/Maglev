@@ -341,6 +341,7 @@
     <string name="maglev_notice_child_waiting_charging">充電を待っています</string>
     <string name="maglev_notice_child_waiting_storage">空き容量を待っています</string>
     <string name="maglev_notice_child_waiting_card">SDカードを待っています</string>
+    <string name="maglev_notice_child_waiting_access">すべてのファイルへのアクセスを待っています</string>
     <string name="maglev_notice_child_waiting_internet">インターネット接続を待っています</string>
     <string name="maglev_notice_child_waiting_wifi">Wi-Fi待ち</string>
     <string name="maglev_notice_child_waiting_vpn">VPN待ち</string>
