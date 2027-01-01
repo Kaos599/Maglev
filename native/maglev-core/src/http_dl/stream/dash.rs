@@ -432,6 +432,7 @@ impl DashRep {
                 duration_sec: self.period_dur,
                 fmp4: true,
                 last_optional: false,
+                gaps: vec![],
             }),
             SegSource::List { init, items } => Ok(MediaPlan {
                 later_maps: vec![],
@@ -440,6 +441,7 @@ impl DashRep {
                 duration_sec: self.period_dur,
                 fmp4: true,
                 last_optional: false,
+                gaps: vec![],
             }),
             SegSource::Template(t) => {
                 let url = |number: u64, time: u64| -> Result<String, StreamError> {
@@ -517,7 +519,7 @@ impl DashRep {
                     }
                     None => None,
                 };
-                Ok(MediaPlan { later_maps: vec![], init, segments, duration_sec: self.period_dur, fmp4: true, last_optional })
+                Ok(MediaPlan { later_maps: vec![], init, segments, duration_sec: self.period_dur, fmp4: true, last_optional, gaps: vec![] })
             }
         }
     }

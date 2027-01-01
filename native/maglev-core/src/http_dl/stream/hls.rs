@@ -277,6 +277,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
     // Every segment listed so far, the left out ones too: the media sequence numbers, and so the IVs, count them.
     let mut listed = 0usize;
     let mut gap = false;
+    let mut gaps = Vec::new();
     let mut later_maps = Vec::new();
     let mut discontinuity = false;
     let mut map_key_seq: Option<u64> = None;
@@ -353,6 +354,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
                 last_range_end = Some((url.clone(), end));
             }
             if std::mem::take(&mut gap) {
+                gaps.push(listed - 1);
                 pending_dur = 0.0;
                 continue;
             }
@@ -380,7 +382,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
         None => None,
     };
     let fmp4 = init.is_some() || segments.first().map(|s| is_fmp4_name(&s.url)).unwrap_or(false);
-    Ok(MediaPlan { init, later_maps, segments, duration_sec: duration, fmp4, last_optional: false })
+    Ok(MediaPlan { init, later_maps, segments, duration_sec: duration, fmp4, last_optional: false, gaps })
 }
 
 #[cfg(test)]
@@ -422,7 +424,7 @@ mod tests {
         let m = media(text).unwrap();
         assert_eq!(m.segments.iter().map(|s| s.range).collect::<Vec<_>>(), [Some((0, 10)), Some((15, 20))]);
         assert_eq!(m.segments[1].key.as_ref().unwrap().iv, iv_from_sequence(9));
-        assert_eq!(m.duration_sec, 8.0);
+        assert_eq!((m.duration_sec, m.gaps), (8.0, vec![1]));
         assert_eq!(media("#EXTM3U\n#EXTINF:4,\n#EXT-X-GAP\na.ts\n#EXT-X-ENDLIST\n"), Err(StreamError::Empty));
     }
 

@@ -58,6 +58,8 @@ pub(super) async fn verify(
     }
     let mut runs = Vec::new();
     for (track, old) in tracks.iter().zip(saved) {
+        let mut old = old.clone();
+        track.leave_out_gaps(&mut old);
         let path = folder.join(plan::part_file_name(name, track.role));
         let mut file = OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(path).map_err(|_| mismatch())?;
