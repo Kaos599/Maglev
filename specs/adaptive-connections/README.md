@@ -42,7 +42,39 @@ It checks the refill decision between ticks. It cannot establish a speedup.
 
 ## Redirect targets and interrupted waits
 
-An ETag is scoped to a resource. In RangeSafety, Body models accepting the rest of a saved prefix. The same tag on another target fails OneTarget when TrustTag is enabled. The driver checks the effective request URI, including the query, before any validated split or single response contributes bytes. The values of signing keys (a signature, a token, an expiry time) are left out of that URI, because a signed redirect renews them with every request. Any other difference, in the host, the path or an `id`, is another target. It is compared once in a run with up to six slices of the saved bytes, the last ones before the join among them, and joined only when they are equal. With nothing saved the first target is free to choose. A record of an older version knows only the address without its query and is held to that once. After 16 comparisons a split goes on one part at a time. A part on mobile data never compares: on another target it goes back to Wi-Fi.
+An ETag is scoped to a resource. In RangeSafety, Body models accepting the rest of a saved prefix. The same tag on another target fails OneTarget when TrustTag is enabled. The driver checks the effective request URI, including the query, before any validated split or single response contributes bytes. The values of signing keys (a signature, a token, an expiry time) are left out of that URI, because a signed redirect renews them with every request. Any other difference, in the host, the path or an `id`, is another target. It is compared once in a run with up to six slices of the saved bytes, the last ones before the join among them, and joined only when they are equal. With nothing saved the first target is free to choose. A record of an older version knows only the address without its query and is held to that once. After 16 comparisons a split goes on in the order of the file (see below). A part on mobile data never compares: on another target it goes back to Wi-Fi.
+
+### Addresses that serve only a few requests
+
+Some hosts sign every address for one or two requests. Such an address answers the part and then refuses the comparison, so its bytes could never join, and asking the link for another address went round in a circle. `ShortAddress` models what happens instead:
+
+- After two comparisons in a row without an answer (`MAX_UNANSWERED`), or after 16 compared targets, the split goes on in the order of the file (`PartsShared::in_order`). Parts that are running finish first.
+- From then on one request at a time asks for the first gap. Its range also covers up to 64 KiB of saved bytes on each side (`Edges`). They are compared as they come and not written. So each answer proves itself, and an address needs to serve one request only.
+- The last byte of a gap is written only after the bytes behind it were compared. A broken answer, a pause or a kill leaves the gap open.
+- The front of the file has nothing before it. When it comes after other parts, the record says that no address vouches for the saved bytes (`UNPROVEN`) until the gap behind it closes. If that comparison fails, the front is dropped and the download ends with "That link points to a different file."
+- When the only request is refused, it is sent up to three more times, with a growing wait. Then the download waits for a new link with every byte.
+
+One connection does the same after the first comparison without an answer, with the saved bytes before the gap.
+
+| Design | Result |
+| --- | --- |
+| `ShortAddress.cfg` | All rules hold. |
+| `ShortAddress-asksAgain.cfg` | `FewAsks` breaks: every fresh address serves the part and refuses the comparison. |
+| `ShortAddress-trustsTag.cfg` | `NeverMixed` breaks: another file with the same tag and size joins the saved bytes. |
+| `ShortAddress-frontOnly.cfg` | `BytesKept` breaks: the parts behind the first gap are fetched again. |
+| `ShortAddress-leftOnly.cfg` | `NeverMixed` breaks: the front comes from another file, and nobody compares it with the part behind it. |
+| `ShortAddress-keepsAddress.cfg` | `NeverMixed` breaks: Android closes Maglev after such a front, and the old address fills the gap without a comparison. |
+
+| Action | Code |
+| --- | --- |
+| `Several`, `Missed` | `segments.rs` `part_target`; `transfer.rs` `compare_target` and `overlaps` |
+| `InOrder` | `run_parts` with `in_order` and `Lane::Alone`, then `segment_loop` with `edges`, `front_from` and `drop_unproven_front`; `transfer.rs` `lead_agrees` |
+| `Refused` | `run_parts`: `TAIL_REFUSALS`, then `refused_event` |
+| `Restart` | `choose_parts` with the saved layout. A new run starts with several connections and learns again. |
+
+The model takes a comparison as exact. In the code a difference outside the compared 64 KiB that keeps the tag and the size is not seen. It leaves out an address that answers a page once it is used up: for a part that means the link leads to a page, and the download waits for a new link.
+
+### Dates and unquoted tags
 
 A Last-Modified date at least a minute older than the answer that named it, or a tag without quotes, goes the same way on every resume: compared first, then a plain Range whose answer repeats the date or tag and the size. YouTube's files come in ranges of at most 8 MiB, whatever the server sends to tell versions apart. There a resume with any date is compared first, a range that follows its own previous one only repeats the date and the size, and a date too new to name one version is compared with the whole file again at the end. The model takes the comparison as exact. In the code a change between two slices that keeps the tag or date and the size is not seen.
 
