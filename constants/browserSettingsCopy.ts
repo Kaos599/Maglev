@@ -97,6 +97,12 @@ export const browserSettingsCopy = {
     undo: 'Undo',
   },
   startPage: {
+    homepageLabel: 'Homepage',
+    defaultPage: 'Maglev start page',
+    address: 'Website address',
+    homepageHelp: 'Home and new tabs open this address. Private tabs always use the Maglev start page.',
+    invalidAddress: 'Enter a website address like https://example.com.',
+    reset: 'Use start page',
     showFrequent: 'Show often visited sites',
     showFrequentSubtitle: 'Sites you open most, from your history.',
     showBookmarks: 'Show bookmarks',
@@ -218,7 +224,7 @@ export function hubSummaries(p: BrowserPrefs): Record<HubSection, string> {
   const start = [p.showFrequentSites && 'Often visited sites', p.showBookmarksOnStart && 'Bookmarks'].filter(Boolean);
   return {
     general: `${engineName(p.searchEngine, p.customEngines)} · Text ${p.browserTextZoom}% · ${p.darkPages ? 'Dark pages on' : 'Dark pages off'}`,
-    startPage: start.length ? start.join(' · ') : 'Nothing shown',
+    startPage: p.homepage ? 'Custom homepage' : start.length ? start.join(' · ') : 'Nothing shown',
     privacy: `${p.privateBrowsing ? 'Private browsing on' : 'Private browsing off'} · ${p.privateBrowsing || !p.saveHistory ? 'History not saved' : 'History saved'}`,
     blocking: `${p.adBlock ? 'Ads blocked' : 'Ads allowed'} · Pop-ups: ${popupShort[p.popupPolicy]}`,
     more: `${p.hideSmallFiles ? 'Hide small files' : 'Show small files'} · ${p.httpsFirst ? 'Https when possible' : 'Addresses as typed'}`,

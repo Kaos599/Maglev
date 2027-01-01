@@ -59,11 +59,45 @@ async function lists() {
   }
 }
 
+async function homepage() {
+  let prefs = { homepage: '', showFrequentSites: true, showBookmarksOnStart: true };
+  const app = createApp({ stubs: {
+    '../../utils/prefs/browser': { useBrowserPrefs: () => [prefs, patch => { prefs = { ...prefs, ...patch }; }] },
+  } });
+  try {
+    await app.mount(app.React.createElement(app.use('app/settings/browser-start').default));
+    const row = () => app.find('ListRow', p => p.title === 'Homepage');
+    const field = () => app.find('TextField', p => p.label === 'Website address');
+    const save = () => app.find('Button', p => p.label === 'Save');
+    assert.equal(row().subtitle, 'Maglev start page');
+    await app.run(() => row().onPress());
+    await app.run(() => field().onChangeText('javascript:alert(1)'));
+    assert.equal(save().disabled, true);
+    await app.run(() => field().onChangeText('example.org/help?a=private'));
+    assert.equal(prefs.homepage, '');
+    await app.run(() => save().onPress());
+    assert.equal(prefs.homepage, 'https://example.org/help?a=private');
+    assert.equal(row().subtitle, 'example.org');
+    await app.run(() => row().onPress());
+    await app.run(() => field().onChangeText('different.example'));
+    await app.run(() => app.find('Sheet', p => p.visible).onClose());
+    assert.equal(row().subtitle, 'example.org');
+    await app.run(() => row().onPress());
+    assert.equal(field().value, prefs.homepage);
+    await app.run(() => app.find('Button', p => p.label === 'Use start page').onPress());
+    assert.equal(prefs.homepage, '');
+    assert.equal(prefs.showBookmarksOnStart, true);
+  } finally {
+    await app.unmount();
+  }
+}
+
 (async () => {
   await settingsLayout(2, 256, false);
   await settingsLayout(1, 240, false);
   await settingsLayout(1, 330, true);
   await lists();
+  await homepage();
   const dialog = readFileSync('components/ui/Dialog.tsx', 'utf8');
   assert.match(dialog, /focusTitle\(100, true\)/);
   assert.match(dialog, /\[title, phaseKey, visible, focusTitle\]/);

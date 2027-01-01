@@ -59,6 +59,14 @@ async function main() {
   const prefs = await import('../utils/prefs/browser.ts');
   const f = await import('../components/browser/foundFilter.ts');
 
+  console.log('Homepage');
+  check('the default opens the local start page', prefs.defaultBrowserPrefs().homepage === '' && prefs.normalizeBrowserPrefs({}).homepage === '');
+  for (const invalid of [null, 1, 'search words', 'data:text/plain,x', 'javascript:alert(1)', 'file:///sdcard/test', 'https://user:pass@example.com', 'example.org:99999', 'https://a.test:0', 'https://bad\\path.test', 'https://999.1.2.3', 'https://x.test/' + 'a'.repeat(2049)]) {
+    check('invalid homepage stays local: ' + String(invalid).slice(0, 32), prefs.normalizeBrowserPrefs({homepage:invalid}).homepage === '');
+  }
+  check('bare domains use https and preserve the page', prefs.normalizeBrowserPrefs({homepage:' example.org/path?a=4#part '}).homepage === 'https://example.org/path?a=4#part');
+  check('an explicit local web address keeps its port', prefs.normalizeBrowserPrefs({homepage:'http://localhost:8080/a'}).homepage === 'http://localhost:8080/a');
+
   console.log('installer warning on the save sheet');
   {
     const ts = require('typescript'), vm = require('node:vm');

@@ -382,6 +382,9 @@ browser-site-rules-search:
 browser-start-bookmarks:
   summary: Shows your bookmarks as tiles on a blank tab.
   default: On
+browser-homepage:
+  summary: Sets the website that Home and new tabs open. Private tabs keep the Maglev start page.
+  default: Maglev start page
 browser-start-frequent:
   summary: Shows the sites you open most, from your history, on a blank tab.
   default: On

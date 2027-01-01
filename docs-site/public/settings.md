@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 41 Settings screens and 277 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 41 Settings screens and 278 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 277 options across 41 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 278 options across 41 screens.
 
 ## About
 
@@ -249,6 +249,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Homepage | General | Sets the website that Home and new tabs open. Private tabs keep the Maglev start page. Default: Maglev start page. |
 | Show often visited sites | On a blank tab | Shows the sites you open most, from your history, on a blank tab. Default: On. |
 | Show bookmarks | On a blank tab | Shows your bookmarks as tiles on a blank tab. Default: On. |
 

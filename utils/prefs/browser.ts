@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from 'react';
 import { kvGet, kvSet } from './kv.ts';
 import type { FileSort } from '../../components/browser/foundList.ts';
-import { isKnownEngine, normalizeCustomEngines, type CustomEngine, type SearchEngineId } from '../browserUrl.ts';
+import { isKnownEngine, normalizeHomepage, normalizeCustomEngines, type CustomEngine, type SearchEngineId } from '../browserUrl.ts';
 import { normalizeSiteHost } from '../browser/popups.ts';
 import { redirectSiteKey } from '../browser/siteRules.ts';
 import { normalizeRedirectPairs, type RedirectPair } from '../browser/redirects.ts';
@@ -108,6 +108,8 @@ export interface BrowserPrefs {
   keepPrivateSiteChoices: boolean;
   /** Darken pages that only have a light look while Maglev is dark. UI only; the view gets it as a prop. */
   darkPages: boolean;
+  /** An empty address keeps the local Maglev start page. */
+  homepage: string;
   /** Start page: the frequent sites section (read from history). */
   showFrequentSites: boolean;
   /** Start page: the bookmark tiles. */
@@ -233,6 +235,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     privateBrowsing: false,
     keepPrivateSiteChoices: false,
     darkPages: true,
+    homepage: '',
     showFrequentSites: true,
     showBookmarksOnStart: true,
     streamQuality: '1080',
@@ -338,6 +341,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     privateBrowsing: o.privateBrowsing === true,
     keepPrivateSiteChoices: o.keepPrivateSiteChoices === true,
     darkPages: o.darkPages !== false,
+    homepage: normalizeHomepage(o.homepage),
     showFrequentSites: o.showFrequentSites !== false,
     showBookmarksOnStart: o.showBookmarksOnStart !== false,
     // The old "best" meant up to 1080p, so it becomes 1080p: nobody starts getting 4K unasked.

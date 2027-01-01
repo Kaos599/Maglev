@@ -2830,6 +2830,13 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Pages",
   ),
   e(
+    "browser-homepage",
+    "Homepage",
+    "browser-start",
+    "Browser · Start page",
+    ["homepage", "home page", "new tab", "custom", "website", "url", "address", "start page"],
+  ),
+  e(
     "browser-start-frequent",
     "Show often visited sites",
     "browser-start",

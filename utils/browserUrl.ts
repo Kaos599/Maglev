@@ -132,6 +132,21 @@ export type BrowserTarget =
 const HOST_LIKE = /^(?:localhost|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?(?:[/?#]\S*)?$/i;
 const LOCAL_LIKE = /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3})(?::|\/|\?|#|$)/i;
 
+/** Only a complete website or a bare host can be a homepage. Never turn a typo into a search. */
+export function normalizeHomepage(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const text = value.trim();
+  if (!text || text.length > 2048 || /[\\\s\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(text)) return '';
+  const address = text.replace(/^https?:\/\//i, '');
+  if (!HOST_LIKE.test(address)) return '';
+  const [host, port] = address.split(/[/?#]/, 1)[0].split(':');
+  if (port && (Number(port) === 0 || Number(port) > 65535)) return '';
+  if (host.length > 253 || host.split('.').some((label) => label.length > 63)) return '';
+  if (/^[0-9.]+$/.test(host) && host.split('.').some((part) => Number(part) > 255)) return '';
+  const url = text === address ? 'https://' + address : text;
+  return url.length <= 2048 ? url : '';
+}
+
 /**
  * What the user typed in the address bar. A web link loads as is, a magnet link goes to Add torrent,
  * a bare host gets a scheme, and anything else becomes a search on the chosen engine. Text that begins with a web link,

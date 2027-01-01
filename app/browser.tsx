@@ -232,6 +232,12 @@ function tabIsPrivate(id: string, marked = getTabData(id).page?.private): boolea
   return marked === true || (getBrowserPrefs().privateBrowsing && !signInForTab(id));
 }
 
+/** A stale action during a mode switch must never open a saved address privately. */
+function homepageForTab(tab: Tab | undefined): string {
+  const prefs = getBrowserPrefs();
+  return !tab || tab.private || prefs.privateBrowsing || signInForTab(tab.id) ? '' : prefs.homepage;
+}
+
 function normalSite(raw: string): string | null {
   const site = raw.trim().toLowerCase();
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(site) ? site : null;
@@ -920,18 +926,22 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   );
 
   const groupActions = useGroupActions(tabs, showNotice, UNDO_MS);
-  /** A blank tab with the address field ready, in `groupId` when given ("+" on a group page or the strip). */
+  /** Only an explicit New tab uses the homepage. Close, restore and incoming links keep their own destinations. */
   const newTabIn = useCallback((groupId: string | null, replacement?: Tab) => {
     const current = tabs.ref.current;
     const reuse = !groupId && replacement && current?.tabs.length === 1 && current.tabs[0] === replacement;
-    // Claim the blank before editing so Close all's Undo cannot remove it as untouched.
-    if (reuse) tabs.select(replacement.id);
-    else if (openTabChecked({ group: groupId }).result !== 'ok') return;
+    const url = homepageForTab(current ? activeTab(current) : undefined);
+    if (reuse) {
+      // Claim the blank before opening it so Close all's Undo cannot remove it as untouched.
+      tabs.select(replacement.id);
+      if (url) tabs.update(replacement.id, { url });
+    } else if (openTabChecked({ group: groupId, url }).result !== 'ok') return;
     setSwitcherOpen(false);
     haptic('select');
-    keepEditingOnSwitch.current = !reuse;
-    startEditing('');
-  }, [openTabChecked, startEditing, tabs.ref, tabs.select]);
+    keepEditingOnSwitch.current = !reuse && !url;
+    if (url) leaveEditing();
+    else startEditing('');
+  }, [openTabChecked, startEditing, leaveEditing, tabs.ref, tabs.select, tabs.update]);
   const newTab = useCallback(() => newTabIn(null, startPageOnly(tabs.ref.current)), [newTabIn, tabs.ref]);
 
   const closeSwitcher = useCallback(() => setSwitcherOpen(false), []);
@@ -1829,6 +1839,14 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     notifyTabData();
   };
 
+  const goHome = () => {
+    const current = tabs.ref.current;
+    if (!current || current.activeId !== activeId) return;
+    const url = homepageForTab(activeTab(current));
+    if (url) open(url);
+    else blankTab(activeId);
+  };
+
   // The blocked page's ways out. Go back returns to the page before, or to the start page when there is none.
   const leaveBlockedPage = () => {
     haptic('tap');
@@ -2071,7 +2089,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               switch (prefs.toolbarShortcut) {
                 case 'back': view()?.goBack(); break;
                 case 'forward': view()?.goForward(); break;
-                case 'home': blankTab(activeId); break;
+                case 'home': goHome(); break;
                 case 'newTab': newTab(); break;
                 case 'found': setTrayOpen(true); break;
               }
@@ -2542,7 +2560,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           patch(activeId, (d) => { d.blockedRedirects = undefined; });
           view()?.goBack();
         }} /> : null}
-        <ListRow icon="browser" title="Home" onPress={() => { setMenuOpen(false); blankTab(activeId); }} />
+        <ListRow icon="browser" title="Home" onPress={() => { setMenuOpen(false); goHome(); }} />
         <ListRow icon="plus" title="New tab" onPress={() => { setMenuOpen(false); newTab(); }} />
         {hasPage ? <ListRow icon="file-doc" title="Page tools" onPress={() => setMenuSection('tools')} /> : null}
         {hasPage ? <ListRow icon="shield" title="Site controls" onPress={() => setMenuSection('site')} /> : null}

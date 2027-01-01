@@ -356,9 +356,13 @@ test('Using New tab after a bulk close claims the blank before Undo or Reopen.',
   const ts = require('typescript');
   const filename = require.resolve('../app/browser.tsx');
   const file = ts.createSourceFile(filename, fs.readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true);
-  let reuseCallback;
+  let reuseCallback, homepageCallback, goHomeCallback;
   function visit(node) {
-    if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'newTabIn') {
+    if (ts.isFunctionDeclaration(node) && node.name?.getText(file) === 'homepageForTab') {
+      homepageCallback = node.getText(file);
+    } else if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'goHome') {
+      goHomeCallback = node.initializer.getText(file);
+    } else if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'newTabIn') {
       reuseCallback = node.initializer.arguments[0].getText(file);
     } else {
       ts.forEachChild(node, visit);
@@ -367,6 +371,31 @@ test('Using New tab after a bulk close claims the blank before Undo or Reopen.',
   visit(file);
   assert.ok(reuseCallback, 'browser has a New tab handler');
   const callback = ts.transpileModule('(' + reuseCallback + ')', {}).outputText;
+  const home = 'https://example.org/custom';
+  let privateBrowsing = false, signingIn = false;
+  const homepageForTab = vm.runInNewContext(ts.transpileModule('(' + homepageCallback + ')', {}).outputText, {
+    getBrowserPrefs: () => ({ privateBrowsing, homepage: home }),
+    signInForTab: () => signingIn,
+  });
+  const tab = { id: 'current', private: false };
+  const visits = [];
+  const goHome = vm.runInNewContext(ts.transpileModule('(' + goHomeCallback + ')', {}).outputText, {
+    tabs: { ref: { current: { tabs: [tab], activeId: tab.id } } },
+    activeId: tab.id, activeTab: require('../utils/browser/tabs.ts').activeTab, homepageForTab,
+    open(url) { visits.push(url); },
+    blankTab() { visits.push(''); },
+  });
+  goHome();
+  privateBrowsing = true;
+  goHome();
+  privateBrowsing = false;
+  tab.private = true;
+  goHome();
+  tab.private = false;
+  signingIn = true;
+  goHome();
+  signingIn = false;
+  assert.deepEqual(visits, [home, '', '', '']);
 
   for (const action of ['undo', 'reopen']) {
     const { store, group } = await setup();
@@ -378,6 +407,8 @@ test('Using New tab after a bulk close claims the blank before Undo or Reopen.',
     const newTabIn = vm.runInNewContext(callback, {
       tabs: { ...store, ref: { get current() { return store.getState(); } } },
       openTabChecked() { assert.fail('New tab should use the existing blank'); },
+      activeTab: require('../utils/browser/tabs.ts').activeTab,
+      homepageForTab: () => '',
       keepEditingOnSwitch,
       setSwitcherOpen() {},
       haptic() {},
@@ -391,6 +422,28 @@ test('Using New tab after a bulk close claims the blank before Undo or Reopen.',
     assert.equal(store.getState().activeId, blank.id, 'restoration keeps the new tab selected');
     assert.equal(members(store, g).length, 2);
   }
+
+  const { store, group } = await setup();
+  const newTabIn = vm.runInNewContext(callback, {
+    tabs: { ...store, ref: { get current() { return store.getState(); } } },
+    activeTab: require('../utils/browser/tabs.ts').activeTab,
+    homepageForTab,
+    openTabChecked: (options) => store.open(options),
+    keepEditingOnSwitch: { current: false },
+    setSwitcherOpen() {},
+    leaveEditing() {},
+    haptic() {},
+    startEditing() { assert.fail('a custom page should not focus the address field'); },
+  });
+  const groupId = group();
+  newTabIn(groupId);
+  assert.equal(store.getState().tabs.at(-1).group, groupId);
+  assert.equal(store.getState().tabs.at(-1).url, home);
+  const blank = store.closeAll().replacement;
+  newTabIn(null, blank);
+  assert.equal(store.getState().tabs.length, 1);
+  assert.equal(store.getState().tabs[0].id, blank.id);
+  assert.equal(store.getState().tabs[0].url, home);
 });
 
 test('Ungroup after a single close leaves that tab restorable outside the dissolved group.', async () => {
