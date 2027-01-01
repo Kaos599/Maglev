@@ -449,7 +449,7 @@ export class MockDebrid {
         const ids = [...j.children.values()];
         if (ids.length === 0 || ids.includes('pending')) return false;
         if (!ids.every((id) => this.downloads.stateOf(id) === 'finished')) return false;
-        j.phase = !j.retainedSelection && this.hooks.removeDone() ? 'removing' : 'done';
+        j.phase = j.service !== 'debridlink' && !j.retainedSelection && this.hooks.removeDone() ? 'removing' : 'done';
         return true;
       }
       case 'removing':
