@@ -152,6 +152,7 @@ async function main() {
   const pageObject = /const val PAGE_OBJECT = "([^"]+)"/.exec(pageScan)[1];
   const assemble = (obj) => sniffJs
     .replace('${playing(obj)}', () => (obj === 'maglevSniff' ? playingJs : ''))
+    .replace('$PLAYLIST_TEXT_JS', '')
     .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, obj)
     .replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40').replace(/\$PROBE_CONCURRENCY/g, '3')
     .replace(/\$PROBE_TIMEOUT_MS/g, '4000')

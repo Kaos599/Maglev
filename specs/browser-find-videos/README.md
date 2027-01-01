@@ -112,6 +112,29 @@ second time, and a refused one is left out. The app saw no headers for it, so it
 Not covered, by choice: a playlist with a disguised ending that a web worker fetched. No list the page keeps names it, and
 the app can't tell such a request from the page's own. Asking for it again could use up a link or upset a chat session.
 
+## Playlists written out in the page
+
+A page can carry a whole playlist as text, in one of its own scripts or in a `data:` address, plain or in base64. No
+request names it. So a script in Maglev's isolated world reads each inline script once, when the page is complete or when
+a script is added later, in idle time: two million characters a document at most. It asks the network for nothing. It tells
+the app the addresses the playlist names, with the same message a fetched playlist gets and `i: 1`: the best quality of
+each height of an HLS main playlist, and the `Location` of a DASH one. The app treats such an address like a request of the
+page that it did not see: ad blocking decides first, a page on the internet can't name one in the home network, and a page
+gets 24 such rows. They take no other row's place, and a row that is there already stays as it is. This also works in a
+private tab, since nothing is asked for and nothing is kept.
+
+[PageText](PageText.tla) has a page that changes its scripts and its address while messages are on their way. Read maps to
+`take`, Bind to `again`, Move to resetPageState and Arrive to onWrittenPlaylist. Current rejects a message of the former view
+(Late) and a script the page no longer holds (Ghost). Told rejects an address change that loses what the page still holds
+(Forget), ReadOnce rejects reading everything on each pass (Again) and Bounded a list without a limit (Flood).
+
+Not covered, by choice: a playlist in the page that names only its pieces. It has no address of its own, and the engine
+saves from an address. The same goes for a quality whose sound is a list of its own: saved alone it would have no sound.
+
+Not covered, by choice: the look at a playlist with a misleading type, in a private tab. That tab's WebView keeps no cache
+(`LOAD_NO_CACHE`), and it then sends even a request marked `only-if-cached` to the server. So the look can't be done without
+asking a second time.
+
 Not covered, by choice: a playlist written inside a JSON reply. It has no address, so nothing could be saved from it, and
 reading the reply again repeats the page's own request, which may work only once.
 
