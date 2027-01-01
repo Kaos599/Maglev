@@ -659,22 +659,18 @@ impl Downloads {
                 } else if lead > 0 {
                     // The file sent whole replaces every saved byte with its own, so only a range has to fit on to them.
                     if matches!(reply, Reply::Body { offset, .. } if offset == asked_from) {
-                        match self.lead_agrees(&id, &mut resp, asked_from, lead).await {
+                        match self.lead_agrees(&id, &mut resp, asked_from, lead, &mut clock).await {
                             Ok(true) => {
                                 if let Reply::Body { offset, .. } = &mut reply {
                                     *offset = held;
                                 }
                             }
-                            Ok(false) | Err(SliceErr::Local(_)) => {
+                            Ok(false) => {
                                 self.dispatch(&id, Event::ValidatorChanged);
                                 return;
                             }
-                            Err(_) => {
-                                if !self.transient(&id, None).await {
-                                    return;
-                                }
-                                continue;
-                            }
+                            Err(true) => continue,
+                            Err(false) => return,
                         }
                     }
                 } else if !known && !compared.contains(&key) {
@@ -960,17 +956,31 @@ impl Downloads {
     }
 
     /// Reads the `lead` bytes at `from` off the front of an answer and compares them with the part file. What came behind them in
-    /// the same piece stays with the answer.
-    async fn lead_agrees(&self, id: &str, resp: &mut reqwest::Response, from: u64, lead: u64) -> Result<bool, SliceErr> {
-        let Some(part) = self.update(id, |r, _| part_path(Path::new(&r.folder), &r.name)) else {
-            return Err(SliceErr::Net);
+    /// the same piece stays with the answer. `Err`: it broke off, or it was as slow as a stall. The wait for that is over, and the
+    /// value says whether to ask again. Bytes that are on disk already never forgive an earlier stall.
+    async fn lead_agrees(
+        self: &Arc<Self>, id: &str, resp: &mut reqwest::Response, from: u64, lead: u64, clock: &mut StallClock,
+    ) -> Result<bool, bool> {
+        let Some((part, limit)) = self.update(id, |r, _| (part_path(Path::new(&r.folder), &r.name), r.down_limit_bps)) else {
+            return Err(false);
         };
-        let saved = tokio::task::block_in_place(|| read_local(&part, from, lead)).map_err(SliceErr::Local)?;
+        let Ok(saved) = tokio::task::block_in_place(|| read_local(&part, from, lead)) else {
+            return Ok(false);
+        };
         let mut left = saved.as_slice();
         while !left.is_empty() {
-            let next = tokio::time::timeout(OVERLAP_TIMEOUT, resp.chunk()).await;
-            let Ok(Ok(Some(chunk))) = next else {
-                return Err(SliceErr::Net);
+            let next = tokio::time::timeout(SPEED_QUIET, resp.chunk()).await;
+            if let Ok(Ok(Some(chunk))) = &next {
+                clock.on_bytes(Instant::now(), chunk.len() as u64);
+            }
+            if self.check_body_stall(id, limit, clock, false) {
+                return Err(self.stall_retry(id, Some(clock)).await);
+            }
+            let chunk = match next {
+                Ok(Ok(Some(chunk))) => chunk,
+                Ok(_) => return Err(self.after_break(id, clock).await),
+                Err(_) if self.state_of(id) != Some(State::Downloading) => return Err(false),
+                Err(_) => continue,
             };
             let n = chunk.len().min(left.len());
             if chunk[..n] != left[..n] {
