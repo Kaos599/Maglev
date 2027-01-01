@@ -137,10 +137,11 @@ object LinkRefresh {
         val raw = JSONObject(VideoSites.read(c, RefreshRules.readUrl(row), holder, fresh = true).json)
         val listed = { url: String -> VideoHosts.siteOf(hosts, url) != null }
         val info = VideoSiteInfo.build(raw, null, CodecProbe.get(c), listed)
-        val offer = RefreshRules.offer(row, raw, info, hosts) ?: return
-        // You may have paused or removed it, pasted a link, or left Wi-Fi while the page was read.
+        // You may have paused or removed it, pasted a link, renamed it, or left Wi-Fi while the page was read.
         val now = downloads()?.firstOrNull { it["id"] == id } ?: return
         if (!RefreshRules.serviceMayRead(now, hosts) || instanceOf(now) != instanceOf(row) || now["page_url"] != page) return
+        // The row as it is now says which quality is wanted.
+        val offer = RefreshRules.offer(now, raw, info, hosts) ?: return
         if (!serviceUp() || rulesHold()) return
         if (!synchronized(lock) { claims.offer(id, holder) }) return
         EngineHost.refreshDownloadUrl(id, offer.url, offer.options)
