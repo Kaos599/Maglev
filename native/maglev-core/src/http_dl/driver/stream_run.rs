@@ -1560,7 +1560,13 @@ impl Downloads {
             // segment count, so one segment fetched again must equal the end of the part before it is trusted.
             if adopted && !compared && done > 0 {
                 let holds = match saved {
-                    Some(s) => self.last_segment_holds(&ctx, t, s, &file, bytes).await,
+                    Some(s) if t.fmp4 || t.items[done - 1].whole_file => self.last_segment_holds(&ctx, t, s, &file, bytes).await,
+                    // What these parts hold depends on the version that saved them, and `recovery` knows each form.
+                    Some(s) => {
+                        let budget = self.segment_memory.budget(MAX_SEGMENT_BYTES);
+                        let active = || self.state_of(&id) == Some(State::Downloading);
+                        s.last_len.is_some() && matches!(recovery::holds(&ctx, &budget, t, s, &file, flen, &active).await, Ok(true))
+                    }
                     None => false,
                 };
                 if !holds {
@@ -2189,7 +2195,14 @@ impl Downloads {
 
             let role = c.tracks[ti].role;
             let data = if matches!(role, stream::TrackRole::Vtt | stream::TrackRole::Ttml) {
-                let Some(text) = stream::captions::text(role, idx, &data) else {
+                let text = if role == stream::TrackRole::Vtt {
+                    let ends = tokio::task::block_in_place(|| stream::captions::saved_ends(&runs[ti].file, runs[ti].bytes));
+                    let Ok((head, tail)) = ends else { return TrackEnd::Broken };
+                    stream::captions::part(idx, &data, &head, &tail)
+                } else {
+                    stream::captions::text(role, idx, &data)
+                };
+                let Some(text) = text else {
                     return TrackEnd::Fatal(Event::StreamRefused(DlError::StreamUnsupported));
                 };
                 text
