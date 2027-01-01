@@ -345,6 +345,25 @@ async function main() {
   // A question that costs nothing but a rule is translated down to its last button too.
   await spanish.show(question('RuleRemoval', 'components/settings/RuleRemoval', { target: 'x', onCancel: noop, onConfirm: noop })[1]());
   for (const { label } of spanish.all('Button')) assert.ok(translated.has(label), 'RuleRemoval shows ' + label);
+  // A Spanish name too long for its stop hides only what it covers. In English a crowded slider has no names, as before.
+  for (const [app, width, stops, seen] of [
+    [spanish, 308, ['Automático', '1', '2', '4', '8', '16', '32'], ['Automático', '2', '4', '8', '16', '32']],
+    [spanish, 308, ['Desactivado', '1 min', '5 min', '15 min', '30 min', '1 h'], ['Desactivado', '5 min', '15 min', '30 min', '1 h']],
+    [spanish, 330, ['Off', '1', '2', '32'], ['Off', '1', '2', '32']],
+    [spanish, 130, ['Desactivado', '1 min', 'Desactivado'], []],
+    [english, 308, ['Automático', '1', '2', '4', '8', '16', '32'], []],
+  ]) {
+    const Slider = app.use('components/ui/StepSlider').StepSlider;
+    const show = app === spanish ? spanish.show : (el) => app.mount(el);
+    await show(app.React.createElement(Slider, { steps: stops.length, stopLabels: stops, index: 0, label: 'Partes', valueText: (i) => stops[i], onChange: noop }));
+    await app.run(() => app.find('View', (p) => !!p.onLayout).onLayout({ nativeEvent: { layout: { width } } }));
+    const names = app.all('Text').filter((p) => p.importantForAccessibility === 'no' && p.children !== ' ');
+    assert.deepEqual(names.map((p) => p.children), seen, 'at ' + width);
+    // No name is cut off at the edge of the strip or runs into the next one.
+    const spots = names.map((p) => Object.assign({}, ...[p.style].flat(9).filter(Boolean))).filter((st) => st.left !== undefined);
+    spots.forEach((st, i) => assert.ok(st.left >= 0 && st.left + st.width <= (spots[i + 1]?.left ?? width), 'name ' + i + ' at ' + width));
+  }
+  await english.unmount();
   await spanish.unmount();
   const { engineText } = spanish.use('utils/engineText');
   const failures = shown.linkBatch.failures;
