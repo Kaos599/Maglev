@@ -166,6 +166,8 @@ export interface SizeProber {
   run<T>(key: string, task: () => Promise<T>, wanted?: () => boolean): Promise<T>;
   /** Forgets the answers that found no size, so they are asked again. */
   forgetUnknown(): void;
+  /** Forgets the answers whose key `match`es, so they are asked again. */
+  forget(match: (key: string) => boolean): void;
   /** Forgets every address and answer. */
   clear(): void;
   /** The cached answer, or undefined when `run` has not finished for this key. */
@@ -234,6 +236,10 @@ export function createSizeProber({ concurrency = PROBE_CONCURRENCY, timeoutMs = 
         const v = value as { size?: number | null; page?: boolean } | null;
         if (!v || (v.size == null && !v.page)) cache.delete(key);
       }
+      changed();
+    },
+    forget(match) {
+      for (const key of [...cache.keys()]) if (match(key)) cache.delete(key);
       changed();
     },
     clear() {

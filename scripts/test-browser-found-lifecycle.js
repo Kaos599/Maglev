@@ -399,6 +399,7 @@ async function provisionalRows(mk) {
   let lookup;
   let previous;
   const imports = {
+    '../../utils/prefs/browser': { getBrowserPrefs: () => ({ streamQuality: '1080' }), subscribeBrowserPrefs() {} },
     react: {
       useState: init => [init(), () => {}],
       useRef: current => ({ current }),

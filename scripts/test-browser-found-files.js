@@ -1936,8 +1936,10 @@ async function main() {
     const asks = [];
     let clock = 0, busy = true, after = '30', refuses = () => busy;
     const net = async (url, init) => { asks.push(init.method + ' ' + url); return url.includes('busy.test') && refuses() ? resp(429, { 'retry-after': after }) : resp(200, { 'content-length': '500' }); };
+    let setting = '1080', onSetting;
     const modules = {
       react: {},
+      '../../utils/prefs/browser': { getBrowserPrefs: () => ({ streamQuality: setting }), subscribeBrowserPrefs: (run) => { onSetting = run; } },
       '../../utils/videoSites': { isVideoSiteUrl: () => false, isEmbeddedVideoPage: () => false },
       '../../utils/foundSize': { ...s, createHostRests: () => s.createHostRests(() => clock), fetchFileInfo: (url, headers) => s.fetchFileInfo(url, headers, net) },
       './FoundDownload': { downloadHeaders: async () => ({}) },
@@ -1949,6 +1951,19 @@ async function main() {
     const [a, b2, other, live] = [file('a', 'busy.test'), file('b', 'busy.test'), file('c', 'cdn.test'), mk('l', { url: 'https://busy.test/l.m3u8', stream: 'hls', ext: 'm3u8', size: null })];
     let wants = 0, probes = 0;
     const look = (i) => lib.lookUpSize(i, 'ua', async () => { probes++; return { ok: true }; }, () => { wants++; return true; });
+    {
+      const film = mk('film', { url: 'https://cdn.test/film.m3u8', stream: 'hls', ext: 'm3u8', size: null });
+      const variant = (id, height, estBytes) => ({ id, height, width: null, bandwidth: height, codecs: null, estBytes, audio: 'muxed' });
+      const size = async () => (await lib.lookUpSize(film, 'ua', async () => { probes++; return { ok: true, variants: [variant('a', 1080, 5000), variant('b', 720, 3000)] }; }, () => true)).size;
+      const first = await size();
+      onSetting();
+      const same = await size();
+      const before = probes;
+      setting = '720';
+      onSetting();
+      check('a new quality setting drops the size of the old one', first === 5000 && same === 5000 && before === 1 && lib.knownSizeOf(film) === null && (await size()) === 3000, [first, same, before].join());
+      probes = 0;
+    }
     await look(a);
     check('one refusal stops every lookup at that server', (await look(b2)) === undefined && (await look(live)) === undefined && asks.join() === 'HEAD https://busy.test/a.mp4' && probes === 0, asks.join());
     check('and they do not count as asked', wants === 1, wants);
