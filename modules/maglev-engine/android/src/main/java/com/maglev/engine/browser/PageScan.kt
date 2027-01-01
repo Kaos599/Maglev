@@ -1431,15 +1431,22 @@ object StreamSniff {
     }
     /**
      * The files a DASH list plays its tracks from, or none when the download of the list could not stand in for them: a
-     * live or protected list, one of several periods, one with no length. What isn't read here stays a row, so anything
-     * out of the ordinary ends the reading.
+     * live or protected list, one of several periods, one with no length, one whose sound can't be joined to its picture.
+     * These are the rules of the engine's own reader (stream/dash.rs): a list it refuses would leave nothing to save.
+     * What isn't read here stays a row, so anything out of the ordinary ends the reading.
      */
     function tracksOf(u, text){
-      var found = [], open = [], periods = 0, timed = false, at = 0, tag;
+      var found = [], firsts = {}, open = [], periods = 0, length = '', at = 0, films = 0, sounds = 0, joins = 0, odd = false, tag;
       text = text.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>/g, ' ');
-      if (/<!|<(?:[\w.-]+:)?(?:ContentProtection|SegmentTemplate|SegmentList)\b/.test(text)) return [];
+      // A bare "&" is no XML. A player can forgive it, the engine does not.
+      if (/<!|<(?:[\w.-]+:)?(?:ContentProtection|SegmentTemplate|SegmentList)\b|&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);)/.test(text)) return [];
       var tags = /\s*<(\/?)([\w.:-]+)((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>([^<]*)/y;
-      // Each level can name a base, and more than one server for it. The player picks any.
+      function attributes(raw){
+        var out = {}, one = /\s+([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, hit;
+        while ((hit = one.exec(raw))) out[hit[1]] = hit[2] === undefined ? hit[3] : hit[2];
+        return out;
+      }
+      // Each level can name a base, and more than one server for it. The player picks any, the engine the first.
       function bases(){
         return open.reduce(function(from, level){
           var next = [];
@@ -1449,28 +1456,64 @@ object StreamSniff {
           return level.bases.length ? next : from;
         }, [u]);
       }
+      /** Whether the engine can join this sound to a picture. Mirrors `incompatible_join_audio` in stream/mod.rs. */
+      function joinable(codecs){
+        return /(?:^|,)\s*(?:aac|mp4a|mp4a\.40\.[^,]*)\s*(?:,|$)/i.test(codecs || '') ||
+          !/(?:^|,)\s*(?:opus|ac-3|ec-3|flac|vorbis|mp3|mp4a\.69|mp4a\.6b)\s*(?:[.,]|$)/i.test(codecs || '');
+      }
+      // The innermost open tag is a track that was read to its end. The engine looks for tracks in one place only.
+      function track(){
+        if (open.map(function(level){ return level.name; }).join('/') !== 'MPD/Period/AdaptationSet/Representation') return;
+        var set = open[2].has, has = open[3].has, type = has.mimeType === undefined ? set.mimeType : has.mimeType;
+        var film = set.contentType === 'video' || /^video\//.test(type);
+        if (!film && set.contentType !== 'audio' && !/^audio\//.test(type)) {
+          // Subtitles and pictures are no part of the film, so the download skips them.
+          if (!type && !set.contentType) odd = true;
+          return;
+        }
+        if (film) films++;
+        else {
+          sounds++;
+          if (joinable(has.codecs === undefined ? set.codecs : has.codecs)) joins++;
+        }
+        // The list's own address is what the tracks start from, so one with no base of its own is no file.
+        if (!open.some(function(level){ return level.bases.length; })) odd = true;
+        bases().forEach(function(url, server){
+          url = url.split('#')[0];
+          if (url === u || !/^https?:/.test(url) || url.length > 2048 || !MEDIA.test(url.split('?')[0])) return;
+          if (!server) firsts[url] = true;
+          if (found.length < $MAX_NAMES && found.indexOf(url) < 0) found.push(url);
+        });
+      }
       while ((tag = tags.exec(text))) {
         at = tags.lastIndex;
-        var name = tag[2], inside = open.length;
+        var name = tag[2], inside = open.length, has = attributes(tag[3]);
         if (tag[1]) {
           if (!inside || open[inside - 1].name !== name) return [];
-          // The list's own address is what the tracks start from, so one with no base of its own is no file.
-          if (name === 'Representation') bases().forEach(function(url){
-            url = url.split('#')[0];
-            if (url !== u && /^https?:/.test(url) && url.length <= 2048 && MEDIA.test(url.split('?')[0]) && found.length < $MAX_NAMES && found.indexOf(url) < 0) found.push(url);
-          });
+          if (name === 'Representation') track();
           open.pop();
           continue;
         }
         if (!inside && name !== 'MPD') return [];
-        if (name === 'MPD' && /\stype\s*=\s*["']dynamic/.test(tag[3])) return [];
-        if (name === 'Period' && ++periods > 1) return [];
-        if (/\s(?:mediaPresentationDuration|duration)\s*=/.test(tag[3]) && /^(?:MPD|Period)$/.test(name)) timed = true;
-        if (name === 'BaseURL' && inside && tag[5].trim() && open[inside - 1].bases.length < 4) open[inside - 1].bases.push(tag[5].trim().replace(/&(?:amp|#38|#x26);/gi, '&'));
-        if (!tag[4]) open.push({ name: name, bases: [] });
+        if (name === 'MPD') {
+          if (has.type === 'dynamic') return [];
+          length = has.mediaPresentationDuration || '';
+        }
+        if (name === 'Period') {
+          if (++periods > 1) return [];
+          if (has.duration !== undefined) length = has.duration;
+        }
+        if (name === 'BaseURL' && inside && !tag[4] && tag[5].trim() && open[inside - 1].bases.length < 4) open[inside - 1].bases.push(tag[5].trim().replace(/&(?:amp|#38|#x26);/g, '&'));
+        open.push({ name: name, bases: [], has: has });
+        if (tag[4]) {
+          if (name === 'Representation') track();
+          open.pop();
+        }
       }
-      // A single file is the whole film, so it can stand beside the list.
-      return !open.length && !text.slice(at).trim() && periods && timed && found.length > 1 ? found : [];
+      if (open.length || text.slice(at).trim() || odd || (films && sounds && !joins)) return [];
+      if (!/^\s*P(?=.*[1-9])(?:\d+(?:\.\d+)?[YMWD])*(?:T(?:\d+(?:\.\d+)?[HMS])*)?\s*$/.test(length)) return [];
+      // A single file is the whole film, so it can stand beside the list, on however many servers it is.
+      return Object.keys(firsts).length > 1 ? found : [];
     }
     /** Sends what the list at [u] names. The app refuses a message over MAX_MESSAGE_CHARS, and one address alone can take a quarter of that. */
     function tell(u, found, generation){

@@ -668,11 +668,21 @@ async function main() {
             ['live', xml(sets, 'type="dynamic" mediaPresentationDuration="PT9S"')], ['protected', xml(sets.replace('<Rep', '<ContentProtection schemeIdUri="urn:x"/><Rep'))],
             ['endless', xml(sets, 'type="static"')], ['in several parts', xml(sets + '</Period><Period id="1">' + sets)], ['of pieces', xml(sets.replace(/<SegmentBase.*?<\/SegmentBase>/, '<SegmentTemplate media="$Number$.m4s"/>'))],
             ['broken', xml(sets.replace('</AdaptationSet>', ''))], ['cut short', xml(sets).slice(0, -30)], ['longer than what is read', xml(sets + ' '.repeat(70000))],
-            ['of one file', xml('<AdaptationSet>' + rep('v576.mp4') + '</AdaptationSet>')], ['with a folder for a file', xml('<AdaptationSet>' + rep('v/') + rep('a/') + '</AdaptationSet>')],
+            ['of one file', xml('<AdaptationSet contentType="video">' + rep('v576.mp4') + '</AdaptationSet>')], ['with a folder for a file', xml('<AdaptationSet contentType="video">' + rep('v/') + rep('a/') + '</AdaptationSet>')],
+            ['of one file on two servers', xml('<AdaptationSet contentType="video">' + rep('v576.mp4') + '</AdaptationSet>', undefined, '<BaseURL>https://one.test/f/</BaseURL><BaseURL>https://two.test/f/</BaseURL>')],
+            // The engine refuses these, so the files are all that can be saved.
+            ['with a length of zero', xml(sets, 'type="static" mediaPresentationDuration="PT0H0M0.000S"')], ['with an empty period', xml(sets).replace('<Period ', '<Period duration="PT0S" ')],
+            ['whose only sound cannot be joined to its picture', xml(sets.replace('"audio"', '"audio" codecs="opus"'))], ['with a bare & in an address', xml(sets.replace('&amp;', '&'))],
+            ['with a track that has no address', xml(sets.replace('<BaseURL>en/</BaseURL>', '') + '<AdaptationSet contentType="audio"><Representation id="9"/></AdaptationSet>')],
+            ['that does not say what its tracks are', xml(sets.replace(' contentType="video"', ''))],
           ]) {
             const r = await reads(list);
             check(world + ' a DASH list ' + what + ' claims no file', !said(r).length, told(r));
           }
+          const both = await reads(xml(sets.replace('"audio"', '"audio" codecs="opus"') + '<AdaptationSet contentType="audio" codecs="mp4a.40.2">' + rep('aac.m4a') + '</AdaptationSet>'));
+          check(world + ' sound that can be joined beside sound that cannot is enough', !own || said(both)[0].l.length === 4, told(both));
+          const posing = await reads(xml(sets + '<AdaptationSet mimeType="text/vtt">' + rep('film.mp4') + '</AdaptationSet><Extra>' + rep('film2.mp4') + '</Extra>'));
+          check(world + ' a file the download of the list would skip is not claimed', !own || (said(posing)[0].l.length === 3 && !/film/.test(told(posing))), told(posing));
           const three = await masked(world, [1, 2, 3].map(i => [at + i + '/dash.mpd', DASH, 'fetch']).concat([track]), [], () => xml(sets));
           check(world + ' two DASH lists of a page are read at most', three.calls.length === (own ? 2 : 0));
           const generic = await reads(xml(sets), [[at + 'dash.mpd', 'application/octet-stream', 'fetch'], track]);

@@ -109,9 +109,10 @@ list that names it has a row. The proof is the list's own text again.
 
 The list is read only after a script asked for a file it could name (ReadForATrack, which Eager breaks). Folder takes
 the place for the proof and loses the other film. Blind believes a list that Maglev can't save: a live or protected one,
-one of several periods, one with no length. Then the file is all there is, and it stays, as it does when only the start
+one of several periods, one with no length, one whose only sound can't be joined to its picture, or one the engine's
+reader refuses. `tracksOf` keeps the rules of `stream/dash.rs` for that. Then the file is all there is, and it stays, as it does when only the start
 of the list could be read. Sticky keeps it hidden after the list has gone, and Overrule hides a file that the page itself
-offers. A list that names one file only holds nothing back, because that file is the whole film. FoundClassifierTest and
+offers. A list that names one file only, on however many servers, holds nothing back, because that file is the whole film. FoundClassifierTest and
 `scripts/test-browser-found-files.js` check the code.
 
 ## Files a script loads, and playlists a service worker answers
