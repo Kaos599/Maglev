@@ -4,9 +4,15 @@
 
 ## Which translations reach users?
 
-- **Maglev PR** (`MAGLEV_APP_VARIANT=pr`) lets testers explicitly select a draft in Settings → General → Language. Try Spanish (`es`), Korean (`ko`), Simplified Chinese (`zh-Hans`), Traditional Chinese (`zh-Hant`) or Japanese (`ja`). **Phone's language** must never select a draft automatically.
-- **Release builds** use English and the languages in `reviewed/languages.json`. A native reviewer must approve every sensitive message in both components before the language can appear. Review deletion, permissions, privacy, passwords, backups and payments first. See `SENSITIVE_FLOWS` in `scripts/check-translation-batch.js` for the exact groups.
-- An **Experimental** language can still show English for unreviewed messages. Require full review and a phone check before setting its entry in `experimentalLanguages` in `constants/languageCopy.ts` to `false`.
+Release and PR builds offer the same languages with the same text. `scripts/import-translations.js` builds that text in `release-languages/` from the draft and what Weblate says about it. For each message:
+
+1. Approved text ships.
+2. A draft ships if it isn't sensitive, nobody marked it **Needs editing**, it passes the checks and its English is unchanged since it was translated. Otherwise the message shows in English.
+3. A sensitive message ships only when its whole group is approved, in both components. Otherwise the whole group shows in English, so no question is half translated.
+
+`SENSITIVE_FLOWS` in `scripts/check-translation-batch.js` lists the groups: deleting and replacing, permissions, privacy and private browsing, passwords, sign-in and cookies, debrid accounts and payments, updates and installs, backup and restore. Review them first.
+
+Every language is **Experimental** until each message is approved and someone has gone through its screens on a phone. Then add it to `CHECKED_ON_PHONE` in `scripts/import-translations.js`. An Experimental language needs an explicit pick in Maglev or in Android's per-app language settings. **Phone's language** stays English for it. One new or changed English message makes a language Experimental again, so bring in its approval before a release. To withdraw a language, add it to `WITHDRAWN` there: a saved pick then follows the phone.
 
 ## Connect the repository
 
@@ -17,7 +23,7 @@ Check the [hosted project](https://hosted.weblate.org/projects/maglev/) against 
 | App UI | i18next JSON v4 | `locales/en.json` | `locales/*.json` |
 | Android | Android strings | `values/strings.xml` | `values-*/strings.xml` |
 
-Android paths are relative to `modules/maglev-engine/android/src/main/res/`. Check that Chinese maps to `values-b+zh+Hans` and `values-b+zh+Hant`. Keep reviews enabled, limit approval to reviewers and leave machine translation services off. Keep generated files under `reviewed/` outside both masks.
+Android paths are relative to `modules/maglev-engine/android/src/main/res/`. Check that Chinese maps to `values-b+zh+Hans` and `values-b+zh+Hant`. Keep reviews enabled, limit approval to reviewers and leave machine translation services off. Keep generated files under `release-languages/` outside both masks.
 
 1. Check [both component records](https://hosted.weblate.org/api/projects/maglev/components/) individually. They originally used independent repositories on the `feature/i18n-english-base` branch with blank push branches. Public translation counts cannot tell you whether either repository has pending changes. Pause edits on both components. Record the [repository and push branches](https://docs.weblate.org/en/latest/admin/projects.html#repository-branch), export pending work and preserve outstanding commits. Reconcile those changes with the proposed branch before switching.
 2. Set both repository branches to `feature/app-languages` once that branch contains the reviewed integration. Recheck both masks and English paths against the table. Verify the destination for each component before enabling pushes. Keep writes on dedicated translation branches and review the changes in a PR against `dev`. Never allow direct pushes to `dev` or `main`.
@@ -36,11 +42,13 @@ node scripts/import-translations.js --check
 node scripts/import-translations.js --check-live es
 ```
 
-The sync reads [Weblate units](https://docs.weblate.org/en/latest/api.html) from both components. Only **Approved** (state 30) counts. The snapshot stores unit IDs and digests. A message reaches the generated catalog only if its English and translation match the checkout and the language passes the sensitive message check. The sync refreshes one live snapshot and regenerates release files for all languages from their snapshots. Inspect the changes under `reviewed/` before committing. Commit `reviewed/approved/<locale>.json` when present, `reviewed/locales/`, `reviewed/android/` and `reviewed/languages.json` together.
+The sync reads [Weblate units](https://docs.weblate.org/en/latest/api.html) from both components: approved messages (state 30), and the ones marked **Needs editing**, empty or failing a check. They go to `release-languages/weblate/<locale>.json`. An approval counts only while its English and translation match the checkout. Inspect the changes and commit all of `release-languages/` together.
+
+`release-languages/drafted.json` remembers which English each draft was made from. When English changes, `node scripts/import-translations.js --write` marks the old drafts and they stop shipping until their text changes. If a draft still fits the new English, delete its row and run `--write` again. Never delete the whole file.
 
 `--check` compares the checked-in files offline. It cannot detect a revoked approval on Weblate. Run the read-only `--check-live` for each affected language before merging an approval change and for every included language before shipping. Stop on missing access, an incomplete response or a mismatch. Keep credentials out of commits and logs.
 
-If approval changes, sync again and review the removals. A stale sensitive message should take the language out of the release list. Check the English fallback on a phone, including Android notifications after restarting the app. To undo a bad import, revert its generated files together and repeat both checks. Never restore a revoked approval just to make a build pass.
+If approval changes, sync again and review the removals. A stale sensitive message takes its whole group back to English. Check the English fallback on a phone, including Android notifications after restarting the app. To undo a bad import, revert its generated files together and repeat both checks. Never restore a revoked approval just to make a build pass.
 
 ## Prepare a batch
 
