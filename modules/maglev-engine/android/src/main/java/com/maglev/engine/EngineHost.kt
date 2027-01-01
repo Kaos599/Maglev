@@ -3868,7 +3868,7 @@ object EngineHost {
         val saved = if (below.isEmpty()) File(root) else File(root, below)
         if (!saved.isDirectory || !StorageManager.probeNow(saved)) return null
         if (copyUsers(c, id, tree, rels.mapNotNull { written[it] }).isNotEmpty()) return null
-        return if (proofs.all { SafStorageManager.proofHolds(c, it) }) MoveOnPlan(saved.path, proofs) else null
+        return if (proofs.all { SafStorageManager.metadataHolds(c, it) }) MoveOnPlan(saved.path, proofs) else null
     }
 
     private fun moveOn(c: Context, id: String, folder: String, tree: String) {
@@ -3877,6 +3877,8 @@ object EngineHost {
         // Nothing is held while it reads. What it saw is checked again before anything changes.
         val read = call { NativeCore.nativeCheckSaved(id, plan.saved, plan.unproven) }
         if (read["result"] != "whole") return again(if (read["result"] == "differs") MOVE_ON_REFUSED_MS else MOVE_ON_AGAIN_MS)
+        // A full hash may take minutes. Keep the reservation short and recheck file identity inside it.
+        if (!plan.proofs.all { SafStorageManager.proofHolds(c, it) }) return again(MOVE_ON_REFUSED_MS)
         val lease = copying.changeRows {
             if (mayMoveOn(c, id, folder, tree)) copying.reserveCleanup(null, copyTargets(folder, tree) + "row:$id") else null
         } ?: return again(MOVE_ON_AGAIN_MS)

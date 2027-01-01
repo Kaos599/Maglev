@@ -787,6 +787,10 @@ object SafStorageManager {
         }
     }
 
+    /** Only a preflight and identity recheck. Content verification is required before promotion. */
+    internal fun metadataHolds(context: Context, proof: TorrentDocumentProof): Boolean =
+        proof.contentSha256 != null && proof.sameMetadata(torrentDocumentProof(context, Uri.parse(proof.uri)))
+
     /** True while the document is exactly the one [proof] was made for. */
     internal fun proofHolds(context: Context, proof: TorrentDocumentProof): Boolean =
         proof.canDelete(torrentDocumentProof(context, Uri.parse(proof.uri), proof))

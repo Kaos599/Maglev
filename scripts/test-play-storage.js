@@ -295,6 +295,13 @@ async function main() {
     check('a record counts for a folder only when it names it, or has no folder and a finished copy into it is on file', /recordedTree == tree/.test(inFn) && /wasCopiedIn\(context, id, tree\)/.test(inFn) && /else emptyMap\(\)/.test(inFn));
     check('wasCopiedIn matches the folder exactly', /fun wasCopiedIn\(/.test(sm) && /endsWith\("\|\$tree"\)/.test(sm));
     check('a redone copy ignores a record made for another folder', /val treeStr = tree\.toString\(\)/.test(copyOne) && /copiedFilesIn\(c, id, treeStr\)/.test(copyOne) && !/StorageManager\.copiedFiles\(c, id\)/.test(copyOne) && copyOne.includes('StorageManager.recordCopiedFile(c, id, rel, target, treeStr)') && copyOne.includes('val slot = TorrentPublicationKey(treeStr, rel)') && copyOne.includes('val previous = receipts[slot]') && /recordCopiedFile\(c, id, rel, written, treeStr\)/.test(copyOne));
+    const moveVerification = host.slice(host.indexOf('private fun moveOn(c:'), host.indexOf('fun pieceBitfield('));
+    check('verify the saved content once outside the cleanup reservation, then confirm the same files under it',
+      moveVerification.indexOf('nativeCheckSaved(') >= 0 &&
+      moveVerification.indexOf('nativeCheckSaved(') < moveVerification.indexOf('proofHolds(') &&
+      moveVerification.indexOf('proofHolds(') < moveVerification.indexOf('reserveCleanup(') &&
+      moveVerification.indexOf('reserveCleanup(') < moveVerification.indexOf('moveOnPlan(c, id, tree) != plan') &&
+      host.includes('proofs.all { SafStorageManager.metadataHolds(c, it) }'));
     check('freeing staged files only trusts the recorded copy', /written\[rel\]/.test(sm));
     check('Remove file reads only a record of the current folder', rm.includes('val tree = StorageManager.deliveryTree(c, id, folder)') &&
       rm.includes('if (tree != null && StorageManager.copiedFilesTree(c, id) == tree)') &&
