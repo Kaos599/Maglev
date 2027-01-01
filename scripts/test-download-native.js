@@ -468,7 +468,11 @@ check('manual, startup and automatic resumes charge the whole selection to the t
   (downloadGovern.match(/self.resume_bound\(folder, f.size, f.held, others, (?:tagged|false), target.as_ref\(\)\)/g) || []).length === 2);
 check('confirmed link trees reach capacity and debt checks independently of the current folder',
   storageMgr.includes('DownloadTree.resolve(key, null) { tree }?.let { "download:$key" }') &&
-  storageMgr.includes('bindings.keys.any { it.startsWith(DOWNLOAD_TREE_PREFIX) || it.startsWith(DebridDestination.TREE) }') &&
+  storageMgr.includes('name.startsWith(DOWNLOAD_TREE_PREFIX)') &&
+  storageMgr.includes('val measure = treeSpaceReader({') &&
+  storageMgr.includes('val free = pickedSpaces(root, bindings, measure)') &&
+  storageMgr.includes('val (expandedFree, rejected) = copySpace(root, bindings, measure)') &&
+  storageMgr.includes('val copies = stagedFree(bindings, measure)') &&
   dispatchSource.includes('self.download_target(r.delivery_tree.as_deref())') &&
   dispatchSource.includes('Path::new(&r.folder), r.delivery_tree.as_deref())') &&
   downloadGovern.includes('self.download_target(f.delivery_tree.as_deref())') &&
