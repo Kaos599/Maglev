@@ -105,7 +105,7 @@ another address.
 | Action | Driver behavior |
 | --- | --- |
 | Refuse, RefuseRest | `remember_split_delay` notes the range, its deadline, the connections beside it and the primary bytes so far. Requests refused in the same burst are not counted as beside it. |
-| Bytes | `segment_loop` counts primary bytes. A higher count than at the refusal makes it one about an extra connection. |
+| Bytes | `segment_loop` counts primary bytes as they arrive, before a speed limit or a slow write can hold them. A higher count than at the refusal makes it one about an extra connection. |
 | Finish | A range completes and its slot takes queued work, if any. |
 | Pause | `SplitWorkers` publishes `handoff` when the last worker is gone. |
 | Resume, WaitOver | `start_with_body` sleeps only while `SplitDeadline::pending`. `run_parts` takes the rest over: `Room::carry` caps the count and the refused ranges start in `deferred`. |

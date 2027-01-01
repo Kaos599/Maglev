@@ -2552,6 +2552,11 @@ impl Downloads {
                         SegEnd::Fallback { refused: None }
                     };
                 }
+                // Counted before the speed limit and the write, which can hold a chunk for seconds: one that came before a
+                // refusal must not look as if the server went on serving after it.
+                if !mobile {
+                    shared.primary_bytes.fetch_add(len, Ordering::Relaxed);
+                }
                 self.throttle_global(shared, chunk.len()).await;
                 let now = Instant::now();
                 let mut stored = wb.push(&chunk, now, &mut write);
@@ -2565,9 +2570,6 @@ impl Downloads {
                 }
                 // Speed and the stall clock count what arrived; progress counts what is written.
                 shared.bytes.fetch_add(len, Ordering::Relaxed);
-                if !mobile {
-                    shared.primary_bytes.fetch_add(len, Ordering::Relaxed);
-                }
                 self.pace_parts(shared, len).await;
                 if pos > last {
                     return SegEnd::Done;
