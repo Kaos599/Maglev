@@ -6026,7 +6026,7 @@ object EngineHost {
 
     /** Under the governance monitor, a retry requires a current pass with every hold confirmed clear. */
     private fun governanceBlocked(inputs: GovernanceInputs, epoch: Long): Boolean =
-        lastAllowed[REASON_STARTUP] != true || lastAllowed.values.any { it != true } ||
+        lastAllowed[REASON_STARTUP] != true || NetworkRules.holdsLinks(lastAllowed) ||
             !retryInputsCurrent(inputs, epoch) || !releaseInputsCurrent(inputs)
 
     /**
