@@ -662,6 +662,23 @@ fn resume_shape_changed(saved: Option<&StreamSide>, tracks: &[TrackPlan]) -> boo
     })
 }
 
+/// Whether a playlist that was read again lists the same segments in the same order. Their links may have changed, names
+/// too, but a name that now stands in another place shows that the list moved.
+fn same_order(old: &[TrackPlan], new: &[TrackPlan]) -> bool {
+    fn name(s: &stream::Segment) -> &str {
+        let path = s.url.split(['?', '#']).next().unwrap_or_default();
+        path.rsplit('/').next().unwrap_or_default()
+    }
+    old.len() == new.len() && old.iter().zip(new).all(|(old, new)| {
+        let known: std::collections::HashSet<_> = old.items.iter().map(|s| (name(s), s.range)).collect();
+        old.role == new.role && old.fmp4 == new.fmp4 && old.items.len() == new.items.len()
+            && old.items.iter().zip(&new.items).all(|(a, b)| {
+                a.range == b.range && a.whole_file == b.whole_file && a.key.is_some() == b.key.is_some()
+                    && (name(a) == name(b) || !known.contains(&(name(b), b.range)))
+            })
+    })
+}
+
 /// A radio choice can confirm a persisted HLS identity. It cannot authorize a different partial.
 fn confirms_stream(saved: &StreamSpec, choice: Option<&StreamSpec>) -> bool {
     let Some(pick) = choice else { return true };
@@ -1196,6 +1213,26 @@ impl Downloads {
         Ok(())
     }
 
+    /// Reads the playlist once more for segments whose links ran out midway. Some only when it gave new links for the
+    /// same segments in the same order, and the server still sends what the end of every part holds: then the download
+    /// can go on with them.
+    async fn same_playlist(&self, id: &str, url: &str, spec: &StreamSpec, old: &[TrackPlan], runs: &[TrackRun]) -> Option<Resolved> {
+        let ctx = self.req_ctx(id).ok()?;
+        let active = || self.state_of(id) == Some(State::Downloading);
+        let plan = self.resolve_stream(id, &ctx, url, spec, None).await.ok()?;
+        if plan.tracks == old || !same_order(old, &plan.tracks) {
+            return None;
+        }
+        let budget = self.segment_memory.budget(MAX_SEGMENT_BYTES);
+        for (track, run) in plan.tracks.iter().zip(runs).filter(|(_, run)| run.done > 0) {
+            let saved = TrackSide { done: run.done, bytes: run.bytes, total: track.items.len(), last_len: Some(run.last_len).filter(|n| *n > 0) };
+            if !matches!(recovery::holds(&ctx, &budget, track, &saved, &run.file, run.bytes, &active).await, Ok(true)) {
+                return None;
+            }
+        }
+        active().then_some(plan)
+    }
+
     /// A failing status from a playlist, key or segment. True when the transfer should go on (a retry was
     /// scheduled), false when the machine took it (or the budget ran out).
     async fn handle_status(self: &Arc<Self>, id: &str, status: u16, retry_after: Option<Duration>) -> bool {
@@ -1614,7 +1651,11 @@ impl Downloads {
         if !fresh && !tokio::task::block_in_place(|| self.admit_stream(&id, owner, est, held0, done0, n_items)) {
             return;
         }
-        let c = StreamCtx { id: &id, ctx: &ctx, folder: &folder, name: &name, url: &url, est, tracks, reused_probe };
+        // The plan of a playlist that had to be read again. It can be set once, so a server whose links always fail is not
+        // asked for new ones without end.
+        let renewed = std::sync::OnceLock::new();
+        let mut read_again = false;
+        let mut c = StreamCtx { id: &id, ctx: &ctx, folder: &folder, name: &name, url: &url, est, tracks, reused_probe };
         // On record before their first byte, so they are told from another app's files (`free_stream_name`).
         if side.is_none() {
             let saved = self.side_ticket(&id, |r| r.video.as_ref().and_then(|v| v.sidecar_origin())).and_then(|(ticket, origin)| {
@@ -1709,9 +1750,9 @@ impl Downloads {
         // One Wi-Fi limit for the download. Only tracks sharing an origin can occupy it together.
         let mut room = Room::new(self.stream_chunks(&id).clamp(1, stream::MAX_IN_FLIGHT as u32) as usize);
         let mut lanes = [StreamLanes::default(), StreamLanes::default()];
-        for ti in 0..tracks.len() {
-            let order = TrackOrder::new(ti, tracks, &runs);
-            if order.len() == 0 { continue; }
+        for ti in 0..tracks.len() { 'plan: loop {
+            let order = TrackOrder::new(ti, c.tracks, &runs);
+            if order.len() == 0 { break; }
             // The estimates of `may_open_next` only decide how many requests to open; this counts the real bytes of
             // every body, in the one memory all streams share. Made before the window, so it ends after the bytes do.
             let chunks = self.stream_chunks(&id);
@@ -1719,14 +1760,14 @@ impl Downloads {
             let mut window = Window(VecDeque::new());
             loop {
                 if order.written(&runs) >= order.len() {
-                    break;
+                    break 'plan;
                 }
                 let end = self.run_track(
                     &c, &order, &mut runs, &mut keys, &mut clock, &mut boost, chunks, &mut window, &budget, &mut room, &mut lanes,
                 ).await;
                 window.give_back(order.written(&runs), &budget, &mut room).await;
                 match end {
-                    TrackEnd::Done => break,
+                    TrackEnd::Done => break 'plan,
                     TrackEnd::Stopped => return,
                     TrackEnd::Broken => {
                         if !self.stream_kept(&c, &mut runs) {
@@ -1752,6 +1793,20 @@ impl Downloads {
                             return;
                         }
                         let waiting_since = Instant::now();
+                        // The tries are over and this would stop the download for a new link. The same playlist often has one.
+                        let over = matches!(s, 404 | 410) || (s == 403 && self.update(&id, |_, l| l.denied >= 2) == Some(true));
+                        if over && !read_again && spec.kind != StreamKind::Parts && runs.iter().any(|r| r.bytes > 0) {
+                            read_again = true;
+                            let plan = self.same_playlist(&id, &url, &spec, c.tracks, &runs).await;
+                            if self.state_of(&id) != Some(State::Downloading) {
+                                return;
+                            }
+                            if let Some(plan) = plan {
+                                c.tracks = &renewed.get_or_init(|| plan).tracks;
+                                clock.excuse(waiting_since.elapsed(), Instant::now());
+                                continue 'plan;
+                            }
+                        }
                         if !self.handle_status(&id, s, ra).await {
                             return;
                         }
@@ -1783,7 +1838,7 @@ impl Downloads {
                     }
                 }
             }
-        }
+        } }
 
         // Every segment of every track is written. The stream is whole only once all of it is on storage.
         let synced = tokio::task::block_in_place(|| runs.iter().try_for_each(|r| self.sync_bytes(&id, || r.file.sync_all()).map(|_| ())));
@@ -2378,6 +2433,21 @@ impl Downloads {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_playlist_read_again_counts_only_in_the_same_order() {
+        let plan = |urls: &[&str]| vec![TrackPlan {
+            role: stream::TrackRole::Main, items: urls.iter().map(|u| stream::Segment::plain(u.to_string())).collect(), fmp4: false, last_optional: false,
+        }];
+        let old = plan(&["https://a.test/x/1.ts?t=old", "https://a.test/x/2.ts?t=old", "https://a.test/x/3.ts?t=old"]);
+        assert!(same_order(&old, &plan(&["https://b.test/y/1.ts?t=new", "https://b.test/y/2.ts?t=new", "https://b.test/y/3.ts?t=new"])));
+        assert!(same_order(&old, &plan(&["https://b.test/q", "https://b.test/r", "https://b.test/s"])));
+        // The list moved on by one, lost one, or changed places.
+        assert!(!same_order(&old, &plan(&["https://a.test/x/2.ts", "https://a.test/x/3.ts", "https://a.test/x/4.ts"])));
+        assert!(!same_order(&old, &old[..0]));
+        assert!(!same_order(&old, &plan(&["https://a.test/x/1.ts", "https://a.test/x/2.ts"])));
+        assert!(!same_order(&old, &plan(&["https://a.test/x/1.ts", "https://a.test/x/3.ts", "https://a.test/x/2.ts"])));
+    }
 
     #[test]
     fn a_relink_pick_confirms_the_restored_stream_without_substitution() {
