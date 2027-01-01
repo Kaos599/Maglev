@@ -1314,11 +1314,16 @@ class FoundClassifierTest {
     @Test fun admissionKeysDoNotKeepPlaybackTokens() {
         val gate = StreamSniffGate()
         assertTrue(gate.admit("https://cdn.test/manifest?channel=one&token=private-token"))
-        for (name in listOf("keys", "groups", "hosts")) {
-            val field = gate.javaClass.getDeclaredField(name).apply { isAccessible = true }
-            val text = field.get(gate).toString()
-            assertFalse(text.contains("private-token"))
-            assertFalse(text.contains("channel=one"))
+        val places = gate.javaClass.getDeclaredField("places").apply { isAccessible = true }.get(gate) as Map<*, *>
+        assertEquals(1, places.size)
+        for ((id, place) in places) {
+            val kept = place!!.javaClass.declaredFields.filter { it.type == String::class.java }
+                .map { it.isAccessible = true; it.get(place)?.toString() }
+            assertTrue("a place keeps an id, a host and a group", kept.size >= 3)
+            for (text in kept + id.toString()) {
+                assertFalse(text.orEmpty().contains("private-token"))
+                assertFalse(text.orEmpty().contains("channel=one"))
+            }
         }
     }
 
