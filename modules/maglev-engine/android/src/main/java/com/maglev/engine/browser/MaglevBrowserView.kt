@@ -245,6 +245,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var blobOwed = false
     // Per page load: the page played something protected, so no file a script loaded is listed.
     private var lockedSeen = false
+    /** Rows of this page that only a playlist written out in it names, over all its frames. */
+    private var writtenLists = 0
     // Per page load: files a script loaded, the frame that told of each, and whether its player asked for all of it.
     private class ScriptedFile(val frame: JavaScriptReplyProxy, val whole: Boolean)
     private val scripted = HashMap<String, ScriptedFile>()
@@ -2334,6 +2336,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             streamFound = false
             blobOwed = false
             lockedSeen = false
+            writtenLists = 0
             scripted.clear()
             hlsSeen = false
             carriedHls = streams.any { it.stream == "hls" }
@@ -2775,6 +2778,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             onWholeFile(reply, url, m.mime ?: return, m.whole, m.complete)
             return
         }
+        if (m.written) {
+            onWrittenPlaylist(url, m, origin, isMainFrame)
+            return
+        }
         val c = FoundClassifier.classifyByMime(url, m.mime) ?: return
         val seen = recentHeaders.get(url)
         // The page sent something to get it. Asking again without that gives another answer, so it is no download.
@@ -2792,6 +2799,37 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (item.id in tracker) synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED && sniffed.none { it.id == item.id }) sniffed.add(item) }
             changed
         }
+        if (added) scheduleFlush()
+    }
+
+    /**
+     * A playlist that is only written out in the page names [url]. Nothing asked for it, so it has to pass what a request
+     * of this page would have met: ad blocking, and a page on the internet names nothing in the home network. It adds a
+     * row and never takes the place of another.
+     */
+    private fun onWrittenPlaylist(url: String, m: SniffMessage, origin: Uri?, isMainFrame: Boolean) {
+        // In the page's own world the page could send this itself.
+        if (legacySniff || writtenLists >= MAX_WRITTEN_LISTS) return
+        val c = FoundClassifier.classifyByMime(url, m.mime) ?: return
+        if (LocalHost.isLanHost(Uri.parse(url).host) && !LocalHost.isLanHost(pageHost)) return
+        if (blockingOn(pageHost) && FilterStore.check(url, curUrl, "xmlhttprequest", "GET") == 1) return
+        val seen = recentHeaders.get(url)
+        if (url in posted && seen?.byGet != true) return
+        // The main page is its own Referer, like for everything else it names. A frame only tells its origin.
+        val referer = if (seen == null && isMainFrame) null else StreamSniff.refererFor(seen, origin?.toString(), curUrl)
+        val ua = seen?.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
+        val item = FoundClassifier.item(url, c, "page", curUrl, curTitle, mime = m.mime, width = m.width, height = m.height, referer = referer, userAgent = ua, noReferer = seen != null && referer == null, asked = seen?.asked) ?: return
+        val added = synchronized(tracker) {
+            // A full list would push its oldest file out for this one.
+            if (item.id !in tracker && tracker.size() >= FoundClassifier.MAX_ITEMS) return
+            tracker.setPageUserAgents(null, currentUserAgent)
+            if (item.id !in tracker) writtenLists++
+            val changed = tracker.add(item)
+            if (item.id in tracker) streamFound = true
+            changed
+        }
+        // The page is read once, so Scan again needs its own copy.
+        synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED && sniffed.none { it.id == item.id }) sniffed.add(item) }
         if (added) scheduleFlush()
     }
 
@@ -4377,16 +4415,17 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (!mainFrame && !loadFailed && listed && MediaHosts.isMedia(url, hasRange, c?.kind)) {
             MediaHosts.note(curUrl, url, others = siteCookies.lets(curUrl), session = session)
         }
-        if (c == null) {
+        val guessed = c != null && FoundClassifier.namedByQuery(url, c)
+        if (c == null || guessed) {
             // Kept for StreamSniff: a playlist behind a fake extension looks like this until its response type is known.
             // Images, styles and documents are never playlists, so they don't push the player's requests out.
             val a = accept?.trim()?.lowercase().orEmpty()
             if (!a.startsWith("image/") && !a.startsWith("text/css") && !a.startsWith("text/html")) {
                 recentHeaders.put(url, referer, ua, hasRange, asked, FoundClassifier.asksForAll(range), byGet = method == "GET")
             }
-            return
+            if (c == null) return
         }
-        if (c.stream == "hls") hlsSeen = true
+        if (c.stream == "hls" && !guessed) hlsSeen = true
         // The page sent something to get this playlist. Asking again without that gives another answer, so it is no download.
         if (c.stream != null && !method.equals("GET", ignoreCase = true)) return
         // Capture the request's own Referer (e.g. an embedded iframe player) and UA without touching webView.settings off-main-thread.
@@ -4473,6 +4512,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         const val CARRIED_WAIT_MS = 3000L
         /** Items StreamSniff keeps per page for Scan again. */
         const val MAX_SNIFFED = 100
+        const val MAX_WRITTEN_LISTS = 24
 
         private const val PRIVACY_TAG = "MaglevBrowserView"
 
