@@ -1376,6 +1376,15 @@ impl Downloads {
                                 }
                                 refused = room.refused(wifi_n, asked, retry_after, now);
                             }
+                            // Other connections are at work, so this may be about one too many, which some servers answer with
+                            // a 403. The others keep going and the count drops. Once nothing runs beside it, the same answer is
+                            // judged below, so a link that ran out still ends the run then.
+                            Some(SegEnd::Fallback { refused: Some(_) })
+                                if !shared.share && running.values().any(|r| !r.mobile && r.idx() != NO_PART) =>
+                            {
+                                waiting.push_back(idx);
+                                refused = room.refused(wifi_n, info.started, None, Instant::now());
+                            }
                             Some(SegEnd::Fallback { refused: Some(_) }) if !shared.share => break Outcome::Refused,
                             Some(SegEnd::Fallback { .. }) => break Outcome::Fallback,
                             // Asked alone once already, or a share link's address: there is nothing more to find out.
@@ -3723,7 +3732,9 @@ mod tests {
             assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data, "{status}");
             assert!(stats.refused.load(Ordering::SeqCst) >= 1, "{status}: no part was refused");
             let alone = stats.alone.lock().clone();
-            assert!(alone.first().is_some_and(|(r, _)| one_byte(r)), "{status}: {alone:?}");
+            // The part that was served is finished first, so the question comes where the second part begins.
+            let second = plan_split(BIG as u64, 4)[1].start;
+            assert!(alone.first().is_some_and(|(r, _)| *r == format!("{second}-{second}")), "{status}: {alone:?}");
             assert!(d.inner.lock().records.values().all(|r| r.split_off), "{status}");
             let _ = std::fs::remove_dir_all(&dir);
         };
