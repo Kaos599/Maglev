@@ -325,7 +325,7 @@ This goes into `CONTRIBUTING.md` under "Before you open a pull request", and `ha
 > - **Numbers, sizes and dates:** use `formatBytes`, `formatSpeed`, `formatCount` and the date helpers. Never `toLocaleString('en-US')`.
 > - **Not text:** a brand name or a format like `720p` may stay inline with `// i18n-ok: <why>`.
 >
-> `npm test` fails with "new hardcoded text" and the file and line if you miss one. Only write English; never add a translated file by hand or with a translation tool. Translations come from native speakers through the translation platform.
+> `npm test` fails with "new hardcoded text" and the file and line if you miss one. Only write English; never add a translated file by hand or with a translation tool. Translations start as AI drafts, and native speakers correct and approve them on the translation platform.
 
 ## Build units
 
