@@ -62,7 +62,7 @@ async function main() {
   check('only the error state', /"error"/.test(w) && !/"needs_link"\s*->/.test(w));
   const host = read(KT + 'EngineHost.kt');
   check('waits while a Wi-Fi or VPN rule blocks',
-    /lastAllowed\.values\.any \{ it != true \} \|\|\s*!retryInputsCurrent\(inputs, epoch\) \|\| !releaseInputsCurrent\(inputs\)/.test(host) &&
+    /NetworkRules\.holdsLinks\(lastAllowed\) \|\|\s*!retryInputsCurrent\(inputs, epoch\) \|\| !releaseInputsCurrent\(inputs\)/.test(host) &&
     /if \(governanceBlocked\(inputs, epoch\)\) return null\s*val chargeIfAllowed = \{\s*if \(governanceBlocked\(inputs, epoch\)\) false else \{\s*AutoRetry\.countRound\(c, id\)\s*true\s*\}\s*\}\s*val res = copying\.startRows\(targets\) \{\s*chargeIfAllowed\.admitIfReady \{ NativeCore\.nativeRetryDownload\(id, true\) \}\s*\} \?: return null/.test(host));
   check('cancels when the download is gone or the setting is off', /cancelUniqueWork\(/.test(w));
   check('telemetry feeds the scheduler', /AutoRetry\.onDownloads\(/.test(host));

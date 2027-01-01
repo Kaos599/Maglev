@@ -1,6 +1,6 @@
 # Search size filter
 
-On Search you can limit results by size. The slider picks a range between fixed stops. Under it, "Custom size" opens a sheet with a Smallest and a Largest field, each with a KB, MB, GB or TB switch, and Apply and Cancel. While a size filter is set, a chip above the results shows it, and removing the chip clears it. The filter lasts until Maglev closes.
+On Search you can limit results by size. The slider picks a range between fixed stops. Under it, "Custom size" opens a form in the same sheet with a Smallest and a Largest field, each with a KB, MB, GB or TB switch, and Apply and Cancel. While a size filter is set, a chip above the results shows it, and removing the chip clears it. The filter lasts until Maglev closes.
 
 The model checks three things that are easy to get wrong in that sheet: what you type must not move the results until you press Apply, Apply must never save a range that is the wrong way round, and the slider and the Custom sheet must not leave a filter that the thumbs don't show.
 
@@ -16,7 +16,7 @@ You can filter Search results to any size range, not only the slider's stops, an
 
 ## States
 
-The chart shows the design that passes (`SizeFilter.cfg`). The source is [`chart.mmd`](chart.mmd). The two regions run side by side: the filter in use, and which sheet is open.
+The chart shows the design that passes (`SizeFilter.cfg`). The source is [`chart.mmd`](chart.mmd). The two regions run side by side: the filter in use, and which form is open.
 
 ```mermaid
 stateDiagram-v2
@@ -37,7 +37,7 @@ stateDiagram-v2
     state "What is open" as Open {
       state "Results" as Results
       state "Sort and filter sheet" as Sheet
-      state "Custom size sheet" as CustomSheet {
+      state "Custom size form" as CustomSheet {
         state "Apply on" as Valid
         state "Apply off, error shown" as Invalid
         [*] --> Valid: the fields start from the filter in use
@@ -86,16 +86,16 @@ Each rule is an invariant in `SizeFilter.tla`.
 
 ## Actions and the code they stand for
 
-Paths are under the repo root. `SortFilterSheet` is `components/search/SortFilterSheet.tsx`, `CustomSizeSheet` is `components/search/CustomSizeSheet.tsx`, `sizeRange` is `components/search/sizeRange.ts`, and `search` is `app/(tabs)/search.tsx`.
+Paths are under the repo root. `SortFilterSheet` is `components/search/SortFilterSheet.tsx`, `CustomSizeForm` is `components/search/CustomSizeForm.tsx`, `sizeRange` is `components/search/sizeRange.ts`, and `search` is `app/(tabs)/search.tsx`.
 
 | Action | Code |
 |---|---|
 | `YouOpenFilters`, `YouCloseFilters` | `search`: `sortOpen` state, set by the Sort button and by `SortFilterSheet`'s `onClose`. |
 | `YouDragMin`, `YouDragMax` | `SortFilterSheet`: `RangeSlider` `onChange(low, high)` calls `onSizeFilterChange(toFilter(low, high))`. The thumbs come from `stopsFor(sizeFilter)`, so the other end is written as the stop its thumb shows. `search` keeps the result in `sizeFilter`. |
-| `YouOpenCustom` | `SortFilterSheet`: the "Custom size" button sets `customOpen`. `CustomSizeSheet` fills its fields from `sizeFilter` on open (`fieldFor`). |
-| `YouType`, `YouChangeUnit` | `CustomSizeSheet`: `minText`, `minUnit`, `maxText`, `maxUnit` state only. `readSize` and `checkCustomSize` in `sizeRange` turn them into bytes or an error. Nothing reaches `search`, so `shown` cannot change. |
-| `YouApply` | `CustomSizeSheet`: Apply is disabled unless `checkCustomSize(...).filter` is set. It calls `onApply(filter)`, and `SortFilterSheet` passes it to `onSizeFilterChange` and closes the sheet. The order check runs on rounded bytes inside `checkCustomSize`. |
-| `YouCancel` | `CustomSizeSheet`: Cancel and Android Back call `onClose`. The fields are rebuilt from `sizeFilter` the next time it opens. |
+| `YouOpenCustom` | `SortFilterSheet`: the "Custom size" button sets `customOpen`. `CustomSizeForm` fills its fields from `sizeFilter` on open (`fieldFor`). |
+| `YouType`, `YouChangeUnit` | `CustomSizeForm`: `minText`, `minUnit`, `maxText`, `maxUnit` state only. `readSize` and `checkCustomSize` in `sizeRange` turn them into bytes or an error. Nothing reaches `search`, so `shown` cannot change. |
+| `YouApply` | `CustomSizeForm`: Apply is disabled unless `checkCustomSize(...).filter` is set. It calls `onApply(filter)`, and `SortFilterSheet` passes it to `onSizeFilterChange` and returns to Sort and filter. The order check runs on rounded bytes inside `checkCustomSize`. |
+| `YouCancel` | `CustomSizeForm`: Cancel and Android Back call `onClose`. The fields are rebuilt from `sizeFilter` the next time it opens. |
 | `YouRemoveChip` | `components/search/SizeFilterChip.tsx`, shown in `search` while `hasSizeFilter(sizeFilter)`. Its `onRemove` calls `setSizeFilter({})`. |
 | `YouReset` | `search`: `onReset` calls `setSizeFilter({})`. `SortFilterSheet` shows Reset only when `dirty` (a source picked, a size set, or no-one-sharing off). |
 | `YouSearchAgain` | `search`: no code touches `sizeFilter` when a search starts. |
@@ -115,7 +115,7 @@ Paths are under the repo root. `SortFilterSheet` is `components/search/SortFilte
 - **Real sizes.** Sizes are the numbers 1 to 5, with stops at 2 and 4. That gives a size below, between and above the stops, and both open ends. TLC has not checked more stops.
 - **Which stop a thumb shows for a custom size.** The model lets it be the nearest stop below or above, so any way of picking "nearest" is covered.
 - **Sort, source filter and Hide dead.** They change which results show but don't touch the size filter.
-- **Where Apply and Cancel go.** The model returns to the Sort and filter sheet. Closing both sheets instead would change nothing the rules check.
+- **Where Apply and Cancel go.** The model returns to the Sort and filter sheet. Closing the whole sheet instead would change nothing the rules check.
 
 ## On a phone
 

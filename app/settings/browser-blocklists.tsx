@@ -231,6 +231,7 @@ export default function FilterListsSettings() {
             <ListRow
               title={c.regions.count(regions.length)}
               subtitle={regionOnCount ? c.regions.on(regionOnCount) : undefined}
+              expanded={regionsOpen}
               value={regionsOpen ? c.regions.hide : c.regions.show}
               onPress={() => {
                 haptic('select');

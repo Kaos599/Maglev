@@ -28,7 +28,6 @@ import com.maglev.engine.videosites.signin.SignInSources
 import com.maglev.engine.videosites.signin.SignInStore
 import com.maglev.engine.videosites.signin.SignInTickets
 import org.json.JSONObject
-import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -888,7 +887,7 @@ class QuickVideoFlow(
     }
 
     private fun fetchPreview(link: String): ByteArray? {
-        val c = URL(link).openConnection() as HttpURLConnection
+        val c = EngineHost.openPage(URL(link))
         c.connectTimeout = 5000
         c.readTimeout = 5000
         c.instanceFollowRedirects = false

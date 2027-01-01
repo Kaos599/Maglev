@@ -101,6 +101,20 @@ class FilterFetchMemoryTest {
     private fun sha256(bytes: ByteArray) =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
+    @Test fun stagedDecodeRequiresTheExactLengthAndHandlesMalformedUtf8() {
+        val bytes = byteArrayOf(0x61, 0xff.toByte(), 0xe2.toByte(), 0x82.toByte())
+        fun staged(length: Long) = FilterFetch.readCapped(bytes.inputStream(), "host", length, staged = true)
+        assertEquals(String(bytes, Charsets.UTF_8), staged(4))
+        for (length in listOf(3L, 5L)) {
+            try {
+                staged(length)
+                fail("a staged response changed size")
+            } catch (_: java.io.IOException) {
+                // The prefetch caller retries this as a direct request.
+            }
+        }
+    }
+
     @Test fun streamingDecodeMatchesUtf8ReplacementEvenAcrossReads() {
         val bytes = byteArrayOf(0x61, 0xe2.toByte(), 0x82.toByte(), 0xac.toByte(), 0xff.toByte(), 0xe2.toByte(), 0x82.toByte())
         val input = object : ByteArrayInputStream(bytes) {

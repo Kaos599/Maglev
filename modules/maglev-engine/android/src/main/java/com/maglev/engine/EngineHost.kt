@@ -4,6 +4,8 @@ import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import com.maglev.engine.videosites.CoverFetch
+import com.maglev.engine.videosites.LateCoverWorker
 import android.media.MediaScannerConnection
 import android.content.Intent
 import android.os.StatFs
@@ -41,6 +43,7 @@ import com.maglev.engine.service.RemovalIdentity
 import com.maglev.engine.service.removeWhenAvailable
 import com.maglev.engine.service.NewsCompletions
 import com.maglev.engine.service.NewsLoad
+import com.maglev.engine.service.AutoExit
 import com.maglev.engine.service.CompletionPolicy
 import com.maglev.engine.service.CompletionWindow
 import com.maglev.engine.service.DownloadBatch
@@ -336,7 +339,7 @@ object EngineHost {
     private val seedLimitFreed = ConcurrentHashMap.newKeySet<String>()
     // Torrents whose staged copy is being freed right now (see freeStagedAtSeedLimit): Resume answers them as freed.
     private val freeingAtStop = ConcurrentHashMap.newKeySet<String>()
-    private var sawDownloading = false
+    private val autoExit = AutoExit()
     /** Per torrent: seen DOWNLOADING since it was last unfinished. Guarded by [prevFinished]. */
     private val sawDownloadingById = HashMap<String, Boolean>()
     /** Per torrent: when the user removed files from it while it was finished (elapsedRealtime). Guarded by [prevFinished]. */
@@ -394,7 +397,6 @@ object EngineHost {
     }
     private var lastTileModel: TileModel? = null
     private var lastTileAt = 0L
-    private var autoExitFired = false
 
     @Volatile private var governance = Governance()
     // Guarded by the governance monitor. Null records an update that Rust may have applied without confirming it.
@@ -500,7 +502,12 @@ object EngineHost {
      * the first check after a restart finds them again. Rows in it carry `file_missing` (see [withFileMissing]).
      */
     private val missingDownloads = ConcurrentHashMap.newKeySet<String>()
-    private val checkingDownloads = AtomicBoolean(false)
+    private val downloadCheckLock = Any()
+    private var checkingDownloads = false
+    // A due check can satisfy a refused scan, but must leave requests made during this read alone.
+    @Volatile private var downloadCheckDeferred = false
+    // Claim before the list read so a scan requested during it still gets a fresh list.
+    private val downloadCheckPending = AtomicBoolean(false)
     /** Starts at the threshold so the first poll after start runs a check. */
     @Volatile private var pollsSinceDownloadCheck = DOWNLOAD_CHECK_POLLS
     @Volatile private var lastCopyError: String? = null
@@ -685,8 +692,7 @@ object EngineHost {
         lastNotice = null
         NoticePoster.onEngineStarted()
         initOnlySince = 0L
-        sawDownloading = false
-        autoExitFired = false
+        autoExit.reset()
         scheduleIdleSince = 0L
         // Stop Maglev found no engine and saved the stop instead of starting one. Its pause runs here, while the startup
         // hold still keeps every restored transfer from running, so nothing that was stopped moves on this start. When
@@ -710,9 +716,8 @@ object EngineHost {
      * What sign-in for video sites needs at every start (specs/video-sites-cookies):
      * - `SignInFiles.sweep` deletes every cookies file of an earlier run and every file in `run/` no live record owns;
      * - `SignInGrants.sweep` keeps admitted live grants, parks completed ones, and drops orphan grants;
-     * - once the main thread is idle (`WebViewSupport.warmWhenIdle`): `CookieManager` is created once, so a headless read on
-     *   a worker thread rarely needs the main thread to start WebView (`WebViewSupport.probe`, which also records whether this
-     *   phone has a working WebView at all); only when that worked are the private profiles of earlier sessions deleted;
+     * - the idle WebView check loads the provider when earlier private profiles may need deleting.
+     *   A worker asking for cookies can also trigger the first load on the main thread.
      * - on a phone without profiles, a marker left set by a private session that never cleaned up runs the full cookie cleanup now.
      * Each step is its own try: one failing never keeps the engine from starting.
      */
@@ -732,7 +737,7 @@ object EngineHost {
             Log.w(TAG, "link share sweep skipped: ${t.javaClass.simpleName}")
         }
         // Not on the startup path: the probe and the profile sweep run once when the main thread is idle.
-        com.maglev.engine.browser.WebViewSupport.warmWhenIdle()
+        com.maglev.engine.browser.WebViewSupport.warmWhenIdle(c)
         try {
             com.maglev.engine.videosites.signin.PrivateMarker.runCleanup(c)
         } catch (t: Throwable) {
@@ -1403,7 +1408,9 @@ object EngineHost {
         val revisions = DebridAccounts.captureRevisions()
         val copyPoll = copying.snapshot()
         batchDoneLock.beginPoll()
+        val checkFiles = downloadCheckPending.getAndSet(false) || downloadCheckDeferred
         val raw = call { NativeCore.nativeListTorrents() }
+        val checkStarted = checkFiles && checkRequestedDownloads(raw)
         val newsLoad = NewsLoad.read(raw)
         val res = flagNotStarted(raw)
         if (!isOk(res)) {
@@ -1442,10 +1449,13 @@ object EngineHost {
         ctx?.let { AutoRetry.onDownloads(it, downloads) }
         // An answer without the key (an engine that failed part-way) says nothing about the jobs: it must not cancel the
         // wait work or clear alerts already told.
-        if (res.containsKey("debrid_jobs")) {
+        var debridBusy = true
+        if (res["debrid_jobs"] is List<*>) {
             val debridJobs = Json.list(res["debrid_jobs"])
             val serviceHolds = MaglevTorrentService.instance?.isForeground == true
-            ctx?.let { DebridWait.sync(it, DebridWait.state(debridJobs, downloads, serviceHolds), appInForeground) }
+            val debridState = DebridWait.state(debridJobs, downloads, serviceHolds)
+            debridBusy = debridState.needed || (res["debrid_jobs_unread"] as? Number)?.toInt() != 0
+            ctx?.let { DebridWait.sync(it, debridState, appInForeground) }
             notifyDebridStops(debridJobs)
         }
         val items = DownloadNoticeModel.items(torrents, downloads, ctx?.let { c -> val held = videoHeldIds(c); com.maglev.engine.videosites.VideoWork.readingJobs(c).filter { it.id !in held } } ?: emptyList())
@@ -1477,7 +1487,11 @@ object EngineHost {
         val followShown = if (each) NoticeFollow.eachNow(items, summary.initializing == 0) else followPicked
         noticeFollowed = followShown.map { it.key }.toSet()
         val grouped = each && followShown.isNotEmpty() && MaglevTorrentService.instance?.isForeground == true
-        val baseNotice = DownloadNoticeModel.build(items, noticeFollowed, summary, noticeBatch.savedSnapshot()).copy(grouped = grouped)
+        // Refused downloads the service stays up for while it reads their pages. Only this notice shows them: in the batch
+        // below, a download that goes on after its read would stay counted as stopped.
+        val refreshing = ctx?.let { com.maglev.engine.videosites.LinkRefresh.onPoll(it, downloads) } ?: emptyList()
+        val noticeItems = items + DownloadNoticeModel.items(emptyList(), emptyList(), refreshing)
+        val baseNotice = DownloadNoticeModel.build(noticeItems, noticeFollowed, summary, noticeBatch.savedSnapshot()).copy(grouped = grouped)
         // Before the service decision: the poll that ends the last batch is often the one that stops the service.
         // A row added with Add to queue was never part of what is being saved, so "N saved" must not count it as paused.
         val waiting = notStartedKeys(torrents, downloads)
@@ -1507,7 +1521,7 @@ object EngineHost {
                 baseNotice.copy(text = DownloadNoticeText.CHILD_FINISHING, publicText = DownloadNoticeText.CHILD_FINISHING)
             } else baseNotice
             lastNotice = notice
-            driveService(summary, notice, followShown, explicitFollowed)
+            driveService(summary, notice, followShown, explicitFollowed, refreshing = refreshing.isNotEmpty())
         } finally {
             copies.forEach { it.start() }
         }
@@ -1524,14 +1538,19 @@ object EngineHost {
             receiptsSwept = true
             ctx?.let { StorageManager.forgetUnusedReceipts(it, Json.list(res["debrid_jobs"]), downloads + torrents) }
         }
+        ctx?.let { c -> LateCoverWorker.finished(c, downloads) }
         ctx?.let { c -> com.maglev.engine.videosites.LyricsStaging.place(c, downloads) { StorageManager.copiedUri(c, DL_PREFIX + it) ?: StorageManager.movedTo(c, DL_PREFIX + it) } }
         freeStagedAtSeedLimit(torrents, copyPoll)
         moveOnStaged(torrents, copyPoll)
-        checkAutoExit(transfers)
+        if (!governance.autoExitOnComplete) autoExit.reset()
+        else if (res["torrents"] is List<*> && res["downloads"] is List<*>) {
+            checkAutoExit(torrents, downloads, debridBusy || res["streaming"] != false)
+        }
         // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
         if (appInForeground && ++pollsSinceDownloadCheck >= DOWNLOAD_CHECK_POLLS) {
             pollsSinceDownloadCheck = 0
-            checkDownloadFiles(downloads)
+            val rows = raw["downloads"]
+            if (!checkStarted && rows is List<*> && rows.size == downloads.size) checkDownloadFiles(downloads)
         }
     }
 
@@ -1691,17 +1710,41 @@ object EngineHost {
         return out
     }
 
+    /** Use this poll's list for the scan even if the app has since gone to the background. */
+    private fun checkRequestedDownloads(raw: Map<String, Any?>): Boolean {
+        var offered = false
+        try {
+            val rows = raw["downloads"]
+            if (!isOk(raw) || rows !is List<*>) return false
+            val downloads = Json.list(rows)
+            if (downloads.size != rows.size) return false
+            val started = checkDownloadFiles(downloads, requested = true)
+            offered = true
+            return started
+        } finally {
+            if (!offered) downloadCheckPending.set(true)
+        }
+    }
+
     /**
      * Looks at the file of every finished link download, off the poll thread (a copy in a custom folder needs a
      * content query). Absent puts the row in [missingDownloads], present takes it out, and "can't look" changes
-     * nothing. Checks never overlap; a check asked for while one runs is skipped, the next one catches up.
+     * nothing. Checks never overlap. Return true only when this call started a check so a busy checker
+     * that finishes during the poll still gets its scheduled retry.
      */
-    private fun checkDownloadFiles(downloads: List<Map<String, Any?>>) {
-        val c = ctx ?: return
-        if (!checkingDownloads.compareAndSet(false, true)) return
+    private fun checkDownloadFiles(downloads: List<Map<String, Any?>>, requested: Boolean = false): Boolean {
+        val c = ctx ?: return false
+        synchronized(downloadCheckLock) {
+            if (checkingDownloads) {
+                if (requested) downloadCheckDeferred = true
+                return false
+            }
+            checkingDownloads = true
+            downloadCheckDeferred = false
+        }
         ioScope.launch {
+            var changed = false
             try {
-                var changed = false
                 val finished = HashSet<String>()
                 val treeCache = DownloadFileCheck.TreeCheckCache()
                 for (d in downloads) {
@@ -1720,16 +1763,18 @@ object EngineHost {
                 }
                 // A row that left the list or is downloading again has nothing to mark.
                 if (missingDownloads.retainAll(finished)) changed = true
-                if (changed) {
-                    forceEmit = true
-                    pollNow()
-                }
             } catch (t: Throwable) {
                 Log.w(TAG, "download file check failed", t)
             } finally {
-                checkingDownloads.set(false)
+                if (changed) forceEmit = true
+                val retry = synchronized(downloadCheckLock) {
+                    checkingDownloads = false
+                    downloadCheckDeferred
+                }
+                if (changed || retry) pollNow()
             }
         }
+        return true
     }
 
     private fun lookAtDownload(
@@ -1908,7 +1953,6 @@ object EngineHost {
                 val state = t["state"] as? String
                 val prevSt = prevState[id]
                 if (state == "DOWNLOADING") {
-                    sawDownloading = true
                     sawDownloadingById[id] = true
                 }
                 // The user removed files from a finished torrent. Either it stays finished (the mark is dropped
@@ -2109,6 +2153,7 @@ object EngineHost {
         notice: DownloadNoticeModel.Notice,
         followShown: List<DownloadNoticeModel.Item>,
         explicitFollowed: Set<String>,
+        refreshing: Boolean,
     ) {
         val c = ctx ?: return
         if (!initialized) return
@@ -2124,7 +2169,9 @@ object EngineHost {
         // A schedule pause also reads as PAUSED, but it must let the service stop after its grace period.
         val holdingPaused = (holdForPaused && s.pausedByUser > 0) ||
             followShown.any { it.key in explicitFollowed && it.phase == DownloadNoticeModel.Phase.PAUSED && it.pausedBy != "schedule" }
-        val others = realWork || holdingPaused
+        // Reading a refused download's page again keeps a running service for that one try. It never starts one, and it is
+        // not real work: after Android closes Maglev, nothing restarts for it.
+        val others = realWork || holdingPaused || (refreshing && svc != null)
         // Schedule pause: keep the service ~10 s, then stop it and persist scheduleHeld.
         var scheduleGrace = false
         if (!others && s.pausedBySchedule > 0) {
@@ -4854,9 +4901,7 @@ object EngineHost {
         scansInFlight.incrementAndGet()
         try {
             val res = admit { NativeCore.nativeScanFileHealth() }
-            // The same check points look at the files of finished link downloads (Kotlin, see checkDownloadFiles).
-            val list = call { NativeCore.nativeListTorrents() }
-            if (isOk(list)) checkDownloadFiles(Json.list(list["downloads"]))
+            downloadCheckPending.set(true)
             pollNow()
             return res
         } finally {
@@ -5252,14 +5297,13 @@ object EngineHost {
         return ok
     }
 
-    private fun checkAutoExit(torrents: List<Map<String, Any?>>) {
-        if (copying.isNotEmpty() || copyObserved || copyFailures.hasTimedRetry(lastPollAt) ||
-            ctx?.let { pendingSaved(it) > 0 } == true || !governance.autoExitOnComplete || autoExitFired || !sawDownloading || torrents.isEmpty()) return
-        val allDone = torrents.all { isFinished(it) }
-        if (allDone) {
-            autoExitFired = true
-            shutdownAndExit()
+    private fun checkAutoExit(torrents: List<Map<String, Any?>>, downloads: List<Map<String, Any?>>, busy: Boolean) {
+        val pending = copying.isNotEmpty() || copyObserved || copyFailures.hasTimedRetry(lastPollAt) || movingOn.get()
+        val c = ctx ?: return
+        val exit = autoExit.observe(torrents, downloads, ::isFinished) {
+            busy || pending || pendingSaved(c) > 0 || videoBusy(c) || deliveryWork(c, torrents, downloads)
         }
+        if (exit) shutdownAndExit()
     }
 
     // endregion
@@ -5439,7 +5483,7 @@ object EngineHost {
                             // Only a picture Maglev made for this download is read; anything else is ignored.
                             val cover = Mp3Converter.prepareCover(
                                 spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
-                            )
+                            ).ifEmptyCover(c, job.id)
                             if (opus) {
                                 val r = OpusRoute.convert(
                                     c, job.id, src, o,
@@ -5448,6 +5492,7 @@ object EngineHost {
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
                                 Log.i(TAG, "opus ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                                LateCoverWorker.saved(c, job.id, o, cover.isNotEmpty())
                                 com.maglev.engine.videosites.LyricsStaging.saved(c, job.id, o)
                             } else {
                                 val r = Mp3Route.convert(
@@ -5457,6 +5502,7 @@ object EngineHost {
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
                                 Log.i(TAG, "mp3 ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                                LateCoverWorker.saved(c, job.id, o, cover.isNotEmpty())
                                 com.maglev.engine.videosites.LyricsStaging.saved(c, job.id, o)
                             }
                         } finally {
@@ -5485,7 +5531,7 @@ object EngineHost {
         // Only a picture Maglev made for this download is read; anything else is ignored.
         val cover = Mp3Converter.prepareCover(
             spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
-        )
+        ).ifEmptyCover(c, id)
         val r = M4aRoute.convert(
             c, id, src, o,
             M4aRoute.Spec(spec.title, spec.artist, spec.album, spec.track, cover, com.maglev.engine.videosites.LyricsStaging.forEmbed(c, id), spec.trackTotal),
@@ -5494,9 +5540,13 @@ object EngineHost {
             onProgress = { p -> NativeCore.nativeMuxProgress(id, p) },
         )
         Log.i(TAG, "m4a $id: ${r.bytes / 1024} KiB via ${r.route}, tagged ${r.tagged}")
+        LateCoverWorker.saved(c, id, o, cover.isNotEmpty() && r.tagged)
         com.maglev.engine.videosites.LyricsStaging.saved(c, id, o)
         return r.moved
     }
+
+    private fun ByteArray.ifEmptyCover(c: Context, id: String): ByteArray =
+        if (isNotEmpty()) this else LateCoverWorker.prepared(c, id)
 
     /** The preflight and the actual add must use the same destination, including the sort override. */
     private fun downloadDestination(c: Context?, opts: MutableMap<String, Any?>): String? {
@@ -5541,6 +5591,7 @@ object EngineHost {
     fun downloadConflict(url: String, options: Map<String, Any?>): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        CoverFetch.consume(opts)
         opts["duplicate_action"] = "check"
         val tree = downloadDestination(c, opts)
         return checkDownload(c, url, opts, opts["open_ticket"] as? String, tree)
@@ -5577,6 +5628,7 @@ object EngineHost {
     fun addDownload(url: String, options: Map<String, Any?>): Map<String, Any?> {
         val c = requireCtx()
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        val artwork = CoverFetch.consume(opts)
         val queued = takeQueued(opts)
         // Saved with the row, so a start puts back a mark that Android closed Maglev too early to save (NotStarted.repair).
         if (queued) opts["queued"] = true
@@ -5656,6 +5708,9 @@ object EngineHost {
             } ?: cleanupBusy()
         }
         if (ownCover != null && !isOk(res) && c != null) Mp3Converter.deleteCover(c, ownCover)
+        if (c != null && ownCover == null && artwork != null) {
+            runCatching { CoverFetch.afterAdd(c, artwork, res) }
+        }
         // A song's words are looked up while it downloads; the conversion waits a short while for them (see LyricsStaging).
         // Best effort: nothing about lyrics may turn an add that worked into a failed one.
         if (c != null && isOk(res)) (res["id"] as? String)?.let {
@@ -5978,7 +6033,7 @@ object EngineHost {
 
     /** Under the governance monitor, a retry requires a current pass with every hold confirmed clear. */
     private fun governanceBlocked(inputs: GovernanceInputs, epoch: Long): Boolean =
-        lastAllowed[REASON_STARTUP] != true || lastAllowed.values.any { it != true } ||
+        lastAllowed[REASON_STARTUP] != true || NetworkRules.holdsLinks(lastAllowed) ||
             !retryInputsCurrent(inputs, epoch) || !releaseInputsCurrent(inputs)
 
     /**
@@ -6170,6 +6225,7 @@ object EngineHost {
                 // Placed sidecars use location-only receipts. They can make cleanup unconfirmed.
                 if (c != null && !com.maglev.engine.videosites.SubtitleStaging.removePlaced(c, id, deleteFiles)) cleanupConfirmed = false
                 // Its lyrics search and private staging go with it.
+                ctx?.let { LateCoverWorker.discard(it, id) }
                 ctx?.let { com.maglev.engine.videosites.LyricsStaging.discard(it, id) }
                 if (c != null && !com.maglev.engine.videosites.LyricsStaging.removePlaced(c, id, deleteFiles)) cleanupConfirmed = false
                 dropPausedByAll(markKey)
@@ -6186,6 +6242,7 @@ object EngineHost {
     fun refreshDownloadUrl(id: String, url: String, options: Map<String, Any?>): Map<String, Any?> {
         @Suppress("UNCHECKED_CAST")
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        CoverFetch.consume(opts)
         // `start` is a plain add's own (giveWaitingLink): a link given here keeps a pause from before a restart.
         opts.remove("start")
         val interactive = opts["duplicate_ticket"] != null

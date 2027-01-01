@@ -72,6 +72,14 @@ async function main() {
   collect(banners, ['banners'], 'banner', items);
   collect(empty, ['empty'], 'empty', items);
   // These titles and bodies reach the screen through conditional props and callbacks.
+  const options = fs.readFileSync(path.join(root, 'app/download-options.tsx'), 'utf8');
+  check('download option errors use shared confirmation and audio copy',
+    options.includes('downloadOptionsNotice.soundChanged(') && options.includes('downloadOptionsNotice.soundMissing') &&
+    !/Tap Download or Add to queue again|The sound track is now|confirm the sound track/.test(options));
+  for (const [key, text] of Object.entries(copy.downloadOptionsNotice)) {
+    collect(text, ['downloadOptionsNotice', key], key === 'title' ? 'banner.title' : 'banner.body', items);
+  }
+  collect(copy.sourceEditErrors, ['sourceEditErrors'], 'banner.body', items);
   collect(copy.quickShareCopy.repairNote, ['quickShareCopy', 'repairNote'], 'empty.body', items);
   for (const [key, value] of Object.entries(copy.addFlowCopy)) {
     if (key === 'repairQueueNote') {

@@ -23,6 +23,7 @@
 //! Vectored so that we issue 1 write call for a potentially non-contiguous chunk.
 
 pub mod filesystem;
+pub use filesystem::{Synced, UnsyncedFiles};
 
 #[cfg(feature = "storage_examples")]
 pub mod examples;
@@ -37,6 +38,7 @@ use std::{
     any::{Any, TypeId},
     io::IoSlice,
     path::Path,
+    sync::Arc,
 };
 
 use librqbit_core::lengths::ValidPieceIndex;
@@ -210,6 +212,16 @@ pub trait TorrentStorage: Send + Sync {
         Ok(())
     }
 
+    /// MAGLEV PATCH (hunk 41): where this storage notes the files it wrote and has not synced. The saved bitfield is written
+    /// only after they are. None for a storage that keeps nothing on a disk of ours.
+    fn unsynced_files(&self) -> Option<Arc<UnsyncedFiles>> {
+        None
+    }
+
+    /// MAGLEV PATCH (hunk 41): notes a file as if it had just been written. The full check at the start needs it: it may
+    /// read bytes that an earlier run wrote and that are not on the disk yet.
+    fn note_unsynced(&self, _file_id: usize) {}
+
     /// Callback called every time a piece has completed and has been validated.
     /// Default implementation does nothing, but can be override in trait implementations.
     fn on_piece_completed(&self, _piece_index: ValidPieceIndex) -> anyhow::Result<()> {
@@ -285,6 +297,14 @@ impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
 
     fn close_file(&self, file_id: usize) -> anyhow::Result<()> {
         (**self).close_file(file_id) // MAGLEV PATCH (hunk 25)
+    }
+
+    fn unsynced_files(&self) -> Option<Arc<UnsyncedFiles>> {
+        (**self).unsynced_files() // MAGLEV PATCH (hunk 41)
+    }
+
+    fn note_unsynced(&self, file_id: usize) {
+        (**self).note_unsynced(file_id) // MAGLEV PATCH (hunk 41)
     }
 }
 

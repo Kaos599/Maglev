@@ -11,8 +11,8 @@ import org.json.JSONObject
  */
 data class ScanEntry(val url: String, val type: String, val width: Int, val height: Int, val name: String? = null, val embedUrl: String? = null, val slot: Int = 0, val playerTitle: String? = null, val mime: String? = null, val download: String? = null)
 
-/** What one report from the page holds. */
-data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean, val userAgent: String? = null, val locked: Boolean = false)
+/** What one report from the page holds. [wikiPage]: the document is a wiki's page about a file, though its address ends like the file's. */
+data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean, val userAgent: String? = null, val locked: Boolean = false, val wikiPage: Boolean = false)
 
 // Use the same title rules before either scanner gives an item its first usable name.
 private const val PLAYER_TITLE_JS = """
@@ -200,14 +200,14 @@ object PageScan {
   // every change, for reports nobody takes any more.
   try { if (window.__maglevScanStop) window.__maglevScanStop(); } catch (e) {}
   window.__maglevN = N;
-  var emeSent = false, lockSent = false;
+  var emeSent = false, lockSent = false, wikiSent = false;
   // Many players ask which protection the phone has before they load anything, so only lock() warrants a warning.
   function eme(){ if (emeSent) return; emeSent = true; post({ items: [], eme: true }); }
   // Protected media really plays here: the browser met encrypted data, or a player holds keys.
   function lock(){ if (lockSent) return; lockSent = emeSent = true; post({ items: [], eme: true, locked: true }); }
   // The UA this page was served to, reported once per page load. Frames of the page share it.
   setTimeout(function(){ try { post({ items: [], ua: navigator.userAgent }); } catch (e) {} }, 0);
-${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    var blob = blobSeen && !blobSent;\n    if (blob) blobSent = true;\n    if (list.length || blob) post({ items: list, blob: blob });")}
+${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    var blob = blobSeen && !blobSent;\n    if (blob) blobSent = true;\n    if (list.length || blob) post({ items: list, blob: blob });\n    if (!wikiSent && FILE.test(document.URL) && wikiPage(new URL(document.URL))) { wikiSent = true; post({ items: [], wikiPage: true }); }")}
   try {
     var nav = navigator, orig = nav.requestMediaKeySystemAccess;
     if (orig && !orig.__mg) {
@@ -255,7 +255,26 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     var suffix = dot > 0 && name.length - dot <= 8 ? name.slice(dot) : '';
     return name.slice(0, 120 - suffix.length).replace(/[\ud800-\udbff]${'$'}/, '').trim() + suffix;
   }
-  function fileAddress(href, download){
+  // A wiki that runs MediaWiki gives every file a page of its own, "/wiki/File:Title.webm", with more pages for its
+  // subtitles and its discussion. File names can't hold a colon there, so a link that the wiki wrote with a name like
+  // that leads to a page. Three links stay: one under another page's name, since a special page can send the file
+  // itself, one the wiki marks as external, and one to another wiki with a different address scheme. The top of another
+  // site is no sign of a wiki there. What made the page is looked up once a scan: a page that is no wiki can list
+  // thousands of files with a colon in their names.
+  var isWiki = false, wikiAsked = -1;
+  function wikiPage(url, external){
+    try {
+      var path = decodeURIComponent(url.pathname), at = path.lastIndexOf('/') + 1, here = new URL(document.URL);
+      if (!/^[^:]+:[^:]/.test(path.slice(at)) || path.slice(0, at).indexOf(':') >= 0) return false;
+      var folder = url.pathname.slice(0, url.pathname.lastIndexOf('/') + 1), other = url.host !== here.host;
+      if ((external || other) && here.pathname.slice(0, here.pathname.lastIndexOf('/') + 1) !== folder || (other && folder === '/')) return false;
+      if (isWiki || wikiAsked === last) return isWiki;
+      wikiAsked = last;
+      isWiki = /^MediaWiki\b/.test(document.querySelector('meta[name="generator"]').getAttribute('content'));
+      return isWiki;
+    } catch (e) { return false; }
+  }
+  function fileAddress(href, download, external){
     if (typeof href !== 'string' || !href || href.length > 2048 || /^\s*#/.test(href)) return '';
     // Skip URL parsing for ordinary navigation links. The raw check is only a cheap rejection.
     if (download == null && !FILE.test(href) && !/^[^?#]*%/.test(href)) return '';
@@ -264,7 +283,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
       if (!/^https?:${'$'}/.test(url.protocol) || url.username || url.password) return '';
       if (download != null) return href.trim() && url.href;
       var tail = decodeURIComponent(url.pathname.substring(url.pathname.lastIndexOf('/') + 1));
-      return !/[\/\\\x00-\x1f\x7f-\x9f?#]/.test(tail) && FILE.test(tail) ? url.href : '';
+      return !/[\/\\\x00-\x1f\x7f-\x9f?#]/.test(tail) && FILE.test(tail) && !wikiPage(url, external) ? url.href : '';
     } catch (e) { return ''; }
   }
   function isSubtitleLink(href){
@@ -584,7 +603,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     for (i = 0; i < els.length && i < 3000; i++) {
       var href = els[i].getAttribute('href');
       var download = els[i].getAttribute('download');
-      var url = fileAddress(href, download);
+      var url = fileAddress(href, download, /(?:^|\s)external(?:\s|${'$'})/.test(els[i].getAttribute('class')));
       if (url) push(list, url, 'link', 0, 0, null, undefined, undefined, undefined,
         downloadName(download));
     }
@@ -829,7 +848,7 @@ $after
         val address = o.opt("documentUrl") as? String ?: return null
         if (expectedUrl.isNullOrEmpty() || address.substringBefore('#') != expectedUrl.substringBefore('#')) return null
         val ua = o.optString("ua", "").trim().takeIf { it.isNotEmpty() && it.length <= MAX_UA_CHARS }
-        return ScanReport(entriesOf(o), o.optBoolean("eme", false), o.optBoolean("blob", false), ua, o.optBoolean("locked", false))
+        return ScanReport(entriesOf(o), o.optBoolean("eme", false), o.optBoolean("blob", false), ua, o.optBoolean("locked", false), o.optBoolean("wikiPage", false))
     }
 
     /** The items of one report object, each field checked and capped. Shared by the main-frame and frame reports. */
@@ -979,6 +998,8 @@ object StreamSniff {
     const val MAX_MESSAGE_CHARS = 8 * 1024
     /** Qualities, sounds and subtitles taken from one main playlist at most. */
     const val MAX_NAMES = 64
+    /** Playlists one frame reads for what they name, at most. Its own browser cache mostly has them. */
+    const val MAX_NAME_READS = 32
 
     /** The script for the isolated world. */
     val SCRIPT = script(WORLD_OBJECT)
@@ -1220,6 +1241,15 @@ object StreamSniff {
     var HAS_TYPE = typeof PerformanceResourceTiming === 'function' && 'contentType' in PerformanceResourceTiming.prototype;
     var NOT_LIST = /\.(?:m3u8|mpd|js|mjs|css|json|html?|wasm|woff2?|ttf|otf|ico|mp4|m4s|m4a|ts|aac|mp3|vtt|srt|ttml|dfxp)$/i;
     function send(o){ try { post.call(h, stringify.call(J, o)); } catch (e) {} }
+    // When this document began, and its address. The app saw its first requests before it heard of the page, and tells
+    // them by this. An address that is too long or would need escaping is left out.
+    var clock = Date.now, began = clock();
+    function arrive(){
+      var word = { ready: true }, at = window === window.top ? String(window.location.href).split('#')[0] : '';
+      if (window === window.top) word.began = began;
+      if (/^[!#-\[\]-~]{1,2048}$/.test(at)) word.at = at;
+      send(word);
+    }
     var owner = '', observer = null, detached = false, first = true, earlyBlob = false;
     function report(u, t, generation, timingOnly){
       if (!generation || generation !== owner) return;
@@ -1233,6 +1263,7 @@ object StreamSniff {
       reported[u] = true;
       n++;
       send({ t: 'm', u: u, m: t, n: generation });
+      if (t === 'application/dash+xml') trackDash(u);
     }
     var queue = [], pendingHeaders = [], inFlight = 0, active = new Set();
     // A blob player can fetch a playlist whose address and response type both look like page assets.
@@ -1255,7 +1286,9 @@ object StreamSniff {
     // Media a page plays from an element the scan cannot reach (never added to the page, or inside a web component).
     // Which playlists belong together is written in the main one only: the order a page asks for them in proves nothing.
     // Reads for that have eight places of their own, or a live player's many playlists would use up those of `reserved`.
-    var lists = [], listed = {}, total = 0, named = {}, reading = false, nameReads = 0;
+    var lists = [], listed = {}, total = 0, named = {}, reading = false, nameReads = 0, mains = 0;
+    // DASH lists to read for the files they play from, two a page, and whether a script asked for a file they could name.
+    var dashes = [], dashCount = 0, single = false;
     var NOT_FILE = /\.(?:ts|m3u8|mpd|jpe?g|png|gif|webp|avif|svg)$/i;
     var MEDIA = /\.(?:mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav)$/i;
     var played = {}, loads = 0, files = 0, docs = 0;
@@ -1448,13 +1481,32 @@ object StreamSniff {
       if (!oneUse(u) && (publicUrl(u) || cachedPlayerUrl(u))) lists.push(u);
       read();
     }
+    /** A DASH list can play from whole files of one track each. Alone those are a film with no sound, or only the sound. */
+    function trackDash(u){
+      if (!playing || listed[u] || dashCount >= 2 || oneUse(u) || !(publicUrl(u) || cachedPlayerUrl(u))) return;
+      listed[u] = true;
+      dashCount++;
+      dashes.push(u);
+      read();
+    }
     /**
      * Reads the playlists in the order the page asked for them, one at a time: the main one mostly comes first, and
-     * then what it names needs no request. A playlist with no other beside it has nothing to be told apart from.
+     * then what it names needs no request. A playlist with no other beside it has nothing to be told apart from. Eight
+     * are read, and two more for each that turned out to be a main one: a feed needs one or two for every video.
      */
     function read(){
-      if (!inspect || reading || total < 2 || typeof AbortController !== 'function' || typeof fetch !== 'function' || typeof TextDecoder !== 'function') return;
-      while (lists.length && nameReads < 8 && probes < $MAX_PROBES) {
+      if (!inspect || reading || typeof AbortController !== 'function' || typeof fetch !== 'function' || typeof TextDecoder !== 'function') return;
+      // Without a file it could name, a DASH list has nothing to tell.
+      if (single && dashes.length && probes < $MAX_PROBES) {
+        var dash = dashes.shift();
+        seen[dash] = 1;
+        probes++;
+        reading = true;
+        queue.push({ url: dash, body: true, list: true });
+        pump();
+        return;
+      }
+      while (total > 1 && lists.length && nameReads < Math.min($MAX_NAME_READS, 8 + 2 * mains) && probes < $MAX_PROBES) {
         var u = lists.shift();
         if (named[plain(u)]) continue;
         seen[u] = 1;
@@ -1499,7 +1551,9 @@ object StreamSniff {
     }
     /** Tells the app which playlists the one at [u] names. A live playlist also points at its siblings, which counts for nothing. */
     function names(u, body, generation){
-      if (!playing || generation !== owner || !/^#EXTM3U[ \t]*(?:\r?\n|$)/.test(body.text)) return;
+      if (!playing || generation !== owner) return;
+      if (/^\s*</.test(body.text)) return tell(u, body.whole ? tracksOf(u, body.text) : [], generation);
+      if (!/^#EXTM3U[ \t]*(?:\r?\n|$)/.test(body.text)) return;
       var lines = body.text.split(/\r?\n/), found = [], next = false;
       if (!body.whole) lines.pop();
       function add(raw){
@@ -1520,7 +1574,97 @@ object StreamSniff {
           while (field.lastIndex < line.length && (pair = field.exec(line))) if (pair[1] === 'URI' && pair[2]) add(pair[2]);
         }
       });
-      // The app refuses a message over MAX_MESSAGE_CHARS, and one address alone can take a quarter of that.
+      if (found.length) mains++;
+      tell(u, found, generation);
+    }
+    /**
+     * The files a DASH list plays its tracks from, or none when the download of the list could not stand in for them: a
+     * live or protected list, one of several periods, one with no length, one whose sound can't be joined to its picture.
+     * These are the rules of the engine's own reader (stream/dash.rs): a list it refuses would leave nothing to save.
+     * What isn't read here stays a row, so anything out of the ordinary ends the reading.
+     */
+    function tracksOf(u, text){
+      var found = [], firsts = {}, open = [], periods = 0, length = '', at = 0, films = 0, sounds = 0, joins = 0, odd = false, tag;
+      text = text.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>/g, ' ');
+      // A bare "&" is no XML. A player can forgive it, the engine does not.
+      if (/<!|<(?:[\w.-]+:)?(?:ContentProtection|SegmentTemplate|SegmentList)\b|&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);)/.test(text)) return [];
+      var tags = /\s*<(\/?)([\w.:-]+)((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>([^<]*)/y;
+      function attributes(raw){
+        var out = {}, one = /\s+([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, hit;
+        while ((hit = one.exec(raw))) out[hit[1]] = hit[2] === undefined ? hit[3] : hit[2];
+        return out;
+      }
+      // Each level can name a base, and more than one server for it. The player picks any, the engine the first.
+      function bases(){
+        return open.reduce(function(from, level){
+          var next = [];
+          level.bases.forEach(function(raw){
+            from.forEach(function(base){ try { if (next.length < 16) next.push(new URL(raw, base).href); } catch (e) {} });
+          });
+          return level.bases.length ? next : from;
+        }, [u]);
+      }
+      /** Whether the engine can join this sound to a picture. Mirrors `incompatible_join_audio` in stream/mod.rs. */
+      function joinable(codecs){
+        return /(?:^|,)\s*(?:aac|mp4a|mp4a\.40\.[^,]*)\s*(?:,|$)/i.test(codecs || '') ||
+          !/(?:^|,)\s*(?:opus|ac-3|ec-3|flac|vorbis|mp3|mp4a\.69|mp4a\.6b)\s*(?:[.,]|$)/i.test(codecs || '');
+      }
+      // The innermost open tag is a track that was read to its end. The engine looks for tracks in one place only.
+      function track(){
+        if (open.map(function(level){ return level.name; }).join('/') !== 'MPD/Period/AdaptationSet/Representation') return;
+        var set = open[2].has, has = open[3].has, type = has.mimeType === undefined ? set.mimeType : has.mimeType;
+        var film = set.contentType === 'video' || /^video\//.test(type);
+        if (!film && set.contentType !== 'audio' && !/^audio\//.test(type)) {
+          // Subtitles and pictures are no part of the film, so the download skips them.
+          if (!type && !set.contentType) odd = true;
+          return;
+        }
+        if (film) films++;
+        else {
+          sounds++;
+          if (joinable(has.codecs === undefined ? set.codecs : has.codecs)) joins++;
+        }
+        // The list's own address is what the tracks start from, so one with no base of its own is no file.
+        if (!open.some(function(level){ return level.bases.length; })) odd = true;
+        bases().forEach(function(url, server){
+          url = url.split('#')[0];
+          if (url === u || !/^https?:/.test(url) || url.length > 2048 || !MEDIA.test(url.split('?')[0])) return;
+          if (!server) firsts[url] = true;
+          if (found.length < $MAX_NAMES && found.indexOf(url) < 0) found.push(url);
+        });
+      }
+      while ((tag = tags.exec(text))) {
+        at = tags.lastIndex;
+        var name = tag[2], inside = open.length, has = attributes(tag[3]);
+        if (tag[1]) {
+          if (!inside || open[inside - 1].name !== name) return [];
+          if (name === 'Representation') track();
+          open.pop();
+          continue;
+        }
+        if (!inside && name !== 'MPD') return [];
+        if (name === 'MPD') {
+          if (has.type === 'dynamic') return [];
+          length = has.mediaPresentationDuration || '';
+        }
+        if (name === 'Period') {
+          if (++periods > 1) return [];
+          if (has.duration !== undefined) length = has.duration;
+        }
+        if (name === 'BaseURL' && inside && !tag[4] && tag[5].trim() && open[inside - 1].bases.length < 4) open[inside - 1].bases.push(tag[5].trim().replace(/&(?:amp|#38|#x26);/g, '&'));
+        open.push({ name: name, bases: [], has: has });
+        if (tag[4]) {
+          if (name === 'Representation') track();
+          open.pop();
+        }
+      }
+      if (open.length || text.slice(at).trim() || odd || (films && sounds && !joins)) return [];
+      if (!/^\s*P(?=.*[1-9])(?:\d+(?:\.\d+)?[YMWD])*(?:T(?:\d+(?:\.\d+)?[HMS])*)?\s*$/.test(length)) return [];
+      // A single file is the whole film, so it can stand beside the list, on however many servers it is.
+      return Object.keys(firsts).length > 1 ? found : [];
+    }
+    /** Sends what the list at [u] names. The app refuses a message over MAX_MESSAGE_CHARS, and one address alone can take a quarter of that. */
+    function tell(u, found, generation){
       var part = [], base = stringify.call(J, u).length + 100, size = base;
       found.forEach(function(url){
         named[plain(url)] = true;
@@ -1829,7 +1973,12 @@ object StreamSniff {
           continue;
         }
         if (/\.m3u8$/i.test(u.split(/[?#]/)[0])) track(u);
+        if (/\.mpd$/i.test(u.split(/[?#]/)[0])) trackDash(u);
         if (piece(u, t)) continue;
+        if (!single && MEDIA.test(u.split(/[?#]/)[0])) {
+          single = true;
+          read();
+        }
         if (!HAS_TYPE && !NOT_LIST.test(u.split(/[?#]/)[0])) {
           seen[u] = 1;
           probe(u);
@@ -1929,7 +2078,9 @@ object StreamSniff {
       lists = [];
       listed = {};
       named = {};
-      total = nameReads = 0;
+      total = nameReads = mains = dashCount = 0;
+      dashes = [];
+      single = false;
       reading = false;
       blobSent = false;
       earlyBlob = false;
@@ -2022,9 +2173,10 @@ object StreamSniff {
     window.addEventListener('pageshow', function(event){
       if (!event.isTrusted || !event.persisted || !detached) return;
       detached = false;
-      send({ ready: true });
+      began = clock();
+      arrive();
     }, true);
-    send({ ready: true });
+    arrive();
     function notifyBlob(){
       blobSent = true;
       send({ t: 'b', n: owner });
@@ -2157,6 +2309,16 @@ object StreamSniff {
   } catch (e) {}
 })();
 """
+
+    private val READY = Regex("""\{"ready":true(?:,"began":(\d{1,15})(?:,"at":"([^"\\]{1,2048})")?)?\}""")
+
+    /** A frame's first message. [began]: when its document began, or 0 when it doesn't say. [address]: where it is, if told. */
+    data class Ready(val began: Long, val address: String? = null)
+
+    /** Null for any other message. */
+    fun ready(data: String?): Ready? = data?.let(READY::matchEntire)?.let {
+        Ready(it.groupValues[1].toLongOrNull() ?: 0L, it.groupValues[2].ifEmpty { null })
+    }
 
     /** Validates one message. Null when it is too big, not JSON or holds nothing usable. */
     fun parse(data: String?, documentId: String): SniffMessage? {

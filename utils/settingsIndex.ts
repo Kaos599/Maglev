@@ -3216,6 +3216,13 @@ const ALL_SETTINGS: SettingEntry[] = [
     undefined, { lead: ["sign in","sign out","log out","logout"] },
   ),
   e(
+    "video-sites-playlist-first",
+    "Sign in first for playlists",
+    "video-sites-sign-in",
+    "Sites that use your account",
+    ["sign in first for playlists", "playlist sign in", "playlist account", "public playlists"],
+  ),
+  e(
     "video-sites-sign-in-add",
     "Add a site",
     "video-sites-sign-in",

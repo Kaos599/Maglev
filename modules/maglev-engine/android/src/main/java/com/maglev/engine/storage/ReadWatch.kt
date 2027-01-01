@@ -24,6 +24,10 @@ internal class ReadWatch {
     private var outOfMemory = false
     private var stopped = false
 
+    /** The extractor Media3 picked for the file. */
+    var chosen: Extractor? = null
+        private set
+
     /** What the extractor read from when it asked to go on somewhere else in the file; null once it did. */
     private var left: ExtractorInput? = null
 
@@ -62,7 +66,10 @@ internal class ReadWatch {
 
         override fun sniff(input: ExtractorInput): Boolean = extractor.sniff(input)
         override fun getSniffFailureDetails(): List<SniffFailure> = extractor.sniffFailureDetails
-        override fun init(output: ExtractorOutput) = extractor.init(output)
+        override fun init(output: ExtractorOutput) {
+            chosen = extractor
+            extractor.init(output)
+        }
         override fun seek(position: Long, timeUs: Long) = extractor.seek(position, timeUs)
         override fun release() = extractor.release()
         override fun getUnderlyingImplementation(): Extractor = extractor.underlyingImplementation

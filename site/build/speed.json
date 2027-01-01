@@ -2,49 +2,9 @@
   "slug": "download-speed-benchmarks",
   "published": "2026-12-30",
   "short": "fast",
-  "title": "Maglev download speed and engine benchmarks",
-  "description": "How Maglev splits large files on Android, when extra connections help, and what 23 Linux HTTP tests found against aria2-next, Mister and FluxDown.",
-  "h1": "What makes Maglev downloads fast?",
-  "answer": "Maglev can download several parts of a large file at once when the server supports it. A free connection can help finish a slow part. That helps most when a server limits each connection separately. If your whole connection is already full, extra parts may only add work.",
-  "stepsTitle": "How to compare download speeds on Android",
-  "steps": [
-    ["Match the conditions", "Use the same phone, network, save folder and stable file URL. Record the app versions, file size and connection settings. Try the defaults first, then match the number of parts where possible."],
-    ["Rotate the apps", "Run one app at a time. Change the order between rounds and let the phone cool. Repeat each test at least five times. Time from starting the download until the saved file is ready to open."],
-    ["Check the file", "Compare the file’s SHA-256 checksum with the publisher’s. Report failed or incomplete runs alongside the median time of successful runs. Repeat with a different server before drawing a conclusion."]
-  ],
-  "extra": {
-    "heading": "Engine benchmarks on Linux",
-    "body": [
-      "The table compares experimental Maglev v7 Auto with three other download engines. It covers 23 HTTP workloads, each run five times using local servers and Linux x86-64 programs under translation. These numbers measure test programs, including startup and shutdown. They cannot tell you which Android app will finish first on your phone.",
-      "Each workload has a different file size or server behavior. A win means the engine recorded the lowest median time for that workload. Total adds the 23 median times in seconds. MiB/s is the median transfer rate across workloads. Files counts exact matches."
-    ],
-    "table": {
-      "jump": "See Linux benchmark results",
-      "caption": "HTTP results across 23 workloads on Linux",
-      "columns": ["Engine", "Wins", "Total (s)", "MiB/s", "Files"],
-      "rows": [
-        ["Maglev Auto", "3", "83.84", "4.47", "115/115"],
-        ["aria2-next 3.1.5", "15", "78.70", "4.99", "115/115"],
-        ["Mister 0.6.1", "5", "73.02", "5.41", "115/115"],
-        ["FluxDown 0.6.14", "0", "116.19", "3.94", "115/115"]
-      ]
-    },
-    "after": [
-      "Maglev led three workloads. For example, it finished the large, fast file in 0.559 seconds against 0.612 for Mister. On the small file, aria2-next finished in 0.297 seconds against 0.586 for Maglev. A few hundredths of a second in one test are a poor basis for choosing a phone app.",
-      "Separate checks on those experimental builds found a file that combined data from two different sources and retries that started too soon. The 115 matching files per engine above came from the fixed HTTP workloads. They do not cover those failure cases.",
-      "Read the [results and method](https://github.com/Kaos599/Maglev/blob/cf3e9e766a08917610779229ed93485f205d2dc9/experiments/engines/results/v7-independent/README.md), [times for every workload](https://github.com/Kaos599/Maglev/blob/cf3e9e766a08917610779229ed93485f205d2dc9/experiments/engines/results/v7-independent/benchmark-tables.md#five-clients-translated-linux-x86-64), [individual engine medians](https://github.com/Kaos599/Maglev/blob/cf3e9e766a08917610779229ed93485f205d2dc9/experiments/engines/results/v7-independent/tables/translated-main-medians.md) and [independent review](https://github.com/Kaos599/Maglev/blob/cf3e9e766a08917610779229ed93485f205d2dc9/experiments/engines/results/v7-independent/REPORT.md)."
-    ]
-  },
-  "limitsHeading": "What these tests leave open",
-  "limits": [
-    "The published results do not measure the Android APK, mobile data, battery use or heat.",
-    "No comparable phone measurements are available here for proprietary apps such as 1DM+ or ADM. The [Android app comparison](compare) covers features.",
-    "Some torrent runs were incomplete, so the table excludes torrents."
-  ],
-  "faq": [
-    ["Is Maglev the fastest downloader for Android?", "The available tests cannot establish that. The Linux results vary by workload, and the experiments used a different environment from the Android app."],
-    ["Why does a file use just one part?", "The file may be small, its size may be unknown, or the server may not support safe splitting. Maglev explains the reason on the add screen. See [direct file downloads](file-downloader-android)."],
-    ["Should I increase the number of parts?", "Try the default first. If one connection leaves bandwidth unused, try a second run with more parts. Reduce the count if the server slows down or refuses requests."],
-    ["Will more parts speed up a torrent?", "Parts apply to direct file downloads. Torrent speed also depends on which peers have the pieces you need and how quickly they can send them. See [torrent downloads on Android](torrent-downloader-android)."]
-  ]
+  "title": "Maglev Android download speed tests vs 1DM, ADM and MDM",
+  "description": "At default settings, Maglev was 23% faster than 1DM and 7% faster than ADM in a 32 MiB Android emulator test. Compare speed, transfer time and memory use.",
+  "h1": "What makes Maglev so blazingly fast?",
+  "answer": "Maglev downloads several parts of a file at once. That can speed up transfers when a server limits each connection.",
+  "updated": "2027-01-01"
 }

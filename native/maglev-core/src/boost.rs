@@ -746,12 +746,18 @@ fn write_counts(dir: &Path, key: &str, used: u64, others: &BTreeMap<String, u64>
     })
 }
 
+/// Another task can be flushing the next lease. Yield the Tokio worker during
+/// contention without paying for a blocking handoff on every relay read.
+fn counter_guard() -> parking_lot::MutexGuard<'static, Count> {
+    COUNT.try_lock().unwrap_or_else(|| crate::persistence::on_disk(|| COUNT.lock()))
+}
+
 /// Reads the count from the engine's state folder. Called on every engine start; a second call with the same folder
 /// keeps what is in memory.
 pub fn init(dir: &Path) {
     #[cfg(test)]
     let Some(_state) = test_state() else { return };
-    let mut c = COUNT.lock();
+    let mut c = counter_guard();
     if c.dir.as_deref() == Some(dir) {
         return;
     }
@@ -785,7 +791,7 @@ const NO_LIMIT: u64 = u64::MAX;
 
 /// The limit in bytes and how it is counted. 0 means no limit. Lowering it below what was used pauses Boost at once.
 pub fn set_limit(limit: u64, period: Period, month_start: u32) {
-    let mut c = COUNT.lock();
+    let mut c = counter_guard();
     // The clock first, under the old settings: a day that passed since the last look starts at its own count. Only
     // then does a change of settings move the period, and that move carries the count.
     if c.dir.is_some() {
@@ -805,7 +811,7 @@ pub fn set_limit(limit: u64, period: Period, month_start: u32) {
 
 /// Sets the count for this period to 0 (a plan renewed on another day).
 pub fn reset_count() {
-    let mut c = COUNT.lock();
+    let mut c = counter_guard();
     if c.dir.is_some() {
         // Move to today's period first, so it is today's count that goes to 0 and the one it replaces is kept.
         c.roll();
@@ -820,7 +826,7 @@ pub fn reset_count() {
 }
 
 pub fn cap_hit() -> bool {
-    let mut c = COUNT.lock();
+    let mut c = counter_guard();
     if c.dir.is_some() {
         c.roll();
     }
@@ -834,7 +840,7 @@ fn with_overhead(n: u64) -> u64 {
 /// Takes up to `want` payload bytes from the lease, writing a new lease down first when none is left. Returns how
 /// many may be moved (`bytes`); 0 means the limit is reached. Unused bytes go back with `give_back`.
 fn take(want: u64) -> Grant {
-    let mut c = COUNT.lock();
+    let mut c = counter_guard();
     let none = Grant { bytes: 0, epoch: c.epoch };
     if c.dir.is_none() {
         return none;
@@ -864,7 +870,7 @@ fn give_back(grant: Grant, moved: u64) {
         return;
     }
     let back = with_overhead(granted) - with_overhead(moved);
-    let mut c = COUNT.lock();
+    let mut c = counter_guard();
     // The count started again since this grant: its bytes were never in this count, so nothing comes back.
     if c.epoch != grant.epoch {
         return;
@@ -927,7 +933,7 @@ pub fn status_json() -> serde_json::Value {
         (r.handle != 0, r.bind_failed, r.live.len())
     };
     let (cap, used, limit, period) = {
-        let mut c = COUNT.lock();
+        let mut c = counter_guard();
         if c.dir.is_some() {
             c.roll();
         }
@@ -1224,6 +1230,21 @@ pub(crate) fn test_state() -> Option<parking_lot::MutexGuard<'static, Option<std
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn waiting_for_another_relays_flush_leaves_the_worker_free() {
+        let _serial = test_lock();
+        let counter = COUNT.lock();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waiting = tokio::spawn(async move {
+            tokio::spawn(async move { let _ = tx.send(()); });
+            drop(counter_guard());
+        });
+        let progressed = rx.recv_timeout(Duration::from_secs(5));
+        drop(counter);
+        waiting.await.unwrap();
+        assert!(progressed.is_ok(), "a blocked lease must not stall unrelated I/O");
+    }
 
     fn fresh(dir: &Path, limit: u64) {
         set_network(0);

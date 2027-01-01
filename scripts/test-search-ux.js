@@ -132,6 +132,14 @@ function check(name, cond, extra) {
   const sourceSettings = strip(read('app/settings/search-providers.tsx'));
   check('settings: clearing the passes drops "passed, but it didn\'t answer"', /clearSiteChecks\(\);\s*setPassedHere\(new Set\(\)\)/.test(sourceSettings));
   check('settings: a source that asks for a check again is told to tap, not that it passed', /r\.state === 'challenge'\)\s*setPassedHere/.test(sourceSettings));
+  check('only the destructive confirmation clears passes', /destructive\s+title="Clear robot-check passes"[^]*?haptic\('warn'\);\s*setConfirmClear\(true\)/.test(sourceSettings) &&
+    /<Dialog\s+visible=\{confirmClear\}[^]*?variant="dangerFilled"[^]*?clearSiteChecks\(\)/.test(sourceSettings) &&
+    sourceSettings.match(/clearSiteChecks\(\)/g)?.length === 1);
+  for (const sheet of ['components/search/SortFilterSheet.tsx', 'components/browser/FoundFilterSheet.tsx']) {
+    const filter = read(sheet);
+    check(sheet + ' edits custom size within one visible sheet', filter.match(/<Sheet\b/g)?.length === 1 &&
+      /<CustomSizeForm/.test(filter) && !/showsVerticalScrollIndicator=\{false\}/.test(filter) && !/<CustomSizeSheet/.test(filter));
+  }
   const ib = read('components/ui/IconButton.tsx');
   check('IconButton: dot prop, badge kept', /dot\?: boolean/.test(ib) && /badge\?: number/.test(ib));
 

@@ -312,7 +312,7 @@ export function FoundDownloadSheet({
         ...partsSegments(),
         ...(t.isPrivate ? {} : pageUrlOption(t.pageUrl)),
         ...statsOption(browserTag(t.isPrivate || getBrowserPrefs().privateBrowsing)),
-        name: cleanName, duplicateAction: 'check', duplicatePlan: duplicate.plan, duplicateMime: contentType, ...decision,
+        name: cleanName, duplicateAction: 'check', duplicatePlan: duplicate.plan, duplicateMime: contentType, seenSize: probe?.size, ...decision,
         ...saveOptions(save.target),
         ...(queued ? { paused: true, queued: true } : {}),
       });

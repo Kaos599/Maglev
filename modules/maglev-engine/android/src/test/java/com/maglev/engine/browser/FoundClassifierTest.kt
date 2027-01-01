@@ -460,6 +460,132 @@ class FoundClassifierTest {
         }
     }
 
+    private fun early(name: String, at: Long, page: String? = null, accept: String = "*/*") =
+        EarlyRequests.Hit("https://cdn.test/$name.mp4", mapOf("accept" to accept), "GET", at, at, page)
+
+    private fun names(hits: List<EarlyRequests.Hit>) = hits.map { it.url.substringAfterLast('/').removeSuffix(".mp4") }
+
+    @Test fun requestsBeforeThePageStartGoToTheDocumentThatMadeThem() {
+        val url = "https://site.test/watch/2"
+        for (ahead in listOf(false, true)) {
+            val requests = EarlyRequests()
+            requests.asked(url, 100)
+            // The old page goes on until the new document is there, and both are of one site.
+            assertNull(requests.hold(early("old", 110, "first")))
+            assertNull(requests.hold(early("new", 120, "first")))
+            assertNull(requests.hold(early("failedPage", 121)))
+            assertNull(requests.hold(early("poster", 122, accept = "image/avif,image/webp")))
+            if (ahead) assertTrue(requests.began(120, 130, "first").isEmpty())
+            else assertTrue(requests.started("$url#chapter", "second").isEmpty())
+            assertEquals(ahead, requests.isAhead)
+            val own = if (ahead) requests.started("$url#chapter", "second") else requests.began(120, 130, "second")
+            assertEquals(listOf("new", "failedPage"), names(own))
+            assertFalse(requests.pending)
+            assertFalse(requests.isAhead)
+            // Filtering can outlast both.
+            assertNotNull(requests.hold(early("late", 125)))
+            assertNull(requests.hold(early("lateOld", 119)))
+            assertTrue("only the first word counts", requests.began(1, 130, "second").isEmpty())
+        }
+    }
+
+    @Test fun aDownloadOrAFailedLoadLeavesNoRequestsForTheNextPage() {
+        val requests = EarlyRequests()
+        requests.asked("https://site.test/file.zip", 100)
+        requests.hold(early("player", 110, "first"))
+        requests.asked("https://site.test/next", 200)
+        assertTrue(requests.started("https://site.test/next", "second").isEmpty())
+        assertTrue("the first page's word is no news", requests.began(90, 210, "second").isEmpty())
+        assertTrue("nor one from the future", requests.began(999, 210, "second").isEmpty())
+        requests.hold(early("video", 206))
+        assertEquals(listOf("video"), names(requests.began(205, 210, "second")))
+
+        requests.asked("https://site.test/broken", 300)
+        requests.hold(early("video", 310))
+        requests.clear()
+        assertFalse(requests.pending)
+        assertTrue(requests.started("https://site.test/broken", "third").isEmpty())
+        assertTrue(requests.began(305, 320, "third").isEmpty())
+    }
+
+    @Test fun aPageAlreadyListedOrLeftGetsNoEarlyRequests() {
+        val requests = EarlyRequests(cap = 2)
+        requests.asked("https://site.test/a", 100)
+        requests.started("https://site.test/a", "a")
+        // The page starts a download before its script has spoken. Its own requests are listed already.
+        requests.asked("https://site.test/file.zip", 120)
+        requests.hold(early("listed", 125, "a"))
+        requests.hold(early("lost", 104))
+        assertEquals(listOf("lost"), names(requests.began(103, 130, "a")))
+
+        // A start at an address nobody asked for takes nothing, and leaves nothing waiting.
+        requests.asked("https://site.test/b", 200)
+        requests.hold(early("b", 221, "a"))
+        requests.began(220, 230, "a")
+        assertTrue(requests.started("https://site.test/c", "c").isEmpty())
+        assertFalse(requests.pending)
+        assertFalse(requests.isAhead)
+        assertTrue(requests.began(225, 231, "c").isEmpty())
+        assertFalse(requests.isAhead)
+
+        requests.asked("https://site.test/d", 300)
+        for (i in 1L..3L) requests.hold(early("d$i", 310 + i))
+        requests.started("https://site.test/d", "d")
+        assertEquals("the newest stay", listOf("d2", "d3"), names(requests.began(310, 320, "d")))
+        requests.moved()
+        assertNull("an address change inside the page ends it", requests.hold(early("before", 315)))
+    }
+
+    @Test fun aPageGivenUpForAnotherNeverSpeaksForIt() {
+        val b = "https://site.test/b"
+        val c = "https://site.test/c"
+        for (wordFirst in listOf(true, false)) {
+            val requests = EarlyRequests()
+            requests.asked("https://site.test/a", 10)
+            requests.began(12, 13, "-")
+            requests.started("https://site.test/a", "a")
+            // B is arriving already when the person opens C, so its document still comes, after C was asked for.
+            requests.asked(b, 100)
+            requests.asked(c, 140)
+            requests.asked(c, 141)
+            if (wordFirst) assertTrue(requests.began(150, 151, "a", "$b#top").isEmpty())
+            assertFalse(requests.isAhead)
+            requests.hold(early("filmOfB", 160, "a"))
+            assertTrue(requests.started(c, "c").isEmpty())
+            if (!wordFirst) assertTrue(requests.began(150, 290, "c", b).isEmpty())
+            requests.hold(early("filmOfC", 310))
+            assertEquals(listOf("filmOfC"), names(requests.began(300, 320, "c", c)))
+
+            // Opened again it is the page that is wanted, and a redirect may end anywhere.
+            requests.asked(c, 400)
+            requests.asked(b, 410)
+            requests.asked(c, 420)
+            requests.began(430, 431, "c", "https://site.test/elsewhere")
+            assertTrue(requests.isAhead)
+            requests.began(440, 441, "c", c)
+            requests.hold(early("again", 445, "c"))
+            assertEquals(listOf("again"), names(requests.started(c, "c2")))
+        }
+    }
+
+    @Test fun nothingWaitsForThePageOfAStoppedLoad() {
+        val requests = EarlyRequests()
+        requests.asked("https://site.test/a", 100)
+        requests.began(120, 121, "-", "https://site.test/a")
+        assertTrue(requests.isAhead)
+        requests.asked(null, 130)
+        assertFalse(requests.isAhead)
+        assertFalse(requests.pending)
+    }
+
+    @Test fun aFrameSaysOnceWhenItsDocumentBegan() {
+        assertEquals(StreamSniff.Ready(0), StreamSniff.ready("""{"ready":true}"""))
+        assertEquals(StreamSniff.Ready(1798826427218L), StreamSniff.ready("""{"ready":true,"began":1798826427218}"""))
+        assertEquals(StreamSniff.Ready(5, "https://site.test/a?b=[1]"), StreamSniff.ready("""{"ready":true,"began":5,"at":"https://site.test/a?b=[1]"}"""))
+        for (other in listOf("""{"ready":true,"at":"https://site.test/"}""", """{"ready":true,"began":5,"at":"a\"b"}""", null, "", """{"gone":true}""", """{"ready":true,"began":-1}""", """{"ready":true,"began":1.5}""",
+            """{"ready":true,"began":12345678901234567890}""", """{"ready":true,"began":1}x""")) assertNull(other, StreamSniff.ready(other))
+    }
+
     @Test fun rewrittenMainAddressSurvivesEitherCallbackOrder() {
         for ((scheme, port) in listOf("https" to 443, "http" to 80)) {
             val typed = "$scheme://CDN.example:$port/a.m3u8?channel=1"
@@ -774,6 +900,46 @@ class FoundClassifierTest {
         assertTrue(t.names(main.url, listOf(first)))
         assertTrue("the next request remains distinct", t.add(playlist("low.m3u8?_HLS_msn=274", 9)))
         assertEquals(listOf(main.id, null), t.drain().map { x -> x.partOf })
+    }
+
+    @Test fun aTrackFileFoldsIntoTheDashListThatNamesIt() {
+        val at = "https://cdn.test/film/"
+        fun file(name: String, source: String = "network") =
+            FoundClassifier.item(at + name, net(at + name)!!, source, "https://e.com/", "P")!!
+        val list = file("dash.mpd")
+        val track = file("v576.mp4")
+        val other = file("trailer.mp4")
+        fun tracker(vararg rows: FoundItem) = FoundTracker().apply { rows.forEach { add(it) } }
+
+        val t = tracker(track, list, other)
+        assertEquals(3, t.drain().size)
+        assertTrue(t.names(list.url, listOf(track.url, at + "a128.mp4")))
+        assertTrue("the rest of the folder stays", t.drain().none { it.id == track.id || it.id == other.id })
+        assertEquals(listOf(track.id), t.drainRemoved())
+        t.add(file("a128.mp4"))
+        assertTrue("one asked for later is never shown", t.drain().isEmpty())
+
+        val named = tracker(list, track, file("v576.mp4", "page"))
+        named.names(list.url, listOf(track.url))
+        assertEquals("the page offers it itself", setOf(list.id, track.id), named.drain().map { it.id }.toSet())
+
+        val frame = Any()
+        val gone = FoundTracker()
+        gone.add(file("dash.mpd", "page"), frame, 1)
+        gone.add(track)
+        gone.names(list.url, listOf(track.url))
+        assertEquals(listOf(list.id), gone.drain().map { it.id })
+        assertTrue(gone.reconcile(frame, emptySet()))
+        assertEquals("without its list it is all there is", listOf(track.id), gone.drain().map { it.id })
+
+        val crowded = tracker(list, track)
+        crowded.names(list.url, listOf(track.url))
+        assertEquals(listOf(list.id), crowded.drain().map { it.id })
+        assertEquals("a list that makes room for others takes no file along", setOf(list.id), crowded.drop(setOf(list.id)))
+        assertEquals(listOf(track.id), crowded.drain().map { it.id })
+        assertTrue(crowded.restore(list.id))
+        assertEquals("the list comes back and stands for it again", listOf(list.id), crowded.drain().map { it.id })
+        assertTrue(track.id in crowded.drainRemoved())
     }
 
     @Test fun namesReadFromAPlaylistAreChecked() {
@@ -1114,6 +1280,23 @@ class FoundClassifierTest {
         assertFalse(t.takeBack(listOf(film("s1").id)))
     }
 
+    @Test fun theRowAWikiPageMadeByItselfGoesUnlessThePageNamesIt() {
+        val page = "https://wiki.test/wiki/File:A_film.webm"
+        fun report(fields: String) = PageScan.parse("""{"n":"A","documentUrl":"$page","items":[]$fields}""", "A", page)!!
+        assertTrue(report(""","wikiPage":true""").wikiPage)
+        assertFalse(report("").wikiPage)
+        fun row(source: String) = FoundClassifier.item(page, net(page)!!, source, page, "")!!
+        assertEquals(row("network").id, FoundClassifier.rowId("$page#file"))
+        val t = FoundTracker()
+        t.add(row("network"))
+        t.drain()
+        assertTrue(t.takeBack(listOf(row("network").id)))
+        assertEquals(listOf(row("network").id), t.drainRemoved())
+        t.add(row("network"))
+        t.add(row("page"))
+        assertFalse(t.takeBack(listOf(row("network").id)))
+    }
+
     @Test fun aRequestForEverythingIsRemembered() {
         val h = RecentRequestHeaders()
         h.put("https://cdn.test/9v", null, "UA", hasRange = true, whole = FoundClassifier.asksForAll("bytes=0-"))
@@ -1345,11 +1528,16 @@ class FoundClassifierTest {
     @Test fun admissionKeysDoNotKeepPlaybackTokens() {
         val gate = StreamSniffGate()
         assertTrue(gate.admit("https://cdn.test/manifest?channel=one&token=private-token"))
-        for (name in listOf("keys", "groups", "hosts")) {
-            val field = gate.javaClass.getDeclaredField(name).apply { isAccessible = true }
-            val text = field.get(gate).toString()
-            assertFalse(text.contains("private-token"))
-            assertFalse(text.contains("channel=one"))
+        val places = gate.javaClass.getDeclaredField("places").apply { isAccessible = true }.get(gate) as Map<*, *>
+        assertEquals(1, places.size)
+        for ((id, place) in places) {
+            val kept = place!!.javaClass.declaredFields.filter { it.type == String::class.java }
+                .map { it.isAccessible = true; it.get(place)?.toString() }
+            assertTrue("a place keeps an id, a host and a group", kept.size >= 3)
+            for (text in kept + id.toString()) {
+                assertFalse(text.orEmpty().contains("private-token"))
+                assertFalse(text.orEmpty().contains("channel=one"))
+            }
         }
     }
 

@@ -2203,6 +2203,10 @@ pub(crate) struct ResolveMagnetResult {
     pub seen_peers: Vec<SocketAddr>,
 }
 
+/// MAGLEV PATCH (hunk 39): the `left` sent to trackers before the size is known. 0 means "I am a seeder", and a tracker
+/// need not send a seeder any seeders, the very peers a magnet needs. libtorrent sends the same 16 KiB.
+const UNKNOWN_LEFT: u64 = 16 * 1024;
+
 // Ad adapter for converting stats into the format that tracker_comms accepts.
 struct PeerRxTorrentInfo {
     info_hash: Id20,
@@ -2222,8 +2226,12 @@ impl tracker_comms::TorrentStatsProvider for PeerRxTorrentInfo {
         let mt = match mt {
             Some(mt) => mt,
             None => {
-                trace!(info_hash=?self.info_hash, "can't find torrent in the session, using default stats");
-                return Default::default();
+                // MAGLEV PATCH (hunk 39): the torrent is not in the session while a magnet's metadata is looked up.
+                trace!(info_hash=?self.info_hash, "can't find torrent in the session, size not known yet");
+                return tracker_comms::TrackerCommsStats {
+                    total_bytes: UNKNOWN_LEFT,
+                    ..Default::default()
+                };
             }
         };
         let stats = mt.stats();
@@ -2232,7 +2240,12 @@ impl tracker_comms::TorrentStatsProvider for PeerRxTorrentInfo {
         use tracker_comms::TrackerCommsStatsState as S;
 
         tracker_comms::TrackerCommsStats {
-            downloaded_bytes: stats.progress_bytes,
+            // MAGLEV PATCH (hunk 39): while the files are checked, `progress_bytes` counts the bytes looked at, not
+            // the bytes we have. Near the end of the check that read as "nothing left", a seeder.
+            downloaded_bytes: match stats.state {
+                TS::Initializing { .. } => 0,
+                _ => stats.progress_bytes,
+            },
             total_bytes: stats.total_bytes,
             uploaded_bytes: stats.uploaded_bytes,
             torrent_state: match stats.state {

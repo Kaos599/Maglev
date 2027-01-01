@@ -1,0 +1,9 @@
+# The code this model stands for (from README.md, "Actions and the code they stand for").
+# A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+native/maglev-core/vendor/librqbit/src/bitv.rs
+native/maglev-core/vendor/librqbit/src/chunk_tracker.rs
+native/maglev-core/vendor/librqbit/src/piece_tracker.rs
+native/maglev-core/vendor/librqbit/src/storage/filesystem/fs.rs
+native/maglev-core/vendor/librqbit/src/storage/filesystem/unsynced.rs
+native/maglev-core/vendor/librqbit/src/torrent_state/initializing.rs
+native/maglev-core/vendor/librqbit/src/torrent_state/live/mod.rs

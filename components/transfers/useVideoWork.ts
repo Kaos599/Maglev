@@ -158,7 +158,7 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, e
   /** Each focus of Transfers gets a new number; [on] is false while another screen is in front. */
   const focus = useRef({ n: 0, on: false });
   /** The queue ids of the last read applied, and the focus it was made in. */
-  const lastRead = useRef<{ n: number; on: boolean; ids: Set<string> } | null>(null);
+  const lastRead = useRef<{ n: number; on: boolean; idle: boolean; ids: Set<string> } | null>(null);
   /** Reads overlap (the poll and a button's own read): only one started after the last applied may apply. */
   const readSeq = useRef(0);
   const appliedSeq = useRef(0);
@@ -193,16 +193,19 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, e
     failingSince.current = null;
     const wasLive = live.current;
     const prev = lastRead.current;
-    const at = { ...focus.current };
+    const at = focus.current;
+    const idle = !res.queues.length && !res.jobs.length;
+    // Still apply the first read after a focus change, a pending undo or a job disappearing.
+    if (idle && prev?.idle && at.n === prev.n && at.on === prev.on && removing.current.size === 0) return;
     const watched = !!prev && prev.on && at.on && prev.n === at.n;
-    lastRead.current = { ...at, ids: new Set(res.queues.map((q) => q.id)) };
+    lastRead.current = { ...at, idle, ids: new Set(res.queues.map((q) => q.id)) };
     const ended = res.queues.filter(endedWithProblems);
     if (!carriedIds) {
       const seenBefore = seenQueues();
       carriedIds = new Set(ended.filter((q) => seenBefore.has(q.id)).map((q) => q.id));
     }
     // The rows this read puts on Transfers are seen; on the next app run they are old news.
-    if (at.on) markSeenQueues(ended.map((q) => q.id), new Set(res.queues.map((q) => q.id)));
+    if (at.on) markSeenQueues(ended.map((q) => q.id), lastRead.current.ids);
     live.current = new Set(res.queues.filter(queueLive).map((q) => q.id));
     busyQueues.current = res.queues.some((q) => q.state === 'running' || q.state === 'undoing');
     for (const q of res.queues) {

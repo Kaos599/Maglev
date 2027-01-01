@@ -668,8 +668,15 @@ object VideoJobs {
         // video already in Transfers is found by its page link and kind instead.
         if (inTransfers(transfer, audio != null)) { alreadyIn(c, id, audio != null, transfer.ordinaryVideo); return false }
         // The picture is fetched before the lock, so a slow thumbnail never holds what the lock protects.
-        val cover = if (!hidden && audio?.wantsCover == true) CoverFetch.fetch(c, info.thumbnail) else null
+        val cover = if (!hidden && audio?.wantsCover == true) CoverFetch.pending(c, info.thumbnail, null, j.optString("answerRoute")) else null
         try {
+            val probe = VideoStreams.probe(audio, option) {
+                synchronized(VideoWork.lock) {
+                    val current = VideoWork.load(c, id) ?: return false
+                    if (current.optString("state") != "adding" || EngineHost.videoAddHeld(c, id)) return false
+                    if (!VideoSites.routeMatches(j.optString("answerRoute"))) return reread()
+                }
+            }
             synchronized(VideoWork.lock) {
                 val fresh = VideoWork.load(c, id) ?: return false
                 if (fresh.optString("state") != "adding") return false
@@ -680,13 +687,14 @@ object VideoJobs {
                 if (inTransfers(transfer, audio != null)) { alreadyIn(c, id, audio != null, transfer.ordinaryVideo); return false }
                 if (!VideoSites.routeMatches(j.optString("answerRoute"))) return reread()
                 val added = if (audio != null) {
-                    AudioAdd.add(info, audio, transfer.page, null, cover, extra = hold, noSite = hidden, account = account)
+                    AudioAdd.add(info, audio, transfer.page, null, cover?.path, extra = hold, noSite = hidden, account = account, probe = probe)
                 } else {
                     val row = option!!
                     val extra = hold + videoReceipt
-                    if (row.stream != null) VideoStreams.add(info, row, transfer.page, null, extra = extra, noSite = hidden, account = account)
+                    if (row.stream != null) VideoStreams.add(info, row, transfer.page, null, extra = extra, noSite = hidden, account = account, probe = probe)
                     else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, transfer.page, null, noSite = hidden, account = account) + extra)
                 }
+                cover?.added(c, added)
                 // A collision proves this item only by its mark, or by the same file link on a download saved before marks.
                 val res = if (added["code"] == DUPLICATE && audio == null && transfer.mixed) {
                     transfer.checkedAdd(added, transfers(), option!!.video.url)
@@ -709,7 +717,7 @@ object VideoJobs {
                 }
             }
         } finally {
-            CoverFetch.delete(c, cover)
+            cover?.close()
         }
         return false
     }
