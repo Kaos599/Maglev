@@ -495,7 +495,6 @@
     <string name="maglev_password_unlock_sign_in_download">Maglev 需要验证身份才能登录并继续此下载。</string>
     <string name="maglev_password_unlock_title">确认是你本人</string>
     <string name="maglev_password_unlock_undo_import">Maglev 需要验证身份才能撤销上次导入。</string>
-    <string name="maglev_save_page_fallback">网页</string>
     <string name="maglev_share_account_youtube_note">%1$s %2$s</string>
     <string name="maglev_share_card_already_in_progress">已在 Maglev 中 · 已完成 %1$d%%</string>
     <string name="maglev_share_card_details_clipboard_label">Maglev 分享详情</string>
@@ -620,8 +619,6 @@
     <string name="maglev_storage_notice_stopped_title">%1$s 已停止：%2$s</string>
     <string name="maglev_storage_notice_torrent_fallback">种子</string>
     <string name="maglev_storage_notice_unknown_error">出了点问题。</string>
-    <string name="maglev_video_fallback_photo_name">照片</string>
-    <string name="maglev_video_fallback_video_name">视频</string>
     <string name="maglev_video_language_ar">阿拉伯语</string>
     <string name="maglev_video_language_bn">孟加拉语</string>
     <string name="maglev_video_language_cs">捷克语</string>

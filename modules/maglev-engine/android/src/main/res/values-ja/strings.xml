@@ -495,7 +495,6 @@
     <string name="maglev_password_unlock_sign_in_download">このダウンロードを続けるためにログインするには、Maglevで本人確認が必要です。</string>
     <string name="maglev_password_unlock_title">本人確認</string>
     <string name="maglev_password_unlock_undo_import">直前のインポートを元に戻すには、Maglevで本人確認が必要です。</string>
-    <string name="maglev_save_page_fallback">ウェブページ</string>
     <string name="maglev_share_account_youtube_note">%1$s %2$s</string>
     <string name="maglev_share_card_already_in_progress">Maglevに追加済み · %1$d%%完了</string>
     <string name="maglev_share_card_details_clipboard_label">Maglevの共有内容の詳細</string>
@@ -620,8 +619,6 @@
     <string name="maglev_storage_notice_stopped_title">%1$sが停止しました：%2$s</string>
     <string name="maglev_storage_notice_torrent_fallback">トレント</string>
     <string name="maglev_storage_notice_unknown_error">問題が起きました。</string>
-    <string name="maglev_video_fallback_photo_name">写真</string>
-    <string name="maglev_video_fallback_video_name">動画</string>
     <string name="maglev_video_language_ar">アラビア語</string>
     <string name="maglev_video_language_bn">ベンガル語</string>
     <string name="maglev_video_language_cs">チェコ語</string>

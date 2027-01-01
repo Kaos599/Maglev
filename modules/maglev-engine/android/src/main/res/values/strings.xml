@@ -542,7 +542,6 @@
     <string name="maglev_password_unlock_sign_in_download">Maglev needs this to sign in to go on with this download.</string>
     <string name="maglev_password_unlock_title">Confirm it\'s you</string>
     <string name="maglev_password_unlock_undo_import">Maglev needs this to undo the last import.</string>
-    <string name="maglev_save_page_fallback">Web page</string>
     <string name="maglev_share_account_youtube_note">%1$s %2$s</string>
     <string name="maglev_share_card_already_in_progress">Already in Maglev · %1$d%% done</string>
     <string name="maglev_share_card_details_clipboard_label">Maglev share details</string>
@@ -680,8 +679,6 @@
     <string name="maglev_storage_notice_stopped_title">%1$s stopped: %2$s</string>
     <string name="maglev_storage_notice_torrent_fallback">Torrent</string>
     <string name="maglev_storage_notice_unknown_error">Something went wrong.</string>
-    <string name="maglev_video_fallback_photo_name">Photo</string>
-    <string name="maglev_video_fallback_video_name">Video</string>
     <string name="maglev_video_language_ar">Arabic</string>
     <string name="maglev_video_language_bn">Bengali</string>
     <string name="maglev_video_language_cs">Czech</string>

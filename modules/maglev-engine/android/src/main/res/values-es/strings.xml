@@ -561,7 +561,6 @@
     <string name="maglev_password_unlock_sign_in_download">Maglev necesita confirmar tu identidad para iniciar sesión y continuar esta descarga.</string>
     <string name="maglev_password_unlock_title">Confirma que eres tú</string>
     <string name="maglev_password_unlock_undo_import">Maglev necesita confirmar tu identidad para deshacer la última importación.</string>
-    <string name="maglev_save_page_fallback">Página web</string>
     <string name="maglev_share_account_youtube_note">%1$s %2$s</string>
     <string name="maglev_share_card_already_in_progress">Ya está en Maglev · %1$d%% completado</string>
     <string name="maglev_share_card_details_clipboard_label">Detalles de lo compartido con Maglev</string>
@@ -712,8 +711,6 @@
     <string name="maglev_storage_notice_stopped_title">%1$s se detuvo: %2$s</string>
     <string name="maglev_storage_notice_torrent_fallback">Torrent</string>
     <string name="maglev_storage_notice_unknown_error">Algo salió mal.</string>
-    <string name="maglev_video_fallback_photo_name">Foto</string>
-    <string name="maglev_video_fallback_video_name">Vídeo</string>
     <string name="maglev_video_language_ar">Árabe</string>
     <string name="maglev_video_language_bn">Bengalí</string>
     <string name="maglev_video_language_cs">Checo</string>

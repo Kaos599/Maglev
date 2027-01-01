@@ -495,7 +495,6 @@
     <string name="maglev_password_unlock_sign_in_download">이 다운로드를 계속하려고 로그인하려면 확인이 필요합니다.</string>
     <string name="maglev_password_unlock_title">본인 확인</string>
     <string name="maglev_password_unlock_undo_import">마지막 가져오기를 되돌리려면 확인이 필요합니다.</string>
-    <string name="maglev_save_page_fallback">웹페이지</string>
     <string name="maglev_share_account_youtube_note">%1$s %2$s</string>
     <string name="maglev_share_card_already_in_progress">이미 Maglev에 있음 · %1$d%% 완료</string>
     <string name="maglev_share_card_details_clipboard_label">Maglev 공유 세부정보</string>
@@ -620,8 +619,6 @@
     <string name="maglev_storage_notice_stopped_title">%1$s 중지됨: %2$s</string>
     <string name="maglev_storage_notice_torrent_fallback">토렌트</string>
     <string name="maglev_storage_notice_unknown_error">문제가 발생했습니다.</string>
-    <string name="maglev_video_fallback_photo_name">사진</string>
-    <string name="maglev_video_fallback_video_name">동영상</string>
     <string name="maglev_video_language_ar">아랍어</string>
     <string name="maglev_video_language_bn">벵골어</string>
     <string name="maglev_video_language_cs">체코어</string>
