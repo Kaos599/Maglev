@@ -15,13 +15,15 @@ CONSTANTS
 
 VARIABLES
   runs,       \* the stream: for each run its clock and which samples it has; never changes
+  apart,      \* whether picture and sound came in files of their own; never changes
+  kept,       \* whether a long pause was kept that may have been a jump of one track
   picture,    \* where the join is in the pictures
   sound,      \* where it is in the sound
   shift,      \* what is added to the clock of each track now
   moved,      \* for each run: every shift that one of its samples was written with
   state       \* "reading", "done" or "refused"
 
-vars == <<runs, picture, sound, shift, moved, state>>
+vars == <<runs, apart, kept, picture, sound, shift, moved, state>>
 
 None == -1
 Near == 1     \* the two tracks of a run end this close to each other
@@ -95,6 +97,8 @@ Init ==
         /\ sound = Track(s, start)
         /\ shift = [pic |-> 0 - start, snd |-> 0 - start]
   /\ moved = [i \in 1..Len(runs) |-> {}]
+  /\ apart \in BOOLEAN
+  /\ kept = FALSE
   /\ state = "reading"
 
 P == NextTime(runs, picture)
@@ -114,24 +118,35 @@ Usual == IF Heads = {} THEN "done"
          ELSE IF S = None \/ P <= S THEN "pic" ELSE "snd"
 
 \* Both tracks jumped back or ahead: they have to come out near each other.
-JumpBoth == IF P # None /\ S # None /\ Apart(P, S) > Related THEN "refused" ELSE "jump"
+JumpBoth == IF kept \/ (P # None /\ S # None /\ Apart(P, S) > Related) THEN "refused" ELSE "jump"
+
+\* A long pause that only one track has left may be a jump or a real pause. A stream in one file can stay as it came, so it is
+\* refused. Files of their own are no use without the join, so there the pause stays as long as it is.
+Unclear == IF apart /\ (None \notin {P, S} \/ (IF Usual = "pic" THEN picture.count ELSE sound.count) > 0)
+           THEN Usual ELSE "refused"
 
 \* The design that ships. A jump counts only when both tracks make it; the one that comes to it first waits.
 Together ==
   IF Heads = {} THEN "done"
   ELSE IF Back(picture, P) /\ Back(sound, S) THEN JumpBoth
   ELSE IF Back(picture, P) THEN
-    (IF S = None THEN (IF sound.last > picture.last + Near THEN "refused" ELSE "jump")
+    (IF S = None THEN (IF sound.last > picture.last + Near THEN "refused" ELSE JumpBoth)
      ELSE IF S > End + Near THEN JumpBoth ELSE "snd")
   ELSE IF Back(sound, S) THEN
     (IF P = None THEN "refused"
      ELSE IF P > End + Near THEN JumpBoth ELSE "pic")
   ELSE IF Min(Heads) <= End + Near \/ Sparse THEN Usual
   ELSE IF Min(Heads) > End + Gap THEN
-    (IF P = None \/ picture.count < Enough \/ (S = None /\ sound.last > picture.last + Near) THEN "refused" ELSE "jump")
+    (IF P = None \/ picture.count < Enough \/ (S = None /\ sound.last > picture.last + Near) THEN Unclear
+     ELSE IF kept THEN "refused" ELSE "jump")
   ELSE IF /\ P # None /\ S # None /\ picture.count >= Enough
           /\ Apart(P, S) <= Near /\ Apart(picture.last, sound.last) <= Near
-       THEN "jump" ELSE Usual
+       THEN JumpBoth ELSE Usual
+
+\* True when a long pause is written although it may be a jump.
+Keeps ==
+  /\ DESIGN = "together" /\ Heads # {} /\ ~Back(picture, P) /\ ~Back(sound, S)
+  /\ Min(Heads) > End + Gap /\ ~Sparse
 
 \* True when the next sample of a track, seen alone, is no step a track makes.
 PictureBreaks == Back(picture, P) \/ (picture.count > 0 /\ P > EndOf(picture) + Gap /\ ~Sparse)
@@ -167,13 +182,15 @@ WritePicture ==
   /\ state = "reading" /\ Choice = "pic"
   /\ Write("pic", picture, P)
   /\ picture' = After("pic", picture, P)
-  /\ UNCHANGED <<runs, sound, state>>
+  /\ kept' = (kept \/ Keeps)
+  /\ UNCHANGED <<runs, apart, sound, state>>
 
 WriteSound ==
   /\ state = "reading" /\ Choice = "snd"
   /\ Write("snd", sound, S)
   /\ sound' = After("snd", sound, S)
-  /\ UNCHANGED <<runs, picture, state>>
+  /\ kept' = (kept \/ Keeps)
+  /\ UNCHANGED <<runs, apart, picture, state>>
 
 \* A new run begins at the earlier of the two next samples, where the run before it ended. Both tracks get one shift.
 Jump ==
@@ -183,17 +200,17 @@ Jump ==
      IN /\ shift' = [pic |-> add, snd |-> add]
         /\ picture' = Track(picture, start)
         /\ sound' = Track(sound, start)
-  /\ UNCHANGED <<runs, moved, state>>
+  /\ UNCHANGED <<runs, apart, kept, moved, state>>
 
 Refuse ==
   /\ state = "reading" /\ Choice = "refused"
   /\ state' = "refused"
-  /\ UNCHANGED <<runs, picture, sound, shift, moved>>
+  /\ UNCHANGED <<runs, apart, kept, picture, sound, shift, moved>>
 
 Finish ==
   /\ state = "reading" /\ Choice = "done"
   /\ state' = "done"
-  /\ UNCHANGED <<runs, picture, sound, shift, moved>>
+  /\ UNCHANGED <<runs, apart, kept, picture, sound, shift, moved>>
 
 \* Nothing happens after the end. Without this step TLC would call the end a deadlock.
 Ended == state # "reading" /\ UNCHANGED vars
@@ -209,6 +226,7 @@ TypeOK ==
   /\ picture.left \subseteq 0..12 /\ sound.left \subseteq 0..12
   /\ shift.pic \in Int /\ shift.snd \in Int
   /\ DOMAIN moved = 1..Len(runs)
+  /\ apart \in BOOLEAN /\ kept \in BOOLEAN
   /\ state \in {"reading", "done", "refused"}
 
 Pairs == 1..(Len(runs) - 1)
@@ -221,10 +239,12 @@ InStep == state = "done" => \A i \in 1..Len(runs) : Cardinality(moved[i]) = 1
 RunsFollow == state = "done" =>
   \A i \in Pairs : First(runs[i + 1]) + Move(i + 1) > Last(runs[i]) + Move(i)
 
-\* In a finished file nothing stands still where the clock jumped: the next run starts right behind.
+\* In a finished file nothing stands still where the clock jumped: the next run starts right behind. Only where a run lacks a
+\* track and nothing but the join can save the stream may a pause be left.
 NoHole == state = "done" =>
   \A i \in Pairs :
-    (First(runs[i + 1]) <= Last(runs[i]) \/ First(runs[i + 1]) > Last(runs[i]) + 1 + Gap)
+    (/\ ~(apart /\ (Lacks(runs[i]) \/ Lacks(runs[i + 1])))
+     /\ (First(runs[i + 1]) <= Last(runs[i]) \/ First(runs[i + 1]) > Last(runs[i]) + 1 + Gap))
       => First(runs[i + 1]) + Move(i + 1) = Last(runs[i]) + Move(i) + 1
 
 \* A stream is refused only when one of its runs has no sound or no picture.
