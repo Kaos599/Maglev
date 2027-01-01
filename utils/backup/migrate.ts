@@ -119,8 +119,10 @@ function normalizeDownload(raw: unknown): BackupDownload | null {
   const url = str(raw.url).trim();
   if (!isPortableDownloadUrl(url)) return null;
   const video = normalizeVideo(raw.video);
+  const ids = Array.isArray(raw.ids) ? raw.ids.filter((id): id is string => typeof id === 'string' && id !== '') : [];
   return {
     publicStats: publicFinish(raw),
+    ...(ids.length ? { ids } : {}),
     url,
     ...(video ? { video } : {}),
     name: scrubSecrets(str(raw.name)),
