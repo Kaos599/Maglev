@@ -38,7 +38,7 @@ export const debridSettingsCopy = {
   notCachedFetch: 'Fetch it there',
   notCachedMaglev: 'Download directly',
   removeDoneTitle: 'Remove from the service after download',
-  removeDoneSubtitle: "Tries to remove transfers Maglev added after saving your files. This doesn't apply to Premiumize. Premiumize keeps cloud files and folders. Turn this off to pick more files later.",
+  removeDoneSubtitle: "Tries to remove transfers Maglev added after saving your files. This doesn't apply to Premiumize or Debrid-Link. Both keep cloud files and torrents. Turn this off to pick more files later.",
   seesNote: 'The service sees each torrent you send it and your IP address. Peers see the service, not you.',
   bannerTitle: (service: string) => `${service} signed you out`,
   bannerBody: 'Sign in again to keep your transfers going.',
@@ -67,7 +67,7 @@ export const debridSheetCopy = {
   pasteKeyButton: 'Paste API key',
   signedOutBody: (service: string) => `${service} signed you out. Sign in again to keep your transfers going.`,
   openBody: (service: string, word: string) => `Open ${service} and enter this ${word}.`,
-  codeWord: { torbox: 'code', alldebrid: 'PIN', realdebrid: 'code', offcloud: 'code', premiumize: 'code' },
+  codeWord: { debridlink: 'code', torbox: 'code', alldebrid: 'PIN', realdebrid: 'code', offcloud: 'code', premiumize: 'code' },
   /** A long name doesn't fit beside Back. */
   openButton: (service: string) => (service.length > 8 ? 'Open site' : `Open ${service}`),
   copyButton: (word: string) => `Copy ${word}`,
@@ -84,6 +84,7 @@ export const debridSheetCopy = {
   waiting: 'Waiting for you to approve it…',
   keyLabel: 'API key',
   keyHelp: {
+    debridlink: 'Create a private API key at debrid-link.com/webapp/apikey.',
     torbox: 'Find it on TorBox under Settings, API key.',
     alldebrid: 'Find it at alldebrid.com/apikeys.',
     realdebrid: 'Find your private API token at real-debrid.com/apitoken.',
