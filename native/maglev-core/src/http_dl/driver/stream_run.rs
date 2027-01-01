@@ -2075,11 +2075,16 @@ mod tests {
         assert!(confirms_stream(&old, None));
     }
 
+    // The shared gap fixture starts at a public URL. These track tests originate on the local server.
+    fn local_track_context(d: &Downloads, url: &str) -> ReqCtx {
+        d.update("dl_a", |r, _| r.url = url.to_owned()).unwrap();
+        d.req_ctx("dl_a").unwrap()
+    }
+
     #[test]
     fn audio_can_start_beside_video_after_a_large_video_segment() {
         const MIB: u64 = 1024 * 1024;
         let (rt, dir, d, file) = super::super::tests::gap_download("paired_segment_weights");
-        let ctx = d.req_ctx("dl_a").unwrap();
         rt.block_on(async {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -2129,6 +2134,7 @@ mod tests {
                     request.await.unwrap();
                 }
             });
+            let ctx = local_track_context(&d, &tracks[0].items[0].url);
             let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: &origin, est: None, tracks: &tracks };
             let mut runs = [file, File::create(dir.join("sound.part")).unwrap()].into_iter()
                 .map(|f| TrackRun { needs_sync: true, file: Arc::new(f), done: 0, bytes: 0, last_len: 0 }).collect::<Vec<_>>();
@@ -2150,7 +2156,6 @@ mod tests {
     #[test]
     fn another_origin_cannot_clear_audio_retry_after() {
         let (rt, dir, d, file) = super::super::tests::gap_download("audio_retry_after");
-        let Ok(ctx) = d.req_ctx("dl_a") else { panic!("no request context") };
         rt.block_on(async {
             let video = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let audio = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2174,6 +2179,7 @@ mod tests {
                     socket.write_all(b"HTTP/1.1 429 Busy\r\nRetry-After: 60\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
                 }
             });
+            let ctx = local_track_context(&d, &tracks[0].items[0].url);
             let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: &tracks[0].items[0].url, est: None, tracks: &tracks };
             let mut runs = [file, File::create(dir.join("sound.part")).unwrap()].into_iter()
                 .map(|f| TrackRun { needs_sync: true, file: Arc::new(f), done: 0, bytes: 0, last_len: 0 }).collect::<Vec<_>>();
@@ -2466,17 +2472,17 @@ mod tests {
 
     #[test]
     fn completed_whole_file_track_is_saved_before_the_next_track() {
-        use super::super::tests::{gap_download, STALE_URL};
+        use super::super::tests::gap_download;
         let (rt, dir, d, first_file) = gap_download("whole_track_checkpoint");
         let second_file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join("second.part")).unwrap();
         let (port, _) = rt.block_on(serve_file(128 * 1024, 5, true));
-        let ctx = d.req_ctx("dl_a").unwrap();
         let item = stream::Segment { url: format!("http://127.0.0.1:{port}/file.mp4"), range: None, key: None, whole_file: true };
         let tracks = [
             TrackPlan { role: stream::TrackRole::Video, items: vec![item.clone()], fmp4: true },
             TrackPlan { role: stream::TrackRole::Audio, items: vec![item], fmp4: true },
         ];
-        let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: STALE_URL, est: None, tracks: &tracks };
+        let ctx = local_track_context(&d, &tracks[0].items[0].url);
+        let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: &tracks[0].items[0].url, est: None, tracks: &tracks };
         let mut runs = vec![
             TrackRun { needs_sync: false, file: Arc::new(first_file), done: 0, bytes: 0, last_len: 0 },
             TrackRun { needs_sync: false, file: Arc::new(second_file), done: 0, bytes: 0, last_len: 0 },
