@@ -1705,7 +1705,7 @@ Debrid parent Cancel supplies a JSON object mapping every displayed live child d
 
 File-only Remove and Stop downloading missing files capture the transfer instance and the exact index and path for every file from the displayed detail. `resolveFiles` takes a fifth selection argument for `stop`. Other answers carry null. Native checks the complete selection under the tick lock and exclusive hash admission, before pausing, modifying files or changing progress. A different instance or path answers `STALE_TRANSFER`. An invalid index, padding entry or empty selection answers `INVALID_SOURCE`. The request does not rebind a path from a newer detail snapshot.
 
-The filesystem backend checks every selected file before changing the piece tracker. A present file must still match its open descriptor and the last expected file version, including size, modification time and change time. A changed or replaced file answers `STALE_TRANSFER`. Native checks each name again before unlinking. It reclaims space through the descriptor only when the filesystem confirms the file has no remaining names.
+The filesystem backend checks every selected file before changing the piece tracker. A present file must still match its open descriptor and the last expected file version, including size and modification time. The change time counts only for a file whose descriptor is closed, and once more when it is opened again: Android's media scanner sets it on a finished file without touching the bytes ([model](../specs/torrent-removal/README.md)). A changed or replaced file answers `STALE_TRANSFER`. Native checks each name again before unlinking. It reclaims space through the descriptor only when the filesystem confirms the file has no remaining names.
 
 ### Private post queues
 

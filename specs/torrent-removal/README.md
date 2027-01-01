@@ -70,4 +70,34 @@ Only Remove does this. A move takes the torrent out of the session and puts it b
 | Start | `session_persistence/json.rs` `JsonSessionPersistenceStore::new` |
 | (not in the model) | `meta.rs` `settle_removed`, `drop_removed` |
 
+## Is it still Maglev's file? (`FileProof.tla`)
+
+Delete files takes only a file that looks as Maglev left it: same device and inode, size and modification time. A file someone edited or put there stays, and Remove answers `STALE_TRANSFER`.
+
+The change time isn't part of that while the file is open. Android's media scanner sets it on each file that has just finished, without touching the bytes, when it notes which kind of file it is. On shared storage the new time can show up only with a later read, such as the first upload of a seeding torrent. The open descriptor already proves that it is the same file, because its inode number can't go to another one.
+
+A torrent that stopped with an error has closed its files. Then the inode number can be used again, so there the change time must match too, as it was when the file closed. That also holds when the file is opened again: one that doesn't match in every part is not known to be Maglev's any more.
+
+| Rule | In plain words |
+| --- | --- |
+| `ForeignStays` | A file someone else changed or put there is never deleted. |
+| `OursGoes` | Maglev's own file is never refused while it has been open all along. |
+
+| Design | What it did | Result |
+| --- | --- | --- |
+| `FileProof-Safe.cfg` | The design above. | Both rules hold. |
+| `FileProof-EveryStamp.cfg` | The change time must always match. | `OursGoes` breaks: the media scanner looked at the file. |
+| `FileProof-NoStamp.cfg` | The change time never counts. | `ForeignStays` breaks: a closed file is replaced by a copy with the same date and inode number. |
+| `FileProof-ReopenBlind.cfg` | A file opened again counts as held all along. | `ForeignStays` breaks: the file was replaced while it was closed, by a copy with the same date and inode number. |
+| `FileProof-InodeOnly.cfg` | Only the inode counts. | `ForeignStays` breaks: another app edited the file. |
+
+| Model action | Engine path |
+| --- | --- |
+| OurWrite | `opened_file.rs` `modify_with_progress` |
+| LetGo | `opened_file.rs` `detach_after_failure` |
+| Reopen | `opened_file.rs` `OpenedFileLocked::hold` |
+| Matches, Remove | `opened_file.rs` `check_selected_locked`, `remove_selected` |
+| SystemStamps | Android's media scanner, asked by `EngineHost.kt` `scanMedia` when a torrent finishes |
+| Edit, Replace | another app |
+
 Run the model with `node scripts/check-models.js specs/torrent-removal`.

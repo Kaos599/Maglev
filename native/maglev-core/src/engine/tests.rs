@@ -5615,6 +5615,38 @@ fn whole_delete_refuses_changed_selected_file_before_revoking_instance() {
     std::fs::remove_dir_all(base).unwrap();
 }
 
+/// Android's media scanner gives every finished file in a shared folder a new change time. The bytes and their date stay.
+#[cfg(unix)]
+#[test]
+fn whole_delete_goes_on_after_the_media_scanner_touched_a_file() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let (engine, base, id, h) = finished_torrent("whole-remove-scanned");
+    let instance = engine.detail(&id).unwrap().snapshot.transfer_instance.unwrap();
+    let path = h.output_folder().join("b.bin");
+    let before = std::fs::metadata(&path).unwrap();
+    let scanned = (0..1000).any(|_| {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let now = std::fs::metadata(&path).unwrap();
+        let moved = (now.ctime(), now.ctime_nsec()) != (before.ctime(), before.ctime_nsec());
+        if !moved {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        moved
+    });
+    assert!(scanned, "the change time did not move");
+    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), before.modified().unwrap());
+
+    let result = engine.delete_instance(&id, true, &instance, false, &SavedElsewhere::new()).unwrap();
+    assert_eq!(result["files_unconfirmed"], false);
+    for name in ["a.bin", "b.bin", "c.bin"] {
+        assert!(!h.output_folder().join(name).exists(), "{name}");
+    }
+    assert!(!engine.meta.lock().contains(&id));
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(base).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn selected_file_unlink_failure_commits_only_the_removed_prefix() {

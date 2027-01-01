@@ -188,7 +188,10 @@ a live one has in-flight pieces and open writers, and closing a handle under the
       bytes the removed files held. Test: `chunk_tracker::tests::test_remove_files_data_clears_inside_and_boundary_pieces`.
     - `src/torrent_state/paused.rs` `TorrentStatePaused::remove_files_data`: check all selected paths against their
       storage descriptors and last known file versions before changing the chunk tracker. Recheck each path immediately
-      before unlinking it. Truncate and keep a descriptor only after the filesystem reports that it has no linked names.
+      before unlinking it. While a descriptor is open, a version is the device, inode, size and modification time. The
+      change time is left out, because Android's media scanner sets it on a finished file without writing to it. It counts
+      once the descriptor is closed, when the inode number can be used again, and when the file is opened again
+      (`OpenedFileLocked::hold`). A refusal logs the kept and the found version. Truncate and keep a descriptor only after the filesystem reports that it has no linked names.
       Stop at the first unlink error. Update selection and tracker only for files already removed, flush the bitfield
       if anything was removed, then report the error.
     - `src/torrent_state/mod.rs:690` `ManagedTorrent::remove_files_data(&HashSet<usize>) -> Result<u64>`: validates indices
