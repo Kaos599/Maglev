@@ -3828,7 +3828,7 @@ mod tests {
         assert!(plans_wide(AUTO_WIDE_MIN_BYTES, false));
         assert!(!plans_wide(AUTO_WIDE_MIN_BYTES - 1, false));
         assert!(!plans_wide(u64::MAX, true));
-        assert!(AUTO_MAX as usize - 1 <= MAX_COMPARED);
+        assert!(plan_split(AUTO_WIDE_MIN_BYTES, AUTO_MAX).len() - 1 <= MAX_COMPARED);
     }
 
     #[test]
