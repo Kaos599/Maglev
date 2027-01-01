@@ -115,6 +115,9 @@ type Handle20 = Arc<ManagedTorrent>;
 
 const OP_TIMEOUT: Duration = Duration::from_secs(20);
 const DELETE_TIMEOUT: Duration = Duration::from_secs(90);
+/// The slowest storage a proof before a removal is given time for, on top of `DELETE_TIMEOUT`. A phone's own storage reads
+/// many times faster, a worn memory card about this fast.
+const PROOF_BYTES_PER_SEC: u64 = 10 * 1024 * 1024;
 /// How long Recheck waits for librqbit to check every piece before it hands the torrent back.
 /// Shorter than `DELETE_TIMEOUT`, so a slow check on a big torrent never turns Recheck into an error.
 const RECHECK_SETTLE: Duration = Duration::from_secs(45);
@@ -576,6 +579,8 @@ pub struct MaglevEngine {
     /// that polls `effective_config` does not decode a tens-of-MB list each time. Leaf lock: never held across I/O.
     blocklist_count_cache: Mutex<Option<BlocklistCountEntry>>,
     tick_lock: tokio::sync::Mutex<()>,
+    /// One proof before a removal reads at a time. A second tap on the same torrent waits here and finds it proved.
+    proof_lock: tokio::sync::Mutex<()>,
     check_wake: Arc<tokio::sync::Notify>,
     scheduler_resume_lock: tokio::sync::Mutex<()>,
     #[cfg(test)]
@@ -1431,6 +1436,7 @@ impl MaglevEngine {
             blocked: Mutex::new(blocked),
             blocklist_count_cache: Mutex::new(None),
             tick_lock: tokio::sync::Mutex::new(()),
+            proof_lock: tokio::sync::Mutex::new(()),
             check_wake: Arc::new(tokio::sync::Notify::new()),
             scheduler_resume_lock: tokio::sync::Mutex::new(()),
             #[cfg(test)]

@@ -3,6 +3,9 @@
 native/maglev-core/src/engine/add.rs
 native/maglev-core/src/engine/control.rs
 native/maglev-core/src/engine/gate.rs
+native/maglev-core/vendor/librqbit/src/file_ops.rs
 native/maglev-core/vendor/librqbit/src/session.rs
 native/maglev-core/vendor/librqbit/src/session_persistence/json.rs
 native/maglev-core/vendor/librqbit/src/storage/filesystem/opened_file.rs
+native/maglev-core/vendor/librqbit/src/torrent_state/mod.rs
+native/maglev-core/vendor/librqbit/src/torrent_state/paused.rs
