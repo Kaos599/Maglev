@@ -79,6 +79,12 @@ const AUTO_BOOST_MAX: usize = 8;
 // Leave room for a tick that arrives just ahead of the 250 ms reporting interval.
 const AUTO_WINDOW: Duration = Duration::from_millis(240);
 
+/// Whether Auto may plan `MAX_PRIMARY` ranges. A redirected link can lead each of them to a new target, and past `MAX_COMPARED`
+/// targets the parts go on one at a time. The usual plan stays below that.
+fn plans_wide(total: u64, redirected: bool) -> bool {
+    total >= AUTO_WIDE_MIN_BYTES && !redirected
+}
+
 /// Auto shares its ceiling with Boost. Manual choices grant mobile slots separately.
 fn primary_limit(layout_len: usize, requested: usize, boost: bool) -> usize {
     let limit = if requested == 0 {
@@ -1410,7 +1416,7 @@ impl Downloads {
         typed_host: &str,
         may_refresh: bool,
     ) -> PartsEnd {
-        let Some((folder, name, total, validator, url, limit, has_direct, origin, piece, requested)) = self.update(id, |r, l| {
+        let Some((folder, name, total, validator, url, limit, has_direct, origin, piece, requested, redirected)) = self.update(id, |r, l| {
             (
                 PathBuf::from(&r.folder),
                 r.name.clone(),
@@ -1422,6 +1428,7 @@ impl Downloads {
                 sidecar_origin(r),
                 chunk_span(&r.url),
                 r.segments,
+                proven_target(r) != target_key(&r.url),
             )
         }) else {
             return PartsEnd::Stop;
@@ -1464,7 +1471,7 @@ impl Downloads {
         let fast_start = automatic && fresh
             && validator.as_deref().is_some_and(strong_etag)
             && boost_client.is_none() && limit == 0 && self.global_down_bps().is_none();
-        let conns = if fast_start && total >= AUTO_WIDE_MIN_BYTES {
+        let conns = if fast_start && plans_wide(total, redirected) {
             segs = plan_split(total, MAX_PRIMARY as u32);
             MAX_PRIMARY
         } else {
@@ -3813,6 +3820,15 @@ mod tests {
             assert!(saved.iter().any(|s| s.pos <= a && b <= s.end), "{range} after {saved:?}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every range of a link that always leads elsewhere can need a comparison of its own, except the first.
+    #[test]
+    fn a_redirected_link_never_plans_more_targets_than_a_run_compares() {
+        assert!(plans_wide(AUTO_WIDE_MIN_BYTES, false));
+        assert!(!plans_wide(AUTO_WIDE_MIN_BYTES - 1, false));
+        assert!(!plans_wide(u64::MAX, true));
+        assert!(AUTO_MAX as usize - 1 <= MAX_COMPARED);
     }
 
     #[test]
