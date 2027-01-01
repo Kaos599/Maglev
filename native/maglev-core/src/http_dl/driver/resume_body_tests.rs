@@ -611,17 +611,26 @@ async fn pause_during_short_eof_checkpoint_keeps_the_written_prefix() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_same_second_revision_never_appends_to_a_date_only_checkpoint() {
     const DATE: &str = "Mon, 01 Jan 2024 00:00:00 GMT";
-    for bounded in [false, true] {
-        let fixture = Fixture::with_validator(bounded, Some(DATE)).await;
-        let (mut socket, request) = fixture.request().await;
-        assert!(!request.contains("range:"), "{request}");
-        socket.write_all(format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 8\r\nETag: W/\"new\"\r\nLast-Modified: {DATE}\r\nConnection: close\r\n\r\nrevision"
-        ).as_bytes()).await.unwrap();
-        fixture.wait_for_stop().await;
-        assert_eq!(fixture.downloads.state_of(ID), Some(State::Finished));
-        assert_eq!(fixture.finished_bytes().as_deref(), Some(&b"revision"[..]));
-    }
+    let fixture = Fixture::with_validator(false, Some(DATE)).await;
+    let (mut socket, request) = fixture.request().await;
+    assert!(!request.contains("range:"), "{request}");
+    socket.write_all(format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 8\r\nETag: W/\"new\"\r\nLast-Modified: {DATE}\r\nConnection: close\r\n\r\nrevision"
+    ).as_bytes()).await.unwrap();
+    fixture.wait_for_stop().await;
+    assert_eq!(fixture.downloads.state_of(ID), Some(State::Finished));
+    assert_eq!(fixture.finished_bytes().as_deref(), Some(&b"revision"[..]));
+
+    // YouTube's files never come in one long request, so there the saved bytes tell the revisions apart.
+    let fixture = Fixture::with_validator(true, Some(DATE)).await;
+    let (mut look, request) = fixture.request().await;
+    assert!(request.contains("range: bytes=0-3\r\n"), "{request}");
+    look.write_all(format!(
+        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-3/8\r\nLast-Modified: {DATE}\r\nContent-Length: 4\r\nConnection: close\r\n\r\nrevi"
+    ).as_bytes()).await.unwrap();
+    fixture.wait_for_stop().await;
+    assert_eq!(fixture.downloads.state_of(ID), Some(State::Error(DlError::FileChanged)));
+    fixture.assert_partial();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -629,8 +638,12 @@ async fn a_date_only_media_link_can_request_one_whole_bounded_body() {
     const DATE: &str = "Mon, 01 Jan 2024 00:00:00 GMT";
     let fixture = Fixture::with_validator(true, Some(DATE)).await;
     let (_socket, resume) = fixture.request().await;
-    assert!(!resume.contains("range:"));
+    assert!(resume.contains("range: bytes=0-3\r\n"), "the saved bytes are compared first: {resume}");
     let client = fixture.downloads.client_for_id(ID).unwrap();
+    let (builder, _, ranged, _, _, chunked) = fixture.downloads.build_get(ID, &client, 4).unwrap();
+    let req = builder.build().unwrap();
+    assert_eq!(req.headers()[RANGE], "bytes=4-7");
+    assert!(ranged && chunked && !req.headers().contains_key(IF_RANGE));
     let (builder, _, append, _, _, chunked) = fixture.downloads.build_get(ID, &client, 0).unwrap();
     let req = builder.build().unwrap();
     assert_eq!(req.headers()[RANGE], "bytes=0-7");
@@ -691,6 +704,21 @@ async fn a_target_that_differs_in_its_signature_needs_no_comparison() {
         let after = fixture.downloads.update(ID, |r, _| r.validator_target).unwrap();
         assert_eq!(after, Some(target_key(&format!("{url}{query}"))), "older: {older}");
     }
+}
+
+/// A tag without quotes is no proof in `If-Range`, so its bytes are compared before the resume and again at the end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unquoted_tag_resumes_by_comparing_the_bytes() {
+    let fixture = Fixture::with_validator(false, Some("bare-tag")).await;
+    for (range, span, body) in [("bytes=0-3", "0-3", "orig"), ("bytes=4-", "4-7", "inal"), ("bytes=0-7", "0-7", "original")] {
+        let (mut socket, request) = fixture.request().await;
+        assert!(request.contains(&format!("\r\nrange: {range}\r\n")) && !request.contains("if-range"), "{request}");
+        socket.write_all(format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {span}/8\r\nETag: bare-tag\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()
+        ).as_bytes()).await.unwrap();
+    }
+    fixture.wait_for_stop().await;
+    assert_eq!(fixture.finished_bytes().as_deref(), Some(BODY));
 }
 
 /// A server with only a date. The saved bytes are compared first, and the rest has to carry the very date and size.

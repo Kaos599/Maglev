@@ -70,16 +70,18 @@ pub(super) fn date_is_strong(h: &Headers) -> bool {
         if sent.duration_since(changed).is_ok_and(|age| age >= Duration::from_secs(60)))
 }
 
-/// Does this 206 carry the size and the very date the record holds? Its start is checked by `judge_response`.
+/// Does this 206 carry the size and the very date (or unquoted tag) the record holds? Its start is checked by
+/// `judge_response`.
 pub(super) fn dated_range_holds(h: &Headers, total: Option<u64>, stored: &str) -> bool {
-    bare_resume_holds(h, total) && h.last_modified.as_deref().map(str::trim) == Some(stored)
+    bare_resume_holds(h, total) && validator_matches(h, stored) == Some(true)
 }
 
 pub(super) fn range_matches(h: &Headers, stored: &str) -> bool {
     strong_etag(stored) && h.etag.as_deref().map(str::trim) == Some(stored)
 }
 
-/// A date joins ranges only under `date_is_strong`, and only after the bytes on disk were compared with the link.
+/// A date or an unquoted tag joins ranges only after the bytes on disk were compared with the link (`dated_resume` in the
+/// driver says when that is enough).
 pub fn pick_validator(etag: Option<&str>, last_modified: Option<&str>) -> Option<String> {
     if let Some(e) = etag.map(str::trim) {
         if !e.is_empty() && !e.starts_with("W/") && !e.starts_with("w/") {
@@ -414,7 +416,7 @@ pub(crate) fn validator_matches(h: &Headers, stored: &str) -> Option<bool> {
 
 /// Text that reads as a date rather than a tag: an HTTP date in any of its forms, or anything with a space and a
 /// clock time (`08:49:37`), which a server's own date format always has and an ETag never does.
-fn looks_like_date(s: &str) -> bool {
+pub(super) fn looks_like_date(s: &str) -> bool {
     is_http_date(s)
         || (s.contains(' ')
             && s.split_whitespace().any(|t| {

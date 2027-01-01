@@ -4500,6 +4500,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// YouTube sends a date and no ETag. Its files still never come in one long request, a broken range is followed by the
+    /// rest, and a date that changed meanwhile keeps what is saved and stops.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_youtube_file_with_only_a_date_comes_in_short_ranges() {
+        for changes in [false, true] {
+            let dir = tmpdir(&format!("dated-pieces-{changes}"));
+            let data = Arc::new(sample(2 * PART_CHUNK as usize + 1000));
+            let last = data.len() as u64 - 1;
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let here = listener.local_addr().unwrap();
+            let asked: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
+            let (body, seen) = (data.clone(), asked.clone());
+            tokio::spawn(async move {
+                let broke = Arc::new(AtomicBool::new(false));
+                while let Ok((mut sock, _)) = listener.accept().await {
+                    let (body, seen, broke) = (body.clone(), seen.clone(), broke.clone());
+                    tokio::spawn(async move {
+                        let mut head = Vec::new();
+                        while !head.ends_with(b"\r\n\r\n") {
+                            head.push(sock.read_u8().await?);
+                        }
+                        let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                        let range = head.lines().find_map(|l| l.strip_prefix("range: bytes=")).unwrap_or("0-");
+                        let (a, b) = range.split_once('-').unwrap();
+                        let (a, b): (u64, u64) = (a.parse().unwrap(), b.parse().unwrap_or(u64::MAX));
+                        seen.lock().push((a, b));
+                        let b = b.min(last);
+                        let date = if changes && broke.load(Ordering::SeqCst) { "Tue, 02 Jan 2024 00:00:00 GMT" } else { "Mon, 01 Jan 2024 00:00:00 GMT" };
+                        let reply = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nLast-Modified: {date}\r\nContent-Range: bytes {a}-{b}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            last + 1, b - a + 1
+                        );
+                        sock.write_all(reply.as_bytes()).await?;
+                        let mut end = b as usize;
+                        if a == PART_CHUNK && !broke.swap(true, Ordering::SeqCst) {
+                            end = a as usize + 1024 * 1024 - 1;
+                        }
+                        sock.write_all(&body[a as usize..=end]).await?;
+                        sock.shutdown().await
+                    });
+                }
+            });
+            let d = manager(&dir);
+            let host = "googlevideo.com";
+            let client = librqbit::maglev_tls::client_builder().no_proxy().resolve(host, here).build().unwrap();
+            d.clients.lock().insert((None, LanScope::for_host(host, false, &[]), true), Client::plain(client), 16);
+            d.add(&format!("http://{host}:{}/videoplayback", here.port()), r#"{"name":"big.bin"}"#).unwrap();
+            let snap = wait_for(&d, if changes { "error" } else { "finished" }).await;
+            let asked = asked.lock().clone();
+            assert!(asked.iter().all(|(a, b)| b - a < PART_CHUNK), "one long request: {asked:?}");
+            let broken_at = PART_CHUNK + 1024 * 1024;
+            assert!(asked.contains(&(0, PART_CHUNK - 1)) && asked.contains(&(broken_at, last)), "{asked:?}");
+            if changes {
+                assert_eq!(snap["error"]["code"].as_str(), Some("FILE_CHANGED"), "{snap}");
+                assert_eq!(snap["downloaded"].as_u64(), Some(broken_at), "{snap}");
+                assert!(std::fs::read(part_path(&dir, "big.bin")).unwrap()[..broken_at as usize] == data[..broken_at as usize]);
+            } else {
+                assert!(std::fs::read(dir.join("big.bin")).unwrap() == *data);
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     /// The link of a video-site read runs out, and some sites then answer 404. The app reads the page again only for a
     /// download that waits for a link, so this one waits, and the fresh link goes on from every part.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

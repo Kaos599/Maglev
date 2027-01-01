@@ -486,7 +486,7 @@ impl Downloads {
             }
             // A record with no validator is continued on trust of equal bytes, so every resume asks the link first.
             let bare = self.update(&id, |r, _| r.resumable && r.validator.is_none() && r.size.is_some()).unwrap_or(false);
-            // So is one with only a date: servers compare a date in `If-Range` loosely, so its bytes are compared instead.
+            // So is one without a strong ETag: servers compare a date in `If-Range` loosely, so its bytes are compared instead.
             let dated = self.update(&id, |r, _| dated_resume(r)).unwrap_or(false);
             if (bare || dated) && held > 0 && !skip_recheck {
                 match self.recheck_bare(&id, &client, &[(0, held)]).await {
@@ -613,7 +613,8 @@ impl Downloads {
                     return;
                 }
             }
-            let dated_range = dated && judged_ranged && held > 0;
+            // A range asked for without a strong ETag: a resume, or any of the short ranges of a YouTube file.
+            let dated_range = judged_ranged && validator.as_deref().is_some_and(|v| !crate::http_dl::rules::strong_etag(v));
             let reply = if bare_changed {
                 Reply::Event(Event::ValidatorChanged)
             } else if sent_whole {
@@ -621,9 +622,11 @@ impl Downloads {
             } else if dated_range && status == 206
                 && validator.as_deref().is_some_and(|v| crate::http_dl::rules::dated_range_holds(&headers, total, v))
             {
-                // The date and the size are the saved ones, and the bytes before this range were just compared.
+                // The date and the size are the saved ones, and the bytes before this range were compared or just came.
                 judge_get(status, &headers, held, total, None, true)
-            } else if dated_range && matches!(status, 206 | 416) && Some(held) != total {
+            } else if dated_range && matches!(status, 206 | 416) && Some(held) != total
+                && !crate::http_dl::rules::is_page(headers.content_type.as_deref())
+            {
                 Reply::Event(Event::ValidatorChanged)
             } else {
                 judge_get(status, &headers, held, total, validator.as_deref(), judged_ranged)
@@ -1207,24 +1210,25 @@ impl Downloads {
             if let Some((u, p)) = bytes_auth(live) {
                 b = b.basic_auth(u, Some(p));
             }
-            // `Downloads::recheck_bare` just compared the bytes on disk, and the answer has to repeat the date and the size.
-            if held > 0 && dated_resume(rec) {
-                let b = b.header(RANGE, format!("bytes={held}-"));
-                return (b, hdrs.picker(url.as_str()), true, rec.size, rec.validator.clone(), false);
-            }
-            // A Last-Modified second can cover two different representations. Keep the old
-            // prefix until a whole response passes restart admission, never append to it.
             if rec.validator.as_deref().is_some_and(|v| !crate::http_dl::rules::strong_etag(v)) {
-                // A fresh media file can still use one bounded request. Judge the
-                // response as a whole file, so a shorter 206 cannot start a chain.
-                if held == 0 {
-                    if let (Some(span), Some(total)) = (chunk_span(rec.url.as_str()), rec.size) {
-                        if (1..=span).contains(&total) {
-                            b = b.header(RANGE, format!("bytes=0-{}", total - 1));
-                        }
+                // No `If-Range`: servers compare a date loosely. `Downloads::recheck_bare` just compared the bytes on
+                // disk, or the range before this one came a moment ago, and the answer has to repeat the date and the size.
+                let (range, ranged, chunked) = match (chunk_span(rec.url.as_str()), rec.size) {
+                    // A file that fits one range is judged as a whole, so a shorter 206 cannot start a chain.
+                    (Some(span), Some(total)) if held == 0 && (1..=span).contains(&total) => (Some(format!("bytes=0-{}", total - 1)), false, false),
+                    // Never one long request, whatever the server sends to tell versions apart.
+                    (Some(span), Some(total)) if held < total => {
+                        (Some(format!("bytes={held}-{}", held.saturating_add(span).min(total) - 1)), true, true)
                     }
+                    _ if held > 0 && dated_resume(rec) => (Some(format!("bytes={held}-")), true, false),
+                    // A Last-Modified second can cover two different representations. Keep the old
+                    // prefix until a whole response passes restart admission, never append to it.
+                    _ => (None, false, false),
+                };
+                if let Some(range) = range {
+                    b = b.header(RANGE, range);
                 }
-                return (b, hdrs.picker(url.as_str()), false, rec.size, rec.validator.clone(), false);
+                return (b, hdrs.picker(url.as_str()), ranged, rec.size, rec.validator.clone(), chunked);
             }
             let mut ranged = false;
             let mut chunked = false;
@@ -1706,8 +1710,12 @@ impl Downloads {
             // `stitched`: the bytes came from more than one answer (a resume, a reconnect, a range after a range, the
             // parts of a split). A file sent whole by one answer from byte 0 is that answer's own file, as it was before
             // bare records could resume, so it needs no look: a link that ran out by the end must not fail it.
+            // Bytes joined on a date that is too new to name one version, or on an unquoted tag, get the same look.
             let bare = self
-                .update(id, |r, _| (stitched && r.resumable && r.validator.is_none() && r.stream.is_none()).then_some(r.size).flatten())
+                .update(id, |r, _| {
+                    let weak = r.validator.is_none() || (dated_resume(r) && !r.date_strong);
+                    (stitched && r.resumable && weak && r.stream.is_none()).then_some(r.size).flatten()
+                })
                 .flatten();
             let Some(total) = bare else { break };
             if let Err(ev) = tokio::task::block_in_place(|| self.sync_bytes(id, || file.sync_all())) {

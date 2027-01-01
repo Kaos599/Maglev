@@ -1415,11 +1415,15 @@ fn can_resume(resumable: bool, validator: Option<&str>, size: Option<u64>) -> bo
     resumable && (validator.is_some() || size.is_some())
 }
 
-/// Can a download whose server sends only a date go on from the middle? The date has to be one that names a single version,
-/// and the bytes on disk are compared with the link before every such request. YouTube's bounded requests stay as they are.
+/// Can a download whose server sends no strong ETag go on from the middle? The bytes on disk are compared with the link before
+/// every such resume, and the answer repeats the date (or the unquoted tag) and the size. A date has to be one that names a
+/// single version, except on YouTube: there a file is always fetched in short ranges, so the other way is one long request.
 fn dated_resume(rec: &DlRecord) -> bool {
-    rec.date_strong && rec.resumable && rec.size.is_some() && chunk_span(&rec.url).is_none()
-        && rec.validator.as_deref().is_some_and(|v| !super::rules::strong_etag(v))
+    use super::rules::{looks_like_date, strong_etag};
+    rec.resumable && rec.size.is_some()
+        && rec.validator.as_deref().is_some_and(|v| {
+            !strong_etag(v) && (rec.date_strong || !looks_like_date(v) || chunk_span(&rec.url).is_some())
+        })
 }
 
 /// A new link that can serve a continuation: the probe says so, or it has no ETag or date but answered the range
