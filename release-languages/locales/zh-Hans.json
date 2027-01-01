@@ -4443,7 +4443,6 @@
       "repeated_other": "{{count}} 行与其他行重复。"
     },
     "export": {
-      "lost_other": "关闭屏幕锁时已清除 {{count}} 个密码，无法导出这些密码。",
       "done_other": "已将 {{count}} 个密码导出到 {{name}}。",
       "unopened_other": " 文件中没有另外 {{count}} 个。手机未能打开它们。"
     }
@@ -6217,8 +6216,7 @@
     "passwords": {
       "clearIncomplete": "密码已移除，但清理尚未完成。请检查已保存的密码并重试。",
       "clearNewerRemain": "密码已清除，但之后新增的密码或例外可能仍在。请先检查。再次清除会移除所有已保存密码和例外。",
-      "previousClearUnconfirmed": "上次清除尚未确认。密码可能已被移除。请先检查。再次清除会移除所有已保存密码和例外。",
-      "removeUnconfirmed": "密码已移除，但尚未确认更改。请重试。"
+      "previousClearUnconfirmed": "上次清除尚未确认。密码可能已被移除。请先检查。再次清除会移除所有已保存密码和例外。"
     },
     "assistant": {
       "openRouterNote": "一个密钥，可用多个模型。登录 OpenRouter，或粘贴密钥。",

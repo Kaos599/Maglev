@@ -117,7 +117,7 @@ const SENSITIVE_FLOWS = {
     ui: ['passwords.entry.deleteTitle', 'passwordMessages.entry.deleteBody', 'passwords.page.unreadable.askTitle', 'passwords.page.unreadable.askBody',
       'passwords.page.unreadable.action', 'passwords.page.lockLine', 'passwords.undoImport.title', 'passwords.undoImport.action',
       'passwordMessages.undoImport.added*', 'passwordMessages.undoImport.replaced', 'passwords.export.title', 'passwords.export.body',
-      'passwords.export.spreadsheet', 'passwords.export.action', 'passwords.fill.otherTitle', 'passwords.fill.otherYes',
+      'passwords.export.spreadsheet', 'passwordMessages.export.lost*', 'passwords.export.action', 'settingsB.passwords.removeUnconfirmed', 'passwords.fill.otherTitle', 'passwords.fill.otherYes',
       'passwordMessages.fill.otherBody', 'decision.confirm.password', 'decision.cancel.password'],
     android: ['string.maglev_password_unlock_*'],
   },

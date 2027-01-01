@@ -4443,7 +4443,6 @@
       "repeated_other": "{{count}} 列與其他列內容相同。"
     },
     "export": {
-      "lost_other": "{{count}} 組密碼已因關閉螢幕鎖定而清除，無法匯出。",
       "done_other": "已將 {{count}} 組密碼匯出至 {{name}}。",
       "unopened_other": " {{count}} 組其他密碼不在檔案中。手機未開啟這些密碼。"
     }
@@ -6217,8 +6216,7 @@
     "passwords": {
       "clearIncomplete": "已移除密碼，但清除作業尚未完成。請檢查已儲存的密碼並重試。",
       "clearNewerRemain": "密碼已清除，但較新的密碼或例外項目可能仍存在。請先檢查。再次清除會移除所有已儲存的密碼和例外項目。",
-      "previousClearUnconfirmed": "上次清除未確認。密碼可能已移除。請先檢查。再次清除會移除所有已儲存的密碼和例外項目。",
-      "removeUnconfirmed": "已移除密碼，但尚未確認變更。請重試。"
+      "previousClearUnconfirmed": "上次清除未確認。密碼可能已移除。請先檢查。再次清除會移除所有已儲存的密碼和例外項目。"
     },
     "assistant": {
       "openRouterNote": "一把金鑰，多種模型。登入 OpenRouter，或貼上金鑰。",

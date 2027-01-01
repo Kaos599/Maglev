@@ -4719,9 +4719,6 @@
       "repeated_other": "{{count}} filas repiten lo mismo que otra."
     },
     "export": {
-      "lost_one": "No se puede exportar {{count}} contraseña borrada al desactivar el bloqueo de pantalla.",
-      "lost_many": "No se pueden exportar {{count}} contraseñas borradas al desactivar el bloqueo de pantalla.",
-      "lost_other": "No se pueden exportar {{count}} contraseñas borradas al desactivar el bloqueo de pantalla.",
       "done_one": "Se exportó {{count}} contraseña a {{name}}.",
       "done_many": "Se exportaron {{count}} contraseñas a {{name}}.",
       "done_other": "Se exportaron {{count}} contraseñas a {{name}}.",
@@ -6551,8 +6548,7 @@
     "passwords": {
       "clearIncomplete": "Se quitaron las contraseñas, pero el borrado no terminó. Revisa tus contraseñas guardadas e inténtalo de nuevo.",
       "clearNewerRemain": "Se borraron las contraseñas, pero puede que queden contraseñas o excepciones más recientes. Revísalas primero. Si vuelves a borrar, se eliminarán todas las contraseñas y excepciones guardadas.",
-      "previousClearUnconfirmed": "No se confirmó un borrado anterior. Puede que se hayan eliminado contraseñas. Revísalas primero. Si vuelves a borrar, se eliminarán todas las contraseñas y excepciones guardadas.",
-      "removeUnconfirmed": "Se quitó la contraseña, pero el cambio aún no está confirmado. Inténtalo de nuevo."
+      "previousClearUnconfirmed": "No se confirmó un borrado anterior. Puede que se hayan eliminado contraseñas. Revísalas primero. Si vuelves a borrar, se eliminarán todas las contraseñas y excepciones guardadas."
     },
     "assistant": {
       "openRouterNote": "Una clave, muchos modelos. Inicia sesión con OpenRouter o pega una clave.",
