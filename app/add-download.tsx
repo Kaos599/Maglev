@@ -59,7 +59,6 @@ import {
 import { startVideoSiteStream } from '../utils/videoSiteStream';
 import { loadPlaybackSupport } from '../utils/playbackSupport';
 import { OPTIONS_COPY } from '../utils/downloadOptions';
-import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 import { useDebugControls } from '../utils/debug/debugControls';
@@ -850,11 +849,8 @@ export default function AddDownloadScreen() {
       setAddStopped(false);
       const joined = partsOption(picked);
       // An Audio only row that ends as an M4A Maglev writes (a video's sound, a playlist, a plain M4A) carries the title,
-      // artist, album and thumbnail as tags. The thumbnail is fetched to a cache file the engine copies when the
-      // download is added, so the file goes again right after.
+      // artist, album and thumbnail as tags. The native worker handles slow thumbnails.
       const tagM4a = picked.audioOnly && !joined && !!(picked.extractAudio || picked.stream || picked.ext.toLowerCase() === 'm4a');
-      const cover = tagM4a && !privatePage ? await fetchCover(site.thumbnail, site.id || String(Date.now())) : null;
-      const coverFile = coverPath(cover);
       const artist = site.artist ?? site.uploader;
       const tags: DownloadOptions = tagM4a
         ? {
@@ -863,7 +859,7 @@ export default function AddDownloadScreen() {
             ...(artist ? { audioArtist: artist } : {}),
             ...(site.album ? { audioAlbum: site.album } : {}),
             ...(site.trackNumber ? { audioTrack: site.trackNumber } : {}),
-            ...(coverFile ? { audioCoverPath: coverFile } : {}),
+            ...(!privatePage && site.thumbnail ? { audioCoverUrl: site.thumbnail } : {}),
           }
         : {};
       const base = {
@@ -884,18 +880,13 @@ export default function AddDownloadScreen() {
         ...(queued ? { paused: true, queued: true } : {}),
       };
       // A site that only streams: the row is a playlist, saved by the same stream path the browser's stream sheet uses.
-      let res;
-      try {
-        res = picked.stream
-          ? await startVideoSiteStream({ probeStream: (url, options) => probeStream(url, { ...options, ...(privatePage ? { privateTab: true } : {}) }), startDownload }, picked, { ...base, ...tags })
-          : await startDownload(picked.video.url, {
-              ...base,
-              ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
-              ...tags,
-            });
-      } finally {
-        dropCover(cover);
-      }
+      const res = picked.stream
+        ? await startVideoSiteStream({ probeStream: (url, options) => probeStream(url, { ...options, ...(privatePage ? { privateTab: true } : {}) }), startDownload }, picked, { ...base, ...tags })
+        : await startDownload(picked.video.url, {
+            ...base,
+            ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
+            ...tags,
+          });
       if (res.ok) {
         noteAdded(res.id);
         added = true;

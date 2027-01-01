@@ -59,6 +59,7 @@ object SignInGrants {
         is Need.Handoff -> need.postGeneration == generation &&
             (need.readGeneration == null || need.readGeneration == SignInFiles.readCacheGeneration())
         Need.Listed -> SignInStore.isListedLocked(c, site)
+        Need.PlaylistFirst -> SignInStore.playlistFirstLocked(c, site)
         is Need.Grant -> (!need.grantOnly && SignInStore.isListedLocked(c, site)) || hasGrantLocked(c, need.queueId, site)
     }
 
@@ -68,9 +69,7 @@ object SignInGrants {
     }
 
     private fun forQueue(c: Context, queueId: String, items: List<JSONObject>, states: Set<String>): List<JSONObject> {
-        val queue = VideoWork.load(c, queueId) ?: return emptyList()
-        if (queue.optString("kind") != "queue" || queue.optString("state") !in states) return emptyList()
-        val run = queue.optString("accountGrantRun")
+        val run = VideoWork.accountRun(c, queueId, states) ?: return emptyList()
         return items.filter { it.optString("queue") == queueId && admitted(it, run) }
     }
 

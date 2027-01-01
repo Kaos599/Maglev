@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type, touch } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { refusedSourceCopy } from '../../constants/copy';
 import { PixelIcon } from '../PixelIcon';
 import { PressableScale, Toggle } from '../ui';
@@ -110,7 +111,7 @@ export function ProviderRow({ provider, enabled, position, note, noteTone = 'nor
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     row: { flexDirection: 'row', alignItems: 'center', minHeight: 64, paddingHorizontal: spacing.md, gap: spacing.sm },
     divider: { borderTopWidth: 1, borderTopColor: c.border },
@@ -145,4 +146,4 @@ const makeStyles = (c: ThemeColors) =>
     },
     monoOff: { backgroundColor: 'transparent', borderColor: c.borderStrong, borderStyle: 'dashed' },
     monoText: { ...type.monoBold, fontSize: type.size.sm },
-  });
+  }));

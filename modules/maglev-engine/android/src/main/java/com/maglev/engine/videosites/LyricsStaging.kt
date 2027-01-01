@@ -289,6 +289,10 @@ object LyricsStaging {
         }
     }
 
+    internal fun pending(c: Context, id: String): Boolean = synchronized(lock) {
+        id in placing || id in fetching || dir(c, id).isDirectory
+    }
+
     /** The download was removed: stop its lookup and delete what it found. */
     fun discard(context: Context, downloadId: String) {
         synchronized(lock) {
@@ -493,6 +497,7 @@ object LyricsStaging {
             // Gone, moved or changed during the copy: the copy goes, never back into the song's place.
             if (stampOf(song) != stamp) return Retag.NO
             if (!tmp.renameTo(song)) return Retag.RETRY
+            LateCoverWorker.saved(context, id, song)
             Log.i(TAG, "added late lyrics to the file")
             // Music apps read the tags from the media store, which keeps the old ones until the file is scanned again.
             // Scanned even with gallery hiding on: the store's row would otherwise keep the old size and tags.

@@ -1252,7 +1252,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
-  public signInAddSite(_siteOrUrl: string): Promise<EngineResult<{ site: string }>> {
+  public signInAddSite(_siteOrUrl: string, _playlistFirst?: boolean): Promise<EngineResult<{ site: string }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public signInPlaylistFirst(_site: string, _enabled: boolean): Promise<EngineResult<{ playlistFirst: boolean }>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
   public signInDeclineSite(_site: string): Promise<EngineResult<{}>> {

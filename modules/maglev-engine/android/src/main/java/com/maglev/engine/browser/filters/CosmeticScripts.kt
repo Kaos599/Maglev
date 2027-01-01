@@ -253,11 +253,26 @@ object CosmeticScripts {
     var watcher;
     function changed(list) {
         if (!r.generichide) {
+          var roots;
           for (var i = 0; i < list.length; i++) {
             var m = list[i];
             if (m.type === 'attributes') { note(m.target); }
-            else for (var j = 0; j < m.addedNodes.length; j++) scan(m.addedNodes[j]);
+            else for (var j = 0; j < m.addedNodes.length; j++) {
+              var added = m.addedNodes[j];
+              if (added.nodeType !== 1) continue;
+              if (!roots) roots = new Set();
+              roots.add(added);
+            }
           }
+          // A parent and its new children can arrive in either order. Use the final tree so moved nodes
+          // still get scanned. Very deep nesting falls back to an extra scan instead of an unbounded walk.
+          if (roots) roots.forEach(function (el) {
+            var parent = el.parentNode;
+            for (var depth = 0; parent && depth < 32; depth++, parent = parent.parentNode) {
+              if (roots.has(parent)) return;
+            }
+            scan(el);
+          });
           later();
         }
         for (var k = 0; procs.length && k < list.length; k++) {

@@ -277,6 +277,8 @@ fn nonzero_bps(v: u64) -> Option<NonZeroU32> {
     NonZeroU32::new(v.min(u32::MAX as u64) as u32)
 }
 
+type PeerSamples = HashMap<String, (u64, u64, Instant)>;
+
 /// Download and upload speed in bytes per second since the previous sample `(fetched, uploaded, taken_at)`.
 /// `(0, 0)` without a sample or when it is under 200 ms old.
 fn rates_since(previous: Option<&(u64, u64, Instant)>, now: Instant, fetched: u64, uploaded: u64) -> (u64, u64) {
@@ -567,7 +569,7 @@ pub struct MaglevEngine {
     last_save: Mutex<Instant>,
     stream: StreamServer,
     default_dir: PathBuf,
-    peer_cache: Mutex<HashMap<String, (u64, u64, Instant)>>,
+    peer_cache: Mutex<HashMap<String, PeerSamples>>,
     #[cfg(test)]
     after_inspection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pending_tasks: Mutex<HashMap<String, JoinHandle<()>>>,

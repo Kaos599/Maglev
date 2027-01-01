@@ -65,6 +65,12 @@ object VideoWork {
     /** Ids are made by [newId]; anything with a path character in it is not one of ours. */
     fun safeId(id: String): Boolean = id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' || it == '_' }
 
+    internal fun matchesEntry(c: Context, id: String, entry: String, run: String, result: String): Boolean =
+        store.matchesEntry(dirOf(c), id, entry, run, result)
+
+    internal fun accountRun(c: Context, id: String, states: Set<String>): String? =
+        store.liveAccountRuns(dirOf(c), setOf(id), states)[id]
+
     fun isRunning(c: Context, id: String): Boolean = store.isRunning(dirOf(c), id)
 
     /** Returns an independent copy of item [id] from the in-memory cache (loading from disk once lazily). */
@@ -465,6 +471,24 @@ internal class WorkStore(
             deletedDuringLoad.remove(id)
             busyCache = null
             readingCache = null
+        }
+    }
+
+    /** Read only the active claim. No mutable JSON can escape the store lock. */
+    fun matchesEntry(d: File, id: String, entry: String, run: String, result: String): Boolean {
+        if (!VideoWork.safeId(id)) return false
+        ensureLoaded(d)
+        return synchronized(stateLock) {
+            val q = cache[id] ?: return@synchronized false
+            if (q.optString("kind") != "queue" || q.optString("state") != "running" || q.optString("cleanupRun") != run) {
+                return@synchronized false
+            }
+            val rows = q.optJSONArray("entries") ?: return@synchronized false
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                if (row.optString("id") == entry) return@synchronized row.optString("result") == result
+            }
+            false
         }
     }
 

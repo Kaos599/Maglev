@@ -230,7 +230,8 @@ object FilterStore {
 
     /** [deferred] is false when [update] itself asked for the load: that run is the update, so none is added to it. */
     private fun prepare(context: Context, load: Boolean, deferred: Boolean) {
-        if (load && loadStarted) return
+        // A low-memory warm-up can also arrive while a browser-triggered load owns the swap lock.
+        if (loadStarted) return
         synchronized(lock) {
             if (!started) {
                 started = true
@@ -1577,9 +1578,9 @@ object FilterStore {
                         val v = if (prefetch != null) prefetch.validators
                             else if (old != null && !hasIncludes) Validators(old.etag, old.lastModified) else null
                         val next = ordered.getOrNull(index + 1)
-                        // Only installed, direct update lists can be prefetched. Keep the aside, APK and
-                        // pinned admissions in order and allow only one extra raw response on disk.
-                        if ((response == null || response.finished) && kind == "update" && old != null && !list.pinnedFirst && next != null && allowed()) {
+                        // The current response is consumed in order, whether staged or still arriving.
+                        // Allow only one successor on another host. No speculative APK, aside or pinned fetches.
+                        if ((response == null || prefetch != null) && kind == "update" && old != null && !list.pinnedFirst && next != null && allowed()) {
                             val nextList = listDef(next)
                             val nextOld = base?.lists?.get(next)
                             if (nextList != null && nextOld != null && !nextList.pinnedFirst &&

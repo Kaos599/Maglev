@@ -399,10 +399,10 @@ class CosmeticBridge(
                 base
             }
         } else base
-        // Over the size cap: send nothing rather than half a list that hides the wrong things.
+        // Keep socket, beacon and frame checks active even when a complete stylesheet cannot fit.
         if (s.length > MAX_REPLY_CHARS) {
             if (!asker.privatePage) onTruncated?.invoke("reply", s.length, MAX_REPLY_CHARS)
-            return EMPTY
+            return CHECKS_ONLY
         }
         return s
     }

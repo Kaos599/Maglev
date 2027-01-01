@@ -28,6 +28,17 @@ const activeRows = read('native/maglev-core/src/engine/snapshot.rs')
 check('poll borrows torrent metadata and strips provisional identities from the outgoing row',
   !activeRows.includes('.cloned()') && activeRows.includes('snapshot.transfer_instance = None') &&
   activeRows.includes('snapshot.backup_instance_id = None'));
+check('polling or removing one torrent does not scan other torrents’ peer samples',
+  read('native/maglev-core/src/engine/control.rs').includes('peer_cache.lock().remove(&id)') &&
+  !read('native/maglev-core/src/engine/snapshot.rs').includes('.extract_if('));
+check('detail polls borrow metadata without exposing a provisional transfer identity', (() => {
+  const details = read('native/maglev-core/src/engine/snapshot.rs').split('let stats = h.stats();').pop().split('drop(meta);')[0];
+  return !details.includes('.cloned()') && details.includes('if !owned {') &&
+    details.includes('snapshot.transfer_instance = None') && details.includes('snapshot.backup_instance_id = None');
+})());
+check('the torrent list reads just the number of web seeds, including disabled entries',
+  read('native/maglev-core/src/engine/snapshot.rs').includes('h.web_seed_count()') &&
+  read('native/maglev-core/vendor/librqbit/src/webseed/mod.rs').includes('self.shared.web_seeds.list.read().len()'));
 const proxy = { enabled: true, type: 'SOCKS5', host: 'proxy.test', port: 1080 };
 check('only disabling the proxy requests direct browser access', browserProxyAddress({ ...proxy, enabled: false }) === null);
 check('WebView gets SOCKS5 with a bracketed IPv6 host', browserProxyAddress({ ...proxy, host: '::1' }) === 'socks5://[::1]:1080');
@@ -69,11 +80,11 @@ check('pending jobs refresh answers after a proxy change',
 const queue = read(A + 'videosites/PlaylistQueue.kt');
 check('playlist checks the completed read-ahead answer and retries before adding on a different route',
   /pending\?\.answer\?\.get\(\)\?\.getOrThrow\(\)\?\.also \{ answer ->\s*if \(!VideoSites\.routeMatches\(answer\.routeId\)\) return/.test(queue) &&
-  /CoverFetch\.fetch[\s\S]*?full = commit[\s\S]*?if \(!VideoSites\.routeMatches\(read\.routeId\)\) return@commit null\s*val res/.test(queue) &&
+  /CoverFetch\.pending[\s\S]*?full = commit[\s\S]*?if \(!VideoSites\.routeMatches\(read\.routeId\)\) return@commit null\s*val res/.test(queue) &&
   queue.includes('val res = add(fresh) ?: return@synchronized null') &&
   /if \(!VideoSites\.routeMatches\(routeId\)\) return\s*val res = EngineHost\.addDownload\(photo.url/.test(queue));
 check('Quick jobs requeue stale formats after cover fetch under the add lock',
-  /CoverFetch\.fetch[\s\S]*?synchronized\(VideoWork.lock\)[\s\S]*?if \(!VideoSites.routeMatches\(j.optString\("answerRoute"\)\)\) return reread\(\)\s*val added = if/.test(jobs));
+  /CoverFetch\.pending[\s\S]*?synchronized\(VideoWork.lock\)[\s\S]*?if \(!VideoSites.routeMatches\(j.optString\("answerRoute"\)\)\) return reread\(\)\s*val added = if/.test(jobs));
 const native = read(A + 'NativeCore.kt');
 const host = read(A + 'EngineHost.kt');
 const hostCode = host.replace(/^[ \t]*\/\/[^\n]*\n/gm, '');

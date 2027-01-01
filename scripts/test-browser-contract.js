@@ -571,8 +571,9 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
 check('filter prefetch is confined to adjacent installed direct updates', () => {
   const store = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt`);
   const run = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
-  assert(/\(response == null \|\| response.finished\) && kind == "update" && old != null && !list.pinnedFirst && next != null && allowed\(\)/.test(run), 'only a direct update with no prior in-flight response can start a fetch beside it');
+  assert(/\(response == null \|\| prefetch != null\) && kind == "update" && old != null && !list.pinnedFirst && next != null && allowed\(\)/.test(run), 'admit a single successor while consuming the matching direct response');
   assert(/nextOld != null && !nextList.pinnedFirst[\s\S]{0,200}!fromApk\(nextList, nextOld\)[\s\S]{0,100}FilterFetch.hostOf\(list.url\) != FilterFetch.hostOf\(nextList.url\)/.test(run), 'no request for local, pinned or same-host lists');
+  assert(/val ready = pending\s+pending = null[\s\S]{0,180}val prefetch = response.takeIf \{ ready\?\.first == list \}/.test(run), 'consume only the matching response before opening the next slot');
   assert(/pending = nextList to FilterFetch.prefetch\(pool, staging, nextList, nextValidators, allowed\)/.test(run), 'the staged response uses the same network and epoch gate');
   assert(/finally \{\s+pending\?\.second\?\.close\(\)/.test(run), 'early exits discard prefetched responses');
 });
@@ -1492,7 +1493,7 @@ check('script_calls stays optional and lossless, and names only the scriptlets t
 
 // The hider with procedural filters, in a page whose root, parsing and changes the test decides. `runs` counts how often
 // the first filter looked at the page; timers and idle callbacks wait until the test runs them.
-function hiderPage(filters, { state = 'loading', root = true, find = () => [], globals = {} } = {}) {
+function hiderPage(filters, { generic = false, state = 'loading', root = true, find = () => [], globals = {} } = {}) {
   const hider = /private const val HIDER_BODY = """([\s\S]*?)"""/.exec(read(`${BROWSER}/filters/CosmeticScripts.kt`))[1];
   const p = { runs: 0, timers: [], idle: [], observers: [], parsed: null };
   p.scans = 0;
@@ -1507,7 +1508,7 @@ function hiderPage(filters, { state = 'loading', root = true, find = () => [], g
   p.rootAppears = () => { document.documentElement = doc; p.observers[0].cb([]); };
   p.changes = (oldValue = 'previous') => p.observers[p.observers.length - 1].cb([{ type: 'attributes', target: doc, attributeName: 'class', oldValue }]);
   p.settle = () => { for (const t of p.timers.splice(0)) t.f(); for (const i of p.idle.splice(0)) i.f(); };
-  vm.runInContext(`${hider}\nHider({ hide: () => {}, ask: () => {} }, { generichide: true, procedural: ${JSON.stringify(filters.map((f) => JSON.stringify(f)))} });`, vm.createContext({
+  vm.runInContext(`${hider}\nHider({ hide: () => {}, ask: () => {} }, { generichide: ${!generic}, procedural: ${JSON.stringify(filters.map((f) => JSON.stringify(f)))} });`, vm.createContext({
     document, location: { pathname: '/', search: '' },
     MutationObserver: class { constructor(cb) { this.cb = cb; p.observers.push(this); } observe() {} disconnect() {} },
     ...globals, setTimeout: (f, ms) => p.timers.push({ f, ms }), clearTimeout: (id) => { p.timers.splice(id - 1, 1); },
@@ -1516,6 +1517,21 @@ function hiderPage(filters, { state = 'loading', root = true, find = () => [], g
   return p;
 }
 const cssFilter = (sel, action) => ({ selector: [{ type: 'css-selector', arg: sel }], action });
+
+check('generic hider scans nested insertions once per mutation batch, including moved children', () => {
+  const p = hiderPage([], { state: 'complete', generic: true });
+  const scans = [];
+  function element(tag, parentNode = null) {
+    return { nodeType: 1, classList: [tag], parentNode, querySelectorAll() { scans.push(tag); return []; } };
+  }
+  const root = element('outer'), nested = element('nested', root), moved = element('moved');
+  const cb = p.observers[0].cb;
+  cb([{ addedNodes: [nested, root] }, { addedNodes: [root, moved] }]);
+  assert.deepStrictEqual(scans, ['outer', 'moved']);
+  nested.parentNode = null;
+  cb([{ addedNodes: [nested] }]);
+  assert.deepStrictEqual(scans, ['outer', 'moved', 'nested']);
+});
 
 check('procedural filters run at once only when the page is parsed, and wait for a quiet moment otherwise', () => {
   const p = hiderPage([cssFilter('.ad')], { root: false });

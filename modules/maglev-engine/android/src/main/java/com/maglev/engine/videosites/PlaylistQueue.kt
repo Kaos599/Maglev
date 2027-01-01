@@ -1838,8 +1838,7 @@ object PlaylistQueue {
         val token = VideoSites.newHolder()
         val timeout = AtomicBoolean()
         synchronized(addLock) {
-            val live = VideoWork.load(c, qid)
-            if (live == null || live.optString("state") != "running" || live.optString("cleanupRun") != run ||
+            if (!VideoWork.matchesEntry(c, qid, eid, run, "waiting") ||
                 EngineHost.videoHeld(c, qid) || !VideoJobs.readSlots.acquire(token, budget)) return
             VideoSites.reserve(token)
             val generation = SignInFiles.readCacheGeneration()
@@ -1847,7 +1846,7 @@ object PlaylistQueue {
             val result = reader.submit<Result<VideoSites.Answer>> {
                 val limit = timer.schedule({ timeout.set(true); VideoSites.cancel(token) }, ENTRY_LIMIT_MS, TimeUnit.MILLISECONDS)
                 try {
-                    runCatching { VideoSites.read(c, url, token, signIn = mode, queueId = qid, accountRetrySite = site) }
+                    runCatching { VideoSites.read(c, url, token, signIn = mode, queueId = qid, accountRetrySite = site, playlistEntry = true) }
                 } finally {
                     limit.cancel(false)
                     VideoJobs.readSlots.release(token)
@@ -1942,7 +1941,8 @@ object PlaylistQueue {
                 if (answer.signIn.used && (pending.generation != SignInFiles.readCacheGeneration() ||
                     !SignInGrants.allows(c, answer.signIn.site, Need.Grant(qid, grantOnly = e.has("accountRetrySite"))))) return
             } ?: VideoSites.read(c, readUrl, holder, failedCopy, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid,
-                privateRead = q.optBoolean("noSite"), accountRetrySite = e.optString("accountRetrySite").ifEmpty { null })
+                privateRead = q.optBoolean("noSite"), accountRetrySite = e.optString("accountRetrySite").ifEmpty { null },
+                playlistEntry = !batch && !e.has("kind"))
         } catch (x: VideoSites.VideoSitesException) {
             if (pending != null && !VideoSites.routeMatches(pending.routeId)) return
             // The probe sends a link that names a file here only when that file is JSON or a script ([ReaderSites.afterCheck]).
@@ -2042,7 +2042,7 @@ object PlaylistQueue {
         // The picture is fetched before the lock Stop takes, so a slow thumbnail never delays a Stop.
         val cover = if (!hidden && audio?.wantsCover == true) {
             val publicQueue = qid.takeIf { !read.signIn.used && !read.keepsCookies && site == null }
-            CoverFetch.fetch(c, info.thumbnail, publicQueue)
+            CoverFetch.pending(c, info.thumbnail, publicQueue, read.routeId)
         } else null
         // A playlist's video carries the mark too, so a restart at `adding` finds this add and never another copy.
         val extra = linkedMapOf<String, Any?>("origin" to BatchRules.mark(qid, eid)) + playlistExtra(q, e)
@@ -2057,9 +2057,8 @@ object PlaylistQueue {
             val named = if (!batch && e.optString("kind") == "video") e.optString("title").ifEmpty { null } else null
             val probe = VideoStreams.probe(audio, option) {
                 synchronized(addLock) {
-                    val current = VideoWork.load(c, qid) ?: return
-                    if (current.optString("state") != "running" || EngineHost.videoAddHeld(c, qid)) return
-                    if (entries(current).none { it.optString("id") == eid && it.optString("result") == "adding" }) return
+                    if (!VideoWork.matchesEntry(c, qid, eid, q.optString("cleanupRun"), "adding") ||
+                        EngineHost.videoAddHeld(c, qid)) return
                     if (!VideoSites.routeMatches(read.routeId)) return
                 }
             }
@@ -2075,11 +2074,12 @@ object PlaylistQueue {
                 val add = extra + mediaAddOptions(fresh)
                 if (!VideoSites.routeMatches(read.routeId)) return@commit null
                 val res: Map<String, Any?> = if (audio != null) {
-                    AudioAdd.add(info, audio, url, folder, cover, tag, add + trackExtra(q, info, e), noSite = hidden, account = account, probe = probe)
+                    AudioAdd.add(info, audio, url, folder, cover?.path, tag, add + trackExtra(q, info, e), noSite = hidden, account = account, probe = probe)
                 } else {
                     val row = option!!
                     if (row.stream != null) VideoStreams.add(info, row, url, folder, add, batch = tag, noSite = hidden, account = account, probe = probe) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, tag, named = named, noSite = hidden, account = account) + add)
                 }
+                cover?.added(c, res)
                 val checked = if (postVideo != null && res["code"] == "DUPLICATE") {
                     postVideo.checkedAdd(res, Json.list(duplicateSnap["downloads"]), option?.video?.url)
                 } else res
@@ -2087,7 +2087,7 @@ object PlaylistQueue {
                 checked
             }
         } finally {
-            CoverFetch.delete(c, cover)
+            cover?.close()
         }
         if (full == true) storageFull(c, qid) else retakeFailed(c, qid, eid, answer, duplicateSnap)
     }

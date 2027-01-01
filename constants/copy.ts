@@ -2634,7 +2634,9 @@ export const signInCopy = {
   settingsRowNone: 'None yet',
   settingsRowMore: (site: string, n: number) => `${site} and ${n} more`,
   pageIntro:
-    'Used only when a video needs it, for that site only. The downloader gets a copy of your sign-in, deleted after.',
+    'By default, Maglev signs in only when needed. Tap a site to change this for playlists. Each sign-in copy is deleted after use.',
+  playlistFirst: 'Sign in first for playlists',
+  playlistFirstHint: 'Use your account on this site for playlists and their videos, even when public. Turn off to sign in only when needed.',
   /** The status word of a site's row (`SignInStatusWord`). */
   status: {
     signedIn: 'Signed in',

@@ -632,9 +632,10 @@ pub fn cosmetic(url: &str) -> Cosmetic {
 
 #[cfg(any(feature = "jni-bridge", test))]
 struct ExceptionSet {
-    canonical: String,
-    android: String,
+    canonical: Box<str>,
+    android: Option<Box<str>>,
     selectors: Arc<HashSet<String>>,
+    charge: usize,
 }
 
 // Cache only list-derived selectors. Never retain an address, a page's classes or arbitrary JNI input.
@@ -643,30 +644,61 @@ static EXCEPTIONS: Mutex<Vec<ExceptionSet>> = Mutex::new(Vec::new());
 
 #[cfg(any(feature = "jni-bridge", test))]
 fn remember_exceptions(selectors: &[String]) {
+    remember_exceptions_in(&EXCEPTIONS, selectors);
+}
+
+#[cfg(any(feature = "jni-bridge", test))]
+fn remember_exceptions_in(cache: &Mutex<Vec<ExceptionSet>>, selectors: &[String]) {
+    const BUDGET: usize = 1024 * 1024;
     if selectors.is_empty() || selectors.len() > 4000 {
         return;
     }
-    let Ok(canonical) = serde_json::to_string(selectors) else { return };
-    if canonical.len() > 64 * 1024 || EXCEPTIONS.lock().iter().any(|s| s.canonical == canonical) {
+    let Ok(json) = serde_json::to_string(selectors) else { return };
+    if json.len() > 256 * 1024 || cached_exceptions(cache, &json).is_some() {
+        return;
+    }
+    let android = json.contains('/').then(|| json.replace('/', "\\/").into_boxed_str());
+    let parsed: HashSet<String> = selectors.iter().cloned().collect();
+    // Admission budget, not process RSS. Include both encodings and charge two slots per
+    // usable entry for hash table slack, in addition to the owned selector strings.
+    let charge = json.len()
+        + android.as_deref().map_or(0, str::len)
+        + parsed.capacity() * 2 * (std::mem::size_of::<String>() + 1)
+        + parsed.iter().map(String::capacity).sum::<usize>();
+    if charge > BUDGET {
         return;
     }
     let set = ExceptionSet {
-        android: canonical.replace('/', "\\/"),
-        canonical,
-        selectors: Arc::new(selectors.iter().cloned().collect()),
+        android,
+        canonical: json.into_boxed_str(),
+        selectors: Arc::new(parsed),
+        charge,
     };
-    let mut entries = EXCEPTIONS.lock();
-    if entries.len() == 8 {
-        entries.remove(0);
+    let mut entries = cache.lock();
+    if entries.iter().any(|s| s.canonical == set.canonical) {
+        return;
+    }
+    let mut total = charge + entries.iter().map(|s| s.charge).sum::<usize>();
+    while entries.len() >= 8 || total > BUDGET {
+        total -= entries.remove(0).charge;
     }
     entries.push(set);
 }
 
 #[cfg(any(feature = "jni-bridge", test))]
+fn cached_exceptions(cache: &Mutex<Vec<ExceptionSet>>, json: &str) -> Option<Arc<HashSet<String>>> {
+    cache
+        .lock()
+        .iter()
+        .find(|s| s.canonical.as_ref() == json || s.android.as_deref() == Some(json))
+        .map(|s| Arc::clone(&s.selectors))
+}
+
+#[cfg(any(feature = "jni-bridge", test))]
 fn parse_exceptions(json: &str) -> serde_json::Result<Arc<HashSet<String>>> {
     if json != "[]" {
-        if let Some(set) = EXCEPTIONS.lock().iter().find(|s| s.canonical == json || s.android == json) {
-            return Ok(Arc::clone(&set.selectors));
+        if let Some(set) = cached_exceptions(&EXCEPTIONS, json) {
+            return Ok(set);
         }
     }
     serde_json::from_str(json).map(Arc::new)

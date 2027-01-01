@@ -19,6 +19,24 @@ import org.junit.rules.TemporaryFolder
 import org.junit.Test
 
 class VideoSitesTest {
+    @Test fun aReadAheadOrProbeRequiresItsOriginalRunAndEntryState() {
+        val dir = workTmp.newFolder("reader-claim")
+        val store = WorkStore(syncFd = {})
+        val entry = JSONObject().put("id", "a").put("result", "waiting")
+        val q = JSONObject().put("id", "q").put("kind", "queue").put("state", "running")
+            .put("entries", JSONArray().put(entry)).put("cleanupRun", "run1")
+        store.putMemory(dir, q)
+        assertTrue(store.matchesEntry(dir, "q", "a", "run1", "waiting"))
+        assertFalse(store.matchesEntry(dir, "q", "b", "run1", "waiting"))
+        assertFalse(store.matchesEntry(dir, "q", "a", "run2", "waiting"))
+        assertFalse(store.matchesEntry(dir, "q", "a", "run1", "adding"))
+        entry.put("result", "adding")
+        store.putMemory(dir, q)
+        assertTrue(store.matchesEntry(dir, "q", "a", "run1", "adding"))
+        store.putMemory(dir, q.put("state", "stopped"))
+        assertFalse(store.matchesEntry(dir, "q", "a", "run1", "adding"))
+    }
+
     @Test fun transfersReusesOnlyUnchangedQueueProjections() {
         val dir = workTmp.newFolder("projection")
         val store = WorkStore(syncFd = {})

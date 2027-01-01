@@ -518,8 +518,8 @@ object VideoSites {
     /** True once the library is up in this process: the first read after an install unpacks Python first. */
     fun isReady(): Boolean = ready
 
-    /** Starts the library now, on the caller's thread, so a card can start its clocks only once reads can run. */
-    private val startup = ReaderStartup()
+    private val readsLock = java.lang.Object()
+    private val startup = ReaderStartup(readsLock)
 
     private val warming = java.util.concurrent.atomic.AtomicBoolean()
 
@@ -646,6 +646,7 @@ object VideoSites {
         val postGeneration: String = SignInGrants.postGeneration(),
         val inheritedAccount: Need.Handoff? = null,
         val accountRetrySite: String? = null,
+        val playlistEntry: Boolean = false,
     ) {
         val holders = HashSet<String>()
         // Consent belongs to one holder, even if other callers joined the same read.
@@ -660,6 +661,8 @@ object VideoSites {
         var publishCaptions: (() -> Unit)? = null
         /** An `auto` read that must not go on with your account any more ([leaveAccountOut]). */
         @Volatile var accountOut = false
+        /** Only the reader thread uses this while verifying the one anonymous fallback. */
+        var fallbackError: VideoSitesException? = null
         /** Disconnects this read's photo or Spotlight lookup (a Stop must not wait for it). */
         val photoStop = PhotoReader.Stop()
         @Volatile var captionCall: Call? = null
@@ -668,7 +671,6 @@ object VideoSites {
     }
 
     private val readSeq = java.util.concurrent.atomic.AtomicLong()
-    private val readsLock = java.lang.Object()
     private val completedPrivateAnswers = CompletedPrivateAnswers()
 
     /**
@@ -862,14 +864,14 @@ object VideoSites {
      * twice. [fresh] skips the cache (a refresh of expired links, or Try again): a running read is still joined, since it
      * is fresh.
      *
-     * [signIn] is `auto` (the default: the read starts without your account and uses it only when the site asks, and
+     * [signIn] is `auto` (the default: ordinary reads start without your account unless approved for a playlist, and
      * only when the site is listed, or [queueId]'s queue has a grant), `on` (you tapped Try again with my account) or
      * `off`. Whether the account may be used is decided again under the lock where its cookies file is written.
      */
     fun read(
         context: Context, url: String, holder: String = newHolder(), fresh: Boolean = false, takeOver: String? = null,
         signIn: String? = null, queueId: String? = null, privateRead: Boolean = false, retainForOptions: Boolean = false, accountGeneration: String? = null,
-        accountRetrySite: String? = null,
+        accountRetrySite: String? = null, playlistEntry: Boolean = false,
     ): Answer {
         val completedPrivate = takeOver?.startsWith(COMPLETED_PRIVATE_PREFIX) == true
         val clean = try { validateFor(holder, url) } catch (e: VideoSitesException) {
@@ -900,7 +902,12 @@ object VideoSites {
         val starts: Boolean
         val hit: Answer?
         // Never hold up cancellation on a cache sweep or JSON parse. A handover still takes precedence.
-        val diskHit = if (!memoryOnly && !fresh && mode == SIGN_IN_AUTO) cachedEntry(context, clean, route) else null
+        val preferAccount = if (playlistEntry && !memoryOnly && !fresh && mode == SIGN_IN_AUTO && queueId != null) {
+            val site = SignInSites.siteOf(clean)
+            site != null && PlaylistSignIn.eligible(mode, memoryOnly, false, clean, site) &&
+                SignInGrants.allows(context, site, Need.PlaylistFirst)
+        } else false
+        val diskHit = if (!memoryOnly && !fresh && mode == SIGN_IN_AUTO && !preferAccount && accountRetrySite == null) cachedEntry(context, clean, route) else null
         // One lock for the whole take-over (`YouTapMoreOptions`): claim the reservation, move [takeOver]'s hold here, read
         // the cache and join or start a read. A cancel can only land before this block (the read then refuses to start) or
         // after it (the holder then owns a live read), never in between.
@@ -963,7 +970,7 @@ object VideoSites {
                     }
                     read = Read(route, clean, id, readKey, if (restartWithAccount) SIGN_IN_ON else mode, queueId, fresh || restartWithAccount,
                         postGeneration = inherited?.postGeneration ?: cardAccountRequests[holder]?.postGeneration ?: SignInGrants.postGeneration(),
-                        inheritedAccount = inherited, accountRetrySite = accountRetrySite)
+                        inheritedAccount = inherited, accountRetrySite = accountRetrySite, playlistEntry = playlistEntry)
                     if (memoryOnly) read.cache.makePrivate()
                     readsByKey[readKey] = read
                     starts = true
@@ -1123,6 +1130,7 @@ object VideoSites {
             }
             read.answer = withPolicy(
                 context, read,
+                queueEntry = read.playlistEntry && read.queueId != null,
                 plain = { photosOr(context, read, signedIn = false) { videoOnce(context, read, null) } },
                 account = { site, need -> viaAccount(context, read, site, need) { acct -> photosOr(context, read, signedIn = true) { videoOnce(context, read, acct) } } },
             )
@@ -1228,11 +1236,13 @@ object VideoSites {
 
     /**
      * What a read does about your account, in one place for a video, a playlist page and a subtitles fetch.
-     * `on`: straight to your account, for the site the last read named (else the link's). `off`: never. `auto`: [plain]
-     * first; only when it ends on [NEEDS_LOGIN] or [MAY_NEED_LOGIN] and the site is listed (or the queue has a grant) does [account] run, and
-     * [account]'s file write checks that again. A site that isn't allowed leaves the first error as it was.
+     * Explicit choices control the request. For an automatic playlist read, an approved site can go first.
+     * The cookie writer rechecks permission. Other ordinary automatic reads start without sign-in.
      */
-    private fun <T> withPolicy(context: Context, read: Read, plain: () -> T, account: (String, Need) -> T): T {
+    private fun <T> withPolicy(
+        context: Context, read: Read, plain: () -> T, account: (String, Need) -> T, playlistStart: Int? = null,
+        queueEntry: Boolean = false,
+    ): T {
         val linkSite = SignInSites.siteOf(read.url)
         if (read.mode == SIGN_IN_ON) {
             val site = asked(read.url) ?: linkSite ?: throw VideoSitesException(SignInCodes.BAD_SITE, SignInCodes.BAD_SITE)
@@ -1251,11 +1261,31 @@ object VideoSites {
                 }
             }
         }
+        if ((playlistStart != null || queueEntry) && retrySite == null && linkSite != null &&
+            PlaylistSignIn.eligible(read.mode, read.memoryOnly, read.accountOut, read.url, linkSite)) {
+            val savedNeed = Need.PlaylistFirst
+            if (SignInGrants.allows(context, linkSite, savedNeed)) {
+                try {
+                    return account(linkSite, savedNeed)
+                } catch (error: VideoSitesException) {
+                    if (!PlaylistSignIn.canFallback(read.url, playlistStart, error) || read.accountOut || read.killing ||
+                        !SignInGrants.allows(context, linkSite, savedNeed)) throw error
+                    read.fallbackError = error
+                    return try {
+                        plain()
+                    } catch (anonymous: VideoSitesException) {
+                        if (anonymous.code in setOf(NEEDS_LOGIN, MAY_NEED_LOGIN, VIDEO_UNAVAILABLE, PLAYLIST_EMPTY)) throw error
+                        throw anonymous
+                    }
+                }
+            }
+        }
         try {
             return plain()
         } catch (e: VideoSitesException) {
             if (e.code != NEEDS_LOGIN && e.code != MAY_NEED_LOGIN) throw e
             val site = e.site ?: linkSite ?: throw e
+            if ((playlistStart != null || queueEntry) && site != linkSite) throw e
             // Whatever the mode, Try again with my account then asks for the site this error named.
             if (!read.memoryOnly && !read.accountOut) remember(read.url, site)
             if (read.mode != SIGN_IN_AUTO || read.accountOut) throw e
@@ -1609,6 +1639,7 @@ object VideoSites {
         } catch (e: Exception) {
             throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         }
+        read.fallbackError?.let { if (!PlaylistSignIn.confirmPublic(read.url, null, raw)) throw it }
         ReadTiming.mark(id, host, "json", parseBegan, "bytes=${resp.out.length}")
         val use = useOf(context, read.url, acct, resp)
         if (VideoHosts.isPinterest(read.url) && boardTooLarge(raw)) {
@@ -1706,6 +1737,7 @@ object VideoSites {
             if (sharedPlaylist?.holder == holder) {
                 sharedPlaylist = null
                 retireReservation(holder, reserved, cancelledEarly)
+                readsLock.notifyAll()
                 return true
             }
             if (completedPrivateAnswers.discard(holder)) return true
@@ -1785,8 +1817,8 @@ object VideoSites {
         // During startup there may be only a reservation. The destination starts its own read in that case.
         cardAccountRequests.remove(from)
         retireReservation(from, reserved, cancelledEarly)
-        val read = readsByHolder.remove(from) ?: return false
         readsLock.notifyAll()
+        val read = readsByHolder.remove(from) ?: return false
         read.holders -= from
         val explicit = read.explicitHolders.remove(from)
         // The answer may be ready before the job or Options claims it. It is still held in memory,
@@ -2551,7 +2583,8 @@ object VideoSites {
         val requestedMode = modeOf(signIn)
         val ticket = first == 1 && queueId == null && holder.startsWith("playlist-share-")
         val mode = if (privateRead && requestedMode == SIGN_IN_AUTO) SIGN_IN_OFF else requestedMode
-        val share = ticket && !privateRead && mode == SIGN_IN_AUTO
+        val share = ticket && !privateRead && mode == SIGN_IN_AUTO &&
+            SignInSites.siteOf(clean)?.let { !SignInGrants.allows(context, it, Need.PlaylistFirst) } != false
         val read = Read(routeFor(holder), clean, "maglev-read-${readSeq.incrementAndGet()}", "", mode, queueId, fresh = true)
         if (privateRead) read.cache.makePrivate()
         val generation = SignInFiles.readCacheGeneration()
@@ -2593,6 +2626,7 @@ object VideoSites {
                         } catch (e: Exception) {
                             throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
                         }
+                        read.fallbackError?.let { if (!PlaylistSignIn.confirmPublic(clean, first, raw)) throw it }
                         val use = useOf(context, clean, a, resp)
                         val pages = playlistPages(raw, first, count)
                         val out = pages.getValue(first)
@@ -2605,7 +2639,7 @@ object VideoSites {
                             throw VideoSitesException(PLAYLIST_EMPTY, "It's empty, or every video in it is private or removed.")
                         }
                         val choice = if (read.mode == SIGN_IN_ON && use.used) use.copy(postGeneration = read.postGeneration) else use
-                        if (pages.size > 1 && !choice.used) {
+                        if (pages.size > 1 && !choice.used && read.fallbackError == null) {
                             val more = pages.filterKeys { it != first }.mapValues { Answer(it.value.toString(), choice, routeId = read.route.id) }
                             if (more.values.sumOf { it.json.length } <= 512_000) synchronized(readsLock) {
                                 if (!read.killing && generation == SignInFiles.readCacheGeneration()) {
@@ -2619,8 +2653,9 @@ object VideoSites {
             }
             return withPolicy(
                 context, read,
+                playlistStart = first,
                 plain = {
-                    val cached = if (!publicPage || read.memoryOnly) null else synchronized(readsLock) {
+                    val cached = if (!publicPage || read.memoryOnly || read.fallbackError != null) null else synchronized(readsLock) {
                         playlistWindow?.takeIf { !read.killing && it.key == key &&
                             android.os.SystemClock.elapsedRealtime() - it.at in 0L until 30_000L }?.pages?.get(first)
                     }
@@ -2643,7 +2678,7 @@ object VideoSites {
     val UNAVAILABLE_ENTRY = setOf("private", "premium_only", "subscriber_only", "needs_auth", "removed")
 
     /** Titles yt-dlp gives an entry it can't show when the entry has no availability. */
-    private val UNAVAILABLE_TITLES = setOf("[Private video]", "[Deleted video]", "[Unavailable video]")
+    internal val UNAVAILABLE_TITLES = setOf("[Private video]", "[Deleted video]", "[Unavailable video]")
 
     /**
      * One https picture link for a playlist row, or null. Flat reads give either a `thumbnail` or a `thumbnails` list;

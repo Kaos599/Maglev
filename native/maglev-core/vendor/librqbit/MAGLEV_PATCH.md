@@ -650,3 +650,7 @@ An IPv6 literal retains brackets in a URL and loses them in the separate host an
 ## TCP peer sockets
 
 In `stream_connect.rs` and `listen.rs`, direct, incoming and SOCKS5 peers use Tokio's owned TCP halves with TCP_NODELAY for small control messages. The SOCKS5 handshake completes before the transport is unwrapped. Proxy selection, mobile restrictions and encryption stay unchanged.
+
+## Web seed count
+
+`src/webseed/mod.rs` exposes `ManagedTorrent::web_seed_count` so a transfer list poll reads the list length without copying each seed’s URL and last error. Disabled seeds still count. Peer details retain the complete statistics.

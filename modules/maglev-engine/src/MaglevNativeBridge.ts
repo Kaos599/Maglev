@@ -998,8 +998,11 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>> {
     return this.signInCall('signInSites');
   }
-  public signInAddSite(siteOrUrl: string): Promise<EngineResult<{ site: string }>> {
-    return this.signInCall('signInAddSite', siteOrUrl);
+  public signInAddSite(siteOrUrl: string, playlistFirst?: boolean): Promise<EngineResult<{ site: string }>> {
+    return this.signInCall('signInAddSite', siteOrUrl, playlistFirst === true);
+  }
+  public signInPlaylistFirst(site: string, enabled: boolean): Promise<EngineResult<{ playlistFirst: boolean }>> {
+    return this.signInCall('signInPlaylistFirst', site, enabled);
   }
   public signInDeclineSite(site: string): Promise<EngineResult<{}>> {
     return this.signInCall('signInDeclineSite', site);

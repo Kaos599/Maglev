@@ -43,6 +43,36 @@ fn paired_requests_match_ordinary_verdicts() {
 }
 
 #[test]
+fn exception_budget_counts_parsed_sets_and_both_encodings() {
+    let cache = Mutex::new(Vec::new());
+    let heavy = vec!["a".repeat(120 * 1024)];
+    remember_exceptions_in(&cache, &heavy);
+    let canonical = serde_json::to_string(&heavy).unwrap();
+    let hit = cached_exceptions(&cache, &canonical).unwrap();
+    for _ in 0..32 {
+        assert!(Arc::ptr_eq(&hit, &cached_exceptions(&cache, &canonical).unwrap()));
+    }
+    assert!(cache.lock()[0].charge > canonical.len() + heavy[0].len());
+    let large = vec!["/".repeat(200 * 1024)];
+    remember_exceptions_in(&cache, &large);
+    let json = serde_json::to_string(&large).unwrap();
+    assert!(cached_exceptions(&cache, &canonical).is_none());
+    assert!(cached_exceptions(&cache, &json).is_some());
+    assert!(cached_exceptions(&cache, &json.replace('/', "\\/")).is_some());
+    assert!(cache.lock()[0].charge > json.len() * 3);
+    remember_exceptions_in(&cache, &["x".repeat(256 * 1024)]);
+    remember_exceptions_in(&cache, &vec![".x".to_string(); 4001]);
+    assert_eq!(cache.lock().len(), 1);
+    for i in 0..12 {
+        remember_exceptions_in(&cache, &[format!(".slot{i}")]);
+    }
+    assert_eq!(cache.lock().len(), 8);
+    assert!(cached_exceptions(&cache, &json).is_none());
+    assert!(cached_exceptions(&cache, r#"[".slot11"]"#).is_some());
+    assert!(cache.lock().iter().map(|s| s.charge).sum::<usize>() <= 1024 * 1024);
+}
+
+#[test]
 fn known_exception_sets_are_reused_and_selector_json_stays_bounded() {
     remember_exceptions(&[".keep".to_owned(), "a[href='/']".to_owned()]);
     let first = parse_exceptions(r#"[".keep","a[href='/']"]"#).unwrap();

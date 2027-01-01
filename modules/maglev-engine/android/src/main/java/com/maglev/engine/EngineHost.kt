@@ -4,6 +4,8 @@ import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import com.maglev.engine.videosites.CoverFetch
+import com.maglev.engine.videosites.LateCoverWorker
 import android.media.MediaScannerConnection
 import android.content.Intent
 import android.os.StatFs
@@ -1498,6 +1500,7 @@ object EngineHost {
             receiptsSwept = true
             ctx?.let { StorageManager.forgetUnusedReceipts(it, Json.list(res["debrid_jobs"]), downloads + torrents) }
         }
+        ctx?.let { c -> LateCoverWorker.finished(c, downloads) }
         ctx?.let { c -> com.maglev.engine.videosites.LyricsStaging.place(c, downloads) { StorageManager.copiedUri(c, DL_PREFIX + it) ?: StorageManager.movedTo(c, DL_PREFIX + it) } }
         freeStagedAtSeedLimit(torrents, copyPoll)
         if (!governance.autoExitOnComplete) autoExit.reset()
@@ -5277,7 +5280,7 @@ object EngineHost {
                             // Only a picture Maglev made for this download is read; anything else is ignored.
                             val cover = Mp3Converter.prepareCover(
                                 spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
-                            )
+                            ).ifEmptyCover(c, job.id)
                             if (opus) {
                                 val r = OpusRoute.convert(
                                     c, job.id, src, o,
@@ -5286,6 +5289,7 @@ object EngineHost {
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
                                 Log.i(TAG, "opus ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                                LateCoverWorker.saved(c, job.id, o, cover.isNotEmpty())
                                 com.maglev.engine.videosites.LyricsStaging.saved(c, job.id, o)
                             } else {
                                 val r = Mp3Route.convert(
@@ -5295,6 +5299,7 @@ object EngineHost {
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
                                 Log.i(TAG, "mp3 ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                                LateCoverWorker.saved(c, job.id, o, cover.isNotEmpty())
                                 com.maglev.engine.videosites.LyricsStaging.saved(c, job.id, o)
                             }
                         } finally {
@@ -5323,7 +5328,7 @@ object EngineHost {
         // Only a picture Maglev made for this download is read; anything else is ignored.
         val cover = Mp3Converter.prepareCover(
             spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
-        )
+        ).ifEmptyCover(c, id)
         val r = M4aRoute.convert(
             c, id, src, o,
             M4aRoute.Spec(spec.title, spec.artist, spec.album, spec.track, cover, com.maglev.engine.videosites.LyricsStaging.forEmbed(c, id), spec.trackTotal),
@@ -5332,9 +5337,13 @@ object EngineHost {
             onProgress = { p -> NativeCore.nativeMuxProgress(id, p) },
         )
         Log.i(TAG, "m4a $id: ${r.bytes / 1024} KiB via ${r.route}, tagged ${r.tagged}")
+        LateCoverWorker.saved(c, id, o, cover.isNotEmpty() && r.tagged)
         com.maglev.engine.videosites.LyricsStaging.saved(c, id, o)
         return r.moved
     }
+
+    private fun ByteArray.ifEmptyCover(c: Context, id: String): ByteArray =
+        if (isNotEmpty()) this else LateCoverWorker.prepared(c, id)
 
     /** The preflight and the actual add must use the same destination, including the sort override. */
     private fun downloadDestination(c: Context?, opts: MutableMap<String, Any?>): String? {
@@ -5379,6 +5388,7 @@ object EngineHost {
     fun downloadConflict(url: String, options: Map<String, Any?>): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        CoverFetch.consume(opts)
         opts["duplicate_action"] = "check"
         val tree = downloadDestination(c, opts)
         return checkDownload(c, url, opts, opts["open_ticket"] as? String, tree)
@@ -5415,6 +5425,7 @@ object EngineHost {
     fun addDownload(url: String, options: Map<String, Any?>): Map<String, Any?> {
         val c = requireCtx()
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        val artwork = CoverFetch.consume(opts)
         val queued = takeQueued(opts)
         // Saved with the row, so a start puts back a mark that Android closed Maglev too early to save (NotStarted.repair).
         if (queued) opts["queued"] = true
@@ -5494,6 +5505,9 @@ object EngineHost {
             } ?: cleanupBusy()
         }
         if (ownCover != null && !isOk(res) && c != null) Mp3Converter.deleteCover(c, ownCover)
+        if (c != null && ownCover == null && artwork != null) {
+            runCatching { CoverFetch.afterAdd(c, artwork, res) }
+        }
         // A song's words are looked up while it downloads; the conversion waits a short while for them (see LyricsStaging).
         // Best effort: nothing about lyrics may turn an add that worked into a failed one.
         if (c != null && isOk(res)) (res["id"] as? String)?.let {
@@ -5990,6 +6004,7 @@ object EngineHost {
                 // Placed sidecars use location-only receipts. They can make cleanup unconfirmed.
                 if (c != null && !com.maglev.engine.videosites.SubtitleStaging.removePlaced(c, id, deleteFiles)) cleanupConfirmed = false
                 // Its lyrics search and private staging go with it.
+                ctx?.let { LateCoverWorker.discard(it, id) }
                 ctx?.let { com.maglev.engine.videosites.LyricsStaging.discard(it, id) }
                 if (c != null && !com.maglev.engine.videosites.LyricsStaging.removePlaced(c, id, deleteFiles)) cleanupConfirmed = false
                 dropPausedByAll(markKey)
@@ -6006,6 +6021,7 @@ object EngineHost {
     fun refreshDownloadUrl(id: String, url: String, options: Map<String, Any?>): Map<String, Any?> {
         @Suppress("UNCHECKED_CAST")
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        CoverFetch.consume(opts)
         // `start` is a plain add's own (giveWaitingLink): a link given here keeps a pause from before a restart.
         opts.remove("start")
         val interactive = opts["duplicate_ticket"] != null

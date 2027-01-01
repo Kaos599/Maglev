@@ -215,6 +215,28 @@ async function main() {
   check('flush: events are immediate', Rec.shouldFlush(T0, T0 + 1, true) === true);
   check('flush: first ever', Rec.shouldFlush(0, T0, false) === true);
 
+  {
+    let at = T0, writes = 0;
+    const store = {
+      gen: () => 0, getBaseline: async () => null, setBaseline: async () => {},
+      commitPlan: async () => { writes++; return true; },
+    };
+    const r = Rec.createRecorder({ store, prefs: () => ({ keepStats: true }), now: () => at, tz: () => 0, origin: () => ({ source: null, category: null }) });
+    const paused = lsnap({ state: 'paused', sessionBytes: 12 });
+    await r.onSnapshot([], [paused]);
+    for (let i = 0; i < 60; i++) {
+      at += 60000;
+      await r.onSnapshot([], [paused]);
+    }
+    check('an idle hour does not rewrite an unchanged paused baseline', writes === 0, writes);
+    await r.onSnapshot([], [paused, lsnap({ id: 'd2', state: 'paused' })]);
+    await r.flush();
+    check('a new zero-byte paused item still persists on explicit flush', writes === 1, writes);
+    at += 60000;
+    await r.onSnapshot([], [lsnap({ state: 'downloading', sessionBytes: 12 }), lsnap({ id: 'd2', state: 'paused' })]);
+    check('time spent downloading persists even when no bytes moved', writes === 2, writes);
+  }
+
   // The app goes to the background between a removal and the next snapshot: the write in between must not forget it.
   for (const flushBetween of [false, true]) {
     const gone = new Set();

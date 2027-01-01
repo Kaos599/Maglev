@@ -47,7 +47,8 @@ class YtDlpInstallTest {
     }
 
     @Test fun cancelledStartupWaiterLeavesSharedRecoveryRunning() {
-        val startup = ReaderStartup()
+        val lock = java.lang.Object()
+        val startup = ReaderStartup(lock)
         val entered = CountDownLatch(1)
         val leave = CountDownLatch(1)
         val secondWaiting = CountDownLatch(1)
@@ -65,7 +66,7 @@ class YtDlpInstallTest {
                 startup.await({ secondWaiting.countDown(); false }) { error("started twice") }
             }
             assertTrue(secondWaiting.await(3, TimeUnit.SECONDS))
-            stop.set(true)
+            synchronized(lock) { stop.set(true); lock.notifyAll() }
             assertFalse(first.get(2, TimeUnit.SECONDS))
             assertFalse(second.isDone)
             leave.countDown()

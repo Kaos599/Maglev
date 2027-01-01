@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// Take the last poll for one torrent without visiting other torrents’ peers.
+fn replace_peer_samples(
+    cache: &mut HashMap<String, PeerSamples>,
+    id: &str,
+    current: PeerSamples,
+) -> PeerSamples {
+    if current.is_empty() {
+        cache.remove(id)
+    } else {
+        cache.insert(id.to_owned(), current)
+    }
+    .unwrap_or_default()
+}
+
 impl MaglevEngine {
     // ---- snapshots ------------------------------------------------------------------------------
 
@@ -103,7 +117,7 @@ impl MaglevEngine {
             peers_seen: Some(peers_seen),
             seeds_live,
             peers_mobile,
-            web_seeds: u32::try_from(h.web_seeds().len()).unwrap_or(u32::MAX),
+            web_seeds: u32::try_from(h.web_seed_count()).unwrap_or(u32::MAX),
             eta_secs,
             ratio,
             seeding_secs: (m.seeding_ms / 1000) as i64,
@@ -542,12 +556,19 @@ impl MaglevEngine {
             }
             meta.assign_instances([id.clone()]);
         }
-        let mut m = meta.get(&id).cloned().unwrap_or_else(|| default_meta(&h, now_secs()));
+        let fallback;
+        let row = match meta.get(&id) {
+            Some(row) => row,
+            None => {
+                fallback = default_meta(&h, now_secs());
+                &fallback
+            }
+        };
+        let mut snapshot = self.snapshot(&id, &h, row, &stats);
         if !owned {
-            m.backup_instance_id = None;
-            m.transfer_instance = None;
+            snapshot.backup_instance_id = None;
+            snapshot.transfer_instance = None;
         }
-        let mut snapshot = self.snapshot(&id, &h, &m, &stats);
         drop(meta);
 
         let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
@@ -633,17 +654,19 @@ impl MaglevEngine {
             .api_peer_stats(TorrentIdOrHash::Hash(hash), Default::default())
         {
             let now = Instant::now();
-            let mut cache = self.peer_cache.lock();
-            let prefix = format!("{id}|");
-            let previous: HashMap<String, (u64, u64, Instant)> = cache
-                .extract_if(|k, _| k.starts_with(&prefix))
-                .collect();
+            let seeds = h.web_seeds();
+            let mut current = PeerSamples::with_capacity(ps.peers.len() + seeds.len());
+            for (addr, p) in &ps.peers {
+                current.insert(addr.clone(), (p.counters.fetched_bytes, p.counters.uploaded_bytes, now));
+            }
+            for w in &seeds {
+                current.insert(format!("ws|{}", w.url), (w.downloaded_bytes, 0, now));
+            }
+            let previous = replace_peer_samples(&mut self.peer_cache.lock(), &id, current);
             for (addr, p) in ps.peers {
-                let key = format!("{prefix}{addr}");
                 let fetched = p.counters.fetched_bytes;
                 let uploaded = p.counters.uploaded_bytes;
-                let (down_bps, up_bps) = rates_since(previous.get(&key), now, fetched, uploaded);
-                cache.insert(key, (fetched, uploaded, now));
+                let (down_bps, up_bps) = rates_since(previous.get(&addr), now, fetched, uploaded);
                 peers.push(PeerDetail {
                     addr,
                     client: p
@@ -656,11 +679,10 @@ impl MaglevEngine {
                 });
             }
             // Web seeds are not librqbit peers: one row per configured web seed.
-            for w in h.web_seeds() {
-                let key = format!("{prefix}ws|{}", w.url);
+            for w in seeds {
+                let key = format!("ws|{}", w.url);
                 let fetched = w.downloaded_bytes;
                 let (down_bps, _) = rates_since(previous.get(&key), now, fetched, 0);
-                cache.insert(key, (fetched, 0, now));
                 peers.push(PeerDetail {
                     addr: web_seed_host(&w.url),
                     client: "Web seed".to_string(),
@@ -669,7 +691,6 @@ impl MaglevEngine {
                     progress: 0.0,
                 });
             }
-            drop(cache);
             peers.sort_by(|a, b| b.down_bps.cmp(&a.down_bps).then_with(|| a.addr.cmp(&b.addr)));
             peers.truncate(100);
         }
@@ -765,4 +786,30 @@ fn held_files(p: &PendingAdd) -> Vec<FileDetail> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod peer_sample_tests {
+    use super::*;
+
+    #[test]
+    fn samples_are_scoped_to_one_torrent_and_empty_snapshots_forget_peers() {
+        let t = Instant::now();
+        let mut cache = HashMap::new();
+        let mut a = PeerSamples::new();
+        a.insert("same-peer".to_owned(), (10, 20, t));
+        a.insert("ws|same-peer".to_owned(), (50, 0, t));
+        let mut b = PeerSamples::new();
+        b.insert("same-peer".to_owned(), (40, 30, t));
+        assert!(replace_peer_samples(&mut cache, "a", a).is_empty());
+        assert!(replace_peer_samples(&mut cache, "b", b).is_empty());
+
+        let previous = replace_peer_samples(&mut cache, "a", PeerSamples::new());
+        let now = t + std::time::Duration::from_secs(1);
+        assert_eq!(rates_since(previous.get("same-peer"), now, 25, 30), (15, 10));
+        assert_eq!(rates_since(previous.get("ws|same-peer"), now, 70, 0), (20, 0));
+        assert!(!cache.contains_key("a"));
+        assert_eq!(cache["b"]["same-peer"], (40, 30, t));
+        assert!(replace_peer_samples(&mut cache, "a", PeerSamples::new()).is_empty());
+    }
 }

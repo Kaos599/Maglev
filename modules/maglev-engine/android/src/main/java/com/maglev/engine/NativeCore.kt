@@ -200,6 +200,7 @@ object NativeCore {
     // not exist) with `lyrics` (plain text) as its lyrics tag, everything else kept. Returns 0 done, 1 the storage is full,
     // 2 any other failure, 3 not a file it can add lyrics to. Not synced.
     @JvmStatic external fun nativeAddLyrics(src: String, dst: String, lyrics: String): Int
+    @JvmStatic external fun nativeAddCover(src: String, dst: String, cover: ByteArray): Int
     // A saved video's tags, chapters and subtitle tracks (not JSON back). Writes a copy of `src` at `dst` (which must not
     // exist) with what `specJson` names ({title, artist, date, description, chapters: [{start_ms, title}], subtitles:
     // [{path, language, name}]}) and `cover` (JPEG or PNG, may be empty). Same replies as nativeMp4Tag.

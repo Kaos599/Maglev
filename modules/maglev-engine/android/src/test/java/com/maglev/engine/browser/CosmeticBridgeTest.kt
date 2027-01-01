@@ -349,7 +349,9 @@ class CosmeticBridgeTest {
         assertFalse(JSONObject(atLimit).has("script_calls"))
         assertEquals(selector, JSONObject(atLimit).getJSONArray("css").getString(0))
         val huge = JSONObject().put("hide", JSONArray().put(selector + "x"))
-        assertEquals(CosmeticBridge.EMPTY, bridge.shape(huge, page))
+        // An oversized stylesheet must not turn off socket, beacon and frame checks.
+        assertEquals(CosmeticBridge.CHECKS_ONLY, bridge.shape(huge, page))
+        assertEquals(CosmeticBridge.EMPTY, CosmeticBridge.startReply(UrlAnswer.NONE))
     }
 
     @Test fun theCallsGoToTheIsolatedWorldOnly() {
