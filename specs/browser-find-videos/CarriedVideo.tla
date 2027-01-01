@@ -1,4 +1,5 @@
 ---------------------------- MODULE CarriedVideo ----------------------------
+EXTENDS Naturals
 CONSTANT Design
 VARIABLES phase, rows, carried, plays, sure, said, mine, left
 vars == <<phase, rows, carried, plays, sure, said, mine, left>>
