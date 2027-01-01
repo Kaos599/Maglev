@@ -927,7 +927,7 @@ export function probeErrorView(
   if (k === 'AUTH_REQUIRED') return { body: AUTH_BODY, primary: 'pasteAnother' };
   if (k === 'LINK_REFUSED') return { body: LINK_REFUSED_PROBE_BODY, primary: 'pasteAnother' };
   // A share link the engine read and found no file behind: its own words, and Retry only where waiting can help.
-  if (k === 'SHARE_PRIVATE' || k === 'SHARE_NOT_A_FILE' || k === 'SHARE_FOLDER' || k === 'SHARE_GONE') return { body: message || downloadCopy.unexpectedProblem, primary: 'pasteAnother' };
+  if (k === 'SHARE_PRIVATE' || k === 'SHARE_NOT_A_FILE' || k === 'SHARE_FOLDER' || k === 'SHARE_GONE') return { body: engineText({ code: k, message }, message || downloadCopy.unexpectedProblem), primary: 'pasteAnother' };
   const body = engineText({ code: k, message, httpStatus }, downloadCopy.unexpectedProblem);
   // A missing file will not appear on a second try; a network drop or a busy server might.
   if (k === 'HTTP_STATUS' && isFinal4xx(httpStatus)) return { body, primary: 'pasteAnother' };
