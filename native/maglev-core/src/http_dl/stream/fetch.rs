@@ -60,6 +60,8 @@ pub enum FetchFail {
     Body(reqwest::Error),
     /// The body ended before the promised length.
     Short,
+    /// The server said yes and sent a segment without a single byte.
+    Empty,
     /// The body is bigger than the limit.
     TooBig,
     /// A range was asked for and the server sent the whole file.
@@ -164,7 +166,8 @@ fn range_206_matches(resp: &reqwest::Response, offset: u64, length: u64) -> bool
 }
 
 /// True when the reply is labelled a web page. A label alone is weak: PHP puts it on keys and segments too, so
-/// [`fetch_vec_in`] also looks at the bytes. Binary data can start with markup, so the bytes alone are not enough either.
+/// [`fetch_vec_in`] also looks at the bytes. For a key both must say so. No segment opens like a page, so there the
+/// bytes alone are enough, whatever the label.
 pub(crate) fn is_page_response(resp: &reqwest::Response) -> bool {
     resp.headers().get_all(CONTENT_TYPE).iter().any(|value| {
         let mime = value.as_bytes().split(|b| *b == b';').next().unwrap_or_default().trim_ascii();
@@ -249,7 +252,10 @@ async fn fetch_vec_in(
         }
         out.extend_from_slice(&chunk);
     }
-    if labelled_page && is_document(&String::from_utf8_lossy(&out[..out.len().min(PAGE_START_BYTES)])) {
+    if (labelled_page || budget.is_some()) && is_document(&String::from_utf8_lossy(&out[..out.len().min(PAGE_START_BYTES)])) {
+        return Err(FetchFail::Page);
+    }
+    if budget.is_some() && is_json(&out) {
         return Err(FetchFail::Page);
     }
     if let Some(p) = promised {
@@ -257,7 +263,103 @@ async fn fetch_vec_in(
             return Err(FetchFail::Short);
         }
     }
+    if budget.is_some() && out.is_empty() {
+        return Err(FetchFail::Empty);
+    }
     Ok(out)
+}
+
+/// The most that is thrown away for one download to get to the next segment of a file the server only sends whole.
+const MAX_THROWN_BYTES: u64 = 128 * 1024 * 1024;
+
+/// A file the server sends whole, whatever range it is asked for. Its segments are read one after the other from one
+/// answer, so the file comes over the network once and not once for every segment.
+#[derive(Default)]
+pub struct WholeFile {
+    answer: tokio::sync::Mutex<Option<Answer>>,
+    thrown: std::sync::atomic::AtomicU64,
+    unpaid: std::sync::atomic::AtomicU64,
+}
+
+struct Answer {
+    url: String,
+    resp: reqwest::Response,
+    /// Where `rest`, what has come and was not used yet, begins in the file.
+    at: u64,
+    rest: Vec<u8>,
+}
+
+impl WholeFile {
+    /// Ends the answer, for a connection that can't be used any more. What was thrown away still counts.
+    pub fn hang_up(&self) {
+        if let Ok(mut answer) = self.answer.try_lock() {
+            *answer = None;
+        }
+    }
+
+    /// The bytes thrown away since the last call. A speed limit counts them too.
+    pub fn take_unpaid(&self) -> u64 {
+        self.unpaid.swap(0, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn throw(&self, bytes: u64) -> Result<(), FetchFail> {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.unpaid.fetch_add(bytes, Relaxed);
+        if self.thrown.fetch_add(bytes, Relaxed) + bytes > MAX_THROWN_BYTES { Err(FetchFail::TooBig) } else { Ok(()) }
+    }
+
+    /// Like `fetch_segment`, for `len` bytes from `from`. Only the segment next to write may ask, or the answer would be
+    /// past the one before it. A request that ends early takes the answer with it, and the next one starts a new one.
+    pub async fn fetch(
+        &self, ctx: &ReqCtx, url: &str, (from, len): (u64, u64), cap: u64, budget: &super::ByteBudget, seq: usize,
+    ) -> Result<Vec<u8>, FetchFail> {
+        if len > cap {
+            return Err(FetchFail::TooBig);
+        }
+        let progress = budget.progress(seq);
+        budget.take(seq, len).await;
+        let mut slot = self.answer.lock().await;
+        let mut answer = match slot.take().filter(|a| a.url == url && a.at <= from) {
+            Some(answer) => answer,
+            None => {
+                let resp = open(ctx, url, None).await?;
+                let mut answer = Answer { url: url.to_string(), resp, at: 0, rest: Vec::new() };
+                // A page is told by its start, which is not in the piece that is asked for.
+                while answer.rest.len() < PAGE_START_BYTES {
+                    let Some(chunk) = answer.resp.chunk().await.map_err(FetchFail::Body)? else { break };
+                    answer.rest.extend_from_slice(&chunk);
+                }
+                let start = &answer.rest[..answer.rest.len().min(PAGE_START_BYTES)];
+                if is_document(&String::from_utf8_lossy(start)) || matches!(start.trim_ascii_start().first(), Some(b'{' | b'[')) {
+                    return Err(FetchFail::Page);
+                }
+                answer
+            }
+        };
+        let mut out: Vec<u8> = Vec::new();
+        let _ = out.try_reserve_exact(len as usize);
+        let mut skipped = 0;
+        loop {
+            let skip = from.saturating_sub(answer.at).min(answer.rest.len() as u64) as usize;
+            self.throw(skip as u64)?;
+            skipped += skip as u64;
+            let end = skip + (len as usize - out.len()).min(answer.rest.len() - skip);
+            out.extend_from_slice(&answer.rest[skip..end]);
+            answer.rest.drain(..end);
+            answer.at += end as u64;
+            // The way to the segment counts as its progress, or a long one would look like a dead connection.
+            if let Some(progress) = &progress {
+                progress.store(skipped + out.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
+            if out.len() as u64 == len {
+                break;
+            }
+            let Some(chunk) = answer.resp.chunk().await.map_err(FetchFail::Body)? else { return Err(FetchFail::Short) };
+            answer.rest.extend_from_slice(&chunk);
+        }
+        *slot = Some(answer);
+        Ok(out)
+    }
 }
 
 /// `len` bytes from `from` of a file that must be exactly `total` long. `RangeIgnored` when the server can't send a range
@@ -319,6 +421,12 @@ fn is_document(text: &str) -> bool {
     false
 }
 
+/// True when all of it is one JSON object or list: an error message in place of a segment.
+fn is_json(bytes: &[u8]) -> bool {
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).trim_ascii_start();
+    matches!(text.first(), Some(b'{' | b'[')) && serde_json::from_slice::<serde::de::IgnoredAny>(text).is_ok()
+}
+
 /// Decode playlist responses separately from binary segments and keys.
 fn playlist_text(bytes: Vec<u8>) -> Result<String, FetchFail> {
     let text = String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
@@ -373,6 +481,16 @@ mod tests {
             "<htmlish>", "<!DOCTYPE html5>", "", "<html", "<!DOCTYPE>html", "<!-- <html>", "><html>",
         ] {
             assert_eq!(playlist_text(other.as_bytes().to_vec()).unwrap(), other);
+        }
+    }
+
+    #[test]
+    fn only_a_whole_json_answer_counts_as_one() {
+        for error in [&b"{\"error\":\"expired\"}\n"[..], b"\xef\xbb\xbf [1]", b"{}"] {
+            assert!(is_json(error));
+        }
+        for other in [&b""[..], b"{\x00\x01", b"{} G", b"12", b"GET", b"\x47{}"] {
+            assert!(!is_json(other));
         }
     }
 

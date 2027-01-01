@@ -69,6 +69,14 @@ pub(super) async fn verify(
         // An fMP4 track may start with an initialization map. A map alone
         // doesn't identify any of the media which would follow.
         let budget = memory.budget(MAX_SEGMENT_BYTES);
+        if track.role == TrackRole::Vtt {
+            verify_captions(ctx, &budget, track, pos, &file, &current).await?;
+            runs.push((track.role, before, TrackRun {
+                needs_sync: true,
+                file: Arc::new(file), done: old.done, bytes: old.bytes, last_len: old.last_len.unwrap_or(0),
+            }));
+            continue;
+        }
         let ok = continuity::verify(&mut file, pos, track.items.len(), usize::from(track.fmp4), |i| {
             // The previous item has been compared and dropped before the next fetch.
             if i > 0 { budget.release(i - 1); }
@@ -91,25 +99,69 @@ pub(super) async fn verify(
     Ok(recovered)
 }
 
-/// Item `i` of a track as the writer appends it: decrypted, a caption with its times set, and without the image header some
-/// sites put before a segment. None when what came can't be read.
+/// How long part `i` of a WebVTT track is in the file at `from`, when it is there. What a part is saved as depends on the
+/// captions before it, which are read from the file too, and on the version of Maglev that saved it.
+fn caption_at(file: &File, from: u64, i: usize, raw: &[u8]) -> Option<u64> {
+    let (head, tail) = stream::captions::saved_ends(file, from).ok()?;
+    let forms = [stream::captions::part(i, raw, &head, &tail), stream::captions::text(TrackRole::Vtt, i, raw)];
+    forms.into_iter().flatten().find_map(|text| {
+        let mut ours = vec![0u8; text.len()];
+        (file.read_exact_at(&mut ours, from).is_ok() && ours == text).then_some(text.len() as u64)
+    })
+}
+
+/// The same check for captions as `continuity::verify`: every saved part is where it should be, and nothing else is.
+async fn verify_captions(
+    ctx: &ReqCtx, budget: &stream::ByteBudget, track: &TrackPlan, held: continuity::Checkpoint, file: &File,
+    current: &(impl Fn() -> bool + Sync),
+) -> Result<(), Failure> {
+    if held.done == 0 || held.done > held.total || held.total != track.items.len() {
+        return Err(Failure::Mismatch);
+    }
+    let (mut at, mut last_len) = (0, 0);
+    for i in 0..held.done {
+        if !current() { return Err(Failure::Fetch(FetchFail::Short)); }
+        let raw = fetched(ctx, budget, track, i).await.map_err(Failure::Fetch)?.ok_or(Failure::Mismatch)?;
+        budget.release(i);
+        last_len = if raw.is_empty() && i + 1 == held.total { 0 } else { caption_at(file, at, i, &raw).ok_or(Failure::Mismatch)? };
+        at += last_len;
+    }
+    if at != held.bytes || held.last_len.is_some_and(|saved| saved != last_len) {
+        return Err(Failure::Mismatch);
+    }
+    Ok(())
+}
+
+/// Item `i` of a track as the writer appends it: decrypted, and without the image header some sites put before a
+/// segment. None when what came can't be read. Not for WebVTT (`caption_at`).
 async fn as_written(
     ctx: &ReqCtx, budget: &stream::ByteBudget, track: &TrackPlan, i: usize,
 ) -> Result<Option<Vec<u8>>, FetchFail> {
-    let item = &track.items[i];
-    budget.open(i, item.range.map(|(_, len)| len));
-    let mut data = fetch::fetch_segment(ctx, &item.url, item.range, MAX_SEGMENT_BYTES, budget, i).await?;
-    if let Some(k) = &item.key {
-        let Ok(key) = <[u8; 16]>::try_from(fetch::fetch_vec(ctx, &k.uri, None, 64).await?) else { return Ok(None) };
-        let Ok(plain) = fetch::decrypt_aes128_cbc(&key, &k.iv, data) else { return Ok(None) };
-        data = plain;
-    }
-    if matches!(track.role, TrackRole::Vtt | TrackRole::Ttml) {
+    let Some(mut data) = fetched(ctx, budget, track, i).await? else { return Ok(None) };
+    if track.role == TrackRole::Ttml {
         return Ok(stream::captions::text(track.role, i, &data));
     }
     if !track.fmp4 {
         let trim = data.len() - strip_ts_prefix(&data).len();
         data.drain(..trim);
+    }
+    Ok(Some(data))
+}
+
+/// Item `i` of a track, decrypted.
+async fn fetched(
+    ctx: &ReqCtx, budget: &stream::ByteBudget, track: &TrackPlan, i: usize,
+) -> Result<Option<Vec<u8>>, FetchFail> {
+    let item = &track.items[i];
+    budget.open(i, item.range.map(|(_, len)| len));
+    let mut data = match fetch::fetch_segment(ctx, &item.url, item.range, MAX_SEGMENT_BYTES, budget, i).await {
+        Err(FetchFail::Empty) => return Ok(Some(Vec::new())),
+        other => other?,
+    };
+    if let Some(k) = &item.key {
+        let Ok(key) = <[u8; 16]>::try_from(fetch::fetch_vec(ctx, &k.uri, None, 64).await?) else { return Ok(None) };
+        let Ok(plain) = fetch::decrypt_aes128_cbc(&key, &k.iv, data) else { return Ok(None) };
+        data = plain;
     }
     Ok(Some(data))
 }
@@ -216,7 +268,7 @@ pub(super) async fn claim(
 /// Whether the saved bytes of a part end with what the server sends for the last saved item, at exactly the place where the
 /// writer put it. The same check as `last_segment_holds`, except that a request that failed is no answer: taken for other
 /// bytes, one bad connection would leave the part behind and start the download over.
-async fn holds(
+pub(super) async fn holds(
     ctx: &ReqCtx, budget: &stream::ByteBudget, track: &TrackPlan, old: &TrackSide, file: &File, len: u64,
     current: &(impl Fn() -> bool + Sync),
 ) -> Result<bool, FetchFail> {
@@ -231,7 +283,7 @@ async fn holds(
         let mut bytes = vec![0u8; n];
         file.read_exact_at(&mut bytes, from).is_ok().then_some(bytes)
     };
-    let last = old.done - 1;
+    let mut last = old.done - 1;
     if track.items[last].whole_file {
         // It can be a whole film, so its middle and its end are compared. The start is mostly the format's own header.
         for (from, n) in crate::http_dl::existing::sample_slices(old.bytes).into_iter().rev().take(2) {
@@ -246,12 +298,29 @@ async fn holds(
         return Ok(true);
     }
     if !current() { return Err(FetchFail::Short); }
-    let Some(item) = as_written(ctx, budget, track, last).await? else { return Ok(false) };
+    if track.role == TrackRole::Vtt {
+        let Some(raw) = fetched(ctx, budget, track, last).await? else { return Ok(false) };
+        budget.release(last);
+        // Without a saved length it is a part of an older version, which wrote every part in one way.
+        let n = old.last_len.or_else(|| stream::captions::text(track.role, last, &raw).map(|t| t.len() as u64)).unwrap_or(0);
+        return Ok(n > 0 && n <= old.bytes && (last > 0 || n == old.bytes) && caption_at(file, old.bytes - n, last, &raw) == Some(n));
+    }
+    let Some(mut item) = as_written(ctx, budget, track, last).await? else { return Ok(false) };
     budget.release(last);
+    if item.is_empty() {
+        // Bytes of it were saved, so this is the server's trouble of the moment.
+        if old.last_len.is_some() { return Err(FetchFail::Empty); }
+        // The stream ends with a segment that holds nothing, so the one before it ends the part.
+        if old.done != old.total || last == 0 { return Ok(false); }
+        last -= 1;
+        let Some(before) = as_written(ctx, budget, track, last).await? else { return Ok(false) };
+        budget.release(last);
+        item = before;
+    }
     let n = item.len() as u64;
     // The only saved item starts the part as well.
     if n == 0 || n > old.bytes || (last == 0 && n != old.bytes) || old.last_len.is_some_and(|saved| saved != n) {
         return Ok(false);
     }
-    Ok(on_disk(old.bytes - n, item.len()).is_some_and(|ours| ours == item))
+    Ok(on_disk(old.bytes - n, item.len()).is_some_and(|ours| stream::ts::same_media(&ours, &item)))
 }
