@@ -145,7 +145,9 @@ async function main() {
     {
       const pageObject = /const val PAGE_OBJECT = "([^"]+)"/.exec(scanKt)[1];
       const playingJs = /private const val PLAYING_JS = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
+      const textJs = /internal const val PLAYLIST_TEXT_JS = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
       const assembleSniff = (objName) => sniffJs.replace('${playing(obj)}', () => (objName === 'maglevSniff' ? playingJs : ''))
+        .replace('$PLAYLIST_TEXT_JS', () => textJs)
         .replace(/\$MAX_PLAYING_URLS/g, '10').replace(/\$MAX_PLAYING_CHARS/g, '7168').replace(/\$PLAYING_WAIT_MS/g, '1000').replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
         .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
         .replace(/\$MAX_NAMES/g, '64').replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
@@ -314,6 +316,179 @@ async function main() {
           blob: (tagName = 'VIDEO') => events.play({ target: { tagName, src: 'blob:local' } }), fire: key => events[key]?.({ isTrusted: true, persisted: true }),
           capture: () => observer, started: () => started, peak: () => peak, feed };
       };
+      {
+        // Playlists the page carries as text: what the reader takes from a script, and when it reads.
+        const inside = new Function(textJs + '; return inside;')();
+        const page = 'https://site.test/watch/1';
+        const at = (text) => inside(text, page).map(r => r.u);
+        const master = ['#EXTM3U', '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360,CODECS="avc1.4d401e,mp4a.40.2"', 'low/list.txt?a=1',
+          '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720', 'https://cdn.test/mid', '#EXT-X-STREAM-INF:BANDWIDTH=2900000,RESOLUTION=1280x720', 'https://cdn.test/mid2', ''].join('\n');
+        const wanted = ['https://site.test/watch/low/list.txt?a=1', 'https://cdn.test/mid2'];
+        const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+        check('a main playlist in a script gives the best address of each height, with its size',
+          same(at('var a = ' + JSON.stringify(master) + ';'), wanted) && same(inside(JSON.stringify(master), page).map(r => [r.w, r.h]), [[640, 360], [1280, 720]]));
+        check('any quotes will do, JSON kept as text too', same(at('x(' + JSON.stringify(JSON.stringify({ p: master })) + ')'), wanted)
+          && same(at('var a = `' + master + '`;'), wanted) && same(at("var a = '" + master.replace(/\n/g, '\\n') + "'"), wanted) && same(at('\n' + master), wanted));
+        const b64 = Buffer.from(master).toString('base64');
+        check('base64 reads the same, alone or in a data: address', same(at('var a="' + b64 + '"'), wanted) && same(at('data:application/x-mpegurl;base64,' + b64), wanted)
+          && same(at('v.src="data:application/vnd.apple.mpegurl,' + encodeURIComponent(master) + '"'), wanted));
+        check('a data: address can hold text that names a playlist', same(at('"data:application/json;base64,' + Buffer.from('{"src":"https://cdn.test/a.m3u8?t=1"}').toString('base64') + '"'), ['https://cdn.test/a.m3u8?t=1']));
+        check('the pieces of a playlist are no files', at(JSON.stringify('#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nhttps://cdn.test/1.ts\n#EXT-X-ENDLIST')).length === 0);
+        const one = (attrs, uri, before = '') => at(JSON.stringify('#EXTM3U\n' + before + '#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360' + attrs + '\n' + uri + '\n'));
+        check('a quality whose sound is a list of its own is left out, one with its own sound is not',
+          one(',AUDIO="s"', 'https://cdn.test/v', '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="s",NAME="a",URI="a.m3u8"\n').length === 0
+          && one(',AUDIO="s"', 'https://cdn.test/v', '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="s",NAME="a"\n').length === 1);
+        check('only whole web addresses count', ['${base}/v', '{$host}/v', 'ftp://cdn.test/v', 'https://me:pw@cdn.test/v', 'javascript:1', 'https://cdn.test/ads/v'].every(u => one('', u).length === 0));
+        check('a DASH list counts by the address it says it has', same(at(JSON.stringify('<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Location>https://cdn.test/live?a=1&amp;b=2</Location><Period/></MPD>')), ['https://cdn.test/live?a=1&b=2'])
+          && at('"<MPD><Period/></MPD>"').length === 0);
+        check('a script with many pictures or markers stays cheap', (() => {
+          const t = Date.now();
+          const none = at('"data:image/png;base64,AAAA",'.repeat(40000)).length + at('#EXTM3U '.repeat(120000)).length + at('\\'.repeat(900000) + '"#EXTM3U').length;
+          return none === 0 && Date.now() - t < 1500;
+        })());
+
+        const written = (objName, state = 'complete') => {
+          const sent = [], events = {}, timers = [], eyes = [];
+          const script = (text, src = null) => ({ textContent: text, isConnected: true, reads: 0, getAttribute: k => (k === 'src' ? src : null) });
+          const tags = { script: [script('var a = ' + JSON.stringify(master)), script('', '/app.js')], video: [], audio: [], source: [] };
+          const channel = { postMessage: m => { if (m[0] === '{') sent.push(JSON.parse(m)); } };
+          const win = { [objName]: channel, addEventListener() {} };
+          const doc = { baseURI: page, readyState: state, addEventListener(k, fn) { (events[k] ||= []).push(fn); }, getElementsByTagName: t => tags[t] || [] };
+          class Eyes { constructor(cb) { eyes.push(cb); } observe() {} }
+          new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', 'MutationObserver', 'setTimeout', 'clearTimeout', assembleSniff(objName))(
+            win, doc, class { observe() {} disconnect() {} }, class {}, () => { throw new Error('asked'); }, Eyes, fn => timers.push(fn), () => {});
+          const lists = () => sent.splice(0).filter(m => m.i === 1);
+          return { tags, script, lists, eyes, events, run: () => timers.splice(0).forEach(fn => fn()), bind: data => channel.onmessage({ data }) };
+        };
+        const w = written('maglevSniff');
+        w.run();
+        check('nothing is told before the app answered', w.lists().length === 0);
+        w.bind('one');
+        const first = w.lists();
+        check('the written playlist is told for the bound document', same(first.map(m => m.u), wanted) && first.every(m => m.t === 'm' && m.n === 'one') && first[1].h === 720);
+        w.tags.script.push(w.script(JSON.stringify(master.replace(/cdn\.test/g, 'two.test'))));
+        w.eyes[0]([{ addedNodes: [1] }]);
+        w.run();
+        check('a script added later is read, the others are not read or told again', same(w.lists().map(m => m.u), ['https://two.test/mid2']));
+        w.tags.script[0].isConnected = false;
+        w.bind('two');
+        check('after an address change only what the page still holds is told again', same(w.lists().map(m => [m.n, m.u]), [['two', wanted[0]], ['two', 'https://two.test/mid2']]));
+        const early = written('maglevSniff', 'loading');
+        early.bind('one');
+        early.run();
+        check('a page that is still being written is not read', early.lists().length === 0);
+        early.events.DOMContentLoaded.forEach(fn => fn());
+        early.run();
+        check('it is read when it is complete', early.lists().length === 2);
+        const old = written(pageObject);
+        old.bind('one');
+        old.run();
+        check("the page's own world never reads it", old.lists().length === 0 && old.eyes.length === 0);
+      }
+      {
+        // What the page's own scripts read: the real script, against Node's own Response and a small server.
+        const answersKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageAnswers.kt');
+        const num = (name) => new RegExp('const val ' + name + ' = (\\d+)').exec(answersKt)[1];
+        const hook = /val SCRIPT = """([\s\S]*?)"""/.exec(answersKt)[1].replace(/\$EVENT/g, 'answer')
+          .replace(/\$(MAX_[A-Z]+)/g, (_, name) => num(name));
+        const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360\n/low\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\n/high\n';
+        const long = '#EXTM3U\n#EXT-X-TARGETDURATION:4\n' + '#EXTINF:4,\n/piece?token=abcdefghijklmnop\n'.repeat(4000);
+        const sent = { '/json': ['application/json', master], '/long': ['text/plain', long], '/talk': ['application/json', '{"a":1}'], '/page': ['text/html', master], '/clip': ['video/mp4', master] };
+        const server = require('http').createServer((q, r) => {
+          const [type, body] = sent[q.url.split('?')[0]] ?? ['text/plain', 'x'];
+          r.writeHead(q.url === '/gone' ? 404 : 200, { 'content-type': type });
+          r.end(body);
+        });
+        await new Promise((done) => server.listen(0, '127.0.0.1', done));
+        const base = 'http://127.0.0.1:' + server.address().port;
+        const ways = [Response.prototype, URL].flatMap((of) => ['text', 'json', 'arrayBuffer', 'blob', 'bytes', 'body', 'createObjectURL']
+          .map((key) => [of, key, Object.getOwnPropertyDescriptor(of, key)]).filter((w) => w[2]));
+        class Xhr extends EventTarget {
+          get responseURL() { return base + '/form'; } get status() { return 200; } get responseType() { return this.kind ?? ''; }
+          get responseText() { return master; } get response() { return this.kind ? new TextEncoder().encode(master).buffer : master; }
+          getResponseHeader(k) { return k === 'content-type' ? 'application/json' : null; }
+          send() { this.dispatchEvent(new Event('load')); }
+        }
+        const doc = new EventTarget();
+        const heard = [];
+        doc.addEventListener('answer', (e) => heard.push(e.detail));
+        const told = async () => { await new Promise((done) => setTimeout(done, 60)); return heard.splice(0); };
+        try {
+          const named = () => ways.filter((w) => w[1] !== 'body').map(([of, key]) => [of[key].name, of[key].length]).join();
+          const names = named();
+          new Function('document', 'XMLHttpRequest', hook)(doc, Xhr);
+          check('the wrapped functions keep their name and length', named() === names && Response.prototype.text !== ways[0][2].value);
+          const json = await fetch(base + '/json');
+          check('an answer nobody read is not read', (await told()).length === 0 && !json.bodyUsed);
+          check('the page gets its own answer', await json.text() === master && json.bodyUsed);
+          check('a playlist the page reads is handed over with its address, whatever its type', JSON.stringify(await told()) === JSON.stringify(['1' + base + '/json\n' + master]));
+          await (await fetch(base + '/json')).text();
+          check('the same address is handed over once', (await told()).length === 0);
+          await (await fetch(base + '/long')).arrayBuffer();
+          const cut = await told();
+          check('a long one is cut and says so', cut.length === 1 && cut[0][0] === '0' && cut[0].length < 70000 && cut[0].length > 60000);
+          const other = [];
+          for (const u of ['/talk', '/page', '/clip', '/gone']) other.push((await (await fetch(base + u)).text()).length);
+          check('other data, pages, videos and errors are not handed over', (await told()).length === 0 && other.join() === [7, master.length, master.length, 1].join());
+          const slow = await fetch(base + '/json?slow=1');
+          const reader = slow.body.getReader();
+          check('an answer of unknown size that is read piece by piece is left alone', (await reader.read()).value.length > 0 && (await told()).length === 0);
+          await reader.cancel();
+          URL.revokeObjectURL(URL.createObjectURL(new Blob([master])));
+          const blob = await told();
+          check('a blob: address made from a playlist is handed over by its scheme alone', blob.length === 1 && blob[0] === '1blob:\n' + master);
+          for (const kind of ['', 'arraybuffer', 'json']) {
+            const x = new Xhr();
+            x.kind = kind;
+            x.send();
+          }
+          check('an XMLHttpRequest is read after it ended, as text or bytes', JSON.stringify(await told()) === JSON.stringify(['1' + base + '/form\n' + master]));
+          check('a wrong receiver fails as before', await Response.prototype.text.call({}).then(() => false, (e) => e instanceof TypeError));
+        } finally {
+          for (const [of, key, way] of ways) Object.defineProperty(of, key, way);
+          server.close();
+          server.closeAllConnections?.();
+        }
+
+        const hear = () => {
+          const out = [], events = {}, timers = [], loads = [], hooks = {};
+          const channel = { postMessage: m => { if (m.startsWith('confirm:')) channel.onmessage({ data: m }); else out.push(JSON.parse(m)); } };
+          const win = { maglevSniff: channel, addEventListener() {}, location: { href: 'https://site.test/a' }, navigation: { addEventListener(k, fn) { hooks[k] = fn; } } };
+          win.top = win;
+          const clock = { t: 0, now: () => clock.t, getEntriesByName: u => loads.filter(l => l.name === u), getEntriesByType: () => [] };
+          win.performance = clock;
+          const page = { baseURI: 'https://site.test/a', readyState: 'loading', addEventListener(k, fn) { events[k] = fn; } };
+          new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'performance', 'MutationObserver', 'setTimeout', 'clearTimeout',
+            assembleSniff('maglevSniff').split('$' + '{PageAnswers.EVENT}').join('answer'))(
+            win, page, class { observe() {} disconnect() {} }, class {}, clock, class { observe() {} }, fn => timers.push(fn), () => {});
+          return { clock, loads, lists: () => out.splice(0).filter(m => m.i), bind: d => channel.onmessage({ data: 'bind:' + d + ':' + new URL(win.location.href).pathname }),
+            go: path => { const from = { url: win.location.href }; win.location.href = 'https://site.test' + path; hooks.currententrychange({ from }); },
+            give: (url, text, whole = 1) => { events.answer({ detail: whole + url + '\n' + text, stopImmediatePropagation() {} }); timers.splice(0).forEach(fn => fn()); } };
+        };
+        const brief = (l) => l.map(m => [m.i, m.u.replace('https://', ''), m.h ?? 0, m.o ? 1 : 0].join(' ')).join();
+        const a = hear();
+        a.give('https://cdn.test/one', master);
+        check('an answer waits until the app said which page it is', a.lists().length === 0);
+        a.bind('one');
+        const got = a.lists();
+        check('it is then told with its address, and its qualities with where they come from',
+          brief(got) === '2 cdn.test/one 0 0,1 cdn.test/low 360 1,1 cdn.test/high 720 1' && got.every(m => m.n === 'one') && got[1].o === 'https://cdn.test/one');
+        a.give('blob:', master);
+        check('a blob has only its qualities, seen from the page', brief(a.lists()) === '1 site.test/low 360 0,1 site.test/high 720 0');
+        a.give('https://cdn.test/fake', 'EXTM3U is a word');
+        a.give('https://cdn.test/fake', '#EXTM3U\nno playlist');
+        a.give('ftp://cdn.test/fake', 'x');
+        check('a text that is no playlist says nothing', a.lists().length === 0);
+        a.clock.t = 10;
+        a.go('/b');
+        a.clock.t = 20;
+        a.loads.push({ name: 'https://cdn.test/old', startTime: 5 }, { name: 'https://cdn.test/new', startTime: 15 });
+        const pieces = long.slice(0, 2000);
+        a.give('https://cdn.test/old', pieces);
+        a.give('https://cdn.test/new', pieces, 0);
+        a.bind('two');
+        check('after an address change only what the new view asked for is told', a.lists().map(m => m.n + m.u).join() === 'twohttps://cdn.test/new');
+      }
       // Modern resource timing can be present and still describe a playlist as CSS or plain text.
       const masked = async (objName, beforePlay, afterPlay, response, changePage = false, legacy = false, after = null, page = 'https://site.test/a') => {
         const sent = [], calls = [], events = {};
@@ -1742,7 +1917,7 @@ async function main() {
       check('a player on the page itself waits the same way, so the note never shows beside its file or playlist',
         /if \(report\.blob\) oweBlobNote\(page\)/.test(body('onScanReport')) && (viewKt.match(/"note" to "blob"/g) ?? []).length === 1);
       check('a file taken back that stays listed still holds the note back', /if \(tracker\.takeBack\(ids\)\) scheduleFlush\(\)[\s\S]*?scripted\.keys\.removeAll \{ it in ids && it !in tracker \}/.test(body('takeBack')) && !/scripted\.keys\.removeAll\(/.test(viewKt));
-      check('a playlist the page had to send something for is no row, by address or by type', /if \(c\.stream == "hls"\) hlsSeen = true[\s\S]*?if \(c\.stream != null && !method\.equals\("GET", ignoreCase = true\)\) return[\s\S]*?addStream\(item\)/.test(body('noteNetwork')) && /if \(url in posted && seen\?\.byGet != true\) return[\s\S]*?addStream\(item\)/.test(body('onSniffMessage')));
+      check('a playlist the page had to send something for is no row, by address or by type', /if \(c\.stream == "hls" && !guessed\) hlsSeen = true[\s\S]*?if \(c\.stream != null && !method\.equals\("GET", ignoreCase = true\)\) return[\s\S]*?addStream\(item\)/.test(body('noteNetwork')) && /if \(url in posted && seen\?\.byGet != true\) return[\s\S]*?addStream\(item\)/.test(body('onSniffMessage')));
       check('and the script\'s own look at it is refused before it is sent', /if \(repeatsPost\(url, request\.requestHeaders\)\) return refusedLook\(\)\s+if \(accepted\) posted\.note/.test(viewKt) && /INSPECTION_ACCEPT \} &&\s+url in posted && recentHeaders\.get\(url\)\?\.byGet != true/.test(viewKt));
       check('the app keeps which requests were a GET', /byGet = method == "GET"\)/.test(body('noteNetwork')) && /noteNetwork\(url, request\.requestHeaders, mainFrame = request\.isForMainFrame, method = request\.method\)/.test(viewKt));
       check('a whole file needs a request of this page and no playlist', /return\s+val seen = recentHeaders\.get\(url\) \?: return\s+if \(!seen\.byGet \|\| \(size == 0L && !seen\.whole && !complete\)\) return/.test(body('onWholeFile')));
