@@ -67,8 +67,8 @@ This deadline does not excuse a stall on a different range. The Forget control
 also models losing the uncollected result.
 
 Pause and Resume model a new task for the same download and source in a running
-process. A positive deadline survives repeated pauses, even if a worker returned
-before the coordinator read its result. RangeSafety-Pause drops that deadline
+process. The refused range keeps its positive deadline through repeated pauses, even
+if a worker returned before the coordinator read its result. RangeSafety-Pause drops that deadline
 and violates Deadline. Process restart is outside this model.
 
 Accept and Detach model a primary that already read Retry-After while the
@@ -90,3 +90,30 @@ the deadline. A replacement waiting for the previous split on the same link
 reports zero active connections and waits for the server. The negative
 controls omit the single request, read the page first or count a connection
 that has not opened.
+
+## Resuming after a refusal
+
+A server that serves some connections can refuse one more with a long Retry-After.
+ResumeAfterRefusal decides what such a delay holds back when the download is paused and
+resumed. Bytes that arrive over another primary connection after the refusal show that it was
+about the extra connection. Then the resumed run starts at once, opens no more
+connections than were open beside the refused one and leaves the refused range alone
+until its deadline. When nothing arrived since, the download itself was refused and the
+whole resume waits. Bytes over mobile data prove nothing, because they come from
+another address.
+
+| Action | Driver behavior |
+| --- | --- |
+| Refuse, RefuseRest | `remember_split_delay` notes the range, its deadline, the connections beside it and the primary bytes so far. |
+| Bytes | `segment_loop` counts primary bytes. A higher count than at the refusal makes it one about an extra connection. |
+| Finish | A range completes and its slot takes queued work, if any. |
+| Pause | `SplitWorkers` publishes `handoff` when the last worker is gone. |
+| Resume, WaitOver | `start_with_body` sleeps only while `SplitDeadline::pending`. `run_parts` takes the rest over: `Room::carry` caps the count and the refused ranges start in `deferred`. |
+| AskRefused | A deferred range returns to the queue at its deadline. |
+
+`FlowsAtOnce` lets only a download that was refused itself stand still. `Deadline`
+forbids an early request for the refused range, and any early request after the whole
+download was refused. `UnderCap` keeps the count down until the delay is over. The
+controls hold the whole download for any refusal, treat a carried refusal as a fresh one
+at the second pause, forget the wait, forget the refused range or forget the count. The
+model uses one deadline for all refusals and ends at the next request for the refused range.

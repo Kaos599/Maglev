@@ -428,17 +428,18 @@ impl Downloads {
         live.opening = !probe;
         let (me, id, turn) = (self.clone(), id.to_string(), live.turn.clone());
         let jh = self.handle.spawn(async move {
-            // A previous split can leave a Retry-After on this network. A pause can
-            // cancel this wait too, so keep the deadline in Live and release the turn while asleep.
+            // A server that refused the previous split itself can leave a Retry-After on this network. A pause can
+            // cancel this wait too, so keep the deadline in Live and release the turn while asleep. Refusals of one
+            // connection too many don't wait here: they stay in Live and the next split takes them over.
             let held = loop {
                 let held = turn.lock().await;
                 let wait = me.update(&id, |rec, live| {
                     let (source, deadline) = live.split_deadline.as_ref()?;
-                    if !deadline.pending() {
+                    if deadline.spent() {
                         live.split_deadline = None;
                         return None;
                     }
-                    (*source == target_key(&rec.url)).then(|| deadline.clone())
+                    (deadline.pending() && *source == target_key(&rec.url)).then(|| deadline.clone())
                 });
                 let Some(Some(deadline)) = wait else { break held };
                 drop(held);

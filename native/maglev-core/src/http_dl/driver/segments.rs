@@ -533,6 +533,14 @@ impl Room {
         self.alone > 0 && self.rest_left(now).is_some_and(|left| !left.is_zero())
     }
 
+    /// The run before this one had `running` connections open when the server refused one more until `until`. So no
+    /// more than these are opened before that, and the server is not taken to have refused this run.
+    fn carry(&mut self, running: usize, until: Instant) {
+        self.now = self.now.min(running.max(1));
+        self.refusals = self.refusals.max(1);
+        self.next_try = Some(self.next_try.map_or(until, |t| t.max(until)));
+    }
+
     /// After the server refused the download itself: when it may be asked again. The longest `Retry-After`, and longer
     /// each time when the server names none.
     fn again(&self, now: Instant) -> Instant {
@@ -640,6 +648,10 @@ pub(super) struct PartsShared {
     retry_until: Mutex<Option<Instant>>,
     /// Uncollected primary refusals also bind a replacement GET, but do not excuse unrelated stalls.
     refused_until: Mutex<Option<Instant>>,
+    /// The same refusals one by one: a run after a pause needs to know which of them were about the download itself.
+    refusals: Mutex<Vec<Refusal>>,
+    /// Bytes received over primary connections. Mobile data has another address, so its bytes say nothing about a refusal.
+    primary_bytes: AtomicU64,
     early_reconnect_used: AtomicBool,
     /// Segment tasks that run over mobile data right now (they are part of `active` too).
     mobile_active: AtomicU32,
@@ -667,6 +679,8 @@ impl PartsShared {
             resting: AtomicU32::new(0),
             retry_until: Mutex::new(None),
             refused_until: Mutex::new(None),
+            refusals: Mutex::new(Vec::new()),
+            primary_bytes: AtomicU64::new(0),
             early_reconnect_used: AtomicBool::new(false),
             mobile_active: AtomicU32::new(0),
             mobile_bytes,
@@ -690,6 +704,18 @@ impl PartsShared {
     fn replacement_deadline(&self) -> Option<Instant> {
         let retry = *self.retry_until.lock();
         retry.max(*self.refused_until.lock())
+    }
+
+    /// What the run after this one has to respect. Bytes that came over a primary connection after a refusal show that
+    /// the server was serving the download and only turned away one connection more. Waiting as a whole for that would
+    /// freeze a healthy download, so only a refusal that nothing followed holds back the next run.
+    fn handoff(&self) -> Handoff {
+        let now = Instant::now();
+        let bytes = self.primary_bytes.load(Ordering::Relaxed);
+        let mut refusals = self.refusals.lock().clone();
+        refusals.retain(|r| r.until > now);
+        let until = refusals.iter().filter(|r| r.bytes_before == Some(bytes)).map(|r| r.until).max();
+        Handoff { until, refusals }
     }
 
     /// A write still claims its exact range under the layout lock.
@@ -823,19 +849,58 @@ impl Drop for MobileTick {
     }
 }
 
+/// A primary request the server answered with a positive `Retry-After`.
+#[derive(Clone)]
+struct Refusal {
+    /// The first byte it asked for.
+    from: u64,
+    until: Instant,
+    /// How many other primary connections were open.
+    beside: usize,
+    /// `primary_bytes` when it was refused. None once a later run took it over: that run started, so the refusal was not
+    /// about the download itself, and a second quick pause must not turn it into that.
+    bytes_before: Option<u64>,
+}
+
+/// What a split that ended leaves for the run after it.
+#[derive(Clone, Default)]
+struct Handoff {
+    /// The server refused the download itself: nothing may ask before.
+    until: Option<Instant>,
+    /// Every refusal whose time is not over.
+    refusals: Vec<Refusal>,
+}
+
 /// A resumed task can itself be cancelled. Each task waits on a clone, without retaining the part file.
 #[derive(Clone)]
-pub(super) struct SplitDeadline(tokio::sync::watch::Receiver<Option<Instant>>);
+pub(super) struct SplitDeadline(tokio::sync::watch::Receiver<Handoff>);
 
 impl SplitDeadline {
+    /// The next run has to wait as a whole.
     pub(super) fn pending(&self) -> bool {
         // An open sender means a worker may still be recording a longer delay.
-        self.0.has_changed().is_ok() || self.0.borrow().is_some_and(|t| t > Instant::now())
+        self.0.has_changed().is_ok() || self.0.borrow().until.is_some_and(|t| t > Instant::now())
+    }
+
+    /// Nothing is left that a next run has to respect.
+    pub(super) fn spent(&self) -> bool {
+        self.0.has_changed().is_err() && self.0.borrow().refusals.iter().all(|r| r.until <= Instant::now())
+    }
+
+    /// The refusals a run that starts now takes over, each about one connection more than the server served.
+    fn carried(&self) -> Vec<Refusal> {
+        let now = Instant::now();
+        let mut refusals = self.0.borrow().refusals.clone();
+        refusals.retain(|r| r.until > now);
+        for r in &mut refusals {
+            r.bytes_before = None;
+        }
+        refusals
     }
 
     pub(super) async fn wait(mut self) {
         let _ = self.0.changed().await;
-        let deadline = *self.0.borrow();
+        let deadline = self.0.borrow().until;
         if let Some(until) = deadline.filter(|t| *t > Instant::now()) {
             tokio::time::sleep_until(until.into()).await;
         }
@@ -845,12 +910,12 @@ impl SplitDeadline {
 /// The coordinator and the workers own this together. Aborting a task does not end its current poll.
 struct SplitWorkers {
     shared: Arc<PartsShared>,
-    done: tokio::sync::watch::Sender<Option<Instant>>,
+    done: tokio::sync::watch::Sender<Handoff>,
 }
 
 impl Drop for SplitWorkers {
     fn drop(&mut self) {
-        let _ = self.done.send(self.shared.replacement_deadline());
+        let _ = self.done.send(self.shared.handoff());
     }
 }
 
@@ -869,7 +934,7 @@ impl Drop for PartsGuard {
             return;
         };
         if live.parts.as_ref().is_some_and(|p| Arc::ptr_eq(p, &self.shared)) {
-            if live.split_deadline.as_ref().is_some_and(|(_, deadline)| !deadline.pending()) {
+            if live.split_deadline.as_ref().is_some_and(|(_, deadline)| deadline.spent()) {
                 live.split_deadline = None;
             }
             live.parts = None;
@@ -1287,21 +1352,27 @@ impl Downloads {
         parts.share = has_direct;
         parts.piece = piece;
         let shared = Arc::new(parts);
-        let (done, receiver) = tokio::sync::watch::channel(None);
+        let (done, receiver) = tokio::sync::watch::channel(Handoff::default());
         // Register before spawning. A network restart can detach this receiver without
         // an old worker putting it back when it finishes publishing a refusal.
-        if self.update(id, |r, live| {
+        let Some(Some(carried)) = self.update(id, |r, live| {
             if r.state != State::Downloading || live.task.as_ref().map(|t| t.id()) != tokio::task::try_id() {
-                return false;
+                return None;
             }
-            live.split_deadline = Some((target_key(&r.url), SplitDeadline(receiver)));
+            let key = target_key(&r.url);
+            let carried = live.split_deadline.take().filter(|(source, _)| *source == key)
+                .map(|(_, old)| old.carried()).unwrap_or_default();
+            live.split_deadline = Some((key, SplitDeadline(receiver)));
             live.parts = Some(shared.clone());
             live.opening = false;
             r.held = held_of(&shared.snapshot());
-            true
-        }) != Some(true) {
+            Some(carried)
+        }) else {
             return PartsEnd::Stop;
-        }
+        };
+        // They bind this run as they bound the last one, and a pause has to hand them on again.
+        *shared.refused_until.lock() = carried.iter().map(|r| r.until).max();
+        shared.refusals.lock().clone_from(&carried);
         let _guard = PartsGuard { dl: self.clone(), id: id.to_string(), shared: shared.clone() };
         // Drop our worker reference before the guard, so a finished split leaves no pending wait.
         let workers = Arc::new(SplitWorkers { shared: shared.clone(), done });
@@ -1353,6 +1424,9 @@ impl Downloads {
             }
             slots
         });
+        for r in &carried {
+            room.carry(r.beside, r.until);
+        }
         // Three checks before the first report for shorter layouts. Wide layouts
         // get one check halfway through each of the first two report periods.
         let short = conns == AUTO_MAX as usize;
@@ -1375,6 +1449,15 @@ impl Downloads {
             let mut aside: Vec<usize> = Vec::new();
             // Only refused ranges need storage. Each is owned by exactly one queue or worker.
             let mut deferred: Vec<(usize, Instant)> = Vec::new();
+            if !carried.is_empty() {
+                // A pause does not shorten the time the server named for a range.
+                let (layout, now) = (shared.snapshot(), Instant::now());
+                waiting.retain(|&idx| {
+                    let until = carried.iter().filter(|r| r.from == layout[idx].pos && r.until > now).map(|r| r.until).max();
+                    deferred.extend(until.map(|t| (idx, t)));
+                    until.is_none()
+                });
+            }
             // How often in a row a request with nothing beside it was refused: for a tail with nothing else left to do, or
             // for any part once there is only one connection.
             let mut refused_itself = 0u32;
@@ -1957,19 +2040,30 @@ impl Downloads {
     }
 
     /// The response body can block, and a tail worker can return without joining the main retry path.
-    /// Publish the primary server's delay as soon as the headers arrive, before either can be cancelled.
-    fn remember_split_delay(&self, shared: &PartsShared, status: u16, headers: &Headers) -> Option<Instant> {
+    /// Publish the primary server's delay as soon as the headers arrive, before either can be cancelled. `from` is the
+    /// first byte the request asked for.
+    fn remember_split_delay(&self, shared: &PartsShared, from: u64, status: u16, headers: &Headers) -> Option<Instant> {
         if !matches!(status, 408 | 429 | 500 | 502 | 503 | 504) {
             return None;
         }
         let delay = parse_retry_after(headers.retry_after.as_deref()).filter(|d| !d.is_zero())?;
         let until = Instant::now() + delay;
+        let bytes_before = Some(shared.primary_bytes.load(Ordering::Relaxed));
+        // Without this one, those on mobile data and those that only wait to ask again.
+        let not_open = shared.mobile_active() + shared.resting.load(Ordering::Relaxed) + 1;
+        let beside = shared.active().saturating_sub(not_open) as usize;
         #[cfg(test)]
         {
             let hook = self.inner.lock().before_refusal.take();
             if let Some(hook) = hook {
                 hook(until);
             }
+        }
+        {
+            let now = Instant::now();
+            let mut refusals = shared.refusals.lock();
+            refusals.retain(|r| r.until > now);
+            refusals.push(Refusal { from, until, beside, bytes_before });
         }
         let mut latest = shared.refused_until.lock();
         *latest = (*latest).max(Some(until));
@@ -2002,7 +2096,7 @@ impl Downloads {
                 Ok(mut resp) => {
                     let status = resp.status().as_u16();
                     let mut headers = read_headers(resp.headers());
-                    self.remember_split_delay(shared, status, &headers);
+                    self.remember_split_delay(shared, at, status, &headers);
                     session::mark_check(&mut resp, status, &mut headers).await;
                     if headers.check {
                         return Outcome::Check(status);
@@ -2359,7 +2453,7 @@ impl Downloads {
             };
             let status = resp.status().as_u16();
             let mut headers = read_headers(resp.headers());
-            let until = if mobile { None } else { self.remember_split_delay(shared, status, &headers) };
+            let until = if mobile { None } else { self.remember_split_delay(shared, pos, status, &headers) };
             // A share link's file address that is refused, gone or answers a page has usually run out: every part
             // stops and the share link is read again, instead of leaving the split for good.
             if take.is_none() && shared.refresh_direct && direct_ran_out(status, &headers) {
@@ -2461,6 +2555,9 @@ impl Downloads {
                 }
                 // Speed and the stall clock count what arrived; progress counts what is written.
                 shared.bytes.fetch_add(len, Ordering::Relaxed);
+                if !mobile {
+                    shared.primary_bytes.fetch_add(len, Ordering::Relaxed);
+                }
                 self.pace_parts(shared, len).await;
                 if pos > last {
                     return SegEnd::Done;
@@ -5977,7 +6074,138 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A new task for this download must still respect the primary's positive Retry-After.
+    /// Waits until the last task of a paused split is gone. True when the next run has to wait as a whole.
+    async fn resume_has_to_wait(d: &Arc<Downloads>, id: &str) -> bool {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                {
+                    let inner = d.inner.lock();
+                    let live = &inner.live[id];
+                    let (_, deadline) = live.split_deadline.as_ref().expect("the refusal was forgotten");
+                    if live.parts.is_none() && deadline.0.has_changed().is_err() {
+                        return deadline.pending();
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the paused split never ended")
+    }
+
+    /// The server serves two connections and sends the third away for ten minutes. That says nothing about the two: after
+    /// a pause they go on at once, and only the refused range waits.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_extra_connection_does_not_hold_up_a_resume() {
+        let dir = tmpdir("resume-extra");
+        let data = Arc::new(sample(24 * 1024 * 1024 + 5));
+        let last = plan_split(data.len() as u64, 3)[2].start;
+        let (port, stats) = serve(data.clone(), Mode::LastBusy(600)).await;
+        let d = manager(&dir);
+        let id = d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":3}"#).unwrap().id;
+        let run = split_run(&d).await;
+        // The refusal has reached its worker, and another connection has brought bytes since.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let left = run.handoff();
+                if !left.refusals.is_empty() && left.until.is_none() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.expect("no bytes after the refusal");
+        d.pause(&id).unwrap();
+        assert!(!resume_has_to_wait(&d, &id).await, "one refused connection froze the download");
+
+        d.resume(&id).unwrap();
+        let run = split_run(&d).await;
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while run.snapshot()[..2].iter().any(|s| s.pos <= s.end) {
+                assert!(run.active() <= 2, "more connections than the server took");
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.expect("the two ranges the server had served did not go on");
+
+        // A second pause does not turn the old refusal into one of the whole download, nor lose it.
+        d.pause(&id).unwrap();
+        assert!(!resume_has_to_wait(&d, &id).await, "a carried refusal counted as a new one");
+        d.resume(&id).unwrap();
+        split_run(&d).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let asked = closed_ranges(&stats).iter().filter(|r| r.0 == last).count();
+        assert_eq!(asked, 1, "the refused range was asked for before its time");
+
+        // Another network has another address, so nothing is left to wait for.
+        d.network_changed();
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Nothing was being served when the server said to come back later, so a pause and a resume ask no sooner.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_download_refused_itself_still_waits_after_a_resume() {
+        let dir = tmpdir("resume-refused");
+        let (port, stats) = serve(Arc::new(sample(BIG)), Mode::LimitFor(0, 600)).await;
+        let d = manager(&dir);
+        let id = d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":2}"#).unwrap().id;
+        let run = split_run(&d).await;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while run.refusals.lock().len() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.expect("the server did not refuse both parts");
+        // Twice: cancelling the task that waits must not lose the time either.
+        for _ in 0..2 {
+            d.pause(&id).unwrap();
+            assert!(resume_has_to_wait(&d, &id).await, "the server's wait was lost");
+            d.resume(&id).unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let snap = &d.snapshots()[0];
+            assert_eq!(snap["state"], "downloading");
+            assert_eq!(snap["segments_active"], 0, "no replacement request while waiting");
+            assert_eq!(snap["stalled"], true);
+            assert_eq!(snap["down_bps"], 0);
+            assert_eq!(closed_ranges(&stats).len(), 2, "asked before the time the server named");
+        }
+        d.pause(&id).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_refusal_that_no_byte_followed_holds_back_the_next_run() {
+        let (_rt, dir, d, file) = super::super::tests::gap_download("handoff");
+        let shared = PartsShared::new(file, plan_split(1000, 4), 1000, ETAG.into(), 0, Arc::default());
+        let busy = |secs: u64| Headers { retry_after: Some(secs.to_string()), ..Default::default() };
+        // The only connection had brought bytes, and its next request is refused.
+        shared.primary_bytes.store(100, Ordering::Relaxed);
+        let first = d.remember_split_delay(&shared, 250, 429, &busy(600));
+        assert!(first.is_some());
+        assert_eq!(shared.handoff().until, first);
+        // Bytes over mobile data come from another address.
+        shared.bytes.fetch_add(50, Ordering::Relaxed);
+        assert_eq!(shared.handoff().until, first);
+        shared.primary_bytes.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(shared.handoff().until, None);
+        // Then the server refuses the rest for a shorter time. Only that one holds back the next run.
+        let second = d.remember_split_delay(&shared, 500, 503, &busy(30));
+        assert!(second.is_some() && second < first);
+        let left = shared.handoff();
+        assert_eq!(left.until, second);
+        assert_eq!(left.refusals.iter().map(|r| r.from).collect::<Vec<_>>(), vec![250, 500]);
+
+        // The next run keeps to what the server took until the time is over, then tries one more.
+        let (now, until) = (Instant::now(), first.unwrap());
+        let mut room = Room::new(4);
+        room.carry(2, until);
+        assert_eq!(room.now, 2);
+        assert!(!room.one_more(2, true, now));
+        assert!(room.one_more(2, true, until));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A range the server refused is not asked for sooner after a pause, however often that happens.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn immediate_resume_keeps_a_primary_refusal_deadline() {
         let dir = tmpdir("resume-busy");
@@ -5999,17 +6227,8 @@ mod tests {
         .expect("no refusal reached a worker");
         d.pause(&id).unwrap();
         d.resume(&id).unwrap();
-        // Cancel the waiting task too. Reading the deadline must not consume it.
-        tokio::time::timeout(Duration::from_secs(1), async {
-            while d.inner.lock().live[&id].parts.is_some() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        }).await.expect("old split still attached");
-        assert!(Instant::now() < deadline);
-        let snap = &d.snapshots()[0];
-        assert_eq!(snap["segments_active"], 0, "no replacement request while waiting");
-        assert_eq!(snap["stalled"], true);
-        assert_eq!(snap["down_bps"], 0);
+        // Cancel the resumed task too, whether it waits or runs by now. Taking the deadline over must not consume it.
+        tokio::time::sleep(Duration::from_millis(100)).await;
         d.pause(&id).unwrap();
         d.resume(&id).unwrap();
         wait_for(&d, "finished").await;
