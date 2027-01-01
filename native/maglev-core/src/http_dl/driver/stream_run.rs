@@ -517,6 +517,7 @@ const MOBILE_BUSY_PAUSE: Duration = Duration::from_secs(30);
 
 /// What every call of the track loop needs.
 struct StreamCtx<'a> {
+    ranged: bool,
     versions: Arc<fetch::RangeVersions>,
     id: &'a str,
     ctx: &'a ReqCtx,
@@ -1106,6 +1107,7 @@ impl Downloads {
             }
             let mut sc = Sidecar::new(c.url, c.name, c.est, None);
             sc.stream = Some(StreamSide {
+                ranged: Some(c.ranged),
                 tracks: runs
                     .iter()
                     .zip(c.tracks.iter())
@@ -1319,6 +1321,12 @@ impl Downloads {
 
         // Open one part file per track and decide where each continues.
         let adopted = self.update(&id, |r, _| r.adopted).unwrap_or(false);
+        // A replacement playlist can switch from byte ranges to whole segments
+        // without changing the item count. Older checkpoints lack this distinction.
+        let ranged = tracks.iter().any(|t| t.items.iter().any(|item| item.range.is_some()));
+        let renewal = plan::hls_choice(&spec).is_some_and(|(v, a)| v.contains('~') || a.contains('~'));
+        let compare_prefix = spec.kind == StreamKind::Hls
+            && (renewal || ranged || side.as_ref().is_some_and(|s| s.ranged != Some(false)));
         let opened = runs.len();
         for (i, t) in tracks.iter().enumerate().skip(opened) {
             let path = folder.join(plan::part_file_name(&name, t.role));
@@ -1333,11 +1341,7 @@ impl Downloads {
             let flen = file.metadata().map(|m| m.len()).unwrap_or(0);
             let (mut done, mut bytes) = plan::resume_point(saved, t.items.len(), flen);
             let mut last_len = saved.and_then(|s| s.last_len).unwrap_or(0);
-            // A per-transfer range validator expires with its worker. A signed URL can
-            // rotate while paused. Reestablish continuity before touching the saved bytes.
-            let renewal = plan::hls_choice(&spec).is_some_and(|(v, a)| v.contains('~') || a.contains('~'));
-            if let Some(old) = saved.filter(|s| spec.kind == StreamKind::Hls && (s.done > 0 || s.bytes > 0)
-                && (renewal || t.items.iter().any(|s| s.range.is_some()))) {
+            if let Some(old) = saved.filter(|s| compare_prefix && (s.done > 0 || s.bytes > 0)) {
                 if done == 0 || bytes == 0 {
                     self.dispatch(&id, Event::ValidatorChanged);
                     return;
@@ -1383,7 +1387,7 @@ impl Downloads {
             }
             runs.push(TrackRun { needs_sync: true, file: Arc::new(file), done, bytes, last_len });
         }
-        let c = StreamCtx { versions, id: &id, ctx: &ctx, folder: &folder, name: &name, url: &url, est, tracks };
+        let c = StreamCtx { ranged, versions, id: &id, ctx: &ctx, folder: &folder, name: &name, url: &url, est, tracks };
         // A track that starts over loses its saved position before its bytes: with Maglev closed in between, that
         // position would later count for whatever the part holds by then.
         let behind = side.as_ref().is_some_and(|s| {
@@ -2184,7 +2188,7 @@ mod tests {
                     request.await.unwrap();
                 }
             });
-            let c = StreamCtx { versions: Default::default(), id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: &origin, est: None, tracks: &tracks };
+            let c = StreamCtx { ranged: false, versions: Default::default(), id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: &origin, est: None, tracks: &tracks };
             let mut runs = [file, File::create(dir.join("sound.part")).unwrap()].into_iter()
                 .map(|f| TrackRun { needs_sync: true, file: Arc::new(f), done: 0, bytes: 0, last_len: 0 }).collect::<Vec<_>>();
             let order = TrackOrder::new(0, &tracks, &runs);
@@ -2229,7 +2233,7 @@ mod tests {
                     socket.write_all(b"HTTP/1.1 429 Busy\r\nRetry-After: 60\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
                 }
             });
-            let c = StreamCtx { versions: Default::default(), id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: &tracks[0].items[0].url, est: None, tracks: &tracks };
+            let c = StreamCtx { ranged: false, versions: Default::default(), id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: &tracks[0].items[0].url, est: None, tracks: &tracks };
             let mut runs = [file, File::create(dir.join("sound.part")).unwrap()].into_iter()
                 .map(|f| TrackRun { needs_sync: true, file: Arc::new(f), done: 0, bytes: 0, last_len: 0 }).collect::<Vec<_>>();
             let mut room = Room::new(2);
@@ -2378,7 +2382,7 @@ mod tests {
         // Nothing listens there: a request would end the run in another way.
         let items = (0..3).map(|n| stream::Segment::plain(format!("http://127.0.0.1:1/{n}.ts"))).collect();
         let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items, fmp4: false }];
-        let c = StreamCtx { versions: Default::default(), id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: "http://127.0.0.1:1/index.m3u8", est: None, tracks: &tracks };
+        let c = StreamCtx { ranged: false, versions: Default::default(), id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: "http://127.0.0.1:1/index.m3u8", est: None, tracks: &tracks };
         let mut runs = vec![TrackRun { needs_sync: true, file: Arc::new(file), done: 0, bytes: 0, last_len: 0 }];
         let (budget, mut room, t0) = (Arc::new(stream::ByteBudget::new(1024)), Room::new(4), Instant::now());
         assert!(room.refused(0, t0, Some(Duration::from_secs(600)), t0));
@@ -2531,7 +2535,7 @@ mod tests {
             TrackPlan { role: stream::TrackRole::Video, items: vec![item.clone()], fmp4: true },
             TrackPlan { role: stream::TrackRole::Audio, items: vec![item], fmp4: true },
         ];
-        let c = StreamCtx { versions: Default::default(), id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: STALE_URL, est: None, tracks: &tracks };
+        let c = StreamCtx { ranged: false, versions: Default::default(), id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: STALE_URL, est: None, tracks: &tracks };
         let mut runs = vec![
             TrackRun { needs_sync: false, file: Arc::new(first_file), done: 0, bytes: 0, last_len: 0 },
             TrackRun { needs_sync: false, file: Arc::new(second_file), done: 0, bytes: 0, last_len: 0 },
@@ -2559,7 +2563,7 @@ mod tests {
         let (_rt, dir, d, file) = gap_download("stream_checkpoint");
         let Ok(ctx) = d.req_ctx("dl_a") else { panic!("no request context") };
         let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items: vec![], fmp4: false }];
-        let c = StreamCtx { versions: Default::default(), id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: STALE_URL, est: Some(1000), tracks: &tracks };
+        let c = StreamCtx { ranged: false, versions: Default::default(), id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: STALE_URL, est: Some(1000), tracks: &tracks };
         let mut runs = [TrackRun { needs_sync: true, file: Arc::new(file), done: 3, bytes: 300, last_len: 100 }];
         d.sync_unsupported_test.store(true, Ordering::Relaxed);
         assert!(matches!(d.flush_stream_side(&c, &mut runs), Some(Ok(Ok(())))));
@@ -2587,7 +2591,7 @@ mod tests {
             flush_across_gap(&rt, &dir, &d, event, move || {
                 let Ok(ctx) = d2.req_ctx("dl_a") else { panic!("no request context") };
                 let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items: vec![], fmp4: false }];
-                let c = StreamCtx { versions: Default::default(), id: "dl_a", ctx: &ctx, folder: &folder, name: "a.bin", url: STALE_URL, est: Some(1000), tracks: &tracks };
+                let c = StreamCtx { ranged: false, versions: Default::default(), id: "dl_a", ctx: &ctx, folder: &folder, name: "a.bin", url: STALE_URL, est: Some(1000), tracks: &tracks };
                 let mut runs = [TrackRun { needs_sync: true, file: Arc::new(file), done: 3, bytes: 300, last_len: 100 }];
                 d2.flush_stream_side(&c, &mut runs);
             });
@@ -3884,6 +3888,11 @@ index.m3u8
     }
 
     async fn restored_hls_pair(d: &Path) -> RestoredHlsPair {
+        restored_hls_pair_with_ranges(d, None).await
+    }
+
+    /// Missing range metadata reproduces checkpoints saved by older builds.
+    async fn restored_hls_pair_with_ranges(d: &Path, ranged: Option<bool>) -> RestoredHlsPair {
         let (port, stats) = serve_hls(false).await;
         let url = format!("http://127.0.0.1:{port}/choice.m3u8");
         let fresh = format!("http://127.0.0.1:{port}/shuffled.m3u8");
@@ -3911,7 +3920,7 @@ index.m3u8
         }
         let side = sidecar_path(d, &record.name);
         let mut checkpoint = Sidecar::new(&url, &record.name, None, None);
-        checkpoint.stream = Some(StreamSide { tracks });
+        checkpoint.stream = Some(StreamSide { ranged, tracks });
         checkpoint.save(&side).unwrap();
         parts.push((side.clone(), std::fs::read(&side).unwrap()));
         let r = record.stream.as_mut().unwrap();
@@ -4012,7 +4021,7 @@ index.m3u8
         std::fs::write(&part, &prefix).unwrap();
         let path = sidecar_path(&d, &record.name);
         let mut side = Sidecar::new(&url, &record.name, None, None);
-        side.stream = Some(StreamSide { tracks: vec![TrackSide {
+        side.stream = Some(StreamSide { ranged: None, tracks: vec![TrackSide {
             done: 3, bytes: prefix.len() as u64, total: PIECES, last_len: Some(PIECE_LEN as u64),
         }] });
         side.save(&path).unwrap();
@@ -4212,7 +4221,7 @@ index.m3u8
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn restored_hls_confirms_only_the_saved_video_and_sound_after_reorder() {
         let d = dir("hls-confirmed-reorder");
-        let RestoredHlsPair { manager: m, stats, url, fresh, saved, parts } = restored_hls_pair(&d).await;
+        let RestoredHlsPair { manager: m, stats, url, fresh, saved, parts } = restored_hls_pair_with_ranges(&d, Some(false)).await;
         let probe = m.probe_stream(&fresh, r#"{"list_stream_qualities":true}"#).await.unwrap();
         let video = &probe.variants.iter().find(|v| v.height == Some(180)).unwrap().id;
         let large = &probe.variants.iter().find(|v| v.height == Some(360)).unwrap().id;
@@ -4370,7 +4379,7 @@ index.m3u8
         let side = sidecar_path(&d, &record.name);
         std::fs::write(&part, &held).unwrap();
         let mut saved = Sidecar::new(&url, &record.name, None, None);
-        saved.stream = Some(StreamSide { tracks: vec![TrackSide {
+        saved.stream = Some(StreamSide { ranged: None, tracks: vec![TrackSide {
             done: 1, bytes: record.held, total: PIECES, last_len: Some(record.held),
         }] });
         saved.save(&side).unwrap();
@@ -4687,9 +4696,33 @@ index.m3u8
         std::fs::write(&part, vec![9u8; PIECE_LEN]).unwrap();
         let mut sc = Sidecar::new(&url, name, None, None);
         let kept = TrackSide { done: 1, bytes: PIECE_LEN as u64, total: PIECES, last_len: Some(PIECE_LEN as u64) };
-        sc.stream = Some(StreamSide { tracks: vec![kept] });
+        sc.stream = Some(StreamSide { ranged: Some(false), tracks: vec![kept] });
         sc.save(&sidecar_path(d, name)).unwrap();
         (m, part)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ranged_prefix_cannot_splice_into_same_count_whole_segments() {
+        let _g = crate::boost::test_lock();
+        for ranged in [Some(true), None] {
+            let d = dir("range-to-whole");
+            let (m, part) = taken_over_with_other_bytes(&d).await;
+            m.update("dl_s", |r, _| r.adopted = false);
+            let path = sidecar_path(&d, "Film 1080p.mp4");
+            let mut side: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            if let Some(value) = ranged {
+                side["stream"]["ranged"] = json!(value);
+            } else {
+                side["stream"].as_object_mut().unwrap().remove("ranged");
+            }
+            std::fs::write(&path, serde_json::to_vec(&side).unwrap()).unwrap();
+            let before = std::fs::read(&path).unwrap();
+            m.clone().transfer_stream("dl_s".into()).await;
+            assert_eq!(m.state_of("dl_s"), Some(State::Error(DlError::FileChanged)));
+            assert_eq!(std::fs::read(&part).unwrap(), vec![9u8; PIECE_LEN]);
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 
     // The part taken over holds another rendition. Android closes Maglev right after it is emptied: a record that still

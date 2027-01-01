@@ -198,7 +198,11 @@ impl RangeVersions {
         {
             return Err(FetchFail::RangeIgnored);
         }
-        let redirect = (resp.url().as_str() != url).then(|| resp.url().to_string());
+        // Fragments are local to the player and never distinguish HTTP requests.
+        let url = url.split_once('#').map_or(url, |(request, _)| request);
+        let target = resp.url().as_str();
+        let target = target.split_once('#').map_or(target, |(request, _)| request);
+        let redirect = (target != url).then(|| target.to_owned());
         let version = RangeVersion { total, redirect, etag, modified };
         let mut pinned = self.0.lock();
         match pinned.get(url) {
@@ -540,15 +544,19 @@ mod tests {
                 ("2-3/4\r\nContent-Range: bytes 0-1/4", "a", "ok"),
                 ("0-3/4", "a", "ab"),
                 ("0-1/4", "a\"\r\nETag: \"b", "ab"),
+                ("0-1/4", "weak", "ab"),
                 ("0-1/4", "a", "ab"),
                 ("2-3/4", "b", "cd"),
+                ("2-3/4", "b", "cd"),
                 ("2-3/5", "a", "cd"),
+                ("2-3/4", "a", "cd"),
                 ("2-3/4", "a", "cd"),
             ] {
                 let (mut conn, _) = listener.accept().await.unwrap();
                 conn.read(&mut [0; 1024]).await.unwrap();
                 let length = if range == "0-3/4" { "" } else { "Content-Length: 2\r\n" };
-                let reply = format!("HTTP/1.1 206 Partial Content\r\n{length}Content-Range: bytes {range}\r\nETag: \"{tag}\"\r\nConnection: close\r\n\r\n{body}");
+                let strength = if tag == "weak" { "W/" } else { "" };
+                let reply = format!("HTTP/1.1 206 Partial Content\r\n{length}Content-Range: bytes {range}\r\nETag: {strength}\"{tag}\"\r\nConnection: close\r\n\r\n{body}");
                 conn.write_all(reply.as_bytes()).await.unwrap();
             }
         });
@@ -560,9 +568,13 @@ mod tests {
         let versions = RangeVersions::default();
         let read = |offset| fetch_vec_in(&ctx, &url, Some((offset, 2)), 16, None, Some(&versions));
         assert!(matches!(read(0).await, Err(FetchFail::RangeIgnored)));
+        assert!(matches!(read(0).await, Err(FetchFail::RangeIgnored)));
         assert_eq!(read(0).await.unwrap(), b"ab");
+        let fragment = format!("{url}#second");
+        assert!(matches!(fetch_vec_in(&ctx, &fragment, Some((2, 2)), 16, None, Some(&versions)).await, Err(FetchFail::RangeIgnored)));
         assert!(matches!(read(2).await, Err(FetchFail::RangeIgnored)));
         assert!(matches!(read(2).await, Err(FetchFail::RangeIgnored)));
+        assert_eq!(fetch_vec_in(&ctx, &fragment, Some((2, 2)), 16, None, Some(&versions)).await.unwrap(), b"cd");
         assert_eq!(read(2).await.unwrap(), b"cd");
         server.await.unwrap();
     }

@@ -19,6 +19,8 @@ The eight no-fault download rows include four intended refusals for a new host, 
 
 The review added checks for duplicate IDs before filtering, a non-first default audio track, retained bytes after interruption, invalid ranges, missing initialization maps, incomplete manifests, shifted timestamps and sparse video. On the emulator 117 browser, 24 preview and 39 export unit tests passed. The focused host Rust run passed 215 tests. The Android Rust run passed 137 tests including the instrumentation that records observations. These totals overlap in scope and should be reported separately.
 
+A checkpoint records whether any track used byte ranges. On HLS resume, Maglev compares the committed prefix when either plan uses ranges, when the old checkpoint lacks that flag, or when the selection allows signed renewal. This can cost one extra download of every saved segment per attempt. Ordinary whole-segment checkpoints without renewal skip that comparison. The range validator ignores URL fragments and rejects weak ETags.
+
 ## Release checks still open
 
 - Run the full browser → quality sheet → save → reopen path on the final APK, including private session teardown and both response types on the same path.
