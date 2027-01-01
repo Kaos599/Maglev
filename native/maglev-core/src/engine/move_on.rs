@@ -855,8 +855,10 @@ impl MaglevEngine {
         if matches!(state, RqState::Initializing { .. }) {
             return None;
         }
-        let whole = state != RqState::Error && (real_finished(&h, &stats) || nothing_selected(&h)) && note.saved_looks_the_same();
-        let plan = Self::plan_between(&h, &note.staged, &note.saved).filter(|_| whole);
+        // A handle opened with keep_missing_files while the directory was away still
+        // counts its pieces as missing. Only a read of the returned files can judge them.
+        let reopen = state == RqState::Error || !(real_finished(&h, &stats) || nothing_selected(&h));
+        let plan = Self::plan_between(&h, &note.staged, &note.saved).filter(|_| note.saved_looks_the_same());
         let Some(plan) = plan else {
             let _moving = self.mark_moving_on(id, &h)?;
             self.go_back(id, &h, &note);
@@ -880,7 +882,13 @@ impl MaglevEngine {
         }
         let _claim = self.claim_both(&plan)?;
         let read = self.saved_reads.lock().get(id).cloned()?;
-        Some(self.free_or_go_back(id, &h, &Note { files: read.files, ..note }))
+        let verified = Note { files: read.files, ..note };
+        if reopen {
+            let reopened = self.handle.block_on(self.repoint(id, &h, &verified.saved, Some(&verified), verified.unproven));
+            let Ok(current) = reopened else { return Some(MoveOnResult::Later) };
+            return Some(self.finish_move_on(id, &current, &verified));
+        }
+        Some(self.free_or_go_back(id, &h, &verified))
     }
 
     /// Only startup can safely redirect a deferred session row. A normal retry would open the
@@ -922,8 +930,13 @@ impl MaglevEngine {
     /// still there: it goes back to that one first.
     pub(super) fn must_go_back_first(self: &Arc<Self>, id: &str) -> bool {
         let Some(note) = Note::load(&self.session_dir, id) else { return false };
+        // Until the stale handle is replaced, the storage poll would mistake the
+        // returned files for new files from another app. Deferred rows have no handle
+        // and must first be allowed to load.
+        let stale = Self::parse_id(id).ok().and_then(|(_, hash)| self.find(hash))
+            .is_some_and(|h| !real_finished(&h, &h.stats()) && !nothing_selected(&h));
         let back = self.saved_row_folder(id).as_deref() == Some(note.saved.as_path())
-            && (note.unavailable() || !note.saved_looks_the_same());
+            && (stale || note.unavailable() || !note.saved_looks_the_same());
         self.settle_move_ons();
         back
     }
@@ -1376,6 +1389,29 @@ mod tests {
             assert_eq!(f.handle().maglev_read_only(), f.unproven);
             f.end();
         }
+    }
+
+    #[test]
+    fn a_returned_directory_reopens_before_freeing_the_remaining_files() {
+        let mut f = Fixture::new("move-on-folder-restored");
+        f.switched();
+        f.engine.shutdown().unwrap();
+        std::fs::remove_file(f.staged.join("a.bin")).unwrap();
+        let held = f.saved.with_extension("held");
+        std::fs::rename(&f.saved, &held).unwrap();
+        f.restart();
+        assert!(f.noted() && !f.saved.exists());
+        assert_eq!(f.health().as_deref(), Some(HEALTH_STORAGE_UNAVAILABLE));
+        let h = f.handle();
+        assert!(!real_finished(&h, &h.stats()));
+        std::fs::rename(&held, &f.saved).unwrap();
+        let _ = f.engine.set_health(&f.id, "");
+        f.until("reopen the returned copy", || !f.noted());
+        f.until("storage poll clears the hold", || f.engine.set_health(&f.id, "").is_ok());
+        assert_eq!(f.health(), None);
+        assert!(!f.staged.exists());
+        f.shares_from(&f.saved);
+        f.end();
     }
 
     #[test]
