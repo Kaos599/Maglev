@@ -55,7 +55,7 @@ check('blocked link keeps Network settings available while checking or resolving
 check('blocked link pushes the typed Network route so Back returns to Add a link',
   blocked?.includes("label: 'Open settings', onPress: () => router.push('/settings/network')")
   && read('app', 'settings', 'network.tsx').includes('<SettingsPage title="Network">')
-  && read('components', 'settings', 'SettingsParts.tsx').includes('onBack={() => router.back()}'));
+  && read('components', 'settings', 'SettingsParts.tsx').includes('onBack={onBack ?? (() => router.back())}'));
 
 check('Add anyway submits the original blocked link without reusing a stale probe name',
   blocked?.includes("label: 'Add anyway', onPress: () => void start(true)")

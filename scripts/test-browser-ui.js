@@ -340,7 +340,7 @@ async function main() {
       add.slice(add.indexOf('  const lastIncoming ='), add.indexOf('  // Free space refreshes')));
     const link = await import('../modules/maglev-engine/src/downloadLink.ts');
     const shared = { ...er, ...link, ...await import('../utils/videoSites.ts'), ...await import('../utils/videoPlaylist.ts'),
-      ...await import('../utils/linkRecognised.ts') };
+      ...await import('../utils/linkRecognised.ts'), takeMediaLabPick: () => false };
     const video = 'https://www.youtube.com/watch?v=abcdefghijk';
     check('Files handoff opens from the same visit', tryHandoff() === 1);
     check('Files handoff drops a closed tab', tryHandoff(({ state }) => { state.id = 'next-tab'; }) === 0);

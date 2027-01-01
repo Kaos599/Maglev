@@ -101,9 +101,13 @@ check('the setting row exists in Found files', /prefs\.showFilesButton/.test(rea
 const menuStart = scr.indexOf('<IconActionRow');
 const menuRow = scr.slice(menuStart, scr.indexOf('/>', scr.indexOf(']}', menuStart)));
 check('menu icon row: Bookmark, Reload, Share, Block ads, Found in that order; no Back or Forward', ['bookmark', 'reload', 'share', 'ads', 'files'].every((k, n, a) => menuRow.includes(`key: '${k}'`) && (n === 0 || menuRow.indexOf(`key: '${a[n - 1]}'`) < menuRow.indexOf(`key: '${k}'`))) && !/key: 'back'|key: 'forward'/.test(menuRow));
-const cookieRow = /<ListRow\s+icon="browser"\s+title=\{pageMenuCopy\.siteCookies\}[\s\S]*?\/>\s*\) : null\}/.exec(scr)?.[0] ?? '';
-check('Allow cookies from other sites is in Site controls and says which site it is for',
-  /menuSection === 'site' && hasPage[\s\S]*?title=\{pageMenuCopy\.siteCookies\}/.test(scr) && /siteCookiesOn\(cookieSite\)/.test(cookieRow) && /siteCookiesOff/.test(cookieRow));
+const siteSheet = read('components/browser/SiteSettingsSheet.tsx');
+check('the site row opens Site settings directly, including the site cookie switch and current site',
+  /title=\{pageMenuCopy\.siteSettings\}[\s\S]*?afterSheetCloses\(\(\) => setSiteOpen\(true\)\)/.test(scr) &&
+  /onToggleCookies=\{cookieSwitch \? toggleSiteCookies : undefined\}/.test(scr) &&
+  /siteCookiesOn\(cookieSite\)/.test(siteSheet) && /siteCookiesOff/.test(siteSheet));
+check('the per-visit reload is in Site settings and cannot persist an exception',
+  /onStartVisitExempt/.test(siteSheet) && /onStartVisitExempt=[\s\S]*?closeSiteSettings\(false\);\s*afterDownloadSheet\(\(\) => setVisitExempt\(true\)\)/.test(scr));
 check('that switch is hidden where it would do nothing: every site allowed, or a tab opened for a sign-in or a check',
   /const cookieSwitch = [^;]*isWebPage[^;]*prefs\.blockThirdPartyCookies && !isOpenedUp\(activeId\)/.test(scr));
 {
@@ -116,7 +120,7 @@ check('that switch is hidden where it would do nothing: every site allowed, or a
   check('but not with private browsing on: that tab is a normal one, so the choice would be saved for good', shown({ privateOn: true, normalTab: true }) === false);
   check('a page opened for a sign-in never has it', !shown({ privateOn: false, normalTab: true, openedUp: true }) && !shown({ privateOn: true, normalTab: true, openedUp: true }));
 }
-check('it reloads once, after the menu has closed', /toggleSiteCookies\(\);\s*closeSiteSettings\(\);/.test(scr) && /cookiesAllowedIn\(r\.id\) !== r\.cookies/.test(scr));
+check('it reloads once, after the menu has closed', /onClose=\{\(\) => closeSiteSettings\(\)\}/.test(scr) && /cookiesAllowedIn\(r\.id\) !== r\.cookies/.test(scr));
 check('in Site settings the cookie switch has a heading of its own, with ad blocking off too',
   /\{onToggleCookies \? \(\s*<>\s*<Text style=\{styles\.section\} accessibilityRole="header">\s*\{c\.cookiesSection\}\s*<\/Text>\s*<ListRow\s+icon="browser"\s+title=\{pageMenuCopy\.siteCookies\}/.test(read('components/browser/SiteSettingsSheet.tsx')));
 check('sign-in tabs are left as they were', /blockThirdPartyCookies=\{prefs\.blockThirdPartyCookies && !isOpenedUp\(t\.id\)\}/.test(scr) && /crossSiteAllowHosts=\{crossSiteHosts\(t\.id, prefs\.privateBrowsing && !signInForTab\(t\.id\), prefs\.crossSiteAllowHosts\)\}/.test(scr));

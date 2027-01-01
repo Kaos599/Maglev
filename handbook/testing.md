@@ -207,6 +207,11 @@ These are not part of `run-checks.js`. They need a device.
 
 ### Checking a browser filter upgrade
 
+Before a local release build, run `node scripts/build-filter-lists.js` and
+`node scripts/build-filter-resources.js` from the repository root. Gradle checks
+the generated files before packaging a release APK or app bundle. With no working lists on a
+fresh install, the browser cannot load pages with blocking enabled.
+
 Use two PR builds on the same emulator. Open Browser in the older build with
 filtering enabled and wait for the lists to compile. Install the new build over
 it with `adb install -r` so the saved engine and list texts survive. Open Browser

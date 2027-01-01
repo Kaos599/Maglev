@@ -26,7 +26,7 @@ Every guide, grouped by what you want to do. Use search if you know the words.
 
 - [Torrents and magnet links](/maglev/docs/guides/torrents): Learn what magnet links and .torrent files are, how to pick individual files before downloading in Maglev, and how to control seeding and sharing.
 - [Play while downloading](/maglev/docs/guides/play-while-downloading): Stream and watch or listen to a video inside an active torrent before it finishes downloading using an installed video or audio player such as VLC.
-- [Search torrent sources](/maglev/docs/guides/search): Search torrent sources you enable in Maglev, sort and filter results by size or seeders, and optionally connect your own Jackett or Prowlarr server.
+- [Search files, torrents, videos and audio](/maglev/docs/guides/search): Pick YouTube or SoundCloud, search files and torrents, or connect Jackett or Prowlarr.
 - [Saved search watches in Maglev](/maglev/docs/guides/watches): Save a search query as a Watch in Maglev and get an Android notification whenever a matching new copy or release appears across your enabled sources.
 - [Feeds and auto-download](/maglev/docs/guides/feeds): Subscribe to RSS feeds in Maglev on Android, filter items with title rules, and automatically queue matching episodes or releases as they appear.
 - [Speed, queue and sharing](/maglev/docs/guides/speed-and-seeding): Set download and upload speed limits, connections per torrent, active transfer counts, and automatic rules for when torrents stop sharing in Maglev.

@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Linking, View } from 'react-native';
+import { View } from 'react-native';
 import { openBrowser, type BrowserRouter } from '../../utils/browser/openBrowser';
 import { getWebSources } from '../../utils/prefs/webSources';
 import { websiteSearchAction, websiteSearchTargets } from '../../utils/search/web';
@@ -19,20 +19,17 @@ export function WebsiteSearch({ query, sources, router }: { query: string; sourc
     const action = websiteSearchAction(target, submitted);
     if (!action) return;
     setSubmitted('');
-    const showPage = () => openBrowser(router, { url: action.url, newTab: true });
-    if (action.destination === 'youtube') {
-      void Linking.openURL(action.url).catch(showPage);
-    } else {
-      showPage();
-    }
+    openBrowser(router, { url: action.url, newTab: true });
   };
+
+  if (!targets.length) return null;
 
   return (
     <>
-      <Button label="Search a website" icon="network" variant="ghost" buttonRef={trigger}
+      <Button label="Website shortcuts" icon="network" variant="ghost" buttonRef={trigger}
         onPress={() => setSubmitted(query)} />
-      <Sheet title="Search a website" visible={!!submitted} onClose={() => setSubmitted('')} returnFocusRef={trigger}>
-        <Caption>Choose where to send “{submitted}”. Add more websites in Sources.</Caption>
+      <Sheet title="Website shortcuts" visible={!!submitted} onClose={() => setSubmitted('')} returnFocusRef={trigger}>
+        <Caption>Choose a website to open “{submitted}” in a new browser tab.</Caption>
         <Card>
           {targets.map(target => (
             <ListRow key={target.id} icon="network" title={`Search on ${target.name}`} subtitle={target.host}

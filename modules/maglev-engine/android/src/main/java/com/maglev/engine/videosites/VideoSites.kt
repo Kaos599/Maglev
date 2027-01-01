@@ -1053,6 +1053,9 @@ object VideoSites {
 
     private val routes = VideoRoutes { EngineHost.pageProxy() }
 
+    /** Keep the route generation and proxy from a single settings lookup. */
+    internal fun mediaLabRoute(): VideoRoute = routes.current()
+
     internal fun currentRouteId(): String? = try {
         routes.current().id
     } catch (_: java.io.IOException) {
@@ -2203,6 +2206,19 @@ object VideoSites {
         return if (url.isBlank()) null else JSONArray().put(item)
     }
 
+    /** SoundCloud calls its progressive MP3 transport "http" even when the signed media URL is HTTPS. */
+    private fun soundCloudHttpsMp3(f: JSONObject): Boolean {
+        if (f.optString("protocol") != "http" || f.optString("ext") != "mp3" ||
+            f.optString("acodec") != "mp3" || f.optString("vcodec") != "none" ||
+            !f.isNull("fragments") || !f.isNull("manifest_url") ||
+            (!f.isNull("has_drm") && f.opt("has_drm") != false)) return false
+        val uri = try { java.net.URI(f.optString("url")) } catch (_: java.net.URISyntaxException) { return false }
+        val host = uri.host?.lowercase() ?: return false
+        val path = uri.path?.lowercase() ?: return false
+        return uri.scheme == "https" && uri.rawUserInfo == null && uri.port in setOf(-1, 443) &&
+            host.endsWith(".sndcdn.com") && path.isNotBlank() && !path.endsWith(".m3u8") && !path.endsWith(".mpd")
+    }
+
     private fun hasFormats(item: JSONObject?): Boolean = (formatsOf(item)?.length() ?: 0) > 0
 
     /** Reject a vanished slot or a photo slot that would make [trim] substitute another video. */
@@ -2325,6 +2341,9 @@ object VideoSites {
                 val keep = JSONObject()
                 for (k in FORMAT_KEYS) {
                     if (f.has(k) && !f.isNull(k)) keep.put(k, f.get(k))
+                }
+                if (src.optString("extractor_key").equals("soundcloud", ignoreCase = true) && soundCloudHttpsMp3(f)) {
+                    keep.put("protocol", "https")
                 }
                 dropSecretHeaders(keep.optJSONObject("http_headers"))
                 if (cookies != null) {

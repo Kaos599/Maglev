@@ -31,6 +31,31 @@ function check(name, cond, extra) {
   const search = read('components/settings/SettingsSearch.tsx');
   check('SettingsSearch passes the entry id as focus', /params:\s*\{[^}]*focus:\s*entry\.id\s*\}/.test(search));
 
+  const hub = read('app/settings/browser.tsx');
+  check('browser search uses the shared field and scopes results before ranking',
+    hub.includes('label="Search browser settings"') && hub.includes('index={BROWSER_SETTINGS_INDEX}') &&
+    search.includes('searchSettings(query, index)'));
+  check('browser hub results reveal the existing row without pushing a duplicate page',
+    hub.includes("entry.page !== 'browser'") && hub.includes('router.setParams({ focus: entry.id }') &&
+    search.includes('if (onSelect?.(entry)) return;'));
+  check('browser header and hardware back clear the query while searching',
+    hub.includes('onBack={searching ? clearSearch : undefined}') && hub.includes("BackHandler.addEventListener('hardwareBackPress'") &&
+    hub.includes('useFocusEffect('));
+  const { searchSettings, SETTINGS_INDEX } = await import(path.join(root, 'utils/settingsIndex.ts'));
+  const { BROWSER_SETTINGS_INDEX } = await import(path.join(root, 'components/settings/browserSettingsIndex.ts'));
+  const scoped = query => searchSettings(query, BROWSER_SETTINGS_INDEX);
+  for (const [query, id] of [
+    ['private browsing', 'browser-private-browsing'], ['address bar', 'browser-toolbar-position'],
+    ['filter lists', 'browser-block-lists'], ['saved passwords', 'passwords-saved'],
+    ['import bookmarks', 'browser-import-bookmarks'], ['site cookies', 'browser-site-cookies'],
+  ]) {
+    check('browser search finds ' + query, scoped(query).some(entry => entry.id === id));
+  }
+  check('browser search excludes unrelated rows even when a keyword overlaps',
+    BROWSER_SETTINGS_INDEX.length < SETTINGS_INDEX.length &&
+    BROWSER_SETTINGS_INDEX.every(e => /^(?:browser(?:-|$)|passwords$)/.test(e.page)) &&
+    scoped('history').every(e => !e.id.startsWith('backup-')) && scoped('qzxv966').length === 0);
+
   const parts = read('components/settings/SettingsParts.tsx');
   check('SettingsPage reads focus param', /useLocalSearchParams/.test(parts) && /focus/.test(parts));
   check('SettingsPage scrolls', /scrollTo\(/.test(parts) && /measureLayout/.test(read('components/settings/settingsFocus.tsx')));

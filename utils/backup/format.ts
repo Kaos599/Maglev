@@ -469,6 +469,7 @@ const searchChoices = {
   sort: ['best', 'seeders', 'newest', 'size', 'name'],
   limit: [25, 50, 100],
   waitSeconds: [5, 8, 15],
+  providerPicker: [true, false],
   hideDead: [true, false],
   resultNameLines: [0, 1, 2, 3],
 } satisfies { [K in keyof SearchPrefs]?: SearchPrefs[K][] };

@@ -1061,6 +1061,9 @@ object EngineHost {
      * The VPN rule blocks unless the default network is known to be a VPN. No reading yet, no
      * callback and no network at all count as blocked. Without "Only download over a VPN" it never blocks.
      */
+    internal fun mediaLabNetworkAllowed(): Boolean =
+        !wifiOnlyBlocked() && !vpnBlockedNow() && networkState()["connected"] == true
+
     private fun vpnBlockedNow(): Boolean {
         return networkRules().vpnBlocked
     }

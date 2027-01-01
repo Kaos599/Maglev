@@ -14,6 +14,8 @@ export interface LinkMenuProps {
   /** The long-pressed link or image, or null when the menu is closed. */
   target: LinkMenuTarget | null;
   onClose: () => void;
+  openPrivate?: (url: string) => void;
+  privateMode?: boolean;
   openInTab: (url: string, background: boolean) => void;
   /** "Open in new tab in group". Undefined hides the row (a sign-in tab, or a normal tab while private browsing is on). */
   openInGroup?: (url: string) => void;
@@ -33,7 +35,7 @@ export function middleTruncate(s: string, max = 52): string {
 }
 
 /** The long-press menu. Rows per kind. Every action closes the menu first. */
-export function LinkMenu({ target, onClose, openInTab, openInGroup, download, addTorrent, notify }: LinkMenuProps) {
+export function LinkMenu({ target, onClose, openInTab, openPrivate, privateMode, openInGroup, download, addTorrent, notify }: LinkMenuProps) {
   const last = useRef<LinkMenuTarget | null>(target);
   if (target) last.current = target;
   const t = target ?? last.current;
@@ -62,8 +64,15 @@ export function LinkMenu({ target, onClose, openInTab, openInGroup, download, ad
       out.push({ icon: 'copy', title: L.copyLink, run: () => void copy(link)() });
       return out;
     }
+    const newTabRows = (url: string, title: string): Row[] => {
+      const rows: Row[] = [];
+      const canOpenPrivate = openPrivate && /^https?:\/\//i.test(url);
+      if (!privateMode || !canOpenPrivate) rows.push({ icon: 'plus', title, run: () => openInTab(url, false) });
+      if (canOpenPrivate) rows.push({ icon: 'shield', title: L.openPrivate, run: () => openPrivate(url) });
+      return rows;
+    };
     const linkRows = (u: string): Row[] => [
-      { icon: 'plus', title: L.openNewTab, run: () => openInTab(u, false) },
+      ...newTabRows(u, L.openNewTab),
       { icon: 'external', title: L.openBackground, run: () => openInTab(u, true) },
       ...(openInGroup ? [{ icon: 'grid-3x2' as const, title: browserTabs.groups.openInGroup, run: () => openInGroup(u) }] : []),
       { icon: 'copy', title: L.copyLink, run: () => void copy(u)() },
@@ -72,7 +81,7 @@ export function LinkMenu({ target, onClose, openInTab, openInGroup, download, ad
     ];
     if (t.kind === 'image' && image) {
       return [
-        { icon: 'plus', title: L.openImageNewTab, run: () => openInTab(image, false) },
+        ...newTabRows(image, L.openImageNewTab),
         { icon: 'download', title: L.downloadImage, run: () => download(image) },
         { icon: 'copy', title: L.copyImageLink, run: () => void copy(image)() },
         { icon: 'share', title: L.shareImageLink, run: share(image) },
@@ -81,7 +90,7 @@ export function LinkMenu({ target, onClose, openInTab, openInGroup, download, ad
     if (link) out.push(...linkRows(link));
     if (t.kind === 'imageLink' && image) out.push({ icon: 'download', title: L.downloadImage, run: () => download(image) });
     return out;
-  }, [t, openInTab, openInGroup, download, addTorrent, notify]);
+  }, [t, openInTab, openPrivate, privateMode, openInGroup, download, addTorrent, notify]);
 
   if (!t) return null;
   const title = middleTruncate((t.kind === 'image' ? t.imageUrl : t.url) ?? '');

@@ -87,12 +87,14 @@ async function main() {
   assert.deepEqual(await extra.loadExtraProviders([], undefined, [shortcut]), []);
   assert.deepEqual(extra.buildExtraProviders([], [shortcut]), []);
   const targets = web.websiteSearchTargets([site, search, shortcut, { ...shortcut, id: 'web:off', enabled: false }]);
-  assert.deepEqual(targets.map(({ id, host }) => [id, host]), [[shortcut.id, 'files.example'], ['youtube', 'www.youtube.com']]);
+  assert.deepEqual(targets.map(({ id, host }) => [id, host]), [[shortcut.id, 'files.example']]);
   assert.deepEqual(web.websiteSearchAction(targets[0], ' a +&/# '), {
     kind: 'page', destination: 'browser', url: 'https://files.example/find?q=a%20%2B%26%2F%23',
   });
-  assert.deepEqual(web.websiteSearchAction(targets[1], 'public films'), {
-    kind: 'page', destination: 'youtube', url: 'https://www.youtube.com/results?search_query=public%20films',
+  assert.deepEqual(web.websiteSearchTargets([]), []);
+  const [custom] = web.websiteSearchTargets([{ ...shortcut, url: 'https://www.youtube.com/results?search_query={query}' }]);
+  assert.deepEqual(web.websiteSearchAction(custom, 'public films'), {
+    kind: 'page', destination: 'browser', url: 'https://www.youtube.com/results?search_query=public%20films',
   });
   assert.equal(web.websiteSearchAction(targets[0], '  '), null);
   assert.equal(web.websiteSearchAction(targets[0], '\ud800'), null);

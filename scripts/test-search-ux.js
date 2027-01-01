@@ -109,8 +109,8 @@ function check(name, cond, extra) {
   check('search: Browser button, labelled, hidden when the Browser tab shows', />\s*Browser\s*</.test(code) && /Open the browser/.test(code) && /useTabPrefs/.test(code) && /'browse'/.test(code));
   check('search: header dot instead of a count badge', /dot=\{/.test(code) && !/badge=\{prefs\.enabled/.test(code));
   const { idle } = require('../constants/copy.ts').empty.search;
-  check('search: idle prompt uses saved searches and Add sources uses disabled sources',
-    /empty\.search\.idle\(enabledCount, recents.length > 0\)/.test(code) && /offCount > 0 \? \{ label: SEARCH_ADD_SOURCES/.test(code));
+  check('search: idle prompt uses saved searches and Add sources opens the add choices even when all sources are enabled',
+    /empty\.search\.idle\(enabledCount, recents.length > 0\)/.test(code) && /primary=\{\{ label: SEARCH_ADD_SOURCES, onPress: addSources \}\}/.test(code));
   check('search: show the recent searches hint only with history',
     idle(1, false).title === 'Search 1 source' && !idle(1, false).body &&
     idle(2, true).title === 'Search 2 sources' && idle(2, true).body === 'Tap the search bar for recent searches.');
@@ -149,16 +149,17 @@ function check(name, cond, extra) {
   const sp = read('app/settings/search-providers.tsx');
   check('sources: filter names and switch between counted source tabs',
     /accessibilityLabel="Find a source"/.test(sp) && /<SegmentedControl\s+variant="underline"[^>]*accessibilityLabel="Source groups"[^>]*value=\{group\}[^>]*onChange=\{setGroup\}/.test(sp) &&
-    /value: 'on', label: 'On', count: onList.length \+ checkList.length/.test(sp) &&
-    /value: 'off', label: 'Off', count: offList.length/.test(sp) && /value: 'risky', label: 'Risky', count: riskyList.length/.test(sp));
+    /value: 'on', label: 'On', count: shownOn.length \+ shownChecks.length \+ webOn.length/.test(sp) &&
+    /value: 'off', label: 'Off', count: shownOff.length \+ webOff.length/.test(sp) && /value: 'risky', label: 'Risky', count: shownRisky.length/.test(sp));
   check('sources: add either kind before the list', ['Connect Jackett or Prowlarr', 'Web sources'].every(title => sp.includes(title) && sp.indexOf(title) < sp.indexOf('Needs a quick check')));
   check('sources: needs-a-check section on top', /Needs a quick check/.test(sp) && /sourceCheckCopy\.tap/.test(sp) && copy.sourceCheckCopy.tap === 'Tap ? to open the site once' && sp.indexOf('Needs a quick check') < sp.indexOf('shownOn.map'));
   const beforeRows = sp.slice(sp.indexOf('accessibilityLabel="Source groups"'), sp.indexOf('shownOn.map'));
   check('sources: counted tabs lead straight to rows without setup or duplicate headings',
     !/Search options|Show sources for|<SectionHeader title=\{.On/.test(beforeRows) &&
     !/<SectionHeader title="(?:Off|Risky)"|<ScrollView horizontal/.test(sp));
-  check('sources: management is collapsed by default and search links expand the relevant settings',
-    sp.includes('title="Manage sources"') && sp.includes('{managing ?') && sp.includes("focus !== 'search-category'") &&
+  check('sources: adding opens choices directly and settings links keep anchored controls',
+    !sp.includes('title="Manage sources"') && sp.includes("add === '1'") && sp.includes("rowKey('Add sources')") &&
+    sp.includes("rowKey('Search options')") && sp.includes('SavedWebRows') &&
     sp.includes("rowKey('Show sources for')") && sp.includes('returnFocusRef={filterRef}'));
   check('sources: opens the solver', /CloudflareSolverSheet/.test(sp) && /solverUrl=\{solving\.page\}/.test(sp));
   const onSolved = sp.slice(sp.indexOf('onSolved={'), sp.indexOf('/>', sp.indexOf('onSolved={')));

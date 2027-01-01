@@ -1,16 +1,24 @@
-# Search torrent sources
+# Search files, torrents, videos and audio
 
-_Search torrent sources you enable in Maglev, sort and filter results by size or seeders, and optionally connect your own Jackett or Prowlarr server._
+_Pick YouTube or SoundCloud, search files and torrents, or connect Jackett or Prowlarr._
 
 **Quick answer:** Type a title in the **Search** tab. Maglev searches the enabled sources that match your filters.
 
-The **Search** tab searches the torrent sources you enabled in **Settings → Search sources**.
+## Choose where to search
+
+The **Search provider picker** is on by default. To keep a plain search box for files and torrents, turn it off in **Settings → Search sources → Options**. Turning it off cancels a media search and keeps the words you typed. Submit them again to search your file and torrent sources.
+
+Tap **All** on the left of the search box to choose a destination before typing. **Files and torrents** uses the sources you enabled in **Settings → Search sources**. Choose **YouTube** or **SoundCloud** to search one service, or **All media** to send your search to both. Changing the destination keeps your words in the box.
+
+For media, tap the arrow to search. Each service returns up to ten results at first. Tap **Load more** below the last result for up to twenty more from each service. Tap a result to see its artwork and details. The download arrow opens the available formats. Choose a quality before starting the download.
+
+**Bilibili** is experimental. A result may have only an ID, and some searches may fail. Website shortcuts open in the browser.
 
 ## Search and filter
 
 Tap the filter icon at the top of **Search** to open **Sort and filter**. Choose a category or source list, then tap **Apply**. You can do this before typing a title. Above the results you can see how many sources answered.
 
-To make a list, go to **Settings → Search sources → Source lists → New list**. Give it a name, choose sources and tap **Save**. Go back to **Sort and filter** to pick it. Only sources in the list that are on and cover your category can answer. If none match, try a different category or turn on a source in that list.
+To make a list, go to **Settings → Search sources → Lists → New list**. Give it a name, choose sources and tap **Save**. Go back to **Sort and filter** to pick it. Only sources in the list that are on and cover your category can answer. If none match, try a different category or turn on a source in that list.
 
 Once you have results, tap the current sort above the list to change the order. The **Source** filter shows matches from a single source.
 
@@ -29,7 +37,7 @@ Open a torrent to choose its files in **Add torrent**. A direct file opens the d
 
 ## Sources
 
-Use **Find a source** to search the full group by name. Tap **On**, **Off** or **Risky** to switch groups. Long lists show eight entries at a time. The arrows switch pages.
+Use **Find a source** to search the full group by name. Tap **On**, **Off** or **Risky** to switch groups. Each group scrolls continuously. Choose **Options** to change the settings below.
 
 - **Show adult sources** keeps 18+ sources hidden until you turn it on. Their results then appear under the **Adult** chip; **Include adult results in All** mixes them into normal results.
 - **Warn about risky sources** marks results from sources known for bad uploads.
@@ -39,11 +47,11 @@ Use **Find a source** to search the full group by name. Tap **On**, **Off** or *
 
 ## Public file directories and site search
 
-In **Settings → Search sources → Web sources**, add a public directory to match filenames on your phone. Maglev requests the page and keeps your search words on your phone. A site search URL with `{query}` sends your search words to the site. New web sources start off. Use **Test** to check a page before turning it on.
+In **Settings → Search sources → Add**, add a public directory to match filenames on your phone. Maglev requests the page and keeps your search words on your phone. A site search URL with `{query}` sends your search words to the site. New web sources start off. Open one under **Off** to check its address and use **Test** before turning it on. Website shortcuts only send a query when you choose that site.
 
 ## Jackett and Prowlarr
 
-If you run your own indexer, add its Torznab address in **Settings → Search sources**. Its results appear beside the public ones.
+If you run your own indexer, add its Torznab address in **Settings → Search sources → Add → Connect Jackett or Prowlarr**. Its results appear beside the public ones.
 
 ## Sources update themselves
 
@@ -56,8 +64,8 @@ Most empty searches are sources, filters or wording: a source that is off or did
 - Try fewer, shorter words.
 - Turn on more sources.
 - Check the sources line: a site that did not answer is named there with its reason. Tap it to see which sources failed and why (no connection, no answer in time, a bot check, or a quick check needed).
-- Raise **Wait for slow sources** in **Settings → Search sources** if a slow site keeps timing out.
+- Raise **Wait for slow sources** in **Settings → Search sources → Options** if a slow site keeps timing out.
 - Adult results need **Show adult sources** on, then the **Adult** chip or **Include adult results in All**.
 - Clear the size range and source filter, and turn off **Hide torrents no one is sharing**, in **Sort and filter**.
-- **Trusted uploaders only** hides ordinary uploads on The Pirate Bay; turn it off in **Settings → Search sources** to see them.
+- **Trusted uploaders only** hides ordinary uploads on The Pirate Bay; turn it off in **Settings → Search sources → Options** to see them.
 - Pick **All** if the category chip (Movies, TV, Anime, Music) has no source covering it.

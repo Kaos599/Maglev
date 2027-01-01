@@ -34,7 +34,7 @@ function check(name, cond, extra) {
   console.log('[8 settings search leaves clean]');
   const tab = read('app/(tabs)/settings.tsx');
   const search = read('components/settings/SettingsSearch.tsx');
-  check('opening a result dismisses the keyboard before navigating', /Keyboard\.dismiss\(\);\s*router\.push/.test(search));
+  check('opening a result dismisses the keyboard before navigating', /Keyboard\.dismiss\(\);\s*if \(onSelect\?\.\(entry\)\) return;\s*router\.push/.test(search));
   check('coming back clears the field and dismisses the keyboard (useFocusEffect)', /useFocusEffect\(\s*useCallback\(\(\) => \{\s*setQuery\(''\);\s*Keyboard\.dismiss\(\);/.test(tab));
 
   console.log('[9 already has subtitles]');
