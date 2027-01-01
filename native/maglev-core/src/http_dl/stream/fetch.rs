@@ -166,8 +166,8 @@ fn range_206_matches(resp: &reqwest::Response, offset: u64, length: u64) -> bool
 }
 
 /// True when the reply is labelled a web page. A label alone is weak: PHP puts it on keys and segments too, so
-/// [`fetch_vec_in`] also looks at the bytes. For a key both must say so. No segment opens like a page, so there the
-/// bytes alone are enough, whatever the label.
+/// [`fetch_vec_in`] also looks at the bytes. For a key both must say so. A segment without the label is a page when it
+/// is plain text as well (`is_message`), since binary data can start with markup.
 pub(crate) fn is_page_response(resp: &reqwest::Response) -> bool {
     resp.headers().get_all(CONTENT_TYPE).iter().any(|value| {
         let mime = value.as_bytes().split(|b| *b == b';').next().unwrap_or_default().trim_ascii();
@@ -252,10 +252,7 @@ async fn fetch_vec_in(
         }
         out.extend_from_slice(&chunk);
     }
-    if (labelled_page || budget.is_some()) && is_document(&String::from_utf8_lossy(&out[..out.len().min(PAGE_START_BYTES)])) {
-        return Err(FetchFail::Page);
-    }
-    if budget.is_some() && is_json(&out) {
+    if (labelled_page && starts_as_page(&out)) || (budget.is_some() && is_message(&out, true)) {
         return Err(FetchFail::Page);
     }
     if let Some(p) = promised {
@@ -323,14 +320,18 @@ impl WholeFile {
             Some(answer) => answer,
             None => {
                 let resp = open(ctx, url, None).await?;
+                let labelled_page = is_page_response(&resp);
+                let mut ended = false;
                 let mut answer = Answer { url: url.to_string(), resp, at: 0, rest: Vec::new() };
                 // A page is told by its start, which is not in the piece that is asked for.
                 while answer.rest.len() < PAGE_START_BYTES {
-                    let Some(chunk) = answer.resp.chunk().await.map_err(FetchFail::Body)? else { break };
+                    let Some(chunk) = answer.resp.chunk().await.map_err(FetchFail::Body)? else {
+                        ended = true;
+                        break;
+                    };
                     answer.rest.extend_from_slice(&chunk);
                 }
-                let start = &answer.rest[..answer.rest.len().min(PAGE_START_BYTES)];
-                if is_document(&String::from_utf8_lossy(start)) || matches!(start.trim_ascii_start().first(), Some(b'{' | b'[')) {
+                if (labelled_page && starts_as_page(&answer.rest)) || is_message(&answer.rest, ended) {
                     return Err(FetchFail::Page);
                 }
                 answer
@@ -421,6 +422,22 @@ fn is_document(text: &str) -> bool {
     false
 }
 
+/// Whether the first bytes of a body open a web page.
+fn starts_as_page(body: &[u8]) -> bool {
+    is_document(&String::from_utf8_lossy(&body[..body.len().min(PAGE_START_BYTES)]))
+}
+
+/// True when a server sent a page or an error message in place of a segment, whatever the label says. Only plain text
+/// counts: media and encrypted bytes can start with any character, but don't go on without control bytes. `ended`:
+/// `body` is all there is, so JSON can be told for sure.
+fn is_message(body: &[u8], ended: bool) -> bool {
+    let start = &body[..body.len().min(PAGE_START_BYTES)];
+    if start.iter().any(|b| *b < 0x20 && !matches!(*b, b'\t' | b'\n' | b'\r' | 0x0c)) {
+        return false;
+    }
+    starts_as_page(start) || if ended { is_json(body) } else { matches!(start.trim_ascii_start().first(), Some(b'{' | b'[')) }
+}
+
 /// True when all of it is one JSON object or list: an error message in place of a segment.
 fn is_json(bytes: &[u8]) -> bool {
     let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).trim_ascii_start();
@@ -492,6 +509,23 @@ mod tests {
         for other in [&b""[..], b"{\x00\x01", b"{} G", b"12", b"GET", b"\x47{}"] {
             assert!(!is_json(other));
         }
+    }
+
+    #[test]
+    fn media_and_captions_are_never_taken_for_a_page() {
+        for message in [&b"<!doctype html><title>Busy</title>"[..], b"\r\n<html>\n<body>", b"{\"error\": \"busy\"}"] {
+            assert!(is_message(message, true) && is_message(message, false), "{message:?}");
+        }
+        let ts = [&b"\x47\x40\x00\x10\x00"[..], b"<html>"].concat();
+        for media in [
+            &ts[..], b"\0\0\0\x18ftypiso6", b"\0\0\0\x18stypmsdh", b"\0\0\0\x10moof", b"ID3\x04\0\0", b"\xff\xf1\x50\x80",
+            b"WEBVTT\n\n00:01.000 --> 00:02.000\n<b>{Hi}</b>", b"<?xml version=\"1.0\"?>\n<tt><body><p>Hi</p></body></tt>", b"<tt/>",
+            // Encrypted or unknown bytes that happen to begin like a message.
+            b"<html>\0A", b"{\x01\x9c\x02", b"[\0\0", b"",
+        ] {
+            assert!(!is_message(media, true) && !is_message(media, false), "{media:?}");
+        }
+        assert!(!is_message(b"[1, 2", true));
     }
 
     type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;

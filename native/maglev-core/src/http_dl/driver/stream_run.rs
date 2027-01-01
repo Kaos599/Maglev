@@ -270,9 +270,9 @@ const RETRIES_AT_ONCE: u32 = 2 * SEGMENT_RETRIES;
 const SERVED_LATELY: Duration = Duration::from_secs(10);
 
 /// Whether the same request may well be answered a moment later: a broken connection, a server error, or a segment that
-/// one node of a CDN doesn't have yet, or for which it sent nothing or a page. `plan_expired`: a missing segment then means that the playlist has to be read
-/// again, and waiting first helps nobody. A server that names a wait of its own (`Retry-After`) is left alone by the whole
-/// transfer.
+/// one node of a CDN doesn't have yet, or for which it sent nothing or a page. `plan_expired`: a missing segment then
+/// means that the playlist has to be read again, and waiting first helps nobody. A server that names a wait of its own
+/// (`Retry-After`) is left alone by the whole transfer.
 fn may_pass(f: &FetchFail, plan_expired: bool) -> bool {
     match f {
         FetchFail::Status(404 | 410, None) => !plan_expired,
@@ -4281,7 +4281,7 @@ index.m3u8
         let answers = |w: &mut Window, statuses: &[u16]| {
             for s in statuses {
                 w.0[0].result = failed(*s);
-                w.retry_failed(&budget, false, |_, seq| seq == 7, Instant::now());
+                w.retry_failed(&budget, false, |f, seq| seq == 7 && matches!(f, FetchFail::Status(404 | 410, _)), Instant::now());
             }
             (w.0[0].gone, w.failed())
         };
