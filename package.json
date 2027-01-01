@@ -1,6 +1,6 @@
 {
   "name": "maglev",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "main": "index.ts",
   "scripts": {
     "capture:rules": "node scripts/capture-rules.js",
