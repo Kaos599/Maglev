@@ -1753,13 +1753,14 @@ impl Downloads {
         // One Wi-Fi limit for the download. Only tracks sharing an origin can occupy it together.
         let mut room = Room::new(self.stream_chunks(&id).clamp(1, stream::MAX_IN_FLIGHT as u32) as usize);
         let mut lanes = [StreamLanes::default(), StreamLanes::default()];
+        let pace = stream::pace::Pace::new(self.session.clone(), self.update(&id, |r, _| r.down_limit_bps).unwrap_or(0));
         for ti in 0..tracks.len() { 'plan: loop {
             let order = TrackOrder::new(ti, c.tracks, &runs);
             if order.len() == 0 { break; }
             // The estimates of `may_open_next` only decide how many requests to open; this counts the real bytes of
             // every body, in the one memory all streams share. Made before the window, so it ends after the bytes do.
             let chunks = self.stream_chunks(&id);
-            let budget = Arc::new(self.segment_memory.budget(stream::in_flight_bytes_cap(chunks)));
+            let budget = Arc::new(self.segment_memory.budget(stream::in_flight_bytes_cap(chunks)).paced(pace.clone()));
             let mut window = Window(VecDeque::new());
             loop {
                 if order.written(&runs) >= order.len() {
@@ -1809,6 +1810,8 @@ impl Downloads {
                             }
                             if let Some(plan) = plan {
                                 c.tracks = &renewed.get_or_init(|| plan).tracks;
+                                // The keys may be others under the same address. The new list was checked with its own.
+                                keys.clear();
                                 clock.excuse(waiting_since.elapsed(), Instant::now());
                                 continue 'plan;
                             }
@@ -2084,8 +2087,6 @@ impl Downloads {
         }
         let mut limit = self.update(c.id, |r, _| r.down_limit_bps).unwrap_or(0);
         let start_bytes: u64 = runs.iter().map(|r| r.bytes).sum();
-        let mut pacer = Pacer::default();
-        let mut paced = start_bytes;
         let mut checkpoint = Checkpoint::new(start_bytes);
         let mut last_report = Instant::now();
         let mut last_space = Instant::now();
@@ -2152,10 +2153,13 @@ impl Downloads {
                 window.retry_failed(budget, plan_expired, may_lack, Instant::now());
             }
             let now = Instant::now();
+            // A speed limit leaves work for fewer requests than the server takes.
+            let paced = budget.pace().map_or(usize::MAX, |p| p.requests());
+            let slots = room.now.min(paced);
             // The segment next to write is always being fetched, or something that ends by itself is running
             // (`specs/boost-mode`, StreamFront). A request that waits for memory is neither at work nor ends by itself:
             // it waits for this very segment. So it gives its place up and is asked for again later.
-            if refused.is_none() && window.open_wifi() >= room.now && window.0.front().is_some_and(|f| f.ready(now)) {
+            if refused.is_none() && window.open_wifi() >= slots && window.0.front().is_some_and(|f| f.ready(now)) {
                 window.free_idle(budget).await;
             }
             // Wi-Fi first: a segment that mobile data gave back, then the next new ones, as many as the setting allows
@@ -2164,7 +2168,7 @@ impl Downloads {
             // there. Nothing starts at all once the server refused the stream.
             let failed = window.failed();
             for i in 0..failed.unwrap_or(window.0.len()) {
-                if refused.is_some() || window.open_wifi() >= room.now {
+                if refused.is_some() || window.open_wifi() >= slots {
                     break;
                 }
                 let f = &window.0[i];
@@ -2183,7 +2187,7 @@ impl Downloads {
                 window.0[i].lane = l;
                 window.0[i].asked = Instant::now();
             }
-            while failed.is_none() && refused.is_none() && next < total && window.open_wifi() < room.now {
+            while failed.is_none() && refused.is_none() && next < total && window.open_wifi() < slots {
                 if whole.is_some() && item(next).range.is_some() && !window.0.is_empty() {
                     break;
                 }
@@ -2222,7 +2226,7 @@ impl Downloads {
                     && !boost::cap_hit();
                 while open
                     && next < total
-                    && window.0.iter().filter(|f| f.mobile).count() < m.cap
+                    && window.0.iter().filter(|f| f.mobile).count() < m.cap.min(paced)
                     && !boost::skip_host(&host_lower(&item(next).url))
                 {
                     let weight = stream::segment_weight(item(next).range, biggest_seen[order.position(next).0]);
@@ -2233,7 +2237,12 @@ impl Downloads {
                 }
             }
             let running_mobile = window.0.iter().filter(|f| f.mobile && f.handle.is_some()).count() as u32;
-            self.update(c.id, |_, live| live.stream_mobile = running_mobile);
+            let set = self.update(c.id, |rec, live| {
+                live.stream_mobile = running_mobile;
+                rec.down_limit_bps
+            });
+            limit = set.unwrap_or(limit);
+            if let Some(pace) = budget.pace() { pace.set_limit(limit); }
             // With mobile fetches running, whether mobile data may go on is looked at every half second.
             let front_waits = window.0.front().is_some_and(Flight::waits);
             let front_rests = front_waits && window.0.front().is_some_and(|f| !f.ready(now));
@@ -2266,6 +2275,10 @@ impl Downloads {
                     clock.on_bytes(Instant::now(), fresh);
                     front_counted += fresh;
                     self.update(c.id, |_, live| live.stalled = false);
+                } else if came == 0 && !front_rests && budget.pace().is_some_and(|p| p.waits()) {
+                    // Our own speed limit, not silence. A server that is silent while others wait for their turn is found
+                    // out by the client's read timeout.
+                    clock.excuse(waiting_since.elapsed(), Instant::now());
                 }
                 // The stall rule counts the bytes of the segment next to write, so it also looks while later segments
                 // go on arriving. Bytes that are not written yet never forgive an earlier stall: a server that sends the
@@ -2351,21 +2364,6 @@ impl Downloads {
             clock.on_bytes(Instant::now(), len.saturating_sub(front_counted));
             front_seen = None;
             front_counted = 0;
-            let thrown = whole.as_ref().map_or(0, |w| w.take_unpaid());
-            // The session's limiter is shared with torrents (same code as `stream_body`).
-            if let (Some(session), Some(bps)) = (self.session.as_ref(), self.global_down_bps()) {
-                let step_max = bps.get().min(16 * 1024) as usize;
-                let waiting_since = Instant::now();
-                let mut left = slice.len() + thrown as usize;
-                while left > 0 {
-                    let n = left.min(step_max.max(1));
-                    if let Some(nz) = NonZeroU32::new(n as u32) {
-                        let _ = session.ratelimits.prepare_for_download(nz).await;
-                    }
-                    left -= n;
-                }
-                clock.excuse(waiting_since.elapsed(), Instant::now());
-            }
             let pos = runs[ti].bytes;
             runs[ti].needs_sync = true;
             if let Err(e) = tokio::task::block_in_place(|| write_all_at(&runs[ti].file, slice, pos)) {
@@ -2411,10 +2409,7 @@ impl Downloads {
                 bps_smooth = if bps_smooth == 0.0 { inst } else { bps_smooth * 0.6 + inst * 0.4 };
                 report_held = held;
                 last_report = Instant::now();
-                self.update(c.id, |rec, live| {
-                    live.bps = bps_smooth as u64;
-                    limit = rec.down_limit_bps;
-                });
+                self.update(c.id, |_, live| live.bps = bps_smooth as u64);
             }
             if self.stall_step(c.id, limit, clock) {
                 return self.end_track(c, runs, TrackEnd::Stalled);
@@ -2430,15 +2425,6 @@ impl Downloads {
             if checkpoint.due(held, Instant::now()) {
                 if let Some(Err(ev)) = self.flush_stream_side(c, runs) {
                     return TrackEnd::Fatal(ev);
-                }
-            }
-            if limit > 0 {
-                let got = held;
-                let wait = pacer.reserve(Instant::now(), got - paced + thrown, limit);
-                paced = got;
-                if !wait.is_zero() {
-                    tokio::time::sleep(wait).await;
-                    clock.excuse(wait, Instant::now());
                 }
             }
         }
@@ -3614,10 +3600,15 @@ mod tests {
 
     /// Downloads that playlist until it is finished or has stopped, and gives the saved bytes and the last state.
     async fn save_parts(tag: &str, port: u16) -> (Option<Vec<u8>>, Value) {
+        save_parts_at(tag, port, 0).await
+    }
+
+    /// The same with a speed limit in bytes a second.
+    async fn save_parts_at(tag: &str, port: u16, limit: u64) -> (Option<Vec<u8>>, Value) {
         let d = dir(tag);
         let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
         let url = format!("http://127.0.0.1:{port}/index.m3u8");
-        m.add(&url, &json!({"stream":{"kind":"hls","variantId":plan::media_variant_id(&url)},"stream_chunks":4}).to_string()).unwrap();
+        m.add(&url, &json!({"stream":{"kind":"hls","variantId":plan::media_variant_id(&url)},"stream_chunks":4,"down_limit_bps":limit}).to_string()).unwrap();
         let t0 = Instant::now();
         let last = loop {
             let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
@@ -3686,6 +3677,65 @@ mod tests {
         let seen = seen.lock();
         assert_eq!(seen.iter().filter(|(p, r)| p == "/all.ts" && r.is_none()).count(), 1);
         assert!(seen.len() < 10, "{seen:?}");
+    }
+
+    /// The segments of an unlimited stream all start at once. Under a limit that would be one burst at full speed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_speed_limit_holds_from_the_first_segment_on() {
+        let _g = crate::boost::test_lock();
+        crate::boost::set_enabled(false);
+        let asked: Arc<Mutex<Vec<Instant>>> = Arc::default();
+        let log = asked.clone();
+        let (port, _) = serve_parts(list(3), move |path, _, _| {
+            log.lock().push(Instant::now());
+            (200, part_at(path))
+        }).await;
+        let (saved, last) = save_parts_at("limited", port, 128 * 1024).await;
+        assert!(saved.as_deref() == Some(&(0..3).flat_map(piece).collect::<Vec<u8>>()[..]), "{last}");
+        let asked = asked.lock();
+        assert_eq!(asked.len(), 3);
+        // 576 KiB at 128 KiB/s, two requests at a time.
+        assert!(asked[0].elapsed() >= Duration::from_secs(4), "{:?}", asked[0].elapsed());
+        assert!(asked[2] - asked[0] >= Duration::from_millis(1500), "{:?}", asked[2] - asked[0]);
+    }
+
+    /// The links of a playlist run out midway. `moved`: the list has gone on by one segment when it is read again.
+    async fn links_that_run_out(tag: &str, moved: bool) -> (Option<Vec<u8>>, Value, Vec<String>) {
+        // How often the list was read, and which read gave the links that ran out.
+        let state: Mutex<(usize, Option<usize>)> = Mutex::new((0, None));
+        let (port, seen) = serve_parts(String::new(), move |path, _, _| {
+            let mut state = state.lock();
+            if path == "/index.m3u8" {
+                state.0 += 1;
+                let first = usize::from(moved && state.1.is_some());
+                let items: String = (first..first + 6).map(|i| format!("#EXTINF:2,\n{i}.ts?t={}\n", state.0)).collect();
+                return (200, format!("#EXTM3U\n{items}#EXT-X-ENDLIST\n").into_bytes());
+            }
+            let (name, read) = path.split_once("?t=").unwrap();
+            let read: usize = read.parse().unwrap();
+            let late = !["/0.ts", "/1.ts", "/2.ts"].contains(&name);
+            if late && state.1.is_none() { state.1 = Some(read); }
+            if late && state.1.is_some_and(|dead| read <= dead) { (404, vec![]) } else { (200, part_at(name)) }
+        }).await;
+        let (saved, last) = save_parts(tag, port).await;
+        let seen = seen.lock().iter().map(|(path, _)| path.clone()).collect();
+        (saved, last, seen)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn links_that_run_out_midway_are_read_again_once() {
+        let _g = crate::boost::test_lock();
+        crate::boost::set_enabled(false);
+        let (saved, last, seen) = links_that_run_out("links-renewed", false).await;
+        assert!(saved.as_deref() == Some(&(0..6).flat_map(piece).collect::<Vec<u8>>()[..]), "{last}");
+        // The last saved one is compared with the new link, the first is not fetched again.
+        assert_eq!(seen.iter().filter(|p| p.starts_with("/0.ts")).count(), 1, "{seen:?}");
+        assert_eq!(seen.iter().filter(|p| p.starts_with("/2.ts")).count(), 2, "{seen:?}");
+
+        let (saved, last, seen) = links_that_run_out("links-moved", true).await;
+        assert!(saved.is_none() && last["state"] != "finished", "{last}");
+        // Nothing of the other list is asked for.
+        assert!(!seen.iter().any(|p| p.starts_with("/6.ts")), "{seen:?}");
     }
 
     fn plain_ctx() -> ReqCtx {

@@ -4,6 +4,7 @@
 //! - `dash`: the MPD reader (`roxmltree`).
 //! - `plan`: pure decisions: variant order, size estimates, file names, where to resume.
 //! - `fetch`: the requests (same client as every download) and AES-128 decryption.
+//! - `pace`: the speed limits, kept while segments come in.
 //! - `ts`: the packet numbers of MPEG-TS parts put one after the other.
 //!
 //! This file holds the types they share and the two async entry points, `probe` and `resolve`, which only fetch a
@@ -15,6 +16,7 @@ pub mod captions;
 pub mod dash;
 pub mod fetch;
 pub mod hls;
+pub mod pace;
 pub mod plan;
 pub mod ts;
 
@@ -165,7 +167,7 @@ impl SegmentMemory {
     pub fn budget(self: &Arc<Self>, most: u64) -> ByteBudget {
         let mut inner = self.inner.lock();
         inner.next_id += 1;
-        ByteBudget { memory: self.clone(), id: inner.next_id, most }
+        ByteBudget { memory: self.clone(), id: inner.next_id, most, pace: None }
     }
 
     /// What all streams hold now.
@@ -190,6 +192,7 @@ pub struct ByteBudget {
     memory: Arc<SegmentMemory>,
     id: u64,
     most: u64,
+    pace: Option<Arc<pace::Pace>>,
 }
 
 #[derive(Debug, Default)]
@@ -215,6 +218,23 @@ impl ByteBudget {
     #[cfg(test)]
     pub fn new(cap: u64) -> ByteBudget {
         SegmentMemory::new(cap).budget(cap)
+    }
+
+    /// Every body of this track keeps to the speed limits of `pace`.
+    pub fn paced(mut self, pace: Arc<pace::Pace>) -> ByteBudget {
+        self.pace = Some(pace);
+        self
+    }
+
+    pub fn pace(&self) -> Option<&pace::Pace> {
+        self.pace.as_deref()
+    }
+
+    /// Waits until the speed limits let `bytes` more come in.
+    pub(super) async fn pay(&self, bytes: usize) {
+        if let Some(pace) = &self.pace {
+            pace.pay(bytes).await;
+        }
     }
 
     /// The equal share of this stream among those that download now.

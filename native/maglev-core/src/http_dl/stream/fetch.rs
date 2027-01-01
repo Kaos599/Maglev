@@ -249,6 +249,7 @@ async fn fetch_vec_in(
             if let Some(progress) = &progress {
                 progress.store(now, std::sync::atomic::Ordering::Relaxed);
             }
+            b.pay(chunk.len()).await;
         }
         out.extend_from_slice(&chunk);
     }
@@ -278,7 +279,6 @@ const MAX_ANSWERS: usize = 2;
 pub struct WholeFile {
     answers: tokio::sync::Mutex<Vec<Answer>>,
     thrown: std::sync::atomic::AtomicU64,
-    unpaid: std::sync::atomic::AtomicU64,
 }
 
 struct Answer {
@@ -295,17 +295,6 @@ impl WholeFile {
         if let Ok(mut answers) = self.answers.try_lock() {
             answers.clear();
         }
-    }
-
-    /// The bytes thrown away since the last call. A speed limit counts them too.
-    pub fn take_unpaid(&self) -> u64 {
-        self.unpaid.swap(0, std::sync::atomic::Ordering::Relaxed)
-    }
-
-    fn throw(&self, bytes: u64) {
-        use std::sync::atomic::Ordering::Relaxed;
-        self.unpaid.fetch_add(bytes, Relaxed);
-        self.thrown.fetch_add(bytes, Relaxed);
     }
 
     /// Like `fetch_segment`, for `len` bytes from `from`. Only the segment next to write may ask, or the answer would be
@@ -343,6 +332,7 @@ impl WholeFile {
                 if (labelled_page && starts_as_page(&answer.rest)) || is_message(&answer.rest, ended) {
                     return Err(FetchFail::Page);
                 }
+                budget.pay(answer.rest.len()).await;
                 answer
             }
         };
@@ -351,7 +341,7 @@ impl WholeFile {
         let mut skipped = 0;
         loop {
             let skip = from.saturating_sub(answer.at).min(answer.rest.len() as u64) as usize;
-            self.throw(skip as u64);
+            self.thrown.fetch_add(skip as u64, std::sync::atomic::Ordering::Relaxed);
             skipped += skip as u64;
             let end = skip + (len as usize - out.len()).min(answer.rest.len() - skip);
             out.extend_from_slice(&answer.rest[skip..end]);
@@ -365,6 +355,8 @@ impl WholeFile {
                 break;
             }
             let Some(chunk) = answer.resp.chunk().await.map_err(FetchFail::Body)? else { return Err(FetchFail::Short) };
+            // Also for what is thrown away.
+            budget.pay(chunk.len()).await;
             answer.rest.extend_from_slice(&chunk);
         }
         if answers.len() >= MAX_ANSWERS {
