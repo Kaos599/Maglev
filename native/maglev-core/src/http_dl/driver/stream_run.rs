@@ -252,6 +252,8 @@ struct Flight {
     asked: Instant,
     /// How often it was put back in line after a failure that often passes (`Window::retry_failed`).
     tries: u32,
+    /// How many of those in a row were for a 404 or 410.
+    gone: u32,
     /// It is not asked for again before this.
     after: Option<Instant>,
 }
@@ -259,6 +261,10 @@ struct Flight {
 /// How often a segment that failed is asked for again beside the others, after about 1, 2 and 4 seconds. One that still
 /// fails then ends the run of the track when it is its turn, and the whole transfer waits or stops for it.
 const SEGMENT_RETRIES: u32 = 3;
+
+/// How many such tries the segments that have not arrived may have had in all. A server that lost the whole stream fails
+/// every segment, and the track must end soon then, not after a few tries for each of them.
+const RETRIES_AT_ONCE: u32 = 2 * SEGMENT_RETRIES;
 
 /// Whether the same request may well be answered a moment later: a broken connection, a server error, or a segment that
 /// one node of a CDN doesn't have yet. `plan_expired`: a missing segment then means that the playlist has to be read
@@ -454,16 +460,31 @@ impl Window {
     }
 
     /// Puts the segments whose Wi-Fi request failed in a way that often passes back in line, each after a wait of its own.
-    /// The others go on meanwhile. One that has used up its tries keeps its failure (`failed`).
-    fn retry_failed(&mut self, budget: &stream::ByteBudget, plan_expired: bool, now: Instant) {
-        for f in self.0.iter_mut().filter(|f| !f.mobile && f.tries < SEGMENT_RETRIES) {
-            if !matches!(&f.result, Some(Ok(Err(e))) if may_pass(e, plan_expired)) {
-                continue;
-            }
+    /// The others go on meanwhile. One that has used up its tries, or finds `RETRIES_AT_ONCE` used up, keeps its failure
+    /// (`failed`). `optional` names a segment that may not exist (`TrackPlan::last_optional`). It is left out only after
+    /// that many tries in a row found it missing, so those are counted for it alone.
+    fn retry_failed(&mut self, budget: &stream::ByteBudget, plan_expired: bool, optional: impl Fn(usize) -> bool, now: Instant) {
+        let mut used: u32 = self.0.iter().filter(|f| f.arrived().is_none() && !optional(f.seq)).map(|f| f.tries).sum();
+        for f in self.0.iter_mut().filter(|f| !f.mobile) {
+            let Some(Ok(Err(e))) = &f.result else { continue };
+            let missing = matches!(e, FetchFail::Status(404 | 410, _));
+            let tried = if missing && !plan_expired && optional(f.seq) {
+                if f.gone >= SEGMENT_RETRIES {
+                    continue;
+                }
+                f.gone
+            } else {
+                if f.tries >= SEGMENT_RETRIES || used >= RETRIES_AT_ONCE || !may_pass(e, plan_expired) {
+                    continue;
+                }
+                used += 1;
+                f.tries
+            };
             f.result = None;
             budget.ask_again(f.seq);
-            f.after = Some(now + backoff_delay(f.tries, None, jitter()));
+            f.after = Some(now + backoff_delay(tried, None, jitter()));
             f.tries += 1;
+            f.gone = if missing { f.gone + 1 } else { 0 };
         }
     }
 
@@ -488,7 +509,7 @@ impl Window {
         if self.0.front().is_some_and(|f| f.seq > next) {
             budget.ask_again(next);
             // It has had its tries beside the others. From here on the waits and the tries of the whole transfer count.
-            self.0.push_front(Flight { seq: next, handle: None, weight: stream::UNKNOWN_SEGMENT_BYTES, mobile: false, result: None, lane: 0, asked: Instant::now(), tries: SEGMENT_RETRIES, after: None });
+            self.0.push_front(Flight { seq: next, handle: None, weight: stream::UNKNOWN_SEGMENT_BYTES, mobile: false, result: None, lane: 0, asked: Instant::now(), tries: SEGMENT_RETRIES, gone: 0, after: None });
         }
     }
 }
@@ -1854,6 +1875,11 @@ impl Downloads {
             let (track, index) = order.position(seq);
             &c.tracks[track].items[index]
         };
+        // The server may not have this segment: only the rounded duration said that there may be one.
+        let optional = |seq| {
+            let (track, index) = order.position(seq);
+            c.tracks[track].last_optional && index + 1 == c.tracks[track].items.len()
+        };
 
         // A proxy change can replace the cached client during a retry wait.
         let Ok(client) = self.client_for_id(c.id) else {
@@ -1990,7 +2016,7 @@ impl Downloads {
             // Offline every request fails, which says nothing about a segment: the track ends and the download waits.
             if window.failed().is_some() && !self.is_offline() {
                 let plan_expired = c.reused_probe && runs.iter().all(|r| r.done == 0 && r.bytes == 0);
-                window.retry_failed(budget, plan_expired, Instant::now());
+                window.retry_failed(budget, plan_expired, optional, Instant::now());
             }
             let now = Instant::now();
             // The segment next to write is always being fetched, or something that ends by itself is running
@@ -2033,7 +2059,7 @@ impl Downloads {
                 }
                 let (l, cx) = wifi_lanes.context(&wifi_ctx, window, false, most + 1);
                 let handle = self.spawn_piece(cx, &item(next).url, item(next).range, next, budget);
-                window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: false, result: None, lane: l, asked: Instant::now(), tries: 0, after: None });
+                window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: false, result: None, lane: l, asked: Instant::now(), tries: 0, gone: 0, after: None });
                 next += 1;
             }
             // After a refusal: one more than the server took, when it may have room again. It served the stream since the
@@ -2065,7 +2091,7 @@ impl Downloads {
                     let weight = stream::segment_weight(item(next).range, biggest_seen[order.position(next).0]);
                     let (l, cx) = mobile_lanes.context(&m.ctx, window, true, m.cap.max(1));
                     let handle = self.spawn_piece(cx, &item(next).url, item(next).range, next, budget);
-                    window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: true, result: None, lane: l, asked: Instant::now(), tries: 0, after: None });
+                    window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: true, result: None, lane: l, asked: Instant::now(), tries: 0, gone: 0, after: None });
                     next += 1;
                 }
             }
@@ -2117,14 +2143,11 @@ impl Downloads {
                 continue;
             };
             looked = Instant::now();
-            let was_mobile = window.0.pop_front().is_some_and(|f| f.mobile);
+            let (was_mobile, gone) = window.0.pop_front().map_or((false, 0), |f| (f.mobile, f.gone));
             let bytes = match joined {
                 Err(_) => return TrackEnd::Broken,
-                // The server has no such segment, and only the rounded duration said that there may be one.
-                Ok(Err(FetchFail::Status(404 | 410, _))) if {
-                    let (track, index) = order.position(written);
-                    c.tracks[track].last_optional && index + 1 == c.tracks[track].items.len()
-                } => Vec::new(),
+                // Every try in a row said that there is no such segment.
+                Ok(Err(FetchFail::Status(404 | 410, _))) if gone >= SEGMENT_RETRIES && optional(written) => Vec::new(),
                 Ok(Err(f)) => return end_of_fail(f),
                 Ok(Ok(b)) => b,
             };
@@ -2459,7 +2482,7 @@ mod tests {
             }
             h
         };
-        let flight = |seq, lane, mobile, handle| Flight { seq, handle, weight: 1, mobile, result: None, lane, asked: Instant::now(), tries: 0, after: None };
+        let flight = |seq, lane, mobile, handle| Flight { seq, handle, weight: 1, mobile, result: None, lane, asked: Instant::now(), tries: 0, gone: 0, after: None };
         let mut w = Window(VecDeque::new());
         assert_eq!(free_lane(&w, false, 3), 0);
         w.0.push_back(flight(0, 0, false, Some(open())));
@@ -2491,7 +2514,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         let open = rt.spawn(std::future::pending::<Fetched>());
-        let flight = |seq, handle| Flight { seq, handle: Some(handle), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now(), tries: 0, after: None };
+        let flight = |seq, handle| Flight { seq, handle: Some(handle), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now(), tries: 0, gone: 0, after: None };
         let mut w = Window(VecDeque::from([flight(0, open), flight(1, arrived)]));
         let budget = stream::ByteBudget::new(1024);
         rt.block_on(w.give_back(0, &budget, &mut Room::new(4)));
@@ -2513,7 +2536,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         let open = rt.spawn(std::future::pending::<Fetched>());
-        let flight = |seq, handle| Flight { seq, handle: Some(handle), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now(), tries: 0, after: None };
+        let flight = |seq, handle| Flight { seq, handle: Some(handle), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now(), tries: 0, gone: 0, after: None };
         let mut w = Window(VecDeque::from([flight(0, open), flight(1, refused)]));
         let (budget, mut room, t0) = (stream::ByteBudget::new(1024), Room::new(4), Instant::now());
         rt.block_on(w.give_back(0, &budget, &mut room));
@@ -2534,7 +2557,7 @@ mod tests {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         for (got, rests) in [(10, false), (0, true)] {
             let open = rt.spawn(std::future::pending::<Fetched>());
-            let front = Flight { seq: 0, handle: Some(open), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now(), tries: 0, after: None };
+            let front = Flight { seq: 0, handle: Some(open), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now(), tries: 0, gone: 0, after: None };
             let mut w = Window(VecDeque::from([front]));
             let (budget, mut room, t0) = (stream::ByteBudget::new(1024), Room::new(4), Instant::now());
             budget.open(0, None);
@@ -2583,7 +2606,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(300)).await;
             Ok(vec![7u8; 3]) as Fetched
         });
-        let flight = |seq, mobile, handle| Flight { seq, handle: Some(handle), weight: 1, mobile, result: None, lane: 0, asked: Instant::now(), tries: 0, after: None };
+        let flight = |seq, mobile, handle| Flight { seq, handle: Some(handle), weight: 1, mobile, result: None, lane: 0, asked: Instant::now(), tries: 0, gone: 0, after: None };
         let mut w = Window(VecDeque::from([flight(1, true, mobile), flight(2, false, wifi)]));
         let (budget, mut room) = (stream::ByteBudget::new(1024), Room::new(4));
         rt.block_on(w.make_way(&mut room, &budget));
@@ -2621,7 +2644,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(200)).await;
             Err(FetchFail::Short) as Fetched
         });
-        let behind = Flight { seq: 1, handle: Some(open), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now(), tries: 0, after: None };
+        let behind = Flight { seq: 1, handle: Some(open), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now(), tries: 0, gone: 0, after: None };
         let mut w = Window(VecDeque::from([behind]));
         let (budget, mut room) = (stream::ByteBudget::new(1024), Room::new(4));
         let key = fetch_key(&ctx, &url, &mut w, &mut room, &budget).await;
@@ -2633,7 +2656,7 @@ mod tests {
 
     #[test]
     fn a_segment_over_mobile_data_is_never_held_up_by_the_ones_over_wifi() {
-        let flight = |seq, mobile| Flight { seq, handle: None, weight: 1, mobile, result: None, lane: 0, asked: Instant::now(), tries: 0, after: None };
+        let flight = |seq, mobile| Flight { seq, handle: None, weight: 1, mobile, result: None, lane: 0, asked: Instant::now(), tries: 0, gone: 0, after: None };
         let w = Window(VecDeque::from([flight(0, true), flight(1, false), flight(2, false)]));
         assert_eq!(held_up(&w, AHEAD_DROP), Duration::ZERO);
         let w = Window(VecDeque::from([flight(0, false), flight(1, true)]));
@@ -3314,6 +3337,8 @@ mod tests {
         refuse_third: AtomicUsize,
         /// This many requests for the second segment get 404.
         gone: AtomicUsize,
+        /// Every segment gets 404.
+        all_gone: AtomicBool,
         /// The segments come without a `Content-Length`.
         no_length: std::sync::atomic::AtomicBool,
         /// The segments are encrypted. This many requests for their key get 429 with ten minutes as `Retry-After`.
@@ -3562,7 +3587,7 @@ index.m3u8
         st.nets.lock().push((path.clone(), mobile));
         let gone = n == 1 && st.gone.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
         // No playlist has this many segments.
-        if gone || n >= 5 * PIECES {
+        if gone || st.all_gone.load(Ordering::SeqCst) || n >= 5 * PIECES {
             sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
             return sock.shutdown().await;
         }
@@ -3906,6 +3931,58 @@ index.m3u8
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// The server lost the whole stream. The tries are for all segments together, so it is asked a few times and not a
+    /// few times for each of them.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stream_that_is_gone_is_given_up_after_a_few_requests() {
+        let _g = crate::boost::test_lock();
+        boost_reset();
+        let d = dir("hls-all-gone");
+        let (port, stats) = serve_hls(false).await;
+        stats.all_gone.store(true, Ordering::SeqCst);
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        let url = format!("http://127.0.0.1:{port}/index.m3u8");
+        let opts = json!({"stream":{"kind":"hls","variantId":plan::media_variant_id(&url)},"stream_chunks":4});
+        let id = m.add(&url, &opts.to_string()).unwrap().id;
+        let start = Instant::now();
+        while m.state_of(&id) != Some(State::NeedsLink) {
+            assert!(start.elapsed() < Duration::from_secs(40), "still {:?}", m.state_of(&id));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // Four with the plan of the add sheet, then four at once, the tries, and the new ones asked for during them.
+        let asked = stats.nets.lock().len();
+        assert!(asked <= 2 * 4 + 2 * RETRIES_AT_ONCE as usize, "{asked} requests");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Only a segment that was missing at every try in a row is left out, and never one that failed in another way.
+    #[test]
+    fn only_a_segment_found_missing_every_time_is_left_out() {
+        let budget = stream::ByteBudget::new(1024);
+        let failed = |status| Some(Ok(Err(FetchFail::Status(status, None))) as Result<Fetched, JoinError>);
+        let flight = |seq| Flight { seq, handle: None, weight: 1, mobile: false, result: failed(404), lane: 0, asked: Instant::now(), tries: 0, gone: 0, after: None };
+        let mut w = Window(VecDeque::from([flight(7)]));
+        let answers = |w: &mut Window, statuses: &[u16]| {
+            for s in statuses {
+                w.0[0].result = failed(*s);
+                w.retry_failed(&budget, false, |seq| seq == 7, Instant::now());
+            }
+            (w.0[0].gone, w.failed())
+        };
+        // Three other failures use up the tries, but say nothing about whether it is there.
+        assert_eq!(answers(&mut w, &[500, 500, 500]), (0, None));
+        assert_eq!(answers(&mut w, &[404, 410, 404]), (SEGMENT_RETRIES, None));
+        assert_eq!(answers(&mut w, &[404]), (SEGMENT_RETRIES, Some(0)), "now it is left out");
+        w.0[0].gone = 2;
+        assert_eq!(answers(&mut w, &[500]), (2, Some(0)), "the track ends at another failure");
+
+        // Of many that are missing only a few are asked for again.
+        let mut w = Window((0..10).map(flight).collect());
+        w.retry_failed(&budget, false, |_| false, Instant::now());
+        assert_eq!(w.0.iter().filter(|f| f.after.is_some()).count(), RETRIES_AT_ONCE as usize);
+        assert_eq!(w.failed(), Some(RETRIES_AT_ONCE as usize));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_dash_track_ends_before_a_segment_only_the_rounded_duration_promised() {
         let _g = crate::boost::test_lock();
@@ -3926,7 +4003,7 @@ index.m3u8
         assert_eq!(m.update(&id, |r, _| r.held), Some(3 * PIECE_LEN as u64));
         let asked = |n: usize| stats.nets.lock().iter().filter(|(p, _)| *p == format!("/seg{n}.ts")).count();
         assert_eq!(asked(5 * PIECES - 1), 1, "the last real one");
-        assert!(asked(5 * PIECES) > 1, "it may be a real one, so a single 404 doesn't end the track");
+        assert_eq!(asked(5 * PIECES), 1 + SEGMENT_RETRIES as usize, "it may be a real one, so a single 404 doesn't end the track");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -4179,7 +4256,7 @@ index.m3u8
     /// clock counts, and only theirs over Wi-Fi.
     #[test]
     fn the_bytes_behind_the_front_segment_are_counted() {
-        let flight = |seq, mobile| Flight { seq, handle: None, weight: 1, mobile, result: None, lane: 0, asked: Instant::now(), tries: 0, after: None };
+        let flight = |seq, mobile| Flight { seq, handle: None, weight: 1, mobile, result: None, lane: 0, asked: Instant::now(), tries: 0, gone: 0, after: None };
         let w = Window(VecDeque::from([flight(4, false), flight(5, false), flight(6, true), flight(7, false)]));
         let budget = stream::ByteBudget::new(1024);
         for (seq, bytes) in [(4, 1), (5, 10), (6, 100), (7, 1000)] {
