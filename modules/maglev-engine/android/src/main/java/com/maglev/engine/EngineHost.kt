@@ -41,6 +41,7 @@ import com.maglev.engine.service.RemovalIdentity
 import com.maglev.engine.service.removeWhenAvailable
 import com.maglev.engine.service.NewsCompletions
 import com.maglev.engine.service.NewsLoad
+import com.maglev.engine.service.AutoExit
 import com.maglev.engine.service.CompletionPolicy
 import com.maglev.engine.service.CompletionWindow
 import com.maglev.engine.service.DownloadBatch
@@ -322,7 +323,7 @@ object EngineHost {
     private val seedLimitFreed = ConcurrentHashMap.newKeySet<String>()
     // Torrents whose staged copy is being freed right now (see freeStagedAtSeedLimit): Resume answers them as freed.
     private val freeingAtStop = ConcurrentHashMap.newKeySet<String>()
-    private var sawDownloading = false
+    private val autoExit = AutoExit()
     /** Per torrent: seen DOWNLOADING since it was last unfinished. Guarded by [prevFinished]. */
     private val sawDownloadingById = HashMap<String, Boolean>()
     /** Per torrent: when the user removed files from it while it was finished (elapsedRealtime). Guarded by [prevFinished]. */
@@ -380,7 +381,6 @@ object EngineHost {
     }
     private var lastTileModel: TileModel? = null
     private var lastTileAt = 0L
-    private var autoExitFired = false
 
     @Volatile private var governance = Governance()
     // Guarded by the governance monitor. Null records an update that Rust may have applied without confirming it.
@@ -658,8 +658,7 @@ object EngineHost {
         lastNotice = null
         NoticePoster.onEngineStarted()
         initOnlySince = 0L
-        sawDownloading = false
-        autoExitFired = false
+        autoExit.reset()
         scheduleIdleSince = 0L
         // Stop Maglev found no engine and saved the stop instead of starting one. Its pause runs here, while the startup
         // hold still keeps every restored transfer from running, so nothing that was stopped moves on this start. When
@@ -1414,10 +1413,13 @@ object EngineHost {
         ctx?.let { AutoRetry.onDownloads(it, downloads) }
         // An answer without the key (an engine that failed part-way) says nothing about the jobs: it must not cancel the
         // wait work or clear alerts already told.
-        if (res.containsKey("debrid_jobs")) {
+        var debridBusy = true
+        if (res["debrid_jobs"] is List<*>) {
             val debridJobs = Json.list(res["debrid_jobs"])
             val serviceHolds = MaglevTorrentService.instance?.isForeground == true
-            ctx?.let { DebridWait.sync(it, DebridWait.state(debridJobs, downloads, serviceHolds), appInForeground) }
+            val debridState = DebridWait.state(debridJobs, downloads, serviceHolds)
+            debridBusy = debridState.needed || (res["debrid_jobs_unread"] as? Number)?.toInt() != 0
+            ctx?.let { DebridWait.sync(it, debridState, appInForeground) }
             notifyDebridStops(debridJobs)
         }
         val items = DownloadNoticeModel.items(torrents, downloads, ctx?.let { c -> val held = videoHeldIds(c); com.maglev.engine.videosites.VideoWork.readingJobs(c).filter { it.id !in held } } ?: emptyList())
@@ -1498,7 +1500,10 @@ object EngineHost {
         }
         ctx?.let { c -> com.maglev.engine.videosites.LyricsStaging.place(c, downloads) { StorageManager.copiedUri(c, DL_PREFIX + it) ?: StorageManager.movedTo(c, DL_PREFIX + it) } }
         freeStagedAtSeedLimit(torrents, copyPoll)
-        checkAutoExit(transfers)
+        if (!governance.autoExitOnComplete) autoExit.reset()
+        else if (res["torrents"] is List<*> && res["downloads"] is List<*>) {
+            checkAutoExit(torrents, downloads, debridBusy || res["streaming"] != false)
+        }
         // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
         if (appInForeground && ++pollsSinceDownloadCheck >= DOWNLOAD_CHECK_POLLS) {
             pollsSinceDownloadCheck = 0
@@ -1874,7 +1879,6 @@ object EngineHost {
                 val state = t["state"] as? String
                 val prevSt = prevState[id]
                 if (state == "DOWNLOADING") {
-                    sawDownloading = true
                     sawDownloadingById[id] = true
                 }
                 // The user removed files from a finished torrent. Either it stays finished (the mark is dropped
@@ -5087,14 +5091,13 @@ object EngineHost {
         return ok
     }
 
-    private fun checkAutoExit(torrents: List<Map<String, Any?>>) {
-        if (copying.isNotEmpty() || copyObserved || copyFailures.hasTimedRetry(lastPollAt) ||
-            ctx?.let { pendingSaved(it) > 0 } == true || !governance.autoExitOnComplete || autoExitFired || !sawDownloading || torrents.isEmpty()) return
-        val allDone = torrents.all { isFinished(it) }
-        if (allDone) {
-            autoExitFired = true
-            shutdownAndExit()
+    private fun checkAutoExit(torrents: List<Map<String, Any?>>, downloads: List<Map<String, Any?>>, busy: Boolean) {
+        val pending = copying.isNotEmpty() || copyObserved || copyFailures.hasTimedRetry(lastPollAt)
+        val c = ctx ?: return
+        val exit = autoExit.observe(torrents, downloads, ::isFinished) {
+            busy || pending || pendingSaved(c) > 0 || videoBusy(c) || deliveryWork(c, torrents, downloads)
         }
+        if (exit) shutdownAndExit()
     }
 
     // endregion

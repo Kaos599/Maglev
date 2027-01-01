@@ -16,7 +16,7 @@ stateDiagram-v2
     state "What is open" as Open {
       state "Results" as Results
       state "Sort and filter sheet" as Sheet
-      state "Custom size sheet" as CustomSheet {
+      state "Custom size form" as CustomSheet {
         state "Apply on" as Valid
         state "Apply off, error shown" as Invalid
         [*] --> Valid: the fields start from the filter in use

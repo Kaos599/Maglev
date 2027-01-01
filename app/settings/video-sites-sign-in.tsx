@@ -146,6 +146,7 @@ export default function VideoSitesSignIn() {
       <Card>
         <ListRow
           title={signInCopy.otherWays}
+          expanded={expanded}
           subtitle={expanded ? undefined : signInCopy.otherWaysCaption}
           onPress={() => setExpanded((v) => !v)}
           accessory={

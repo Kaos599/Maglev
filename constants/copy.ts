@@ -78,9 +78,20 @@ export const addFlowCopy = {
   },
 } as const;
 
+export const sourceEditErrors = {
+  save: "Couldn't save the list. Check your storage and try again.",
+  read: "Couldn't read your lists. Try opening them again.",
+  remove: "Couldn't delete the list. Try again.",
+  test: "Couldn't test this page. Check the address and try again.",
+  picker: "Couldn't open the file picker. Try again.",
+  web: "Couldn't read your saved web sources. Maglev will skip them for now.",
+} as const;
+
 export const downloadOptionsNotice = {
+  soundChanged: (label: string) => `The sound track is now ${label}.`,
+  soundMissing: "We couldn't confirm the sound track.",
   title: "Check the download options",
-  confirmAgain: "Tap Download or Add to queue again to confirm.",
+  confirmAgain: "Tap again to confirm your choice.",
 } as const;
 
 export const notices = {
@@ -323,6 +334,10 @@ export const refusedSourceCopy = {
 };
 /** In Settings → Search sources, after a check was passed. */
 export const sourceCheckCopy = {
+  clearTitle: 'Clear robot-check passes?',
+  clearNote: "Maglev will try to remove site cookies too. You may need to sign in again.",
+  cleared: 'Forgot passes for this session.',
+  remaining: 'Forgot passes for this session. Some site cookies may remain.',
   tap: 'Tap ? to open the site once',
   asking: 'Asking the source…',
   answered: (source: string | number): string => `${toName(source)} answered`,

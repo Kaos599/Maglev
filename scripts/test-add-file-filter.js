@@ -60,6 +60,17 @@ async function main() {
   const s1 = tree.dirs.get('Season 1');
   check('state of a folder: all, some, none', tickState(s1.all, all) === 'all' && tickState(s1.all, new Set([1])) === 'some' && tickState(s1.all, new Set([0])) === 'none');
   check('ticks are keyed by file number, a gap in numbers does not shift them', tickState(s1.all, new Set([1, 2, 4])) === 'all' && tickTotals(s1.all, new Set([4])).bytes === 50);
+  for (const selection of [null, new Set(), new Set([1, 4]), all]) {
+    const included = new Set([1, 2]);
+    let visits = 0;
+    const once = { length: s1.all.length, *[Symbol.iterator]() { visits++; yield* s1.all; } };
+    const summary = T.folderSummary(once, included, f => f.index === 1 ? 123 : 5000, new Set([4]), selection);
+    check('folder summary counts included, missing and selected files in one pass',
+      visits === 1 && summary.wanted.count === 2 && summary.wanted.bytes === 7000 &&
+      summary.prog.doneBytes === 3123 && summary.prog.fraction === 3123 / 7000 &&
+      summary.missingHere === 1 && summary.picked === tickState(s1.all, selection ?? included) &&
+      summary.picked0 === (selection ? tickTotals(s1.all, selection).count : 0));
+  }
   const afterFolder = toggleFiles(all, s1.all);
   check('the folder box unticks every file inside when all are ticked, and nothing else', afterFolder.size === 3 && !afterFolder.has(1) && afterFolder.has(0));
   check('a partly ticked folder ticks fully on the next tap', tickState(s1.all, toggleFiles(new Set([1]), s1.all)) === 'all');

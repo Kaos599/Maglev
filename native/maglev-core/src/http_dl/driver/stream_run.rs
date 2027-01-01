@@ -1026,7 +1026,7 @@ impl Downloads {
         };
         let mut held = false;
         let accepted = if verify {
-            self.commit_stream_recovery(id, prepare, publish)?
+            crate::persistence::on_disk(|| self.commit_stream_recovery(id, prepare, publish))?
         } else {
             self.dispatch_if(id, None, None, |rec, live| {
                 prepare(rec, live)?;

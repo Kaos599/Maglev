@@ -65,6 +65,8 @@ object VideoWork {
     /** Ids are made by [newId]; anything with a path character in it is not one of ours. */
     fun safeId(id: String): Boolean = id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' || it == '_' }
 
+    fun isRunning(c: Context, id: String): Boolean = store.isRunning(dirOf(c), id)
+
     /** Returns an independent copy of item [id] from the in-memory cache (loading from disk once lazily). */
     fun load(c: Context, id: String): JSONObject? = store.load(dirOf(c), id)
 
@@ -151,7 +153,7 @@ object VideoWork {
     /** `videoWorkList()`: the queues and jobs that still have something to show, for Transfers. */
     fun list(c: Context): Map<String, Any?> {
         val items = store.listRows(dirOf(c))
-        val showing = VideoNotices.showingIds(c)
+        val showing by lazy { VideoNotices.showingIds(c) }
         // A paused presentation never changes stored state. Only a live queue not held by Stop Maglev offers revocation.
         val heldIds = com.maglev.engine.EngineHost.videoHeldIds(c)
         val liveIds = items.asSequence().filter { it.queue && it.id !in heldIds && it.state in liveQueueStates }
@@ -464,6 +466,13 @@ internal class WorkStore(
             busyCache = null
             readingCache = null
         }
+    }
+
+    /** Queue workers only need the state while waiting for a reader. Keep the mutable row inside the lock. */
+    fun isRunning(d: File, id: String): Boolean {
+        if (!VideoWork.safeId(id)) return false
+        ensureLoaded(d)
+        return synchronized(stateLock) { cache[id]?.optString("state") == "running" }
     }
 
     fun load(d: File, id: String): JSONObject? {

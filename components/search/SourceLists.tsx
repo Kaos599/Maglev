@@ -7,7 +7,9 @@ import { deleteList, LIST_NAME_LIMIT, saveList, type SourceList } from '../../ut
 import { Card } from '../settings/SettingsParts';
 import { NamedChoices } from './NamedChoices';
 import { notifyListEdit } from './listEdits';
-import { Button, ButtonPair, Chip, ListRow, Sheet, TextField } from '../ui';
+import { haptic } from '../../constants/haptics';
+import { sourceEditErrors } from '../../constants/copy';
+import { Banner, Button, ButtonPair, Chip, ListRow, Sheet, TextField } from '../ui';
 import type { ProviderInfo } from './meta';
 
 interface Props {
@@ -92,7 +94,7 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
         variant={draft && !deleting ? 'full' : 'docked'}
         footer={draft && !deleting ? (
           <View style={styles.stack}>
-            {failed ? <Text accessibilityRole="alert" style={styles.error}>Couldn't save the list. Check your storage and try again.</Text> : null}
+            {failed ? <Banner tone="danger" title={sourceEditErrors.save} /> : null}
             <ButtonPair>
               <Button label="Save" disabled={!next} onPress={save} />
               <Button label="Cancel" variant="secondary" onPress={() => {
@@ -107,12 +109,12 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
       >
         {!lists ? (
           <View style={styles.stack}>
-            <Text accessibilityRole="alert" style={styles.error}>Couldn't read your lists. Try opening them again.</Text>
+            <Banner tone="danger" title={sourceEditErrors.read} />
             <Button label="Close" variant="secondary" onPress={close} />
           </View>
         ) : deleting ? (
           <View style={styles.stack}>
-            {failed ? <Text accessibilityRole="alert" style={styles.error}>Couldn't delete the list. Try again.</Text> : null}
+            {failed ? <Banner tone="danger" title={sourceEditErrors.remove} /> : null}
             <ButtonPair>
               <Button label="Delete list" variant="dangerFilled" guardKey="delete-list" onPress={remove} />
               <Button label="Cancel" variant="secondary" onPress={() => { setDeleting(false); setFailed(false); }} />
@@ -151,7 +153,7 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
                 </View>
               )}
             </NamedChoices>
-            {draft.previous ? <Button label="Delete list" variant="ghostDanger" onPress={() => { setFailed(false); setDeleting(true); }} /> : null}
+            {draft.previous ? <Button label="Delete list" variant="ghostDanger" onPress={() => { haptic('warn'); setFailed(false); setDeleting(true); }} /> : null}
           </View>
         ) : (
           <View style={styles.stack}>
@@ -180,7 +182,6 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    error: { ...type.body, fontSize: type.size.base, color: c.danger },
     help: { ...type.body, fontSize: type.size.base, color: c.textMuted },
     stack: { gap: spacing.md, paddingHorizontal: spacing.sm },
     wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },

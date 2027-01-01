@@ -646,3 +646,7 @@ at the first other command and handles it next. Upload checks and keepalive dead
 
 In `src/stream_connect.rs`, parse SOCKS5 and SOCKS5H URL hosts before handing them to the socket resolver.
 An IPv6 literal retains brackets in a URL and loses them in the separate host and port tuple.
+
+## TCP peer sockets
+
+In `stream_connect.rs` and `listen.rs`, direct, incoming and SOCKS5 peers use Tokio's owned TCP halves with TCP_NODELAY for small control messages. The SOCKS5 handshake completes before the transport is unwrapped. Proxy selection, mobile restrictions and encryption stay unchanged.

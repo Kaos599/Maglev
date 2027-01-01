@@ -8,7 +8,7 @@ import { dayKey, dayNumber, dayOfDate } from './time.ts';
 import type { DailyRow, MilestoneRow, MonthlyRow, StatsRecord } from './types.ts';
 import { toBest, toDaily, toMilestone, toMonthly, toPart, toRecord, type DayRow, type MonRow, type RecRow } from './rows.ts';
 import { BEST_KINDS, bestOfRows, isTimed, partsOfRows, type BestKind, type BestVal } from './parts.ts';
-import { activeSecsOf, firstStatsDay, largestRemainder, longestStreakIn, monthSpanLabelOf, rangeHolds, type Bucket, type StatsRange } from './insights.ts';
+import { prepareActiveSecs, firstStatsDay, largestRemainder, longestStreakIn, monthSpanLabelOf, rangeHolds, type Bucket, type StatsRange } from './insights.ts';
 import { MILESTONE_BYTES, MILESTONE_COUNTS, MILESTONE_KEYS, type MilestoneKey } from './milestones.ts';
 import { mergeLive } from './delight.ts';
 import type { LiveCounts } from './recorder.ts';
@@ -319,18 +319,25 @@ export function blockerOf(s: Slice, daily: readonly DailyRow[] = s.daily) {
 
 /** The reliability, network and time rows of the Departure board. */
 export function boardOf(s: Slice, daily: readonly DailyRow[] = s.daily, tz?: number) {
-  const d = (k: keyof DailyRow) => sum(daily.map((x) => Number(x[k] ?? 0)));
+  return prepareBoard(s, tz)(daily);
+}
+
+function prepareBoard(s: Slice, tz?: number) {
+  const activeFor = prepareActiveSecs(s.rows, s.range as StatsRange, s.monthly, tz);
   const finishedFolded = sum(s.monthly.map((m) => m.finished));
   const retried = s.rows.filter((r) => r.retries > 0).length + sum(s.monthly.map((m) => m.retried));
   const wait = part(s, 'wait', '');
-  const torrentDown = d('torrentDownloaded');
-  const upBytes = d('uploaded');
-  return {
-    torrentDownloaded: torrentDown, torrentUploaded: upBytes, shareRatio: torrentDown > 0 ? Math.round((upBytes / torrentDown) * 100) / 100 : null,
-    wifi: d('wifi'), mobile: d('mobile'), boostMobile: part(s, 'boost', '').bytes, throughDebrid: part(s, 'via', 'debrid').bytes,
-    firstTry: s.rows.length + finishedFolded - retried, retried, failed: d('failed'), cancelled: d('cancelled'),
-    downloadingSecs: activeSecsOf(daily, s.rows, s.range as StatsRange, s.monthly, tz), avgWaitSecs: wait.count > 0 ? wait.secs / wait.count : null,
-    recordsKept: s.rows.length,
+  return (daily: readonly DailyRow[]) => {
+    const d = (k: keyof DailyRow) => sum(daily.map((x) => Number(x[k] ?? 0)));
+    const torrentDown = d('torrentDownloaded');
+    const upBytes = d('uploaded');
+    return {
+      torrentDownloaded: torrentDown, torrentUploaded: upBytes, shareRatio: torrentDown > 0 ? Math.round((upBytes / torrentDown) * 100) / 100 : null,
+      wifi: d('wifi'), mobile: d('mobile'), boostMobile: part(s, 'boost', '').bytes, throughDebrid: part(s, 'via', 'debrid').bytes,
+      firstTry: s.rows.length + finishedFolded - retried, retried, failed: d('failed'), cancelled: d('cancelled'),
+      downloadingSecs: activeFor(daily), avgWaitSecs: wait.count > 0 ? wait.secs / wait.count : null,
+      recordsKept: s.rows.length,
+    };
   };
 }
 
@@ -436,23 +443,32 @@ const nextMonth = (m: string): string => {
 
 /** Everything the screen draws from one slice, with the recorder's live counts merged into the days. */
 export function cardsOf(s: Slice, opts: { today: number; live?: LiveCounts; tz?: number }) {
-  const merged = opts.live ? mergeLive(s.dailyAll, opts.live) : s.dailyAll;
-  const daily = merged.filter((d) => rangeHolds(s.range as StatsRange, dayNumber(d.day)));
-  const t = (k: keyof DailyRow) => sum(daily.map((d) => Number(d[k] ?? 0)));
-  const allCounts = s.range.kind === 'all'
-    ? [...allMonthCounts(s, opts.today, opts.live ? mergeLive([], opts.live) : []).values()]
-    : null;
-  const downloaded = allCounts ? sum(allCounts.map(m => m.downloaded)) : t('downloaded');
-  const finished = allCounts ? sum(allCounts.map(m => m.finished)) : t('finished');
-  const place = topPlace(s);
-  const heat = heatOf(s);
-  return {
-    downloaded, finished, failed: t('failed'), cancelled: t('cancelled'), uploaded: t('uploaded'),
-    activeSecs: activeSecsOf(daily, s.rows, s.range as StatsRange, s.monthly, opts.tz),
-    topPlace: place, blocker: blockerOf(s, daily), board: boardOf(s, daily, opts.tz), heat, hist: histogramOf(s), quality: qualityOf(s), saved: savedOf(s),
+  return prepareCards(s, opts.tz)(opts);
+}
+
+/** Only counters that depend on the recorder change between slice refreshes. */
+export function prepareCards(s: Slice, tz?: number) {
+  const boardFor = prepareBoard(s, tz);
+  const fixed = {
+    topPlace: topPlace(s), heat: heatOf(s), hist: histogramOf(s), quality: qualityOf(s), saved: savedOf(s),
     fastest: s.best.fastest ?? null, records: { biggest: s.best.biggest ?? null, longestVideo: s.best.longestVideo ?? null, longestWait: s.best.longestWait ?? null },
     speedByVia: avgSpeedByVia(s), debridFaster: debridFaster(s), boost: boostOf(s), boostFaster: boostFaster(s),
     cargoSize: cargoByVia(s, 'size'), cargoCount: cargoByVia(s, 'count'), sitesByCount: topSites(s, 'count'), sitesBySize: topSites(s, 'size'),
-    empty: downloaded <= 0 && finished <= 0 && s.rows.length === 0 && s.monthly.length === 0,
+  };
+  return (opts: { today: number; live?: LiveCounts }) => {
+    const merged = opts.live ? mergeLive(s.dailyAll, opts.live) : s.dailyAll;
+    const daily = merged.filter((d) => rangeHolds(s.range as StatsRange, dayNumber(d.day)));
+    const t = (k: keyof DailyRow) => sum(daily.map((d) => Number(d[k] ?? 0)));
+    const allCounts = s.range.kind === 'all'
+      ? [...allMonthCounts(s, opts.today, opts.live ? mergeLive([], opts.live) : []).values()]
+      : null;
+    const downloaded = allCounts ? sum(allCounts.map(m => m.downloaded)) : t('downloaded');
+    const finished = allCounts ? sum(allCounts.map(m => m.finished)) : t('finished');
+    const board = boardFor(daily);
+    return {
+      ...fixed, board, activeSecs: board.downloadingSecs, blocker: blockerOf(s, daily),
+      downloaded, finished, failed: t('failed'), cancelled: t('cancelled'), uploaded: t('uploaded'),
+      empty: downloaded <= 0 && finished <= 0 && s.rows.length === 0 && s.monthly.length === 0,
+    };
   };
 }

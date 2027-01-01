@@ -271,6 +271,7 @@ class MaglevEngineModule : Module() {
             // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
             // browser first opens.
             context?.let { FilterStore.warmAtStart(it) }
+            context?.let { VideoSites.warmWhenIdle(it) }
         }
 
         OnDestroy {

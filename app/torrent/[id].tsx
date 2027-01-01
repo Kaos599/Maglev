@@ -81,7 +81,7 @@ import { UpRow } from '../../components/files/UpRow';
 import { FilesBar } from '../../components/files/FilesBar';
 import { useKeyboardInset } from '../../components/assistant/useKeyboardInset';
 import { useFileBrowser } from '../../components/files/useFileBrowser';
-import { dirName, setFiles, tickState, tickTotals, tickedProgress, toggleFiles, type FileRow } from '../../utils/fileTree';
+import { dirName, folderSummary, setFiles, tickState, tickedProgress, toggleFiles, type FileRow } from '../../utils/fileTree';
 import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { pickPlayFile, playVisible } from '../../components/detail/play';
 import { playFile } from '../../components/detail/playActions';
@@ -1525,10 +1525,7 @@ export default function TorrentDetailScreen() {
             if (row.kind === 'up') return <UpRow parentName={dirName(row.parent)} onPress={browser.goUp} />;
             if (row.kind === 'folder') {
               const node = row.node;
-              const wanted = tickTotals(node.all, includedSet);
-              const prog = tickedProgress(node.all, includedSet, bytesOf);
-              const missingHere = missingSet.size > 0 ? node.all.reduce((n, f) => n + (missingSet.has(f.index) ? 1 : 0), 0) : 0;
-              const picked0 = selection ? tickTotals(node.all, selection).count : 0;
+              const { wanted, prog, missingHere, picked0, picked } = folderSummary(node.all, includedSet, bytesOf, missingSet, selection);
               const { line } = folderDoneLine(node.bytes, wanted, node.all.length, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined);
               const pct = Math.floor(prog.fraction * 100);
               const lead = wanted.count === 0 ? undefined : prog.allDone ? folderViewCopy.done : `${pct}%`;
@@ -1539,7 +1536,6 @@ export default function TorrentDetailScreen() {
               ]
                 .filter(Boolean)
                 .join(', ');
-              const picked = selection ? tickState(node.all, selection) : tickState(node.all, includedSet);
               return (
                 <FolderRow
                   name={node.name}
@@ -1739,7 +1735,7 @@ export default function TorrentDetailScreen() {
         }
       >
         <Text style={styles.muted}>{choice?.body}</Text>
-        {fh.error ? <Text style={styles.muted}>{fh.error}</Text> : null}
+        {fh.error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.muted}>{fh.error}</Text> : null}
       </Dialog>
 
       <PrioritySheet

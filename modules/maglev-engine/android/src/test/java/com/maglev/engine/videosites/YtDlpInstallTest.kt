@@ -25,22 +25,23 @@ class YtDlpInstallTest {
     }
 
     @Test fun droppingOneHoldDetachesWithoutReleasingTheSharedResult() {
+        val lock = java.lang.Object()
         val done = CountDownLatch(1)
         val entered = CountDownLatch(2)
         val first = java.util.concurrent.atomic.AtomicBoolean(true)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
         try {
-            val a = pool.submit<Boolean> { awaitRead(done) { entered.countDown(); first.get() } }
-            val b = pool.submit<Boolean> { awaitRead(done) { entered.countDown(); true } }
+            val a = pool.submit<Boolean> { awaitRead(lock, done) { entered.countDown(); first.get() } }
+            val b = pool.submit<Boolean> { awaitRead(lock, done) { entered.countDown(); true } }
             assertTrue(entered.await(2, TimeUnit.SECONDS))
-            first.set(false)
+            synchronized(lock) { first.set(false); lock.notifyAll() }
             assertFalse(a.get(2, TimeUnit.SECONDS))
             assertFalse(b.isDone)
-            done.countDown()
+            synchronized(lock) { done.countDown(); lock.notifyAll() }
             assertTrue(b.get(2, TimeUnit.SECONDS))
-            assertFalse(awaitRead(done) { false })
+            assertFalse(awaitRead(lock, done) { false })
         } finally {
-            done.countDown()
+            synchronized(lock) { done.countDown(); lock.notifyAll() }
             pool.shutdownNow()
         }
     }

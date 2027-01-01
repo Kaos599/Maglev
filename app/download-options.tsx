@@ -764,7 +764,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       prior.quality !== optionSoundIdentity(picked, qualityPick)?.quality ||
       (prior.bytes && picked.estBytes && picked.estBytes > prior.bytes * 1.2)
     )) {
-      setAddError(`${C.qualityChanged} Tap Download or Add to queue again to confirm.`);
+      setAddError(`${C.qualityChanged} ${downloadOptionsNotice.confirmAgain}`);
       return;
     }
     if (!answerIsFresh(readAt, Date.now()) || refreshingRef.current) {
@@ -916,7 +916,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       if (asked?.rate && !sound?.rate) setTier(null);
       const notice = rateChanged || (qualityChanged && asked?.key === sound?.key) || (sound && asked && !sound.label && !asked.label)
         ? C.qualityChanged
-        : sound?.label ? `The sound track is now ${sound.label}.` : "We couldn't confirm the sound track.";
+        : sound?.label ? downloadOptionsNotice.soundChanged(sound.label) : downloadOptionsNotice.soundMissing;
       setAddError(`${notice} ${downloadOptionsNotice.confirmAgain}`);
       return;
     }
@@ -1128,7 +1128,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
           <Text style={styles.label}>{single ? photoCopy.label : all ? photoCopy.itemsLabel : photoCopy.listLabel}</Text>
         </View>
         {single ? (
-          <View style={styles.cards} accessibilityRole="radiogroup">
+          <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={photoCopy.label}>
             <RadioCard title={photoCopy.one(photos[0].width, photos[0].height)} icon="file-image" selected onPress={() => haptic('select')} />
           </View>
         ) : (
@@ -1308,7 +1308,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
         <View style={styles.labelRow}>
           <Text style={styles.label}>{audioMode ? (ladderMode ? audioCopy.sourceQuality : C.audio) : C.video}</Text>
         </View>
-        <View style={styles.cards} accessibilityRole="radiogroup">
+        <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={audioMode ? (ladderMode ? audioCopy.sourceQuality : C.audio) : C.video}>
           {audioMode && ladderMode
             ? ladder.map((r) => (
                 <RadioCard

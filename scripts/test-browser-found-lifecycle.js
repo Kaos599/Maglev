@@ -505,6 +505,9 @@ async function screen() {
 
   console.log('screen wiring (app/browser.tsx, FoundTray)');
   const scr = read('app/browser.tsx');
+  check('closed tray ignores global keyboard events, open tray reads current visibility',
+    read('components/browser/FoundTray.tsx').includes('visible ? subscribeKeyboard : skipKeyboard') &&
+    read('components/browser/FoundTray.tsx').includes('Keyboard.isVisible()'));
   const tray = ['FoundTray.tsx', 'FoundRows.tsx', 'FoundRow.tsx', 'FoundChips.tsx', 'FoundFilterSheet.tsx', 'useFoundList.ts'].map((n) => read('components/browser/' + n)).join('\n');
   {
     const { navigationAddress } = await import('../components/browser/foundFilter.ts');

@@ -24,10 +24,22 @@ object CoverFetch {
     /** A picture left behind by Android closing Maglev mid-add is swept after this long. */
     private const val STALE_MS = 60 * 60 * 1000L
 
+    // One hot album cover at most, scoped to a single queue and network route. Never retain the URL.
+    private class Cover(val key: List<Byte>, val expires: Long, val bytes: ByteArray)
+    @Volatile private var lastCover: Cover? = null
+    private val nextSweep = java.util.concurrent.atomic.AtomicLong()
+
+    internal fun cacheSeconds(policy: String?, age: Long): Long {
+        val fields = policy?.lowercase()?.split(',')?.map { it.trim() } ?: return 0
+        if (age < 0 || "public" !in fields || fields.any { it.substringBefore('=').trim() in setOf("no-cache", "no-store", "private") }) return 0
+        val limit = fields.singleOrNull { it.startsWith("max-age=") }?.substringAfter('=')?.toLongOrNull() ?: return 0
+        return if (limit <= age) 0 else minOf(30L, limit - age)
+    }
+
     private fun dir(c: Context) = File(c.cacheDir, DIR)
 
     /** The path of the saved picture, or null when there is none to save. Https only, never a local address. */
-    fun fetch(c: Context, link: String?): String? {
+    fun fetch(c: Context, link: String?, publicQueue: String? = null): String? {
         if (link.isNullOrEmpty() || !link.startsWith("https://", ignoreCase = true)) return null
         val host = Uri.parse(link).host ?: return null
         if (LocalHost.isLanHost(host)) return null
@@ -37,6 +49,16 @@ object CoverFetch {
             sweep(folder)
             val file = File(folder, UUID.randomUUID().toString() + ".img")
             out = file
+            val coverKey = publicQueue?.let { queue ->
+                VideoSites.currentRouteId()?.let { route ->
+                    java.security.MessageDigest.getInstance("SHA-256").digest("$queue\u0000$route\u0000$link".toByteArray()).toList()
+                }
+            }
+            val cached = lastCover
+            if (cached != null && cached.key == coverKey && System.nanoTime() - cached.expires < 0) {
+                file.writeBytes(cached.bytes)
+                return file.path
+            }
             val conn = com.maglev.engine.EngineHost.openPage(URL(link))
             conn.connectTimeout = TIMEOUT_MS
             conn.readTimeout = TIMEOUT_MS
@@ -60,7 +82,15 @@ object CoverFetch {
                             }
                         }
                     }
-                    if (tooBig || total == 0) null else file.path
+                    if (tooBig || total == 0) null else {
+                        if (coverKey != null && total <= 512 * 1024 && conn.getHeaderField("Set-Cookie") == null &&
+                            conn.getHeaderField("Vary") == null) {
+                            val age = (conn.getHeaderField("Age") ?: "0").toLongOrNull() ?: -1L
+                            val seconds = cacheSeconds(conn.getHeaderField("Cache-Control"), age)
+                            if (seconds > 0) lastCover = Cover(coverKey, System.nanoTime() + seconds * 1_000_000_000L, file.readBytes())
+                        }
+                        file.path
+                    }
                 }
             } finally {
                 conn.disconnect()
@@ -80,6 +110,8 @@ object CoverFetch {
 
     private fun sweep(folder: File) {
         val now = System.currentTimeMillis()
+        val due = nextSweep.get()
+        if (now < due || !nextSweep.compareAndSet(due, now + STALE_MS / 4)) return
         for (f in folder.listFiles().orEmpty()) if (now - f.lastModified() > STALE_MS) runCatching { f.delete() }
     }
 }

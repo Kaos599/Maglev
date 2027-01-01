@@ -48,6 +48,7 @@ import java.util.concurrent.TimeUnit
  * the folder (a late lookup then finds it gone and stops).
  */
 object LyricsStaging {
+    private val folders = StagingFolders()
     private const val TAG = "LyricsStaging"
     private const val FETCHING = ".fetching"
     private const val SYNCED = "synced.lrc"
@@ -148,6 +149,7 @@ object LyricsStaging {
         synchronized(lock) {
             val d = dir(context, downloadId)
             d.mkdirs()
+            folders.changed()
             File(d, FETCHING).writeText("")
             fetching += downloadId
             ended[downloadId] = CountDownLatch(1)
@@ -315,7 +317,7 @@ object LyricsStaging {
      * created, or null while it waits.
      */
     fun place(context: Context, downloads: List<Map<String, Any?>>, copiedUri: (String) -> String?) {
-        val ids = root(context).list() ?: return
+        val ids = folders.ids(root(context))
         if (ids.isEmpty()) return
         val byId = HashMap<String, Map<String, Any?>>()
         for (d in downloads) (d["id"] as? String)?.let { byId[it] = d }

@@ -395,15 +395,21 @@ impl MaglevEngine {
             if seen.contains(&id) || meta.get(&id).is_some_and(|m| m.host_ticket.is_some()) {
                 continue;
             }
-            let mut m = meta
-                .get(&id)
-                .cloned()
-                .unwrap_or_else(|| default_meta(h, now));
-            if !self.owns_handle(h) || self.admitting.lock().contains_key(&id) {
-                m.backup_instance_id = None;
-                m.transfer_instance = None;
+            let fallback;
+            let m = match meta.get(&id) {
+                Some(m) => m,
+                None => {
+                    fallback = default_meta(h, now);
+                    &fallback
+                }
+            };
+            let provisional = !self.owns_handle(h) || self.admitting.lock().contains_key(&id);
+            let mut snapshot = self.snapshot(&id, h, m, stats);
+            if provisional {
+                snapshot.backup_instance_id = None;
+                snapshot.transfer_instance = None;
             }
-            out.push(self.snapshot(&id, h, &m, stats));
+            out.push(snapshot);
             seen.insert(id);
         }
         for (id, folder, _, member_denied) in deferred {
@@ -445,14 +451,16 @@ impl MaglevEngine {
         drop(meta);
         out.sort_by(|a, b| a.added_at.cmp(&b.added_at).then_with(|| a.id.cmp(&b.id)));
         let downloads = self.downloads.snapshots();
-        Ok(serde_json::json!({
+        // json! serializes its arguments by reference. Move already-built rows instead.
+        let mut payload = serde_json::json!({
             "torrents": out,
             "streaming": stream_active(),
-            "downloads": downloads,
-            "debrid_jobs": debrid_jobs,
             "debrid_jobs_unread": self.debrid.unread(),
-            "debrid_accounts": debrid_accounts,
-        }))
+        });
+        payload["downloads"] = serde_json::Value::Array(downloads);
+        payload["debrid_jobs"] = serde_json::Value::Array(debrid_jobs);
+        payload["debrid_accounts"] = serde_json::Value::Array(debrid_accounts);
+        Ok(payload)
     }
 
     pub fn detail(&self, id: &str) -> Result<Detail, EngineError> {

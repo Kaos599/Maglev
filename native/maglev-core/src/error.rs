@@ -339,6 +339,17 @@ pub fn ok_empty() -> String {
     json!({ "ok": true }).to_string()
 }
 
+/// Move the nested rows from a telemetry poll straight into the response.
+pub(crate) fn owned_result_envelope(r: Result<Value, EngineError>) -> String {
+    match r {
+        Ok(Value::Object(mut fields)) => {
+            fields.entry("ok").or_insert(Value::Bool(true));
+            Value::Object(fields).to_string()
+        }
+        other => result_envelope(other),
+    }
+}
+
 pub fn result_envelope<T: Serialize>(r: Result<T, EngineError>) -> String {
     match r {
         Ok(v) => ok_envelope(&v),
@@ -547,6 +558,20 @@ mod tests {
             "\"CANCELLED\""
         );
         assert_eq!(ErrorCode::Cancelled.as_str(), "CANCELLED");
+    }
+
+    #[test]
+    fn owned_poll_envelope_preserves_wire_values() {
+        for payload in [
+            json!({"downloads": [{"name": "Æ", "size": u64::MAX}], "debrid_jobs": []}),
+            json!({"ok": false}), json!(null), json!([1]), json!(3),
+        ] {
+            let expected = result_envelope(Ok(payload.clone()));
+            let actual = owned_result_envelope(Ok(payload));
+            assert_eq!(serde_json::from_str::<Value>(&expected).unwrap(), serde_json::from_str::<Value>(&actual).unwrap());
+        }
+        let err = || EngineError::internal("poll failed");
+        assert_eq!(owned_result_envelope(Err(err())), result_envelope::<Value>(Err(err())));
     }
 
     #[test]

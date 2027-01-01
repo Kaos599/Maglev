@@ -1088,6 +1088,22 @@ async function main() {
     const T = DN(2026, 11, 28);
     const all = await st.slice(Sl.allRange(T), 0);
     const c = Sl.cardsOf(all, { today: T, tz: 0 });
+    let detailReads = 0;
+    const observed = { ...all, rows: new Proxy(all.rows, {
+      get(target, key) {
+        if (/^\d+$/.test(String(key))) detailReads++;
+        return Reflect.get(target, key);
+      },
+    }) };
+    const cardsForLive = Sl.prepareCards(observed, 0);
+    detailReads = 0;
+    const todayLive = { days: { '2026-11-28': { downloaded: 51, activeSecs: 8 } } };
+    const beforeLive = cardsForLive({ today: T });
+    const afterLive = cardsForLive({ today: T, live: todayLive });
+    check('live stats update without rescanning finished transfers',
+      detailReads === 0 && beforeLive.cargoSize === afterLive.cargoSize && beforeLive.heat === afterLive.heat &&
+      afterLive.downloaded === c.downloaded + 51 && afterLive.activeSecs === c.activeSecs + 8 &&
+      afterLive.board.downloadingSecs === afterLive.activeSecs);
     check('slice all: rows plus folded months', all.rows.length === 2 && all.monthly.length === 1 && all.parts.via.video.count === 1 && all.parts.via.torrent.count === 1);
     check('slice all: cargo has an unknown row', c.cargoCount.rows.some((r) => r.via === '') && c.cargoCount.rows.reduce((a, r) => a + r.pct, 0) === 100);
     const month = await st.slice({ kind: 'month', start: DN(2026, 11, 1), end: DN(2026, 11, 30) }, 0);

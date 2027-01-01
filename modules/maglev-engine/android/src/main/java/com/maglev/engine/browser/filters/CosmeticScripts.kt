@@ -225,9 +225,18 @@ object CosmeticScripts {
       pTimer = 0;
       pIdle = 0;
       var t0 = Date.now();
-      for (var i = 0; i < procs.length; i++) {
-        try { apply(procs[i], find(procs[i])); } catch (e) {}
+      // Keep outstanding page records. Our own class and element removals must not start another pass.
+      if (watcher && watcher.takeRecords) {
+        var pending = watcher.takeRecords();
+        if (pending.length) changed(pending);
       }
+      if (watcher) watcher.disconnect();
+      try {
+        // A later selector can depend on what the previous one removed.
+        for (var i = 0; i < procs.length; i++) {
+          try { apply(procs[i], find(procs[i])); } catch (e) {}
+        }
+      } finally { if (watcher) observe(); }
       var spent = Date.now() - t0;
       if (spent > 40) gap = Math.min(gap * 2, 4000);
     }
@@ -241,10 +250,8 @@ object CosmeticScripts {
     }
 
     if (r.generichide && !procs.length) return;
-    function observe() {
-      var root = document.documentElement;
-      if (!root) return false;
-      new MutationObserver(function (list) {
+    var watcher;
+    function changed(list) {
         if (!r.generichide) {
           for (var i = 0; i < list.length; i++) {
             var m = list[i];
@@ -260,7 +267,12 @@ object CosmeticScripts {
             break;
           }
         }
-      }).observe(root, { childList: true, subtree: true, attributes: true, attributeOldValue: procs.length > 0, attributeFilter: ['class', 'id'] });
+    }
+    function observe() {
+      var root = document.documentElement;
+      if (!root) return false;
+      if (!watcher) watcher = new MutationObserver(changed);
+      watcher.observe(root, { childList: true, subtree: true, attributes: true, attributeOldValue: procs.length > 0, attributeFilter: ['class', 'id'] });
       return true;
     }
     // At once only when the page is parsed: before that there is little to find, and a phone has the most to do.

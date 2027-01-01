@@ -14,6 +14,9 @@ function check(name, cond) {
 
 const module_ = read(kt + 'MaglevEngineModule.kt');
 const host = read(kt + 'EngineHost.kt');
+check("Close when done checks raw link rows, video, debrid and pending delivery",
+  host.includes("autoExit.observe(torrents, downloads") && host.includes("debridState.needed") &&
+  /fun checkAutoExit[\s\S]{0,900}videoBusy\(c\)[\s\S]{0,100}deliveryWork/.test(host));
 const owners = read(kt + 'service/NewsCompletions.kt').split('internal class CopyOwners')[1];
 const removalQueue = read(kt + 'service/RemovalQueue.kt');
 const files = read(kt + 'storage/FileActions.kt');

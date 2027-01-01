@@ -29,6 +29,35 @@ fn blocks(e: &Engine, url: &str, source: &str, kind: &str) -> bool {
 }
 
 #[test]
+fn paired_requests_match_ordinary_verdicts() {
+    let e = compile_texts(&[("easylist", "||ad.example^$media,other\n@@||ad.example^$xmlhttprequest", "standard")]);
+    for url in ["https://ad.example/file", "https://news.example/", "wss://ad.example/", "bad"] {
+        for kind in ["media,xmlhttprequest", "other,xmlhttprequest", "xmlhttprequest,other"] {
+            let check = |k| check_with(&e, url, "https://news.example/", k, "GET");
+            let (first, second) = kind.split_once(',').unwrap();
+            let a = check(first);
+            let expected = if a < 0 || a == EXCEPTED { a } else { a | (check(second) << 2) };
+            assert_eq!(check(kind), expected, "{url} {kind}");
+        }
+    }
+}
+
+#[test]
+fn known_exception_sets_are_reused_and_selector_json_stays_bounded() {
+    remember_exceptions(&[".keep".to_owned(), "a[href='/']".to_owned()]);
+    let first = parse_exceptions(r#"[".keep","a[href='/']"]"#).unwrap();
+    let second = parse_exceptions(r#"[".keep","a[href='\/']"]"#).unwrap();
+    assert!(Arc::ptr_eq(&first, &second));
+    assert!(parse_exceptions("[null]").is_err());
+    let reply = selectors_reply(vec!["a\"b".to_owned(), "x".repeat(262144)]);
+    let parsed: serde_json::Value = serde_json::from_str(&reply).unwrap();
+    assert_eq!(parsed, serde_json::json!({"ok":true,"selectors":["a\"b"]}));
+    let many = selectors_reply(vec![".ad".to_owned(); 5000]);
+    let parsed: serde_json::Value = serde_json::from_str(&many).unwrap();
+    assert_eq!(parsed["selectors"].as_array().unwrap().len(), 4000);
+}
+
+#[test]
 fn network_rules_block_with_paths_types_and_party() {
     let e = engine();
     assert!(blocks(

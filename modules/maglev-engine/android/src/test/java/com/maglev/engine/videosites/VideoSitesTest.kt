@@ -27,11 +27,13 @@ class VideoSitesTest {
         val job = JSONObject().put("id", "job").put("kind", "job").put("state", "waiting").put("createdAt", 1)
         store.putMemory(dir, queue)
         store.putMemory(dir, job)
+        assertTrue(store.isRunning(dir, "queue"))
         val initial = store.listRows(dir)
         assertEquals(listOf("job", "queue"), initial.map { it.id })
         assertTrue(initial[1] === store.listRows(dir)[1])
         assertEquals(mapOf("queue" to "run1"), store.liveAccountRuns(dir, setOf("job", "queue"), setOf("running")))
         store.putMemory(dir, queue.put("state", "stopped").put("accountGrantRun", "run2"))
+        assertFalse(store.isRunning(dir, "queue"))
         val updated = store.listRows(dir)
         assertTrue(initial[0] === updated[0])
         assertEquals("running", initial[1].state)
@@ -679,6 +681,22 @@ class VideoSitesTest {
             assertEquals(name, 1, out.optInt("no_link", -1))
             assertFalse(name, out.toString().contains("youtube.com") || out.toString().contains("ytimg.com"))
         }
+    }
+
+    @Test fun publicWindowPreservesRawOffsetsAcrossUnavailableVideos() {
+        val rows = JSONArray()
+        for (i in 0..200) {
+            val row = JSONObject().put("url", "https://example.com/watch/$i").put("id", i.toString())
+            if (i == 1) row.put("availability", "private")
+            rows.put(row)
+        }
+        val pages = VideoSites.playlistPages(JSONObject().put("entries", rows), 101, 2)
+        assertEquals(listOf(101, 202), pages.keys.toList())
+        assertEquals("100", pages.getValue(101).getJSONArray("entries").getJSONObject(99).getString("id"))
+        val last = pages.getValue(202)
+        assertEquals("101", last.getJSONArray("entries").getJSONObject(0).getString("id"))
+        assertEquals(302, last.getInt("next"))
+        assertFalse(last.getBoolean("truncated"))
     }
 
     @Test fun anEntrysOwnPageStandsInForAMissingLink() {

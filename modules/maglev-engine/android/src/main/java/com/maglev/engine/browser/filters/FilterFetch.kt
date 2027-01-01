@@ -6,7 +6,7 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.HttpURLConnection
+import com.maglev.engine.util.OwnNetwork
 import java.net.URL
 import java.security.DigestOutputStream
 import java.security.MessageDigest
@@ -58,13 +58,15 @@ object FilterFetch {
         private val reply: Future<Result<Triple<Int, Unit?, Validators?>>>,
         val validators: Validators? = null,
     ) : AutoCloseable {
+        val finished: Boolean get() = reply.isDone
+
         fun read(host: String?, allowed: () -> Boolean): Triple<Int, String?, Validators?> {
             if (!allowed()) throw PolicyBlocked()
             val result = reply.get()
             if (!allowed()) throw PolicyBlocked()
             val (code, body, validators) = result.getOrThrow()
             val text = try {
-                body?.let { file.inputStream().use { input -> readCapped(input, host, file.length()) } }
+                body?.let { file.inputStream().use { input -> readCapped(input, host, file.length(), staged = true) } }
             } catch (_: IOException) {
                 throw StagingFailed()
             }
@@ -327,7 +329,7 @@ object FilterFetch {
             if (!url.startsWith("https://", ignoreCase = true)) throw FetchException("NETWORK", "The list address isn't https.", host)
             if (!allowed()) throw PolicyBlocked()
             val conn = try {
-                URL(url).openConnection() as HttpURLConnection
+                OwnNetwork.connection(URL(url), null)
             } catch (_: Exception) {
                 throw FetchException("NETWORK", "That list address isn't valid.", host)
             }
@@ -363,7 +365,7 @@ object FilterFetch {
         }
     }
 
-    internal fun readCapped(input: InputStream, host: String?, contentLength: Long = -1): String {
+    internal fun readCapped(input: InputStream, host: String?, contentLength: Long = -1, staged: Boolean = false): String {
         val limited = object : FilterInputStream(input) {
             private var remaining = MAX_BYTES
 
@@ -388,8 +390,9 @@ object FilterFetch {
             }
         }
         val reader = limited.reader(Charsets.UTF_8)
-        // The byte count is only a small allocation hint for the decoded string.
-        val text = StringBuilder(contentLength.coerceIn(0, 64 * 1024L).toInt())
+        // A staged file has already passed the byte limit. Never trust a remote Content-Length for a large allocation.
+        val hint = if (staged) MAX_BYTES.toLong() else 64 * 1024L
+        val text = StringBuilder(contentLength.coerceIn(0, hint).toInt())
         val chars = CharArray(8 * 1024)
         while (true) {
             val count = reader.read(chars)

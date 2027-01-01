@@ -416,6 +416,8 @@ export function useEngineFact<T extends string | number | boolean>(pick: (rows: 
   return useSyncExternalStore(telemetryStore.subscribe, get, get);
 }
 
+const noTelemetrySubscription = () => () => {};
+
 /**
  * As useEngineFact while `active`. While it is off, the answer comes from the rows last seen, so a sheet that is starting
  * a download does not count that download against itself.
@@ -426,7 +428,7 @@ export function useEngineFactWhile<T extends string | number | boolean>(active: 
     if (active || !held.current) held.current = telemetryStore.get();
     return pick(held.current);
   }, [active, pick]);
-  return useSyncExternalStore(telemetryStore.subscribe, get, get);
+  return useSyncExternalStore(active ? telemetryStore.subscribe : noTelemetrySubscription, get, get);
 }
 
 /**

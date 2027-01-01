@@ -97,8 +97,6 @@ import type {
 } from './MaglevEngine.types.ts';
 import { subtitleError } from './MaglevEngine.types.ts';
 import type { MaglevSettings } from './MaglevSettings.types.ts';
-import { ipFilter } from './MaglevIpFilter.ts';
-import { settingsStore } from './MaglevSettingsStore.ts';
 import { camelizeKeys, snakeizeKeys } from './snapshotMapping.ts';
 import { restartReasons, toGovernance, toNativeConfig } from './toNativeConfig.ts';
 
@@ -1581,31 +1579,6 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     return () => {
       this.storageListeners.delete(listener);
     };
-  }
-
-  /**
-   * Parses a PeerGuardian/eMule .dat for the rule count and, on device, writes it to app storage so the
-   * engine can load it through `NativeConfig.ip_filter_path` (applied on the next settings push).
-   */
-  public async loadIpFilterDat(content: string): Promise<number> {
-    const count = ipFilter.parseDatContent(content);
-    let path = '';
-    if (this.usingNative && count > 0) {
-      try {
-        const { File, Paths } = require('expo-file-system');
-        const file = new File(Paths.document, 'maglev-ipfilter.dat');
-        file.create({ overwrite: true });
-        file.write(content);
-        path = String(file.uri).replace(/^file:\/\//, '');
-      } catch {
-        path = '';
-      }
-    }
-    const net = settingsStore.getSettings().network;
-    settingsStore.updateSettings({
-      network: { ...net, ipFilterEnabled: count > 0, ipFilterRulesCount: count, ipFilterPath: path },
-    });
-    return count;
   }
 
   public get simulatorAllowed(): boolean {

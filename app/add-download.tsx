@@ -1199,7 +1199,7 @@ export default function AddDownloadScreen() {
         <View style={styles.labelRow}>
           <Text style={styles.meta}>Quality</Text>
         </View>
-        <View style={styles.cards} accessibilityRole="radiogroup">
+        <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel="Quality">
           {displayedOptions.map((o) => (
             <RadioCard
               key={o.id}

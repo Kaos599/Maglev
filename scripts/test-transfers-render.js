@@ -25,6 +25,19 @@ async function main() {
   const { ADMISSION_RESERVE_BYTES } = await import('../utils/admission.ts');
   const { smoothRate } = await import('../utils/rates.ts');
 
+  const { perTheme } = await import('../constants/perTheme.ts');
+  const theme = {};
+  const styles = perTheme(() => ({}));
+  check('rows share one sheet per palette and rebuild after theme changes', styles(theme) === styles(theme) && styles(theme) !== styles({}));
+  for (const file of ['feeds/FeedItemRow', 'files/FolderRow', 'search/ResultRow', 'transfers/DownloadStats', 'transfers/LinkFields']) {
+    const src = require('node:fs').readFileSync(require.resolve('../components/' + file + '.tsx'), 'utf8');
+    check(file + ': stylesheet is shared across rows', src.includes('const makeStyles = perTheme('));
+  }
+
+  const bulk = require('node:fs').readFileSync(require.resolve('../components/transfers/BulkBar.tsx'), 'utf8');
+  check('hidden bulk bar skips new props but renders both visibility transitions',
+    bulk.includes('React.memo(function BulkBar') && bulk.includes('!before.visible && !next.visible'));
+
   // ---- sameFields
   check('sameFields: same values in new objects', sameFields({ id: 'a', n: 1, error: null }, { id: 'a', n: 1, error: null }));
   check('sameFields: nested error compared by value', sameFields({ error: { code: 'X', message: 'm' } }, { error: { code: 'X', message: 'm' } }));

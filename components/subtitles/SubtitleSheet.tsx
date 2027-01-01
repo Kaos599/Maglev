@@ -434,11 +434,11 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
   const hasCopy = !!target?.existing && hasExistingSubtitle(target.existing.videoPath, state.language, target.existing.files);
 
   const chips = (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.tabs} accessibilityRole="tablist">
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.tabs} accessibilityRole="tablist" accessibilityLabel="Subtitle languages">
       {tabs.map((code) => (
-        <Chip key={code} label={languageName(code)} role="radio" selected={code === state.language} disabled={busy} onPress={() => send({ type: 'PICK_TAB', language: code })} />
+        <Chip key={code} label={languageName(code)} role="tab" selected={code === state.language} disabled={busy} onPress={() => send({ type: 'PICK_TAB', language: code })} />
       ))}
-      <Chip label={OTHER_LANGUAGE_TAB} disabled={busy} onPress={() => setPicker(true)} />
+      <Chip label={OTHER_LANGUAGE_TAB} role="tab" selected={picker} disabled={busy} onPress={() => setPicker(true)} />
     </ScrollView>
   );
 

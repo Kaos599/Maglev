@@ -13,12 +13,11 @@ internal fun retireReservation(holder: String, reserved: MutableSet<String>, can
 }
 
 /** A handover or cancellation ends only this caller's wait, including a race with completion. */
-internal fun awaitRead(done: CountDownLatch, held: () -> Boolean): Boolean {
-    while (held()) {
-        if (done.await(100, TimeUnit.MILLISECONDS)) return held()
+internal fun awaitRead(lock: java.lang.Object, done: CountDownLatch, held: () -> Boolean): Boolean =
+    synchronized(lock) {
+        while (held() && done.count > 0) lock.wait()
+        held()
     }
-    return false
-}
 
 /** Startup belongs to the process. A read can stop waiting without interrupting another caller's repair. */
 internal class ReaderStartup {

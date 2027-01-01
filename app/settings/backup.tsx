@@ -424,7 +424,7 @@ export default function BackupSettings() {
             <Text style={s.lead}>{hourlyContents(proposed)}</Text>
           </Dialog>
           {schedule?.retained ? <Caption>Maglev skipped cleanup. Check your backup folder for extra files. Keep your last working copy. Automatic backups can continue.</Caption> : null}
-          {!schedule?.running && (schedule?.failed || schedule?.cleanup) ? <Caption>Backup unfinished. Choose the same folder again to renew access. Keep the previous copy until the next backup succeeds.</Caption> : null}
+          {!schedule?.running && (schedule?.failed || schedule?.cleanup) ? <Caption tone="warning">Backup unfinished. Choose the same folder again to renew access. Keep the previous copy until the next backup succeeds.</Caption> : null}
           <Caption>{copy.secrets}</Caption>
           <Caption>{copy.notIncluded}</Caption>
         </>

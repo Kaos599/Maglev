@@ -3,14 +3,16 @@ import { AccessibilityInfo, Keyboard, StyleSheet, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { spacing } from '../../constants/theme';
-import { IconButton, Sheet, EmptyBlock, ListRow, SectionHeader, SegmentedControl, TextField, Toggle } from '../../components/ui';
+import { haptic } from '../../constants/haptics';
+import { useEngineActions } from '../../context/EngineContext';
+import { Button, ButtonPair, Dialog, IconButton, Sheet, EmptyBlock, ListRow, SectionHeader, SegmentedControl, TextField, Toggle } from '../../components/ui';
 import { Caption, Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { ProviderRow } from '../../components/search-providers/ProviderRow';
 import { ProviderSheet, TestOutcome } from '../../components/search-providers/ProviderSheet';
 import { TorznabDraft, TorznabSheet } from '../../components/search-providers/TorznabSheet';
 import { CATEGORY_LABEL, ProviderInfo, TORZNAB_PREFIX, allProviderInfo, providerMap, coverage, formatSeconds } from '../../components/search/meta';
 import { loadExtraProviders } from '../../components/search/extra';
-import { clearCookies } from 'maglev-engine';
+import { clearCookies, cookiesLeft } from 'maglev-engine';
 import { SearchPrefs, clearSiteChecks, deleteTorznabApiKey, setTorznabApiKey, useSearchPrefs } from '../../utils/prefs/search';
 import { empty, listsCopy, refusedSourceCopy, sourceCheckCopy } from '../../constants/copy';
 import { useListsVersion } from '../../utils/lists/hooks';
@@ -69,6 +71,9 @@ export default function SearchProvidersSettings() {
   const { focus } = useLocalSearchParams<{ focus?: string }>();
   const [managing, setManaging] = useState(!!focus && focus !== 'search-category');
   const [showOptions, setShowOptions] = useState(!!focus && !['search-web', 'search-jackett', 'search-lists', 'search-options', 'search-manage', 'search-category'].includes(focus));
+  const { showNotice } = useEngineActions();
+  const [confirmClear, setConfirmClear] = useState(false);
+  const cleared = useRef<Promise<boolean> | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
   const filterRef = useRef<View>(null);
   const [torznabOpen, setTorznabOpen] = useState(false);
@@ -268,7 +273,7 @@ export default function SearchProvidersSettings() {
       <Stack.Screen options={{ headerShown: false }} />
       <View style={styles.section}>
         <Card>
-          <ListRow title="Manage sources" value={managing ? 'Hide' : undefined}
+          <ListRow title="Manage sources" expanded={managing} value={managing ? 'Hide' : undefined}
             accessibilityHint={managing ? 'Hide source settings' : 'Add web sources, connect a server, edit lists or change search options'}
             onPress={() => setManaging(value => !value)} />
         </Card>
@@ -279,7 +284,7 @@ export default function SearchProvidersSettings() {
               <ListRow icon="plus" title="Connect Jackett or Prowlarr" subtitle="Search any tracker your server supports, including private ones" onPress={() => setTorznabOpen(true)} />
             </Card>
             <SourceLists title="Source lists" providers={listProviders} enabled={[...prefs.enabled, ...enabledWebIds(web)]} adult={prefs.adult} />
-            <Card><ListRow title="Search options" subtitle={showOptions ? "Hide options" : "Adult sources, warnings and search behaviour"} onPress={() => setShowOptions((v) => !v)} /></Card>
+            <Card><ListRow title="Search options" expanded={showOptions} subtitle={showOptions ? "Hide options" : "Adult sources, warnings and search behaviour"} onPress={() => setShowOptions((v) => !v)} /></Card>
             {showOptions ? (
               <>
                 <View style={styles.section}>
@@ -308,12 +313,12 @@ export default function SearchProvidersSettings() {
                     {prefs.clearances.length > 0 || hasRefusals() ? (
                       <ListRow
                         icon="trash"
+                        destructive
                         title="Clear robot-check passes"
                         subtitle={sourceCheckCopy.clear(prefs.clearances.length)}
                         onPress={() => {
-                          const hosts = clearSiteChecks();
-                          setPassedHere(new Set());
-                          void clearCookies(hosts.map((h) => `https://${h.host}/`));
+                          haptic('warn');
+                          setConfirmClear(true);
                         }}
                       />
                     ) : null}
@@ -519,6 +524,35 @@ export default function SearchProvidersSettings() {
           }}
         />
       ) : null}
+      <Dialog
+        visible={confirmClear}
+        title={sourceCheckCopy.clearTitle}
+        icon="warning"
+        onClose={() => setConfirmClear(false)}
+        onExited={() => {
+          void cleared.current?.then((remaining) => showNotice({
+            message: remaining ? sourceCheckCopy.remaining : sourceCheckCopy.cleared,
+            error: remaining,
+          }, remaining ? 5000 : 2500));
+          cleared.current = null;
+        }}
+        actions={
+          <ButtonPair>
+            <Button label="Clear passes" variant="dangerFilled" fullWidth guardKey="clear-passes" onPress={() => {
+              const hosts = clearSiteChecks();
+              setPassedHere(new Set());
+              const urls = hosts.map((h) => `https://${h.host}/`);
+              cleared.current = clearCookies(urls)
+                .then(() => Promise.all(urls.map((url) => cookiesLeft(url))))
+                .then((remaining) => remaining.some(Boolean));
+              setConfirmClear(false);
+            }} />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setConfirmClear(false)} />
+          </ButtonPair>
+        }
+      >
+        <Caption>{sourceCheckCopy.clearNote}</Caption>
+      </Dialog>
       <TorznabSheet visible={torznabOpen} onClose={() => setTorznabOpen(false)} onAdd={addTorznab} />
     </SettingsPage>
   );
