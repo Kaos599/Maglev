@@ -102,8 +102,9 @@ impl Numbers {
                 None => {
                     let now = before.map_or(sent, |b| match b.sent {
                         // The part goes on in the middle of a picture, and its number neither follows nor is the one
-                        // every part starts with: packets are missing here, and the jump has to show it.
-                        Some((first, last)) if packet[1] & 0x40 == 0 && sent != (last + 1) & 0x0f && sent != first => {
+                        // every part starts with: packets are missing here, and the jump has to show it. The very number
+                        // of the packet before would show nothing: a reader takes that for a repeat and drops this one.
+                        Some((first, last)) if packet[1] & 0x40 == 0 && ![(last + 1) & 0x0f, last, first].contains(&sent) => {
                             b.written.wrapping_add(sent.wrapping_sub(last))
                         }
                         _ => b.written + 1,
@@ -183,6 +184,8 @@ mod tests {
         assert_eq!(numbers(&out, 1), [9, 10, 12, 13, 14, 14]);
         // Two packets are missing between the parts, in the middle of a picture.
         assert_eq!(numbers(&joined(&[part(&[(1, START, 3), (1, 0, 4)]), part(&[(1, 0, 7)])]), 1), [3, 4, 7]);
+        // The first number of the second part happens to be the last one of the first. It must not look sent twice.
+        assert_eq!(numbers(&joined(&[part(&[(1, START, 3), (1, 0, 4)]), part(&[(1, 0, 4), (1, 0, 5)])]), 1), [3, 4, 5, 6]);
     }
 
     #[test]
