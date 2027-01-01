@@ -1006,6 +1006,16 @@ impl Downloads {
                     s.segments_done = 0;
                 }
             }
+            // While paused the public checkpoint still names the old playlist. Bind
+            // exactly that record to the accepted link without rewriting user files.
+            rec.relinked_checkpoint = if same && holds {
+                files::stream_checkpoint(rec).as_ref().and_then(files::checkpoint_key)
+            } else { None };
+            if let Some(proof) = &proof {
+                rec.verified_stream_parts = proof.verified_parts(&rec.name);
+            } else {
+                rec.verified_stream_parts.clear();
+            }
             rec.url = clean.to_string();
             rec.final_url = Some(display_url(clean.as_str()));
             rec.status = None;
@@ -2773,7 +2783,14 @@ mod tests {
         let d = dir("rewrap-ok");
         let part = d.join("Film 1080p.mp4.part");
         std::fs::write(&part, b"transport stream").unwrap();
-        let m = manager_with(&rt, &d, vec![rewrap_record("dl_r", &d)]);
+        let rec = rewrap_record("dl_r", &d);
+        let file = File::open(&part).unwrap();
+        let bytes = file.metadata().unwrap().len();
+        let mut sc = Sidecar::new(&rec.url, &rec.name, None, None);
+        sc.stream = Some(StreamSide { tracks: vec![TrackSide { done: 1, total: 1, bytes, last_len: Some(bytes) }] });
+        sc.stream_files.push((format!("{}.part", rec.name), publication::identity(&file).unwrap()));
+        sc.save(&sidecar_path(&d, &rec.name)).unwrap();
+        let m = manager_with(&rt, &d, vec![rec]);
         let snap = m.snapshots();
         assert_eq!((snap[0]["mux_needed"].clone(), snap[0]["remux_to_mp4"].clone()), (true.into(), true.into()));
         // Android closed the app mid-rewrap: the wait is still there and the rewrap runs again.
@@ -4395,6 +4412,13 @@ index.m3u8
         m.refresh_url("dl_s", &fresh, &good).await.unwrap();
         assert!(matches!(m.state_of("dl_s"), Some(State::Paused(_))));
         verify(&fresh);
+        let row = m.inner.lock().records["dl_s"].clone();
+        assert!(files::stream_checkpoint(&row).is_some());
+        let mut changed = Sidecar::load(&parts[2].0).unwrap();
+        changed.stream.as_mut().unwrap().tracks[0].done += 1;
+        changed.save(&parts[2].0).unwrap();
+        assert!(files::stream_checkpoint(&row).is_none());
+        std::fs::write(&parts[2].0, &parts[2].1).unwrap();
         assert!(stats.nets.lock().is_empty(), "no media requests before Resume");
         stats.paired.store(true, Ordering::SeqCst);
         m.resume("dl_s").unwrap();

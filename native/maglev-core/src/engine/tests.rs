@@ -3965,7 +3965,7 @@ fn the_tick_loop_runs_both_passes_through_off_workers() {
     let body = &src[start..start + src[start..].find("\n    }\n").expect("its end")];
     let flat: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat.contains("off_workers(&handle, move || async move { e.tick().await })"), "the governance pass: {flat}");
-    assert!(flat.contains("off_workers(&handle, move || async move { e.scan_file_health().await; })"), "the file health scan: {flat}");
+    assert!(flat.contains("off_workers(&handle, move || async move { e.settle_move_ons(); e.scan_file_health().await; })"), "the file health scan: {flat}");
     assert!(!flat.contains("tokio::spawn"), "a pass spawned on the workers: {flat}");
 }
 
@@ -4203,6 +4203,7 @@ fn startup_restore_denied_member_keeps_selection_and_allows_retry_or_keep() {
         let engine = MaglevEngine::new(cfg, dir.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
         assert_eq!(engine.list().unwrap()["torrents"][0]["error"]["code"], "MEMBER_ACCESS_DENIED");
         assert_eq!(engine.detail(&id).unwrap().snapshot.error.unwrap().code, ErrorCode::MemberAccessDenied);
+        assert_eq!(engine.set_health(&id, "").unwrap_err().code, ErrorCode::MemberAccessDenied);
         assert_eq!(engine.retry_saved(&id, hash, None).err().unwrap().code, ErrorCode::MemberAccessDenied);
         assert!(engine.delete(&id, true).is_err());
         assert!(engine.session.is_restore_deferred(&id));

@@ -534,6 +534,8 @@ impl Downloads {
             s.segments_total = 0;
             rec.verify_stream_prefix = false;
             delete_partial(rec);
+            rec.relinked_checkpoint = None;
+            rec.verified_stream_parts.clear();
         } else if !rec.keep_pending && !rec.name.is_empty() {
             let folder = Path::new(&rec.folder);
             let (part, side) = (part_path(folder, &rec.name), sidecar_path(folder, &rec.name));

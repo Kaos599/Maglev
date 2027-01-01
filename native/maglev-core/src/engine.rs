@@ -1002,6 +1002,10 @@ fn refused_files(session_dir: &Path) -> Vec<(String, String)> {
 
 /// The name of a saved torrent if Android refuses one of its files in `folder`. `looks`: how many files may still be tried.
 fn refused_name(session_dir: &Path, id: &str, folder: &Path, looks: &mut usize) -> Option<String> {
+    // All files access only governs shared storage. Denied members in private folders need their own recovery.
+    if !folder.starts_with("/storage") && !crate::folder_access::needs_access(folder) {
+        return None;
+    }
     let bytes = std::fs::read(session_dir.join(format!("{id}.torrent"))).ok()?;
     let torrent = librqbit::torrent_from_bytes(&bytes).ok()?;
     let info = torrent.info.data.validate().ok()?;

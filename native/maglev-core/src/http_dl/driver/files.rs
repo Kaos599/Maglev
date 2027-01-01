@@ -525,6 +525,11 @@ pub(super) fn ts_name(name: &str) -> String {
     }
 }
 
+pub(super) fn checkpoint_key(sc: &Sidecar) -> Option<[u8; 32]> {
+    let bytes = serde_json::to_vec(sc).ok()?;
+    ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref().try_into().ok()
+}
+
 /// A public checkpoint can belong to another download that used the name while
 /// this folder was unavailable. A video origin includes the site, id and quality.
 pub(super) fn stream_checkpoint(rec: &DlRecord) -> Option<Sidecar> {
@@ -533,7 +538,8 @@ pub(super) fn stream_checkpoint(rec: &DlRecord) -> Option<Sidecar> {
     let sc = Sidecar::load(&path)?;
     let side = sc.stream.as_ref()?;
     if sc.name != rec.name || sc.origin != sidecar_origin(rec)
-        || (sc.origin.is_none() && sc.url != safe_url(&rec.url) && sc.url != safe_url(&sidecar_url(rec)))
+        || (sc.origin.is_none() && sc.url != safe_url(&rec.url) && sc.url != safe_url(&sidecar_url(rec))
+            && !rec.relinked_checkpoint.is_some_and(|key| checkpoint_key(&sc) == Some(key)))
         || !(1..=2).contains(&side.tracks.len())
         || side.tracks.iter().any(|t| t.done > t.total)
         || side.tracks.iter().try_fold(0u64, |n, t| n.checked_add(t.bytes)).is_none()
@@ -550,15 +556,22 @@ fn remove_stream_parts(rec: &DlRecord) -> bool {
     let path = sidecar_path(folder, &rec.name);
     let checkpoint = publication::read_regular(&path).and_then(|file| publication::identity(&file)).ok();
     let sc = stream_checkpoint(rec);
+    let recorded = sc.as_ref().map(|side| {
+        if side.stream_files.is_empty() && rec.relinked_checkpoint.is_some_and(|key| Some(key) == checkpoint_key(side)) {
+            &rec.verified_stream_parts
+        } else {
+            &side.stream_files
+        }
+    });
     let mut confirmed = true;
     for suffix in [".part", ".video.part", ".audio.part", ".mux.tmp"] {
         let name = format!("{}{suffix}", rec.name);
         let file = folder.join(&name);
         if file.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) { continue; }
-        let id = sc.as_ref().and_then(|s| s.stream_files.iter().find(|(n, _)| *n == name)).map(|(_, id)| *id);
+        let id = recorded.and_then(|parts| parts.iter().find(|(n, _)| *n == name)).map(|(_, id)| *id);
         confirmed &= suffix != ".mux.tmp" && id.is_some() && publication::retire_path(&file, id);
     }
-    if confirmed && sc.as_ref().is_some_and(|s| !s.stream_files.is_empty()) && checkpoint.is_some() {
+    if confirmed && recorded.is_some_and(|parts| !parts.is_empty()) && checkpoint.is_some() {
         confirmed &= publication::retire_path(&path, checkpoint);
     }
     confirmed

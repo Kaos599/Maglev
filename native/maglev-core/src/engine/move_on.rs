@@ -874,7 +874,7 @@ impl MaglevEngine {
 
     /// The torrent is removed while its first copy is still there. With its files, that copy goes too. Without, the saved copy
     /// is the one kept, and the first (`left`) goes only after every piece of the saved one was read.
-    pub(super) fn forget_move_on(self: &Arc<Self>, id: &str, delete_files: bool, left: Option<FirstCopy>) {
+    pub(super) fn forget_move_on(self: &Arc<Self>, id: &str, delete_files: bool, left: Option<FirstCopy>) -> Option<FirstCopy> {
         self.unsettled.lock().remove(id);
         if delete_files {
             if let Some(note) = Note::load(&self.session_dir, id) {
@@ -882,7 +882,14 @@ impl MaglevEngine {
             }
         }
         Note::drop_from(&self.session_dir, id);
-        let Some(left) = left.filter(|_| !delete_files) else { return self.forget_reads(id) };
+        let remaining = left.filter(|_| !delete_files);
+        if remaining.is_none() {
+            self.forget_reads(id);
+        }
+        remaining
+    }
+
+    pub(super) fn release_left_copy(self: &Arc<Self>, id: &str, left: FirstCopy) {
         let (me, id) = (self.clone(), id.to_string());
         self.handle.spawn_blocking(move || {
             me.free_left_copy(&id, left);
@@ -1372,7 +1379,8 @@ mod tests {
     fn files_without_proof_older_than_the_finish_are_not_taken() {
         // Seconds since the torrent finished, and since one of the three files was changed.
         for (name, finished, changed) in
-            [("theirs", 100, 200), ("same second", 100, 100), ("unknown", now_secs(), 50), ("future", -1000, 50), ("file from the future", 100, -1000)]
+            [("theirs", Some(100), 200), ("same second", Some(100), 100), ("unknown", None, 50),
+             ("future", Some(-1000), 50), ("file from the future", Some(100), -1000)]
         {
             let mut f = Fixture::new("move-on-older");
             f.changed("a.bin", 50);
@@ -1381,7 +1389,11 @@ mod tests {
             // The bytes match, so only the missing proof can be the reason.
             assert_eq!(f.check(), MoveOnResult::Whole, "{name}");
             // Once more in the switch itself: the finish can't be taken from an answer about proven files.
-            f.unproven(finished);
+            f.unproven = true;
+            // Anchor every case to the same modified time, even when setup crosses a second.
+            let now = Look::at(&f.saved.join("b.bin")).unwrap().mtime.0 + changed;
+            let finished_at = finished.map_or(0, |elapsed| now - elapsed);
+            f.engine.meta.lock().update(&f.id, |m| m.timing.finished_at = finished_at).unwrap();
             assert!(f.engine.note_for(&f.id, &f.plan().unwrap(), true, false).is_none(), "{name}");
             assert_eq!(f.check(), MoveOnResult::Differs, "{name}");
             assert_eq!(f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap(), true).unwrap().result, MoveOnResult::Later, "{name}");

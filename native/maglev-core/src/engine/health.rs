@@ -445,7 +445,7 @@ impl MaglevEngine {
         let (id, hash) = Self::parse_id(id)?;
         // A moving torrent is paused by the move and its files are being copied. Clearing a full disk
         // here would restart it in the middle of the copy (the copy frees space on the source).
-        self.reject_if_moving(&id)?;
+        self.reject_active_move(&id)?;
         let tag = tag.trim();
         if !tag.is_empty() && !is_health_tag(tag) {
             return Err(EngineError::new(
@@ -461,18 +461,23 @@ impl MaglevEngine {
         // cannot restore the old error. Lock order is tick, admission, then metadata.
         let clear_lock = if tag.is_empty() {
             let tick = self.run(OP_TIMEOUT, self.tick_lock.lock())?;
-            self.reject_if_moving(&id)?;
+            self.reject_active_move(&id)?;
             Some(tick)
         } else {
             None
         };
         let h = self.find(hash);
-        if tag.is_empty() && h.is_none() && self.meta.lock().get(&id).is_some_and(waits_for_storage) {
+        // Only a held restore may be retried by the storage poll. A failed recheck or denied member still needs
+        // explicit recovery, and a move must never be interrupted by an automatic resume.
+        if tag.is_empty() && h.is_none() && self.meta.lock().get(&id).is_some_and(waits_for_storage)
+            && !matches!(self.session.deferred_status(&id), Some((true, _)))
+        {
             drop(clear_lock);
             self.go_on_held(&id, hash)?;
             let _ = self.run(OP_TIMEOUT, self.tick_soon());
             return Ok(Admitted::GO);
         }
+        self.reject_if_moving(&id)?;
         let admission = (tag.is_empty() || tag == HEALTH_STORAGE_FULL).then(|| self.downloads.admission());
         let clearing_full = {
             let mut meta = self.meta.lock();

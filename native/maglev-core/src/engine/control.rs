@@ -707,6 +707,10 @@ impl MaglevEngine {
                 "Retry this torrent or remove it and keep the files.",
             ));
         }
+        self.reject_active_move(id)
+    }
+
+    pub(super) fn reject_active_move(&self, id: &str) -> Result<(), EngineError> {
         if self.moves.lock().contains_key(id) {
             return Err(EngineError::new(
                 ErrorCode::Unsupported,
@@ -1058,7 +1062,7 @@ impl MaglevEngine {
                 let _ = std::fs::remove_file(note);
             }
         })?;
-        self.forget_move_on(&id, unlink && keep.is_empty() && !files_unconfirmed, left);
+        let remaining = self.forget_move_on(&id, unlink && keep.is_empty() && !files_unconfirmed, left);
         let in_meta = self.meta.lock().remove_revoked(&id, revocation).is_some();
         let _ = std::fs::remove_file(held_torrent_path(&self.session_dir, &id));
         self.forget_take_over(&id);
@@ -1069,6 +1073,11 @@ impl MaglevEngine {
         self.reannounce_limiter.lock().release(&id);
         self.peer_cache.lock().retain(|k, _| !k.starts_with(&format!("{id}|")));
         self.save_meta();
+        // A cleanup worker must see the released membership guard when checking for a new owner.
+        drop(_removal);
+        if let Some(copy) = remaining {
+            self.release_left_copy(&id, copy);
+        }
         if !deferred && !had_handle && !in_meta {
             return Err(EngineError::not_found());
         }
