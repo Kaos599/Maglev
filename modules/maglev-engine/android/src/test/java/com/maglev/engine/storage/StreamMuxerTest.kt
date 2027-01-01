@@ -23,6 +23,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 /** The pure decisions of the muxer. The platform classes themselves need a device. */
@@ -349,6 +350,12 @@ class StreamMuxerTest {
  * sample by sample, and read by the extractors a join reads with.
  */
 class StreamClockTest {
+    /**
+     * Left to itself, Media3 reads Build.FINGERPRINT to find out whether it runs in a test, and the stub of the platform has null
+     * there, which it never is on a phone. In a test it lets no read go past the end, so that is what is set here.
+     */
+    @Before fun noReadPastTheEnd() = ParsableByteArray.setShouldEnforceLimitOnLegacyMethods(true)
+
     // ---- streams made of times alone -------------------------------------------------------------------------
 
     private val second = 1_000_000L
