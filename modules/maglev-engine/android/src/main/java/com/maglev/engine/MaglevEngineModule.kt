@@ -378,6 +378,18 @@ class MaglevEngineModule : Module() {
         AsyncFunction("cancelResolve") { infoHash: String, promise: Promise ->
             io(promise) { EngineHost.cancelResolve(infoHash) }
         }
+        // Read before the first screen, which binds its text to the answer.
+        Function("appLanguage") {
+            context?.let { mapOf("phone" to AppLanguage.phone(it), "android" to AppLanguage.android(it), "agreed" to AppLanguage.agreed(it)) }
+        }
+        Function("setAppLanguage") { choice: String ->
+            context?.let {
+                AppLanguage.set(it, choice)
+                // Android keeps the channel names it was given until they are given again.
+                com.maglev.engine.service.Notifications.ensureChannels(it)
+            }
+            Unit
+        }
         Function("trackerDefaults") {
             requireContext().getSharedPreferences("trackers", Context.MODE_PRIVATE).getString("state", null)
         }

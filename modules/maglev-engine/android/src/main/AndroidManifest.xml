@@ -43,6 +43,7 @@
     </queries>
 
     <application
+        android:localeConfig="@xml/maglev_locales"
         android:requestLegacyExternalStorage="true"
         tools:targetApi="q">
 

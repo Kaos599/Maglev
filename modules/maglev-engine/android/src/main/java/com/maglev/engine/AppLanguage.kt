@@ -1,0 +1,66 @@
+package com.maglev.engine
+
+import android.app.LocaleManager
+import android.content.Context
+import android.content.res.Resources
+import android.os.Build
+import android.os.LocaleList
+import java.util.Locale
+
+/**
+ * The app's language for everything that runs without screens. Android 13 and later keeps a language for each app and
+ * shows it in the phone's settings, so there it is read from Android. Older phones use the choice the app saved here.
+ */
+internal object AppLanguage {
+    const val SYSTEM = "system"
+    val TAGS = listOf("en", "es", "ko", "zh-Hans", "zh-Hant", "ja")
+    private const val PREFS = "maglev_app_language"
+    private const val KEY_AGREED = "agreed"
+
+    /** The language Maglev has for a phone's tag, English when it has none. The same rules as pickCatalogLocale in TypeScript. */
+    fun pick(tag: String?): String {
+        val parts = tag.orEmpty().trim().replace('_', '-').lowercase(Locale.ROOT).split("-u-")[0].split('-')
+        if (parts[0] != "zh") return TAGS.firstOrNull { it == parts[0] } ?: "en"
+        return when (parts.getOrNull(1)) {
+            null, "hans", "cn", "sg" -> "zh-Hans"
+            "hant", "tw", "hk", "mo" -> "zh-Hant"
+            else -> "en"
+        }
+    }
+
+    fun resolve(choice: String?, phone: String?): String = if (choice in TAGS) choice!! else pick(phone)
+
+    private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun agreed(c: Context): String? = prefs(c).getString(KEY_AGREED, null)
+
+    /** Android's own choice for Maglev, or null before Android 13. */
+    fun android(c: Context): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        val locales = c.getSystemService(LocaleManager::class.java).applicationLocales
+        return if (locales.isEmpty) SYSTEM else pick(locales[0].toLanguageTag())
+    }
+
+    /** The phone's language without the app's own choice. */
+    fun phone(c: Context): String {
+        val locales = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            c.getSystemService(LocaleManager::class.java).systemLocales
+        } else {
+            Resources.getSystem().configuration.locales
+        }
+        return if (locales.isEmpty) "en" else locales[0].toLanguageTag()
+    }
+
+    fun tag(c: Context): String = resolve(android(c) ?: agreed(c), phone(c))
+
+    /** Android first, the agreement last: a stop in between leaves Android's newer value, which the next start keeps. */
+    fun set(c: Context, choice: String) {
+        val value = if (choice in TAGS) choice else SYSTEM
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && android(c) != value) {
+            c.getSystemService(LocaleManager::class.java).applicationLocales =
+                if (value == SYSTEM) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(value)
+        }
+        prefs(c).edit().putString(KEY_AGREED, value).commit()
+        refreshTexts(c)
+    }
+}

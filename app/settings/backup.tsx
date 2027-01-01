@@ -1,7 +1,8 @@
 import { haptic } from '../../constants/haptics';
 import { periodic, syncPeriodic, type Schedule } from '../../utils/backup/periodic';
 import { settingsACopy } from '../../constants/settingsACopy';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { holdLanguageReload } from '../../utils/i18n/switchLanguage';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, StyleSheet, Text } from 'react-native';
 import { Stack, useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { useForegroundPoll } from '../../utils/useForegroundPoll';
@@ -56,6 +57,8 @@ export default function BackupSettings() {
   const exportPartsRef = useRef(exportParts);
   const includeStatsRef = useRef(includeStats);
   const restoreGeneration = useRef(0);
+  // A restored language must not close this page before its result has been read.
+  useEffect(() => holdLanguageReload(), []);
   const exportGeneration = useRef(0);
   const renderedExport = exportGeneration.current;
   const canEditExport = () => !working.current && renderedExport === exportGeneration.current;

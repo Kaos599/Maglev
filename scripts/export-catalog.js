@@ -642,7 +642,7 @@ async function layerChecks(fail, catalog) {
   eq('tag _ and -u-', normaliseLocaleTag('en_US'), 'en-US');
   eq('tag extension dropped', normaliseLocaleTag('ko-KR-u-ca-gregory'), 'ko-KR');
   eq('tag empty/garbage/non-string', [normaliseLocaleTag(''), normaliseLocaleTag('!!'), normaliseLocaleTag(undefined)], ['en', 'en', 'en']);
-  eq('catalog pick', [pickCatalogLocale('es-MX'), pickCatalogLocale('en-GB'), pickCatalogLocale('es-MX', ['en', 'es'])], ['en', 'en', 'es']);
+  eq('catalog pick', [pickCatalogLocale('fr-FR'), pickCatalogLocale('en-GB'), pickCatalogLocale('es-MX', ['en', 'es'])], ['en', 'en', 'es']);
   eq('phase 1 locale', [uiLocale(), formatLocale()], ['en', 'en-US']);
 
   const tree = { a: { t: 'Hello', n: 3, list: [{ value: 'x', title: 'X', description: 'Ex' }], fn: () => 'raw' }, m: msg('Hi {{name}}'), p: plural({ one: '{{count}} cat', other: '{{count}} cats' }) };

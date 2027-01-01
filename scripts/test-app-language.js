@@ -12,7 +12,7 @@ for (const appLanguage of [undefined, null, 'zh', 'en-US', 1, true, {}, []]) {
   assert.equal(appearance.appLanguage, 'system', 'missing or unsupported preferences follow the phone');
   assert.equal(appearance.mode, 'dim');
 }
-for (const appLanguage of ['en', 'system']) {
+for (const appLanguage of ['en', 'es', 'ko', 'zh-Hans', 'zh-Hant', 'ja', 'system']) {
   const settings = { version: SETTINGS_SCHEMA_VERSION, settings: { appearance: { appLanguage } } };
   assert.equal(migrateSettings(settings).appearance.appLanguage, appLanguage);
   const parsed = parseBackup(JSON.stringify({ format: 'maglev-backup', v: 2, settings }));
@@ -62,10 +62,10 @@ async function main() {
     assert.ok(!app.all('Text').some((p) => p.children === 'Language'), 'the screen title already names the radio group');
     assert.equal(app.all('Chip').length, 0);
     assert.equal(app.all('Toggle').length, 0);
-    assert.deepEqual(choices(app).map((p) => p.title), [phone, 'English']);
+    assert.deepEqual(choices(app).map((p) => p.title), [phone, 'English', 'Español', '한국어', '简体中文', '繁體中文', '日本語']);
     assert.equal(choice(app, phone).selected, true);
     assert.equal(choice(app, 'English').selected, false);
-    assert.match(app.text, /English is the only language available right now\./);
+    assert.match(app.text, /Screens reload in the new language\. Downloads keep going\./);
     await app.run(() => {
       choice(app, 'English').onPress();
       choice(app, phone).onPress();
@@ -86,6 +86,56 @@ async function main() {
     await app.unmount();
   }
 
+  // A phone with Android 13 or later: its own per-app language and the app's setting end on the same choice.
+  const android = { phone: 'en-GB', android: 'system', agreed: 'system' };
+  const told = [];
+  let reloads = 0;
+  const expo = {
+    __esModule: true,
+    requireOptionalNativeModule: () => ({
+      appLanguage: () => ({ ...android }),
+      setAppLanguage: (choice) => {
+        told.push(choice);
+        android.android = choice;
+        android.agreed = choice;
+      },
+    }),
+    reloadAppAsync: async () => {
+      reloads += 1;
+    },
+  };
+  const kept = data.get('maglev_settings');
+  data.delete('maglev_settings');
+  const both = createApp({
+    stubs: { 'expo-sqlite/kv-store': { __esModule: true, default: kv }, expo },
+    sheets: ['AppIconSection', 'TabsSection', 'DensitySheet', 'DensityThumb'],
+  });
+  const bothStore = both.use('modules/maglev-engine/src/MaglevSettingsStore').settingsStore;
+  await both.mount(language(both));
+  try {
+    const { syncLanguage, holdLanguageReload } = both.use('utils/i18n/switchLanguage');
+    const save = (appLanguage) => bothStore.updateSettings((prev) => ({ appearance: { ...prev.appearance, appLanguage } }));
+    await both.run(() => choice(both, 'Español').onPress());
+    assert.deepEqual(told, ['es'], 'Android hears the choice');
+    assert.equal(reloads, 1, 'the screens reload once');
+    android.android = 'ja';
+    await both.run(() => syncLanguage(save));
+    assert.equal(bothStore.getSettings().appearance.appLanguage, 'ja', 'a newer choice in the phone settings wins');
+    assert.equal(android.agreed, 'ja');
+    const release = holdLanguageReload();
+    const before = reloads;
+    await both.run(() => save('ko'));
+    await both.run(() => syncLanguage(save));
+    assert.equal(android.android, 'ko', 'a restored choice reaches Android');
+    assert.equal(reloads, before, 'a restore is not cut short');
+    release();
+    await both.run(() => syncLanguage(save));
+    assert.equal(reloads, before + 1);
+  } finally {
+    await both.unmount();
+  }
+  data.set('maglev_settings', kept);
+
   const restarted = open();
   const restored = restarted.use('modules/maglev-engine/src/MaglevSettingsStore').settingsStore;
   assert.equal(restored.getSettings().appearance.appLanguage, 'en', 'pin survives a fresh app');
@@ -103,7 +153,7 @@ async function main() {
   try {
     const radios = () => accessible.all('Pressable').filter((row) => row.accessibilityRole === 'radio');
     const selected = () => radios().filter((row) => row.accessibilityState.checked).map((row) => row.accessibilityLabel);
-    assert.deepEqual(radios().map((row) => row.accessibilityLabel), [phone, 'English']);
+    assert.deepEqual(radios().map((row) => row.accessibilityLabel), [phone, 'English', 'Español', '한국어', '简体中文', '繁體中文', '日本語']);
     assert.deepEqual(selected(), [phone]);
     await accessible.run(() => radios()[1].onPress());
     assert.deepEqual(selected(), ['English']);

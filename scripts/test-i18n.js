@@ -5,12 +5,19 @@ const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 
 async function main() {
-  const { resolveAppLanguage, pickCatalogLocale, uiLocale, formatLocale } = await import('../utils/i18n/locale.ts');
+  const { mergeLanguage, resolveAppLanguage, pickCatalogLocale, uiLocale, formatLocale } = await import('../utils/i18n/locale.ts');
   const available = ['en', 'es', 'zh-Hans', 'zh-Hant'];
   assert.equal(resolveAppLanguage('system', 'es_MX', available), 'es');
   assert.equal(resolveAppLanguage('en', 'es-MX', available), 'en');
   assert.equal(resolveAppLanguage('unknown', 'es-MX', available), 'es');
-  assert.equal(resolveAppLanguage('system', 'es-MX'), 'en');
+  assert.equal(resolveAppLanguage('system', 'es-MX'), 'es');
+  assert.equal(resolveAppLanguage('system', 'fr-FR'), 'en', 'a language Maglev lacks falls back to English');
+  const places = (android, agreed) => ({ phone: 'en', android, agreed });
+  assert.deepEqual(mergeLanguage('en', places('system', null)), { choice: 'en', tell: true }, 'an older choice reaches a phone that never heard of it');
+  assert.deepEqual(mergeLanguage('en', places('es', 'en')), { choice: 'es', tell: true }, 'a change in the phone settings is newer');
+  assert.deepEqual(mergeLanguage('ja', places('es', 'es')), { choice: 'ja', tell: true }, 'a choice cut short by a restart is finished');
+  assert.deepEqual(mergeLanguage('ko', places(null, 'ko')), { choice: 'ko', tell: false }, 'nothing to do on an older Android');
+  assert.deepEqual(mergeLanguage('ko', null), { choice: 'ko', tell: false });
   assert.equal(resolveAppLanguage('system', null, available), 'en');
   assert.equal(resolveAppLanguage('system', 'x', available), 'en');
   assert.equal(pickCatalogLocale('zh-Hant-CN', available), 'zh-Hant');
@@ -19,7 +26,9 @@ async function main() {
   assert.equal(pickCatalogLocale('zh-SG', available), 'zh-Hans');
   assert.equal(pickCatalogLocale('zh-TW', ['en', 'zh-Hans']), 'en');
   assert.equal(pickCatalogLocale('zh-HK', available), 'zh-Hant');
-  assert.equal(pickCatalogLocale('zh', available), 'en');
+  assert.equal(pickCatalogLocale('zh', available), 'zh-Hans');
+  assert.equal(pickCatalogLocale('zh-MO', available), 'zh-Hant');
+  assert.equal(pickCatalogLocale('zh-Hant-HK', available), 'zh-Hant');
   assert.equal(pickCatalogLocale('es-MX', ['en', 'es', 'es-MX']), 'es-MX');
   assert.equal(uiLocale(), 'en');
   assert.equal(formatLocale(), 'en-US');

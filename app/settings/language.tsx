@@ -6,6 +6,7 @@ import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { ListRow } from '../../components/ui';
 import { languageCopy } from '../../constants/languageCopy';
 import { useSettings } from '../../context/SettingsContext';
+import { chooseLanguage } from '../../utils/i18n/switchLanguage';
 
 export default function LanguageSettings() {
   const { settings, updateSettings } = useSettings();
@@ -22,13 +23,13 @@ export default function LanguageSettings() {
                 title={label}
                 titleNumberOfLines={0}
                 selected={current === value}
-                onPress={() => updateSettings((prev) => ({ appearance: { ...prev.appearance, appLanguage: value } }))}
+                onPress={() => chooseLanguage(value, (appLanguage) => updateSettings((prev) => ({ appearance: { ...prev.appearance, appLanguage } })))}
               />
             ))}
           </View>
         </Card>
       </FocusAnchor>
-      <Caption>{languageCopy.caption}</Caption>
+      <Caption>{languageCopy.reloadNote}</Caption>
     </SettingsPage>
   );
 }

@@ -10,6 +10,8 @@ export const PLURAL_CATEGORIES: readonly PluralCategory[] = ['zero', 'one', 'two
 const RULES: Record<string, (n: number) => PluralCategory> = {
   // Cardinal counts are ordinary numbers, never compact exponents.
   // https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html
+  ja: () => 'other',
+  ko: () => 'other',
   zh: () => 'other',
   es: (n) => {
     if (Math.abs(n) === 1) return 'one';

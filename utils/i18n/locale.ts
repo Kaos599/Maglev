@@ -1,7 +1,11 @@
+import { APP_LANGUAGES } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
+import type { AppLanguage } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 import { settingsStore } from '../../modules/maglev-engine/src/MaglevSettingsStore.ts';
+import { nativeLanguage } from './nativeLanguage.ts';
+import type { NativeLanguagePlaces } from './nativeLanguage.ts';
 
-/** Only languages with a reviewed, bundled catalog may be automatically selected. */
-export const CATALOG_LOCALES: readonly string[] = ['en'];
+/** Only languages with a bundled catalog may be automatically selected. */
+export const CATALOG_LOCALES: readonly string[] = APP_LANGUAGES;
 
 /** Ignore device extensions such as calendar preferences when choosing a catalog. */
 export function normaliseLocaleTag(tag: unknown): string {
@@ -18,7 +22,8 @@ export function pickCatalogLocale(tag: unknown, available: readonly string[] = C
   if (exact) return exact;
   const [language, qualifier] = clean.split('-');
   if (language === 'zh') {
-    if (['cn', 'sg', 'hans'].includes(qualifier)) return match('zh-hans') ?? 'en';
+    // A bare "zh" means Simplified: https://www.unicode.org/cldr/charts/latest/supplemental/likely_subtags.html
+    if (qualifier === undefined || ['cn', 'sg', 'hans'].includes(qualifier)) return match('zh-hans') ?? 'en';
     if (['tw', 'hk', 'mo', 'hant'].includes(qualifier)) return match('zh-hant') ?? 'en';
     return 'en';
   }
@@ -40,14 +45,34 @@ export function phoneLanguage(): string | undefined {
   }
 }
 
+/**
+ * One choice out of the app's setting and Android's. Android's wins only when it moved since both last agreed: then it
+ * was changed in the phone's settings. "tell" means Android, or the agreement, still has to hear the choice.
+ */
+export function mergeLanguage(saved: AppLanguage, places: NativeLanguagePlaces | null): { choice: AppLanguage; tell: boolean } {
+  if (!places) return { choice: saved, tell: false };
+  const agreed = places.agreed ?? 'system';
+  const android = places.android;
+  const known = android === 'system' || (android !== null && CATALOG_LOCALES.includes(android));
+  const choice = known && android !== agreed ? (android as AppLanguage) : saved;
+  return { choice, tell: choice !== agreed || (android !== null && choice !== android) };
+}
+
+function startLanguage(): string {
+  const native = nativeLanguage();
+  const places = native?.appLanguage() ?? null;
+  const saved = settingsStore.getSettings().appearance.appLanguage;
+  const { choice, tell } = mergeLanguage(saved, places);
+  if (choice !== saved) settingsStore.updateSettings((prev) => ({ appearance: { ...prev.appearance, appLanguage: choice } }));
+  if (tell) native?.setAppLanguage(choice);
+  return resolveAppLanguage(choice, choice === 'system' ? places?.phone ?? phoneLanguage() : undefined);
+}
+
 let resolved: string | undefined;
 
 /** All copy trees bind to the same settings snapshot during startup. */
 export function uiLocale(): string {
-  if (!resolved) {
-    const preference = settingsStore.getSettings().appearance.appLanguage;
-    resolved = resolveAppLanguage(preference, preference === 'en' ? undefined : phoneLanguage());
-  }
+  resolved ??= startLanguage();
   return resolved;
 }
 
@@ -62,17 +87,22 @@ export function formatGroupedNumber(value: number): string {
   return new Intl.NumberFormat(formatLocale()).format(value);
 }
 
-/** Keep the existing device date and clock conventions until a second app language ships. */
+/** The phone's own regional style while it speaks the app's language, else the app language's style. */
+function dateLocale(): string | undefined {
+  return pickCatalogLocale(phoneLanguage()) === uiLocale() && normaliseLocaleTag(phoneLanguage()).split('-')[0].toLowerCase() === uiLocale().split('-')[0] ? undefined : formatLocale();
+}
+
+/** Format a date with its time in the app's language. */
 export function formatDateTime(date: Date, options?: Intl.DateTimeFormatOptions): string {
-  return date.toLocaleString(undefined, options);
+  return date.toLocaleString(dateLocale(), options);
 }
 
 /** Format a calendar date without changing the device time zone. */
 export function formatDate(date: Date, options?: Intl.DateTimeFormatOptions): string {
-  return date.toLocaleDateString(undefined, options);
+  return date.toLocaleDateString(dateLocale(), options);
 }
 
 /** Show a time without a date. */
 export function formatTime(date: Date, options?: Intl.DateTimeFormatOptions): string {
-  return date.toLocaleTimeString(undefined, options);
+  return date.toLocaleTimeString(dateLocale(), options);
 }

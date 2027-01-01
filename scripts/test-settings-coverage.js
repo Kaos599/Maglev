@@ -24,7 +24,6 @@ if (usingTestCatalog) {
     "settingsB.settings.sections.general": "通用",
     "appLanguage.label": "语言",
     "appLanguage.options.system.label": "手机语言",
-    "appLanguage.options.en.label": "英语",
     "subtitleSettings.languages.title": "语言",
     "settingsA.interface.appearance": "Pruebas de apariencia",
     "settingsIndex.keywords.appearance-language": "preferencia lingüística | localización",
@@ -308,7 +307,7 @@ async function main() {
         assert.equal(first?.id, language.id, `Language must rank first for '${query}'`);
         assert.equal(first.page, "language");
       }
-      assert.ok(searchSettings("英语").some(({ id }) => id === language.id), "English option remains searchable by its translated name");
+      for (const name of ["English", "Español", "日本語"]) assert.ok(searchSettings(name).some(({ id }) => id === language.id), "every language is found by its own name");
       assert.ok(searchSettings("phone language").some(({ id }) => id === language.id), "The picker remains discoverable by phone language");
       const font = SETTINGS_INDEX.find(({ id }) => id === "appearance-font");
       assert.equal(font.pageTitle, "Pruebas de apariencia");

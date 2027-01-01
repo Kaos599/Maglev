@@ -9,4 +9,16 @@ class EngineTextsTest : WithEnglishTexts() {
         assertEquals("Download with Maglev", text(R.string.maglev_process_text))
         assertEquals(Locale.US, textLocale())
     }
+
+    @Test fun picksTheWritingSystemAPhoneReads() {
+        for (tag in listOf("zh", "zh-CN", "zh-SG", "zh-Hans-TW", "zh_Hans_CN")) assertEquals(tag, "zh-Hans", AppLanguage.pick(tag))
+        for (tag in listOf("zh-TW", "zh-HK", "zh-MO", "zh-Hant-CN", "zh-Hant-HK")) assertEquals(tag, "zh-Hant", AppLanguage.pick(tag))
+        assertEquals("es", AppLanguage.pick("es-MX-u-ca-gregory"))
+        for (tag in listOf("fr-FR", "", null)) assertEquals("en", AppLanguage.pick(tag))
+    }
+
+    @Test fun followsThePhoneOnlyWithoutAChoice() {
+        assertEquals("ja", AppLanguage.resolve("ja", "es-ES"))
+        for (choice in listOf("system", null, "fr")) assertEquals("es", AppLanguage.resolve(choice, "es-ES"))
+    }
 }

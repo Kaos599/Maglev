@@ -17,7 +17,7 @@ const SOURCE_FILES = {
   ui: 'locales/en.json',
   android: 'modules/maglev-engine/android/src/main/res/values/strings.xml',
 };
-const TARGET_FORMS = { es: ['one', 'many', 'other'], 'zh-Hans': ['other'] };
+const TARGET_FORMS = { es: ['one', 'many', 'other'], ko: ['other'], 'zh-Hans': ['other'], 'zh-Hant': ['other'], ja: ['other'] };
 const INVALID_TEXT_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ufffe\uffff\p{Surrogate}]/u;
 const PLURAL_SUFFIX = new RegExp(`_(${PLURAL_CATEGORIES.join('|')})$`);
 
@@ -310,7 +310,7 @@ function missingSensitiveReviewKeys(source, ids) {
 
 function parseReview(rawReview) {
   const review = record(readJson(rawReview, 'review'), 'review', ['locale', 'sourceRevision', 'translator', 'reviewer', 'ui', 'android']);
-  if (typeof review.locale !== 'string' || !Object.hasOwn(TARGET_FORMS, review.locale)) fail('Locale must be es or zh-Hans');
+  if (typeof review.locale !== 'string' || !Object.hasOwn(TARGET_FORMS, review.locale)) fail('Locale must be one of ' + Object.keys(TARGET_FORMS).join(', '));
   if (typeof review.sourceRevision !== 'string' || !/^[0-9a-f]{40}$/.test(review.sourceRevision)) {
     fail('Source revision must be a full Git commit ID');
   }
@@ -413,7 +413,7 @@ async function validateBatch({ review, ...input }) {
 
 /** Verify every current message exactly once against the two complete target exports. */
 async function validateLocale(input) {
-  if (typeof input.locale !== 'string' || !Object.hasOwn(TARGET_FORMS, input.locale)) fail('Expected locale es or zh-Hans');
+  if (typeof input.locale !== 'string' || !Object.hasOwn(TARGET_FORMS, input.locale)) fail('Expected locale ' + Object.keys(TARGET_FORMS).join(', '));
   return validateRecords(input, input.locale);
 }
 

@@ -39,6 +39,7 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
     Fragment: 'Fragment',
     useCallback: (fn) => fn,
     useMemo: (fn) => fn(),
+    useEffect: () => {},
     useRef: (value) => {
       const i = at++;
       if (!(i in states)) states[i] = { current: value };
@@ -80,6 +81,7 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
     '../../components/settings/settingsFocus': { FocusAnchor: 'FocusAnchor', rowKey: (x) => `row:${x.toLowerCase()}` },
     '../../constants/copy': { backupCopy: copy },
     '../../constants/settingsACopy': settingsCopy,
+    '../../utils/i18n/switchLanguage': { holdLanguageReload: () => () => {} },
     '../../constants/haptics': { haptic: (verb) => calls.haptics.push(verb) },
     '../../modules/maglev-engine/src/sortFolders': { DEFAULT_SORT_FOLDERS: {} },
     '../../utils/feeds': { relativeTime: () => 'now' },

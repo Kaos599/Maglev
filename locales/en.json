@@ -474,12 +474,9 @@
     "options": {
       "system": {
         "label": "Phone's language"
-      },
-      "en": {
-        "label": "English"
       }
     },
-    "caption": "English is the only language available right now."
+    "reloadNote": "Screens reload in the new language. Downloads keep going. During private browsing, it changes the next time Maglev starts."
   },
   "audio": {
     "qualityLabel": "Audio quality",

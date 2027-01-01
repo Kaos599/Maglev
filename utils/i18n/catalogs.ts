@@ -27,7 +27,30 @@ export function flattenCatalog(tree: unknown): FlatCatalog {
   return result;
 }
 
-/** Only reviewed, bundled translations belong here. English already lives in the copy trees. */
-export function catalogFor(_locale: string): FlatCatalog | null {
-  return null;
+declare const require: (id: string) => unknown;
+
+/** Each require runs only for its own language, so a start in English never reads a catalog. */
+const CATALOGS: Record<string, () => unknown> = {
+  es: () => require('../../locales/es.json'),
+  ko: () => require('../../locales/ko.json'),
+  'zh-Hans': () => require('../../locales/zh-Hans.json'),
+  'zh-Hant': () => require('../../locales/zh-Hant.json'),
+  ja: () => require('../../locales/ja.json'),
+};
+
+let loaded: { locale: string; catalog: FlatCatalog | null } | undefined;
+
+/** The bundled translation. English already lives in the copy trees, and stands in for a catalog that can't be read. */
+export function catalogFor(locale: string): FlatCatalog | null {
+  if (!Object.prototype.hasOwnProperty.call(CATALOGS, locale)) return null;
+  if (loaded?.locale !== locale) {
+    let catalog: FlatCatalog | null = null;
+    try {
+      catalog = flattenCatalog(CATALOGS[locale]());
+    } catch {
+      // Node has no Metro require, and a damaged catalog must not stop the app.
+    }
+    loaded = { locale, catalog };
+  }
+  return loaded.catalog;
 }
