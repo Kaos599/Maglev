@@ -156,7 +156,7 @@ async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, up
 /**
  * Mounted once (root layout). While the app is in the foreground, every video-site download that needs a link because
  * the site refused it is read again here, when Kotlin says its next try is due. In the background the foreground service
- * does it (`LinkRefresh.kt`), except for a private tab's download. On mobile data it waits when "Wi-Fi only" is on.
+ * does it (`LinkRefresh.kt`), except for a private tab's download and an HDR video. On mobile data it waits when "Wi-Fi only" is on.
  */
 export function useVideoSiteRefresh(): void {
   const { downloads } = useEngineTelemetry();

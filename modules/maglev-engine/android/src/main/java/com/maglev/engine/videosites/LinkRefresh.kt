@@ -455,12 +455,13 @@ internal object RefreshRules {
     }
 
     /**
-     * With no screen open: never a private tab's download, one you paused or haven't started, or a debrid file, whose
-     * job asks its own service.
+     * With no screen open: never a private tab's download, one you paused or haven't started, a debrid file, whose job
+     * asks its own service, or an HDR video. Only the screen lists HDR rows, so a read here would find no link and use up
+     * the try the screen needs.
      */
     fun serviceMayRead(d: Map<String, Any?>, hosts: List<VideoHosts.Host>): Boolean =
         waitsForLink(d, hosts) && !isPrivate(d) && d["keeps_pause"] != true && d["not_started"] != true &&
-            d["debrid_job_id"] == null && d["secret_link"] != true
+            d["debrid_job_id"] == null && d["secret_link"] != true && (isPhoto(d) || !qualityOf(nameOf(d)).hdr)
 
     private fun isPhoto(d: Map<String, Any?>): Boolean {
         val origin = originOf(d)

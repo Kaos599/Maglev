@@ -128,7 +128,7 @@ class LinkRefreshTest {
         assertTrue(RefreshRules.serviceMayRead(row("error" to mapOf("code" to "LINK_EXPIRED")), hosts))
         for (change in listOf<Pair<String, Any?>>(
             "private_tab" to true, "stats" to mapOf("no_site" to true), "stats" to mapOf("no_site" to true, "account" to true),
-            "keeps_pause" to true, "not_started" to true, "debrid_job_id" to "j", "secret_link" to true,
+            "name" to "Clip 720p HDR.mp4", "keeps_pause" to true, "not_started" to true, "debrid_job_id" to "j", "secret_link" to true,
             "state" to "paused", "error" to mapOf("code" to "AUTH_REQUIRED"), "error" to mapOf("code" to "SHARE_QUOTA"), "page_url" to null,
         )) assertFalse("$change", RefreshRules.serviceMayRead(row(change), hosts))
         val found = row("from_read" to false)
@@ -136,6 +136,7 @@ class LinkRefreshTest {
         assertFalse(RefreshRules.waitsForLink(found + ("page_url" to "https://example.com/a"), hosts))
         assertFalse("a VK wall", RefreshRules.waitsForLink(found + ("page_url" to "https://vk.com/wall1"), hosts))
         assertTrue("the screen still reads a private one", RefreshRules.waitsForLink(row("private_tab" to true), hosts))
+        assertTrue("and an HDR one", RefreshRules.waitsForLink(row("name" to "Clip 720p HDR.mp4"), hosts))
     }
 
     private fun offer(d: Map<String, Any?>, read: String): RefreshRules.Offer? {
