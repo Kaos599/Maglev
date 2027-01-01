@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
 import { maglevEngine } from 'maglev-engine';
 import { Banner, Button, ButtonPair, ListRow, Screen, Toggle } from '../components/ui';
-import { PixelIcon, PixelIconName } from '../components/PixelIcon';
+import { PixelIcon } from '../components/PixelIcon';
+import { AllFilesPage } from '../components/onboarding/AllFilesPage';
 import { BrandMark } from '../components/onboarding/BrandMark';
+import { IconTile } from '../components/onboarding/IconTile';
 import { ProgressSquares } from '../components/onboarding/ProgressSquares';
 import { StepLayout } from '../components/onboarding/StepLayout';
 import { StepSlide } from '../components/onboarding/StepSlide';
@@ -16,6 +18,9 @@ import { haptic } from '../constants/haptics';
 import Constants from 'expo-constants';
 import { markFreshPartsInstall } from '../utils/prefs/autoPartsUpgrade';
 import { setLastSeenVersion } from '../utils/prefs/highlights';
+import { activeDownloadFolder, defaultFolderAccessFailed } from '../utils/downloadFolder';
+import { useAllFilesAccess } from '../utils/allFilesAccess';
+import type { AllFilesState } from '../modules/maglev-engine/src/MaglevAllFiles';
 
 /** The reminder store gets this long to answer. After that the save counts as failed, so no step stays locked. */
 const REMINDER_SAVE_MS = 3000;
@@ -28,7 +33,7 @@ function inTime<T>(work: Promise<T>): Promise<T> {
   return Promise.race([work, limit]).finally(() => clearTimeout(timer));
 }
 
-type StepId = 'welcome' | 'notifications' | 'folder' | 'background' | 'mobileData' | 'news';
+type StepId = 'welcome' | 'notifications' | 'allFiles' | 'folder' | 'background' | 'mobileData' | 'news';
 
 const API_LEVEL = typeof Platform.Version === 'number' ? Platform.Version : parseInt(String(Platform.Version), 10) || 0;
 const NEEDS_NOTIFICATION_STEP = Platform.OS !== 'android' || API_LEVEL >= 33;
@@ -36,18 +41,13 @@ const NEEDS_LEGACY_STORAGE = Platform.OS === 'android' && API_LEVEL <= 29;
 const DEFAULT_FOLDER_LABEL = 'Download/Maglev';
 
 const STEPS: StepId[] = NEEDS_NOTIFICATION_STEP
-  ? ['welcome', 'notifications', 'folder', 'background', 'mobileData']
-  : ['welcome', 'folder', 'background', 'mobileData'];
+  ? ['welcome', 'notifications', 'allFiles', 'folder', 'background', 'mobileData']
+  : ['welcome', 'allFiles', 'folder', 'background', 'mobileData'];
 if (Platform.OS === 'android') STEPS.push('news');
 
-function IconTile({ name }: { name: PixelIconName }) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  return (
-    <View style={styles.tile}>
-      <PixelIcon name={name} size={24} color={colors.accentText} />
-    </View>
-  );
+/** The steps of this setup. The access to all files is asked for once, and only where it can be given and is not there. */
+function stepsFor(access: AllFilesState): StepId[] {
+  return access === 'off' ? STEPS : STEPS.filter((s) => s !== 'allFiles');
 }
 
 export default function OnboardingScreen() {
@@ -56,7 +56,10 @@ export default function OnboardingScreen() {
   const { settings, updateSettings } = useSettings();
   const { storageStatus, permissionStatus } = useEngineState();
   const { refreshPermissions } = useEngineActions();
+  const access = useAllFilesAccess();
   const [index, setIndex] = useState(0);
+  // Fixed for this setup, so the row of squares does not change once the access is given.
+  const steps = useRef(stepsFor(access)).current;
   // Which way the last move went, so the next step slides in from the right side.
   const [direction, setDirection] = useState<1 | -1>(1);
   const [busy, setBusy] = useState(false);
@@ -67,7 +70,7 @@ export default function OnboardingScreen() {
   const [wifiOnly, setWifiOnly] = useState(false);
   const [remind, setRemind] = useState(true);
   const [loadingReminders, setLoadingReminders] = useState(true);
-  const step = STEPS[index];
+  const step = steps[index];
 
   // An interrupted setup may already have saved a choice or a permanent lock.
   useEffect(() => {
@@ -106,12 +109,17 @@ export default function OnboardingScreen() {
 
   const next = useCallback(() => {
     setFolderNote(null);
-    if (index >= STEPS.length - 1) finish();
+    if (index >= steps.length - 1) finish();
     else {
       setDirection(1);
       setIndex(index + 1);
     }
-  }, [index, finish]);
+  }, [index, finish, steps]);
+
+  // No tap is needed after Android's page: setup goes on as soon as the access is there.
+  useEffect(() => {
+    if (step === 'allFiles' && access !== 'off') next();
+  }, [step, access, next]);
 
   // Back goes to the previous step. On step 1 the system default (leave the app) applies.
   useEffect(() => {
@@ -120,13 +128,14 @@ export default function OnboardingScreen() {
       if (index > 0) {
         setFolderNote(null);
         setDirection(-1);
-        setIndex(index - 1);
+        // The step for the access has nothing to show once it is there.
+        setIndex(steps[index - 1] === 'allFiles' && access !== 'off' ? index - 2 : index - 1);
         return true;
       }
       return false;
     });
     return () => sub.remove();
-  }, [index]);
+  }, [index, steps, access]);
 
   const allowNotifications = useCallback(async () => {
     setBusy(true);
@@ -144,9 +153,17 @@ export default function OnboardingScreen() {
     setBusy(true);
     try {
       const res = await maglevEngine.pickDownloadFolder();
+      if (defaultFolderAccessFailed(res)) {
+        haptic('fail');
+        setFolderNote(notices.inline.folderNotDirect);
+        return;
+      }
       if ('cancelled' in res) return;
       updateSettings({ downloadFolder: { uri: res.uri, displayName: res.displayName, mode: res.mode } });
       setFolderNote(null);
+    } catch {
+      haptic('fail');
+      setFolderNote(notices.inline.folderPickerFailed);
     } finally {
       setBusy(false);
     }
@@ -181,7 +198,7 @@ export default function OnboardingScreen() {
     next();
   }, [next, refreshPermissions]);
 
-  const folder = settings.downloadFolder;
+  const folder = activeDownloadFolder(settings.downloadFolder, storageStatus);
   // On Android 10 and older the public folder only works once storage access is allowed, which "Use this folder" asks
   // for next. Until then the status reads app storage, but the folder this step is about to use is Download/Maglev.
   const legacyAccessPending = NEEDS_LEGACY_STORAGE && permissionStatus?.legacyStorage !== 'granted';
@@ -245,6 +262,8 @@ export default function OnboardingScreen() {
         }
       />
     );
+  } else if (step === 'allFiles') {
+    content = <AllFilesPage />;
   } else if (step === 'folder') {
     content = (
       <StepLayout
@@ -355,7 +374,7 @@ export default function OnboardingScreen() {
   return (
     <Screen edges={['top', 'bottom', 'left', 'right']} testID="onboarding">
       <View style={styles.progress}>
-        <ProgressSquares index={index} total={STEPS.length} />
+        <ProgressSquares index={index} total={steps.length} />
       </View>
       <StepSlide key={step} direction={direction}>
         {content}
@@ -367,16 +386,6 @@ export default function OnboardingScreen() {
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     progress: { alignItems: 'center', paddingTop: spacing.xl, paddingBottom: spacing.sm },
-    tile: {
-      width: 56,
-      height: 56,
-      borderRadius: radius.lg,
-      backgroundColor: c.surfaceRaised,
-      borderWidth: 1,
-      borderColor: c.border,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
     optionWrap: { alignSelf: 'stretch', marginTop: spacing.xl, gap: spacing.sm },
     folderWrap: { alignSelf: 'stretch', marginTop: spacing.xl, gap: spacing.sm },
     folderRow: {

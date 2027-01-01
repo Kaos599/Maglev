@@ -1377,7 +1377,7 @@ function check(name, fn) {
       sortDestination: { friendlySavePath: String, rootFolderLeaf: String }, SettingsParts: { friendlyPath: String, formatLimit: String },
       useFollowToggle: { useFollowToggle: () => [false, none] }, StatusLine: { toneColor: none }, useStatusOpts: { useFlowClock: () => ({}) },
       useDownloadActions: { useDownloadActions: () => actions }, rowModel: { downloadRowFacts: () => ({ show: false }) }, useSubtitleEntry: { useSubtitleAvailability: none },
-      useActiveBlocks: { useLiveBlockContext: () => ({}) }, useVideoSiteRefresh: { useRefreshMarks: none }, relink: { file: 'components/transfers/relink.ts' }, ...real,
+      useActiveBlocks: { useLiveBlockContext: () => ({}) }, useVideoSiteRefresh: { useRefreshMarks: none }, relink: { file: 'components/transfers/relink.ts' }, savedTo: { file: 'utils/savedTo.ts' }, ...real,
     };
     const p = screen('app/download/[id].tsx', { modules: new Proxy(given, { has: () => true, get: (all, k) => all[k] ?? names }) });
     // What is read or heard, but for the field a link can still be pasted in.
@@ -1633,7 +1633,9 @@ function check(name, fn) {
     for (const code of ['AUTH_REQUIRED', 'LINK_REFUSED']) assert.equal(signInLine({ ok: false, code, message: 'nas said no' }), copy.download.refused);
     assert(copy.download.refused.length <= 70);
     assert.equal(signInLine({ ok: false, code: 'PW_UNLOCK_CANCELLED' }), null);
-    assert.equal(signInLine({ ok: false, code: 'PW_KEY_LOST' }), copy.entry.lost);
+    const { allFilesAccessCopy } = require('../constants/copy.ts');
+    const needs = `${allFilesAccessCopy.held}.`;
+    assert.equal(signInLine({ ok: false, code: 'ALL_FILES_ACCESS_OFF' }), needs);    assert.equal(signInLine({ ok: false, code: 'PW_KEY_LOST' }), copy.entry.lost);
     for (const code of ['BLOCKED', 'FILE_CHANGED', 'NETWORK', 'INVALID_STATE']) {
       const line = signInLine({ ok: false, code, message: 'raw engine text' });
       assert(line && !/raw/.test(line), code);

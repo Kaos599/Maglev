@@ -100,6 +100,83 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     /retrySite == linkSite[\s\S]*?Need\.Grant\(read\.queueId, grantOnly = true\)/.test(playlistSites) &&
     /e\.code != SignInCodes\.NEEDS_LOGIN \|\| SignInGrants\.allows\(context, retrySite, need\)/.test(playlistSites));
 
+  const readerDirectory = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+  const streamAdmission = read(readerDirectory + 'videosites/VideoStreams.kt');
+  const videoJobs = read(readerDirectory + 'videosites/VideoJobs.kt');
+  const startupGuard = read(readerDirectory + 'videosites/ReaderWait.kt');
+  check('startup wakes cancelled and transferred callers without periodic checks',
+    startupGuard.includes('monitor.wait()') && startupGuard.includes('monitor.notifyAll()') &&
+    !startupGuard.includes('TimeUnit.MILLISECONDS') && playlistSites.includes('ReaderStartup(readsLock)') &&
+    playlistSites.includes('retireReservation(from, reserved, cancelledEarly)\n        readsLock.notifyAll()'));
+  check('lookahead, stream validation and active account checks avoid copying queue entries',
+    playlistQueue.includes('matchesEntry(c, qid, eid, run, "waiting")') &&
+    playlistQueue.includes('matchesEntry(c, qid, eid, q.optString("cleanupRun"), "adding")') &&
+    read(readerDirectory + 'videosites/signin/SignInGrants.kt').includes('VideoWork.accountRun(c, queueId, states)'));
+  check('sign-in status uses one metadata snapshot and still collects fresh page cookies per read',
+    read(readerDirectory + 'videosites/signin/SignInSources.kt').includes('val flags = SignInStore.siteFlags(c, site)') &&
+    playlistSites.includes('SignInCookies.collect(context, site, source, read.url)'));
+  check('playlist audio transfers the durable cover only after the actual add returns',
+    playlistQueue.includes('CoverFetch.pending(c, info.thumbnail, publicQueue, read.routeId)') &&
+    playlistQueue.includes('folder, cover?.path, tag') && playlistQueue.includes('cover?.added(c, res)') &&
+    playlistQueue.includes('cover?.close()'));
+  check('saved sign-in is checked before anonymous playlist reads and public fallback needs proof',
+    playlistSites.includes('PlaylistSignIn.eligible(') && playlistSites.includes('SignInGrants.allows(context, linkSite, savedNeed)') &&
+    playlistSites.includes('PlaylistSignIn.confirmPublic(') && playlistSites.includes('PlaylistSignIn.canFallback(') &&
+    playlistSites.includes('read.fallbackError == null') && playlistSites.includes('playlistStart = first'));
+  check('legacy listings do not opt into playlist sign-in and the writer checks the separate permission',
+    playlistSites.includes('val savedNeed = Need.PlaylistFirst') &&
+    read(readerDirectory + 'videosites/signin/SignInStore.kt').includes('optBoolean("playlistFirst", false)') &&
+    read(readerDirectory + 'videosites/signin/SignInGrants.kt').includes('Need.PlaylistFirst -> SignInStore.playlistFirstLocked') &&
+    read('components/settings/SignInSiteSheet.tsx').includes('maglevEngine.signInPlaylistFirst(') &&
+    read('utils/settingsIndex.ts').includes('sign in first for playlists'));
+  check('the Add a site sheet includes consent with the save and resets for the next site',
+    read('components/settings/AddSiteSheet.tsx').includes('signInAddSite(entry, playlistFirst)') &&
+    read('components/settings/AddSiteSheet.tsx').includes('setPlaylistFirst(false)') &&
+    read(readerDirectory + 'MaglevEngineModule.kt').includes('restamp = true, playlistFirst = true'));
+  const subtitleStage = read(readerDirectory + 'videosites/SubtitleStaging.kt');
+  check('subtitle joins wake when a fetch ends and skip idle directory scans',
+    subtitleStage.includes('if (downloadId in fetching) return') && subtitleStage.includes('VideoEmbed.awaitWhile') && !subtitleStage.includes('Thread.sleep(') &&
+    ['VideoEmbed', 'SubtitleStaging', 'LyricsStaging'].every(name => {
+      const stage = read(readerDirectory + 'videosites/' + name + '.kt');
+      return stage.includes('folders.changed()') && stage.includes('folders.ids(');
+    }));
+  check('running checks inspect state without serialising playlist entries',
+    playlistQueue.includes('VideoWork.isRunning(c, qid)') && !playlistQueue.includes('VideoWork.load(c, qid)?.optString("state")'));
+  check('only subsequent public anonymous pages use a bounded lookahead and flat reads skip the player probe',
+    playlistSites.includes('first > 1 && !privateRead && queueId == null && mode == SIGN_IN_AUTO') &&
+    playlistSites.includes('youtube && !flatPlaylist && JsEngine.used') &&
+    playlistSites.includes('acct == null && !read.memoryOnly') && playlistSites.includes('playlistWindow = null'));
+  check('a retried entry can keep a hint only for resumed consent and its own exact site',
+    playlistQueue.includes('!withAccount || QueueRetryRules.accountHint(x.optString("url"), x.optString("accountRetrySite")) == null'));
+  const queueGrants = read(readerDirectory + 'videosites/signin/SignInGrants.kt');
+  check('only the revocation UI may reuse the projection and writes drop it before touching disk',
+    queueGrants.includes('presentation = null') && queueGrants.includes('VideoWork.liveAccountRuns(c, queueIds)') &&
+    queueGrants.includes('forQueue(c, queueId, read(c), READING)'));
+  check('stopped or removed jobs and queue entries cannot start network probes after a slow cover',
+    /VideoStreams.probe[\s\S]*?synchronized\(VideoWork.lock\)[\s\S]*?EngineHost.videoAddHeld\(c, id\)[\s\S]*?synchronized\(VideoWork.lock\)/.test(videoJobs) &&
+    /VideoStreams.probe[\s\S]*?synchronized\(addLock\)[\s\S]*?EngineHost.videoAddHeld\(c, qid\)[\s\S]*?full = commit/.test(playlistQueue) &&
+    streamAdmission.includes('beforeRequest()'));
+  check('job-only polls skip Android notification lookups',
+    read(readerDirectory + 'videosites/VideoWork.kt').includes('val showing by lazy { VideoNotices.showingIds(c) }'));
+  const covers = read(readerDirectory + 'videosites/CoverFetch.kt');
+  check('only anonymous playlist covers can be reused and a consumer always owns its own file',
+    playlistQueue.includes('!read.signIn.used && !read.keepsCookies && site == null') &&
+    covers.includes('coverKey') && covers.includes('file.writeBytes(cached.bytes)') &&
+    covers.includes('getHeaderField("Set-Cookie") == null'));
+  check('stream probes run outside admission and only the checked result reaches the engine',
+    /val probe = VideoStreams.probe[\s\S]*?synchronized\(VideoWork.lock\)[\s\S]*?VideoSites.routeMatches[\s\S]*?probe = probe/.test(videoJobs) &&
+    /val probe = VideoStreams.probe[\s\S]*?full = commit[\s\S]*?VideoSites.routeMatches[\s\S]*?probe = probe/.test(playlistQueue) &&
+    streamAdmission.includes('EngineHost.probeStream') && !streamAdmission.slice(streamAdmission.indexOf('fun addStream(')).includes('EngineHost.probeStream'));
+  check('a prefetched playlist result also starts the next lookahead without clearing its successor',
+    playlistQueue.includes('if (pending != null) readAhead(') && playlistQueue.includes('ahead === pending'));
+  check('slot waits use release notifications and rate limit configuration reads',
+    playlistQueue.includes('readSlots.awaitAvailable(holder, budget)') && !playlistQueue.includes('Thread.sleep(250)'));
+  check('public cache disk reads precede the atomic claim and private lookups stay in memory',
+    /val diskHit = if \(!memoryOnly && !fresh && mode == SIGN_IN_AUTO && !preferAccount && accountRetrySite == null\) cachedEntry[\s\S]*?synchronized\(readsLock\) \{\s*claimLocked\(holder\)/.test(playlistSites) &&
+    playlistSites.includes('cachedAnswer(diskHit, clean, mode, route)'));
+  check('warmup is idle-only, local and shares initialization with reads',
+    read(readerDirectory + 'MaglevEngineModule.kt').includes('VideoSites.warmWhenIdle') &&
+    /fun warmWhenIdle[\s\S]*?isLowRamDevice[\s\S]*?addIdleHandler[\s\S]*?ensureInit\(app\)/.test(playlistSites));
   check('playlist lookahead shares the active read budget and consumes its own entry in order',
     playlistQueue.includes('VideoJobs.readSlots.acquire(token, budget)') &&
     playlistQueue.includes('VideoJobs.readSlots.release(token)') &&
@@ -663,8 +740,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const handlers = rows.slice(rows.indexOf('function jobFix('), rows.indexOf('export function WorkRows('));
     const { CARD_TOO_BIG_TEXT } = await import('../utils/downloadCopy.ts');
     const jobRow = new Function('quickShareCopy', 'workRowCopy', 'C', 'isSignInCode', 'videoSiteErrorMessage',
-      'isPostLink', 'CARD_TOO_BIG_TEXT', require('node:module').stripTypeScriptTypes(handlers) + '\nreturn jobRow;')(
-      Q.quickShareCopy, Q.workRowCopy, Q.PLAYLIST_COPY, () => false, V.videoSiteErrorMessage, V.isPostLink, CARD_TOO_BIG_TEXT);
+      'isPostLink', 'CARD_TOO_BIG_TEXT', 'allFilesAccessCopy', require('node:module').stripTypeScriptTypes(handlers) + '\nreturn jobRow;')(
+      Q.quickShareCopy, Q.workRowCopy, Q.PLAYLIST_COPY, () => false, V.videoSiteErrorMessage, V.isPostLink, CARD_TOO_BIG_TEXT, Q.allFilesAccessCopy);
     for (const [code, action, line, destination] of [
       ['FILE_TOO_LARGE', ktJob('FILE_TOO_LARGE'), CARD_TOO_BIG_TEXT, '/settings/storage'],
       ['FILE_TOO_LARGE', 'try_again', CARD_TOO_BIG_TEXT, '/settings/storage'],
@@ -678,6 +755,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       check('Transfers explains and routes ' + code + ' with saved action ' + action,
         row.line === line && route === destination, { line: row.line, route });
     }
+    const lost = jobRow({ id: 'video', url: 'https://example.org/video', state: 'failed', code: 'ALL_FILES_ACCESS_OFF', action: ktJob('ALL_FILES_ACCESS_OFF') }, { push() {} }, {});
+    check('a job stopped by the access says so, not to pick the folder again', lost.line === 'Maglev needs access to all files.' && lost.buttons[0].label !== Q.quickShareCopy.video.openStorage, lost.line);
+    check('its notice says so too', !/STORAGE_CODES = setOf\([^)]*ACCESS_OFF/.test(jobs) &&
+      /ACCESS_OFF -> QuickShareText\.ACCESS_TITLE/.test(jobs) && /ACCESS_OFF -> QuickShareText\.ACCESS_BODY/.test(jobs));
     const queue = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
     check('file probes and video reads both check the card limit before claiming an add',
       /if \(!checkEntrySpace\(c, qid, eid, size, size, folderOf\(q\)\)\) return\s+if \(!claimLink/.test(queue) &&
@@ -1945,7 +2026,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('both handoff paths retire a still-reserved source under the same lock',
       /private fun handOverLocked[\s\S]{0,240}retireReservation\(from, reserved, cancelledEarly\)[\s\S]{0,100}readsByHolder.remove\(from\)/.test(updater));
     check('the first caller and every joiner stop waiting when their own hold ends',
-      updater.includes('awaitRead(read.done) { synchronized(readsLock) { readsByHolder[holder] === read } }') &&
+      updater.includes('awaitRead(readsLock, read.done) { readsByHolder[holder] === read }') &&
+      updater.includes('read.done.countDown()\n            readsLock.notifyAll()') &&
+      updater.includes('readsLock.notifyAll()\n        val read = readsByHolder.remove(from) ?: return false') &&
+      updater.includes('val found = readsByHolder.remove(holder)\n            readsLock.notifyAll()') &&
       !updater.includes('if (starts) run(context, read) else read.done.await()'));
     check('a waiting read can leave startup without stopping another reader',
       updater.includes('startup.await(stopped)') && updater.includes('ensureReadReady(context) { read.killing }') &&
@@ -2739,6 +2823,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const plain = list('plain', 1000, { ...limited, entries: limited.entries.slice(0, 2) });
       check('a list with nothing left waiting is still cleared', VW.staleQueueIds([plain, newer], new Set(), 9e9).join() === 'plain' && VW.staleQueueIds([plain], all, 9e9).join() === 'plain');
       const screen = read('app/choose-videos.tsx');
+      check('queue gives pending and error states a visible signal', /if \(!queue\) \{[^]*?C.reading[^]*?<ProgressBar indeterminate/.test(screen) &&
+        !screen.includes('styles.error') && /<Banner tone="danger" title=\{startError\}/.test(screen));
+      check('a single stop action is full width without an empty button slot',
+        /accountAction && stopAction \? <ButtonPair keepOrder>/.test(screen) && screen.includes('accountAction ?? stopAction'));
       // Render the real footer component and press its controls for the queue states it can receive.
       {
         const React = require('react');

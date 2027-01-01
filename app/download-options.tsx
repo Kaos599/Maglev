@@ -47,7 +47,6 @@ import {
   MP3_BITRATES, OPUS_NOTE, audioLadder, audioOptionFor, audioSaveOf, effectiveFormat, fallbackNote, formatsOffered, mp3AboveSource, mp3Kbps,
   pickRung, resolvedFormat, rungEstimate, rungLabel, sourceFor, type AudioFormatPref, type AudioRung, type AudioSave, type Mp3BitratePref,
 } from '../utils/audioLadder';
-import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   READ_WITH_ACCOUNT, applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, optionSoundIdentity, audioLanguageOption, partsOption, phoneTrackKey, soundAfterLanguageChange, soundChoice, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
@@ -764,7 +763,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       prior.quality !== optionSoundIdentity(picked, qualityPick)?.quality ||
       (prior.bytes && picked.estBytes && picked.estBytes > prior.bytes * 1.2)
     )) {
-      setAddError(`${C.qualityChanged} Tap Download or Add to queue again to confirm.`);
+      setAddError(`${C.qualityChanged} ${downloadOptionsNotice.confirmAgain}`);
       return;
     }
     if (!answerIsFresh(readAt, Date.now()) || refreshingRef.current) {
@@ -799,72 +798,64 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       const joined = partsOption(picked);
       // The file the engine writes: what the ladder's save says, or MP3 / the site's own extension when there is no ladder.
       const outExt = audioSave && activeMode === 'audio' ? audioSave.ext : activeMode === 'audio' && audioFormat === 'mp3' ? 'mp3' : picked.ext;
-      // An MP3, an Opus file or an M4A carries the video's title, its artist, its album and its thumbnail. The thumbnail
-      // is fetched to a cache file the engine copies when the download is added, so the file goes again right after.
+      // Audio tags include the title, artist and album. Kotlin fetches the thumbnail alongside the transfer.
       // Best quality converts too when the best file is Opus (the rewrap), so it is the save that says so, not the chip.
       // With no ladder, an Audio only row taken out of a video or a playlist ends as an M4A Maglev writes, so it is tagged.
       const rowM4a = !!(picked.extractAudio || picked.stream || picked.ext.toLowerCase() === 'm4a');
       const savedConversion = audioSave ? audioSave.audioFormat : audioFormat === 'mp3' ? 'mp3' : rowM4a ? 'm4a' : null;
       const convertTo = activeMode === 'audio' && !joined ? savedConversion : null;
-      const cover = convertTo && !privateOpen ? await fetchCover(info.thumbnail, info.id || String(readAt)) : null;
-      const coverFile = coverPath(cover);
-      let res;
-      try {
-        const base = {
-          ...audioLanguageOption(picked),
-          headers: engineHeaders(picked.video),
-          pageUrl: spotlight ?? url,
-          ...(spotlight && activeMode === 'audio' ? { sound: true } : {}),
-          fromRead: true,
-          // Saving the whole post later finds this video by its mark. Its file link changes on every read.
-          ...(activeMode === 'video' ? { origin: postVideoOrigin(info, url) } : {}),
-          // Sound saves say how they were saved; a picture save says its height. Kept for the Stats screen.
-          ...statsOption({
-            via: 'video',
-            format: activeMode === 'audio' ? audioFormatOf(convertTo, !(audioFormat === 'm4a' || audioSave?.extractAudio || picked.extractAudio), outExt) : videoFormat(picked.height),
-            durationSec: durationSec ?? undefined,
-            ...(privateOpen ? { noSite: true, ...(accountOn ? { account: true } : {}) } : {}),
-          }),
-          name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${outExt}`,
-          ...saveOptions(save.target),
-          ...(queued ? { paused: true, queued: true } : {}),
-          // A video Maglev joins (or rewraps from a stream) carries its title, channel, date, description, chapters and
-          // thumbnail inside the file, with the subtitles asked for below, when the Video sites setting says so.
-          // VideoEmbed fetches the thumbnail separately, so leave its address out on a private save.
-          ...(activeMode === 'video' && (joined || picked.stream) && videoPrefs.embedInVideo ? { videoTags: videoTagsOf(privateOpen ? { ...info, thumbnail: null } : info) } : {}),
-        };
-        // A site that only streams: the row is a playlist, saved by the stream path. Its MP3 and tag options go along,
-        // since the sound is converted or tagged after the stream is saved, just as for a plain file.
-        const artist = info.artist ?? info.uploader;
-        const withMp3 = convertTo
-          ? {
-              audioFormat: convertTo,
-              ...(convertTo === 'mp3' ? { mp3Bitrate: audioSave?.mp3Bitrate ?? mp3Kbps(mp3Rate) } : {}),
-              audioTitle: info.title,
-              ...(artist ? { audioArtist: artist } : {}),
-              ...(info.album ? { audioAlbum: info.album } : {}),
-              ...(info.trackNumber ? { audioTrack: info.trackNumber } : {}),
-              ...(coverFile ? { audioCoverPath: coverFile } : {}),
-              ...(info.lyricsCaptions ? { lyricsCaptions: info.lyricsCaptions } : {}),
-              ...(info.lyricsTrack ? { lyricsTrack: info.lyricsTrack } : {}),
-              ...(info.artist ? { lyricsArtist: info.artist } : {}),
-              ...(info.lyricsLead ? { lyricsLead: info.lyricsLead } : {}),
-              ...(privateOpen || info.lyricsPrivate ? { lyricsPrivate: true } : {}),
-            }
-          : {};
-        res = picked.stream
-          ? await startVideoSiteStream({ probeStream, startDownload }, picked, { ...base, ...withMp3 })
-          : await startDownload(picked.video.url, {
-              ...base,
-              // A joined pair is fetched in ranged chunks by the stream code, which takes no parts; a single file takes the setting.
-              // An M4A taken out of a video still says so: the engine keeps a plain sound file as it is when the tags
-              // can't be written, but must copy a video's sound out.
-              ...(joined ? { parts: joined } : picked.extractAudio && (!convertTo || convertTo === 'm4a') ? { extractAudio: true, ...partsSegments() } : partsSegments()),
-              ...withMp3,
-            });
-      } finally {
-        dropCover(cover);
-      }
+      const base = {
+        ...audioLanguageOption(picked),
+        headers: engineHeaders(picked.video),
+        pageUrl: spotlight ?? url,
+        ...(spotlight && activeMode === 'audio' ? { sound: true } : {}),
+        fromRead: true,
+        // Saving the whole post later finds this video by its mark. Its file link changes on every read.
+        ...(activeMode === 'video' ? { origin: postVideoOrigin(info, url) } : {}),
+        // Sound saves say how they were saved; a picture save says its height. Kept for the Stats screen.
+        ...statsOption({
+          via: 'video',
+          format: activeMode === 'audio' ? audioFormatOf(convertTo, !(audioFormat === 'm4a' || audioSave?.extractAudio || picked.extractAudio), outExt) : videoFormat(picked.height),
+          durationSec: durationSec ?? undefined,
+          ...(privateOpen ? { noSite: true, ...(accountOn ? { account: true } : {}) } : {}),
+        }),
+        name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${outExt}`,
+        ...saveOptions(save.target),
+        ...(queued ? { paused: true, queued: true } : {}),
+        // A video Maglev joins (or rewraps from a stream) carries its title, channel, date, description, chapters and
+        // thumbnail inside the file, with the subtitles asked for below, when the Video sites setting says so.
+        // VideoEmbed fetches the thumbnail separately, so leave its address out on a private save.
+        ...(activeMode === 'video' && (joined || picked.stream) && videoPrefs.embedInVideo ? { videoTags: videoTagsOf(privateOpen ? { ...info, thumbnail: null } : info) } : {}),
+      };
+      // A site that only streams: the row is a playlist, saved by the stream path. Its MP3 and tag options go along,
+      // since the sound is converted or tagged after the stream is saved, just as for a plain file.
+      const artist = info.artist ?? info.uploader;
+      const withMp3 = convertTo
+        ? {
+            audioFormat: convertTo,
+            ...(convertTo === 'mp3' ? { mp3Bitrate: audioSave?.mp3Bitrate ?? mp3Kbps(mp3Rate) } : {}),
+            audioTitle: info.title,
+            ...(artist ? { audioArtist: artist } : {}),
+            ...(info.album ? { audioAlbum: info.album } : {}),
+            ...(info.trackNumber ? { audioTrack: info.trackNumber } : {}),
+            ...(!privateOpen && info.thumbnail ? { audioCoverUrl: info.thumbnail } : {}),
+            ...(info.lyricsCaptions ? { lyricsCaptions: info.lyricsCaptions } : {}),
+            ...(info.lyricsTrack ? { lyricsTrack: info.lyricsTrack } : {}),
+            ...(info.artist ? { lyricsArtist: info.artist } : {}),
+            ...(info.lyricsLead ? { lyricsLead: info.lyricsLead } : {}),
+            ...(privateOpen || info.lyricsPrivate ? { lyricsPrivate: true } : {}),
+          }
+        : {};
+      const res = picked.stream
+        ? await startVideoSiteStream({ probeStream, startDownload }, picked, { ...base, ...withMp3 })
+        : await startDownload(picked.video.url, {
+            ...base,
+            // A joined pair is fetched in ranged chunks by the stream code, which takes no parts; a single file takes the setting.
+            // An M4A taken out of a video still says so: the engine keeps a plain sound file as it is when the tags
+            // can't be written, but must copy a video's sound out.
+            ...(joined ? { parts: joined } : picked.extractAudio && (!convertTo || convertTo === 'm4a') ? { extractAudio: true, ...partsSegments() } : partsSegments()),
+            ...withMp3,
+          });
       if (res.ok) {
         noteAdded(res.id);
         closing = true;
@@ -916,7 +907,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       if (asked?.rate && !sound?.rate) setTier(null);
       const notice = rateChanged || (qualityChanged && asked?.key === sound?.key) || (sound && asked && !sound.label && !asked.label)
         ? C.qualityChanged
-        : sound?.label ? `The sound track is now ${sound.label}.` : "We couldn't confirm the sound track.";
+        : sound?.label ? downloadOptionsNotice.soundChanged(sound.label) : downloadOptionsNotice.soundMissing;
       setAddError(`${notice} ${downloadOptionsNotice.confirmAgain}`);
       return;
     }
@@ -1128,7 +1119,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
           <Text style={styles.label}>{single ? photoCopy.label : all ? photoCopy.itemsLabel : photoCopy.listLabel}</Text>
         </View>
         {single ? (
-          <View style={styles.cards} accessibilityRole="radiogroup">
+          <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={photoCopy.label}>
             <RadioCard title={photoCopy.one(photos[0].width, photos[0].height)} icon="file-image" selected onPress={() => haptic('select')} />
           </View>
         ) : (
@@ -1308,7 +1299,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
         <View style={styles.labelRow}>
           <Text style={styles.label}>{audioMode ? (ladderMode ? audioCopy.sourceQuality : C.audio) : C.video}</Text>
         </View>
-        <View style={styles.cards} accessibilityRole="radiogroup">
+        <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={audioMode ? (ladderMode ? audioCopy.sourceQuality : C.audio) : C.video}>
           {audioMode && ladderMode
             ? ladder.map((r) => (
                 <RadioCard

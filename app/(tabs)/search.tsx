@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { haptic } from '../../constants/haptics';
+import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, Dimensions, ScrollView, StyleSheet, Text, View, findNodeHandle, useWindowDimensions, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
@@ -119,7 +120,7 @@ function SearchScreen() {
   const [activeList, setActiveList] = useState<SourceList | null>(null);
   const savedWeb = useWebSources();
   const listsVersion = useListsVersion();
-  const providerKey = sourceKey(prefs, savedWeb, listsVersion);
+  const providerKey = useMemo(() => sourceKey(prefs, savedWeb, listsVersion), [prefs, savedWeb, listsVersion]);
   const [input, setInput] = useState({ text: '', authorized: providerKey, fromWatch: false });
   const query = input.text;
   const setQuery = (text: string) => setInput({ text, authorized: providerKey, fromWatch: false });
@@ -197,13 +198,14 @@ function SearchScreen() {
     setRankTick(n => n + 1);
     setSortOpen(false);
   };
-  useEffect(() => subscribeListEdits((previous, next) => {
+  const listEdited = useEffectEvent((previous: string, next: SourceList | null) => {
     const change = afterListEdit(activeList, previous, next, input);
     if (!change) return;
     setInput(change.input);
     setActiveList(change.list);
     setSortOpen(false);
-  }), [activeList, input]);
+  });
+  useEffect(() => subscribeListEdits(listEdited), []);
   const [previewHash, setPreviewHash] = useState<string | null>(null);
   const previewIntent = useRef<{ hash: string } | null>(null);
   const openPreview = useCallback((hash: string | null) => {
@@ -283,7 +285,7 @@ function SearchScreen() {
   const eligible = useMemo(() => eligibleProviders(category, {
     ...engPrefs, enabled: listSources(enabled, activeList),
   }), [category, engPrefs, enabled, activeList, listsVersion]);
-  const scopeKey = JSON.stringify([activeList, providerKey, input.fromWatch]);
+  const scopeKey = useMemo(() => JSON.stringify([activeList, providerKey, input.fromWatch]), [activeList, providerKey, input.fromWatch]);
   const background = useMemo(() => eligibleProviders(category, {
     ...prefs, adult: false, extraProviders: buildExtraProviders(prefs.torznab),
   }), [prefs, category, listsVersion]);
@@ -293,7 +295,7 @@ function SearchScreen() {
   useEffect(() => setSourceFilter(null), [trimmed, category, scopeKey]);
 
   // Anything that changes what a search asks for restarts it. Sort and recents do not.
-  const searchKey = JSON.stringify([prefs.enabled, prefs.useFor, prefs.mirrorOverride, prefs.adult, prefs.adultInAll, prefs.waitSeconds, prefs.limit, prefs.hideDead, prefs.trustedUploadersOnly, prefs.torznab]);
+  const searchKey = useMemo(() => JSON.stringify([prefs.enabled, prefs.useFor, prefs.mirrorOverride, prefs.adult, prefs.adultInAll, prefs.waitSeconds, prefs.limit, prefs.hideDead, prefs.trustedUploadersOnly, prefs.torznab]), [prefs]);
 
   useEffect(() => {
     reqId.current += 1;
@@ -471,6 +473,7 @@ function SearchScreen() {
         return;
       }
       const reason = r.sources.map((id) => providers.get(id)?.unsafeReason).find((x): x is string => !!x) ?? '';
+      haptic('warn');
       setConfirm({ result: r, reason });
     },
     [handleAdd, providers, prefs.warnUnsafe, currentResult],

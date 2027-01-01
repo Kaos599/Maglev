@@ -148,6 +148,21 @@ async function finder() {
   const vHave = matchTransfers(v, [], [{ pageUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', urlDisplay: 'x' }]);
   check('a video page matches a saved page link', vHave.size === 1 && vHave.has(v[0].key));
   const big = Array.from({ length: 534 }, (_, i) => `https://example.com/f${i}.zip`).join('\n');
+  let displays = 0;
+  const finished = Array.from({ length: 500 }, (_, i) => ({
+    state: 'finished', get urlDisplay() { displays++; return `https://example.com/f${i}.zip`; },
+  }));
+  const matches = matchTransfers(extractLinks(big), [], finished);
+  check('each saved display URL is indexed once for the entire batch', matches.size === 500 && displays === 500);
+  const queryFiles = extractLinks('https://example.com/a.zip?id=1\nhttps://example.com/a.zip\nhttps://example.com/b.zip');
+  const { findFinishedDownload } = await import('../utils/alreadyDownloaded.ts');
+  const mixed = [
+    { state: 'finished', urlDisplay: 'https://example.com/a.zip' },
+    { state: 'finished', pageUrl: 'https://example.com/other', urlDisplay: 'https://example.com/b.zip' },
+  ];
+  const indexed = matchTransfers(queryFiles, [], mixed);
+  check('batch matches the single-link rule for signed files and page-backed downloads',
+    queryFiles.length === 3 && queryFiles.every(f => indexed.has(f.key) === !!findFinishedDownload(f.url, mixed)));
   const t0 = Date.now();
   check('534 links are found in well under a second', extractLinks(big).length === 534 && Date.now() - t0 < 500 && MAX_LINKS === 500);
   const { buildQueueEntries, isSafeShareId } = await import('../utils/linkBatch.ts');
@@ -237,7 +252,7 @@ async function recognised() {
 
 // Run the screen's resolve and add handlers with controlled native answers.
 async function repairFlow() {
-  const { quickShareCopy, addFlowCopy } = await import('../constants/copy.ts');
+  const { quickShareCopy, addFlowCopy, notices } = await import('../constants/copy.ts');
   const { addErrorNotice, addErrorSnackbar } = await import('../utils/addErrorNotice.ts');
   const { privateFileHash } = await import('../utils/search/magnet.ts');
   const preview = addTorrent.slice(addTorrent.indexOf('const adding = phase'), addTorrent.indexOf('const boxState ='));
@@ -273,18 +288,18 @@ async function repairFlow() {
   const restartHandler = addTorrent.slice(addTorrent.indexOf('  const startEngineAndRetry ='), addTorrent.indexOf('  // `queued` adds'));
   const code = stripTypeScriptTypes(closeHandler + restartHandler + handlers);
   const noop = () => {};
-  for (const mode of ['duplicate', 'repair', 'queuedRepair', 'fresh', 'backBeforeRestore', 'systemBackBeforeRestore', 'restartAfterBack', 'restartWhileOpen', 'backBeforeRestart']) {
+  for (const mode of ['splitDns', 'duplicate', 'repair', 'queuedRepair', 'fresh', 'backBeforeRestore', 'systemBackBeforeRestore', 'restartAfterBack', 'restartWhileOpen', 'backBeforeRestart']) {
     const events = [];
     const stopped = mode === 'restartAfterBack' || mode === 'restartWhileOpen' || mode === 'backBeforeRestart';
     const repaired = mode !== 'duplicate' && mode !== 'fresh';
     let finishRestart;
     const restarting = new Promise(resolve => { finishRestart = resolve; });
-    const meta = { ok: true, infoHash: 'match', files: [{ index: 0 }], canRepair: repaired };
+    const meta = mode === 'splitDns' ? { ok: false, code: 'LAN_ADDRESS' } : { ok: true, infoHash: 'match', files: [{ index: 0 }], canRepair: repaired };
     let focused = true;
     const leftRef = { current: false };
     const inputs = {
       useCallback: f => f, useEffect: f => f(), invalidateStart: noop, startAttempt: { current: 0 },
-      ownsAddRoute: () => focused && !leftRef.current, token: { current: 0 }, sourceRef: {}, setMessage: noop, setAddStopped: noop,
+      ownsAddRoute: () => focused && !leftRef.current, token: { current: 0 }, sourceRef: {}, setMessage: message => { if (message) events.push(message); }, setAddStopped: noop,
       navigation: { isFocused: () => focused }, inFront: () => focused, goAway: go => { if (focused) go(); }, addErrorNotice, addErrorSnackbar,
       failAdd: () => 'stopped', restartEngine: () => { events.push('restart'); return restarting; },
       setFileUnreadable: noop, setAddError: noop, setQueuedAdd: noop, setPhase: phase => events.push(phase),
@@ -300,10 +315,18 @@ async function repairFlow() {
       }, videoFiles: [0], subs: { show: true, on: true },
       buildAsk: noop, askSubtitles: () => events.push('subtitles'), settleMorph: noop, leftRef,
       haptic: noop, finishAdded: () => events.push('detail'), queuedNotice: () => ({ message: 'queued' }),
-      notices: { addTorrent: { repaired: 'repaired' } }, showNotice: n => events.push(n.message),
+      notices: { ...notices, addTorrent: { repaired: 'repaired' } }, showNotice: n => events.push(n.message),
       router: { replace: noop, canGoBack: () => true, back: () => events.push('back') },
     };
     const screen = new Function(...Object.keys(inputs), code + '\nreturn { resolve, doAdd, close, startEngineAndRetry };')(...Object.values(inputs));
+    if (mode === 'splitDns') {
+      await screen.resolve('https://nas.example.org/file.torrent');
+      const { notice } = addErrorNotice(meta);
+      check('local torrent names keep the link editable and explain trusted local addresses',
+        events.includes('invalid') && events.some(line => /IP.*\.local/.test(line))
+        && /IP.*\.local/.test(addErrorSnackbar(notice)[0].message));
+      continue;
+    }
     await screen.resolve('/cache/match.torrent');
     if (mode === 'duplicate') {
       check('an ordinary duplicate opens the existing row', events.includes('duplicate'));

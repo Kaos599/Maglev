@@ -45,6 +45,17 @@ async function main() {
   check('no speed is wider than 9 characters', widest <= 9, String(widest));
   check('sizes keep their own format', formatBytes(3.2 * M) === '3.2 MB' && formatBytes(412 * M) === '412 MB');
 
+  // "Saved to" names the folder the person picked, also while the file still sits in Maglev's own folder.
+  const { savedToFolder } = await import('../utils/savedTo.ts');
+  const staging = '/storage/emulated/0/Android/data/com.maglev/files/Download/Staging';
+  check('Saved to: a folder written directly shows itself', savedToFolder('/storage/emulated/0/Torrents', undefined) === '/storage/emulated/0/Torrents');
+  check('Saved to: a staged download shows where it is copied', savedToFolder(staging, '/storage/emulated/0/Torrents') === '/storage/emulated/0/Torrents');
+  check('Saved to: a cloud folder never shows the staging folder', savedToFolder(staging, null) === 'The folder you picked');
+  for (const screen of ['app/download/[id].tsx', 'app/torrent/[id].tsx']) {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', screen), 'utf8');
+    check(`${screen}: Saved to goes through savedToFolder`, /label="Saved to"\s+value=\{friendlyPath\(savedToFolder\(/.test(src));
+  }
+
   if (failed) {
     console.error(`\n${failed} failed`);
     process.exit(1);

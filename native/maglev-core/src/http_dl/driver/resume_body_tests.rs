@@ -365,14 +365,14 @@ async fn a_restart_beaten_by_a_newer_record_writes_nothing_under_the_same_task()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tight_space_counts_only_the_committed_prefix() {
-    use crate::http_dl::rules::RESERVE_BYTES;
+    use crate::storage_guard::RESERVE_FLOOR_BYTES;
     for free in [3, 4] {
         let fixture = Fixture::start(false).await;
         let mut socket = fixture.ignored_range(false).await;
         let part = part_path(&fixture.dir, NAME);
         let file = OpenOptions::new().write(true).open(&part).unwrap();
         file.set_len(BODY.len() as u64).unwrap();
-        *fixture.downloads.space_test.lock() = Some(Space { free: RESERVE_BYTES + free, total: 2 * RESERVE_BYTES });
+        *fixture.downloads.space_test.lock() = Some(Space { free: RESERVE_FLOOR_BYTES + free, total: 2 * RESERVE_FLOOR_BYTES });
         socket.write_all(BODY).await.unwrap();
         fixture.wait_for_stop().await;
         if free == 3 {
@@ -646,4 +646,43 @@ async fn equal_tag_on_a_different_redirect_target_cannot_extend_a_saved_prefix()
     assert_eq!(fixture.downloads.state_of(ID), Some(State::Error(DlError::FileChanged)));
     fixture.assert_partial();
     assert!(!final_path(&fixture.dir, NAME).exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn late_storage_budget_preserves_the_prefix_and_remembers_whole_response_size() {
+    let fixture = Fixture::start(false).await;
+    let (_socket, _) = fixture.request().await;
+    let d = &fixture.downloads;
+    let file = OpenOptions::new().read(true).write(true).open(part_path(&fixture.dir, NAME)).unwrap();
+    let owner = d.inner.lock().live[ID].task.as_ref().unwrap().id();
+    d.update(ID, |r, _| r.size = None);
+    let gib = 1024 * 1024 * 1024;
+    *d.space_test.lock() = Some(Space { free: gib + 3, total: 64 * gib });
+    assert!(!d.restart_whole(ID, owner, &file, Some(8), 4).unwrap());
+    fixture.assert_partial();
+    assert_eq!(d.update(ID, |r, _| r.size), Some(Some(8)));
+    d.govern();
+    assert_eq!(d.state_of(ID), Some(State::Paused(PauseReason::Storage)));
+    *d.space_test.lock() = Some(Space { free: gib + 4, total: 64 * gib });
+    assert_eq!(d.resume_admission(ID), Admitted::GO);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn late_storage_budget_keeps_chunked_restart_held_without_inventing_a_size() {
+    let fixture = Fixture::start(false).await;
+    let (_socket, _) = fixture.request().await;
+    let d = &fixture.downloads;
+    let file = OpenOptions::new().read(true).write(true).open(part_path(&fixture.dir, NAME)).unwrap();
+    let owner = d.inner.lock().live[ID].task.as_ref().unwrap().id();
+    d.update(ID, |r, _| r.size = None);
+    let gib = 1024 * 1024 * 1024;
+    *d.space_test.lock() = Some(Space { free: gib + 1, total: 64 * gib });
+    assert!(!d.restart_whole(ID, owner, &file, None, 4).unwrap());
+    fixture.assert_partial();
+    d.govern();
+    assert_eq!(d.state_of(ID), Some(State::Paused(PauseReason::Storage)));
+    assert!(d.resume_admission(ID).held);
+    assert_eq!(d.update(ID, |r, _| r.size), Some(None));
+    *d.space_test.lock() = Some(Space { free: gib + 4, total: 64 * gib });
+    assert_eq!(d.resume_admission(ID), Admitted::GO);
 }

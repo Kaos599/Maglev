@@ -280,6 +280,23 @@ class BlocklistTest {
 
     // ---- non-blocking cache, short-circuit Pending, prefetch, bounded eviction ----
 
+    @Test fun cnamePrefetchCompletingBetweenMissAndRegistrationUsesItsResult() {
+        var reads = 0
+        var started = 0
+        val host = "metrics.example.com"
+        lateinit var cache: CnameCache
+        cache = CnameCache(nowMs = {
+            if (++reads == 2) cache.remember(host, listOf("tracker.example.org"), 600)
+            1_000L
+        }, missWaitMs = 150L, canWaitOnMiss = { true }) { _, pending ->
+            started++
+            pending.fail()
+        }
+        assertEquals(listOf("tracker.example.org"), cache.targetsFor(host))
+        assertEquals(0, started)
+        assertEquals(0, cache.inFlightSize())
+    }
+
     @Test fun cnameTargetsForMissWaitsOffMainThreadSoATrackerIsBlocked() {
         val executor = Executors.newSingleThreadScheduledExecutor()
         try {

@@ -46,6 +46,28 @@ export function keepPendingShare(): void {
   }
 }
 
+/**
+ * Puts a link that reached the app itself behind what already waits for the access to all files. False when it was not
+ * kept, so the caller must keep it another way.
+ */
+export function holdPendingShare(link: string): boolean {
+  try {
+    return Native?.holdPendingShare?.(link) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** The next link that waited for the access to all files, once, or null. */
+export function takeHeldShare(): string | null {
+  try {
+    const link = Native?.takeHeldShare?.();
+    return typeof link === 'string' && link.length > 0 ? link : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Clears the waiting link without reading it or marking it trusted. Nothing to do on web or in the mock. */
 export function dropPendingShare(): void {
   try {

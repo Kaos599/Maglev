@@ -211,6 +211,14 @@ button.sl-menu-button::after {
   line-height: 1.3;
 }
 
+mobile-starlight-toc details:not([open]) .toggle:not(:hover) {
+  border-color: var(--maglev-border-strong);
+}
+
+#starlight__search {
+  --pagefind-ui-border: var(--maglev-border-strong);
+}
+
 /* Search trigger */
 site-search button[data-open-modal] {
   border-radius: 10px;

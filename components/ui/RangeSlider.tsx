@@ -15,8 +15,8 @@ export interface RangeSliderProps {
   /** Screen reader names for the two thumbs. */
   labelLow: string;
   labelHigh: string;
-  /** Spoken value of a stop. */
-  valueText: (index: number) => string;
+  /** Spoken values for the selected bounds, independent of the nearest stops. */
+  valueText: { low: string; high: string };
   /** Fewest stops between the thumbs. */
   minGap?: number;
 }
@@ -102,7 +102,7 @@ export function RangeSlider({ steps, low, high, onChange, labelLow, labelHigh, v
       accessible
       accessibilityRole="adjustable"
       accessibilityLabel={which === 'low' ? labelLow : labelHigh}
-      accessibilityValue={{ text: valueText(i) }}
+      accessibilityValue={{ text: valueText[which] }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={onAction(which)}
       style={[styles.hit, { left: x(i) - touch.min / 2 }]}

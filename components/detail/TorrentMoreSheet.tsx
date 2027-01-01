@@ -34,7 +34,7 @@ interface Props {
 }
 
 /** Detail overflow: three quick actions (Open folder and the file's Share are the page's own buttons; Share magnet sends the link, so it works mid-download), then the settings-like rows, then Fix problems. */
-export function TorrentMoreSheet({
+export const TorrentMoreSheet = React.memo(function TorrentMoreSheet({
   visible,
   onClose,
   returnFocusRef,
@@ -110,7 +110,7 @@ export function TorrentMoreSheet({
       <ListRow title="Fix problems…" icon="recheck" onPress={onFixProblems} />
     </Sheet>
   );
-}
+}, (before, next) => !before.visible && !next.visible);
 
 interface FixProps {
   visible: boolean;
@@ -127,7 +127,7 @@ interface FixProps {
 }
 
 /** Second sheet of the torrent menu: Recheck files and Find more peers. */
-export function FixProblemsSheet({ visible, onClose, state, retryInSecs, onRecheck, onReannounce, storageGone = false, filesMissing = false }: FixProps) {
+export const FixProblemsSheet = React.memo(function FixProblemsSheet({ visible, onClose, state, retryInSecs, onRecheck, onReannounce, storageGone = false, filesMissing = false }: FixProps) {
   const canReannounce = state === 'DOWNLOADING' || state === 'SEEDING';
   const waiting = canReannounce && retryInSecs > 0;
   const peersSubtitle = waiting
@@ -147,6 +147,6 @@ export function FixProblemsSheet({ visible, onClose, state, retryInSecs, onReche
       <ListRow title="Find more peers" subtitle={peersSubtitle} icon="reannounce" disabled={!canReannounce || waiting} onPress={onReannounce} />
     </Sheet>
   );
-}
+}, (before, next) => !before.visible && !next.visible);
 
 const makeStyles = () => StyleSheet.create({ gap: { height: spacing.sm } });

@@ -33,7 +33,9 @@
    http_dl/driver/govern.rs, which also admits a rule's lift (link downloads). Each takes the admission lock (Downloads::admission()), sums what
    the writing transfers on the volume still need (torrent_writer_rows, Downloads::writer_rows), checks
    remaining + others against the reserve (storage_guard::resume_fits) and writes the outcome, all before letting the
-   lock go: one step here. *)
+   lock go: one step here. The same Room(t) invariant applies when a late HTTP response or resolved stream
+   supplies a new Need[t]. Only a committed, reusable prefix reduces the local need. Each copy volume
+   checks Room separately, with its full delivery size and the writers sharing that destination. *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS

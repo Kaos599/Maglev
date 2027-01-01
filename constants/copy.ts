@@ -78,9 +78,20 @@ export const addFlowCopy = {
   },
 } as const;
 
+export const sourceEditErrors = {
+  save: "Couldn't save the list. Check your storage and try again.",
+  read: "Couldn't read your lists. Try opening them again.",
+  remove: "Couldn't delete the list. Try again.",
+  test: "Couldn't test this page. Check the address and try again.",
+  picker: "Couldn't open the file picker. Try again.",
+  web: "Couldn't read your saved web sources. Maglev will skip them for now.",
+} as const;
+
 export const downloadOptionsNotice = {
+  soundChanged: (label: string) => `The sound track is now ${label}.`,
+  soundMissing: "We couldn't confirm the sound track.",
   title: "Check the download options",
-  confirmAgain: "Tap Download or Add to queue again to confirm.",
+  confirmAgain: "Tap again to confirm your choice.",
 } as const;
 
 export const notices = {
@@ -155,6 +166,7 @@ export const notices = {
   addError: {
     duplicate: 'Already in Transfers.',
     badLink: 'That link is not a valid torrent.',
+    localAddress: "Local device blocked. Use a trusted IP address or .local name.",
     failed: "Couldn't add the torrent.",
     tryAgain: 'Try again in a moment.',
   },
@@ -322,6 +334,10 @@ export const refusedSourceCopy = {
 };
 /** In Settings → Search sources, after a check was passed. */
 export const sourceCheckCopy = {
+  clearTitle: 'Clear robot-check passes?',
+  clearNote: "Maglev will try to remove site cookies too. You may need to sign in again.",
+  cleared: 'Forgot passes for this session.',
+  remaining: 'Forgot passes for this session. Some site cookies may remain.',
   tap: 'Tap ? to open the site once',
   asking: 'Asking the source…',
   answered: (source: string | number): string => `${toName(source)} answered`,
@@ -452,6 +468,14 @@ export const empty = {
  */
 /** Torrent page, Trackers tab: the count beside Add tracker, over the list. */
 export const trackerListCopy = {
+  sources: 'Tracker sources',
+  retry: 'Retry',
+  edit: 'Edit address',
+  scheduleFailed: 'List saved. Check background permissions to schedule updates.',
+  saveFailed: 'Couldn’t save your trackers. Check available storage and try again.',
+  refreshFailed: 'Couldn’t update. Your previous list is still in use.',
+  importFailed: 'Couldn’t import the list. Check the address and try again.',
+  invalidSource: 'Enter an HTTPS address.',
   count: (n: number) => (n === 1 ? '1 tracker' : `${n} trackers`),
 } as const;
 
@@ -589,7 +613,33 @@ export const historyCopy = {
   },
 } as const;
 
+export const scheduleRuleCopy = {
+  noDays: 'Pick at least one day.',
+  noLimit: 'Pick a download or upload limit.',
+} as const;
+
+export const privateModeCopy = {
+  blocked: "Couldn't reopen tabs",
+  failed: "Couldn't switch tabs",
+  switching: 'Switching tabs',
+  end: 'End private browsing?',
+  start: 'Start private browsing?',
+  recovery: 'Your tabs are hidden until cleanup finishes. Retry, or restart Maglev if the browser stops responding.',
+  waiting: 'Waiting for the browser to finish.',
+  endBody: 'This closes all private tabs and groups. On some phones this signs you out of all sites. Downloaded files stay on this device.',
+  startBody: 'New tabs will be private. Regular tabs stay in memory until Maglev restarts or you clear history. Sign-in tabs close. Some phones share site cookies.',
+  retry: 'Retry',
+  transfers: 'Transfers',
+  endAction: 'End session',
+  startAction: 'Start',
+  cancel: 'Cancel',
+} as const;
+
 export const proxyUnavailable = {
+  browser: 'Browser',
+  checking: 'Checking the browser connection…',
+  timedOut: 'Android is still applying your browser settings. If this continues, restart Maglev after your downloads finish.',
+  retry: 'Retry',
   title: 'Browser proxy unavailable',
   connection: 'Check that your SOCKS5 proxy is running and the address is correct.',
   login: 'Android WebView needs a SOCKS5 proxy without a login. No page was opened.',
@@ -972,6 +1022,7 @@ export const saveToCard = {
   chipByType: 'By type',
   chipMore: 'More',
   noteDefault: 'Straight into your download folder',
+  noteDefaultStaged: 'The full download needs space on your phone before Maglev copies it here.',
   noteStaged: 'Only for this download. The full download needs space on your phone before Maglev copies it here.',
   noteUnverified: 'Couldn’t check this folder. Check that it’s available before you download.',
   noteOnlyThis: 'Only for this download',
@@ -1044,6 +1095,14 @@ export const onboarding = {
   notifications: {
     title: 'Download notifications',
     body: 'See download progress and get notified when downloads finish.',
+  },
+  /** Setup, and alone over the app while Android's access to all files is off. */
+  allFiles: {
+    title: 'Allow access to all files',
+    body: 'Maglev requires this access to save downloads directly in your chosen folder. It also lets Maglev read, change and delete shared files outside that folder.',
+    open: 'Open settings',
+    stillOff: 'Access is still off. Turn it on for Maglev to go on.',
+    notOpened: "Android's settings didn't open. Try again.",
   },
   folder: {
     title: 'Download folder',
@@ -1218,6 +1277,12 @@ export const keptLinkCopy = {
   lead: 'Paste the link again to continue',
   title: 'Paste the link again',
   body: "Maglev couldn't bring this link back after it closed. Paste it again, or a fresh one, to carry on from where it stopped.",
+} as const;
+
+/** A download that waits for Android's access to all files, on its row and its page. */
+export const allFilesAccessCopy = {
+  held: 'Maglev needs access to all files',
+  open: 'Open settings',
 } as const;
 
 /**
@@ -2584,7 +2649,9 @@ export const signInCopy = {
   settingsRowNone: 'None yet',
   settingsRowMore: (site: string, n: number) => `${site} and ${n} more`,
   pageIntro:
-    'Used only when a video needs it, for that site only. The downloader gets a copy of your sign-in, deleted after.',
+    'By default, Maglev signs in only when needed. Tap a site to change this for playlists. Each sign-in copy is deleted after use.',
+  playlistFirst: 'Sign in first for playlists',
+  playlistFirstHint: 'Use your account on this site for playlists and their videos, even when public. Turn off to sign in only when needed.',
   /** The status word of a site's row (`SignInStatusWord`). */
   status: {
     signedIn: 'Signed in',
@@ -2632,6 +2699,9 @@ export const signInCopy = {
   },
   replace: 'Replace',
   removeFile: 'Remove',
+  removeFileTitle: 'Remove saved cookies?',
+  removeFileBody: 'Maglev will stop using these cookies. The original file stays on your device.',
+  removeFileError: "Couldn't remove the saved cookies. Try again.",
   ytRotation:
     'For YouTube, export from a private window: sign in, go to youtube.com/robots.txt in the same tab, export, then close the window. Otherwise YouTube signs the copy out.',
   privateOffTitle: 'Turn off private browsing?',

@@ -126,9 +126,9 @@ object FilterStore {
     private var app: Context? = null
     private var started = false
     /** The first engine's load or compile has been started (see [prepare]). */
-    private var loadStarted = false
+    @Volatile private var loadStarted = false
     private var epoch = 0L
-    private var active: Gen? = null
+    @Volatile private var active: Gen? = null
 
     /** Moves each time an engine goes live, so what was worked out from the old one (the cosmetic cache) is dropped. */
     @Volatile var engineSerial = 0L
@@ -225,6 +225,8 @@ object FilterStore {
 
     /** [deferred] is false when [update] itself asked for the load: that run is the update, so none is added to it. */
     private fun prepare(context: Context, load: Boolean, deferred: Boolean) {
+        // A low-memory warm-up can also arrive while a browser-triggered load owns the swap lock.
+        if (loadStarted) return
         synchronized(lock) {
             if (!started) {
                 started = true
@@ -446,6 +448,7 @@ object FilterStore {
     /** True when [awaitPage] would return at once: an engine built from the lists switched on now is in use. */
     fun ready(): Boolean {
         if (!NativeCore.loaded) return true
+        if (active == null) return false
         return synchronized(lock) { pendingNext == null && canOpenLocked() }
     }
 
@@ -453,6 +456,19 @@ object FilterStore {
     fun check(url: String, sourceUrl: String, type: String, method: String): Int {
         val result = verdict(url, sourceUrl, type, method)
         return if (result == FilterVerdict.REDIRECT) FilterVerdict.BLOCK else result
+    }
+
+    /** Both ambiguous types must see the same engine, including when an update goes live. */
+    internal fun candidates(url: String, sourceUrl: String, types: List<String>, method: String): FilterVerdict.Match {
+        val pair = when {
+            types.size != 2 -> null
+            types[0] == "media" && types[1] == "xmlhttprequest" -> "media,xmlhttprequest"
+            types[0] == "other" && types[1] == "xmlhttprequest" -> "other,xmlhttprequest"
+            types[0] == "xmlhttprequest" && types[1] == "other" -> "xmlhttprequest,other"
+            else -> null
+        }
+        return if (pair != null) FilterVerdict.paired(types, verdict(url, sourceUrl, pair, method))
+            else FilterVerdict.candidates(types) { verdict(url, sourceUrl, it, method) }
     }
 
     internal fun verdict(url: String, sourceUrl: String, type: String, method: String): Int {
@@ -471,9 +487,23 @@ object FilterStore {
      */
     private fun loadResources(c: Context) {
         try {
-            val dest = File(root(c), "filter-resources.json")
-            c.assets.open(RESOURCES_ASSET).use { input -> dest.outputStream().use { input.copyTo(it) } }
-            val r = JSONObject(NativeCore.nativeFiltersResources(dest.path))
+            // Keep APK assets out of backups. Re-extract after an install or if the cached copy is unreadable.
+            val dest = File(c.noBackupFilesDir, "filter-resources.json")
+            val apk = File(c.applicationInfo.sourceDir)
+            val stamp = "${apk.path}:${apk.length()}:${apk.lastModified()}"
+            val prefs = c.getSharedPreferences("browser_filter_assets", Context.MODE_PRIVATE)
+            fun load() = JSONObject(NativeCore.nativeFiltersResources(dest.path))
+            if (dest.isFile && apk.lastModified() > 0 && prefs.getString("apk", null) == stamp &&
+                runCatching { load().optBoolean("ok") }.getOrDefault(false)) return
+            val temp = File(c.noBackupFilesDir, "filter-resources.tmp")
+            try {
+                c.assets.open(RESOURCES_ASSET).use { input -> temp.outputStream().use { input.copyTo(it) } }
+                check(temp.renameTo(dest))
+            } finally {
+                temp.delete()
+            }
+            val r = load()
+            if (r.optBoolean("ok")) prefs.edit().putString("apk", stamp).apply()
             if (r.optBoolean("ok")) Log.i(TAG, "filter resources: ${r.optInt("count")}") else Log.w(TAG, "filter resources not usable: ${r.optString("code")}")
         } catch (_: java.io.FileNotFoundException) {
             Log.i(TAG, "no filter resources in this build")
@@ -1544,9 +1574,9 @@ object FilterStore {
                         val v = if (prefetch != null) prefetch.validators
                             else if (old != null && !hasIncludes) Validators(old.etag, old.lastModified) else null
                         val next = ordered.getOrNull(index + 1)
-                        // Only installed, direct update lists can be prefetched. Keep the aside, APK and
-                        // pinned admissions in order and allow only one extra raw response on disk.
-                        if (response == null && kind == "update" && old != null && !list.pinnedFirst && next != null && allowed()) {
+                        // The current response is consumed in order, whether staged or still arriving.
+                        // Allow only one successor on another host. No speculative APK, aside or pinned fetches.
+                        if ((response == null || prefetch != null) && kind == "update" && old != null && !list.pinnedFirst && next != null && allowed()) {
                             val nextList = listDef(next)
                             val nextOld = base?.lists?.get(next)
                             if (nextList != null && nextOld != null && !nextList.pinnedFirst &&

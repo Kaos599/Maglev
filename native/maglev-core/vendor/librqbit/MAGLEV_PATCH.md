@@ -571,6 +571,19 @@ Model: `specs/torrent-removal/FullRemoval.tla`. Tests (in maglev-core, Linux onl
 `a_note_of_an_earlier_removal_never_takes_the_torrent_added_again`, `only_remove_goes_on_without_a_saved_session`,
 `a_torrent_that_couldnt_load_is_removed_on_a_full_phone_and_stays_removed` (for `forget_deferred`).
 
+## Files that are only read (hunk 35)
+
+Why: Maglev can go on sharing a torrent from files it can't prove to be its own. It must never write into them or delete
+them, whatever is asked of the torrent, so the storage itself refuses.
+
+- `src/session.rs`: `AddTorrentOptions::read_only_files`, off by default. `ManagedTorrentOptions` keeps it,
+  `SerializedTorrent` saves it in the same row as the folder (left out when off), and `ManagedTorrent::maglev_read_only`
+  gives it back.
+- `src/storage/filesystem/fs.rs`: with it on, no file or folder is made, a write or a change of length fails with
+  `READ_ONLY_FILES`, and deleting a file or a folder does nothing and is no error.
+
+Tests (in maglev-core): `engine::move_on::tests::files_taken_without_proof_*`.
+
 ### Verified download receipts
 
 `SessionOptions::maglev_verified` in `src/session.rs` optionally binds a callback
@@ -641,3 +654,16 @@ The loops in `src/peer_connection.rs` charge each incoming message and outgoing 
 This keeps buffered reads cooperative without an unconditional yield on every message.
 The writer combines up to 16 immediately available block requests in one write. It stops
 at the first other command and handles it next. Upload checks and keepalive deadlines are unchanged.
+
+## IPv6 proxy addresses
+
+In `src/stream_connect.rs`, parse SOCKS5 and SOCKS5H URL hosts before handing them to the socket resolver.
+An IPv6 literal retains brackets in a URL and loses them in the separate host and port tuple.
+
+## TCP peer sockets
+
+In `stream_connect.rs` and `listen.rs`, direct, incoming and SOCKS5 peers use Tokio's owned TCP halves with TCP_NODELAY for small control messages. The SOCKS5 handshake completes before the transport is unwrapped. Proxy selection, mobile restrictions and encryption stay unchanged.
+
+## Web seed count
+
+`src/webseed/mod.rs` exposes `ManagedTorrent::web_seed_count` so a transfer list poll reads the list length without copying each seed’s URL and last error. Disabled seeds still count. Peer details retain the complete statistics.

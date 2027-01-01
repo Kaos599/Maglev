@@ -91,7 +91,7 @@ export function ExistingFilesSheet({ sheet, onClose, onButton, error, busy }: Pr
           <Button label={later?.label ?? 'Cancel'} variant="secondary" fullWidth disabled={busy} onPress={later ? () => onButton(later.id) : onClose} testID={later ? `existing-${later.id}` : 'existing-cancel'} />
         </ButtonPair>
       </View>
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
     </Sheet>
   );
 }

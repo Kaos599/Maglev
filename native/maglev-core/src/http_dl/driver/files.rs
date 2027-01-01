@@ -36,14 +36,14 @@ pub(super) enum CutFinish {
 pub(super) fn recover_final_part(rec: &DlRecord) -> CutFinish {
     settle_name(rec);
     let Some((dir, _)) = final_recovery_dir(rec) else { return CutFinish::Settled };
-    let gone = |e: &io::Error| CutFinish::Refused(if card_is_out(Path::new(&rec.folder)) { Event::StorageGone } else {
+    let gone = |e: &io::Error| CutFinish::Refused(folder_closed(Path::new(&rec.folder)).unwrap_or_else(|| {
         match io_event(e, 0) { Event::Transient { .. } => Event::Eacces, ev => ev }
-    });
+    }));
     match dir.symlink_metadata() {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => return CutFinish::Settled,
         // On a card that is out nothing can be seen, which says nothing about the folder.
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !card_is_out(Path::new(&rec.folder)) => return CutFinish::Settled,
+        Err(e) if e.kind() == io::ErrorKind::NotFound && folder_closed(Path::new(&rec.folder)).is_none() => return CutFinish::Settled,
         Err(e) => return gone(&e),
     }
     let pinned = dir.join("part");
@@ -210,18 +210,19 @@ fn finish_files_with(
     if rec.mux_needed {
         // Kotlin wrote `<name>` (joined stream parts or extracted audio track). Remove any staging parts and sidecar.
         let len = std::fs::metadata(final_path(&folder, &rec.name)).map_err(|e| e.to_string())?.len();
-        remove_stream_parts(&folder, &rec.name);
-        let part = part_path(&folder, &rec.name);
-        if let publication::Whose::Own(own) = publication::whose(rec, &part) {
-            own.delete();
-        } else if rec.stream.is_some()
-            || (publication::older_part(rec) && part.metadata().is_ok_and(|m| Some(m.len()) == rec.size))
-        {
-            // Stream parts and rows from older versions have no number. An older row's part goes only while its record still
-            // fits and it is whole: another app can have put a file there since Kotlin read it.
-            let _ = std::fs::remove_file(&part);
+        if rec.stream.is_some() {
+            if !remove_stream_parts(rec) {
+                rec.notice = Some("Saved the file. Some temporary files were left in the download folder.".into());
+            }
+        } else {
+            let part = part_path(&folder, &rec.name);
+            if let publication::Whose::Own(own) = publication::whose(rec, &part) {
+                own.delete();
+            } else if publication::older_part(rec) && part.metadata().is_ok_and(|m| Some(m.len()) == rec.size) {
+                let _ = std::fs::remove_file(&part);
+            }
+            let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
         }
-        let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
         // The file Kotlin wrote has no number of its own on record.
         rec.part_identity = None;
         rec.mux_needed = false;
@@ -526,18 +527,56 @@ pub(super) fn ts_name(name: &str) -> String {
     }
 }
 
-/// The video and audio parts and the temporary join output of a stream download.
-fn unlink_if_present(path: impl AsRef<Path>) -> bool {
-    match std::fs::remove_file(path) {
-        Ok(()) => true,
-        Err(error) => error.kind() == io::ErrorKind::NotFound,
-    }
+pub(super) fn checkpoint_key(sc: &Sidecar) -> Option<[u8; 32]> {
+    let bytes = serde_json::to_vec(sc).ok()?;
+    ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref().try_into().ok()
 }
 
-fn remove_stream_parts(folder: &Path, name: &str) -> bool {
+/// A public checkpoint can belong to another download that used the name while
+/// this folder was unavailable. A video origin includes the site, id and quality.
+pub(super) fn stream_checkpoint(rec: &DlRecord) -> Option<Sidecar> {
+    let path = sidecar_path(Path::new(&rec.folder), &rec.name);
+    if !path.symlink_metadata().ok()?.is_file() { return None; }
+    let sc = Sidecar::load(&path)?;
+    let side = sc.stream.as_ref()?;
+    if sc.name != rec.name || sc.origin != sidecar_origin(rec)
+        || match rec.relinked_checkpoint {
+            Some(key) => checkpoint_key(&sc) != Some(key),
+            None => sc.origin.is_none() && sc.url != safe_url(&rec.url) && sc.url != safe_url(&sidecar_url(rec)),
+        }
+        || !(1..=2).contains(&side.tracks.len())
+        || side.tracks.iter().any(|t| t.done > t.total)
+        || side.tracks.iter().try_fold(0u64, |n, t| n.checked_add(t.bytes)).is_none()
+    {
+        return None;
+    }
+    Some(sc)
+}
+
+/// Never construct an unlink path from public checkpoint data. Kotlin owns
+/// its mux temporary file, which is never part of the Rust track receipt.
+fn remove_stream_parts(rec: &DlRecord) -> bool {
+    let folder = Path::new(&rec.folder);
+    let path = sidecar_path(folder, &rec.name);
+    let checkpoint = publication::read_regular(&path).and_then(|file| publication::identity(&file)).ok();
+    let sc = stream_checkpoint(rec);
+    let recorded = sc.as_ref().map(|side| {
+        if side.stream_files.is_empty() && rec.relinked_checkpoint.is_some_and(|key| Some(key) == checkpoint_key(side)) {
+            &rec.verified_stream_parts
+        } else {
+            &side.stream_files
+        }
+    });
     let mut confirmed = true;
-    for suffix in [".video.part", ".audio.part", ".mux.tmp"] {
-        confirmed &= unlink_if_present(folder.join(format!("{name}{suffix}")));
+    for suffix in [".part", ".video.part", ".audio.part", ".mux.tmp"] {
+        let name = format!("{}{suffix}", rec.name);
+        let file = folder.join(&name);
+        if file.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) { continue; }
+        let id = recorded.and_then(|parts| parts.iter().find(|(n, _)| *n == name)).map(|(_, id)| *id);
+        confirmed &= suffix != ".mux.tmp" && id.is_some() && publication::retire_path(&file, id);
+    }
+    if confirmed && recorded.is_some_and(|parts| !parts.is_empty()) && checkpoint.is_some() {
+        confirmed &= publication::retire_path(&path, checkpoint);
     }
     confirmed
 }
@@ -550,9 +589,7 @@ pub(super) fn delete_partial(rec: &DlRecord) {
     let folder = PathBuf::from(&rec.folder);
     let part = part_path(&folder, &rec.name);
     if rec.stream.is_some() {
-        let _ = std::fs::remove_file(part);
-        remove_stream_parts(&folder, &rec.name);
-        let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
+        remove_stream_parts(rec);
     } else if let publication::Whose::Own(own) = publication::whose(rec, &part) {
         own.delete();
     }
@@ -625,8 +662,7 @@ pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) -> 
     if delete {
         let path = if was_finished { final_path(&folder, &rec.name) } else { part.clone() };
         if !was_finished && rec.stream.is_some() {
-            confirmed &= unlink_if_present(path);
-            confirmed &= remove_stream_parts(&folder, &rec.name);
+            confirmed &= remove_stream_parts(rec);
         } else {
             confirmed &= match publication::whose(rec, &path) {
                 publication::Whose::Own(own) => own.delete(),
@@ -638,7 +674,7 @@ pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) -> 
     let kept_part = !was_finished
         && (part.is_file() || [".video.part", ".audio.part"].iter().any(|s| folder.join(format!("{}{s}", rec.name)).is_file()));
     // Beside a part that isn't this download's the record stays too.
-    if !kept_part || (delete && rec.stream.is_some()) { let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name)); }
+    if !kept_part && rec.stream.is_none() { let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name)); }
     // Last, when what was deleted has made room. Once the row is gone nothing leads to its notes.
     settle_name(rec);
     confirmed

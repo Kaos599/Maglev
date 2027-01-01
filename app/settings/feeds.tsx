@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
-import { Stack, useIsFocused, useRouter } from 'expo-router';
+import { AppState, StyleSheet, View } from 'react-native';
+import { Stack, useIsFocused } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
 import type { FeedAutomationStatus, FeedRule } from 'maglev-engine';
-import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, spacing, type } from '../../constants/theme';
+import { spacing } from '../../constants/theme';
 import { empty } from '../../constants/copy';
-import { Button, EmptyBlock, ListRow, SectionHeader, Toggle } from '../../components/ui';
+import { Banner, Button, EmptyBlock, ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { RuleEditorSheet } from '../../components/feeds/RuleEditorSheet';
 import { sameFields } from '../../components/transfers/snapshots';
@@ -24,10 +23,7 @@ function ruleSubtitle(r: FeedRule, feeds: Feed[]): string {
 }
 
 export default function AutoDownloadSettings() {
-  const router = useRouter();
   const focused = useIsFocused();
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
   const [auto] = useFeedAutomation();
   const { open: openFeeds, dialog: openFeedsDialog } = useOpenFeeds();
   // The saved feed list is read after the transition, not during the first render.
@@ -185,11 +181,7 @@ export default function AutoDownloadSettings() {
           <ListRow title="Added so far" value={String(status?.addedTotal ?? 0)} />
           <ListRow title="Waiting to be added" value={String(status?.pending ?? 0)} />
         </Card>
-        {status?.lastError ? (
-          <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
-            {status.lastError}
-          </Text>
-        ) : null}
+        {status?.lastError ? <Banner tone="danger" title={status.lastError} /> : null}
         <Button label="Check now" icon="recheck" variant="secondary" loading={checking} onPress={checkNow} />
       </View>
 
@@ -210,8 +202,6 @@ export default function AutoDownloadSettings() {
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
-  StyleSheet.create({
-    section: { gap: spacing.sm },
-    error: { ...type.body, fontSize: type.size.md, color: c.danger },
-  });
+const styles = StyleSheet.create({
+  section: { gap: spacing.sm },
+});

@@ -1,7 +1,6 @@
 export * from './MaglevEngine.types.ts';
 export * from './MaglevSettings.types.ts';
 export * from './MaglevSettingsStore.ts';
-export * from './MaglevIpFilter.ts';
 export * from './MaglevNativeBridge.ts';
 export * from './toNativeConfig.ts';
 export * from './snapshotMapping.ts';

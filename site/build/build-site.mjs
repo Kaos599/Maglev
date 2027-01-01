@@ -53,8 +53,13 @@ const APK_FILES = [
   { kind: 'x86_64', label: 'Chromebooks and emulators' },
   { kind: 'universal', label: 'Any device, if you are not sure' },
 ];
+// Keep the visible command intact in languages where adding the product name changes the verb.
+const downloadName = (strings, key, fallback) => {
+  const label = t(strings, key);
+  return esc(fallback.includes(label) ? fallback : `${label}, Maglev ${VERSION} APK`);
+};
 /** The smart Download button. download.js points it at the right file of the newest release and adds the version and size. */
-const dlButton = (strings = EN, mode = 'main') => `<a class="btn primary" href="${BAKED_APK}" data-dl="${mode}" title="${esc(t(strings, 'home.download.title', { VERSION }))}" aria-label="${esc(t(strings, 'home.download.aria', { VERSION }))}" rel="noopener">${icon('download')}<span data-dl-label>${esc(t(strings, 'home.download.latest'))}</span></a>`;
+const dlButton = (strings = EN, mode = 'main') => `<a class="btn primary" href="${BAKED_APK}" data-dl="${mode}" title="${esc(t(strings, 'home.download.title', { VERSION }))}" aria-label="${downloadName(strings, 'home.download.latest', t(strings, 'home.download.aria', { VERSION }))}" rel="noopener">${icon('download')}<span data-dl-label>${esc(t(strings, 'home.download.latest'))}</span></a>`;
 const UPDATED = process.env.SITE_DATE || new Date().toISOString().slice(0, 10);
 const human = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 const UPDATED_HUMAN = human(UPDATED);
@@ -425,7 +430,7 @@ const header = (base, home, { landing = false, compare = true, compareHref = COM
     </nav>
 ${(landing ? [languages, menu] : [menu, languages]).join('\n')}
     <a class="gh" href="${REPO}" rel="noopener" aria-label="GitHub">${icon('github')}<span>${esc(t(strings, 'chrome.github'))}</span></a>
-    <a class="btn primary dl" href="${BAKED_APK}" data-dl="link" rel="noopener" aria-label="${esc(t(strings, 'home.download.title', { VERSION }))}">${icon('download')}<span>${esc(t(strings, 'chrome.download'))}</span></a>
+    <a class="btn primary dl" href="${BAKED_APK}" data-dl="link" rel="noopener" aria-label="${downloadName(strings, 'chrome.download', t(strings, 'home.download.title', { VERSION }))}">${icon('download')}<span>${esc(t(strings, 'chrome.download'))}</span></a>
   </div>
 </header>`;
 };
@@ -437,7 +442,7 @@ const footer = (home, { landing = false, meta = null, compare = true, compareHre
   <div class="wrap foot-in">
     <p class="made">${esc(t(strings, 'chrome.footer.madeBy'))} <a href="${MAKER.url}" rel="author">${MAKER.name}</a></p>
     <ul class="foot-links">
-      <li><a href="${BAKED_APK}" data-dl="link" rel="noopener" aria-label="${esc(t(strings, 'home.download.title', { VERSION }))} APK">${esc(t(strings, 'chrome.footer.download'))}</a></li>
+      <li><a href="${BAKED_APK}" data-dl="link" rel="noopener" aria-label="${downloadName(strings, 'chrome.footer.download', t(strings, 'home.download.title', { VERSION }) + ' APK')}">${esc(t(strings, 'chrome.footer.download'))}</a></li>
       <li><a href="${BASE_PATH}/docs">${esc(t(strings, 'chrome.footer.docs'))}</a></li>
       <li><a href="${REPO}" rel="noopener">${esc(t(strings, 'chrome.footer.source'))}</a></li>${compare ? `\n      <li><a href="${compareHref}">${esc(t(strings, 'chrome.footer.compare'))}</a></li>` : ''}
       <li><a href="${home}#faq">${esc(t(strings, 'chrome.footer.faq'))}</a></li>
@@ -1162,7 +1167,7 @@ function guidePage(g) {
   const strings = speed ? {
     ...EN,
     'home.download.title': 'Download Maglev',
-    'home.download.aria': 'Download Maglev',
+    'home.download.aria': 'Download latest Maglev',
     'chrome.footer.fine': EN['chrome.footer.fine'].replace('Maglev v{{VERSION}}, page', 'Page'),
   } : EN;
   const download = dlButton(strings, speed ? 'link' : 'main');

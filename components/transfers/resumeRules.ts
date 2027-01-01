@@ -6,7 +6,7 @@
  * needs a choice there (Needs your choice), not Resume. Resume is not offered for it, "Resume all" and bulk Resume
  * skip it, and a Resume that reaches the engine anyway explains itself.
  */
-import { notices } from '../../constants/copy.ts';
+import { allFilesAccessCopy, notices } from '../../constants/copy.ts';
 import { isHeldByFiles, needsChoice } from './model.ts';
 
 /** The toast action that goes to the torrent's page, where the Recheck banner or the folder choice is. */
@@ -31,6 +31,7 @@ export function resumeFailureNotice(
   // the tag yet when the toast appears.
   if (res.code === 'FILES_MISSING' && res.debugMessage) return { message: res.debugMessage, openTorrent: true };
   if (res.code === 'UNSUPPORTED' && torrent && isHeldByFiles(torrent) && res.debugMessage) return { message: res.debugMessage, openTorrent: true };
+  if (res.code === 'ALL_FILES_ACCESS_OFF') return { message: `${allFilesAccessCopy.held}.`, openTorrent: true };
   return { message: notices.engine.resumeFailed(label), openTorrent: false };
 }
 

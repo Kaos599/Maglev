@@ -525,6 +525,10 @@ fn card_mount(folder: &std::path::Path) -> Option<(&str, usize)> {
 
 /// Is `folder` on a removable card that isn't there now? Android takes the card's own folder away with it.
 pub fn card_is_out(folder: &std::path::Path) -> bool {
+    #[cfg(test)]
+    if let Some(root) = crate::folder_access::tests::card_root(folder) {
+        return !root.is_dir();
+    }
     card_mount(folder).is_some_and(|(_, depth)| !folder.components().take(depth).collect::<std::path::PathBuf>().is_dir())
 }
 

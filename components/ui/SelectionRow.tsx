@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleProp, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, touch, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { PixelIcon } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
 
@@ -160,7 +161,7 @@ export function SelectionRow({
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     outer: {
       flexDirection: 'row',
@@ -258,4 +259,4 @@ const makeStyles = (c: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-  });
+  }));

@@ -196,7 +196,7 @@ check('Rust parses Origin and Cookies and keeps them in memory per download', ()
 });
 
 check('every ReqCtx is built with origin and host_cookies (probe, stored download, refresh)', () => {
-  const built = (code) => [...code.matchAll(/ReqCtx \{\n([\s\S]*?)\n\s*\}/g)].map((m) => m[1]);
+  const built = (code) => [...code.matchAll(/(?<!-> )ReqCtx \{\n([\s\S]*?)\n\s*\}/g)].map((m) => m[1]);
   // The app's own three pass on what the page or the download gave. The fourth is a Rust test that fetches a key from a
   // server of its own with no headers.
   const app = built(run.split(/#\[cfg\(test\)\]\s*mod tests \{/)[0]);

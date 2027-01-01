@@ -138,6 +138,13 @@ pub struct DlRecord {
     /// recovered parts whenever a new playlist is resolved, even after restart.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verify_stream_prefix: bool,
+    /// Private proof of the old checkpoint accepted before a playlist URL changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) relinked_checkpoint: Option<[u8; 32]>,
+    /// Older sidecars have no part identities. Only a full prefix verification
+    /// can establish which files belong to that transfer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) verified_stream_parts: Vec<(String, (u64, u64))>,
     /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction or an
     /// MP4 rewrap) are in.
     pub mux_needed: bool,
@@ -330,6 +337,8 @@ impl Default for DlRecord {
             stats: None,
             stream: None,
             verify_stream_prefix: false,
+            relinked_checkpoint: None,
+            verified_stream_parts: Vec::new(),
             mux_needed: false,
             mux_language: None,
             remux_to_mp4: false,
