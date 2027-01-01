@@ -111,6 +111,8 @@ const TAIL_MIN_AGE: Duration = Duration::from_secs(3);
 /// A taken tail that is refused (401, 403, 404, 410) with nothing else left to do is asked for again this often, with a
 /// longer wait each time, before the download waits for a new link.
 const TAIL_REFUSALS: u32 = 3;
+/// How often a part that got the whole file or an odd status is asked for again before the split is in question.
+const UNRANGED_RETRIES: u32 = 2;
 /// A part keeps at least what it fetches in this many seconds: the taker's connection opens and asks meanwhile.
 const TAIL_KEEP_SECS: f64 = 2.0;
 const TAIL_KEEP_BYTES: u64 = 64 * 1024;
@@ -446,7 +448,7 @@ impl Room {
 pub(super) enum PartReply {
     /// 206 for exactly the range asked: write the body.
     Body,
-    /// Retry this segment (408, 500, 502, 504).
+    /// Retry this segment (408, 425, 509, 520 to 527 and other passing server errors).
     Retry { retry_after: Option<Duration> },
     /// The server will not take this connection now (429, 503): the segment waits for a free slot.
     Refused { retry_after: Option<Duration> },
@@ -490,7 +492,8 @@ pub(super) fn judge_part(status: u16, h: &Headers, start: u64, end: u64, total: 
             }
             PartReply::Body
         }
-        408 | 500 | 502 | 504 => PartReply::Retry { retry_after: parse_retry_after(h.retry_after.as_deref()) },
+        // 425 is a request that came too early, 509 a host short of bandwidth, and 520 to 527 a CDN that lost its origin.
+        408 | 425 | 500 | 502 | 504 | 509 | 520..=527 => PartReply::Retry { retry_after: parse_retry_after(h.retry_after.as_deref()) },
         429 | 503 => PartReply::Refused { retry_after: parse_retry_after(h.retry_after.as_deref()) },
         _ => PartReply::Fallback,
     }
@@ -728,6 +731,9 @@ enum SegEnd {
     /// An answer one connection has to judge. `refused`: it was this status (401, 403, 404 or 410), as from a link that
     /// ran out.
     Fallback { refused: Option<u16> },
+    /// A part was answered several times with the whole file, or with a status that says nothing about the link.
+    /// One byte asked for alone tells whether the server gives ranges at all.
+    Unranged,
     /// An error the machine must hear about (storage, the local-network refusal).
     Fatal(Event),
     /// Out of retries.
@@ -759,6 +765,7 @@ impl SegEnd {
         matches!(
             self,
             SegEnd::Fallback { .. }
+                | SegEnd::Unranged
                 | SegEnd::Expired
                 | SegEnd::Page
                 | SegEnd::Check(_)
@@ -1371,6 +1378,9 @@ impl Downloads {
                             }
                             Some(SegEnd::Fallback { refused: Some(_) }) if !shared.share => break Outcome::Refused,
                             Some(SegEnd::Fallback { .. }) => break Outcome::Fallback,
+                            // Asked alone once already, or a share link's address: there is nothing more to find out.
+                            Some(SegEnd::Unranged) if one_by_one || shared.share => break Outcome::Fallback,
+                            Some(SegEnd::Unranged) => break Outcome::Refused,
                             Some(SegEnd::Expired) => break Outcome::Expired,
                             // The original connection may finish while a broken taker waits
                             // to reconnect. Give its unexpected page the same single check
@@ -2028,6 +2038,7 @@ impl Downloads {
         let _live = ActiveTick::new(shared);
         let _mobile = mobile.then(|| MobileTick::new(shared));
         let mut attempts = 0u32;
+        let mut unranged = 0u32;
         loop {
             let (part_end, mut pos) = match &take {
                 Some(t) => (t.end, t.mid),
@@ -2115,6 +2126,19 @@ impl Downloads {
                 PartReply::Page if mobile => return SegEnd::MobileRefused,
                 PartReply::Page => return SegEnd::Page,
                 PartReply::Fallback if mobile => return SegEnd::MobileRefused,
+                // One node of many may ignore `Range` or fail in its own way. Nothing of that answer is written, so the
+                // part is asked for again before the split, and every byte behind its first gap, is given up.
+                PartReply::Fallback if status != 206 && !matches!(status, 401 | 403 | 404 | 410) => {
+                    drop(resp);
+                    unranged += 1;
+                    if unranged > UNRANGED_RETRIES {
+                        return SegEnd::Unranged;
+                    }
+                    if !self.part_retry(shared, &mut attempts, None).await {
+                        return SegEnd::Exhausted;
+                    }
+                    continue;
+                }
                 PartReply::Fallback => {
                     return SegEnd::Fallback { refused: matches!(status, 401 | 403 | 404 | 410).then_some(status) };
                 }
@@ -2193,6 +2217,7 @@ impl Downloads {
             // Reset retries only when the next request can start further into the file.
             if pos > request_start {
                 attempts = 0;
+                unranged = 0;
             }
             if let Err(e) = &stored {
                 let ev = io_event(e, attempts);
@@ -2840,7 +2865,7 @@ mod tests {
         let other = Headers { etag: Some("w".into()), ..file.clone() };
         assert_eq!(judge_part(200, &other, 0, 9, 10, "v"), PartReply::Fallback);
         assert_eq!(judge_part(200, &file, 0, 9, 10, "v"), PartReply::Fallback);
-        for s in [408u16, 500, 502, 504] {
+        for s in [408u16, 425, 500, 502, 504, 509, 520, 523, 527] {
             assert!(matches!(judge_part(s, &h, 0, 9, 10, "v"), PartReply::Retry { .. }), "{s}");
         }
     }
