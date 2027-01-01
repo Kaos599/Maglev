@@ -250,6 +250,19 @@ impl DerefMut for OpenedFileLocked {
     }
 }
 
+impl OpenedFileLocked {
+    /// Takes a file opened by its path. Without a descriptor the inode number could go to another file, so a version kept
+    /// from before has to match in every part, the change time too. From here on that time no longer counts.
+    fn hold(&mut self, file: File) {
+        #[cfg(unix)]
+        if self.version.as_ref().is_some_and(|version| FileVersion::read(&file).as_ref() != Some(version)) {
+            self.version = None;
+            self.retry_only = true;
+        }
+        self.fd = Some(file);
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct OpenedFile {
     file: RwLock<OpenedFileLocked>,
@@ -372,8 +385,9 @@ impl OpenedFile {
                 Err(error) => return Err(error.into()),
             }
         }
-        g.fd = Some(options.open(&g.path)
-            .with_context(|| format!("error opening {:?} in read/write mode", g.path))?);
+        let file = options.open(&g.path)
+            .with_context(|| format!("error opening {:?} in read/write mode", g.path))?;
+        g.hold(file);
         Ok(())
     }
 
@@ -382,7 +396,8 @@ impl OpenedFile {
         if self.file.read().fd.is_none() {
             let mut state = self.file.write();
             if state.fd.is_none() {
-                state.fd = Some(File::open(&state.path).map_err(super::MemberAccessDenied::classify)?);
+                let file = File::open(&state.path).map_err(super::MemberAccessDenied::classify)?;
+                state.hold(file);
             }
         }
         Ok(self.lock_read()?)
@@ -929,6 +944,36 @@ fn an_edit_or_a_replacement_still_stops_a_removal_after_an_attribute_change() ->
         assert!(member.check_selected(&path).is_err(), "{case}");
         assert!(member.remove_selected(&path).is_err(), "{case}");
         assert_eq!(std::fs::read(&path)?, b"safe", "{case}");
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_file_opened_again_still_has_to_match_its_change_time() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for read_only in [false, true] {
+        for changed in [false, true] {
+            let path = dir.path().join(format!("{read_only}-{changed}"));
+            let member = OpenedFile::new(path.clone(), None, Directories::new(dir.path().to_owned()));
+            member.pwrite_all(0, b"mine")?;
+            let date = std::fs::metadata(&path)?.modified()?;
+            member.detach_after_failure();
+            if changed {
+                // Same name, inode, size and date. Only the change time tells that these are other bytes.
+                std::fs::write(&path, b"safe")?;
+                File::options().write(true).open(&path)?.set_modified(date)?;
+                change_attributes_only(&path)?;
+            }
+            if read_only {
+                drop(member.lock_read_only()?);
+            } else {
+                drop(member.lock_or_open(false)?);
+            }
+            assert_eq!(member.check_selected(&path).is_ok(), !changed, "{path:?}");
+            assert_eq!(member.remove_selected(&path).is_ok(), !changed, "{path:?}");
+            assert_eq!(path.exists(), changed, "{path:?}");
+        }
     }
     Ok(())
 }

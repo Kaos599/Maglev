@@ -190,7 +190,8 @@ a live one has in-flight pieces and open writers, and closing a handle under the
       storage descriptors and last known file versions before changing the chunk tracker. Recheck each path immediately
       before unlinking it. While a descriptor is open, a version is the device, inode, size and modification time. The
       change time is left out, because Android's media scanner sets it on a finished file without writing to it. It counts
-      once the descriptor is closed, when the inode number can be used again. Truncate and keep a descriptor only after the filesystem reports that it has no linked names.
+      once the descriptor is closed, when the inode number can be used again, and when the file is opened again
+      (`OpenedFileLocked::hold`). Truncate and keep a descriptor only after the filesystem reports that it has no linked names.
       Stop at the first unlink error. Update selection and tracker only for files already removed, flush the bitfield
       if anything was removed, then report the error.
     - `src/torrent_state/mod.rs:690` `ManagedTorrent::remove_files_data(&HashSet<usize>) -> Result<u64>`: validates indices
