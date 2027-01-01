@@ -29,7 +29,7 @@ pub fn select<'a>(tracks: &'a [Caption], spec: &StreamSpec, audio_only: bool) ->
 pub fn resolve(c: &Caption, items: Vec<Segment>, duration_sec: f64) -> Resolved {
     let role = if c.format == "ttml" { TrackRole::Ttml } else { TrackRole::Vtt };
     Resolved {
-        tracks: vec![TrackPlan { role, items, fmp4: false, last_optional: false }],
+        tracks: vec![TrackPlan { role, items, fmp4: false, last_optional: false, gaps: vec![] }],
         duration_sec, est_bytes: None, height: None, audio_language: None, tagged_aac_audio_only: false,
     }
 }

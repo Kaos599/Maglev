@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use super::sidecar::TrackSide;
 use crate::error::{
     ErrorCode, MediaStage, STREAM_LIVE_MSG, STREAM_PROTECTED_MSG, STREAM_UNSUPPORTED_MSG,
 };
@@ -487,6 +488,8 @@ pub struct MediaPlan {
     pub fmp4: bool,
     /// The last segment may be there only because the stated duration was rounded up (see `TrackPlan`).
     pub last_optional: bool,
+    /// Where the segments stand in the list that it marks as missing (`#EXT-X-GAP`). They are not in `segments`.
+    pub gaps: Vec<usize>,
 }
 
 impl MediaPlan {
@@ -522,6 +525,24 @@ pub struct TrackPlan {
     /// The last item may not exist. It is asked for like any other, and only a server that keeps saying it isn't there
     /// ends the track before it.
     pub last_optional: bool,
+    /// Where segments were left out, counted in a list that still has them (see `MediaPlan`).
+    pub gaps: Vec<usize>,
+}
+
+impl TrackPlan {
+    /// Versions up to 1.8 counted the segments that are left out now. Moves a position they saved to the same place in
+    /// this plan, so the download goes on behind the bytes it has. Any other position stays.
+    pub fn leave_out_gaps(&self, saved: &mut TrackSide) {
+        if self.gaps.is_empty() || saved.total != self.items.len() + self.gaps.len() || saved.done > saved.total {
+            return;
+        }
+        // What was saved last was such a segment, so its length says nothing about the one before it.
+        if self.gaps.iter().any(|g| g + 1 == saved.done) {
+            saved.last_len = None;
+        }
+        saved.done -= self.gaps.iter().filter(|g| **g < saved.done).count();
+        saved.total = self.items.len();
+    }
 }
 
 /// A stream ready to download: what to fetch, in which files.
@@ -629,8 +650,8 @@ pub fn parts_resolved(video_url: &str, parts: &PartsSpec) -> Resolved {
         tagged_aac_audio_only: false,
         audio_language: None,
         tracks: vec![
-            TrackPlan { role: TrackRole::Video, items: part_items(video_url, parts.video.size), fmp4: true, last_optional: false },
-            TrackPlan { role: TrackRole::Audio, items: part_items(&parts.audio.url, parts.audio.size), fmp4: true, last_optional: false },
+            TrackPlan { role: TrackRole::Video, items: part_items(video_url, parts.video.size), fmp4: true, last_optional: false, gaps: vec![] },
+            TrackPlan { role: TrackRole::Audio, items: part_items(&parts.audio.url, parts.audio.size), fmp4: true, last_optional: false, gaps: vec![] },
         ],
         duration_sec: 0.0,
         est_bytes,
@@ -718,7 +739,9 @@ async fn fetch_media(ctx: &fetch::ReqCtx, url: &str) -> Result<MediaPlan, Resolv
 }
 
 fn track_of(role: TrackRole, plan: &MediaPlan) -> TrackPlan {
-    TrackPlan { role, items: plan.items(), fmp4: plan.fmp4, last_optional: plan.last_optional }
+    let init = usize::from(plan.init.is_some());
+    let gaps = plan.gaps.iter().map(|g| g + init).collect();
+    TrackPlan { role, items: plan.items(), fmp4: plan.fmp4, last_optional: plan.last_optional, gaps }
 }
 
 /// A master may still advertise an unavailable quality. Only try other advertised
@@ -896,6 +919,26 @@ pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_position_that_counted_gaps_moves_to_the_same_place() {
+        let items = (0..4).map(|i| Segment::plain(format!("https://a.test/{i}.ts"))).collect();
+        // Six were listed, and the second and the fifth are marked as missing.
+        let track = TrackPlan { role: TrackRole::Main, items, fmp4: false, last_optional: false, gaps: vec![1, 4] };
+        let moved = |done, total| {
+            let mut saved = TrackSide { done, bytes: 9, total, last_len: Some(3) };
+            track.leave_out_gaps(&mut saved);
+            (saved.done, saved.total, saved.bytes, saved.last_len)
+        };
+        assert_eq!(moved(0, 6), (0, 4, 9, Some(3)));
+        assert_eq!(moved(1, 6), (1, 4, 9, Some(3)));
+        assert_eq!(moved(2, 6), (1, 4, 9, None));
+        assert_eq!(moved(4, 6), (3, 4, 9, Some(3)));
+        assert_eq!(moved(6, 6), (4, 4, 9, Some(3)));
+        // Saved without them, or for another list.
+        assert_eq!(moved(3, 4), (3, 4, 9, Some(3)));
+        assert_eq!(moved(3, 5), (3, 5, 9, Some(3)));
+    }
 
     #[test]
     fn unsupported_join_audio_is_detected_without_rejecting_unknown_or_aac() {
@@ -1429,7 +1472,7 @@ mod tests {
     #[test]
     fn extension_follows_the_tracks() {
         let seg = Segment::plain("https://a.test/a".into());
-        let t = |role, fmp4| TrackPlan { role, items: vec![seg.clone()], fmp4, last_optional: false };
+        let t = |role, fmp4| TrackPlan { role, items: vec![seg.clone()], fmp4, last_optional: false, gaps: vec![] };
         let one_ts = Resolved { tagged_aac_audio_only: false, audio_language: None, tracks: vec![t(TrackRole::Main, false)], duration_sec: 1.0, est_bytes: None, height: None };
         assert_eq!(one_ts.extension(), "ts");
         assert!(!one_ts.mux_needed());
@@ -1463,7 +1506,7 @@ mod tests {
         let main = Resolved {
             tagged_aac_audio_only: false,
             audio_language: None,
-            tracks: vec![TrackPlan { role: TrackRole::Main, items: vec![Segment::plain("https://a.test/a.ts".into())], fmp4: false, last_optional: false }],
+            tracks: vec![TrackPlan { role: TrackRole::Main, items: vec![Segment::plain("https://a.test/a.ts".into())], fmp4: false, last_optional: false, gaps: vec![] }],
             duration_sec: 1.0,
             est_bytes: None,
             height: None,
@@ -1479,14 +1522,14 @@ mod tests {
         assert!(!fmp4.remuxable_ts(StreamKind::Hls));
         let mut separate = main;
         separate.tracks[0].role = TrackRole::Video;
-        separate.tracks.push(TrackPlan { role: TrackRole::Audio, items: vec![], fmp4: false, last_optional: false });
+        separate.tracks.push(TrackPlan { role: TrackRole::Audio, items: vec![], fmp4: false, last_optional: false, gaps: vec![] });
         assert!(!separate.remuxable_ts(StreamKind::Hls));
     }
 
     #[test]
     fn an_audio_save_keeps_only_the_sound_as_the_one_part_file() {
         let seg = Segment::plain("https://a.test/a".into());
-        let t = |role, fmp4| TrackPlan { role, items: vec![seg.clone(), seg.clone()], fmp4, last_optional: false };
+        let t = |role, fmp4| TrackPlan { role, items: vec![seg.clone(), seg.clone()], fmp4, last_optional: false, gaps: vec![] };
         let split = Resolved {
             tagged_aac_audio_only: false,
             audio_language: Some("fr".into()),
