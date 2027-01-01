@@ -9,23 +9,39 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.MediaFormatUtil
+import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.common.util.TimestampAdjuster
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorInput
+import androidx.media3.extractor.ExtractorOutput
 import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.PositionHolder
+import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.metadata.id3.Id3Decoder
+import androidx.media3.extractor.metadata.id3.PrivFrame
 import androidx.media3.extractor.mp4.FragmentedMp4Extractor
 import androidx.media3.extractor.mp4.Track
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory
+import androidx.media3.extractor.ts.AdtsExtractor
+import androidx.media3.extractor.ts.AdtsReader
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import androidx.media3.extractor.ts.TsExtractor
+import androidx.media3.extractor.ts.TsPayloadReader
 import androidx.media3.inspector.MediaExtractorCompat
 import androidx.media3.muxer.BufferInfo
 import androidx.media3.muxer.SeekableMuxerOutput
 import com.google.common.primitives.ImmutableLongArray
+import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
+import kotlin.math.abs
 
 /**
  * Joins the video part and the audio part of a saved HLS or DASH stream into one mp4, without re-encoding. The parts
@@ -574,8 +590,12 @@ object StreamMuxer {
     /**
      * MPEG-TS parts: count a key frame that isn't an IDR picture (a stream that opens on a recovery point), or Media3's
      * muxer drops the video until a flagged key frame and a stream that never has one loses all of it.
+     *
+     * With [keepClock] the samples of an MPEG-TS file, and of AAC files that carry the same clock in their tags, keep the times
+     * of the stream's own clock. Media3 by itself starts every file at zero, and two files that each start at zero no longer
+     * say how the picture and the sound lie to each other.
      */
-    private fun extractors(input: FileInputStream, watch: ReadWatch): ExtractorsFactory {
+    private fun extractors(input: FileInputStream, watch: ReadWatch, keepClock: Boolean): ExtractorsFactory {
         // Only inspect the header when a track actually has the two edits. Positional reads
         // leave the extractor's descriptor alone. Large or unfamiliar layouts stay untouched.
         val empty by lazy {
@@ -587,14 +607,27 @@ object StreamMuxer {
                 false
             }
         }
-        val defaults = DefaultExtractorsFactory().setTsExtractorFlags(
-            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
-        )
+        val defaults = DefaultExtractorsFactory().setTsExtractorFlags(TS_FLAGS)
         return ExtractorsFactory {
-            val all = defaults.createExtractors()
-            Array(all.size) { i -> watch.over(if (all[i] is FragmentedMp4Extractor) TimedFragments { empty } else all[i]) }
+            defaults.createExtractors().flatMap { e ->
+                when {
+                    e is FragmentedMp4Extractor -> listOf(TimedFragments { empty })
+                    keepClock && e is TsExtractor -> listOf(clockedTs())
+                    keepClock && e is AdtsExtractor -> listOf(StampedAac(), e)
+                    else -> listOf(e)
+                }
+            }.map { watch.over(it) }.toTypedArray()
         }
     }
+
+    private const val TS_FLAGS =
+        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+
+    /** What DefaultExtractorsFactory makes for MPEG-TS in Media3 1.11.1, but with the times as they stand in the file. */
+    internal fun clockedTs(): TsExtractor = TsExtractor(
+        TsExtractor.MODE_SINGLE_PMT, 0, DefaultSubtitleParserFactory(), TimestampAdjuster(TimestampAdjuster.MODE_NO_OFFSET),
+        DefaultTsPayloadReaderFactory(TS_FLAGS), TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES,
+    )
 
     /**
      * Require a single empty sample table. With initial samples, Media3 can include the
@@ -660,11 +693,17 @@ object StreamMuxer {
         }
     }
 
-    /** One downloaded part, open for reading. The descriptor must outlive the extractor, which reads through it. */
-    internal class Part(file: File) : AutoCloseable {
+    /**
+     * One downloaded part, open for reading. The descriptor must outlive the extractor, which reads through it. With
+     * [keepClock] an MPEG-TS or stamped AAC part keeps the times of the stream's own clock instead of starting at zero.
+     */
+    internal class Part(file: File, private val keepClock: Boolean = false) : AutoCloseable {
         private val input = FileInputStream(file)
         private val watch = ReadWatch()
-        val ex = MediaExtractorCompat(extractors(input, watch), FileDataSource.Factory())
+        val ex = MediaExtractorCompat(extractors(input, watch, keepClock), FileDataSource.Factory())
+
+        /** True when the times of [ex] are those of the stream's own clock. */
+        val onClock: Boolean get() = keepClock && (watch.chosen is TsExtractor || watch.chosen is StampedAac)
 
         init {
             try {
@@ -841,8 +880,22 @@ object StreamMuxer {
      * path, so the platform doesn't sync it on every write.
      */
     private fun writeJoin(video: File, audio: File, dest: File, durable: Boolean, rewrap: Boolean = false, audioLanguage: String? = null) {
-        Part(video).reading { vp ->
-            Part(audio).reading { ap ->
+        if (!writeJoin(video, audio, dest, durable, rewrap, audioLanguage, keepClock = true)) {
+            writeJoin(video, audio, dest, durable, rewrap, audioLanguage, keepClock = false)
+        }
+    }
+
+    /**
+     * Returns false, with nothing written, when [keepClock] can't be had: only one part has the stream's clock, or the two
+     * clocks have nothing to do with each other. Then both parts have to start at zero.
+     */
+    private fun writeJoin(
+        video: File, audio: File, dest: File, durable: Boolean, rewrap: Boolean, audioLanguage: String?, keepClock: Boolean,
+    ): Boolean =
+        Part(video, keepClock).reading { vp ->
+            Part(audio, keepClock).reading both@{ ap ->
+                val onClock = vp.onClock && ap.onClock
+                if (!onClock && (vp.onClock || ap.onClock)) return@both false
                 val vx = vp.ex
                 val ax = ap.ex
                 val vIdx = firstTrack(vx, "video/")
@@ -861,6 +914,10 @@ object StreamMuxer {
                 val avc = if (vFormat.sampleMimeType == MIME_H264) AvcSamples() else null
                 val aFormat = aMedia?.let { toFormat(it) }
                 if (isUnsupportedVp9(vFormat)) throw MuxException(CANT_JOIN)
+                val firstVideoUs = nextTime(vx)
+                val firstAudioUs = if (aFormat != null) nextTime(ax) else null
+                if (onClock && !StreamClock.related(firstVideoUs, firstAudioUs)) return@both false
+                val clock = if (onClock) StreamClock() else null
 
                 newMuxer(FileOutputStream(dest)).use { muxer ->
                     // Only when the stream says so ("rotation-degrees" is MediaFormat.KEY_ROTATION, API 23).
@@ -872,7 +929,7 @@ object StreamMuxer {
                     val aTrack = if (aFormat != null) muxer.addTrack(aFormat, audioLanguage) else vTrack
                     val audioTime = { if (aFormat != null) nextTime(ax) else null }
 
-                    val base = timeBase(nextTime(vx), audioTime())
+                    val base = timeBase(firstVideoUs, firstAudioUs)
                     var buf = ByteBuffer.allocate(sampleBufferSize(*listOfNotNull(vMedia, aMedia).toTypedArray()))
                     var videoSamples = 0L
                     var audioSamples = 0L
@@ -882,7 +939,9 @@ object StreamMuxer {
                     var maxAudioUs = Long.MIN_VALUE
                     var soundEndUs = Long.MIN_VALUE
                     while (true) {
-                        val source = nextSource(nextTime(vx), audioTime())
+                        val videoTime = nextTime(vx)
+                        val source = if (clock == null) nextSource(videoTime, audioTime())
+                            else clock.next(videoTime, audioTime())
                         if (source == Source.NONE) break
                         val ex = if (source == Source.VIDEO) vx else ax
                         val track = if (source == Source.VIDEO) vTrack else aTrack
@@ -900,8 +959,10 @@ object StreamMuxer {
                         }
                         val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                         val t = ex.sampleTime
-                        if (rewrap && timeJumps(if (source == Source.VIDEO) maxVideoUs else maxAudioUs, t)) throw MuxException(CANT_JOIN)
-                        val at = maxOf(0L, t - base)
+                        if ((clock != null || rewrap) && timeJumps(if (source == Source.VIDEO) maxVideoUs else maxAudioUs, t)) {
+                            throw MuxException(CANT_JOIN)
+                        }
+                        val at = maxOf(0L, clock?.place(source, t) ?: (t - base))
                         if (source == Source.AUDIO && playedAlready(soundEndUs, at)) {
                             ex.advance()
                             continue
@@ -924,16 +985,17 @@ object StreamMuxer {
                     if (aFormat != null) ap.checkReadToTheEnd(JOIN_FAILED)
                     // A track with no samples would still be written as an empty track and counted as a success.
                     if (videoSamples == 0L || (aFormat != null && audioSamples == 0L)) throw MuxException(JOIN_FAILED)
-                    val audioShort = aMedia != null && endsTooEarly(lastAudioUs, durationOf(aMedia))
-                    if (endsTooEarly(lastVideoUs, durationOf(vMedia)) || audioShort) {
-                        throw MuxException(JOIN_FAILED)
-                    }
+                    // The length in the file counts from its first sample, the times from wherever the stream's clock was.
+                    val videoFromUs = if (clock == null) 0L else if (rewrap) base else firstVideoUs ?: 0L
+                    val audioFromUs = if (clock == null) 0L else if (rewrap) base else firstAudioUs ?: 0L
+                    val audioShort = aMedia != null && endsTooEarly(lastAudioUs - audioFromUs, durationOf(aMedia))
+                    if (endsTooEarly(lastVideoUs - videoFromUs, durationOf(vMedia)) || audioShort) throw MuxException(JOIN_FAILED)
                     muxer.finish()
                 }
                 if (durable) syncFile(dest)
+                true
             }
         }
-    }
 
     /** Copies only the audio track from a combined video file into [dest] (an mp4 container, no re-encoding). */
     private fun writeExtractAudio(source: File, dest: File, durable: Boolean, audioLanguage: String?) {
@@ -982,5 +1044,151 @@ object StreamMuxer {
             if (f.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) capacity = maxOf(capacity, f.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
         }
         return capacity
+    }
+}
+
+/**
+ * Reads AAC files put one behind the other that each begin with a tag holding the stream's clock, which is how HLS sends sound
+ * without a container (RFC 8216, 3.4). Media3's own AAC extractor counts from zero and skips the tags, so that sound can't be
+ * laid against a picture.
+ */
+internal class StampedAac : Extractor {
+    private val reader = AdtsReader(false, MimeTypes.AUDIO_AAC)
+    private val clock = TimestampAdjuster(TimestampAdjuster.MODE_NO_OFFSET)
+    private val head = ByteArray(TAG_HEADER)
+    private val frame = ParsableByteArray()
+    private var inStep = true
+
+    /** Only a file that starts with such a tag. Every other AAC file is left to Media3. */
+    override fun sniff(input: ExtractorInput): Boolean {
+        var stamped = false
+        while (true) {
+            input.peekFully(head, 0, FRAME_HEADER)
+            if (!isTag()) return stamped && frameSize() > 0
+            input.peekFully(head, FRAME_HEADER, TAG_HEADER - FRAME_HEADER)
+            val size = tagSize()
+            if (size > MAX_TAG) return false
+            val tag = head.copyOf(size)
+            input.peekFully(tag, TAG_HEADER, size - TAG_HEADER)
+            if (stampOf(tag) != null) stamped = true
+        }
+    }
+
+    override fun init(output: ExtractorOutput) {
+        reader.createTracks(output, TsPayloadReader.TrackIdGenerator(0, 1))
+        output.endTracks()
+        output.seekMap(SeekMap.Unseekable(C.TIME_UNSET))
+    }
+
+    /** One tag or one frame at a time, so a tag always counts from the frame behind it. */
+    override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int = try {
+        readNext(input)
+    } catch (_: EOFException) {
+        // The file ends inside a frame or a tag. What is there of it can't be played.
+        Extractor.RESULT_END_OF_INPUT
+    }
+
+    private fun readNext(input: ExtractorInput): Int {
+        if (!input.peekFully(head, 0, FRAME_HEADER, true)) return Extractor.RESULT_END_OF_INPUT
+        if (isTag()) {
+            input.peekFully(head, FRAME_HEADER, TAG_HEADER - FRAME_HEADER)
+            val size = tagSize()
+            if (size > MAX_TAG) {
+                input.skipFully(size)
+                return Extractor.RESULT_CONTINUE
+            }
+            val tag = ByteArray(size)
+            input.readFully(tag, 0, size)
+            stampOf(tag)?.let { reader.packetStarted(clock.adjustTsTimestamp(it), TsPayloadReader.FLAG_DATA_ALIGNMENT_INDICATOR) }
+            return Extractor.RESULT_CONTINUE
+        }
+        val size = frameSize()
+        if (size == 0 || (!inStep && !goesOnBehind(input, size))) {
+            inStep = false
+            input.skipFully(1)
+            return Extractor.RESULT_CONTINUE
+        }
+        inStep = true
+        frame.reset(size)
+        input.readFully(frame.data, 0, size)
+        reader.consume(frame)
+        return Extractor.RESULT_CONTINUE
+    }
+
+    override fun seek(position: Long, timeUs: Long) = reader.seek()
+    override fun release() {}
+
+    private fun isTag() = head[0] == 'I'.code.toByte() && head[1] == 'D'.code.toByte() && head[2] == '3'.code.toByte()
+
+    /** With its header. ID3 keeps the top bit of each of the four size bytes clear. */
+    private fun tagSize(): Int = TAG_HEADER + (6..9).fold(0) { size, i -> (size shl 7) or (head[i].toInt() and 127) }
+
+    /** The length of the ADTS frame [head] starts, or 0 when it starts none. */
+    private fun frameSize(): Int {
+        if (head[0] != 0xFF.toByte() || head[1].toInt() and 0xF6 != 0xF0) return 0
+        val size = ((head[3].toInt() and 3) shl 11) or ((head[4].toInt() and 255) shl 3) or ((head[5].toInt() and 255) shr 5)
+        return if (size > FRAME_HEADER) size else 0
+    }
+
+    /** After bytes that belong to nothing, two bytes that look like a frame are one only when another or a tag follows. */
+    private fun goesOnBehind(input: ExtractorInput, size: Int): Boolean = try {
+        input.advancePeekPosition(size - FRAME_HEADER)
+        !input.peekFully(head, 0, FRAME_HEADER, true) || isTag() || frameSize() > 0
+    } catch (_: EOFException) {
+        false
+    }
+
+    companion object {
+        private const val TAG_HEADER = 10
+        private const val FRAME_HEADER = 7
+        private const val MAX_TAG = 1024 * 1024
+        private const val STAMP = "com.apple.streaming.transportStreamTimestamp"
+
+        /** The stream's clock in an ID3 tag, in ticks of 90 kHz, or null when the tag has none. */
+        internal fun stampOf(tag: ByteArray): Long? {
+            val frames = Id3Decoder().decode(tag, tag.size) ?: return null
+            for (i in 0 until frames.length()) {
+                val f = frames.get(i)
+                if (f is PrivFrame && f.owner == STAMP && f.privateData.size == 8) return ByteBuffer.wrap(f.privateData).long and 0x1FFFFFFFFL
+            }
+            return null
+        }
+    }
+}
+
+/** Lays the picture and the sound of a stream on the 33-bit clock they share. Times are in microseconds. */
+internal class StreamClock {
+    private var started = false
+    private var zero = 0L
+
+    /** Whole turns of the clock to add to the sound, when one track passed the turn and the other didn't. */
+    private var turn = 0L
+
+    /** The track to read from next, given the time of the next sample of each (null when it has none left). */
+    fun next(pictureUs: Long?, soundUs: Long?): StreamMuxer.Source {
+        if (!started) {
+            started = true
+            if (pictureUs != null && soundUs != null) turn = turnsBetween(soundUs, pictureUs)
+            zero = listOfNotNull(pictureUs, soundUs?.plus(turn)).minOrNull() ?: 0L
+        }
+        return StreamMuxer.nextSource(pictureUs, soundUs?.plus(turn))
+    }
+
+    /** Where in the file a sample goes that was read with [timeUs]. */
+    fun place(source: StreamMuxer.Source, timeUs: Long): Long = timeUs + (if (source == StreamMuxer.Source.AUDIO) turn else 0L) - zero
+
+    companion object {
+        /** One turn of the 33-bit clock of 90 kHz, about 26.5 hours. */
+        private const val TURN_US = (1L shl 33) * 100 / 9
+
+        /** Sound can start late, but two clocks further apart than this are two different clocks. */
+        private const val RELATED_US = 60_000_000L
+
+        /** What to add to [from] to bring it within half a turn of [to]: whole turns of the clock. */
+        private fun turnsBetween(from: Long, to: Long): Long = Math.floorDiv(to - from + TURN_US / 2, TURN_US) * TURN_US
+
+        /** True when the first picture and the first sound can be on one clock. */
+        fun related(pictureUs: Long?, soundUs: Long?): Boolean = pictureUs == null || soundUs == null ||
+            abs(soundUs + turnsBetween(soundUs, pictureUs) - pictureUs) <= RELATED_US
     }
 }

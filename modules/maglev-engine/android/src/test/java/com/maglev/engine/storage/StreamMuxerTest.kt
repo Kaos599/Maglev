@@ -1,10 +1,20 @@
 package com.maglev.engine.storage
 
 import androidx.media3.common.C
+import androidx.media3.common.DataReader
 import androidx.media3.common.Format
+import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.extractor.DefaultExtractorInput
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.PositionHolder
+import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.mp4.Track
 import com.google.common.primitives.ImmutableLongArray.of
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import kotlin.math.abs
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -329,5 +339,168 @@ class StreamMuxerTest {
         assertNull(StreamMuxer.vp9ProfileAndDepth(null))
         assertNull(StreamMuxer.vp9ProfileAndDepth(byteArrayOf(1, 1)))
         assertNull(StreamMuxer.vp9ProfileAndDepth(byteArrayOf(9, 9, 9, 9, 9)))
+    }
+}
+/**
+ * Picture and sound of a stream keep the clock they share. The streams are made here, sample by sample, and read by the
+ * extractors a join reads with.
+ */
+class StreamClockTest {
+    private val second = 1_000_000L
+    private val sound = 1024 * second / 48_000
+    private val turn = (1L shl 33) * 100 / 9
+
+    @Test fun onlyOneTrackPastTheTurnOfTheClock() {
+        val clock = StreamClock()
+        assertEquals(StreamMuxer.Source.VIDEO, clock.next(turn - second / 10, 0))
+        assertEquals(0L, clock.place(StreamMuxer.Source.VIDEO, turn - second / 10))
+        assertEquals(second / 10, clock.place(StreamMuxer.Source.AUDIO, 0))
+        assertTrue(StreamClock.related(turn - second, second))
+        assertFalse("two clocks that have nothing to do with each other", StreamClock.related(0, 500 * second))
+    }
+
+    // ---- MPEG-TS and tagged AAC, read by Media3 ----------------------------------------------------------------
+
+    private val sps = byteArrayOf(0, 0, 0, 1, 0x67, 0x64, 0x00, 0x1F, 0xAC.toByte(), 0xD9.toByte(), 0x40, 0x50, 0x05, 0xBB.toByte(), 0x01, 0x10, 0, 0, 3, 0, 0x10, 0, 0, 3, 3, 0xC0.toByte(), 0xF1.toByte(), 0x83.toByte(), 0x19, 0x60)
+    private val pps = byteArrayOf(0, 0, 0, 1, 0x68, 0xEB.toByte(), 0xE3.toByte(), 0xCB.toByte(), 0x22, 0xC0.toByte())
+    private val picture = byteArrayOf(0, 0, 0, 1, 9, 0x10) + sps + pps + byteArrayOf(0, 0, 0, 1, 0x65, 0x88.toByte(), 0x84.toByte(), 1, 2, 3, 4, 5)
+
+    /** One ADTS frame: AAC-LC, [rate] as its index (3 is 48 kHz, 4 is 44.1 kHz). */
+    private fun adts(rate: Int = 3, channels: Int = 2): ByteArray {
+        val size = 40
+        return byteArrayOf(
+            0xFF.toByte(), 0xF1.toByte(), (0x40 or (rate shl 2) or (channels shr 2)).toByte(), ((channels and 3) shl 6).toByte(),
+            (size shr 3).toByte(), ((size and 7) shl 5 or 0x1F).toByte(), 0xFC.toByte(),
+        ) + ByteArray(size - 7) { 1 }
+    }
+
+    private fun packet(pid: Int, start: Boolean, count: Int, data: ByteArray, pcr: Long? = null): ByteArray {
+        val room = 184 - data.size
+        val head = byteArrayOf(0x47, ((if (start) 0x40 else 0) or (pid shr 8)).toByte(), pid.toByte(), ((if (room > 0) 0x30 else 0x10) or (count and 15)).toByte())
+        if (room == 0) return head + data
+        val field = ByteArray(room) { 0xFF.toByte() }
+        field[0] = (room - 1).toByte()
+        if (room > 1) field[1] = if (pcr != null) 0x10 else 0
+        if (pcr != null) ByteBuffer.wrap(field, 2, 6).putInt((pcr shr 1).toInt()).putShort((((pcr and 1) shl 15) or 0x7E00).toShort())
+        return head + field + data
+    }
+
+    private fun table(pid: Int, body: ByteArray): ByteArray {
+        val size = body.size - 3 + 4
+        body[1] = (0xB0 or (size shr 8)).toByte()
+        body[2] = size.toByte()
+        val crc = androidx.media3.common.util.Util.crc32(body, 0, body.size, -1)
+        val section = byteArrayOf(0) + body + ByteBuffer.allocate(4).putInt(crc).array()
+        return packet(pid, true, 0, section + ByteArray(184 - section.size) { 0xFF.toByte() })
+    }
+
+    /** An MPEG-TS file with one track: [times] are the clock of each sample in ticks of 90 kHz. */
+    private fun ts(type: Int, times: List<Long>, sample: (Int) -> ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write(table(0, byteArrayOf(0, 0, 0, 0, 1, 0xC1.toByte(), 0, 0, 0, 1, 0xF0.toByte(), 0)))
+        out.write(table(0x1000, byteArrayOf(2, 0, 0, 0, 1, 0xC1.toByte(), 0, 0, 0xE1.toByte(), 0, 0xF0.toByte(), 0, type.toByte(), 0xE1.toByte(), 0, 0xF0.toByte(), 0)))
+        times.forEachIndexed { i, ticks ->
+            val t = ticks and 0x1FFFFFFFFL
+            val data = sample(i)
+            val stamp = byteArrayOf((0x21 or ((t shr 29).toInt() and 14)).toByte(), (t shr 22).toByte(), ((t shr 14).toInt() or 1).toByte(), (t shr 7).toByte(), ((t shl 1).toInt() or 1).toByte())
+            val length = if (type == 0x1B) 0 else 8 + data.size
+            val pes = byteArrayOf(0, 0, 1, if (type == 0x1B) 0xE0.toByte() else 0xC0.toByte(), (length shr 8).toByte(), length.toByte(), 0x80.toByte(), 0x80.toByte(), 5) + stamp + data
+            out.write(packet(0x100, true, i, pes, t))
+        }
+        return out.toByteArray()
+    }
+
+    private fun from(bytes: ByteArray, at: Int = 0): DefaultExtractorInput {
+        var p = at
+        val reader = DataReader { buffer, offset, length ->
+            val n = minOf(length, bytes.size - p)
+            if (n <= 0) C.RESULT_END_OF_INPUT else {
+                bytes.copyInto(buffer, offset, p, p + n)
+                p += n
+                n
+            }
+        }
+        return DefaultExtractorInput(reader, at.toLong(), bytes.size.toLong())
+    }
+
+    /** The times of the samples [extractor] finds in [bytes], in microseconds. */
+    private fun read(extractor: Extractor, bytes: ByteArray): List<Long> {
+        val times = ArrayList<Long>()
+        assertTrue("not recognised", extractor.sniff(from(bytes)))
+        extractor.init(object : ExtractorOutput {
+            override fun endTracks() {}
+            override fun seekMap(seekMap: SeekMap) {}
+            override fun track(id: Int, type: Int) = object : TrackOutput {
+                override fun format(format: Format) {}
+                override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean, part: Int) = input.read(ByteArray(length), 0, length)
+                override fun sampleData(data: ParsableByteArray, length: Int, part: Int) = data.skipBytes(length)
+                override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
+                    times.add(timeUs)
+                }
+            }
+        })
+        var input = from(bytes)
+        val seek = PositionHolder()
+        while (true) when (extractor.read(input, seek)) {
+            Extractor.RESULT_SEEK -> input = from(bytes, seek.position.toInt())
+            Extractor.RESULT_END_OF_INPUT -> return times
+            else -> {}
+        }
+    }
+
+    private fun us(ticks: Long) = ticks * 100 / 9
+
+    @Test fun pictureAndSoundInFilesOfTheirOwnKeepTheClockTheyShare() {
+        val pictures = List(30) { 900_000L + it * 3600 }
+        val sounds = List(40) { 945_000L + it * 1920 }
+        val p = read(StreamMuxer.clockedTs(), ts(0x1B, pictures) { picture }).distinct()
+        val s = read(StreamMuxer.clockedTs(), ts(0x0F, sounds) { adts() })
+        assertEquals(pictures.map(::us), p)
+        assertEquals(sounds.map(::us), s)
+        val clock = StreamClock().apply { next(p.first(), s.first()) }
+        assertEquals("half a second late, as it was sent", second / 2, clock.place(StreamMuxer.Source.AUDIO, s.first()))
+    }
+
+    @Test fun aTurnOfTheClockInsideAFileIsNoBreak() {
+        val last = (1L shl 33) - 1920 * 10
+        val s = read(StreamMuxer.clockedTs(), ts(0x0F, List(40) { last + it * 1920 }) { adts() })
+        assertEquals(40, s.size)
+        assertTrue(s.zipWithNext().all { (a, b) -> abs(b - a - sound) <= 1 })
+    }
+
+    private fun tag(ticks: Long, owner: String = "com.apple.streaming.transportStreamTimestamp"): ByteArray {
+        val data = owner.toByteArray() + 0 + ByteBuffer.allocate(8).putLong(ticks).array()
+        return "ID3".toByteArray() + byteArrayOf(4, 0, 0, 0, 0, 0, (data.size + 10).toByte()) +
+            "PRIV".toByteArray() + byteArrayOf(0, 0, 0, data.size.toByte(), 0, 0) + data
+    }
+
+    private fun frames(n: Int, rate: Int = 3) = ByteArray(0).let { none -> (0 until n).fold(none) { all, _ -> all + adts(rate) } }
+
+    @Test fun taggedSoundTakesItsTimeFromTheTags() {
+        val edge = (1L shl 33) - 1920 * 5
+        val s = read(StampedAac(), tag(edge) + frames(10) + tag((edge + 19200) and 0x1FFFFFFFFL) + frames(10) + tag(900_000) + frames(10))
+        val start = us(edge)
+        assertEquals(30, s.size)
+        for (i in 0 until 20) assertTrue("frame $i", abs(s[i] - start - i * sound) <= 20)
+        assertTrue("the clock starts over", abs(Math.floorMod(s[20], turn) - 10 * second) <= 2)
+    }
+
+    @Test fun taggedSoundWithRubbishBetweenLosesNothing() {
+        val rubbish = byteArrayOf(0, 0xFF.toByte(), 0xF1.toByte(), 'x'.code.toByte()) + "<html>ID".toByteArray()
+        val s = read(StampedAac(), tag(0) + frames(10) + rubbish + tag(19200) + frames(10))
+        assertEquals(20, s.size)
+        // The file was cut off inside its last frame, or inside a tag.
+        assertEquals(9, read(StampedAac(), (tag(0) + frames(10)).let { it.copyOf(it.size - 3) }).size)
+        assertEquals(10, read(StampedAac(), tag(0) + frames(10) + tag(19200).copyOf(30)).size)
+        assertTrue(s.zipWithNext().all { (a, b) -> abs(b - a - sound) <= 20 })
+    }
+
+    @Test fun soundWithoutTheClockIsLeftToMedia3() {
+        fun sniffs(bytes: ByteArray) = StampedAac().sniff(from(bytes))
+        assertTrue(sniffs(tag(5) + frames(5)))
+        assertFalse(sniffs(frames(5)))
+        assertFalse(sniffs(tag(5, owner = "com.example.other") + frames(5)))
+        assertNull(StampedAac.stampOf(tag(5, owner = "com.example.other")))
+        assertEquals("33 bits", 5L, StampedAac.stampOf(tag((1L shl 40) + 5)))
     }
 }
