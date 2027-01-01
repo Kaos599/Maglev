@@ -139,8 +139,9 @@ pub struct DlRecord {
     pub stats: Option<StatsTag>,
     /// Set for an HLS or DASH download: ids and counts, nothing secret.
     pub stream: Option<StreamRec>,
-    /// Old HLS order numbers do not bind the bytes to a rendition. Recheck
-    /// recovered parts whenever a new playlist is resolved, even after restart.
+    /// Old HLS order numbers do not bind the bytes to a rendition. Compare the
+    /// recovered parts with the playlist at every start, also after a restart,
+    /// until a checkpoint of this transfer names the parts and the link.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verify_stream_prefix: bool,
     /// Private proof of the old checkpoint accepted before a playlist URL changed.

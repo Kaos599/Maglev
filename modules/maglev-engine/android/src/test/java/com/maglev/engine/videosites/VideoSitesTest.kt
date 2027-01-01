@@ -253,6 +253,46 @@ class VideoSitesTest {
         assertNull(VideoSites.playerClientOption("https://vimeo.com/123", signedIn = false, engine = true))
     }
 
+    @Test fun onlyAnUnclearFailureAsksEveryYoutubeClient() {
+        assertTrue(VideoSites.retriesWithAllClients(VideoSites.FAILED, "ERROR: [youtube] abc: Requested format is not available"))
+        assertTrue(VideoSites.retriesWithAllClients(VideoSites.NO_VIDEO, null))
+        for (code in listOf(
+            VideoSites.NEEDS_LOGIN, VideoSites.MAY_NEED_LOGIN, VideoSites.RATE_LIMITED, VideoSites.VIDEO_UNAVAILABLE,
+            VideoSites.CANCELLED, VideoSites.PROTECTED, VideoSites.UPCOMING, VideoSites.NETWORK, VideoSites.NOT_SUPPORTED,
+        )) {
+            assertFalse(code, VideoSites.retriesWithAllClients(code, null))
+        }
+        for (message in listOf(
+            "ERROR: Unable to download API page: HTTP Error 429: Too Many Requests",
+            "ERROR: [youtube] abc: This content isn't available, the session has been rate-limited",
+        )) {
+            assertFalse(message, VideoSites.retriesWithAllClients(VideoSites.FAILED, message))
+        }
+        // A run can give a low answer and say only in a warning that the site limits it.
+        assertTrue(VideoSites.saysLimited("WARNING: [youtube] abc: Unable to download API page: HTTP Error 429: Too Many Requests"))
+        assertFalse(VideoSites.saysLimited("WARNING: [youtube] abc: Some formats may be missing"))
+        assertFalse(VideoSites.saysLimited(null))
+    }
+
+    @Test fun aSecondYoutubeRunEndsBeforeTheReadsTimeLimit() {
+        for (limit in listOf(VideoJobs.READ_LIMIT_MS, PlaylistQueue.ENTRY_LIMIT_MS)) {
+            val time = VideoSites.secondRunTime(limit)
+            assertTrue("$limit", time != null && time > 0 && time < limit)
+        }
+        assertEquals(15_000L, VideoSites.secondRunTime(20_000))
+        for (left in listOf(19_999L, 5_000L, 0L, -1L)) assertNull("$left", VideoSites.secondRunTime(left))
+    }
+
+    @Test fun aYoutubeAnswerWithNothingAbove360pIsThin() {
+        fun answer(vararg formats: String) = org.json.JSONObject("""{"formats":[${formats.joinToString(",")}]}""")
+        val sound = """{"vcodec":"none","acodec":"opus"}"""
+        val muxed = """{"vcodec":"avc1","width":640,"height":360}"""
+        assertTrue(VideoSites.nothingAbove360p(org.json.JSONObject("{}")))
+        assertTrue(VideoSites.nothingAbove360p(answer(sound, muxed)))
+        assertTrue(VideoSites.nothingAbove360p(answer(sound, """{"vcodec":"avc1","width":360,"height":640}""")))
+        assertFalse(VideoSites.nothingAbove360p(answer(muxed, """{"vcodec":"vp9","width":854,"height":480}""")))
+    }
+
     @Test fun aBrowserCookiesFileIndexesItsDottedDomains() {
         val tab = "\t"
         val text = "# Netscape HTTP Cookie File\n" +
@@ -714,7 +754,16 @@ class VideoSitesTest {
         val last = pages.getValue(202)
         assertEquals("101", last.getJSONArray("entries").getJSONObject(0).getString("id"))
         assertEquals(302, last.getInt("next"))
-        assertFalse(last.getBoolean("truncated"))
+        // All 201 rows asked for came back, so there may be a row 302 even with one video left out.
+        assertTrue(last.getBoolean("truncated"))
+    }
+
+    @Test fun publicWindowEndsWhenTheReadCameBackShort() {
+        val rows = JSONArray()
+        for (i in 0..199) rows.put(JSONObject().put("url", "https://example.com/watch/$i").put("id", i.toString()))
+        val pages = VideoSites.playlistPages(JSONObject().put("entries", rows), 101, 2)
+        assertEquals(listOf(101, 201), pages.keys.toList())
+        assertFalse(pages.getValue(201).getBoolean("truncated"))
     }
 
     @Test fun anEntrysOwnPageStandsInForAMissingLink() {

@@ -659,6 +659,8 @@ object VideoSites {
         @Volatile var finished = false
         @Volatile var killing = false
         var publishCaptions: (() -> Unit)? = null
+        /** The earliest time limit any holder has put on this read (elapsed time). Only ever moved earlier, under [readsLock]. */
+        @Volatile var endsAt = android.os.SystemClock.elapsedRealtime() + VideoJobs.READ_LIMIT_MS
         /** An `auto` read that must not go on with your account any more ([leaveAccountOut]). */
         @Volatile var accountOut = false
         /** Only the reader thread uses this while verifying the one anonymous fallback. */
@@ -745,6 +747,8 @@ object VideoSites {
     }
     private val cardAccountRequests = HashMap<String, CardAccountRequest>()
     private val cancelledEarly = HashSet<String>()
+    /** When [limitRead] ends each holder's read (elapsed time), for a read that starts after it. Guarded by [readsLock]. */
+    private val limitEnds = HashMap<String, Long>()
 
     /**
      * The join key of a read: `url`, the mode and the source decided at start, so a read that is still running is joined
@@ -980,6 +984,10 @@ object VideoSites {
                 if (hit == null) {
                     read.holders += holder
                     readsByHolder[holder] = read
+                    limitEnds[holder]?.let { read.endsAt = minOf(read.endsAt, it) }
+                    if (queueId != null) {
+                        read.endsAt = minOf(read.endsAt, android.os.SystemClock.elapsedRealtime() + PlaylistQueue.ENTRY_LIMIT_MS)
+                    }
                 }
             }
         } catch (e: VideoSitesException) {
@@ -1285,7 +1293,9 @@ object VideoSites {
         } catch (e: VideoSitesException) {
             if (e.code != NEEDS_LOGIN && e.code != MAY_NEED_LOGIN) throw e
             val site = e.site ?: linkSite ?: throw e
-            if ((playlistStart != null || queueEntry) && site != linkSite) throw e
+            // A list's page is only ever read with its own site's account. One of its videos may live elsewhere: that
+            // site's own listing or this queue's grant for it, checked below, still decides.
+            if (playlistStart != null && site != linkSite) throw e
             // Whatever the mode, Try again with my account then asks for the site this error named.
             if (!read.memoryOnly && !read.accountOut) remember(read.url, site)
             if (read.mode != SIGN_IN_AUTO || read.accountOut) throw e
@@ -1429,6 +1439,8 @@ object VideoSites {
     private fun <T> runRequest(
         context: Context, read: Read, acct: Account?, build: (YoutubeDLRequest) -> Unit, finish: (YoutubeDLResponse, Account?) -> T,
         onRunning: (() -> Unit)? = null,
+        allClients: Boolean = false,
+        thin: (T) -> Boolean = { false },
         flatPlaylist: Boolean = false,
     ): T {
         // A kill that landed before the process started: don't start it. The kill loop covers the gap after this check.
@@ -1442,6 +1454,27 @@ object VideoSites {
         request.addOption("--socket-timeout", 20)
         val youtube = SignInSites.siteOf(read.url) == SignInSites.YOUTUBE
         var logRun = false
+        var leftOut = false
+        // The one further run a read that left a client out may make, or null when the read's time limit leaves no room for
+        // it. The limit lets go of the read exactly as a Stop does, which would lose what the first run found, so this run
+        // ends itself before that. It passes no [onRunning]: the caller has had it.
+        fun again(): T? {
+            val time = secondRunTime(read.endsAt - android.os.SystemClock.elapsedRealtime()) ?: return null
+            val outOfTime = java.util.concurrent.atomic.AtomicBoolean()
+            // Repeated, like a Stop: a call made before the process started finds nothing to end.
+            val end = limitTimer.scheduleWithFixedDelay({
+                outOfTime.set(true)
+                try { YoutubeDL.destroyProcessById(read.processId) } catch (t: Throwable) { }
+            }, time, KILL_RETRY_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+            return try {
+                runRequest(context, read, acct, build, finish, allClients = true)
+            } catch (e: VideoSitesException) {
+                if (read.killing || !outOfTime.get()) throw e
+                null
+            } finally {
+                end.cancel(false)
+            }
+        }
         val resp = try {
             // The read lock keeps a swap of the yt-dlp file away while this runs, so the version checked for the JavaScript
             // engine is the copy that runs. The library passes the engine itself (`--js-runtimes`, see JsEngine).
@@ -1453,7 +1486,12 @@ object VideoSites {
                 val engine = youtube && !flatPlaylist && JsEngine.used(context, installedVersion(context))
                 if (youtube) ReadTiming.mark(id, host, "engine", engineBegan, "used=$engine")
                 YtDlpInstall.pluginDir(context, installedVersion(context))?.let { request.addOption("--plugin-dirs", it.absolutePath) }
-                playerClientOption(read.url, acct != null, engine)?.let { request.addOption("--extractor-args", it) }
+                if (!allClients) {
+                    playerClientOption(read.url, acct != null, engine)?.let {
+                        request.addOption("--extractor-args", it)
+                        leftOut = true
+                    }
+                }
                 // The first YouTube read with the engine keeps yt-dlp's warnings, so a failed challenge reaches the log.
                 logRun = proxy == null && !read.memoryOnly && engine && JsEngine.claimFirstRunLog()
                 if (acct == null && !logRun) request.addOption("--no-warnings")
@@ -1502,6 +1540,7 @@ object VideoSites {
                     null -> Unit
                 }
             }
+            if (leftOut && retriesWithAllClients(e.code, t.message)) again()?.let { return it }
             // A plain failure on the built-in copy is almost always that copy's age, so say so instead of "Try again".
             // A refusal can be that too: sites turn an old reader away.
             if ((e.code == FAILED || e.code == MAY_NEED_LOGIN) && !YtDlpInstall.runsCheckedDownload(context)) throw VideoSitesException(OUTDATED, OUTDATED_MESSAGE)
@@ -1510,7 +1549,20 @@ object VideoSites {
         if (logRun) logFirstEngineRun(resp.err, acct)
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         requireCurrent(read.route)
-        return finish(resp, acct)
+        val result = try {
+            finish(resp, acct)
+        } catch (e: VideoSitesException) {
+            if (leftOut && retriesWithAllClients(e.code, resp.err)) again()?.let { return it }
+            throw e
+        }
+        if (!leftOut || !thin(result) || saysLimited(resp.err)) return result
+        // The first answer can still be saved from, so only a Stop may take it away.
+        return try {
+            again() ?: result
+        } catch (e: VideoSitesException) {
+            if (e.code == CANCELLED || read.killing) throw e
+            result
+        }
     }
 
     /** Writes the last lines of the first engine read's yt-dlp stderr to the log (Copy debug log), cookies and links redacted. */
@@ -1531,6 +1583,43 @@ object VideoSites {
      */
     internal fun playerClientOption(url: String, signedIn: Boolean, engine: Boolean): String? =
         if (engine && !signedIn && SignInSites.siteOf(url) == SignInSites.YOUTUBE) "youtube:player_client=default,-tv_samsung" else null
+
+    /**
+     * True when a read that left a client out failed in a way the other client may answer: no clear reason, or nothing to
+     * save. A sign-in, private, removed, age or region answer would only be repeated, and a site that is limiting this
+     * connection must not be asked again, whatever [message] (yt-dlp's own text) was classified as.
+     */
+    internal fun retriesWithAllClients(code: String, message: String?): Boolean =
+        (code == FAILED || code == NO_VIDEO) && !saysLimited(message)
+
+    /** True when yt-dlp's own [text] says the site is limiting this connection, even in a run that gave an answer. */
+    internal fun saysLimited(text: String?): Boolean {
+        val lower = text.orEmpty().lowercase()
+        return LIMIT_HINTS.any { it in lower }
+    }
+
+    /**
+     * How long the second run may take with [left] ms until the read's time limit, or null when that is too short to be
+     * worth starting: it asks more clients than the first run and is the slower of the two.
+     */
+    internal fun secondRunTime(left: Long): Long? = (left - SECOND_RUN_SPARE_MS).takeIf { it >= SECOND_RUN_MIN_MS }
+
+    /** Kept free before the limit, so the first answer is handed over while the caller still waits for it. */
+    private const val SECOND_RUN_SPARE_MS = 5_000L
+    private const val SECOND_RUN_MIN_MS = 15_000L
+
+    private val LIMIT_HINTS = listOf(TOO_MANY, "too many requests", "rate-limit", "rate limit")
+
+    /** True when no picture in the read's answer is taller than 360p (the short side, so an upright video counts the same). */
+    internal fun nothingAbove360p(answer: JSONObject): Boolean {
+        val formats = answer.optJSONArray("formats") ?: return true
+        return (0 until formats.length()).none { i ->
+            val f = formats.optJSONObject(i) ?: return@none false
+            val height = f.optInt("height", 0)
+            val width = f.optInt("width", 0)
+            f.optString("vcodec") != "none" && (if (width > 0) minOf(height, width) else height) > 360
+        }
+    }
 
     /** True when no network reaches the internet (airplane mode, no signal), so a failed read isn't blamed on the site. */
     private fun isOffline(context: Context): Boolean {
@@ -1628,6 +1717,7 @@ object VideoSites {
             if (keepsPhotos(read.url)) it.addOption("--ignore-no-formats-error")
         },
         finish = { resp, a -> finishVideo(context, read, resp, a) },
+        thin = { nothingAbove360p(JSONObject(it.json)) },
     )
 
     private fun finishVideo(context: Context, read: Read, resp: YoutubeDLResponse, acct: Account?): Answer {
@@ -1841,7 +1931,11 @@ object VideoSites {
         val now = System.currentTimeMillis()
         val start = if (since != null && since in (now - VideoJobs.READ_LIMIT_MS)..now) since else now
         val wait = (start + VideoJobs.READ_LIMIT_MS - now).coerceAtLeast(0)
-        limitTimer.schedule({ cancel(holder) }, wait, java.util.concurrent.TimeUnit.MILLISECONDS)
+        synchronized(readsLock) { limitEnds[holder] = android.os.SystemClock.elapsedRealtime() + wait }
+        limitTimer.schedule({
+            synchronized(readsLock) { limitEnds.remove(holder) }
+            cancel(holder)
+        }, wait, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     /** True while [url] has a read running that isn't being killed. */
@@ -2508,8 +2602,12 @@ object VideoSites {
     internal fun playlistPages(raw: JSONObject, start: Int, count: Int): Map<Int, JSONObject> {
         val pages = linkedMapOf<Int, JSONObject>()
         var cursor = start
+        // The read asked for one entry more than its pages hold. When all of them came, the list may go on, however
+        // many of them a page had to leave out.
+        val full = (raw.optJSONArray("entries")?.length() ?: 0) > PLAYLIST_PAGE * count
         repeat(count) {
             val page = trimPlaylist(raw, cursor, cursor - start)
+            if (full) page.put("truncated", true)
             pages[cursor] = page
             val next = page.getInt("next")
             if (!page.getBoolean("truncated") || next <= cursor) return pages
