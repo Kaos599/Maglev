@@ -250,6 +250,20 @@ export interface DayWrite {
 
 const isZero = (d: DayCounts) => Object.values(d).every((v) => v === 0);
 
+/** A paused snapshot can still add or remove an item, or change its retry and cancellation counters. */
+function unchangedBaseline(before: Baseline | null | undefined, after: Baseline): boolean {
+  if (!before) return false;
+  const ids = Object.keys(after);
+  if (ids.length !== Object.keys(before).length) return false;
+  for (const id of ids) {
+    const a = before[id], b = after[id];
+    if (!a || a.d !== b.d || a.u !== b.u || a.w !== b.w || a.m !== b.m ||
+        a.fin !== b.fin || a.err !== b.err || a.r !== b.r || a.cd !== b.cd ||
+        a.cw !== b.cw || a.cm !== b.cm || a.a !== b.a || a.x !== b.x) return false;
+  }
+  return true;
+}
+
 /**
  * Feed it every telemetry snapshot with the engine's full lists. With keepStats off it writes nothing and forgets the
  * baseline, so turning stats on later starts clean. Never throws: stats must not break the transfer list.
@@ -289,6 +303,12 @@ export function createRecorder(deps: RecorderDeps) {
         day === today ? { ...plan.delta, activeSecs: whole, torrentDownloaded: plan.torrentDownloaded, blocked } : { activeSecs: whole };
       if (Object.values(counts).every((v) => v === 0)) continue;
       writes.push({ day, counts });
+    }
+    if (!writes.length && !plan.finished.length && !plan.hasEvents && !removed.length &&
+        gen === deps.store.gen() && unchangedBaseline(baseline, plan.baseline)) {
+      latest = null;
+      lastFlushAt = now;
+      return;
     }
     const written = await deps.store.commitPlan({ gen, tz, now, finished: plan.finished, days: writes, baseline: plan.baseline });
     latest = null;

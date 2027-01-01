@@ -32,6 +32,43 @@ class SignInStoreTest {
 
     @Before fun setUp() { phone = Phone(folder.newFolder()) }
 
+    @Test fun siteAddCanApprovePlaylistWithoutChangingTheDefault() {
+        SignInStore.addSite(phone, site, restamp = true, playlistFirst = true)
+        SignInStore.addSite(phone, "other.org", restamp = true)
+        assertTrue(SignInGrants.allows(phone, site, Need.PlaylistFirst))
+        assertFalse(SignInGrants.allows(phone, "other.org", Need.PlaylistFirst))
+    }
+
+    @Test fun legacyListingOnlyChangesWithExplicitSiteConsentAndRemovalResetsIt() {
+        File(SignInFiles.dir(phone), "sites.json").writeText("""{"sites":[{"site":"example.com","addedAt":1}]}""")
+        assertTrue(SignInGrants.allows(phone, site, Need.Listed))
+        assertFalse(SignInGrants.allows(phone, site, Need.PlaylistFirst))
+        SignInStore.setPlaylistFirst(phone, site, true)
+        assertTrue(SignInGrants.allows(phone, site, Need.PlaylistFirst))
+        assertFalse(SignInGrants.allows(phone, "other.org", Need.PlaylistFirst))
+        SignInStore.addSite(phone, site, restamp = true)
+        assertTrue(SignInStore.siteFlags(phone, site).playlistFirst)
+        SignInStore.setPlaylistFirst(phone, site, false)
+        assertTrue(SignInGrants.allows(phone, site, Need.Listed))
+        assertFalse(SignInGrants.allows(phone, site, Need.PlaylistFirst))
+        SignInStore.setPlaylistFirst(phone, site, true)
+        SignInStore.removeSite(phone, site)
+        SignInStore.addSite(phone, site)
+        assertFalse(SignInGrants.allows(phone, site, Need.PlaylistFirst))
+    }
+
+    @Test fun displayFlagsAreSiteSpecificAndReadAgainAfterEveryChange() {
+        val file = File(SignInFiles.dir(phone), "sites.json")
+        file.writeText("""{"sites":[{"site":"example.com"}],"declined":["other.org"],"here":{"example.com":1},"loginStale":{"example.com":1}}""")
+        val first = SignInStore.siteFlags(phone, site)
+        assertTrue(first.listed && first.here && first.stale && !first.declined)
+        val other = SignInStore.siteFlags(phone, "other.org")
+        assertTrue(!other.listed && !other.here && !other.stale && other.declined)
+        file.writeText("""{"ytStale":true}""")
+        assertTrue(SignInStore.siteFlags(phone, SignInSites.YOUTUBE).stale)
+        assertFalse(SignInStore.siteFlags(phone, site).listed)
+    }
+
     @Test fun staleDecryptionFailureCannotDeleteAReplacementOrRecreateAMarker() {
         val dir = SignInFiles.dir(phone).apply { mkdirs() }
         val enc = File(dir, "cookies.enc")

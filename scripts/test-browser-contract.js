@@ -254,8 +254,10 @@ check('request interception fails blocked loads as a network error and counts pe
   // A player's playlist, segments and byte-range reads are tried as media and XHR, and blocked when one blocks and none has an
   // exception over it, so a list's typed player exception wins over an untyped domain rule while a typed block still holds.
   assert(/in media, in streams -> return PLAYER/.test(rtype) && /header\(headers, "Range"\) != null\) return PLAYER/.test(rtype), 'player requests are media or XHR');
-  assert(/val types = RequestType\.candidates\(false, headers, url\)/.test(view) && /FilterVerdict\.candidates\(types\) \{ FilterStore\.verdict\(url, from, it, method\) \}/.test(view) && /if \(!verdict\.blocked\)/.test(view), 'blocked when a candidate blocks and none is excepted');
+  assert(/val types = RequestType\.candidates\(false, headers, url\)/.test(view) && /FilterStore\.candidates\(url, from, types, method\)/.test(view) && /if \(!verdict\.blocked\)/.test(view), 'blocked when a candidate blocks and none is excepted');
   assert(/val frame = frameSource\(request\.requestHeaders, page\)/.test(view) && /val from = if \(frame != null && type !in LOADED_BY_STYLESHEETS\) frame else source/.test(view), 'a cross-site frame\'s requests are judged against that frame');
+  const main = view.slice(view.indexOf('if (blockingOn(host, snap.exemptSite))'), view.indexOf('val source = snap.docUrl'));
+  assert(main.includes('FilterStore.check(url, url, "document"') && main.indexOf('CnameUncloak.prefetch(host)') > main.indexOf('FilterStore.check(url, url, "document"'), 'prefetch CNAMEs only for admitted main requests with blocking enabled');
   assert(/"media" !in types\) \{\s+for \(target in CnameUncloak\.targetsForRequest\(host, page\)/.test(view), 'a first-party video is not uncloaked into a third party');
   assert(/EMPTY_FRAME =[\s\S]*?background:transparent/.test(view), 'the frame page is transparent');
   const scripts = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/CosmeticScripts.kt`);
@@ -569,8 +571,9 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
 check('filter prefetch is confined to adjacent installed direct updates', () => {
   const store = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt`);
   const run = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
-  assert(/response == null && kind == "update" && old != null && !list.pinnedFirst && next != null && allowed\(\)/.test(run), 'only a direct update with no prior response can start a fetch beside it');
+  assert(/\(response == null \|\| prefetch != null\) && kind == "update" && old != null && !list.pinnedFirst && next != null && allowed\(\)/.test(run), 'admit a single successor while consuming the matching direct response');
   assert(/nextOld != null && !nextList.pinnedFirst[\s\S]{0,200}!fromApk\(nextList, nextOld\)[\s\S]{0,100}FilterFetch.hostOf\(list.url\) != FilterFetch.hostOf\(nextList.url\)/.test(run), 'no request for local, pinned or same-host lists');
+  assert(/val ready = pending\s+pending = null[\s\S]{0,180}val prefetch = response.takeIf \{ ready\?\.first == list \}/.test(run), 'consume only the matching response before opening the next slot');
   assert(/pending = nextList to FilterFetch.prefetch\(pool, staging, nextList, nextValidators, allowed\)/.test(run), 'the staged response uses the same network and epoch gate');
   assert(/finally \{\s+pending\?\.second\?\.close\(\)/.test(run), 'early exits discard prefetched responses');
 });
@@ -1465,7 +1468,7 @@ check('both worlds send that address, and Maglev takes the rules from it alone',
   const bridge = stripKotlinComments(read(`${BROWSER}/filters/CosmeticBridge.kt`));
   const answer = /fun answerUrl\([\s\S]*?\n    \}\n/.exec(bridge)[0];
   assert(/if \(scheme != "http" && scheme != "https"\) return noAddress\(asker, top\)/.test(answer), 'a frame with no web address is not looked up');
-  assert(/val on = isOn\(asker, top, /.test(answer) && /val reply = if \(on\) cache\.get\([^\n]* else if \(tooEarly\(asker, top, own\)\) null else EMPTY\n/.test(answer), 'nothing is looked up while blocking is off, or while the view holds no page');
+  assert(/val on = isOn\(asker, top, /.test(answer) && /val reply = if \(on\) cache\.lookup\(serial, key\) \{\s+lookUp\([^\n]*\n\s+\} else if \(tooEarly\(asker, top, own\)\) null else EMPTY\n/.test(answer), 'nothing is looked up while blocking is off, or while the view holds no page');
   assert(/lookUp\(address, uri\.host\.orEmpty\(\)/.test(answer) && /FilterStore\.cosmetic\(url\)/.test(bridge), 'the rules are those of the address that was sent');
   assert(!/asker\.host/.test(answer), 'the page the view shows says nothing about whose rules a frame gets');
   assert(/CHECKS_ONLY = """\{"css":\[\],"procedural":\[\],"exceptions":\[\],"generichide":true\}"""/.test(bridge), 'the safety-only reply has generichide true and no css or script');
@@ -1490,7 +1493,7 @@ check('script_calls stays optional and lossless, and names only the scriptlets t
 
 // The hider with procedural filters, in a page whose root, parsing and changes the test decides. `runs` counts how often
 // the first filter looked at the page; timers and idle callbacks wait until the test runs them.
-function hiderPage(filters, { state = 'loading', root = true, find = () => [], globals = {} } = {}) {
+function hiderPage(filters, { generic = false, state = 'loading', root = true, find = () => [], globals = {} } = {}) {
   const hider = /private const val HIDER_BODY = """([\s\S]*?)"""/.exec(read(`${BROWSER}/filters/CosmeticScripts.kt`))[1];
   const p = { runs: 0, timers: [], idle: [], observers: [], parsed: null };
   p.scans = 0;
@@ -1505,15 +1508,30 @@ function hiderPage(filters, { state = 'loading', root = true, find = () => [], g
   p.rootAppears = () => { document.documentElement = doc; p.observers[0].cb([]); };
   p.changes = (oldValue = 'previous') => p.observers[p.observers.length - 1].cb([{ type: 'attributes', target: doc, attributeName: 'class', oldValue }]);
   p.settle = () => { for (const t of p.timers.splice(0)) t.f(); for (const i of p.idle.splice(0)) i.f(); };
-  vm.runInContext(`${hider}\nHider({ hide: () => {}, ask: () => {} }, { generichide: true, procedural: ${JSON.stringify(filters.map((f) => JSON.stringify(f)))} });`, vm.createContext({
-    ...globals, document, location: { pathname: '/', search: '' },
+  vm.runInContext(`${hider}\nHider({ hide: () => {}, ask: () => {} }, { generichide: ${!generic}, procedural: ${JSON.stringify(filters.map((f) => JSON.stringify(f)))} });`, vm.createContext({
+    document, location: { pathname: '/', search: '' },
     MutationObserver: class { constructor(cb) { this.cb = cb; p.observers.push(this); } observe() {} disconnect() {} },
-    setTimeout: (f, ms) => p.timers.push({ f, ms }), clearTimeout: (id) => { p.timers.splice(id - 1, 1); },
+    ...globals, setTimeout: (f, ms) => p.timers.push({ f, ms }), clearTimeout: (id) => { p.timers.splice(id - 1, 1); },
     requestIdleCallback: (f, o) => p.idle.push({ f, ms: o.timeout }), cancelIdleCallback: (id) => { p.idle.splice(id - 1, 1); },
   }));
   return p;
 }
 const cssFilter = (sel, action) => ({ selector: [{ type: 'css-selector', arg: sel }], action });
+
+check('generic hider scans nested insertions once per mutation batch, including moved children', () => {
+  const p = hiderPage([], { state: 'complete', generic: true });
+  const scans = [];
+  function element(tag, parentNode = null) {
+    return { nodeType: 1, classList: [tag], parentNode, querySelectorAll() { scans.push(tag); return []; } };
+  }
+  const root = element('outer'), nested = element('nested', root), moved = element('moved');
+  const cb = p.observers[0].cb;
+  cb([{ addedNodes: [nested, root] }, { addedNodes: [root, moved] }]);
+  assert.deepStrictEqual(scans, ['outer', 'moved']);
+  nested.parentNode = null;
+  cb([{ addedNodes: [nested] }]);
+  assert.deepStrictEqual(scans, ['outer', 'moved', 'nested']);
+});
 
 check('procedural filters run at once only when the page is parsed, and wait for a quiet moment otherwise', () => {
   const p = hiderPage([cssFilter('.ad')], { root: false });
@@ -1532,6 +1550,23 @@ check('procedural filters run at once only when the page is parsed, and wait for
   p.settle();
   assert.strictEqual(p.runs, 2);
   assert.strictEqual(hiderPage([cssFilter('.ad')], { state: 'complete' }).runs, 1, 'a page that is parsed already');
+});
+
+check('dependent procedural rules run in order and resume listening after removal', () => {
+  const calls = [];
+  let watching = false;
+  const page = hiderPage(['a','b'].map(s => cssFilter(s, { type: 'remove' })), {
+    state: 'complete',
+    find: s => {
+      if (s === 'b' && !calls.includes('remove')) return [];
+      calls.push('read ' + s);
+      return [{ remove() { calls.push(watching ? 'observed' : 'remove'); } }];
+    },
+    globals: { MutationObserver: class { observe() { watching = true; } disconnect() { watching = false; } } },
+  });
+  assert.deepStrictEqual(calls, ['read a', 'remove', 'read b', 'remove']);
+  assert(watching);
+  assert.strictEqual(page.runs, 1);
 });
 
 check('a same-value attribute record does not schedule a procedural run', () => {

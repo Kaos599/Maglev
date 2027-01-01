@@ -338,4 +338,250 @@ mod tests {
         assert!(!line.contains("89abcdef"), "only the short id: {line}");
         assert!(!line.contains('.') && !line.contains("::"), "no addresses: {line}");
     }
+
+    /// A whole session against a peer or tracker written here by hand, to see what goes over the wire.
+    mod wire {
+        use librqbit::{
+            AddTorrent, AddTorrentOptions, CreateTorrentOptions, ManagedTorrent, Session, SessionOptions,
+            SessionPersistenceConfig,
+        };
+        use std::{path::Path, path::PathBuf, sync::Arc, time::Duration};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::{TcpListener, TcpStream};
+        use tokio::time::timeout;
+
+        const CHUNK: usize = 16 * 1024;
+        const CHOKE: u8 = 0;
+        const UNCHOKE: u8 = 1;
+        const BITFIELD: u8 = 5;
+        const REQUEST: u8 = 6;
+        const PIECE: u8 = 7;
+
+        fn tmpdir(name: &str) -> PathBuf {
+            let d = std::env::temp_dir().join(format!("maglev-wire-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            d
+        }
+
+        fn rt() -> tokio::runtime::Runtime {
+            tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(4).build().unwrap()
+        }
+
+        fn content() -> Vec<u8> {
+            (0..4 * CHUNK).map(|i| (i * 7 + i / 977) as u8).collect()
+        }
+
+        /// One file, one piece of four chunks.
+        async fn torrent(dir: &Path) -> bytes::Bytes {
+            let file = dir.join("t.bin");
+            std::fs::write(&file, content()).unwrap();
+            librqbit::create_torrent(
+                &file,
+                CreateTorrentOptions { name: None, trackers: vec![], piece_length: Some(4 * CHUNK as u32) },
+                &librqbit::spawn_utils::BlockingSpawner::new(2),
+            )
+            .await
+            .unwrap()
+            .as_bytes()
+            .unwrap()
+        }
+
+        fn options() -> SessionOptions {
+            SessionOptions { dht: None, disable_local_service_discovery: true, ..Default::default() }
+        }
+
+        async fn add(s: &Arc<Session>, torrent: bytes::Bytes, out: &Path, listener: Option<&TcpListener>) -> Arc<ManagedTorrent> {
+            s.add_torrent(
+                AddTorrent::TorrentFileBytes(torrent),
+                Some(AddTorrentOptions {
+                    overwrite: true,
+                    output_folder: Some(out.to_string_lossy().into_owned()),
+                    initial_peers: listener.map(|l| vec![l.local_addr().unwrap()]),
+                    ..Default::default()
+                }),
+            )
+            .await
+            .unwrap()
+            .into_handle()
+            .unwrap()
+        }
+
+        /// The other end of one connection, which has the whole torrent.
+        struct Seeder(TcpStream);
+
+        impl Seeder {
+            async fn accept(listener: &TcpListener) -> Self {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let mut hello = [0u8; 68];
+                s.read_exact(&mut hello).await.unwrap();
+                hello[20..28].fill(0); // no extensions
+                hello[48..68].copy_from_slice(b"-XX0001-abcdefghijkl");
+                s.write_all(&hello).await.unwrap();
+                let mut me = Self(s);
+                me.send(BITFIELD, &[0x80]).await;
+                me
+            }
+
+            async fn send(&mut self, id: u8, payload: &[u8]) {
+                let mut msg = (payload.len() as u32 + 1).to_be_bytes().to_vec();
+                msg.push(id);
+                msg.extend_from_slice(payload);
+                self.0.write_all(&msg).await.unwrap();
+            }
+
+            /// Where the next `n` requests start in the piece, in order. Other messages are skipped.
+            async fn requests(&mut self, n: usize) -> Vec<u32> {
+                let mut begins = Vec::new();
+                while begins.len() < n {
+                    let len = self.0.read_u32().await.expect("the connection was dropped") as usize;
+                    let mut msg = vec![0u8; len];
+                    self.0.read_exact(&mut msg).await.expect("the connection was dropped");
+                    if msg.first() == Some(&REQUEST) {
+                        begins.push(u32::from_be_bytes(msg[5..9].try_into().unwrap()));
+                    }
+                }
+                begins.sort_unstable();
+                begins
+            }
+
+            async fn serve(&mut self, begins: &[u32]) {
+                let data = content();
+                for begin in begins {
+                    let mut payload = 0u32.to_be_bytes().to_vec();
+                    payload.extend_from_slice(&begin.to_be_bytes());
+                    payload.extend_from_slice(&data[*begin as usize..][..CHUNK]);
+                    self.send(PIECE, &payload).await;
+                }
+            }
+        }
+
+        async fn finished(h: &ManagedTorrent) -> bool {
+            for _ in 0..50 {
+                if h.stats().finished {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            false
+        }
+
+        /// A choke drops the requests the peer had not answered. They used to stay open here for ever, so an unchoke got
+        /// nothing going. What arrived before the choke is not fetched twice.
+        #[test]
+        fn a_choke_gives_the_requests_back_and_keeps_the_blocks() {
+            rt().block_on(async {
+                let dir = tmpdir("choke");
+                let torrent = torrent(&dir).await;
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let s = Session::new_with_opts(dir.join("s"), options()).await.unwrap();
+                let h = add(&s, torrent, &dir.join("out"), Some(&listener)).await;
+                timeout(Duration::from_secs(20), async {
+                    let mut peer = Seeder::accept(&listener).await;
+                    peer.send(UNCHOKE, &[]).await;
+                    assert_eq!(peer.requests(4).await, [0, 16384, 32768, 49152]);
+                    peer.serve(&[0]).await;
+                    peer.send(CHOKE, &[]).await;
+                    peer.send(UNCHOKE, &[]).await;
+                    let rest = peer.requests(3).await;
+                    assert_eq!(rest, [16384, 32768, 49152]);
+                    peer.serve(&rest).await;
+                    assert!(finished(&h).await);
+                })
+                .await
+                .expect("the rest of the piece was never asked for again");
+                assert_eq!(std::fs::read(dir.join("out/t.bin")).unwrap(), content());
+                s.stop().await;
+                let _ = std::fs::remove_dir_all(&dir);
+            });
+        }
+
+        /// A peer that keeps us choked says nothing for a while. That is healthy: it must still be there when our turn comes.
+        #[test]
+        fn a_silent_peer_that_owes_nothing_is_kept() {
+            rt().block_on(async {
+                let dir = tmpdir("idle");
+                let torrent = torrent(&dir).await;
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let s = Session::new_with_opts(dir.join("s"), options()).await.unwrap();
+                let h = add(&s, torrent, &dir.join("out"), Some(&listener)).await;
+                timeout(Duration::from_secs(40), async {
+                    let mut peer = Seeder::accept(&listener).await;
+                    // Longer than the 10 seconds a peer gets to answer a request.
+                    tokio::time::sleep(Duration::from_secs(13)).await;
+                    peer.send(UNCHOKE, &[]).await;
+                    let all = peer.requests(4).await;
+                    peer.serve(&all).await;
+                    assert!(finished(&h).await);
+                })
+                .await
+                .unwrap();
+                s.stop().await;
+                let _ = std::fs::remove_dir_all(&dir);
+            });
+        }
+
+        /// `left=0` means "I am a seeder", and a tracker may then send no seeders, the peers a magnet needs.
+        #[test]
+        fn a_magnet_does_not_tell_the_tracker_it_is_a_seeder() {
+            rt().block_on(async {
+                let dir = tmpdir("left");
+                let tracker = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let s = Session::new_with_opts(dir.join("s"), options()).await.unwrap();
+                let magnet = format!(
+                    "magnet:?xt=urn:btih:{}&tr=http%3A%2F%2F127.0.0.1%3A{}%2Fannounce",
+                    "1".repeat(40),
+                    tracker.local_addr().unwrap().port()
+                );
+                let adding = {
+                    let s = s.clone();
+                    tokio::spawn(async move { s.add_torrent(AddTorrent::from_url(magnet), None).await.map(|_| ()) })
+                };
+                let (mut conn, _) = timeout(Duration::from_secs(20), tracker.accept()).await.unwrap().unwrap();
+                let mut head = Vec::new();
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    assert_ne!(conn.read_buf(&mut head).await.unwrap(), 0);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let left = head.split(['&', '?', ' ']).find_map(|p| p.strip_prefix("left="));
+                assert_eq!(left, Some("16384"), "{head}");
+                adding.abort();
+                s.stop().await;
+                let _ = std::fs::remove_dir_all(&dir);
+            });
+        }
+
+        /// The saved bitfield claims the piece, and the file changed since with its length kept.
+        #[test]
+        fn a_damaged_file_is_found_at_the_next_start() {
+            rt().block_on(async {
+                let dir = tmpdir("damaged");
+                let out = dir.join("out");
+                let torrent = torrent(&dir).await;
+                std::fs::create_dir(&out).unwrap();
+                std::fs::write(out.join("t.bin"), content()).unwrap();
+                let options = || SessionOptions {
+                    fastresume: true,
+                    persistence: Some(SessionPersistenceConfig::Json { folder: Some(dir.join("session")) }),
+                    ..options()
+                };
+                let s = Session::new_with_opts(out.clone(), options()).await.unwrap();
+                let h = add(&s, torrent, &out, None).await;
+                h.wait_until_initialized().await.unwrap();
+                assert!(h.stats().finished);
+                s.stop().await;
+                drop((h, s));
+
+                let mut bytes = content();
+                bytes[CHUNK] ^= 1;
+                std::fs::write(out.join("t.bin"), bytes).unwrap();
+                let s = Session::new_with_opts(out.clone(), options()).await.unwrap();
+                let h = s.with_torrents(|all| all.map(|(_, h)| h.clone()).next()).expect("restored");
+                h.wait_until_initialized().await.unwrap();
+                assert!(!h.stats().finished, "a piece with a wrong hash was taken as good");
+                s.stop().await;
+                let _ = std::fs::remove_dir_all(&dir);
+            });
+        }
+    }
 }

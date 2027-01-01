@@ -21,6 +21,14 @@ export function linkKey(url: string): string {
   return `${host}${path}${kept.length ? `?${kept.join('&')}` : ''}`;
 }
 
+/** A shortened file URL can only identify an added URL with no query. Saved page URLs retain their query. */
+export function finishedLinkKey(d: { state?: string; pageUrl?: string | null; urlDisplay?: string }): string {
+  if (d.state !== 'finished') return '';
+  if (d.pageUrl) return linkKey(d.pageUrl);
+  const key = linkKey(d.urlDisplay ?? '');
+  return key.includes('?') ? '' : key;
+}
+
 /**
  * The finished download whose page or link is the one being added, or null. A download keeps the page it came from
  * (a video page) or its own link without the query; the second only counts when the link being added has no query either.
@@ -28,14 +36,7 @@ export function linkKey(url: string): string {
 export function findFinishedDownload<T extends Pick<DownloadSnapshot, 'state' | 'pageUrl' | 'urlDisplay'>>(link: string, downloads: readonly T[]): T | null {
   const key = linkKey(link);
   if (!key) return null;
-  const hasQuery = key.includes('?');
-  return (
-    downloads.find((d) => {
-      if (d.state !== 'finished') return false;
-      if (d.pageUrl && linkKey(d.pageUrl) === key) return true;
-      return !hasQuery && !d.pageUrl && linkKey(d.urlDisplay) === key;
-    }) ?? null
-  );
+  return downloads.find((d) => finishedLinkKey(d) === key) ?? null;
 }
 
 /** A short token is not a clip ID. Only the public reader can associate it with a Spotlight page. */

@@ -62,7 +62,7 @@ export function DensitySheet({ visible, onClose, value, onChange }: DensitySheet
                 accessibilityRole="radio"
                 accessibilityLabel={selected ? `${o.spoken}, selected` : o.spoken}
                 accessibilityState={{ selected, checked: selected }}
-                style={[s.card, { borderColor: selected ? colors.accent : colors.border }]}
+                style={[s.card, { borderColor: selected ? colors.accent : colors.borderStrong }]}
                 containerStyle={s.cardOuter}
                 testID={`density-card-${o.value}`}
               >

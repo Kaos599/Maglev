@@ -19,6 +19,24 @@ import org.junit.rules.TemporaryFolder
 import org.junit.Test
 
 class VideoSitesTest {
+    @Test fun aReadAheadOrProbeRequiresItsOriginalRunAndEntryState() {
+        val dir = workTmp.newFolder("reader-claim")
+        val store = WorkStore(syncFd = {})
+        val entry = JSONObject().put("id", "a").put("result", "waiting")
+        val q = JSONObject().put("id", "q").put("kind", "queue").put("state", "running")
+            .put("entries", JSONArray().put(entry)).put("cleanupRun", "run1")
+        store.putMemory(dir, q)
+        assertTrue(store.matchesEntry(dir, "q", "a", "run1", "waiting"))
+        assertFalse(store.matchesEntry(dir, "q", "b", "run1", "waiting"))
+        assertFalse(store.matchesEntry(dir, "q", "a", "run2", "waiting"))
+        assertFalse(store.matchesEntry(dir, "q", "a", "run1", "adding"))
+        entry.put("result", "adding")
+        store.putMemory(dir, q)
+        assertTrue(store.matchesEntry(dir, "q", "a", "run1", "adding"))
+        store.putMemory(dir, q.put("state", "stopped"))
+        assertFalse(store.matchesEntry(dir, "q", "a", "run1", "adding"))
+    }
+
     @Test fun transfersReusesOnlyUnchangedQueueProjections() {
         val dir = workTmp.newFolder("projection")
         val store = WorkStore(syncFd = {})
@@ -27,11 +45,13 @@ class VideoSitesTest {
         val job = JSONObject().put("id", "job").put("kind", "job").put("state", "waiting").put("createdAt", 1)
         store.putMemory(dir, queue)
         store.putMemory(dir, job)
+        assertTrue(store.isRunning(dir, "queue"))
         val initial = store.listRows(dir)
         assertEquals(listOf("job", "queue"), initial.map { it.id })
         assertTrue(initial[1] === store.listRows(dir)[1])
         assertEquals(mapOf("queue" to "run1"), store.liveAccountRuns(dir, setOf("job", "queue"), setOf("running")))
         store.putMemory(dir, queue.put("state", "stopped").put("accountGrantRun", "run2"))
+        assertFalse(store.isRunning(dir, "queue"))
         val updated = store.listRows(dir)
         assertTrue(initial[0] === updated[0])
         assertEquals("running", initial[1].state)
@@ -231,6 +251,46 @@ class VideoSitesTest {
             assertNull(url, VideoSites.playerClientOption(url, signedIn = false, engine = false))
         }
         assertNull(VideoSites.playerClientOption("https://vimeo.com/123", signedIn = false, engine = true))
+    }
+
+    @Test fun onlyAnUnclearFailureAsksEveryYoutubeClient() {
+        assertTrue(VideoSites.retriesWithAllClients(VideoSites.FAILED, "ERROR: [youtube] abc: Requested format is not available"))
+        assertTrue(VideoSites.retriesWithAllClients(VideoSites.NO_VIDEO, null))
+        for (code in listOf(
+            VideoSites.NEEDS_LOGIN, VideoSites.MAY_NEED_LOGIN, VideoSites.RATE_LIMITED, VideoSites.VIDEO_UNAVAILABLE,
+            VideoSites.CANCELLED, VideoSites.PROTECTED, VideoSites.UPCOMING, VideoSites.NETWORK, VideoSites.NOT_SUPPORTED,
+        )) {
+            assertFalse(code, VideoSites.retriesWithAllClients(code, null))
+        }
+        for (message in listOf(
+            "ERROR: Unable to download API page: HTTP Error 429: Too Many Requests",
+            "ERROR: [youtube] abc: This content isn't available, the session has been rate-limited",
+        )) {
+            assertFalse(message, VideoSites.retriesWithAllClients(VideoSites.FAILED, message))
+        }
+        // A run can give a low answer and say only in a warning that the site limits it.
+        assertTrue(VideoSites.saysLimited("WARNING: [youtube] abc: Unable to download API page: HTTP Error 429: Too Many Requests"))
+        assertFalse(VideoSites.saysLimited("WARNING: [youtube] abc: Some formats may be missing"))
+        assertFalse(VideoSites.saysLimited(null))
+    }
+
+    @Test fun aSecondYoutubeRunEndsBeforeTheReadsTimeLimit() {
+        for (limit in listOf(VideoJobs.READ_LIMIT_MS, PlaylistQueue.ENTRY_LIMIT_MS)) {
+            val time = VideoSites.secondRunTime(limit)
+            assertTrue("$limit", time != null && time > 0 && time < limit)
+        }
+        assertEquals(15_000L, VideoSites.secondRunTime(20_000))
+        for (left in listOf(19_999L, 5_000L, 0L, -1L)) assertNull("$left", VideoSites.secondRunTime(left))
+    }
+
+    @Test fun aYoutubeAnswerWithNothingAbove360pIsThin() {
+        fun answer(vararg formats: String) = org.json.JSONObject("""{"formats":[${formats.joinToString(",")}]}""")
+        val sound = """{"vcodec":"none","acodec":"opus"}"""
+        val muxed = """{"vcodec":"avc1","width":640,"height":360}"""
+        assertTrue(VideoSites.nothingAbove360p(org.json.JSONObject("{}")))
+        assertTrue(VideoSites.nothingAbove360p(answer(sound, muxed)))
+        assertTrue(VideoSites.nothingAbove360p(answer(sound, """{"vcodec":"avc1","width":360,"height":640}""")))
+        assertFalse(VideoSites.nothingAbove360p(answer(muxed, """{"vcodec":"vp9","width":854,"height":480}""")))
     }
 
     @Test fun aBrowserCookiesFileIndexesItsDottedDomains() {
@@ -679,6 +739,31 @@ class VideoSitesTest {
             assertEquals(name, 1, out.optInt("no_link", -1))
             assertFalse(name, out.toString().contains("youtube.com") || out.toString().contains("ytimg.com"))
         }
+    }
+
+    @Test fun publicWindowPreservesRawOffsetsAcrossUnavailableVideos() {
+        val rows = JSONArray()
+        for (i in 0..200) {
+            val row = JSONObject().put("url", "https://example.com/watch/$i").put("id", i.toString())
+            if (i == 1) row.put("availability", "private")
+            rows.put(row)
+        }
+        val pages = VideoSites.playlistPages(JSONObject().put("entries", rows), 101, 2)
+        assertEquals(listOf(101, 202), pages.keys.toList())
+        assertEquals("100", pages.getValue(101).getJSONArray("entries").getJSONObject(99).getString("id"))
+        val last = pages.getValue(202)
+        assertEquals("101", last.getJSONArray("entries").getJSONObject(0).getString("id"))
+        assertEquals(302, last.getInt("next"))
+        // All 201 rows asked for came back, so there may be a row 302 even with one video left out.
+        assertTrue(last.getBoolean("truncated"))
+    }
+
+    @Test fun publicWindowEndsWhenTheReadCameBackShort() {
+        val rows = JSONArray()
+        for (i in 0..199) rows.put(JSONObject().put("url", "https://example.com/watch/$i").put("id", i.toString()))
+        val pages = VideoSites.playlistPages(JSONObject().put("entries", rows), 101, 2)
+        assertEquals(listOf(101, 201), pages.keys.toList())
+        assertFalse(pages.getValue(201).getBoolean("truncated"))
     }
 
     @Test fun anEntrysOwnPageStandsInForAMissingLink() {

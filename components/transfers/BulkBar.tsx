@@ -30,7 +30,7 @@ export interface BulkBarProps {
   onHeight?: (height: number) => void;
 }
 
-export function BulkBar({ visible, disabled, onPause, onResume, onDelete, onShare, shareDisabled, shareHint, name, onHeight }: BulkBarProps) {
+export const BulkBar = React.memo(function BulkBar({ visible, disabled, onPause, onResume, onDelete, onShare, shareDisabled, shareHint, name, onHeight }: BulkBarProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { fontScale } = useWindowDimensions();
@@ -143,7 +143,7 @@ export function BulkBar({ visible, disabled, onPause, onResume, onDelete, onShar
       </View>
     </Animated.View>
   );
-}
+}, (before, next) => !before.visible && !next.visible);
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -6,8 +6,8 @@ import { Button, ButtonPair, Chip, ListRow, RangeSlider, SectionHeader, Sheet, T
 import { customSizeCopy } from '../../constants/copy';
 import { NamedChoices } from './NamedChoices';
 import { RESULT_KINDS, RESULT_LABEL, type ResultKind } from './resultKinds';
-import { CustomSizeSheet } from './CustomSizeSheet';
-import { SIZE_STOPS, hasSizeFilter, sizeLabel, stopLabel, stopsFor, toFilter, type SizeFilter } from './sizeRange';
+import { CustomSizeForm } from './CustomSizeForm';
+import { SIZE_STOPS, hasSizeFilter, sizeLabel, sizeThumbLabels, stopsFor, toFilter, type SizeFilter } from './sizeRange';
 
 export type SortKey = 'best' | 'seeders' | 'newest' | 'size' | 'name';
 
@@ -53,7 +53,7 @@ export interface SortFilterSheetProps {
 }
 
 /** Sort and filter sheet for Search. Presentational: the screen owns every value. */
-export function SortFilterSheet({
+export const SortFilterSheet = React.memo(function SortFilterSheet({
   visible,
   onClose,
   returnFocusRef,
@@ -84,7 +84,7 @@ export function SortFilterSheet({
   useEffect(() => {
     if (!visible) setCustomOpen(false);
   }, [visible]);
-  const customBtnRef = useRef<any>(null);
+
   // Reset shows only when something differs from the defaults: best match, all sources, any size, no-one-sharing hidden.
   const dirty = scopeActive || kind !== 'all' || sort !== 'best' || sourceFilter !== null || hasSizeFilter(sizeFilter) || !hideNoShare;
   const thumbs = useMemo(() => stopsFor(sizeFilter), [sizeFilter]);
@@ -107,91 +107,101 @@ export function SortFilterSheet({
   );
 
   return (
-    <>
-      <Sheet visible={visible} onClose={onClose} title="Sort and filter" returnFocusRef={returnFocusRef} scroll={false}>
-        <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          {sortFirst && sortOptions}
-          {!sortFirst && scope}
-          <SectionHeader title="Result type" />
-          <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Result type">
-            {RESULT_KINDS.map(key => (
-              <Chip key={key} role="radio" label={RESULT_LABEL[key]} count={counts?.[key]} selected={key === kind} onPress={() => onKindChange(key)} />
-            ))}
-          </View>
-          {sortFirst ? scope : sortOptions}
-          {!scopeChanged && (sources.length > 1 || sourceFilter !== null) ? (
-            <View style={styles.section}>
-              <SectionHeader title="Source" />
-              <Text style={styles.caption}>Show results from one source.</Text>
-              <NamedChoices items={sources} placeholder="Find a source" selected={sources.find(s => s.id === sourceFilter)?.name}>
-                {rows => (
-                  <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Source">
-                    <Chip role="radio" label="All" selected={sourceFilter === null} onPress={() => onSourceChange(null)} />
-                    {rows.map(s => (
-                      <Chip key={s.id} role="radio" label={s.name} count={s.count} selected={sourceFilter === s.id} onPress={() => onSourceChange(s.id)} />
-                    ))}
-                  </View>
-                )}
-              </NamedChoices>
-            </View>
-          ) : null}
-
+    <Sheet
+      visible={visible}
+      onClose={customOpen ? () => setCustomOpen(false) : onClose}
+      title={customOpen ? customSizeCopy.title : 'Sort and filter'}
+      subtitle={customOpen ? customSizeCopy.subtitle : undefined}
+      scroll={false}
+      returnFocusRef={returnFocusRef}
+    >
+      {customOpen ? (
+        <ScrollView style={styles.form} keyboardShouldPersistTaps="handled">
+          <CustomSizeForm
+            onClose={() => setCustomOpen(false)}
+            current={sizeFilter}
+            onApply={(f) => {
+              onSizeFilterChange(f);
+              setCustomOpen(false);
+            }}
+          />
+        </ScrollView>
+      ) : null}
+      <ScrollView style={[styles.scroll, customOpen && styles.hidden]} keyboardShouldPersistTaps="handled">
+        {sortFirst && sortOptions}
+        {!sortFirst && scope}
+        <SectionHeader title="Result type" />
+        <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Result type">
+          {RESULT_KINDS.map(key => (
+            <Chip key={key} role="radio" label={RESULT_LABEL[key]} count={counts?.[key]} selected={key === kind} onPress={() => onKindChange(key)} />
+          ))}
+        </View>
+        {sortFirst ? scope : sortOptions}
+        {!scopeChanged && (sources.length > 1 || sourceFilter !== null) ? (
           <View style={styles.section}>
-            <SectionHeader title="Size" />
-            <Text style={styles.readout} accessibilityLiveRegion="polite">{sizeLabel(sizeFilter)}</Text>
-            <View style={styles.slider}>
-              <RangeSlider
-                steps={SIZE_STOPS.length}
-                low={thumbs.low}
-                high={thumbs.high}
-                onChange={(low, high) => onSizeFilterChange(toFilter(low, high))}
-                labelLow="Smallest size"
-                labelHigh="Largest size"
-                valueText={stopLabel}
-              />
-            </View>
-            <View style={styles.customRow}>
-              <Button label={customSizeCopy.button} variant="ghost" buttonRef={customBtnRef} onPress={() => setCustomOpen(true)} />
-            </View>
-            <Text style={styles.caption}>Files of unknown size always show.</Text>
+            <SectionHeader title="Source" />
+            <Text style={styles.caption}>Show results from one source.</Text>
+            <NamedChoices items={sources} placeholder="Find a source" selected={sources.find(s => s.id === sourceFilter)?.name}>
+              {rows => (
+                <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Source">
+                  <Chip role="radio" label="All" selected={sourceFilter === null} onPress={() => onSourceChange(null)} />
+                  {rows.map(s => (
+                    <Chip key={s.id} role="radio" label={s.name} count={s.count} selected={sourceFilter === s.id} onPress={() => onSourceChange(s.id)} />
+                  ))}
+                </View>
+              )}
+            </NamedChoices>
           </View>
+        ) : null}
 
-          <View style={styles.section}>
-            <ListRow
-              title="Hide torrents no one is sharing"
-              subtitle="They rarely finish."
-              accessory={<Toggle value={hideNoShare} onValueChange={onHideNoShareChange} accessibilityLabel="Hide torrents no one is sharing" />}
+        <View style={styles.section}>
+          <SectionHeader title="Size" />
+          <Text style={styles.readout} accessibilityLiveRegion="polite">{sizeLabel(sizeFilter)}</Text>
+          <View style={styles.slider}>
+            <RangeSlider
+              steps={SIZE_STOPS.length}
+              low={thumbs.low}
+              high={thumbs.high}
+              onChange={(low, high) => onSizeFilterChange(toFilter(low, high))}
+              labelLow="Smallest size"
+              labelHigh="Largest size"
+              valueText={sizeThumbLabels(sizeFilter)}
             />
           </View>
-        </ScrollView>
-
-        <View style={styles.footer}>
-          {shownCount !== null && totalCount > 0 ? (
-            <Text style={styles.count} accessibilityLiveRegion="polite">{`Showing ${shownCount} of ${totalCount} results`}</Text>
-          ) : null}
-          {dirty ? <Button label="Reset" variant="ghost" fullWidth onPress={onReset} /> : null}
-          <ButtonPair>
-            <Button label="Apply" onPress={onApply} />
-            <Button label="Cancel" variant="secondary" onPress={onClose} />
-          </ButtonPair>
+          <View style={styles.customRow}>
+            <Button label={customSizeCopy.button} variant="ghost" onPress={() => setCustomOpen(true)} />
+          </View>
+          <Text style={styles.caption}>Files of unknown size always show.</Text>
         </View>
-      </Sheet>
-      <CustomSizeSheet
-        visible={customOpen}
-        onClose={() => setCustomOpen(false)}
-        returnFocusRef={customBtnRef}
-        current={sizeFilter}
-        onApply={(f) => {
-          onSizeFilterChange(f);
-          setCustomOpen(false);
-        }}
-      />
-    </>
+
+        <View style={styles.section}>
+          <ListRow
+            title="Hide torrents no one is sharing"
+            subtitle="They rarely finish."
+            accessory={<Toggle value={hideNoShare} onValueChange={onHideNoShareChange} accessibilityLabel="Hide torrents no one is sharing" />}
+          />
+        </View>
+      </ScrollView>
+
+      <View style={[styles.footer, customOpen && styles.hidden]}>
+        {shownCount !== null && totalCount > 0 ? (
+          <Text style={styles.count} accessibilityLiveRegion="polite">{`Showing ${shownCount} of ${totalCount} results`}</Text>
+        ) : null}
+        {dirty ? <Button label="Reset" variant="ghost" fullWidth onPress={onReset} /> : null}
+        <ButtonPair>
+          <Button label="Apply" onPress={onApply} />
+          <Button label="Cancel" variant="secondary" onPress={onClose} />
+        </ButtonPair>
+      </View>
+    </Sheet>
   );
-}
+// Always render both visibility transitions so the sheet can finish closing and restore focus.
+}, (before, next) => !before.visible && !next.visible);
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
+    hidden: { display: 'none' },
+    form: { flexShrink: 1 },
     scroll: { flexGrow: 0, flexShrink: 1 },
     section: { marginTop: spacing.md },
     caption: { ...type.body, fontSize: type.size.sm, lineHeight: 17, color: c.textMuted, paddingHorizontal: spacing.lg, marginBottom: spacing.sm },

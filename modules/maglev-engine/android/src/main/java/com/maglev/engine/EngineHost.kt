@@ -4,6 +4,8 @@ import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import com.maglev.engine.videosites.CoverFetch
+import com.maglev.engine.videosites.LateCoverWorker
 import android.media.MediaScannerConnection
 import android.content.Intent
 import android.os.StatFs
@@ -41,6 +43,7 @@ import com.maglev.engine.service.RemovalIdentity
 import com.maglev.engine.service.removeWhenAvailable
 import com.maglev.engine.service.NewsCompletions
 import com.maglev.engine.service.NewsLoad
+import com.maglev.engine.service.AutoExit
 import com.maglev.engine.service.CompletionPolicy
 import com.maglev.engine.service.CompletionWindow
 import com.maglev.engine.service.DownloadBatch
@@ -336,7 +339,7 @@ object EngineHost {
     private val seedLimitFreed = ConcurrentHashMap.newKeySet<String>()
     // Torrents whose staged copy is being freed right now (see freeStagedAtSeedLimit): Resume answers them as freed.
     private val freeingAtStop = ConcurrentHashMap.newKeySet<String>()
-    private var sawDownloading = false
+    private val autoExit = AutoExit()
     /** Per torrent: seen DOWNLOADING since it was last unfinished. Guarded by [prevFinished]. */
     private val sawDownloadingById = HashMap<String, Boolean>()
     /** Per torrent: when the user removed files from it while it was finished (elapsedRealtime). Guarded by [prevFinished]. */
@@ -394,7 +397,6 @@ object EngineHost {
     }
     private var lastTileModel: TileModel? = null
     private var lastTileAt = 0L
-    private var autoExitFired = false
 
     @Volatile private var governance = Governance()
     // Guarded by the governance monitor. Null records an update that Rust may have applied without confirming it.
@@ -685,8 +687,7 @@ object EngineHost {
         lastNotice = null
         NoticePoster.onEngineStarted()
         initOnlySince = 0L
-        sawDownloading = false
-        autoExitFired = false
+        autoExit.reset()
         scheduleIdleSince = 0L
         // Stop Maglev found no engine and saved the stop instead of starting one. Its pause runs here, while the startup
         // hold still keeps every restored transfer from running, so nothing that was stopped moves on this start. When
@@ -1442,10 +1443,13 @@ object EngineHost {
         ctx?.let { AutoRetry.onDownloads(it, downloads) }
         // An answer without the key (an engine that failed part-way) says nothing about the jobs: it must not cancel the
         // wait work or clear alerts already told.
-        if (res.containsKey("debrid_jobs")) {
+        var debridBusy = true
+        if (res["debrid_jobs"] is List<*>) {
             val debridJobs = Json.list(res["debrid_jobs"])
             val serviceHolds = MaglevTorrentService.instance?.isForeground == true
-            ctx?.let { DebridWait.sync(it, DebridWait.state(debridJobs, downloads, serviceHolds), appInForeground) }
+            val debridState = DebridWait.state(debridJobs, downloads, serviceHolds)
+            debridBusy = debridState.needed || (res["debrid_jobs_unread"] as? Number)?.toInt() != 0
+            ctx?.let { DebridWait.sync(it, debridState, appInForeground) }
             notifyDebridStops(debridJobs)
         }
         val items = DownloadNoticeModel.items(torrents, downloads, ctx?.let { c -> val held = videoHeldIds(c); com.maglev.engine.videosites.VideoWork.readingJobs(c).filter { it.id !in held } } ?: emptyList())
@@ -1524,10 +1528,14 @@ object EngineHost {
             receiptsSwept = true
             ctx?.let { StorageManager.forgetUnusedReceipts(it, Json.list(res["debrid_jobs"]), downloads + torrents) }
         }
+        ctx?.let { c -> LateCoverWorker.finished(c, downloads) }
         ctx?.let { c -> com.maglev.engine.videosites.LyricsStaging.place(c, downloads) { StorageManager.copiedUri(c, DL_PREFIX + it) ?: StorageManager.movedTo(c, DL_PREFIX + it) } }
         freeStagedAtSeedLimit(torrents, copyPoll)
         moveOnStaged(torrents, copyPoll)
-        checkAutoExit(transfers)
+        if (!governance.autoExitOnComplete) autoExit.reset()
+        else if (res["torrents"] is List<*> && res["downloads"] is List<*>) {
+            checkAutoExit(torrents, downloads, debridBusy || res["streaming"] != false)
+        }
         // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
         if (appInForeground && ++pollsSinceDownloadCheck >= DOWNLOAD_CHECK_POLLS) {
             pollsSinceDownloadCheck = 0
@@ -1908,7 +1916,6 @@ object EngineHost {
                 val state = t["state"] as? String
                 val prevSt = prevState[id]
                 if (state == "DOWNLOADING") {
-                    sawDownloading = true
                     sawDownloadingById[id] = true
                 }
                 // The user removed files from a finished torrent. Either it stays finished (the mark is dropped
@@ -5252,14 +5259,13 @@ object EngineHost {
         return ok
     }
 
-    private fun checkAutoExit(torrents: List<Map<String, Any?>>) {
-        if (copying.isNotEmpty() || copyObserved || copyFailures.hasTimedRetry(lastPollAt) ||
-            ctx?.let { pendingSaved(it) > 0 } == true || !governance.autoExitOnComplete || autoExitFired || !sawDownloading || torrents.isEmpty()) return
-        val allDone = torrents.all { isFinished(it) }
-        if (allDone) {
-            autoExitFired = true
-            shutdownAndExit()
+    private fun checkAutoExit(torrents: List<Map<String, Any?>>, downloads: List<Map<String, Any?>>, busy: Boolean) {
+        val pending = copying.isNotEmpty() || copyObserved || copyFailures.hasTimedRetry(lastPollAt) || movingOn.get()
+        val c = ctx ?: return
+        val exit = autoExit.observe(torrents, downloads, ::isFinished) {
+            busy || pending || pendingSaved(c) > 0 || videoBusy(c) || deliveryWork(c, torrents, downloads)
         }
+        if (exit) shutdownAndExit()
     }
 
     // endregion
@@ -5439,7 +5445,7 @@ object EngineHost {
                             // Only a picture Maglev made for this download is read; anything else is ignored.
                             val cover = Mp3Converter.prepareCover(
                                 spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
-                            )
+                            ).ifEmptyCover(c, job.id)
                             if (opus) {
                                 val r = OpusRoute.convert(
                                     c, job.id, src, o,
@@ -5448,6 +5454,7 @@ object EngineHost {
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
                                 Log.i(TAG, "opus ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                                LateCoverWorker.saved(c, job.id, o, cover.isNotEmpty())
                                 com.maglev.engine.videosites.LyricsStaging.saved(c, job.id, o)
                             } else {
                                 val r = Mp3Route.convert(
@@ -5457,6 +5464,7 @@ object EngineHost {
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
                                 Log.i(TAG, "mp3 ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                                LateCoverWorker.saved(c, job.id, o, cover.isNotEmpty())
                                 com.maglev.engine.videosites.LyricsStaging.saved(c, job.id, o)
                             }
                         } finally {
@@ -5485,7 +5493,7 @@ object EngineHost {
         // Only a picture Maglev made for this download is read; anything else is ignored.
         val cover = Mp3Converter.prepareCover(
             spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
-        )
+        ).ifEmptyCover(c, id)
         val r = M4aRoute.convert(
             c, id, src, o,
             M4aRoute.Spec(spec.title, spec.artist, spec.album, spec.track, cover, com.maglev.engine.videosites.LyricsStaging.forEmbed(c, id), spec.trackTotal),
@@ -5494,9 +5502,13 @@ object EngineHost {
             onProgress = { p -> NativeCore.nativeMuxProgress(id, p) },
         )
         Log.i(TAG, "m4a $id: ${r.bytes / 1024} KiB via ${r.route}, tagged ${r.tagged}")
+        LateCoverWorker.saved(c, id, o, cover.isNotEmpty() && r.tagged)
         com.maglev.engine.videosites.LyricsStaging.saved(c, id, o)
         return r.moved
     }
+
+    private fun ByteArray.ifEmptyCover(c: Context, id: String): ByteArray =
+        if (isNotEmpty()) this else LateCoverWorker.prepared(c, id)
 
     /** The preflight and the actual add must use the same destination, including the sort override. */
     private fun downloadDestination(c: Context?, opts: MutableMap<String, Any?>): String? {
@@ -5541,6 +5553,7 @@ object EngineHost {
     fun downloadConflict(url: String, options: Map<String, Any?>): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        CoverFetch.consume(opts)
         opts["duplicate_action"] = "check"
         val tree = downloadDestination(c, opts)
         return checkDownload(c, url, opts, opts["open_ticket"] as? String, tree)
@@ -5577,6 +5590,7 @@ object EngineHost {
     fun addDownload(url: String, options: Map<String, Any?>): Map<String, Any?> {
         val c = requireCtx()
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        val artwork = CoverFetch.consume(opts)
         val queued = takeQueued(opts)
         // Saved with the row, so a start puts back a mark that Android closed Maglev too early to save (NotStarted.repair).
         if (queued) opts["queued"] = true
@@ -5656,6 +5670,9 @@ object EngineHost {
             } ?: cleanupBusy()
         }
         if (ownCover != null && !isOk(res) && c != null) Mp3Converter.deleteCover(c, ownCover)
+        if (c != null && ownCover == null && artwork != null) {
+            runCatching { CoverFetch.afterAdd(c, artwork, res) }
+        }
         // A song's words are looked up while it downloads; the conversion waits a short while for them (see LyricsStaging).
         // Best effort: nothing about lyrics may turn an add that worked into a failed one.
         if (c != null && isOk(res)) (res["id"] as? String)?.let {
@@ -6170,6 +6187,7 @@ object EngineHost {
                 // Placed sidecars use location-only receipts. They can make cleanup unconfirmed.
                 if (c != null && !com.maglev.engine.videosites.SubtitleStaging.removePlaced(c, id, deleteFiles)) cleanupConfirmed = false
                 // Its lyrics search and private staging go with it.
+                ctx?.let { LateCoverWorker.discard(it, id) }
                 ctx?.let { com.maglev.engine.videosites.LyricsStaging.discard(it, id) }
                 if (c != null && !com.maglev.engine.videosites.LyricsStaging.removePlaced(c, id, deleteFiles)) cleanupConfirmed = false
                 dropPausedByAll(markKey)
@@ -6186,6 +6204,7 @@ object EngineHost {
     fun refreshDownloadUrl(id: String, url: String, options: Map<String, Any?>): Map<String, Any?> {
         @Suppress("UNCHECKED_CAST")
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        CoverFetch.consume(opts)
         // `start` is a plain add's own (giveWaitingLink): a link given here keeps a pause from before a restart.
         opts.remove("start")
         val interactive = opts["duplicate_ticket"] != null

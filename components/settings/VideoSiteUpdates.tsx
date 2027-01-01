@@ -120,7 +120,7 @@ export function VideoSiteUpdates() {
             <Toggle
               value={prefs.videoSitesAuto}
               onValueChange={(videoSitesAuto) => setPrefs({ videoSitesAuto })}
-              accessibilityLabel="Update the video reader automatically"
+              accessibilityLabel="Update automatically"
             />
           }
         />

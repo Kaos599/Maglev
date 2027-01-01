@@ -870,6 +870,9 @@ video-sites-share-action:
 video-sites-sign-in:
   summary: Opens the sites you have signed in to, so Maglev can use your account
     for videos that need it.
+video-sites-playlist-first:
+  summary: Off by default. Tap a saved site to use your account for playlists
+    and their videos, even when public. Turn it off to sign in only when needed.
 video-sites-sign-in-add:
   summary: Adds a site whose sign-in Maglev can use for downloads; enter an
     address like youtube.com.

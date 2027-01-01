@@ -156,13 +156,13 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
             ) : null}
             {shown?.detailUrl ? (
               <View style={styles.cell}>
-                <Button label="Open page" icon="network" variant="secondary" fullWidth stacked accessibilityLabel="Open source page in browser" onPress={onOpenInBrowser} />
+                <Button label="Open page" icon="network" variant="secondary" fullWidth stacked accessibilityLabel="Open page in browser" onPress={onOpenInBrowser} />
               </View>
             ) : null}
           </View>
         ) : null}
-        {busy && slow ? <Text style={styles.note}>Getting the {noun}…</Text> : failure && (!shownKind || failure === 'unavailable') ? <Text style={styles.fail}>This result has no public link to share.</Text>
-          : failure === 'retry' ? <Text style={styles.fail}>Couldn't get the {noun}. Try again.</Text> : null}
+        {busy && slow ? <Text style={styles.note}>Getting the {noun}…</Text> : failure && (!shownKind || failure === 'unavailable') ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.fail}>This result has no public link to share.</Text>
+          : failure === 'retry' ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.fail}>Couldn't get the {noun}. Try again.</Text> : null}
         <ButtonPair>
           <Button label={shown?.added ? 'Already added' : 'Add'} icon="download" fullWidth disabled={shown?.added} onPress={onAdd} />
           <Button label="Close" variant="secondary" fullWidth onPress={onClose} />

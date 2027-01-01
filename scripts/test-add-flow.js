@@ -148,6 +148,21 @@ async function finder() {
   const vHave = matchTransfers(v, [], [{ pageUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', urlDisplay: 'x' }]);
   check('a video page matches a saved page link', vHave.size === 1 && vHave.has(v[0].key));
   const big = Array.from({ length: 534 }, (_, i) => `https://example.com/f${i}.zip`).join('\n');
+  let displays = 0;
+  const finished = Array.from({ length: 500 }, (_, i) => ({
+    state: 'finished', get urlDisplay() { displays++; return `https://example.com/f${i}.zip`; },
+  }));
+  const matches = matchTransfers(extractLinks(big), [], finished);
+  check('each saved display URL is indexed once for the entire batch', matches.size === 500 && displays === 500);
+  const queryFiles = extractLinks('https://example.com/a.zip?id=1\nhttps://example.com/a.zip\nhttps://example.com/b.zip');
+  const { findFinishedDownload } = await import('../utils/alreadyDownloaded.ts');
+  const mixed = [
+    { state: 'finished', urlDisplay: 'https://example.com/a.zip' },
+    { state: 'finished', pageUrl: 'https://example.com/other', urlDisplay: 'https://example.com/b.zip' },
+  ];
+  const indexed = matchTransfers(queryFiles, [], mixed);
+  check('batch matches the single-link rule for signed files and page-backed downloads',
+    queryFiles.length === 3 && queryFiles.every(f => indexed.has(f.key) === !!findFinishedDownload(f.url, mixed)));
   const t0 = Date.now();
   check('534 links are found in well under a second', extractLinks(big).length === 534 && Date.now() - t0 < 500 && MAX_LINKS === 500);
   const { buildQueueEntries, isSafeShareId } = await import('../utils/linkBatch.ts');

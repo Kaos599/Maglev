@@ -87,7 +87,7 @@ export function Card({ children }: { children: React.ReactNode }) {
 export function Caption({ children, tone }: { children: React.ReactNode; tone?: 'warning' }) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
-  return <Text style={[s.caption, tone === 'warning' && { color: colors.warning }]}>{children}</Text>;
+  return <Text accessibilityLiveRegion={tone === 'warning' ? 'polite' : 'none'} style={[s.caption, tone === 'warning' && { color: colors.warning }]}>{children}</Text>;
 }
 
 /** SectionHeader, then one or more cards, then an optional caption directly under them. Same spacing as the Settings root. */

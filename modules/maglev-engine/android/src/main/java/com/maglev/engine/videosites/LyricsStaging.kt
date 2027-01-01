@@ -48,6 +48,7 @@ import java.util.concurrent.TimeUnit
  * the folder (a late lookup then finds it gone and stops).
  */
 object LyricsStaging {
+    private val folders = StagingFolders()
     private const val TAG = "LyricsStaging"
     private const val FETCHING = ".fetching"
     private const val SYNCED = "synced.lrc"
@@ -148,6 +149,7 @@ object LyricsStaging {
         synchronized(lock) {
             val d = dir(context, downloadId)
             d.mkdirs()
+            folders.changed()
             File(d, FETCHING).writeText("")
             fetching += downloadId
             ended[downloadId] = CountDownLatch(1)
@@ -287,6 +289,10 @@ object LyricsStaging {
         }
     }
 
+    internal fun pending(c: Context, id: String): Boolean = synchronized(lock) {
+        id in placing || id in fetching || dir(c, id).isDirectory
+    }
+
     /** The download was removed: stop its lookup and delete what it found. */
     fun discard(context: Context, downloadId: String) {
         synchronized(lock) {
@@ -315,7 +321,7 @@ object LyricsStaging {
      * created, or null while it waits.
      */
     fun place(context: Context, downloads: List<Map<String, Any?>>, copiedUri: (String) -> String?) {
-        val ids = root(context).list() ?: return
+        val ids = folders.ids(root(context))
         if (ids.isEmpty()) return
         val byId = HashMap<String, Map<String, Any?>>()
         for (d in downloads) (d["id"] as? String)?.let { byId[it] = d }
@@ -491,6 +497,7 @@ object LyricsStaging {
             // Gone, moved or changed during the copy: the copy goes, never back into the song's place.
             if (stampOf(song) != stamp) return Retag.NO
             if (!tmp.renameTo(song)) return Retag.RETRY
+            LateCoverWorker.saved(context, id, song)
             Log.i(TAG, "added late lyrics to the file")
             // Music apps read the tags from the media store, which keeps the old ones until the file is scanned again.
             // Scanned even with gallery hiding on: the store's row would otherwise keep the old size and tags.
