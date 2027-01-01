@@ -212,6 +212,7 @@ impl PieceTracker {
         }
 
         // Update ownership (piece stays in inflight, just changes owner)
+        self.chunks.maglev_change_owner(piece);
         let missing = self.chunks.maglev_missing_chunks(piece);
         let info = self.inflight.get_mut(&piece)?;
         info.peer = req.peer;
@@ -258,6 +259,13 @@ impl PieceTracker {
     /// Mark piece as failed after hash verification failure - requeues the piece.
     pub fn mark_piece_hash_failed(&mut self, piece: ValidPieceIndex) {
         self.chunks.maglev_check_failed(piece);
+    }
+
+    /// MAGLEV PATCH (hunk 38): whether others had written part of the piece before its owner took it. When its check fails,
+    /// the bad block may be theirs.
+    pub fn maglev_is_shared(&self, piece: ValidPieceIndex) -> bool {
+        let total = self.chunks.get_lengths().chunks_per_piece(piece) as usize;
+        self.inflight.get(&piece).is_some_and(|info| info.missing < total)
     }
 
     /// Release all pieces owned by a peer (on peer death, or when it chokes us).
@@ -763,6 +771,34 @@ mod tests {
         let mut tracker = PieceTracker::new(tracker.into_chunks());
         assert_eq!(reserved(acquire(&mut tracker, &files, 2, None)), piece);
         assert_eq!(tracker.chunks().maglev_missing_chunks(piece), 4);
+    }
+
+    #[test]
+    fn a_piece_that_failed_a_check_comes_from_one_peer_the_next_time() {
+        let (mut tracker, files) = four_chunk_tracker();
+        let fast = Some(Duration::ZERO);
+        let steal = |tracker: &mut PieceTracker, who| {
+            assert!(matches!(acquire(tracker, &files, who, fast), AcquireResult::Stolen { .. }));
+        };
+        let piece = reserved(acquire(&mut tracker, &files, 1, None));
+        write_chunk(&mut tracker, 0);
+        // The second peer fetches only the rest, so a bad block may not be its own.
+        steal(&mut tracker, 2);
+        assert_eq!(tracker.chunks().maglev_missing_chunks(piece), 3);
+        (1..4).for_each(|n| write_chunk(&mut tracker, n));
+        tracker.begin_check(piece);
+        assert!(tracker.maglev_is_shared(piece));
+        tracker.take_inflight(piece);
+        tracker.mark_piece_hash_failed(piece);
+
+        // Now a steal starts over, and whoever completes the piece wrote all of it.
+        assert_eq!(reserved(acquire(&mut tracker, &files, 1, None)), piece);
+        write_chunk(&mut tracker, 0);
+        steal(&mut tracker, 2);
+        assert_eq!(tracker.chunks().maglev_missing_chunks(piece), 4);
+        (0..4).for_each(|n| write_chunk(&mut tracker, n));
+        tracker.begin_check(piece);
+        assert!(!tracker.maglev_is_shared(piece));
     }
 
     #[test]

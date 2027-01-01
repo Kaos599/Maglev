@@ -299,6 +299,18 @@ impl ChunkTracker {
         self.mark_piece_broken_if_not_have(index);
     }
 
+    /// MAGLEV PATCH (hunk 38): another peer takes over a piece that is being fetched. When the piece failed a check before,
+    /// the new peer fetches all of it: a bad block left by the first would make the second look guilty every time.
+    pub fn maglev_change_owner(&mut self, index: ValidPieceIndex) {
+        if !self.maglev_failed_check.contains(&index) {
+            return;
+        }
+        self.maglev_mobile_pending.remove(&index);
+        if let Some(s) = self.chunk_status.get_mut(self.lengths.chunk_range(index)) {
+            s.fill(false);
+        }
+    }
+
     /// MAGLEV PATCH (hunk 38): gives a piece back to the queue. The chunks already written stay, so the next peer fetches
     /// only the rest; the hash check still covers the whole piece. A piece with every chunk written was waiting for its
     /// check: nobody would be left to ask for, so it starts again, and so does one that failed a check before.
@@ -319,10 +331,7 @@ impl ChunkTracker {
     pub fn mark_piece_downloaded(&mut self, idx: ValidPieceIndex) {
         let id = idx.get() as usize;
         self.maglev_failed_check.remove(&idx);
-        // While its hash was being checked the piece was neither in-flight nor have, and
-        // anything that queues "selected and not have" - update_only_files() re-selecting
-        // its file - queued it. A piece we have is not one a peer should be handed, so
-        // whatever queued it in that window is undone here.
+        // A piece we have is not one a peer should be handed, whatever queued it meanwhile.
         self.queue_pieces.set(id, false);
         if !self.have.as_slice()[id] {
             self.have.as_slice_mut().set(id, true);

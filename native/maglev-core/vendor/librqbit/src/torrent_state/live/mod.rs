@@ -2220,7 +2220,8 @@ impl PeerHandler {
         if !should_process {
             return Ok(());
         }
-        self.state
+        let processed = self
+            .state
             .process_received_chunk(
                 self.addr,
                 &self.counters,
@@ -2229,7 +2230,19 @@ impl PeerHandler {
                 piece.len() as u64,
                 self.maglev_mobile,
             )
-            .await
+            .await;
+        match processed {
+            // MAGLEV PATCH (hunk 38): the bad block may be from a peer that had the piece before, so this one stays. The
+            // piece is fetched again from one peer alone, and that peer is dropped if it fails again.
+            Err(e)
+                if e.downcast_ref::<crate::webseed::PieceHashFailed>()
+                    .is_some_and(|failed| failed.shared) =>
+            {
+                debug!("a piece with blocks from several peers failed its check, keeping the peer");
+                Ok(())
+            }
+            processed => processed,
+        }
     }
 }
 
@@ -2441,20 +2454,23 @@ impl TorrentStateLive {
                     state.transmit_haves(chunk_info.piece_index);
                 }
                 false => {
+                    let shared = {
+                        let mut g = state.lock_write("mark_piece_broken");
+                        let pieces = g.get_pieces_mut()?;
+                        let shared = pieces.maglev_is_shared(chunk_info.piece_index);
+                        pieces.take_inflight(chunk_info.piece_index);
+                        pieces.mark_piece_hash_failed(chunk_info.piece_index);
+                        shared
+                    };
                     warn!(
                         id = state.shared.id,
                         info_hash = ?state.shared.info_hash,
                         ?addr,
-                        "checksum for piece={} did not validate. disconnecting peer.", index
+                        shared,
+                        "checksum for piece={} did not validate", index
                     );
-                    {
-                        let mut g = state.lock_write("mark_piece_broken");
-                        let pieces = g.get_pieces_mut()?;
-                        pieces.take_inflight(chunk_info.piece_index);
-                        pieces.mark_piece_hash_failed(chunk_info.piece_index);
-                    }
                     state.new_pieces_notify.notify_waiters();
-                    return Err(crate::webseed::PieceHashFailed.into());
+                    return Err(crate::webseed::PieceHashFailed { shared }.into());
                 }
             };
             Ok(())

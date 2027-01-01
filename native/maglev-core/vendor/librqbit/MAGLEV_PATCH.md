@@ -674,8 +674,9 @@ Model: `specs/torrent-pieces/`.
     not answered (`LivePeerState::forget_inflight_requests`) and gives its pieces back. `src/chunk_tracker.rs`
     `maglev_requeue` keeps the written chunks of a piece that goes back to the queue (a choke, a lost peer, a pause), and
     the requester asks only for the rest (`chunk_wanted`), also after a steal. It stops asking when the piece is no
-    longer its own. A piece that failed a check once always starts from nothing (`maglev_failed_check`), so blocks from several peers can spoil it
-    only once. `begin_check` scales the time of a part to a whole piece, so the steal thresholds mean what they did.
+    longer its own. A piece that failed a check once always starts from nothing, also after a steal
+    (`maglev_failed_check`, `maglev_change_owner`), so blocks from several peers can spoil it only once. When such a mix fails,
+    `PieceHashFailed::shared` is set and the peer that completed it stays: the bad block may be another's. `begin_check` scales the time of a part to a whole piece, so the steal thresholds mean what they did.
     Test: `peer_diag::tests::wire::a_choke_gives_the_requests_back_and_keeps_the_blocks`.
 39. `src/session.rs` `PeerRxTorrentInfo`: trackers get `left` = 16 KiB while a magnet's size is unknown, and the whole size
     while the files are checked. Upstream sent 0, or close to it, which says "seeder".

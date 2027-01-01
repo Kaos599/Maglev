@@ -31,7 +31,11 @@ pub(crate) use worker::spawn_web_seeds;
 /// queue by then.
 #[derive(Debug, thiserror::Error)]
 #[error("the piece failed the hash check")]
-pub(crate) struct PieceHashFailed;
+pub(crate) struct PieceHashFailed {
+    /// MAGLEV PATCH (hunk 38): others had written part of the piece before this source took it, so the bad block may be
+    /// theirs. The next try comes from one source only. A web seed writes every block again and judges for itself.
+    pub shared: bool,
+}
 
 /// The handle under which the piece tracker knows web seed number `id` of a torrent: an
 /// address in the discard-only prefix `100::/64` (RFC 6666), which no peer can have.
