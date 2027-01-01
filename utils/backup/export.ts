@@ -331,11 +331,10 @@ export async function buildBackup(deps: ExportDeps, opts: ExportOptions = {}): P
       omittedDownloadLinks++;
       continue;
     }
+    // One link with nothing to restore from (it needs a new link, say) is left out, not a reason to save nothing.
     const download = downloadToBackup(d);
     if (!download) {
-      if (deps.requireWholeDownloadLinks) {
-        throw new TransferReadError();
-      }
+      if (deps.requireWholeDownloadLinks) omittedDownloadLinks++;
       continue;
     }
     if (download.video) {
