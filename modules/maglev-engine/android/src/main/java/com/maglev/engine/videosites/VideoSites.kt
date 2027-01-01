@@ -1285,7 +1285,9 @@ object VideoSites {
         } catch (e: VideoSitesException) {
             if (e.code != NEEDS_LOGIN && e.code != MAY_NEED_LOGIN) throw e
             val site = e.site ?: linkSite ?: throw e
-            if ((playlistStart != null || queueEntry) && site != linkSite) throw e
+            // A list's page is only ever read with its own site's account. One of its videos may live elsewhere: that
+            // site's own listing or this queue's grant for it, checked below, still decides.
+            if (playlistStart != null && site != linkSite) throw e
             // Whatever the mode, Try again with my account then asks for the site this error named.
             if (!read.memoryOnly && !read.accountOut) remember(read.url, site)
             if (read.mode != SIGN_IN_AUTO || read.accountOut) throw e
@@ -2508,8 +2510,12 @@ object VideoSites {
     internal fun playlistPages(raw: JSONObject, start: Int, count: Int): Map<Int, JSONObject> {
         val pages = linkedMapOf<Int, JSONObject>()
         var cursor = start
+        // The read asked for one entry more than its pages hold. When all of them came, the list may go on, however
+        // many of them a page had to leave out.
+        val full = (raw.optJSONArray("entries")?.length() ?: 0) > PLAYLIST_PAGE * count
         repeat(count) {
             val page = trimPlaylist(raw, cursor, cursor - start)
+            if (full) page.put("truncated", true)
             pages[cursor] = page
             val next = page.getInt("next")
             if (!page.getBoolean("truncated") || next <= cursor) return pages

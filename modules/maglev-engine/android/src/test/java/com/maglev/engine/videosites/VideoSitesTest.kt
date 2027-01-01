@@ -714,7 +714,16 @@ class VideoSitesTest {
         val last = pages.getValue(202)
         assertEquals("101", last.getJSONArray("entries").getJSONObject(0).getString("id"))
         assertEquals(302, last.getInt("next"))
-        assertFalse(last.getBoolean("truncated"))
+        // All 201 rows asked for came back, so there may be a row 302 even with one video left out.
+        assertTrue(last.getBoolean("truncated"))
+    }
+
+    @Test fun publicWindowEndsWhenTheReadCameBackShort() {
+        val rows = JSONArray()
+        for (i in 0..199) rows.put(JSONObject().put("url", "https://example.com/watch/$i").put("id", i.toString()))
+        val pages = VideoSites.playlistPages(JSONObject().put("entries", rows), 101, 2)
+        assertEquals(listOf(101, 201), pages.keys.toList())
+        assertFalse(pages.getValue(201).getBoolean("truncated"))
     }
 
     @Test fun anEntrysOwnPageStandsInForAMissingLink() {
