@@ -488,6 +488,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var documentId = java.util.UUID.randomUUID().toString()
     private val declarations = LegacyPlaylists<JavaScriptReplyProxy>()
     private var legacySniff = false
+    // Of the WebView that is there now: the isolated script is in, and the one that hands it the page's answers.
+    private var sniffInWorld = false
+    private var answersIn = false
     // A WebView without profiles can retain its private document when the setting changes.
     private val privateDocument: Boolean get() = pageState.privatePage
     // The private session this view is in now (its profile's name or the marker's), and the one its page was loaded in. A
@@ -1370,6 +1373,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         enableSiteIconsIfAllowed()
+        installPageAnswers(webView)
         requestThumbnail()
         val u = pendingUrl ?: return
         pendingUrl = null
@@ -2414,6 +2418,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * the current page, never to another tab, since the listener belongs to this WebView.
      */
     private fun installStreamSniff(w: WebView) {
+        sniffInWorld = false
+        answersIn = false
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         if (WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) {
             installSniffInWorld(w)
@@ -2448,6 +2454,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             }
             listener = true
             WebViewCompat.addJavaScriptOnEvent(w, StreamSniff.SCRIPT, WebViewCompat.INJECTION_EVENT_DOCUMENT_START, rules, world)
+            sniffInWorld = true
             installPageAnswers(w)
         } catch (t: Throwable) {
             Log.w("MaglevBrowserView", "stream sniff not registered: ${t.message}")
@@ -2455,9 +2462,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
-    /** Only beside the isolated script, which is the one that listens. Without it, or when this fails, nothing else changes. */
+    /**
+     * Only beside the isolated script, which is the one that listens. Without it, or when this fails, nothing else changes.
+     * A sign-in tab never gets it: nobody looks for videos there, and its site checks the browser most closely. What kind
+     * of tab this is comes with the first props, so [applyProps] asks again before the first page loads.
+     */
     private fun installPageAnswers(w: WebView) {
-        if (!PageAnswers.ON) return
+        if (!PageAnswers.ON || !sniffInWorld || answersIn || !(mediaInspection || privateMode)) return
+        answersIn = true
         try {
             WebViewCompat.addDocumentStartJavaScript(w, PageAnswers.SCRIPT, setOf("*"))
         } catch (t: Throwable) {
