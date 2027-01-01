@@ -232,7 +232,7 @@ export const READ_METHODS: readonly string[] = [
   'downloadConflict', 'shutdown', 'stopMaglev', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
   'shareExportedTorrent', 'shareViewPng', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
   'version', 'sortPreview', 'pickDownloadFolder', 'useDefaultDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'folderWritable', 'openFile', 'shareFile', 'shareFiles',
-  'openFolder', 'openOldFolder', 'openDefaultFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'shareDownloads', 'getActiveBlocks', 'getNetworkState', 'setFollowed', 'getFollowed',
+  'openFolder', 'openOldFolder', 'openDefaultFolder', 'openDownloadFolder', 'checkDownload', 'openDownload', 'shareDownload', 'shareDownloads', 'getActiveBlocks', 'getNetworkState', 'setFollowed', 'getFollowed',
   'getBoostStatus', 'boostStop', 'resetBoostCount', 'setLeaving',
   'openStream', 'setSchedule', 'getScheduleStatus', 'setFeedAutomation', 'getFeedAutomationStatus', 'setGovernance',
   // Debrid: account reads, and the calls that only forget or cancel
@@ -1159,6 +1159,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public allowLanHost(id: string): Promise<EngineResult> {
     return this.route('allowLanHost', id);
+  }
+  public checkDownload(id: string): Promise<EngineResult<{ sha256: string; bytes: number; kind: string }>> {
+    return this.route('checkDownload', id);
   }
   public openDownload(id: string): Promise<EngineResult> {
     return this.route('openDownload', id);

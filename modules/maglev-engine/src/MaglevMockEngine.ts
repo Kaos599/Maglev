@@ -1400,6 +1400,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public async openDownloadFolder(id: string): Promise<EngineResult> {
     return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true } : { ok: false, code: 'NOT_FOUND', debugMessage: 'No such download.' };
   }
+  public async checkDownload(_id: string): Promise<EngineResult<never>> {
+    return { ok: false, code: 'ENGINE_UNAVAILABLE', debugMessage: 'File checks require Android.' };
+  }
   public async openDownload(id: string): Promise<EngineResult> {
     return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true } : { ok: false, code: 'NOT_FOUND', debugMessage: 'No such download.' };
   }

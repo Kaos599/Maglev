@@ -3034,9 +3034,9 @@ One row lists the ways to support the app. Maglev is free and has no ads.
 
 URL: https://harshdayal.dev/maglev/docs/settings
 
-Complete index of all 41 Settings screens and 282 options in Maglev for Android, with plain-English explanations and defaults.
+Complete index of all 41 Settings screens and 283 options in Maglev for Android, with plain-English explanations and defaults.
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 282 options across 41 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 283 options across 41 screens.
 
 ## About
 
@@ -3061,6 +3061,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Check files automatically | When downloads finish | Reads each link download that finishes while Maglev is running to calculate its SHA-256 checksum on your phone. Default: Off. Large files may slow your phone. You can also check a file in transfer details and compare its checksum with the publisher's. Maglev asks before opening a VirusTotal report. |
 | Close when done | When downloads finish | Closes Maglev after the last download finishes. Default: Off. |
 | Resume after restart | When downloads finish | Continues downloads after the phone restarts or Maglev updates. Default: On. |
 | Start shared links right away | Adding downloads | Starts shared magnets, torrent files and file links at once with all their files, with no card. Default: Off. A torrent file from a file manager still asks which files, and web pages still show the card. |

@@ -442,6 +442,9 @@ class MaglevEngineModule : Module() {
         AsyncFunction("allowLanHost") { id: String, promise: Promise ->
             io(promise) { EngineHost.allowLanHost(id) }
         }
+        AsyncFunction("checkDownload") { id: String, promise: Promise ->
+            io(promise) { EngineHost.checkDownload(id) }
+        }
         AsyncFunction("openDownload") { id: String, promise: Promise ->
             engine(promise) { EngineHost.openDownload(id) }
         }

@@ -436,6 +436,10 @@ downloads-add-without-asking:
   default: Off
   when: A torrent file from a file manager still asks which files, and web pages
     still show the card.
+downloads-auto-check:
+  summary: Reads each link download that finishes while Maglev is running to calculate its SHA-256 checksum on your phone.
+  default: Off
+  when: Large files may slow your phone. You can also check a file in transfer details and compare its checksum with the publisher's. Maglev asks before opening a VirusTotal report.
 downloads-close-when-done:
   summary: Closes Maglev after the last download finishes.
   default: Off

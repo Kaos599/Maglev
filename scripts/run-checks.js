@@ -186,6 +186,8 @@ test-subtitle-requests|subtitles|Subtitle request outcomes, phase roll-up, retry
 test-subtitles-row|subtitles,downloads|The Subtitles row on the download page: phases, buttons, when it shows.
 test-browser-hardening|browser|No downloads without a tap, Back-hijack guard, HTTPS-first, mining block list.
 test-engine-restart|engine|Notification and tile actions start the engine first if Android killed it.
+test-file-checks|settings|Local file checks stay opt-in and ignore old transfers.
+test-file-check-ui|settings|Publisher checksum comparison and explicit VirusTotal consent.
 test-settings-coverage|settings|Every settings row has a search entry and every entry has a row.
 test-ui-edges|ui|Undo window, search leaving, highlight dialog height, plain launches, light mode edges.
 test-off-sources|search|No-results hint points to sources that are off, with the right count and words.

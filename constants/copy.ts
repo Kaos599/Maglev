@@ -3314,3 +3314,12 @@ export const connectionTest = {
   back: 'Back to files',
   reportTitle: 'Maglev connection test',
 } as const;
+
+export const fileCheckCopy = {
+  failed: { title: 'Couldn’t check this file', body: 'Make sure the file is still in its folder and Maglev can read it.' },
+  match: { title: 'Checksums match', body: 'The last check matches what you pasted. A match alone doesn’t prove the file is safe.' },
+  mismatch: { title: 'Checksums don’t match', body: 'Don’t open this file. Check the publisher’s checksum for this exact version.' },
+  openError: 'Couldn’t open VirusTotal. Copy the checksum and search for it in a browser.',
+  copied: 'Checksum copied',
+  copyError: 'Couldn’t copy the checksum',
+} as const;
