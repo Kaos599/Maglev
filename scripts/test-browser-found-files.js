@@ -1933,6 +1933,19 @@ async function main() {
   check('largest quality estimate, flagged as an estimate', JSON.stringify(s.streamEstimate([v({ height: 480, estBytes: 100 }), v({ height: 1080, estBytes: 900 })])) === JSON.stringify({ bytes: 900, height: 1080 }));
   check('no estimate in the manifest is null', s.streamEstimate([v({ height: 480 })]) === null && s.streamEstimate([]) === null);
   {
+    const { pickStreamVariant } = await import('../components/browser/streamChoice.ts');
+    const { STREAM_QUALITIES } = await import('../utils/prefs/browser.ts');
+    const ladder = [v({ id: 'a', height: 2160, bandwidth: 9, estBytes: 9000 }), v({ id: 'b', height: 720, bandwidth: 3, estBytes: 3000 }), v({ id: 'c', height: 1080, bandwidth: 5, estBytes: 5000 })];
+    const blind = [v({ id: 'hi', bandwidth: 9, estBytes: 9000 }), v({ id: 'lo', bandwidth: 2, estBytes: 2000 })];
+    check('the row shows the quality the sheet preselects, for every setting', [ladder, blind].every((all) => STREAM_QUALITIES.filter((q) => q !== 'ask').every((q) => {
+      const row = s.streamEstimate(all, q), sheet = pickStreamVariant(all, q);
+      return row?.bytes === sheet.estBytes && row.height === sheet.height;
+    })));
+    check('the saved setting counts when none is passed: 1080p by default', s.streamEstimate(ladder)?.height === 1080);
+    check('"Ask for quality" preselects none, so the biggest stands for the stream', s.streamEstimate(ladder, 'ask')?.bytes === 9000);
+    check('a preselected quality without an estimate never borrows another one', s.streamEstimate([ladder[0], v({ height: 1080 })], '1080') === null);
+  }
+  {
     const src = read('components/browser/useFoundSize.ts');
     check('streams are probed through the engine, not guessed', /probeStream/.test(src) && /streamEstimate\(/.test(src));
   }
