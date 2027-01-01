@@ -4,6 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type, touch } from '../../constants/theme';
 import { perTheme } from '../../constants/perTheme';
 import { FocusAnchor, sectionKey } from '../settings/settingsFocus';
+import { useNarrowText } from './useNarrowText';
 import { useFocusRing } from './useFocusRing';
 
 export interface SectionHeaderProps {
@@ -15,13 +16,14 @@ export interface SectionHeaderProps {
 }
 
 export function SectionHeader({ title, actionLabel, onAction, trailing }: SectionHeaderProps) {
+  const stack = useNarrowText() && !!(trailing || (actionLabel && onAction));
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { focusStyle, onFocus, onBlur } = useFocusRing({ borderRadius: radius.sm });
   return (
     <FocusAnchor anchorKey={sectionKey(title)}>
-      <View style={styles.row}>
-        <Text style={styles.title} accessibilityRole="header" numberOfLines={1}>
+      <View style={[styles.row, stack && styles.stacked]}>
+        <Text style={styles.title} accessibilityRole="header">
           {title}
         </Text>
         {trailing ? <View style={styles.trailing}>{trailing}</View> : null}
@@ -51,17 +53,19 @@ const makeStyles = perTheme((c: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'flex-end',
       justifyContent: 'space-between',
+      gap: spacing.sm,
       paddingHorizontal: spacing.lg,
       paddingBottom: spacing.sm,
     },
+    stacked: { flexDirection: 'column', alignItems: 'flex-start' },
     title: {
       ...type.bodyStrong,
       fontSize: type.size.sm,
       color: c.textMuted,
       flexShrink: 1,
     },
-    trailing: { marginLeft: spacing.sm, marginRight: 'auto' },
-    action: { minHeight: 20, justifyContent: 'center' },
+    trailing: { marginRight: 'auto', maxWidth: '100%' },
+    action: { maxWidth: '100%', minHeight: 20, justifyContent: 'center' },
     pressed: { opacity: 0.6 },
     actionText: { ...type.bodyStrong, fontSize: type.size.sm, color: c.accentText },
   }),

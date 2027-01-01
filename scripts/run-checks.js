@@ -199,6 +199,8 @@ test-network-change|engine|A default-network change reaches Rust.
 test-underline|ui|Section tabs reveal the active label and keep accessible counts.
 test-private-selector|browser|Private browsing waits for cleanup before restoring regular tabs.
 test-browser-toolbar|browser|Browser toolbar position and shortcuts follow saved choices.
+test-settings-layout|ui,settings|Scaled slider labels, headings, dialog focus and filter list removal.
+test-destructive-sheet-flows|ui,settings|Confirmed rule and cookies removal and one-window schedule editing.
 test-design-system|ui|Code follows DESIGN.md and DESIGN.md follows code.
 test-textfield|ui|The TextField component keeps its source contract.
 test-session-hand-off|downloads,browser|A download a site stopped goes on after you do its check or sign in on its page: one try per changed session, never from a private tab.

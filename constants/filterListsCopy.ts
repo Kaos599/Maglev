@@ -84,6 +84,8 @@ export const filterListsCopy = {
   addList: 'Add list address',
   addListSubtitle: 'A link to a hosts file.',
   addListInvalid: 'Use an address that starts with https.',
+  removeTitle: 'Remove filter list?',
+  removeNote: "To use this list again, you'll need to add its address.",
   remove: (name: string) => `Remove ${name}`,
   credit: 'Lists come from the projects that make them: easylist.to, uBlock Origin and StevenBlack on GitHub.',
   /** Lists from uBlock Origin's catalog are not part of Maglev. */

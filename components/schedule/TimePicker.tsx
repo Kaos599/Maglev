@@ -1,15 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Button, ButtonPair, Chip, Sheet } from '../ui';
+import { Button, ButtonPair, Chip } from '../ui';
 
 const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
 const MINUTES = ['00', '15', '30', '45'];
 
-export interface TimePickerSheetProps {
-  visible: boolean;
-  title: string;
+interface TimePickerProps {
   /** "HH:MM" */
   value: string;
   onClose: () => void;
@@ -17,24 +15,18 @@ export interface TimePickerSheetProps {
 }
 
 /** Hour and minute chips: no native picker dependency, and every target is 44 px. */
-export function TimePickerSheet({ visible, title, value, onClose, onSubmit }: TimePickerSheetProps) {
+export function TimePicker({ value, onClose, onSubmit }: TimePickerProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [hour, setHour] = useState(value.slice(0, 2));
   const [minute, setMinute] = useState(value.slice(3, 5));
 
-  useEffect(() => {
-    if (visible) {
-      setHour(value.slice(0, 2));
-      setMinute(value.slice(3, 5));
-    }
-  }, [visible, value]);
-
   // A minute that is not on the 15-minute grid (older data) is still shown and selectable.
-  const minutes = MINUTES.includes(minute) ? MINUTES : [...MINUTES, minute].sort();
+  const original = value.slice(3, 5);
+  const minutes = MINUTES.includes(original) ? MINUTES : [...MINUTES, original].sort();
 
   return (
-    <Sheet visible={visible} onClose={onClose} title={title}>
+    <>
       <Text style={styles.label}>Hour</Text>
       <View style={styles.grid} accessibilityRole="radiogroup" accessibilityLabel="Hour">
         {HOURS.map((h) => (
@@ -53,7 +45,7 @@ export function TimePickerSheet({ visible, title, value, onClose, onSubmit }: Ti
           <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
-    </Sheet>
+    </>
   );
 }
 

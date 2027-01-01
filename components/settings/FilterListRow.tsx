@@ -35,7 +35,7 @@ export const FilterListRow = memo(function FilterListRow({ id, name, line, meta,
     <FocusAnchor anchorKey={rowKey(name)}>
       <View style={s.row}>
         <View style={s.text}>
-          <Text style={s.name} numberOfLines={1}>
+          <Text style={s.name}>
             {name}
           </Text>
           {line ? <Text style={s.line}>{line}</Text> : null}
@@ -50,7 +50,7 @@ export const FilterListRow = memo(function FilterListRow({ id, name, line, meta,
             </Text>
           ) : null}
         </View>
-        {customUrl && onRemove ? <IconButton icon="close" accessibilityLabel={removeLabel ?? name} onPress={() => onRemove(id, customUrl)} /> : null}
+        {customUrl && onRemove ? <IconButton icon="trash" color={colors.danger} accessibilityLabel={removeLabel ?? name} onPress={() => onRemove(id, customUrl)} /> : null}
         <Toggle value={on} onValueChange={(value) => onToggle(id, value)} accessibilityLabel={name} />
       </View>
     </FocusAnchor>

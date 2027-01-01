@@ -9,14 +9,15 @@ import { haptic } from '../../constants/haptics';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { filterListName, filterListsCopy } from '../../constants/filterListsCopy';
 import { notices } from '../../constants/copy';
-import { Banner, Button, ListRow } from '../../components/ui';
+import { Banner, Button, ButtonPair, Dialog, ListRow } from '../../components/ui';
 import { Caption, Card, InputSheet, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { FilterListRow, type FilterMetaPart } from '../../components/settings/FilterListRow';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { useListPrefs } from '../../utils/prefs/lists';
 import { FILTER_LISTS, customListId, displayName, toggleFilterList, updateFiltersNow, useFilterStatus, useUboLists, type UboList } from '../../utils/filters';
 import { relativeTime } from '../../utils/feeds';
-import { isHttpsUrl } from '../../utils/browserUrl';
+import { afterSheetCloses } from '../../components/browser/FloatingSheet';
+import { hostOf, isHttpsUrl } from '../../utils/browserUrl';
 
 const c = filterListsCopy;
 const LIST_BY_ID = new Map(FILTER_LISTS.map((l) => [l.id, l]));
@@ -56,6 +57,7 @@ export default function FilterListsSettings() {
   const [running, setRunning] = useState(false);
   // Update now's own result line: not stored, and not a time.
   const [result, setResult] = useState<FilterUpdateResult | null>(null);
+  const [pending, setPending] = useState<{ id: string; url: string } | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [regionsOpen, setRegionsOpen] = useState(false);
   const catalog = useUboLists();
@@ -75,10 +77,21 @@ export default function FilterListsSettings() {
   const states = useMemo(() => new Map((status?.lists ?? []).map((l) => [l.id, l])), [status]);
   const enabled = useMemo(() => new Set(prefs.filterLists), [prefs.filterLists]);
   const onCount = enabled.size;
-  const customLists = useMemo(() => prefs.customLists.map((url) => {
-    const id = customListId(url);
-    return { id, url, name: filterListName(id, url) };
-  }), [prefs.customLists]);
+  const customLists = useMemo(() => {
+    // Distinguish lists on one host without exposing private subscription paths or query strings.
+    const counts = new Map<string, number>();
+    const rows = prefs.customLists.map((url) => {
+      const id = customListId(url);
+      const host = hostOf(url) || filterListName(id);
+      const position = (counts.get(host) ?? 0) + 1;
+      counts.set(host, position);
+      return { id, url, host, position };
+    });
+    return rows.map(({ id, url, host, position }) => ({
+      id, url, name: counts.get(host) === 1 ? host : `${host} (${position})`,
+    }));
+  }, [prefs.customLists]);
+  const removing = pending && customLists.find(row => row.url === pending.url && row.id === pending.id);
   const meta = useMemo(() => {
     const byId = new Map<string, FilterMetaPart[]>();
     for (const { id } of [...FILTER_LISTS, ...catalog, ...customLists]) {
@@ -104,9 +117,16 @@ export default function FilterListsSettings() {
     toggleFilterList(id, on);
   }, []);
   const remove = useCallback((id: string, url: string) => {
-    haptic('tap');
+    haptic('warn');
+    setPending({ id, url });
+  }, []);
+  const confirmRemove = () => {
+    if (!removing) return;
+    const { id, url } = removing;
+    setPending(null);
+    setResult(null);
     setPrefs((p) => ({ customLists: p.customLists.filter((x) => x !== url), filterLists: p.filterLists.filter((x) => x !== id) }));
-  }, [setPrefs]);
+  };
   const catalogRow = ({ id, name, line }: { id: string; name: string; line?: string }) => (
     <FilterListRow key={id} id={id} name={name} line={line} meta={meta.get(id)} on={enabled.has(id)} onToggle={toggle} />
   );
@@ -239,8 +259,24 @@ export default function FilterListsSettings() {
         <Caption>{c.downloadedNote}</Caption>
       </View>
 
+      <Dialog
+        visible={!!removing}
+        title={c.removeTitle}
+        onClose={() => setPending(null)}
+        actions={
+          <ButtonPair>
+            <Button label="Remove" variant="dangerFilled" guardKey={removing?.id} fullWidth onPress={confirmRemove} />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setPending(null)} />
+          </ButtonPair>
+        }
+      >
+        <Text style={s.result}>{c.removeNote}</Text>
+        <Text style={s.address}>{removing?.name}</Text>
+      </Dialog>
+
       <InputSheet
         visible={addOpen}
+        inputKind="url"
         title={c.addList}
         subtitle={c.addListSubtitle}
         initial="https://"
@@ -255,7 +291,7 @@ export default function FilterListsSettings() {
             customLists: p.customLists.includes(raw) ? p.customLists : [...p.customLists, raw],
             filterLists: p.filterLists.includes(id) ? p.filterLists : [...p.filterLists, id],
           }));
-          showNotice({ message: notices.browser.listAddressAdded }, 2500);
+          afterSheetCloses(() => showNotice({ message: notices.browser.listAddressAdded }, 2500));
         }}
       />
     </SettingsPage>
@@ -267,5 +303,6 @@ const makeStyles = (col: ThemeColors) =>
     statusLine: { ...type.body, fontSize: type.size.sm, lineHeight: 18, color: col.textMuted },
     statusBold: { ...type.body, fontSize: type.size.sm, color: col.text },
     footer: { gap: spacing.sm },
+    address: { ...type.mono, fontSize: type.size.md, color: col.text },
     result: { ...type.body, fontSize: type.size.sm, color: col.textMuted },
   });

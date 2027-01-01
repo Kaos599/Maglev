@@ -38,7 +38,8 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
   const [step, setStep] = useState<Step | 'moving'>('sheet');
   const handoff = useRef<object | null>(null);
   const [fresh, setFresh] = useState<{ word: SignInStatusWord; canSignIn: boolean; privateActive: boolean } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<'keep' | 'signOut' | null>(null);
+  const busy = pending !== null;
   // The sheet and the dialogs keep their last site while they slide out.
   const lastSite = useRef('');
   if (site) lastSite.current = site;
@@ -71,6 +72,7 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
 
   const moveTo = (next: 'stop' | 'private') => {
     if (!site || handoff.current) return;
+    if (next === 'stop') haptic('warn');
     const ticket = {};
     handoff.current = ticket;
     setStep('moving');
@@ -91,7 +93,7 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
 
   const stop = async (signOut: boolean) => {
     if (busy) return;
-    setBusy(true);
+    setPending(signOut ? 'signOut' : 'keep');
     try {
       const r = await maglevEngine.signInRemoveSite(shown, signOut);
       if (r.ok) {
@@ -103,7 +105,7 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
     } catch {
       showNotice({ message: SIGN_IN_SETTINGS_FAILED });
     }
-    setBusy(false);
+    setPending(null);
     close();
   };
 
@@ -126,7 +128,7 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
 
       <Dialog
         visible={site !== null && step === 'stop'}
-        onClose={close}
+        onClose={() => { if (!busy) close(); }}
         title={signInCopy.removeTitle(shown)}
         actions={
           <>
@@ -134,10 +136,12 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
             <Text style={s.caption}>{shown === 'youtube.com' ? signInCopy.removeSignOutCaptionGoogle : signInCopy.removeSignOutCaption(shown)}</Text>
             <Button
               label={signInCopy.removeKeep}
+              guardKey={shown}
               accessibilityLabel={signInCopy.removeKeepLabel}
               variant="secondary"
               fullWidth
               disabled={busy}
+              loading={pending === 'keep'}
               onPress={() => stop(false)}
             />
             <ButtonPair>
@@ -145,11 +149,13 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
                 label={signInCopy.removeSignOut}
                 accessibilityLabel={signInCopy.removeSignOutLabel}
                 variant="dangerFilled"
+                guardKey={shown}
                 fullWidth
                 disabled={busy}
+                loading={pending === 'signOut'}
                 onPress={() => stop(true)}
               />
-              <Button label={signInCopy.cancel} variant="secondary" fullWidth onPress={close} />
+              <Button label={signInCopy.cancel} variant="secondary" fullWidth disabled={busy} onPress={close} />
             </ButtonPair>
           </>
         }

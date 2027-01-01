@@ -2,6 +2,7 @@ type Phase = 'restore' | 'recovering' | 'blocked' | 'open' | 'ask' | 'reset' | '
 
 interface ModeDeps {
   current(): boolean;
+  warnBeforeEnd?(): void;
   ready(retry: boolean): Promise<boolean>;
   checkWipe(): Promise<void>;
   cleanup(): Promise<void>;
@@ -59,6 +60,7 @@ export function createModeChange(deps: ModeDeps) {
     },
     ask(next: boolean) {
       if (phase !== 'open' || next === deps.current()) return;
+      if (!next) deps.warnBeforeEnd?.();
       target = next;
       publish('ask');
     },

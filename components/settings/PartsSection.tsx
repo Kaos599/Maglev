@@ -1,5 +1,4 @@
 import React from 'react';
-import { useWindowDimensions } from 'react-native';
 import { Card } from './SettingsParts';
 import { SliderSetting } from './SliderSetting';
 import {
@@ -18,14 +17,12 @@ function partLabel(index: number) {
 
 /** Parts per download: links, video sites, the browser and playlists, and the video stream parts fetched at once that go with it. Rendered on Settings > Downloads. */
 export function PartsSection() {
-  const { fontScale } = useWindowDimensions();
   const [prefs, update] = useLinkDownloadPrefs();
   return (
     <Card>
       <SliderSetting
         label="Parts per download"
         stops={partStops}
-        stopLabels={fontScale > 1.25 ? [] : undefined}
         value={DOWNLOAD_PART_CHOICES.indexOf(prefs.downloadParts)}
         format={partLabel}
         onChange={(index) => update({ downloadParts: DOWNLOAD_PART_CHOICES[index] })}

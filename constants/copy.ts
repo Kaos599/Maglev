@@ -589,6 +589,28 @@ export const historyCopy = {
   },
 } as const;
 
+export const scheduleRuleCopy = {
+  noDays: 'Pick at least one day.',
+  noLimit: 'Pick a download or upload limit.',
+} as const;
+
+export const privateModeCopy = {
+  blocked: "Couldn't reopen tabs",
+  failed: "Couldn't switch tabs",
+  switching: 'Switching tabs',
+  end: 'End private browsing?',
+  start: 'Start private browsing?',
+  recovery: 'Your tabs are hidden until cleanup finishes. Retry, or restart Maglev if the browser stops responding.',
+  waiting: 'Waiting for the browser to finish.',
+  endBody: 'This closes all private tabs and groups. On some phones this signs you out of all sites. Downloaded files stay on this device.',
+  startBody: 'New tabs will be private. Regular tabs stay in memory until Maglev restarts or you clear history. Sign-in tabs close. Some phones share site cookies.',
+  retry: 'Retry',
+  transfers: 'Transfers',
+  endAction: 'End session',
+  startAction: 'Start',
+  cancel: 'Cancel',
+} as const;
+
 export const proxyUnavailable = {
   title: 'Browser proxy unavailable',
   connection: 'Check that your SOCKS5 proxy is running and the address is correct.',
@@ -2632,6 +2654,9 @@ export const signInCopy = {
   },
   replace: 'Replace',
   removeFile: 'Remove',
+  removeFileTitle: 'Remove saved cookies?',
+  removeFileBody: 'Maglev will stop using these cookies. The original file stays on your device.',
+  removeFileError: "Couldn't remove the saved cookies. Try again.",
   ytRotation:
     'For YouTube, export from a private window: sign in, go to youtube.com/robots.txt in the same tab, export, then close the window. Otherwise YouTube signs the copy out.',
   privateOffTitle: 'Turn off private browsing?',
