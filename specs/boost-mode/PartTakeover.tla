@@ -116,9 +116,10 @@ PartStarts(p) ==
   /\ unasked' = unasked \ {p}
   /\ UNCHANGED <<late, app, deaths, saved, file, taker, room, ranges, single, tails, aside, resting, strayWrite, paidForIt>>
 
-\* 429 or 503: the part waits, and the count drops to what the server took. With
-\* no other connection open the server refused the download itself, so it is left
-\* alone for as long as it said. The rejected design does that after any refusal.
+\* 429 or 503, or a 401, 403, 404 or 410 while another connection is at work, which
+\* may be about one too many: the part waits, and the count drops to what the server
+\* took. With no other connection open a 429 or 503 refused the download itself, so it is
+\* left alone for as long as it said. The rejected design does that after any refusal.
 PartRefused(p) ==
   /\ MayAsk /\ p \in Waiting /\ ~single
   /\ room' = IF Open = 0 THEN 1 ELSE Open
