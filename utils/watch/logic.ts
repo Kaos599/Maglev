@@ -1,4 +1,5 @@
 import { resultsCopy } from '../../constants/resultsCopy.ts';
+import { joinList } from '../../constants/joinedListCopy.ts';
 import { privateMagnet } from '../search/magnet.ts';
 // Watch for a title: pure logic. A watch is a saved search that Maglev re-runs in the background. The first check only
 // records what exists; after that, a check that finds unseen results posts one notification for the best of them.
@@ -362,7 +363,7 @@ export function filtersLine(w: Watch): string {
   const parts: string[] = [];
   if (w.minResolution !== undefined) parts.push(resultsCopy.watch.quality.resolution({ resolution: w.minResolution }));
   if (w.maxSizeGb !== undefined) parts.push(resultsCopy.watch.quality.size({ size: w.maxSizeGb }));
-  if (w.mustContain.length > 0) parts.push(w.mustContain.join(', '));
+  if (w.mustContain.length > 0) parts.push(joinList(w.mustContain));
   return parts.length > 0 ? parts.join(' · ') : resultsCopy.watch.quality.any;
 }
 

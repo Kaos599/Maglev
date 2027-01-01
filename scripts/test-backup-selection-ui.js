@@ -11,6 +11,7 @@ const { searchSettings } = require('../utils/settingsIndex.ts');
 const source = fs.readFileSync('app/settings/backup.tsx', 'utf8');
 const { backupCopy: copy } = require('../constants/copy.ts');
 const settingsCopy = require('../constants/settingsACopy.ts');
+const joinedLists = require('../constants/joinedListCopy.ts');
 const compile = (text, jsx = false) => ts.transpileModule(text, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, ...(jsx ? { jsx: ts.JsxEmit.React } : {}),
 } }).outputText;
@@ -81,6 +82,7 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
     '../../components/settings/settingsFocus': { FocusAnchor: 'FocusAnchor', rowKey: (x) => `row:${x.toLowerCase()}` },
     '../../constants/copy': { backupCopy: copy },
     '../../constants/settingsACopy': settingsCopy,
+    '../../constants/joinedListCopy': joinedLists,
     '../../utils/i18n/switchLanguage': { holdLanguageReload: () => () => {} },
     '../../constants/haptics': { haptic: (verb) => calls.haptics.push(verb) },
     '../../modules/maglev-engine/src/sortFolders': { DEFAULT_SORT_FOLDERS: {} },

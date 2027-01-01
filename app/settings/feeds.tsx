@@ -7,6 +7,7 @@ import type { FeedAutomationStatus, FeedRule } from 'maglev-engine';
 import { spacing } from '../../constants/theme';
 import { empty } from '../../constants/copy';
 import { discoveryCopy } from '../../constants/discoveryCopy';
+import { joinList } from '../../constants/joinedListCopy';
 import { feedStatusErrorText } from '../../constants/resultsCopy';
 import { Banner, Button, EmptyBlock, ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
@@ -21,7 +22,7 @@ const STATUS_REFRESH_MS = 20_000;
 const SETTLE_MS = 250;
 
 function ruleSubtitle(r: FeedRule, feeds: Feed[]): string {
-  const where = r.feedIds.length === 0 ? discoveryCopy.feeds.allFeeds : feeds.filter((f) => r.feedIds.includes(f.id)).map((f) => f.name).join(', ') || settingsACopy.feeds.feedRemoved;
+  const where = r.feedIds.length === 0 ? discoveryCopy.feeds.allFeeds : joinList(feeds.filter((f) => r.feedIds.includes(f.id)).map((f) => f.name)) || settingsACopy.feeds.feedRemoved;
   return settingsACopy.feeds.ruleSubtitle({ include: r.include.trim() || settingsACopy.feeds.anyTitle, feeds: where });
 }
 

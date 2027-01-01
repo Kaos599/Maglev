@@ -230,13 +230,13 @@ export function FilesButton({ found, pageUrl, showButton, spot, onMove, onOpen, 
     if (e.nativeEvent.actionName === 'moveSide') {
       onMove({ side: otherSide(spot.side), y: spot.y });
       // Say where it went: the side as seen on screen.
-      AccessibilityInfo.announceForAccessibility(foundTray.buttonMoved(otherSide(place.side)));
+      AccessibilityInfo.announceForAccessibility(foundTray.buttonMoved[otherSide(place.side)]);
     }
     // Up and down move a quarter of the free height, so a screen reader user can reach any spot without a drag.
     if (e.nativeEvent.actionName === 'moveUp' || e.nativeEvent.actionName === 'moveDown') {
       const up = e.nativeEvent.actionName === 'moveUp';
       onMove({ side: spot.side, y: Math.min(1, Math.max(0, Math.round((spot.y + (up ? -0.25 : 0.25)) * 1000) / 1000)) });
-      AccessibilityInfo.announceForAccessibility(foundTray.buttonMovedVertical(up ? 'up' : 'down'));
+      AccessibilityInfo.announceForAccessibility(foundTray.buttonMoved[up ? 'up' : 'down']);
     }
   };
 

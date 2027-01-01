@@ -4,6 +4,7 @@ import { photoCopy } from '../constants/copy.ts';
 import type { AudioFormatPref } from './audioLadder.ts';
 import { languageName, linkKind, lyricsPrivateOf, readingLine, photoIdentity, photoPage, photoPosition, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo, type VideoSiteSubtitle } from './videoSites.ts';
 import { addCopy } from '../constants/addCopy.ts';
+import { joinList } from '../constants/joinedListCopy.ts';
 
 /**
  * What one download is: the picture and sound, the sound alone, a post's photos, or every item of a post with photos
@@ -145,7 +146,7 @@ export function youllGet(p: {
   const converted = p.audio ? p.audio.format === 'mp3' || p.audio.format === 'opus' : !!p.mp3;
   const takenOut = p.mode === 'audio' && !converted && p.picked.extractAudio === true;
   const size = !est ? summary.sizeUnknown : takenOut ? summary.downloadsSize({ size: sizeLabel(est, false) }) : sizeLabel(est, p.picked.sizeExact);
-  return summary.withSize({ details: parts.join(', '), size });
+  return summary.withSize({ details: joinList(parts), size });
 }
 
 const CONTAINER_NAME: Record<string, string> = { webm: 'WebM', m4a: 'M4A', mp4: 'M4A', mp3: 'MP3', opus: 'Opus', ogg: 'Ogg', flac: 'FLAC', wav: 'WAV' };
@@ -163,7 +164,7 @@ export function mp3RowLabel(estBytes: number | null): string {
 /** The Languages row's value: the picked names, or "None". */
 export function subtitleSummary(picked: readonly string[]): string {
   if (picked.length === 0) return addCopy.none;
-  return picked.map((l) => languageName(l) || l).join(', ');
+  return joinList(picked.map((l) => languageName(l) || l));
 }
 
 /** The site's own subtitle tracks, then the ones it made automatically. */

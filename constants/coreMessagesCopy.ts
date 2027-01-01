@@ -40,7 +40,6 @@ export const noticesMessages = defineCopy('noticesMessages', {
     removeFailedMany: msg<{ count: string | number }>("Couldn't remove {{count}} transfers. Try again."),
     pauseFailed: msg<{ label: string | number }>("Couldn't pause {{label}}. Try again."),
     resumeFailed: msg<{ label: string | number }>("Couldn't resume {{label}}. Try again."),
-    downloadActionFailed: msg<{ verb: string | number }>("Couldn't {{verb}}. Try again."),
   },
   bulk: {
     removed: msg<{ count: string | number }>('Removed {{count}}.'),
@@ -49,8 +48,6 @@ export const noticesMessages = defineCopy('noticesMessages', {
       singular: "Couldn't confirm removal. Check Transfers before trying again.",
       multiple: msg<{ count: number }>("Couldn't confirm {{count}} removals. Check Transfers before trying again."),
     },
-    someFailed: msg<{ verb: string | number; done: string | number; failed: string | number }>("{{verb}} {{done}}. Couldn't finish {{failed}}."),
-    allFailed: msg<{ verb: string | number; failed: string | number }>("Couldn't {{verb}} {{failed}}."),
   },
   search: {
     following: msg<{ title: string | number }>('Following {{title}}.'),
@@ -285,8 +282,7 @@ export const foundTrayMessages = defineCopy('foundTrayMessages', {
     waiting: msg<{ waiting: number }>('{{waiting}} paused or waiting'),
     finished: msg<{ finished: number }>('{{finished}} finished'),
   },
-  buttonMovedVertical: msg<{ dir: string }>('Found button moved {{dir}}'),
-  buttonMoved: msg<{ side: string }>('Found button moved to the {{side}}'),
+  about: msg<{ size: string }>('about {{size}}'),
   count: msg<{ n: string | number }>('{{n}} found on this page'),
   countFull: msg<{ n: string | number; most: number }>('{{n}} found · the list is full at {{most}}'),
   countWithSmall: msg<{ n: string | number; small: string | number }>('{{n}} found on this page · {{small}} small shown'),
@@ -556,6 +552,7 @@ export const statsMessages = defineCopy('statsMessages', {
     histRead: plural({ one: '{{k}} MB/s · {{count}} download', other: '{{k}} MB/s · {{count}} downloads' }),
   },
   blocker: {
+    about: msg<{ value: string }>('about {{value}}'),
     since: msg<{ d: string }>('Counting since {{d}}'),
   },
   streak: {
@@ -581,8 +578,6 @@ export const statsMessages = defineCopy('statsMessages', {
       },
     },
   },
-  prev: msg<{ k: string }>('Previous {{k}}'),
-  next: msg<{ k: string }>('Next {{k}}'),
 } as const);
 
 export const photoMessages = defineCopy('photoMessages', {

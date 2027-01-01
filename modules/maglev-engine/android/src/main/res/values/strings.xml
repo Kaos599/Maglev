@@ -397,6 +397,7 @@
         <item quantity="one">%1$d paused</item>
         <item quantity="other">%1$d paused</item>
     </plurals>
+    <string name="maglev_notice_next_name">%1$s, %2$s</string>
     <string name="maglev_notice_saved_size">Saved · %1$s</string>
     <string name="maglev_notice_saved">Saved</string>
     <string name="maglev_notice_copy_failed">Couldn\'t save to your folder. Pick the folder again in Storage settings.</string>

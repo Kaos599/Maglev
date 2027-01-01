@@ -244,9 +244,13 @@ object DownloadNoticeText {
         ).joinToString(SEP)
     }
 
+    /** "a.mkv, b.mkv". The text adds one more name, so each language sets its own comma. */
+    fun nameList(names: List<String>): String =
+        names.reduceOrNull { list, name -> text(R.string.maglev_notice_next_name, list, name) }.orEmpty()
+
     /** "Saved · 1.4 GB" for one file, else the names, comma-separated. */
     fun batchText(saved: List<String>, sizeBytes: Long, single: Boolean): String = when {
-        !single -> saved.joinToString(", ")
+        !single -> nameList(saved)
         sizeBytes > 0 -> text(R.string.maglev_notice_saved_size, CompletionPolicy.size(sizeBytes))
         else -> text(R.string.maglev_notice_saved)
     }

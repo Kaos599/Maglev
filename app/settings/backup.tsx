@@ -13,6 +13,7 @@ import { Banner, Button, ButtonPair, Dialog, ListRow, SectionHeader, Toggle } fr
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { backupCopy as copy } from '../../constants/copy';
+import { joinList } from '../../constants/joinedListCopy';
 import { DEFAULT_SORT_FOLDERS } from '../../modules/maglev-engine/src/sortFolders';
 import { relativeTime } from '../../utils/feeds';
 import { applyBackup, exportBackup, getLastBackupAt, pickBackup } from '../../utils/backup/io';
@@ -32,7 +33,7 @@ const PART_ORDER = BACKUP_PARTS;
 const standardParts = () => PART_ORDER.filter((part) => part !== 'history');
 type HourlyOptions = NonNullable<Schedule['options']>;
 const hourlyContents = (options: HourlyOptions) =>
-  [...options.parts.map(part => copy.parts[part]), ...(options.includeStats ? [copy.includeStats.restore] : [])].join(', ');
+  joinList([...options.parts.map(part => copy.parts[part]), ...(options.includeStats ? [copy.includeStats.restore] : [])]);
 
 export default function BackupSettings() {
   const { colors } = useTheme();
@@ -491,7 +492,7 @@ function restoreResults(added: number, skipped: number, failed: number) {
   const results = [copy.added(added)];
   if (skipped) results.push(copy.skipped(skipped));
   if (failed) results.push(copy.failed(failed));
-  return results.join(', ');
+  return joinList(results);
 }
 
 function Done({ st, starting, onStart, onClose }: { st: Extract<Step, { kind: 'done' }>; starting: boolean; onStart: () => void; onClose: () => void }) {

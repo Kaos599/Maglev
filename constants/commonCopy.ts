@@ -148,6 +148,7 @@ export const commonCopy = defineCopy('common', {
     }),
     comparison: {
       weekSoFar: 'last week so far', previousWeek: 'the week before',
+      year: msg<{ year: number }>('{{year}}'),
       periodSoFar: msg<{ period: string }>('{{period}} so far'),
       same: msg<{ period: string }>('Same as {{period}}'),
       more: msg<{ size: string; period: string }>('{{size}} more than {{period}}'),
@@ -168,7 +169,11 @@ export const commonCopy = defineCopy('common', {
     yesterday: msg<{ time: string }>('Yesterday {{time}}'), took: 'Took', downloadingFor: 'Downloading for',
     periodUnit: { day: 'day', week: 'week', month: 'month', quarter: 'quarter' },
     about: 'What is this?',
-    cityHelp: msg<{ unit: string }>('Each building is one {{unit}}. Taller means more downloaded. The train shows the {{unit}}: drag it along the rail.'),
+    cityHelpFor: {
+      day: 'Each building is one day. Taller means more downloaded. The train shows the day: drag it along the rail.',
+      week: 'Each building is one week. Taller means more downloaded. The train shows the week: drag it along the rail.',
+      month: 'Each building is one month. Taller means more downloaded. The train shows the month: drag it along the rail.',
+    },
     cityLabel: msg<{ title: string; unit: string }>('Pixel city for {{title}}. Each building is one {{unit}}.'),
     dragTrain: msg<{ unit: string }>('Drag the train to read each {{unit}}'),
     busiestUnit: msg<{ unit: string }>('Busiest {{unit}}'),

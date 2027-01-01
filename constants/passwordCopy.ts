@@ -32,13 +32,14 @@ const passwordMessages = defineCopy('passwordMessages', {
       one: "{{count}} replaced password goes back to the old one. You can't get the imported ones back without the file.",
       other: "{{count}} replaced passwords go back to the old ones. You can't get the imported ones back without the file.",
     }),
-    addedAndReplaced: plural({
-      one: "{{count}} imported password goes, and {{replaced}}. You can't get the imported ones back without the file.",
-      other: "{{count}} imported passwords go, and {{replaced}}. You can't get the imported ones back without the file.",
+    // A message follows one count, so the number of replaced passwords picks the key.
+    addedAndOneReplaced: plural({
+      one: "{{count}} imported password goes, and {{replaced}} replaced one goes back to its old password. You can't get the imported ones back without the file.",
+      other: "{{count}} imported passwords go, and {{replaced}} replaced one goes back to its old password. You can't get the imported ones back without the file.",
     }),
-    replacementReturns: plural({
-      one: '{{count}} replaced one goes back to its old password',
-      other: '{{count}} replaced ones go back to their old password',
+    addedAndSomeReplaced: plural({
+      one: "{{count}} imported password goes, and {{replaced}} replaced ones go back to their old password. You can't get the imported ones back without the file.",
+      other: "{{count}} imported passwords go, and {{replaced}} replaced ones go back to their old password. You can't get the imported ones back without the file.",
     }),
     doneKept: plural({ one: 'Import undone. {{count}} password changed since then stayed.', other: 'Import undone. {{count}} passwords changed since then stayed.' }),
   },
@@ -198,7 +199,8 @@ const passwordWords = defineCopy('passwords', {
       const words = passwordMessages.undoImport;
       if (!added) return words.replaced(replaced, grouped(replaced));
       if (!replaced) return words.added(added, grouped(added));
-      return words.addedAndReplaced(added, { ...grouped(added), replaced: words.replacementReturns(replaced, grouped(replaced)) });
+      const both = replaced === 1 ? words.addedAndOneReplaced : words.addedAndSomeReplaced;
+      return both(added, { ...grouped(added), replaced: formatGroupedNumber(replaced) });
     },
     action: 'Undo import',
     done: 'Import undone.',

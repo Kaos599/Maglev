@@ -1,4 +1,5 @@
 import { resultsCopy } from '../../constants/resultsCopy.ts';
+import { joinList } from '../../constants/joinedListCopy.ts';
 import { createWebProvider, readsWebFiles, type WebSource } from '../../utils/search/web';
 import { PROVIDERS } from '../../utils/search/aggregate';
 import type { Category, SearchProvider } from '../../utils/search/types';
@@ -57,8 +58,8 @@ export function coverage(p: ProviderInfo): string {
   const nonAdult = cats.filter((c) => c !== 'adult');
   if (nonAdult.length >= 8) return resultsCopy.providers.everything;
   if (nonAdult.length === 0) return CATEGORY_LABEL.adult;
-  const shown = nonAdult.slice(0, 3).map((c) => CATEGORY_LABEL[c]);
-  return nonAdult.length > 3 ? resultsCopy.providers.moreCategories({ categories: shown.join(', ') }) : shown.join(', ');
+  const shown = joinList(nonAdult.slice(0, 3).map((c) => CATEGORY_LABEL[c]));
+  return nonAdult.length > 3 ? resultsCopy.providers.moreCategories({ categories: shown }) : shown;
 }
 
 const MIN = 60_000;

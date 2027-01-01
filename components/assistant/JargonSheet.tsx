@@ -1,4 +1,6 @@
 import { commonCopy } from '../../constants/commonCopy.ts';
+import { glossaryCopy } from '../../constants/glossaryCopy.ts';
+import { joinList } from '../../constants/joinedListCopy.ts';
 import React, { useMemo, useRef } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
@@ -19,7 +21,8 @@ export interface JargonSheetProps {
 export function JargonSheet({ termKey, onClose }: JargonSheetProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const found = termKey ? explain(termKey) : undefined;
+  const term = termKey ? explain(termKey) : undefined;
+  const found = termKey && term ? { ...term, ...glossaryCopy[termKey] } : undefined;
   // Sheet keeps drawing for the length of its slide-out, after termKey is already null: hold the last entry so the text stays.
   const last = useRef(found);
   if (found) last.current = found;
@@ -30,7 +33,7 @@ export function JargonSheet({ termKey, onClose }: JargonSheetProps) {
       visible={!!found}
       onClose={onClose}
       title={entry?.label ?? ''}
-      subtitle={entry?.aka && entry.aka.length > 0 ? commonCopy.assistantUi.alsoCalled({ aliases: entry.aka.join(', ') }) : undefined}
+      subtitle={entry?.aka && entry.aka.length > 0 ? commonCopy.assistantUi.alsoCalled({ aliases: joinList(entry.aka) }) : undefined}
     >
       {entry ? (
         <>

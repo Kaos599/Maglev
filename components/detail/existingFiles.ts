@@ -7,6 +7,7 @@
 import type { DownloadSnapshot } from 'maglev-engine';
 import { transfersCopy } from '../../constants/transfersCopy.ts';
 import { existingFile as C, existingFilesCopy as copy } from '../../constants/copy.ts';
+import { joinList } from '../../constants/joinedListCopy.ts';
 import { formatBytes } from '../../constants/format.ts';
 
 /**
@@ -77,7 +78,7 @@ export function differSheet(names: readonly string[], listed = 4, keptAside: rea
   return {
     title: copy.differ.title(names.length),
     // Another app made a file again where Maglev had just taken one over: Maglev's copy went beside it, and this says where.
-    line: keptAside.length > 0 ? { icon: 'info', text: copy.differ.keptAside(keptAside.join(', ')) } : undefined,
+    line: keptAside.length > 0 ? { icon: 'info', text: copy.differ.keptAside(joinList(keptAside)) } : undefined,
     rows,
     buttons: [b('skip', 'primary'), b('replace', 'danger'), b('newFolder', 'secondary')],
   };

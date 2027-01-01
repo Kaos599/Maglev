@@ -60,6 +60,7 @@ import { DEBRID_NAMES, debridErrorCopy, isDebridCode } from '../utils/debridCopy
 import { accountCheckProblem, DEBRID_SERVICES, isFreeTorBox, sheetSubtitle, useDebridAccounts, usableServices } from '../utils/debridAccounts';
 import { checkOutcome, debridOn as debridSwitchOn, effectiveDefault, magnetName, magnetWaitsOn, metadataFromCheck, onlyFilesFor, startingChoice, unusableDefault, type DownloadChoice } from '../utils/debridAdd';
 import { addCopy } from '../constants/addCopy.ts';
+import { joinList } from '../constants/joinedListCopy.ts';
 
 const fileFilterCopy = addTorrentFilterCopy;
 const NO_FILES: readonly MetadataFile[] = [];
@@ -1039,7 +1040,7 @@ export default function AddTorrentScreen() {
   // Search shows reaches this screen too. It stays with that link only: a different link typed here has no banner.
   const riskyHere = risky && sourceRef.current === (params.source ?? '').trim() ? risky : null;
   const riskyBanner = riskyHere ? (
-    <Banner tone="warning" title={watchCopy.riskyBanner(riskyHere.names.join(', '))} body={riskyHere.reason} />
+    <Banner tone="warning" title={watchCopy.riskyBanner(joinList(riskyHere.names))} body={riskyHere.reason} />
   ) : null;
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;

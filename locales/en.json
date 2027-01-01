@@ -1892,6 +1892,7 @@
       "comparison": {
         "weekSoFar": "last week so far",
         "previousWeek": "the week before",
+        "year": "{{year}}",
         "periodSoFar": "{{period}} so far",
         "same": "Same as {{period}}",
         "more": "{{size}} more than {{period}}",
@@ -1934,7 +1935,11 @@
         "quarter": "quarter"
       },
       "about": "What is this?",
-      "cityHelp": "Each building is one {{unit}}. Taller means more downloaded. The train shows the {{unit}}: drag it along the rail.",
+      "cityHelpFor": {
+        "day": "Each building is one day. Taller means more downloaded. The train shows the day: drag it along the rail.",
+        "week": "Each building is one week. Taller means more downloaded. The train shows the week: drag it along the rail.",
+        "month": "Each building is one month. Taller means more downloaded. The train shows the month: drag it along the rail."
+      },
       "cityLabel": "Pixel city for {{title}}. Each building is one {{unit}}.",
       "dragTrain": "Drag the train to read each {{unit}}",
       "busiestUnit": "Busiest {{unit}}",
@@ -2579,7 +2584,19 @@
       "loadFailed": "Could not load the page. Check the address and try again.",
       "checkAddress": "Check the web address.",
       "fileUnreadable": "Could not read that file. Choose a JSON file stored on your phone.",
-      "fileTooLarge": "Choose a JSON file no larger than 32 KB."
+      "fileTooLarge": "Choose a JSON file no larger than 32 KB.",
+      "saveFailed": "Could not save web sources. Reopen Maglev and try again.",
+      "removeBeforeAdding": "Remove a web source before adding another.",
+      "checkNameAndAddress": "Check the name and web address.",
+      "alreadySaved": "This web source is already saved.",
+      "reopen": "Reopen Web sources and try again.",
+      "chooseSourcesFile": "Choose a file with 1 to 12 web sources.",
+      "tooMany": "You can save up to 12 web sources. Remove a source or choose a smaller list.",
+      "checkSource": "Check source {{number}}. Use only a name, a kind and a public HTTPS address.",
+      "repeatedSource": "Source {{number}} is already in the list or saved.",
+      "notASourcesFile": "Choose a Maglev web sources JSON file.",
+      "wrongVersion": "Choose a version 1 Maglev web sources file.",
+      "importFailed": "Could not add these sources. Try again."
     },
     "websiteSearch": {
       "button": "Search a website",
@@ -3451,13 +3468,18 @@
     "buttonMoveSide": "Move to the other side",
     "buttonMoveUp": "Move up",
     "buttonMoveDown": "Move down",
+    "buttonMoved": {
+      "left": "Found button moved to the left",
+      "right": "Found button moved to the right",
+      "up": "Found button moved up",
+      "down": "Found button moved down"
+    },
     "hideSmall": "Hide small files",
     "clearAll": "Clear all",
     "smallTag": "Small file",
     "outsideSize": "Outside your size",
     "playing": "Playing",
     "sizeUnknown": "Size unknown",
-    "about": "about",
     "types": {
       "all": "All",
       "video": "Video",
@@ -3562,8 +3584,7 @@
       "waiting": "{{waiting}} paused or waiting",
       "finished": "{{finished}} finished"
     },
-    "buttonMovedVertical": "Found button moved {{dir}}",
-    "buttonMoved": "Found button moved to the {{side}}",
+    "about": "about {{size}}",
     "count": "{{n}} found on this page",
     "countFull": "{{n}} found · the list is full at {{most}}",
     "countWithSmall": "{{n}} found on this page · {{small}} small shown",
@@ -3656,6 +3677,295 @@
     "removedMany_other": "Removed {{count}} files.",
     "cleared": "Cleared {{n}} files."
   },
+  "glossary": {
+    "cam": {
+      "plain": "Filmed by someone in a cinema with a camera. The picture is often shaky or blocked by heads, and the sound is the room microphone with audience noise.",
+      "tradeoff": "Usually the first copy online, but picture and sound are poor.",
+      "phoneNote": "Poor on any screen."
+    },
+    "ts": {
+      "plain": "Filmed in a cinema like a CAM, but the sound is taken straight from the cinema's system. Picture is still poor.",
+      "tradeoff": "Better sound than a CAM, but the picture is still poor.",
+      "phoneNote": "Poor on any screen."
+    },
+    "tc": {
+      "plain": "Copied from a film reel used in cinemas. It is rare now, and the copy quality varies.",
+      "tradeoff": "Can be sharp, but it is rare and the quality varies.",
+      "phoneNote": "Not worth choosing over a streaming copy."
+    },
+    "scr": {
+      "plain": "A review copy sent to critics and award voters, often with a watermark. The picture is usually lower quality than a retail copy.",
+      "tradeoff": "Early access, but the picture is usually lower quality.",
+      "phoneNote": "Prefer a streaming or disc copy."
+    },
+    "hdtv": {
+      "plain": "Recorded from a television broadcast. The quality is fair, but channel logos and adverts can appear in the picture.",
+      "tradeoff": "Often smaller than a disc copy, with logos and adverts.",
+      "phoneNote": "Fine on a phone when space is tight."
+    },
+    "webdl": {
+      "plain": "Taken from a streaming service exactly as the service sent it, with no re-encoding. Usually clean, with no logos.",
+      "tradeoff": "A clean copy at a moderate size. It is only as sharp as the stream the service sent.",
+      "phoneNote": "A good choice for a phone."
+    },
+    "webrip": {
+      "plain": "Captured from a streaming service while it played, then re-encoded. Usually a little softer than WEB-DL, which is taken exactly as sent.",
+      "tradeoff": "Usually a bit softer than WEB-DL, often at a smaller size.",
+      "phoneNote": "Fine on a phone."
+    },
+    "web": {
+      "plain": "A streaming copy, but the name does not say whether it was captured or taken as sent. Treat it like WEBRip until the name says more.",
+      "tradeoff": "Unclear source, so assume the quality is a little lower.",
+      "phoneNote": "Fine on a phone."
+    },
+    "bluray": {
+      "plain": "Re-encoded from a Blu-ray disc. The picture is very good for its size, but a poor re-encode can look worse than a WEB-DL copy.",
+      "tradeoff": "Often sharper than a streaming copy, but usually larger.",
+      "phoneNote": "Good on a phone if the file size fits."
+    },
+    "remux": {
+      "plain": "The disc video and audio copied untouched into a new file. It has the highest picture quality available, but it is often 20 GB or more.",
+      "tradeoff": "The highest picture quality, but overkill for a phone and very large.",
+      "phoneNote": "Too large for most phones."
+    },
+    "dvdrip": {
+      "plain": "Copied from a DVD, which is standard definition. The picture is softer than HD, but the file is usually small.",
+      "tradeoff": "Small, but noticeably softer than HD.",
+      "phoneNote": "Fine on a small screen if space is very tight."
+    },
+    "hdrip": {
+      "plain": "Re-encoded from another copy, often a streaming one. Despite the name, HDRip does not mean HDR. The picture is usually fair.",
+      "tradeoff": "Usually fair quality, with no HDR color.",
+      "phoneNote": "Fine on a phone."
+    },
+    "480p": {
+      "plain": "Standard definition. The file is small and the picture is soft, but it is fine on a small phone screen when space is tight.",
+      "tradeoff": "The smallest file, but clearly softer than 720p.",
+      "phoneNote": "Only if space is very tight."
+    },
+    "576p": {
+      "plain": "Standard definition with a little more detail than 480p. Common for European television.",
+      "tradeoff": "A little sharper than 480p, with a larger file.",
+      "phoneNote": "Fine on a small screen."
+    },
+    "720p": {
+      "plain": "HD, with 720 lines of picture. A cheap way to get a clear picture that still looks good on a phone.",
+      "tradeoff": "Roughly a third smaller than 1080p, with less detail on a large screen.",
+      "phoneNote": "A good choice for a phone."
+    },
+    "1080p": {
+      "plain": "Full HD, with 1080 lines of picture. This is the usual sweet spot for a phone: sharp, with a file size that stays reasonable.",
+      "tradeoff": "Sharper than 720p on a large screen. On a phone the gain is smaller and the file is bigger.",
+      "phoneNote": "The usual pick for a phone."
+    },
+    "2160p": {
+      "plain": "4K Ultra HD, with four times the pixels of 1080p. It often comes with HDR, and the file is large.",
+      "tradeoff": "The most detail, but the file is large and few phones can show the difference.",
+      "phoneNote": "Few phone screens show the extra detail."
+    },
+    "4320p": {
+      "plain": "8K Ultra HD, four times the pixels of 4K. It is very rare and very large, and almost no phone screen can show that detail.",
+      "tradeoff": "Extra detail that a phone cannot show, at a huge file size.",
+      "phoneNote": "Not useful on a phone."
+    },
+    "avc": {
+      "plain": "The older and most widely supported video format. Every Android phone plays it.",
+      "tradeoff": "Plays everywhere, but the file is larger than H.265 for the same picture.",
+      "phoneNote": "Plays smoothly on any phone."
+    },
+    "hevc": {
+      "plain": "A newer format. Files are about 25 to 40 percent smaller than H.264 at the same quality.",
+      "tradeoff": "Smaller files for the same picture, but some older phones and TVs cannot play it smoothly.",
+      "phoneNote": "Plays smoothly on most phones made in the last several years."
+    },
+    "av1": {
+      "plain": "A newer format that makes small files and has no license fees. Newer phones play it with their video chip. Older ones use the main processor, which is slower and drains the battery.",
+      "tradeoff": "Small files, but smooth playback only on newer phones.",
+      "phoneNote": "Smooth only on newer phone chips."
+    },
+    "xvid": {
+      "plain": "An old video format. It plays almost anywhere, but it gives less picture per megabyte than newer formats.",
+      "tradeoff": "Plays almost anywhere, but at a poor quality for the file size.",
+      "phoneNote": "Prefer a newer format."
+    },
+    "vp9": {
+      "plain": "A video format from Google, used by YouTube and some other sites. Most phones can play it.",
+      "tradeoff": "Good size for its quality, but less common in downloads than H.265.",
+      "phoneNote": "Most phones can play it."
+    },
+    "mpeg2": {
+      "plain": "An old disc and TV format, used on DVDs and broadcast television. Most phones play it through software, which is slower and drains the battery.",
+      "tradeoff": "Common on old discs, but large for its quality.",
+      "phoneNote": "Often slow on a phone."
+    },
+    "vc1": {
+      "plain": "An old Microsoft disc and TV format, found on some discs and recordings. Most phones play it through software, which is slower and drains the battery.",
+      "tradeoff": "Usable on old discs, but slow to decode on many phones.",
+      "phoneNote": "Often slow on a phone."
+    },
+    "x264": {
+      "plain": "The name of a free encoder for H.264. A file tagged x264 was re-encoded by someone, so it is not the original stream.",
+      "tradeoff": "Works everywhere, but a re-encode can lose a little detail compared with the original stream.",
+      "phoneNote": "Plays smoothly on any phone."
+    },
+    "x265": {
+      "plain": "The name of a free encoder for H.265. A file tagged x265 was re-encoded by someone, so its detail depends on their settings.",
+      "tradeoff": "Smaller files for the same picture, but the detail depends on the settings the uploader used.",
+      "phoneNote": "Plays smoothly on most phones made in the last several years."
+    },
+    "8bit": {
+      "plain": "Each color uses 8 bits, the standard depth for most video. Almost every player and screen handles it.",
+      "tradeoff": "Universal, but can show banding in smooth dark areas.",
+      "phoneNote": "Plays on any phone."
+    },
+    "10bit": {
+      "plain": "More shades of each color, so skies and shadows look smoother.",
+      "tradeoff": "Smoother picture, though older phones and TVs may not decode 10-bit H.264.",
+      "phoneNote": "Fine on most phones, especially with H.265."
+    },
+    "hi10p": {
+      "plain": "An H.264 file encoded at 10-bit, common in anime. Many phone video chips cannot play it, so the main processor does the work, which is slower and drains the battery.",
+      "tradeoff": "Smoother color, but many phones will play it slowly.",
+      "phoneNote": "Often slow on phones. Prefer an 8-bit or H.265 copy."
+    },
+    "hdr": {
+      "plain": "Brighter highlights and wider colors. On a screen without HDR, the player converts the picture, which usually looks fine.",
+      "tradeoff": "A richer picture, usually with a larger file.",
+      "phoneNote": "Phone screens that support HDR show it fully."
+    },
+    "hdr10": {
+      "plain": "The most common HDR format, with one set of brightness settings for the whole film. Android requires phones that advertise high dynamic range to support it.",
+      "tradeoff": "The most widely supported HDR format.",
+      "phoneNote": "Works on phones with HDR."
+    },
+    "hdr10plus": {
+      "plain": "HDR10 with brightness settings that change scene by scene. It is optional on Android, and players fall back to basic HDR10 when it is not supported.",
+      "tradeoff": "Slightly better picture on supported screens, with no loss elsewhere.",
+      "phoneNote": "Falls back to HDR10 on most phones."
+    },
+    "hlg": {
+      "plain": "A broadcast HDR format, used mainly for live television. Android requires phones that support HDR10 to support this one too.",
+      "tradeoff": "Used mainly for live television.",
+      "phoneNote": "Supported on phones with HDR."
+    },
+    "sdr": {
+      "plain": "Standard dynamic range, the normal brightness and color range. It works on every screen and player.",
+      "tradeoff": "The most compatible choice, with a less vivid picture than HDR.",
+      "phoneNote": "Works on every phone."
+    },
+    "dv": {
+      "plain": "Dolby's own HDR format, in several versions. Not every phone supports it, and some files have no backup picture, so players without support show green or purple colors.",
+      "tradeoff": "A rich picture on supported screens, but some phones and players cannot show it.",
+      "phoneNote": "Needs a phone and player that support Dolby Vision. Otherwise pick a copy with HDR10."
+    },
+    "aac": {
+      "plain": "A common, efficient audio format. It works on every phone and player.",
+      "tradeoff": "Small and universal, with less detail than lossless audio.",
+      "phoneNote": "Works on every phone."
+    },
+    "ac3": {
+      "plain": "Dolby Digital surround sound. Compressed to stay small. VLC and mpv play it; MX Player needs an add-on.",
+      "tradeoff": "Compact surround sound, with less detail than newer formats.",
+      "phoneNote": "Plays in VLC and mpv."
+    },
+    "eac3": {
+      "plain": "Dolby Digital Plus, a newer and more efficient surround format. Streaming services often use it for Atmos.",
+      "tradeoff": "Better than standard Dolby Digital at the same size, but some older players need an extra codec pack.",
+      "phoneNote": "Plays in VLC and mpv."
+    },
+    "dts": {
+      "plain": "DTS surround sound, used on many discs. Compressed to stay small. Most players handle it, though some need an add-on.",
+      "tradeoff": "Richer surround than stereo, but compressed.",
+      "phoneNote": "Plays in VLC and mpv."
+    },
+    "dtshd": {
+      "plain": "High-quality disc audio, a version of DTS surround sound. It is very large, and phones usually mix it down, so much of the extra data is wasted.",
+      "tradeoff": "The richest sound on a home system, but mostly wasted on a phone.",
+      "phoneNote": "Usually mixed down, so the size is not worth it on a phone."
+    },
+    "truehd": {
+      "plain": "Lossless disc audio from Dolby, often carrying Atmos. It is very large, and phones usually mix it down, so the extra size is mostly wasted.",
+      "tradeoff": "Full quality on a home cinema system, but wasted size on a phone.",
+      "phoneNote": "Usually mixed down, so not worth the size on a phone."
+    },
+    "flac": {
+      "plain": "Lossless audio, which keeps the full original sound in a smaller file than raw audio. It plays on almost every phone.",
+      "tradeoff": "Full quality, but a larger file than compressed formats.",
+      "phoneNote": "Plays on almost every phone."
+    },
+    "opus": {
+      "plain": "A modern, efficient audio format that keeps good quality at small sizes. It plays on recent Android phones.",
+      "tradeoff": "Small and clear, but some older players do not know it.",
+      "phoneNote": "Plays on recent Android phones."
+    },
+    "mp3": {
+      "plain": "An old, widely supported audio format. It is fine for most listening, but it loses a little detail.",
+      "tradeoff": "Universal, but less detail per megabyte than newer formats.",
+      "phoneNote": "Plays on any phone."
+    },
+    "atmos": {
+      "plain": "Surround sound with height. On a phone it plays as normal stereo.",
+      "tradeoff": "Full 3D sound on a home system, but ordinary sound on a phone.",
+      "phoneNote": "Plays as ordinary stereo or surround on a phone."
+    },
+    "channels": {
+      "plain": "How many speaker channels the sound has, such as 5.1 for five main speakers and a subwoofer, or 2.0 for stereo.",
+      "phoneNote": "Phones mix surround down to stereo, so 2.0 is enough."
+    },
+    "multi": {
+      "plain": "The file has more than one audio language, such as English and French. Pick the one you want in your player.",
+      "tradeoff": "More language choice, usually with a slightly larger file."
+    },
+    "hardsub": {
+      "plain": "The subtitles are drawn into the picture, so they cannot be turned off or restyled. Fine if you need them; otherwise a copy with separate subtitle files is better.",
+      "tradeoff": "Subtitles always show, but you lose the choice to turn them off."
+    },
+    "proper": {
+      "plain": "A new release by another group that fixes a fault in an earlier copy. Usually the better of the two."
+    },
+    "repack": {
+      "plain": "The same group releasing the copy again to fix a fault in its first version."
+    },
+    "rerip": {
+      "plain": "A new capture made to replace an earlier one, usually to fix a fault."
+    },
+    "internal": {
+      "plain": "A copy shared first inside one release group, or tagged so it is not treated as a duplicate. It is not a warning."
+    },
+    "extended": {
+      "plain": "A longer cut of the film, with scenes that the cinema release left out."
+    },
+    "remastered": {
+      "plain": "Cleaned up from the original film. Colors may look different from older copies."
+    },
+    "hybrid": {
+      "plain": "Built from more than one source, so parts may come from different releases."
+    },
+    "3d": {
+      "plain": "A version with depth for 3D screens. It is rarely useful on a phone."
+    },
+    "service": {
+      "plain": "The streaming service the copy was taken from, such as Amazon or Netflix."
+    },
+    "year": {
+      "plain": "The year the film or show was released. It helps tell apart remakes and sequels."
+    },
+    "season": {
+      "plain": "The season number of a TV show, shown as S02 in the name."
+    },
+    "episode": {
+      "plain": "The episode number inside a season, shown as E05 in the name."
+    },
+    "complete": {
+      "plain": "The whole season is in one download, not a single episode."
+    },
+    "group": {
+      "plain": "The name of the team that made the release. It does not say how good the copy is."
+    },
+    "extension": {
+      "plain": "The last part of the file name, such as mkv for video or exe for programs."
+    }
+  },
   "highlight": {
     "notNow": "Not now",
     "allNotes": "All release notes",
@@ -3740,6 +4050,10 @@
     },
     "rowMenuLabel": "Options for {{title}}",
     "removeHost": "Remove all from {{host}}"
+  },
+  "joinedList": {
+    "next": "{{list}}, {{item}}",
+    "orNext": "{{list}} or {{item}}"
   },
   "keptLink": {
     "lead": "Paste the link again to continue",
@@ -4264,8 +4578,7 @@
       "removeFailed": "Couldn't remove {{name}}. Try again.",
       "removeFailedMany": "Couldn't remove {{count}} transfers. Try again.",
       "pauseFailed": "Couldn't pause {{label}}. Try again.",
-      "resumeFailed": "Couldn't resume {{label}}. Try again.",
-      "downloadActionFailed": "Couldn't {{verb}}. Try again."
+      "resumeFailed": "Couldn't resume {{label}}. Try again."
     },
     "bulk": {
       "removed": "Removed {{count}}.",
@@ -4273,9 +4586,7 @@
       "unconfirmedRemoval": {
         "singular": "Couldn't confirm removal. Check Transfers before trying again.",
         "multiple": "Couldn't confirm {{count}} removals. Check Transfers before trying again."
-      },
-      "someFailed": "{{verb}} {{done}}. Couldn't finish {{failed}}.",
-      "allFailed": "Couldn't {{verb}} {{failed}}."
+      }
     },
     "search": {
       "following": "Following {{title}}.",
@@ -4457,10 +4768,10 @@
       "added_other": "{{count}} imported passwords go. You can't get the imported ones back without the file.",
       "replaced_one": "{{count}} replaced password goes back to the old one. You can't get the imported ones back without the file.",
       "replaced_other": "{{count}} replaced passwords go back to the old ones. You can't get the imported ones back without the file.",
-      "addedAndReplaced_one": "{{count}} imported password goes, and {{replaced}}. You can't get the imported ones back without the file.",
-      "addedAndReplaced_other": "{{count}} imported passwords go, and {{replaced}}. You can't get the imported ones back without the file.",
-      "replacementReturns_one": "{{count}} replaced one goes back to its old password",
-      "replacementReturns_other": "{{count}} replaced ones go back to their old password",
+      "addedAndOneReplaced_one": "{{count}} imported password goes, and {{replaced}} replaced one goes back to its old password. You can't get the imported ones back without the file.",
+      "addedAndOneReplaced_other": "{{count}} imported passwords go, and {{replaced}} replaced one goes back to its old password. You can't get the imported ones back without the file.",
+      "addedAndSomeReplaced_one": "{{count}} imported password goes, and {{replaced}} replaced ones go back to their old password. You can't get the imported ones back without the file.",
+      "addedAndSomeReplaced_other": "{{count}} imported passwords go, and {{replaced}} replaced ones go back to their old password. You can't get the imported ones back without the file.",
       "doneKept_one": "Import undone. {{count}} password changed since then stayed.",
       "doneKept_other": "Import undone. {{count}} passwords changed since then stayed."
     },
@@ -5547,6 +5858,8 @@
       "monthsAgo": "{{months}} mo ago",
       "yearsAgo": "{{years}} y ago",
       "statusReadFailed": "Could not read {{name}}.",
+      "statusLocalFeed": "{{name}} points to your local network. If you trust the device, use its local IP address or .local name in the feed link.",
+      "statusLocalTorrent": "A feed linked to your local network. For a trusted device, add the torrent separately using its IP address or .local name.",
       "invalidFormat": "This address is not an RSS or Atom feed.",
       "response": "The feed server answered {{status}}.",
       "tooLarge": "The feed is too large to read.",
@@ -7158,7 +7471,6 @@
       "dataSaved": "Data not loaded",
       "timeSaved": "Time not waited",
       "estimate": "Estimate",
-      "about": "about",
       "howTitle": "How the estimates work",
       "how": "Each blocked request counts as about 24 KB and 0.3 seconds, the average for ad and tracker requests. Hidden cookie notices are not counted. Real numbers vary a lot per site, so these are rounded and always say \"about\"."
     },
@@ -7244,6 +7556,16 @@
       "kept": "Records kept"
     },
     "tabsLabel": "Range",
+    "prev": {
+      "week": "Previous week",
+      "month": "Previous month",
+      "year": "Previous year"
+    },
+    "next": {
+      "week": "Next week",
+      "month": "Next month",
+      "year": "Next year"
+    },
     "footer": "Stats stay on this phone.",
     "menu": {
       "title": "Stats options",
@@ -7355,6 +7677,7 @@
       "histRead_other": "{{k}} MB/s · {{count}} downloads"
     },
     "blocker": {
+      "about": "about {{value}}",
       "since": "Counting since {{d}}"
     },
     "streak": {
@@ -7382,9 +7705,7 @@
           "afterDark": "Mostly after dark."
         }
       }
-    },
-    "prev": "Previous {{k}}",
-    "next": "Next {{k}}"
+    }
   },
   "storage": {
     "pausedTitle": "Paused: phone storage is almost full",
@@ -8622,6 +8943,7 @@
       "filesNormal": "Download these normally",
       "filesSkip": "Don't download these",
       "filesRemove": "Delete these files from your phone",
+      "filesRemoveShort": "Remove",
       "title": "Torrent",
       "torrentNotFound": "Torrent not found.",
       "addTrackersFailed": "Couldn't add the trackers.",

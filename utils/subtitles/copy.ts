@@ -5,6 +5,7 @@
 import { languageName } from './languages.ts';
 import { defineCopy } from '../i18n/defineCopy.ts';
 import { msg, plural } from '../i18n/messages.ts';
+import { joinList } from '../../constants/joinedListCopy.ts';
 import type { SubtitleErrorCode } from './payload.ts';
 
 export interface ErrorCopy {
@@ -247,7 +248,7 @@ export function alreadyHasCopy(language: string): string {
 
 /** One-time notice before the first lookup. `names` are the sources that are on. */
 export function privacyNotice(names: readonly string[]): string {
-  return subtitleCopy.privacyNotice({ names: names.join(', ') });
+  return subtitleCopy.privacyNotice({ names: joinList(names) });
 }
 
 // Kept for existing imports whose caller supplies both forms.

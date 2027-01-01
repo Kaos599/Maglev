@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import { passwordCopy as c } from '../../constants/passwordCopy';
+import { joinList } from '../../constants/joinedListCopy';
 import { formatGroupedNumber } from '../../utils/i18n/locale.ts';
 import { haptic } from '../../constants/haptics';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
@@ -190,7 +191,7 @@ export default function ImportPasswords() {
           {more(words.differs, other, 'differs')}
           {open === 'differs' ? (
             <View style={styles.rows}>
-              {p.differs.slice(0, SHOWN).map((r, i) => <Text key={i} style={muted}>{`${hostText(r.origin)}, ${accountLine(r)}`}</Text>)}
+              {p.differs.slice(0, SHOWN).map((r, i) => <Text key={i} style={muted}>{joinList([hostText(r.origin), accountLine(r)])}</Text>)}
               {other > Math.min(SHOWN, p.differs.length) ? <Text style={muted}>{words.more(other - Math.min(SHOWN, p.differs.length))}</Text> : null}
             </View>
           ) : null}
@@ -198,7 +199,7 @@ export default function ImportPasswords() {
           {open === 'leftOut' ? (
             <View style={styles.rows}>
               {leftOutLines(p.leftOutCounts).map((l) => <Text key={l} style={styles.reason}>{l}</Text>)}
-              {p.leftOut.slice(0, SHOWN).map((r) => <Text key={`${r.line}-${r.why}`} style={muted}>{[words.line(r.line), r.title || (r.origin && hostText(r.origin))].filter(Boolean).join(', ')}</Text>)}
+              {p.leftOut.slice(0, SHOWN).map((r) => <Text key={`${r.line}-${r.why}`} style={muted}>{joinList([words.line(r.line), r.title || (r.origin && hostText(r.origin))].filter((part): part is string => !!part))}</Text>)}
               {left > Math.min(SHOWN, p.leftOut.length) ? <Text style={muted}>{words.more(left - Math.min(SHOWN, p.leftOut.length))}</Text> : null}
             </View>
           ) : null}

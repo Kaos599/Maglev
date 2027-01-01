@@ -8,6 +8,7 @@ import { maglevEngine } from 'maglev-engine';
 import type { DebridAccount, DebridPhase, DebridService } from 'maglev-engine';
 import { formatAccountDate } from '../constants/accountControlsCopy.ts';
 import { debridSettingsCopy as copy } from '../constants/debridSettingsCopy';
+import { joinList } from '../constants/joinedListCopy';
 import { accountCheckCopy, DEBRID_NAMES } from './debridCopy';
 
 /** The services the UI offers, in this order. All are marked Experimental (`DEBRID_EXPERIMENTAL`). */
@@ -67,7 +68,7 @@ export function hubValue(accounts: readonly DebridAccount[], enabled = true): st
   if (!enabled) return copy.hubOff;
   const on = accounts.filter((a) => a.connected);
   if (on.some((a) => a.state === 'sign_in')) return copy.hubSignIn;
-  return on.length ? on.map((a) => DEBRID_NAMES[a.service]).join(', ') : copy.hubOff;
+  return on.length ? joinList(on.map((a) => DEBRID_NAMES[a.service])) : copy.hubOff;
 }
 
 const ACTIVE: ReadonlySet<DebridPhase> = new Set(['checking', 'adding', 'ask', 'limit', 'cloud', 'choose', 'ready', 'downloading']);

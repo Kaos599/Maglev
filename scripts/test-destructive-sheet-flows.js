@@ -14,6 +14,7 @@ const modules = {
   copy: {},
   'settingsBCopy.ts': require('../constants/settingsBCopy.ts'),
   'discoveryCopy.ts': require('../constants/discoveryCopy.ts'),
+  'joinedListCopy.ts': require('../constants/joinedListCopy.ts'),
   schedule: { DAY_LABELS: ['Sun', 'Mon'], isAllDay: () => false, isOvernight: () => false },
   TimePicker: { file: 'components/schedule/TimePicker.tsx' },
   RuleRemoval: { file: 'components/settings/RuleRemoval.tsx' },

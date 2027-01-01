@@ -86,6 +86,8 @@ export const resultsCopy = defineCopy('results', {
     monthsAgo: msg<{ months: number }>('{{months}} mo ago'),
     yearsAgo: msg<{ years: number }>('{{years}} y ago'),
     statusReadFailed: msg<{ name: string }>('Could not read {{name}}.'),
+    statusLocalFeed: msg<{ name: string }>('{{name}} points to your local network. If you trust the device, use its local IP address or .local name in the feed link.'),
+    statusLocalTorrent: 'A feed linked to your local network. For a trusted device, add the torrent separately using its IP address or .local name.',
     invalidFormat: 'This address is not an RSS or Atom feed.',
     response: msg<{ status: number }>('The feed server answered {{status}}.'),
     tooLarge: 'The feed is too large to read.',
@@ -227,8 +229,13 @@ export const resultsCopy = defineCopy('results', {
   },
 } as const);
 
-// The worker persists this English format. Keep the stored error intact and translate it when displayed.
+// The worker persists these English sentences. Keep the stored error intact and translate it when displayed.
 export function feedStatusErrorText(error: string): string {
+  if (error === 'A feed linked to your local network. For a trusted device, add the torrent separately using its IP address or .local name.') {
+    return resultsCopy.feeds.statusLocalTorrent;
+  }
+  const local = /^([\s\S]*) points to your local network\. If you trust the device, use its local IP address or \.local name in the feed link\.$/.exec(error);
+  if (local) return resultsCopy.feeds.statusLocalFeed({ name: local[1] });
   const match = /^Could not read ([\s\S]*)\.$/.exec(error);
   return match ? resultsCopy.feeds.statusReadFailed({ name: match[1] }) : error;
 }

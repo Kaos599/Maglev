@@ -1548,7 +1548,7 @@ export default function TorrentDetailScreen() {
               const pct = Math.floor(prog.fraction * 100);
               const lead = wanted.count === 0 ? undefined : prog.allDone ? folderViewCopy.done : `${pct}%`;
               const spokenExtra = [
-                wanted.count > 0 ? lead?.replace('%', ' percent') : undefined,
+                wanted.count === 0 ? undefined : prog.allDone ? folderViewCopy.done : transfersCopy.fileActions.percent({ value: String(pct) }),
                 selection ? (picked0 === node.all.length ? folderViewCopy.selection.all : picked0 === 0 ? folderViewCopy.selection.none : folderViewCopy.selection.some(picked0, node.all.length)) : undefined,
                 missingHere > 0 ? folderViewCopy.missing(missingHere) : undefined,
               ]
@@ -1961,7 +1961,7 @@ function SelectedFileActions({
     { label: transfersCopy.detail.priority.first, icon: 'priority-first', accessibilityLabel: transfersCopy.torrentPage.filesFirst, onPress: () => onPriority('first') },
     { label: transfersCopy.detail.priority.normal, icon: 'download', accessibilityLabel: transfersCopy.torrentPage.filesNormal, onPress: () => onPriority('normal') },
     { label: transfersCopy.detail.priority.skip, icon: 'checkbox-empty', accessibilityLabel: transfersCopy.torrentPage.filesSkip, onPress: () => onPriority('skip') },
-    { label: transfersCopy.actions.remove, icon: 'trash', accessibilityLabel: transfersCopy.torrentPage.filesRemove, onPress: onRemove, destructive: true },
+    { label: transfersCopy.torrentPage.filesRemoveShort, icon: 'trash', accessibilityLabel: transfersCopy.torrentPage.filesRemove, onPress: onRemove, destructive: true },
   ];
   const rows = stacked ? [actions.slice(0, 2), actions.slice(2)] : [actions];
   return (

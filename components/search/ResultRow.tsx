@@ -11,6 +11,7 @@ import { haptic } from '../../constants/haptics';
 import { useSearchPrefs } from '../../utils/prefs/search';
 import { formatGroupedNumber } from '../../utils/i18n/locale.ts';
 import { discoveryCopy } from '../../constants/discoveryCopy.ts';
+import { joinList } from '../../constants/joinedListCopy.ts';
 import { resultsCopy } from '../../constants/resultsCopy.ts';
 import { directMediaKind } from './resultKinds';
 import { sharingBadge } from './sharing';
@@ -129,10 +130,10 @@ function ResultRowImpl({ name, fileType, hasPage, category, sizeBytes, seeders, 
             </View>
           ) : null}
           {risky ? (
-            <View style={styles.risk} accessible accessibilityLabel={discoveryCopy.search.riskySource({ sources: risky.join(', ') })}>
+            <View style={styles.risk} accessible accessibilityLabel={discoveryCopy.search.riskySource({ sources: joinList(risky) })}>
               <PixelIcon name="warning" size={16} color={colors.warning} />
               <Text style={styles.riskText} numberOfLines={1}>
-                {discoveryCopy.search.riskySource({ sources: risky.join(', ') })}
+                {discoveryCopy.search.riskySource({ sources: joinList(risky) })}
               </Text>
             </View>
           ) : null}

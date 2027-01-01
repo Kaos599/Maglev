@@ -184,6 +184,8 @@ export const transfersCopy = defineCopy('transfers', {
     filesNormal: "Download these normally",
     filesSkip: "Don't download these",
     filesRemove: "Delete these files from your phone",
+    /** Deletes the files themselves. actions.remove only takes a transfer off the list. */
+    filesRemoveShort: 'Remove',
     title: 'Torrent', torrentNotFound: 'Torrent not found.', addTrackersFailed: "Couldn't add the trackers.", addTrackersRetry: "Couldn't add the trackers. Try again.", removeTrackerFailed: "Couldn't remove the tracker.",
     pause: 'Pause', retry: 'Retry', resume: 'Resume', more: 'More options', back: 'Back to transfers', loading: 'Loading torrent', loadingText: 'Loading…',
     speedLimit: msg<{ limit: string }>('Speed limit: {{limit}}'), oldFiles: msg<{ folder: string }>('The old files are still in {{folder}}.'), openFolder: 'Open folder', savedTo: 'Saved to',

@@ -96,7 +96,7 @@ export function vsPrevious(daily: readonly DailyRow[], range: StatsRange, today:
   const now = sumDays(daily, range.start, range.start + span);
   const before = sumDays(daily, prev.start, Math.min(prev.end, prev.start + span));
   const p = partsOfDay(prev.start);
-  const what = range.kind === 'month' ? fullMonthName(p.m) : String(p.y);
+  const what = range.kind === 'month' ? fullMonthName(p.m) : comparison.year({ year: p.y });
   const period = open ? comparison.periodSoFar({ period: what }) : what;
   const diff = now - before;
   if (diff === 0) return { dir: 'same', bytes: 0, text: comparison.same({ period }) };

@@ -2,6 +2,7 @@ import type { QueueNoun } from '../utils/videoPlaylist.ts';
 import { msg, plural } from '../utils/i18n/messages.ts';
 import { formatGroupedNumber } from '../utils/i18n/locale.ts';
 import { defineCopy } from '../utils/i18n/defineCopy.ts';
+import { joinList } from './joinedListCopy.ts';
 import { sizeLabel } from './format.ts';
 import {
   noticesMessages,
@@ -191,16 +192,12 @@ export const notices = defineCopy('notices', {
     retryNoSpace: 'Not enough space to retry. Free up space.',
     /** Held the same way, but it alone would fit: the downloads already writing on that storage take the room. */
     resumeNoSpaceOthers: 'Other downloads need this space. Pause one or free up space.',
-    downloadActionFailed: (verb: string | number) => noticesMessages.engine.downloadActionFailed({ verb }),
   },
   /** Multi-select actions on Transfers. */
   bulk: {
     removed: (count: string | number) => noticesMessages.bulk.removed({ count }),
     unconfirmedFiles: (count: string | number) => noticesMessages.bulk.unconfirmedFiles({ count }),
     unconfirmedRemoval: (count: number) => (count === 1 ? noticesMessages.bulk.unconfirmedRemoval.singular : noticesMessages.bulk.unconfirmedRemoval.multiple({ count })),
-    someFailed: (done: string | number, failed: string | number, verb: string | number) =>
-      noticesMessages.bulk.someFailed({ verb, done, failed }),
-    allFailed: (failed: string | number, verb: string | number) => noticesMessages.bulk.allFailed({ verb, failed }),
   },
   /** app/(tabs)/search.tsx */
   search: {
@@ -910,9 +907,13 @@ export const foundTray = defineCopy('foundTray', {
   buttonMoveSide: 'Move to the other side',
   buttonMoveUp: 'Move up',
   buttonMoveDown: 'Move down',
-  buttonMovedVertical: (dir: 'up' | 'down') => foundTrayMessages.buttonMovedVertical({ dir }),
-  /** Read out after "Move to the other side", with the side the button now sits on. */
-  buttonMoved: (side: 'left' | 'right') => foundTrayMessages.buttonMoved({ side }),
+  /** Read out after a move: the side the button now sits on, or the way it went. */
+  buttonMoved: {
+    left: 'Found button moved to the left',
+    right: 'Found button moved to the right',
+    up: 'Found button moved up',
+    down: 'Found button moved down',
+  },
   count: (n: string | number) => foundTrayMessages.count({ n }),
   /** The page has reached the most files one list holds. Older files made room. */
   countFull: (n: string | number, most: number) => foundTrayMessages.countFull({ n, most }),
@@ -930,7 +931,7 @@ export const foundTray = defineCopy('foundTray', {
   outsideSize: 'Outside your size',
   playing: 'Playing',
   sizeUnknown: 'Size unknown',
-  about: 'about',
+  about: (size: string) => foundTrayMessages.about({ size }),
   types: { all: 'All', video: 'Video', audio: 'Audio', image: 'Image', subtitle: 'Subtitle', document: 'Document', archive: 'Archive', app: 'App', other: 'Other' },
   typePlural: { video: 'videos', audio: 'audio files', image: 'images', subtitle: 'subtitles', document: 'documents', archive: 'archives', app: 'apps', other: 'other files' },
   typeSpoken: (label: string, n: number) => foundTrayMessages.typeSpoken(n, { label }),
@@ -1607,7 +1608,7 @@ export const backupCopy = defineCopy('backup', {
   defaultFolder: (n: number) => backupMessages.defaultFolder({ n }),
   folderUnavailable: "Couldn't verify a saved folder. Pick the folder again and retry the restore.",
   sortFoldersReset: (defaults: string[]) =>
-    (defaults.length === 1 ? backupMessages.sortFoldersReset.singular({ folder: defaults[0] }) : backupMessages.sortFoldersReset.multiple({ folders: defaults.join(', ') })),
+    (defaults.length === 1 ? backupMessages.sortFoldersReset.singular({ folder: defaults[0] }) : backupMessages.sortFoldersReset.multiple({ folders: joinList(defaults) })),
   restartNote: 'Some changes show after you restart Maglev.',
   startAll: 'Start all',
   started: (n: number) => backupMessages.started({ n }),
@@ -1693,7 +1694,7 @@ export const statsCopy = defineCopy('stats', {
   blocker: {
     title: 'Ad blocker', lead: 'Blocked in the browser', sub: 'ads, trackers and cookie notices',
     ads: 'Ads', trackers: 'Trackers', cookies: 'Cookie notices', adsAndTrackers: 'Ads and trackers',
-    dataSaved: 'Data not loaded', timeSaved: 'Time not waited', estimate: 'Estimate', about: 'about',
+    dataSaved: 'Data not loaded', timeSaved: 'Time not waited', estimate: 'Estimate', about: (value: string) => statsMessages.blocker.about({ value }),
     howTitle: 'How the estimates work',
     how: 'Each blocked request counts as about 24 KB and 0.3 seconds, the average for ad and tracker requests. Hidden cookie notices are not counted. Real numbers vary a lot per site, so these are rounded and always say "about".',
     since: (d: string) => statsMessages.blocker.since({ d }),
@@ -1748,7 +1749,9 @@ export const statsCopy = defineCopy('stats', {
     firstTry: 'Finished first try', retried: 'Retried', failed: 'Failed', cancelled: 'Canceled',
     downloading: 'Downloading', avgWait: 'Average wait to finish', kept: 'Records kept',
   },
-  tabsLabel: 'Range', prev: (k: string) => statsMessages.prev({ k }), next: (k: string) => statsMessages.next({ k }),
+  tabsLabel: 'Range',
+  prev: { week: 'Previous week', month: 'Previous month', year: 'Previous year' },
+  next: { week: 'Next week', month: 'Next month', year: 'Next year' },
   footer: 'Stats stay on this phone.',
   menu: { title: 'Stats options', label: 'More options', shareCard: 'Share year card', keepsLabel: 'What Stats keeps' },
   privacy: {

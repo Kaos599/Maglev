@@ -12,6 +12,7 @@ import { fmtSize, timingView, type TimingInput } from '../../utils/stats/format'
 import { PixelIcon } from '../PixelIcon';
 import { PressableScale, Sheet } from '../ui';
 import { timeRowsCopy } from '../../constants/copy';
+import { joinList } from '../../constants/joinedListCopy';
 import { transfersCopy } from '../../constants/transfersCopy';
 
 /**
@@ -131,7 +132,7 @@ function Row({ k, v, s, first }: { k: string; v: string; s: S; first?: boolean }
 
 function Strip({ s, title, total, parts }: { s: S; title: string; total: string; parts: { id: string; label: string; value: string; n: number; color: string }[] }) {
   return (
-    <View style={s.strip} accessible accessibilityLabel={transfersCopy.timing.breakdown({ title, total, parts: parts.map(({ label, value }) => transfersCopy.timing.row({ label, value })).join(', ') })}>
+    <View style={s.strip} accessible accessibilityLabel={transfersCopy.timing.breakdown({ title, total, parts: joinList(parts.map(({ label, value }) => transfersCopy.timing.row({ label, value }))) })}>
       <View style={s.hd}>
         <Text style={s.tl}>{title}</Text>
         <Text style={s.hv}>{total}</Text>

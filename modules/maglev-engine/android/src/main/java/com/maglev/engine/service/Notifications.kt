@@ -491,7 +491,7 @@ object Notifications {
                 NotificationCompat.Builder(context, CH_COMPLETED)
                     .setSmallIcon(R.drawable.ic_tile_maglev)
                     .setContentTitle(CompletionPolicy.summaryTitle(count))
-                    .setContentText(names.joinToString(", "))
+                    .setContentText(DownloadNoticeText.nameList(names))
                     .setStyle(inbox)
                     .setGroup(GROUP_COMPLETED)
                     .setGroupSummary(true)

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { settingsBCopy } from '../../constants/settingsBCopy.ts';
+import { joinList } from '../../constants/joinedListCopy.ts';
 import { StyleSheet, Text, View } from 'react-native';
 import type { ScheduleRule } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -84,7 +85,7 @@ export function RuleSheet({ visible, rule, isNew, onClose, onSave, onDelete }: R
     >
       {deleting ? (
         <RuleRemoval
-          target={`${rule.start}–${rule.end} · ${rule.days.map((d) => DAY_LABELS[d]).join(', ')}`}
+          target={`${rule.start}–${rule.end} · ${joinList(rule.days.map((d) => DAY_LABELS[d]))}`}
           onCancel={edit}
           onConfirm={deleting}
         />

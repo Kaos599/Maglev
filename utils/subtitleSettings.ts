@@ -1,4 +1,5 @@
 import { resultsCopy } from '../constants/resultsCopy.ts';
+import { joinList } from '../constants/joinedListCopy.ts';
 /**
  * Pure helpers behind Settings > Subtitles. No React Native imports, so
  * scripts/test-subtitles-settings.js runs them in Node. The subtitle core itself lives in utils/subtitles/*.
@@ -28,7 +29,7 @@ export function phoneLanguageLabel(locale: string | null | undefined = phoneLoca
 export function languagesValue(languages: readonly string[], locale?: string | null): string {
   if (languages.length === 0) return phoneLanguageLabel(locale);
   const names = languages.map(languageName);
-  return names.length <= 2 ? names.join(', ') : resultsCopy.subtitles.languageCount({ languages: names.slice(0, 2).join(', '), extra: names.length - 2 });
+  return names.length <= 2 ? joinList(names) : resultsCopy.subtitles.languageCount({ languages: joinList(names.slice(0, 2)), extra: names.length - 2 });
 }
 
 /** A new order with `code` moved one place up (-1) or down (1). Out-of-range moves return the same order. */
@@ -66,7 +67,7 @@ function matchesLine(matches: SubtitleProvider['matches']): string {
   const parts = matches.map((m) => MATCH_LABEL[m]);
   if (parts.length === 0) return resultsCopy.subtitles.byMatch({ match: MATCH_LABEL.name });
   if (parts.length === 1) return resultsCopy.subtitles.byMatch({ match: parts[0] });
-  return resultsCopy.subtitles.byMatches({ first: parts.slice(0, -1).join(', '), last: parts[parts.length - 1] });
+  return resultsCopy.subtitles.byMatches({ first: joinList(parts.slice(0, -1)), last: parts[parts.length - 1] });
 }
 
 /** "Many languages", or up to three names and a count. */
@@ -74,7 +75,7 @@ function languagesLine(languages: SubtitleProvider['languages']): string {
   if (languages === 'many') return resultsCopy.subtitles.manyLanguages;
   if (languages.length === 0) return resultsCopy.subtitles.fewLanguages;
   const names = languages.map(languageName);
-  return names.length <= 3 ? names.join(', ') : resultsCopy.subtitles.moreLanguages({ languages: names.slice(0, 3).join(', '), extra: names.length - 3 });
+  return names.length <= 3 ? joinList(names) : resultsCopy.subtitles.moreLanguages({ languages: joinList(names.slice(0, 3)), extra: names.length - 3 });
 }
 
 export interface SourceRow {

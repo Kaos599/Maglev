@@ -39,7 +39,8 @@ export function OverviewSection({ slice, cards, today, kind, range, live, off, o
   const busiest = useMemo(() => busiestBucket(buckets), [buckets]);
   const minIndex = useMemo(() => firstBucketIndex(buckets, slice.firstDay), [buckets, slice.firstDay]);
   const inert = off || cards.empty;
-  const unit = stats.periodUnit[kind === 'year' ? 'week' : kind === 'all' ? 'month' : 'day'];
+  const period = kind === 'year' ? 'week' : kind === 'all' ? 'month' : 'day';
+  const unit = stats.periodUnit[period];
 
   const [sel, setSel] = useState(-1);
   // Live counts refresh the buckets about twice a second while something downloads, so the pick is only redone when the range
@@ -111,7 +112,7 @@ export function OverviewSection({ slice, cards, today, kind, range, live, off, o
           </View>
           {vs ? <Text style={h.vs}>{vs}</Text> : null}
           {kind === 'all' && slice.firstDay != null ? <Text style={h.vs}>{C.hero.since(shortDate(slice.firstDay))}</Text> : null}
-          {info ? <Text style={h.cap}>{stats.cityHelp({ unit })}</Text> : null}
+          {info ? <Text style={h.cap}>{stats.cityHelpFor[period]}</Text> : null}
         </View>
         <PixelCity
           kind={kind === 'all' ? 'year' : kind}

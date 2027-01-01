@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { browserTabs } from '../../constants/copy';
+import { joinList } from '../../constants/joinedListCopy';
 import { haptic } from '../../constants/haptics';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { usePageIcons } from '../../utils/browser/siteIcons';
@@ -82,7 +83,7 @@ function shownEntries(entries: SwitcherEntry[], section: Section, query: string)
 /** The hosts of a group's first tabs, for the second line of its card. */
 function hostsOf(tabs: Tab[]): string {
   const hosts = [...new Set(tabs.map((t) => (isBlank(t) ? '' : hostOf(t.url))).filter(Boolean))].slice(0, 4);
-  return hosts.length ? hosts.join(', ') : browserTabs.switcher.blankTitle;
+  return hosts.length ? joinList(hosts) : browserTabs.switcher.blankTitle;
 }
 
 type SheetState =
