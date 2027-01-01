@@ -7,7 +7,7 @@ import { customSizeCopy } from '../../constants/copy';
 import { NamedChoices } from './NamedChoices';
 import { RESULT_KINDS, RESULT_LABEL, type ResultKind } from './resultKinds';
 import { CustomSizeForm } from './CustomSizeForm';
-import { SIZE_STOPS, hasSizeFilter, sizeLabel, stopLabel, stopsFor, toFilter, type SizeFilter } from './sizeRange';
+import { SIZE_STOPS, hasSizeFilter, sizeLabel, sizeThumbLabels, stopsFor, toFilter, type SizeFilter } from './sizeRange';
 
 export type SortKey = 'best' | 'seeders' | 'newest' | 'size' | 'name';
 
@@ -165,7 +165,7 @@ export const SortFilterSheet = React.memo(function SortFilterSheet({
               onChange={(low, high) => onSizeFilterChange(toFilter(low, high))}
               labelLow="Smallest size"
               labelHigh="Largest size"
-              valueText={stopLabel}
+              valueText={sizeThumbLabels(sizeFilter)}
             />
           </View>
           <View style={styles.customRow}>

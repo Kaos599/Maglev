@@ -4,12 +4,11 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { customSizeCopy, foundTray } from '../../constants/copy';
 import { CustomSizeForm } from '../search/CustomSizeForm';
-import { hasSizeFilter, sizeLabel, stopLabel, stopsFor, toFilter } from '../search/sizeRange';
+import { hasSizeFilter, sizeLabel, sizeThumbLabels, stopsFor, toFilter } from '../search/sizeRange';
 import { Button, ButtonPair, Chip, ListRow, RangeSlider, SectionHeader, Sheet, Toggle, useNarrowText } from '../ui';
 import { FILE_SIZE_STOPS, NO_FILTERS, filterCount, type FileFilters, type FileSort } from './foundList';
 
 const SORTS: readonly FileSort[] = ['largest', 'newest', 'name', 'found'];
-const stopText = (index: number) => stopLabel(index, FILE_SIZE_STOPS);
 
 export interface FoundFilterSheetProps {
   visible: boolean;
@@ -107,7 +106,7 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
               onChange={(low, high) => onFilters({ size: toFilter(low, high, FILE_SIZE_STOPS) })}
               labelLow={foundTray.smallestSize}
               labelHigh={foundTray.largestSize}
-              valueText={stopText}
+              valueText={sizeThumbLabels(filters.size)}
             />
           </View>
           {narrow ? customSize : null}
