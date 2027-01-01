@@ -45,7 +45,7 @@
     <string name="maglev_quick_still_reading">계속 읽는 중입니다. 일부 사이트는 시간이 걸립니다.</string>
     <string name="maglev_quick_download_after_read">읽기가 끝나는 즉시 다운로드해 저장합니다.</string>
     <string name="maglev_quick_getting_ready">동영상 지원 준비 중…</string>
-    <string name="maglev_quick_more_options">더보기</string>
+    <string name="maglev_quick_more_options">더 많은 옵션</string>
     <string name="maglev_quick_pick_quality">화질 선택</string>
     <string name="maglev_quick_read_this_video">이 동영상 읽기</string>
     <string name="maglev_quick_page_link_title">동영상 페이지 링크</string>
@@ -153,7 +153,7 @@
     <string name="maglev_quick_video_tile_name">%2$d개 중 %1$d번째 동영상</string>
     <string name="maglev_quick_all_one_by_one_best">사진은 원본 크기로, 동영상은 최고 화질로 하나씩 저장합니다.</string>
     <string name="maglev_quick_all_one_by_one">사진은 원본 크기로, 동영상은 최대 %1$s 화질로 하나씩 저장합니다.</string>
-    <string name="maglev_quick_audio_before_read_best">최고 음질</string>
+    <string name="maglev_quick_audio_before_read_best">최고 품질 오디오</string>
     <string name="maglev_quick_audio_before_read_original">원본 오디오</string>
     <string name="maglev_quick_audio_before_read_opus">Opus 오디오</string>
     <string name="maglev_quick_youll_get_joined">%1$s · 총 %2$s</string>
@@ -204,7 +204,7 @@
     <string name="maglev_quick_error_title_lan_address">이 주소는 내 네트워크에 있습니다</string>
     <string name="maglev_quick_error_body_site_not_supported">Maglev 브라우저에서 열어 확인하세요.</string>
     <string name="maglev_quick_error_body_site_photos_refused">이 게시물에는 동영상이 없습니다. 사진이 있어도 X에서 Maglev가 읽지 못하게 합니다. Maglev 브라우저에서 열어 확인하세요.</string>
-    <string name="maglev_quick_error_body_site_stream_only">이 사이트는 동영상을 작은 조각으로 전송합니다. Maglev 브라우저에서 열어 재생한 다음 발견됨에서 동영상을 탭하세요.</string>
+    <string name="maglev_quick_error_body_site_stream_only">이 사이트는 동영상을 작은 조각으로 전송합니다. Maglev 브라우저에서 열어 재생한 다음 찾음에서 동영상을 탭하세요.</string>
     <string name="maglev_quick_error_body_site_no_format">사이트가 Maglev에서 아직 저장할 수 없는 방식으로 제공합니다. Maglev 브라우저에서 열어 다른 사본을 찾아보세요.</string>
     <string name="maglev_quick_error_body_site_protected">사이트에서 이 동영상을 잠가 Maglev가 저장할 수 없습니다.</string>
     <string name="maglev_quick_error_body_site_unavailable">비공개이거나 삭제되었거나 현재 지역에서 차단되었을 수 있습니다.</string>
@@ -274,7 +274,7 @@
         <item quantity="other">%1$d개 진행 중</item>
     </plurals>
     <plurals name="maglev_notice_seeding_count">
-        <item quantity="other">%1$d개 시딩 중</item>
+        <item quantity="other">%1$d개 공유 중</item>
     </plurals>
     <plurals name="maglev_notice_reading_count">
         <item quantity="other">%1$d개 읽는 중</item>
@@ -298,7 +298,7 @@
         <item quantity="other">%1$s 외 %2$d개</item>
     </plurals>
     <plurals name="maglev_notice_state_seeding_torrents">
-        <item quantity="other">토렌트 %1$d개 시딩 중</item>
+        <item quantity="other">토렌트 %1$d개 공유 중</item>
     </plurals>
     <string name="maglev_notice_state_seeding_wifi">일시정지됨: Wi-Fi 연결 후 공유합니다</string>
     <string name="maglev_notice_state_paused_battery">일시정지됨: 배터리를 기다리는 중</string>
@@ -386,7 +386,7 @@
         <item quantity="other">%1$d개 다운로드 중 · %2$s</item>
     </plurals>
     <plurals name="maglev_notice_tile_seeding">
-        <item quantity="other">%1$d개 시딩 중</item>
+        <item quantity="other">%1$d개 공유 중</item>
     </plurals>
     <string name="maglev_notice_tile_streaming">스트리밍 중</string>
     <string name="maglev_notice_tile_looking">정보 찾는 중</string>
@@ -404,13 +404,13 @@
     <string name="maglev_notice_channel_needs_you">확인 필요</string>
     <string name="maglev_notice_channel_needs_you_description">조치가 필요할 때만 표시되며 해결 방법이 버튼으로 제공됩니다</string>
     <string name="maglev_notice_settings_unavailable">알림 설정을 사용할 수 없습니다</string>
-    <string name="maglev_notice_service_timeout">백그라운드에서 6시간이 지나 일시정지했습니다. Maglev을 열어 계속하세요.</string>
+    <string name="maglev_notice_service_timeout">백그라운드에서 6시간이 지나 일시정지했습니다. Maglev를 열어 계속하세요.</string>
     <string name="maglev_notice_schedule_ready">예약 다운로드를 시작할 수 있습니다</string>
     <string name="maglev_notice_schedule_start">탭하여 시작하세요.</string>
     <plurals name="maglev_notice_new_feed_matches">
         <item quantity="other">%2$s에서 새 항목 %1$d개</item>
     </plurals>
-    <string name="maglev_notice_feed_download">탭하여 다운로드</string>
+    <string name="maglev_notice_feed_download">탭하여 다운로드.</string>
     <plurals name="maglev_notice_need_new_link">
         <item quantity="other">%1$d개 다운로드에 새 링크가 필요합니다</item>
     </plurals>
@@ -419,7 +419,7 @@
     </plurals>
     <string name="maglev_notice_paste_link_again">Maglev를 열어 링크를 다시 붙여넣으세요.</string>
     <string name="maglev_notice_see_what_site_asks_single">Maglev에서 열어 사이트에서 요청하는 항목을 확인하세요.</string>
-    <string name="maglev_notice_see_what_site_asks_many">Maglev을 열어 각 사이트에서 필요한 항목을 확인하세요.</string>
+    <string name="maglev_notice_see_what_site_asks_many">Maglev를 열어 각 사이트에서 필요한 항목을 확인하세요.</string>
     <plurals name="maglev_notice_downloads_stopped">
         <item quantity="other">%1$d개 다운로드가 중지되었습니다</item>
     </plurals>
@@ -455,7 +455,7 @@
     <string name="maglev_debrid_checking_transfers">디브리드 전송 확인 중</string>
     <string name="maglev_news_browser_body">Maglev 브라우저에서 페이지를 열어 저장할 파일과 동영상을 확인하세요.</string>
     <string name="maglev_news_browser_title">탐색하며 파일 찾기</string>
-    <string name="maglev_news_channel">알림</string>
+    <string name="maglev_news_channel">소식 알림</string>
     <string name="maglev_news_community_body">r/MaglevDownloader에서 질문하거나 팁을 공유하세요.</string>
     <string name="maglev_news_community_title">Maglev 커뮤니티 참여</string>
     <string name="maglev_news_later">나중에</string>
@@ -468,8 +468,8 @@
     <string name="maglev_news_support_title">Maglev를 후원하시겠어요?</string>
     <string name="maglev_news_video_body">동영상 페이지 링크를 붙여넣어 화질을 선택하세요.</string>
     <string name="maglev_news_video_title">링크에서 동영상 저장</string>
-    <string name="maglev_news_watches_body">제목을 검색한 다음 알림 받기를 눌러 새 자료가 나타나면 알림을 받으세요.</string>
-    <string name="maglev_news_watches_title">제목 알림 받기</string>
+    <string name="maglev_news_watches_body">제목을 검색한 다음 감시를 탭하면 새 자료가 나타날 때 알려 드립니다.</string>
+    <string name="maglev_news_watches_title">제목 감시</string>
     <string name="maglev_password_unlock_change">저장된 비밀번호를 변경하려면 확인이 필요합니다.</string>
     <string name="maglev_password_unlock_copy">이 비밀번호를 복사하려면 확인이 필요합니다.</string>
     <string name="maglev_password_unlock_delete">이 비밀번호를 삭제하려면 확인이 필요합니다.</string>
@@ -554,7 +554,7 @@
     <string name="maglev_video_notice_sign_in_missing">Maglev에서 %1$s에 로그인하지 않았습니다.</string>
     <string name="maglev_video_notice_stop_adding">추가 중지</string>
     <string name="maglev_video_notice_stopped">중지되었습니다.</string>
-    <string name="maglev_video_notice_storage_full">저장공간이 가득 찼습니다.</string>
+    <string name="maglev_video_notice_storage_full">저장 공간이 가득 찼습니다.</string>
     <plurals name="maglev_video_notice_unavailable_videos">
         <item quantity="other">동영상 %1$d개를 사용할 수 없습니다.</item>
     </plurals>
@@ -598,7 +598,7 @@
     <string name="maglev_restart_resumed">Android가 Maglev를 중지했습니다. 다운로드를 다시 시작했습니다.</string>
     <string name="maglev_storage_guard_paused_text">공간 확보</string>
     <string name="maglev_storage_guard_paused_title">일시정지됨: 휴대전화 저장 공간이 거의 찼습니다</string>
-    <string name="maglev_storage_notice_disk_full">저장공간이 가득 찼습니다.</string>
+    <string name="maglev_storage_notice_disk_full">저장 공간이 가득 찼습니다.</string>
     <string name="maglev_storage_notice_files_missing">일부 파일이 없습니다.</string>
     <plurals name="maglev_storage_notice_full_title">
         <item quantity="other">저장 공간 부족 · 다운로드 %1$d개 일시정지</item>

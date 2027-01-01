@@ -104,7 +104,7 @@
     "restoreBlocking": "为 {{host}} 重新开启拦截",
     "searchEngine": {
       "nameEmpty": "为搜索引擎命名。",
-      "nameLong": "最多输入 {{limit}} 个字母。",
+      "nameLong": "最多输入 {{limit}} 个字符。",
       "addressEmpty": "输入搜索地址。",
       "noPlaceholder": "请在搜索词的位置加入 {{marker}}，例如 {{example}}",
       "notHttps": "地址必须以 {{scheme}} 开头",
@@ -126,7 +126,7 @@
         "november": "11月",
         "december": "12月"
       },
-      "short": "{{day}} {{month}}",
+      "short": "{{month}}{{day}}日",
       "withYear": "{{year}}年{{month}}{{day}}日"
     },
     "passwordFailure": {
@@ -150,8 +150,8 @@
       "notSecure": "此地址不安全，Maglev 不会为其保存或自动填入密码。",
       "empty": "请输入密码。",
       "tooLong": "内容太长，无法保存。",
-      "pickAccount": "选择此账号对应的账户。",
-      "pageChanged": "页面已更改，因此没有填入任何内容。请再次点按输入框。",
+      "pickAccount": "请选择这是哪个账号的密码。",
+      "pageChanged": "网页已更改，因此没有填入任何内容。请再次点按输入框。",
       "offerGone": "没有可保存的内容。",
       "importGone": "请重新选择文件。",
       "fileUnreadable": "Maglev 无法读取此文件。",
@@ -179,7 +179,7 @@
         "tooLong": "地址太长",
         "whitespace": "地址中包含空格",
         "missingScheme": "必须以 http://、https:// 或 udp:// 开头",
-        "unsupportedScheme": "仅支持 http://、https:// 和 udp:// Tracker",
+        "unsupportedScheme": "仅支持 http://、https:// 和 udp:// 跟踪器",
         "missingHost": "缺少主机名",
         "credentials": "不能包含用户名或密码",
         "unclosedIpv6": "IPv6 地址缺少结束符 ]",
@@ -187,11 +187,11 @@
         "invalidPort": "端口无效",
         "invalidHost": "主机名无效",
         "invalidIpv4": "IPv4 地址无效",
-        "missingUdpPort": "udp:// Tracker 必须指定端口"
+        "missingUdpPort": "udp:// 跟踪器必须指定端口"
       },
-      "limit": "一次最多添加 {{limit}} 个 Tracker",
-      "invalid": "“{{address}}”不是有效的 Tracker 地址：{{reason}}",
-      "empty": "请输入至少一个 Tracker 地址"
+      "limit": "一次最多添加 {{limit}} 个跟踪器",
+      "invalid": "“{{address}}”不是有效的跟踪器地址：{{reason}}",
+      "empty": "请输入至少一个跟踪器地址"
     }
   },
   "addFlow": {
@@ -264,7 +264,7 @@
     "startLater": "现在开始，稍后选择文件",
     "peopleSharing": "正在查找分享者",
     "tryingAddresses_other": "正在查找分享者 · 尝试 {{count}} 个地址",
-    "askingTrackers": "正在查询 Tracker…",
+    "askingTrackers": "正在查询跟踪器…",
     "selectedFolder": "已选文件夹",
     "checkTransfersAgain": "再次检查“传输”",
     "downloadOptions": "下载选项",
@@ -322,7 +322,7 @@
     "readSongFrom": "从 {{host}} 读取这首歌曲",
     "readVideoFrom": "从 {{host}} 读取此视频",
     "options": {
-      "readThisBody": "Maglev 会读取页面，以查找可选的文件大小。",
+      "readThisBody": "Maglev 会读取网页，以查找可选的文件大小。",
       "pickLanguage": "选择字幕语言，或关闭“保存字幕”。",
       "updated": "已更新。请再次点按“下载”。",
       "qualityChanged": "你选择的画质已更改。",
@@ -415,7 +415,7 @@
   "address": {
     "back": "返回",
     "clear": "清除",
-    "thisPage": "此页面",
+    "thisPage": "此网页",
     "copyLink": "复制链接",
     "share": "分享",
     "edit": "编辑地址",
@@ -461,7 +461,7 @@
     "caption": "目前仅提供英语。"
   },
   "audio": {
-    "qualityLabel": "音频质量",
+    "qualityLabel": "音质",
     "qualityCaption": "或选择最接近且低于它的选项。",
     "qualities": {
       "64": "最高 64 kbps",
@@ -549,14 +549,14 @@
       "bookmarks": "书签和文件夹",
       "history": "浏览历史记录",
       "search": "搜索来源",
-      "feeds": "Feed、规则和关注的标题",
+      "feeds": "订阅源、规则和关注的标题",
       "schedule": "计划",
       "assistant": "助手设置",
       "torrents": "种子",
       "downloads": "下载"
     },
     "scheduleNote": "这会替换此手机上的备份计划。",
-    "feedRulesNote": "新 Feed 规则默认关闭。请在 Feed 中开启。",
+    "feedRulesNote": "新订阅源规则默认关闭。请在订阅源中开启。",
     "torrentsNote": "种子和下载会以暂停状态添加。文件不包含在备份中。Maglev 会优先检查已保存的文件夹。缺失的文件夹和默认位置的临时副本会使用此手机的默认文件夹。",
     "settingsConfirm": {
       "title": "替换你的设置？",
@@ -573,7 +573,7 @@
       "assistantKey": "已移除助手保存的密钥，因为此备份使用了其他服务商或地址。请在“设置”›“助手”中添加密钥。",
       "proxyLogin": "已移除代理用户名和密码，因为此备份使用了其他代理地址。请在“设置”›“网络”›“高级”中重新添加。",
       "proxyLoginNoProxy": "已移除代理用户名和密码，因为此备份未使用代理。要重新使用代理，请前往“设置”›“网络”›“高级”进行设置。",
-      "feedKey": "部分 Feed 链接缺少私密密钥或其他登录信息。请在 Feed 中删除受影响的 Feed，然后使用完整链接重新添加。"
+      "feedKey": "部分订阅源链接缺少私密密钥或其他登录信息。请在订阅源中删除受影响的订阅源，然后使用完整链接重新添加。"
     },
     "folderUnavailable": "无法验证已保存的文件夹。请重新选择文件夹并重试恢复。",
     "restartNote": "部分更改需要重启 Maglev 才会显示。",
@@ -585,7 +585,7 @@
       "torrents_other": "{{count}} 个种子",
       "downloads_other": "{{count}} 个下载",
       "searchSources_other": "{{count}} 个搜索来源",
-      "feeds_other": "{{count}} 个 Feed",
+      "feeds_other": "{{count}} 个订阅源",
       "bookmarks_other": "{{count}} 个书签",
       "history_other": "{{count}} 个访问过的网页",
       "settings": "你的设置",
@@ -652,7 +652,7 @@
         "body": "仅在信任此网站时下载。"
       },
       "sslRefused": {
-        "title": "无法安全打开此页面",
+        "title": "无法安全打开此网页",
         "body": "网站证书不受信任，Maglev 已停止打开。"
       },
       "localRefused": {
@@ -700,8 +700,8 @@
       },
       "noMetadata": {
         "title": "尚无人发送文件列表",
-        "body": "部分列表已不再分享。网站页面或 .torrent 文件可能仍然有效。",
-        "openPage": "打开页面",
+        "body": "部分列表已不再分享。网站上的网页或 .torrent 文件可能仍然有效。",
+        "openPage": "打开网页",
         "tryTorrent": "试试 .torrent 文件"
       },
       "torrentProblem": {
@@ -743,7 +743,7 @@
     "goBack": "返回",
     "openAnyway": "仍要打开",
     "couldntStartTitle": "无法启动拦截",
-    "couldntStartBody": "Maglev 无法准备好广告拦截，因此未在未拦截的情况下打开此页面。",
+    "couldntStartBody": "Maglev 无法准备好广告拦截，因此未在未拦截的情况下打开此网页。",
     "tryAgain": "重试"
   },
   "blockedPageMessages": {
@@ -758,10 +758,10 @@
       "full": "书签已满。Maglev 最多保存 {{cap}} 个。",
       "alreadyThere": "此书签已存在。",
       "allThere_other": "{{count}} 个书签已存在。",
-      "fileTooLong": "仅读取了文件中的前 {{limit}} 个链接。",
+      "fileTooLong": " 仅读取了文件中的前 {{limit}} 个链接。",
       "added_other": "已添加 {{count}} 个书签。",
-      "duplicates_other": "{{count}} 个已存在。",
-      "overCap": "其余内容无法放入：Maglev 最多保存 {{cap}} 个。"
+      "duplicates_other": " {{count}} 个已存在。",
+      "overCap": " 其余内容无法放入：Maglev 最多保存 {{cap}} 个。"
     },
     "exportResult": {
       "saved_other": "已保存 {{count}} 个书签。"
@@ -802,7 +802,7 @@
     },
     "empty": {
       "title": "还没有书签",
-      "body": "打开网页，然后在页面菜单中选择“添加书签”。"
+      "body": "打开网页，然后在网页菜单中选择“添加书签”。"
     },
     "savedIndicator": "已添加书签",
     "tileHint": "打开网页。长按查看更多选项。",
@@ -903,7 +903,7 @@
     },
     "page": {
       "mediaInPost": "此帖子中的媒体",
-      "videoOnPage": "此页面上的视频",
+      "videoOnPage": "此网页上的视频",
       "popupMode": {
         "allow": "允许",
         "block": "拦截",
@@ -993,20 +993,20 @@
       "savePoster": "保存预览图片",
       "openVideoNewTab": "在新标签页中打开视频",
       "copyVideoAddress": "复制视频地址",
-      "showFound": "显示此页面找到的文件",
+      "showFound": "显示此网页找到的文件",
       "linkOptions": "链接选项",
       "imageInline": "此图片是网页的一部分，Maglev 无法在此保存。",
       "downloadPageVideo": "下载此视频",
       "videoInline": "此视频是网页的一部分，Maglev 无法在此保存。",
       "videoNone": "此视频没有 Maglev 可保存的地址。"
     },
-    "foundHint_other": "Maglev 在此页面找到 {{count}} 个文件",
+    "foundHint_other": "Maglev 在此网页找到 {{count}} 个文件",
     "reasons": {
       "wifi": {
         "short": "等待 Wi-Fi",
         "title": "等待 Wi-Fi",
-        "body": "仅允许 Wi-Fi 已开启，当前网络按流量计费。",
-        "setting": "仅允许 Wi-Fi"
+        "body": "“仅限 Wi-Fi”已开启，当前网络按流量计费。",
+        "setting": "仅限 Wi-Fi"
       },
       "battery": {
         "below": "电量低于 {{threshold}}%",
@@ -1019,8 +1019,8 @@
       "charging": {
         "short": "等待充电器",
         "title": "等待充电器",
-        "body": "仅在充电时运行已开启。",
-        "setting": "仅在充电时运行"
+        "body": "“仅充电时”已开启。",
+        "setting": "仅充电时"
       },
       "networkUnvalidated": {
         "short": "等待网络连接",
@@ -1030,8 +1030,8 @@
       "vpn": {
         "short": "等待 VPN",
         "title": "等待 VPN",
-        "body": "仅允许 VPN 已开启，但当前未连接 VPN。",
-        "setting": "仅允许 VPN"
+        "body": "“仅通过 VPN 下载”已开启，但当前未连接 VPN。",
+        "setting": "仅通过 VPN 下载"
       },
       "offline": {
         "short": "没有网络连接",
@@ -1068,7 +1068,7 @@
         "title": "排队中",
         "runsAtATime": "一次同时运行 {{count}} 个下载。此项会在其他任务完成后开始。",
         "generic": "一次只运行部分下载。此项会在其他任务完成后开始。",
-        "setting": "正在进行的下载"
+        "setting": "活动下载"
       },
       "user": {
         "short": "已暂停",
@@ -1113,14 +1113,14 @@
   },
   "browserRefusal": {
     "link": "网站拒绝了此视频。请播放片刻，然后重试。",
-    "file": "网站拒绝了此下载。请重新加载页面，然后再次点按文件。"
+    "file": "网站拒绝了此下载。请重新加载网页，然后再次点按文件。"
   },
   "browserSavePdf": {
     "next": "打开 Android 打印界面。请在那里选择“另存为 PDF”。",
-    "waiting": "页面加载完成后即可继续。",
+    "waiting": "网页加载完成后即可继续。",
     "noPage": "请先打开网页。",
-    "stillLoading": "等待页面加载完成后重试。",
-    "busy": "此页面已在打印界面中。",
+    "stillLoading": "等待网页加载完成后重试。",
+    "busy": "此网页已在打印界面中。",
     "noPrint": "此手机没有打印界面，因此无法将网页保存为 PDF。",
     "failed": "未能打开打印界面。请重试。"
   },
@@ -1179,7 +1179,7 @@
       },
       "general": {
         "desktopSite": "默认使用桌面版网站",
-        "desktopSiteSubtitle": "默认向网站请求桌面版页面。",
+        "desktopSiteSubtitle": "默认向网站请求桌面版网页。",
         "engineCaption": "输入文字而非地址时使用。",
         "openLinks": "打开其他应用中的链接",
         "openLinksSubtitle": "点按链接时，在“打开方式”中显示 Maglev。",
@@ -1215,7 +1215,7 @@
       },
       "blocking": {
         "adBlock": "广告拦截",
-        "adBlockSubtitle": "拦截你打开页面中的广告和跟踪器。",
+        "adBlockSubtitle": "拦截你打开网页中的广告和跟踪器。",
         "blocklists": "过滤列表",
         "blocklistsSubtitle": "Maglev 拦截的广告和跟踪器列表。",
         "listsSummaryNow_other": "已启用 {{count}} 个列表",
@@ -1225,8 +1225,8 @@
         "adSitesCaption": "已关闭拦截的网站。移除后会再次拦截。",
         "sitesNone": "无",
         "sitesCount_other": "{{count}} 个网站",
-        "hint": "在页面的 ⋮ 菜单中可以为单个网站关闭拦截。",
-        "offHint": "广告和跟踪器会随页面加载。",
+        "hint": "在网页的 ⋮ 菜单中可以为单个网站关闭拦截。",
+        "offHint": "广告和跟踪器会随网页加载。",
         "siteRules": "有单独设置的网站"
       },
       "siteRules": {
@@ -1279,7 +1279,7 @@
           "bottom-left": "左下",
           "bottom-right": "右下"
         },
-        "filesButtonSubtitle": "悬浮在网页上方。按住并拖动可移动，或在下方选择位置。“已找到”也始终显示在页面的 ⋮ 菜单中。"
+        "filesButtonSubtitle": "悬浮在网页上方。按住并拖动可移动，或在下方选择位置。“已找到”也始终显示在网页的 ⋮ 菜单中。"
       },
       "sites": {
         "search": "搜索网站",
@@ -1347,10 +1347,10 @@
       "privacy": "{{browsing}} · {{history}}",
       "blocking": "{{ads}} · 弹出窗口：{{popup}}",
       "more": "{{small}} · {{https}}",
-      "darkOn": "开启深色网页",
-      "darkOff": "关闭深色网页",
-      "privateOn": "开启无痕浏览",
-      "privateOff": "关闭无痕浏览",
+      "darkOn": "深色网页已开启",
+      "darkOff": "深色网页已关闭",
+      "privateOn": "无痕浏览已开启",
+      "privateOff": "无痕浏览已关闭",
       "historyNotSaved": "不保存历史记录",
       "historySaved": "保存历史记录",
       "adsBlocked": "已拦截广告",
@@ -1425,8 +1425,8 @@
       "popupsRow": "弹出窗口",
       "clearSiteRow": "清除此网站的数据",
       "clearSiteTitle": "清除此网站的数据？",
-      "clearSiteLive": "如果此网站在显示网页前要求登录，重新启动 Maglev 前你可能仍保持登录状态。",
-      "clearSiteSignIns": "已保存的密码会保留。",
+      "clearSiteLive": " 如果此网站在显示网页前要求登录，重新启动 Maglev 前你可能仍保持登录状态。",
+      "clearSiteSignIns": " 已保存的密码会保留。",
       "clearSiteAction": "清除",
       "clearSiteDone": "已清除此网站的数据",
       "clearSiteEnded": "无痕会话已结束。没有清除其他内容。",
@@ -1579,7 +1579,7 @@
   "common": {
     "actions": {
       "exitSelection": "退出选择",
-      "allSelected": "全选",
+      "allSelected": "已全选",
       "selectAll": "全选",
       "showAgain": "再次显示",
       "copyDetails": "复制详情",
@@ -1648,7 +1648,7 @@
         },
         "cost": {
           "title": "服务商可能会收费",
-          "body": "每条消息都会消耗你服务商账户的令牌。Maglev 显示数量，不显示费用。"
+          "body": "每条消息都会消耗你服务商账号的令牌。Maglev 显示数量，不显示费用。"
         },
         "legal": "只下载你有权下载的内容。",
         "accept": "我明白",
@@ -1668,7 +1668,7 @@
       "savedOnPhone": "点击“清除”前，此聊天会保存在手机上。",
       "capabilitiesQuestion": "它能做什么？",
       "alsoCalled": "也称为 {{aliases}}",
-      "phoneNote": "在你的手机上：",
+      "phoneNote": "在你的手机上： ",
       "explainTerm": "{{term}}，这是什么？",
       "proposal": {
         "done": "已完成。",
@@ -1693,7 +1693,7 @@
         "badge": {
           "best-fit": "最适合",
           "smaller": "更小",
-          "best-quality": "最佳质量"
+          "best-quality": "最佳画质"
         },
         "chooseFiles": "选择文件",
         "askAbout": "询问此项"
@@ -1725,7 +1725,7 @@
         "autoModel": "Maglev 让 OpenRouter 选择免费模型 · 使用工具",
         "useModelName": "使用此模型名称",
         "signIn": "使用 OpenRouter 登录",
-        "signInHint": "一个账户可使用多种 AI 模型。你将在 openrouter.ai 登录，然后粘贴页面显示的代码。",
+        "signInHint": "一个账号可使用多种 AI 模型。你将在 openrouter.ai 登录，然后粘贴页面显示的代码。",
         "terminalNote": "OpenRouter 页面可能会提示将代码粘贴到终端。请改为粘贴到 Maglev。",
         "gettingKey": "正在获取密钥…",
         "finishSignIn": "在 OpenRouter 完成登录",
@@ -1775,18 +1775,18 @@
     "experimental": "实验性",
     "stats": {
       "month": {
-        "january": "一月",
-        "february": "二月",
-        "march": "三月",
-        "april": "四月",
-        "may": "五月",
-        "june": "六月",
-        "july": "七月",
-        "august": "八月",
-        "september": "九月",
-        "october": "十月",
-        "november": "十一月",
-        "december": "十二月"
+        "january": "1月",
+        "february": "2月",
+        "march": "3月",
+        "april": "4月",
+        "may": "5月",
+        "june": "6月",
+        "july": "7月",
+        "august": "8月",
+        "september": "9月",
+        "october": "10月",
+        "november": "11月",
+        "december": "12月"
       },
       "thisWeek": "本周",
       "lastWeek": "上周",
@@ -1795,16 +1795,16 @@
       "thisWeekPhrase": "本周",
       "lastWeekPhrase": "上周",
       "thatWeek": "那一周",
-      "inYear": "{{year}}",
-      "monthTitle": "{{month}} {{year}}",
+      "inYear": "{{year}}年",
+      "monthTitle": "{{year}}年{{month}}",
       "numberWithUnit": "{{n}} {{unit}}",
       "inMonth": "{{month}}",
-      "inMonthOfYear": "{{month}} {{year}}",
+      "inMonthOfYear": "{{year}}年{{month}}",
       "downloadedThisWeek": "本周已下载",
       "downloaded": "{{period}}已下载",
-      "summary": "{{period}}。",
-      "todayBusiest": "{{period}}。今天是目前最忙的一天。",
-      "finishedDownloads_other": "{{period}}。已完成 {{count}} 项下载。",
+      "summary": " {{period}}。",
+      "todayBusiest": " {{period}}。今天是目前最忙的一天。",
+      "finishedDownloads_other": " {{period}}。已完成 {{count}} 项下载。",
       "comparison": {
         "weekSoFar": "上周同期",
         "previousWeek": "前一周",
@@ -1846,7 +1846,7 @@
         "quarter": "季度"
       },
       "about": "这是什么？",
-      "cityHelp": "每栋楼代表一个时间段，按{{unit}}统计。楼越高，下载量越大。沿轨道拖动列车可查看各时段的下载量。",
+      "cityHelp": "每栋楼代表一段时间（单位：{{unit}}）。楼越高，下载量越大。列车指示当前的{{unit}}：沿轨道拖动即可切换。",
       "cityLabel": "{{title}}的像素城市。每栋楼代表一个时间段，按{{unit}}统计。",
       "dragTrain": "拖动列车，按{{unit}}查看下载量",
       "busiestUnit": "最繁忙的{{unit}}",
@@ -1962,10 +1962,10 @@
     "sendFailed": "无法发送到 {{service}}。",
     "alreadyThere": "此种子已在“传输”中。",
     "signInAgainTitle": "{{service}} 需要你重新登录",
-    "checkingAccountTitle": "正在检查你的 {{service}} 账户",
+    "checkingAccountTitle": "正在检查你的 {{service}} 账号",
     "checkingAccountBody": "此种子正在等待 {{service}} 响应。你也可以直接下载。",
     "openAccount": "打开 {{service}} 设置",
-    "unreadableTitle": "无法加载你的 {{service}} 账户",
+    "unreadableTitle": "无法加载你的 {{service}} 账号",
     "blockedBody": "种子已设置为通过 {{service}} 下载。请登录以继续使用，或直接下载此种子。",
     "signIn": "登录"
   },
@@ -1976,8 +1976,8 @@
     "back": "返回传输",
     "filesHeading": "文件",
     "noFiles": "服务获得种子后会显示文件列表。",
-    "askExisting": "此种子已在你的 {{service}} 账户中，Maglev 会保留它。等待 {{service}} 获取。",
-    "askExistingOrDirect": "此种子已在你的 {{service}} 账户中，Maglev 会保留它。等待 {{service}} 获取，或直接从分享者处下载。",
+    "askExisting": "此种子已在你的 {{service}} 账号中，Maglev 会保留它。等待 {{service}} 获取。",
+    "askExistingOrDirect": "此种子已在你的 {{service}} 账号中，Maglev 会保留它。等待 {{service}} 获取，或直接从分享者处下载。",
     "askNew": "{{service}} 可以代你获取，这会占用一个活跃下载名额。",
     "askNewOrDirect": "{{service}} 可以代你获取，这会占用一个活跃下载名额。也可以直接从分享者处下载。",
     "moreFiles": "下载更多文件",
@@ -1995,8 +1995,8 @@
     "removeKeep": "移除（保留文件）",
     "removeDelete": "移除并删除文件",
     "checkCopies": "已取消的传输可能仍在 {{service}} 上。",
-    "stillOnPremiumize": "Premiumize 上可能仍有传输或文件。请检查账户。",
-    "stillOnService": "{{service}} 上可能仍有副本。请检查你使用的账户。",
+    "stillOnPremiumize": "Premiumize 上可能仍有传输或文件。请检查账号。",
+    "stillOnService": "{{service}} 上可能仍有副本。请检查你使用的账号。",
     "openService": "打开 {{service}}",
     "archives_other": "按原样保存：{{count}} 个 {{ext}} 文件。",
     "fileSkipped": "不下载",
@@ -2010,27 +2010,27 @@
   },
   "debridErrors": {
     "vpnCheck": "尝试其他 VPN 服务器，或在设置中关闭“仅通过 VPN 下载”并断开 VPN。",
-    "checkTitle": "无法检查你的 {{service}} 账户",
+    "checkTitle": "无法检查你的 {{service}} 账号",
     "checkBody": "{{service}} 已响应，但 Maglev 无法使用该响应。请重新检查或登录。",
     "signedOut": "{{service}} 已将你登出",
     "signInAgain": "重新登录以继续。",
     "earlierDownloadsKept": "之前的下载仍在“传输”中。",
     "wantsConfirm": "{{service}} 需要确认此登录",
     "emailSent": "打开 {{service}} 发来的邮件，然后重试。",
-    "accountClosed": "{{service}} 已关闭此账户",
+    "accountClosed": "{{service}} 已关闭此账号",
     "disconnectDirect": "断开连接，或改为直接下载。",
-    "disconnectSettings": "在设置中断开此账户。",
+    "disconnectSettings": "在设置中断开此账号。",
     "planDisallows": "你的 {{service}} 方案不允许此操作",
     "directDownload": "请改为直接下载。",
     "planNoApps": "你的 {{service}} 方案无法通过应用使用",
     "switchPaid": "请直接下载，或切换到 {{service}} 付费方案。",
     "switchPaidOnly": "切换到 {{service}} 付费方案。",
     "tooBig": "超出你的 {{service}} 方案限制",
-    "freePlanLimit": "{{service}} 免费账户只能获取不超过 10 GB 的种子。请直接下载，或使用 {{service}} 付费方案。",
+    "freePlanLimit": "{{service}} 免费账号只能获取不超过 10 GB 的种子。请直接下载，或使用 {{service}} 付费方案。",
     "sizeLimit": "此种子超过 {{service}} 方案的大小限制。请改为直接下载。",
     "premiumLimit": "Premiumize 已达到限制",
     "premiumLimitBody": "请检查 Premiumize 的公平使用点数和服务限制，然后重试。",
-    "accountFull": "你的 {{service}} 账户已满",
+    "accountFull": "你的 {{service}} 账号已满",
     "allActive": "所有活跃下载名额都在使用中。等一个完成后再试。",
     "quotaTitle": "你已用完今天的 {{service}} 下载额度",
     "tryLaterDirect": "稍后重试，或直接下载。",
@@ -2041,17 +2041,17 @@
     "noPeers": "可能没有人分享此内容。",
     "refused": "{{service}} 拒绝了此种子",
     "tryNetwork": "尝试其他网络。",
-    "vpnDirect": "Maglev 的“仅使用 VPN”设置会让你保持连接 VPN。请改为直接下载。",
+    "vpnDirect": "Maglev 的“仅通过 VPN 下载”设置会让你保持连接 VPN。请改为直接下载。",
     "vpnOff": "关闭 VPN 或尝试其他网络。",
     "networkTitle": "{{service}} 不允许此网络",
     "torrentGone": "此种子已不在 {{service}} 上",
     "removedThere": "已在服务上移除。",
-    "otherAccount": "此内容是通过其他 {{service}} 账户发送的",
-    "sendAgainCurrent": "请使用当前账户重新发送。",
-    "accountUnknown": "Maglev 无法确定发送时使用的是哪个 {{service}} 账户",
-    "otherAccountBody": "请使用当前账户重新发送。{{service}} 上可能已有副本。",
+    "otherAccount": "此内容是通过其他 {{service}} 账号发送的",
+    "sendAgainCurrent": "请使用当前账号重新发送。",
+    "accountUnknown": "Maglev 无法确定发送时使用的是哪个 {{service}} 账号",
+    "otherAccountBody": "请使用当前账号重新发送。{{service}} 上可能已有副本。",
     "premiumResponse": "无法确认 Premiumize 的响应",
-    "premiumResponseBody": "请检查 Premiumize 账户。如果种子不在那里，请在此处移除后重新添加。",
+    "premiumResponseBody": "请检查 Premiumize 账号。如果种子不在那里，请在此处移除后重新添加。",
     "problem": "{{service}} 出现问题",
     "somethingWrong": "出了点问题。请重试或直接下载。"
   },
@@ -2064,7 +2064,7 @@
     "servicesHeader": "服务",
     "notConnected": "未连接",
     "signedOut": "已登出 · 重新登录",
-    "checkingAccount": "正在检查账户",
+    "checkingAccount": "正在检查账号",
     "connectedAsName": "已连接为 {{name}}",
     "connected": "已连接",
     "connectedAsNamePlan": "已连接为 {{name}} · {{plan}}",
@@ -2085,7 +2085,7 @@
     "debridCaption": "由 {{service}} 获取后，通过快速链接保存到手机",
     "downloadDirectly": "直接下载",
     "notCachedTitle": "服务上没有此内容时",
-    "notCachedCaption": "获取会占用账户的一个活跃下载名额。",
+    "notCachedCaption": "获取会占用账号的一个活跃下载名额。",
     "notCachedAsk": "询问",
     "notCachedFetch": "通过服务获取",
     "notCachedMaglev": "直接下载",
@@ -2095,7 +2095,7 @@
     "bannerTitle": "{{service}} 已将你登出",
     "bannerBody": "重新登录以继续传输。",
     "bannerAction": "重新登录",
-    "experimentalNote": "实验性功能。每项都需要付费方案，且不一定适用于所有账户。",
+    "experimentalNote": "实验性功能。每项都需要付费方案，且不一定适用于所有账号。",
     "torboxFreeNote": "TorBox 应用需要付费方案。"
   },
   "debridSheet": {
@@ -2104,7 +2104,7 @@
     "connectTitle": "连接 {{service}}",
     "connectBody": "在 {{service}} 网站登录，或粘贴 API 密钥。",
     "connectBodyKeyOnly": "粘贴你的 {{service}} API 密钥。",
-    "experimental": "实验性功能：需要 {{service}} 付费方案，且不一定适用于所有账户。欢迎在 GitHub 告诉我们使用体验。",
+    "experimental": "实验性功能：需要 {{service}} 付费方案，且不一定适用于所有账号。欢迎在 GitHub 告诉我们使用体验。",
     "signInButton": "登录",
     "pasteKeyButton": "输入 API 密钥",
     "signedOutBody": "{{service}} 已将你登出。重新登录以继续传输。",
@@ -2135,22 +2135,22 @@
       "torbox": "在 TorBox 的“设置”→“API 密钥”中查找。",
       "alldebrid": "在 alldebrid.com/apikeys 查找。",
       "realdebrid": "在 real-debrid.com/apitoken 查找你的私有 API 令牌。",
-      "offcloud": "在 Offcloud 的“账户”→“API 密钥”中查找。",
-      "premiumize": "在 Premiumize 的“账户”→“API 密钥”中查找。"
+      "offcloud": "在 Offcloud 的“账号”→“API 密钥”中查找。",
+      "premiumize": "在 Premiumize 的“账号”→“API 密钥”中查找。"
     },
     "connect": "连接",
     "keyRefused": "{{service}} 不接受此密钥。",
     "back": "返回",
     "close": "关闭",
     "connected": "已连接到 {{service}}。",
-    "checkingBody": "Maglev 正在检查你的 {{service}} 账户。传输会等到服务响应。",
+    "checkingBody": "Maglev 正在检查你的 {{service}} 账号。传输会等到服务响应。",
     "checkAgain": "再次检查",
     "signInAgain": "重新登录",
     "linesName": "已连接为 {{name}}",
     "linesPlan": "方案：{{plan}}",
     "disconnect": "断开连接",
     "disconnectTitle": "断开 {{service}}？",
-    "disconnectBody": "Maglev 会忘记你的密钥。已发送到 {{service}} 的种子仍保留在你的 {{service}} 账户中。",
+    "disconnectBody": "Maglev 会忘记你的密钥。已发送到 {{service}} 的种子仍保留在你的 {{service}} 账号中。",
     "disconnectJobs_other": "正在使用 {{service}} 的 {{count}} 个传输将停止。未完成的文件会保留在下载中，不会删除。",
     "cancel": "取消",
     "disconnected": "已断开与 {{service}} 的连接。",
@@ -2186,7 +2186,7 @@
     "waitingAnswerNotice": "移除前等待 {{service}} 响应。",
     "alreadyThere": "{{service}} 已有此内容，但尚未就绪",
     "doesNotHave": "{{service}} 尚无此内容",
-    "limit": "你的 {{service}} 账户已满",
+    "limit": "你的 {{service}} 账号已满",
     "fetching": "{{service}} 正在获取",
     "noPeers": "{{service}} 暂时找不到分享此内容的人",
     "chooseOn": "先在 {{service}} 上选择文件",
@@ -2270,8 +2270,8 @@
       "addAnywaySuffix": "{{note}} 仍要添加？",
       "share": "分享",
       "copy": "复制",
-      "openPage": "打开页面",
-      "openSourcePage": "在浏览器中打开来源页面",
+      "openPage": "打开网页",
+      "openSourcePage": "在浏览器中打开来源网页",
       "noPublicLink": "此结果没有可分享的公开链接。",
       "alreadyAdded": "已添加",
       "add": "添加",
@@ -2341,7 +2341,7 @@
       "sourceReason": "{{name}}：{{reason}}",
       "loading": "正在加载",
       "followFailed": "Maglev 目前无法连接 {{service}}。请检查网络后重试。",
-      "subtitleLanguages": "{{languages}} 种字幕语言",
+      "subtitleLanguages": "{{languages}}字幕语言",
       "subtitleSearchFor": "正在搜索 {{name}}",
       "search": "搜索",
       "back": "返回",
@@ -2448,7 +2448,7 @@
     "localBlocked": "重定向尝试将 Maglev 引向你网络中的设备，因此已停止。",
     "lanAddress": "此地址指向你网络中的设备。",
     "lanBody": "如果这是你自己的服务器，请允许此设备。只允许你信任的设备。",
-    "policyBlocked": "被“仅限 Wi-Fi”或 VPN 设置拦截。",
+    "policyBlocked": "下载被“仅限 Wi-Fi”或 VPN 设置阻止。",
     "permission": "Maglev 无法写入此文件夹。",
     "permissionCard": "无法写入文件夹",
     "wifiAnyway": "仅对此项下载生效。“仅限 Wi-Fi”仍保持开启。",
@@ -2534,7 +2534,7 @@
     "downloading": "正在下载",
     "deviceBlocked": "{{device}} 是你网络中的设备。{{body}}",
     "notFoundDevice": "找不到该设备。请检查地址和网络连接。",
-    "noLongerNeeds": "此下载不再需要那个项目。",
+    "noLongerNeeds": "此下载已不需要此操作。",
     "fileNotThere": "该文件已不存在。",
     "cannotOpenFile": "无法打开该文件。",
     "webPageNotFile": "这是网页，不是文件。请打开网页并使用网页自带的下载按钮。",
@@ -2563,14 +2563,14 @@
     "peersFound": "已找到节点",
     "addressesFound": "找到的地址",
     "connected": "已连接",
-    "trackersReplied": "Tracker 已回应",
+    "trackersReplied": "跟踪器已回应",
     "tryingFor": "尝试时间",
     "lastData": "最后数据",
     "server": "服务器",
     "torrentNoneReached_other": "Maglev 找到了 {{count}} 个节点，但都还没有回应。许多节点位于无法接受连接的家庭或移动网络后。Maglev 会继续尝试其他节点。",
     "torrentConnectedNoData_other": "已连接到 {{count}} 个节点，正在等待其中一个发送数据。新节点通常需要稍等片刻。",
     "torrentWaiting": "{{quiet}} 内没有数据。连接的节点已停止发送。Maglev 会继续寻找。",
-    "stopsWaiting": "如果 {{limit}} 后仍无人分享，就会停止等待。",
+    "stopsWaiting": " 如果 {{limit}} 后仍无人分享，就会停止等待。",
     "resolvingAsking_other": " 正在尝试网络返回的 {{count}} 个地址。",
     "askedWait": "已询问 · {{secs}} 秒后重试",
     "linkConnecting": "正在等待 {{host}} 发送文件。",
@@ -2592,8 +2592,8 @@
       "body": "规则用于选择要下载的新内容。"
     },
     "settingsFeedRulesNoFeeds": {
-      "title": "尚未关注 Feed",
-      "body": "关注 Feed 以创建规则。"
+      "title": "尚未关注订阅源",
+      "body": "关注订阅源以创建规则。"
     },
     "settingsScheduleRules": {
       "title": "暂无规则",
@@ -2662,8 +2662,8 @@
     },
     "feeds": {
       "none": {
-        "title": "暂无 Feed",
-        "body": "关注 Feed 后，新发布内容会显示在这里。"
+        "title": "暂无订阅源",
+        "body": "关注订阅源后，新发布内容会显示在这里。"
       },
       "nothingNew": {
         "title": "暂无新内容",
@@ -2743,7 +2743,7 @@
         "body": "在上方输入地址或搜索内容。"
       },
       "crashed": {
-        "title": "页面无响应"
+        "title": "网页无响应"
       },
       "noFiles": {
         "title": "尚未找到文件",
@@ -2797,7 +2797,7 @@
     },
     "transfers": {
       "noneInFilter": {
-        "title": "没有 {{filter}} 传输",
+        "title": "没有{{filter}}的传输",
         "body": "选择其他筛选条件查看更多内容。"
       }
     },
@@ -2832,30 +2832,30 @@
   "engineActions": {
     "download": {
       "pause": "无法暂停。请重试。",
-      "resume": "无法恢复。请重试。",
+      "resume": "无法继续。请重试。",
       "retry": "无法重试。请重试。",
       "setLimits": "无法设置速度限制。请重试。"
     },
     "torrent": {
       "pauseUnnamed": "无法暂停种子。请重试。",
-      "resumeUnnamed": "无法恢复种子。请重试。"
+      "resumeUnnamed": "无法继续种子。请重试。"
     },
     "bulk": {
       "pause": {
-        "partial": "已暂停 {{done}}。未能完成 {{failed}}。",
-        "none": "无法暂停 {{failed}}。"
+        "partial": "已暂停 {{done}} 项。{{failed}} 项未能完成。",
+        "none": "无法暂停 {{failed}} 项。"
       },
       "resume": {
-        "partial": "已恢复 {{done}}。未能完成 {{failed}}。",
-        "none": "无法恢复 {{failed}}。"
+        "partial": "已继续 {{done}} 项。{{failed}} 项未能完成。",
+        "none": "无法继续 {{failed}} 项。"
       },
       "delete": {
-        "partial": "已删除 {{done}}。未能完成 {{failed}}。",
-        "none": "无法删除 {{failed}}。"
+        "partial": "已删除 {{done}} 项。{{failed}} 项未能完成。",
+        "none": "无法删除 {{failed}} 项。"
       },
       "remove": {
-        "partial": "已移除 {{done}}。未能完成 {{failed}}。",
-        "none": "无法移除 {{failed}}。"
+        "partial": "已移除 {{done}} 项。{{failed}} 项未能完成。",
+        "none": "无法移除 {{failed}} 项。"
       }
     }
   },
@@ -2960,9 +2960,9 @@
     }
   },
   "feedsTabOff": {
-    "title": "Feeds 已关闭",
-    "body": "显示 Feeds 标签页以查看 Feed 并添加新 Feed。",
-    "show": "显示 Feeds 标签页",
+    "title": "订阅源已关闭",
+    "body": "显示订阅源标签页以查看订阅源并添加新订阅源。",
+    "show": "显示订阅源标签页",
     "notNow": "暂不"
   },
   "filesMissing": {
@@ -3072,7 +3072,7 @@
     "tryAgain": "重试",
     "couldntApply": "无法对 {{names}} 应用此更改。",
     "addList": "添加列表地址",
-    "addListSubtitle": "主机文件的链接。",
+    "addListSubtitle": "hosts 文件的链接。",
     "addListInvalid": "请使用以 https 开头的地址。",
     "remove": "移除 {{name}}",
     "credit": "列表由其维护项目提供：easylist.to、uBlock Origin 和 GitHub 上的 StevenBlack。",
@@ -3305,8 +3305,8 @@
       "waiting": "{{waiting}} 个已暂停或等待",
       "finished": "已完成 {{finished}} 个"
     },
-    "buttonMovedVertical": "“已找到”按钮已{{dir}}移动",
-    "buttonMoved": "“已找到”按钮已移至{{side}}",
+    "buttonMovedVertical": "“已找到”按钮已移动（{{dir}}）",
+    "buttonMoved": "“已找到”按钮已移动（{{side}}）",
     "count": "此网页找到 {{n}} 个",
     "countFull": "已找到 {{n}} 个 · 列表已满（上限 {{most}}）",
     "countWithSmall": "此网页找到 {{n}} 个 · 显示 {{small}} 个小文件",
@@ -3591,7 +3591,7 @@
     },
     "line": {
       "adding": "正在添加链接：{{at}}/{{total}}",
-      "videos_other": "一次读取 {{count}} 个网页。"
+      "videos_other": "{{count}} 个网页将逐个读取。"
     },
     "summary": {
       "withFailures": "已添加 {{added}}/{{total}} 个。{{failed}} 个无法添加。",
@@ -3838,7 +3838,7 @@
         "unknownTemperature": "手机过热。冷却后加速模式会恢复。",
         "withTemperature": "手机过热（{{tempC}}°C）。冷却后加速模式会恢复。"
       },
-      "connectionsOnMobile": "移动数据上的 {{n}} 个"
+      "connectionsOnMobile": "{{n}} 个走移动数据"
     }
   },
   "noWebView": {
@@ -3855,7 +3855,7 @@
   "notices": {
     "statsForgotten": "统计历史记录已清除。",
     "statsForgetFailed": "无法清除统计历史记录。请重试。",
-    "statsTicketFailed": "无法分享票据。请重试。",
+    "statsTicketFailed": "无法分享卡片。请重试。",
     "common": {
       "retryFailed": "无法重试。"
     },
@@ -3873,7 +3873,7 @@
       "readFileFailed": "无法读取此文件。请另选一个。",
       "removeTorrentFailed": "无法移除此种子。请重试。",
       "shareFailed": "无法分享。请重试。",
-      "resumeFailed": "无法恢复种子。",
+      "resumeFailed": "无法继续种子。",
       "streamFailed": "无法开始播放流。",
       "noPlayer": "未找到视频播放器。请安装 VLC 或其他播放器。",
       "readInfoFailed": "无法读取种子信息。",
@@ -3882,8 +3882,8 @@
     "engine": {
       "copyFailed": "无法保存到你的文件夹。",
       "pauseAllFailed": "无法全部暂停。请重试。",
-      "resumeAllFailed": "无法全部恢复。请重试。",
-      "resumeNoSpace": "空间不足，无法恢复。请释放空间。",
+      "resumeAllFailed": "无法全部继续。请重试。",
+      "resumeNoSpace": "空间不足，无法继续。请释放空间。",
       "retryNoSpace": "空间不足，无法重试。请释放空间。",
       "resumeNoSpaceOthers": "其他下载需要此空间。请暂停其中一个或释放空间。"
     },
@@ -3911,8 +3911,8 @@
       "linkCopied": "链接已复制。",
       "linkCopyFailed": "无法复制链接。",
       "privateRefusal": {
-        "closed": "此私密会话已结束。请打开网页并重新登录。",
-        "none": "此内容被视为私密，因此没有附带登录信息。"
+        "closed": "此无痕会话已结束。请打开网页并重新登录。",
+        "none": "此次访问按无痕处理，因此没有附带登录信息。"
       },
       "addedToTransfers": "已添加到传输。",
       "listAddressAdded": "已添加列表地址。",
@@ -3956,7 +3956,7 @@
       "checking": "正在检查文件。",
       "openFolderFailed": "无法打开文件夹。",
       "stateFailed": "无法更改种子状态。",
-      "resumedToStream": "已恢复，可继续播放。"
+      "resumedToStream": "已继续，可继续播放。"
     },
     "storage": {
       "folderUpdated": "下载文件夹已更新。",
@@ -3970,8 +3970,8 @@
       "removeFailed": "无法移除 {{name}}。请重试。",
       "removeFailedMany": "无法移除 {{count}} 个传输。请重试。",
       "pauseFailed": "无法暂停 {{label}}。请重试。",
-      "resumeFailed": "无法恢复 {{label}}。请重试。",
-      "downloadActionFailed": "无法{{verb}}。请重试。"
+      "resumeFailed": "无法继续 {{label}}。请重试。",
+      "downloadActionFailed": "“{{verb}}”操作失败。请重试。"
     },
     "bulk": {
       "removed": "已移除 {{count}} 项。",
@@ -3980,8 +3980,8 @@
         "singular": "无法确认是否移除。请检查传输后再重试。",
         "multiple": "无法确认是否移除了 {{count}} 项。请检查传输后再重试。"
       },
-      "someFailed": "{{verb}} {{done}} 项。未能完成 {{failed}} 项。",
-      "allFailed": "无法{{verb}} {{failed}}。"
+      "someFailed": "“{{verb}}”完成 {{done}} 项。{{failed}} 项未能完成。",
+      "allFailed": "“{{verb}}”操作失败：{{failed}} 项。"
     },
     "search": {
       "following": "正在关注 {{title}}。",
@@ -4052,7 +4052,7 @@
     "welcome": {
       "title": "几乎可以下载任何链接",
       "body": "分享给 Maglev，或粘贴到这里。种子也可以。",
-      "detail": "同时搜索多个来源，在浏览器中查找视频，并关注 Feed 获取新发布内容。"
+      "detail": "同时搜索多个来源，在浏览器中查找视频，并关注订阅源获取新发布内容。"
     },
     "notifications": {
       "title": "下载通知",
@@ -4085,10 +4085,10 @@
     "siteSettings": "网站设置",
     "browserSettings": "浏览器设置",
     "closeBrowser": "关闭浏览器",
-    "adsBlocked": "开启拦截",
-    "adsAllowed": "关闭拦截",
+    "adsBlocked": "拦截已开启",
+    "adsAllowed": "拦截已关闭",
     "reloadWithout": "关闭拦截后重新加载",
-    "reloadWithoutLine": "页面显示异常时使用。",
+    "reloadWithoutLine": "网页显示异常时使用。",
     "reloadWith": "重新加载并拦截",
     "reloadWithLine": "本次访问中已关闭拦截。",
     "visitOff": "本次访问中已关闭拦截",
@@ -4145,7 +4145,7 @@
     "undoImport": {
       "added_other": "将移除导入的 {{count}} 个密码。没有文件就无法恢复导入的密码。",
       "replaced_other": "将 {{count}} 个被替换的密码恢复为旧密码。没有文件就无法恢复导入的密码。",
-      "addedAndReplaced_other": "将移除导入的 {{count}} 个密码，并移除 {{replaced}} 个替换项。没有文件就无法恢复导入的密码。",
+      "addedAndReplaced_other": "将移除导入的 {{count}} 个密码，并{{replaced}}。没有文件就无法恢复导入的密码。",
       "replacementReturns_other": "将 {{count}} 个被替换的密码恢复为旧密码",
       "doneKept_other": "已撤销导入。之后更改的 {{count}} 个密码仍保留。"
     },
@@ -4223,7 +4223,7 @@
     "export": {
       "lost_other": "关闭屏幕锁时已清除 {{count}} 个密码，无法导出这些密码。",
       "done_other": "已将 {{count}} 个密码导出到 {{name}}。",
-      "unopened_other": "文件中没有另外 {{count}} 个。手机未能打开它们。"
+      "unopened_other": " 文件中没有另外 {{count}} 个。手机未能打开它们。"
     }
   },
   "passwords": {
@@ -4348,14 +4348,14 @@
       "removed": "Maglev 会再次在此网站询问。",
       "empty": {
         "title": "没有网站",
-        "body": "Maglev 询问是否保存时，点按“永不”，网站就会显示在这里。"
+        "body": "Maglev 询问是否保存时，点按“对此网站永不询问”，网站就会显示在这里。"
       }
     },
     "offer": {
       "save": "保存此密码？",
       "update": "更新已保存的密码？",
       "new": "保存新密码？",
-      "pick": "这是哪个账户的密码？",
+      "pick": "这是哪个账号的密码？",
       "otherHint": "或输入其他用户名",
       "notNow": "暂不",
       "yes": "保存",
@@ -4507,11 +4507,11 @@
   },
   "play": {
     "label": "播放",
-    "needsResume": "请先恢复下载。",
+    "needsResume": "请先继续下载。",
     "storageFull": "手机存储空间已满。请腾出空间以继续下载。",
     "noFile": "此种子目前没有可播放的内容。",
     "failed": "无法开始播放。",
-    "resumedToPlay": "已恢复下载以便播放。"
+    "resumedToPlay": "已继续下载以便播放。"
   },
   "playMessages": {
     "a11y": "播放 {{name}}"
@@ -4519,7 +4519,7 @@
   "playlist": {
     "stopFailed": "无法停止添加。",
     "cleanupFailed": "无法完成停止操作。请重试。",
-    "accountStopFailed": "无法停止使用你的账户。",
+    "accountStopFailed": "无法停止使用你的账号。",
     "chooseAgain": "重新选择",
     "oldSelection": "此旧列表仅保存了项目位置。请打开帖子并重新选择要下载的内容。",
     "title": "选择视频",
@@ -4531,7 +4531,7 @@
     "clear": "清除",
     "pickRange": "选择范围",
     "rangeTitle": "选择范围",
-    "from": "来源",
+    "from": "从",
     "to": "到",
     "pickThese": "选择这些项目",
     "rangeHelper": "添加到已选项目中。",
@@ -4652,7 +4652,7 @@
     "downloadAnyway": "仍要下载",
     "openInMaglev": "在 Maglev 中打开",
     "freeUpSpace": "释放空间",
-    "findVideos": "查找此页面中的媒体",
+    "findVideos": "查找此网页中的媒体",
     "close": "关闭",
     "webPage": "这是网页，不是文件",
     "checking": "正在检查链接…",
@@ -4686,9 +4686,9 @@
     "video": {
       "experimental": "实验性",
       "readingVideo": "正在读取视频…",
-      "lookingForVideo": "正在此页面查找视频…",
+      "lookingForVideo": "正在此网页查找视频…",
       "readingMedia": "正在读取媒体…",
-      "lookingForMedia": "正在此页面查找媒体…",
+      "lookingForMedia": "正在此网页查找媒体…",
       "readingPlaylist": "正在读取播放列表…",
       "stillReading": "仍在读取。部分网站需要一些时间。",
       "downloadAfterRead": "选择“下载”后，读取完成就会立即保存。",
@@ -4696,9 +4696,9 @@
       "moreOptions": "更多选项",
       "pickQuality": "选择画质",
       "readThisVideo": "读取此视频",
-      "pageLinkTitle": "视频页面链接",
+      "pageLinkTitle": "视频网页链接",
       "lookForMedia": "查找媒体",
-      "pageMediaTitle": "可能包含媒体的页面",
+      "pageMediaTitle": "可能包含媒体的网页",
       "media": "媒体",
       "partOfPlaylist": "播放列表中的一项",
       "getPlaylist": "获取播放列表",
@@ -4806,7 +4806,7 @@
       "tryLink": "试试链接",
       "subtitles": {
         "title": "字幕",
-        "body": "从免费来源查找并保存已下载视频的字幕。无需账户。",
+        "body": "从免费来源查找并保存已下载视频的字幕。无需账号。",
         "tryLabel": "设置字幕"
       },
       "anyLink": {
@@ -4821,7 +4821,7 @@
           "share": "分享视频并下载，无需离开当前应用",
           "audio": "以最佳音质、Opus、M4A 或 MP3 保存音频",
           "playlists": "下载播放列表，以及几乎任何网站上的视频",
-          "signIn": "登录后下载需要账户的视频",
+          "signIn": "登录后下载需要账号的视频",
           "relink": "为卡住的下载换个新链接",
           "sortFolders": "按类型将新下载内容整理到文件夹"
         },
@@ -4838,7 +4838,7 @@
           "playlistPictures": "播放列表中的每个视频都显示图片",
           "tips": "更多提示请见“设置 › 提示”"
         },
-        "note": "Debrid 为实验功能，需要该服务的付费套餐。TorBox 免费账户无法在应用中使用。可在“设置 › Debrid 服务”中开启。"
+        "note": "Debrid 为实验功能，需要该服务的付费套餐。TorBox 免费账号无法在应用中使用。可在“设置 › Debrid 服务”中开启。"
       },
       "boost": {
         "title": "Boost 模式：同时使用 Wi-Fi 和移动数据",
@@ -4862,7 +4862,7 @@
         "missing": "找不到视频？",
         "failed": "为何失败？",
         "hide": "隐藏详情",
-        "none": "列表中没有视频链接。播放视频后重新扫描页面。有些播放器不会提供下载链接。",
+        "none": "列表中没有视频链接。播放视频后重新扫描网页。有些播放器不会提供下载链接。",
         "hidden": "视频或串流已隐藏。请检查筛选条件和“显示小文件”选项。",
         "unreadable": "Maglev 找到了串流，但无法读取播放列表。"
       },
@@ -4898,18 +4898,18 @@
         "december": "12月"
       },
       "narrowMonth": {
-        "january": "1月",
-        "february": "2月",
-        "march": "3月",
-        "april": "4月",
-        "may": "5月",
-        "june": "6月",
-        "july": "7月",
-        "august": "8月",
-        "september": "9月",
-        "october": "10月",
-        "november": "11月",
-        "december": "12月"
+        "january": "1",
+        "february": "2",
+        "march": "3",
+        "april": "4",
+        "may": "5",
+        "june": "6",
+        "july": "7",
+        "august": "8",
+        "september": "9",
+        "october": "10",
+        "november": "11",
+        "december": "12"
       },
       "shortDay": {
         "sunday": "周日",
@@ -4930,12 +4930,12 @@
         "saturday": "星期六"
       },
       "today": "今天",
-      "shortDate": "{{month}} {{day}}",
+      "shortDate": "{{month}}{{day}}日",
       "withWeekday": "{{weekday}}，{{date}}",
-      "daysInMonth": "{{month}} {{from}}–{{to}}",
+      "daysInMonth": "{{month}}{{from}}–{{to}}日",
       "dayRange": "{{first}}–{{last}}",
-      "monthsInYear": "{{first}}–{{last}} {{year}}",
-      "monthRange": "{{first}} {{firstYear}}–{{last}} {{lastYear}}"
+      "monthsInYear": "{{year}}年{{first}}–{{last}}",
+      "monthRange": "{{firstYear}}年{{first}}–{{lastYear}}年{{last}}"
     },
     "stats": {
       "busiest": "最忙",
@@ -5021,7 +5021,7 @@
     "checking": "正在检查链接…",
     "use": "使用链接",
     "openSettings": "打开设置",
-    "fromPage": "在页面中查找",
+    "fromPage": "在网页中查找",
     "fieldLabel": "粘贴指向同一文件的新链接",
     "pasteLabel": "粘贴",
     "notALink": "这不是链接。",
@@ -5029,11 +5029,11 @@
     "waitingTitle": "点按你要下载的文件",
     "useForThis": "使用此链接",
     "useForThisLabel": "将此链接用于此下载",
-    "heldWifi": "等待 Wi-Fi 允许下载。",
+    "heldWifi": "等待“仅限 Wi-Fi”设置允许下载。",
     "heldOffline": "联网后等待继续。",
-    "heldVpn": "等待 VPN 允许下载。",
+    "heldVpn": "等待“仅通过 VPN 下载”设置允许下载。",
     "updated": "链接已更新。",
-    "refusedReadPage": "该链接已被拒绝。改为从页面获取新链接。",
+    "refusedReadPage": "该链接已被拒绝。改为从网页获取新链接。",
     "keepOld": "保留旧链接",
     "startOver": "从头开始",
     "choiceBody": "保留旧链接，或用此链接从头开始。从头开始会删除此下载目前已有的内容。",
@@ -5041,7 +5041,7 @@
     "failed": "无法使用该链接。",
     "addAgain": "无法使用该链接。请移除此下载，然后重新添加链接。",
     "storageFailed": "Maglev 无法保存到此文件夹。请重试。如果文件夹在 SD 卡上，请确认卡已插入。",
-    "blocked": "Wi-Fi 专用或 VPN 设置阻止下载时，Maglev 无法检查链接。请在 Wi-Fi 下重试，或前往设置修改。"
+    "blocked": "“仅限 Wi-Fi”或“仅通过 VPN 下载”设置阻止下载时，Maglev 无法检查链接。请在 Wi-Fi 下重试，或前往设置修改。"
   },
   "relinkMessages": {
     "waitingBody": "Maglev 将使用此链接下载 {{name}}。",
@@ -5094,7 +5094,7 @@
       "refused": "此来源拒绝了搜索",
       "keyRefused": "此来源拒绝了搜索。请检查 API 密钥。",
       "tryAgainIn": "多次失败后已暂停。将在 {{minutes}} 分钟后重试。",
-      "privateLinkMissing": "索引器未提供私有 Tracker 或 .torrent 链接。请尝试其他结果。",
+      "privateLinkMissing": "索引器未提供私有跟踪器或 .torrent 链接。请尝试其他结果。",
       "mismatchedMagnet": "索引器提供的磁力链接不匹配。请尝试其他结果。",
       "noMagnet": "此结果没有磁力链接",
       "resultChanged": "搜索结果已更改。请重试。",
@@ -5354,7 +5354,7 @@
     "check": {
       "lead": "等待你的操作",
       "title": "此网站需要确认你是真人",
-      "body": "打开页面并完成验证，下载就会自动继续。"
+      "body": "打开网页并完成验证，下载就会自动继续。"
     },
     "signin": {
       "lead": "需要登录",
@@ -5374,24 +5374,24 @@
     "other": {
       "lead": "等待你的操作",
       "title": "网站没有发送文件",
-      "body": "打开页面并按网站要求操作，下载就会自动继续。"
+      "body": "打开网页并按网站要求操作，下载就会自动继续。"
     },
-    "openPage": "打开页面",
+    "openPage": "打开网页",
     "signIn": "登录",
-    "over": "网站仍然拒绝。请粘贴新链接，或在页面重新找到文件。",
-    "checkOnly": "此网站需要确认你是真人。请在页面重新找到文件，或粘贴新链接。",
+    "over": "网站仍然拒绝。请粘贴新链接，或在网页重新找到文件。",
+    "checkOnly": "此网站需要确认你是真人。请在网页重新找到文件，或粘贴新链接。",
     "strip": {
-      "check": "在此页面完成验证，下载就会继续。",
-      "signin": "在此页面登录，下载就会继续。",
-      "page": "按此页面上的网站要求操作，下载就会继续。",
-      "refused": "按此页面上的网站要求操作，下载就会继续。"
+      "check": "在此网页完成验证，下载就会继续。",
+      "signin": "在此网页登录，下载就会继续。",
+      "page": "按此网页上的网站要求操作，下载就会继续。",
+      "refused": "按此网页上的网站要求操作，下载就会继续。"
     },
     "tryAgain": "重试下载",
-    "stripOver": "网站仍然拒绝。点按此页面上的文件，或粘贴新链接。",
+    "stripOver": "网站仍然拒绝。点按此网页上的文件，或粘贴新链接。",
     "stopped": "下载已停止。打开它查看原因。",
     "back": "返回下载",
-    "beforeStart": "此网站需要确认你是真人。请在页面完成验证，然后再次点按文件。",
-    "beforeAdd": "此网站需要确认你是真人。打开页面完成验证，然后点按页面上的文件。"
+    "beforeStart": "此网站需要确认你是真人。请在网页完成验证，然后再次点按文件。",
+    "beforeAdd": "此网站需要确认你是真人。打开网页完成验证，然后点按网页上的文件。"
   },
   "sessionMessages": {
     "stripWait": {
@@ -5449,7 +5449,7 @@
       "restoreSummary": "{{part}}：{{results}}。",
       "restoreDetail": "{{result}}。",
       "restoreIncomplete": "恢复未完成",
-      "waitingForSpace": "等待“全部开始”释放空间：{{count}}。",
+      "waitingForSpace": "点按“全部开始”时因空间不足而等待的下载：{{count}}。",
       "downloadsNotStarted": "无法启动的下载：{{count}}。",
       "resumeIndividuallyHint": "请在“传输”中检查已恢复的下载。如有需要，请逐个继续。",
       "downloadsMissing": "已不可用的下载：{{count}}。",
@@ -5468,15 +5468,15 @@
       "add": "添加"
     },
     "defaultTrackers": {
-      "defaultTrackers": "默认 Tracker",
-      "publicTorrentsHint": "这些 Tracker 仅用于新添加的公开种子。",
-      "useBuiltInTrackers": "使用内置 Tracker",
-      "customTrackers": "自定义 Tracker",
+      "defaultTrackers": "默认跟踪器",
+      "publicTorrentsHint": "这些跟踪器仅用于新添加的公开种子。",
+      "useBuiltInTrackers": "使用内置跟踪器",
+      "customTrackers": "自定义跟踪器",
       "customTrackersHint": "粘贴以空格分隔的地址。清空即可移除。",
       "importFromURL": "从网址导入",
       "editSourceHint": "编辑或清空列表地址。",
       "invalidSource": "请输入 HTTPS 地址。",
-      "oneTrackerPerLine": "每行一个 Tracker。",
+      "oneTrackerPerLine": "每行一个跟踪器。",
       "refreshEvery24Hours": "每 24 小时刷新",
       "refreshNow": "立即刷新",
       "updating": "正在更新…",
@@ -5490,12 +5490,12 @@
     "downloads": {
       "addingAndFinishing": "添加和完成",
       "addingDownloads": "添加下载",
-      "defaultTrackersHint": "为新添加的公开种子添加 Tracker。",
+      "defaultTrackersHint": "为新添加的公开种子添加跟踪器。",
       "linkDownloads": "链接下载",
       "whenDownloadsFinish": "下载完成时",
       "closeWhenDone": "完成后关闭",
       "closeWhenDoneHint": "最后一个下载完成后退出 Maglev。",
-      "resumeAfterRestart": "重启后恢复",
+      "resumeAfterRestart": "重启后继续",
       "resumeAfterRestartHint": "手机重启或 Maglev 更新后继续下载。"
     },
     "feeds": {
@@ -5520,7 +5520,7 @@
       "checkNow": "立即检查"
     },
     "interface": {
-      "fullName": "全名",
+      "fullName": "完整名称",
       "appearance": "外观",
       "mode": "模式",
       "modes": {
@@ -5572,9 +5572,9 @@
       "upnp": "UPnP",
       "upnpHint": "在路由器上打开此端口。",
       "dht": "DHT",
-      "dhtHint": "无需 Tracker 即可查找做种者。",
-      "localPeerDiscovery": "本地做种者发现",
-      "localPeerDiscoveryHint": "查找 Wi-Fi 网络中的做种者。",
+      "dhtHint": "无需跟踪器即可查找节点。",
+      "localPeerDiscovery": "本地节点发现",
+      "localPeerDiscoveryHint": "查找 Wi-Fi 网络中的节点。",
       "proxy": "代理",
       "socks5Proxy": "SOCKS5 代理",
       "host": "主机",
@@ -5582,13 +5582,13 @@
       "username": "用户名",
       "none": "无",
       "password": "密码",
-      "proxyHint": "视频页面使用此代理。浏览器需要支持代理的 Android WebView，且代理不能要求登录。",
+      "proxyHint": "视频网页使用此代理。浏览器需要支持代理的 Android WebView，且代理不能要求登录。",
       "encryption": "加密",
-      "ipBlocklist": "IP 屏蔽列表",
-      "blockBadAddresses": "屏蔽不良地址",
+      "ipBlocklist": "IP 拦截列表",
+      "blockBadAddresses": "拦截不良地址",
       "retry": "重试",
       "chooseAnotherFile": "选择其他文件",
-      "chooseBlocklistFile": "选择屏蔽列表文件",
+      "chooseBlocklistFile": "选择拦截列表文件",
       "encryptionChoiceAnnouncement": "{{title}}。{{detail}}",
       "invalidIncomingPort": "请输入 1024 到 65535 之间的整数。",
       "invalidProxyPort": "请输入 1 到 65535 之间的整数。",
@@ -5640,7 +5640,7 @@
         "anyNetwork": "任意网络",
         "sourcesOn": "已启用 {{count}} 项",
         "autoParts": "分段 · 自动",
-        "fileParts_other": "{{count}} 个",
+        "fileParts_other": "{{count}} 段",
         "assistantOn": "实验性 · 开启",
         "assistantOff": "实验性 · 关闭",
         "blockingOn": "广告拦截已开启",
@@ -5721,7 +5721,7 @@
       "disabledSources": "关闭",
       "ownIndexer": "你自己的索引器",
       "connectIndexer": "连接 Jackett 或 Prowlarr",
-      "connectIndexerCaption": "搜索服务器支持的任何 Tracker，包括私有 Tracker",
+      "connectIndexerCaption": "搜索服务器支持的任何跟踪器，包括私有跟踪器",
       "thirdPartyNotice": "Maglev 不托管或索引任何内容。来源是第三方网站；下载内容由你负责。",
       "enabledSources": "开启 · {{count}}",
       "adultSourcesVisible": "成人来源列在“关闭”下方",
@@ -5785,7 +5785,7 @@
       "statusDisabled": "计划已关闭",
       "statusChecking": "正在检查计划",
       "statusPaused": "当前已暂停",
-      "statusPausedUntil": "当前已暂停 · 将于 {{time}} 恢复",
+      "statusPausedUntil": "当前已暂停 · 将于 {{time}} 继续",
       "statusActive": "当前生效规则：{{action}}",
       "statusActiveUntil": "当前生效规则：{{action}}，至 {{time}}",
       "statusInactive": "当前没有生效规则",
@@ -5820,7 +5820,7 @@
     },
     "updates": {
       "whenFound": "发现更新时",
-      "listCaption": "广告拦截列表、搜索来源和 Tracker。",
+      "listCaption": "广告拦截列表、搜索来源和跟踪器。",
       "progress": "{{action}} {{percent}}%",
       "title": "更新",
       "appSection": "应用",
@@ -6035,13 +6035,13 @@
       "boost": "加速"
     },
     "keywords": {
-      "debrid-services": "debrid | torbox | alldebrid | all debrid | real-debrid | realdebrid | real debrid | offcloud | off cloud | premiumize | premium | 云端 | 已缓存 | 缓存 | debrid 账户 | 实验性 | 检查 debrid 副本 | 私有副本 | 服务上剩余的副本",
+      "debrid-services": "debrid | torbox | alldebrid | all debrid | real-debrid | realdebrid | real debrid | offcloud | off cloud | premiumize | premium | 云端 | 已缓存 | 缓存 | debrid 账号 | 实验性 | 检查 debrid 副本 | 私有副本 | 服务上剩余的副本",
       "debrid-use": "使用 debrid | debrid | 开启 | 关闭 | 启用 | 停用 | 切换 | torbox | alldebrid | real-debrid | offcloud | premiumize | 云端 | 高级版",
-      "debrid-torbox": "torbox | debrid | 连接 | 登录 | api 密钥 | 账户 | 断开连接 | 代码",
-      "debrid-alldebrid": "alldebrid | all debrid | debrid | pin 码 | 连接 | 登录 | api 密钥 | 账户 | 断开连接 | 实验性",
-      "debrid-realdebrid": "real-debrid | realdebrid | real debrid | rd | debrid | 代码 | 连接 | 登录 | api 令牌 | api 密钥 | 账户 | 断开连接 | 实验性",
-      "debrid-offcloud": "offcloud | off cloud | debrid | 连接 | api 密钥 | 账户 | 断开连接 | 实验性",
-      "debrid-premiumize": "premiumize | premiumize.me | debrid | 连接 | api 密钥 | 账户 | 断开连接 | 实验性",
+      "debrid-torbox": "torbox | debrid | 连接 | 登录 | api 密钥 | 账号 | 断开连接 | 代码",
+      "debrid-alldebrid": "alldebrid | all debrid | debrid | pin 码 | 连接 | 登录 | api 密钥 | 账号 | 断开连接 | 实验性",
+      "debrid-realdebrid": "real-debrid | realdebrid | real debrid | rd | debrid | 代码 | 连接 | 登录 | api 令牌 | api 密钥 | 账号 | 断开连接 | 实验性",
+      "debrid-offcloud": "offcloud | off cloud | debrid | 连接 | api 密钥 | 账号 | 断开连接 | 实验性",
+      "debrid-premiumize": "premiumize | premiumize.me | debrid | 连接 | api 密钥 | 账号 | 断开连接 | 实验性",
       "debrid-default": "默认 | 使用以下方式下载种子 | 下载方式 | 直连 | debrid | torbox | 服务 | 节点 | 发送至",
       "debrid-not-cached": "未缓存 | 无缓存 | 缓存 | 已缓存 | 获取 | 名额 | 等待 | 后备方案 | torbox | alldebrid | debrid | real-debrid",
       "debrid-remove-done": "下载更多文件 | 保留文件 | 选择文件 | 删除 | 清理 | 移除 | 空间 | 名额 | 云端 | 缓存 | torbox | alldebrid | debrid | real-debrid",
@@ -6058,17 +6058,17 @@
       "updates-mode": "告诉我 | 通过 Wi-Fi 下载后询问 | 自动安装 | 自动 | 安装 | 下载 | Wi-Fi | 通知 | 询问 | 自动",
       "updates-unsigned": "未签名 | 签名 | 验证 | 无法验证 | GitHub | 手动 | 更新 | 检查 | 标签 | 检查 GitHub | 更新签名 | 没有签名",
       "updates-auto-check": "每日 | 计划 | 自动 | GitHub",
-      "updates-lists-auto": "列表 | 每日 | 自动 | 屏蔽列表 | Tracker | 来源",
-      "updates-ad-list": "广告 | 广告拦截 | 拦截广告 | 屏蔽列表 | EasyList | uBlock | 列表 | 浏览器 | 跟踪器 | 更新过滤器 | 立即检查过滤列表 | 刷新广告过滤器",
-      "updates-sources": "搜索 | 提供方 | Tracker | 来源 | 列表 | 种子 | 更新 Tracker | 检查 Tracker | 刷新来源 | 立即检查搜索来源和 Tracker",
+      "updates-lists-auto": "列表 | 每日 | 自动 | 拦截列表 | 跟踪器 | 来源",
+      "updates-ad-list": "广告 | 广告拦截 | 拦截广告 | 拦截列表 | EasyList | uBlock | 列表 | 浏览器 | 跟踪器 | 更新过滤器 | 立即检查过滤列表 | 刷新广告过滤器",
+      "updates-sources": "搜索 | 提供方 | 跟踪器 | 来源 | 列表 | 种子 | 更新跟踪器 | 检查跟踪器 | 刷新来源 | 立即检查搜索来源和跟踪器",
       "updates-highlights": "更新内容 | 有什么新功能 | 新功能 | 有什么新内容 | 发行说明 | 弹窗 | 卡片 | 更新后",
       "subtitles-enabled": "字幕 | 字幕 | SRT | CC | 隐藏式字幕 | 查找字幕 | 开关 | 开 | 关 | 视频",
       "subtitles-auto-new-videos": "字幕 | 字幕 | 自动 | 自动 | 新视频 | 开始下载视频时 | 下载 | 添加 | 切换 | 开 | 关",
       "subtitles-languages": "字幕 | 字幕语言 | 语言 | 多种语言 | 手机语言 | 顺序 | 英语 | 外语",
       "subtitles-hearing": "听障人士 | SDH | 耳聋 | 字幕 | 声音 | 隐藏式字幕 | CC | 同时显示 | 优先 | 避免",
       "subtitles-sources": "字幕 | 来源 | 提供方 | OpenSubtitles | 网站 | 来源 | 开启 | 关闭",
-      "subtitles-opensubtitles-account": "OpenSubtitles | 添加 OpenSubtitles | 账户 | API 密钥 | 登录 | 登录 | 字幕 | 字幕 | 下载限额 | 指纹 | 哈希",
-      "opensubtitles-enabled": "OpenSubtitles | 启用 | 停用 | API 密钥 | 指纹 | 电影哈希 | 字幕 | 账户 | 登录 | 限额 | 配额",
+      "subtitles-opensubtitles-account": "OpenSubtitles | 添加 OpenSubtitles | 账号 | API 密钥 | 登录 | 登录 | 字幕 | 字幕 | 下载限额 | 指纹 | 哈希",
+      "opensubtitles-enabled": "OpenSubtitles | 启用 | 停用 | API 密钥 | 指纹 | 电影哈希 | 字幕 | 账号 | 登录 | 限额 | 配额",
       "opensubtitles-auto": "OpenSubtitles | 自动 | 自动 | 限额 | 每日限额 | 配额 | 字幕",
       "subtitles-privacy": "隐私 | 指纹 | 文件名 | 已发送 | 发送了什么 | 字幕 | 查询",
       "subtitle-languages-yours": "字幕 | 语言 | 多种语言 | 顺序 | 上移 | 下移 | 移除 | 手机语言 | 字幕",
@@ -6105,7 +6105,7 @@
       "backup-part-assistant": "恢复 | ai | 聊天",
       "backup-part-torrents": "恢复 | 传输 | 磁力链接 | 添加后暂停",
       "backup-part-downloads": "恢复 | 文件 | 传输",
-      "browser-ad-blocking": "广告 | 广告拦截 | 跟踪器 | 拦截 | 广告屏蔽 | 隐私",
+      "browser-ad-blocking": "广告 | 广告拦截 | 跟踪器 | 拦截 | 广告拦截 | 隐私",
       "browser-list-easylist": "easylist | 广告列表 | 过滤列表",
       "browser-list-ubo-filters": "ublock | ubo | 弹出窗口 | 过滤列表",
       "browser-list-easyprivacy": "跟踪器 | 隐私 | 跟踪 | easyprivacy | 过滤列表",
@@ -6173,10 +6173,10 @@
       "network-proxy-enable": "代理 | SOCKS | SOCKS5 | 隧道 | VPN",
       "network-proxy-host": "代理 | SOCKS | 地址 | IP | 服务器 | 主机名",
       "network-proxy-port": "代理 | SOCKS | 号码",
-      "network-proxy-user": "代理 | SOCKS | 登录 | 用户 | 账户",
+      "network-proxy-user": "代理 | SOCKS | 登录 | 用户 | 账号",
       "network-proxy-pass": "代理 | SOCKS | 登录 | 密钥 | 密码",
       "network-encryption": "加密 | 加密 | 混淆 | 打乱 | 服务提供方 | 互联网服务提供商 | 限速 | 要求 | 节点 | 加密种子 | 已加密 | 什么是加密 | 协议加密 | 隐藏种子 | 私密",
-      "network-ip-blocklist": "IP 过滤 | 屏蔽列表 | 黑名单 | 节点 | 防火墙 | IP | 文件 | 屏蔽的 IP | 不良 IP",
+      "network-ip-blocklist": "IP 过滤 | 拦截列表 | 黑名单 | 节点 | 防火墙 | IP | 文件 | 拦截的 IP | 不良 IP",
       "notifications-reminders": "提醒 | 新闻 | Reddit | 社区 | 星标 | 赞助 | 捐赠提醒 | 提示 | 发行说明 | 更新 | 支持 | 打开提醒设置 | 通知渠道",
       "notifications-finished": "提醒 | 通知 | 声音 | 横幅 | 完成 | 已完成 | 结束 | 下载 | 通知 | 通知 | 震动 | 振动 | 静音 | 关闭声音 | 铃声 | 提醒声音",
       "notifications-progress": "进度 | 状态栏 | 正在进行 | 常驻 | 下载进度 | 实时 | 通知 | 通知 | 后台 | 在后台 | 后台运行",
@@ -6202,7 +6202,7 @@
       "search-hide-dead": "种子数 | 做种者 | 无效 | 没有做种者 | 无人做种 | 结果 | 空 | 筛选",
       "search-category": "类别 | 电影 | 电视剧 | 动漫 | 音乐 | 应用 | 筛选 | 类型 | 仅电影 | 仅限",
       "search-name-lines": "名称 | 标题 | 行 | 换行 | 文件名 | 结果 | 列表 | 紧凑 | 两行 | 被截断 | 截断 | 省略",
-      "search-jackett": "Jackett | Prowlarr | Torznab | 索引器 | API 密钥 | 私有 Tracker | 自有服务器 | Tracker",
+      "search-jackett": "Jackett | Prowlarr | Torznab | 索引器 | API 密钥 | 私有跟踪器 | 自有服务器 | 跟踪器",
       "speed-download-limit": "带宽 | 限速 | 上限 | 限制 | 速度 | 下载速度 | kbps | mbps | 降速",
       "speed-upload-limit": "带宽 | 限速 | 上限 | 限制 | 速度 | 上传速度 | 做种 | 分享 | kbps | mbps",
       "speed-connections": "节点 | 线程 | 连接数 | 速度 | 并行 | 每个种子 | 更多 | 更多连接数",
@@ -6228,10 +6228,10 @@
       "downloads-offer-links": "询问是否下载复制的链接 | 剪贴板 | 已复制 | 复制 | 粘贴 | 链接 | 磁力链接 | 分享 | 询问",
       "downloads-default-trackers": "种子 | 公共种子 | announce | 添加 tracker",
       "trackers-built-in": "种子 | 内置 | 公告",
-      "trackers-custom": "种子 | 手动 | 粘贴 | Tracker 地址",
-      "trackers-import": "导入 Tracker 列表 | HTTPS | Tracker 链接",
-      "trackers-daily": "每日刷新 Tracker | 自动 | 计划",
-      "trackers-refresh": "立即刷新 Tracker | 更新 Tracker 列表",
+      "trackers-custom": "种子 | 手动 | 粘贴 | 跟踪器地址",
+      "trackers-import": "导入跟踪器列表 | HTTPS | 跟踪器链接",
+      "trackers-daily": "每日刷新跟踪器 | 自动 | 计划",
+      "trackers-refresh": "立即刷新跟踪器 | 更新跟踪器列表",
       "downloads-parts": "分块 | 线程 | 拆分 | 片段 | 连接 | 更快 | 速度 | 链接 | 自动 | 自动 | 自适应 | 实验性",
       "downloads-stream-chunks": "同时下载视频流分块 | 同时下载视频片段 | 分块 | 流 | 分块 | 片段 | hls | dash | 视频 | 更快 | 速度 | 内存 | 并行",
       "downloads-retry": "重试 | 再次 | 失败 | 失败 | 尝试次数 | 尝试 | 错误 | 自动重试 | 自定义 | 分钟 | 等待",
@@ -6269,8 +6269,8 @@
       "video-sites-embed": "嵌入 | 附加内容 | 将字幕放进视频 | 内嵌字幕 | 软字幕 | 字幕轨道 | 字幕 | 封面 | 缩略图 | 插图 | 章节 | 元数据 | 标签 | 标题 | 描述 | 写入文件 | MP4",
       "video-sites-playlist-folders": "播放列表 | 专辑 | 文件夹 | 子文件夹 | 独立文件夹 | YouTube 播放列表 | JioSaavn | SoundCloud | Bandcamp | Mixcloud | Audiomack | 音乐专辑 | 整理 | 分组",
       "video-sites-playlist-numbering": "播放列表 | 专辑 | 编号 | 编号排序 | 顺序 | 音轨编号 | 01 | 文件名 | 按位置排序",
-      "video-sites-sign-in": "登录 | 已登录 | 登录 | 登录 | 账户 | Cookie | 私人视频 | 年龄限制 | 年龄限制 | 年龄 | 会员 | 仅限会员 | 机器人 | 确认 | YouTube | Instagram | 退出登录 | 退出登录 | 退出登录 | 移除账户 | 停止使用我的账户 | 我不是机器人 | 验证你是真人 | 需要登录 | Facebook | X | Twitter",
-      "video-sites-sign-in-add": "登录 | 登录 | 账户 | 网站 | 添加 | youtube.com | 新网站 | 其他网站",
+      "video-sites-sign-in": "登录 | 已登录 | 登录 | 登录 | 账号 | Cookie | 私人视频 | 年龄限制 | 年龄限制 | 年龄 | 会员 | 仅限会员 | 机器人 | 确认 | YouTube | Instagram | 退出登录 | 退出登录 | 退出登录 | 移除账号 | 停止使用我的账号 | 我不是机器人 | 验证你是真人 | 需要登录 | Facebook | X | Twitter",
+      "video-sites-sign-in-add": "登录 | 登录 | 账号 | 网站 | 添加 | youtube.com | 新网站 | 其他网站",
       "video-sites-sign-in-other": "Cookie | cookies.txt | Cookie 文件 | Netscape | 导出 | 电脑 | 桌面 | 浏览器插件 | 扩展程序 | 文件 | 导入 | 替换 | 移除 | 登录 | Cookie 文件 | Chrome | Firefox | 导入 Cookie 文件 | 其他登录方式 | 其他方式",
       "browser-block-cookies": "Cookie | 第三方 | 第三方 | 跟踪 | 跟踪器 | 跟踪 | 追踪 | 隐私 | 跨站 | 其他网站",
       "browser-passwords": "密码 | 密码 | 登录 | 登录信息 | 登录 | 登录信息 | 已保存的登录信息 | 凭据 | 用户名 | 自动填充 | 填写 | 密码管理器 | bitwarden | 1password | google 密码 | 指纹 | 基本身份验证",
@@ -6313,7 +6313,7 @@
       "about-support-maglev": "捐赠 | 捐款 | 捐赠",
       "updates-check": "更新 | 更新 | 应用更新",
       "updates-ad-list": "更新过滤器 | 立即检查过滤列表",
-      "updates-sources": "更新 Tracker | 检查 Tracker | 立即检查搜索来源和 Tracker",
+      "updates-sources": "更新跟踪器 | 检查跟踪器 | 立即检查搜索来源和跟踪器",
       "subtitles-languages": "字幕语言 | 英语 | 字幕跟随手机语言",
       "appearance-language": "语言 | 应用语言 | 应用程序语言 | 手机语言 | 界面语言",
       "backup-restore": "恢复下载备份 | 恢复种子备份",
@@ -6330,7 +6330,7 @@
       "speed-upload-until-shared": "比例 | 比例限制 | 做种分享率 | 做种率 | 分享率 | 分享率 | 分享率 | 分享率 | 分享率限制 | 做种率限制 | 做种率限制",
       "speed-share-for": "停止分享 | 停止上传 | 做种时长 | 做种时间 | 做种时间限制 | 分享时长 | 时长 | 分享时长 | 分享时长 | 做种时长 | 做种时长",
       "storage-folder": "文件夹 | 下载保存在哪里",
-      "downloads-default-trackers": "Tracker | 种子 Tracker",
+      "downloads-default-trackers": "跟踪器 | 种子跟踪器",
       "video-sites-audio-quality": "音质 | 音质 | MP3 音质",
       "video-sites-audio-format": "MP3 | 格式 | 音频格式 | Opus | M4A",
       "video-sites-mp3-bitrate": "MP3 比特率 | 比特率",
@@ -6360,7 +6360,7 @@
     "optionsDontUse": "不使用",
     "optionsUse": "使用我的账号",
     "optionsExpired": "你的账号选择已过期",
-    "optionsExpiredBody": "此页面是使用你的账号读取的。再次使用该账号即可从此页面下载。",
+    "optionsExpiredBody": "此网页是使用你的账号读取的。再次使用该账号即可从此网页下载。",
     "tabBar": "已登录？返回视频",
     "tabNotPrivate": "此标签页不是无痕模式，因此会保持登录。无痕标签页仍保持无痕。",
     "privateSignInTitle": "无痕浏览已开启",
@@ -6485,7 +6485,7 @@
     "padlockLabel": "网站设置"
   },
   "siteSheetMessages": {
-    "blockedOnPage": "此页面已拦截 {{n}} 项",
+    "blockedOnPage": "此网页已拦截 {{n}} 项",
     "redirectFrom": "来自 {{host}}"
   },
   "snapchat": {
@@ -6568,7 +6568,7 @@
   },
   "sourceCheckMessages": {
     "answered": "{{source}}已响应",
-    "noCheck": "此页面没有检查项？请重试，或在浏览器中搜索 {{source}}。",
+    "noCheck": "此网页没有检查项？请重试，或在浏览器中搜索 {{source}}。",
     "clear": {
       "noPassedChecks": "忘记曾拒绝 Maglev 的来源。下次会再次询问。",
       "passedChecks_other": "忘记在 {{count}} 个网站通过的检查。下次会再次询问。"
@@ -6662,7 +6662,7 @@
     "saved": {
       "title": "保存的内容",
       "video": "视频",
-      "videoSub": "观看内容中已保存",
+      "videoSub": "的视频已保存",
       "videoOnly": "仅视频网站",
       "songs": "歌曲",
       "photos": "照片",
@@ -6742,7 +6742,7 @@
       "show": "卡片显示内容",
       "options": {
         "media": "视频和音乐",
-        "shared": "分享回传",
+        "shared": "上传分享量",
         "run": "最长连续记录",
         "speed": "最高速度",
         "biggest": "最大文件",
@@ -6752,7 +6752,7 @@
       },
       "labels": {
         "media": "视频和音乐",
-        "shared": "分享回传",
+        "shared": "上传分享",
         "run": "最长连续记录",
         "speed": "最高速度",
         "biggest": "最大文件",
@@ -6819,7 +6819,7 @@
         "keep": "直到你清除",
         "what": "超过 1 年的记录会合并到这里。"
       },
-      "names": "文件名保存在这部手机上。绝不会放入共享票据。",
+      "names": "文件名保存在这部手机上。绝不会出现在分享卡片上。",
       "never": "绝不保存：网页地址、网页标题、搜索词。",
       "backup": "勾选备份时，统计数据（包括新数据）会一并备份。",
       "forget": "清除历史记录",
@@ -6852,8 +6852,8 @@
     "hero": {
       "month": "{{m}}下载量",
       "monthOpen": "{{m}}目前的下载量",
-      "year": "{{y}}下载量",
-      "yearOpen": "{{y}}目前的下载量",
+      "year": "{{y}}年下载量",
+      "yearOpen": "{{y}}年目前的下载量",
       "vs": {
         "more": {
           "currentYear": "目前比{{what}}多 {{size}}",
@@ -6879,7 +6879,7 @@
     },
     "quality": {
       "mostly": "主要为 {{q}}。",
-      "picked4k_other": "你选择了 {{count}} 次 4K。",
+      "picked4k_other": " 你选择了 {{count}} 次 4K。",
       "videos_other": "{{count}} 个视频",
       "tracks_other": "{{count}} 条音轨",
       "photosUnit_other": "{{count}} 张照片"
@@ -6923,8 +6923,8 @@
         }
       }
     },
-    "prev": "上一项：{{k}}",
-    "next": "下一项：{{k}}"
+    "prev": "上一个{{k}}",
+    "next": "下一个{{k}}"
   },
   "storage": {
     "pausedTitle": "已暂停：手机存储空间快满了",
@@ -7105,7 +7105,7 @@
     "alreadyHas": "此视频已有 {{language}} 字幕。",
     "privacyNotice": "查找字幕时会将视频文件名和可识别具体文件的短代码发送给已启用的来源（{{names}}）。它们可以看到你正在观看什么。",
     "foundOnly": "仅找到 {{language}} 字幕",
-    "getFor": "获取 {{k}} 的字幕",
+    "getFor": "为 {{k}} 项获取字幕",
     "nonVideoOne": "{{name}} 是音乐，因此不会获取字幕。",
     "nonVideoMany_other": "另有 {{count}} 项不是视频，因此不会获取字幕。",
     "rowSaved": "{{language}} · 已保存",
@@ -7119,9 +7119,9 @@
     "offSourcesWithName_other": "另有 {{count}} 个字幕来源已关闭（包括 {{anime}}）",
     "rowNoneWithOffSources_other": "尚无匹配 · {{count}} 个来源已关闭",
     "savedLanguage": "已保存 · {{language}}",
-    "useBestMatch": "为 {{k}} 选择最佳匹配",
+    "useBestMatch": "使用 {{k}} 个最佳匹配",
     "bulkProgress": "正在保存第 {{i}}/{{k}} 项…",
-    "bulkResult": "已保存 {{saved}}。",
+    "bulkResult": "已保存 {{saved}} 项。",
     "bulkStillNeeds_other": "{{head}} {{count}} 项仍需要你处理。",
     "errorOffline": "当前离线。",
     "retry": "重试",
@@ -7220,7 +7220,7 @@
     "names": {
       "index": "传输",
       "search": "搜索",
-      "feeds": "信息流",
+      "feeds": "订阅源",
       "assistant": "助手",
       "browse": "浏览器",
       "settings": "设置"
@@ -7279,7 +7279,7 @@
     "sharedLocations": {
       "shareToMaglev": "任意应用 › 分享 › Maglev",
       "typeLink": "传输 › + › 输入链接",
-      "browserPrivacy": "设置 › 浏览器 › 隐私与网站数据"
+      "browserPrivacy": "设置 › 浏览器 › 隐私和网站数据"
     },
     "cards": {
       "font": {
@@ -7319,12 +7319,12 @@
       },
       "audio-defaults": {
         "title": "设置音频默认选项",
-        "body": "音频质量、音频格式和 MP3 比特率是视频卡片、下载选项和播放列表的默认选择。你可以单独更改每个视频的设置。",
-        "where": "设置 › 视频网站 › 音频质量"
+        "body": "音质、音频格式和 MP3 比特率是视频卡片、下载选项和播放列表的默认选择。你可以单独更改每个视频的设置。",
+        "where": "设置 › 视频网站 › 音质"
       },
       "share": {
         "title": "将链接分享给 Maglev",
-        "body": "在任意应用中点按分享并选择 Maglev。小卡片会覆盖在当前应用上方，你可以留在原处。"
+        "body": "在任意应用中点按“分享”并选择 Maglev。小卡片会覆盖在当前应用上方，你可以留在原处。"
       },
       "text-menu": {
         "title": "使用 Maglev 下载",
@@ -7332,13 +7332,13 @@
         "where": "任意应用 › 选中链接 › 文本菜单"
       },
       "clipboard": {
-        "title": "复制链接，Maglev 会为你接手",
+        "title": "复制链接，Maglev 会问你要不要下载",
         "body": "在任意应用中复制链接，然后打开 Maglev。点按一次即可下载。Android 读取链接时会显示提示。",
-        "where": "设置 › 添加与完成 › 询问是否处理复制的链接"
+        "where": "设置 › 添加和完成 › 询问是否下载复制的链接"
       },
       "magnets": {
         "title": "磁力链接和 .torrent 文件",
-        "body": "在其他应用中点按磁力链接或 .torrent 文件。Maglev 会打开添加种子页面，你可以选择文件并点按添加。",
+        "body": "在其他应用中点按磁力链接或 .torrent 文件。Maglev 会打开添加种子页面，你可以选择文件并点按“添加”。",
         "where": "任意应用 › 点按磁力链接或 .torrent 链接"
       },
       "video-sites": {
@@ -7360,7 +7360,7 @@
       },
       "playlist": {
         "title": "从播放列表中选择视频",
-        "body": "分享或粘贴播放列表链接。勾选想要的视频，Maglev 会在后台逐个添加。添加够了后点按停止添加。",
+        "body": "分享或粘贴播放列表链接。勾选想要的视频，Maglev 会在后台逐个添加。添加够了后点按“停止添加”。",
         "where": "任意应用 › 分享 › Maglev › 选择视频"
       },
       "music-links": {
@@ -7399,7 +7399,7 @@
       },
       "private": {
         "title": "无痕浏览",
-        "body": "不保存历史记录或打开的标签页。离开后会清除你访问网站的 Cookie 和缓存页面。网站存储和第三方 Cookie 可能仍会保留。"
+        "body": "不保存历史记录或打开的标签页。离开后会清除你访问网站的 Cookie 和缓存网页。网站存储和第三方 Cookie 可能仍会保留。"
       },
       "bookmarks": {
         "title": "书签",
@@ -7412,33 +7412,33 @@
         "where": "设置 › 浏览器 › 常规 › 深色网页"
       },
       "ad-blocking": {
-        "title": "屏蔽广告，由你决定",
-        "body": "广告和跟踪器已屏蔽。你也可以允许想支持的网站显示广告。",
+        "title": "拦截广告，由你决定",
+        "body": "广告和跟踪器已拦截。你也可以允许想支持的网站显示广告。",
         "where": "设置 › 浏览器 › 广告和弹出窗口"
       },
       "filter-lists": {
         "title": "选择过滤列表",
-        "body": "选择 Maglev 要屏蔽的广告和跟踪器列表。开启列表后会立即下载。",
+        "body": "选择 Maglev 要拦截的广告和跟踪器列表。开启列表后会立即下载。",
         "where": "设置 › 浏览器 › 广告和弹出窗口 › 过滤列表"
       },
       "cookie-notices": {
         "title": "减少 Cookie 弹窗",
         "body": "默认隐藏 Cookie 提示和“在应用中打开”横幅。如果网站无法正常使用，请关闭该过滤列表。",
-        "where": "设置 › 浏览器 › 过滤列表 › 烦扰内容"
+        "where": "设置 › 浏览器 › 过滤列表 › 烦扰元素"
       },
       "site-blocking": {
-        "title": "仅对一个网站关闭屏蔽",
-        "body": "允许某个无法在屏蔽状态下正常使用的网站通过。其他网站仍会被屏蔽。",
-        "where": "浏览器 › ⋮ 网页菜单 › 网站设置 › 屏蔽此网站"
+        "title": "仅对一个网站关闭拦截",
+        "body": "允许某个无法在拦截状态下正常使用的网站通过。其他网站仍会被拦截。",
+        "where": "浏览器 › ⋮ 网页菜单 › 网站设置 › 在此网站拦截"
       },
       "reload-without": {
         "title": "网页显示异常？",
-        "body": "重新加载一次且不屏蔽内容。打开下一个网页时会恢复屏蔽。",
-        "where": "浏览器 › ⋮ 网页菜单 › 不屏蔽并重新加载"
+        "body": "重新加载一次且不拦截内容。打开下一个网页时会恢复拦截。",
+        "where": "浏览器 › ⋮ 网页菜单 › 关闭拦截后重新加载"
       },
       "popups": {
-        "title": "按网站屏蔽弹出窗口",
-        "body": "网站弹出窗口会先征求许可。你可以在弹出窗口卡片中屏蔽网站，或仅允许一次。五秒内可撤销。",
+        "title": "按网站拦截弹出窗口",
+        "body": "网站弹出窗口会先征求许可。你可以在弹出窗口卡片中拦截网站，或仅允许一次。五秒内可撤销。",
         "where": "浏览器 › 锁形图标或 ⋮ 网页菜单 › 网站设置"
       },
       "pull-reload": {
@@ -7477,7 +7477,7 @@
       },
       "share-magnet": {
         "title": "分享而不添加",
-        "body": "点按搜索结果，然后点按分享或复制，即可分享其磁力链接。",
+        "body": "点按搜索结果，然后点按“分享”或复制，即可分享其磁力链接。",
         "where": "搜索 › 点按结果"
       },
       "jackett": {
@@ -7497,7 +7497,7 @@
       },
       "video-subtitles": {
         "title": "保存视频自带的字幕",
-        "body": "在下载选项中开启保存字幕并选择语言。每种语言都会作为独立文件保存在视频旁边。",
+        "body": "在下载选项中开启“保存字幕”并选择语言。每种语言都会作为独立文件保存在视频旁边。",
         "where": "视频卡片 › 更多选项 › 字幕"
       },
       "opensubtitles": {
@@ -7507,7 +7507,7 @@
       },
       "swipe-row": {
         "title": "滑动下载任务",
-        "body": "向右滑动可暂停或恢复，向左滑动可从列表移除。文件会保留。",
+        "body": "向右滑动可暂停或继续，向左滑动可从列表移除。文件会保留。",
         "where": "设置 › 外观 › 滑动以暂停或移除"
       },
       "limit-one": {
@@ -7532,18 +7532,18 @@
       },
       "select-these": {
         "title": "批量更改文件",
-        "body": "在文件标签页按名称筛选，然后点按选择这些。接着选择优先、普通、跳过或移除，即可应用于所有匹配项。",
+        "body": "在文件标签页按名称筛选，然后点按“选择这些”。接着选择优先、普通、跳过或移除，即可应用于所有匹配项。",
         "where": "传输 › 打开种子 › 文件 › 筛选文件 › 选择这些"
       },
       "parts": {
         "title": "分段加速下载",
         "body": "链接会分成多个部分同时下载。选择并行部分数。",
-        "where": "设置 › 添加与完成 › 每个下载的分段数"
+        "where": "设置 › 添加和完成 › 每个下载的分段数"
       },
       "retry": {
         "title": "自动重试",
         "body": "网络不佳或服务器繁忙导致下载失败时，Maglev 会自动重试，每次重试之间会稍作等待。",
-        "where": "设置 › 添加与完成 › 重试失败的下载"
+        "where": "设置 › 添加和完成 › 重试失败的下载"
       },
       "move": {
         "title": "移动已完成的下载",
@@ -7567,8 +7567,8 @@
       },
       "slow-link": {
         "title": "下载慢？试试其他链接",
-        "body": "下载缓慢或卡住 30 秒后，会显示“下载慢？试试其他链接”。点按即可粘贴新链接。如果是同一个文件，下载进度会保留。",
-        "where": "传输 › 缓慢的下载任务 › 下载慢？试试其他链接"
+        "body": "下载缓慢或卡住 30 秒后，会显示“速度慢？试试其他链接。”。点按即可粘贴新链接。如果是同一个文件，下载进度会保留。",
+        "where": "传输 › 缓慢的下载任务 › 速度慢？试试其他链接。"
       },
       "save-audio": {
         "title": "只保存声音",
@@ -7577,7 +7577,7 @@
       },
       "audio-format": {
         "title": "选择音频格式",
-        "body": "默认使用最佳质量。原始格式保留网站提供的文件。Opus 体积小、音质好。M4A 和 MP3 几乎都能播放。",
+        "body": "默认使用最佳音质。原始格式保留网站提供的文件。Opus 体积小、音质好。M4A 和 MP3 几乎都能播放。",
         "where": "下载选项 › 音频 › 格式"
       },
       "mp3": {
@@ -7586,9 +7586,9 @@
         "where": "下载选项 › 音频 › MP3 比特率"
       },
       "sort-by-type": {
-        "title": "按类型整理新下载",
+        "title": "按类型分类新下载",
         "body": "新下载会按类型放入相应文件夹，例如视频或音乐。已有文件的位置不会改变。",
-        "where": "设置 › 存储 › 按类型整理"
+        "where": "设置 › 存储 › 按类型分类"
       },
       "default-folder": {
         "title": "恢复默认文件夹",
@@ -7598,12 +7598,12 @@
       "sign-in": {
         "title": "需要账号的视频",
         "body": "Maglev 会提示你视频是否需要账号。请在 Maglev 浏览器中登录该网站，然后重试。账号只用于该网站，你随时可以停止使用。",
-        "where": "设置 › 视频网站 › 使用账号的网站"
+        "where": "设置 › 视频网站 › 使用你账号的网站"
       },
       "cookies-file": {
         "title": "网站不让你登录",
         "body": "将电脑上的登录信息作为 Cookie 文件导入。Maglev 会在手机上加密保存，且不会将其备份。",
-        "where": "设置 › 视频网站 › 使用账号的网站 › 导入 Cookie 文件"
+        "where": "设置 › 视频网站 › 使用你账号的网站 › 导入 Cookie 文件"
       },
       "fresh-link": {
         "title": "获取新链接",
@@ -7611,14 +7611,14 @@
         "where": "传输 › 标记为“视频网站需要更新”或“链接已过期”的下载任务"
       },
       "wifi-only": {
-        "title": "仅使用 Wi-Fi",
+        "title": "仅限 Wi-Fi",
         "body": "移动数据下暂停下载，连接 Wi-Fi 后继续。",
-        "where": "设置 › 网络 › 仅使用 Wi-Fi"
+        "where": "设置 › 网络 › 仅限 Wi-Fi"
       },
       "boost": {
         "title": "加速模式：Wi-Fi 和移动数据",
         "body": "加速模式会同时使用 Wi-Fi 和移动数据来加快下载。达到你设置的移动数据用量上限后会停止。若套餐不限流量，可关闭上限。此模式更耗电。",
-        "where": "设置 › 速度和分享 › 加速模式"
+        "where": "设置 › 速度与分享 › 加速模式"
       },
       "night": {
         "title": "夜间下载",
@@ -7637,7 +7637,7 @@
       },
       "quick-tile": {
         "title": "快捷设置磁贴",
-        "body": "在手机的快捷设置中暂停或恢复所有下载。",
+        "body": "在手机的快捷设置中暂停或继续所有下载。",
         "where": "手机快捷设置 › Maglev 磁贴"
       },
       "status-bar": {
@@ -7679,7 +7679,7 @@
       "changeTabs": "更改标签页",
       "changeDownloadLook": "更改下载详情页样式",
       "openVideoSites": "打开视频网站设置",
-      "openAudioQuality": "打开音频画质",
+      "openAudioQuality": "打开音质设置",
       "showHow": "告诉我怎么做",
       "changeClipboardSetting": "更改剪贴板设置",
       "typeLink": "输入链接",
@@ -7690,9 +7690,9 @@
       "openDarkPages": "打开深色网页设置",
       "openAdBlocking": "打开广告拦截设置",
       "openFilterLists": "打开过滤列表",
-      "openAnnoyances": "打开干扰元素设置",
+      "openAnnoyances": "打开烦扰元素设置",
       "openAllowedSites": "打开允许的网站",
-      "openBlocking": "打开屏蔽设置",
+      "openBlocking": "打开拦截设置",
       "openPrivacySettings": "打开隐私设置",
       "openBrowserMore": "打开更多浏览器设置",
       "addSearchEngine": "添加搜索引擎",
@@ -7714,7 +7714,7 @@
       "openAccountSites": "打开使用你账号的网站",
       "openCookieImport": "打开导入",
       "openNetwork": "打开网络设置",
-      "openSpeedAndSharing": "打开速度和分享设置",
+      "openSpeedAndSharing": "打开速度与分享设置",
       "openScheduling": "打开计划设置",
       "openPower": "打开电源设置",
       "openNotifications": "打开通知设置",
@@ -7725,41 +7725,41 @@
       "openAbout": "打开关于"
     },
     "sharedSteps": {
-      "openVideoOptions": "分享视频链接并点按更多选项。",
-      "download": "点按下载。"
+      "openVideoOptions": "分享视频链接并点按“更多选项”。",
+      "download": "点按“下载”。"
     },
     "steps": {
       "share": {
-        "openShareSheet": "在任意应用中打开链接并点按分享。",
+        "openShareSheet": "在任意应用中打开链接并点按“分享”。",
         "pickMaglev": "在分享面板中选择 Maglev。",
-        "downloadInPlace": "点按下载。你会留在当前应用中。"
+        "downloadInPlace": "点按“下载”。你会留在当前应用中。"
       },
       "text-menu": {
         "selectLink": "触摸并按住链接以选中。",
-        "chooseMaglevAction": "点按使用 Maglev 下载。如果未看到此选项，请先点按 ⋮。",
+        "chooseMaglevAction": "点按“使用 Maglev 下载”。如果未看到此选项，请先点按 ⋮。",
         "downloadInSheet": "点按弹出的面板中的下载。"
       },
       "magnets": {
         "openMagnet": "点按网页上的磁力链接。",
         "chooseMaglev": "手机询问使用哪个应用时，选择 Maglev。",
-        "selectFiles": "勾选文件并点按添加。"
+        "selectFiles": "勾选文件并点按“添加”。"
       },
       "quick-card": {
-        "shareVideo": "在任意应用中打开视频并点按分享。",
+        "shareVideo": "在任意应用中打开视频并点按“分享”。",
         "pickMaglev": "选择 Maglev。卡片会覆盖在当前应用上方。",
-        "downloadOrChooseOptions": "点按下载，或点按更多选项进行选择。"
+        "downloadOrChooseOptions": "点按“下载”，或点按“更多选项”进行选择。"
       },
       "multiple-links": {
         "openAddMenu": "在传输页面点按 +。",
-        "chooseMultipleLinks": "点按添加多个链接。",
-        "pasteOrImportLinks": "粘贴链接，或点按导入 .txt 文件。",
-        "reviewAndAdd": "点按检查，勾选想要的链接，然后点按添加。"
+        "chooseMultipleLinks": "点按“添加多个链接”。",
+        "pasteOrImportLinks": "粘贴链接，或点按“导入 .txt 文件”。",
+        "reviewAndAdd": "点按检查，勾选想要的链接，然后点按“添加”。"
       },
       "playlist": {
         "shareOrPastePlaylist": "将播放列表链接分享到 Maglev，或粘贴链接。",
-        "openVideoPicker": "点按选择视频。",
-        "selectVideos": "勾选想要的视频并点按下载。",
-        "stopAdding": "要提前停止时，点按停止添加。"
+        "openVideoPicker": "点按“选择视频”。",
+        "selectVideos": "勾选想要的视频并点按“下载”。",
+        "stopAdding": "要提前停止时，点按“停止添加”。"
       },
       "firefox": {
         "openFileLink": "在 Firefox 中点按文件链接。",
@@ -7777,13 +7777,13 @@
       },
       "site-blocking": {
         "openPageMenu": "在浏览器中打开网站并点按 ⋮。",
-        "openSiteSettings": "点按网站设置。",
-        "disableBlocking": "关闭此网站的屏蔽。"
+        "openSiteSettings": "点按“网站设置”。",
+        "disableBlocking": "关闭“在此网站拦截”。"
       },
       "reload-without": {
         "openPageMenu": "在浏览器中打开网页并点按 ⋮。",
-        "reloadWithoutBlocking": "点按不屏蔽并重新加载。",
-        "restoreBlocking": "完成后，点按页面底部的重新开启屏蔽。"
+        "reloadWithoutBlocking": "点按“关闭拦截后重新加载”。",
+        "restoreBlocking": "完成后，点按网页底部的“重新开启”。"
       },
       "pull-reload": {
         "openPage": "在浏览器中打开网页。",
@@ -7796,27 +7796,27 @@
         "pickBestMatches": "点按“使用 N 个最佳匹配”，其中 N 是有匹配字幕的集数。"
       },
       "video-subtitles": {
-        "enableSubtitles": "开启保存字幕。",
+        "enableSubtitles": "开启“保存字幕”。",
         "selectLanguages": "选择语言。"
       },
       "swipe-row": {
-        "pauseOrResume": "向右滑动下载任务即可暂停或恢复。",
+        "pauseOrResume": "向右滑动下载任务即可暂停或继续。",
         "removeDownload": "向左滑动即可从列表中移除下载任务。"
       },
       "select-these": {
         "openFiles": "在传输页面打开种子并点按文件。",
         "filterByName": "在筛选文件中输入部分文件名。",
-        "selectMatches": "点按选择这些。",
+        "selectMatches": "点按“选择这些”。",
         "setPriorityOrRemove": "选择优先、普通、跳过或移除。"
       },
       "save-audio": {
         "shareVideo": "将视频链接分享到 Maglev。",
-        "openMoreOptions": "点按更多选项。",
+        "openMoreOptions": "点按“更多选项”。",
         "chooseAudio": "在顶部选择音频。"
       },
       "audio-format": {
         "chooseAudio": "选择音频。",
-        "pickFormat": "在“格式”下选择最佳质量、原始格式、Opus、M4A 或 MP3。"
+        "pickFormat": "在“格式”下选择“最佳音质”、“原始格式”、Opus、M4A 或 MP3。"
       },
       "cookies-file": {
         "signInOnComputer": "在电脑上用 Chrome 或 Firefox 登录该网站。",
@@ -7884,7 +7884,7 @@
       "queueStopFailed": "队列停止失败",
       "clearFilterText": "清除筛选文字",
       "paused": "已暂停",
-      "resumed": "已恢复",
+      "resumed": "已继续",
       "sort": "排序传输任务",
       "closeFilter": "关闭筛选",
       "filterByName": "按名称筛选传输任务",
@@ -7991,10 +7991,10 @@
       "empty": "请至少粘贴一个跟踪器地址。",
       "removed": "已移除跟踪器。",
       "added_other": "已添加 {{count}} 个跟踪器。{{skipped}}",
-      "skipped_other": "已跳过 {{count}} 个列表中已有的跟踪器。"
+      "skipped_other": " 已跳过 {{count}} 个列表中已有的跟踪器。"
     },
     "resolving": {
-      "addresses_other": "· 正在尝试 {{count}} 个地址",
+      "addresses_other": " · 正在尝试 {{count}} 个地址",
       "noList": "还没有人发送文件列表{{found}} · {{elapsed}}",
       "looking": "正在查找分享资源的节点{{found}} · {{elapsed}}"
     },
@@ -8079,7 +8079,7 @@
       "normalPriority": "普通优先级",
       "fileA11y": "{{label}}，{{size}}，{{state}}，{{priority}}",
       "fileOptions": "{{name}} 的文件选项",
-      "percent": "{{percent}} 百分比",
+      "percent": "百分之 {{percent}}",
       "moveTo": "移至…",
       "nowIn": "现在位于 {{folder}}",
       "pickAgain": "重新选择文件夹",
@@ -8163,11 +8163,11 @@
     },
     "transferList": {
       "wifiOverride": "立即使用移动数据下载",
-      "resumeAnyway": "仍要恢复",
+      "resumeAnyway": "仍要继续",
       "connecting": "正在连接节点",
       "connected_other": "已连接到 {{count}} 个节点，正在等待数据",
       "reachable": "正在连接节点 · {{count}} 个节点中有 0 个可连接",
-      "clearTitle_other": "清除 {{count}} 个已完成的传输任务",
+      "clearTitle_other": "清除 {{count}} 个已完成的传输任务？",
       "clearBody": "仍在做种的任务会停止并从列表中移除。文件仍会保留在设备上。",
       "clear": "清除",
       "pause": "暂停",
@@ -8191,7 +8191,7 @@
       "deletedOutside": "此文件已在 Maglev 外部删除。此页面顶部的提示说明了处理方法。",
       "available": "文件下载完成后即可使用。",
       "remove": "移除文件",
-      "percent": "{{value}} 百分比"
+      "percent": "百分之 {{value}}"
     },
     "transferControls": {
       "remove": "移除"
@@ -8258,7 +8258,7 @@
       "moveProgress": "移动进度",
       "transferProgress": "传输进度",
       "running": "{{status}}，进行中",
-      "progress": "{{status}}，{{percent}} 百分比",
+      "progress": "{{status}}，百分之 {{percent}}",
       "withStatus": "{{name}}，{{status}}",
       "selected": "{{summary}}，已选择",
       "withProgress": "{{summary}}，{{progress}}"
@@ -8328,10 +8328,10 @@
       "invalid": "请输入 0.1 到 1000 之间的数字。"
     },
     "boost": {
-      "ordinalFirst": "第 {{day}} 天",
-      "ordinalSecond": "第 {{day}} 天",
-      "ordinalThird": "第 {{day}} 天",
-      "ordinalOther": "第 {{day}} 天",
+      "ordinalFirst": "{{day}} 日",
+      "ordinalSecond": "{{day}} 日",
+      "ordinalThird": "{{day}} 日",
+      "ordinalOther": "{{day}} 日",
       "usedToday": "{{network}} · 今日已用 {{used}}",
       "usedThisMonth": "{{network}} · 本月已用 {{used}}",
       "limitToday": "{{network}} · 今日已用 {{used}} / {{limit}}",
@@ -8372,7 +8372,7 @@
     "resumeAll": "全部继续",
     "resumeAllBody": "重新开始所有已暂停的下载。",
     "select": "选择…",
-    "selectBody": "选择多个下载任务以暂停、恢复或移除。",
+    "selectBody": "选择多个下载任务以暂停、继续或移除。",
     "clearFinished": "清除已完成…",
     "clearFinishedBody": "从列表中移除已完成的下载。",
     "clearFinishedNone": "还没有已完成的下载。",
@@ -8473,13 +8473,13 @@
       "allowInstalls": "允许安装",
       "downloading": "正在下载",
       "waitingForWifi": "等待 Wi-Fi",
-      "waitingForWifiRule": "正在等待 Wi-Fi。设置 → 网络中已开启仅使用 Wi-Fi。",
+      "waitingForWifiRule": "正在等待 Wi-Fi。设置 → 网络中已开启“仅限 Wi-Fi”。",
       "installing": "正在安装",
       "confirm": "在 Android 显示的界面上确认。"
     },
     "blockedBy": {
-      "wifi": "已开启仅使用 Wi-Fi，因此任务会等待 Wi-Fi。请连接 Wi-Fi，或前往设置 → 网络更改。",
-      "vpn": "已开启仅通过 VPN 下载，因此任务会等待 VPN 连接。请连接 VPN，或前往设置 → 网络更改。"
+      "wifi": "“仅限 Wi-Fi”已开启，因此任务会等待 Wi-Fi。请连接 Wi-Fi，或前往设置 → 网络更改。",
+      "vpn": "“仅通过 VPN 下载”已开启，因此任务会等待 VPN 连接。请连接 VPN，或前往设置 → 网络更改。"
     },
     "refusals": {
       "missing file": "下载文件已损坏。",
@@ -8610,7 +8610,7 @@
       "SITE_RESTORE_PENDING": "请重启 Maglev 以恢复之前的视频读取器，然后重新打开链接。",
       "SITE_READER_FAILED": "视频读取器无法启动。请在 Android 设置中打开“应用”→“Maglev”→“存储”。如果 Maglev 安装在 SD 卡上，请将应用移至内部存储。请勿更改下载文件夹。然后重试。",
       "SITE_JS_ENGINE_FAILED": "YouTube 辅助程序未通过检查。如果 Maglev 安装在 SD 卡上，请将应用移至手机内部存储后重试。请勿更改下载文件夹。",
-      "SITE_BLOCKS_READER": "此网站暂不允许 Maglev 读取此页面。请改用 Maglev 浏览器打开。",
+      "SITE_BLOCKS_READER": "此网站暂不允许 Maglev 读取此网页。请改用 Maglev 浏览器打开。",
       "SITE_MAY_NEED_LOGIN": "此网站未显示该帖子。可能需要登录，也可能已被删除。",
       "SITE_PHOTOS_REFUSED": "此帖子中没有视频。如果帖子含照片，X 不允许 Maglev 读取。请在 Maglev 浏览器中查看。"
     },
@@ -8640,8 +8640,8 @@
       "song": "正在重新检查歌曲…",
       "media": "正在重新检查媒体…"
     },
-    "lookingForVideo": "正在此页面查找视频…",
-    "lookingForMedia": "正在此页面查找媒体…",
+    "lookingForVideo": "正在此网页查找视频…",
+    "lookingForMedia": "正在此网页查找媒体…",
     "video": "视频",
     "audioOnly": "仅音频",
     "withSize": "{{label}} · {{size}}",
@@ -8773,9 +8773,9 @@
     "capNotice": "最多可关注 20 个标题。请先删除一个。",
     "alreadyNotice": "你已经在关注此项了。",
     "mobileData": "使用移动数据",
-    "mobileDataHint": "关闭表示仅使用 Wi-Fi。",
+    "mobileDataHint": "关闭表示仅限 Wi-Fi。",
     "pause": "暂停",
-    "resume": "恢复",
+    "resume": "继续",
     "paused": "已暂停",
     "delete": "删除",
     "deleteTitle": "删除此关注项？",
@@ -8785,7 +8785,7 @@
     "backgroundNote": "检查可能会稍晚运行。强行停止 Maglev 会暂停检查。",
     "riskyRow": "从不可靠来源下载",
     "riskyHint": "关闭后：仅在不可靠来源中找到的资源会先在搜索中打开，并显示警告。",
-    "riskyHintNoWarnings": "先在设置 › 搜索来源中开启“警告不可靠来源”。"
+    "riskyHintNoWarnings": "先在设置 › 搜索来源中开启“警告风险来源”。"
   },
   "watchMessages": {
     "rowValue": {
