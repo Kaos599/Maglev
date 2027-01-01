@@ -1,3 +1,4 @@
+import { observeFileChecks } from '../utils/fileCheck';
 import React, { createContext, use, useContext, useEffect, useState, useCallback, useRef, useMemo, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, AppState, BackHandler, Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -781,6 +782,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const ingestDownloads = useCallback((list: DownloadSnapshot[]) => {
     settleRemoved('download', list);
     const shared = shareRows(downloadsRef.current, list) as DownloadSnapshot[];
+    observeFileChecks(shared);
     if (shared === downloadsRef.current) return;
     downloadsRef.current = shared;
     linkDownRef.current = smoothDownloadsSpeed(shared, linkSmoothing.current, Date.now());

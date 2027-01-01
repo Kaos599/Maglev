@@ -142,6 +142,8 @@ export interface StorageSettings {
   preAllocateDisk: boolean;
   /** Quick share: add a shared magnet, .torrent or file link at once, with no card. Read in Kotlin. */
   addWithoutAsking: boolean;
+  /** Read new link downloads locally when they finish. External reports always require confirmation. */
+  autoCheckDownloads: boolean;
   /** Write a `.nomedia` in the download folder and skip the media scan, so Photos and video apps do not list Maglev's files. Read in Kotlin. */
   hideFromGallery: boolean;
   /** Sort new downloads into subfolders by file type, with customizable per-type folder names. Read in Rust & Kotlin. */
@@ -284,6 +286,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     autoMoveDestinationPath: '/storage/emulated/0/Download/MaglevCompleted',
     preAllocateDisk: true,
     addWithoutAsking: false,
+    autoCheckDownloads: false,
     hideFromGallery: false,
     sortByType: { enabled: DEFAULT_SORT_BY_TYPE.enabled, folders: { ...DEFAULT_SORT_FOLDERS } },
     savedFolders: [],
