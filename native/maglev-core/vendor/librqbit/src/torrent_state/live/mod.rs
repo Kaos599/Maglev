@@ -2049,6 +2049,14 @@ impl PeerHandler {
             };
 
             for chunk in self.state.lengths.iter_chunk_infos(next) {
+                // MAGLEV PATCH (hunk 38): another peer may have written part of this piece before it was given back or
+                // stolen. Those chunks are not fetched twice, and take nothing from the speed limit.
+                match self.chunk_wanted(&chunk) {
+                    Some(true) => {}
+                    Some(false) => continue,
+                    None => break,
+                }
+
                 let request = Request {
                     index: next.get(),
                     begin: chunk.offset,
@@ -2070,6 +2078,11 @@ impl PeerHandler {
                 }
 
                 aframe!(self.wait_for_request_slot()).await;
+
+                // MAGLEV PATCH (hunk 38): a choke or a steal may have taken the piece away during the waits above.
+                if self.chunk_wanted(&chunk).is_none() {
+                    break;
+                }
 
                 match self
                     .state
@@ -2111,7 +2124,37 @@ impl PeerHandler {
 
     fn on_i_am_choked(&self) {
         self.lock_flow_control("i_am_choked = true").i_am_choked = true;
+        // MAGLEV PATCH (hunk 38): a choke drops every request the peer had not answered (BEP 3; we don't offer the fast
+        // extension, which would have it say so per request). Its pieces go back to the queue for other peers. Before,
+        // they waited here for blocks that would never come. The blocks already written are kept.
+        let given_back = self
+            .state
+            .peers
+            .with_live_mut(self.addr, "i_am_choked", |live| {
+                live.forget_inflight_requests();
+                let mut g = self.state.lock_write("i_am_choked");
+                let released = match g.get_pieces_mut() {
+                    Ok(pieces) => pieces.release_pieces_owned_by(self.addr),
+                    // Paused: the pieces are back in the queue already.
+                    Err(_) => 0,
+                };
+                released
+            })
+            .unwrap_or(0);
         self.notify_request_slots_changed();
+        if given_back > 0 {
+            trace!(given_back, "choked, gave pieces back to the queue");
+            self.state.new_pieces_notify.notify_waiters();
+        }
+    }
+
+    /// MAGLEV PATCH (hunk 38): whether this chunk still has to be asked for. None when the piece is not this peer's any
+    /// more: a choke gave it back, another peer stole it, or the torrent was paused.
+    fn chunk_wanted(&self, chunk: &ChunkInfo) -> Option<bool> {
+        let g = self.state.lock_read("chunk_wanted");
+        let pieces = g.get_pieces().ok()?;
+        let inflight = pieces.get_inflight(chunk.piece_index)?;
+        (inflight.peer == self.addr).then(|| !pieces.chunks().maglev_chunk_written(chunk))
     }
 
     fn on_peer_interested(&self) {

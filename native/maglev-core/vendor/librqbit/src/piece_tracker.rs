@@ -29,6 +29,8 @@ use crate::{
 pub struct InflightPiece {
     pub peer: PeerHandle,
     pub started: Instant,
+    /// MAGLEV PATCH (hunk 38): chunks that were still missing when `peer` took the piece.
+    pub missing: usize,
     /// MAGLEV PATCH (hunk 37): every chunk is written and the hash is being checked. Nobody may take the piece now, and it
     /// stays in flight so that a pause puts it back in the queue.
     pub checking: bool,
@@ -107,7 +109,7 @@ impl PieceTracker {
     pub fn into_chunks(mut self) -> ChunkTracker {
         // Requeue all in-flight pieces so they'll be re-downloaded on resume
         for piece in self.inflight.into_keys() {
-            self.chunks.mark_piece_broken_if_not_have(piece);
+            self.chunks.maglev_requeue(piece);
         }
         self.chunks
     }
@@ -166,11 +168,13 @@ impl PieceTracker {
     /// Reserve a piece: remove from queue, add to inflight.
     fn reserve_piece(&mut self, piece: ValidPieceIndex, peer: PeerHandle) -> AcquireResult {
         self.chunks.reserve_needed_piece(piece);
+        let missing = self.chunks.maglev_missing_chunks(piece);
         self.inflight.insert(
             piece,
             InflightPiece {
                 peer,
                 started: Instant::now(),
+                missing,
                 checking: false,
             },
         );
@@ -208,9 +212,11 @@ impl PieceTracker {
         }
 
         // Update ownership (piece stays in inflight, just changes owner)
+        let missing = self.chunks.maglev_missing_chunks(piece);
         let info = self.inflight.get_mut(&piece)?;
         info.peer = req.peer;
         info.started = Instant::now();
+        info.missing = missing;
 
         Some(AcquireResult::Stolen {
             piece,
@@ -224,11 +230,14 @@ impl PieceTracker {
     /// other peers, until the caller knows the result. Were it taken out here, a pause or a failed read during the check
     /// would leave it neither queued, nor in flight, nor had, and nobody would fetch it before a restart.
     ///
-    /// Returns download duration if piece was in-flight.
+    /// Returns the time this peer's download of a whole piece took. When others had written part of it, the time is
+    /// scaled up to a whole piece: stealing compares these times, and a short rest must not read as a very fast peer.
     pub fn begin_check(&mut self, piece: ValidPieceIndex) -> Option<Duration> {
+        let total = self.chunks.get_lengths().chunks_per_piece(piece);
         let info = self.inflight.get_mut(&piece)?;
         info.checking = true;
-        Some(info.started.elapsed())
+        let share = f64::from(total) / info.missing.max(1) as f64;
+        Some(info.started.elapsed().mul_f64(share.max(1.0)))
     }
 
     /// Remove piece from inflight tracking, once its hash check has a result.
@@ -248,10 +257,10 @@ impl PieceTracker {
 
     /// Mark piece as failed after hash verification failure - requeues the piece.
     pub fn mark_piece_hash_failed(&mut self, piece: ValidPieceIndex) {
-        self.chunks.mark_piece_broken_if_not_have(piece);
+        self.chunks.maglev_check_failed(piece);
     }
 
-    /// Release all pieces owned by a peer (on peer death).
+    /// Release all pieces owned by a peer (on peer death, or when it chokes us).
     ///
     /// Moves all pieces owned by the peer from IN_FLIGHT back to QUEUED.
     /// Returns the number of pieces released.
@@ -267,7 +276,7 @@ impl PieceTracker {
         let count = pieces_to_release.len();
         for piece in pieces_to_release {
             self.inflight.remove(&piece);
-            self.chunks.mark_piece_broken_if_not_have(piece);
+            self.chunks.maglev_requeue(piece);
         }
         count
     }
@@ -696,6 +705,85 @@ mod tests {
             AcquireResult::Reserved(p) => assert_eq!(p.get(), 0),
             _ => panic!("Expected to reserve piece 0 after into_chunks"),
         }
+    }
+
+    /// Two pieces of four chunks each.
+    fn four_chunk_tracker() -> (PieceTracker, FileInfos) {
+        let chunk = 16384u32;
+        let lengths = Lengths::new(u64::from(chunk) * 8, chunk * 4).unwrap();
+        let bf_len = lengths.piece_bitfield_bytes();
+        let mut selected = BF::from_boxed_slice(vec![0u8; bf_len].into_boxed_slice());
+        selected.get_mut(0..2).unwrap().fill(true);
+        let file_infos = vec![crate::file_info::FileInfo {
+            relative_filename: "test.dat".into(),
+            offset_in_torrent: 0,
+            len: u64::from(chunk) * 8,
+            piece_range: 0..2,
+            attrs: Default::default(),
+        }];
+        let have = BF::from_boxed_slice(vec![0u8; bf_len].into_boxed_slice());
+        let chunks = ChunkTracker::new(have.into_dyn(), selected, lengths, &file_infos).unwrap();
+        (PieceTracker::new(chunks), file_infos)
+    }
+
+    fn acquire(tracker: &mut PieceTracker, files: &FileInfos, who: u8, avg: Option<Duration>) -> AcquireResult {
+        tracker.acquire_piece(AcquireRequest {
+            peer: peer(who),
+            peer_avg_time: avg,
+            priority_pieces: std::iter::empty(),
+            file_priorities: &make_default_file_priorities(files),
+            file_infos: files,
+            peer_has_piece: |p| p.get() == 0,
+            can_steal: |_| true,
+        })
+    }
+
+    fn write_chunk(tracker: &mut PieceTracker, n: u32) {
+        let data = vec![0u8; 16384];
+        tracker.mark_chunk_downloaded(&Piece::from_data(0, n * 16384, &data[..])).unwrap();
+    }
+
+    fn reserved(result: AcquireResult) -> ValidPieceIndex {
+        match result {
+            AcquireResult::Reserved(piece) => piece,
+            other => panic!("expected Reserved, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_piece_being_checked_is_never_lost_or_taken() {
+        let (mut tracker, files) = four_chunk_tracker();
+        let piece = reserved(acquire(&mut tracker, &files, 1, None));
+        (0..4).for_each(|n| write_chunk(&mut tracker, n));
+        assert!(tracker.begin_check(piece).is_some());
+        // Not stolen, not reserved, by however fast a peer.
+        let fast = Some(Duration::ZERO);
+        assert!(matches!(acquire(&mut tracker, &files, 2, fast), AcquireResult::NoneAvailable));
+        // A pause now puts it back, whole: its check never finished.
+        let mut tracker = PieceTracker::new(tracker.into_chunks());
+        assert_eq!(reserved(acquire(&mut tracker, &files, 2, None)), piece);
+        assert_eq!(tracker.chunks().maglev_missing_chunks(piece), 4);
+    }
+
+    #[test]
+    fn a_piece_given_back_keeps_its_chunks_until_it_fails_a_check() {
+        let (mut tracker, files) = four_chunk_tracker();
+        let piece = reserved(acquire(&mut tracker, &files, 1, None));
+        write_chunk(&mut tracker, 0);
+        assert_eq!(tracker.release_pieces_owned_by(peer(1)), 1);
+        assert_eq!(reserved(acquire(&mut tracker, &files, 2, None)), piece);
+        assert_eq!(tracker.chunks().maglev_missing_chunks(piece), 3);
+
+        // The check fails: everything is fetched again, and from then on nothing is kept for the next peer.
+        (1..4).for_each(|n| write_chunk(&mut tracker, n));
+        tracker.begin_check(piece);
+        tracker.take_inflight(piece);
+        tracker.mark_piece_hash_failed(piece);
+        assert_eq!(reserved(acquire(&mut tracker, &files, 1, None)), piece);
+        write_chunk(&mut tracker, 0);
+        tracker.release_pieces_owned_by(peer(1));
+        assert_eq!(reserved(acquire(&mut tracker, &files, 2, None)), piece);
+        assert_eq!(tracker.chunks().maglev_missing_chunks(piece), 4);
     }
 
     #[test]

@@ -335,6 +335,16 @@ impl LivePeerState {
         }
     }
 
+    /// MAGLEV PATCH (hunk 38): the peer choked us, which drops every request it had not answered (BEP 3). A block that
+    /// was already on its way is ignored when it arrives, as after a cancel.
+    pub fn forget_inflight_requests(&mut self) {
+        #[allow(clippy::cast_possible_truncation)]
+        let dropped = self.inflight_requests.len() as u32;
+        self.inflight_requests.clear();
+        self.late_cancelled_request_tolerance =
+            self.late_cancelled_request_tolerance.saturating_add(dropped);
+    }
+
     pub fn cancel_inflight_requests_for_piece(&mut self, piece: ValidPieceIndex) {
         let tx = &self.tx;
         let late_cancelled_request_tolerance = &mut self.late_cancelled_request_tolerance;
