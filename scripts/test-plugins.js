@@ -91,6 +91,7 @@ let gwpAsanCheck; // runs the real manifest step, which is async, so the last li
   const main = { $: { 'android:name': '.MainActivity', 'android:configChanges': 'keyboard|orientation|uiMode' } };
   const appManifest = { manifest: { application: [{ activity: [main] }] } };
   applyLanguageChanges(applyLanguageChanges(appManifest));
+  assert.strictEqual(appManifest.manifest.application[0].$?.['android:localeConfig'], '@xml/maglev_locales');
   assert.strictEqual(main.$['android:configChanges'], 'keyboard|orientation|uiMode|locale|layoutDirection', 'a language change must not rebuild the main screen');
   assert.throws(() => applyLanguageChanges({ manifest: { application: [{}] } }), /MainActivity not found/);
   assert.ok(require('../app.json').expo.plugins.includes('./plugins/withLanguageChanges.js'));

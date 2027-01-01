@@ -9,9 +9,13 @@ const HANDLED = ['locale', 'layoutDirection'];
 
 /** Pure transform for AndroidManifest.xml (the parsed object). Idempotent. Throws when MainActivity is missing. */
 function applyLanguageChanges(manifest) {
-  const activities = manifest.manifest.application?.[0]?.activity ?? [];
+  const application = manifest.manifest.application?.[0];
+  const activities = application?.activity ?? [];
   const main = activities.find((a) => /(^|\.)MainActivity$/.test(a.$['android:name']));
   if (!main) throw new Error('withLanguageChanges: MainActivity not found in the manifest');
+  // Set this in the generated app manifest. A library-only declaration can disappear during merging.
+  application.$ ??= {};
+  application.$['android:localeConfig'] = '@xml/maglev_locales';
   const now = (main.$['android:configChanges'] ?? '').split('|').filter(Boolean);
   main.$['android:configChanges'] = [...new Set([...now, ...HANDLED])].join('|');
   return manifest;
