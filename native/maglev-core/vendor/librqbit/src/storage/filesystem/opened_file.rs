@@ -243,9 +243,6 @@ struct OpenedFileLocked {
     /// The change time moved alone, so the bytes still have to be proved by the torrent's piece hashes.
     #[cfg(unix)]
     unproved: bool,
-    /// `check_selected` told its caller that the bytes are unproved. The next write takes that back.
-    #[cfg(unix)]
-    told: bool,
     #[cfg(windows)]
     tried_marking_sparse: bool,
 }
@@ -286,7 +283,6 @@ impl OpenedFileLocked {
         {
             self.version = Some(now.clone());
             self.unproved = true;
-            self.told = false;
         }
         now
     }
@@ -505,7 +501,6 @@ impl OpenedFile {
         }
         // Our own write gives the file new times. Note first that the change time had moved, or an edit would be forgotten.
         let before = state.follow_change_time();
-        state.told = false;
         let file = state.fd.as_ref().ok_or(Error::FsFileIsNone)?;
         let mut known = state.version.is_some() && before == state.version;
         let mut progress = None;
@@ -544,26 +539,28 @@ impl OpenedFile {
         result
     }
 
-    /// Whether the file may go as it is. False when only its change time moved: it must not be removed then before
-    /// `start_proof` and `finish_proof` showed that its bytes are the torrent's. This file knows no hashes, so that is up
-    /// to the caller. Anything else that differs is an error.
+    /// An error unless the file may go as it is. A file whose change time moved alone is refused until `start_proof` and
+    /// `finish_proof` showed that its bytes are the torrent's.
     /// Only failed storage retains a version without a descriptor. Ordinary close clears both.
-    pub fn check_selected(&self, path: &std::path::Path) -> anyhow::Result<bool> {
-        Self::check_proved(&mut self.file.write(), path)
-    }
-
-    fn check_proved(state: &mut OpenedFileLocked, path: &std::path::Path) -> anyhow::Result<bool> {
+    pub fn check_selected(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut state = self.file.write();
         #[cfg(unix)]
         state.follow_change_time();
+        Self::check_removable(&state, path)?;
+        Ok(())
+    }
+
+    /// Whether the name is still there. Both the check of a batch and the unlink itself ask this, so neither depends on the
+    /// other to refuse a file that is not proved.
+    fn check_removable(state: &OpenedFileLocked, path: &std::path::Path) -> anyhow::Result<bool> {
         let named = Self::check_selected_locked(state, path, false)?;
         #[cfg(unix)]
         if named && state.unproved {
-            state.told = true;
-            return Ok(false);
+            tracing::warn!("only the change time of a torrent file moved, and its bytes are not proved");
+            return Err(crate::storage::StaleSelectedFile.into());
         }
-        #[cfg(not(unix))]
-        let _ = named;
-        Ok(true)
+        Ok(named)
     }
 
     /// Notes what the file looks like before the caller reads its bytes. None when it needs no proof. `len` is its length in
@@ -571,7 +568,8 @@ impl OpenedFile {
     #[cfg(unix)]
     pub fn start_proof(&self, path: &std::path::Path, len: u64) -> anyhow::Result<Option<FileProof>> {
         let mut state = self.file.write();
-        if Self::check_proved(&mut state, path)? {
+        state.follow_change_time();
+        if !Self::check_selected_locked(&state, path, false)? || !state.unproved {
             return Ok(None);
         }
         let version = state.version.clone().filter(|version| version.size == len)
@@ -613,13 +611,7 @@ impl OpenedFile {
 
     pub fn remove_selected(&self, path: &std::path::Path) -> anyhow::Result<bool> {
         let mut state = self.file.write();
-        let named = Self::check_selected_locked(&state, path, false)?;
-        // Unproved since the check, so its caller doesn't know.
-        #[cfg(unix)]
-        if named && state.unproved && !state.told {
-            tracing::warn!("a torrent file changed after it was checked");
-            return Err(crate::storage::StaleSelectedFile.into());
-        }
+        let named = Self::check_removable(&state, path)?;
         if named {
             std::fs::remove_file(path)?;
         }
@@ -1009,6 +1001,10 @@ fn attributes_changed_by_the_system_do_not_stop_a_removal() -> anyhow::Result<()
             "failed" => member.detach_after_failure(),
             _ => {}
         }
+        assert!(member.check_selected(&path).is_err(), "{case}");
+        assert!(member.remove_selected(&path).is_err(), "{case}: a refused check doesn't let the next call delete");
+        let proof = member.start_proof(&path, std::fs::metadata(&path)?.len())?.context("it needs a proof")?;
+        member.finish_proof(&path, &proof)?;
         member.check_selected(&path)?;
         assert!(member.remove_selected(&path)?, "{case}");
         assert!(!path.exists(), "{case}");
@@ -1094,7 +1090,7 @@ fn a_proof_holds_only_for_a_file_that_stayed_as_it_was_while_it_was_read() -> an
         member.pwrite_all(0, b"mine")?;
         assert!(member.start_proof(&path, 4)?.is_none(), "nothing moved");
         change_attributes_only(&path)?;
-        assert!(!member.check_selected(&path)?);
+        assert!(member.check_selected(&path).is_err());
         assert!(member.start_proof(&path, 3).is_err(), "the hashes say nothing about the last byte");
         let proof = member.start_proof(&path, 4)?.context("it needs a proof")?;
         match case {
@@ -1108,7 +1104,7 @@ fn a_proof_holds_only_for_a_file_that_stayed_as_it_was_while_it_was_read() -> an
             _ => {}
         }
         assert_eq!(member.finish_proof(&path, &proof).is_ok(), case == "still", "{case}");
-        assert_eq!(member.check_selected(&path)?, case == "still", "{case}");
+        assert_eq!(member.check_selected(&path).is_ok(), case == "still", "{case}");
     }
     Ok(())
 }
@@ -1120,19 +1116,19 @@ fn a_moved_change_time_is_remembered_through_writes_and_after_closing() -> anyho
     let path = dir.path().join("member");
     let member = OpenedFile::new(path.clone(), None, Directories::new(dir.path().to_owned()));
     member.pwrite_all(0, b"mine")?;
-    assert!(member.check_selected(&path)?);
+    member.check_selected(&path)?;
     change_attributes_only(&path)?;
     member.pwrite_all(4, b"more")?;
-    assert!(member.remove_selected(&path).is_err(), "nobody was told that the bytes are unproved");
-    assert!(!member.check_selected(&path)?);
+    assert!(member.remove_selected(&path).is_err());
+    assert!(member.check_selected(&path).is_err());
     member.detach_after_failure();
-    assert!(!member.check_selected(&path)?);
+    assert!(member.check_selected(&path).is_err());
     assert!(member.check_for_retry().is_err(), "a retry would write over an edit");
     assert!(member.open_for_retry(8).is_err());
 
     let proof = member.start_proof(&path, 8)?.context("it needs a proof")?;
     member.finish_proof(&path, &proof)?;
-    assert!(member.check_selected(&path)?);
+    member.check_selected(&path)?;
     member.check_for_retry()?;
     assert!(member.remove_selected(&path)?);
     Ok(())

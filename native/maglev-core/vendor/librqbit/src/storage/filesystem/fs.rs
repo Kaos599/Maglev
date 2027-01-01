@@ -177,12 +177,10 @@ impl TorrentStorage for FilesystemStorage {
     }
 
     fn check_selected_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {
-        let member = self.opened_files.get(file_id).context("no such file")?;
-        if !member.check_selected(&self.output_folder.join(filename))? {
-            warn!(file_id, "only the change time of a torrent file moved, and its bytes are not proved");
-            return Err(crate::storage::StaleSelectedFile.into());
-        }
-        Ok(())
+        self.opened_files
+            .get(file_id)
+            .context("no such file")?
+            .check_selected(&self.output_folder.join(filename))
     }
 
     #[cfg(unix)]
