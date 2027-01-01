@@ -1173,6 +1173,8 @@ async fn serve_media(mime: &'static str, partial: bool) -> u16 {
                     "/ordered-page.ts" => {
                         // The later response must be sent before this failure can reach the downloader.
                         later_sent.notified().await;
+                        // It is asked for again a few times.
+                        later_sent.notify_one();
                         (mime, b"<html>\0B".to_vec())
                     }
                     "/later.ts" => ("video/mp2t", ts_packet(3)),
@@ -1364,7 +1366,8 @@ async fn media_case(path: &str, mime: &'static str, partial: bool, reject: bool)
             assert_eq!(std::fs::read(file).unwrap(), expected);
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(10), "{cur}");
+        // A page is asked for again for about seven seconds.
+        assert!(start.elapsed() < Duration::from_secs(25), "{cur}");
         tokio::time::sleep(Duration::from_millis(15)).await;
     }
     d.shutdown();
@@ -1396,7 +1399,7 @@ async fn a_found_stream_waits_for_you_when_a_page_comes_in_place_of_a_piece() {
             assert_eq!(std::fs::read(part_path(&dir, cur["name"].as_str().unwrap())).unwrap(), b"<html>\0A");
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(10), "{cur}");
+        assert!(start.elapsed() < Duration::from_secs(25), "{cur}");
         tokio::time::sleep(Duration::from_millis(15)).await;
     }
     d.shutdown();

@@ -84,7 +84,7 @@ Android kills background apps. Maglev keeps transfers alive with a foreground se
 
 **Staged delivery after restart.** A finished transfer can still owe a copy. Headless startup counts that work before deciding to stop. Adding files to an already copied torrent keeps its destination and recorded names. Before changing the native selection, Kotlin records that the new selection still needs delivery. A worker with the old selection cannot clear that record. For staged links and torrents, queueing Saved keeps the pending record and the service alive. The poster retires the record after posting or deliberate suppression. A confirmed missing folder grant waits for a fresh pick without a retry timer. Sidecars wait for the recorded document or recovered phone path.
 
-**When the service runs.** `EngineHost` decides from each poll. The service runs while anything is downloading, seeding, resolving, checking, streaming, copying into a picked folder or held by a rule (so it can resume by itself). It stops when none is left. JS never starts or stops it.
+**When the service runs.** `EngineHost` decides from each poll. The service runs while anything is downloading, seeding, resolving, checking, streaming, copying into a picked folder or held by a rule (so it can resume by itself). A download whose site refused its link while it ran holds the service for one try at a fresh link, 4 minutes at most ([Fresh links with no screen open](engine-boundary.md#fresh-links-with-no-screen-open)). It stops when none is left. JS never starts or stops it.
 
 **Service type.** `specialUse` on API 34 and up, which has no 6-hour cap. `dataSync` below 34. The constant `USE_SPECIAL_USE_FGS` in `MaglevTorrentService.kt` switches a store build back to `dataSync`, where Android 15's time limit applies and `onTimeout` pauses everything with the `fgs_timeout` tag.
 
@@ -126,7 +126,7 @@ Only numbers the code enforces. `scripts/test-power-budget.js` checks the servic
 | Poll while idle (nothing, or in the background idle seeding or a waiting queue) | 5 s | `IDLE_POLL_MS` |
 | Whole lists of downloads waiting for the JavaScript thread | 1 | `TelemetryGate.kt` |
 | Telemetry to JS with the app in the background | at most every 5 s, and one right away when you come back | `BACKGROUND_EMIT_MS` |
-| Wake lock and Wi-Fi lock | Held only while something downloads, resolves, checks or streams, or upload ran above 32 KiB/s in the last 60 s. Idle seeding holds none. | `MaglevTorrentService.wantsLocks` |
+| Wake lock and Wi-Fi lock | Held only while something downloads, resolves, checks or streams, a refused link is being read again, or upload ran above 32 KiB/s in the last 60 s. Idle seeding holds none. | `MaglevTorrentService.wantsLocks` |
 | Wi-Fi lock | Only below API 34 | `MaglevTorrentService.kt` |
 | Lock timeout | 15 min, refreshed every 10 min | `LOCK_TIMEOUT_MS`, `LOCK_REFRESH_MS` |
 | Notification updates | at most every 2 s | `NOTIFY_MIN_INTERVAL_MS` |

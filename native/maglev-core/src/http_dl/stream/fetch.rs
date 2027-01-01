@@ -60,6 +60,8 @@ pub enum FetchFail {
     Body(reqwest::Error),
     /// The body ended before the promised length.
     Short,
+    /// The server said yes and sent a segment without a single byte.
+    Empty,
     /// The body is bigger than the limit.
     TooBig,
     /// A range was asked for and the server sent the whole file.
@@ -165,7 +167,8 @@ fn range_206_matches(resp: &reqwest::Response, offset: u64, length: u64) -> bool
 }
 
 /// True when the reply is labelled a web page. A label alone is weak: PHP puts it on keys and segments too, so
-/// [`fetch_vec_in`] also looks at the bytes. Binary data can start with markup, so the bytes alone are not enough either.
+/// [`fetch_vec_in`] also looks at the bytes. For a key both must say so. A segment without the label is a page when it
+/// is plain text as well (`is_message`), since binary data can start with markup.
 pub(crate) fn is_page_response(resp: &reqwest::Response) -> bool {
     resp.headers().get_all(CONTENT_TYPE).iter().any(|value| {
         let mime = value.as_bytes().split(|b| *b == b';').next().unwrap_or_default().trim_ascii();
@@ -247,10 +250,11 @@ async fn fetch_vec_in(
             if let Some(progress) = &progress {
                 progress.store(now, std::sync::atomic::Ordering::Relaxed);
             }
+            b.pay(chunk.len()).await;
         }
         out.extend_from_slice(&chunk);
     }
-    if labelled_page && is_document(&String::from_utf8_lossy(&out[..out.len().min(PAGE_START_BYTES)])) {
+    if (labelled_page && starts_as_page(&out)) || (budget.is_some() && is_message(&out, true)) {
         return Err(FetchFail::Page);
     }
     if let Some(p) = promised {
@@ -258,7 +262,110 @@ async fn fetch_vec_in(
             return Err(FetchFail::Short);
         }
     }
+    if budget.is_some() && out.is_empty() {
+        return Err(FetchFail::Empty);
+    }
     Ok(out)
+}
+
+/// The most that is thrown away for one download to get to the next segment of a file the server only sends whole.
+const MAX_THROWN_BYTES: u64 = 128 * 1024 * 1024;
+/// The files of one stream that are read at the same time: picture and sound.
+const MAX_ANSWERS: usize = 2;
+
+/// Files the server sends whole, whatever range it is asked for. The segments of a file are read one after the other from
+/// one answer, so it comes over the network once and not once for every segment. Picture and sound take turns, so each
+/// of their files keeps its own answer.
+#[derive(Default)]
+pub struct WholeFile {
+    answers: tokio::sync::Mutex<Vec<Answer>>,
+    thrown: std::sync::atomic::AtomicU64,
+}
+
+struct Answer {
+    url: String,
+    resp: reqwest::Response,
+    /// Where `rest`, what has come and was not used yet, begins in the file.
+    at: u64,
+    rest: Vec<u8>,
+}
+
+impl WholeFile {
+    /// Ends the answers, for connections that can't be used any more. What was thrown away still counts.
+    pub fn hang_up(&self) {
+        if let Ok(mut answers) = self.answers.try_lock() {
+            answers.clear();
+        }
+    }
+
+    /// Like `fetch_segment`, for `len` bytes from `from`. Only the segment next to write may ask, or the answer would be
+    /// past the one before it. A request that ends early takes the answer with it, and the next one starts a new one.
+    pub async fn fetch(
+        &self, ctx: &ReqCtx, url: &str, (from, len): (u64, u64), cap: u64, budget: &super::ByteBudget, seq: usize,
+    ) -> Result<Vec<u8>, FetchFail> {
+        if len > cap {
+            return Err(FetchFail::TooBig);
+        }
+        let progress = budget.progress(seq);
+        budget.take(seq, len).await;
+        let mut answers = self.answers.lock().await;
+        let open_one = answers.iter().position(|a| a.url == url).map(|i| answers.remove(i)).filter(|a| a.at <= from);
+        // Known before a byte of it is paid for.
+        let way = from - open_one.as_ref().map_or(0, |a| a.at);
+        if self.thrown.load(std::sync::atomic::Ordering::Relaxed).saturating_add(way) > MAX_THROWN_BYTES {
+            return Err(FetchFail::TooBig);
+        }
+        let mut answer = match open_one {
+            Some(answer) => answer,
+            None => {
+                let resp = open(ctx, url, None).await?;
+                let labelled_page = is_page_response(&resp);
+                let mut ended = false;
+                let mut answer = Answer { url: url.to_string(), resp, at: 0, rest: Vec::new() };
+                // A page is told by its start, which is not in the piece that is asked for.
+                while answer.rest.len() < PAGE_START_BYTES {
+                    let Some(chunk) = answer.resp.chunk().await.map_err(FetchFail::Body)? else {
+                        ended = true;
+                        break;
+                    };
+                    answer.rest.extend_from_slice(&chunk);
+                }
+                if (labelled_page && starts_as_page(&answer.rest)) || is_message(&answer.rest, ended) {
+                    return Err(FetchFail::Page);
+                }
+                budget.pay(answer.rest.len()).await;
+                answer
+            }
+        };
+        let mut out: Vec<u8> = Vec::new();
+        let _ = out.try_reserve_exact(len as usize);
+        let mut skipped = 0;
+        loop {
+            let skip = from.saturating_sub(answer.at).min(answer.rest.len() as u64) as usize;
+            self.thrown.fetch_add(skip as u64, std::sync::atomic::Ordering::Relaxed);
+            skipped += skip as u64;
+            let end = skip + (len as usize - out.len()).min(answer.rest.len() - skip);
+            out.extend_from_slice(&answer.rest[skip..end]);
+            answer.rest.drain(..end);
+            answer.at += end as u64;
+            // The way to the segment counts as its progress, or a long one would look like a dead connection.
+            if let Some(progress) = &progress {
+                progress.store(skipped + out.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
+            if out.len() as u64 == len {
+                break;
+            }
+            let Some(chunk) = answer.resp.chunk().await.map_err(FetchFail::Body)? else { return Err(FetchFail::Short) };
+            // Also for what is thrown away.
+            budget.pay(chunk.len()).await;
+            answer.rest.extend_from_slice(&chunk);
+        }
+        if answers.len() >= MAX_ANSWERS {
+            answers.remove(0);
+        }
+        answers.push(answer);
+        Ok(out)
+    }
 }
 
 /// `len` bytes from `from` of a file that must be exactly `total` long. `RangeIgnored` when the server can't send a range
@@ -320,6 +427,28 @@ fn is_document(text: &str) -> bool {
     false
 }
 
+/// Whether the first bytes of a body open a web page.
+fn starts_as_page(body: &[u8]) -> bool {
+    is_document(&String::from_utf8_lossy(&body[..body.len().min(PAGE_START_BYTES)]))
+}
+
+/// True when a server sent a page or an error message in place of a segment, whatever the label says. Only plain text
+/// counts: media and encrypted bytes can start with any character, but don't go on without control bytes. `ended`:
+/// `body` is all there is, so JSON can be told for sure.
+fn is_message(body: &[u8], ended: bool) -> bool {
+    let start = &body[..body.len().min(PAGE_START_BYTES)];
+    if start.iter().any(|b| *b < 0x20 && !matches!(*b, b'\t' | b'\n' | b'\r' | 0x0c)) {
+        return false;
+    }
+    starts_as_page(start) || if ended { is_json(body) } else { matches!(start.trim_ascii_start().first(), Some(b'{' | b'[')) }
+}
+
+/// True when all of it is one JSON object or list: an error message in place of a segment.
+fn is_json(bytes: &[u8]) -> bool {
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).trim_ascii_start();
+    matches!(text.first(), Some(b'{' | b'[')) && serde_json::from_slice::<serde::de::IgnoredAny>(text).is_ok()
+}
+
 /// Decode playlist responses separately from binary segments and keys.
 fn playlist_text(bytes: Vec<u8>) -> Result<String, FetchFail> {
     let text = String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
@@ -375,6 +504,33 @@ mod tests {
         ] {
             assert_eq!(playlist_text(other.as_bytes().to_vec()).unwrap(), other);
         }
+    }
+
+    #[test]
+    fn only_a_whole_json_answer_counts_as_one() {
+        for error in [&b"{\"error\":\"expired\"}\n"[..], b"\xef\xbb\xbf [1]", b"{}"] {
+            assert!(is_json(error));
+        }
+        for other in [&b""[..], b"{\x00\x01", b"{} G", b"12", b"GET", b"\x47{}"] {
+            assert!(!is_json(other));
+        }
+    }
+
+    #[test]
+    fn media_and_captions_are_never_taken_for_a_page() {
+        for message in [&b"<!doctype html><title>Busy</title>"[..], b"\r\n<html>\n<body>", b"{\"error\": \"busy\"}"] {
+            assert!(is_message(message, true) && is_message(message, false), "{message:?}");
+        }
+        let ts = [&b"\x47\x40\x00\x10\x00"[..], b"<html>"].concat();
+        for media in [
+            &ts[..], b"\0\0\0\x18ftypiso6", b"\0\0\0\x18stypmsdh", b"\0\0\0\x10moof", b"ID3\x04\0\0", b"\xff\xf1\x50\x80",
+            b"WEBVTT\n\n00:01.000 --> 00:02.000\n<b>{Hi}</b>", b"<?xml version=\"1.0\"?>\n<tt><body><p>Hi</p></body></tt>", b"<tt/>",
+            // Encrypted or unknown bytes that happen to begin like a message.
+            b"<html>\0A", b"{\x01\x9c\x02", b"[\0\0", b"",
+        ] {
+            assert!(!is_message(media, true) && !is_message(media, false), "{media:?}");
+        }
+        assert!(!is_message(b"[1, 2", true));
     }
 
     type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;

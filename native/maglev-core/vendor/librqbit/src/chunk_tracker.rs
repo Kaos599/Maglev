@@ -46,7 +46,18 @@ pub struct ChunkTracker {
     // MAGLEV PATCH: per piece not yet checked, the bytes of its written chunks that came from peers on mobile data.
     // Cleared whenever the piece's chunks are reset, taken when it passes its hash check.
     maglev_mobile_pending: std::collections::HashMap<ValidPieceIndex, u64>,
+
+    // MAGLEV PATCH (hunk 38): pieces that failed their check and are not had yet. They always start again from nothing,
+    // so the next try comes from as few peers as possible and a peer that sends bad blocks is found.
+    maglev_failed_check: HashSet<ValidPieceIndex>,
+
+    // MAGLEV PATCH (hunk 37): how often each piece could not be read back for its check. Forgotten once it is had.
+    maglev_unreadable: std::collections::HashMap<ValidPieceIndex, u8>,
 }
+
+/// MAGLEV PATCH (hunk 37): a piece that can't be read back this many times ends in the storage error, like a failed write.
+/// Fetching it again and again would use up data on a disk that doesn't give it back.
+const MAGLEV_MAX_UNREADABLE: u8 = 3;
 
 #[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
 pub struct HaveNeededSelected {
@@ -183,6 +194,8 @@ impl ChunkTracker {
             hns: HaveNeededSelected::default(),
             per_file_bytes: vec![0; file_infos.len()],
             maglev_mobile_pending: Default::default(),
+            maglev_failed_check: Default::default(),
+            maglev_unreadable: Default::default(),
         };
         ct.recalculate_per_file_bytes(file_infos);
         ct.hns = ct.calc_hns();
@@ -280,12 +293,63 @@ impl ChunkTracker {
         }
     }
 
+    /// MAGLEV PATCH (hunk 38): how many chunks of the piece are still to be written.
+    pub fn maglev_missing_chunks(&self, index: ValidPieceIndex) -> usize {
+        self.chunk_status
+            .get(self.lengths.chunk_range(index))
+            .map(|s| s.count_zeros())
+            .unwrap_or(0)
+    }
+
+    /// MAGLEV PATCH (hunk 38): a whole piece that could not be checked, or failed its check. All of it is fetched again.
+    pub fn maglev_check_failed(&mut self, index: ValidPieceIndex) {
+        self.maglev_failed_check.insert(index);
+        self.mark_piece_broken_if_not_have(index);
+    }
+
+    /// MAGLEV PATCH (hunk 37): a whole piece that could not be read back. It is fetched again, unless this returns true:
+    /// then it happened too often, and the caller stops the torrent with the error.
+    pub fn maglev_check_unreadable(&mut self, index: ValidPieceIndex) -> bool {
+        self.maglev_check_failed(index);
+        let times = self.maglev_unreadable.entry(index).or_default();
+        *times = times.saturating_add(1);
+        *times >= MAGLEV_MAX_UNREADABLE
+    }
+
+    /// MAGLEV PATCH (hunk 38): another peer takes over a piece that is being fetched. When the piece failed a check before,
+    /// the new peer fetches all of it: a bad block left by the first would make the second look guilty every time.
+    pub fn maglev_change_owner(&mut self, index: ValidPieceIndex) {
+        if !self.maglev_failed_check.contains(&index) {
+            return;
+        }
+        self.maglev_mobile_pending.remove(&index);
+        if let Some(s) = self.chunk_status.get_mut(self.lengths.chunk_range(index)) {
+            s.fill(false);
+        }
+    }
+
+    /// MAGLEV PATCH (hunk 38): gives a piece back to the queue. The chunks already written stay, so the next peer fetches
+    /// only the rest; the hash check still covers the whole piece. A piece with every chunk written was waiting for its
+    /// check: nobody would be left to ask for, so it starts again, and so does one that failed a check before.
+    pub fn maglev_requeue(&mut self, index: ValidPieceIndex) {
+        if self.is_piece_have(index) {
+            return;
+        }
+        let missing = self.maglev_missing_chunks(index);
+        let total = self.lengths.chunks_per_piece(index) as usize;
+        if missing == 0 || missing == total || self.maglev_failed_check.contains(&index) {
+            self.mark_piece_broken_if_not_have(index);
+        }
+        // A piece nobody wants any more (its file was turned off meanwhile) is not fetched again.
+        let id = index.get() as usize;
+        self.queue_pieces.set(id, self.selected[id]);
+    }
+
     pub fn mark_piece_downloaded(&mut self, idx: ValidPieceIndex) {
         let id = idx.get() as usize;
-        // While its hash was being checked the piece was neither in-flight nor have, and
-        // anything that queues "selected and not have" - update_only_files() re-selecting
-        // its file - queued it. A piece we have is not one a peer should be handed, so
-        // whatever queued it in that window is undone here.
+        self.maglev_failed_check.remove(&idx);
+        self.maglev_unreadable.remove(&idx);
+        // A piece we have is not one a peer should be handed, whatever queued it meanwhile.
         self.queue_pieces.set(id, false);
         if !self.have.as_slice()[id] {
             self.have.as_slice_mut().set(id, true);
