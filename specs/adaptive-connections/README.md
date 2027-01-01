@@ -114,12 +114,13 @@ another address.
 | Finish | A range completes and its slot takes queued work, if any. |
 | Pause | `SplitWorkers` publishes `handoff` when the last worker is gone. |
 | Resume, WaitOver | `start_with_body` sleeps only while `SplitDeadline::pending`. `run_parts` takes the rest over: `Room::carry` caps the count and the refused ranges start in `deferred`. |
+| Single, SingleOver | The saved ranges cannot be used again, so `transfer` goes on over one connection or plans afresh. Its next request covers the refused range too, so `wait_for_refused_ranges` first waits for the longest delay. |
 | AskRefused | A deferred range returns to the queue at its deadline. |
 
 `FlowsAtOnce` lets only a download that was refused itself stand still. `Deadline`
 forbids an early request for the refused range, and any early request after the whole
 download was refused. `UnderCap` keeps the count down until the delay is over. The
 controls hold the whole download for any refusal, treat a carried refusal as a fresh one
-at the second pause, forget the wait, forget the refused range, forget the count or count
+at the second pause, forget the wait, forget the refused range, forget it when one connection takes over, forget the count or count
 a request refused in the same burst as open. The model uses one deadline for all refusals
 and ends at the next request for the refused range.

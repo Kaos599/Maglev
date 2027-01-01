@@ -955,6 +955,13 @@ impl SplitDeadline {
         refusals
     }
 
+    /// One connection for the rest of the file asks for every refused range too, so it waits for all of them.
+    fn for_one_connection(&self) -> Self {
+        let mut all = self.0.borrow().clone();
+        all.until = all.refusals.iter().map(|r| r.until).max();
+        SplitDeadline(tokio::sync::watch::channel(all).1)
+    }
+
     pub(super) async fn wait(mut self) {
         let _ = self.0.changed().await;
         let deadline = self.0.borrow().until;
@@ -1351,6 +1358,28 @@ impl Downloads {
         match (want, total) {
             (Some(n), Some(t)) => Parts::Split { segs: plan_split(t, n), fresh: true },
             _ => Parts::Single,
+        }
+    }
+
+    /// The saved ranges can't be used again, so the next request covers the refused ones too and waits for the last of their
+    /// times. That wait stays in `Live` like the one of a refused download: a pause keeps it and a new network ends it.
+    pub(super) async fn wait_for_refused_ranges(&self, id: &str) {
+        let wait = self.update(id, |rec, live| {
+            if rec.state != State::Downloading || live.task.as_ref().map(|t| t.id()) != tokio::task::try_id() {
+                return None;
+            }
+            let (source, deadline) = live.split_deadline.clone()?;
+            if source != target_key(&rec.url) || deadline.spent() {
+                return None;
+            }
+            let all = deadline.for_one_connection();
+            live.split_deadline = Some((source, all.clone()));
+            live.bps = 0;
+            live.stalled = true;
+            Some(all)
+        });
+        if let Some(Some(deadline)) = wait {
+            deadline.wait().await;
         }
     }
 
@@ -6704,6 +6733,46 @@ mod tests {
         d.network_changed();
         wait_for(&d, "finished").await;
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The saved ranges cannot be used after a pause, so one connection asks for the refused range as well. It waits for the
+    /// time the server named, also when it is paused meanwhile.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn one_connection_for_the_rest_waits_for_a_refused_range() {
+        let dir = tmpdir("resume-single");
+        let data = Arc::new(sample(24 * 1024 * 1024 + 5));
+        let (port, stats) = serve(data.clone(), Mode::LastBusy(8)).await;
+        let d = manager(&dir);
+        let id = d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":3}"#).unwrap().id;
+        let run = split_run(&d).await;
+        let deadline = tokio::time::timeout(Duration::from_secs(7), async {
+            loop {
+                let left = run.handoff();
+                if let (None, Some(r)) = (left.until, left.refusals.first()) {
+                    break r.until;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.expect("no bytes after the refusal");
+        d.pause(&id).unwrap();
+        assert!(!resume_has_to_wait(&d, &id).await, "one refused connection froze the download");
+        d.update(&id, |rec, _| rec.split_off = true);
+        let before = stats.ranges.lock().len();
+        for _ in 0..2 {
+            d.resume(&id).unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(Instant::now() < deadline, "too slow to show the wait");
+            assert_eq!(stats.ranges.lock().len(), before, "asked before the time the server named");
+            d.pause(&id).unwrap();
+        }
+        d.resume(&id).unwrap();
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        let end = data.len() as u64 - 1;
+        let next = stats.windows.lock().iter().filter(|w| w.1 == end).map(|w| w.2).min().unwrap();
+        assert!(next >= deadline, "the refused range was asked for {:?} early", deadline.saturating_duration_since(next));
         assert_eq!(stats.refused.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }

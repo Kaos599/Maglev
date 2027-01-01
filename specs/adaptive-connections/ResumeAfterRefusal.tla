@@ -27,7 +27,7 @@ RefuseRest == /\ run = "on" /\ held # "none" /\ open > 0 /\ time < End
 Finish == /\ run = "on" /\ open > 0 /\ ~alone
           /\ left' = left - 1 /\ open' = Min(open, left - 1)
           /\ UNCHANGED <<run, held, alone, served, time, early>>
-Pause == /\ run \in {"on", "waiting"} /\ run' = "paused" /\ open' = 0
+Pause == /\ run \in {"on", "waiting", "single"} /\ run' = "paused" /\ open' = 0
          /\ UNCHANGED <<held, alone, left, served, time, early>>
 
 Waits == /\ time < End
@@ -44,6 +44,14 @@ Resume == /\ run = "paused"
           /\ IF Waits THEN run' = "waiting" /\ UNCHANGED <<held, alone, left, open, served, time, early>>
                       ELSE Begin
 WaitOver == run = "waiting" /\ time >= End /\ Begin
+\* The saved ranges cannot be used again. One connection asks for all that is left, the refused range too.
+Single == /\ run = "paused" /\ held # "none"
+          /\ IF time < End /\ Design # "single"
+             THEN run' = "single" /\ UNCHANGED early
+             ELSE run' = "done" /\ early' = (early \/ time < End)
+          /\ UNCHANGED <<held, alone, left, open, served, time>>
+SingleOver == /\ run = "single" /\ time >= End /\ run' = "done"
+              /\ UNCHANGED <<held, alone, left, open, served, time, early>>
 \* The refused range itself is asked for again. The model ends there.
 AskRefused == /\ run = "on" /\ held # "none" /\ (time >= End \/ Design = "loose")
               /\ run' = "done" /\ early' = (early \/ time < End)
@@ -51,7 +59,7 @@ AskRefused == /\ run = "on" /\ held # "none" /\ (time >= End \/ Design = "loose"
 Tick == /\ held # "none" /\ time < End /\ time' = time + 1
         /\ UNCHANGED <<run, held, alone, left, open, served, early>>
 Done == run = "done" /\ UNCHANGED vars
-Next == Refuse \/ Bytes \/ RefuseRest \/ Finish \/ Pause \/ Resume \/ WaitOver \/ AskRefused \/ Tick \/ Done
+Next == Refuse \/ Bytes \/ RefuseRest \/ Finish \/ Pause \/ Resume \/ WaitOver \/ Single \/ SingleOver \/ AskRefused \/ Tick \/ Done
 Spec == Init /\ [][Next]_vars
 
 \* Only a download that was refused itself stands still after a resume.

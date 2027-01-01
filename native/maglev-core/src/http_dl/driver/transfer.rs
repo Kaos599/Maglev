@@ -420,6 +420,10 @@ impl Downloads {
             // back here with the sidecar already cut down to the contiguous prefix, so the single connection resumes
             // from it.
             let Parts::Split { segs, fresh } = tokio::task::block_in_place(|| self.choose_parts(&id)) else { break };
+            if fresh {
+                // A new plan has other ranges, and one of them can cover a range the server refused before a pause.
+                self.wait_for_refused_ranges(&id).await;
+            }
             let host = self.update(&id, |r, _| host_of(&r.url)).unwrap_or_default();
             let held_before = self.update(&id, |r, _| r.held).unwrap_or(0);
             let may_refresh = share && !read_again && part_reads < MAX_PART_READS;
@@ -456,6 +460,7 @@ impl Downloads {
                 }
             }
         }
+        self.wait_for_refused_ranges(&id).await;
         let (file, mut held) = match tokio::task::block_in_place(|| self.prepare_part(&id)) {
             Ok(x) => x,
             Err(ev) => {
