@@ -1175,7 +1175,7 @@ fn may_name_the_file(key: &str) -> bool {
 
 /// The address without what a fresh signature changes: the values of its tokens, signatures and expiry times. Times and
 /// rules that could also name a file count only beside a signature. Scheme, host, port, path and every other key stay as they
-/// are, so an address that differs in an `id` stays another address.
+/// are, so an address that differs in an `id` stays another address. So does one where such a value is blank: it lost its secret.
 pub(super) fn unsigned(uri: &str) -> String {
     let Some((address, query)) = uri.split_once('?') else {
         return uri.to_string();
@@ -1183,13 +1183,13 @@ pub(super) fn unsigned(uri: &str) -> String {
     let pair = |p: &str| p.split_once('=').map(|(k, v)| (k.to_ascii_lowercase(), !v.is_empty())).unwrap_or_default();
     let signed = query.split('&').map(pair)
         .any(|(k, filled)| filled && (k.ends_with("signature") || matches!(k.as_str(), "sig" | "hm")));
-    let query: Vec<&str> = query
+    let query: Vec<String> = query
         .split('&')
         .map(|p| {
             let (k, filled) = pair(p);
             let renewed = filled && (is_fresh_key(&k) || (signed && may_name_the_file(&k)));
             // The name stays, with its `=`.
-            if renewed { &p[..=k.len()] } else { p }
+            if renewed { format!("{}*", &p[..=k.len()]) } else { p.to_string() }
         })
         .collect();
     format!("{address}?{}", query.join("&"))

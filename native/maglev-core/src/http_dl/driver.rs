@@ -1331,8 +1331,11 @@ impl NewLinkBind<'_> {
     fn apply(&self, rec: &mut DlRecord, live: &mut Live) {
         let h = self.opts.headers.clone().unwrap_or_default();
         let host_cookies = h.host_cookies();
-        // Also when its ETag or bytes vouched for the new link: that look and the transfer's answer can come from two targets.
-        rec.validator_target = Some(kept_target(rec, self.final_url, self.target));
+        // The same link, asked again or given back, can lead to another target, and nothing compared the bytes on disk with
+        // that one yet. Another link was just checked against the saved file, so the target that answered for it is taken,
+        // and the download goes on with no further request. An answer from any other target is still compared first.
+        let same_link = self.opts.kept_link || rec.url == self.clean.as_str();
+        rec.validator_target = Some(if same_link { kept_target(rec, self.final_url, self.target) } else { self.target });
         rec.url = self.clean.to_string();
         rec.final_url = Some(self.final_url.to_string());
         rec.status = None;
