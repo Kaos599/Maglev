@@ -900,6 +900,15 @@ class FoundClassifierTest {
         assertEquals(listOf(list.id), gone.drain().map { it.id })
         assertTrue(gone.reconcile(frame, emptySet()))
         assertEquals("without its list it is all there is", listOf(track.id), gone.drain().map { it.id })
+
+        val crowded = tracker(list, track)
+        crowded.names(list.url, listOf(track.url))
+        assertEquals(listOf(list.id), crowded.drain().map { it.id })
+        assertEquals("a list that makes room for others takes no file along", setOf(list.id), crowded.drop(setOf(list.id)))
+        assertEquals(listOf(track.id), crowded.drain().map { it.id })
+        assertTrue(crowded.restore(list.id))
+        assertEquals("the list comes back and stands for it again", listOf(list.id), crowded.drain().map { it.id })
+        assertTrue(track.id in crowded.drainRemoved())
     }
 
     @Test fun namesReadFromAPlaylistAreChecked() {

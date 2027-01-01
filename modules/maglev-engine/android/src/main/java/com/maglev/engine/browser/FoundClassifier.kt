@@ -647,12 +647,13 @@ class FoundTracker(
 
     /**
      * Takes rows out to make room for newer ones. What a main playlist names goes with it, or its qualities would turn up
-     * as rows of their own. A row the page names itself stays. Answers the ids that went.
+     * as rows of their own. A row the page names itself stays, and so do the track files of a DASH list: without the list
+     * they are all there is. Answers the ids that went.
      */
     @Synchronized
     fun drop(ids: Set<String>): Set<String> {
         val rows = ids.filterTo(hashSetOf()) { it !in declared }
-        val gone = (rows + mainOf.filterValues { it in rows }.keys).filterTo(hashSetOf()) { it in items && it !in declared }
+        val gone = (rows + mainOf.filterValues { it in rows }.keys).filterTo(hashSetOf()) { it in items && it !in declared && (it in rows || !isTrack(it)) }
         for (id in rows) items[id]?.let { aside[id] = it }
         while (aside.size > MAX_ASIDE) aside.remove(aside.keys.first())
         gone.forEach(::withdraw)
@@ -750,14 +751,16 @@ class FoundTracker(
         return changed
     }
 
+    /** Whether row [id] is a file that a DASH list with a row of its own names as one of its tracks. */
+    private fun isTrack(id: String): Boolean = items[id]?.stream == null && mainOf[id]?.let { items[it]?.stream } == "dash"
+
     /**
      * Takes the pieces of the page's streams out of the next batch, and out of the list if they were sent before. So do
      * the files a DASH list names as its tracks, while the list has a row: one has no sound, the other no picture. One
      * the page itself names or a player loaded stays.
      */
     private fun sortOutPieces() {
-        val now = StreamPieces.of(items.values, own, counted) +
-            items.values.filter { it.stream == null && it.id !in own && mainOf[it.id]?.let { main -> items[main]?.stream } == "dash" }.map { it.id }
+        val now = StreamPieces.of(items.values, own, counted) + items.keys.filter { it !in own && isTrack(it) }
         val back = pieces.filter { it !in now }
         pieces.clear()
         pieces.addAll(now)
