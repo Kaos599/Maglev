@@ -15,10 +15,12 @@ import { useKeyboardPad } from '../ui/useKeyboardPad';
 export function SettingsPage({
   title,
   children,
+  onBack,
   scrollToRef,
 }: {
   title: string;
   children: React.ReactNode;
+  onBack?: () => void;
   /** Filled with the page's scroll function, so a control on the page can bring another part into view. */
   scrollToRef?: React.MutableRefObject<((y: number, animated: boolean) => void) | null>;
 }) {
@@ -53,7 +55,7 @@ export function SettingsPage({
   // Sign-in and search fields sit low on some pages, and the keyboard would cover them and the button under them.
   const { ref: kbRef, style: kbPadStyle } = useKeyboardPad();
   return (
-    <Screen title={title} onBack={() => router.back()} edges={['top', 'left', 'right', 'bottom']}>
+    <Screen title={title} onBack={onBack ?? (() => router.back())} edges={['top', 'left', 'right', 'bottom']}>
       <View ref={kbRef} style={pageFill}>
         <Animated.View style={[pageFill, kbPadStyle]}>
           <ScrollView ref={scrollRef} style={pageFill} keyboardShouldPersistTaps="handled">

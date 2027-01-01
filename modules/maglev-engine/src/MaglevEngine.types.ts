@@ -2465,3 +2465,10 @@ export interface CookiesFileInfo {
   unreadable: boolean;
 }
 // endregion sign-in for video sites
+
+/** Optional Android media discovery calls. Page zero starts a search. Cancellation is scoped to a single request. */
+export type MediaProvider = 'youtube' | 'soundcloud' | 'bilibili';
+export interface MediaSearchApi {
+  mediaLabSearch(provider: MediaProvider, query: string, requestId: string, page: number): Promise<string>;
+  mediaLabCancel(requestId: string): Promise<void> | void;
+}

@@ -36,6 +36,7 @@ stateDiagram-v2
 |---|---|
 | TypeOK | The selector has one mode and at most one destination. |
 | OnlyCurrentRows | Both views belong to the active mode. Neither shows rows during reset or failure. |
+| LinkOnlyInPrivate | A long-pressed link can open only in the confirmed private session. Cancellation or failure discards the request. |
 | WaitForReset | A requested destination stays inactive until reset succeeds. |
 
 ## Designs tried
@@ -54,6 +55,8 @@ stateDiagram-v2
 | ChangeView, Ask, Cancel | The view selector in `components/browser/TabSwitcher.tsx` and the setting in `app/settings/browser-privacy.tsx`. |
 | Confirm, ResetResult, Retry | Browser session cleanup coordinated by `components/browser/PrivateModeDialog.tsx` and `utils/browser/modeChange.ts` with `prepareTabSwitch` in `components/browser/useTabs.ts`. |
 | OpenDestination | The private browsing preference in `utils/prefs/browser.ts` and the new session in `utils/browser/tabStore.ts`. |
+
+Long-pressing a web link or image in a regular tab offers **Open in private tab** on the link menu. The action checks for WebView profile support and completed cleanup before requesting the same confirmation as the tab switcher. The browser keeps the address in memory only. After a successful switch it opens the destination without the old tab’s opener, group or referrer. A later retry cannot revive a canceled or failed request. In an active private session the foreground action opens another private tab directly, including on older WebViews where the user has already accepted shared cookies. Sign-in tabs omit the action.
 
 A blocked screen can return to Transfers without changing state. On a WebView without profiles, the last private view starts a full shared cookie and cache cleanup. Its marker stays on disk until successful cleanup. This can sign the user out of regular sites. Isolated profiles keep their own cookies. JavaScript discards the host list left by older builds without touching regular cookies.
 

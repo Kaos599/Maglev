@@ -10,9 +10,11 @@ import {
 import { testProvider } from '../../utils/search/aggregate';
 import { createWebProbe, readsWebFiles, validWebAddress, type WebSource } from '../../utils/search/web';
 import { readWebFile } from '../../utils/search/webFile';
+import { FocusAnchor, rowKey } from '../settings/settingsFocus';
 import { NamedChoices } from './NamedChoices';
 import { Caption, Card } from '../settings/SettingsParts';
-import { Button, ButtonPair, ListRow, SegmentedControl, Sheet, TextField, Toggle } from '../ui';
+import { PixelIcon } from '../PixelIcon';
+import { Button, ButtonPair, PressableScale, ListRow, SegmentedControl, Sheet, TextField, Toggle } from '../ui';
 
 /** Keep the consent explanation and the exact test request beside each switch. */
 function Source({ source }: { source: WebSource }) {
@@ -61,7 +63,7 @@ function Source({ source }: { source: WebSource }) {
           ? 'Maglev reads this directory and matches names on your phone. Test looks for “ubuntu” locally.'
           : source.kind === 'search'
             ? 'Turning this on sends your searches to this site. Test sends “ubuntu” once.'
-            : 'This site only receives your query when you choose it under Search a website.'}</Caption>
+            : 'This site only receives your query when you choose it under Website shortcuts.'}</Caption>
         {message ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text> : null}
         {deleting ? (
           <ButtonPair>
@@ -79,12 +81,46 @@ function Source({ source }: { source: WebSource }) {
   );
 }
 
+const webLabels = { directory: 'Directory', search: 'File search', website: 'Website shortcut' };
+
+/** Keep the destination and consent text together when enabling a saved site. */
+export function SavedWebRows({ rows }: { rows: readonly WebSource[] }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const site = rows.find(source => source.id === selected);
+  useEffect(() => {
+    if (!site) setSelected(null);
+  }, [site]);
+  if (!rows.length) return null;
+  return (
+    <>
+      <Card>
+        {rows.map(source => (
+          <PressableScale key={source.id} accessibilityRole="button" style={styles.savedRow}
+            accessibilityLabel={`${source.name}, ${webLabels[source.kind]}, ${new URL(source.url).hostname}`}
+            onPress={() => setSelected(source.id)}>
+            <PixelIcon name={source.kind === 'directory' ? 'folder' : 'link'} color={colors.textMuted} />
+            <View style={styles.details}>
+              <Text style={styles.previewName} numberOfLines={1}>{source.name}</Text>
+              <Text style={styles.address} numberOfLines={2}>{webLabels[source.kind]} · {new URL(source.url).hostname}</Text>
+            </View>
+            <PixelIcon name="chevron-right" color={colors.textMuted} />
+          </PressableScale>
+        ))}
+      </Card>
+      <Sheet title={site?.name ?? 'Web source'} visible={!!site} onClose={() => setSelected(null)}>
+        {site ? <Source key={site.id} source={site} /> : null}
+      </Sheet>
+    </>
+  );
+}
+
 /** A saved source stays off until its own switch is turned on. */
 export function WebSources({ title }: { title: string }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const rows = useWebSources();
-  const trigger = useRef<View>(null);
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [kind, setKind] = useState<WebSource['kind']>('directory');
@@ -140,10 +176,11 @@ export function WebSources({ title }: { title: string }) {
     }
   };
   const valid = validWebAddress(kind, url.trim());
-  const start = () => {
+  const start = (type: WebSource['kind']) => {
+    setOpen(true);
     setName('');
     setUrl('');
-    setKind('directory');
+    setKind(type);
     setError('');
     setImported('');
     setAdding(true);
@@ -158,12 +195,13 @@ export function WebSources({ title }: { title: string }) {
   };
   return (
     <>
-      <Card>
-        <ListRow icon="plus" iconTone="accent" title="Web sources" pressableRef={trigger} subtitle="Add a file source or website shortcut"
-          value={rows.length ? `${rows.filter(source => source.enabled).length} on` : undefined}
-          onPress={() => setOpen(true)} />
-      </Card>
-      <Sheet visible={open} title={adding ? 'Add web source' : preview.length ? 'Review sources' : title} returnFocusRef={trigger}
+      <FocusAnchor anchorKey={rowKey('Web sources')}>
+        <ListRow icon="folder" title={webLabels.directory} onPress={() => start('directory')} />
+        <ListRow icon="search" title={webLabels.search} onPress={() => start('search')} />
+        <ListRow icon="link" title={webLabels.website} onPress={() => start('website')} />
+        <ListRow icon="file" title="Import JSON" onPress={() => { setOpen(true); if (!webSourcesUnavailable()) void pick(); }} />
+      </FocusAnchor>
+      <Sheet visible={open} title={adding ? 'Add web source' : preview.length ? 'Review sources' : title}
         footer={imported ? <Text style={styles.notice} accessibilityLiveRegion="polite">{imported}</Text> : null}
         onClose={close}>
         <View style={styles.stack}>
@@ -207,7 +245,7 @@ export function WebSources({ title }: { title: string }) {
                 error={url && !valid ? (kind === 'directory' ? 'Use a public HTTPS page without search parameters.' : 'Use a public HTTPS page with one parameter, like ?q={query}.') : undefined}
                 help={kind === 'directory' ? 'Search file names on your phone.' : 'Use {query} where the site expects your search words.'} />
               <Caption>{kind === 'website'
-                ? 'Open this search in the browser from Search a website. New sources start off.'
+                ? 'Open this search in the browser from Website shortcuts. New sources start off.'
                 : 'Use a public page with direct links to files on the same site. Leave out private links and passwords. New sources start off.'}</Caption>
               {error ? <Caption tone="warning">{error}</Caption> : null}
               <ButtonPair>
@@ -217,9 +255,9 @@ export function WebSources({ title }: { title: string }) {
             </>
           ) : (
             <>
-              <Caption>File sources work in All and Other. Website shortcuts appear under Search a website. Watches skip both.</Caption>
+              <Caption>File sources work in All and Other. Website shortcuts appear under Website shortcuts. Watches skip both.</Caption>
               <ButtonPair keepOrder>
-                <Button label="Add web source" icon="plus" variant="secondary" disabled={reading} onPress={start} />
+                <Button label="Add web source" icon="plus" variant="secondary" disabled={reading} onPress={() => start('directory')} />
                 <Button label="Import JSON" variant="secondary" loading={reading} onPress={pick} />
               </ButtonPair>
               {error ? <Caption tone="warning">{error}</Caption> : null}
@@ -236,6 +274,8 @@ export function WebSources({ title }: { title: string }) {
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   stack: { gap: spacing.md },
+  savedRow: { flexDirection: 'row', alignItems: 'center', padding: spacing.md, gap: spacing.md, minHeight: 64 },
+  details: { flex: 1, gap: spacing.xs },
   source: { gap: spacing.sm, padding: spacing.md },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   name: { color: colors.text, ...type.heading, fontSize: type.size.md, flex: 1 },

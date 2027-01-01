@@ -42,7 +42,7 @@ export interface WebsiteSearchTarget {
   name: string;
   host: string;
   template: string;
-  destination: 'browser' | 'youtube';
+  destination: 'browser';
 }
 
 export interface WebsiteSearchAction {
@@ -53,13 +53,9 @@ export interface WebsiteSearchAction {
 
 /** Populate the destination picker from saved preferences without opening any site. */
 export function websiteSearchTargets(sources: readonly WebSource[]): WebsiteSearchTarget[] {
-  return [
-    ...sources.filter(s => s.enabled && s.kind === 'website' && validWebAddress(s.kind, s.url)).map(s => ({
-      id: s.id, name: s.name, host: new URL(s.url).host, template: s.url, destination: 'browser' as const,
-    })),
-    { id: 'youtube', name: 'YouTube', host: 'www.youtube.com',
-      template: 'https://www.youtube.com/results?search_query={query}', destination: 'youtube' },
-  ];
+  return sources.filter(s => s.enabled && s.kind === 'website' && validWebAddress(s.kind, s.url)).map(s => ({
+    id: s.id, name: s.name, host: new URL(s.url).host, template: s.url, destination: 'browser',
+  }));
 }
 
 /** Resolve the page action when the user selects a destination. */

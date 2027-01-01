@@ -32,6 +32,8 @@ export interface SiteSettingsSheetProps {
   onToggleAds: () => void;
   /** Ends the current visit-only exemption without adding the site to Allowed sites. */
   onEndVisitExempt: () => void;
+  onStartVisitExempt?: () => void;
+  earlyCheck?: { provider: string; enabled: boolean; toggle: () => void };
   /** The site "Allow cookies from other sites" is on for here, if any. */
   cookieSite?: string;
   /** Left out where the switch would do nothing. */
@@ -64,6 +66,8 @@ export function SiteSettingsSheet({
   adsBlockedCount,
   onToggleAds,
   onEndVisitExempt,
+  onStartVisitExempt,
+  earlyCheck,
   cookieSite,
   onToggleCookies,
   popupMode,
@@ -123,6 +127,9 @@ export function SiteSettingsSheet({
               />
             }
           />
+          {onStartVisitExempt ? (
+            <ListRow icon="retry" title={pageMenuCopy.reloadWithout} subtitle={pageMenuCopy.reloadWithoutLine} onPress={onStartVisitExempt} />
+          ) : null}
         </>
       ) : null}
 
@@ -138,6 +145,15 @@ export function SiteSettingsSheet({
             accessory={<Toggle value={!!cookieSite} onValueChange={onToggleCookies} accessibilityLabel={pageMenuCopy.siteCookies} />}
           />
         </>
+      ) : null}
+
+      {earlyCheck ? (
+        <ListRow
+          icon="file-video"
+          title="Check video qualities automatically"
+          subtitle={`After two seconds on a video, ask ${earlyCheck.provider} for qualities without your account. Uses data for this session.`}
+          accessory={<Toggle value={earlyCheck.enabled} onValueChange={earlyCheck.toggle} accessibilityLabel="Check video qualities automatically" />}
+        />
       ) : null}
 
       <View style={styles.sectionRow}>

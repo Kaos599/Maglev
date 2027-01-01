@@ -48,6 +48,7 @@ import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
 import { buildAsk } from '../utils/addedTray';
+import { takeMediaLabPick } from '../utils/search/mediaLabAdd';
 import { takeVideoPick } from '../utils/browser/earlyRead';
 import { afterCheck, mayBeReaderPage } from '../utils/readerSites';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
@@ -408,7 +409,7 @@ export default function AddDownloadScreen() {
   }, [router, privateOpen, showReadError]);
 
   const submit = useCallback(
-    async (raw: string, allowLan = false, fresh = false, signIn?: SignInMode) => {
+    async (raw: string, allowLan = false, fresh = false, signIn?: SignInMode, labPick = false) => {
       const input = normalizeIncoming(raw);
       // A magnet or a .torrent link is a torrent: hand it to Add torrent instead of refusing it.
       if (isTorrentSource(input)) {
@@ -459,7 +460,7 @@ export default function AddDownloadScreen() {
       if (!cloudShare && isMusicLink(input) && isVideoLink(input)) {
         setPhase('input');
         if (privateLink && signIn === 'on') noteAccountPress(input);
-        router.push({
+        (labPick ? router.replace : router.push)({
           pathname: '/download-options',
           params: {
             url: input,
@@ -626,9 +627,10 @@ export default function AddDownloadScreen() {
     // Add torrent hands a plain web link over with `from=add-torrent` (also stripped from outside links):
     // the user already tapped Get info there, so run it once here instead of asking again.
     const handoff = params.from === 'add-torrent' && isDownloadLink(clean);
-    if (takeVideoPick(params.from, params.url) && params.url === clean && !privateOpen && !params.source) {
+    const labPick = takeMediaLabPick(params.from, params.url);
+    if ((takeVideoPick(params.from, params.url) || labPick) && params.url === clean && !privateOpen && !params.source) {
       setText(clean);
-      void submit(clean, false, false, 'off');
+      void submit(clean, false, false, 'off', labPick);
       return;
     }
     if (shared || handoff) {

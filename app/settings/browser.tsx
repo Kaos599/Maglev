@@ -1,11 +1,15 @@
-import React, { useMemo } from 'react';
-import { Stack, useRouter } from 'expo-router';
+import React, { useCallback, useMemo, useState } from 'react';
+import { BackHandler, Keyboard } from 'react-native';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { bookmarkCopy } from '../../constants/bookmarkCopy';
 import { historyCopy } from '../../constants/copy';
 import { browserSettingsCopy, hubSummaries } from '../../constants/browserSettingsCopy';
 import { passwordCopy } from '../../constants/passwordCopy';
 import { ListRow } from '../../components/ui';
 import { Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
+import { SettingsSearchField, SettingsSearchResults } from '../../components/settings/SettingsSearch';
+import { BROWSER_SETTINGS_INDEX } from '../../components/settings/browserSettingsIndex';
+import type { SettingEntry } from '../../utils/settingsIndex';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { useEngineActions } from '../../context/EngineContext';
 import { useBookmarks } from '../../utils/browser/bookmarks';
@@ -13,6 +17,45 @@ import { exportBookmarksToFile, importBookmarksFromFile } from '../../utils/brow
 
 /** Settings › Browser: grouped rows, each opening its own screen (app/settings/browser-*.tsx). */
 export default function BrowserSettings() {
+  const router = useRouter();
+  const [query, setQuery] = useState('');
+  const searching = query.trim().length > 0;
+  const clearSearch = useCallback(() => {
+    Keyboard.dismiss();
+    setQuery('');
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    if (!searching) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      clearSearch();
+      return true;
+    });
+    return () => sub.remove();
+  }, [clearSearch, searching]));
+
+  const openResult = (entry: SettingEntry) => {
+    setQuery('');
+    if (entry.page !== 'browser' || entry.route) return false;
+    // Reveal the hub row for actions such as export. A search result never starts a transfer.
+    router.setParams({ focus: entry.id } as never);
+    return true;
+  };
+
+  return (
+    <SettingsPage title={browserSettingsCopy.hubTitle} onBack={searching ? clearSearch : undefined}>
+      <Stack.Screen options={{ headerShown: false }} />
+      <SettingsSearchField label="Search browser settings" query={query} onChangeQuery={setQuery} />
+      {searching ? (
+        <SettingsSearchResults query={query} index={BROWSER_SETTINGS_INDEX} onSelect={openResult} />
+      ) : (
+        <BrowserSettingGroups />
+      )}
+    </SettingsPage>
+  );
+}
+
+function BrowserSettingGroups() {
   const router = useRouter();
   const { showNotice } = useEngineActions();
   const hasBookmarks = useBookmarks().length > 0;
@@ -22,9 +65,7 @@ export default function BrowserSettings() {
   const go = (route: string) => () => router.push(route as never);
 
   return (
-    <SettingsPage title={browserSettingsCopy.hubTitle}>
-      <Stack.Screen options={{ headerShown: false }} />
-
+    <>
       <Section title={groups.browsing}>
         <Card>
           <ListRow icon="settings" title={sections.general} subtitle={summary.general} onPress={go('/settings/browser-general')} />
@@ -60,6 +101,6 @@ export default function BrowserSettings() {
           <ListRow icon="interface" title={sections.extras} subtitle={summary.more} onPress={go('/settings/browser-more')} />
         </Card>
       </Section>
-    </SettingsPage>
+    </>
   );
 }

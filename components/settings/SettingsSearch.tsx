@@ -7,8 +7,12 @@ import { ListRow, TextField } from '../ui';
 import { Card } from './SettingsParts';
 import { SettingEntry, searchSettings } from '../../utils/settingsIndex';
 
-/** Search field for the Settings tab. */
-export function SettingsSearchField({ query, onChangeQuery }: { query: string; onChangeQuery: (q: string) => void }) {
+/** Shared field with a matching screen reader label. */
+export function SettingsSearchField({ query, onChangeQuery, label = 'Search settings' }: {
+  query: string;
+  onChangeQuery: (q: string) => void;
+  label?: string;
+}) {
   return (
     <TextField
       leadingIcon="search"
@@ -17,33 +21,40 @@ export function SettingsSearchField({ query, onChangeQuery }: { query: string; o
       size="lg"
       value={query}
       onChangeText={onChangeQuery}
-      placeholder="Search settings"
+      placeholder={label}
       autoCapitalize="none"
       autoCorrect={false}
       returnKeyType="search"
-      accessibilityLabel="Search settings"
+      accessibilityLabel={label}
     />
   );
 }
 
+interface SearchResultsProps {
+  query: string;
+  index?: SettingEntry[];
+  /** Return true when the current page handles the selection itself. */
+  onSelect?: (entry: SettingEntry) => boolean;
+}
+
 /** Results for a non-empty query: one row per matching setting, opening the page that holds it. */
-export function SettingsSearchResults({ query }: { query: string }) {
+export function SettingsSearchResults({ query, index, onSelect }: SearchResultsProps) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
-  const results = useMemo(() => searchSettings(query), [query]);
+  const results = useMemo(() => searchSettings(query, index), [query, index]);
   if (results.length === 0) {
     return <Text style={s.empty}>{`No settings match "${query.trim()}".`}</Text>;
   }
   return (
     <Card>
       {results.map((entry) => (
-        <ResultRow key={entry.id} entry={entry} />
+        <ResultRow key={entry.id} entry={entry} onSelect={onSelect} />
       ))}
     </Card>
   );
 }
 
-function ResultRow({ entry }: { entry: SettingEntry }) {
+function ResultRow({ entry, onSelect }: { entry: SettingEntry; onSelect?: SearchResultsProps['onSelect'] }) {
   const router = useRouter();
   // On a cold start a tap can land before the root layout has mounted; pushing then throws. Wait for it.
   const ready = Boolean(useRootNavigationState()?.key);
@@ -55,6 +66,7 @@ function ResultRow({ entry }: { entry: SettingEntry }) {
     const [pathname, query = ''] = (entry.route ?? `/settings/${entry.page}`).split('?');
     const routeParams = Object.fromEntries(new URLSearchParams(query));
     Keyboard.dismiss();
+    if (onSelect?.(entry)) return;
     router.push({ pathname: pathname as never, params: { ...routeParams, focus: entry.id } });
   };
   useEffect(() => {

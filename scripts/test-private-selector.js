@@ -100,6 +100,34 @@ const { createModeChange } = require('../utils/browser/modeChange.ts');
   assert.equal(wipes, 2);
   assert.equal(retries, 2);
   assert.deepEqual(events.slice(-3), ['reset', 'ready', 'open']);
+  const cancelledLink = change.askForPrivateLink();
+  assert.equal(change.snapshot(), 'ask');
+  assert.equal(await change.askForPrivateLink(), false, 'ignore another press while switching');
+  change.cancel();
+  assert.equal(await cancelledLink, false);
+  const confirmedLink = change.askForPrivateLink();
+  await change.confirm();
+  assert.equal(await confirmedLink, true);
+  assert.equal(await change.askForPrivateLink(), true, 'reuse the accepted private session even without separate profiles');
+  assert.match(require('node:fs').readFileSync('app/browser.tsx', 'utf8'), /if \(!wasPrivate\) \{\s*const isolation = await maglevEngine\.browserPrivateIsolation\(\)[^]*?!isolation\.profiles \|\| !isolation\.ready/);
+  assert.equal(mode, true);
+  assert.equal(change.snapshot(), 'open');
+  change.ask(false);
+  await change.confirm();
+  let fail = true;
+  const denied = createModeChange({
+    current: () => mode, ready: async () => true, cleanup: async () => {},
+    checkWipe: async () => { if (fail) throw Error('wipe failed'); },
+    apply: v => { mode = v; }, delay: async () => {},
+  });
+  await denied.restore();
+  const refusedLink = denied.askForPrivateLink();
+  await denied.confirm();
+  assert.equal(await refusedLink, false);
+  fail = false;
+  await denied.confirm();
+  assert.equal(mode, true, 'retry changes mode but can never resurrect the failed link');
+  mode = false;
   let finishLoad;
   const restored = new Promise(resolve => { finishLoad = resolve; });
   const cold = createModeChange({
@@ -135,5 +163,33 @@ const { createModeChange } = require('../utils/browser/modeChange.ts');
   assert.match(screen, /if \(!ready \|\| !acceptHandoff\) return;[^]*handled.current = key/);
   assert.equal(screen.match(/open: acceptHandoff \? params.open : undefined/g)?.length, 2);
   assert.match(read('components/browser/useTabs.ts'), /prepareTabSwitch[^]*?await tabStore.ensureRestored\(\);\s*await tabStore.checkWipe/);
+  const { createApp } = require('./lib/render-screen');
+  const app = createApp({ stubs: {
+    'components/browser/FloatingSheet': { FloatingSheet: ({ children }) => children },
+    'expo-clipboard': {},
+  } });
+  const { LinkMenu } = app.use('components/browser/LinkMenu');
+  const calls = [];
+  const link = { kind: 'link', url: 'https://example.org/page' };
+  const menu = (target, privateMode, openPrivate = url => calls.push(url)) => app.React.createElement(LinkMenu, {
+    target, privateMode, openPrivate, onClose: () => calls.push('close'),
+    openInTab: () => assert.fail('private action must never fall back to the ordinary opener'),
+    openInGroup: () => {},
+  });
+  const row = title => app.find('ListRow', props => props.title === title);
+  const action = () => row('Open in private tab');
+  await app.mount(menu(link, false));
+  assert(row('Open in new tab') && row('Open in background tab') && row('Open in new tab in group'));
+  await app.run(() => action().onPress());
+  assert.deepEqual(calls, ['close', link.url]);
+  await app.show(menu(link, true));
+  assert(action() && !row('Open in new tab'), 'one foreground action inside a private session');
+  await app.show(menu({ kind: 'image', imageUrl: link.url }, false));
+  assert(action());
+  await app.show(menu({ kind: 'link', url: 'magnet:?xt=urn:btih:test' }, false));
+  assert(!action());
+  await app.show(menu(link, false, null));
+  assert(!action(), 'a sign-in view offers no private handoff');
+  await app.unmount();
   console.log('Private selector passed');
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -477,7 +477,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const nowPlaying = trayOpen && data.playing?.documentId === page?.documentId ? data.playing : null;
   const playing = useMemo(() => playingIds(foundAll, found, nowPlaying), [foundAll, found, nowPlaying]);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [menuSection, setMenuSection] = useState<'root' | 'tools' | 'site' | 'library'>('root');
   const bookmarks = useBookmarks();
   const [bookmarkEditOpen, setBookmarkEditOpen] = useState(false);
   /** The page just saved, while its folder is being chosen (the tab may have moved on). */
@@ -1490,6 +1489,29 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     },
     [openTabChecked, showNotice, tabs],
   );
+  const openPrivateLink = useCallback(async (url: string, current: () => boolean) => {
+    if (!current() || !hostOf(url) || modeChange.snapshot() !== 'open') return;
+    const epoch = focusEpoch.current;
+    const wasPrivate = getBrowserPrefs().privateBrowsing;
+    // Existing private sessions already accepted the shared-cookie warning on older WebViews.
+    // Never cross from a regular page into that fallback for a long-pressed link.
+    if (!wasPrivate) {
+      const isolation = await maglevEngine.browserPrivateIsolation().catch(() => null);
+      if (!current() || AppState.currentState !== 'active' || modeChange.snapshot() !== 'open') return;
+      if (!isolation?.ok || !isolation.profiles || !isolation.ready) {
+        showNotice({ message: notices.browser.privateUnavailable }, 5000);
+        return;
+      }
+    }
+    if (!await modeChange.askForPrivateLink()) return;
+    const state = tabs.ref.current;
+    if (!screenUp.current || !screenFocused.current || focusEpoch.current !== epoch || getViewOwner() !== instanceId ||
+        AppState.currentState !== 'active' || modeChange.snapshot() !== 'open' || !getBrowserPrefs().privateBrowsing ||
+        !state || !activeTab(state)?.private) return;
+    // No opener, group or Referer may carry over from the parked regular session.
+    openTabChecked({ url });
+  }, [instanceId, openTabChecked, showNotice, tabs.ref]);
+
   /** "Open in new tab in group": a background tab in this tab's group, then "Opened in <name>." with Switch. */
   const openLinkInGroup = useCallback(
     (url: string) => {
@@ -1883,12 +1905,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     } else updateBrowserPrefs((p) => ({ crossSiteAllowHosts: toggleCookieSite(p.crossSiteAllowHosts, pageHost) }));
     haptic('select');
   };
-  const toggleSiteCookiesFromMenu = () => {
-    setMenuOpen(false);
-    toggleSiteCookies();
-    closeSiteSettings();
-  };
-
   const toggleAds = () => {
     const key = siteKey(pageHost);
     const nowAllowed = !allowedHere;
@@ -2110,7 +2126,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               </View>
             </Pressable>
             <Pressable
-              onPress={() => { setMenuSection('root'); setMenuOpen(true); }}
+              onPress={() => setMenuOpen(true)}
               accessibilityRole="button"
               accessibilityLabel="More"
               disabled={!ready}
@@ -2422,6 +2438,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         target={linkTarget}
         onClose={() => closeDownloadSheet(() => setLinkTarget(null))}
         openInTab={openLinkInTab}
+        privateMode={prefs.privateBrowsing}
+        openPrivate={tab && !signInForTab(tab.id) ? (url) => afterDownloadSheet(current => void openPrivateLink(url, current)) : undefined}
         // Hidden on a sign-in tab, and on a normal tab while private browsing is on: its tabs could never share a group.
         openInGroup={tab && !signInForTab(tab.id) && (tab.private === true) === prefs.privateBrowsing ? openLinkInGroup : undefined}
         download={(url) => afterDownloadSheet((current) => downloadLink(url, current))}
@@ -2444,79 +2462,97 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       />
       <PopupCard prompt={prompt} onAllowOnce={popupOpen} onBlock={popupBlock} onAlwaysAllow={popupAlways} onDismiss={popupDismiss} />
 
-      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={menuSection === 'root' ? (hasPage ? historyCopy.menuTitlePage : historyCopy.menuTitleBlank) : ({ tools: 'Page tools', site: 'Site controls', library: 'Library' } as const)[menuSection]} hideTitle={menuSection === 'root'} onBack={() => {
-        if (menuSection === 'root') return false;
-        setMenuSection('root');
-        return true;
-      }}>
-        {menuSection !== 'root' ? <ListRow icon="back" title="Back" onPress={() => setMenuSection('root')} /> : null}
-        {menuSection === 'root' ? (<>
-        <IconActionRow
-          actions={[
-            {
-              key: 'bookmark',
-              icon: 'bookmark',
-              label: pageMenuCopy.bookmark,
-              active: !!savedHere,
-              disabled: !isWebPage,
-              // Unsaved: save it. Saved: open the edit sheet (rename, move, remove). A long press does the same.
-              onPress: () => {
-                haptic('select');
-                setMenuOpen(false);
-                if (savedHere) afterSheetCloses(() => setBookmarkEditOpen(true));
-                else addWithNotice(pageUrl, pageTitle, showNotice, { onChooseFolder: () => setFolderFor({ url: pageUrl, title: pageTitle }) });
-              },
-              onLongPress: () => {
-                if (!savedHere) return;
-                haptic('select');
-                setMenuOpen(false);
-                afterSheetCloses(() => setBookmarkEditOpen(true));
-              },
-            },
-            {
-              key: 'reload',
-              icon: loading ? 'stop' : 'retry',
-              label: loading ? pageMenuCopy.stop : pageMenuCopy.reload,
-              disabled: !hasPage,
-              onPress: () => {
-                setMenuOpen(false);
-                reloadOrStop();
-              },
-            },
-            {
-              key: 'share',
-              icon: 'share',
-              label: pageMenuCopy.share,
-              disabled: !isWebPage,
-              onPress: () => {
-                setMenuOpen(false);
-                Share.share({ message: pageUrl, title: pageTitle }).catch(() => {});
-              },
-            },
-            // The same switch as "Blocking on this site" in Site settings: lit while ads are blocked here.
-            {
-              key: 'ads',
-              icon: 'shield',
-              label: pageMenuCopy.blockAds,
-              active: prefs.adBlock && blockingHere.on,
-              disabled: !(pageHost && isWebPage && prefs.adBlock),
-              onPress: toggleAdsFromMenu,
-            },
-            {
-              key: 'files',
-              icon: 'download',
-              label: pageMenuCopy.files(foundCount),
-              disabled: !hasPage,
-              onPress: () => {
-                haptic('select');
-                setMenuOpen(false);
-                afterSheetCloses(() => setTrayOpen(true));
-              },
-            },
-          ]}
-        />
+      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={hasPage ? historyCopy.menuTitlePage : historyCopy.menuTitleBlank} hideTitle>
+        <ListRow icon="plus" title="New tab" onPress={() => { setMenuOpen(false); newTab(); }} />
         {hasPage ? (
           <>
+            <ListRow icon="browser" title="Home" subtitle="Reset this tab to the start page" onPress={() => { setMenuOpen(false); blankTab(activeId); }} />
+            <IconActionRow
+              actions={[
+                {
+                  key: 'bookmark',
+                  icon: 'bookmark',
+                  label: pageMenuCopy.bookmark,
+                  active: !!savedHere,
+                  disabled: !isWebPage,
+                  // Unsaved: save it. Saved: open the edit sheet (rename, move, remove). A long press does the same.
+                  onPress: () => {
+                    haptic('select');
+                    setMenuOpen(false);
+                    if (savedHere) afterSheetCloses(() => setBookmarkEditOpen(true));
+                    else addWithNotice(pageUrl, pageTitle, showNotice, { onChooseFolder: () => setFolderFor({ url: pageUrl, title: pageTitle }) });
+                  },
+                  onLongPress: () => {
+                    if (!savedHere) return;
+                    haptic('select');
+                    setMenuOpen(false);
+                    afterSheetCloses(() => setBookmarkEditOpen(true));
+                  },
+                },
+                {
+                  key: 'reload',
+                  icon: loading ? 'stop' : 'retry',
+                  label: loading ? pageMenuCopy.stop : pageMenuCopy.reload,
+                  disabled: !hasPage,
+                  onPress: () => {
+                    setMenuOpen(false);
+                    reloadOrStop();
+                  },
+                },
+                {
+                  key: 'share',
+                  icon: 'share',
+                  label: pageMenuCopy.share,
+                  disabled: !isWebPage,
+                  onPress: () => {
+                    setMenuOpen(false);
+                    Share.share({ message: pageUrl, title: pageTitle }).catch(() => {});
+                  },
+                },
+                // The same switch as "Blocking on this site" in Site settings: lit while ads are blocked here.
+                {
+                  key: 'ads',
+                  icon: 'shield',
+                  label: pageMenuCopy.blockAds,
+                  active: prefs.adBlock && blockingHere.on,
+                  disabled: !(pageHost && isWebPage && prefs.adBlock),
+                  onPress: toggleAdsFromMenu,
+                },
+                {
+                  key: 'files',
+                  icon: 'download',
+                  label: pageMenuCopy.files(foundCount),
+                  disabled: !hasPage,
+                  onPress: () => {
+                    haptic('select');
+                    setMenuOpen(false);
+                    afterSheetCloses(() => setTrayOpen(true));
+                  },
+                },
+              ]}
+            />
+            <ListRow icon="search" title={findCopy.menuRow} onPress={openFind} />
+            <ListRow
+              icon="interface"
+              title={pageMenuCopy.desktopSite}
+              accessory={<Toggle value={desktop} onValueChange={setDesktop} accessibilityLabel={pageMenuCopy.desktopSite} />}
+            />
+            {pageHost ? (
+              <ListRow
+                icon="lock"
+                title={pageMenuCopy.siteSettings}
+                subtitle={siteSummary}
+                onPress={() => {
+                  setMenuOpen(false);
+                  afterSheetCloses(() => setSiteOpen(true));
+                }}
+              />
+            ) : null}
+            {page?.canGoBack ? <ListRow icon="back" title="Back" onPress={() => {
+              setMenuOpen(false);
+              patch(activeId, (d) => { d.blockedRedirects = undefined; });
+              view()?.goBack();
+            }} /> : null}
             {/* Forward is rarely needed, so it is a row, and only when there is a page to go forward to. */}
             {page?.canGoForward ? (
               <ListRow
@@ -2529,80 +2565,16 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                 }}
               />
             ) : null}
-            <ListRow icon="search" title={findCopy.menuRow} onPress={openFind} />
-            <ListRow
-              icon="interface"
-              title={pageMenuCopy.desktopSite}
-              accessory={<Toggle value={desktop} onValueChange={setDesktop} accessibilityLabel={pageMenuCopy.desktopSite} />}
-            />
           </>
         ) : null}
-        {page?.canGoBack ? <ListRow icon="back" title="Back" onPress={() => {
-          setMenuOpen(false);
-          patch(activeId, (d) => { d.blockedRedirects = undefined; });
-          view()?.goBack();
-        }} /> : null}
-        <ListRow icon="browser" title="Home" onPress={() => { setMenuOpen(false); blankTab(activeId); }} />
-        <ListRow icon="plus" title="New tab" onPress={() => { setMenuOpen(false); newTab(); }} />
-        {hasPage ? <ListRow icon="file-doc" title="Page tools" onPress={() => setMenuSection('tools')} /> : null}
-        {hasPage ? <ListRow icon="shield" title="Site controls" onPress={() => setMenuSection('site')} /> : null}
-        <ListRow icon="bookmark" title="Library" onPress={() => setMenuSection('library')} />
-        </>) : null}
-        {menuSection === 'tools' && hasPage ? (<>
-            <ListRow
-              icon="file-doc"
-              title={pageMenuCopy.savePdf}
-              {...savePageRow({ webPage: isWebPage, loading, failed: !!data.blockedPage || !!data.loadError })}
-              onPress={savePage}
-            />
-            {earlyProvider ? (
-              <ListRow
-                icon="file-video"
-                title={earlyAllowed ? 'Stop checking qualities early' : 'Check qualities early'}
-                subtitle={`Contact ${earlyProvider} after two seconds on each video in this browser session, without your account. Uses data.`}
-                onPress={() => {
-                  setEarlySites(previous => {
-                    const next = new Set(previous);
-                    if (earlyAllowed) next.delete(earlyProvider);
-                    else next.add(earlyProvider);
-                    return next;
-                  });
-                  setMenuOpen(false);
-                }}
-              />
-            ) : null}
-          </>) : null}
-        {menuSection === 'site' && hasPage ? (<>
-            {cookieSwitch ? (
-              <ListRow
-                icon="browser"
-                title={pageMenuCopy.siteCookies}
-                subtitle={cookieSite ? pageMenuCopy.siteCookiesOn(cookieSite) : pageMenuCopy.siteCookiesOff}
-                accessory={<Toggle value={!!cookieSite} onValueChange={toggleSiteCookiesFromMenu} accessibilityLabel={pageMenuCopy.siteCookies} />}
-              />
-            ) : null}
-            {pageHost && isWebPage && prefs.adBlock && !allowedHere ? (
-              <ListRow
-                icon="shield"
-                title={visitExempt ? pageMenuCopy.reloadWith : pageMenuCopy.reloadWithout}
-                subtitle={visitExempt ? pageMenuCopy.reloadWithLine : pageMenuCopy.reloadWithoutLine}
-                onPress={() => setVisitExempt(!visitExempt)}
-              />
-            ) : null}
-            {pageHost ? (
-              <ListRow
-                icon="lock"
-                title={pageMenuCopy.siteSettings}
-                subtitle={siteSummary}
-                onPress={() => {
-                  setMenuOpen(false);
-                  afterSheetCloses(() => setSiteOpen(true));
-                }}
-              />
-            ) : null}
-          </>
-        ) : null}
-        {menuSection === 'library' ? (<>
+        <ListRow
+          icon="settings"
+          title={pageMenuCopy.browserSettings}
+          onPress={() => {
+            setMenuOpen(false);
+            router.push('/settings/browser');
+          }}
+        />
         <ListRow
           icon="bookmark"
           title={bookmarkCopy.menuRow}
@@ -2619,20 +2591,20 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             router.push('/browser-history');
           }}
         />
+        {hasPage ? (
+          <ListRow
+            icon="file-doc"
+            title={pageMenuCopy.savePdf}
+            {...savePageRow({ webPage: isWebPage, loading, failed: !!data.blockedPage || !!data.loadError })}
+            onPress={savePage}
+          />
+        ) : null}
         <ListRow
           icon="lock"
           title={passwordCopy.menuRow}
           onPress={() => {
             setMenuOpen(false);
             router.push('/settings/passwords' as never);
-          }}
-        />
-        <ListRow
-          icon="settings"
-          title={pageMenuCopy.browserSettings}
-          onPress={() => {
-            setMenuOpen(false);
-            router.push('/settings/browser');
           }}
         />
         {/* Opened on top of the tabs, the browser has no tab bar to leave by; in the Browser tab another tab does it. */}
@@ -2646,7 +2618,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             }}
           />
         )}
-        </>) : null}
       </Sheet>
 
       <SiteSettingsSheet
@@ -2663,10 +2634,23 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         visitExempt={visitExempt}
         adsBlockedCount={blocked}
         onToggleAds={toggleAds}
+        onStartVisitExempt={pageHost && isWebPage && prefs.adBlock && !allowedHere && !visitExempt ? () => {
+          closeSiteSettings(false);
+          afterDownloadSheet(() => setVisitExempt(true));
+        } : undefined}
+        earlyCheck={earlyProvider ? {
+          provider: earlyProvider,
+          enabled: earlyAllowed,
+          toggle: () => setEarlySites(previous => {
+            const next = new Set(previous);
+            if (next.has(earlyProvider)) next.delete(earlyProvider);
+            else next.add(earlyProvider);
+            return next;
+          }),
+        } : undefined}
         onEndVisitExempt={() => {
-          reloadAfterSiteSwitch.current = null;
-          setSiteOpen(false);
-          afterSheetCloses(() => setVisitExempt(false));
+          closeSiteSettings(false);
+          afterDownloadSheet(() => setVisitExempt(false));
         }}
         cookieSite={cookieSite}
         onToggleCookies={cookieSwitch ? toggleSiteCookies : undefined}

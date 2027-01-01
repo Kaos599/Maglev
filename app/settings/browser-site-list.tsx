@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { pageMenuCopy, siteSheetCopy } from '../../constants/copy';
 import { Card, InputSheet, SettingsPage } from '../../components/settings/SettingsParts';
@@ -11,6 +11,9 @@ import { useBrowserPrefs } from '../../utils/prefs/browser';
 
 export default function BrowserConfiguredSites() {
   const [prefs] = useBrowserPrefs();
+  const { focus } = useLocalSearchParams<{ focus?: string }>();
+  // SettingsPage consumes the focus parameter as soon as it highlights the row.
+  const [addingDestination] = useState(focus === 'browser-site-redirect-destination');
   const router = useRouter();
   const [addOpen, setAddOpen] = useState(false);
   const copy = browserSettingsCopy.siteRules;
@@ -33,7 +36,11 @@ export default function BrowserConfiguredSites() {
         <FocusAnchor anchorKey={rowKey(siteSheetCopy.redirectToggle)}>
           <FocusAnchor anchorKey={rowKey(copy.popups)}>
             <FocusAnchor anchorKey={rowKey(pageMenuCopy.siteCookies)}>
-              <ListRow icon="plus" title={copy.add} onPress={() => setAddOpen(true)} />
+              <FocusAnchor anchorKey={rowKey(copy.addDestination)}>
+                <ListRow icon="plus" title={copy.add}
+                  subtitle={addingDestination ? `Select or add a site, then turn on ${siteSheetCopy.redirectToggle} to add a destination.` : undefined}
+                  onPress={() => setAddOpen(true)} />
+              </FocusAnchor>
             </FocusAnchor>
           </FocusAnchor>
         </FocusAnchor>

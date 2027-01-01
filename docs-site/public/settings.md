@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 41 Settings screens and 277 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 41 Settings screens and 282 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 277 options across 41 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 282 options across 41 screens.
 
 ## About
 
@@ -352,11 +352,16 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Hide dead torrents | How search behaves | Leaves out results no one is sharing. Default: On. |
 | Show sources for | Show sources for | Tap the filter beside Find a source to narrow On, Off and Risky by category. Sources awaiting a quick check stay visible. Default: All. |
 | Result name lines | Results | How many lines a long result name can use in Search; Full name shows all of it. Default: 2 lines. |
-| Manage sources | General | Opens Web sources, Connect Jackett or Prowlarr, Source lists and Search options. |
+| Add sources | General | Choose a web source, import a file or connect a Jackett or Prowlarr server. |
 | Source lists | General | Group sources for a search. Choose a list in Sort and filter. Only sources that are on can answer. |
 | Web sources | General | Add a public directory, file search or website shortcut. Import JSON lets you review a local list before saving it. Each new source starts off. |
+| Directory | Add sources | Read a public directory and match file names on your phone. |
+| File search | Add sources | Search a web page for direct file links. |
+| Website shortcut | Add sources | Open a website search in the browser when you select the shortcut. |
+| Import JSON | Add sources | Review a JSON file of web sources before saving. Imported sources start off. |
+| Search provider picker | Search options | Show the provider menu beside the search box. Turn it off to search files and torrents only. Default: On. |
 | Search options | General | Show or hide settings for adult sources, warnings, search and result names. |
-| Connect Jackett or Prowlarr | Manage sources | Adds a Jackett or Prowlarr server you already run as a Torznab source, so you can search the trackers it supports, private ones included. |
+| Connect Jackett or Prowlarr | Add sources | Adds a Jackett or Prowlarr server you already run as a Torznab source, so you can search the trackers it supports, private ones included. |
 
 ## Settings
 

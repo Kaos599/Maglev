@@ -11,6 +11,7 @@ import { filterListName, filterListsCopy } from '../../constants/filterListsCopy
 import { notices } from '../../constants/copy';
 import { Banner, Button, ButtonPair, Dialog, ListRow } from '../../components/ui';
 import { Caption, Card, InputSheet, Section, SettingsPage } from '../../components/settings/SettingsParts';
+import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { FilterListRow, type FilterMetaPart } from '../../components/settings/FilterListRow';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { useListPrefs } from '../../utils/prefs/lists';
@@ -245,15 +246,17 @@ export default function FilterListsSettings() {
 
       <View style={s.footer}>
         {resultLine ? <Text style={s.result}>{resultLine}</Text> : null}
-        <Button
-          label={updating ? c.updating : c.updateNow}
-          icon="download"
-          variant="secondary"
-          fullWidth
-          loading={updating}
-          disabled={!status || updating || applying}
-          onPress={() => void update()}
-        />
+        <FocusAnchor anchorKey={rowKey(c.updateNow)}>
+          <Button
+            label={updating ? c.updating : c.updateNow}
+            icon="download"
+            variant="secondary"
+            fullWidth
+            loading={updating}
+            disabled={!status || updating || applying}
+            onPress={() => void update()}
+          />
+        </FocusAnchor>
         {status?.lists.some((l) => l.on && l.failed === 'waiting') ? <Caption>{c.updateNowHint}</Caption> : null}
         <Caption>{c.credit}</Caption>
         <Caption>{c.downloadedNote}</Caption>

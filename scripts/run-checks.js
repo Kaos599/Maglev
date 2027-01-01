@@ -158,6 +158,7 @@ test-logo-light|ui|The logo is near-black on light themes and unchanged on dark.
 test-settings-regroup|settings|Settings groups, the Downloads page, Power rows, search index in step.
 test-whats-new-layout|ui|What's new renders titled sections with one row per change.
 test-default-sources|search|Default search sources, and a turned-off source stays off.
+test-browser-settings-anchors|settings|Browser search highlights site controls, filter updates and empty site lists.
 test-settings-focus|settings|Tapping a settings search result scrolls to and highlights the row.
 test-accents|ui,settings|Eight accent colours reach WCAG contrast in every mode.
 test-site-download|build|The website's smart Download button and generated page.
@@ -261,6 +262,9 @@ test-media-diagnostics|browser|Media explanations leave out private and identify
 test-ext-selectors|search|Ext keeps the right results when page attributes move.
 test-list-recipes|lists,search|Only validated source selectors reach a known search provider.
 test-adaptive-prefs|settings,downloads|Automatic connections require an explicit choice and survive a restart.
+test-lab-add|search|One-use media download handoff and provider URL checks.
+test-media-lab|search|Media result parsing, paging, cancellation and provider failures.
+test-search-picker|search|Search scope switching, media cards and download actions.
 test-search|search|Search core: parsing, ranking and merging on mocked fetch.
 test-search-general|search|General torrent providers parse recorded pages.
 test-search-dht|search|DHT and meta providers parse recorded pages.
