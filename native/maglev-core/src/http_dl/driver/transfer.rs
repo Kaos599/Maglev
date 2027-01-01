@@ -218,7 +218,7 @@ impl Downloads {
             .map(|rec| self.reserved_names(inner, Path::new(&rec.folder), Some(id)))
             .unwrap_or_default();
         if let Some(rec) = inner.records.get_mut(id) {
-            let old_target = (rec.held > 0).then(|| proven_target(rec));
+            let target = kept_target(rec, &reply.final_url, reply.target);
             rec.size = reply.info.size;
             rec.validator = reply.info.validator.clone();
             // A date that is old by now says nothing about bytes that were saved while it was new.
@@ -226,7 +226,7 @@ impl Downloads {
             rec.resumable = reply.info.resumable;
             rec.parts_ok = reply.ranges_ok;
             rec.final_url = Some(reply.final_url.clone());
-            rec.validator_target = Some(old_target.unwrap_or(reply.target));
+            rec.validator_target = Some(target);
             if let Some(name) = kept {
                 rec.name = name;
             // Reserve exactly the name inspected above. A resumed transfer keeps its existing part.
@@ -470,6 +470,8 @@ impl Downloads {
         let mut skip_recheck = false;
         // A signed address was refused when its bytes were compared, and the link was asked for a fresh one.
         let mut target_again = false;
+        // The targets whose bytes were found equal in this run, or came first.
+        let mut compared: Vec<[u8; 32]> = Vec::new();
         let mut peak = held;
         loop {
             if self.state_of(&id) != Some(State::Downloading) {
@@ -626,13 +628,19 @@ impl Downloads {
             } else {
                 judge_get(status, &headers, held, total, validator.as_deref(), judged_ranged)
             };
-            // The same strong ETag and size from another target than the saved bytes came from.
+            // The same strong ETag and size, maybe from another target than the saved bytes came from. A target is compared once
+            // in this run, and that happens at most once for each connection, so a link with many mirrors costs little.
             let target = resp.url().as_str().to_owned();
             if validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
                 && matches!(reply, Reply::Body { .. } | Reply::Event(Event::Got200OnResume))
-                && self.update(&id, |r, live| response_matches(r, live, &target)) != Some(true)
             {
-                if held > 0 {
+                let Some((key, known)) = self.update(&id, |r, live| (response_target(r, live, &target), response_matches(r, live, &target))) else {
+                    return;
+                };
+                if held == 0 {
+                    // Nothing is on disk to compare, so the file follows this target and no earlier one is vouched for.
+                    compared.clear();
+                } else if !known && !compared.contains(&key) {
                     match self.compare_target(&id, &client, &[(0, held)], &target).await {
                         Recheck::Same => target_again = false,
                         Recheck::Differs => {
@@ -654,7 +662,10 @@ impl Downloads {
                         }
                     }
                 }
-                self.update(&id, |r, live| r.validator_target = Some(response_target(r, live, &target)));
+                if !compared.contains(&key) {
+                    compared.push(key);
+                }
+                self.update(&id, |r, _| r.validator_target = Some(key));
             }
             // Both open-ended and bounded ranges can be answered with the whole file.
             // Until the first chunk passes admission the only safe retry point is the old one.

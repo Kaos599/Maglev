@@ -51,6 +51,7 @@ impl Fixture {
             let mut inner = downloads.inner.lock();
             inner.records.insert(ID.into(), DlRecord {
                 id: ID.into(),
+                validator_target: Some(target_key(&url)),
                 url,
                 folder: dir.to_string_lossy().into_owned(),
                 name: NAME.into(),
@@ -666,6 +667,30 @@ async fn equal_tag_on_another_target_with_other_bytes_cannot_extend_a_saved_pref
 async fn a_new_signed_target_with_the_same_bytes_goes_on_from_the_saved_prefix() {
     let fixture = resume_on_another_target(PART).await;
     assert_eq!(fixture.finished_bytes().as_deref(), Some(BODY));
+}
+
+/// A fresh signature, or a query that an older record never saved, is no other target: the rest joins with no further request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_target_that_differs_in_its_signature_needs_no_comparison() {
+    let query = "?id=1&Expires=2&Signature=b";
+    for older in [false, true] {
+        let fixture = Fixture::start(false).await;
+        let (mut first, _) = fixture.request().await;
+        let url = fixture.downloads.update(ID, |r, _| r.url.clone()).unwrap();
+        let before = if older { None } else { Some(target_key(&format!("{url}?id=1&Expires=1&Signature=a"))) };
+        fixture.downloads.update(ID, |r, _| {
+            r.final_url = Some(r.url.clone());
+            r.validator_target = before;
+        });
+        first.write_all(format!("HTTP/1.1 302 Found\r\nLocation: /videoplayback{query}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+        let (mut next, request) = fixture.request().await;
+        assert!(request.contains("range: bytes=4-\r\n"), "{request}");
+        next.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-7/8\r\nETag: \"fixture\"\r\nContent-Length: 4\r\nConnection: close\r\n\r\ninal").await.unwrap();
+        fixture.wait_for_stop().await;
+        assert_eq!(fixture.finished_bytes().as_deref(), Some(BODY), "older: {older}");
+        let after = fixture.downloads.update(ID, |r, _| r.validator_target).unwrap();
+        assert_eq!(after, Some(target_key(&format!("{url}{query}"))), "older: {older}");
+    }
 }
 
 /// A server with only a date. The saved bytes are compared first, and the rest has to carry the very date and size.

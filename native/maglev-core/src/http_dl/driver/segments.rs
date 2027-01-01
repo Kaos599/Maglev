@@ -120,6 +120,11 @@ const HELD_QUIET: Duration = Duration::from_secs(1);
 const MAX_REPLACED: u32 = 3;
 /// How long a part waits for the first saved bytes when its answer came from another target than the first part's.
 const TARGET_WAIT: Duration = Duration::from_secs(10);
+/// A part on mobile data leaves the choice of the first target to Wi-Fi for this long, and then makes it itself.
+const MOBILE_TARGET_WAIT: Duration = Duration::from_secs(2);
+/// How many other targets one split run compares with the saved bytes. A link that leads somewhere new for every part would
+/// ask for more slices than file, so past this the parts go on one at a time.
+const MAX_COMPARED: usize = 16;
 /// How often a part that got the whole file or an odd status is asked for again before the split is in question.
 const UNRANGED_RETRIES: u32 = 2;
 /// A part keeps at least what it fetches in this many seconds: the taker's connection opens and asks meanwhile.
@@ -550,12 +555,24 @@ pub(super) struct PartsShared {
     share: bool,
     /// The most bytes one request asks for, or None for the whole rest of a part. Applied to every lane.
     piece: Option<u64>,
-    /// The targets whose bytes this run may join. The first one of a file with nothing saved is free to choose.
-    targets: Mutex<Vec<[u8; 32]>>,
+    targets: Mutex<Targets>,
     /// One comparison at a time, never while `targets` is locked.
     comparing: tokio::sync::Mutex<()>,
     /// The parts of this run that began as a taken tail. Only locked while `segs` is, or alone.
     taken: Mutex<HashSet<usize>>,
+}
+
+/// The targets whose bytes this run may join (`Downloads::part_target`).
+#[derive(Default)]
+struct Targets {
+    /// The one the saved bytes came from, and every one whose bytes were found equal. With nothing saved, the first one to
+    /// answer is free to choose.
+    known: Vec<[u8; 32]>,
+    /// The saved bytes came from this address, and the record of an older version knows no more (`saved_address`).
+    /// `known` is empty until an answer from there has passed, or one from elsewhere was compared.
+    old_address: Option<String>,
+    /// Comparisons so far, or `None` once the parts go on one at a time and each request can afford one.
+    compared: Option<usize>,
 }
 
 impl PartsShared {
@@ -566,7 +583,7 @@ impl PartsShared {
             refresh_direct: false,
             share: false,
             piece: None,
-            targets: Mutex::new(Vec::new()),
+            targets: Mutex::new(Targets { compared: Some(0), ..Targets::default() }),
             comparing: tokio::sync::Mutex::new(()),
             taken: Mutex::new(HashSet::new()),
             resting: AtomicU32::new(0),
@@ -1163,7 +1180,13 @@ impl Downloads {
         parts.share = has_direct;
         parts.piece = piece;
         if held_of(&parts.snapshot()) > 0 {
-            parts.targets = Mutex::new(self.update(id, |r, _| proven_target(r)).into_iter().collect());
+            self.update(id, |r, _| {
+                let mut targets = parts.targets.lock();
+                match r.validator_target {
+                    Some(target) => targets.known.push(target),
+                    None => targets.old_address = Some(saved_address(r)),
+                }
+            });
         }
         let shared = Arc::new(parts);
         self.update(id, |r, live| {
@@ -1766,6 +1789,7 @@ impl Downloads {
                     resume_at = None;
                     mobile = None;
                     _want = None;
+                    shared.targets.lock().compared = None;
                     // The time the request alone took is no stall of the parts, and no time they had for their speed.
                     clock = StallClock::new(Instant::now());
                     tick.reset();
@@ -2104,24 +2128,48 @@ impl Downloads {
     }
 
     /// May bytes from this target join the file? It gave the saved ETag and size, but a tag vouches for one address only, so
-    /// the bytes on disk are compared with a target that is new to this run.
-    async fn part_target(&self, id: &str, client: &Client, shared: &PartsShared, actual: &str) -> Recheck {
-        let Some(key) = self.update(id, |r, live| response_target(r, live, actual)) else {
-            return Recheck::Unreachable;
+    /// the bytes on disk are compared with a target that is new to this run, once. Mobile data never compares: a part that
+    /// ended at another target there goes back to Wi-Fi. `Err` says how the part ends, or `None` when it asks the link again.
+    async fn part_target(&self, id: &str, client: &Client, shared: &PartsShared, actual: &str, mobile: bool) -> Result<(), Option<SegEnd>> {
+        let asked = self.update(id, |r, live| (response_target(r, live, actual), safe_url(response_url(r, live, actual))));
+        let Some((key, address)) = asked else {
+            return Err(Some(SegEnd::Stopped));
         };
-        if shared.targets.lock().contains(&key) {
-            return Recheck::Same;
+        if shared.targets.lock().known.contains(&key) {
+            return Ok(());
         }
         let _resting = Resting::new(&shared.resting);
-        let _turn = shared.comparing.lock().await;
-        let first = {
-            let mut known = shared.targets.lock();
-            if known.contains(&key) {
-                return Recheck::Same;
+        if mobile {
+            let since = Instant::now();
+            let open = || {
+                let targets = shared.targets.lock();
+                targets.known.is_empty() && targets.old_address.is_none()
+            };
+            while open() && since.elapsed() < MOBILE_TARGET_WAIT {
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            let first = known.is_empty();
+        }
+        // A part on mobile data has nothing to wait for here, and a comparison can take a minute.
+        let _turn = if mobile { None } else { Some(shared.comparing.lock().await) };
+        let first = {
+            let mut targets = shared.targets.lock();
+            if targets.known.contains(&key) {
+                return Ok(());
+            }
+            let first = match &targets.old_address {
+                Some(old) => *old == address,
+                None => targets.known.is_empty(),
+            };
             if first {
-                known.push(key);
+                targets.old_address = None;
+                targets.known.push(key);
+            } else if mobile {
+                return Err(Some(SegEnd::MobileRefused));
+            } else if let Some(compared) = &mut targets.compared {
+                if *compared >= MAX_COMPARED {
+                    return Err(Some(SegEnd::Unranged));
+                }
+                *compared += 1;
             }
             first
         };
@@ -2134,18 +2182,22 @@ impl Downloads {
                     break ranges;
                 }
                 if since.elapsed() >= TARGET_WAIT {
-                    return Recheck::Unreachable;
+                    return Err(None);
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             };
-            let found = self.compare_target(id, client, &ranges, actual).await;
-            if !matches!(found, Recheck::Same) {
-                return found;
+            match self.compare_target(id, client, &ranges, actual).await {
+                Recheck::Same => {}
+                Recheck::Differs => return Err(Some(SegEnd::Fatal(Event::ValidatorChanged))),
+                // The signed address ran out meanwhile, or nothing could be compared: the link gives a fresh one.
+                Recheck::Refused(_) | Recheck::Page | Recheck::Unreachable => return Err(None),
             }
-            shared.targets.lock().push(key);
+            let mut targets = shared.targets.lock();
+            targets.old_address = None;
+            targets.known.push(key);
         }
         self.update(id, |r, _| r.validator_target = Some(key));
-        Recheck::Same
+        Ok(())
     }
 
     /// The global limit is the session's limiter, shared with torrents and every other segment.
@@ -2276,13 +2328,12 @@ impl Downloads {
             let mut reply = judge_part(status, &headers, pos, end, shared.total, &shared.validator);
             if matches!(reply, PartReply::Body) && !shared.validator.is_empty() {
                 let target = resp.url().as_str().to_owned();
-                match self.part_target(id, client, shared, &target).await {
-                    Recheck::Same => {}
-                    Recheck::Differs => return SegEnd::Fatal(Event::ValidatorChanged),
-                    _ if mobile => return SegEnd::MobileLost,
-                    _ if take.is_some() => return SegEnd::NotTaken(NotTaken::Odd),
-                    // The signed address ran out meanwhile, or nothing could be compared: the link gives a fresh one.
-                    _ => {
+                match self.part_target(id, client, shared, &target, mobile).await {
+                    Ok(()) => {}
+                    // The tail it asked for still belongs to the slow part, so whatever it met stops nothing.
+                    Err(_) if take.is_some() => return SegEnd::NotTaken(NotTaken::Odd),
+                    Err(Some(end)) => return end,
+                    Err(None) => {
                         drop(resp);
                         if !self.part_retry(shared, &mut attempts, None).await {
                             return SegEnd::Exhausted;
@@ -3963,6 +4014,115 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The link `/link` leads to `place(n, over mobile data)` at its n-th request. An address under `/whole` sends the whole
+    /// file with a 200, and one under `/other` has other bytes with the same tag and size. `slow`: 64 KiB per 50 ms. Gives the
+    /// address and the range of every request that was not for the link itself.
+    #[allow(clippy::type_complexity)]
+    async fn serve_moving(data: Arc<Vec<u8>>, slow: bool, place: fn(usize, bool) -> String) -> (u16, Arc<Mutex<Vec<(String, u64, u64)>>>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked: Arc<Mutex<Vec<(String, u64, u64)>>> = Arc::default();
+        let (links, seen) = (Arc::new(AtomicUsize::new(0)), asked.clone());
+        let other: Arc<Vec<u8>> = Arc::new(data.iter().map(|b| !b).collect());
+        tokio::spawn(async move {
+            while let Ok((mut sock, from)) = listener.accept().await {
+                let (data, other, links, seen) = (data.clone(), other.clone(), links.clone(), seen.clone());
+                tokio::spawn(async move {
+                    let mut head = Vec::new();
+                    while !head.ends_with(b"\r\n\r\n") {
+                        head.push(sock.read_u8().await?);
+                    }
+                    let head = String::from_utf8_lossy(&head).into_owned();
+                    let path = head.split(' ').nth(1).unwrap_or_default().to_string();
+                    if path == "/link" {
+                        let to = place(links.fetch_add(1, Ordering::SeqCst), boost::test_is_relay_port(from.port()));
+                        let reply = format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        sock.write_all(reply.as_bytes()).await?;
+                        return sock.shutdown().await;
+                    }
+                    let last = data.len() as u64 - 1;
+                    let range = head.to_ascii_lowercase().lines().find_map(|l| l.strip_prefix("range: bytes=").map(str::to_string));
+                    let (mut a, mut b) = (0u64, last);
+                    if let Some((from, to)) = range.as_deref().and_then(|r| r.split_once('-')) {
+                        a = from.parse().unwrap();
+                        b = to.parse().unwrap_or(last);
+                    }
+                    seen.lock().push((path.clone(), a, b));
+                    let mut line = format!("206 Partial Content\r\nContent-Range: bytes {a}-{b}/{}", last + 1);
+                    if path.starts_with("/whole") {
+                        (a, b) = (0, last);
+                        line = "200 OK".to_string();
+                    }
+                    let reply = format!(
+                        "HTTP/1.1 {line}\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: {ETAG}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        b - a + 1
+                    );
+                    sock.write_all(reply.as_bytes()).await?;
+                    let bytes = if path.starts_with("/other") { &other } else { &data };
+                    for block in bytes[a as usize..=b as usize].chunks(64 * 1024) {
+                        sock.write_all(block).await?;
+                        if slow && b > a {
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                        }
+                    }
+                    sock.shutdown().await
+                });
+            }
+        });
+        (port, asked)
+    }
+
+    /// Short ranges, which only a comparison asks for.
+    fn slices(asked: &Mutex<Vec<(String, u64, u64)>>) -> usize {
+        asked.lock().iter().filter(|(_, a, b)| b > a && b - a < OVERLAP_SLICE).count()
+    }
+
+    async fn moving(tag: &str, place: fn(usize, bool) -> String, compared: std::ops::RangeInclusive<usize>) {
+        let dir = tmpdir(&format!("moving-{tag}"));
+        let data = Arc::new(sample(BIG));
+        let (port, asked) = serve_moving(data.clone(), false, place).await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/link"), r#"{"segments":4,"name":"big.bin"}"#).unwrap();
+        wait_for(&d, "finished").await;
+        assert!(std::fs::read(dir.join("big.bin")).unwrap() == *data, "{tag}: wrong bytes");
+        assert!(d.inner.lock().records.values().all(|r| !r.split_off), "{tag} ended the split");
+        assert!(compared.contains(&slices(&asked)), "{tag}: {:?}", asked.lock());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The probe and the first part end at one address, and every later request at another one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_split_goes_on_when_the_link_leads_elsewhere_to_the_same_bytes() {
+        // Another address is compared once, whichever part meets it first, and then known for the whole run.
+        moving("mirror", |n, _| String::from(if n < 2 { "/a/big.bin" } else { "/b/big.bin" }), 1..=6).await;
+        // A signature made for each request is no other address. Another `id` is.
+        moving("signed", |n, _| format!("/a/big.bin?id=1&Expires={n}&Signature=s{n}"), 0..=0).await;
+        moving("id", |n, _| format!("/a/big.bin?id={n}&Expires={n}&Signature=s{n}"), 1..=24).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn one_part_answered_with_the_whole_file_does_not_end_the_split() {
+        moving("whole", |n, _| String::from(if n == 2 { "/whole/big.bin" } else { "/a/big.bin" }), 0..=0).await;
+    }
+
+    /// The same tag and size from another address, with other bytes: the download stops and none of them is in the file.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_split_never_joins_other_bytes_from_another_address() {
+        let dir = tmpdir("moving-other");
+        let data = Arc::new(sample(BIG));
+        let (port, _) = serve_moving(data.clone(), false, |n, _| String::from(if n < 2 { "/a/big.bin" } else { "/other/big.bin" })).await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/link"), r#"{"segments":4,"name":"big.bin"}"#).unwrap();
+        let snap = wait_for(&d, "error").await;
+        assert_eq!(snap["error"]["code"].as_str(), Some("FILE_CHANGED"), "{snap}");
+        // Either address may answer a part first. What is saved comes from that one alone.
+        let part = std::fs::read(part_path(&dir, "big.bin")).unwrap();
+        let saved = Sidecar::load(&sidecar_path(&dir, "big.bin")).expect("sidecar").segments;
+        let all = |flip: u8| saved.iter().all(|s| (s.start as usize..s.pos as usize).all(|i| part[i] == data[i] ^ flip));
+        assert!(held_of(&saved) > 0 && (all(0) || all(0xff)), "bytes of two addresses were joined: {saved:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Was one byte asked for, and nothing else?
     fn one_byte(range: &str) -> bool {
         range.split_once('-').is_some_and(|(a, b)| a == b)
@@ -5159,6 +5319,25 @@ mod tests {
         assert_eq!(snap["boost_off"], false);
         assert!(d.inner.lock().records.values().all(|r| !r.boost_off && !r.split_off));
         assert_one_writer(&stats);
+        boost_reset();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mobile data ends at another mirror than Wi-Fi. That says nothing about the download, so only Boost stops.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_mobile_part_on_another_mirror_turns_boost_off_and_not_the_split() {
+        let _g = boost::test_lock();
+        boost_on("mirror");
+        let dir = tmpdir("boost-mirror");
+        let data = Arc::new(sample(BIG));
+        let (port, asked) = serve_moving(data.clone(), true, |_, mobile| String::from(if mobile { "/b/big.bin" } else { "/a/big.bin" })).await;
+        let d = boosted(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/link"), r#"{"segments":2,"name":"big.bin"}"#).unwrap();
+        let snap = wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert!(asked.lock().iter().any(|(path, ..)| path.starts_with("/b")), "no part was asked for over mobile data");
+        assert_eq!(snap["boost_off"], true);
+        assert!(d.inner.lock().records.values().all(|r| !r.split_off));
         boost_reset();
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -333,32 +333,60 @@ impl Live {
     }
 }
 
+/// Names the target an answer came from. A host that signs its links gives a new signature and expiry with every request, for
+/// the same file at the same address, so those values are left out (`rules::unsigned`). Joining on that is safe because every
+/// caller also needs the same strong ETag and the same size, and a tag names one version of what one address holds. Another
+/// host, path or any other key in the query is another target.
 fn target_key(url: &str) -> [u8; 32] {
-    let uri = url.split_once('#').map_or(url, |(uri, _)| uri);
+    let uri = super::rules::unsigned(url.split_once('#').map_or(url, |(uri, _)| uri));
     let mut key = [0; 32];
     key.copy_from_slice(ring::digest::digest(&ring::digest::SHA256, uri.as_bytes()).as_ref());
     key
 }
 
 // An entity tag identifies a representation of one resource. A display URL loses the query.
-// Signed redirects lead to another address every few minutes, so another target is no other file by itself: the
+// A link can lead to another mirror on every request, so another target is no other file by itself: the
 // bytes on disk are compared with it before any of its bytes join them.
 fn response_matches(rec: &DlRecord, live: &Live, actual: &str) -> bool {
-    same_target(rec, response_target(rec, live, actual))
+    let actual = response_url(rec, live, actual);
+    match rec.validator_target {
+        Some(target) => target == target_key(actual),
+        None => saved_address(rec) == safe_url(actual),
+    }
 }
 
 fn response_target(rec: &DlRecord, live: &Live, actual: &str) -> [u8; 32] {
+    target_key(response_url(rec, live, actual))
+}
+
+fn response_url<'a>(rec: &'a DlRecord, live: &Live, actual: &'a str) -> &'a str {
     // A share resolver renews the address of the same file ID. A further HTTP redirect
     // from that signed address still has to match the target that answered the probe.
-    target_key(if live.direct.as_ref().is_some_and(|d| d.url == actual) { &rec.url } else { actual })
+    if live.direct.as_ref().is_some_and(|d| target_key(&d.url) == target_key(actual)) { &rec.url } else { actual }
+}
+
+/// Where the bytes of a record without `validator_target` came from, as far as it says. Versions before that field saved the
+/// address without its query, so that is all an answer can be held to, next to the strong ETag and the size. The first
+/// answer that passes gives the record its target.
+fn saved_address(rec: &DlRecord) -> String {
+    safe_url(rec.final_url.as_deref().unwrap_or(&rec.url))
+}
+
+/// The target a record keeps when its link was asked again and ended at `final_url`. Bytes on disk keep the one they came from:
+/// nothing has compared them with another one yet, and the transfer does that before it adds to them.
+fn kept_target(rec: &DlRecord, final_url: &str, asked: [u8; 32]) -> [u8; 32] {
+    match rec.validator_target {
+        _ if rec.held == 0 => asked,
+        None if saved_address(rec) == safe_url(final_url) => asked,
+        _ => proven_target(rec),
+    }
 }
 
 fn same_target(rec: &DlRecord, actual: [u8; 32]) -> bool {
     proven_target(rec) == actual
 }
 
-/// The target the bytes on disk came from or were compared with. An older record has only its address, and a restart cut the
-/// query off that, so a signed target never equals it. That is a target not known yet, never a changed file.
+/// The target the bytes on disk came from or were compared with. An older record has only its address without the query.
 fn proven_target(rec: &DlRecord) -> [u8; 32] {
     rec.validator_target.unwrap_or_else(|| target_key(rec.final_url.as_deref().unwrap_or(&rec.url)))
 }
@@ -1298,12 +1326,10 @@ impl NewLinkBind<'_> {
     fn apply(&self, rec: &mut DlRecord, live: &mut Live) {
         let h = self.opts.headers.clone().unwrap_or_default();
         let host_cookies = h.host_cookies();
-        // The same link can lead to another signed target. The bytes on disk were not compared with that one, so the record
-        // keeps the target they belong to, and the transfer compares them before it adds to them.
-        let kept = (rec.held > 0 && rec.url == self.clean.as_str()).then(|| proven_target(rec));
+        // Also when its ETag or bytes vouched for the new link: that look and the transfer's answer can come from two targets.
+        rec.validator_target = Some(kept_target(rec, self.final_url, self.target));
         rec.url = self.clean.to_string();
         rec.final_url = Some(self.final_url.to_string());
-        rec.validator_target = Some(kept.unwrap_or(self.target));
         rec.status = None;
         rec.needs_login = self.auth.is_some()
             || h.cookie.is_some()

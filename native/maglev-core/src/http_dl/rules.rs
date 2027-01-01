@@ -1165,10 +1165,32 @@ fn is_fresh_key(key: &str) -> bool {
         || matches!(k.as_str(), "token" | "access_token" | "auth_token" | "sig" | "hm" | "jwt" | "expires" | "expire" | "expiry" | "exp")
 }
 
-/// Times and rules that a signed link renews with its signature (Discord's `ex` and `is`, Azure's `st` and `se`), but that
-/// say which file it is on another site: the start of a recording, or an episode.
+/// Times and rules that a signed link renews with its signature (Discord's `ex` and `is`, Azure's `st`, `se`, `skt` and
+/// `ske`), but that say which file it is on another site: the start of a recording, or an episode.
 fn may_name_the_file(key: &str) -> bool {
-    matches!(key.to_ascii_lowercase().as_str(), "ts" | "timestamp" | "st" | "se" | "is" | "ex" | "policy")
+    matches!(key.to_ascii_lowercase().as_str(), "ts" | "timestamp" | "st" | "se" | "skt" | "ske" | "is" | "ex" | "policy")
+}
+
+/// The address without what a fresh signature changes: the values of its tokens, signatures and expiry times. Times and
+/// rules that could also name a file count only beside a signature. Scheme, host, port, path and every other key stay as they
+/// are, so an address that differs in an `id` stays another address.
+pub(super) fn unsigned(uri: &str) -> String {
+    let Some((address, query)) = uri.split_once('?') else {
+        return uri.to_string();
+    };
+    let pair = |p: &str| p.split_once('=').map(|(k, v)| (k.to_ascii_lowercase(), !v.is_empty())).unwrap_or_default();
+    let signed = query.split('&').map(pair)
+        .any(|(k, filled)| filled && (k.ends_with("signature") || matches!(k.as_str(), "sig" | "hm")));
+    let query: Vec<&str> = query
+        .split('&')
+        .map(|p| {
+            let (k, filled) = pair(p);
+            let renewed = filled && (is_fresh_key(&k) || (signed && may_name_the_file(&k)));
+            // The name stays, with its `=`.
+            if renewed { &p[..=k.len()] } else { p }
+        })
+        .collect();
+    format!("{address}?{}", query.join("&"))
 }
 
 /// Is `b` the same link as `a`, maybe with a fresh token, signature or time?
@@ -2330,6 +2352,37 @@ mod tests {
         }
         assert!(!same_but_fresh("https://x.test/f?token=a", "https://x.test/g?token=a"));
         assert!(!same_but_fresh("https://x.test/f?token=a", "http://x.test/f?token=a"));
+    }
+
+    #[test]
+    fn only_what_a_signature_renews_is_left_out_of_an_address() {
+        let same = |a: &str, b: &str| unsigned(&format!("https://x.test/f?{a}")) == unsigned(&format!("https://x.test/f?{b}"));
+        for (a, b) in [
+            // Hugging Face, GitHub, Amazon and Google.
+            ("id=1&Expires=1&Policy=a&Signature=a&Key-Pair-Id=K", "id=1&Expires=2&Policy=b&Signature=b&Key-Pair-Id=K"),
+            ("skt=1&ske=1&se=1&sig=a&jwt=a", "skt=2&ske=2&se=2&sig=b&jwt=b"),
+            ("X-Amz-Date=1&X-Amz-Signature=a", "X-Amz-Date=2&X-Amz-Signature=b"),
+            ("X-Goog-Date=1&X-Goog-Signature=a", "X-Goog-Date=2&X-Goog-Signature=b"),
+        ] {
+            assert!(same(a, b), "{b}");
+        }
+        for (a, b) in [
+            ("id=1&Signature=a", "id=2&Signature=b"),
+            // Without a signature these can name the file.
+            ("st=1", "st=2"),
+            ("se=1&token=a", "se=2&token=b"),
+            ("policy=1&sig=", "policy=2&sig="),
+            ("token=a", "token="),
+            ("token=a", "token=a&part=2"),
+            ("key=a&sig=a", "key=b&sig=b"),
+        ] {
+            assert!(!same(a, b), "{b}");
+        }
+        for url in ["https://x.test/f", "https://x.test/f?id=1&x", "https://x.test/f?"] {
+            assert_eq!(unsigned(url), url);
+        }
+        assert_ne!(unsigned("https://x.test/f?sig=a"), unsigned("https://x.test/g?sig=a"));
+        assert_ne!(unsigned("https://x.test/f?sig=a"), unsigned("https://y.test/f?sig=a"));
     }
 
     #[test]

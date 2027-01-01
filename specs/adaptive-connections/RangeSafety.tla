@@ -6,8 +6,9 @@ vars == <<phase, time, bound, mixed, early>>
 Init == /\ phase = "prefix" /\ time = 0 /\ bound = 0 /\ mixed = FALSE /\ early = FALSE
 
 \* A prefix survives a reconnect or resume. Both resources give the same tag, or the
-\* same date. Signed redirects change the target of one file, so the saved bytes are
-\* compared with a new target, and only equal ones are joined.
+\* same date. sameTarget: the same address but for its signature, which a redirect
+\* renews with every request. The saved bytes are compared with any other target, and
+\* only equal ones are joined.
 Body == /\ phase = "prefix"
         /\ \E sameTarget, sameBytes \in BOOLEAN :
               /\ sameTarget => sameBytes

@@ -85,7 +85,7 @@ stateDiagram-v2
 | `CellOpens` | The connect returning. |
 | `Reserve` | `boost.rs` `lease()`: write the new used count (`boost.json`, fsync, rename) before handing units to tasks. |
 | `CellSpends` | Each chunk read on a mobile socket takes from the lease; a task with no lease waits for one or stops at the limit. |
-| `Cell403`, `CellStops` | `http_dl/driver/segments.rs`: a mobile part answered 403, 401, 410, a changed validator or a body that does not match. The download's `boost_off` is written to its sidecar, its mobile tasks are cancelled, and each part goes back to the queue when its task ends. |
+| `Cell403`, `CellStops` | `http_dl/driver/segments.rs`: a mobile part answered 403, 401, 410, a changed validator, a body that does not match, or from another mirror than the file's (bytes are compared over Wi-Fi only). The download's `boost_off` is written to its sidecar, its mobile tasks are cancelled, and each part goes back to the queue when its task ends. |
 | `WifiStart`, `WifiFinishes`, `CellFinishes` | `segments.rs` slot scheduler. |
 | `SaveCount` | Only in the rejected `CountAfterSpend` design. |
 | `TorrentPeerStart`, `TorrentPeerOpens` | librqbit's peer adder (`vendor/librqbit/src/torrent_state/live/mod.rs`, `maglev_mobile_slot`): a downloading, non-private torrent whose Wi-Fi slots are full takes a mobile slot and dials through Boost's relay (`boost_torrent.rs` `proxy_url` gives `relay_url`), whose `connect_on` registers before it connects. |
