@@ -468,8 +468,9 @@ impl Downloads {
         let mut clock = StallClock::new(Instant::now());
         // The next chunk of a chunked transfer follows its own previous one in the same breath: no new look at the file.
         let mut skip_recheck = false;
-        // A signed address was refused when its bytes were compared, and the link was asked for a fresh one.
-        let mut target_again = false;
+        // An address of this link had no request left to compare its bytes. From then on every range begins with bytes that are on
+        // disk, so the answer itself proves that it goes on with the same file.
+        let mut overlaps = false;
         // The targets whose bytes were found equal in this run, or came first.
         let mut compared: Vec<[u8; 32]> = Vec::new();
         let mut peak = held;
@@ -519,7 +520,10 @@ impl Downloads {
                 }
             }
             skip_recheck = false;
-            let Some((builder, picker, ranged, total, validator, chunked)) = self.build_get(&id, &client, held) else {
+            // Never the whole file: a range from 0 would be a start over.
+            let lead = if overlaps { held.saturating_sub(1).min(OVERLAP_SLICE) } else { 0 };
+            let asked_from = held - lead;
+            let Some((builder, picker, ranged, total, validator, chunked)) = self.build_get(&id, &client, asked_from) else {
                 return;
             };
             let received = match body.take() {
@@ -588,7 +592,7 @@ impl Downloads {
             // A resume of a link with no ETag or date answered with that file sent whole again (see below).
             let mut sent_whole = false;
             if held > 0
-                && crate::http_dl::rules::resume_met_a_page(status, &headers, held, total, validator.as_deref())
+                && crate::http_dl::rules::resume_met_a_page(status, &headers, asked_from, total, validator.as_deref())
             {
                 if share && !read_again {
                     // A share link's file address answering like this has usually run out: read the share link again.
@@ -615,7 +619,7 @@ impl Downloads {
             }
             // A range asked for without a strong ETag: a resume, or any of the short ranges of a YouTube file.
             let dated_range = judged_ranged && validator.as_deref().is_some_and(|v| !crate::http_dl::rules::strong_etag(v));
-            let reply = if bare_changed {
+            let mut reply = if bare_changed {
                 Reply::Event(Event::ValidatorChanged)
             } else if sent_whole {
                 Reply::Event(Event::Got200OnResume)
@@ -629,7 +633,7 @@ impl Downloads {
             {
                 Reply::Event(Event::ValidatorChanged)
             } else {
-                judge_get(status, &headers, held, total, validator.as_deref(), judged_ranged)
+                judge_get(status, &headers, asked_from, total, validator.as_deref(), judged_ranged)
             };
             // The same strong ETag and size, maybe from another target than the saved bytes came from. A target is compared once
             // in this run, and that happens at most once for each connection, so a link with many mirrors costs little.
@@ -643,22 +647,41 @@ impl Downloads {
                 if held == 0 {
                     // Nothing is on disk to compare, so the file follows this target and no earlier one is vouched for.
                     compared.clear();
+                } else if lead > 0 {
+                    // The file sent whole replaces every saved byte with its own, so only a range has to fit on to them.
+                    if matches!(reply, Reply::Body { offset, .. } if offset == asked_from) {
+                        match self.lead_agrees(&id, &mut resp, asked_from, lead).await {
+                            Ok(true) => {
+                                if let Reply::Body { offset, .. } = &mut reply {
+                                    *offset = held;
+                                }
+                            }
+                            Ok(false) | Err(SliceErr::Local(_)) => {
+                                self.dispatch(&id, Event::ValidatorChanged);
+                                return;
+                            }
+                            Err(_) => {
+                                if !self.transient(&id, None).await {
+                                    return;
+                                }
+                                continue;
+                            }
+                        }
+                    }
                 } else if !known && !compared.contains(&key) {
                     match self.compare_target(&id, &client, &[(0, held)], &target).await {
-                        Recheck::Same => target_again = false,
+                        Recheck::Same => {}
                         Recheck::Differs => {
                             self.dispatch(&id, Event::ValidatorChanged);
                             return;
                         }
-                        Recheck::Refused(_) | Recheck::Page if !target_again => {
-                            target_again = true;
+                        why => {
+                            // A fresh address may be good for one request only, so the next answer brings its proof along.
+                            let again = std::mem::replace(&mut overlaps, true);
                             if share {
                                 self.update(&id, |_, l| l.direct = None);
                             }
-                            continue;
-                        }
-                        Recheck::Refused(_) | Recheck::Page | Recheck::Unreachable => {
-                            if !self.transient(&id, None).await {
+                            if (again || matches!(why, Recheck::Unreachable)) && !self.transient(&id, None).await {
                                 return;
                             }
                             continue;
@@ -923,6 +946,31 @@ impl Downloads {
             tokio::time::sleep(backoff_delay(n, retry_after, jitter())).await;
         }
         self.state_of(id) == Some(State::Downloading)
+    }
+
+    /// Reads the `lead` bytes at `from` off the front of an answer and compares them with the part file. What came behind them in
+    /// the same piece stays with the answer.
+    async fn lead_agrees(&self, id: &str, resp: &mut reqwest::Response, from: u64, lead: u64) -> Result<bool, SliceErr> {
+        let Some(part) = self.update(id, |r, _| part_path(Path::new(&r.folder), &r.name)) else {
+            return Err(SliceErr::Net);
+        };
+        let saved = tokio::task::block_in_place(|| read_local(&part, from, lead)).map_err(SliceErr::Local)?;
+        let mut left = saved.as_slice();
+        while !left.is_empty() {
+            let next = tokio::time::timeout(OVERLAP_TIMEOUT, resp.chunk()).await;
+            let Ok(Ok(Some(chunk))) = next else {
+                return Err(SliceErr::Net);
+            };
+            let n = chunk.len().min(left.len());
+            if chunk[..n] != left[..n] {
+                return Ok(false);
+            }
+            left = &left[n..];
+            if n < chunk.len() {
+                resp.extensions_mut().insert(session::ProbePrefix([chunk.slice(n..), Default::default()]));
+            }
+        }
+        Ok(true)
     }
 
     /// A pause followed immediately by resume has the same state and a different task.
