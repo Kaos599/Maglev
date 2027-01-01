@@ -23,7 +23,7 @@
 //! Vectored so that we issue 1 write call for a potentially non-contiguous chunk.
 
 pub mod filesystem;
-pub use filesystem::{Synced, UnsyncedFiles};
+pub use filesystem::{FileProof, Synced, UnsyncedFiles};
 
 #[cfg(feature = "storage_examples")]
 pub mod examples;
@@ -191,6 +191,22 @@ pub trait TorrentStorage: Send + Sync {
         Err(StaleSelectedFile.into())
     }
 
+    /// MAGLEV PATCH (hunk 24): the file's version when only its change time moved, so its bytes need the proof of the piece
+    /// hashes before `check_selected_file` lets it go. None when it needs none. `len` is its length in the torrent.
+    fn start_proof(&self, _file_id: usize, _filename: &Path, _len: u64) -> anyhow::Result<Option<FileProof>> {
+        Ok(None)
+    }
+
+    /// MAGLEV PATCH (hunk 24): a storage of its own descriptors to read these files through, and no others. It can't write.
+    fn open_for_proof(&self, _file_ids: &[usize]) -> anyhow::Result<Box<dyn TorrentStorage>> {
+        Err(StaleSelectedFile.into())
+    }
+
+    /// MAGLEV PATCH (hunk 24): the hashes matched. An error when the file moved since `start_proof`.
+    fn finish_proof(&self, _file_id: usize, _filename: &Path, _proof: &FileProof) -> anyhow::Result<()> {
+        Err(StaleSelectedFile.into())
+    }
+
     /// Removes a selected file only if it still passes the local storage check.
     fn remove_selected_file(&self, _file_id: usize, _filename: &Path) -> anyhow::Result<()> {
         Err(StaleSelectedFile.into())
@@ -265,6 +281,18 @@ impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
 
     fn check_selected_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {
         (**self).check_selected_file(file_id, filename)
+    }
+
+    fn start_proof(&self, file_id: usize, filename: &Path, len: u64) -> anyhow::Result<Option<FileProof>> {
+        (**self).start_proof(file_id, filename, len) // MAGLEV PATCH (hunk 24)
+    }
+
+    fn open_for_proof(&self, file_ids: &[usize]) -> anyhow::Result<Box<dyn TorrentStorage>> {
+        (**self).open_for_proof(file_ids) // MAGLEV PATCH (hunk 24)
+    }
+
+    fn finish_proof(&self, file_id: usize, filename: &Path, proof: &FileProof) -> anyhow::Result<()> {
+        (**self).finish_proof(file_id, filename, proof) // MAGLEV PATCH (hunk 24)
     }
 
     fn remove_selected_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {

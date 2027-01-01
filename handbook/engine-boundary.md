@@ -1063,6 +1063,7 @@ All live in `native/maglev-core/src/jni.rs` (the filter exports in `native/magle
 | `nativeRecheck` | `id`, `user`: true for the Recheck the user tapped, false for Maglev's own check after reading files into staging (only `true` answers missing files) |
 | `nativeDeleteInstance` | `id`, `deleteFiles`, `transferInstance`, `onlyUnfinished`, `savedElsewhere`: `{downloadId: [paths]}`, what Kotlin saved in picked folders for the other downloads. A file that another torrent or link uses, there or in the engine, stays. The paths are compared as places on the disk: another spelling, case or alias of a folder is the same file. Without `deleteFiles`, `transferInstance`, `onlyUnfinished`, a torrent that was still moving on (`nativeShareFromSaved`) keeps its first copy until every piece of the saved one was read, which goes on in the background. When Maglev ends before that, both stay. |
 | `nativeSetIncludedFiles` | `id`, `indicesJson` |
+| `nativeProveFiles` | `id`, `filesJson` as for `nativeRemoveFiles` or `null` for the whole torrent, `transferInstance`, `savedElsewhere`. Answers `{}` when the files can go, and `STALE_TRANSFER` when one of them is not as Maglev left it. Only a file whose change time moved is read; that can take minutes. Deletes nothing. Kotlin asks before it takes any lock for a removal with files. See [Transfer removal identity](#transfer-removal-identity). |
 | `nativeRemoveFiles` | `id`, `filesJson`, `transferInstance`, `savedElsewhere` (see `nativeDeleteInstance`). A file another download uses is only skipped. |
 | `nativeSetFilePriorities`, `nativeSetTorrentLimits` | `id`, `json` |
 | `nativeSetTorrentStopWhenDone` | `id`, `json`: `true`, `false` or `null` |
@@ -1709,7 +1710,13 @@ Debrid parent Cancel supplies a JSON object mapping every displayed live child d
 
 File-only Remove and Stop downloading missing files capture the transfer instance and the exact index and path for every file from the displayed detail. `resolveFiles` takes a fifth selection argument for `stop`. Other answers carry null. Native checks the complete selection under the tick lock and exclusive hash admission, before pausing, modifying files or changing progress. A different instance or path answers `STALE_TRANSFER`. An invalid index, padding entry or empty selection answers `INVALID_SOURCE`. The request does not rebind a path from a newer detail snapshot.
 
-The filesystem backend checks every selected file before changing the piece tracker. A present file must still match its open descriptor and the last expected file version, including size, modification time and change time. A changed or replaced file answers `STALE_TRANSFER`. Native checks each name again before unlinking. It reclaims space through the descriptor only when the filesystem confirms the file has no remaining names.
+The filesystem backend checks every selected file before changing the piece tracker. A present file must still match its open descriptor and the last expected file version: device, inode, size, modification time and change time. A changed or replaced file answers `STALE_TRANSFER`.
+
+When only the change time of an open file moved, the torrent's own piece hashes decide ([model](../specs/torrent-removal/README.md)). Android can set that time without touching the bytes, and an edit that puts the modification time back looks the same. Every piece of the file has to match, and the file must not move in any way while it is read. Otherwise the answer is `STALE_TRANSFER`, and the whole batch stays. A file with a missing piece, or one that shares a piece with a neighbour that is gone or changed, can't be proved.
+
+Both removals prove the files before they take the tick lock or the session, and before they delete or pause anything. The read has its own limit, 90 seconds and one more for every 10 MB of the pieces to read, and running out of it answers `INTERNAL`, never a verdict about the files. Kotlin calls `nativeProveFiles` first, outside its own locks, and that time doesn't count towards the 15 seconds after which it reports a removal as unconfirmed. Once proved, a file is not read again unless it moves again.
+
+Native checks each name again before unlinking. It reclaims space through the descriptor only when the filesystem confirms the file has no remaining names.
 
 ### Private post queues
 

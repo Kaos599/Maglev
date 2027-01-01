@@ -628,6 +628,34 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetFilePriorities
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeProveFiles(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    files_json: JString,
+    transfer_instance: JString,
+    saved_elsewhere: JString,
+) -> jstring {
+    let args = (
+        read_str(&mut env, &id),
+        read_str(&mut env, &files_json),
+        read_str(&mut env, &transfer_instance),
+        read_str(&mut env, &saved_elsewhere),
+    );
+    let out = match args {
+        (Some(id), Some(files), Some(instance), Some(saved)) => guarded(|| {
+            with_engine(|e| {
+                result_envelope(parse_saved_elsewhere(&saved).and_then(|saved| {
+                    e.prove_files(&id, &files, &instance, &saved)
+                }))
+            })
+        }),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRemoveFiles(
     mut env: JNIEnv,
     _class: JClass,
