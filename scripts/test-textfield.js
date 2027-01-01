@@ -28,7 +28,7 @@ check('has trailing and bare props', /\btrailing\?:/.test(code) && /\bbare\?:/.t
 check('trailing renders inside the box before the clear button', /\{trailing\b[^\n]*\{trailing\}[^\n]*\n\s*\{showClear/.test(code));
 check(
   'bare returns only the TextInput, with theme placeholder and selection colours, and passes selection through',
-  /if \(bare\) \{\s*return \(\s*<TextInput[\s\S]*?placeholderTextColor=\{colors\.textFaint\}[\s\S]*?selectionColor=\{selectionColor\(colors\)\}[\s\S]*?\{\.\.\.rest\}[\s\S]*?\/>\s*\);\s*\}/.test(code),
+  /if \(bare\) \{\s*return \(\s*<TextInput[\s\S]*?placeholderTextColor=\{colors\.textMuted\}[\s\S]*?selectionColor=\{selectionColor\(colors\)\}[\s\S]*?\{\.\.\.rest\}[\s\S]*?\/>\s*\);\s*\}/.test(code),
 );
 check('no hex or rgba literals', !/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(code));
 check('no raw spacing, radius or size numbers in styles', !/(padding\w*|margin\w*|gap|borderRadius|fontSize|minHeight|height|width):\s*\d{2,}/.test(styles));
@@ -37,7 +37,7 @@ check('surface fill and 1 px hairline', /backgroundColor: c\.surface/.test(style
 check('focus border is colors.accent, error border colors.danger', /focused && !disabled \? colors\.accent/.test(code) && /invalid \? colors\.danger/.test(code));
 check(
   'placeholder, selection and text colours come from the theme',
-  /placeholderTextColor=\{colors\.textFaint\}/.test(code) &&
+  /placeholderTextColor=\{colors\.textMuted\}/.test(code) &&
     /selectionColor=\{selectionColor\(colors\)\}/.test(code) &&
     /color: c\.text/.test(styles) &&
     /inputDisabled: \{ color: c\.textFaint/.test(styles),

@@ -65,6 +65,14 @@ object VideoWork {
     /** Ids are made by [newId]; anything with a path character in it is not one of ours. */
     fun safeId(id: String): Boolean = id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' || it == '_' }
 
+    internal fun matchesEntry(c: Context, id: String, entry: String, run: String, result: String): Boolean =
+        store.matchesEntry(dirOf(c), id, entry, run, result)
+
+    internal fun accountRun(c: Context, id: String, states: Set<String>): String? =
+        store.liveAccountRuns(dirOf(c), setOf(id), states)[id]
+
+    fun isRunning(c: Context, id: String): Boolean = store.isRunning(dirOf(c), id)
+
     /** Returns an independent copy of item [id] from the in-memory cache (loading from disk once lazily). */
     fun load(c: Context, id: String): JSONObject? = store.load(dirOf(c), id)
 
@@ -142,37 +150,40 @@ object VideoWork {
     internal fun mayUseAccount(running: Boolean, held: Boolean, hasGrant: () -> Boolean): Boolean =
         running && !held && try { hasGrant() } catch (_: Exception) { true }
 
-    /** `videoWorkList()`: the queues and jobs that still have something to show, for Transfers. Reads memory under [stateLock] only. */
+    private val liveQueueStates = setOf("running", "waitingNetwork")
+
+    /** Recheck the queue and its admitted run under the state lock while the grant reader holds its file lock. */
+    internal fun liveAccountRuns(c: Context, ids: Set<String>): Map<String, String> =
+        store.liveAccountRuns(dirOf(c), ids, liveQueueStates)
+
+    /** `videoWorkList()`: the queues and jobs that still have something to show, for Transfers. */
     fun list(c: Context): Map<String, Any?> {
-        val items = store.all(dirOf(c))
-        val showing = VideoNotices.showingIds(c)
-        // What Stop Maglev holds doesn't run, so Transfers must not say it does. Held items are reported as `paused` (the
-        // saved state stays as it is on disk, for the Resume that carries them on).
+        val items = store.listRows(dirOf(c))
+        val showing by lazy { VideoNotices.showingIds(c) }
+        // A paused presentation never changes stored state. Only a live queue not held by Stop Maglev offers revocation.
         val heldIds = com.maglev.engine.EngineHost.videoHeldIds(c)
+        val liveIds = items.asSequence().filter { it.queue && it.id !in heldIds && it.state in liveQueueStates }
+            .map { it.id }.toSet()
+        val grants by lazy { runCatching { com.maglev.engine.videosites.signin.SignInGrants.activeQueues(c, liveIds) } }
         val heldQueue = setOf("running", "waitingNetwork", "undoing")
         val heldJob = setOf("waiting", "reading", "adding")
-        // `usesAccount`: the queue has a grant to use your account, so its card on Transfers offers Stop using my account.
-        val queues = items.filter { it.optString("kind") == "queue" }.map {
-            val row = LinkedHashMap(PlaylistQueue.toMap(it))
-            val held = it.optString("id") in heldIds
-            val state = it.optString("state")
-            if (held && state in heldQueue) row["state"] = "paused"
-            // Its result notice is still in the shade (unknown counts as showing): Transfers keeps its row, so the
-            // notice's Show details still finds the queue.
-            row["noticeShowing"] = showing?.contains(VideoNotices.idFor(it.optString("id"))) ?: true
-            // Unknown is not evidence that the queue's permission was removed.
-            row["usesAccount"] = mayUseAccount(state == "running" || state == "waitingNetwork", held) {
-                com.maglev.engine.videosites.signin.SignInGrants.sitesOf(c, it.optString("id")).isNotEmpty()
+        val queues = ArrayList<Map<String, Any?>>()
+        val jobs = ArrayList<Map<String, Any?>>()
+        for (item in items) {
+            val row = LinkedHashMap(item.fields)
+            val held = item.id in heldIds
+            if (item.queue) {
+                if (held && item.state in heldQueue) row["state"] = "paused"
+                // Unknown notice or grant state still offers Show details or Stop using my account.
+                row["noticeShowing"] = showing?.contains(VideoNotices.idFor(item.id)) ?: true
+                row["usesAccount"] = mayUseAccount(item.state in liveQueueStates, held) { item.id in grants.getOrThrow() }
+                // A held Undo needs Resume, not a cleanup retry.
+                if (item.state != "undoing" && PlaylistQueue.cleanupPending(item.id)) row["cleanupPending"] = true
+                queues.add(row)
+            } else {
+                if (held && item.state in heldJob) row["state"] = "paused"
+                jobs.add(row)
             }
-            // Only a close that failed is the person's to retry: one that is merely saved as due is under way, or finishes at
-            // the next start. Undo owns cleanup until it finishes. A held Undo needs Resume, not a cleanup retry.
-            if (state != "undoing" && PlaylistQueue.cleanupPending(it.optString("id"))) row["cleanupPending"] = true
-            row
-        }
-        val jobs = items.filter { it.optString("kind") == "job" }.map {
-            val row = LinkedHashMap(VideoJobs.toMap(it))
-            if (it.optString("id") in heldIds && it.optString("state") in heldJob) row["state"] = "paused"
-            row
         }
         return mapOf("ok" to true, "queues" to queues, "jobs" to jobs, "held" to heldIds.isNotEmpty())
     }
@@ -299,7 +310,10 @@ internal class WorkStore(
     private val syncBakFd: (FileOutputStream) -> Unit = { it.fd.sync() },
 ) {
     private val initLock = Any()
+    internal class ListRow(val id: String, val state: String, val queue: Boolean, val fields: Map<String, Any?>)
+
     private val cache = LinkedHashMap<String, JSONObject>()
+    private val listRows = HashMap<String, ListRow>()
     private val deletedDuringLoad = HashSet<String>()
     private val recovered = HashSet<File>()
 
@@ -355,6 +369,7 @@ internal class WorkStore(
                 val switchingDir = loadedDir != null && loadedDir != path
                 if (switchingDir) {
                     cache.clear()
+                    listRows.clear()
                     deletedDuringLoad.clear()
                 }
                 recovered.addAll(uncertain)
@@ -375,6 +390,7 @@ internal class WorkStore(
         synchronized(initLock) {
             synchronized(stateLock) {
                 cache.clear()
+                listRows.clear()
                 deletedDuringLoad.clear()
                 cacheLoaded = false
                 loadedDir = null
@@ -420,6 +436,7 @@ internal class WorkStore(
         synchronized(stateLock) {
             switchDirIfNeededLocked(dirPath)
             cache[id] = copy
+            listRows.remove(id)
             deletedDuringLoad.remove(id)
             busyCache = null
             readingCache = null
@@ -450,10 +467,36 @@ internal class WorkStore(
         synchronized(stateLock) {
             switchDirIfNeededLocked(dirPath)
             cache[id] = copy
+            listRows.remove(id)
             deletedDuringLoad.remove(id)
             busyCache = null
             readingCache = null
         }
+    }
+
+    /** Read only the active claim. No mutable JSON can escape the store lock. */
+    fun matchesEntry(d: File, id: String, entry: String, run: String, result: String): Boolean {
+        if (!VideoWork.safeId(id)) return false
+        ensureLoaded(d)
+        return synchronized(stateLock) {
+            val q = cache[id] ?: return@synchronized false
+            if (q.optString("kind") != "queue" || q.optString("state") != "running" || q.optString("cleanupRun") != run) {
+                return@synchronized false
+            }
+            val rows = q.optJSONArray("entries") ?: return@synchronized false
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                if (row.optString("id") == entry) return@synchronized row.optString("result") == result
+            }
+            false
+        }
+    }
+
+    /** Queue workers only need the state while waiting for a reader. Keep the mutable row inside the lock. */
+    fun isRunning(d: File, id: String): Boolean {
+        if (!VideoWork.safeId(id)) return false
+        ensureLoaded(d)
+        return synchronized(stateLock) { cache[id]?.optString("state") == "running" }
     }
 
     fun load(d: File, id: String): JSONObject? {
@@ -491,6 +534,33 @@ internal class WorkStore(
         }
     }
 
+    /** Stored JSON is only replaced under the lock. Project each changed row once, without copying its entries. */
+    fun listRows(d: File): List<ListRow> {
+        ensureLoaded(d)
+        return synchronized(stateLock) {
+            cache.values.sortedBy { it.optLong("createdAt") }.mapNotNull { item ->
+                val id = item.optString("id")
+                when (item.optString("kind")) {
+                    "queue" -> listRows.getOrPut(id) { ListRow(id, item.optString("state"), true, PlaylistQueue.toMap(item)) }
+                    "job" -> listRows.getOrPut(id) { ListRow(id, item.optString("state"), false, VideoJobs.toMap(item)) }
+                    else -> null
+                }
+            }
+        }
+    }
+
+    fun liveAccountRuns(d: File, ids: Set<String>, states: Set<String>): Map<String, String> {
+        ensureLoaded(d)
+        return synchronized(stateLock) {
+            val runs = HashMap<String, String>()
+            for (id in ids) {
+                val q = cache[id] ?: continue
+                if (q.optString("kind") == "queue" && q.optString("state") in states) runs[id] = q.optString("accountGrantRun")
+            }
+            runs
+        }
+    }
+
     fun delete(d: File, id: String) {
         if (!VideoWork.safeId(id)) return
         val dirPath = d.absolutePath
@@ -505,6 +575,7 @@ internal class WorkStore(
         synchronized(stateLock) {
             switchDirIfNeededLocked(dirPath)
             cache.remove(id)
+            listRows.remove(id)
             if (!cacheLoaded) deletedDuringLoad.add(id)
             busyCache = null
             readingCache = null
@@ -545,6 +616,7 @@ internal class WorkStore(
     private fun switchDirIfNeededLocked(dirPath: String) {
         if (loadedDir != null && loadedDir != dirPath) {
             cache.clear()
+            listRows.clear()
             deletedDuringLoad.clear()
             cacheLoaded = false
             loadedDir = null

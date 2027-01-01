@@ -73,8 +73,10 @@ export default function FreeSpaceScreen() {
         removeTransfers(chosen);
         return;
       }
-      const results = await Promise.all(chosen.map((row) => removeTransfer(row, true)));
-      const message = removalSummary(results);
+      let refused: string | null = null;
+      const results = await Promise.all(chosen.map((row) => removeTransfer(row, true, (reason) => { refused ??= reason; })));
+      const summary = removalSummary(results);
+      const message = refused && chosen.length > 1 ? [summary, refused].filter(Boolean).join(' ') : refused ?? summary;
       showNotice({ message: message ?? storageCopy.removed(chosen.length), error: !!message });
     },
     [removeTransfer, removeTransfers, showNotice],

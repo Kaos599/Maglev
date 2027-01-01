@@ -182,13 +182,13 @@ class AdmissionTest {
                 mapOf("state" to "downloading", "size" to null, "downloaded" to 1 * gb),
                 mapOf("state" to "error", "size" to 6 * gb, "downloaded" to 0L, "error" to mapOf("code" to "HTTP_STATUS", "http_status" to 404)),
                 mapOf("state" to "error", "size" to 1 * gb, "downloaded" to 0L, "error" to mapOf("code" to "HTTP_STATUS", "http_status" to 503)),
-                // Paused by the user: holds nothing. Paused by the storage rule: still holds its bytes.
+                // Both pauses trigger another space check before a link can resume.
                 mapOf("state" to "paused", "paused_by" to "user", "size" to 8 * gb, "downloaded" to 0L),
                 mapOf("state" to "paused", "paused_by" to "storage_full", "size" to 2 * gb, "downloaded" to 0L),
             ),
         )
-        // 3 (torrent) + 4 + 3 (links) + 1 (503 retry) + 2 (storage pause)
-        assertEquals(13 * gb, Admission.pendingNeedFromList(list))
+        // 3 (torrent) + 4 + 3 (links) + 1 (503 retry)
+        assertEquals(11 * gb, Admission.pendingNeedFromList(list))
         val userPausedTorrent = mapOf<String, Any?>(
             "ok" to true,
             "torrents" to listOf(mapOf("finished" to false, "paused_by" to "user", "total_bytes" to 4 * gb, "progress_bytes" to 1 * gb)),

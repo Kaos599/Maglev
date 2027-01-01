@@ -11,19 +11,18 @@ import androidx.annotation.RequiresApi
 import java.util.PriorityQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /** What a DNS answer says about one name: the CNAME names it points through, in order, and how long that holds. */
-class CnameAnswer(val chain: List<String>, val ttlSeconds: Long)
+class CnameAnswer(val chain: List<String>, val ttlSeconds: Long, val directAddress: Boolean = false)
 
 /**
  * A tracker can hide behind a site's own subdomain (`metrics.example.com` is a CNAME for `example.com.tracker.net`);
  * the lists block the target but the page only names the subdomain. This finds the targets so the lists can be asked
- * about them too. The lookup goes through the phone's own resolver (so Private DNS applies). [targetsFor] serves an
+ * about them too. The lookup goes through the phone's own resolver (so Private DNS applies). [targetsForRequest] serves an
  * expired entry at once while it refreshes in the background; on a name with no answer yet it waits up to [WAIT_MS] off
  * the main thread (never on it), so a cloaked tracker is still blocked after a restart. Any failure means "no targets"
  * (the request loads as before).
@@ -42,7 +41,7 @@ object CnameUncloak {
     const val MAX_SITES = 200
     const val MAX_HOSTS_PER_SITE = 20
 
-    private val dnsExecutor: Executor = Executors.newSingleThreadExecutor { r ->
+    private val dnsExecutor = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "maglev-cname-dns").apply { isDaemon = true }
     }
 
@@ -74,33 +73,24 @@ object CnameUncloak {
 
     internal fun normalizeHost(host: String): String = host.trim().lowercase().trimEnd('.')
 
-    /** True when [host] is worth a lookup: a name (not an address, not localhost) on the page's own site. */
-    fun eligible(host: String?, page: String?): Boolean {
-        if (host.isNullOrEmpty() || page.isNullOrEmpty()) return false
+    /** The normalized DNS name and page site when the request is eligible for first-party lookup. */
+    internal fun requestName(host: String?, page: String?): Pair<String, String>? {
+        if (host.isNullOrEmpty() || page.isNullOrEmpty()) return null
         val h = normalizeHost(host)
-        if (h.isEmpty() || h == "localhost" || h.endsWith(".localhost") || h.contains(':') || h.all { it.isDigit() || it == '.' }) return false
-        return RegistrableHost.same(h, page)
+        if (h.isEmpty() || h == "localhost" || h.endsWith(".localhost") || h.contains(':') || h.all { it.isDigit() || it == '.' }) return null
+        val site = RegistrableHost.of(page)
+        return (h to site).takeIf { site.isNotEmpty() && site == RegistrableHost.of(h) }
     }
 
+    fun eligible(host: String?, page: String?): Boolean = requestName(host, page) != null
+
     /**
-     * The cached CNAME targets of [host] that are on another site than [host] itself (an internal CDN name is not a
-     * disguise), in chain order. On a cache miss it starts a deduplicated background lookup and, off the main thread,
-     * waits up to [WAIT_MS] for it (on the main thread it returns empty at once); on an expired entry it returns the
-     * previous targets while refreshing in the background.
-     * Always empty on Android before 10. Safe from any thread.
+     * Remembers an eligible name for the site's next visit and returns its cross-site CNAME targets. On a miss
+     * this waits up to [WAIT_MS] off the main thread. Always empty on Android before 10.
      */
-    fun targetsFor(host: String): List<String> {
+    fun targetsForRequest(host: String, page: String?): List<String> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
-        return cache.targetsFor(host)
-    }
-
-    /**
-     * Notes that [host] (on the page's own site) was asked for, so the next visit to the site can look it up before the
-     * page asks. Kept in memory only: up to [MAX_SITES] sites with up to [MAX_HOSTS_PER_SITE] names each, least recently
-     * used first out.
-     */
-    fun noteHost(host: String, page: String?) {
-        cache.noteHost(host, page)
+        return cache.targetsForRequest(host, page)
     }
 
     /**
@@ -121,28 +111,37 @@ object CnameUncloak {
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun query(network: Network, key: String, pending: Pending) {
-        for (type in intArrayOf(DnsResolver.TYPE_A, DnsResolver.TYPE_AAAA)) {
+        // Leave most of the cold-miss window for IPv6 even when the first query hangs.
+        val fallback = AtomicBoolean()
+        fun ask(viaA: Boolean) {
+            if (!viaA && !fallback.compareAndSet(false, true)) return
             if (pending.isDone()) return
-            val viaA = type == DnsResolver.TYPE_A
+            val type = if (viaA) DnsResolver.TYPE_A else DnsResolver.TYPE_AAAA
             val signal = CancellationSignal()
             if (!pending.setCancel(viaA) { signal.cancel() }) return
+            fun finish(answer: CnameAnswer?) {
+                pending.answer(viaA, answer)
+                if (viaA && !pending.isDone()) ask(false)
+            }
             try {
                 DnsResolver.getInstance().rawQuery(
                     network, key, DnsResolver.CLASS_IN, type, DnsResolver.FLAG_EMPTY, dnsExecutor, signal,
                     object : DnsResolver.Callback<ByteArray> {
                         override fun onAnswer(answer: ByteArray, rcode: Int) {
-                            pending.answer(viaA, if (rcode == 0) DnsAnswer.cnameChain(answer, key) else null)
+                            finish(if (rcode == 0) DnsAnswer.cnameChain(answer, key) else null)
                         }
 
                         override fun onError(error: DnsResolver.DnsException) {
-                            pending.answer(viaA, null)
+                            finish(null)
                         }
                     },
                 )
             } catch (_: Throwable) {
-                pending.answer(viaA, null)
+                finish(null)
             }
         }
+        ask(true)
+        if (!pending.isDone()) dnsExecutor.schedule({ ask(false) }, 35L, TimeUnit.MILLISECONDS)
     }
 
     /** [url] with its host swapped for [to], keeping scheme, port and path. Null when [url] has no authority. Pure. */
@@ -159,11 +158,9 @@ object CnameUncloak {
 }
 
 /**
- * Collects the answers to one name's A and AAAA queries. A resolver answers a CNAME-type query with only the record
- * at the queried name, but an A (or AAAA) query returns the whole chain, so those are what is asked. Both go out at
- * once so an IPv6-only network is not slower; the result completes on the first valid non-empty CNAME chain from either
- * query and cancels the remaining one. If a query returns an empty answer or fails (`parsed == null`), it waits for the
- * other before completing.
+ * A direct address precludes a CNAME at the same owner (RFC 1034 §3.6.2). A valid address
+ * or a chain therefore completes the lookup. NODATA, truncation and failures still need the
+ * other family. A delayed second query races the first only on slow networks.
  */
 internal class Pending(
     val key: String,
@@ -203,15 +200,15 @@ internal class Pending(
         var finish = false
         var cancelOther: (() -> Unit)? = null
         synchronized(this) {
+            if (done || (if (viaA) aDone else aaaaDone)) return
             if (viaA) aDone = true else aaaaDone = true
-            if (done) return
             remaining--
             if (parsed != null) {
                 ok = true
                 chain.addAll(parsed.chain)
                 if (parsed.chain.isNotEmpty() && parsed.ttlSeconds > 0) ttl = minOf(ttl, parsed.ttlSeconds)
             }
-            if (remaining == 0 || (parsed != null && parsed.chain.isNotEmpty())) {
+            if (remaining == 0 || (parsed != null && (parsed.chain.isNotEmpty() || parsed.directAddress))) {
                 done = true
                 finish = true
                 cancelOther = when {
@@ -273,6 +270,8 @@ internal class CnameCache(
 ) {
     private companion object {
         const val MAX_EVICT_PASSES = 4
+        // Each speculative hostname can start two queries. Keep both families for actual requests.
+        const val PREFETCH_NAMES = 4
     }
 
     private class Entry(val chain: List<String>, val expiresAt: Long, @Volatile var lastUsed: Long)
@@ -290,8 +289,16 @@ internal class CnameCache(
     private val evictingCache = AtomicBoolean(false)
     private val evictingSeen = AtomicBoolean(false)
 
-    fun targetsFor(host: String): List<String> {
-        val key = CnameUncloak.normalizeHost(host)
+    fun targetsFor(host: String): List<String> = targetsForName(CnameUncloak.normalizeHost(host))
+
+    fun targetsForRequest(host: String, page: String?): List<String> {
+        val (name, site) = CnameUncloak.requestName(host, page) ?: return emptyList()
+        // Navigation already prefetches the page's own DNS name.
+        if (!name.equals(page, ignoreCase = true)) noteName(name, site)
+        return targetsForName(name)
+    }
+
+    private fun targetsForName(key: String): List<String> {
         val now = nowMs()
         val hit = cache[key]
         if (hit != null) {
@@ -302,7 +309,7 @@ internal class CnameCache(
         val pending = lookup(key)
         if (missWaitMs <= 0L || !canWaitOnMiss()) return emptyList()
         // A request that joins an older lookup waits only for what is left of the window, never the whole of it again.
-        val waitMs = missWaitMs - (now - pending.startedAtMs)
+        val waitMs = missWaitMs - (nowMs() - pending.startedAtMs).coerceAtLeast(0L)
         if (waitMs <= 0L) return emptyList()
         val chain = try {
             pending.future.get(waitMs, TimeUnit.MILLISECONDS)
@@ -316,9 +323,11 @@ internal class CnameCache(
     }
 
     fun noteHost(host: String, page: String?) {
-        if (!CnameUncloak.eligible(host, page)) return
-        val h = CnameUncloak.normalizeHost(host)
-        val site = RegistrableHost.of(page)
+        val (name, site) = CnameUncloak.requestName(host, page) ?: return
+        noteName(name, site)
+    }
+
+    private fun noteName(name: String, site: String) {
         var stored = false
         while (!stored) {
             val seq = clock.incrementAndGet()
@@ -330,8 +339,8 @@ internal class CnameCache(
                 // Re-check after locking so a concurrent eviction never strands a write in a removed entry.
                 if (seen[site] === entry) {
                     entry.lastUsed = seq
-                    entry.hosts.remove(h)
-                    entry.hosts.add(h)
+                    entry.hosts.remove(name)
+                    entry.hosts.add(name)
                     if (entry.hosts.size > maxHostsPerSite) {
                         val it = entry.hosts.iterator()
                         if (it.hasNext()) {
@@ -359,10 +368,18 @@ internal class CnameCache(
             entry.lastUsed = clock.incrementAndGet()
             entry.hosts.toList()
         }
-        for (name in names) {
+        // Always refresh known chains. Limit guesses about which other names the next page will use.
+        // A name outside this budget still goes through the normal targetsFor check on first request.
+        var remaining = PREFETCH_NAMES
+        for (name in names.asReversed()) {
             if (name == pageKey) continue
             val hit = cache[name]
-            if (hit == null || hit.expiresAt <= now) lookup(name)
+            if (hit != null && hit.expiresAt > now) continue
+            if (hit?.chain.isNullOrEmpty()) {
+                if (remaining == 0) continue
+                remaining--
+            }
+            lookup(name)
         }
     }
 
@@ -414,6 +431,14 @@ internal class CnameCache(
             // putIfAbsent, then start: a lookup that finishes at once must not remove its entry before it is added.
             val fresh = InFlight(CompletableFuture(), now)
             if (inFlight.putIfAbsent(key, fresh) == null) {
+                // A prefetch may have completed since the initial cache miss. Publishing the slot
+                // first ensures a concurrent reader either joins it or sees that cached answer.
+                val completed = cache[key]
+                if (completed != null && completed.expiresAt > now) {
+                    fresh.future.complete(completed.chain)
+                    inFlight.remove(key, fresh)
+                    return fresh
+                }
                 if (inFlight.size > maxHosts) sweepInFlight(now)
                 startLookup(key, fresh)
                 return fresh
@@ -468,7 +493,9 @@ internal class CnameCache(
                     cache.remove(e.key, e.value)
                 }
             }
-            val excess = cache.size - maxHosts
+            if (cache.size <= maxHosts) return
+            val retain = evictionTarget(maxHosts)
+            val excess = cache.size - retain
             if (excess <= 0) return
             // Snapshot lastUsed into Candidate so concurrent reads cannot break PriorityQueue ordering.
             val oldest = PriorityQueue<Candidate>(excess, Comparator { a, b -> b.seq.compareTo(a.seq) })
@@ -488,7 +515,7 @@ internal class CnameCache(
             val victims = oldest.toTypedArray()
             victims.sortBy { it.seq }
             for (v in victims) {
-                if (cache.size <= maxHosts) return
+                if (cache.size <= retain) return
                 cache.remove(v.key, v.entry)
             }
         }
@@ -511,21 +538,20 @@ internal class CnameCache(
     }
 
     private fun pruneSeen() {
-        while (seen.size > maxSites) {
-            var oldestKey: String? = null
-            var oldestEntry: SiteEntry? = null
-            var oldestSeq = Long.MAX_VALUE
-            for (e in seen.entries) {
-                val seq = e.value.lastUsed
-                if (seq < oldestSeq) {
-                    oldestSeq = seq
-                    oldestKey = e.key
-                    oldestEntry = e.value
-                }
+        val retain = evictionTarget(maxSites)
+        repeat(MAX_EVICT_PASSES) {
+            if (seen.size <= maxSites) return
+            // Snapshot access times before ordering so a concurrent hit cannot change the sort order.
+            val oldest = seen.entries.map { Triple(it.key, it.value, it.value.lastUsed) }.sortedBy { it.third }
+            for ((site, entry) in oldest) {
+                if (seen.size <= retain) return
+                seen.remove(site, entry)
             }
-            if (oldestKey == null || oldestEntry == null || !seen.remove(oldestKey, oldestEntry)) break
         }
     }
+
+    // Keep the small caches exact and free a batch of slots on a full production cache.
+    private fun evictionTarget(max: Int): Int = if (max >= 128) max - max / 16 else max
 }
 
 /** A small, bounds-checked reader for the CNAME records of a DNS answer (RFC 1035). Pure, no Android types. */
@@ -551,6 +577,8 @@ object DnsAnswer {
                 if (p > msg.size) return null
             }
             val next = HashMap<String, String>()
+            val queried = CnameUncloak.normalizeHost(host)
+            var direct = false
             var minTtl = Long.MAX_VALUE
             repeat(answers) {
                 val owner = readName(msg, p) ?: return null
@@ -562,6 +590,9 @@ object DnsAnswer {
                 val len = u16(msg, p + 8)
                 p += 10
                 if (p + len > msg.size) return null
+                if (owner == queried && cls == CLASS_IN && ((type == 1 && len == 4) || (type == 28 && len == 16))) {
+                    direct = true
+                }
                 if (type == TYPE_CNAME && cls == CLASS_IN) {
                     val target = readName(msg, p) ?: return null
                     if (!next.containsKey(owner)) next[owner] = target
@@ -570,7 +601,7 @@ object DnsAnswer {
                 p += len
             }
             val chain = ArrayList<String>()
-            var at = CnameUncloak.normalizeHost(host)
+            var at = queried
             val seen = HashSet<String>().apply { add(at) }
             while (chain.size < CnameUncloak.MAX_CHAIN) {
                 val to = next[at] ?: break
@@ -578,7 +609,7 @@ object DnsAnswer {
                 chain.add(to)
                 at = to
             }
-            return CnameAnswer(chain, if (minTtl == Long.MAX_VALUE) 0 else minTtl)
+            return CnameAnswer(chain, if (minTtl == Long.MAX_VALUE) 0 else minTtl, direct && chain.isEmpty())
         } catch (_: IndexOutOfBoundsException) {
             return null
         }

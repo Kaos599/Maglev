@@ -5,6 +5,7 @@ import type { FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, alpha, motion, radius, spacing, type, touch } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { banners, connectionTest, foundTray } from '../../constants/copy';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { PressableScale } from '../ui';
@@ -234,7 +235,7 @@ export const FoundRow = memo(function FoundRow({ item, name, userAgent, streamLa
   );
 });
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     rowWrap: { flexDirection: 'row', alignItems: 'center' },
     // The same tint as a selected chip. It reaches past the row on both sides, so the icon tile sits inside it.
@@ -263,4 +264,4 @@ const makeStyles = (c: ThemeColors) =>
     mark: { color: c.accentText },
     tag: { ...type.mono, fontSize: type.size.sm, color: c.accentText, marginTop: 2 },
     warning: { ...type.body, fontSize: type.size.sm, lineHeight: 17, color: c.warning, marginTop: 2 },
-  });
+  }));

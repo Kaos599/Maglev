@@ -56,6 +56,8 @@ for (const [name, src] of [['Search', search], ['Feeds', feeds]]) {
 check('Search asks the network rule as one yes or no', /useEngineFact\(\s*useCallback\([\s\S]{0,120}prefetchAllowed\(/.test(search));
 // A hidden Feeds tab is unsubscribed (React Activity) and React does not compare again when it subscribes on return.
 check('a returning subscriber is told to look at once', /listeners\.add\(fn\);\s*(?:\/\/[^\n]*\s*)*fn\(\);/.test(ctx));
+check('inactive facts unsubscribe from the live telemetry store',
+  /useSyncExternalStore\(active \? telemetryStore.subscribe : [a-zA-Z]+, get, get\)/.test(ctx));
 check('the fact store follows the same value the context gives', /telemetryStore\.publish\(telemetryValue\), \[telemetryValue\]/.test(ctx));
 
 // ---- a caller that is not showing the rows is not redrawn by them
@@ -136,6 +138,96 @@ const checkbox = () => {
   return { drawn, stub: { 'components/detail/Checkbox': { Checkbox: (p) => { drawn.push(p.accessibilityLabel); return null; } } } };
 };
 const SCREENS = {
+  'ProgressBar': async () => {
+    const app = createApp();
+    const { ProgressBar } = app.use('components/ui/ProgressBar');
+    const bar = (progress, resetKey) =>
+      app.React.createElement(ProgressBar, { progress, resetKey, testID: 'test-progress' });
+    const track = () => app.find('View', p => p.testID === 'test-progress');
+    await app.mount(bar(0.25, 'one'));
+    await app.run(() => track().onLayout({ nativeEvent: { layout: { width: 160 } } }));
+    const before = app.draws.View;
+    await app.show(bar(0.25, 'one'));
+    check('an unchanged progress bar does not draw on a card update', app.draws.View === before);
+    await app.show(bar(0.75, 'one'));
+    check('actual progress changes still update the bar', track().accessibilityValue.now === 75);
+    const updated = app.draws.View;
+    await app.show(bar(0.75, 'two'));
+    check('changing the transfer identity still redraws the bar', app.draws.View > updated);
+    await app.unmount();
+  },
+  'app/settings/debrid': async () => {
+    const app = createApp({
+      engine: { debridJobAction: async () => ({ ok: true }) },
+      sheets: ['DebridAccountSheet'],
+    });
+    const warning = service => app.find('Banner', p => p.title?.includes(`may still be on ${service}`));
+    const cancelled = (id, service = 'torbox') => ({
+      id, service, phase: 'cancelled', privateDiscovery: true, stillOnService: true, files: [],
+    });
+    await app.mount(app.React.createElement(app.use('app/settings/debrid').default));
+    await app.tick({ downloads: [link('one')], debridJobs: [cancelled('one'), cancelled('two')] });
+    check('Debrid settings warns about cancelled private copies on the service',
+      !!warning('TorBox') && !warning('Real-Debrid'));
+    const before = app.draws.Banner;
+    await app.tick({ debridJobs: [cancelled('one'), cancelled('two'), { ...cancelled('public'), privateDiscovery: false }] });
+    check('Debrid warnings stay stable when irrelevant jobs arrive', app.draws.Banner === before);
+    check('Debrid warnings do not draw on ordinary transfer ticks', await drawnWhileDownloading(app, 'Banner') === 0);
+    await app.tick({ debridJobs: [cancelled('new-2'), cancelled('rd', 'realdebrid'), cancelled('new-1')] });
+    check('Debrid settings groups pending copies by service', !!warning('Real-Debrid'));
+    await app.run(() => warning('TorBox').onDismiss());
+    check('dismissing a warning forgets current copies on that service in order',
+      JSON.stringify(app.calls.filter(([call]) => call === 'debridJobAction')) === '[["debridJobAction","new-2","forget"],["debridJobAction","new-1","forget"]]');
+    await app.tick({ debridJobs: [] });
+    check('the warning goes away when the copies are no longer listed', !warning('TorBox'));
+    await app.unmount();
+  },
+  'app/download/[id]': async () => {
+    const app = createApp({ params: { id: 'one' }, sheets: ['SubtitleSheet', 'DownloadLimitSheet', 'DeleteSheet'] });
+    app.rows.downloads = [link('one')];
+    await app.mount(app.React.createElement(app.use('app/download/[id]').default));
+    const name = () => app.find('LongName', p => p.testID === 'detail-name')?.name;
+    check('Download details open for the selected download', name() === 'one.zip');
+    await app.setFront(false);
+    check('the covered download detail does not draw on live telemetry', await drawnWhileDownloading(app) === 0);
+    await app.tick({ downloads: [link('one', { name: 'Fresh.zip' })] });
+    check('the covered download detail retains the last visible snapshot', name() === 'one.zip');
+    await app.setFront(true);
+    check('the download detail catches up when it returns to the front', name() === 'Fresh.zip');
+    await app.unmount();
+  },
+  'app/torrent/[id] sheet handoffs': async () => {
+    const id = hash('a');
+    const snap = torrent(id, { eta: -1, progress: 0, savePath: PHONE, trackers: [] });
+    const waiting = [];
+    const app = createApp({
+      params: { id },
+      engine: { getDetail: async () => ({ ok: true, snapshot: snap, files: [], trackers: [], peers: [] }) },
+      sheets: ['SpeedLimitSheet', 'DeleteSheet', 'MoveSheet', 'SubtitleSheet', 'MultiSubtitleSheet'],
+      stubs: {
+        'components/browser/FloatingSheet': { afterSheetCloses: open => waiting.push(open) },
+        'components/detail/TorrentMoreSheet': {
+          TorrentMoreSheet: props => app.React.createElement(app.primitive('TorrentMoreSheet'), props),
+          FixProblemsSheet: () => null,
+        },
+      },
+    });
+    app.rows.torrents = [snap];
+    await app.mount(app.React.createElement(app.use('app/torrent/[id]').default));
+    const more = () => app.find('TorrentMoreSheet');
+    const openLimit = () => app.run(() => more().onSpeedLimit());
+    const speed = () => app.find('SpeedLimitSheet');
+    await openLimit();
+    check('a torrent follow-up waits for its opening sheet to close', waiting.length === 1 && !speed().visible);
+    await app.setFront(false);
+    await app.run(() => waiting.shift()());
+    check('covering torrent detail cancels its pending follow-up', !speed().visible);
+    await app.setFront(true);
+    await openLimit();
+    await app.run(() => waiting.shift()());
+    check('the torrent follow-up opens after the delay while detail remains in front', speed().visible);
+    await app.unmount();
+  },
   'app/free-space': async () => {
     const app = createApp({ engine: { getFreeSpace: space() }, sheets: ['DeleteSheet'] });
     Object.assign(app.rows, { torrents: [torrent(hash('a')), torrent(hash('b'), { state: 'SEEDING', finished: true, downloadedBytes: 5 * GB })], downloads: [link('one')] });
@@ -364,6 +456,35 @@ const SCREENS = {
     await late.run(() => answer(meta));
     check('a torrent added while its files were read is told as already there', late.find('EmptyBlock')?.primary?.label === 'Open it');
     await late.unmount();
+    for (const [suffix, dht, hint, code = 'METADATA_TIMEOUT', lsd = true] of [
+      ['&dn=Pack', false, true], ['', true, false], ['&tr=https%3A%2F%2Ft.example%2Fa', false, false],
+      ['&xs=https%3A%2F%2Fexample.org%2Ffile.torrent', false, false],
+      ['&x.maglev.private=unknown', false, false], ['&x.maglev.private=1', false, false],
+      ['', false, true, 'NETWORK', false], ['', false, false, 'NETWORK', true],
+      ['&x.maglev.private=unknown', false, false, 'NETWORK', false],
+      ['&tr=https%3A%2F%2Ft.example%2Fa', false, false, 'NETWORK', false],
+      ['', false, false, 'INTERNAL', false],
+    ]) {
+      const source = `magnet:?xt=urn:btih:${hash('d')}${suffix}`;
+      const stalled = createApp({ params: { source }, engine: {
+        resolveMetadata: () => new Promise(resolve => { answer = resolve; }),
+        getResolveActivity: async () => ({ ok: true, dht, peersFound: 0 }),
+      } });
+      const settings = stalled.use('modules/maglev-engine/src/MaglevSettingsStore').settingsStore.getSettings();
+      settings.network.dhtEnabled = dht;
+      settings.network.lsdEnabled = lsd;
+      await stalled.mount(stalled.React.createElement(stalled.use('app/add-torrent').default));
+      await stalled.run(() => {});
+      if (hint) check('a hash without a tracker offers recovery while waiting', stalled.text.includes('DHT') && !stalled.text.includes('Asking trackers'));
+      await stalled.run(() => answer({ ok: false, code, debugMessage: 'Original failure.' }));
+      const block = stalled.find('EmptyBlock');
+      const timeout = code === 'METADATA_TIMEOUT';
+      check(`${code} discovery advice for DHT ${dht}, local discovery ${lsd} ${suffix}`,
+        block?.primary?.label === 'Retry' && block.secondary.label === (timeout ? 'Add anyway' : 'Back') &&
+        (hint || timeout || block.body === 'Original failure.') &&
+        (block.body.includes('DHT') && block.body.includes('.torrent')) === hint && settings.network.dhtEnabled === dht);
+      await stalled.unmount();
+    }
   },
   'useSeasonBulk': async () => {
     const app = createApp();

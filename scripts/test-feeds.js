@@ -43,5 +43,32 @@ for (const [title, want] of names) {
     console.error(`  FAIL showName(${title}): expected ${JSON.stringify(want)}, got ${JSON.stringify(showName(title))}`);
   }
 }
+const screen = fs.readFileSync(path.join(__dirname, '..', 'app', '(tabs)', 'feeds.tsx'), 'utf8');
+const gate = screen.slice(screen.indexOf('  const debridDefault ='), screen.indexOf('  const [feeds,'));
+const debrid = require('../utils/debridAdd.ts');
+const direct = (enabled, loaded, usable) => require('node:vm').runInNewContext(gate + '\npeersFirst', {
+  ...debrid,
+  settings: { debrid: { enabled, downloadWith: 'realdebrid' } },
+  usableServices: () => usable, debridAccounts: [], debridFailed: [], DEBRID_SERVICES: [], debridLoaded: loaded,
+});
+if (direct(false, false, ['realdebrid']) === true && direct(true, false, ['realdebrid']) === false &&
+    direct(true, true, ['realdebrid']) === false) passed++;
+else { failed++; console.error('  FAIL Feed adds ignore debrid only when its master switch is off'); }
+const nativeDir = path.join(__dirname, '..', 'modules', 'maglev-engine', 'android', 'src', 'main', 'java', 'com', 'maglev', 'engine', 'feeds');
+const worker = fs.readFileSync(path.join(nativeDir, 'FeedWorker.kt'), 'utf8');
+const store = fs.readFileSync(path.join(nativeDir, 'FeedStore.kt'), 'utf8');
+const readBody = worker.slice(worker.indexOf('override suspend fun doWork()'), worker.indexOf('private fun startDrain('));
+const commitBody = store.slice(store.indexOf('internal fun commitPoll('), store.indexOf('fun remove('));
+const commitsTogether = /FeedStore\.commitPoll\(c, poll, reads\) \{ ensureActive\(\) \}/.test(readBody)
+  && !/FeedStore\.(?:seen|pending)\(c/.test(readBody.slice(0, readBody.indexOf('FeedStore.commitPoll')))
+  && /synchronized\(lock\)[\s\S]*config\(p\)[\s\S]*readPending\(p\)[\s\S]*seen\(p,[\s\S]*edit\.putString\(KEY_PENDING,[\s\S]*checkActive\(\)[\s\S]*edit\.apply\(\)/.test(commitBody)
+  && (commitBody.match(/\.apply\(\)/g) ?? []).length === 1;
+if (commitsTogether) passed++;
+else { failed++; console.error('  FAIL Cancelled polls cannot mark a match seen without its pending add'); }
+const host = fs.readFileSync(path.join(nativeDir, '..', 'EngineHost.kt'), 'utf8');
+if (/code == "LAN_ADDRESS"[\s\S]{0,120}done.add\(p\)/.test(host)
+    && /FeedStore\.remove\(c, done, localMatch/.test(host)
+    && /putString\(KEY_LAST_ERROR,[^\n]*IP.*\.local/.test(store)) passed++;
+else { failed++; console.error('  FAIL A refused local torrent match leaves guidance instead of retrying forever'); }
 console.log(`\nfeeds: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

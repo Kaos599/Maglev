@@ -74,7 +74,7 @@
     "home.how.title": "Maglevの仕組み",
     "home.how.lede": "Maglevがファイルの保存に使うツールを紹介します。",
     "home.compare.title": "Maglevの比較",
-    "home.compare.lede": "各アプリのウェブサイトにある情報（{{DATE}}時点）に基づきます。「いいえ」には、サイトに記載のない機能も含みます。",
+    "home.compare.lede": "各アプリのウェブサイトにある情報（{{DATE}}時点）に基づきます。",
     "home.compare.full": "詳しい比較を見る",
     "home.compare.switching": "他のアプリから乗り換えますか？",
     "home.compare.caption": "Maglevと{{APPS}}の比較",

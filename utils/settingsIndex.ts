@@ -723,6 +723,8 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
 
   // Backup
+  e("backup-backup-folder-and-contents", "Backup folder and contents", "backup", "Backup and restore", ["periodic backup selection"]),
+  e("backup-hourly-backups", "Hourly backups", "backup", "Backup and restore", ["automatic scheduled backups"]),
   e(
     "backup-export",
     "Export backup",
@@ -994,6 +996,8 @@ const ALL_SETTINGS: SettingEntry[] = [
     ["allow", "whitelist", "ads", "exception", "blocking off", "sites allowed to show ads", "turn off blocking"],
     "Ads",
   ),
+  e("browser-toolbar-position", "Address bar position", "browser-general", "Browser · General", ["toolbar", "top", "bottom"], "Toolbar"),
+  e("browser-toolbar-shortcut", "Toolbar shortcut", "browser-general", "Browser · General", ["pin", "back", "forward", "home", "new tab", "found"], "Toolbar"),
   e(
     "browser-engine-duckduckgo",
     "DuckDuckGo",
@@ -1319,7 +1323,7 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "browser-export-bookmarks",
-    "Export bookmarks",
+    "Export all bookmarks",
     "browser",
     "Browser",
     ["export", "bookmarks", "backup", "save", "html", "transfer", "move", "chrome", "firefox", "safari", "favorites", "favourites"],
@@ -2181,6 +2185,34 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Results",
   ),
   e(
+    "search-manage",
+    "Manage sources",
+    "search-providers",
+    "Search sources",
+    ["manage search sources", "add sources", "source settings"],
+  ),
+  e(
+    "search-lists",
+    "Source lists",
+    "search-providers",
+    "Search sources",
+    ["group sources", "search filters", "edit lists", "new list"],
+  ),
+  e(
+    "search-web",
+    "Web sources",
+    "search-providers",
+    "Search sources",
+    ["file directory", "direct downloads", "ddl", "search url", "website", "import json", "import sources"],
+  ),
+  e(
+    "search-options",
+    "Search options",
+    "search-providers",
+    "Search sources",
+    ["search preferences", "source warnings", "search behavior"],
+  ),
+  e(
     "search-jackett",
     "Connect Jackett or Prowlarr",
     "search-providers",
@@ -2195,7 +2227,7 @@ const ALL_SETTINGS: SettingEntry[] = [
       "own server",
       "tracker",
     ],
-    "Your own indexer",
+    "Manage sources",
   ),
 
   // Speed & queue
@@ -2600,11 +2632,25 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Adding downloads",
   ),
   e(
+    "downloads-default-trackers",
+    "Default trackers",
+    "downloads",
+    "Adding and finishing",
+    ["torrent", "public torrents", "announce", "add trackers"],
+    "Torrents",
+    { lead: ["trackers", "torrent trackers"] },
+  ),
+  e("trackers-built-in", "Use built-in trackers", "default-trackers", "Default trackers", ["torrent", "built in", "announce"]),
+  e("trackers-custom", "Custom trackers", "default-trackers", "Default trackers", ["torrent", "manual", "paste", "tracker addresses"]),
+  e("trackers-import", "Import from URL", "default-trackers", "Default trackers", ["import tracker list", "HTTPS", "tracker link"]),
+  e("trackers-daily", "Refresh every 24 hours", "default-trackers", "Default trackers", ["daily tracker refresh", "automatic", "schedule"]),
+  e("trackers-refresh", "Refresh now", "default-trackers", "Default trackers", ["refresh trackers now", "update tracker list"]),
+  e(
     "downloads-parts",
     "Parts per download",
     "downloads",
     "Adding and finishing",
-    ["parts", "threads", "split", "segments", "connections", "faster", "speed", "link"],
+    ["parts", "threads", "split", "segments", "connections", "faster", "speed", "link", "auto", "automatic", "adaptive", "32"],
     "Link downloads",
   ),
   e(
@@ -2757,6 +2803,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-general",
     "Browser · General",
     ["tab groups", "tab icons", "favicon", "favicons", "bookmarks", "history", "frequent sites", "start page", "bottom bar", "strip", "switch tabs", "close tab"],
+    "Tabs",
+  ),
+  e(
+    "browser-hide-tab-previews",
+    "Hide website content in tab previews",
+    "browser-general",
+    "Browser · General",
+    ["tabs", "screenshots", "thumbnails", "privacy", "tab switcher", "page images"],
     "Tabs",
   ),
   e(
@@ -3160,6 +3214,13 @@ const ALL_SETTINGS: SettingEntry[] = [
       "twitter",
     ],
     undefined, { lead: ["sign in","sign out","log out","logout"] },
+  ),
+  e(
+    "video-sites-playlist-first",
+    "Sign in first for playlists",
+    "video-sites-sign-in",
+    "Sites that use your account",
+    ["sign in first for playlists", "playlist sign in", "playlist account", "public playlists"],
   ),
   e(
     "video-sites-sign-in-add",

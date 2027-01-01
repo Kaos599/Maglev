@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChipGroup } from '../components/settings/SettingsParts';
+import { AutoPartsDialog } from '../components/add/AutoPartsDialog';
 import { PartsRow } from '../components/add/PartsRow';
-import { DownloadParts, partsDecidedByFile, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
+import { DownloadParts, partsDecidedByFile, segmentCount, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
 import { Image, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
@@ -32,7 +33,7 @@ import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
 import { CARD_TOO_BIG_TITLE, probeErrorView } from '../utils/downloadCopy';
-import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, signInCopy, videoReadErrorTitle } from '../constants/copy';
+import { addFlowCopy, banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, signInCopy, videoReadErrorTitle } from '../constants/copy';
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
@@ -52,13 +53,12 @@ import { afterCheck, mayBeReaderPage } from '../utils/readerSites';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser, offersOtherApps,
-  isMusicLink, isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, linkKind, partsOption, readingLine, suggestedBaseName, videoSiteErrorMessage,
+  isMusicLink, isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, linkKind, audioLanguageOption, partsOption, readingLine, suggestedBaseName, videoSiteErrorMessage,
   type SoundQuality, type VideoSiteErrorDetails, type VideoSiteInfo,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
 import { loadPlaybackSupport } from '../utils/playbackSupport';
 import { OPTIONS_COPY } from '../utils/downloadOptions';
-import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 import { useDebugControls } from '../utils/debug/debugControls';
@@ -206,7 +206,7 @@ export default function AddDownloadScreen() {
   // Parts default to the Settings > Downloads pref; the chips below override it for this download only.
   const [linkPrefs] = useLinkDownloadPrefs();
   const [partsOverride, setPartsOverride] = useState<DownloadParts | null>(null);
-  const parts: DownloadParts = partsOverride ?? linkPrefs.downloadParts;
+  const parts = segmentCount(partsOverride ?? linkPrefs.downloadParts);
   const token = useRef(0);
   const urlRef = useRef('');
   // A video link gets the Subtitles row.
@@ -541,11 +541,11 @@ export default function AddDownloadScreen() {
         return;
       }
       setProbe(null);
-      // The server says the link is a playlist (its link has no .m3u8 or .mpd): the stream sheet takes it.
+      // IS_STREAM identifies a playlist, but does not tell live DASH from live HLS.
       if ((res.code ?? '').toUpperCase() === 'IS_STREAM') {
         setStreamItem(selectStream({
-          id: input, url: input, kind: 'video', mime: null, ext: 'm3u8',
-          name: '', size: null, width: null, height: null, source: 'page', stream: 'hls', pageUrl: '', pageTitle: '',
+          id: input, url: input, kind: 'video', mime: null, ext: null,
+          name: '', size: null, width: null, height: null, source: 'page', stream: null, pageUrl: '', pageTitle: '',
           private: privateLink,
         }, '', null));
         setPhase('input');
@@ -815,7 +815,7 @@ export default function AddDownloadScreen() {
       if (res.code === 'DUPLICATE') {
         duplicate.recheck();
         setPhase(fromError ? 'error' : 'ready');
-        setAddError('Transfers changed. Check the file again.');
+        setAddError(addFlowCopy.transfersChanged);
         return;
       }
       haptic('fail');
@@ -849,11 +849,8 @@ export default function AddDownloadScreen() {
       setAddStopped(false);
       const joined = partsOption(picked);
       // An Audio only row that ends as an M4A Maglev writes (a video's sound, a playlist, a plain M4A) carries the title,
-      // artist, album and thumbnail as tags. The thumbnail is fetched to a cache file the engine copies when the
-      // download is added, so the file goes again right after.
+      // artist, album and thumbnail as tags. The native worker handles slow thumbnails.
       const tagM4a = picked.audioOnly && !joined && !!(picked.extractAudio || picked.stream || picked.ext.toLowerCase() === 'm4a');
-      const cover = tagM4a && !privatePage ? await fetchCover(site.thumbnail, site.id || String(Date.now())) : null;
-      const coverFile = coverPath(cover);
       const artist = site.artist ?? site.uploader;
       const tags: DownloadOptions = tagM4a
         ? {
@@ -862,10 +859,11 @@ export default function AddDownloadScreen() {
             ...(artist ? { audioArtist: artist } : {}),
             ...(site.album ? { audioAlbum: site.album } : {}),
             ...(site.trackNumber ? { audioTrack: site.trackNumber } : {}),
-            ...(coverFile ? { audioCoverPath: coverFile } : {}),
+            ...(!privatePage && site.thumbnail ? { audioCoverUrl: site.thumbnail } : {}),
           }
         : {};
       const base = {
+        ...audioLanguageOption(picked),
         headers: engineHeaders(picked.video),
         pageUrl: spotlight ?? urlRef.current,
         ...(spotlight && picked.audioOnly ? { sound: true } : {}),
@@ -882,18 +880,13 @@ export default function AddDownloadScreen() {
         ...(queued ? { paused: true, queued: true } : {}),
       };
       // A site that only streams: the row is a playlist, saved by the same stream path the browser's stream sheet uses.
-      let res;
-      try {
-        res = picked.stream
-          ? await startVideoSiteStream({ probeStream: (url, options) => probeStream(url, { ...options, ...(privatePage ? { privateTab: true } : {}) }), startDownload }, picked, { ...base, ...tags })
-          : await startDownload(picked.video.url, {
-              ...base,
-              ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
-              ...tags,
-            });
-      } finally {
-        dropCover(cover);
-      }
+      const res = picked.stream
+        ? await startVideoSiteStream({ probeStream: (url, options) => probeStream(url, { ...options, ...(privatePage ? { privateTab: true } : {}) }), startDownload }, picked, { ...base, ...tags })
+        : await startDownload(picked.video.url, {
+            ...base,
+            ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
+            ...tags,
+          });
       if (res.ok) {
         noteAdded(res.id);
         added = true;
@@ -1127,7 +1120,7 @@ export default function AddDownloadScreen() {
                 // Only you can do the site's check, on its page; the file is then tapped there.
                 : errorView?.primary === 'openPage' && opensPage
                   ? { label: sessionCopy.openPage, onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
-                : { label: 'Try again', onPress: () => void submit(urlRef.current, false, true) }
+                : { label: 'Try again', onPress: () => void submit(urlRef.current, allowLanRef.current, true) }
           }
           secondary={
             notAFile
@@ -1197,7 +1190,7 @@ export default function AddDownloadScreen() {
         <View style={styles.labelRow}>
           <Text style={styles.meta}>Quality</Text>
         </View>
-        <View style={styles.cards} accessibilityRole="radiogroup">
+        <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel="Quality">
           {displayedOptions.map((o) => (
             <RadioCard
               key={o.id}
@@ -1236,7 +1229,7 @@ export default function AddDownloadScreen() {
           </PressableScale>
         </View>
         <SaveToCard save={save} disabled={adding} />
-        {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
+        {mobileNote ? <Banner tone="info" title={addFlowCopy.mobileData} body={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
         {addError ? (
           addStopped ? (
@@ -1249,7 +1242,7 @@ export default function AddDownloadScreen() {
               actionBeside
             />
           ) : (
-            <Banner tone="danger" title={addError} />
+            <Banner tone="danger" title={addFlowCopy.downloadFailed} body={addError} />
           )
         ) : null}
       </Screen>
@@ -1301,10 +1294,13 @@ export default function AddDownloadScreen() {
         <SaveToCard save={save} disabled={adding} />
         {subs.show ? <SubtitlesAutoRow on={subs.on} onChange={subs.setOn} disabled={adding} /> : null}
         {subs.node}
+        {!adding && !asking && !duplicate.checking && !privatePage && !linkHeadersRef.current.privateTab &&
+          space.free !== null && !doesntFit && !nameInvalid && !save.blocked && !addError && partsOverride === null &&
+          partsDecidedByFile(probe) === null ? <AutoPartsDialog parts={linkPrefs.downloadParts} /> : null}
         <PartsRow defaultParts={linkPrefs.downloadParts} picked={partsOverride} onPick={setPartsOverride} decided={partsDecidedByFile(probe)} disabled={adding} />
-        {mobileNote ?<Banner tone="info" title={mobileNote} /> : null}
+        {mobileNote ?<Banner tone="info" title={addFlowCopy.mobileData} body={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
-        {addError && !addStopped ? <Banner tone="danger" title={addError} /> : null}
+        {addError && !addStopped ? <Banner tone="danger" title={addFlowCopy.downloadFailed} body={addError} /> : null}
         {addStopped ? (
           <StoppedProbe error={{ engineStopped: true }} reason={addError ?? undefined} retry={() => {
             // Transfers may have changed while the downloader was off, so the file is checked again and Start is the user's.
@@ -1353,7 +1349,7 @@ export default function AddDownloadScreen() {
       <View style={styles.gap}>
         <Button label="Get info" size="lg" fullWidth disabled={!canSubmit} onPress={() => void submit(text)} />
       </View>
-      <StreamSheet item={streamItem} allowLan={streamAllowLan} onAdded={noteAdded} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => Clipboard.setStringAsync(u).then(() => true, () => false)} />
+      <StreamSheet item={streamItem} allowLivePlayback={!privatePage && !videoPrefs.privateBrowsing} allowLan={streamAllowLan} onAdded={noteAdded} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => Clipboard.setStringAsync(u).then(() => true, () => false)} />
     </Screen>
   );
 }

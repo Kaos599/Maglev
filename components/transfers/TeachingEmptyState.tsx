@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
-import { Button, PressableScale } from '../ui';
+import { Button, PressableScale, useNarrowText } from '../ui';
 import { empty } from '../../constants/copy';
 
 /** Room under the content for the + button, which floats over this screen's bottom corner. */
@@ -43,6 +43,7 @@ function FinderTile({ icon, title, subtitle, onPress }: { icon: PixelIconName; t
 export function TeachingEmptyState({ onAdd, onOpenFile, onSearch, onBrowse, searchSources }: TeachingEmptyStateProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const narrow = useNarrowText();
   const hint = empty.transfers.shareHint;
   return (
     // Centred while it fits; at large text on a small screen it starts at the top and scrolls.
@@ -63,8 +64,8 @@ export function TeachingEmptyState({ onAdd, onOpenFile, onSearch, onBrowse, sear
         <Text style={styles.dividerLabel}>or find something</Text>
         <View style={styles.rule} />
       </View>
-      <View style={styles.finders}>
-        <FinderTile icon="search" title="Search" subtitle={`${searchSources} ${searchSources === 1 ? 'source' : 'sources'} at once`} onPress={onSearch} />
+      <View style={[styles.finders, narrow && styles.findersStacked]}>
+        <FinderTile icon="search" title="Search" subtitle={`${searchSources} ${searchSources === 1 ? 'source' : 'sources'}`} onPress={onSearch} />
         <FinderTile icon="network" title="Browser" subtitle="Find media on a page" onPress={onBrowse} />
       </View>
       <View style={styles.hint} accessible accessibilityLabel={hint}>
@@ -101,6 +102,7 @@ const makeStyles = (c: ThemeColors) =>
     rule: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: c.border },
     dividerLabel: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
     finders: { marginTop: spacing.lg, alignSelf: 'stretch', flexDirection: 'row', gap: spacing.md },
+    findersStacked: { flexDirection: 'column' },
     tileOuter: { flex: 1 },
     finder: {
       minHeight: touch.min,
@@ -116,7 +118,7 @@ const makeStyles = (c: ThemeColors) =>
     },
     finderTitle: { ...type.bodyStrong, fontSize: type.size.base, color: c.text, textAlign: 'center' },
     hint: { marginTop: spacing.xxl, minHeight: touch.min, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
-    hintText: { ...type.body, fontSize: type.size.sm, lineHeight: 16, color: c.textMuted, textAlign: 'center' },
+    hintText: { ...type.body, flexShrink: 1, fontSize: type.size.sm, lineHeight: 16, color: c.textMuted, textAlign: 'center' },
     hintStrong: { ...type.bodyStrong, color: c.text },
     finderSub: { ...type.body, fontSize: type.size.sm, lineHeight: 16, color: c.textMuted, textAlign: 'center' },
   });

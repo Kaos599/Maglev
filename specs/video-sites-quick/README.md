@@ -143,6 +143,10 @@ Card (`QuickCard.tla`):
 
 Queue (`PlaylistQueue.tla`):
 
+`PlaylistLookahead.tla` covers the two reads that can overlap inside one queue step. `Read` reserves the current and adjacent playlist entries in `ReadSlots`, shared with Quick jobs. `Finish` leaves the second answer in memory until its turn. Only the head can `Commit` through the ordinary space, duplicate and cancellation checks. `Drop` forgets the answer on a stop, a different run or a restart. Mixed batches, private lists and posts keep their original order of reads. A queue that explicitly requested an account can start on that site with a live grant. `VideoSites.withPolicy` checks the grant again for every entry.
+
+Caption links for public pages stay in `CaptionLinks` for up to five minutes of reuse. The [OkHttp client](https://square.github.io/okhttp/4.x/okhttp/okhttp3/-ok-http-client/) sends no credentials and follows no redirects. A missing, expired or unusable selection falls back to the existing extractor. The subtitle staging states stay the same.
+
 | Rule | In plain words |
 |---|---|
 | `OnlyPickedAdded` | No entry you didn't tick is ever added. |

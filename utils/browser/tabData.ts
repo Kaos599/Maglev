@@ -47,11 +47,11 @@ export type TabData = {
   passwordCharge?: ChargeEvent;
 };
 
-/** The page a tab's picture may be drawn from: any page a normal tab shows. */
+/** The page a tab's picture may be drawn from: the document must belong to the same browsing mode. */
 export function previewDocument(tab: Tab, data: TabData, permitted: boolean): string {
   const p = data.page;
-  if (!permitted || tab.state !== 'live' || tab.private !== false || !tab.url || p?.url !== tab.url ||
-      p.private !== false || p.session || !p.committed || p.loadFailed || p.sslRefused ||
+  if (!permitted || tab.state !== 'live' || !tab.url || p?.url !== tab.url ||
+      p.private !== tab.private || (tab.private ? !p.session : !!p.session) || !p.committed || p.loadFailed || p.sslRefused ||
       data.blockedPage || data.loadError || data.loadRetrying || data.crashed || data.refused) return '';
   return p.documentId || '';
 }

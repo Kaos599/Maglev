@@ -177,9 +177,11 @@ const sorted = (list) => [...list].sort().join();
     app.calls.length = 0;
     await app.show(createElement(Tab));
     await pass(app, 60_000);
-    check(`${name}: the screen is built`, (app.draws[name === 'settings' ? 'ListRow' : 'Chip'] ?? 0) > 1, app.draws);
-    const effectsRan = () => app.all(name === 'settings' ? 'ListRow' : 'Chip').length > 0;
-    check(`${name}: no effect of the screen has run`, !effectsRan());
+    // Category chips live in a closed sheet. The search field and idle prompt mount with the tab itself.
+    const markers = name === 'settings' ? ['ListRow'] : ['TextField', 'EmptyBlock'];
+    check(`${name}: the screen is built`, markers.every(k => (app.draws[k] ?? 0) >= (name === 'settings' ? 2 : 1)), app.draws);
+    const effectsRan = () => markers.every(k => app.all(k).length > 0);
+    check(`${name}: no effect of the screen has run`, markers.every(k => app.all(k).length === 0));
     check(`${name}: no timer is left running`, timers.size === 0, timers.size);
     const drawn = JSON.stringify(app.draws);
     for (let i = 1; i <= 5; i++) { await app.tick({ torrents: [row(i)] }); await pass(app, 1_000); }

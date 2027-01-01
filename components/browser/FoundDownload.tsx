@@ -106,7 +106,7 @@ export function FoundDownloadSheet({
   target: DownloadTarget | null;
   onClose: () => void;
   /** The link turned out to be a video playlist: the caller opens the stream sheet for it. `allowLan`: the user allowed its device here. */
-  onStream?: (target: DownloadTarget, kind: 'hls' | 'dash', allowLan: boolean) => void;
+  onStream?: (target: DownloadTarget, kind: 'hls' | 'dash' | null, allowLan: boolean) => void;
   /** Opens the new download in Transfers (the View action on the notice). */
   onView?: (id: string) => void;
   relink?: RelinkTarget | null;
@@ -195,7 +195,7 @@ export function FoundDownloadSheet({
         return;
       }
       if ((res.code ?? '').toUpperCase() === 'IS_STREAM' && onStream) {
-        onStream(target, playlistKind(target.mime, url) ?? 'hls', allowedUrl.current === url);
+        onStream(target, playlistKind(target.mime, url), allowedUrl.current === url);
         return;
       }
       const secret = await privateRefusalText(target, res);

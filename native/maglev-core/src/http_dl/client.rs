@@ -1,8 +1,8 @@
-//! The download client: HTTP/1.1 first, and the other protocol once when a host refuses.
+//! The download client: negotiate HTTPS with ALPN, remembering hosts that require HTTP/1.1.
 //!
 //! Hosts disagree on HTTP versions. Some CDNs answer 403 to every HTTP/1.1 request and serve only HTTP/2; others
-//! (Cloudflare in front of some sites) refuse an HTTP/2 client that isn't a browser and serve HTTP/1.1. So every
-//! request starts over HTTP/1.1, as Maglev always did, and a refusal (`refused`) over https is asked once more over
+//! (Cloudflare in front of some sites) refuse an HTTP/2 client that isn't a browser and serve HTTP/1.1. On HTTPS,
+//! offer both versions on the first handshake. A refusal (`refused`) is asked once more over
 //! the other protocol. When `redirect::send_following` is about to retry a refusal with `Origin`, the first try is
 //! not switched (`execute_with`): the retry with `Origin` is, so a refusal costs at most three requests. When that answer is not a refusal, the host (name and port) is remembered and its later requests
 //! start on that protocol, both ways. The memory belongs to the client and is shared by every client `fresh` makes
@@ -15,6 +15,7 @@
 //! API checked against reqwest 0.13 (docs.rs/reqwest/0.13): `ClientBuilder::http1_only`, `Client::{get, execute}`,
 //! `Request::try_clone`, `Response::{status, headers}`; ALPN `h2` + `http/1.1` with the `http2` feature.
 
+use super::{redirect::SendError, rules::LanScope};
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::{Arc, OnceLock};
@@ -84,8 +85,9 @@ pub struct Client {
 }
 
 struct Inner {
+    scope: LanScope,
     h1: reqwest::Client,
-    /// Built on first use: most hosts never need it.
+    /// Built on the first HTTPS request.
     h2: OnceLock<Option<reqwest::Client>>,
     /// `None` for a plain client (tests): no fallback, everything over `h1`.
     build: Option<Build>,
@@ -96,9 +98,11 @@ struct Inner {
 
 impl Client {
     /// A client with no fallback: every request goes through `c`.
+    #[cfg(test)]
     pub fn plain(c: reqwest::Client) -> Client {
         Client {
             inner: Arc::new(Inner {
+                scope: LanScope::LanOrigin,
                 h1: c,
                 h2: OnceLock::new(),
                 build: None,
@@ -115,8 +119,13 @@ impl Client {
     }
 
     /// A client whose two protocols `build` makes (`Proto::H1` must be HTTP/1.1 only).
+    #[cfg(test)]
     pub fn build(build: impl Fn(Proto) -> Result<reqwest::Client, String> + Send + Sync + 'static) -> Result<Client, String> {
-        Client::build_with(Arc::new(build), Arc::default(), false)
+        Client::scoped(LanScope::LanOrigin, build)
+    }
+
+    pub(super) fn scoped(scope: LanScope, build: impl Fn(Proto) -> Result<reqwest::Client, String> + Send + Sync + 'static) -> Result<Client, String> {
+        Client::build_with(scope, Arc::new(build), Arc::default(), false)
     }
 
     /// The same as `build`, but the other protocol is tried over plain http too, so a test server can play both.
@@ -124,19 +133,19 @@ impl Client {
     pub fn build_any_scheme(
         build: impl Fn(Proto) -> Result<reqwest::Client, String> + Send + Sync + 'static,
     ) -> Result<Client, String> {
-        Client::build_with(Arc::new(build), Arc::default(), true)
+        Client::build_with(LanScope::LanOrigin, Arc::new(build), Arc::default(), true)
     }
 
-    fn build_with(build: Build, memo: Arc<Mutex<RecentCache<String, Proto>>>, any_scheme: bool) -> Result<Client, String> {
+    fn build_with(scope: LanScope, build: Build, memo: Arc<Mutex<RecentCache<String, Proto>>>, any_scheme: bool) -> Result<Client, String> {
         let h1 = build(Proto::H1)?;
-        Ok(Client { inner: Arc::new(Inner { h1, h2: OnceLock::new(), build: Some(build), memo, any_scheme }) })
+        Ok(Client { inner: Arc::new(Inner { scope, h1, h2: OnceLock::new(), build: Some(build), memo, any_scheme }) })
     }
 
     /// A client with connections of its own and the same protocol memory: one per part or stream lane, so they never
     /// share one HTTP/2 connection. A plain client is returned as it is.
     pub fn fresh(&self) -> Result<Client, String> {
         match &self.inner.build {
-            Some(b) => Client::build_with(b.clone(), self.inner.memo.clone(), self.inner.any_scheme),
+            Some(b) => Client::build_with(self.inner.scope.clone(), b.clone(), self.inner.memo.clone(), self.inner.any_scheme),
             None => Ok(self.clone()),
         }
     }
@@ -162,39 +171,50 @@ impl Client {
         }
     }
 
-    /// The protocol a request to `url` starts on: the remembered one, else HTTP/1.1.
+    /// The protocol a request to `url` starts on: the remembered one, else let the HTTPS server choose.
     pub(crate) fn first_proto(&self, url: &Url) -> Proto {
-        self.inner.memo.lock().get(&host_key(url)).copied().unwrap_or(Proto::H1)
+        let default = if url.scheme() == "https" && self.inner.build.is_some() { Proto::H2 } else { Proto::H1 };
+        self.inner.memo.lock().get(&host_key(url)).copied().unwrap_or(default)
     }
 
     /// Sends one request (no redirect is followed). Over https a refused answer is asked once more over the other
     /// protocol; when that one isn't refused it is the answer and the host is remembered on that protocol. Otherwise
-    /// the first answer stands. A request that fails to send is not tried again here.
-    pub async fn execute(&self, req: Request) -> reqwest::Result<Response> {
+    /// the first answer stands. Only explicit TLS negotiation alerts are retried when sending fails.
+    pub async fn execute(&self, req: Request) -> Result<Response, SendError> {
         self.execute_with(req, true).await
     }
 
     /// `execute` with the switch to the other protocol on or off. Off still starts on the remembered protocol; the
     /// caller turns it off when a retry of its own (with `Origin`) is about to follow a refusal, so one refusal never
     /// costs both retries on top of each other.
-    pub async fn execute_with(&self, req: Request, switch: bool) -> reqwest::Result<Response> {
+    pub async fn execute_with(&self, req: Request, switch: bool) -> Result<Response, SendError> {
         let url = req.url().clone();
+        // A literal address never reaches the DNS resolver. Apply the original
+        // link's scope before either protocol can connect, including child URLs.
+        if !url.host_str().is_some_and(|host| self.inner.scope.redirect_allowed(host)) {
+            return Err(SendError::Local);
+        }
         let can_switch = self.inner.build.is_some() && (self.inner.any_scheme || url.scheme() == "https");
         if !can_switch {
-            return self.inner.h1.execute(req).await;
+            return self.inner.h1.execute(req).await.map_err(SendError::Http);
         }
         let first = self.first_proto(&url);
-        if !switch {
-            return match self.of(first) {
-                Some(c) => c.execute(req).await,
-                None => self.inner.h1.execute(req).await,
-            };
-        }
         let again = req.try_clone();
-        let resp = match self.of(first) {
-            Some(c) => c.execute(req).await?,
-            None => self.inner.h1.execute(req).await?,
+        let selected = self.of(first);
+        let tried_h2 = first == Proto::H2 && selected.is_some();
+        let resp = match selected.unwrap_or(&self.inner.h1).execute(req).await {
+            Ok(resp) => resp,
+            Err(e) if tried_h2 && url.scheme() == "https" && negotiation_failed(&e) => {
+                let Some(retry) = again else { return Err(e.into()) };
+                // The TLS handshake failed before HTTP could be sent. One HTTP/1.1 attempt replaces the
+                // normal protocol retry, including when the caller plans its own Origin retry.
+                let response = self.inner.h1.execute(retry).await?;
+                self.inner.memo.lock().insert(host_key(&url), Proto::H1, MEMO_MAX);
+                return Ok(response);
+            }
+            Err(e) => return Err(e.into()),
         };
+        if !switch { return Ok(resp); }
         if !refused(&resp) {
             return Ok(resp);
         }
@@ -211,6 +231,20 @@ impl Client {
             _ => Ok(resp),
         }
     }
+}
+
+/// Only rustls alerts proving a failed TLS handshake qualify. DNS, timeout, certificate and
+/// HTTP/2 stream errors do not: they can be unrelated or occur after a request was sent.
+fn negotiation_failed(error: &reqwest::Error) -> bool {
+    if !error.is_connect() || error.is_timeout() || error.is_dns() { return false; }
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(e) = source {
+        if matches!(e.to_string().as_str(), "received fatal alert: NoApplicationProtocol" | "received fatal alert: HandshakeFailure" | "peer doesn't support any known protocol") {
+            return true;
+        }
+        source = e.source();
+    }
+    false
 }
 
 fn host_key(url: &Url) -> String {
@@ -242,6 +276,42 @@ pub(crate) fn refused_by(status: u16, h: &reqwest::header::HeaderMap) -> bool {
 mod cache_tests {
     use super::{host_key, Client, Proto, RecentCache, MEMO_MAX};
     use reqwest::Url;
+
+    async fn tls_alert_attempts(alert: u8, switch: bool) -> usize {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let count = std::sync::Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                seen.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut hello = [0; 4096];
+                    if socket.read(&mut hello).await.unwrap_or(0) > 0 {
+                        let _ = socket.write_all(&[21, 3, 3, 0, 2, 2, alert]).await;
+                    }
+                });
+            }
+        });
+        let client = super::Client::build(|proto| {
+            let mut b = librqbit::maglev_tls::client_builder().no_proxy();
+            if proto == super::Proto::H1 { b = b.http1_only(); }
+            b.build().map_err(|e| e.to_string())
+        }).unwrap();
+        let req = client.get(format!("https://{addr}/")).build().unwrap();
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(5), client.execute_with(req, switch)).await.unwrap().is_err());
+        server.abort();
+        count.load(Ordering::SeqCst)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn alpn_alert_retries_once_but_certificate_alert_does_not() {
+        assert_eq!(tls_alert_attempts(120, true).await, 2); // no_application_protocol
+        assert_eq!(tls_alert_attempts(46, true).await, 1); // certificate_unknown
+        assert_eq!(tls_alert_attempts(120, false).await, 2); // Origin retry is still pending
+    }
 
     #[test]
     fn protocol_memory_retains_recent_hosts_at_capacity() {

@@ -29,6 +29,65 @@ fn blocks(e: &Engine, url: &str, source: &str, kind: &str) -> bool {
 }
 
 #[test]
+fn paired_requests_match_ordinary_verdicts() {
+    let e = compile_texts(&[("easylist", "||ad.example^$media,other\n@@||ad.example^$xmlhttprequest", "standard")]);
+    for url in ["https://ad.example/file", "https://news.example/", "wss://ad.example/", "bad"] {
+        for kind in ["media,xmlhttprequest", "other,xmlhttprequest", "xmlhttprequest,other"] {
+            let check = |k| check_with(&e, url, "https://news.example/", k, "GET");
+            let (first, second) = kind.split_once(',').unwrap();
+            let a = check(first);
+            let expected = if a < 0 || a == EXCEPTED { a } else { a | (check(second) << 2) };
+            assert_eq!(check(kind), expected, "{url} {kind}");
+        }
+    }
+}
+
+#[test]
+fn exception_budget_counts_parsed_sets_and_both_encodings() {
+    let cache = Mutex::new(Vec::new());
+    let heavy = vec!["a".repeat(120 * 1024)];
+    remember_exceptions_in(&cache, &heavy);
+    let canonical = serde_json::to_string(&heavy).unwrap();
+    let hit = cached_exceptions(&cache, &canonical).unwrap();
+    for _ in 0..32 {
+        assert!(Arc::ptr_eq(&hit, &cached_exceptions(&cache, &canonical).unwrap()));
+    }
+    assert!(cache.lock()[0].charge > canonical.len() + heavy[0].len());
+    let large = vec!["/".repeat(200 * 1024)];
+    remember_exceptions_in(&cache, &large);
+    let json = serde_json::to_string(&large).unwrap();
+    assert!(cached_exceptions(&cache, &canonical).is_none());
+    assert!(cached_exceptions(&cache, &json).is_some());
+    assert!(cached_exceptions(&cache, &json.replace('/', "\\/")).is_some());
+    assert!(cache.lock()[0].charge > json.len() * 3);
+    remember_exceptions_in(&cache, &["x".repeat(256 * 1024)]);
+    remember_exceptions_in(&cache, &vec![".x".to_string(); 4001]);
+    assert_eq!(cache.lock().len(), 1);
+    for i in 0..12 {
+        remember_exceptions_in(&cache, &[format!(".slot{i}")]);
+    }
+    assert_eq!(cache.lock().len(), 8);
+    assert!(cached_exceptions(&cache, &json).is_none());
+    assert!(cached_exceptions(&cache, r#"[".slot11"]"#).is_some());
+    assert!(cache.lock().iter().map(|s| s.charge).sum::<usize>() <= 1024 * 1024);
+}
+
+#[test]
+fn known_exception_sets_are_reused_and_selector_json_stays_bounded() {
+    remember_exceptions(&[".keep".to_owned(), "a[href='/']".to_owned()]);
+    let first = parse_exceptions(r#"[".keep","a[href='/']"]"#).unwrap();
+    let second = parse_exceptions(r#"[".keep","a[href='\/']"]"#).unwrap();
+    assert!(Arc::ptr_eq(&first, &second));
+    assert!(parse_exceptions("[null]").is_err());
+    let reply = selectors_reply(vec!["a\"b".to_owned(), "x".repeat(262144)]);
+    let parsed: serde_json::Value = serde_json::from_str(&reply).unwrap();
+    assert_eq!(parsed, serde_json::json!({"ok":true,"selectors":["a\"b"]}));
+    let many = selectors_reply(vec![".ad".to_owned(); 5000]);
+    let parsed: serde_json::Value = serde_json::from_str(&many).unwrap();
+    assert_eq!(parsed["selectors"].as_array().unwrap().len(), 4000);
+}
+
+#[test]
 fn network_rules_block_with_paths_types_and_party() {
     let e = engine();
     assert!(blocks(
@@ -285,6 +344,50 @@ fn inspect_counts_rules_bad_lines_and_changes() {
     assert_eq!(hosts.rules, 2);
 }
 
+#[test]
+fn inspect_counts_unique_active_rules_and_every_bad_new_line() {
+    let old = "\
+!#if env_mobile
+||same.example^
+!#else
+||added.example^
+!#endif
+||old.example^
+||old.example^
+||bad.example^$unknownoption
+";
+    let new = "\
+  ||same.example^
+||same.example^
+!#if env_firefox
+||old.example^
+!#else
+||added.example^
+||added.example^
+||bad.example^$unknownoption
+||bad.example^$unknownoption
+!#endif
+";
+    assert_eq!(inspect_texts(new, "standard", Some(old)), Inspect {
+        rules: 2, bad_lines: 2, added: 1, removed: 1,
+    });
+    assert_eq!(inspect_texts(new, "standard", Some(new)), Inspect {
+        rules: 2, bad_lines: 2, added: 0, removed: 0,
+    });
+    assert_eq!(inspect_texts(new, "standard", Some("")), Inspect {
+        rules: 2, bad_lines: 2, added: 2, removed: 0,
+    });
+}
+
+#[test]
+fn inspect_compares_hosts_rule_lines_with_their_inline_comments() {
+    let old = "0.0.0.0 host.example # previous\r\n0.0.0.0 same.example\r\n";
+    let new = "0.0.0.0 host.example # current\n  0.0.0.0 same.example  \n";
+    assert_eq!(inspect_texts(new, "hosts", Some(old)), Inspect {
+        rules: 2, bad_lines: 0, added: 1, removed: 1,
+    });
+}
+
 /// Everything that touches the one engine in use runs in this single test, so parallel tests never race it.
 #[test]
 fn compile_keeps_then_load_swaps_and_drop_frees() {
@@ -496,7 +599,7 @@ fn bundled_lists_compile_and_pass_the_canaries() {
         .map(String::from)
         .collect();
     let ids: Vec<String> = ["ads", "taboola-ad", "static-ad-bait"].iter().map(|s| s.to_string()).collect();
-    let hidden = hidden_selectors_with(&back, &classes, &ids, &[]);
+    let hidden = hidden_selectors_with(&back, &classes, &ids, &Default::default());
     println!("generic selectors with ads/adsbox/adsbygoogle: {:?}", hidden.iter().filter(|s| s.contains("adsbox") || s.contains("adsbygoogle") || s.contains("#ads") || s.starts_with(".ads")).collect::<Vec<_>>());
     println!("generic hide for the test page's names: {} selectors, e.g. {:?}", hidden.len(), &hidden[..hidden.len().min(12)]);
 }
@@ -546,15 +649,19 @@ fn procedural_and_action_filters_come_back_as_json() {
 #[test]
 fn generic_selectors_come_from_class_and_id_names_minus_exceptions() {
     let e = cosmetic_engine();
-    let got = hidden_selectors_with(&e, &[], &["sidebar-ad".to_string()], &[]);
+    let got = hidden_selectors_with(&e, &[], &["sidebar-ad".to_string()], &Default::default());
     assert!(got.iter().any(|s| s == "#sidebar-ad"), "got {got:?}");
-    let none = hidden_selectors_with(&e, &[], &["nothing-here".to_string()], &[]);
+    let none = hidden_selectors_with(&e, &[], &["nothing-here".to_string()], &Default::default());
     assert!(none.is_empty());
+    assert!(parse_exceptions("[]").unwrap().is_empty());
+    assert!(parse_exceptions("[1]").is_err());
+    let exceptions = parse_exceptions(r##"["#sidebar-ad","#sidebar-ad"]"##).unwrap();
+    assert_eq!(exceptions.len(), 1);
     let excepted = hidden_selectors_with(
         &e,
         &[],
         &["sidebar-ad".to_string()],
-        &["#sidebar-ad".to_string()],
+        &exceptions,
     );
     assert!(excepted.is_empty(), "got {excepted:?}");
 }

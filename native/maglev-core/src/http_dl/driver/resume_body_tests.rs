@@ -365,14 +365,14 @@ async fn a_restart_beaten_by_a_newer_record_writes_nothing_under_the_same_task()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tight_space_counts_only_the_committed_prefix() {
-    use crate::http_dl::rules::RESERVE_BYTES;
+    use crate::storage_guard::RESERVE_FLOOR_BYTES;
     for free in [3, 4] {
         let fixture = Fixture::start(false).await;
         let mut socket = fixture.ignored_range(false).await;
         let part = part_path(&fixture.dir, NAME);
         let file = OpenOptions::new().write(true).open(&part).unwrap();
         file.set_len(BODY.len() as u64).unwrap();
-        *fixture.downloads.space_test.lock() = Some(Space { free: RESERVE_BYTES + free, total: 2 * RESERVE_BYTES });
+        *fixture.downloads.space_test.lock() = Some(Space { free: RESERVE_FLOOR_BYTES + free, total: 2 * RESERVE_FLOOR_BYTES });
         socket.write_all(BODY).await.unwrap();
         fixture.wait_for_stop().await;
         if free == 3 {
@@ -602,4 +602,87 @@ async fn pause_during_short_eof_checkpoint_keeps_the_written_prefix() {
     assert_eq!(fixture.downloads.state_of(ID), Some(State::Paused(PauseReason::User)));
     assert_eq!(fixture.downloads.update(ID, |rec, _| rec.held), Some(3));
     assert_eq!(fixture.saved().resume_offset(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_same_second_revision_never_appends_to_a_date_only_checkpoint() {
+    const DATE: &str = "Mon, 01 Jan 2024 00:00:00 GMT";
+    for bounded in [false, true] {
+        let fixture = Fixture::with_validator(bounded, Some(DATE)).await;
+        let (mut socket, request) = fixture.request().await;
+        assert!(!request.contains("range:"), "{request}");
+        socket.write_all(format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 8\r\nETag: W/\"new\"\r\nLast-Modified: {DATE}\r\nConnection: close\r\n\r\nrevision"
+        ).as_bytes()).await.unwrap();
+        fixture.wait_for_stop().await;
+        assert_eq!(fixture.downloads.state_of(ID), Some(State::Finished));
+        assert_eq!(fixture.finished_bytes().as_deref(), Some(&b"revision"[..]));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_date_only_media_link_can_request_one_whole_bounded_body() {
+    const DATE: &str = "Mon, 01 Jan 2024 00:00:00 GMT";
+    let fixture = Fixture::with_validator(true, Some(DATE)).await;
+    let (_socket, resume) = fixture.request().await;
+    assert!(!resume.contains("range:"));
+    let client = fixture.downloads.client_for_id(ID).unwrap();
+    let (builder, _, append, _, _, chunked) = fixture.downloads.build_get(ID, &client, 0).unwrap();
+    let req = builder.build().unwrap();
+    assert_eq!(req.headers()[RANGE], "bytes=0-7");
+    assert!(!append && !chunked);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn equal_tag_on_a_different_redirect_target_cannot_extend_a_saved_prefix() {
+    let fixture = Fixture::start(false).await;
+    let (mut first, _) = fixture.request().await;
+    first.write_all(b"HTTP/1.1 302 Found\r\nLocation: /videoplayback?other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+    let (mut next, request) = fixture.request().await;
+    assert!(request.starts_with("get /videoplayback?other "));
+    assert!(request.contains("range: bytes=4-\r\n"));
+    next.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-7/8\r\nETag: \"fixture\"\r\nContent-Length: 4\r\nConnection: close\r\n\r\nxxxx").await.unwrap();
+    fixture.wait_for_stop().await;
+    assert_eq!(fixture.downloads.state_of(ID), Some(State::Error(DlError::FileChanged)));
+    fixture.assert_partial();
+    assert!(!final_path(&fixture.dir, NAME).exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn late_storage_budget_preserves_the_prefix_and_remembers_whole_response_size() {
+    let fixture = Fixture::start(false).await;
+    let (_socket, _) = fixture.request().await;
+    let d = &fixture.downloads;
+    let file = OpenOptions::new().read(true).write(true).open(part_path(&fixture.dir, NAME)).unwrap();
+    let owner = d.inner.lock().live[ID].task.as_ref().unwrap().id();
+    d.update(ID, |r, _| r.size = None);
+    let gib = 1024 * 1024 * 1024;
+    *d.space_test.lock() = Some(Space { free: gib + 3, total: 64 * gib });
+    assert!(!d.restart_whole(ID, owner, &file, Some(8), 4).unwrap());
+    fixture.assert_partial();
+    assert_eq!(d.update(ID, |r, _| r.size), Some(Some(8)));
+    d.govern();
+    assert_eq!(d.state_of(ID), Some(State::Paused(PauseReason::Storage)));
+    *d.space_test.lock() = Some(Space { free: gib + 4, total: 64 * gib });
+    assert_eq!(d.resume_admission(ID), Admitted::GO);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn late_storage_budget_keeps_chunked_restart_held_without_inventing_a_size() {
+    let fixture = Fixture::start(false).await;
+    let (_socket, _) = fixture.request().await;
+    let d = &fixture.downloads;
+    let file = OpenOptions::new().read(true).write(true).open(part_path(&fixture.dir, NAME)).unwrap();
+    let owner = d.inner.lock().live[ID].task.as_ref().unwrap().id();
+    d.update(ID, |r, _| r.size = None);
+    let gib = 1024 * 1024 * 1024;
+    *d.space_test.lock() = Some(Space { free: gib + 1, total: 64 * gib });
+    assert!(!d.restart_whole(ID, owner, &file, None, 4).unwrap());
+    fixture.assert_partial();
+    d.govern();
+    assert_eq!(d.state_of(ID), Some(State::Paused(PauseReason::Storage)));
+    assert!(d.resume_admission(ID).held);
+    assert_eq!(d.update(ID, |r, _| r.size), Some(None));
+    *d.space_test.lock() = Some(Space { free: gib + 4, total: 64 * gib });
+    assert_eq!(d.resume_admission(ID), Admitted::GO);
 }

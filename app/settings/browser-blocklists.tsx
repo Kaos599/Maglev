@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { useWebViewAvailable, type FilterListState, type FilterUpdateResult } from 'maglev-engine';
@@ -9,14 +9,15 @@ import { haptic } from '../../constants/haptics';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { filterListName, filterListsCopy } from '../../constants/filterListsCopy';
 import { notices } from '../../constants/copy';
-import { Banner, Button, ListRow } from '../../components/ui';
+import { Banner, Button, ButtonPair, Dialog, ListRow } from '../../components/ui';
 import { Caption, Card, InputSheet, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { FilterListRow, type FilterMetaPart } from '../../components/settings/FilterListRow';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { useListPrefs } from '../../utils/prefs/lists';
 import { FILTER_LISTS, customListId, displayName, toggleFilterList, updateFiltersNow, useFilterStatus, useUboLists, type UboList } from '../../utils/filters';
 import { relativeTime } from '../../utils/feeds';
-import { isHttpsUrl } from '../../utils/browserUrl';
+import { afterSheetCloses } from '../../components/browser/FloatingSheet';
+import { hostOf, isHttpsUrl } from '../../utils/browserUrl';
 
 const c = filterListsCopy;
 const LIST_BY_ID = new Map(FILTER_LISTS.map((l) => [l.id, l]));
@@ -56,30 +57,49 @@ export default function FilterListsSettings() {
   const [running, setRunning] = useState(false);
   // Update now's own result line: not stored, and not a time.
   const [result, setResult] = useState<FilterUpdateResult | null>(null);
+  const [pending, setPending] = useState<{ id: string; url: string } | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [regionsOpen, setRegionsOpen] = useState(false);
   const catalog = useUboLists();
   // uBlock Origin's own group sits with Maglev's lists; the rest follow in its order.
-  const groupLists = (g: UboList['group']) => catalog.filter((l) => l.group === g);
-  const regions = groupLists('regions');
+  const groups = useMemo(() => {
+    const byGroup = new Map<UboList['group'], { id: string; name: string; line?: string }[]>();
+    for (const list of catalog) {
+      const { name, codes } = displayName(list.title);
+      const rows = byGroup.get(list.group) ?? [];
+      rows.push({ id: list.id, name, line: codes.length ? c.regions.codes(codes) : undefined });
+      byGroup.set(list.group, rows);
+    }
+    return byGroup;
+  }, [catalog]);
+  const regions = groups.get('regions') ?? [];
 
   const states = useMemo(() => new Map((status?.lists ?? []).map((l) => [l.id, l])), [status]);
-  const isOn = (id: string) => prefs.filterLists.includes(id);
-  const onCount = prefs.filterLists.length;
-  const catalogRow = (l: UboList) => {
-    const { name, codes } = displayName(l.title);
-    return (
-      <FilterListRow
-        key={l.id}
-        name={name}
-        line={codes.length ? c.regions.codes(codes) : undefined}
-        meta={metaOf(l.id, isOn(l.id), states.get(l.id))}
-        on={isOn(l.id)}
-        onToggle={(on) => toggle(l.id, on)}
-      />
-    );
-  };
-
+  const enabled = useMemo(() => new Set(prefs.filterLists), [prefs.filterLists]);
+  const onCount = enabled.size;
+  const customLists = useMemo(() => {
+    // Distinguish lists on one host without exposing private subscription paths or query strings.
+    const counts = new Map<string, number>();
+    const rows = prefs.customLists.map((url) => {
+      const id = customListId(url);
+      const host = hostOf(url) || filterListName(id);
+      const position = (counts.get(host) ?? 0) + 1;
+      counts.set(host, position);
+      return { id, url, host, position };
+    });
+    return rows.map(({ id, url, host, position }) => ({
+      id, url, name: counts.get(host) === 1 ? host : `${host} (${position})`,
+    }));
+  }, [prefs.customLists]);
+  const removing = pending && customLists.find(row => row.url === pending.url && row.id === pending.id);
+  const meta = useMemo(() => {
+    const byId = new Map<string, FilterMetaPart[]>();
+    for (const { id } of [...FILTER_LISTS, ...catalog, ...customLists]) {
+      byId.set(id, metaOf(id, enabled.has(id), states.get(id)));
+    }
+    return byId;
+  }, [catalog, customLists, enabled, states]);
+  const regionOnCount = regions.reduce((count, { id }) => count + Number(enabled.has(id)), 0);
   // A change native couldn't apply: the switch already moved back; say which list.
   const seenRevert = useRef(status?.revertCount ?? 0);
   useEffect(() => {
@@ -91,11 +111,25 @@ export default function FilterListsSettings() {
     seenRevert.current = status.revertCount;
   }, [status, states, showNotice]);
 
-  const toggle = (id: string, on: boolean) => {
+  const toggle = useCallback((id: string, on: boolean) => {
     haptic('select');
     setResult(null);
     toggleFilterList(id, on);
+  }, []);
+  const remove = useCallback((id: string, url: string) => {
+    haptic('warn');
+    setPending({ id, url });
+  }, []);
+  const confirmRemove = () => {
+    if (!removing) return;
+    const { id, url } = removing;
+    setPending(null);
+    setResult(null);
+    setPrefs((p) => ({ customLists: p.customLists.filter((x) => x !== url), filterLists: p.filterLists.filter((x) => x !== id) }));
   };
+  const catalogRow = ({ id, name, line }: { id: string; name: string; line?: string }) => (
+    <FilterListRow key={id} id={id} name={name} line={line} meta={meta.get(id)} on={enabled.has(id)} onToggle={toggle} />
+  );
 
   const update = async () => {
     haptic('tap');
@@ -155,39 +189,35 @@ export default function FilterListsSettings() {
           {FILTER_LISTS.map((l) => (
             <FilterListRow
               key={l.id}
+              id={l.id}
               name={c.lists[l.id].name}
               line={c.lists[l.id].line}
-              meta={metaOf(l.id, isOn(l.id), states.get(l.id))}
-              on={isOn(l.id)}
-              onToggle={(on) => toggle(l.id, on)}
+              meta={meta.get(l.id)}
+              on={enabled.has(l.id)}
+              onToggle={toggle}
             />
           ))}
-          {groupLists('default').map(catalogRow)}
-          {prefs.customLists.map((url) => {
-            const id = customListId(url);
-            const name = filterListName(id, url);
-            return (
-              <FilterListRow
-                key={id}
-                name={name}
-                line={c.customLine}
-                meta={metaOf(id, isOn(id), states.get(id))}
-                on={isOn(id)}
-                onToggle={(on) => toggle(id, on)}
-                removeLabel={c.remove(name)}
-                onRemove={() => {
-                  haptic('tap');
-                  setPrefs((p) => ({ customLists: p.customLists.filter((x) => x !== url), filterLists: p.filterLists.filter((x) => x !== id) }));
-                }}
-              />
-            );
-          })}
+          {groups.get('default')?.map(catalogRow)}
+          {customLists.map(({ id, url, name }) => (
+            <FilterListRow
+              key={id}
+              id={id}
+              name={name}
+              line={c.customLine}
+              meta={meta.get(id)}
+              on={enabled.has(id)}
+              onToggle={toggle}
+              removeLabel={c.remove(name)}
+              customUrl={url}
+              onRemove={remove}
+            />
+          ))}
           <ListRow icon="plus" title={c.addList} onPress={() => setAddOpen(true)} />
         </Card>
       </Section>
 
       {(['ads', 'privacy', 'malware', 'annoyances', 'multipurpose'] as const).map((g) => {
-        const rows = groupLists(g);
+        const rows = groups.get(g) ?? [];
         return rows.length ? (
           <Section key={g} title={c.groups[g]}>
             <Card>{rows.map(catalogRow)}</Card>
@@ -200,7 +230,8 @@ export default function FilterListsSettings() {
           <Card>
             <ListRow
               title={c.regions.count(regions.length)}
-              subtitle={regions.some((l) => isOn(l.id)) ? c.regions.on(regions.filter((l) => isOn(l.id)).length) : undefined}
+              subtitle={regionOnCount ? c.regions.on(regionOnCount) : undefined}
+              expanded={regionsOpen}
               value={regionsOpen ? c.regions.hide : c.regions.show}
               onPress={() => {
                 haptic('select');
@@ -229,8 +260,24 @@ export default function FilterListsSettings() {
         <Caption>{c.downloadedNote}</Caption>
       </View>
 
+      <Dialog
+        visible={!!removing}
+        title={c.removeTitle}
+        onClose={() => setPending(null)}
+        actions={
+          <ButtonPair>
+            <Button label="Remove" variant="dangerFilled" guardKey={removing?.id} fullWidth onPress={confirmRemove} />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setPending(null)} />
+          </ButtonPair>
+        }
+      >
+        <Text style={s.result}>{c.removeNote}</Text>
+        <Text style={s.address}>{removing?.name}</Text>
+      </Dialog>
+
       <InputSheet
         visible={addOpen}
+        inputKind="url"
         title={c.addList}
         subtitle={c.addListSubtitle}
         initial="https://"
@@ -245,7 +292,7 @@ export default function FilterListsSettings() {
             customLists: p.customLists.includes(raw) ? p.customLists : [...p.customLists, raw],
             filterLists: p.filterLists.includes(id) ? p.filterLists : [...p.filterLists, id],
           }));
-          showNotice({ message: notices.browser.listAddressAdded }, 2500);
+          afterSheetCloses(() => showNotice({ message: notices.browser.listAddressAdded }, 2500));
         }}
       />
     </SettingsPage>
@@ -257,5 +304,6 @@ const makeStyles = (col: ThemeColors) =>
     statusLine: { ...type.body, fontSize: type.size.sm, lineHeight: 18, color: col.textMuted },
     statusBold: { ...type.body, fontSize: type.size.sm, color: col.text },
     footer: { gap: spacing.sm },
+    address: { ...type.mono, fontSize: type.size.md, color: col.text },
     result: { ...type.body, fontSize: type.size.sm, color: col.textMuted },
   });

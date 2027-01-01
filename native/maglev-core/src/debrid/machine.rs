@@ -694,7 +694,10 @@ impl Job {
     /// The files this job may request without further confirmation.
     pub fn wanted_files(&self) -> Vec<&JobFile> {
         match &self.chosen {
-            Some(keys) => self.files.iter().filter(|f| keys.contains(&f.key)).collect(),
+            Some(keys) => {
+                let selected: std::collections::HashSet<_> = keys.iter().collect();
+                self.files.iter().filter(|f| selected.contains(&f.key)).collect()
+            }
             None if self.implicit_single() => self.files.iter().collect(),
             None => Vec::new(),
         }

@@ -54,7 +54,15 @@ name: settings-screens
     file: subflows/open-settings-row.yaml
     env:
       ROW: "Search sources"
-- assertVisible: "Show adult sources"
+- tapOn: "Manage sources"
+- scrollUntilVisible:
+    element: "Search options.*"
+    direction: DOWN
+    timeout: 20000
+- tapOn: "Search options.*"
+- scrollUntilVisible:
+    element: "Show adult sources"
+    direction: DOWN
 - takeScreenshot: settings-search-sources
 - tapOn: "Go back"
 - runFlow:
@@ -63,6 +71,20 @@ name: settings-screens
       ROW: "Auto-download"
 - assertVisible: "Download new items automatically"
 - takeScreenshot: settings-auto-download
+- tapOn: "Go back"
+- runFlow:
+    file: subflows/open-settings-row.yaml
+    env:
+      ROW: "Adding and finishing.*"
+- tapOn: "Default trackers.*"
+- assertVisible: "Use built-in trackers"
+- assertVisible: "Custom trackers.*"
+- assertVisible: "Import from URL.*"
+- assertVisible: "Refresh every 24 hours"
+- assertVisible: "Refresh now"
+- takeScreenshot: settings-default-trackers
+- tapOn: "Go back"
+- assertVisible: "Adding downloads"
 - tapOn: "Go back"
 - runFlow:
     file: subflows/open-settings-row.yaml

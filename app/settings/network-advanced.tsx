@@ -1,13 +1,16 @@
 import React, { useRef, useState } from 'react';
 import { Stack } from 'expo-router';
+import * as FileSystem from 'expo-file-system/legacy';
+import { blocklistName, storeBlocklist } from '../../utils/ipBlocklist';
 import * as DocumentPicker from 'expo-document-picker';
-import type { EncryptionMode } from 'maglev-engine';
+import { settingsStore, type EncryptionMode } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
 import { Banner, Button, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
 import type { PixelIconName } from '../../components/PixelIcon';
 import { Caption, Card, InputSheet, SettingsPage, parseIntIn } from '../../components/settings/SettingsParts';
 import { NetworkRestartBanner, useNetworkStatus } from '../../components/settings/NetworkRestartBanner';
 import { networkAdvancedCopy as copy, notices } from '../../constants/copy';
+import { validProxyHost } from '../../modules/maglev-engine/src/toNativeConfig';
 import { blocklistSubtitle } from '../../utils/networkStatus';
 
 type Field = 'port' | 'proxyHost' | 'proxyPort' | 'proxyUser' | 'proxyPass';
@@ -36,21 +39,25 @@ export default function NetworkAdvancedSettings() {
     <Toggle value={value} onValueChange={onValueChange} accessibilityLabel={label} />
   );
 
+  const picking = useRef(false);
   const pickBlocklist = async () => {
+    if (picking.current) return;
+    picking.current = true;
     setFileError(null);
     try {
       const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: false });
       if (res.canceled || !res.assets?.[0]) return;
-      const path = res.assets[0].uri.replace(/^file:\/\//, '');
-      set({ ipFilterPath: path, ipFilterEnabled: true });
+      const file = res.assets[0];
+      await storeBlocklist(FileSystem, file.uri, file.name, (path) => settingsStore.installBlocklist(path));
     } catch {
       setFileError(notices.inline.readFileFailed);
+    } finally {
+      picking.current = false;
     }
   };
 
   const proxyHostValue = n.proxy.host || '—';
-  const blocklistName = n.ipFilterPath ? decodeURIComponent(n.ipFilterPath.split('/').pop() ?? '') : '';
-  const blocklistLine = blocklistSubtitle(blocklistName, n.ipFilterEnabled && n.ipFilterPath ? blocklist : null);
+  const blocklistLine = blocklistSubtitle(blocklistName(n.ipFilterPath ?? ''), n.ipFilterEnabled && n.ipFilterPath ? blocklist : null);
   const encryption = ENCRYPTION_CHOICES.find((o) => o.value === n.encryption) ?? ENCRYPTION_CHOICES[0];
 
   return (
@@ -78,7 +85,7 @@ export default function NetworkAdvancedSettings() {
           </>
         ) : null}
       </Card>
-      <Caption>Peer and web traffic only</Caption>
+      <Caption>Video pages use this proxy. The browser needs Android WebView with proxy support and a proxy without a login.</Caption>
 
       <SectionHeader title="Encryption" />
       <Card>
@@ -133,9 +140,10 @@ export default function NetworkAdvancedSettings() {
       <InputSheet
         visible={field === 'proxyHost'}
         title="Proxy host"
+        inputKind="host"
         initial={n.proxy.host}
         placeholder="127.0.0.1"
-        validate={(r) => (/^[A-Za-z0-9.\-]+$/.test(r) ? null : 'Enter a host name or IP address.')}
+        validate={(r) => (validProxyHost(r) ? null : 'Enter a host name or IP address.')}
         onClose={() => setField(null)}
         onSubmit={(r) => {
           setProxy({ host: r });

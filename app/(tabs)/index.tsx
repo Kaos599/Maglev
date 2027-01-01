@@ -52,18 +52,19 @@ import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { maglevEngine, openQuickShare, type DownloadSnapshot, type VideoQueue } from 'maglev-engine';
 import { haptic } from '../../constants/haptics';
-import { useEngineActions, useEngineState, useEngineTelemetryWhile, type TransferTelemetry } from '../../context/EngineContext';
+import { useEngineActions, useEngineState, useEngineStatus, useEngineTelemetryWhile, type TransferTelemetry } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { pickMainFile } from '../../utils/mainFile';
 import { openWithHelp } from '../../utils/openFile';
 import { takeNextShared } from '../../utils/shareQueue';
+import { nextHeldRoute } from '../../components/ShareHandoff';
 import type { DownloadAction } from '../../utils/downloadCopy';
 import { removalSummary, removalTarget, type RemovalTarget } from '../../utils/transferRemoval';
 import { BulkVerb, bulkSummary, splitSelection, transferSelectionKey } from '../../utils/bulkSummary';
 import { useSearchPrefs } from '../../utils/prefs/search';
-import { TransferSort, loadTransferSort, saveTransferSort, useTransferNameLines } from '../../utils/prefs/transfers';
+import { saveTransferSort, useTransferNameLines, useTransferSort } from '../../utils/prefs/transfers';
 import { PLAYLIST_COPY, empty, messageBarCopy, notices, playCopy, transfersMenuCopy } from '../../constants/copy';
 import { alreadyCount, queueNoun } from '../../utils/videoPlaylist';
 import { clipboardRoute, clipboardUsesCard } from '../../constants/clipboardCopy';
@@ -210,7 +211,7 @@ export default function TransfersScreen() {
   // The debrid row whose Remove sheet is open (from a swipe or its Remove button).
   const [removeRow, setRemoveRow] = useState<DebridRow | null>(null);
 
-  const [sort, setSort] = useState<TransferSort>(loadTransferSort);
+  const sort = useTransferSort();
   const [filter, setFilter] = useState<TransferFilter>('all');
   // An optional `filter` route param (from assistant links) is applied once, then cleared.
   const { filter: filterParam } = useLocalSearchParams<{ filter?: string }>();
@@ -652,11 +653,6 @@ export default function TransfersScreen() {
     [showNotice],
   );
 
-  const changeSort = useCallback((next: TransferSort) => {
-    setSort(next);
-    saveTransferSort(next);
-  }, []);
-
   const bulk = useCallback(
     async (
       verb: Exclude<BulkVerb, 'Deleted'>,
@@ -791,12 +787,21 @@ export default function TransfersScreen() {
     if (message) showNotice({ message, error: true });
   };
 
-  // Files shared together: when this screen is focused again (the add flow closed), open the next one.
+  // Files shared together, and then whatever waited for the access to all files: when this screen is focused again (the
+  // add flow closed), open the next one.
+  const { engineStatus } = useEngineStatus();
+  const ready = engineStatus.kind === 'ready';
   useFocusEffect(
     useCallback(() => {
       const next = takeNextShared();
-      if (next) router.push({ pathname: '/add-torrent', params: { source: next } });
-    }, [router]),
+      if (next) {
+        router.push({ pathname: '/add-torrent', params: { source: next } });
+        return;
+      }
+      if (!ready) return;
+      const held = nextHeldRoute();
+      if (held) router.push(held);
+    }, [router, ready]),
   );
 
   // + opens a menu of every way in (paste, type, file, Search, Browser), not the torrent screen directly.
@@ -1155,13 +1160,13 @@ export default function TransfersScreen() {
       <SortSheet
         visible={sortOpen}
         sort={sort}
-        onChange={changeSort}
+        onChange={saveTransferSort}
         onClose={() => setSortOpen(false)}
         returnFocusRef={sortRef}
         finishedCount={finishedCount}
         onClearFinished={() => {
           setSortOpen(false);
-          openClearFinished();
+          afterSheetCloses(openClearFinished);
         }}
       />
       <DeleteSheet visible={!!deleteChoice} count={deleteChoice ? deleteChoice.targets.length + deleteChoice.debrid.length : 0} bytes={deleteChoice?.bytes ?? 0} noFiles={deleteChoice?.noFiles} keepOnly={deleteChoice?.keepOnly} onClose={() => setDeleteChoice(null)} onConfirm={confirmDelete} />

@@ -790,7 +790,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
             m.index >= host.indexOf(setHealth) && m.index < host.indexOf(setHealth) + setHealth.length) continue;
         if (name === 'ResumeRestoredDownload' && firstCallIn(guardedRestored, m)) continue;
         if (name === 'ResumeDownload' && /return admitting \{\s*withDownloadStart\(id\) \{ clearedFirst\(key\) \{ call \{ NativeCore\.nativeResumeDownload\(id\) \} \} \}/.test(resumeDownload) && firstCallIn(resumeDownload, m)) continue;
-        if (name === 'MoveStorage' && /val res = admitting \{\s*copying\.startRows\(transferTargets\(id\) \+ copyTargets\(dest\)\) \{ call \{ NativeCore\.nativeMoveStorage\(id, dest\) \} \}\s*\?: cleanupBusy\(\)/.test(move) && firstCallIn(move, m)) continue;
+        if (name === 'MoveStorage' && /val res = admitting \{\s*copying\.startRows\(transferTargets\(id\) \+ copyTargets\(dest\)\) \{ call \{ NativeCore\.nativeMoveStorage\(id, dest, savedElsewhere\(id\)\) \} \}\s*\?: cleanupBusy\(\)/.test(move) && firstCallIn(move, m)) continue;
         if (name === 'Recheck' && /= admitting \{\s*withTorrentStart\(id\) \{\s*stagedImportBusy\(id, userRecheck = true\) \?: call \{ NativeCore\.nativeRecheck\(id, true\) \}/.test(recheck) && firstCallIn(recheck, m)) continue;
         if (name === 'Resume' && /return admitting \{\s*withTorrentStart\(id\) \{\s*freedAtStopRefusal\(id\) \?: clearedFirst\(key\) \{ call \{ NativeCore\.nativeResume\(id\) \} \}\s*\}\s*\}/.test(resumeTorrent) && firstCallIn(resumeTorrent, m)) continue;
         if (name === 'DownloadAgain' && firstCallIn(guardedAgain, m)) continue;
@@ -830,6 +830,9 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
   const drive = fnBody(host, 'private fun driveService(');
   ok('driveService does not treat holdForPaused as wanted (keeps user_paused_all intact)',
     /val realWork\s*=/.test(drive) && /setWanted\(c,\s*realWork\s*\|\|\s*s\.pausedBySchedule\s*>\s*0\)/.test(drive));
+  const notificationPause = fnBody(host, 'fun pauseAllFromNotification(');
+  ok('notification Pause all installs the foreground hold in the same poll turn as the transfer pause',
+    /synchronized\(pollLock\) \{\s*holdForPaused = true\s*pauseAll\(\)\s*\}/.test(notificationPause));
   const pauseAll = fnBody(host, 'fun pauseAll(');
   const heldByRule = fnBody(host, 'private fun heldByRule(');
   ok('pauseAll also holds rule-paused and schedule-paused torrents (keeps user, seed_limit and the health tags that wait for the user untouched)',

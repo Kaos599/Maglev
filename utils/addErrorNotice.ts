@@ -44,6 +44,9 @@ export function addErrorNotice(
   if (code === 'DUPLICATE') {
     return { duplicate: true, notice: { tone: 'info', title: notices.addError.duplicate } };
   }
+  if (code === 'LAN_ADDRESS') {
+    return { duplicate: false, notice: { tone: 'danger', title: notices.addError.localAddress, durationMs: 12_000 } };
+  }
   if (code === 'INVALID_SOURCE') {
     return { duplicate: false, notice: { tone: 'danger', title: notices.addError.badLink } };
   }

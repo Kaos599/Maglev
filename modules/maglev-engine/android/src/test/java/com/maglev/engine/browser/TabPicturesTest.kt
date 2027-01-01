@@ -5,6 +5,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TabPicturesTest {
+    @Test fun privatePicturesAreScopedToTheSessionEvenWhenSleeping() {
+        val open = mutableSetOf("session1", "session2")
+        val shelf = PictureShelf<String>(10, open::contains) { it.length }
+        shelf.put("regular", "a", "site", "a")
+        shelf.put("private", "b", "site", "b", "session1")
+        shelf.put("other", "c", "site", "c", "session2")
+        assertEquals("b", shelf.find("private", "b", "", true))
+        assertEquals("b", shelf.find("private", "", "site", true))
+        assertEquals(null, shelf.find("private", "", "site"))
+        assertEquals(null, shelf.find("regular", "a", "", true))
+        open.remove("session1")
+        assertEquals(null, shelf.find("private", "b", "", true))
+        shelf.endSession("session1")
+        shelf.put("other", "late", "site", "late", "session1")
+        assertEquals("c", shelf.find("other", "c", "", true))
+        assertEquals("a", shelf.find("regular", "a", ""))
+        open.add("session1")
+        assertEquals(null, shelf.find("private", "", "site", true))
+    }
+
     @Test fun shelfKeepsOnlyTheDrawnPageOfAnOpenTab() {
         val shelf = PictureShelf<String>(10) { it.length }
         shelf.put("a", "doc1", "https://a.test/", "aaaa")

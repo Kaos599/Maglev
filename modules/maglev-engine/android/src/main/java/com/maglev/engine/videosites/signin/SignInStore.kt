@@ -50,7 +50,7 @@ object SignInStore {
 
     // ---- sites.json ----
 
-    data class Site(val site: String, val addedAt: Long)
+    data class Site(val site: String, val addedAt: Long, val playlistFirst: Boolean = false)
 
     private fun sitesFile(c: Context) = File(SignInFiles.dir(c), SITES)
 
@@ -78,16 +78,32 @@ object SignInStore {
     private fun siteList(j: JSONObject): MutableList<Site> {
         val a = j.optJSONArray("sites") ?: return mutableListOf()
         return (0 until a.length()).mapNotNull { a.optJSONObject(it) }
-            .map { Site(it.optString("site"), it.optLong("addedAt")) }.filter { it.site.isNotEmpty() }.toMutableList()
+            .map { Site(it.optString("site"), it.optLong("addedAt"), it.optBoolean("playlistFirst", false)) }.filter { it.site.isNotEmpty() }.toMutableList()
     }
 
     private fun putSites(j: JSONObject, sites: List<Site>) {
-        j.put("sites", JSONArray(sites.map { JSONObject().put("site", it.site).put("addedAt", it.addedAt) }))
+        j.put("sites", JSONArray(sites.map { JSONObject().put("site", it.site).put("addedAt", it.addedAt).put("playlistFirst", it.playlistFirst) }))
     }
 
     private fun strings(j: JSONObject, key: String): MutableList<String> {
         val a = j.optJSONArray(key) ?: return mutableListOf()
         return (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() }.toMutableList()
+    }
+
+    internal data class SiteFlags(val listed: Boolean, val declined: Boolean, val here: Boolean, val stale: Boolean, val playlistFirst: Boolean)
+
+    /** Read the fields displayed together from one file version. Never reuse a snapshot across reads. */
+    internal fun siteFlags(c: Context, site: String): SiteFlags = synchronized(SignInFiles.lock) {
+        val data = readSites(c)
+        val listing = siteList(data).firstOrNull { it.site == site }
+        SiteFlags(
+            listed = listing != null,
+            playlistFirst = listing?.playlistFirst == true,
+            declined = site in strings(data, "declined"),
+            here = data.optJSONObject("here")?.has(site) == true,
+            stale = if (site == SignInSites.YOUTUBE) data.optBoolean("ytStale", false)
+                else data.optJSONObject("loginStale")?.has(site) == true,
+        )
     }
 
     /** Every listed site, oldest first. */
@@ -97,6 +113,26 @@ object SignInStore {
 
     internal fun isListedLocked(c: Context, site: String): Boolean = siteList(readSites(c)).any { it.site == site }
 
+    internal fun playlistFirstLocked(c: Context, site: String): Boolean =
+        siteList(readSites(c)).any { it.site == site && it.playlistFirst }
+
+    /** Only the site sheet may change this extra permission. Never recreate a removed listing. */
+    fun setPlaylistFirst(c: Context, site: String, enabled: Boolean) {
+        locked(site) {
+            val data = readSites(c)
+            val sites = siteList(data)
+            val index = sites.indexOfFirst { it.site == site }
+            if (index < 0) throw SignInException(SignInCodes.BAD_SITE, site)
+            val old = sites[index]
+            if (old.playlistFirst == enabled) return@locked
+            sites[index] = old.copy(playlistFirst = enabled, addedAt = maxOf(System.currentTimeMillis(), old.addedAt + 1))
+            putSites(data, sites)
+            writeSites(c, data)
+            SignInFiles.invalidateReadGeneration()
+        }
+        SignInFiles.clearReadCache(c)
+    }
+
     fun isDeclined(c: Context, site: String): Boolean = synchronized(SignInFiles.lock) { site in strings(readSites(c), "declined") }
 
     /**
@@ -105,7 +141,7 @@ object SignInStore {
      * With [restamp] (a yes given outside the shared card) a listed site gets a new `addedAt`, so the card's switch going
      * off no longer takes it back.
      */
-    fun addSite(c: Context, site: String, restamp: Boolean = false): Long? {
+    fun addSite(c: Context, site: String, restamp: Boolean = false, playlistFirst: Boolean = false): Long? {
         val added = locked(site) {
             val j = readSites(c)
             val sites = siteList(j)
@@ -117,7 +153,7 @@ object SignInStore {
             }
             if (at != null) {
                 sites.removeAll { it.site == site }
-                sites.add(Site(site, at))
+                sites.add(Site(site, at, playlistFirst || old?.playlistFirst == true))
             }
             putSites(j, sites)
             j.put("declined", JSONArray(strings(j, "declined").filter { it != site }))
@@ -320,7 +356,7 @@ object SignInStore {
     }
 
     /** Reading never makes a key: a missing or unreadable one is "try later", and the file stays. */
-    private fun readKey(c: Context): SecretKey = KeystoreKey.obtain(ALIAS, sealedDataExists = encFile(c).isFile) { newKey() }
+    private fun readKey(): SecretKey = KeystoreKey.obtain(ALIAS, sealedDataExists = true) { newKey() }
 
     /**
      * An import replaces the whole file, so it is the user's own action: a key that stays unreadable is replaced then
@@ -335,10 +371,10 @@ object SignInStore {
         return cipher.iv + cipher.doFinal(plain)
     }
 
-    private fun decrypt(c: Context, raw: ByteArray): ByteArray {
+    private fun decrypt(raw: ByteArray): ByteArray {
         if (raw.size <= IV_BYTES + GCM_TAG_BITS / 8) throw AEADBadTagException("short")
         val cipher = Cipher.getInstance(TRANSFORM)
-        cipher.init(Cipher.DECRYPT_MODE, readKey(c), GCMParameterSpec(GCM_TAG_BITS, raw, 0, IV_BYTES))
+        cipher.init(Cipher.DECRYPT_MODE, readKey(), GCMParameterSpec(GCM_TAG_BITS, raw, 0, IV_BYTES))
         return cipher.doFinal(raw, IV_BYTES, raw.size - IV_BYTES)
     }
 
@@ -360,34 +396,36 @@ object SignInStore {
         }
         // The Keystore call holds no lock: the Keystore can take its time.
         val plain = try {
-            decrypt(c, raw)
+            decrypt(raw)
         } catch (_: AEADBadTagException) {
-            markUnreadable(c)
-            throw SignInException(SignInCodes.FILE_UNREADABLE, source = SignInSource.FILE)
+            throw unreadableSnapshot(c, raw)
         } catch (_: KeyPermanentlyInvalidatedException) {
-            markUnreadable(c)
-            throw SignInException(SignInCodes.FILE_UNREADABLE, source = SignInSource.FILE)
+            throw unreadableSnapshot(c, raw)
         } catch (t: Throwable) {
             throw unavailable(t = t)
         }
         return try {
             parseNetscape(String(plain, Charsets.UTF_8), nowSec = 0).cookies
         } catch (_: SignInException) {
-            markUnreadable(c)
-            throw SignInException(SignInCodes.FILE_UNREADABLE, source = SignInSource.FILE)
+            throw unreadableSnapshot(c, raw)
         }
     }
 
-    private fun markUnreadable(c: Context) {
-        try {
+    internal fun unreadableSnapshot(c: Context, raw: ByteArray): SignInException {
+        val marked = try {
             synchronized(SignInFiles.lock) {
                 val old = fileInfo(c)
-                encFile(c).delete()
+                val enc = encFile(c)
+                // Decryption ran unlocked. Only the exact encrypted file we read may be discarded.
+                if (!enc.isFile || !enc.readBytes().contentEquals(raw)) return@synchronized false
+                if (!enc.delete()) return@synchronized false
                 val j = JSONObject().put("importedAt", old?.importedAt ?: 0).put("sites", JSONArray(old?.sites ?: emptyList<String>()))
                     .put("cookies", old?.cookies ?: 0).put("unreadable", true)
                 SignInFiles.writeAtomic(infoFile(c), j.toString().toByteArray(Charsets.UTF_8))
+                true
             }
-        } catch (_: Throwable) { }
+        } catch (_: Throwable) { false }
+        return if (marked) SignInException(SignInCodes.FILE_UNREADABLE, source = SignInSource.FILE) else unavailable()
     }
 
     /** `signInRemoveCookies`: removes the whole file. `SIGN_IN_UNAVAILABLE` if it can't be removed. */

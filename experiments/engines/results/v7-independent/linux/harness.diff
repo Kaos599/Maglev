@@ -1,0 +1,25 @@
+--- ../measure/experiments/engines/competitors.py
++++ harness/competitors.py
+@@ -34 +34 @@
+-        interfaces = {name for _, name in socket.if_nameindex()}
++        interfaces = __import__("network_gate").active_interfaces()
+--- ../measure/experiments/engines/memory_suite.py
++++ harness/memory_suite.py
+@@ -126 +126 @@
+-    if {name for _, name in socket.if_nameindex()} != {'lo'}:
++    if __import__("network_gate").active_interfaces() != {'lo'}:
+--- ../measure/experiments/engines/torrent.py
++++ harness/torrent.py
+@@ -46 +46 @@
+-        if bind != "198.51.100.1" or {name for _, name in socket.if_nameindex()} != {"lo"}:
++        if bind != "198.51.100.1" or __import__("network_gate").active_interfaces() != {"lo"}:
+--- ../measure/experiments/engines/turnover.py
++++ harness/turnover.py
+@@ -23 +23 @@
+-    if {name for _, name in socket.if_nameindex()} != {'lo'} or os.sched_getaffinity(0) != {shard + 1}:
++    if __import__("network_gate").active_interfaces() != {'lo'} or os.sched_getaffinity(0) != {shard + 1}:
+--- ../measure/experiments/engines/unseen.py
++++ harness/unseen.py
+@@ -67 +67 @@
+-    if {name for _, name in socket.if_nameindex()} != {'lo'}:
++    if __import__("network_gate").active_interfaces() != {'lo'}:

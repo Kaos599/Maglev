@@ -4,6 +4,8 @@ import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import com.maglev.engine.videosites.CoverFetch
+import com.maglev.engine.videosites.LateCoverWorker
 import android.media.MediaScannerConnection
 import android.content.Intent
 import android.os.StatFs
@@ -41,6 +43,7 @@ import com.maglev.engine.service.RemovalIdentity
 import com.maglev.engine.service.removeWhenAvailable
 import com.maglev.engine.service.NewsCompletions
 import com.maglev.engine.service.NewsLoad
+import com.maglev.engine.service.AutoExit
 import com.maglev.engine.service.CompletionPolicy
 import com.maglev.engine.service.CompletionWindow
 import com.maglev.engine.service.DownloadBatch
@@ -81,6 +84,7 @@ import com.maglev.engine.util.Json
 import com.maglev.engine.util.OwnNetwork
 import com.maglev.engine.util.TorrentFetcher
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
@@ -160,11 +164,10 @@ object EngineHost {
     private val ENGINE_RETRY_BACKOFF_MS = longArrayOf(2_000L, 5_000L, 15_000L, 30_000L, 60_000L)
     private const val SERVICE_RETRY_MS = 10_000L
     private const val TILE_REFRESH_MS = 2_000L
+    private const val MAX_STAGED_COPIES = 2
     private const val COPY_RETRY_MS = 60_000L
     /** The biggest file a FAT32 card can hold (4 GiB less one byte). */
     private const val FAT32_MAX_FILE = 0xFFFF_FFFFL
-    /** How long a finished staged download may wait for its copy to start before the row says the copy failed. */
-    private const val COPY_START_GRACE_MS = 45_000L
     /** Prefix of link-download ids in the copy markers and sets, so they never collide with torrent ids. */
     private const val DL_PREFIX = "dl:"
     /**
@@ -206,9 +209,22 @@ object EngineHost {
     private val pollExecutor = Executors.newSingleThreadExecutor { Thread(it, "maglev-poll") }
     private val pollDispatcher: ExecutorCoroutineDispatcher = pollExecutor.asCoroutineDispatcher()
 
-    val scope = CoroutineScope(SupervisorJob() + control)
-    private val pollScope = CoroutineScope(SupervisorJob() + pollDispatcher)
-    val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * A folder can close between a check and the call, on any of these threads. A failed file call that nobody caught is
+     * written down and ends only its own work. Anything else is a bug and still shows as one.
+     */
+    private val fileFailures = CoroutineExceptionHandler { _, e ->
+        if (com.maglev.engine.storage.AllFilesAccess.isFileFailure(e)) {
+            Log.w(TAG, "a file call failed: ${e.javaClass.simpleName}")
+        } else {
+            val thread = Thread.currentThread()
+            thread.uncaughtExceptionHandler?.uncaughtException(thread, e)
+        }
+    }
+
+    val scope = CoroutineScope(SupervisorJob() + control + fileFailures)
+    private val pollScope = CoroutineScope(SupervisorJob() + pollDispatcher + fileFailures)
+    val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + fileFailures)
 
     @Volatile private var initialized = false
     /**
@@ -323,7 +339,7 @@ object EngineHost {
     private val seedLimitFreed = ConcurrentHashMap.newKeySet<String>()
     // Torrents whose staged copy is being freed right now (see freeStagedAtSeedLimit): Resume answers them as freed.
     private val freeingAtStop = ConcurrentHashMap.newKeySet<String>()
-    private var sawDownloading = false
+    private val autoExit = AutoExit()
     /** Per torrent: seen DOWNLOADING since it was last unfinished. Guarded by [prevFinished]. */
     private val sawDownloadingById = HashMap<String, Boolean>()
     /** Per torrent: when the user removed files from it while it was finished (elapsedRealtime). Guarded by [prevFinished]. */
@@ -381,7 +397,6 @@ object EngineHost {
     }
     private var lastTileModel: TileModel? = null
     private var lastTileAt = 0L
-    private var autoExitFired = false
 
     @Volatile private var governance = Governance()
     // Guarded by the governance monitor. Null records an update that Rust may have applied without confirming it.
@@ -438,7 +453,8 @@ object EngineHost {
 
     // Marker ownership precedes queue marks, selection, download receipts and the news journal.
     // Polls consult only lock-free owner reads while holding the news journal lock.
-    private val copying = CopyOwners()
+    // Refuse extra work before reserving a row. The next poll retries it against current ownership.
+    private val copying = CopyOwners(maxActive = MAX_STAGED_COPIES)
     /** The claimed tree and both progress fractions travel together in every poll. */
     private data class CopyProgress(
         val tree: String,
@@ -479,8 +495,6 @@ object EngineHost {
      * tried again every [COPY_RETRY_MS]: each try would write up to 4 GB to the card for nothing. Another folder tries.
      */
     private val copyGaveUp = ConcurrentHashMap<String, String>()
-    /** When a finished staged download was first seen waiting for a copy that has not started. */
-    private val copyPendingSince = ConcurrentHashMap<String, Long>()
     private val safSweepStarted = AtomicBoolean(false)
 
     /**
@@ -604,6 +618,17 @@ object EngineHost {
         return startEngine(Json.toJson(snake))
     }
 
+    /** What the engine last heard about the access to all files. */
+    @Volatile private var allFilesTold: Boolean? = null
+
+    /** True while the access to all files can be given and is off. The engine hears of every change. */
+    fun allFilesOff(): Boolean {
+        val c = ctx ?: return false
+        val off = com.maglev.engine.permissions.PermissionHelper.allFilesOff(c)
+        if (NativeCore.loaded && off != allFilesTold && isOk(call { NativeCore.nativeSetAllFilesAccessOff(off) })) allFilesTold = off
+        return off
+    }
+
     /** Starts the native session. [configJson] of "" makes Rust load its last persisted config. */
     private fun startEngine(configJson: String): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
@@ -619,6 +644,8 @@ object EngineHost {
         startGovernanceWatchers(c)
         val networkOff = vpnBlockedNow()
         call { NativeCore.nativeSetNetworkOff(networkOff) }
+        allFilesTold = null
+        allFilesOff()
         call { NativeCore.nativeSetLowMemory(com.maglev.engine.browser.WebViewSupport.lowMemory(c)) }
         // Links whose only secret is their query come back whole from the phone's encrypted store, before Rust reads the
         // list, so those downloads go on instead of waiting for their link.
@@ -660,8 +687,7 @@ object EngineHost {
         lastNotice = null
         NoticePoster.onEngineStarted()
         initOnlySince = 0L
-        sawDownloading = false
-        autoExitFired = false
+        autoExit.reset()
         scheduleIdleSince = 0L
         // Stop Maglev found no engine and saved the stop instead of starting one. Its pause runs here, while the startup
         // hold still keeps every restored transfer from running, so nothing that was stopped moves on this start. When
@@ -709,9 +735,7 @@ object EngineHost {
         // Not on the startup path: the probe and the profile sweep run once when the main thread is idle.
         com.maglev.engine.browser.WebViewSupport.warmWhenIdle()
         try {
-            com.maglev.engine.videosites.signin.PrivateMarker.runCleanup(c) { done ->
-                com.maglev.engine.browser.BrowserData.clear(c, null, true, false) { done() }
-            }
+            com.maglev.engine.videosites.signin.PrivateMarker.runCleanup(c)
         } catch (t: Throwable) {
             Log.w(TAG, "private cleanup skipped: ${t.javaClass.simpleName}")
         }
@@ -1374,6 +1398,7 @@ object EngineHost {
 
     private fun pollLocked() {
         if (!initialized) return abortNewsPoll()
+        if (allFilesTold != false) allFilesOff()
         val addsBefore = NotStarted.addsSoFar()
         // Read before the list, so an answer about an account changed meanwhile is not used.
         val revisions = DebridAccounts.captureRevisions()
@@ -1418,10 +1443,13 @@ object EngineHost {
         ctx?.let { AutoRetry.onDownloads(it, downloads) }
         // An answer without the key (an engine that failed part-way) says nothing about the jobs: it must not cancel the
         // wait work or clear alerts already told.
-        if (res.containsKey("debrid_jobs")) {
+        var debridBusy = true
+        if (res["debrid_jobs"] is List<*>) {
             val debridJobs = Json.list(res["debrid_jobs"])
             val serviceHolds = MaglevTorrentService.instance?.isForeground == true
-            ctx?.let { DebridWait.sync(it, DebridWait.state(debridJobs, downloads, serviceHolds), appInForeground) }
+            val debridState = DebridWait.state(debridJobs, downloads, serviceHolds)
+            debridBusy = debridState.needed || (res["debrid_jobs_unread"] as? Number)?.toInt() != 0
+            ctx?.let { DebridWait.sync(it, debridState, appInForeground) }
             notifyDebridStops(debridJobs)
         }
         val items = DownloadNoticeModel.items(torrents, downloads, ctx?.let { c -> val held = videoHeldIds(c); com.maglev.engine.videosites.VideoWork.readingJobs(c).filter { it.id !in held } } ?: emptyList())
@@ -1436,8 +1464,7 @@ object EngineHost {
             telemetryGate.offer { number ->
                 forceEmit = false
                 lastEmitAt = nowMs
-                @Suppress("UNCHECKED_CAST")
-                val body = LinkedHashMap(Json.camelize(withFileMissing(res)) as Map<String, Any?>)
+                val body = Json.camelMap(withFileMissing(res))
                 body["serviceBlocked"] = serviceBlocked
                 body["seq"] = number.toDouble()
                 emit("onTelemetry", body)
@@ -1471,9 +1498,15 @@ object EngineHost {
                 !initialized || copying.isNotEmpty() || newsLoad == NewsLoad.UNKNOWN || videoBusy(c)
             }
         }
-        val copies = copyStagedTorrents(torrents, copyPoll) + copyStagedDownloads(downloads, copyPoll)
-        copyObserved = copyObserved || copies.isNotEmpty()
+        val candidates = copyStagedTorrents(torrents, copyPoll) + copyStagedDownloads(downloads, copyPoll)
+        val copies = ArrayList<Job>(MAX_STAGED_COPIES)
         try {
+            if (candidates.isNotEmpty()) copyObserved = true
+            // A missing receipt poll cannot tell us which rows have left the queue.
+            if (stagedNews != null) for (key in copying.turns(copyPoll, candidates.keys)) {
+                if (copying.size >= MAX_STAGED_COPIES) break
+                candidates.getValue(key)()?.let(copies::add)
+            }
             val notice = if (copying.isNotEmpty() && summary.active == 0 && items.isEmpty()) {
                 baseNotice.copy(text = DownloadNoticeText.CHILD_FINISHING, publicText = DownloadNoticeText.CHILD_FINISHING)
             } else baseNotice
@@ -1495,9 +1528,14 @@ object EngineHost {
             receiptsSwept = true
             ctx?.let { StorageManager.forgetUnusedReceipts(it, Json.list(res["debrid_jobs"]), downloads + torrents) }
         }
+        ctx?.let { c -> LateCoverWorker.finished(c, downloads) }
         ctx?.let { c -> com.maglev.engine.videosites.LyricsStaging.place(c, downloads) { StorageManager.copiedUri(c, DL_PREFIX + it) ?: StorageManager.movedTo(c, DL_PREFIX + it) } }
         freeStagedAtSeedLimit(torrents, copyPoll)
-        checkAutoExit(transfers)
+        moveOnStaged(torrents, copyPoll)
+        if (!governance.autoExitOnComplete) autoExit.reset()
+        else if (res["torrents"] is List<*> && res["downloads"] is List<*>) {
+            checkAutoExit(torrents, downloads, debridBusy || res["streaming"] != false)
+        }
         // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
         if (appInForeground && ++pollsSinceDownloadCheck >= DOWNLOAD_CHECK_POLLS) {
             pollsSinceDownloadCheck = 0
@@ -1514,7 +1552,7 @@ object EngineHost {
         val now = HashSet<String>()
         for (row in downloads + torrents) {
             val code = (row["error"] as? Map<*, *>)?.get("code") as? String ?: continue
-            if (code == "PERMISSION" || code == "STORAGE_UNAVAILABLE") (row["id"] as? String)?.let { now.add(it) }
+            if (code == "PERMISSION" || code == "STORAGE_UNAVAILABLE" || code == com.maglev.engine.service.StorageHealth.ACCESS_OFF) (row["id"] as? String)?.let { now.add(it) }
         }
         val fresh = now.any { it !in folderErrorIds }
         folderErrorIds.clear()
@@ -1546,17 +1584,6 @@ object EngineHost {
         return out
     }
 
-    /** True when the copy of [key] is not running and cannot begin (no name) or has not begun within [COPY_START_GRACE_MS]. */
-    private fun copyCannotStart(key: String, name: String?): Boolean {
-        if (name.isNullOrBlank()) return true
-        if (copying.contains(key)) {
-            copyPendingSince.remove(key)
-            return false
-        }
-        val since = copyPendingSince.getOrPut(key) { SystemClock.elapsedRealtime() }
-        return SystemClock.elapsedRealtime() - since > COPY_START_GRACE_MS
-    }
-
     /** Pruning ends link refresh, but a staged copy still needs its original directory receipts. */
     private fun debridBatchId(row: Map<String, Any?>): String? =
         (row["debrid_job_id"] ?: row["debrid_batch_id"]) as? String
@@ -1579,7 +1606,6 @@ object EngineHost {
         if (missingDownloads.isEmpty() && !hasFb && !hasMoved && copyFailures.isEmpty() &&
             downloads.none { it["delivery_tree"] != null || staged(it["folder"] as? String) } &&
             torrents.none { staged(it["output_folder"] as? String) }) {
-            copyPendingSince.clear()
             return res
         }
         val published by lazy { c?.let { StorageManager.publishedPaths(it) }.orEmpty() }
@@ -1611,10 +1637,8 @@ object EngineHost {
                 // seconds the copy takes, and then flips to "Couldn't save" when the copy fails.
                 val awaitingCopy = stagedHere && !failedBefore && d["state"] == "finished" && id != null && c != null && stagingTree != null &&
                     (d["folder"] as? String)?.let { StorageManager.isStagingPath(c, it) && !StorageManager.isCopied(c, DL_PREFIX + id, it, stagingTree) } == true
-                // A copy that never starts (no name to copy, or no attempt within the grace time) would read "Finishing"
-                // for ever, so it shows the copy-failed state and its recovery instead.
-                val stuck = awaitingCopy && copyCannotStart(DL_PREFIX + id!!, d["name"] as? String)
-                if (!awaitingCopy && id != null) copyPendingSince.remove(DL_PREFIX + id)
+                val stuck = awaitingCopy && ((d["name"] as? String).isNullOrBlank() ||
+                    copying.historyUnavailable(DL_PREFIX + id, SystemClock.elapsedRealtime()))
                 val lostDestination = stagedHere && d["state"] == "finished" && id != null && stagingTree == null &&
                     StorageManager.destinationLost(DL_PREFIX + id, d["folder"] as? String, stagingTree, published)
                 val copyFailed = failedBefore || stuck || lostDestination
@@ -1653,11 +1677,12 @@ object EngineHost {
                 val stagedHere = staged(t["output_folder"] as? String)
                 val lostDestination = stagedHere && isFinished(t) && id != null && stagingTree == null &&
                     StorageManager.destinationLost(id, t["output_folder"] as? String, stagingTree, published)
-                val copyFailed = lostDestination || (id != null && (copyFailures.showFailure(id, copying.contains(id)) || gaveUp(c, id, stagingTree)))
-                // Finished in app storage, its copy into the chosen folder still to come: the space check counts it
-                // against that folder's drive (Admission.cardOwedFromList).
-                val copyPending = !copyFailed && id != null && stagingTree != null && isFinished(t) &&
+                val awaitingCopy = id != null && stagingTree != null && isFinished(t) &&
                     (t["output_folder"] as? String)?.let { StorageManager.isStagingPath(c, it) && !StorageManager.isCopied(c, id, it, stagingTree) } == true
+                val copyFailed = lostDestination || (id != null && (copyFailures.showFailure(id, copying.contains(id)) ||
+                    gaveUp(c, id, stagingTree) || (awaitingCopy && copying.historyUnavailable(id, SystemClock.elapsedRealtime()))))
+                // Count outstanding staged bytes against the destination until delivery.
+                val copyPending = !copyFailed && awaitingCopy
                 if (stagedHere || fb || copyFailed || copyPending) {
                     LinkedHashMap(t).also {
                         if (stagedHere) it["copy_target_path"] = targetPath(stagingTree)
@@ -1745,7 +1770,7 @@ object EngineHost {
         var wifiPaused = false; var batteryPaused = false; var chargingPaused = false
         var unvalidatedPaused = false; var vpnPaused = false; var seedMeteredPaused = false
         // Storage-paused torrents keep the service alive so the free-space poll and media receiver keep running.
-        var spacePaused = false; var volumePaused = false
+        var spacePaused = false; var volumePaused = false; var accessPaused = false
         var primary: Map<String, Any?>? = null
         var latest: Map<String, Any?>? = null
         for (t in torrents) {
@@ -1781,7 +1806,11 @@ object EngineHost {
                     // The start-up hold lasts until the first governance pass; it still counts as a rule pause.
                     REASON_STARTUP -> byRules++
                     "storage_full" -> { byRules++; spacePaused = true }
-                    "storage_unavailable" -> { byRules++; volumePaused = true }
+                    "storage_unavailable" -> {
+                        byRules++
+                        val code = (t["error"] as? Map<*, *>)?.get("code")
+                        if (code == com.maglev.engine.service.StorageHealth.ACCESS_OFF) accessPaused = true else volumePaused = true
+                    }
                     "schedule" -> bySchedule++
                 }
             }
@@ -1814,6 +1843,7 @@ object EngineHost {
             chargingPaused -> "charging_only"
             seedMeteredPaused -> "seed_metered"
             spacePaused -> "storage_full"
+            accessPaused -> com.maglev.engine.service.StorageHealth.ACCESS_OFF
             volumePaused -> "storage_unavailable"
             else -> null
         }
@@ -1886,7 +1916,6 @@ object EngineHost {
                 val state = t["state"] as? String
                 val prevSt = prevState[id]
                 if (state == "DOWNLOADING") {
-                    sawDownloading = true
                     sawDownloadingById[id] = true
                 }
                 // The user removed files from a finished torrent. Either it stays finished (the mark is dropped
@@ -2319,8 +2348,10 @@ object EngineHost {
         pauseAllRequested()
         scope.launch {
             if (!engineReadyForAction("pause_all")) return@launch
-            pauseAll()
-            holdForPaused = true
+            synchronized(pollLock) {
+                holdForPaused = true
+                pauseAll()
+            }
             emit("onNotificationAction", mapOf("action" to "pause_all"))
             pollNow()
         }
@@ -2760,6 +2791,21 @@ object EngineHost {
         return if (isOk(eff) && eff.containsKey("sort_by_type")) eff else null
     }
 
+    /** No config, or an enabled but incomplete proxy, cannot authorize a direct read. */
+    internal fun pageProxy(): String? {
+        val config = savedConfig() ?: throw java.io.IOException("Proxy settings unavailable")
+        val address = config["proxy_url"] as? String
+        if (address == null && governance.boost.proxySet) throw java.io.IOException("Proxy setup incomplete")
+        return address
+    }
+
+    internal fun openPage(url: java.net.URL, allowOwn: Boolean = false): java.net.HttpURLConnection {
+        val (socks, error) = TorrentFetcher.socksFrom(pageProxy())
+        // This helper cannot safely install a process-wide Authenticator for concurrent page reads.
+        if (error != null || socks?.login != null) throw java.io.IOException("Proxy unavailable")
+        return OwnNetwork.connection(url, socks?.proxy, allowOwn)
+    }
+
     private fun isLocalUri(source: String): Boolean =
         source.startsWith("file://", ignoreCase = true) || source.startsWith("content://", ignoreCase = true)
 
@@ -2864,6 +2910,10 @@ object EngineHost {
         }
         if (TorrentFetcher.isWeb(src)) return Json.failure("NOT_INITIALIZED", "The engine is not running")
         val ticket = java.util.UUID.randomUUID().toString()
+        if (!repair && c != null) {
+            val saved = c.getSharedPreferences("trackers", Context.MODE_PRIVATE).getString("state", null)
+            opts["default_trackers"] = TrackerDefaults.forAdd(saved?.let(Json::parseObject))
+        }
         opts["host_ticket"] = ticket
         opts["host_pause_epoch"] = pausesBefore
         val failure = Json.failure("INTERNAL", "Couldn't finish adding this torrent. Check your downloads.")
@@ -3488,7 +3538,7 @@ object EngineHost {
                         cleanup?.let(copying::cancelCleanup)
                         return@clearedFirst cleanupBusy()
                     }
-                    val removed = call { NativeCore.nativeDeleteInstance(id, deleteFiles, transferInstance, fromNotice) }
+                    val removed = call { NativeCore.nativeDeleteInstance(id, deleteFiles, transferInstance, fromNotice, savedElsewhere(id)) }
                     if (!isOk(removed)) cleanup?.let(copying::cancelCleanup)
                     if (isOk(removed)) copying.retire(id, deleteFiles) {
                         rowRetired = true
@@ -3504,7 +3554,7 @@ object EngineHost {
                                 val shared = keepSharedCopies(c, id, owed)
                                 copies = copies - shared.mapNotNull { it.second.proof }.toSet()
                                 owed = owed - shared.toSet()
-                                saved = saved?.let { (tree, paths) -> tree to paths - copyUsers(c, id, tree, paths).keys }
+                                saved = saved?.let { (tree, paths) -> tree to paths - neededElsewhere(c, id, tree, paths) }
                                 // The torrent's receipts go with it, so the files still to delete are recorded first. A
                                 // delete that fails, or that the process doesn't live to make, can then be tried again.
                                 if (!changeOwedCopyDeletes(c) { (it + owed).distinct() }) Log.w(TAG, "could not record the copies to delete")
@@ -3587,7 +3637,7 @@ object EngineHost {
         val detail = call { NativeCore.nativeGetDetail(id) }
         if (!isOk(detail)) return null
         val folder = (detail["snapshot"] as? Map<*, *>)?.get("output_folder") as? String ?: return null
-        if (!StorageManager.isStagingPath(c, folder)) return null
+        if (!StorageManager.isStagingPath(c, folder) && detail["keeps_files"] != true) return null
         val names = StorageManager.copyNames(c, id, folder)
         val tree = StorageManager.copiedFilesTree(c, id) ?: names.tree?.takeIf { StorageManager.wasCopiedIn(c, id, it) } ?: return null
         val paths = StorageManager.copiedFiles(c, id)?.values?.toList()
@@ -3598,15 +3648,17 @@ object EngineHost {
     /**
      * Two torrents with the same file at the same path share one saved copy: the second finds the bytes there and saves
      * nothing. Removing the first must leave that copy, and the right to delete it moves to the torrent that still uses
-     * it. Returns the entries of [owed] that stay. Runs under the cleanup reservation, so no copy into the folder is running.
+     * it. A file that another torrent or a link download uses in place stays too; the engine deletes that one with its
+     * owner. Returns the entries of [owed] that stay. Runs under the cleanup reservation, so no copy into the folder is running.
      */
     private fun keepSharedCopies(
         c: Context, id: String, owed: List<Pair<TorrentPublicationKey, TorrentPublicationReceipt>>,
     ): List<Pair<TorrentPublicationKey, TorrentPublicationReceipt>> {
         val tree = owed.firstOrNull()?.first?.tree ?: return emptyList()
         val users = copyUsers(c, id, tree, owed.map { it.second.path })
+        val inPlace = usedInPlace(id, tree, owed.map { it.second.path })
         return owed.filter { (_, receipt) ->
-            val use = users[receipt.path]?.first() ?: return@filter false
+            val use = users[receipt.path]?.first() ?: return@filter receipt.path in inPlace
             val theirs = torrentCopyProofs(c, use.id)
             val key = TorrentPublicationKey(use.tree, use.rel)
             if (theirs[key]?.proof == null && theirs[key]?.attempt == null &&
@@ -3623,6 +3675,30 @@ object EngineHost {
             .filterTo(HashSet()) { call { NativeCore.nativeGetDetail(it) }["code"] == "NOT_FOUND" }
         return users.mapValues { (_, list) -> list.filter { it.id !in gone } }.filterValues { it.isNotEmpty() }
     }
+
+    /** The paths in [tree] that a download of the engine other than [id] uses where they are. All of them when it can't say. */
+    private fun usedInPlace(id: String, tree: String, paths: Collection<String>): Set<String> {
+        val root = SafStorageManager.treeToPosixPath(Uri.parse(tree))?.trimEnd('/') ?: return emptySet()
+        val used = filesInUse(id, paths.map { "$root/$it" }, "{}") ?: return paths.toSet()
+        return paths.filterTo(HashSet()) { "$root/$it" in used }
+    }
+
+    /** Files another download needs, or null if ownership could not be checked. */
+    private fun filesInUse(id: String, files: List<String>, saved: String): Set<String>? {
+        if (files.isEmpty()) return emptySet()
+        val answer = call { NativeCore.nativeFilesInUse(id, Json.toJson(files), saved) }
+        if (!isOk(answer)) return null
+        val used = answer["in_use"] as? List<*> ?: return null
+        val requested = files.toSet()
+        if (used.any { it !is String || it !in requested }) return null
+        return used.filterIsInstance<String>().toSet()
+    }
+
+    private fun neededElsewhere(c: Context, id: String, tree: String, paths: Collection<String>): Set<String> =
+        copyUsers(c, id, tree, paths).keys + usedInPlace(id, tree, paths)
+
+    /** What the other downloads have saved in picked folders. The engine asks before it deletes or moves a file by its path. */
+    private fun savedElsewhere(id: String): String = ctx?.let { StorageManager.savedElsewhere(it, id, DL_PREFIX) } ?: "{}"
 
     /** Tells the app how many files a removal left in the picked folder, and which folder that is. */
     private fun reportFilesLeft(c: Context, tree: String, paths: List<String>): Int {
@@ -3721,6 +3797,106 @@ object EngineHost {
                     Log.w(TAG, "could not free staged files at the seed limit", e)
                 }
             }
+        }
+    }
+
+    /** [proofs] is empty for files an earlier version saved, which nothing proves to be Maglev's. */
+    private data class MoveOnPlan(val saved: String, val proofs: List<SafStorageManager.TorrentDocumentProof>) {
+        val unproven get() = proofs.isEmpty()
+    }
+
+    /** One saved copy is read at a time: it can be many gigabytes. */
+    private val movingOn = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** When a torrent is looked at again, in [SystemClock.elapsedRealtime]. */
+    private val moveOnWait = ConcurrentHashMap<String, Long>()
+    @Volatile private var lastMoveOnAttempt: String? = null
+    /** No torrent is looked at before this: the storage rests between two long reads. */
+    @Volatile private var moveOnRest = 0L
+    private const val MOVE_ON_AGAIN_MS = 60_000L
+    private const val MOVE_ON_REFUSED_MS = 600_000L
+
+    /**
+     * A finished torrent in app storage whose files are saved in a folder Maglev can write to goes on sharing from there,
+     * and its first copy is freed. The engine reads every piece of the saved files back before it changes anything.
+     */
+    private fun moveOnStaged(torrents: List<Map<String, Any?>>, copyPoll: Any) {
+        val c = ctx ?: return
+        if (movingOn.get() || moveOnRest > SystemClock.elapsedRealtime()) return
+        val held = pausedByAll()
+        for (t in moveOnOrder(torrents, lastMoveOnAttempt)) {
+            if (!isFinished(t) || t["error"] is Map<*, *> || !(t["health"] as? String).isNullOrEmpty()) continue
+            // A torrent stopped at its seed limit is freed by [freeStagedAtSeedLimit], and moving it would let it share again.
+            if ((t["paused_by"] as? String ?: "user") != "user" || t["state"] == "MOVING") continue
+            val id = t["id"] as? String ?: continue
+            // Pause all means no work now. A torrent paused on its own still gets its space back.
+            if (DownloadNoticeModel.keyOfTorrent(id) in held) continue
+            val folder = t["output_folder"] as? String ?: continue
+            if (!StorageManager.isStagingPath(c, folder) || (moveOnWait[id] ?: 0L) > SystemClock.elapsedRealtime()) continue
+            val tree = StorageManager.deliveryTree(c, id, folder) ?: continue
+            if (!copying.changeRows { copyPoll === copying.snapshot() && mayMoveOn(c, id, folder, tree) }) continue
+            if (!movingOn.compareAndSet(false, true)) return
+            lastMoveOnAttempt = id
+            moveOnWait[id] = SystemClock.elapsedRealtime() + MOVE_ON_AGAIN_MS
+            ioScope.launch {
+                try {
+                    moveOn(c, id, folder, tree)
+                } finally {
+                    moveOnRest = SystemClock.elapsedRealtime() + MOVE_ON_AGAIN_MS
+                    movingOn.set(false)
+                }
+            }
+            return
+        }
+    }
+
+    private fun mayMoveOn(c: Context, id: String, folder: String, tree: String): Boolean {
+        if (id in copying || id in awaitingPublication || stagedNews?.settled?.contains(id) != true) return false
+        return synchronized(selectionLock) { id !in freeingAtStop && StorageManager.isCopied(c, id, folder, tree) }
+    }
+
+    /**
+     * Where the saved files are, with the torrent's own names, when no other torrent uses one. Either all of them are proven
+     * to be made by Maglev and unchanged since, or an earlier version saved them all and kept no proofs. The engine then
+     * looks at their dates, and only ever reads them. A file this version found there already is the person's: it stays out.
+     */
+    private fun moveOnPlan(c: Context, id: String, tree: String): MoveOnPlan? {
+        val root = SafStorageManager.treeToPosixPath(Uri.parse(tree)) ?: return null
+        val detail = call { NativeCore.nativeGetDetail(id) }
+        val files = if (isOk(detail)) Json.list(detail["files"]) else emptyList()
+        val rels = files.mapNotNull { f -> (f["path"] as? String)?.takeIf { f["included"] != false } }
+        if (rels.isEmpty() || rels.size != files.size) return null
+        val written = StorageManager.copiedFilesIn(c, id, tree) ?: return null
+        val below = StorageManager.savedFolder(rels, written) ?: return null
+        val receipts = torrentCopyProofs(c, id)
+        val unproven = receipts.isEmpty() && id !in unconfirmedTorrentProofRetirements
+        val proofs = if (unproven) emptyList() else rels.map { rel ->
+            receipts[TorrentPublicationKey(tree, rel)]?.takeIf { it.path == written[rel] }?.proof ?: return null
+        }
+        val saved = if (below.isEmpty()) File(root) else File(root, below)
+        if (!saved.isDirectory || !StorageManager.probeNow(saved)) return null
+        if (copyUsers(c, id, tree, rels.mapNotNull { written[it] }).isNotEmpty()) return null
+        return if (proofs.all { SafStorageManager.metadataHolds(c, it) }) MoveOnPlan(saved.path, proofs) else null
+    }
+
+    private fun moveOn(c: Context, id: String, folder: String, tree: String) {
+        fun again(ms: Long) { moveOnWait[id] = SystemClock.elapsedRealtime() + ms }
+        val plan = moveOnPlan(c, id, tree) ?: return again(MOVE_ON_REFUSED_MS)
+        // Nothing is held while it reads. What it saw is checked again before anything changes.
+        val read = call { NativeCore.nativeCheckSaved(id, plan.saved, plan.unproven) }
+        if (read["result"] != "whole") return again(if (read["result"] == "differs") MOVE_ON_REFUSED_MS else MOVE_ON_AGAIN_MS)
+        // A full hash may take minutes. Keep the reservation short and recheck file identity inside it.
+        if (!plan.proofs.all { SafStorageManager.proofHolds(c, it) }) return again(MOVE_ON_REFUSED_MS)
+        val lease = copying.changeRows {
+            if (mayMoveOn(c, id, folder, tree)) copying.reserveCleanup(null, copyTargets(folder, tree) + "row:$id") else null
+        } ?: return again(MOVE_ON_AGAIN_MS)
+        try {
+            if (moveOnPlan(c, id, tree) != plan) return again(MOVE_ON_REFUSED_MS)
+            val moved = call { NativeCore.nativeShareFromSaved(id, plan.saved, plan.unproven) }
+            again(if (isOk(moved)) MOVE_ON_AGAIN_MS else MOVE_ON_REFUSED_MS)
+            Log.i(TAG, "moving on to the saved copy: ${moved["result"] ?: moved["code"]}")
+        } finally {
+            copying.finishCleanup(lease)
+            redrawNow()
         }
     }
 
@@ -3830,7 +4006,7 @@ object EngineHost {
                     if (!isOk(before)) return@admitting before to before
                     val instance = (before["snapshot"] as? Map<*, *>)?.get("transferInstance") as? String
                     if (!RemovalIdentity.matches(transferInstance, instance)) return@admitting before to staleTransfer()
-                    val result = call { NativeCore.nativeRemoveFiles(id, Json.toJson(files), transferInstance) }
+                    val result = call { NativeCore.nativeRemoveFiles(id, Json.toJson(files), transferInstance, savedElsewhere(id)) }
                     if (isOk(result)) {
                         val indices = files.mapNotNull { (it["index"] as? Number)?.toInt() }.toSet()
                         selectionVersion.remove(id)
@@ -3865,7 +4041,7 @@ object EngineHost {
                 val selected = SafStorageManager.torrentProofsInTree(receipts, tree, tree)
                     .filterKeys { it.relativePath in rels } - shared
                 val paths = StorageManager.copiedFilesIn(c, id, tree).orEmpty().filterKeys { it in rels }.values
-                    .let { it - copyUsers(c, id, tree, it).keys }
+                    .let { it - neededElsewhere(c, id, tree, it) }
                 val treeUri = Uri.parse(tree)
                 for (proof in selected.values) SafStorageManager.deleteProvenTorrentDocument(c, treeUri, proof)
                 // A file that is still there keeps its proof, so removing the torrent with its files can still delete it.
@@ -3875,6 +4051,11 @@ object EngineHost {
                 reportFilesLeft(c, tree, paths)
             }
             emitStorageStatus()
+        } else if (isOk(res) && c != null && located["keeps_files"] == true) {
+            savedCopies(c, id)?.let { (tree, _) ->
+                val names = StorageManager.copiedFilesIn(c, id, tree).orEmpty()
+                reportFilesLeft(c, tree, rels.map { names[it] ?: it })
+            }
         }
         pollNow()
         return res
@@ -3975,7 +4156,7 @@ object EngineHost {
     fun pickedTargetFree(id: String, folder: String): Long? {
         val c = ctx ?: return null
         StorageManager.reopenedTree(c, id, folder)?.let { return StorageManager.pickedFree(c, it) ?: -2L }
-        if (StorageManager.pickedKey(c, folder) == null) return null
+        if (StorageManager.pickedKey(c, folder) == null) return StorageManager.stagedTargetFree(c, folder)
         return StorageManager.copyTree(c, folder)?.let { StorageManager.pickedFree(c, it) } ?: -2L
     }
 
@@ -4500,7 +4681,7 @@ object EngineHost {
             }
         }
         val res = admitting {
-            copying.startRows(transferTargets(id) + copyTargets(dest)) { call { NativeCore.nativeMoveStorage(id, dest) } }
+            copying.startRows(transferTargets(id) + copyTargets(dest)) { call { NativeCore.nativeMoveStorage(id, dest, savedElsewhere(id)) } }
                 ?: cleanupBusy()
         }
         // Out of app storage, a copy into the picked folder that failed is no longer owed: the row stops saying so.
@@ -4637,7 +4818,8 @@ object EngineHost {
         return try {
             // The engine may not be up; the file is still useful without the settings part.
             val cfg = try { NativeCore.nativeGetEffectiveConfig() } catch (_: Throwable) { "" }
-            DebugLog.export(c, cfg)
+            val boostDiagnostics = runCatching { boost?.diagnostics() }.getOrNull()
+            DebugLog.export(c, cfg, boostDiagnostics)
         } catch (e: Exception) {
             Log.w(TAG, "debug log failed: ${e.javaClass.simpleName}")
             Json.failure("INTERNAL", "Couldn't make the debug log.")
@@ -4853,7 +5035,7 @@ object EngineHost {
         }
         resolvesInFlight.incrementAndGet()
         val res = try {
-            call { NativeCore.nativeResolveFiles(id, action, Json.toJson(indices), target, selectionJson) }
+            call { NativeCore.nativeResolveFiles(id, action, Json.toJson(indices), target, selectionJson, savedElsewhere(id)) }
         } finally {
             resolvesInFlight.decrementAndGet()
         }
@@ -4923,14 +5105,21 @@ object EngineHost {
      * null when free space can't be read.
      */
     fun admitNew(selection: Long, largestFile: Long? = selection, folder: String? = null): NewAdmission? {
+        return admissionSnapshot(folder)?.check(selection, largestFile)
+    }
+
+    data class AdmissionSnapshot(val free: Long, val pending: Long, val factor: Int, val fatCard: Boolean) {
+        fun check(selection: Long, largestFile: Long?): NewAdmission {
+            if (Admission.tooBigForCard(largestFile, fatCard)) return NewAdmission(Admission.Outcome(Admission.Result.DoesntFit, selection, 0L, 0L), 0L, true)
+            return NewAdmission(Admission.admit(free, pending, factor, selection), pending)
+        }
+    }
+
+    fun admissionSnapshot(folder: String? = null): AdmissionSnapshot? {
         // Only credit progress already observed when the free-space measurement starts.
         val list = listTorrents()
         val space = freeSpace(folder)
         if (!isOk(space)) return null
-        // A FAT32 card can never hold a file over 4 GB: refused here, not after 4 GB were written or copied.
-        if (Admission.tooBigForCard(largestFile, space["fatCard"] == true)) {
-            return NewAdmission(Admission.Outcome(Admission.Result.DoesntFit, selection, 0L, 0L), 0L, tooBigForCard = true)
-        }
         val total = Json.long(space["totalBytes"])
         val phone = com.maglev.engine.service.StorageGuard.shareCardFree(Json.long(space["freeBytes"]), total)
         val card = if (space["mode"] == "staging") (space["targetFreeBytes"] as? Number)?.toLong()?.let {
@@ -4940,7 +5129,7 @@ object EngineHost {
         val pending = if (isOk(list)) Admission.pendingNeedFromList(list, space["path"] as? String) else 0L
         val owed = if (isOk(list)) Admission.cardOwedFromList(list, space["stagingRoot"] as? String, space["targetPath"] as? String) else 0L
         val sp = Admission.spaceFor(Admission.stagingFactorOf(space), phone, card, pending, owed)
-        return NewAdmission(Admission.admit(sp.free, sp.pending, sp.factor, selection), sp.pending)
+        return AdmissionSnapshot(sp.free, sp.pending, sp.factor, space["fatCard"] == true)
     }
 
     /** [admitNew]'s answer: the outcome, the pending need it used, and whether a file is too big for a FAT32 card. */
@@ -4995,14 +5184,16 @@ object EngineHost {
                 val config = savedConfig()
                 val direct = config != null && (config["proxy_url"] as? String).isNullOrBlank()
                 var held = false
+                var localMatch = false
                 for (p in pending) {
                     val feedUrl = feedUrls[p.feedId]
                     // An outside feed may not name a host that turns out to be on the user's own network. Literal addresses
                     // were already left out by FeedWorker; a name is looked up only with no proxy to reach past.
                     // A match whose feed was removed since has nothing to compare with and is added as before.
                     if (feedUrl != null && direct && !OwnNetwork.isOwnLink(p.source, false) && OwnNetwork.isOwnLink(p.source, true) &&
-                        !OwnNetwork.isOwnLink(feedUrl, true)
+                        !OwnNetwork.isOwnLink(feedUrl, false)
                     ) {
+                        localMatch = true
                         Log.w(TAG, "feed match skipped: an outside feed pointed at the own network")
                         done.add(p)
                         continue
@@ -5033,11 +5224,15 @@ object EngineHost {
                     val code = res["code"]
                     when {
                         isOk(res) -> { added++; done.add(p) }
+                        code == "LAN_ADDRESS" -> {
+                            localMatch = true
+                            done.add(p)
+                        }
                         code == "DUPLICATE" || code == "INVALID_SOURCE" || code == "UNSUPPORTED" -> done.add(p)
                         else -> Log.w(TAG, "feed add kept for retry: $code")
                     }
                 }
-                FeedStore.remove(c, done)
+                FeedStore.remove(c, done, localMatch)
                 // Their "Tap to download" notices go only once nothing is left to add: a match kept for retry, or an
                 // engine that didn't start, still needs that prompt. Matches a stop held keep theirs, up to date.
                 if (FeedStore.pending(c).isEmpty()) Notifications.cancelFeedMatches(c)
@@ -5064,14 +5259,13 @@ object EngineHost {
         return ok
     }
 
-    private fun checkAutoExit(torrents: List<Map<String, Any?>>) {
-        if (copying.isNotEmpty() || copyObserved || copyFailures.hasTimedRetry(lastPollAt) ||
-            ctx?.let { pendingSaved(it) > 0 } == true || !governance.autoExitOnComplete || autoExitFired || !sawDownloading || torrents.isEmpty()) return
-        val allDone = torrents.all { isFinished(it) }
-        if (allDone) {
-            autoExitFired = true
-            shutdownAndExit()
+    private fun checkAutoExit(torrents: List<Map<String, Any?>>, downloads: List<Map<String, Any?>>, busy: Boolean) {
+        val pending = copying.isNotEmpty() || copyObserved || copyFailures.hasTimedRetry(lastPollAt) || movingOn.get()
+        val c = ctx ?: return
+        val exit = autoExit.observe(torrents, downloads, ::isFinished) {
+            busy || pending || pendingSaved(c) > 0 || videoBusy(c) || deliveryWork(c, torrents, downloads)
         }
+        if (exit) shutdownAndExit()
     }
 
     // endregion
@@ -5087,6 +5281,7 @@ object EngineHost {
     /** Reads an HLS or DASH link: qualities, audio tracks and size estimates. */
     fun probeStream(url: String, options: Map<String, Any?>, timeoutMs: Long): Map<String, Any?> {
         val result = call { NativeCore.nativeProbeStream(url, Json.toJson(Json.snakeify(options - "mediaDiagnostics")), timeoutMs) }
+        if (options["mediaDiagnostics"] != true) return result - "media_stage" - "media_reason"
         if (ctx?.packageName == "com.maglev.pr" && options["mediaDiagnostics"] == true) {
             val ok = isOk(result)
             val status = (result["http_status"] as? Number)?.toInt()?.takeIf { it in 100..599 }
@@ -5192,9 +5387,12 @@ object EngineHost {
                     job,
                     mux = { v, a, o ->
                         if (c == null) {
-                            StreamMuxer.mux(v, a, o)
+                            StreamMuxer.mux(v, a, o, audioLanguage = job.audioLanguage)
                         } else {
-                            val r = StreamMuxer.mux(c, job.id, v, a, o, com.maglev.engine.videosites.VideoEmbed.finisher(c, job.id))
+                            val r = StreamMuxer.mux(
+                                c, job.id, v, a, o, com.maglev.engine.videosites.VideoEmbed.finisher(c, job.id),
+                                audioLanguage = job.audioLanguage,
+                            )
                             Log.i(TAG, "join ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
@@ -5205,17 +5403,17 @@ object EngineHost {
                     },
                     remux = { src, o ->
                         if (c == null) {
-                            StreamMuxer.remux(src, o)
+                            StreamMuxer.remux(src, o, audioLanguage = job.audioLanguage)
                         } else {
-                            val r = StreamMuxer.remux(c, job.id, src, o, com.maglev.engine.videosites.VideoEmbed.finisher(c, job.id))
+                            val r = StreamMuxer.remux(c, job.id, src, o, com.maglev.engine.videosites.VideoEmbed.finisher(c, job.id), audioLanguage = job.audioLanguage)
                             Log.i(TAG, "rewrap ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
                     extract = { src, o ->
                         if (c == null) {
-                            StreamMuxer.extractAudio(src, o)
+                            StreamMuxer.extractAudio(src, o, audioLanguage = job.audioLanguage)
                         } else {
-                            val r = StreamMuxer.extractAudio(c, job.id, src, o)
+                            val r = StreamMuxer.extractAudio(c, job.id, src, o, audioLanguage = job.audioLanguage)
                             Log.i(TAG, "extractAudio ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
@@ -5229,7 +5427,7 @@ object EngineHost {
                     convert = convert@{ src, o, spec ->
                         if (spec.format == "m4a") {
                             joinTries.begin(job.id) { muxTracker.isWaiting(job.id) }
-                            return@convert saveM4a(c, job.id, src, o, spec)
+                            return@convert saveM4a(c, job.id, src, o, spec, job.audioLanguage)
                         }
                         val opus = spec.format == "opus"
                         if (c == null) throw StreamMuxer.MuxException(if (opus) OpusRoute.FAILED else Mp3Route.FAILED)
@@ -5247,7 +5445,7 @@ object EngineHost {
                             // Only a picture Maglev made for this download is read; anything else is ignored.
                             val cover = Mp3Converter.prepareCover(
                                 spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
-                            )
+                            ).ifEmptyCover(c, job.id)
                             if (opus) {
                                 val r = OpusRoute.convert(
                                     c, job.id, src, o,
@@ -5256,6 +5454,7 @@ object EngineHost {
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
                                 Log.i(TAG, "opus ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                                LateCoverWorker.saved(c, job.id, o, cover.isNotEmpty())
                                 com.maglev.engine.videosites.LyricsStaging.saved(c, job.id, o)
                             } else {
                                 val r = Mp3Route.convert(
@@ -5265,6 +5464,7 @@ object EngineHost {
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
                                 Log.i(TAG, "mp3 ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                                LateCoverWorker.saved(c, job.id, o, cover.isNotEmpty())
                                 com.maglev.engine.videosites.LyricsStaging.saved(c, job.id, o)
                             }
                         } finally {
@@ -5287,24 +5487,28 @@ object EngineHost {
      * decoder runs, so it doesn't wait for the conversion slot. Without tags it saves the sound as before tags existed.
      * True when the downloaded part itself was moved into place (see [M4aRoute.Report.moved]).
      */
-    private fun saveM4a(c: Context?, id: String, src: File, o: File, spec: AudioConvert): Boolean {
+    private fun saveM4a(c: Context?, id: String, src: File, o: File, spec: AudioConvert, audioLanguage: String?): Boolean {
         // No context, no temp-file route: fail as MP3 and Opus do, rather than write the real name in place.
         if (c == null) throw StreamMuxer.MuxException(StreamMuxer.failedMessage(true))
         // Only a picture Maglev made for this download is read; anything else is ignored.
         val cover = Mp3Converter.prepareCover(
             spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
-        )
+        ).ifEmptyCover(c, id)
         val r = M4aRoute.convert(
             c, id, src, o,
             M4aRoute.Spec(spec.title, spec.artist, spec.album, spec.track, cover, com.maglev.engine.videosites.LyricsStaging.forEmbed(c, id), spec.trackTotal),
-            spec.asIs,
+            spec.asIs, audioLanguage,
             isCancelled = { !muxTracker.isWaiting(id) },
             onProgress = { p -> NativeCore.nativeMuxProgress(id, p) },
         )
         Log.i(TAG, "m4a $id: ${r.bytes / 1024} KiB via ${r.route}, tagged ${r.tagged}")
+        LateCoverWorker.saved(c, id, o, cover.isNotEmpty() && r.tagged)
         com.maglev.engine.videosites.LyricsStaging.saved(c, id, o)
         return r.moved
     }
+
+    private fun ByteArray.ifEmptyCover(c: Context, id: String): ByteArray =
+        if (isNotEmpty()) this else LateCoverWorker.prepared(c, id)
 
     /** The preflight and the actual add must use the same destination, including the sort override. */
     private fun downloadDestination(c: Context?, opts: MutableMap<String, Any?>): String? {
@@ -5349,6 +5553,7 @@ object EngineHost {
     fun downloadConflict(url: String, options: Map<String, Any?>): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        CoverFetch.consume(opts)
         opts["duplicate_action"] = "check"
         val tree = downloadDestination(c, opts)
         return checkDownload(c, url, opts, opts["open_ticket"] as? String, tree)
@@ -5385,6 +5590,7 @@ object EngineHost {
     fun addDownload(url: String, options: Map<String, Any?>): Map<String, Any?> {
         val c = requireCtx()
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        val artwork = CoverFetch.consume(opts)
         val queued = takeQueued(opts)
         // Saved with the row, so a start puts back a mark that Android closed Maglev too early to save (NotStarted.repair).
         if (queued) opts["queued"] = true
@@ -5412,12 +5618,13 @@ object EngineHost {
         // A link download that names no count (the Quick card, playlists, the browser batch, feeds) uses the Parts
         // setting. Only link downloads read `segments` (torrents ignore it), so the default belongs here.
         // A stream or a joined pair is fetched in chunks by the stream code, which takes no count of connections.
-        if (c != null && !opts.containsKey("segments") && !opts.containsKey("stream") && !opts.containsKey("parts")) {
-            opts["segments"] = com.maglev.engine.share.QuickSharePrefs.downloadParts(c)
-        }
-        // A stream or a joined pair has no connections to split. It is fetched in chunks, and the Video stream chunks
-        // setting says how many at once.
-        if (c != null && !opts.containsKey("stream_chunks") && (opts.containsKey("stream") || opts.containsKey("parts"))) {
+        if (opts["stream"] == null && opts["parts"] == null) {
+            if (opts["segments"] == null) {
+                opts["segments"] = com.maglev.engine.share.QuickSharePrefs.downloadParts(c)
+            } else {
+                com.maglev.engine.share.QuickSharePrefs.validDownloadParts(opts["segments"])?.let { opts["segments"] = it }
+            }
+        } else if (c != null && opts["stream_chunks"] == null) {
             opts["stream_chunks"] = com.maglev.engine.share.QuickSharePrefs.streamChunks(c)
         }
         // A sound file's cover is copied to a file of this download's own: the caller may hand over the shared
@@ -5463,6 +5670,9 @@ object EngineHost {
             } ?: cleanupBusy()
         }
         if (ownCover != null && !isOk(res) && c != null) Mp3Converter.deleteCover(c, ownCover)
+        if (c != null && ownCover == null && artwork != null) {
+            runCatching { CoverFetch.afterAdd(c, artwork, res) }
+        }
         // A song's words are looked up while it downloads; the conversion waits a short while for them (see LyricsStaging).
         // Best effort: nothing about lyrics may turn an add that worked into a failed one.
         if (c != null && isOk(res)) (res["id"] as? String)?.let {
@@ -5872,6 +6082,9 @@ object EngineHost {
         var cleanupConfirmed = true
         var reservation: CopyOwners.Cleanup? = null
         var retired = false
+        // False too when another download needs the saved file. Removing this one then leaves it.
+        val requestedDelete = deleteFiles
+        @Suppress("NAME_SHADOWING") var deleteFiles = requestedDelete
         try {
             // A poll with the old row must reserve its copy before removal checks for a worker.
             val res = synchronized(pollLock) {
@@ -5890,6 +6103,21 @@ object EngineHost {
                     }
                     reservation = copying.reserveRemoval(request, paths, key)
                         ?: return@changeRows cleanupBusy()
+                    if (deleteFiles && !onlyUnfinished && c != null) {
+                        val saved = listOfNotNull(StorageManager.movedTo(c, key), StorageManager.copiedUri(c, key)?.let {
+                            SafStorageManager.documentToPosixPath(Uri.parse(it), android.os.Environment.getExternalStorageDirectory().absolutePath)
+                        })
+                        val shared = filesInUse(id, saved, savedElsewhere(id))
+                            ?: return@changeRows Json.failure("STORAGE_UNAVAILABLE", "Couldn't check whether another download uses this file. Try again.")
+                        deleteFiles = shared.isEmpty()
+                    }
+                    if (deleteFiles && !onlyUnfinished && c != null) {
+                        // Asked while the download is still in the list, as the engine does for a file of its own.
+                        val moved = StorageManager.movedTo(c, key)?.let { File(it) }?.takeIf { it.isFile }?.parent
+                        if (moved != null && allFilesOff() && com.maglev.engine.storage.AllFilesAccess.closed(moved)) {
+                            return@changeRows Json.failure("ALL_FILES_ACCESS_OFF", "Maglev needs access to your files to delete this one. Allow it, then try again.")
+                        }
+                    }
                     clearedFirst(markKey) {
                         if (!onlyUnfinished && c != null) preservePublication(c, id, key)
                         if (onlyUnfinished && !unfinishedDownload(id)) {
@@ -5917,12 +6145,12 @@ object EngineHost {
                             if (recordedHere && c != null) StorageManager.forgetCancelledCopyDelete(c, key)
                             return@clearedFirst cleanupBusy()
                         }
-                        val result = call { NativeCore.nativeRemoveDownloadInstance(id, deleteFiles, transferInstance, onlyUnfinished, deleteCurrentFile) }
+                        val result = call { NativeCore.nativeRemoveDownloadInstance(id, deleteFiles, transferInstance, onlyUnfinished, deleteCurrentFile, savedElsewhere(id)) }
                         if (recordedHere && c != null && !isOk(result) && !nativeReplyMayHaveApplied(result)) {
                             StorageManager.forgetCancelledCopyDelete(c, key)
                         }
                         if (isOk(result)) copying.retire(key, deleteFiles) {
-                            cleanupConfirmed = result["files_unconfirmed"] != true
+                            cleanupConfirmed = deleteFiles == requestedDelete && result["files_unconfirmed"] != true
                             retired = true
                             request?.nativeRemoved = true
                             synchronized(downloadReceiptLock) {
@@ -5949,7 +6177,6 @@ object EngineHost {
                 // Its MP3 cover picture goes too, not only after a finished conversion.
                 c?.let { Mp3Converter.deleteCover(it, coverByDownload.remove(id)) }
                 forgetCopyFailure(key)
-                copyPendingSince.remove(key)
                 mediaScanned.remove(key)
                 missingDownloads.remove(id)
                 joinTries.end(id)
@@ -5960,12 +6187,13 @@ object EngineHost {
                 // Placed sidecars use location-only receipts. They can make cleanup unconfirmed.
                 if (c != null && !com.maglev.engine.videosites.SubtitleStaging.removePlaced(c, id, deleteFiles)) cleanupConfirmed = false
                 // Its lyrics search and private staging go with it.
+                ctx?.let { LateCoverWorker.discard(it, id) }
                 ctx?.let { com.maglev.engine.videosites.LyricsStaging.discard(it, id) }
                 if (c != null && !com.maglev.engine.videosites.LyricsStaging.removePlaced(c, id, deleteFiles)) cleanupConfirmed = false
                 dropPausedByAll(markKey)
             }
             pollNow()
-            if (!isOk(res) || cleanupConfirmed) res else removalCleanupUnconfirmed(deleteFiles)
+            if (!isOk(res) || cleanupConfirmed) res else removalCleanupUnconfirmed(requestedDelete)
         } finally {
             reservation?.let {
                 if (retired) copying.finishCleanup(it) else copying.cancelCleanup(it)
@@ -5976,6 +6204,7 @@ object EngineHost {
     fun refreshDownloadUrl(id: String, url: String, options: Map<String, Any?>): Map<String, Any?> {
         @Suppress("UNCHECKED_CAST")
         val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        CoverFetch.consume(opts)
         // `start` is a plain add's own (giveWaitingLink): a link given here keeps a pause from before a restart.
         opts.remove("start")
         val interactive = opts["duplicate_ticket"] != null
@@ -6345,9 +6574,9 @@ object EngineHost {
     }
 
     /** Copies finished staging torrents into the user's tree. Idempotent, retried after failures. */
-    private fun copyStagedTorrents(torrents: List<Map<String, Any?>>, copyPoll: Any): List<Job> {
-        val c = ctx ?: return emptyList()
-        val jobs = ArrayList<Job>()
+    private fun copyStagedTorrents(torrents: List<Map<String, Any?>>, copyPoll: Any): Map<String, () -> Job?> {
+        val c = ctx ?: return emptyMap()
+        val jobs = linkedMapOf<String, () -> Job?>()
         startSafTempSweep(c)
         for (t in torrents) {
             val id = t["id"] as? String ?: continue
@@ -6373,21 +6602,28 @@ object EngineHost {
             if (copyFailures.waiting(id, SystemClock.elapsedRealtime())) continue
             if (gaveUp(c, id, treeStr)) continue
             if (generations?.known(id) != true) {
+                copying.missingHistory(copyPoll, id, SystemClock.elapsedRealtime())
                 copyObserved = true
                 continue
             }
             val tree = Uri.parse(treeStr)
-            val work = copying.start(copyPoll, id, generations, copyTargets(folder, treeStr) + "row:$id") ?: continue
-            News.activity(c, true)
-            jobs += ioScope.launch(start = CoroutineStart.LAZY) {
-                try {
-                    // The previous worker may have committed between lookup and reservation.
-                    if (StorageManager.publishedTree(c, id, folder) != null) return@launch
-                    admitting { copyOne(c, tree, id, folder, sortedInto, work) }
-                } finally {
-                    val stale = synchronized(selectionLock) { selectionVersion.remove(id) == null }
-                    copying.finish(work)
-                    if (stale || StorageManager.isCopied(c, id, folder, treeStr)) pollNow()
+            jobs[id] = claim@{
+                val work = copying.start(copyPoll, id, generations, copyTargets(folder, treeStr) + "row:$id") ?: return@claim null
+                News.activity(c, true)
+                ioScope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        // The previous worker may have committed between lookup and reservation.
+                        if (StorageManager.publishedTree(c, id, folder) != null) return@launch
+                        admitting { copyOne(c, tree, id, folder, sortedInto, work) }
+                    } catch (e: Throwable) {
+                        copyThrew(c, id, tree, folder, work, e, DownloadNoticeModel.keyOfTorrent(id), id, t["name"] as? String ?: id)
+                    }
+                }.also { worker ->
+                    worker.invokeOnCompletion {
+                        val stale = synchronized(selectionLock) { selectionVersion.remove(id) == null }
+                        copying.finish(work)
+                        if (stale || StorageManager.isCopied(c, id, folder, treeStr)) pollNow()
+                    }
                 }
             }
         }
@@ -6577,6 +6813,24 @@ object EngineHost {
         emitStorageStatus()
     }
 
+    /** A copy ended by a file call that failed is said once and waits like any other: the next poll would start it again at once. */
+    private fun copyThrew(
+        c: Context, key: String, tree: Uri, folder: String, work: CopyOwners.Work, e: Throwable, noticeKey: String, id: String, name: String,
+    ) {
+        if (!com.maglev.engine.storage.AllFilesAccess.isFileFailure(e)) throw e
+        Log.w(TAG, "copy into the folder failed (${e.javaClass.simpleName})")
+        if (work.retired) return
+        val firstFailure = copyFailures.note(
+            key, SystemClock.elapsedRealtime() + COPY_RETRY_MS, if (grantRevoked(c, tree)) tree.toString() else null,
+            oneOff = StorageManager.pickedKey(c, folder) != null,
+        )
+        noteCopyFailure(key, tree, null)
+        lastCopyError = "Copy failed"
+        forceEmit = true
+        if (firstFailure) announceCopyFailed(c, noticeKey, id, name, copyFailedWhy[key])
+        emitStorageStatus()
+    }
+
     /** Older builds recorded only the child document and its actual relative parent. */
     private fun priorBatchRoots(c: Context, downloads: List<Map<String, Any?>>): Map<String, Pair<String, String>> {
         val roots = mutableMapOf<String, Pair<String, String>>()
@@ -6622,15 +6876,15 @@ object EngineHost {
      * Same rules as torrents: idempotent through the copied marker, retried every [COPY_RETRY_MS] after a failure,
      * errors shown through [storageStatus]. The staged file and its leftovers go once the copy is verified by size.
      */
-    private fun copyStagedDownloads(downloads: List<Map<String, Any?>>, copyPoll: Any): List<Job> {
-        val c = ctx ?: return emptyList()
-        val jobs = ArrayList<Job>()
+    private fun copyStagedDownloads(downloads: List<Map<String, Any?>>, copyPoll: Any): Map<String, () -> Job?> {
+        val c = ctx ?: return emptyMap()
+        val jobs = linkedMapOf<String, () -> Job?>()
         startSafTempSweep(c)
         for (d in downloads) {
             if (d["state"] != "finished") continue
             val id = d["id"] as? String ?: continue
             val folder = d["folder"] as? String ?: continue
-            val name = d["name"] as? String ?: continue
+            val name = (d["name"] as? String)?.takeIf { it.isNotBlank() } ?: continue
             val sortedInto = (d["sorted_into"] as? String)?.takeIf { it.isNotBlank() }
             val key = DL_PREFIX + id
             if (!StorageManager.isStagingPath(c, folder)) continue
@@ -6653,36 +6907,43 @@ object EngineHost {
             if (copyFailures.waiting(key, SystemClock.elapsedRealtime())) continue
             if (gaveUp(c, key, treeStr)) continue
             if (generations?.known(id) != true) {
+                copying.missingHistory(copyPoll, key, SystemClock.elapsedRealtime())
                 copyObserved = true
                 continue
             }
             val previousRoot = job?.takeIf { StorageManager.batchBinding(c, it) == null }
                 ?.let { batch -> priorBatchRoots(c, downloads.filter { debridBatchId(it) == batch })[batch]?.second }
             val tree = Uri.parse(treeStr)
-            val work = copying.start(copyPoll, key, generations, copyTargets(folder, treeStr) + "row:$key") ?: continue
-            News.activity(c, true)
-            val claimed = CopyProgress(treeStr, nextCopyAttempt.incrementAndGet())
-            copyProgress[key] = claimed
-            jobs += ioScope.launch(start = CoroutineStart.LAZY) {
-                try {
-                    // The previous worker may have committed between lookup and reservation.
-                    if (StorageManager.publishedTree(c, key, folder) != null) return@launch
-                    admitting {
-                        copyOneDownload(
-                            c, tree, key, folder, name, if (requireTree) relative else sortedInto,
-                            requireTree, job, previousRoot, claimed, work,
-                        )
-                    }
-                } finally {
-                    copyProgress.remove(key)
+            jobs[key] = claim@{
+                val work = copying.start(copyPoll, key, generations, copyTargets(folder, treeStr) + "row:$key") ?: return@claim null
+                News.activity(c, true)
+                val claimed = CopyProgress(treeStr, nextCopyAttempt.incrementAndGet())
+                copyProgress[key] = claimed
+                ioScope.launch(start = CoroutineStart.LAZY) {
                     try {
-                        synchronized(downloadReceiptLock) {
-                            if (work.retired && !work.deleteTarget) StorageManager.clearPendingFinal(c, key)
+                        // The previous worker may have committed between lookup and reservation.
+                        if (StorageManager.publishedTree(c, key, folder) != null) return@launch
+                        admitting {
+                            copyOneDownload(
+                                c, tree, key, folder, name, if (requireTree) relative else sortedInto,
+                                requireTree, job, previousRoot, claimed, work,
+                            )
                         }
-                    } finally {
-                        copying.finish(work)
+                    } catch (e: Throwable) {
+                        copyThrew(c, key, tree, folder, work, e, DownloadNoticeModel.keyOfDownload(id), id, name)
                     }
-                    if (work.retired || StorageManager.isCopied(c, key, folder, treeStr)) pollNow()
+                }.also { worker ->
+                    worker.invokeOnCompletion {
+                        copyProgress.remove(key)
+                        try {
+                            synchronized(downloadReceiptLock) {
+                                if (work.retired && !work.deleteTarget) StorageManager.clearPendingFinal(c, key)
+                            }
+                        } finally {
+                            copying.finish(work)
+                        }
+                        if (work.retired || StorageManager.isCopied(c, key, folder, treeStr)) pollNow()
+                    }
                 }
             }
         }
@@ -7756,6 +8017,14 @@ internal class HostPauseAllState(
     /** A worker already inside a provider call keeps its claim until it returns. */
     @Synchronized
     fun retryImportsOnNextStart() = attempted.clear()
+}
+
+/** Start after the previous attempt, even if it failed. Earlier retries must not starve later saved copies. */
+internal fun moveOnOrder(torrents: List<Map<String, Any?>>, after: String?): Iterable<Map<String, Any?>> {
+    if (after == null) return torrents
+    val start = torrents.indexOfFirst { it["id"] == after } + 1
+    if (start == 0 || start == torrents.size) return torrents
+    return (torrents.asSequence().drop(start) + torrents.asSequence().take(start)).asIterable()
 }
 
 internal fun shouldPauseRestoredTorrent(

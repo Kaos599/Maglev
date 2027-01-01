@@ -137,7 +137,7 @@ const makeStyles = (c: ThemeColors) =>
     shade: { gap: spacing.xs + 2, padding: spacing.sm, borderRadius: radius.md, backgroundColor: c.bg, borderWidth: 1, borderColor: c.border },
     notice: { gap: 2, padding: spacing.sm, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
     head: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs + 2 },
-    app: { ...type.body, fontSize: type.size.sm, color: c.textFaint },
+    app: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
     title: { ...type.bodyStrong, fontSize: type.size.sm, color: c.text },
     text: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
     track: { height: 4, marginTop: spacing.xs, backgroundColor: c.border, borderRadius: radius.pill, overflow: 'hidden' },

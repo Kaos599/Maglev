@@ -1,0 +1,78 @@
+--- a/native/maglev-core/src/http_dl/driver/segments.rs
++++ b/native/maglev-core/src/http_dl/driver/segments.rs
+@@ -778,6 +778,30 @@
+     Odd,
+ }
+
++// Diagnostic only. One line at the end of each split buffer's lifetime.
++#[derive(Default)]
++struct BufferTrace {
++    start: u128,
++    capacity: usize,
++    calls: usize,
++    bytes: usize,
++    enter_ns: u128,
++    write_ns: u128,
++    longest_ns: u128,
++}
++
++fn trace_ns() -> u128 {
++    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
++    START.get_or_init(Instant::now).elapsed().as_nanos()
++}
++
++impl Drop for BufferTrace {
++    fn drop(&mut self) {
++        eprintln!("BUFFER {} {} {} {} {} {} {} {}", self.start, trace_ns(), self.capacity,
++            self.calls, self.bytes, self.enter_ns, self.write_ns, self.longest_ns);
++    }
++}
++
+ /// A task can issue several requests for the same part. Its first written
+ /// prefix proves service, but says nothing about a reconnect still opening.
+ struct WorkerPart {
+@@ -2082,9 +2106,21 @@
+             // asked for, and a write covers only what the part still owns.
+             let request_start = pos;
+             let mut wb = WriteBuf::with_block(pos, end - pos + 1, shared.write_block);
++            let mut trace = BufferTrace { start: trace_ns(), capacity: wb.buf.capacity(), ..Default::default() };
+             let mut write = |b: &[u8], off: u64| {
+                 let own = shared.claim(idx, off, b.len());
+-                tokio::task::block_in_place(|| write_all_at(&shared.file, &b[..own], off))
++                let queued = Instant::now();
++                tokio::task::block_in_place(|| {
++                    let entered = Instant::now();
++                    let result = write_all_at(&shared.file, &b[..own], off);
++                    let elapsed = entered.elapsed().as_nanos();
++                    trace.enter_ns += entered.duration_since(queued).as_nanos();
++                    trace.write_ns += elapsed;
++                    trace.longest_ns = trace.longest_ns.max(elapsed);
++                    trace.calls += 1;
++                    if result.is_ok() { trace.bytes += own; }
++                    result
++                })
+             };
+             let stored = loop {
+                 let chunk = match tokio::time::timeout(STALL_TICK, resp.chunk()).await {
+--- a/experiments/engines/memory_suite.py
++++ b/experiments/engines/memory_suite.py
+@@ -100,6 +100,10 @@
+                 p.wait()
+         elapsed = time.monotonic() - start
+         ok = not timed_out and all(p.returncode == 0 for p in children) and all(p.is_file() and p.read_bytes() == data for p in outputs)
++        traces = []
++        for log in logs:
++            log.seek(0)
++            traces.append([list(map(int, line.split()[1:])) for line in log if line.startswith(b'BUFFER ')])
+         diagnostics = []
+         if not ok:
+             for log in logs:
+@@ -107,7 +111,7 @@
+                 log.seek(max(0, log.tell() - 2000))
+                 diagnostics.append(log.read().decode(errors='replace'))
+         return {'engine': engine, 'case': case, 'downloads': count, 'seconds': round(elapsed, 4),
+-                'ok': ok, 'exit': [p.returncode for p in children], 'timeout': timed_out, 'samples': samples, 'origins': metrics, 'diagnostics': diagnostics}
++                'ok': ok, 'exit': [p.returncode for p in children], 'timeout': timed_out, 'samples': samples, 'origins': metrics, 'buffers': traces, 'diagnostics': diagnostics}
+
+
+ def main():

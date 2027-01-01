@@ -12,7 +12,7 @@ _준비된 프롬프트를 붙여넣거나 AI 어시스턴트를 Maglev 문서�
 
 - **llms.txt**(색인): https://harshdayal.dev/maglev/docs/llms.txt - 사이트의 짧은 요약과 페이지마다 제목, 주소, 설명이 담긴 한 줄, 그리고 번역이 있는 언어별 섹션. 페이지를 고를 때 사용하세요.
 - **llms-full.txt**(모든 영어 페이지가 한 파일에): https://harshdayal.dev/maglev/docs/llms-full.txt - 모든 영어 페이지의 전체 본문을 순서대로 담았으며 각 항목은 URL로 시작합니다. 질문이 여러 페이지에 걸칠 때 사용하세요.
-- **페이지별 Markdown**: 색인 가능한 페이지는 주소 뒤에 `.md`를 붙여도 있습니다. 이 페이지는 https://harshdayal.dev/maglev/docs/for-ai이므로 Markdown은 https://harshdayal.dev/maglev/docs/for-ai.md입니다. 홈 페이지는 https://harshdayal.dev/maglev/docs/index.md입니다. 언어 URL 아래에서 영어만 보여 주는 페이지는 색인되지 않으며 Markdown 사본이 없을 수 있습니다.
+- **페이지별 Markdown**: 색인 가능한 페이지는 주소 뒤에 `.md`를 붙여도 있습니다. 이 페이지는 [https://harshdayal.dev/maglev/docs/for-ai](https://harshdayal.dev/maglev/docs/for-ai)이므로 Markdown은 [https://harshdayal.dev/maglev/docs/for-ai.md](https://harshdayal.dev/maglev/docs/for-ai.md)입니다. 홈 페이지는 [https://harshdayal.dev/maglev/docs/index.md](https://harshdayal.dev/maglev/docs/index.md)입니다. 언어 URL 아래에서 영어만 보여 주는 페이지는 색인되지 않으며 Markdown 사본이 없을 수 있습니다.
 - **사이트맵**: https://harshdayal.dev/maglev/docs/sitemap-index.xml - 사이트의 모든 페이지 주소이며, 크롤링하는 도구를 위한 것입니다.
 
 이들 중 어느 것도 읽는 데 계정, API 키, 비공개 데이터가 필요 없습니다. 페이지 자체처럼 공개 파일입니다.

@@ -114,6 +114,11 @@ impl OurFileExt for File {
 
 #[cfg(unix)]
 fn pwrite_vectored_at(file: &File, offset: u64, bufs: &[IoSlice<'_>]) -> anyhow::Result<usize> {
+    // Most chunks fit the first receive buffer. Avoid importing an iovec for
+    // one contiguous slice, also when only the tail of a short write remains.
+    if bufs.len() == 1 || bufs[0].is_empty() || bufs[1].is_empty() {
+        return pwrite_first_slice_at(file, offset, bufs);
+    }
     match nix::libc::off_t::try_from(offset) {
         Ok(offset) => nix::sys::uio::pwritev(file, bufs, offset).context("error calling pwritev"),
         // On 32-bit Android pwritev cannot address offsets past 2 GiB. FileExt
@@ -322,8 +327,7 @@ impl OpenedFile {
     /// MAGLEV PATCH (hunk 25): opens the file by its path when it has no handle. `create` makes a
     /// missing file (and its folders); without it a missing file is an error. A file with no path
     /// (padding, or the old storage after `take`) stays closed and gives `FsFileIsNone`.
-    fn reopen(&self, create: bool) -> anyhow::Result<()> {
-        let mut g = self.file.write();
+    fn reopen(g: &mut OpenedFileLocked, create: bool) -> anyhow::Result<()> {
         if g.fd.is_some() {
             return Ok(());
         }
@@ -357,11 +361,22 @@ impl OpenedFile {
         Ok(())
     }
 
+    /// Reopen a saved copy for seeding without needing write access or creating missing files.
+    pub(super) fn lock_read_only(&self) -> anyhow::Result<impl Deref<Target = File>> {
+        if self.file.read().fd.is_none() {
+            let mut state = self.file.write();
+            if state.fd.is_none() {
+                state.fd = Some(File::open(&state.path).map_err(super::MemberAccessDenied::classify)?);
+            }
+        }
+        Ok(self.lock_read()?)
+    }
+
     /// MAGLEV PATCH (hunk 25): `lock_read`, but a closed file is opened first. Writes pass
     /// `create = true`; reads and truncation pass `false` so they never make an empty file appear.
     pub fn lock_or_open(&self, create: bool) -> anyhow::Result<impl Deref<Target = File>> {
         if self.file.read().fd.is_none() {
-            self.reopen(create)?;
+            Self::reopen(&mut self.file.write(), create)?;
         }
         Ok(self.lock_read()?)
     }
@@ -413,10 +428,12 @@ impl OpenedFile {
         write_end: Option<u64>,
         write: impl FnOnce(&File, &mut dyn FnMut(Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<T>,
     ) -> anyhow::Result<T> {
-        if self.file.read().fd.is_none() {
-            self.reopen(create)?;
-        }
+        // Keep the descriptor check, optional reopen and version tracking under
+        // one lock. No reader-to-writer handoff for each torrent chunk.
         let mut state = self.file.write();
+        if state.fd.is_none() {
+            Self::reopen(&mut state, create)?;
+        }
         let file = state.fd.as_ref().ok_or(Error::FsFileIsNone)?;
         let mut known = state.version.is_some() && FileVersion::read(file) == state.version;
         let mut progress = None;

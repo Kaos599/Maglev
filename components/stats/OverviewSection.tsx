@@ -32,7 +32,7 @@ export function OverviewSection({ slice, cards, today, kind, range, live, off, o
   const h = useMemo(() => makeStyles(colors), [colors]);
   const [info, setInfo] = useState(false);
   const daily = useMemo(() => mergeLive(slice.dailyAll, live), [slice.dailyAll, live]);
-  const buckets = useMemo(() => (range ? bucketsFor(range, daily, today) : allBuckets(slice, today)), [range, daily, slice, today]);
+  const buckets = useMemo(() => (range ? bucketsFor(range, daily, today) : allBuckets(slice, today, live)), [range, daily, slice, today, live]);
   const busiest = useMemo(() => busiestBucket(buckets), [buckets]);
   const minIndex = useMemo(() => firstBucketIndex(buckets, slice.firstDay), [buckets, slice.firstDay]);
   const inert = off || cards.empty;

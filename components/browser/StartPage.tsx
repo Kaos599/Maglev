@@ -94,9 +94,15 @@ export function StartPage({ onOpen, privateMode = false, frequent }: StartPagePr
   );
   const showBookmarks = prefs.showBookmarksOnStart;
   // Folders first, then the bookmarks outside them.
-  const folderTiles = folders.slice(0, START_BOOKMARK_LIMIT);
-  const counts = folderCounts(bookmarks, folders);
-  const bookmarkTiles = bookmarksIn(bookmarks, folders, '').slice(0, START_BOOKMARK_LIMIT - folderTiles.length);
+  const { folderTiles, counts, bookmarkTiles } = useMemo(() => {
+    const folderTiles = showBookmarks ? folders.slice(0, START_BOOKMARK_LIMIT) : [];
+    const slots = START_BOOKMARK_LIMIT - folderTiles.length;
+    return {
+      folderTiles,
+      counts: folderTiles.length ? folderCounts(bookmarks, folders) : new Map<string, number>(),
+      bookmarkTiles: showBookmarks && slots ? bookmarksIn(bookmarks, folders, '').slice(0, slots) : [],
+    };
+  }, [bookmarks, folders, showBookmarks]);
   const nothingSaved = bookmarks.length === 0 && folders.length === 0;
   const nothing = (!showBookmarks || nothingSaved) && frequentList.length === 0 && recent.length === 0;
 

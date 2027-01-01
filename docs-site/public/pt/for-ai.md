@@ -12,7 +12,7 @@ Copie um prompt abaixo, troque o tema ou o problema pelo seu e envie para o seu 
 
 - **llms.txt** (o índice): https://harshdayal.dev/maglev/docs/llms.txt - um resumo curto do site e uma linha por página, com título, endereço e descrição, além de uma seção para cada idioma que tem traduções. Use para escolher uma página.
 - **llms-full.txt** (todas as páginas em inglês em um arquivo): https://harshdayal.dev/maglev/docs/llms-full.txt - o texto completo de cada página em inglês em ordem, cada entrada começando pela sua URL. Use quando uma pergunta abranger várias páginas.
-- **Markdown por página**: uma página indexável também fica no seu endereço mais `.md`. Esta página é https://harshdayal.dev/maglev/docs/for-ai, então o Markdown dela é https://harshdayal.dev/maglev/docs/for-ai.md. A página inicial é https://harshdayal.dev/maglev/docs/index.md. Uma página que só mostra texto em inglês sob uma URL de idioma não é indexada e pode não ter cópia em Markdown.
+- **Markdown por página**: uma página indexável também fica no seu endereço mais `.md`. Esta página é [https://harshdayal.dev/maglev/docs/for-ai](https://harshdayal.dev/maglev/docs/for-ai), então o Markdown dela é [https://harshdayal.dev/maglev/docs/for-ai.md](https://harshdayal.dev/maglev/docs/for-ai.md). A página inicial é [https://harshdayal.dev/maglev/docs/index.md](https://harshdayal.dev/maglev/docs/index.md). Uma página que só mostra texto em inglês sob uma URL de idioma não é indexada e pode não ter cópia em Markdown.
 - **Sitemap**: https://harshdayal.dev/maglev/docs/sitemap-index.xml - todos os endereços de página do site, para uma ferramenta que rastreia.
 
 Nenhuma conta, chave de API ou dado privado é necessário para ler qualquer um deles. São arquivos públicos, como as próprias páginas.

@@ -38,7 +38,7 @@ export function parse(body: string, ctx: ParseContext): SearchResult[] {
   return out;
 }
 
-/** The post page lists "Info Hash:" in a table; the magnet is built from it with the default trackers. */
+/** Build the magnet from the info hash in the post's table. */
 export function parseDetail(body: string, name: string): { magnet: string; infoHash: string } {
   const raw = /<td>\s*Info Hash:\s*<\/td>\s*<td>\s*([0-9A-Za-z]+)\s*<\/td>/i.exec(body)?.[1];
   const hash = normalizeInfoHash(raw);

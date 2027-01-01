@@ -68,12 +68,10 @@ export function OpenRouterCodeEntry({
   };
   return (
     <View style={s.wrap}>
-      <Text style={s.title}>{exchanging ? 'Getting your key' : 'Finish on OpenRouter'}</Text>
-      {exchanging ? (
-        <Text style={s.caption}>Hang on a moment.</Text>
-      ) : (
+      <Text style={s.title}>{exchanging ? 'Getting your key…' : 'Finish on OpenRouter'}</Text>
+      {exchanging ? null : (
         <>
-          <Text style={s.caption}>Sign in and tap Allow. OpenRouter shows a code. Copy it, come back, and tap Paste code. The code works for 10 minutes.</Text>
+          <Text style={s.caption}>Sign in and tap Allow. OpenRouter shows a code. Copy it, come back, and tap Paste and submit. The code works for 10 minutes.</Text>
           <Text style={s.caption}>{TERMINAL_NOTE}</Text>
           <Field label="Code from OpenRouter" value={code} onChangeText={setCode} placeholder="Paste the code" onSubmitEditing={() => onSubmit(code)} testID="assistant-code" />
           {error ? (
@@ -84,9 +82,9 @@ export function OpenRouterCodeEntry({
         </>
       )}
       <View style={s.actions}>
-        {exchanging ? null : <Button label="Paste code" variant="secondary" onPress={paste} testID="assistant-code-paste" />}
+        {exchanging ? null : <Button label="Paste and submit" variant="secondary" onPress={paste} testID="assistant-code-paste" />}
         <ButtonPair>
-          {exchanging ? null : <Button label="Continue" fullWidth onPress={() => onSubmit(code)} disabled={!code.trim()} testID="assistant-code-continue" />}
+          {exchanging ? null : <Button label="Submit code" fullWidth onPress={() => onSubmit(code)} disabled={!code.trim()} testID="assistant-code-continue" />}
           <Button label="Cancel" variant="secondary" fullWidth onPress={onCancel} testID="assistant-sign-in-cancel" />
         </ButtonPair>
       </View>

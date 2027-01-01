@@ -89,6 +89,10 @@ const hueGap = (a, b) => {
         for (const [where, hex] of [['bg', c.bg], ['surface', c.surface], ['raised surface', c.surfaceRaised]]) {
           const r = contrast(c.focus, hex);
           check(`${tag}: focus ring on ${where}`, r >= 3, r.toFixed(2));
+          const edge = contrast(c.borderStrong, hex);
+          check(`${tag}: control boundary on ${where}`, edge >= 3, edge.toFixed(2));
+          const muted = contrast(c.textMuted, hex);
+          check(`${tag}: muted labels and placeholder text on ${where}`, muted >= MIN, muted.toFixed(2));
         }
       }
     }
@@ -169,6 +173,8 @@ const hueGap = (a, b) => {
 
   console.log('selected chip');
   const chipSrc = read('components/ui/Chip.tsx');
+  check('idle and pressed chips use the regular outline', ['idle', 'pressed'].every(state =>
+    chipSrc.split(state + ': {').at(1)?.split('}')[0].trim().endsWith('borderColor: c.border')));
   check('selected chip keeps the tinted fill and accent border', /selected:\s*\{\s*backgroundColor:\s*alpha\(c\.accent,\s*0\.15\),\s*borderColor:\s*c\.accent\s*\}/.test(chipSrc));
   check('chip label and count use plain text, never accentText on the tint', !/accentText/.test(chipSrc) && !/countSelected/.test(chipSrc));
 

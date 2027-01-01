@@ -125,6 +125,51 @@ function group(rows: HistoryEntry[], now: number, collapsed: ReadonlySet<number>
   return out;
 }
 
+const HistoryRow = React.memo(function HistoryRow({
+  item,
+  styles,
+  showIcons,
+  iconUri,
+  open,
+  onMenu,
+}: {
+  item: HistoryEntry;
+  styles: ReturnType<typeof makeStyles>;
+  showIcons: boolean;
+  iconUri?: string;
+  open: (url: string) => void;
+  onMenu: (item: HistoryEntry) => void;
+}) {
+  const time = timeLabel(item.lastVisited);
+  return (
+    <View style={styles.row}>
+      <PressableScale
+        onPress={() => open(item.url)}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.title || item.host}, ${item.host}, ${time}`}
+        style={styles.rowMain}
+      >
+        {showIcons ? <SiteIcon compact host={item.host} uri={iconUri} /> : null}
+        <View style={styles.labels}>
+          <Text style={styles.title} numberOfLines={1}>
+            {item.title || item.host}
+          </Text>
+          <Text style={styles.meta} numberOfLines={1}>
+            {item.host} · {time}
+          </Text>
+        </View>
+      </PressableScale>
+      <IconButton
+        icon="more"
+        accessibilityLabel={historyCopy.rowMenuLabel(item.title || item.host)}
+        onPress={() => onMenu(item)}
+      />
+    </View>
+  );
+});
+
+const historyKey = (item: HistoryEntry) => item.url;
+
 export default function BrowserHistoryScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -279,6 +324,10 @@ export default function BrowserHistoryScreen() {
   }, []);
   const loadIcons = prefs.showSiteIcons && focused && status === 'ready' && rows.length > 0 && !prefs.privateBrowsing;
   const icons = usePageIcons(loadIcons ? visibleHosts : []);
+  const showIcons = prefs.showSiteIcons;
+  const renderItem = useCallback(({ item }: { item: HistoryEntry }) => (
+    <HistoryRow item={item} styles={styles} showIcons={showIcons} iconUri={showIcons ? icons[item.host] : undefined} open={open} onMenu={setMenuFor} />
+  ), [styles, showIcons, icons, open]);
 
   const toggleDay = useCallback((day: number) => {
     haptic('select');
@@ -298,7 +347,6 @@ export default function BrowserHistoryScreen() {
           icon="warning"
           error
           title={empty.browser.historyFailed.title}
-          body={empty.browser.historyFailed.body}
           primary={{
             label: historyCopy.retry,
             onPress: () => {
@@ -326,7 +374,7 @@ export default function BrowserHistoryScreen() {
         onViewableItemsChanged={onViewable}
         viewabilityConfig={ICON_VIEWABILITY}
         extraData={prefs.showSiteIcons ? icons : null}
-        keyExtractor={(i) => i.url}
+        keyExtractor={historyKey}
         stickySectionHeadersEnabled
         keyboardShouldPersistTaps="handled"
         initialNumToRender={20}
@@ -354,31 +402,7 @@ export default function BrowserHistoryScreen() {
             </PressableScale>
           );
         }}
-        renderItem={({ item }) => (
-          <View style={styles.row}>
-            <PressableScale
-              onPress={() => open(item.url)}
-              accessibilityRole="button"
-              accessibilityLabel={`${item.title || item.host}, ${item.host}, ${timeLabel(item.lastVisited)}`}
-              style={styles.rowMain}
-            >
-              {prefs.showSiteIcons ? <SiteIcon compact host={item.host} uri={icons[item.host]} /> : null}
-              <View style={styles.labels}>
-                <Text style={styles.title} numberOfLines={1}>
-                  {item.title || item.host}
-                </Text>
-                <Text style={styles.meta} numberOfLines={1}>
-                  {item.host} · {timeLabel(item.lastVisited)}
-                </Text>
-              </View>
-            </PressableScale>
-            <IconButton
-              icon="more"
-              accessibilityLabel={historyCopy.rowMenuLabel(item.title || item.host)}
-              onPress={() => setMenuFor(item)}
-            />
-          </View>
-        )}
+        renderItem={renderItem}
       />
     );
   };

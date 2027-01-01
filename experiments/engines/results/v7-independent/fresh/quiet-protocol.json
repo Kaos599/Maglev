@@ -1,0 +1,1 @@
+{"purpose":"Repeat timing on one logical CPU with no other review work running to distinguish load effects. Do not replace original data.","seed":214365,"rounds":4,"cases":["metro","distant-hop","flow-4","flow-5","shared-5","recover-limit","ferry"],"engines":["baseline","maglev"],"order":"reverse when case+round is odd","cpu":5}

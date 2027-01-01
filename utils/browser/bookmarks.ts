@@ -242,13 +242,24 @@ export function findFolder(folders: readonly string[], name: string | null | und
   return (key && folders.find((f) => folderKey(f) === key)) || '';
 }
 
+/** Resolve many names against the same set of folders, retaining their listed spelling. */
+export function folderLookup(folders: readonly string[]): (name: string | null | undefined) => string {
+  const byKey = new Map<string, string>();
+  for (const folder of folders) {
+    const key = folderKey(folder);
+    if (!byKey.has(key)) byKey.set(key, folder);
+  }
+  return (name) => byKey.get(folderKey(cleanFolderName(name))) ?? '';
+}
+
 /** The folder a bookmark shows in; '' is the top level. */
 export const folderOf = (b: Bookmark, folders: readonly string[]): string => findFolder(folders, b.folder);
 
 /** The bookmarks of one folder ('' for the top level), in stored order. */
 export const bookmarksIn = (list: readonly Bookmark[], folders: readonly string[], folder: string): Bookmark[] => {
-  const want = findFolder(folders, folder);
-  return list.filter((b) => folderOf(b, folders) === want);
+  const lookup = folderLookup(folders);
+  const want = lookup(folder);
+  return list.filter((b) => lookup(b.folder) === want);
 };
 
 /** How many bookmarks each listed folder holds. */
@@ -334,7 +345,8 @@ export function restoreFolderIn(state: FolderState, removed: RemovedFolder): Fol
     folders.splice(Math.max(0, Math.min(folders.length, removed.index)), 0, name);
   }
   const ids = new Set(removed.ids);
-  const list = state.list.map((b) => (ids.has(b.id) && !folderOf(b, state.folders) ? withFolder(b, name) : b));
+  const lookup = folderLookup(state.folders);
+  const list = state.list.map((b) => (ids.has(b.id) && !lookup(b.folder) ? withFolder(b, name) : b));
   return { folders, list };
 }
 

@@ -3,8 +3,12 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { partsRow } from '../../constants/copy';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
-import { PART_CHOICES, type DownloadParts, type PartsDecided } from '../../utils/prefs/linkDownloads';
+import { DOWNLOAD_PART_CHOICES, type DownloadParts, type PartsDecided } from '../../utils/prefs/linkDownloads';
 import { Chip, PressableScale, useNarrowText } from '../ui';
+
+function partLabel(choice: DownloadParts) {
+  return choice === 'auto' ? 'Auto' : String(choice);
+}
 
 export interface PartsRowProps {
   /** The Settings value. */
@@ -28,9 +32,10 @@ export function PartsRow({ defaultParts, picked, onPick, decided = null, disable
   const [open, setOpen] = useState(false);
   const value = picked ?? defaultParts;
 
+  const label = partLabel(value);
   const tag = decided ? partsRow.decided[decided] : picked != null ? partsRow.thisFile : partsRow.defaultTag;
-  const read = decided ? partsRow.readDecided(1, partsRow.decided[decided]) : picked != null ? partsRow.readPicked(value) : partsRow.readDefault(value);
-  const shown = decided ? 1 : value;
+  const read = decided ? partsRow.readDecided(1, partsRow.decided[decided]) : picked != null ? partsRow.readPicked(label) : partsRow.readDefault(label);
+  const shown = decided ? 1 : label;
 
   // The value reads "Parts, 8, your default" as one sentence, so the title beside it is not read again on its own.
   const valueNode = (
@@ -80,11 +85,11 @@ export function PartsRow({ defaultParts, picked, onPick, decided = null, disable
       )}
       {open && !decided ? (
         <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel={partsRow.title}>
-          {PART_CHOICES.map((n) => (
+          {DOWNLOAD_PART_CHOICES.map((n) => (
             <Chip
               key={n}
               role="radio"
-              label={n === defaultParts ? partsRow.chipDefault(n) : String(n)}
+              label={n === defaultParts ? partsRow.chipDefault(partLabel(n)) : partLabel(n)}
               selected={n === value}
               disabled={disabled}
               onPress={() => {

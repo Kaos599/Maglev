@@ -17,7 +17,7 @@ pub(super) enum Inspect {
     /// An own file of the same name that is a different file: free name, with a notice saying why.
     Different,
     /// Maglev's own part and record for this link: keep the name, the transfer continues from the record.
-    Adopt,
+    Adopt(Option<(u64, publication::Identity)>),
     /// Ask the user.
     Hold(Existing),
 }
@@ -44,7 +44,7 @@ fn different_notice(wanted: &str, name: &str) -> String {
 
 impl Downloads {
     /// Looks at `wanted` in the record's folder. Reads the network only for a few slices of a finished file or a part.
-    pub(super) async fn inspect_link(&self, id: &str, client: &Client, reply: &ProbeReply, wanted: &str) -> Inspect {
+    pub(super) async fn inspect_link(&self, id: &str, client: &Client, reply: &ProbeReply, wanted: &str, body: &mut ProbeBody) -> Inspect {
         let Some((folder, links, auth, hdrs, video, url)) = self.update(id, |r, l| {
             (
                 PathBuf::from(&r.folder),
@@ -67,6 +67,8 @@ impl Downloads {
         let part = part_path(&folder, wanted);
         let side_path = sidecar_path(&folder, wanted);
         if let (Some(mut side), true) = (Sidecar::load(&side_path), part.is_file()) {
+            // A comparison may need the origin's only connection.
+            *body = None;
             let same_link = links.iter().chain(std::iter::once(&final_link)).any(|l| may_adopt(&side, l, origin.as_deref()));
             // A split download has holes between its parts: its bytes are summed, and the file must reach the end of
             // the last range it claims.
@@ -77,7 +79,32 @@ impl Downloads {
             // A stream record of the same video is a different layout, never a single file's offset.
             if same_link && side.stream.is_none() && held > 0 && len >= last_end && side.total == reply.info.size {
                 if origin.is_none() {
-                    return Inspect::Adopt;
+                    // An orphaned sidecar has no private target key. Its redacted link cannot
+                    // establish that a redirect with the same tag still names these bytes.
+                    if side.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
+                        && target_key(&side.url) != reply.target
+                    {
+                        return Inspect::Fresh;
+                    }
+                    // A saved prefix reduces the reservation only when it will be reused in
+                    // place. A split layout or a legacy copy may still need the full size.
+                    let prefix = side.resume_offset();
+                    if reply.info.resumable && side.name == wanted && side.validator == reply.info.validator
+                        && side.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
+                        && side.total.is_some_and(|n| prefix > 0 && prefix < n && side.segments[0].end == n - 1)
+                        && side.tail.is_some()
+                    {
+                        let identity = tokio::task::block_in_place(|| {
+                            let file = publication::read_regular(&part).ok()?;
+                            if publication::tail_of(&file, &side) != side.tail { return None; }
+                            publication::identity(&file).ok()
+                        });
+                        return match identity {
+                            Some(id) => Inspect::Adopt(Some((prefix, id))),
+                            None => Inspect::Fresh,
+                        };
+                    }
+                    return Inspect::Adopt(None);
                 }
                 // A video's media link is signed anew on every read, so its validator may differ: the last bytes of
                 // the longest finished range are compared with the new link instead. Two links without a validator prove
@@ -116,6 +143,7 @@ impl Downloads {
         if !meta.is_file() {
             return Inspect::Fresh;
         }
+        *body = None;
         let size = meta.len();
         let own = File::open(&fin).is_ok();
         // Another downloader's shorter file of this name (one that writes in place): offered as a part to continue,
@@ -212,11 +240,15 @@ impl Downloads {
 
     /// Stores what the probe found on the record (the lock is held by the caller). Picks the name: the wanted one for a
     /// part to continue or a file to ask about, a free one otherwise.
-    pub(super) fn apply_inspect(rec: &mut DlRecord, found: Inspect, wanted: &str, free: impl Fn(&str) -> bool) {
+    pub(super) fn apply_inspect(rec: &mut DlRecord, found: Inspect, wanted: &str, taken: impl Fn(&str) -> bool) -> Result<(), ProbeFail> {
         match found {
-            Inspect::Adopt => {
+            Inspect::Adopt(prefix) => {
                 rec.name = wanted.to_string();
                 rec.adopted = true;
+                if let Some((held, identity)) = prefix {
+                    rec.held = held;
+                    rec.part_identity = Some(identity);
+                }
                 // The part was on disk before this add: the finished file is partly an earlier download's.
                 rec.kept_existing = true;
             }
@@ -227,12 +259,13 @@ impl Downloads {
                 rec.existing = Some(e);
             }
             other => {
-                rec.name = unique_name(wanted, free);
+                rec.name = duplicates::available_name(wanted, taken).ok_or(ProbeFail::Enospc)?;
                 if matches!(other, Inspect::Different) {
                     rec.notice = Some(different_notice(wanted, &rec.name));
                 }
             }
         }
+        Ok(())
     }
 
     /// The user's answer for a download that waits on a file already in the folder.
@@ -275,7 +308,7 @@ impl Downloads {
                     r.kept_existing = true;
                 });
                 self.save();
-                self.release_hold(id);
+                self.release_hold(id)?;
                 Ok(())
             }
             // Another app's part stays where it is: starting over means a new name beside it.
@@ -298,26 +331,25 @@ impl Downloads {
                 self.resolve_existing(id, "again_beside")
             }
             (Kind::Finished, "again") | (Kind::Part, "again_beside") => {
-                let taken: Vec<String> = {
-                    let inner = self.inner.lock();
-                    inner.records.values().filter(|r| r.id != id).map(|r| format!("{}\u{0}{}", r.folder, r.name)).collect()
-                };
-                let key = folder.to_string_lossy().into_owned();
-                let fresh = unique_name(&name, |n| {
-                    final_path(&folder, n).exists()
-                        || part_path(&folder, n).exists()
-                        || folder.join(format!("{n}.video.part")).exists()
-                        || taken.contains(&format!("{key}\u{0}{n}"))
-                });
-                self.update(id, |r, _| {
+                {
+                    let mut inner = self.inner.lock();
+                    let Some(r) = inner.records.get(id) else { return Err(EngineError::not_found()) };
+                    if r.existing.as_ref() != Some(&ex) || r.name != name || Path::new(&r.folder) != folder {
+                        return Err(EngineError::new(ErrorCode::InvalidState, "This download isn't waiting on that file"));
+                    }
+                    let reserved = self.reserved_names(&inner, &folder, Some(id));
+                    let fresh = duplicates::available_name(&name, |n| {
+                        n == name || duplicates::name_taken(&folder, n, &reserved, None)
+                    }).ok_or_else(|| EngineError::new(ErrorCode::Unsupported, "Pick another name for this download"))?;
+                    let r = inner.records.get_mut(id).ok_or_else(EngineError::not_found)?;
                     r.name = fresh;
                     r.existing = None;
                     r.adopted = false;
                     r.held = 0;
                     r.notice = None;
-                });
+                }
                 self.save();
-                self.release_hold(id);
+                self.release_hold(id)?;
                 Ok(())
             }
             (Kind::Part, "start_over") => {
@@ -329,7 +361,7 @@ impl Downloads {
                     Ok(())
                 }).unwrap_or(Ok(())).map_err(|ev: Event| super::actions::storage_error(&ev))?;
                 self.save();
-                self.release_hold(id);
+                self.release_hold(id)?;
                 Ok(())
             }
             _ => bad(),
@@ -478,16 +510,16 @@ impl Downloads {
             r.queued = false;
         });
         self.save();
-        self.release_hold(id);
+        self.release_hold(id)?;
         Ok(())
     }
 
     /// Lets a download that waited on an answer go on.
-    fn release_hold(self: &Arc<Self>, id: &str) {
+    fn release_hold(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
         if matches!(self.state_of(id), Some(State::Paused(_))) {
-            self.dispatch(id, Event::UserResume);
-            self.pump();
+            self.resume(id)?;
         }
+        Ok(())
     }
 
     /// A download that waits on a file already there must not start by itself: a resume, a retry or the end of a
@@ -569,7 +601,12 @@ impl Downloads {
                 }
             }
         };
-        let slice = if track.fmp4 { &data[..] } else { super::stream_run::strip_ts_prefix(&data) };
+        let caption;
+        let slice = if matches!(track.role, stream::TrackRole::Vtt | stream::TrackRole::Ttml) {
+            let Some(text) = stream::captions::text(track.role, saved.done - 1, &data) else { return false };
+            caption = text;
+            &caption[..]
+        } else if track.fmp4 { &data[..] } else { super::stream_run::strip_ts_prefix(&data) };
         slice.len() as u64 == n && on_disk(n).is_some_and(|tail| stream::plan::last_segment_matches(saved, slice, &tail))
     }
 }

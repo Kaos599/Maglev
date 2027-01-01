@@ -35,10 +35,11 @@ object QuickShareAdd {
         val largestFile: Long? = sizeBytes,
         val canRepair: Boolean = false,
         val expired: Boolean = false,
+        val localTorrentAddress: Boolean = false,
     ) {
         /** An early or stale queue tap cannot grant permission to restore a saved torrent. */
         fun allowsTorrentAction(loaded: Boolean, restore: Boolean, queued: Boolean): Boolean =
-            loaded && restore == canRepair && !(restore && queued)
+            !localTorrentAddress && loaded && restore == canRepair && !(restore && queued)
     }
     data class Existing(val percent: Int)
     /** [shortfallBytes]: what the user must free for the share to fit. [othersPending]: unfinished downloads hold part of the space. */
@@ -122,7 +123,9 @@ object QuickShareAdd {
             ShareKind.MAGNET, ShareKind.TORRENT_FILE -> {
                 val src = localTorrent ?: cls.source ?: return Info(null, null, null, null)
                 val meta = EngineHost.resolveMetadata(src, METADATA_MS)
-                if (meta["ok"] != true) Info(null, null, null, cls.infoHash)
+                if (meta["ok"] != true) Info(
+                    null, null, null, cls.infoHash, localTorrentAddress = meta["code"] == "LAN_ADDRESS",
+                )
                 else {
                     val files = Json.list(meta["files"])
                     Info(
@@ -329,7 +332,11 @@ object QuickShareAdd {
     fun lowSpace(needBytes: Long, largestFile: Long? = needBytes, folder: String? = null): LowSpace? {
         // Judged against what the storage rule keeps free (StorageGuard), or the card offers Download for a transfer
         // that is paused as Storage full the moment it starts; staged to an SD card, the card is judged on its own.
-        val (out, pending, tooBig) = EngineHost.admitNew(needBytes, largestFile, folder) ?: return null
+        return lowSpace(EngineHost.admissionSnapshot(folder), needBytes, largestFile)
+    }
+
+    fun lowSpace(snapshot: EngineHost.AdmissionSnapshot?, needBytes: Long, largestFile: Long?): LowSpace? {
+        val (out, pending, tooBig) = snapshot?.check(needBytes, largestFile) ?: return null
         // A FAT32 card can't hold it at all: freeing space would not help, so the card says why instead.
         if (tooBig) return LowSpace(0L, false, tooBigForCard = true)
         if (out.result != Admission.Result.DoesntFit) return null

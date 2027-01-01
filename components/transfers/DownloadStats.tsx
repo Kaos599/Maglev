@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { spacing, type, type ThemeColors } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { networkCopy } from '../../constants/copy';
 import { useSettings } from '../../context/SettingsContext';
 import { PixelIcon } from '../PixelIcon';
@@ -69,9 +70,9 @@ export function DownloadStats({ download: d }: { download: DownloadStatsInput })
   );
 }
 
-const makeStyles = (c: ThemeColors) => StyleSheet.create({
+const makeStyles = perTheme((c: ThemeColors) => StyleSheet.create({
   // The grid's own gap.
   wrap: { gap: spacing.sm },
   note: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   noteText: { ...type.body, flex: 1, fontSize: type.size.sm, lineHeight: 17, color: c.textMuted },
-});
+}));

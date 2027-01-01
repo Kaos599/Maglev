@@ -569,9 +569,9 @@ async fn start_over_on_a_download_resumed_meanwhile_changes_nothing() {
     put(&d, &dir, port, State::Queued);
     let url = reqwest::Url::parse(&format!("http://127.0.0.1:{port}/other.bin")).unwrap();
     let opts = DownloadOptions::default();
-    let bind = NewLinkBind { clean: &url, final_url: url.as_str(), auth: None, opts: &opts, allow_lan: false, pinned: vec![] };
+    let bind = NewLinkBind { clean: &url, final_url: url.as_str(), target: target_key(url.as_str()), auth: None, opts: &opts, allow_lan: false, pinned: vec![] };
     let info = ProbeInfo { size: Some((LEN + 7) as u64), validator: Some("\"v2\"".into()), resumable: true, probe_was_206: true };
-    let reply = ProbeReply { info, ranges_ok: true, name: "other.bin".into(), final_url: url.to_string(), content_type: None };
+    let reply = ProbeReply { info, ranges_ok: true, name: "other.bin".into(), final_url: url.to_string(), target: target_key(url.as_str()), content_type: None };
     let e = d.start_over("dl_a", &bind, &reply).unwrap_err();
     assert_eq!(e.code, ErrorCode::InvalidState);
     let r = rec(&d);
@@ -1579,6 +1579,28 @@ fn planned(d: &Downloads, url: &str, options: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_for_a_card_that_is_out_waits_for_the_card() {
+    // Nothing can be made on the card, also not the folder for this type. That is no reason to turn the link down.
+    let (dir, port) = (tmp("new-card-out"), serve().await);
+    let d = build(&dir, &[]);
+    let url = format!("http://127.0.0.1:{port}/new-card-out.bin");
+    let opts = r#"{"duplicate_action":"check", "name":"one.mp4", "sort":true, "folder":"/storage/0A1B-2C3D/Lane"}"#;
+    let id = d.add(&url, &planned(&d, &url, opts)).unwrap().id;
+    for _ in 0..200 {
+        if d.state_of(&id) == Some(State::Paused(PauseReason::Storage)) { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let r = d.inner.lock().records.get(&id).cloned().unwrap();
+    assert_eq!(r.state, State::Paused(PauseReason::Storage));
+    assert_eq!(r.paused_tag.as_deref(), Some(crate::scheduler::HEALTH_STORAGE_UNAVAILABLE), "not full, and not a refusal");
+    assert!(!waits_for_access(&r), "a missing card is not a missing access");
+    let sub = r.sorted_into.clone().expect("its type folder is known");
+    assert_eq!(Path::new(&r.folder), Path::new("/storage/0A1B-2C3D/Lane").join(sub));
+    assert!(!r.sort_fallback);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn duplicate_guard_checks_filename_before_probe_and_does_not_mutate() {
     let dir = tmp("duplicate-guard");
     let d = build(&dir, &["wifi_only"]);
@@ -1960,7 +1982,7 @@ async fn duplicate_keep_progress_survives_pause_substitution_and_restart() {
                 r.name = "a.bin".into();
                 r.state = State::Downloading;
                 r.size = Some(total);
-                r.validator = Some("v1".into());
+                r.validator = Some("\"v1\"".into());
                 r.resumable = true;
                 r.parts_ok = split;
                 r.segments = if split { 2 } else { 1 };
@@ -1968,7 +1990,7 @@ async fn duplicate_keep_progress_survives_pause_substitution_and_restart() {
             assert!(d.start_kept_copy(&id));
             let part = part_path(&dir, "a.bin");
             let side = sidecar_path(&dir, "a.bin");
-            let mut own = Sidecar::new(url, "a.bin", Some(total), Some("v1".into()));
+            let mut own = Sidecar::new(url, "a.bin", Some(total), Some("\"v1\"".into()));
             if split {
                 own.segments = segments::plan_split(total, 2);
                 own.segments[0].pos += 400;
@@ -3290,10 +3312,10 @@ async fn a_kept_copy_stopped_before_its_first_save_goes_on() {
     }
 }
 
-// Try again can be sent to another mirror. The same file goes on from its bytes, another one starts over.
+// A mirror can assign the same tag to different bytes. A new target starts over even if the tag matches.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_kept_copy_sent_to_another_mirror_still_ends() {
-    for (path, goes_on) in [("/kept-elsewhere.bin", true), ("/mirror.bin", false), ("/mirror-stuck.bin", false)] {
+    for path in ["/kept-elsewhere.bin", "/mirror.bin", "/mirror-stuck.bin"] {
         let (dir, port) = (tmp("kept-mirror"), serve().await);
         let d = build(&dir, &[]);
         let old = Some("https://old.example/a.bin".to_string());
@@ -3303,9 +3325,8 @@ async fn a_kept_copy_sent_to_another_mirror_still_ends() {
         let r = ended(&d).await;
         assert_eq!(r.state, State::Finished, "{path} {:?}", r.error);
         assert_eq!(std::fs::read(dir.join(&r.name)).unwrap(), vec![7; LEN], "{path}");
-        if goes_on {
-            let asked = RANGES.lock().unwrap().iter().any(|(p, range)| p == path && range.starts_with("bytes=1000-"));
-            assert!(asked, "{path}: from the bytes it has");
+        if path == "/kept-elsewhere.bin" {
+            assert!(!ranges_of(path).iter().any(|range| range.starts_with("bytes=1000-")));
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -3579,7 +3600,7 @@ async fn a_try_again_with_the_card_out_changes_nothing_and_the_next_one_works() 
             if !kept { plain_part(&d, &dir); }
             let home = rec(&d);
             d.update("dl_a", |r, _| r.folder = "/storage/0A1B-2C3D/Download/Maglev".into());
-            let _ = d.retry("dl_a");
+            assert!(d.retry("dl_a").is_err(), "{what}: retry requires the original card");
             let r = ended(&d).await;
             assert_eq!(r.state, State::Error(DlError::StorageUnavailable), "{what}");
             assert_eq!((&r.validator, &r.final_url, r.size, r.held, &r.name), (&home.validator, &home.final_url, home.size, 1000, &home.name), "{what}");
@@ -3939,4 +3960,34 @@ async fn a_change_of_network_asks_only_for_the_bytes_that_are_missing() {
         RANGES.lock().unwrap().iter().filter(|(path, _)| path == "/switched.bin").map(|(_, range)| range.clone()).collect();
     assert!(!asked.is_empty() && asked.iter().all(|range| range.starts_with("bytes=1000-")), "{asked:?}");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_complete_date_only_split_checkpoint_is_replaced_by_one_response() {
+    let (dir, port) = (tmp("legacy-date-split"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    d.update("dl_a", |r, _| {
+        r.url = format!("http://127.0.0.1:{port}/lm.bin");
+        r.validator = Some("Wed, 01 Jan 2025 00:00:00 GMT".into());
+        r.held = LEN as u64;
+    });
+    let r = rec(&d);
+    let path = part_path(&dir, &r.name);
+    let mut mixed = vec![7u8; LEN];
+    mixed[LEN / 2..].fill(9);
+    std::fs::write(&path, mixed).unwrap();
+    let mut side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+    side.segments = segments::plan_split(LEN as u64, 2);
+    for part in &mut side.segments {
+        part.pos = part.end + 1;
+    }
+    side.tail = publication::tail_of(&File::open(&path).unwrap(), &side);
+    side.save(&sidecar_path(&dir, &r.name)).unwrap();
+    assert_eq!(d.claim_part("dl_a"), Ok(false));
+    assert_eq!(rec(&d).held, LEN as u64);
+    d.resume("dl_a").unwrap();
+    wait_for(&d, State::Finished).await;
+    assert_eq!(std::fs::read(final_path(&dir, &r.name)).unwrap(), vec![7u8; LEN]);
+    let _ = std::fs::remove_dir_all(&dir);
 }

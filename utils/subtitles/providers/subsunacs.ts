@@ -3,6 +3,7 @@
 // Changes from the reference: the search lists one candidate per listing (no page fetch per row); the download page is
 // read when the user picks one, and the file inside it that best matches the release name is saved. The site serves its
 // pages as windows-1251 without saying so, so they are decoded here.
+import { searchPages } from './searchPages.ts';
 import { decodeEntities, stripTags } from '../../search/text.ts';
 import { decodeWindows1251 } from '../../search/charset.ts';
 import { ProviderError } from '../../search/http.ts';
@@ -154,11 +155,10 @@ export const subsunacs: SubtitleProvider = {
   enabledByDefault: false,
   async search(q, ctx) {
     const langs = new Set(q.languages.map((l) => normalizeLanguage(l)));
-    const out: SubtitleCandidate[] = [];
     const base = ctx.baseUrl.replace(/\/+$/, '');
     const episodic = q.season !== undefined && q.episodeConfidence !== 'none';
-    for (const [code, siteLang] of [['bg', 0], ['en', 1]] as const) {
-      if (!langs.has(code)) continue;
+    const wanted = ([['bg', 0], ['en', 1]] as const).filter(([code]) => langs.has(code));
+    const results = await searchPages(wanted, ctx.signal, async ([code, siteLang]) => {
       const { bytes } = await httpBytes(`${base}/search.php`, {
         signal: ctx.signal,
         accept: 'text/html',
@@ -167,9 +167,9 @@ export const subsunacs: SubtitleProvider = {
         contentType: 'application/x-www-form-urlencoded',
         headers: { Referer: `${base}/index.php` },
       });
-      out.push(...toCandidates(parseRows(decodePage(bytes)), q).filter((c) => c.language === code));
-    }
-    return out;
+      return toCandidates(parseRows(decodePage(bytes)), q).filter((c) => c.language === code);
+    });
+    return results.flat();
   },
   async download(c, ctx) {
     const base = ctx.baseUrl.replace(/\/+$/, '');

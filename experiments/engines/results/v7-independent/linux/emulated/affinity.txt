@@ -1,0 +1,4 @@
+shard=1 cpu=6
+shard=2 cpu=3
+shard=3 cpu=1
+shard=0 cpu=7

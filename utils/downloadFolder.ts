@@ -1,4 +1,12 @@
-import type { PickFolderResult } from 'maglev-engine';
+import type { DownloadFolder, PickFolderResult, StorageStatus } from 'maglev-engine';
+
+/** Access can change how a tree is written after it was picked. Ignore delayed updates for a previous tree. */
+export function activeDownloadFolder(folder: DownloadFolder | null, status: StorageStatus | null): DownloadFolder | null {
+  if (!folder || status?.uri !== folder.uri) return folder;
+  const mode = status.mode;
+  if ((mode !== 'direct' && mode !== 'staging') || mode === folder.mode) return folder;
+  return { ...folder, mode };
+}
 
 /** Distinguish a refused staging grant from closing the picker without a choice. */
 export function defaultFolderAccessFailed(pick: PickFolderResult): boolean {

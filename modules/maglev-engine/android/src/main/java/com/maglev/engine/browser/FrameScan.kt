@@ -16,7 +16,7 @@ object FrameScan {
     const val MAX_PER_FRAME = 100
     const val MAX_MESSAGE_CHARS = PageScan.MAX_REPORT_CHARS
 
-    private val media = setOf("video", "audio", "meta-video")
+    private val media = setOf("video", "audio", "meta-video", "caption")
     val SCRIPT = script(WORLD_OBJECT)
 
     private fun script(obj: String) = """

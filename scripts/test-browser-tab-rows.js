@@ -7,8 +7,13 @@ async function run() {
   const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4AWMAgv8AAQQBAP8H9UQAAAAASUVORK5CYII=';
   const clear = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4AWMAAQAABQABNtCI3QAAAABJRU5ErkJggg==';
   const saved = 'file:///icons/b.png?v=2&tone=0-0';
-  const icons = { 'a.test': png + '?tone=0-0', 'b.test': saved };
+  let icons = { 'a.test': png + '?tone=0-0', 'b.test': saved };
   const requests = [];
+  const visited = Date.now();
+  const history = [
+    { url: 'https://b.test', title: 'Book', host: 'b.test', lastVisited: visited },
+    { url: 'https://a.test', title: 'Alpha', host: 'a.test', lastVisited: visited },
+  ];
   const prefs = { privateBrowsing: false, showSiteIcons: true };
   const app = createApp({
     fontScale: 2,
@@ -20,7 +25,7 @@ async function run() {
       'utils/prefs/browser': { getBrowserPrefs: () => prefs, subscribeBrowserPrefs: () => () => {}, useBrowserPrefs: () => [prefs] },
       'utils/history/index': {
         useHistoryVersion: () => 1, initHistory: async () => {},
-        listHistory: async () => [{ url: 'https://b.test', title: 'Book', host: 'b.test', lastVisited: Date.now() }],
+        listHistory: async () => history,
       },
     },
     sheets: ['GroupSheet', 'GroupPicker', 'TabMenu', 'ClearHistorySheet', 'PixelIcon'],
@@ -45,7 +50,8 @@ async function run() {
   assert.deepEqual(requests.at(-1), ['a.test', 'b.test'], 'only regular hosts reach the icon cache');
   const images = () => app.all('Image').map(i => i.source.uri);
   assert.equal(images().filter(uri => uri === png).length, 1, 'strip the data URI query, keep the private tab generic');
-  assert(app.find('PixelIcon', i => i.name === 'eye-off'));
+  assert.equal(app.find('PixelIcon', i => i.name === 'eye-off'), undefined);
+  assert(app.find('Text', t => t.children === 'A'), 'private tabs use a local site initial');
   assert(app.find('PixelIcon', i => i.name === 'browser'));
   assert.equal(images().length, 2);
   assert(app.find('PressableScale', p => p.accessibilityLabel === 'Alpha, a.test').accessibilityState.selected);
@@ -64,7 +70,7 @@ async function run() {
   await app.show(h(TabSwitcher, { ...props }));
   assert.deepEqual(requests.at(-1), [], 'no tab or group hosts while icons are off');
   noTiles();
-  assert(app.find('PixelIcon', i => i.name === 'eye-off'), 'private indicator stays visible');
+  assert.equal(app.find('PixelIcon', i => i.name === 'eye-off'), undefined);
   assert(app.find('View', v => v.style?.width === 12 && v.style?.borderRadius === 6), 'group color stays visible');
   assert(app.find('PressableScale', p => p.accessibilityLabel === 'Alpha, a.test').accessibilityState.selected);
   assert(app.find('PressableScale', p => p.accessibilityLabel === 'Book, b.test').accessibilityActions.some(a => a.name === 'remove'));
@@ -138,8 +144,30 @@ async function run() {
   assert(requests.slice(hiddenAt).every(hosts => hosts.length === 0), 'no requests from hidden history rows');
   await app.setFront(true);
   assert.deepEqual(requests.at(-1), ['b.test'], 'returning to history restores visible icons');
-  await app.show(app.find('SectionList').renderItem({ item }));
+  const originalRenderItem = app.find('SectionList').renderItem;
+  const rowPair = renderItem => h(app.React.Fragment, null, ...history.map(item => (
+    app.React.cloneElement(renderItem({ item }), { key: item.url })
+  )));
+  await app.show(originalRenderItem({ item }));
   assert.deepEqual(images(), [saved]);
+
+  const HistoryScreen = app.use('app/browser-history').default;
+  icons = { ...icons, 'a.test': 'file:///icons/alpha.png?v=2' };
+  // Keep the original styles and callbacks by getting both pairs from one mounted screen.
+  await app.show(h(HistoryScreen));
+  const freshList = app.find('SectionList');
+  const viewableItems = history.map((item, index) => ({ item, index }));
+  await app.run(() => freshList.onViewableItemsChanged({ viewableItems }));
+  const beforeUpdate = rowPair(app.find('SectionList').renderItem);
+  icons = { ...icons, 'a.test': 'file:///icons/alpha.png?v=3' };
+  await app.run(() => freshList.onViewableItemsChanged({ viewableItems }));
+  const afterUpdate = rowPair(app.find('SectionList').renderItem);
+  await app.show(beforeUpdate);
+  const rowsDrawn = app.draws.PressableScale;
+  await app.show(afterUpdate);
+  assert.equal(app.draws.PressableScale - rowsDrawn, 1, 'only the row with the changed icon redraws');
+  assert(images().includes('file:///icons/alpha.png?v=3'));
+
   await app.show(offRow);
   noTiles();
   assert(app.find('PressableScale', p => p.accessibilityLabel?.startsWith('Book, b.test,')));

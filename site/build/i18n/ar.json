@@ -72,7 +72,7 @@
     "home.how.title": "كيف يعمل Maglev",
     "home.how.lede": "تعرّف على الأدوات التي يستخدمها Maglev لحفظ الملفات.",
     "home.compare.title": "كيف يتقارن Maglev",
-    "home.compare.lede": "استنادًا إلى موقع كل تطبيق في ⁦{{DATE}}⁩. تعني «لا» أن الموقع لا يذكر الميزة أيضًا.",
+    "home.compare.lede": "استنادًا إلى موقع كل تطبيق في ⁦{{DATE}}⁩.",
     "home.compare.full": "اطلع على المقارنة الكاملة",
     "home.compare.switching": "تنتقل من تطبيق آخر؟",
     "home.compare.caption": "مقارنة Maglev مع {{APPS}}",

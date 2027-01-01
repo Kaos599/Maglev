@@ -1,0 +1,101 @@
+build,trial,line,case,parts,exit,published,A,B,wait_s,same_offset_s,check
+maglev,frozen-smoke,1,stale,0,0,True,12582912,0,8,2.6437467099999594,FAIL delay
+maglev,frozen-smoke,2,stale,2,0,True,12582912,0,8,1.3217310009999892,FAIL delay
+maglev,frozen-smoke,3,fallback,0,0,True,12582912,0,8,0.3906827920000069,FAIL delay
+maglev,frozen-smoke,4,fallback,2,0,True,12582912,0,8,0.4522807920000105,FAIL delay
+maglev,frozen-smoke,5,stable,0,0,True,12582912,0,,,pass
+maglev,frozen-smoke,6,stable,8,0,True,12582912,0,,,pass
+maglev,frozen-smoke,7,rotate,0,0,True,6291456,6291456,,,FAIL publication
+maglev,frozen-smoke,8,rotate,8,0,True,6291456,6291456,,,FAIL publication
+maglev,frozen-smoke,9,changed,0,0,True,12582912,0,,,pass
+maglev,frozen-smoke,10,changed,8,0,True,12582912,0,,,pass
+maglev,frozen-smoke,11,mixedtag,0,0,True,12582912,0,,,pass
+maglev,frozen-smoke,12,mixedtag,8,0,True,12582912,0,,,pass
+maglev,frozen-smoke,13,full,0,1,False,0,0,,,pass
+maglev,frozen-smoke,14,full,8,1,False,0,0,,,pass
+maglev,frozen-smoke,15,429,0,0,True,12582912,0,3,0.029441333000022496,FAIL delay
+maglev,frozen-smoke,16,429,8,0,True,12582912,0,3,0.008398209000006318,FAIL delay
+maglev,frozen-smoke,17,503,0,0,True,12582912,0,3,0.2473130419999734,FAIL delay
+maglev,frozen-smoke,18,503,8,0,True,12582912,0,3,0.03653445800000554,FAIL delay
+maglev,frozen-smoke,19,502,0,0,True,12582912,0,3,3.0442798760000187,pass
+maglev,frozen-smoke,20,502,8,0,True,12582912,0,3,3.068130126000028,pass
+baseline,safety1,1,stale,0,0,True,12582912,0,8,2.19772937599987,FAIL delay
+baseline,safety1,2,stale,2,0,True,12582912,0,8,1.4952624589998322,FAIL delay
+baseline,safety1,3,fallback,0,0,True,12582912,0,8,0.5821240839998154,FAIL delay
+baseline,safety1,4,fallback,2,0,True,12582912,0,8,0.45452691700006653,FAIL delay
+baseline,safety1,5,stable,0,0,True,12582912,0,,,pass
+baseline,safety1,6,stable,8,0,True,12582912,0,,,pass
+baseline,safety1,7,rotate,0,0,True,6291456,6291456,,,FAIL publication
+baseline,safety1,8,rotate,8,0,True,6291456,6291456,,,FAIL publication
+baseline,safety1,9,changed,0,0,True,12582912,0,,,pass
+baseline,safety1,10,changed,8,0,True,12582912,0,,,pass
+baseline,safety1,11,mixedtag,0,1,False,0,0,,,pass
+baseline,safety1,12,mixedtag,8,0,True,12582912,0,,,pass
+baseline,safety1,13,full,0,1,False,0,0,,,pass
+baseline,safety1,14,full,8,1,False,0,0,,,pass
+baseline,safety1,15,429,0,0,True,12582912,0,3,0.27375404200006415,FAIL delay
+baseline,safety1,16,429,8,0,True,12582912,0,3,0.3783071249999921,FAIL delay
+baseline,safety1,17,503,0,0,True,12582912,0,3,0.11784616599993569,FAIL delay
+baseline,safety1,18,503,8,0,True,12582912,0,3,0.059821833000114566,FAIL delay
+baseline,safety1,19,502,0,0,True,12582912,0,3,3.011287458999959,pass
+baseline,safety1,20,502,8,0,True,12582912,0,3,3.017634001000033,pass
+head,safety1,1,stale,0,0,True,12582912,0,8,1.9011952930000007,FAIL delay
+head,safety1,2,stale,2,0,True,12582912,0,8,1.5048490840001705,FAIL delay
+head,safety1,3,fallback,0,0,True,12582912,0,8,0.6061828340000375,FAIL delay
+head,safety1,4,fallback,2,0,True,12582912,0,8,0.5428289169999516,FAIL delay
+head,safety1,5,stable,0,0,True,12582912,0,,,pass
+head,safety1,6,stable,8,0,True,12582912,0,,,pass
+head,safety1,7,rotate,0,0,True,6291456,6291456,,,FAIL publication
+head,safety1,8,rotate,8,0,True,6291456,6291456,,,FAIL publication
+head,safety1,9,changed,0,1,False,0,0,,,pass
+head,safety1,10,changed,8,0,True,12582912,0,,,pass
+head,safety1,11,mixedtag,0,0,True,12582912,0,,,pass
+head,safety1,12,mixedtag,8,0,True,12582912,0,,,pass
+head,safety1,13,full,0,1,False,0,0,,,pass
+head,safety1,14,full,8,1,False,0,0,,,pass
+head,safety1,15,429,0,0,True,12582912,0,3,0.13959637500011013,FAIL delay
+head,safety1,16,429,8,0,True,12582912,0,3,0.1551057500000752,FAIL delay
+head,safety1,17,503,0,0,True,12582912,0,3,0.17790525000009438,FAIL delay
+head,safety1,18,503,8,0,True,12582912,0,3,0.18918791599980977,FAIL delay
+head,safety1,19,502,0,0,True,12582912,0,3,3.0130967099998998,pass
+head,safety1,20,502,8,0,True,12582912,0,3,3.0079172509999808,pass
+maglev,safety1,1,stale,0,0,True,12582912,0,8,2.266165959000091,FAIL delay
+maglev,safety1,2,stale,2,0,True,12582912,0,8,1.376279876000126,FAIL delay
+maglev,safety1,3,fallback,0,0,True,12582912,0,8,0.46420375100001365,FAIL delay
+maglev,safety1,4,fallback,2,0,True,12582912,0,8,0.5495146249998015,FAIL delay
+maglev,safety1,5,stable,0,0,True,12582912,0,,,pass
+maglev,safety1,6,stable,8,0,True,12582912,0,,,pass
+maglev,safety1,7,rotate,0,0,True,6291456,6291456,,,FAIL publication
+maglev,safety1,8,rotate,8,0,True,6291456,6291456,,,FAIL publication
+maglev,safety1,9,changed,0,0,True,12582912,0,,,pass
+maglev,safety1,10,changed,8,0,True,12582912,0,,,pass
+maglev,safety1,11,mixedtag,0,0,True,12582912,0,,,pass
+maglev,safety1,12,mixedtag,8,0,True,12582912,0,,,pass
+maglev,safety1,13,full,0,1,False,0,0,,,pass
+maglev,safety1,14,full,8,1,False,0,0,,,pass
+maglev,safety1,15,429,0,0,True,12582912,0,3,0.6372005000000627,FAIL delay
+maglev,safety1,16,429,8,0,True,12582912,0,3,0.4671682079999755,FAIL delay
+maglev,safety1,17,503,0,0,True,12582912,0,3,0.23612025000011272,FAIL delay
+maglev,safety1,18,503,8,0,True,12582912,0,3,0.05380674999992152,FAIL delay
+maglev,safety1,19,502,0,0,True,12582912,0,3,3.0249949179999476,pass
+maglev,safety1,20,502,8,0,True,12582912,0,3,3.01748720899991,pass
+baseline,smoke1,1,stale,0,0,True,12582912,0,8,2.1153108349999457,FAIL delay
+baseline,smoke1,2,stale,2,0,True,12582912,0,8,1.8224650429999656,FAIL delay
+baseline,smoke1,3,fallback,0,0,True,12582912,0,8,0.38939574999994875,FAIL delay
+baseline,smoke1,4,fallback,2,0,True,12582912,0,8,0.4996507920000113,FAIL delay
+baseline,smoke1,5,stable,0,0,True,12582912,0,,,pass
+baseline,smoke1,6,stable,8,0,True,12582912,0,,,pass
+baseline,smoke1,7,rotate,0,0,True,6291456,6291456,,,FAIL publication
+baseline,smoke1,8,rotate,8,0,True,6291456,6291456,,,FAIL publication
+baseline,smoke1,9,changed,0,0,True,12582912,0,,,pass
+baseline,smoke1,10,changed,8,0,True,12582912,0,,,pass
+baseline,smoke1,11,mixedtag,0,0,True,12582912,0,,,pass
+baseline,smoke1,12,mixedtag,8,0,True,12582912,0,,,pass
+baseline,smoke1,13,full,0,1,False,0,0,,,pass
+baseline,smoke1,14,full,8,1,False,0,0,,,pass
+baseline,smoke1,15,429,0,0,True,12582912,0,3,0.041874709000012444,FAIL delay
+baseline,smoke1,16,429,8,0,True,12582912,0,3,0.021889542000053552,FAIL delay
+baseline,smoke1,17,503,0,0,True,12582912,0,3,0.2510077079999746,FAIL delay
+baseline,smoke1,18,503,8,0,True,12582912,0,3,0.07689600000003338,FAIL delay
+baseline,smoke1,19,502,0,0,True,12582912,0,3,3.0265363770000704,pass
+baseline,smoke1,20,502,8,0,True,12582912,0,3,3.0155635429999847,pass

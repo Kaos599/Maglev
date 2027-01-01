@@ -1,0 +1,57 @@
+import React, { useMemo, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { useTheme } from '../../context/ThemeContext';
+import { ThemeColors, spacing, type } from '../../constants/theme';
+import { Button, ButtonPair, Chip } from '../ui';
+
+const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
+const MINUTES = ['00', '15', '30', '45'];
+
+interface TimePickerProps {
+  /** "HH:MM" */
+  value: string;
+  onClose: () => void;
+  onSubmit: (value: string) => void;
+}
+
+/** Hour and minute chips: no native picker dependency, and every target is 44 px. */
+export function TimePicker({ value, onClose, onSubmit }: TimePickerProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [hour, setHour] = useState(value.slice(0, 2));
+  const [minute, setMinute] = useState(value.slice(3, 5));
+
+  // A minute that is not on the 15-minute grid (older data) is still shown and selectable.
+  const original = value.slice(3, 5);
+  const minutes = MINUTES.includes(original) ? MINUTES : [...MINUTES, original].sort();
+
+  return (
+    <>
+      <Text style={styles.label}>Hour</Text>
+      <View style={styles.grid} accessibilityRole="radiogroup" accessibilityLabel="Hour">
+        {HOURS.map((h) => (
+          <Chip key={h} label={h} role="radio" selected={h === hour} onPress={() => setHour(h)} />
+        ))}
+      </View>
+      <Text style={styles.label}>Minute</Text>
+      <View style={styles.grid} accessibilityRole="radiogroup" accessibilityLabel="Minute">
+        {minutes.map((m) => (
+          <Chip key={m} label={m} role="radio" selected={m === minute} onPress={() => setMinute(m)} />
+        ))}
+      </View>
+      <View style={styles.actions}>
+        <ButtonPair>
+          <Button label={`Set ${hour}:${minute}`} fullWidth onPress={() => onSubmit(`${hour}:${minute}`)} />
+          <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+        </ButtonPair>
+      </View>
+    </>
+  );
+}
+
+const makeStyles = (c: ThemeColors) =>
+  StyleSheet.create({
+    label: { ...type.body, fontSize: type.size.md, color: c.textMuted, marginBottom: spacing.sm, marginTop: spacing.xs },
+    grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
+    actions: { marginTop: spacing.sm },
+  });

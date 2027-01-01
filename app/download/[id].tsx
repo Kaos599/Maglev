@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { isDownloadLink, maglevEngine, normalizeIncoming, type DownloadOptions, type DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { removalTarget } from '../../utils/transferRemoval';
-import { useEngineActions, useEngineTelemetry } from '../../context/EngineContext';
+import { useEngineActions, useEngineTelemetryWhile } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatSpeed } from '../../constants/format';
 import { SpeedChart } from '../../components/SpeedChart';
@@ -73,6 +73,7 @@ import { LinkFields } from '../../components/transfers/LinkFields';
 import { useRefreshMarks, refreshVideoSiteDownload, type RefreshAnswer } from '../../components/transfers/useVideoSiteRefresh';
 import { pageToRead, pastedLinkUse, pasteNeedsRead } from '../../utils/videoSiteRefresh';
 import { debridErrorCopy } from '../../utils/debridCopy';
+import { savedToFolder } from '../../utils/savedTo';
 
 
 /** The bar's colour, the same as the card's. */
@@ -104,7 +105,7 @@ export default function DownloadScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { downloads, debridJobs } = useEngineTelemetry();
+  const focused = useIsFocused();
   const { showNotice, pauseDownload, resumeDownload } = useEngineActions();
   const actions = useDownloadActions();
   const blockCtx = useLiveBlockContext();
@@ -142,6 +143,7 @@ export default function DownloadScreen() {
   const [linkOpen, setLinkOpen] = useState(false);
   // Change link paused this download, so it runs again once it has a link, or when you keep the old one.
   const [resumeAfter, setResumeAfter] = useState(false);
+  const { downloads, debridJobs } = useEngineTelemetryWhile(focused || linkOpen || resumeAfter || busy);
   // The engine refused the link as another file: Keep the old link or Start over with this one.
   // `options`: the read's link goes with the options it was offered with, and Start over sends them again.
   const [choice, setChoice] = useState<{ message: string; url: string; options?: DownloadOptions } | null>(null);
@@ -704,9 +706,9 @@ export default function DownloadScreen() {
           {d.folder ? (
             <InfoRow
               label="Saved to"
-              value={friendlyPath(d.folder)}
+              value={friendlyPath(savedToFolder(d.folder, d.copyTargetPath))}
               onPress={() => actions.openFolder(d.id)}
-              accessibilityLabel={`Saved to ${friendlyPath(d.folder)}. Opens the folder.`}
+              accessibilityLabel={`Saved to ${friendlyPath(savedToFolder(d.folder, d.copyTargetPath))}. Opens the folder.`}
             />
           ) : null}
           <TimeRows addedAt={d.addedAt} finishedAt={d.finishedAt} />

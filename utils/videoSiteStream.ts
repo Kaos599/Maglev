@@ -13,31 +13,82 @@ function pictureVariant(variants: readonly StreamVariant[], height: number | nul
   return sized.reduce((a, b) => ((b.height as number) < (a.height as number) ? b : a));
 }
 
+/** A fully specified codec must keep its profile. A generic AV1 row was ranked as 8-bit. */
+function codecMatches(reader: string, probe: string): boolean {
+  if (reader === probe) return true;
+  if (reader.includes('.')) return false;
+  const parts = probe.split('.');
+  if (reader === 'h264' || reader === 'avc1' || reader === 'avc3') {
+    return parts[0] === 'avc1' || parts[0] === 'avc3' || probe === 'h264';
+  }
+  if (reader === 'av1' || reader === 'av01') {
+    return probe === 'av1' || (parts[0] === 'av01' && (parts.length === 1 || parts[3] === '08'));
+  }
+  return probe.startsWith(reader + '.');
+}
+
+/** A media playlist has no choices. On a master, match the original dimensions (also for portrait video)
+ * and codec before using the reader's bitrate to disambiguate otherwise identical pictures. */
+function matchedPicture(variants: readonly StreamVariant[], picture: NonNullable<VideoSiteOption['video']['streamPicture']>, kind: StreamProbe['kind']): StreamVariant | null {
+  const only = variants[0];
+  if (kind === 'hls' && variants.length === 1 && only.audio === 'muxed' && only.height == null && only.codecs == null && only.bandwidth === 0) return only;
+  const matches = variants.filter((v) => {
+    if (v.audio === 'none') return false;
+    if (picture.height != null && v.height !== picture.height) return false;
+    if (picture.width != null && v.width != null && v.width !== picture.width) return false;
+    if (!picture.codec) return !isAudioOnly(v);
+    if (typeof v.codecs !== 'string') return false;
+    return v.codecs.toLowerCase().split(',').some(raw => codecMatches(picture.codec, raw.trim()));
+  });
+  if (matches.length === 1) return matches[0];
+  const exact = matches.filter(v => v.bandwidth === picture.bandwidth);
+  return exact.length === 1 ? exact[0] : null;
+}
+
 /**
  * The variant (and sound track) of a probe that a row stands for. A site's row is one rendition (yt-dlp lists each
- * playlist rendition on its own), so a media playlist has the one variant; a master playlist gives the picture at the
- * row's height, or for Audio only the variant with no picture, else the one with the most bandwidth.
+ * playlist rendition on its own). Match a reader row before considering bandwidth. Only callers without
+ * a reader picture use a height preference. Audio only prefers the sound-only variant with most bandwidth.
  */
-export function chooseStreamSelection(probe: StreamProbe, option: Pick<VideoSiteOption, 'height' | 'audioOnly'> & Partial<Pick<VideoSiteOption, 'video'>>): StreamSelection | null {
-  if (probe.variants.length === 0) return null;
+export function chooseStreamSelection(probe: StreamProbe, option: Pick<VideoSiteOption, 'height' | 'audioOnly'> & Partial<Pick<VideoSiteOption, 'video' | 'stream'>>): StreamSelection | null {
+  if ((option.stream && option.stream !== probe.kind) || probe.variants.length === 0) return null;
   let variant: StreamVariant | null;
   if (option.audioOnly) {
-    const sounds = probe.variants.filter(isAudioOnly);
-    const pool = sounds.length > 0 ? sounds : probe.variants;
+    const eligible = probe.variants.filter(v => v.audio !== 'none' && selectionWithSound(probe, v, option.video) !== null);
+    if (!eligible.length) return null;
+    const sounds = eligible.filter(isAudioOnly);
+    const pool = sounds.length > 0 ? sounds : eligible;
     variant = pool.reduce((a, b) => (b.bandwidth > a.bandwidth ? b : a));
+  } else if (option.video?.streamPicture) {
+    const eligible = probe.variants.filter(v => selectionWithSound(probe, v, option.video) !== null);
+    variant = matchedPicture(eligible, option.video.streamPicture, probe.kind);
   } else {
-    variant = pictureVariant(probe.variants, option.height);
+    // A sound-only rendition cannot replace a picture whose sound group is unavailable.
+    const pictures = probe.variants.filter(v => !isAudioOnly(v));
+    const eligible = (pictures.length ? pictures : probe.variants).filter(v => selectionWithSound(probe, v, option.video) !== null);
+    const preferred = pictureVariant(eligible, option.height);
+    const audible = eligible.filter(v => v.height === preferred?.height && v.audio !== 'none');
+    variant = preferred?.audio === 'none' ? defaultVariant(audible) ?? preferred : preferred;
   }
-  if (!variant) return null;
-  if (!option.video?.sharedStreamSoundConflict) return buildSelection(probe.kind, probe, variant);
+  if (!variant?.id?.trim() || probe.variants.filter(v => v.id === variant.id).length !== 1) return null;
+  return selectionWithSound(probe, variant, option.video);
+}
+
+/** Check each picture's audio group before breaking a tie on bitrate. */
+function selectionWithSound(probe: StreamProbe, variant: StreamVariant, video?: VideoSiteOption['video']): StreamSelection | null {
+  const language = video?.soundIdentity?.language;
+  if (!video?.sharedStreamSoundConflict && !(language && variant.audio === 'separate')) {
+    const selected = buildSelection(probe.kind, probe, variant);
+    if (variant.audio === 'separate' && !variant.mixedAudio && !selected?.audioId?.trim()) return null;
+    return selected;
+  }
 
   // Only this variant's separate tracks can prove which language the engine will download.
-  const language = option.video.soundIdentity?.language;
-  if (probe.kind !== 'hls' || variant.audio !== 'separate' || !variant.audioTrackIds || !language) return null;
+  if (variant.audio !== 'separate' || !language || (probe.kind === 'hls' && !variant.audioTrackIds)) return null;
   const matching = audioTracksFor(variant, probe.audioTracks).filter((track) => normalizedSoundLanguage(track.lang) === language);
   const id = matching.length === 1 ? matching[0].id : null;
   // The probe and its scope must both identify that track unambiguously by the ID sent to the engine.
-  if (!id || variant.audioTrackIds.filter((scopedId) => scopedId === id).length !== 1
+  if (!id?.trim() || (variant.audioTrackIds && variant.audioTrackIds.filter((scopedId) => scopedId === id).length !== 1)
     || probe.audioTracks.filter((track) => track.id === id).length !== 1) return null;
   return buildSelection(probe.kind, probe, variant, id);
 }

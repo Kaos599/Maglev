@@ -1,5 +1,5 @@
 import React from 'react';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { useSettings } from '../../context/SettingsContext';
 import { ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { Card, SettingsPage } from '../../components/settings/SettingsParts';
@@ -9,6 +9,7 @@ import { RetrySection } from '../../components/settings/RetrySection';
 import { quickShareCopy } from '../../constants/copy';
 
 export default function DownloadsSettings() {
+  const router = useRouter();
   const { settings, updateSettings } = useSettings();
   const p = settings.power;
   const set = (patch: Partial<typeof p>) => updateSettings((prev) => ({ power: { ...prev.power, ...patch } }));
@@ -44,6 +45,14 @@ export default function DownloadsSettings() {
           title="Resume after restart"
           subtitle="Continue downloads after the phone restarts or Maglev updates."
           accessory={<Toggle value={p.resumeAfterRestart} onValueChange={(v) => set({ resumeAfterRestart: v })} accessibilityLabel="Resume after restart" />}
+        />
+      </Card>
+      <SectionHeader title="Torrents" />
+      <Card>
+        <ListRow
+          title="Default trackers"
+          subtitle="Add trackers to new public torrents."
+          onPress={() => router.push('/settings/default-trackers' as never)}
         />
       </Card>
     </SettingsPage>

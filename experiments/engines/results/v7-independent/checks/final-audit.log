@@ -1,0 +1,16 @@
+bench1 head 200 200 verified transfers
+memory1 head 48 48 verified batches
+memory2 head 48 48 verified batches
+bench1 maglev 200 200 verified transfers
+memory1 maglev 48 48 verified batches
+memory2 maglev 48 48 verified batches
+fresh/safety1/baseline-adversarial.jsonl 20 mixed 2
+fresh/safety1/head-adversarial.jsonl 20 mixed 2
+fresh/safety1/maglev-adversarial.jsonl 20 mixed 2
+fresh/safety1/baseline-recheck.jsonl 10 expected
+fresh/safety1/baseline-recheck_limits.jsonl 18 expected
+fresh/safety1/head-recheck.jsonl 10 expected
+fresh/safety1/head-recheck_limits.jsonl 18 expected
+fresh/safety1/maglev-recheck.jsonl 10 expected
+fresh/safety1/maglev-recheck_limits.jsonl 18 expected
+quiet 56 56 verified

@@ -1,0 +1,10 @@
+{"case": "same-second", "mib": 6, "parts": 0, "exit": 0, "requests": [[0, 0, null], [0, 6291455, null]], "a": 6291456, "b": 0, "ok": true}
+{"case": "same-second", "mib": 12, "parts": 0, "exit": 0, "requests": [[0, 0, null], [0, 12582911, null]], "a": 12582912, "b": 0, "ok": true}
+{"case": "duplicate", "mib": 1, "parts": 0, "exit": 1, "requests": [[0, 0, null], [0, 1048575, null]], "a": 0, "b": 0, "ok": true}
+{"case": "weak", "mib": 1, "parts": 0, "exit": 1, "requests": [[0, 0, null], [0, 1048575, null]], "a": 0, "b": 0, "ok": true}
+{"case": "missing", "mib": 1, "parts": 0, "exit": 1, "requests": [[0, 0, null], [0, 1048575, null]], "a": 0, "b": 0, "ok": true}
+{"case": "same-second", "mib": 6, "parts": 8, "exit": 0, "requests": [[0, 0, null], [0, 6291455, null]], "a": 6291456, "b": 0, "ok": true}
+{"case": "same-second", "mib": 12, "parts": 8, "exit": 0, "requests": [[0, 0, null], [0, 12582911, null]], "a": 12582912, "b": 0, "ok": true}
+{"case": "duplicate", "mib": 1, "parts": 8, "exit": 1, "requests": [[0, 0, null], [0, 1048575, null]], "a": 0, "b": 0, "ok": true}
+{"case": "weak", "mib": 1, "parts": 8, "exit": 1, "requests": [[0, 0, null], [0, 1048575, null]], "a": 0, "b": 0, "ok": true}
+{"case": "missing", "mib": 1, "parts": 8, "exit": 1, "requests": [[0, 0, null], [0, 1048575, null]], "a": 0, "b": 0, "ok": true}

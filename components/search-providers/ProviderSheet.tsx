@@ -152,7 +152,7 @@ export function ProviderSheet({
             <Text style={styles.label}>Use for</Text>
             <View style={styles.wrap}>
               {cats.map((c) => (
-                <Chip key={c} label={CATEGORY_LABEL[c]} selected={chosen.includes(c)} onPress={() => toggleCat(c)} />
+                <Chip key={c} label={CATEGORY_LABEL[c]} role="checkbox" selected={chosen.includes(c)} onPress={() => toggleCat(c)} />
               ))}
             </View>
           </View>

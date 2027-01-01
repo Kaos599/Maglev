@@ -49,35 +49,69 @@ export async function runWatchCycle(deps: CycleDeps): Promise<CycleSummary> {
   const safety = deps.safety?.() ?? NO_RISK;
   const isRisky = (r: MergedResult) => safety.riskyOf(r) !== null;
 
-  for (const w of due) {
+  // Each search already contacts several providers. Limit overlap to two watches and
+  // deliver their notifications in watch order, regardless of which source finishes first.
+  for (let index = 0; index < due.length; index += 2) {
     if (deps.now() - started > budget) break;
-    if (!networkAllows(w, net)) {
-      summary.skipped += 1;
-      continue;
-    }
-    try {
-      const results = await deps.search(w.query, w.category);
-      const now = deps.now();
-      const ev = evaluateWatch(w, results, now, isRisky);
-      let next: Watch = { ...w, lastCheckedAt: now, seen: ev.nextSeen };
-      if (ev.best) {
-        // A copy only risky sources list gets no Download unless the user allowed it; see notificationFor.
-        const note: WatchNotification = { id: w.id, ...notificationFor(w, ev.best, safety) };
-        const posted = await deps.notify(note).catch(() => false);
-        if (!posted) {
-          // Not recorded: the next run finds it new again and tries once more.
-          summary.failed += 1;
-          continue;
-        }
-        next = { ...next, lastNewAt: now, lastNewName: ev.best.name };
-        summary.notified += 1;
+    const current = deps.list();
+    const batch = due.slice(index, index + 2).flatMap((original) => {
+      const w = current.find((row) => row.id === original.id);
+      if (!w || !isDue(w, started) || !networkAllows(w, net)) {
+        summary.skipped++;
+        return [];
       }
-      // Re-read the list so a change made in the app while this ran (pause, delete) is kept.
-      const current = deps.list();
-      if (current.some((x) => x.id === w.id)) deps.save(current.map((x) => (x.id === w.id ? { ...x, lastCheckedAt: next.lastCheckedAt, seen: next.seen, lastNewAt: next.lastNewAt, lastNewName: next.lastNewName } : x)));
-      summary.checked += 1;
+      return [w];
+    });
+    if (!batch.length) continue;
+    const results = await Promise.allSettled(batch.map(async (w) => deps.search(w.query, w.category)));
+    const changes = new Map<string, Watch>();
+    for (const [i, result] of results.entries()) {
+      if (result.status === 'rejected') {
+        summary.failed++;
+        continue;
+      }
+      const searched = batch[i];
+      const w = deps.list().find((row) => row.id === searched.id);
+      if (!w || w.query !== searched.query || w.category !== searched.category ||
+          !isDue(w, started) || !networkAllows(w, net) || w.lastCheckedAt !== searched.lastCheckedAt) {
+        summary.skipped++;
+        continue;
+      }
+      try {
+        const now = deps.now();
+        const ev = evaluateWatch(w, result.value, now, isRisky);
+        let next: Watch = { ...w, lastCheckedAt: now, seen: ev.nextSeen };
+        if (ev.best) {
+          const note: WatchNotification = { id: w.id, ...notificationFor(w, ev.best, safety) };
+          if (!await deps.notify(note)) {
+            summary.failed++;
+            continue;
+          }
+          next = { ...next, lastNewAt: now, lastNewName: ev.best.name };
+          summary.notified++;
+        }
+        changes.set(w.id, next);
+      } catch {
+        summary.failed++;
+      }
+    }
+    if (!changes.size) continue;
+    let applied = 0;
+    const next = deps.list().map((w) => {
+      const change = changes.get(w.id);
+      if (!change || w.paused || change.query !== w.query || change.category !== w.category ||
+          w.lastCheckedAt >= change.lastCheckedAt) return w;
+      applied++;
+      const { lastCheckedAt, seen, lastNewAt, lastNewName } = change;
+      return { ...w, lastCheckedAt, seen, lastNewAt, lastNewName };
+    });
+    summary.skipped += changes.size - applied;
+    if (!applied) continue;
+    try {
+      deps.save(next);
+      summary.checked += applied;
     } catch {
-      summary.failed += 1;
+      summary.failed += applied;
     }
   }
   return summary;

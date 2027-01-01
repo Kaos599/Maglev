@@ -240,6 +240,8 @@ pub struct Detail {
     pub trackers: Vec<TrackerDetail>,
     pub piece_count: u32,
     pub piece_length: u32,
+    /// The files are only read: removing the torrent with its files leaves them on the phone.
+    pub keeps_files: bool,
 }
 
 // Only omission means an ordinary add. Explicit null is a malformed confirmation.
@@ -250,6 +252,7 @@ fn repair_hash<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>,
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct AddOptions {
+    pub default_trackers: Vec<String>,
     /// Android releases this ticket after its queue mark is settled.
     pub host_ticket: Option<String>,
     /// Pause all count from when Android started this add, before reading its source.

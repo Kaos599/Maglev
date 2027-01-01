@@ -227,7 +227,11 @@ export interface NotificationSettings {
   bigOwn: boolean;
 }
 
-/** Bump when the persisted shape changes; the store migrates older payloads with defaults. */
+/**
+ * Keep legacy fields and defaults for round trips with schema 5 readers. Simulator readings are
+ * local to the mock engine. Their stored counterparts must never drive live transfer decisions.
+ * Bump when the persisted shape changes and migrate older payloads in the store.
+ */
 export const SETTINGS_SCHEMA_VERSION = 5;
 
 /**

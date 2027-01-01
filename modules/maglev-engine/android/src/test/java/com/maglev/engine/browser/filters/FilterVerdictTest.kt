@@ -17,15 +17,15 @@ class FilterVerdictTest {
                 1 in answers -> 1
                 else -> 0
             }
-            assertEquals(answers.toString(), expected, result)
+            assertEquals(answers.toString(), expected != 0, result.blocked)
             var calls = 0
-            val resource = FilterVerdict.replacement(result, types) {
+            val resource = result.replacement {
                 calls++
                 if (it == "xmlhttprequest") "stub" else null
             }
             if (expected == 3) {
-                assertEquals("stub", resource)
-                assertEquals(2, calls)
+                assertEquals(if (second == 3) "stub" else null, resource)
+                assertEquals(answers.count { it == 3 }, calls)
             } else {
                 assertNull(resource)
                 assertEquals(0, calls)
@@ -33,10 +33,20 @@ class FilterVerdictTest {
         }
     }
 
+    @Test fun pairedVerdictsKeepBothRedirectsAndRespectExceptions() {
+        for (first in 0..3) for (second in 0..3) {
+            val split = FilterVerdict.candidates(types) { if (it == types.first()) first else second }
+            val pair = FilterVerdict.paired(types, first or (second shl 2))
+            assertEquals(split.blocked, pair.blocked)
+            assertEquals(split.redirects, pair.redirects)
+        }
+        assertEquals(false, FilterVerdict.paired(types, -1).blocked)
+    }
+
     @Test fun firstResourceWins() {
         val result = FilterVerdict.candidates(types) { 3 }
         val calls = mutableListOf<String>()
-        assertEquals("media", FilterVerdict.replacement(result, types) { calls.add(it); it })
+        assertEquals("media", result.replacement { calls.add(it); it })
         assertEquals(listOf("media"), calls)
     }
 }

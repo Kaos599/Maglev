@@ -12,7 +12,7 @@ interface SiteIconProps {
   host: string;
   uri?: string;
   compact?: boolean;
-  /** A tab with no host, such as a blank or private tab. */
+  /** A tab with no host, such as a blank tab. */
   fallback?: PixelIconName;
 }
 

@@ -35,6 +35,36 @@ class NewsCompletionsTest {
         ack = { events += "ack:${it.joinToString()}"; acknowledged },
     )
 
+    @Test fun unavailableHistoryHasABoundedRecoveryAndAQueuedRetryClearsIt() {
+        val owners = CopyOwners(maxActive = 2)
+        val epoch = owners.snapshot()
+        val c = consumer()
+        throwsOnRead = true
+        for (time in listOf(0L, 44_999L, 46_000L)) {
+            val snapshot = c.poll { false }
+            assertNull(snapshot)
+            for (key in listOf("dl:a", "b")) {
+                owners.missingHistory(epoch, key, time)
+                assertEquals(time >= 45_000, owners.historyUnavailable(key, time))
+            }
+        }
+        throwsOnRead = false
+        pending = batch(staged = listOf(mapOf("id" to "a", "key" to "saved")))
+        assertTrue(c.poll { false }!!.known("a"))
+        val active = owners.start(epoch, "dl:active", null)!!
+        val second = owners.start(epoch, "second", null)!!
+        owners.missingHistory(epoch, active.key, 0)
+        assertFalse(owners.historyUnavailable(active.key, 120_000))
+        owners.turns(epoch, setOf("dl:a"))
+        assertNull(owners.start(epoch, "dl:a", null))
+        assertFalse(owners.historyUnavailable("dl:a", 120_000))
+        owners.finish(active)
+        owners.finish(second)
+        owners.retire("b", false) {}
+        owners.missingHistory(epoch, "b", 0)
+        assertFalse(owners.historyUnavailable("b", 120_000))
+    }
+
     @Test fun firstObservationAndRestoredCompletionsNeedNoRunningEdge() {
         pending = batch(listOf(receipt("old", false), receipt("new")))
         consumer().poll { false }

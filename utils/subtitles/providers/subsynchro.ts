@@ -1,4 +1,5 @@
 // Ported from LavX/bazarr-provider-catalog (MIT), https://github.com/LavX/bazarr-provider-catalog/blob/main/providers/subsynchro/provider.py
+import { searchPages } from './searchPages.ts';
 import { ProviderError } from '../../search/http.ts';
 import { decodeEntities, stripTags } from '../../search/text.ts';
 import { baseLanguage } from '../languages.ts';
@@ -174,8 +175,8 @@ export const subsynchro: SubtitleProvider = {
       const films = parseFilmList(first, ctx.baseUrl)
         .filter((f) => titleMatches(title, f.title) && !(q.year && f.year && f.year !== q.year))
         .slice(0, 3);
-      pages = [];
-      for (const f of films) pages.push(await httpPageBytes(f.url, { signal: ctx.signal, accept: 'text/html', referer: searchPage }));
+      pages = await searchPages(films, ctx.signal, (f) =>
+        httpPageBytes(f.url, { signal: ctx.signal, accept: 'text/html', referer: searchPage }));
     }
     for (const page of pages) {
       const head = parseFilmHeader(page);
@@ -183,11 +184,11 @@ export const subsynchro: SubtitleProvider = {
       const releases = parseReleases(page, ctx.baseUrl)
         .sort((a, b) => overlap(q.fileName, b.info) - overlap(q.fileName, a.info))
         .slice(0, 6);
-      const out: SubtitleCandidate[] = [];
-      for (const r of releases) {
+      const results = await searchPages(releases, ctx.signal, async (r) => {
         const body = await httpPageBytes(r.url, { signal: ctx.signal, accept: 'text/html', referer: searchPage });
-        out.push(...candidatesFromFiles(parseFiles(body, ctx.baseUrl), r));
-      }
+        return candidatesFromFiles(parseFiles(body, ctx.baseUrl), r);
+      });
+      const out = results.flat();
       if (out.length) return out;
     }
     return [];

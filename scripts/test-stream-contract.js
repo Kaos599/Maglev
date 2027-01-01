@@ -31,6 +31,17 @@ const jni = read('native/maglev-core/src/jni.rs');
 const errorRs = read('native/maglev-core/src/error.rs');
 const machine = read('native/maglev-core/src/http_dl/machine.rs');
 const nativeCore = stripKotlinComments(read(`${KT}/NativeCore.kt`));
+const queue = stripKotlinComments(read(`${KT}/videosites/PlaylistQueue.kt`));
+check('batch stream probe and add preserve eligible playback context and private options', () => {
+  const stream = queue.match(/private fun runStream\([\s\S]*?(?=\n    private fun )/)[0];
+  assert.match(stream, /q\.optBoolean\("batch"\) && !q\.optBoolean\("noSession"\) && !q\.optBoolean\("noSite"\) && LinkSignIn\.isHttps\(url\)/);
+  assert.match(stream, /"User-Agent" to WebViewSupport\.userAgent\(c\)/);
+  assert.match(stream, /EngineHost.probeStream\(url, playback, PROBE_MS\)/);
+  assert.match(stream, /opts.putAll\(playback\)/);
+  assert.match(stream, /if \(q.optBoolean\("noSite"\)\) opts\["stats"\] = mapOf\("noSite" to true\)/);
+  assert.match(stream, /opts.putAll\(playlistExtra\(q, e\)\)/);
+  assert.doesNotMatch(stream, /LinkSignIn.headersFor|Cookie|Authorization/);
+});
 const mod = stripKotlinComments(read(`${KT}/MaglevEngineModule.kt`));
 const host = stripKotlinComments(read(`${KT}/EngineHost.kt`));
 const muxJobs = stripKotlinComments(read(`${KT}/MuxJobs.kt`));
@@ -127,6 +138,22 @@ check('the join waits in verifying, once per wait, on an IO thread, then tells R
   assert(/muxTracker\.claim\(downloads\)/.test(body), 'must ask the tracker which waits are new');
   assert(/ioScope\.launch/.test(body), 'must run on the IO scope');
   assert(/StreamMuxer\.mux\(/.test(body) && /nativeFinishMux\(id, ok,/.test(body), 'must mux then call nativeFinishMux');
+});
+
+check('rewrap and both tagged and fallback M4A extraction carry the selected language', () => {
+  const route = read(KT + '/storage/M4aRoute.kt');
+  assert.strictEqual((route.match(/StreamMuxer.extractAudio.*audioLanguage/g) || []).length, 2);
+  assert.strictEqual((muxer.match(/rewrap = true, audioLanguage = audioLanguage/g) || []).length, 2);
+  assert.strictEqual((host.match(/StreamMuxer.remux.*job.audioLanguage/g) || []).length, 2);
+});
+
+check('both join routes pass the resolved language to the audio track', () => {
+  const calls = host.match(/StreamMuxer\.mux\([^;]*?audioLanguage = job\.audioLanguage/g) || [];
+  assert((host.match(/StreamMuxer\.extractAudio\(.*audioLanguage = job\.audioLanguage/g) || []).length === 2);
+  assert((muxer.match(/writeExtractAudio\(source, dest, durable, audioLanguage\)/g) || []).length === 2);
+  assert(calls.length === 2, 'both direct and staged joins use the selected language');
+  assert((muxer.match(/writeJoin\(video, audio, dest, durable, audioLanguage = audioLanguage\)/g) || []).length === 2);
+  assert(muxer.split('muxer.addTrack(aFormat, audioLanguage)').length === 3, 'the audio writer receives the selection');
 });
 
 check('the muxer remuxes without re-encoding and writes through a temp file', () => {
@@ -227,16 +254,18 @@ check('a single MPEG-TS stream is rewrapped into MP4 and kept as .ts when that f
   // Saved with the download; records from before the field load as false and keep their .ts name.
   assert(/#\[serde\(default\)\]\s*pub remux_to_mp4: bool/.test(driver), 'DlRecord.remux_to_mp4 with a serde default');
   // Set once, from the plan, never for an audio save.
-  assert(/let rewrap = !extract && resolved\.remuxable_ts\(st\.kind\)/.test(run), 'the flag follows the plan, not a switch');
+  assert(/let rewrap = !extract && \(resolved\.remuxable_ts\(st\.kind\) \|\| fragmented\)/.test(run), 'the flag follows the plan, not a switch');
   assert(/rec\.remux_to_mp4 = rewrap/.test(run), 'the flag is set when the name is picked');
   // The rewrap waits like a join, and a failed one finishes as .ts instead of MUX_FAILED.
   assert(/resolved\.mux_needed\(\) \|\| extract \|\| rewrap/.test(run), 'a rewrap waits in verifying');
-  assert(/fn keep_as_ts/.test(run) && /if self\.keep_as_ts\(id, message\)/.test(run), 'finish_mux keeps the .ts on a failed rewrap');
+  assert(/fn keep_as_ts/.test(run) && /if !closed && self\.keep_as_ts\(id, message\)/.test(run), 'finish_mux keeps the .ts on a failed rewrap');
+  // A folder without the access refuses the .ts as well, so there the rewrap waits instead.
+  assert(/let closed = [^;]*folder_access::must_wait\(/.test(run), 'a rewrap in a folder without access waits for the access');
   assert(/rec\.ts_fallback\.clone\(\)\.unwrap_or_else\(\|\| ts_name\(&old\)\)/.test(driver), 'the kept stream is renamed to .ts');
   // The .ts name is saved before the rename, so a restart between the two finds the renamed file.
-  assert(/pub ts_fallback: Option<String>/.test(driver) && /self\.save\(\);\s*self\.dispatch_if/.test(run), 'the .ts name is saved before the rename');
+  assert(/pub ts_fallback: Option<String>/.test(driver) && /r\.ts_fallback = Some\(name\);[\s\S]*?if !self\.save\(\) \{\s*return false;\s*\}\s*self\.dispatch_if/.test(run), 'the .ts name is saved before the rename');
   // Kotlin rewraps through the existing join with the one file as both inputs; no platform muxer, no ADTS unpacker.
-  assert(/writeJoin\(source, source, dest, durable, rewrap = true\)/.test(muxer), 'StreamMuxer.remux reuses writeJoin');
+  assert(/writeJoin\(source, source, dest, durable, rewrap = true, audioLanguage = audioLanguage\)/.test(muxer), 'StreamMuxer.remux reuses writeJoin');
   assert(/fun canRewrap\(/.test(muxer) && /timeJumps\(/.test(muxer), 'codec and timestamp checks before and during the rewrap');
   assert(!/android\.media\.MediaMuxer/.test(muxer) && !fs.existsSync(path.join(ROOT, `${KT}/storage/AdtsAac.kt`)), 'no platform muxer path');
   assert(/StreamMuxer\.remux\(/.test(host), 'EngineHost hands the rewrap to StreamMuxer.remux');

@@ -4,7 +4,7 @@ import { maglevEngine, type DownloadOptions, type DownloadSnapshot, type EngineR
 import { useEngineActions, useEngineState, useEngineTelemetry } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useUpdatePrefs } from '../../utils/prefs/update';
-import { buildVideoSiteInfo, engineHeaders, partsOption, photoPage, postLink, videoSiteName } from '../../utils/videoSites';
+import { buildVideoSiteInfo, engineHeaders, audioLanguageOption, partsOption, photoPage, postLink, videoSiteName } from '../../utils/videoSites';
 import { isVideoSiteUrl } from '../../utils/videoSites';
 import { loadPlaybackSupport } from '../../utils/playbackSupport';
 import { privateReadMode } from '../../utils/signIn';
@@ -128,11 +128,12 @@ async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, up
     if (option.stream) {
       // A stream download keeps its quality, sound track and audio choice in the engine; it only needs the new
       // playlist. Same segment count goes on from the next missing segment, otherwise the engine starts it over.
-      return offer(refreshDownloadUrl, d.id, option.video.url, { headers: engineHeaders(option.video), pageUrl, fromRead: true, ...videoOf(info) });
+      return offer(refreshDownloadUrl, d.id, option.video.url, { ...audioLanguageOption(option), headers: engineHeaders(option.video), pageUrl, fromRead: true, ...videoOf(info) });
     }
     const parts = partsOption(option);
     // `fromRead`: this link came from a read, so Kotlin adds the cookies that read set (the engine ignores the mark here).
     return offer(refreshDownloadUrl, d.id, option.video.url, {
+      ...audioLanguageOption(option),
       headers: engineHeaders(option.video),
       pageUrl,
       fromRead: true,

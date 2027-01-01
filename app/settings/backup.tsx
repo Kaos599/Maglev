@@ -1,10 +1,13 @@
+import { haptic } from '../../constants/haptics';
+import { periodic, syncPeriodic, type Schedule } from '../../utils/backup/periodic';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text } from 'react-native';
-import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import { AppState, StyleSheet, Text } from 'react-native';
+import { Stack, useFocusEffect, useIsFocused, useRouter } from 'expo-router';
+import { useForegroundPoll } from '../../utils/useForegroundPoll';
 import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Banner, Button, ButtonPair, ListRow, SectionHeader, Toggle } from '../../components/ui';
+import { Banner, Button, ButtonPair, Dialog, ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { backupCopy as copy } from '../../constants/copy';
@@ -20,12 +23,15 @@ import { hasStartTargets, startAdded, type RestoreResult, type StartAddedResult 
 type Step =
   | { kind: 'idle' }
   | { kind: 'busy'; task: 'export' | 'pick' | 'restore' }
-  | { kind: 'preview'; backup: Backup; parts: BackupPart[]; stats: boolean; confirming: boolean; generation: number }
+  | { kind: 'preview'; backup: Backup; encrypted: boolean; parts: BackupPart[]; stats: boolean; confirming: boolean; generation: number }
   | { kind: 'done'; result: RestoreResult; startResult: StartAddedResult | null; parts: BackupPart[]; failedParts: BackupPart[]; generation: number };
 
 const PART_ORDER = BACKUP_PARTS;
 const standardParts = () => PART_ORDER.filter((part) => part !== 'history');
 const historyNote = 'Normal browsing history includes sites and page paths, visit times and counts, but no page titles. Anyone with the file can read them.';
+type HourlyOptions = NonNullable<Schedule['options']>;
+const hourlyContents = (options: HourlyOptions) =>
+  [...options.parts.map(part => copy.parts[part]), ...(options.includeStats ? [copy.includeStats.restore] : [])].join(', ');
 
 export default function BackupSettings() {
   const { colors } = useTheme();
@@ -37,6 +43,15 @@ export default function BackupSettings() {
   const [exportParts, setExportParts] = useState<BackupPart[]>(standardParts);
   const [starting, setStarting] = useState(false);
   const [focusVersion, setFocusVersion] = useState(0);
+  const [schedule, setSchedule] = useState<Schedule>();
+  const [changing, setChanging] = useState(false);
+  const [reviewHourly, setReviewHourly] = useState(0);
+  const reviewGeneration = useRef(0);
+  const dismissReview = useCallback(() => {
+    reviewGeneration.current++;
+    setReviewHourly(0);
+  }, []);
+  const savingSchedule = useRef(false);
   const working = useRef(false);
   const exportPartsRef = useRef(exportParts);
   const includeStatsRef = useRef(includeStats);
@@ -48,15 +63,100 @@ export default function BackupSettings() {
   const startCompleted = useRef<{ generation: number; startResult: StartAddedResult } | null>(null);
   const focused = useRef(false);
   const focusGeneration = useRef(0);
+  const scheduleRead = useRef(0);
+  const loadSchedule = useCallback(async (refresh = false) => {
+    const read = ++scheduleRead.current;
+    if (!refresh) setSchedule(undefined);
+    try {
+      const saved = await periodic('load');
+      if (read !== scheduleRead.current) return;
+      setSchedule(saved);
+      setMessage(previous => previous?.text === copy.scheduleLoadFailed.text ? null : previous);
+    } catch {
+      if (read !== scheduleRead.current) return;
+      setSchedule(undefined);
+      setMessage({ tone: 'danger', ...copy.scheduleLoadFailed });
+    }
+  }, []);
+  const onScreen = useIsFocused();
+  useForegroundPoll(async () => {
+    if (focused.current && !savingSchedule.current) await loadSchedule(true);
+  }, { enabled: onScreen && !!schedule?.running && !changing, intervalMs: 2000, initialDelayMs: 2000 });
   useFocusEffect(useCallback(() => {
     focused.current = true;
     setFocusVersion(++focusGeneration.current);
+    dismissReview();
+    if (savingSchedule.current) setSchedule(undefined);
+    else void loadSchedule();
     setStarting(startInFlight.current);
     const completed = startCompleted.current;
     if (completed) setStep((current) => current.kind === 'done' && current.generation === completed.generation
       ? { ...current, startResult: completed.startResult } : current);
-    return () => { focused.current = false; focusGeneration.current++; };
-  }, []));
+    // The worker can finish while this route stays focused in the background.
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active' && !savingSchedule.current) void loadSchedule();
+    });
+    return () => {
+      subscription.remove();
+      scheduleRead.current++;
+      focused.current = false;
+      focusGeneration.current++;
+    };
+  }, [dismissReview, loadSchedule]));
+  const proposed: HourlyOptions = { parts: exportParts.filter(part => part !== 'history'), includeStats };
+  const hasProposal = proposed.parts.length > 0 || includeStats;
+  const contentsChanged = schedule?.options && hasProposal && (includeStats !== schedule.options.includeStats ||
+    proposed.parts.length !== schedule.options.parts.length || schedule.options.parts.some(part => !proposed.parts.includes(part)));
+  const saveSchedule = async (action: 'folder' | 'contents' | boolean) => {
+    if (!schedule || savingSchedule.current || working.current || !focused.current || focusVersion !== focusGeneration.current) return;
+    if (typeof action === 'boolean' && (!schedule.options || action === !!schedule.enabled)) return;
+    if (action === 'contents' && (!reviewHourly || reviewHourly !== reviewGeneration.current ||
+        !contentsChanged || !schedule.folder || !schedule.name)) return;
+    if (action === 'folder' && !schedule.options && !hasProposal) return;
+    savingSchedule.current = true;
+    scheduleRead.current++;
+    setChanging(true);
+    dismissReview();
+    setMessage(null);
+    try {
+      const change = {
+        expectedRevision: schedule.revision ?? 0,
+        enabled: typeof action === 'boolean' ? action : !!schedule.enabled,
+      };
+      let next: Schedule;
+      if (action === 'folder') {
+        const folder = await maglevEngine.pickFolder();
+        if ('cancelled' in folder || focusVersion !== focusGeneration.current) return;
+        if (!folder.permissionPersisted) throw new Error();
+        next = await periodic('configure', { ...change, folder: folder.uri, name: folder.displayName,
+          options: schedule.options ?? proposed });
+      } else if (action === 'contents') {
+        next = await periodic('configure', { ...change, folder: schedule.folder, name: schedule.name, options: proposed });
+      } else {
+        next = await periodic('configure', change);
+      }
+      try {
+        await syncPeriodic(next);
+      } catch (error) {
+        // Only undo this failed opt-in. A newer choice on another screen wins.
+        if (action === true) {
+          const disabled = await periodic('configure', { enabled: false, expectedRevision: next.revision });
+          await syncPeriodic(disabled);
+        }
+        throw error;
+      }
+      if (focusVersion === focusGeneration.current) setSchedule(next);
+    } catch {
+      if (focusVersion === focusGeneration.current) {
+        setMessage({ tone: 'danger', ...copy.scheduleSaveFailed });
+        await loadSchedule();
+      }
+    } finally {
+      savingSchedule.current = false;
+      setChanging(false);
+      if (focused.current && focusVersion !== focusGeneration.current) void loadSchedule();
+    }
+  };
   const count = exportParts.length + (includeStats ? 1 : 0);
   const chooseParts = (parts: BackupPart[]) => {
     exportPartsRef.current = parts;
@@ -93,13 +193,13 @@ export default function BackupSettings() {
           body: omitted ? `${fileName}\n${copy.exportOmittedDownloads(omitted)}` : fileName,
         });
       } else {
-        const body = res.partialFile ? `A partial file${res.partialFileName ? ` (${res.partialFileName})` : ''} may remain in the chosen folder. It may contain readable data; remove it if you do not want to keep it.`
+        const body = res.partialFile ? copy.partialFile(res.partialFileName)
           : res.reason === 'empty' ? copy.exportEmpty : res.reason === 'transfers' ? copy.exportTransfersFailed
-          : res.folder ? "Couldn't write to that folder. Pick another folder or try again." : "Couldn't prepare the selected data. Try again.";
+          : res.folder ? copy.exportFolderFailed : copy.exportPrepareFailed;
         setMessage({ tone: 'danger', text: copy.exportFailed, body });
       }
     } catch {
-      setMessage({ tone: 'danger', text: copy.exportFailed, body: 'Try again and check the selected data and folder.' });
+      setMessage({ tone: 'danger', text: copy.exportFailed, body: copy.exportRetry });
     } finally {
       exportGeneration.current++;
       working.current = false;
@@ -123,10 +223,13 @@ export default function BackupSettings() {
       }
       if (!res.result.ok) {
         setStep({ kind: 'idle' });
-        return setMessage({ tone: 'danger', text: res.result.message });
+        return setMessage({ tone: 'danger', text: copy.readFailed, body: res.result.message });
       }
       const backup = res.result.backup;
-      setStep({ kind: 'preview', backup, parts: availableParts(backup).filter((part) => part !== 'history'), stats: false, confirming: false, generation });
+      setStep({
+        kind: 'preview', backup, encrypted: res.encrypted,
+        parts: availableParts(backup).filter((part) => part !== 'history'), stats: false, confirming: false, generation,
+      });
     } catch {
       setStep({ kind: 'idle' });
       setMessage({ tone: 'danger', text: copy.readFailed });
@@ -152,7 +255,7 @@ export default function BackupSettings() {
       setStep({ kind: 'done', result, startResult: null, parts, failedParts, generation });
     } catch {
       setStep({ kind: 'idle' });
-      setMessage({ tone: 'danger', text: copy.restoreFailed, body: 'Some selected data may already have been restored. Check it before trying again.' });
+      setMessage({ tone: 'danger', text: copy.restoreFailed, body: copy.restoreRetry });
     } finally {
       working.current = false;
     }
@@ -171,7 +274,10 @@ export default function BackupSettings() {
     const parts = st.parts.filter((part) => available.has(part));
     const stats = st.stats && hasStats(st.backup);
     if (!parts.length && !stats) return;
-    if (parts.includes('settings') && !st.confirming) return setStep({ ...st, parts, stats, confirming: true });
+    if (parts.includes('settings') && !st.confirming) {
+      haptic('warn');
+      return setStep({ ...st, parts, stats, confirming: true });
+    }
     void doRestore(st.backup, parts, stats);
   };
 
@@ -235,7 +341,7 @@ export default function BackupSettings() {
         ? { ...current, startResult } : current);
     } catch {
       if (focused.current && st.generation === restoreGeneration.current) {
-        setMessage({ tone: 'danger', text: "Couldn't start all downloads", body: 'Some may already have started. Check them before trying again.' });
+        setMessage({ tone: 'danger', text: copy.startFailed, body: copy.startRetry });
       }
     } finally {
       startInFlight.current = false;
@@ -295,6 +401,30 @@ export default function BackupSettings() {
             />
           </Card>
           <Caption>{lastAt ? copy.last(relativeTime(lastAt)) : copy.never}</Caption>
+          <SectionHeader title="Automatic backups" actionLabel={copy.reviewHourly}
+            onAction={contentsChanged && !changing && step.kind === 'idle' ? () => setReviewHourly(++reviewGeneration.current) : undefined} />
+          <Card>
+            <ListRow title="Backup folder and contents" value={schedule?.name}
+              subtitle={schedule?.options ? copy.renewFolder : copy.chooseFolder}
+              disabled={!schedule || changing || step.kind === 'busy' || (!schedule.options && !hasProposal)}
+              onPress={() => void saveSchedule('folder')} />
+            <ListRow title="Hourly backups" subtitle={schedule?.current ? 'Last saved ' + relativeTime(schedule.current.verifiedAt) : 'No automatic backup yet'}
+              accessory={<Toggle accessibilityLabel="Hourly backups" value={!!schedule?.enabled}
+                disabled={changing || step.kind === 'busy' || !schedule?.options} onValueChange={on => void saveSchedule(on)} />} />
+          </Card>
+          <Caption>Maglev keeps the first verified backup as a safeguard in its original folder. Later backups replace only the latest hourly copy.</Caption>
+          {schedule?.safeguard ? <Caption>{`Safeguard saved ${relativeTime(schedule.safeguard.verifiedAt)}. Use Restore from backup and choose ${schedule.safeguard.fileName || 'the original backup'}${schedule.safeguard.folderName ? ' in ' + schedule.safeguard.folderName : ''}.`}</Caption> : null}
+          <Caption>Android may delay backups until you’re online. Only this installation can open these encrypted copies. Restore before uninstalling or clearing app data. Export manually to move to another device.</Caption>
+          {schedule?.options ? <Caption>{'Selected: ' + hourlyContents(schedule.options)}</Caption> : null}
+          <Dialog visible={!!contentsChanged && !!reviewHourly} title={copy.confirmHourly} onClose={dismissReview}
+            actions={<ButtonPair>
+              <Button label={copy.applyHourly} fullWidth guardKey="applyHourly" onPress={() => void saveSchedule('contents')} />
+              <Button label="Cancel" variant="secondary" fullWidth onPress={dismissReview} />
+            </ButtonPair>}>
+            <Text style={s.lead}>{hourlyContents(proposed)}</Text>
+          </Dialog>
+          {schedule?.retained ? <Caption>Maglev skipped cleanup. Check your backup folder for extra files. Keep your last working copy. Automatic backups can continue.</Caption> : null}
+          {!schedule?.running && (schedule?.failed || schedule?.cleanup) ? <Caption tone="warning">Backup unfinished. Choose the same folder again to renew access. Keep the previous copy until the next backup succeeds.</Caption> : null}
           <Caption>{copy.secrets}</Caption>
           <Caption>{copy.notIncluded}</Caption>
         </>
@@ -304,7 +434,7 @@ export default function BackupSettings() {
         <>
           <Text style={s.lead}>{previewSentence(previewCounts(step.backup))}</Text>
           <Caption>{copy.partsHeader}</Caption>
-          <Caption>{copy.fileAccess}</Caption>
+          <Caption>{step.encrypted ? copy.encryptedFileAccess : copy.fileAccess}</Caption>
           <Card>
             {PART_ORDER.filter((part) => part !== 'history' && availableParts(step.backup).includes(part)).map((part) => restorePartRow(step, part))}
             {hasStats(step.backup) ? (
@@ -383,7 +513,7 @@ function Done({ st, starting, onStart, onClose }: { st: Extract<Step, { kind: 'd
   const linkFailures = retry?.addedDownloads.length ?? 0;
   return (
     <>
-      <Banner tone={incomplete ? 'warning' : 'success'} title={incomplete ? 'Restore incomplete' : copy.doneTitle} />
+      <Banner tone={incomplete ? 'warning' : 'success'} title={incomplete ? copy.incomplete : copy.doneTitle} />
       {lines.map((l) => (
         <Text key={l} style={s.lead}>
           {l}
@@ -394,17 +524,19 @@ function Done({ st, starting, onStart, onClose }: { st: Extract<Step, { kind: 'd
       {st.startResult !== null ? <Caption>{copy.started(st.startResult.started)}</Caption> : null}
       {st.startResult && (st.startResult.torrentsNotStarted + st.startResult.torrentsMissing) > 0
         ? <Caption>{copy.restoredTorrentsNotStarted(st.startResult.torrentsNotStarted + st.startResult.torrentsMissing)}</Caption> : null}
-      {held > 0 ? <Caption>{`Waiting for space at Start all: ${held}.`}</Caption> : null}
-      {linkFailures > 0 ? <Caption>{`Downloads that couldn’t start: ${linkFailures}.`}</Caption> : null}
-      {st.startResult?.individualResume ? <Caption>Check restored downloads in Transfers. Resume them individually if needed.</Caption> : null}
-      {!!st.startResult?.downloadsMissing ? <Caption>{`Downloads no longer available: ${st.startResult.downloadsMissing}.`}</Caption> : null}
-      {!!st.startResult?.queuesMissing ? <Caption>{`Queues no longer available: ${st.startResult.queuesMissing}.`}</Caption> : null}
-      {retry && retry.addedQueueIds.length > 0 ? <Caption>{`Queues that couldn’t start: ${retry.addedQueueIds.length}.`}</Caption> : null}
+      {held > 0 ? <Caption>{copy.held(held)}</Caption> : null}
+      {linkFailures > 0 ? <Caption>{copy.linkFailures(linkFailures)}</Caption> : null}
+      {st.startResult?.individualResume ? <Caption>{copy.individualResume}</Caption> : null}
+      {!!st.startResult?.downloadsMissing ? <Caption>{copy.downloadsMissing(st.startResult.downloadsMissing)}</Caption> : null}
+      {!!st.startResult?.queuesMissing ? <Caption>{copy.queuesMissing(st.startResult.queuesMissing)}</Caption> : null}
+      {retry && retry.addedQueueIds.length > 0 ? <Caption>{copy.queuesFailed(retry.addedQueueIds.length)}</Caption> : null}
       {st.startResult === null && !addedAny && r.torrentsAdded > 0 ? <Caption>{copy.restoredTorrentsNotStarted(r.torrentsAdded)}</Caption> : null}
-      <ButtonPair>
-        {addedAny ? <Button label={st.startResult ? 'Try again' : copy.startAll} fullWidth disabled={starting} onPress={onStart} /> : null}
-        <Button label={copy.done} variant="secondary" fullWidth onPress={onClose} />
-      </ButtonPair>
+      {addedAny ? (
+        <ButtonPair>
+          <Button label={st.startResult ? 'Try again' : copy.startAll} fullWidth disabled={starting} onPress={onStart} />
+          <Button label={copy.done} variant="secondary" fullWidth onPress={onClose} />
+        </ButtonPair>
+      ) : <Button label={copy.done} fullWidth onPress={onClose} />}
     </>
   );
 }

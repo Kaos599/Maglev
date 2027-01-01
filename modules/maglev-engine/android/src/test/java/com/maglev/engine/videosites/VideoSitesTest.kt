@@ -19,6 +19,55 @@ import org.junit.rules.TemporaryFolder
 import org.junit.Test
 
 class VideoSitesTest {
+    @Test fun aReadAheadOrProbeRequiresItsOriginalRunAndEntryState() {
+        val dir = workTmp.newFolder("reader-claim")
+        val store = WorkStore(syncFd = {})
+        val entry = JSONObject().put("id", "a").put("result", "waiting")
+        val q = JSONObject().put("id", "q").put("kind", "queue").put("state", "running")
+            .put("entries", JSONArray().put(entry)).put("cleanupRun", "run1")
+        store.putMemory(dir, q)
+        assertTrue(store.matchesEntry(dir, "q", "a", "run1", "waiting"))
+        assertFalse(store.matchesEntry(dir, "q", "b", "run1", "waiting"))
+        assertFalse(store.matchesEntry(dir, "q", "a", "run2", "waiting"))
+        assertFalse(store.matchesEntry(dir, "q", "a", "run1", "adding"))
+        entry.put("result", "adding")
+        store.putMemory(dir, q)
+        assertTrue(store.matchesEntry(dir, "q", "a", "run1", "adding"))
+        store.putMemory(dir, q.put("state", "stopped"))
+        assertFalse(store.matchesEntry(dir, "q", "a", "run1", "adding"))
+    }
+
+    @Test fun transfersReusesOnlyUnchangedQueueProjections() {
+        val dir = workTmp.newFolder("projection")
+        val store = WorkStore(syncFd = {})
+        val queue = JSONObject().put("id", "queue").put("kind", "queue").put("state", "running")
+            .put("entries", JSONArray()).put("createdAt", 2).put("accountGrantRun", "run1")
+        val job = JSONObject().put("id", "job").put("kind", "job").put("state", "waiting").put("createdAt", 1)
+        store.putMemory(dir, queue)
+        store.putMemory(dir, job)
+        assertTrue(store.isRunning(dir, "queue"))
+        val initial = store.listRows(dir)
+        assertEquals(listOf("job", "queue"), initial.map { it.id })
+        assertTrue(initial[1] === store.listRows(dir)[1])
+        assertEquals(mapOf("queue" to "run1"), store.liveAccountRuns(dir, setOf("job", "queue"), setOf("running")))
+        store.putMemory(dir, queue.put("state", "stopped").put("accountGrantRun", "run2"))
+        assertFalse(store.isRunning(dir, "queue"))
+        val updated = store.listRows(dir)
+        assertTrue(initial[0] === updated[0])
+        assertEquals("running", initial[1].state)
+        assertEquals("stopped", updated[1].state)
+        assertTrue(store.liveAccountRuns(dir, setOf("queue"), setOf("running")).isEmpty())
+        store.delete(dir, "queue")
+        assertEquals(listOf("job"), store.listRows(dir).map { it.id })
+    }
+
+    @Test fun privatePlaylistErrorsPreserveTheSignInDetails() {
+        val ordinary = VideoSites.VideoSitesException("SITE_NEEDS_LOGIN", "Sign in", "example.org", "browser")
+        val hidden = VideoSites.VideoSitesException("SITE_NEEDS_LOGIN", "Sign in", "example.org", "browser", privateRead = true)
+        assertFalse(ordinary.details().containsKey("private_read"))
+        assertEquals(ordinary.details() + ("private_read" to true), hidden.details())
+    }
+
     @Test fun cleanupRetryTicketsCannotOutliveTheirRun() {
         val gate = QueueCloseRetryGate()
         val first = gate.arm("q")
@@ -652,6 +701,22 @@ class VideoSitesTest {
         }
     }
 
+    @Test fun publicWindowPreservesRawOffsetsAcrossUnavailableVideos() {
+        val rows = JSONArray()
+        for (i in 0..200) {
+            val row = JSONObject().put("url", "https://example.com/watch/$i").put("id", i.toString())
+            if (i == 1) row.put("availability", "private")
+            rows.put(row)
+        }
+        val pages = VideoSites.playlistPages(JSONObject().put("entries", rows), 101, 2)
+        assertEquals(listOf(101, 202), pages.keys.toList())
+        assertEquals("100", pages.getValue(101).getJSONArray("entries").getJSONObject(99).getString("id"))
+        val last = pages.getValue(202)
+        assertEquals("101", last.getJSONArray("entries").getJSONObject(0).getString("id"))
+        assertEquals(302, last.getInt("next"))
+        assertFalse(last.getBoolean("truncated"))
+    }
+
     @Test fun anEntrysOwnPageStandsInForAMissingLink() {
         val raw = listFixture("bandcamp-album")
         val page = "https://exampleartist.bandcamp.com/track/second-song"
@@ -730,6 +795,29 @@ class VideoSitesTest {
 
     private fun thumbs(vararg w: Int) = org.json.JSONArray(w.map { JSONObject().put("url", "https://scontent.cdninstagram.com/v/p$it.jpg").put("width", it).put("height", it) })
 
+    @Test fun instagramFullPhotoChecksThePostAndEveryEntryBeforeSelectingOneVideo() {
+        val raw = JSONObject("""{"extractor_key":"Instagram","entries":[
+            {"availability":"public","formats":[{"url":"https://scontent.cdninstagram.com/v/video.mp4","protocol":"https"}]},
+            {"id":"photo","thumbnails":[{"url":"https://scontent.cdninstagram.com/v/one.jpg","width":1080,"height":1350}]},
+            {"id":"other","thumbnails":[{"url":"https://scontent.cdninstagram.com/v/two.jpg","width":1080,"height":1350}]}
+        ]}""")
+        val entries = raw.getJSONArray("entries")
+        assertTrue(VideoSites.trim(raw).getBoolean("maglev_public_album"))
+        for (source in listOf(raw, entries.getJSONObject(1), entries.getJSONObject(2))) {
+            for (restriction in listOf("private", "unlisted", "needs_auth", "subscriber_only", "premium_only", "removed")) {
+                source.put("availability", restriction)
+                val out = VideoSites.trim(raw, 1)
+                assertFalse(out.has("maglev_public_album"))
+                assertEquals("public", out.getString("availability"))
+                assertEquals(2, out.getJSONArray("images").length())
+            }
+            source.put("availability", "public")
+        }
+        assertTrue(VideoSites.trim(raw).getBoolean("maglev_public_album"))
+        raw.put("extractor_key", "Pinterest")
+        assertFalse(VideoSites.trim(raw).has("maglev_public_album"))
+    }
+
     @Test fun anInstagramCarouselKeepsItsPhotosByPlace() {
         val video = JSONObject().put("id", "v").put("title", "Video by someone")
             .put("formats", org.json.JSONArray(listOf(JSONObject().put("url", "https://scontent.cdninstagram.com/v/a.mp4").put("protocol", "https"))))
@@ -747,6 +835,83 @@ class VideoSitesTest {
         assertTrue(info.photos[0].url.endsWith("p1080.jpg"))
         assertTrue(info.photos[0].preview?.endsWith("p150.jpg") == true)
         assertEquals("Post by someone 2.jpg", VideoSiteInfo.photoFileName(info.copy(title = "Post by someone"), info.photos[0]))
+    }
+
+    @Test fun instagramCarouselKeepsEachItemsOwnPreviewWithoutChangingTheDownload() {
+        val cdn = "https://scontent.cdninstagram.com/v"
+        val first = "$cdn/one.jpg?stp=dst-jpg_s320x320_e35&oe=1"
+        val full = "$cdn/one.jpg?oe=2"
+        val raw = JSONObject("""{"extractor_key":"Instagram","entries":[
+            {"id":"one","thumbnails":[{"url":"$first"},{"url":"$full","width":1080,"height":1350}]},
+            {"id":"clip","duration":3,"thumbnail":"https://example.org/wrong.jpg","thumbnails":[{"url":"$cdn/clip.jpg"}],"formats":[{"url":"$cdn/clip.mp4","protocol":"https"}]},
+            {"id":"two","thumbnails":[{"url":"$cdn/two.jpg","width":1080,"height":1350}]}
+        ]}""")
+        val many = thumbs(150, 640)
+        repeat(12) { many.put(thumbs(1080).getJSONObject(0).put("url", "$cdn/three.jpg?oe=$it")) }
+        raw.getJSONArray("entries").put(JSONObject().put("id", "three").put("thumbnails", many))
+        val info = VideoSiteInfo.build(VideoSites.trim(raw))
+        assertEquals(listOf(1, 3, 4), info.photos.map { it.position })
+        assertEquals(listOf(first, null, "$cdn/p150.jpg"), info.photos.map { it.preview })
+        assertEquals(listOf(full, "$cdn/two.jpg", "$cdn/three.jpg?oe=11"), info.photos.map { it.url })
+        assertEquals(2, info.videoItems.single().position)
+        assertEquals("$cdn/clip.jpg", info.videoItems.single().thumbnail)
+    }
+
+    @Test fun instagramPreviewUsesTheMeasuredDuplicateAndKeepsTheOriginalTailPick() {
+        val cdn = "https://scontent.cdninstagram.com/v"
+        val many = thumbs(2048)
+        many.put(JSONObject().put("url", "$cdn/p150.jpg"))
+        many.put(thumbs(150).getJSONObject(0))
+        repeat(12) { many.put(thumbs(1080).getJSONObject(0)) }
+        val raw = JSONObject().put("extractor_key", "Instagram").put("thumbnails", many)
+        val photo = VideoSiteInfo.build(VideoSites.trim(raw)).photos.single()
+        assertEquals("$cdn/p1080.jpg", photo.url)
+        assertEquals("$cdn/p150.jpg", photo.preview)
+    }
+
+    @Test fun instagramRanksExplicitResizesForTheAlbumAndCarousel() {
+        val cdn = "https://scontent.cdninstagram.com/v/item.jpg?stp=dst-jpg_s"
+        val raw = JSONObject("""{"extractor_key":"Instagram","thumbnails":[
+            {"url":"${cdn}320x320"},{"url":"${cdn}640x640"},
+            {"url":"${cdn}1080x1080","width":1080,"height":1080}
+        ]}""")
+        val photo = VideoSiteInfo.build(VideoSites.trim(raw)).photos.single()
+        assertEquals("${cdn}1080x1080", photo.url)
+        assertEquals("${cdn}320x320", photo.preview)
+        assertEquals("${cdn}640x640", photo.whole)
+    }
+
+    @Test fun instagramWholeKeepsTheSizeThatIdentifiesTheClosestCrop() {
+        val cdn = "https://scontent.cdninstagram.com/v"
+        val sizes = listOf(10 to 20, 150 to 142, 500 to 525, 1000 to 1070) + List(9) { 1080 to 1080 }
+        val thumbnails = org.json.JSONArray(sizes.mapIndexed { i, (w, h) ->
+            JSONObject().put("url", "$cdn/$i.jpg").put("width", w).put("height", h)
+        })
+        val raw = JSONObject().put("extractor_key", "Instagram").put("thumbnails", thumbnails)
+        val photo = VideoSiteInfo.build(VideoSites.trim(raw)).photos.single()
+        assertEquals("$cdn/12.jpg", photo.url)
+        assertEquals("$cdn/1.jpg", photo.preview)
+        assertEquals("$cdn/3.jpg", photo.whole)
+    }
+
+    @Test fun instagramUsesOnlyQueryFieldsToCompareUnmeasuredResizes() {
+        val cdn = "https://scontent.cdninstagram.com/v/item.jpg"
+        val small = "$cdn?stp=dst-jpg_s320x320"
+        val full = "$cdn?stp=dst-jpg_s1080x1080"
+        fun photo(preview: String, original: JSONObject): VideoSiteInfo.Photo {
+            val thumbnails = org.json.JSONArray(listOf(JSONObject().put("url", preview), original))
+            val raw = JSONObject().put("extractor_key", "Instagram").put("thumbnails", thumbnails)
+            return VideoSiteInfo.build(VideoSites.trim(raw)).photos.single()
+        }
+        val unmeasured = photo(small, JSONObject().put("url", full))
+        assertEquals(full, unmeasured.url)
+        assertEquals(null, unmeasured.width)
+        assertEquals(null, unmeasured.height)
+        assertEquals(small, unmeasured.preview)
+        assertEquals(small, unmeasured.whole)
+
+        val original = JSONObject().put("url", full).put("width", 1080).put("height", 1080)
+        assertEquals(null, photo("$cdn?ref=x?stp=dst-jpg_s320x320", original).preview)
     }
 
     @Test fun aCarouselOfPhotosOnlyIsOnePostNotAPlaylist() {
@@ -1167,11 +1332,18 @@ class VideoSitesTest {
 
     @Test fun aBatchTakesQuickLinksBeforeVideoPages() {
         val kinds = listOf("video", "torrent", "video", "file")
-        assertEquals(1, BatchRules.nextIndex(List(4) { "waiting" }, kinds))
-        assertEquals(3, BatchRules.nextIndex(listOf("waiting", "added", "waiting", "waiting"), kinds))
-        assertEquals(0, BatchRules.nextIndex(listOf("waiting", "added", "waiting", "added"), kinds))
-        assertEquals(2, BatchRules.nextIndex(listOf("added", "added", "adding", "waiting"), kinds))
-        assertEquals(-1, BatchRules.nextIndex(listOf("added", "failed", "stopped", "removed"), kinds))
+        fun next(vararg results: String, batch: Boolean = true): Int {
+            val entries = JSONArray()
+            results.forEachIndexed { i, result -> entries.put(JSONObject().put("result", result).put("kind", kinds[i])) }
+            return BatchRules.nextIndex(entries, batch)
+        }
+        assertEquals(1, next("waiting", "waiting", "waiting", "waiting"))
+        assertEquals(0, next("waiting", "waiting", "waiting", "waiting", batch = false))
+        assertEquals(3, next("waiting", "added", "waiting", "waiting"))
+        assertEquals(0, next("waiting", "added", "waiting", "added"))
+        assertEquals(2, next("waiting", "reading", "adding", "waiting"))
+        assertEquals(2, next("waiting", "waiting", "reading", "waiting"))
+        assertEquals(-1, next("added", "failed", "stopped", "removed"))
     }
 
     @Test fun aSiteStopOnlyStopsVideoPagesOnThatSite() {
@@ -1516,6 +1688,27 @@ class VideoSitesTest {
         assertFalse(stateLockHeldInAdd)
     }
 
+    @Test fun changedRouteDuringCoverFetchLeavesTheEntryForAnotherRead() {
+        val dir = workDir()
+        val store = WorkStore(syncFd = { })
+        val lock = Any()
+        val cp = SyncCheckpoint(clockMs = { 0L })
+        val id = "queue-route"
+        store.save(dir, makeQueue(id, batch = false, entryCount = 1, kind = "video"), sync = true)
+        assertTrue(PlaylistQueue.claimWithStore(store, dir, lock, cp, id, "e0", there = null))
+        var proxy = "socks5h://a.test:1080"
+        val routes = VideoRoutes { proxy }
+        val first = routes.current().id
+        proxy = "socks5h://b.test:1080"
+        assertNull(PlaylistQueue.commitWithStore(store, dir, lock, cp, id, "e0", isHeld = { false }) {
+            if (!routes.matches(first)) return@commitWithStore null
+            error("stale answer reached add")
+        })
+        val entries = store.load(dir, id)!!.getJSONArray("entries")
+        assertEquals("adding", entries.getJSONObject(0).getString("result"))
+        assertEquals(0, BatchRules.nextIndex(entries, false))
+    }
+
     @Test fun restartAfterUnsyncedAddingAdoptsDownloadWithoutDuplicating() {
         val dir = workDir()
         val syncs = AtomicInteger(0)
@@ -1646,6 +1839,41 @@ class VideoSitesTest {
                 assertEquals(1, unconfirmed.size)
             },
         ))
+    }
+
+    @Test fun undoReportsKeptFilesButWaitsForRevokedAllFilesAccess() {
+        for ((code, ends) in listOf("PERMISSION" to true, "ALL_FILES_ACCESS_OFF" to false)) {
+            val q = makeQueue("queue-undo-$code", batch = true, entryCount = 1, kind = "file", state = "undoing")
+            q.getJSONArray("entries").getJSONObject(0)
+                .put("result", "added").put("downloadId", "dl-1").put("transferInstance", "original")
+            val asked = ArrayList<Boolean>()
+            var outcome: PlaylistQueue.UndoStatus? = null
+            val done = PlaylistQueue.finishUndoWith(
+                q = q,
+                snap = mapOf("ok" to true, "downloads" to listOf(mapOf("id" to "dl-1", "transferInstance" to "original"))),
+                remove = { id, torrent, withFiles, instance ->
+                    assertEquals("dl-1", id)
+                    assertFalse(torrent)
+                    assertEquals("original", instance)
+                    asked += withFiles
+                    if (withFiles) mapOf("ok" to false, "code" to code) else mapOf("ok" to true)
+                },
+                retryDelay = {},
+                commit = { removed, unconfirmed, status ->
+                    assertTrue(removed.isEmpty())
+                    assertEquals(setOf("e0"), unconfirmed)
+                    outcome = status
+                },
+            )
+            assertEquals(code, ends, done)
+            if (ends) {
+                assertEquals(listOf(true, false), asked)
+                assertEquals(PlaylistQueue.UndoStatus.INCOMPLETE, outcome)
+            } else {
+                assertTrue(asked.isNotEmpty() && asked.all { it })
+                assertNull(outcome)
+            }
+        }
     }
 
     @Test fun settleTreatsRefreshedFlagAsDuplicateEvenWithEmptySnap() {

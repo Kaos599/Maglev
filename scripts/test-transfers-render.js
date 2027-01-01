@@ -25,6 +25,68 @@ async function main() {
   const { ADMISSION_RESERVE_BYTES } = await import('../utils/admission.ts');
   const { smoothRate } = await import('../utils/rates.ts');
 
+  const { perTheme } = await import('../constants/perTheme.ts');
+  const theme = {};
+  const styles = perTheme(() => ({}));
+  check('rows share one sheet per palette and rebuild after theme changes', styles(theme) === styles(theme) && styles(theme) !== styles({}));
+  for (const file of ['detail/rows', 'browser/FoundRow', 'search-providers/ProviderRow', 'add/AddFileRow', 'ui/SelectionRow', 'feeds/FeedItemRow', 'files/FolderRow', 'search/ResultRow', 'transfers/DownloadStats', 'transfers/LinkFields']) {
+    const src = require('node:fs').readFileSync(require.resolve('../components/' + file + '.tsx'), 'utf8');
+    check(file + ': stylesheet is shared across rows', src.includes('const makeStyles = perTheme('));
+  }
+
+  const bulk = require('node:fs').readFileSync(require.resolve('../components/transfers/BulkBar.tsx'), 'utf8');
+  check('hidden bulk bar skips new props but renders both visibility transitions',
+    bulk.includes('React.memo(function BulkBar') && bulk.includes('!before.visible && !next.visible'));
+
+  const ts = require('typescript');
+  const videoSource = require('node:fs').readFileSync(require.resolve('../components/transfers/useVideoWork.ts'), 'utf8');
+  let poll, writes = 0;
+  const listStates = [];
+  const response = { ok: true, queues: [], jobs: [] };
+  const video = {};
+  const deps = {
+    react: { useEffect: () => {}, useRef: current => ({ current }), useCallback: f => f,
+      useState: initial => {
+        if (!Array.isArray(initial)) return [initial, () => {}];
+        const index = listStates.push(initial) - 1;
+        return [initial, update => { writes++; listStates[index] = update(listStates[index]); }];
+      } },
+    'expo-router': { useIsFocused: () => true },
+    'maglev-engine': { maglevEngine: { videoWorkList: async () => response } },
+    '../../context/EngineContext': { useEngineActions: () => ({}) },
+    '../../utils/prefs/seenQueues': { seenQueues: () => new Set() },
+    '../../utils/useForegroundPoll': { useForegroundPoll: f => { poll = f; } },
+    './snapshots': { shareRows, sameFields },
+  };
+  require('node:vm').runInNewContext(ts.transpileModule(videoSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports: video, require: name => deps[name] ?? {} });
+  video.useVideoWork(() => {});
+  await poll();
+  const initialWrites = writes;
+  for (let i = 0; i < 60; i++) await poll();
+  check('60 repeated idle video polls dispatch no queue or job updates', writes === initialWrites, writes - initialWrites);
+  response.jobs = [{ id: 'one', state: 'adding' }];
+  await poll();
+  check('a job after idle is immediately visible', listStates[1][0]?.id === 'one');
+  response.jobs = [];
+  await poll();
+  check('first empty read after jobs still clears rows', listStates[1].length === 0);
+
+  for (const file of ['MoveSheet', 'DownloadMoreSheet', 'TorrentMoreSheet']) {
+    const source = require('node:fs').readFileSync(require.resolve('../components/detail/' + file + '.tsx'), 'utf8');
+    const sheets = {};
+    require('node:vm').runInNewContext(ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+    }).outputText, { exports: sheets, require: name => name === 'react' ? require('react') : {} });
+    for (const [name, component] of Object.entries(sheets)) {
+      const closed = { visible: false }, opened = { visible: true };
+      const skip = component.compare;
+      check(name + ': skip only consecutive hidden updates, always deliver open and close',
+        skip?.(closed, closed) && !skip(closed, opened) && !skip(opened, opened) && !skip(opened, closed));
+    }
+  }
+
   // ---- sameFields
   check('sameFields: same values in new objects', sameFields({ id: 'a', n: 1, error: null }, { id: 'a', n: 1, error: null }));
   check('sameFields: nested error compared by value', sameFields({ error: { code: 'X', message: 'm' } }, { error: { code: 'X', message: 'm' } }));

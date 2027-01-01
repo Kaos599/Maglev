@@ -81,6 +81,11 @@ function docsTarget(r) {
 
 /** Every internal href/src/srcset is root-absolute under /maglev and points at a real file. Nothing is relative. */
 function checkLinks(name, html) {
+  for (const [, attrs, inner] of html.matchAll(/<a\b([^>]*data-dl="(?:link|main)"[^>]*)>([\s\S]*?)<\/a>/g)) {
+    const visible = norm(decode(inner));
+    const spoken = norm(decode(attrs.match(/aria-label="([^"]*)"/)?.[1] ?? visible));
+    if (visible && !spoken.toLowerCase().includes(visible.toLowerCase())) fail(`${name}: download name must contain ${visible}`);
+  }
   const refs = [...html.matchAll(/\s(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
   for (const m of html.matchAll(/\ssrcset="([^"]+)"/g)) refs.push(...m[1].split(',').map((c) => c.trim().split(/\s+/)[0]));
   for (const r of refs) {
@@ -117,6 +122,59 @@ const moreSlugs = () => [...altSlugs(), 'privacy', 'sponsor', 'brand'];
 function guideList() {
   const file = path.join(HERE, 'guides.json');
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).guides : [];
+}
+
+const discovery = [
+  ...['discovery', 'social', 'social-more', 'social-sites'].flatMap(file => readJson(path.join(HERE, `${file}.json`)).guides),
+  readJson(path.join(HERE, 'speed.json')),
+];
+const englishGuides = [...guideList(), ...discovery];
+
+/** New English pages should stay reachable even before translations are available. */
+function checkDiscovery() {
+  const home = fs.readFileSync(path.join(SITE, 'index.html'), 'utf8');
+  const summaries = ['llms.txt', 'llms-full.txt'].map(f => fs.readFileSync(path.join(SITE, f), 'utf8'));
+  for (const { slug } of discovery) {
+    if (!home.includes(`href="/maglev/${slug}"`)) fail(`Missing homepage link to ${slug}`);
+    if (!summaries.every(text => text.includes(`https://harshdayal.dev/maglev/${slug}`))) fail(`Missing assistant link to ${slug}`);
+    const file = path.join(SITE, slug, 'index.html');
+    if (!fs.existsSync(file)) { fail(`Missing page ${slug}`); continue; }
+    const html = fs.readFileSync(file, 'utf8');
+    if (!html.includes(`rel="canonical" href="https://harshdayal.dev/maglev/${slug}"`)) fail(`Wrong canonical for ${slug}`);
+    if (/<link rel="alternate" hreflang=/.test(html)) fail(`Unexpected translations for ${slug}`);
+    if (['download-speed-benchmarks', 'social-media-downloader-android', 'universal-downloader-android'].includes(slug) &&
+        !html.match(/<section class="page-head"[^]*?<a class="btn" href="#guide-details">[^<]+<\/a>[^]*?<section class="prose-sec" id="guide-details"/))
+      fail(`Missing jump to the decision table in ${slug}`);
+    if (slug === 'download-speed-benchmarks') {
+      if (!html.includes('<th scope="col">Wins</th>') || !html.includes('Linux') || !html.includes('Android') || !html.includes('v7-independent/README.md'))
+        fail('Speed measurements need platform scope and a primary source');
+      const evidence = fs.readFileSync(path.join(ROOT, 'experiments/engines/results/v7-independent/README.md'), 'utf8');
+      const rows = [...evidence.matchAll(/^\| (Maglev Auto|aria2-next [^|]+|Mister [^|]+|FluxDown [^|]+) \| (.*)$/gm)].slice(0, 4);
+      if (rows.length !== 4) fail('Missing HTTP benchmark data');
+      for (const [, engine, cells] of rows) {
+        const [first,,, total, rate,,, verified] = cells.split(' | ');
+        const expected = `<th scope="row">${engine}</th><td>${first}</td><td>${total}</td><td>${rate}</td><td>${verified}</td>`;
+        if (!html.includes(expected)) fail(`Wrong HTTP benchmark row for ${engine}`);
+      }
+    }
+  }
+  const comparison = readJson(path.join(HERE, 'compare.json'));
+  for (const row of comparison.rows) {
+    if (row.id === 'batch-links' && row.values.maglev !== 'Yes') fail('Maglev can import a text file of links');
+    for (const [id, value] of Object.entries(row.values)) {
+      if (id !== 'maglev' && value === 'No' && !row.notes?.[id] && row.id !== 'no-iap')
+        fail(`Comparison needs evidence for a negative claim about ${id} / ${row.id}`);
+    }
+  }
+  for (const { code } of i18nList()) {
+    const html = fs.readFileSync(path.join(SITE, code, 'compare/index.html'), 'utf8');
+    const unlisted = readJson(path.join(HERE, 'i18n', 'more', `${code}.json`))['apps.notListed'];
+    if (html.includes('>Not listed<') || !html.includes(`>${unlisted}<`)) fail(`${code}: unknown comparison values need a local label`);
+  }
+  const cmp = fs.readFileSync(path.join(SITE, 'compare/index.html'), 'utf8');
+  const subtitleRow = cmp.match(/<tr><th scope="row"><span class="rl">Finds subtitles[^\n]+/i)?.[0];
+  if (!subtitleRow?.includes('>Not listed<') || !summaries[1].split('\n').some(line => line.startsWith('- Finds subtitles for saved videos:') && line.includes('1DM+ Not listed')))
+    fail('An undocumented subtitle feature must stay unlisted in the comparison and assistant summary');
 }
 
 /** The language menu and localized landing pages (i18n.json). */
@@ -184,7 +242,7 @@ function checkLandingGuides(name, html, locale, strings) {
   if (!heading || norm(decode(heading)) !== strings['home.features.guides'])
     fail(`${name}: expected the localized guide section heading`);
   const links = [...group.matchAll(/<a href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
-  const guides = guideList();
+  const guides = locale === 'en' ? englishGuides : guideList();
   if (links.length !== guides.length) fail(`${name}: expected ${guides.length} guide links, found ${links.length}`);
   const prefix = locale === 'en' ? BASE_PATH : `${BASE_PATH}/${locale}`;
   const pages = locale === 'en' ? null : readJson(path.join(HERE, 'i18n', 'pages', `${locale}.json`)).strings;
@@ -278,7 +336,7 @@ function checkGuide(g) {
   if (!faq || faq.mainEntity.length < 4 || faq.mainEntity.length > 6) fail(`${name}: FAQPage needs 4 to 6 questions`);
   if (!types.some((o) => (o['@graph'] || []).some((n) => [].concat(n['@type']).includes('SoftwareApplication')))) fail(`${name}: no SoftwareApplication JSON-LD`);
   if (/\balways\b|\b100%|\bbest\b|\b#1\b/i.test(decode(html.replace(/<script[\s\S]*?<\/script>/g, '')))) fail(`${name}: absolute or superlative claim`);
-  for (const other of guideList()) if (other.slug !== g.slug && !html.includes(`href="/maglev/${other.slug}"`)) fail(`${name}: no link to ${other.slug}`);
+  for (const other of englishGuides) if (other.slug !== g.slug && !html.includes(`href="/maglev/${other.slug}"`)) fail(`${name}: no link to ${other.slug}`);
   if (!html.includes('href="/maglev/compare"')) fail(`${name}: no link to the compare page`);
 }
 
@@ -346,9 +404,17 @@ function checkCopyButton() {
 }
 
 function staticChecks() {
+  const css = fs.readFileSync(path.join(SITE, 'assets/site.css'), 'utf8');
+  if (!/\.menu nav \{[^}]*border: 1px solid var\(--hairline-ui\)/.test(css)) fail('Mobile menu needs the control border');
+  const durations = [...css.matchAll(/animation: current-trail ([.\d]+)s linear (\d+)/g)];
+  const overrides = [...css.matchAll(/strong::after\s*\{[^}]*animation-duration: ([.\d]+)s/g)];
+  for (const [, duration, count] of durations) {
+    if (Math.max(+duration, ...overrides.map((match) => +match[1])) * +count > 5) fail('Hero motion exceeds five seconds');
+  }
+  checkDiscovery();
   checkCopyButton();
   checkLanding('index.html', fs.readFileSync(path.join(SITE, 'index.html'), 'utf8'), 'en');
-  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`), ...i18nList().map((l) => `${l.code}/index.html`), ...i18nList().flatMap((l) => ['compare', ...guideList().map((g) => g.slug), ...moreSlugs()].map((slug) => `${l.code}/${slug}/index.html`))].filter((p) => fs.existsSync(path.join(SITE, p)));
+  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...englishGuides.map((g) => `${g.slug}/index.html`), ...i18nList().map((l) => `${l.code}/index.html`), ...i18nList().flatMap((l) => ['compare', ...guideList().map((g) => g.slug), ...moreSlugs()].map((slug) => `${l.code}/${slug}/index.html`))].filter((p) => fs.existsSync(path.join(SITE, p)));
   if (!pages.includes('compare/index.html')) fail('compare/index.html missing (is site/build/compare.json there?)');
   if (!pages.includes('privacy/index.html')) fail('privacy/index.html missing (content.json needs a privacy section)');
   if (!pages.includes('sponsor/index.html')) fail('sponsor/index.html missing (content.json needs a sponsor section)');
@@ -364,7 +430,7 @@ function staticChecks() {
     if (panels.length === 2 && (!panels[0] || panels[0] !== panels[1])) fail(`${name}: opening one header panel must close the other (same name on both)`);
     console.log(`static: ${name}: ${f.blocks} JSON-LD blocks, ${f.faq} FAQ items, ${n} links and sources`);
   }
-  for (const g of guideList()) { if (pages.includes(`${g.slug}/index.html`)) checkGuide(g); else fail(`${g.slug}/index.html missing`); }
+  for (const g of englishGuides) { if (pages.includes(`${g.slug}/index.html`)) checkGuide(g); else fail(`${g.slug}/index.html missing`); }
   for (const l of i18nList()) { if (pages.includes(`${l.code}/index.html`)) checkLocale(l); else fail(`${l.code}/index.html missing`); }
   checkLinks('404.html', fs.readFileSync(path.join(SITE, '404.html'), 'utf8'));
   // One h1 each, and every <img> has alt, width and height.
@@ -387,7 +453,7 @@ function staticChecks() {
   if (fs.existsSync(path.join(SITE, 'robots.txt'))) fail('site/robots.txt exists: robots.txt is only read at the domain root, so none is built here');
   checkBrand();
   for (const s of altSlugs()) if (pages.includes(`${s}/index.html`) && !sm.includes(`/maglev/${s}</loc>`)) fail(`sitemap.xml lacks /maglev/${s}`);
-  for (const g of guideList()) if (!sm.includes(`/maglev/${g.slug}</loc>`)) fail(`sitemap.xml lacks /maglev/${g.slug}`);
+  for (const g of englishGuides) if (!sm.includes(`/maglev/${g.slug}</loc>`)) fail(`sitemap.xml lacks /maglev/${g.slug}`);
   for (const l of i18nList()) if (!sm.includes(`/maglev/${l.code}</loc>`)) fail(`sitemap.xml lacks /maglev/${l.code}`);
   for (const l of i18nList()) for (const slug of ['compare', ...guideList().map((g) => g.slug), ...moreSlugs()]) if (!sm.includes(`/maglev/${l.code}/${slug}</loc>`)) fail(`sitemap.xml lacks /maglev/${l.code}/${slug}`);
   if (/<loc>[^<]*\/<\/loc>/.test(sm)) fail('sitemap.xml has a URL with a trailing slash');
@@ -436,7 +502,7 @@ async function browserChecks(outDir) {
   const srv = await serve();
   const base = `http://localhost:${srv.address().port}${BASE_PATH}`;
 
-  const targets = [['index', base], ['compare', `${base}/compare`], ['privacy', `${base}/privacy`], ['sponsor', `${base}/sponsor`], ['brand', `${base}/brand`], ...altSlugs().map((s) => [s, `${base}/${s}`]), ...guideList().map((g) => [g.slug, `${base}/${g.slug}`]), ...i18nList().map((l) => [`lang-${l.code}`, `${base}/${l.code}`]), ['404', `${base}/no/such/page`]];
+  const targets = [['index', base], ['compare', `${base}/compare`], ['privacy', `${base}/privacy`], ['sponsor', `${base}/sponsor`], ['brand', `${base}/brand`], ...altSlugs().map((s) => [s, `${base}/${s}`]), ...englishGuides.map((g) => [g.slug, `${base}/${g.slug}`]), ...i18nList().map((l) => [`lang-${l.code}`, `${base}/${l.code}`]), ['404', `${base}/no/such/page`]];
   // Browse as one visitor per viewport. The download dialog caches the release
   // list per tab. A fresh tab per URL can exhaust GitHub's anonymous quota.
   for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
@@ -506,8 +572,8 @@ async function checkGuideLinks(page, tag) {
       underlined && width >= 44 && height >= 44;
   }));
   if (expand) await group.evaluate(el => el.querySelector('summary').click());
-  if (links.length !== 4 || !links.every(Boolean))
-    fail(tag + ': expected four guide links with icons, persistent underlines and 44px targets');
+  if (links.length !== englishGuides.length || !links.every(Boolean))
+    fail(tag + ': expected guide links with icons, persistent underlines and 44px targets');
 }
 
 async function checkHeadlineCurrent(page, tag, expected) {

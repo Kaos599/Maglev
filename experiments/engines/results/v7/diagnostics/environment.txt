@@ -1,0 +1,16 @@
+dda7d53dfee91c6ef86e5767ce3611c24040ab38
+ae5eb60e0878f5a58938e7441961bdcd0d306c5d
+8068c760b601c288243c68c8b023516968e5a962
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+binary: rustc
+commit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a
+commit-date: 2026-11-09
+host: x86_64-unknown-linux-gnu
+release: 1.100.0
+LLVM version: 23.1.5
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+Python 3.12.14
+Linux x86_64
+400000 100000
+pid 14876's current affinity list: 0-4
+4e8dc423ad755310a01390b525592e46522d0118d3a86a507c6e37303c184a8f

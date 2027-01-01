@@ -131,6 +131,7 @@ check('PressableScale, Toggle and SectionHeader draw the focus ring', ['componen
   const src = strip(read(f));
   return /useFocusRing\(/.test(src) && /onFocus=\{/.test(src) && /onBlur=\{/.test(src) && /focusStyle/.test(src);
 }));
+check('torrent detail retains a labelled underline tab list', /<SegmentedControl variant="underline" options=\{TABS\} value=\{tab\} onChange=\{setTab\} accessibilityLabel="Detail section"/.test(detail));
 check('SegmentedControl keeps the ring inside its clipped segment', /focusRingOffset=\{-2\}/.test(strip(read('components/ui/SegmentedControl.tsx'))));
 {
   // Focus goes back to the opener after every kind of overlay, and a late hand-back never takes focus from a newer one.
@@ -151,12 +152,35 @@ check('SegmentedControl keeps the ring inside its clipped segment', /focusRingOf
   check('the Cloudflare check delegates to Sheet for title focus (including next source) and focus hand-back', /<Sheet\b[\s\S]*?variant="full"/.test(cf) && /title=\{`Check \$\{providerName\}`\}/.test(cf) && /returnFocusRef=\{returnFocusRef\}/.test(cf) && /focusNode\(titleRef\.current, m\.disabled \? 100 : m\.base \+ 100\)/.test(sheet) && /if \(visible && !pendingOpen\.current\) \{\s*focusNode\(titleRef\.current, 100\);\s*\}\s*\}, \[title, visible, focusNode\]\)/.test(sheet));
   const srch = read('app/(tabs)/search.tsx');
   const srcs = read('app/settings/search-providers.tsx');
-  check('the Cloudflare check hands focus back itself: Fix, then the sources line, in Search; the "?" or the row in Settings', /returnFocusRef=\{fixReturnRef\}/.test(srch) && /return fixBtnRef\.current \?\? noteBtnRef\.current \?\? inputRef\.current;/.test(srch) && !/focusView\(fixBtnRef\.current\)/.test(srch) && /returnFocusRef=\{checkReturnRef\}/.test(srcs) && /return checkBtns\.current\.get\(id\) \?\? onRows\.current\.get\(id\) \?\? null;/.test(srcs));
+  check('the Cloudflare check hands focus back itself: Fix, then the sources line, in Search; the "?", row or On tab in Settings', /returnFocusRef=\{fixReturnRef\}/.test(srch) && /return fixBtnRef\.current \?\? noteBtnRef\.current \?\? inputRef\.current;/.test(srch) && !/focusView\(fixBtnRef\.current\)/.test(srch) && /returnFocusRef=\{checkReturnRef\}/.test(srcs) && /return checkBtns\.current\.get\(id\) \?\? onRows\.current\.get\(id\) \?\? onGroupRef\.current;/.test(srcs) && /value: 'on'[^}]*pressableRef: onGroupRef/.test(srcs));
   const bar = read('components/transfers/MessageBar.tsx');
   check('an open message that a swipe hides also has a Hide button', /\{canHide \? <Button label=\{copy\.hide\} variant="ghost" accessibilityLabel=\{copy\.hideOne\} onPress=\{hideByButton\} \/> : null\}/.test(bar));
 }
 check('progress and count text use tabular-nums', /summary: \{[^}]*tabular-nums/.test(search) && /age: \{[^}]*tabular-nums/.test(row));
 
+const groupStrip = read('components/browser/GroupStrip.tsx');
+for (const name of ['tile', 'chip']) {
+  check(name + ' uses a high-contrast idle edge', new RegExp(name + ': [{][^}]*borderColor: c[.]borderStrong').test(groupStrip));
+}
+check('warning captions announce changes', read('components/settings/SettingsParts.tsx').includes("accessibilityLiveRegion={tone === 'warning' ? 'polite' : 'none'}"));
+const languages = read('components/subtitles/SubtitleSheet.tsx');
+check('subtitle tabs name the list and select languages as tabs', /accessibilityRole="tablist" accessibilityLabel="Subtitle languages"/.test(languages) &&
+  /label=\{languageName\(code\)\} role="tab"/.test(languages) && /label=\{OTHER_LANGUAGE_TAB\} role="tab"/.test(languages));
+const listRow = read('components/ui/ListRow.tsx');
+check('disclosures speak and display their expanded state', /accessibilityState=\{[^\n]*expanded/.test(listRow)
+  && /expanded \? 'chevron-down' : 'chevron-right'/.test(listRow));
+for (const file of ['app/settings/browser-blocklists', 'app/settings/video-sites-sign-in', 'app/settings/search-providers']) {
+  const count = file.endsWith('search-providers') ? 2 : 1;
+  check(file + ' passes disclosure state', (read(file + '.tsx').match(/expanded=\{/g) ?? []).length >= count);
+}
+for (const file of ['app/add-download', 'app/download-options', 'app/settings/browser-general', 'app/settings/browser-blocking',
+  'components/add/SaveToCard', 'components/detail/PrioritySheet', 'components/browser/StreamSheet']) {
+  const groups = read(file + '.tsx').match(/<View[^>]*accessibilityRole="radiogroup"[^>]*>/g) ?? [];
+  check(file + ' labels every radio group', groups.length && groups.every(view => view.includes('accessibilityLabel=')));
+}
+for (const [file, name] of [['search/ResultPreviewSheet', 'Open page'], ['settings/VideoSiteUpdates', 'Update automatically'], ['feeds/RuleEditorSheet', 'Skip titles with']]) {
+  check(file + ' keeps the visible label in the accessible name', read('components/' + file + '.tsx').includes('accessibilityLabel="' + name));
+}
 if (failed) {
   console.error(`\n${failed} failed`);
   process.exit(1);

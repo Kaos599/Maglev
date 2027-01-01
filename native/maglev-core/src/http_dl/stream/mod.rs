@@ -10,6 +10,7 @@
 //!
 //! Nothing here logs a link, and no key ever leaves memory.
 
+pub mod captions;
 pub mod dash;
 pub mod fetch;
 pub mod hls;
@@ -18,13 +19,13 @@ pub mod plan;
 pub use plan::StreamProbe;
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{
-    ErrorCode, STREAM_LIVE_MSG, STREAM_PROTECTED_MSG, STREAM_UNSUPPORTED_MSG,
+    ErrorCode, MediaStage, STREAM_LIVE_MSG, STREAM_PROTECTED_MSG, STREAM_UNSUPPORTED_MSG,
 };
 
 /// A playlist (m3u8 or MPD) larger than this is refused.
@@ -56,6 +57,10 @@ pub fn set_low_memory(low: bool) {
     LOW_MEMORY.store(low, Ordering::Relaxed);
 }
 
+pub(crate) fn low_memory() -> bool {
+    LOW_MEMORY.load(Ordering::Relaxed)
+}
+
 /// The byte budget for `chunks` segments in flight.
 pub fn in_flight_bytes_cap(chunks: u32) -> u64 {
     (u64::from(chunks.clamp(1, MAX_IN_FLIGHT as u32)) * IN_FLIGHT_BYTES_PER_CHUNK).min(MAX_IN_FLIGHT_BYTES)
@@ -75,12 +80,8 @@ pub fn segment_weight(range: Option<(u64, u64)>, biggest_seen: u64) -> u64 {
 
 /// True when another segment of `next` bytes may start beside the ones in flight (`weights`), with `chunks` the
 /// stream's setting (pulled into 1 to 12) and `cap` the bytes it may hold.
-pub fn may_start(weights: &[u64], next: u64, chunks: u32, cap: u64) -> bool {
-    if weights.is_empty() {
-        return true;
-    }
-    let chunks = chunks.clamp(1, MAX_IN_FLIGHT as u32);
-    weights.len() < chunks as usize && weights.iter().sum::<u64>().saturating_add(next) <= cap
+pub fn may_start(weights: impl IntoIterator<Item = u64>, next: u64, chunks: u32, cap: u64) -> bool {
+    may_open_next(weights, [], next, chunks, cap, false)
 }
 
 /// How many segments a track may have asked for and not written yet, per chunk of the setting: the open requests and
@@ -92,16 +93,30 @@ const AHEAD_PER_CHUNK: usize = 4;
 /// weights) while the segments that `arrived` (their sizes) wait to be written. Only an open request takes one of the
 /// `chunks`; the memory of both counts. Without `ahead` an arrived segment keeps its place in the count: under a speed
 /// limit, fetching further ahead would only run past the limit.
-pub fn may_open_next(open: &[u64], arrived: &[u64], next: u64, chunks: u32, cap: u64, ahead: bool) -> bool {
-    if open.is_empty() && arrived.is_empty() {
-        return true;
-    }
+pub fn may_open_next(
+    open: impl IntoIterator<Item = u64>,
+    arrived: impl IntoIterator<Item = u64>,
+    next: u64,
+    chunks: u32,
+    cap: u64,
+    ahead: bool,
+) -> bool {
     let most = chunks.clamp(1, MAX_IN_FLIGHT as u32) as usize;
-    let waiting = open.len() + arrived.len();
-    let held: u64 = open.iter().chain(arrived).sum();
-    open.len() < most
-        && waiting < if ahead { most * AHEAD_PER_CHUNK } else { most }
-        && held.saturating_add(next) <= cap
+    let max_waiting = if ahead { most * AHEAD_PER_CHUNK } else { most };
+    let mut held = next;
+    let mut waiting = 0;
+    for weight in open {
+        waiting += 1;
+        held = held.saturating_add(weight);
+        if waiting >= most || held > cap { return false; }
+    }
+    for size in arrived {
+        waiting += 1;
+        held = held.saturating_add(size);
+        if waiting >= max_waiting || held > cap { return false; }
+    }
+    // An empty window always admits the first segment, even when it exceeds the share.
+    true
 }
 
 /// The bytes the segments of every stream hold in memory, counted from what each body really is, not from estimates.
@@ -140,7 +155,7 @@ impl SegmentMemory {
 
     /// The memory this phone has for it.
     pub fn for_this_phone() -> Arc<SegmentMemory> {
-        let low = LOW_MEMORY.load(Ordering::Relaxed);
+        let low = low_memory();
         SegmentMemory::new(if low { LOW_MEMORY_IN_FLIGHT_BYTES } else { MAX_IN_FLIGHT_BYTES })
     }
 
@@ -175,14 +190,14 @@ pub struct ByteBudget {
     most: u64,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Default)]
 struct BudgetSeg {
     /// Its size as far as it is known (a byte range, the reply's `Content-Length`, or how much of it there was).
     size: Option<u64>,
     /// What it took; 0 until its body may be read.
     held: u64,
     /// The bytes of its body that have come in so far.
-    got: u64,
+    got: Option<Arc<AtomicU64>>,
     /// Its request is open, and there was no room for its body or for more of it.
     waits: bool,
 }
@@ -224,13 +239,19 @@ impl ByteBudget {
         let (cap, share, held) = (all.cap, self.share(&all), all.held());
         let segs = all.streams.entry(self.id).or_default();
         let mine = segs.get(&seq).map_or(0, |s| s.held);
-        let next_to_write = segs.range(..seq).next().is_none();
-        let ok = next_to_write
-            || (held - mine + bytes <= cap
-                && segs.range(..seq).all(|(k, s)| {
-                    let after: u64 = segs.range(k + 1..).filter(|(i, _)| **i != seq).map(|(_, s)| s.held).sum();
-                    s.needs() + after + bytes <= share
-                }));
+        // Scan backwards once. Each earlier segment must fit beside the
+        // proposed reservation and everything already held after it.
+        let mut after = bytes;
+        let ok = segs.first_key_value().is_none_or(|(&first, _)| first >= seq)
+            || (held - mine + bytes <= cap && segs.iter().rev().all(|(&idx, s)| {
+                if idx < seq && s.needs() + after > share {
+                    return false;
+                }
+                if idx != seq {
+                    after += s.held;
+                }
+                true
+            }));
         let seg = segs.entry(seq).or_default();
         seg.waits = !ok;
         if ok {
@@ -255,19 +276,22 @@ impl ByteBudget {
         }
     }
 
-    /// `bytes` more of segment `seq`'s body have come in.
-    pub fn came(&self, seq: usize, bytes: u64) {
-        self.change(seq, |s| s.got += bytes);
+    /// Counts bytes for the current request. A retry opens a fresh counter.
+    pub(super) fn progress(&self, seq: usize) -> Option<Arc<AtomicU64>> {
+        // A retry can reclaim its reserved place before another open. Allocate only when the body starts.
+        let mut all = self.memory.inner.lock();
+        let seg = all.streams.get_mut(&self.id)?.get_mut(&seq)?;
+        Some(seg.got.get_or_insert_with(Default::default).clone())
     }
 
     /// How much of segment `seq`'s body has come in, 0 before its request.
     pub fn got(&self, seq: usize) -> u64 {
-        self.read(seq).map_or(0, |s| s.got)
+        self.read(seq, |s| s.got.as_ref().map_or(0, |got| got.load(Ordering::Relaxed))).unwrap_or(0)
     }
 
     /// Segment `seq` only waits for room: its request is open, and nothing is read before earlier segments are written.
     pub fn waits(&self, seq: usize) -> bool {
-        self.read(seq).is_some_and(|s| s.waits)
+        self.read(seq, |s| s.waits).unwrap_or(false)
     }
 
     /// Segment `seq` was refused, or its request ended without all of it: its bytes are free, and it is asked for again
@@ -291,8 +315,8 @@ impl ByteBudget {
         self.memory.inner.lock().streams.get(&self.id).map_or(0, |segs| segs.values().map(|s| s.held).sum())
     }
 
-    fn read(&self, seq: usize) -> Option<BudgetSeg> {
-        self.memory.inner.lock().streams.get(&self.id)?.get(&seq).copied()
+    fn read<T>(&self, seq: usize, f: impl FnOnce(&BudgetSeg) -> T) -> Option<T> {
+        self.memory.inner.lock().streams.get(&self.id)?.get(&seq).map(f)
     }
 
     fn change(&self, seq: usize, f: impl FnOnce(&mut BudgetSeg)) {
@@ -366,6 +390,11 @@ fn default_chunks() -> u32 {
 }
 
 impl StreamRec {
+    /// Separate site files and standalone HLS media playlists have no manifest rendition to consult.
+    pub fn uses_site_language(&self) -> bool {
+        self.kind == StreamKind::Parts || (self.kind == StreamKind::Hls && self.variant_id.starts_with("hm1"))
+    }
+
     pub fn spec(&self) -> StreamSpec {
         StreamSpec { kind: self.kind, variant_id: self.variant_id.clone(), audio_id: self.audio_id.clone() }
     }
@@ -376,6 +405,9 @@ impl StreamRec {
 pub enum StreamError {
     Protected,
     Live,
+    Empty,
+    Nested,
+    ChangedInit,
     Unsupported,
 }
 
@@ -384,7 +416,7 @@ impl StreamError {
         match self {
             StreamError::Protected => ErrorCode::StreamProtected,
             StreamError::Live => ErrorCode::StreamLive,
-            StreamError::Unsupported => ErrorCode::StreamUnsupported,
+            StreamError::Empty | StreamError::Nested | StreamError::ChangedInit | StreamError::Unsupported => ErrorCode::StreamUnsupported,
         }
     }
 
@@ -392,7 +424,7 @@ impl StreamError {
         match self {
             StreamError::Protected => STREAM_PROTECTED_MSG,
             StreamError::Live => STREAM_LIVE_MSG,
-            StreamError::Unsupported => STREAM_UNSUPPORTED_MSG,
+            StreamError::Empty | StreamError::Nested | StreamError::ChangedInit | StreamError::Unsupported => STREAM_UNSUPPORTED_MSG,
         }
     }
 }
@@ -425,6 +457,8 @@ impl Segment {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaPlan {
     pub init: Option<Segment>,
+    /// Additional HLS initialization sections must describe the same track.
+    pub later_maps: Vec<Segment>,
     pub segments: Vec<Segment>,
     pub duration_sec: f64,
     /// fMP4 / CMAF (has an init segment or `.m4s`-like names). Otherwise MPEG-TS.
@@ -447,6 +481,10 @@ impl MediaPlan {
 pub enum TrackRole {
     /// One track holds everything (muxed audio).
     Main,
+    /// A standalone audio representation has no picture to rewrap.
+    SoundOnly,
+    Vtt,
+    Ttml,
     Video,
     Audio,
 }
@@ -462,13 +500,34 @@ pub struct TrackPlan {
 /// A stream ready to download: what to fetch, in which files.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Resolved {
+    tagged_aac_audio_only: bool,
     pub tracks: Vec<TrackPlan>,
+    /// Only the selected audio rendition can supply this, never a video or a display name.
+    pub audio_language: Option<String>,
     pub duration_sec: f64,
     pub est_bytes: Option<u64>,
     pub height: Option<u32>,
 }
 
+fn tagged_aac(codecs: Option<&str>, language: Option<&str>, audio_only: bool) -> bool {
+    let valid_language = language.is_some_and(|tag| {
+        if tag.len() > 255 { return false; }
+        let mut parts = tag.split(['-', '_']);
+        let primary = parts.next().unwrap_or("");
+        (2..=3).contains(&primary.len())
+            && primary.bytes().all(|b| b.is_ascii_alphabetic())
+            && !["und", "zxx", "mul", "mis"].iter().any(|s| primary.eq_ignore_ascii_case(s))
+            && parts.all(|part| (2..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric()))
+    });
+    audio_only && valid_language && codecs.is_some_and(|c| c.trim().eq_ignore_ascii_case("mp4a.40.2"))
+}
+
 impl Resolved {
+    /// A single track explicitly identified as AAC sound with a language tag.
+    pub fn is_tagged_aac_audio_only(&self) -> bool {
+        self.tagged_aac_audio_only && self.tracks.len() == 1
+    }
+
     /// Separate video and audio parts that Kotlin joins.
     pub fn mux_needed(&self) -> bool {
         self.tracks.len() > 1
@@ -482,6 +541,13 @@ impl Resolved {
 
     /// `ts` only for a single MPEG-TS track; everything else ends up as `mp4`.
     pub fn extension(&self) -> &'static str {
+        if let [track] = &self.tracks[..] {
+            match track.role {
+                TrackRole::Vtt => return "vtt",
+                TrackRole::Ttml => return "ttml",
+                _ => {}
+            }
+        }
         if self.mux_needed() || self.tracks.iter().any(|t| t.fmp4) {
             "mp4"
         } else {
@@ -533,6 +599,8 @@ pub fn parts_resolved(video_url: &str, parts: &PartsSpec) -> Resolved {
         _ => None,
     };
     Resolved {
+        tagged_aac_audio_only: false,
+        audio_language: None,
         tracks: vec![
             TrackPlan { role: TrackRole::Video, items: part_items(video_url, parts.video.size), fmp4: true },
             TrackPlan { role: TrackRole::Audio, items: part_items(&parts.audio.url, parts.audio.size), fmp4: true },
@@ -595,13 +663,31 @@ fn media_of(doc: hls::Doc) -> Result<MediaPlan, StreamError> {
     match doc {
         hls::Doc::Media(m) => Ok(m),
         // Nested playlists go one level deep only.
-        hls::Doc::Master(_) => Err(StreamError::Unsupported),
+        hls::Doc::Master(_) => Err(StreamError::Nested),
     }
+}
+
+// Distinct CDN addresses can serve identical initialization data. Only
+// collapse them after comparing the bytes. A codec change needs a new file.
+async fn verify_maps(ctx: &fetch::ReqCtx, plan: &MediaPlan) -> Result<(), ResolveFail> {
+    if plan.later_maps.is_empty() { return Ok(()); }
+    let first = plan.init.as_ref().ok_or(StreamError::ChangedInit)?;
+    const LIMIT: u64 = 1024 * 1024;
+    let init = fetch::fetch_vec(ctx, &first.url, first.range, LIMIT).await?;
+    if init.is_empty() { return Err(StreamError::ChangedInit.into()); }
+    for map in &plan.later_maps {
+        if fetch::fetch_vec(ctx, &map.url, map.range, LIMIT).await? != init {
+            return Err(StreamError::ChangedInit.into());
+        }
+    }
+    Ok(())
 }
 
 async fn fetch_media(ctx: &fetch::ReqCtx, url: &str) -> Result<MediaPlan, ResolveFail> {
     let (text, final_url) = fetch::fetch_text(ctx, url).await?;
-    Ok(media_of(hls::parse(&text, &final_url)?)?)
+    let plan = media_of(hls::parse(&text, &final_url)?)?;
+    verify_maps(ctx, &plan).await?;
+    Ok(plan)
 }
 
 fn track_of(role: TrackRole, plan: &MediaPlan) -> TrackPlan {
@@ -635,15 +721,19 @@ async fn probe_master(ctx: &fetch::ReqCtx, mut master: hls::Master, interactive:
 }
 
 /// Reads the link the user is about to save: kinds, qualities, audio tracks, estimates.
-pub async fn probe(ctx: &fetch::ReqCtx, url: &str, interactive: bool) -> Result<plan::StreamProbe, ResolveFail> {
-    let (text, final_url) = fetch::fetch_text(ctx, url).await?;
-    match detect(&text)? {
-        Detected::Hls => match hls::parse(&text, &final_url)? {
-            hls::Doc::Master(m) => probe_master(ctx, m, interactive).await,
+pub async fn probe(ctx: &fetch::ReqCtx, url: &str, interactive: bool) -> Result<plan::StreamProbe, (MediaStage, ResolveFail)> {
+    fn root(error: impl Into<ResolveFail>) -> (MediaStage, ResolveFail) {
+        (MediaStage::Root, error.into())
+    }
+
+    let (text, final_url) = fetch::fetch_text(ctx, url).await.map_err(root)?;
+    match detect(&text).map_err(root)? {
+        Detected::Hls => match hls::parse(&text, &final_url).map_err(root)? {
+            hls::Doc::Master(m) => probe_master(ctx, m, interactive).await.map_err(|e| (MediaStage::Quality, e)),
             hls::Doc::Media(p) => Ok(plan::probe_hls_media(&p, &final_url)),
         },
         Detected::Dash => {
-            let d = dash::parse(&text, &final_url)?;
+            let d = dash::parse(&text, &final_url).map_err(root)?;
             Ok(plan::probe_dash(&d))
         }
     }
@@ -651,6 +741,22 @@ pub async fn probe(ctx: &fetch::ReqCtx, url: &str, interactive: bool) -> Result<
 
 /// Reads the playlists again for the variant (and audio track) the download was added with.
 pub async fn resolve(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec) -> Result<Resolved, ResolveFail> {
+    resolve_for_mode(ctx, url, spec, false).await
+}
+
+/// Reject known unsupported sound codecs only when separate tracks would be joined.
+pub(crate) fn incompatible_join_audio(codecs: Option<&str>) -> bool {
+    let Some(codecs) = codecs else { return false };
+    let tokens: Vec<String> = codecs.split(',').map(|c| c.trim().to_ascii_lowercase()).collect();
+    // HLS CODECS can describe several renditions in a group, so an AAC alternative makes the chosen one uncertain.
+    if tokens.iter().any(|c| c == "aac" || c == "mp4a" || c.starts_with("mp4a.40.")) { return false; }
+    tokens.iter().any(|c| {
+        ["opus", "ac-3", "ec-3", "flac", "vorbis", "mp3", "mp4a.69", "mp4a.6b"].iter()
+            .any(|prefix| c == prefix || c.starts_with(&format!("{prefix}.")))
+    })
+}
+
+pub async fn resolve_for_mode(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec, audio_only: bool) -> Result<Resolved, ResolveFail> {
     let (text, final_url) = fetch::fetch_text(ctx, url).await?;
     let found = detect(&text)?;
     let want = match found {
@@ -663,7 +769,16 @@ pub async fn resolve(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec) -> Resul
     match found {
         Detected::Hls => match hls::parse(&text, &final_url)? {
             hls::Doc::Master(m) => {
+                if spec.variant_id.starts_with("sub1") {
+                    let c = captions::select(&m.subtitles, spec, audio_only)?;
+                    let p = fetch_media(ctx, &c.uri).await?;
+                    if p.init.is_some() || p.fmp4 { return Err(StreamError::Unsupported.into()); }
+                    return Ok(captions::resolve(c, p.segments, p.duration_sec));
+                }
                 let sel = plan::select_hls(&m, spec)?;
+                if !audio_only && sel.audio_uri.is_some() && incompatible_join_audio(sel.codecs.as_deref()) {
+                    return Err(StreamError::Unsupported.into());
+                }
                 let video = fetch_media(ctx, &sel.video_uri);
                 let (video, audio) = match &sel.audio_uri {
                     Some(uri) => {
@@ -691,13 +806,25 @@ pub async fn resolve(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec) -> Resul
                     }
                     None => tracks.push(track_of(TrackRole::Main, &video)),
                 }
-                Ok(Resolved { tracks, duration_sec: video.duration_sec, est_bytes: est, height: sel.height })
+                let no_video_dimensions = m.variants.iter().filter(|v| v.uri == sel.video_uri)
+                    .all(|v| v.width.is_none() && v.height.is_none());
+                if no_video_dimensions && sel.audio_uri.is_none()
+                    && sel.codecs.as_deref().is_some_and(|cs| cs.split(',').all(plan::hls_audio_codec))
+                {
+                    tracks[0].role = TrackRole::SoundOnly;
+                }
+                let tagged = tagged_aac(sel.codecs.as_deref(), sel.audio_language.as_deref(),
+                    sel.audio_uri.is_none() && no_video_dimensions);
+                Ok(Resolved { tagged_aac_audio_only: tagged, tracks, audio_language: sel.audio_language, duration_sec: video.duration_sec, est_bytes: est, height: sel.height })
             }
             hls::Doc::Media(p) => {
+                verify_maps(ctx, &p).await?;
                 if !plan::matches_hls_media(&final_url, spec) {
                     return Err(StreamError::Unsupported.into());
                 }
                 Ok(Resolved {
+                    tagged_aac_audio_only: false,
+                    audio_language: None,
                     tracks: vec![track_of(TrackRole::Main, &p)],
                     duration_sec: p.duration_sec,
                     est_bytes: None,
@@ -707,7 +834,14 @@ pub async fn resolve(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec) -> Resul
         },
         Detected::Dash => {
             let d = dash::parse(&text, &final_url)?;
+            if spec.variant_id.starts_with("sub1") {
+                let c = captions::select(&d.subtitles, spec, audio_only)?;
+                return Ok(captions::resolve(c, vec![Segment::plain(c.uri.clone())], d.duration_sec));
+            }
             let (video, audio) = plan::select_dash(&d, spec)?;
+            if !audio_only && audio.is_some_and(|a| incompatible_join_audio(a.codecs.as_deref())) {
+                return Err(StreamError::Unsupported.into());
+            }
             let vp = video.plan()?;
             let mut tracks = Vec::new();
             let mut est = plan::est_bytes(video.bandwidth, d.duration_sec);
@@ -720,9 +854,14 @@ pub async fn resolve(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec) -> Resul
                         est = Some(v + x);
                     }
                 }
+                None if d.video.is_empty() => tracks.push(track_of(TrackRole::SoundOnly, &vp)),
                 None => tracks.push(track_of(TrackRole::Main, &vp)),
             }
-            Ok(Resolved { tracks, duration_sec: d.duration_sec, est_bytes: est, height: video.height })
+            // In an audio-only MPD the first selected representation is itself the sound track.
+            let audio_language = audio.or(d.video.is_empty().then_some(video)).and_then(|a| a.lang.clone());
+            let tagged = tagged_aac(video.codecs.as_deref(), audio_language.as_deref(),
+                d.video.is_empty() && audio.is_none() && video.width.is_none() && video.height.is_none());
+            Ok(Resolved { tagged_aac_audio_only: tagged, tracks, audio_language, duration_sec: d.duration_sec, est_bytes: est, height: video.height })
         }
     }
 }
@@ -730,6 +869,17 @@ pub async fn resolve(ctx: &fetch::ReqCtx, url: &str, spec: &StreamSpec) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsupported_join_audio_is_detected_without_rejecting_unknown_or_aac() {
+        for codec in ["opus", "ac-3", "ec-3", "flac", "vorbis", "mp3", "mp4a.69", "mp4a.6B"] {
+            assert!(incompatible_join_audio(Some(codec)), "{codec}");
+        }
+        assert!(incompatible_join_audio(Some("avc1.640028,opus")));
+        for codec in [None, Some(""), Some("mp4a.40.2"), Some("avc1.640028,mp4a.40.2"), Some("avc1,mp4a.40.2,ec-3")] {
+            assert!(!incompatible_join_audio(codec), "{codec:?}");
+        }
+    }
 
     /// Exercise the same playlist reader the Android quality sheet calls, with no external server.
     async fn probe_ladder(statuses: &[u16], interactive: bool) -> (Result<plan::StreamProbe, ResolveFail>, Vec<String>) {
@@ -769,11 +919,53 @@ mod tests {
             client: crate::http_dl::client::Client::new(), asked_password: Default::default(), origin_host: "127.0.0.1".into(), origin_https: false, origin_port: None,
             user_agent: None, referer: None, origin: None, cookie: None, auth: None, host_cookies: Vec::new(),
         };
-        let result = probe(&ctx, &url, interactive).await;
+        let result = probe(&ctx, &url, interactive).await.map_err(|(_, failure)| failure);
         server.abort();
         let mut requests = Vec::new();
         while let Ok(path) = rx.try_recv() { requests.push(path); }
         (result, requests)
+    }
+
+    #[tokio::test]
+    async fn dash_reordered_manifest_fetches_selected_bytes() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/master.mpd", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut reads = 0;
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut lines = BufReader::new(&mut socket).lines();
+                let request = lines.next_line().await.unwrap().unwrap();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    if line.is_empty() { break; }
+                }
+                let body = match request.split_whitespace().nth(1).unwrap() {
+                    "/master.mpd" => {
+                        reads += 1;
+                        let a = r#"<Representation id="a" height="720" bandwidth="800"><BaseURL>a.mp4</BaseURL></Representation>"#;
+                        let b = r#"<Representation id="b" height="720" bandwidth="800"><BaseURL>b.mp4</BaseURL></Representation>"#;
+                        let rows = if reads == 1 { [a, b] } else { [b, a] };
+                        format!(r#"<MPD mediaPresentationDuration="PT4S"><Period><AdaptationSet mimeType="video/mp4">{}</AdaptationSet></Period></MPD>"#, rows.concat())
+                    }
+                    "/a.mp4" => String::from("selected"),
+                    "/b.mp4" => String::from("other"),
+                    _ => panic!("unexpected request {request}"),
+                };
+                let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let ctx = fetch::ReqCtx {
+            client: crate::http_dl::client::Client::new(), asked_password: Default::default(), origin_host: "127.0.0.1".into(), origin_https: false, origin_port: None,
+            user_agent: None, referer: None, origin: None, cookie: None, auth: None, host_cookies: Vec::new(),
+        };
+        let choices = probe(&ctx, &url, true).await.unwrap();
+        let spec = StreamSpec { kind: StreamKind::Dash, variant_id: choices.variants[0].id.clone(), audio_id: None };
+        let resolved = resolve(&ctx, &url, &spec).await.unwrap();
+        let item = &resolved.tracks[0].items[0];
+        let bytes = fetch::fetch_vec(&ctx, &item.url, item.range, 1024).await.unwrap();
+        server.abort();
+        assert_eq!(bytes, b"selected");
     }
 
     async fn resolve_overlapping_playlists(video_status: u16, audio_status: u16) -> (Result<Resolved, ResolveFail>, bool) {
@@ -905,13 +1097,13 @@ mod tests {
         let small = UNKNOWN_SEGMENT_BYTES;
         for chunks in [1u32, 3, 6, 9, 12] {
             let mut w: Vec<u64> = Vec::new();
-            while may_start(&w, small, chunks, in_flight_bytes_cap(chunks)) {
+            while may_start(w.iter().copied(), small, chunks, in_flight_bytes_cap(chunks)) {
                 w.push(small);
             }
             assert_eq!(w.len(), chunks as usize, "small segments fill the count of {chunks}");
             // Huge segments: the byte cap stops them before the count, but one always runs.
             let mut w: Vec<u64> = Vec::new();
-            while may_start(&w, MAX_SEGMENT_BYTES, chunks, in_flight_bytes_cap(chunks)) {
+            while may_start(w.iter().copied(), MAX_SEGMENT_BYTES, chunks, in_flight_bytes_cap(chunks)) {
                 w.push(MAX_SEGMENT_BYTES);
             }
             assert_eq!(w.len() as u64, (in_flight_bytes_cap(chunks) / MAX_SEGMENT_BYTES).clamp(1, u64::from(chunks)));
@@ -921,20 +1113,47 @@ mod tests {
         assert_eq!(in_flight_bytes_cap(12), MAX_IN_FLIGHT_BYTES);
         assert_eq!(in_flight_bytes_cap(99), MAX_IN_FLIGHT_BYTES, "a count past 12 is pulled to 12");
         assert_eq!(in_flight_bytes_cap(0), IN_FLIGHT_BYTES_PER_CHUNK, "0 is pulled to 1");
-        assert!(may_start(&[], MAX_SEGMENT_BYTES, 1, 0), "the first always may");
+        assert!(may_start([], MAX_SEGMENT_BYTES, 1, 0), "the first always may");
         // Segments that arrived free their requests, up to four per chunk and never past the byte cap.
         let kib = 1024;
         let cap = in_flight_bytes_cap(6);
-        assert!(may_open_next(&[small], &[kib; 22], small, 6, cap, true));
-        assert!(!may_open_next(&[small], &[kib; 23], small, 6, cap, true), "24 asked for and not written");
-        assert!(!may_open_next(&[small; 6], &[], kib, 6, cap, true), "six requests are open");
-        assert!(!may_open_next(&[small], &[cap - small], small, 6, cap, true), "no room left in memory");
-        assert!(!may_open_next(&[small], &[kib; 5], kib, 6, cap, false), "with a speed limit an arrived one still counts");
+        assert!(may_open_next([small], [kib; 22], small, 6, cap, true));
+        assert!(!may_open_next([small], [kib; 23], small, 6, cap, true), "24 asked for and not written");
+        assert!(!may_open_next([small; 6], [], kib, 6, cap, true), "six requests are open");
+        assert!(!may_open_next([small], [cap - small], small, 6, cap, true), "no room left in memory");
+        assert!(!may_open_next([small], [kib; 5], kib, 6, cap, false), "with a speed limit an arrived one still counts");
         // An announced range is the weight; an unannounced one follows the biggest seen.
         assert_eq!(segment_weight(Some((0, 1000)), 0), 1000);
         assert_eq!(segment_weight(None, 0), UNKNOWN_SEGMENT_BYTES);
         assert_eq!(segment_weight(None, 30 * 1024 * 1024), 30 * 1024 * 1024);
         assert_eq!(segment_weight(None, u64::MAX), MAX_SEGMENT_BYTES);
+    }
+
+    #[test]
+    fn budget_matches_the_per_predecessor_rule_with_gaps_and_resized_requests() {
+        for mask in 0u32..32 {
+            for seq in 0..=10 {
+                let b = ByteBudget::new(32);
+                for i in 0..5 {
+                    if mask & (1 << i) != 0 {
+                        b.open(i * 2, Some(4 + i as u64));
+                        assert!(b.try_take(i * 2, 2 + i as u64));
+                    }
+                }
+                for bytes in [1, 10, 17, 31, 33, 3] {
+                    let expected = {
+                        let all = b.memory.inner.lock();
+                        all.streams.get(&b.id).is_none_or(|segs| {
+                            let other = |start| segs.range(start..).filter(|(i, _)| **i != seq)
+                                .map(|(_, s)| s.held).sum::<u64>();
+                            segs.range(..seq).next().is_none() || (other(0) + bytes <= 32 &&
+                                segs.range(..seq).all(|(k, s)| s.needs() + other(k + 1) + bytes <= 32))
+                        })
+                    };
+                    assert_eq!(b.try_take(seq, bytes), expected, "mask={mask}, seq={seq}, bytes={bytes}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -970,10 +1189,34 @@ mod tests {
         b.release(0);
         // A body that broke gives its bytes back, and what is known of its size stays.
         assert!(b.try_take(1, 8 * MIB));
-        b.came(1, 5);
+        b.progress(1).unwrap().store(5, Ordering::Relaxed);
+        assert_eq!(b.got(1), 5);
         b.ask_again(1);
         assert_eq!((b.held(), b.got(1)), (8 * MIB, 0));
         assert!(!b.try_take(3, 8 * MIB));
+    }
+
+    #[test]
+    fn stale_progress_does_not_count_for_a_retry_or_reopened_segment() {
+        let budget = ByteBudget::new(16 * MIB);
+        budget.open(0, None);
+        let first = budget.progress(0).unwrap();
+        first.store(7, Ordering::Relaxed);
+        assert_eq!(budget.got(0), 7);
+
+        budget.ask_again(0);
+        first.store(20, Ordering::Relaxed);
+        assert_eq!(budget.got(0), 0);
+        budget.open(0, None);
+        let retry = budget.progress(0).unwrap();
+        retry.store(3, Ordering::Relaxed);
+        first.store(40, Ordering::Relaxed);
+        assert_eq!(budget.got(0), 3);
+
+        budget.release(0);
+        budget.open(0, None);
+        retry.store(50, Ordering::Relaxed);
+        assert_eq!(budget.got(0), 0);
     }
 
     // Three streams on a phone that is low on memory: with a memory for each they held three times 96 MiB.
@@ -1070,7 +1313,7 @@ mod tests {
         let cap = in_flight_bytes_cap(12);
         assert_eq!(cap, MAX_IN_FLIGHT_BYTES);
         let mut w: Vec<u64> = Vec::new();
-        while may_start(&w, segment_weight(None, 0), 12, cap) {
+        while may_start(w.iter().copied(), segment_weight(None, 0), 12, cap) {
             w.push(segment_weight(None, 0));
         }
         assert_eq!(w.len(), 12, "the estimates alone open all twelve");
@@ -1160,7 +1403,7 @@ mod tests {
     fn extension_follows_the_tracks() {
         let seg = Segment::plain("https://a.test/a".into());
         let t = |role, fmp4| TrackPlan { role, items: vec![seg.clone()], fmp4 };
-        let one_ts = Resolved { tracks: vec![t(TrackRole::Main, false)], duration_sec: 1.0, est_bytes: None, height: None };
+        let one_ts = Resolved { tagged_aac_audio_only: false, audio_language: None, tracks: vec![t(TrackRole::Main, false)], duration_sec: 1.0, est_bytes: None, height: None };
         assert_eq!(one_ts.extension(), "ts");
         assert!(!one_ts.mux_needed());
         let one_mp4 = Resolved { tracks: vec![t(TrackRole::Main, true)], ..one_ts.clone() };
@@ -1172,8 +1415,27 @@ mod tests {
     }
 
     #[test]
+    fn tagged_aac_requires_one_explicit_audio_codec_and_language() {
+        assert!(tagged_aac(Some("mp4a.40.2"), Some("es"), true));
+        assert!(!tagged_aac(None, Some("es"), true));
+        assert!(!tagged_aac(Some("mp4a.40.2"), None, true));
+        assert!(!tagged_aac(Some("mp4a.40.2"), Some(" "), true));
+        for invalid in ["und", "UND-US", "zxx", "mul", "mis", "e", "123", "english", "en-", "en--US", "en__US", "en-a", "en-123456789", " en"] {
+            assert!(!tagged_aac(Some("mp4a.40.2"), Some(invalid), true), "{invalid}");
+        }
+        assert!(!tagged_aac(Some("mp4a.40.2"), Some(&format!("en-{}", "abc-".repeat(64))), true));
+        assert!(tagged_aac(Some("mp4a.40.2"), Some("fr-CA"), true));
+        assert!(tagged_aac(Some("mp4a.40.2"), Some("zh_Hant_TW"), true));
+        assert!(!tagged_aac(Some("mp4a.40.2,avc1.4d401e"), Some("es"), true));
+        assert!(!tagged_aac(Some("opus"), Some("es"), true));
+        assert!(!tagged_aac(Some("mp4a.40.2"), Some("es"), false));
+    }
+
+    #[test]
     fn only_a_single_ts_track_of_an_hls_stream_is_rewrapped() {
         let main = Resolved {
+            tagged_aac_audio_only: false,
+            audio_language: None,
             tracks: vec![TrackPlan { role: TrackRole::Main, items: vec![Segment::plain("https://a.test/a.ts".into())], fmp4: false }],
             duration_sec: 1.0,
             est_bytes: None,
@@ -1199,22 +1461,25 @@ mod tests {
         let seg = Segment::plain("https://a.test/a".into());
         let t = |role, fmp4| TrackPlan { role, items: vec![seg.clone(), seg.clone()], fmp4 };
         let split = Resolved {
+            tagged_aac_audio_only: false,
+            audio_language: Some("fr".into()),
             tracks: vec![t(TrackRole::Video, true), t(TrackRole::Audio, true)],
             duration_sec: 9.0,
             est_bytes: Some(1000),
             height: Some(720),
         };
         let a = split.audio_only();
+        assert_eq!(a.audio_language.as_deref(), Some("fr"));
         assert_eq!(a.tracks.len(), 1);
         assert_eq!(a.tracks[0].role, TrackRole::Main);
         assert!(!a.mux_needed());
         assert_eq!((a.height, a.est_bytes), (None, None));
         // One track stays whole (muxed sound, or an audio-only playlist), minus the picture height.
-        let one = Resolved { tracks: vec![t(TrackRole::Main, false)], duration_sec: 9.0, est_bytes: Some(500), height: Some(480) };
+        let one = Resolved { tagged_aac_audio_only: false, audio_language: None, tracks: vec![t(TrackRole::Main, false)], duration_sec: 9.0, est_bytes: Some(500), height: Some(480) };
         let b = one.audio_only();
         assert_eq!((b.tracks.len(), b.est_bytes, b.height), (1, Some(500), None));
         // Two tracks with no sound track are left alone: Kotlin then reports a video with no sound.
-        let silent = Resolved { tracks: vec![t(TrackRole::Video, true), t(TrackRole::Video, true)], duration_sec: 1.0, est_bytes: None, height: None };
+        let silent = Resolved { tagged_aac_audio_only: false, audio_language: None, tracks: vec![t(TrackRole::Video, true), t(TrackRole::Video, true)], duration_sec: 1.0, est_bytes: None, height: None };
         assert_eq!(silent.audio_only().tracks.len(), 2);
     }
 

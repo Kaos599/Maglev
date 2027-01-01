@@ -115,6 +115,8 @@ async function main() {
   check('storage_full copy and actions', full.title === 'Storage full.' && full.buttons.map((b) => b.label).join('|') === 'Free up space|Move');
   const gone = m.healthBannerFor('storage_unavailable');
   check('storage_unavailable copy and actions', gone.title === "The SD card isn't there." && gone.buttons.map((b) => b.label).join('|') === 'Move');
+  const detail = require('node:fs').readFileSync('app/torrent/[id].tsx', 'utf8');
+  check('no-peers Remove opens the removal confirmation', /case 'remove':\s*askDelete\(\)/.test(detail) && /onDelete=\{\(\) => \{[\s\S]*?askDelete\(\)/.test(detail));
   const np = m.healthBannerFor('no_peers');
   check('no_peers copy and actions', np.title === 'No one is sharing this yet' && np.buttons.map((b) => b.label).join('|') === 'Keep trying|Remove');
   check('no banner for the file tags or null here', m.healthBannerFor('files_missing') === null && m.healthBannerFor(null) === null);

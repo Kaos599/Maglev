@@ -46,12 +46,77 @@ export function capItems(items: readonly ChatItem[]): ChatItem[] {
   return out;
 }
 
-const KINDS: ReadonlySet<string> = new Set(['user', 'assistant', 'progress', 'results', 'card', 'note', 'error', 'question', 'link']);
+type RecordValue = Record<string, unknown>;
 
-function validItem(i: unknown): i is ChatItem {
-  if (typeof i !== 'object' || i === null) return false;
-  const o = i as { kind?: unknown; id?: unknown };
-  return typeof o.kind === 'string' && KINDS.has(o.kind) && typeof o.id === 'string';
+function isRecord(value: unknown): value is RecordValue {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasText(record: RecordValue, ...fields: string[]): boolean {
+  return fields.every((field) => typeof record[field] === 'string');
+}
+
+function optionalText(record: RecordValue, ...fields: string[]): boolean {
+  return fields.every((field) => record[field] === undefined || typeof record[field] === 'string');
+}
+
+function textList(value: unknown): boolean {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+}
+
+function validResult(result: unknown): boolean {
+  if (!isRecord(result) || !hasText(result, 'handle', 'title', 'sizeText', 'sharingText', 'sourcesText', 'fit', 'fitText') ||
+      !optionalText(result, 'label', 'riskyWarning') || !textList(result.reasons) || !Array.isArray(result.chips) ||
+      !result.chips.every((chip) => isRecord(chip) && hasText(chip, 'key', 'label'))) return false;
+  if (result.safety !== undefined && !(isRecord(result.safety) && hasText(result.safety, 'text', 'level'))) return false;
+  const details = result.details;
+  return details === undefined || (isRecord(details) && typeof details.fileCount === 'number' &&
+    hasText(details, 'totalText', 'moreText') && isRecord(details.kinds) && Array.isArray(details.files) &&
+    details.files.every((file) => isRecord(file) && hasText(file, 'name', 'kind', 'sizeText')));
+}
+
+const CARD_STATES = ['proposed', 'confirming', 'executing', 'done', 'failed', 'expired', 'dismissed'];
+
+function validItem(item: unknown): item is ChatItem {
+  if (!isRecord(item) || typeof item.id !== 'string') return false;
+  switch (item.kind) {
+    case 'user':
+    case 'assistant':
+    case 'note':
+      return hasText(item, 'text');
+    case 'error':
+      return hasText(item, 'message') && (item.action === undefined || item.action === 'retry' || item.action === 'settings');
+    case 'progress':
+      return Array.isArray(item.steps) && item.steps.every((step) => isRecord(step) &&
+        hasText(step, 'callId', 'text') && optionalText(step, 'tool', 'detail') &&
+        (step.state === 'running' || step.state === 'done' || step.state === 'failed'));
+    case 'results':
+      return Array.isArray(item.results) && item.results.every(validResult);
+    case 'card': {
+      const { view, state } = item;
+      return isRecord(view) && hasText(view, 'tool', 'title', 'confirmLabel', 'dismissLabel') &&
+        optionalText(view, 'sourceName', 'reason') && textList(view.facts) &&
+        (view.steps === undefined || textList(view.steps)) && view.cardId === item.id &&
+        isRecord(state) && state.cardId === item.id && typeof state.kind === 'string' && CARD_STATES.includes(state.kind) &&
+        optionalText(state, 'reason', 'summary', 'error', 'caption');
+    }
+    case 'question':
+      return hasText(item, 'question') && textList(item.options) && optionalText(item, 'answered');
+    case 'link': {
+      const { target } = item;
+      if (!hasText(item, 'label') || !isRecord(target)) return false;
+      switch (target.screen) {
+        case 'transfer': return hasText(target, 'id');
+        case 'search': return optionalText(target, 'query');
+        case 'transfers': return optionalText(target, 'filter');
+        case 'settings': return optionalText(target, 'section');
+        case 'add_download': return true;
+        default: return false;
+      }
+    }
+    default:
+      return false;
+  }
 }
 
 /**
@@ -63,7 +128,19 @@ function validItem(i: unknown): i is ChatItem {
  *  - streaming text stops streaming.
  */
 export function restoreItems(items: readonly ChatItem[]): ChatItem[] {
+  const savedIds = new Set(items.map((item) => item.id));
+  const seenIds = new Set<string>();
+  let duplicateId = 0;
   return items.map((i): ChatItem => {
+    // Older chats could reuse identifiers after Retry. Every row needs its own list key.
+    if (seenIds.has(i.id)) {
+      let id: string;
+      do {
+        id = `saved-${++duplicateId}`;
+      } while (savedIds.has(id));
+      i = i.kind === 'card' ? { ...i, id, view: { ...i.view, cardId: id }, state: { ...i.state, cardId: id } } : { ...i, id };
+    }
+    seenIds.add(i.id);
     switch (i.kind) {
       case 'card': {
         const k = i.state.kind;
@@ -92,8 +169,17 @@ export function createChatStore(storage: ChatStorage): ChatStore {
         if (!raw) return null;
         const v = JSON.parse(raw) as { v?: unknown; busy?: unknown; items?: unknown };
         if (v?.v !== 1 || !Array.isArray(v.items)) return null;
-        const items = v.items.filter(validItem);
-        return items.length > 0 ? { busy: v.busy === true, items } : null;
+        const items: ChatItem[] = [];
+        let canRetry = false;
+        for (const row of v.items) {
+          const valid = validItem(row);
+          if (isRecord(row) && row.kind === 'user') canRetry = valid;
+          if (!valid) continue;
+          if (row.kind === 'error' && row.action === 'retry' && !canRetry) {
+            items.push({ kind: 'error', id: row.id, message: row.message });
+          } else items.push(row);
+        }
+        return items.length > 0 ? { busy: v.busy === true && canRetry, items } : null;
       } catch {
         return null;
       }

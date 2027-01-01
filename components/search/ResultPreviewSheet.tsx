@@ -13,6 +13,7 @@ import { sharingHint, sharingWords } from './sharing';
 
 export interface ResultPreview {
   name: string;
+  fileType: string | null;
   sizeBytes?: number;
   seeders?: number;
   leechers?: number;
@@ -121,11 +122,12 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
   if (result) kept.current = { result, linkKind };
   const { result: shown, linkKind: shownKind } = kept.current;
   const noun = shownKind === 'file' ? 'link' : 'magnet link';
-  const hint = shown ? sharingHint(shown.seeders) : null;
+  const hint = shown && !shown.fileType ? sharingHint(shown.seeders) : null;
   const lines: [string, string][] = shown
     ? [
+        ['Type', shown.fileType ?? 'Torrent'],
         ['Size', shown.sizeBytes ? formatBytes(shown.sizeBytes) : 'Unknown'],
-        ['People', sharingWords(shown.seeders, shown.leechers)],
+        ...(!shown.fileType ? [['People', sharingWords(shown.seeders, shown.leechers)] as [string, string]] : []),
         ['Source', shown.via],
         ['Added', shown.age ? `${shown.age} ago` : 'Unknown'],
       ]
@@ -154,13 +156,13 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
             ) : null}
             {shown?.detailUrl ? (
               <View style={styles.cell}>
-                <Button label="Open page" icon="network" variant="secondary" fullWidth stacked accessibilityLabel="Open source page in browser" onPress={onOpenInBrowser} />
+                <Button label="Open page" icon="network" variant="secondary" fullWidth stacked accessibilityLabel="Open page in browser" onPress={onOpenInBrowser} />
               </View>
             ) : null}
           </View>
         ) : null}
-        {busy && slow ? <Text style={styles.note}>Getting the {noun}…</Text> : failure && (!shownKind || failure === 'unavailable') ? <Text style={styles.fail}>This result has no public link to share.</Text>
-          : failure === 'retry' ? <Text style={styles.fail}>Couldn't get the {noun}. Try again.</Text> : null}
+        {busy && slow ? <Text style={styles.note}>Getting the {noun}…</Text> : failure && (!shownKind || failure === 'unavailable') ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.fail}>This result has no public link to share.</Text>
+          : failure === 'retry' ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.fail}>Couldn't get the {noun}. Try again.</Text> : null}
         <ButtonPair>
           <Button label={shown?.added ? 'Already added' : 'Add'} icon="download" fullWidth disabled={shown?.added} onPress={onAdd} />
           <Button label="Close" variant="secondary" fullWidth onPress={onClose} />

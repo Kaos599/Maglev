@@ -2,6 +2,7 @@ package com.maglev.engine.util
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 /** JSON helpers. The single snake_case <-> camelCase converter lives here. */
 object Json {
@@ -38,26 +39,32 @@ object Json {
         }
     }
 
-    /** Keys repeat every poll, so each distinct key goes through the regex once. Guarded because several threads camelize. */
-    private val camelCache = HashMap<String, String>()
+    // Polls repeat the same fields across rows. Only admissions need a lock to enforce the bound.
+    private val camelCache = ConcurrentHashMap<String, String>()
 
     private fun camelKey(k: String): String {
-        synchronized(camelCache) { camelCache[k]?.let { return it } }
+        if ('_' !in k) return k
+        camelCache[k]?.let { return it }
         val c = snakeToCamel(k)
-        synchronized(camelCache) {
-            // Torrent ids or names as map keys would grow this without bound: cache only short, id-free keys.
-            if (camelCache.size < 2048 && k.length <= 48) camelCache[k] = c
+        if (k.length <= 48 && camelCache.size < 2048) {
+            synchronized(camelCache) {
+                if (camelCache.size < 2048) camelCache[k] = c
+            }
         }
         return c
     }
 
+    /** A fresh map so telemetry can add its envelope fields without copying the converted map. */
+    internal fun camelMap(value: Map<*, *>): LinkedHashMap<String, Any?> {
+        // Allow for the default 0.75 load factor so a transfer row needs no mid-copy resize.
+        val out = LinkedHashMap<String, Any?>(value.size + value.size / 3 + 1)
+        for ((k, v) in value) out[camelKey(k.toString())] = camelize(v)
+        return out
+    }
+
     /** Recursively renames snake_case keys to camelCase. Values are never touched. */
     fun camelize(value: Any?): Any? = when (value) {
-        is Map<*, *> -> {
-            val out = LinkedHashMap<String, Any?>(value.size)
-            for ((k, v) in value) out[camelKey(k.toString())] = camelize(v)
-            out
-        }
+        is Map<*, *> -> camelMap(value)
         is List<*> -> value.map { camelize(it) }
         else -> value
     }

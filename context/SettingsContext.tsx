@@ -1,25 +1,19 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  DEFAULT_SETTINGS,
   MaglevSettings,
   SpeedPreset,
-  ThemeMode,
   maglevEngine,
   setOpenLinks,
   settingsStore,
 } from 'maglev-engine';
 import { setHapticsEnabled } from '../constants/haptics';
 import { getBrowserPrefs, subscribeBrowserPrefs } from '../utils/prefs/browser';
-import { getLinkDownloadPrefs, subscribeLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
+import { getLinkDownloadPrefs, segmentCount, subscribeLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
 
 interface SettingsContextType {
   settings: MaglevSettings;
-  theme: ThemeMode;
-  isOledBlack: boolean;
   updateSettings: (updater: Partial<MaglevSettings> | ((prev: MaglevSettings) => Partial<MaglevSettings>)) => void;
-  resetSettings: () => void;
   setSpeedPreset: (type: 'download' | 'upload', preset: SpeedPreset, customBps?: number) => void;
-  loadIpFilter: (content: string) => Promise<number>;
 }
 
 const SettingsContext = createContext<SettingsContextType | null>(null);
@@ -31,6 +25,17 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setHapticsEnabled(initial.appearance.vibration);
     return initial;
   });
+
+  // Rescue picker copies saved by older versions while they are still available.
+  useEffect(() => {
+    const old = settingsStore.getSettings().network.ipFilterPath;
+    if (!old?.includes('/cache/DocumentPicker/')) return;
+    void Promise.all([import('../utils/ipBlocklist'), import('expo-file-system/legacy')]).then(([{ migrateBlocklist }, fs]) =>
+      migrateBlocklist(fs, old, (path) => settingsStore.installBlocklist(path, old))
+    ).catch(() => {
+      // Leave the old setting intact. The Network screen reports unreadable files.
+    });
+  }, []);
 
   // Haptics fire from handlers outside React, so they read a plain flag that follows the Vibration setting.
   const vibration = settings.appearance.vibration;
@@ -85,7 +90,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // feeds), and Kotlin adds those with no JS running: send it now and on every change.
     const push = () => {
       const p = getLinkDownloadPrefs();
-      void maglevEngine.setDownloadParts(p.downloadParts);
+      void maglevEngine.setDownloadParts(segmentCount(p.downloadParts));
       void maglevEngine.setStreamChunks(p.streamChunks);
     };
     push();
@@ -116,11 +121,6 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
-  const resetSettings = useCallback(() => {
-    const reset = settingsStore.resetToDefaults();
-    setSettings(reset);
-  }, []);
-
   const setSpeedPreset = useCallback(
     (type: 'download' | 'upload', preset: SpeedPreset, customBps?: number) => {
       settingsStore.updateSettings((prev) => {
@@ -146,24 +146,13 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
-  const loadIpFilter = useCallback(async (content: string) => {
-    return await maglevEngine.loadIpFilterDat(content);
-  }, []);
-
-  const theme = settings.appearance.theme;
-  const isOledBlack = theme === 'PURE_OLED';
-
   const contextValue = useMemo(
     () => ({
       settings,
-      theme,
-      isOledBlack,
       updateSettings,
-      resetSettings,
       setSpeedPreset,
-      loadIpFilter,
     }),
-    [settings, theme, isOledBlack, updateSettings, resetSettings, setSpeedPreset, loadIpFilter]
+    [settings, updateSettings, setSpeedPreset]
   );
 
   return <SettingsContext.Provider value={contextValue}>{children}</SettingsContext.Provider>;

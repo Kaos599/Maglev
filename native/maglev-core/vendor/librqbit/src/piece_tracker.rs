@@ -144,15 +144,12 @@ impl PieceTracker {
 
         // Then check naturally ordered queued pieces
         // Note: iter_queued_pieces only returns pieces in queue_pieces (not in-flight)
-        let queued: Vec<_> = self
+        let queued = self
             .chunks
             .iter_queued_pieces(req.file_priorities, req.file_infos)
-            .collect();
-
-        for piece in queued {
-            if (req.peer_has_piece)(piece) {
-                return self.reserve_piece(piece, req.peer);
-            }
+            .find(|&piece| (req.peer_has_piece)(piece));
+        if let Some(piece) = queued {
+            return self.reserve_piece(piece, req.peer);
         }
 
         // 3. Try steal with 3x threshold (moderately slow peer)
@@ -456,7 +453,7 @@ mod tests {
         match result {
             AcquireResult::Reserved(piece) => {
                 // Got piece 4 (first one peer has in iteration order)
-                assert!(piece.get() >= 2, "Should have gotten a piece >= 2");
+                assert_eq!(piece.get(), 4);
             }
             _ => panic!("Expected Reserved, got {:?}", result),
         }

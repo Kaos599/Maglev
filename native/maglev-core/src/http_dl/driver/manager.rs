@@ -140,20 +140,16 @@ impl Downloads {
     /// left temp files next to the user's downloads, in the default folder or in a download's own one. Only ones older
     /// than `SIDECAR_TMP_MIN_AGE` go; that is long past any write, and nothing of this process has written yet.
     fn sweep_sidecar_temps(&self) {
-        let mut folders: std::collections::BTreeSet<PathBuf> = self
-            .inner
-            .lock()
-            .records
-            .values()
-            .filter(|r| !r.folder.is_empty())
-            .map(|r| PathBuf::from(&r.folder))
-            .collect();
-        folders.insert(self.default_dir.clone());
-        for f in folders {
+        let mut folders = BTreeMap::from([(self.default_dir.clone(), false)]);
+        for rec in self.inner.lock().records.values().filter(|r| !r.folder.is_empty()) {
+            let finished = folders.entry(PathBuf::from(&rec.folder)).or_default();
+            *finished |= rec.state == State::Finished;
+        }
+        for (f, has_finished) in folders {
             super::super::sidecar::sweep_stale_sidecar_tmp(&f, SIDECAR_TMP_MIN_AGE);
             // An unfinished download settles its names when it is restored. A finished one can still have a note of a name
             // that could not be settled then. A look at the folder first: few have a note, and a list can be long.
-            if files::has_name_note(&f) {
+            if has_finished && files::has_name_note(&f) {
                 for rec in self.inner.lock().records.values().filter(|r| r.state == State::Finished && Path::new(&r.folder) == f) {
                     files::settle_name(rec);
                 }
@@ -314,7 +310,9 @@ impl Downloads {
             }
             // What is on disk is the truth for how much we hold.
             if !rec.keep_pending && rec.state != State::Finished {
-                let checkpoint = if rec.keep_started {
+                let checkpoint = if rec.stream.is_some() {
+                    files::stream_checkpoint(&rec)
+                } else if rec.keep_started {
                     Self::restore_keep_checkpoint(&mut rec)
                 } else {
                     Sidecar::load(&sidecar_path(Path::new(&rec.folder), &rec.name))
@@ -484,6 +482,10 @@ impl Downloads {
 
     /// When acknowledging an add, the receipt is captured from the exact record written by this save.
     pub(super) fn save_record(&self, added: Option<(&str, &str)>) -> (bool, Option<String>) {
+        crate::persistence::on_disk(|| self.save_record_ordered(added))
+    }
+
+    fn save_record_ordered(&self, added: Option<(&str, &str)>) -> (bool, Option<String>) {
         // One save at a time, snapshot and write together: two saves racing would let an older list land after a newer
         // one, and a removed download would come back after a restart.
         let _one_at_a_time = SAVE_LOCK.lock();
@@ -745,12 +747,10 @@ impl Downloads {
     /// Resolves the typed host once and keeps its addresses with the download. Later lookups of that
     /// host may only return these. Nothing to do when it is already pinned.
     pub(super) async fn pin_lan_host(&self, id: &str) -> Result<(), EngineError> {
-        let (url, allow, pinned) = self
-            .update(id, |r, _| (r.url.clone(), r.allow_lan, r.lan_pinned.clone()))
+        let url = self
+            .update(id, |r, _| (r.allow_lan && r.lan_pinned.is_empty()).then(|| r.url.clone()))
             .ok_or_else(EngineError::not_found)?;
-        if !allow || !pinned.is_empty() {
-            return Ok(());
-        }
+        let Some(url) = url else { return Ok(()) };
         let ips = resolve_ips(&host_of(&url)).await?;
         self.update(id, |r, _| r.lan_pinned = ips);
         self.save();

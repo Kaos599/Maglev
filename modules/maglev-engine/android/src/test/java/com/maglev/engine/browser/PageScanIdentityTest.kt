@@ -43,6 +43,91 @@ class PageScanIdentityTest {
         assertEquals(setOf(a, b), StreamSniff.parse(report, "doc")!!.playing!!.streams)
     }
 
+    @Test fun anchorScansClassifyDecodedPathAndExplicitFilenameHints() {
+        fun scan(url: String, download: String? = null): FoundItem? {
+            val entry = JSONObject().put("u", url).put("t", "link").put("d", download)
+            val report = JSONObject().put("n", "doc").put("documentUrl", page).put("items", JSONArray().put(entry))
+            return PageScan.toItem(PageScan.parse(report.toString(), "doc", page)!!.entries.single(), page, "")
+        }
+        val encoded = "https://media.invalid/archive%2eZ%49P?range=full&sig=a%2Fb&&"
+        assertEquals(encoded, scan(encoded)?.url)
+        assertEquals("zip", scan(encoded)?.ext)
+        assertNull(scan("https://media.invalid/export?name=report%2epdf"))
+        for (path in listOf("folder%2fbook.pdf", "folder%5cbook.pdf", "file%252epdf", "%zz.pdf", "%ff.pdf")) {
+            assertNull(scan("https://media.invalid/$path"))
+        }
+        val opaque = "https://media.invalid/export?range=full&sig=a%2Fb"
+        val named = scan(opaque, "directory\\Manual.pdf")!!
+        assertEquals(opaque, named.url)
+        assertEquals("document", named.kind)
+        assertEquals("pdf", named.ext)
+        assertEquals("Manual.pdf", named.name)
+        assertEquals(true, named.toMap()["declaredName"])
+        assertEquals("other", scan(opaque, "")?.kind)
+        assertEquals("apk", scan("https://media.invalid/setup.apk", "Manual.pdf")?.ext)
+        assertTrue(scan("https://media.invalid/setup.apk", "Manual.pdf")!!.installer)
+        assertEquals("pdf", scan("https://media.invalid/manual.pdf", "setup.apks")?.ext)
+        assertTrue(scan("https://media.invalid/manual.pdf", "setup.apks")!!.installer)
+
+        val playlist = scan("https://media.invalid/master.m3u8", "setup.apk")!!
+        assertEquals("master.m3u8", playlist.name)
+        assertEquals(true, playlist.toMap()["installer"])
+        val tracker = FoundTracker()
+        assertTrue(tracker.add(scan(opaque, "")!!))
+        tracker.drain()
+        assertTrue(tracker.add(named))
+        val updated = tracker.drain().single()
+        assertEquals(named.id, updated.id)
+        assertEquals("Manual.pdf", updated.name)
+        assertEquals("document", updated.kind)
+    }
+
+    @Test fun typedPdfEnrichesAnEmptyDownloadAndDashKeepsItsQuery() {
+        val url = "https://media.invalid/export?range=full&sig=a&&"
+        val tracker = FoundTracker()
+        val empty = PageScan.toItem(ScanEntry(url, "link", 0, 0, download = ""), page, "")!!
+        assertTrue(tracker.add(empty))
+        tracker.drain()
+        assertTrue(tracker.add(PageScan.toItem(ScanEntry(url, "pdf", 0, 0), page, "")!!))
+        val pdf = tracker.drain().single()
+        assertEquals("document", pdf.kind)
+        assertEquals("pdf", pdf.ext)
+        assertEquals("application/pdf", pdf.mime)
+        assertTrue(pdf.explicitDownload)
+        assertEquals(url, pdf.url)
+        val dash = PageScan.toItem(ScanEntry(url, "video", 0, 0, mime = "application/dash+xml"), page, "")!!
+        assertEquals(url, dash.url)
+        assertTrue(tracker.add(dash))
+        assertEquals(url, tracker.drain().single().url)
+    }
+
+    @Test fun promotingTextToDashClearsResponseLength() {
+        val url = "https://media.invalid/manifest.txt"
+        val tracker = FoundTracker()
+        val text = PageScan.classifyDownload(url, "text/plain")!!
+        assertTrue(tracker.add(FoundClassifier.item(url, text, "download", page, "", size = 512L)!!))
+        assertEquals(512L, tracker.drain().single().size)
+        val dash = PageScan.classifyDownload(url, "application/dash+xml")!!
+        assertTrue(tracker.add(FoundClassifier.item(url, dash, "download", page, "")!!))
+        val promoted = tracker.drain().single()
+        assertEquals("dash", promoted.stream)
+        assertNull(promoted.size)
+    }
+
+    @Test fun playlistResponseLengthIsNotMediaSize() {
+        val mime = "application/dash+xml"
+        for (path in listOf("playlist", "playlist.txt", "playlist.mpd")) {
+            val url = "https://media.invalid/$path?quality=hd"
+            val type = PageScan.classifyDownload(url, mime)!!
+            assertEquals("dash", type.stream)
+            assertNull(FoundClassifier.item(url, type, "download", page, "", size = 512L)!!.size)
+        }
+        val file = "https://media.invalid/movie.mp4"
+        val type = PageScan.classifyDownload(file, mime)!!
+        assertNull(type.stream)
+        assertEquals(512L, FoundClassifier.item(file, type, "download", page, "", size = 512L)!!.size)
+    }
+
     @Test fun downloadTypeFindsDisguisedHlsWithoutChangingKnownFiles() {
         val mime = "application/vnd.apple.mpegurl"
         for (url in listOf(main, "https://media.invalid/playlist.txt?sig=a%2Fb&range=0-9", "https://media.invalid/playlist?sig=a%2Fb&range=0-9")) {

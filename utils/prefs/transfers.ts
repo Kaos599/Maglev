@@ -18,39 +18,11 @@ export const SORT_KEYS: readonly SortKey[] = ['name', 'progress', 'downSpeed', '
 
 const STORAGE_KEY = 'maglev.transfers.sort';
 
-interface SyncKv {
-  getItemSync(key: string): string | null;
-  setItemSync(key: string, value: string): void;
-}
+let savedSort: TransferSort | undefined;
+const sortListeners = new Set<() => void>();
 
-let memory: string | null = null;
-let kv: SyncKv | null | undefined;
-
-function getKv(): SyncKv | null {
-  if (kv !== undefined) return kv;
-  try {
-    const mod = require('expo-sqlite/kv-store');
-    const candidate = mod?.default ?? mod?.Storage ?? mod;
-    if (candidate && typeof candidate.getItemSync === 'function' && typeof candidate.setItemSync === 'function') {
-      candidate.getItemSync('__probe__');
-      kv = candidate as SyncKv;
-      return kv;
-    }
-  } catch {
-    // fall through to memory
-  }
-  kv = null;
-  return kv;
-}
-
-export function loadTransferSort(): TransferSort {
-  let raw: string | null = memory;
-  try {
-    const store = getKv();
-    if (store) raw = store.getItemSync(STORAGE_KEY);
-  } catch {
-    raw = memory;
-  }
+function readTransferSort(): TransferSort {
+  const raw = kvGet(STORAGE_KEY);
   if (!raw) return DEFAULT_SORT;
   try {
     const parsed = JSON.parse(raw) as Partial<TransferSort>;
@@ -62,14 +34,25 @@ export function loadTransferSort(): TransferSort {
   }
 }
 
+export function loadTransferSort(): TransferSort {
+  return savedSort ??= readTransferSort();
+}
+
 export function saveTransferSort(sort: TransferSort): void {
-  const raw = JSON.stringify(sort);
-  memory = raw;
-  try {
-    getKv()?.setItemSync(STORAGE_KEY, raw);
-  } catch {
-    // memory copy already holds it
-  }
+  const previous = loadTransferSort();
+  kvSet(STORAGE_KEY, JSON.stringify(sort));
+  if (sort.key === previous.key && sort.dir === previous.dir) return;
+  savedSort = { key: sort.key, dir: sort.dir };
+  sortListeners.forEach((listener) => listener());
+}
+
+function subscribeTransferSort(listener: () => void): () => void {
+  sortListeners.add(listener);
+  return () => { sortListeners.delete(listener); };
+}
+
+export function useTransferSort(): TransferSort {
+  return useSyncExternalStore(subscribeTransferSort, loadTransferSort, loadTransferSort);
 }
 
 // ---- Name lines on the Transfers cards ----

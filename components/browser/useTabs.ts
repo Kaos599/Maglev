@@ -19,6 +19,12 @@ tabStore.bind({
   wipeCount: getHistoryWipeCount,
 });
 
+/** Settings can be opened before the first browser screen has loaded the regular session. */
+export async function prepareTabSwitch() {
+  await tabStore.ensureRestored();
+  await tabStore.checkWipe();
+}
+
 /** Always the latest state, for callbacks that must not close over a render. */
 const ref = {
   get current(): TabsState | null {

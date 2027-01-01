@@ -71,6 +71,9 @@ pub(crate) fn pick_cookie(
     link_https: bool,
     url: &str,
 ) -> Option<String> {
+    if entries.is_empty() && link_cookie.is_none() {
+        return None;
+    }
     let url = Url::parse(url).ok()?;
     let host = url.host_str()?.to_ascii_lowercase();
     let https = url.scheme() == "https";

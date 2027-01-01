@@ -16,7 +16,7 @@ Node 22, no dependencies. `--shots` finds `playwright-core` the way `store/rende
 |---|---|
 | Words: FAQ, feature text and specs, How it works | `content.json` (links as `[text](url)`) |
 | Phone screens beside each feature | `store/images/canon/screens/*.png` (1080x2400), encoded once to `assets/screens/<id>-540` and `-1080` as `.webp` and `.avif` (Pillow). Re-encode them if the canon screens change. |
-| Comparison teaser on the home page, and `compare/index.html` | `compare.json` (apps, rows, sources, page prose and FAQ). A missing value, or "Not listed", shows as No, except in the `min-android` row. |
+| Comparison teaser on the home page, and `compare/index.html` | `compare.json` (apps, rows, sources, page prose and FAQ). Missing and undocumented values display as “Not listed” using the local translation in `i18n/more/`. |
 | Support page `sponsor/index.html` | Words in `content.json` (`sponsor`). The three links and the ID are read from `constants/aboutCopy.ts` by the build. `verify.mjs` checks the links, the QR codes and that the page names no country. |
 | Version, "updated" date | `app.json` `expo.version`; the build date, or `SITE_DATE=YYYY-MM-DD` |
 | Brand page `brand/index.html` and `brand.json` (logo files, sizes, alt text, colours) | `BRAND_FILES` and `BRAND_COLOURS` in `build-site.mjs`. The files are the ones in `assets/`. |
@@ -68,13 +68,15 @@ node site/build/check-lang-menu.mjs        # opens the language menu in a real b
 
 Rules for translators are in `i18n/TRANSLATING.md`. `_template.json` (all English strings, generated from the two sources) and `_previous.json` (the earlier compact-page translations) are not committed.
 
-The four intent guide pages (`youtube-downloader-android`, `instagram-reels-downloader`, `twitter-video-downloader`, `torrent-downloader-android`) have their own per-language files in `i18n/pages/<code>.json`, checked with `node site/build/check-i18n-pages.mjs [code...]`. A language without one keeps the English guide pages; `verify.mjs` requires all of them.
+The four translated intent guide pages (`youtube-downloader-android`, `instagram-reels-downloader`, `twitter-video-downloader`, `torrent-downloader-android`) have their own per-language files in `i18n/pages/<code>.json`, checked with `node site/build/check-i18n-pages.mjs [code...]`. A language without one keeps the English guide pages; `verify.mjs` requires all of them.
+
+The English-only guides in `discovery.json`, `social*.json` and `speed.json` share `guidePage`. The English homepage links to them, and their language menu leads to translated homepages until equivalent guides exist. Add translated guides to `guides.json` only when every locale has the matching copy. Keep new answers, HowTo steps, limitations and FAQs grounded in the shipped app. Use `extra.table` for a decision table or measurements with a visible jump link. The Linux benchmark table links to a fixed report revision. The checker compares the numbers with the committed report in `experiments/engines/results/v7-independent/`. Keep future Android measurements separate and record failed transfers.
 
 The six app pages (`*-alternative`), `privacy`, `sponsor`, `brand` and the download pop-up are translated in `i18n/more/<code>.json`. The English words stay in `compare.json`, `content.json`, `i18n-lib.mjs` (`moreTemplate`) and `assets/download.js`; after changing one, run `node site/build/check-i18n-pages.mjs more --write-template` and update each language. A translated page's links go to the translated page or docs page when there is one.
 
 ## Rules
 
 - Change words in `content.json`, then rebuild. Don't edit `index.html`, `compare/index.html`, `404.html`, `llms.txt`, `sitemap.xml`, `brand.json` or `brand/index.html` by hand.
-- Every claim must be backed by the README or `docs/NATIVE_CONTRACT.md`. Cells about other apps come only from their own pages (`compare.json` lists the sources). Anything a page doesn't list counts as No.
+- Every claim must be backed by the README or `docs/NATIVE_CONTRACT.md`. Cells about other apps come only from their own pages (`compare.json` lists the sources). Use “Not listed” for an undocumented capability. Reserve “No” for a supported negative finding.
 - `index.html` and `compare/index.html` use root-absolute paths under `/maglev`, so the same files work under any host that serves the site at that path. `404.html` is served at any depth, so it uses absolute `SITE_URL` paths.
 - Run `verify.mjs` before committing. CI runs its static checks on every deploy.

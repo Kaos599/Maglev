@@ -14,6 +14,12 @@ function check(name, cond) {
 
 const module_ = read(kt + 'MaglevEngineModule.kt');
 const host = read(kt + 'EngineHost.kt');
+check("Close when done checks raw link rows, video, debrid and pending delivery",
+  host.includes("autoExit.observe(torrents, downloads") && host.includes("debridState.needed") &&
+  /fun checkAutoExit[\s\S]{0,900}videoBusy\(c\)[\s\S]{0,100}deliveryWork/.test(host));
+check('Close when done waits for migration to the saved torrent folder',
+  /moveOnStaged\(torrents, copyPoll\)[\s\S]{0,320}checkAutoExit\(torrents, downloads,/.test(host) &&
+  /fun checkAutoExit[^{}]*\{\s*val pending = [^\n]*movingOn\.get\(\)/.test(host));
 const owners = read(kt + 'service/NewsCompletions.kt').split('internal class CopyOwners')[1];
 const removalQueue = read(kt + 'service/RemovalQueue.kt');
 const files = read(kt + 'storage/FileActions.kt');
@@ -87,9 +93,23 @@ check('a cut-off copy over 4 GB waits for a new pick unless freeing space can fi
   && /val waitForPick = error == SafStorageManager\.UNPROVEN_TORRENT_COPY \|\|\s+cutOffBig && error != SafCopyTemp\.NO_SPACE/.test(host)
   && host.includes('key, SystemClock.elapsedRealtime() + COPY_RETRY_MS, if (waitForPick) tree.toString() else null,')
   && host.includes('id, SystemClock.elapsedRealtime() + COPY_RETRY_MS, if (waitForPick) treeStr else null,')
-  && host.split('oneOff = StorageManager.pickedKey(c, folder) != null').length === 3
+  && host.split('oneOff = StorageManager.pickedKey(c, folder) != null').length === 4
   && /short = after == Landed\.SHORT/.test(saf)
   && (read(kt + 'MaglevEngineModule.kt').match(/EngineHost\.forgetCopyNoAutoRetry\(\)/g) || []).length === 2);
+
+check('a copy ended by a failed file call is noted by both workers, so it waits, is said, and is not started again at once',
+  /admitting \{ copyOne\([^\n]*\n\s+\} catch \(e: Throwable\) \{\n\s+copyThrew\(c, id,/.test(host)
+  && /copyOneDownload\(\n[\s\S]{0,260}\n\s+\} catch \(e: Throwable\) \{\n\s+copyThrew\(c, key,/.test(host)
+  && /fun copyThrew\([\s\S]*?isFileFailure\(e\)\) throw e[\s\S]*?copyFailures\.note\([\s\S]*?announceCopyFailed\(/.test(host));
+
+check('removing a download with its files asks about a moved file while the row is still there, and says when the file stays',
+  /AllFilesAccess\.closed\(moved\)[\s\S]*?ALL_FILES_ACCESS_OFF[\s\S]*?nativeRemoveDownloadInstance\(id, deleteFiles, transferInstance, onlyUnfinished, deleteCurrentFile, savedElsewhere\(id\)\)[\s\S]*?cleanupConfirmed = cleanupConfirmed && auxiliaryConfirmed[\s\S]*?removalCleanupUnconfirmed\(requestedDelete\)/.test(host));
+
+check('a file kept for another transfer does not report a confirmed deletion',
+  /val shared = filesInUse\(id, saved, savedElsewhere\(id\)\)\s*\?: return@changeRows Json\.failure\("STORAGE_UNAVAILABLE", [^\n]+\s*deleteFiles = shared\.isEmpty\(\)[\s\S]*?cleanupConfirmed = deleteFiles == requestedDelete && result\["files_unconfirmed"\] != true/.test(host));
+
+check('the engine hears about the access to all files before it starts',
+  /allFilesOff\(\)[\s\S]{0,900}NativeCore\.nativeInit\(configJson/.test(host));
 
 check('both copy workers reject a lost grant before opening the picked tree',
   host.includes('!StorageManager.pickedWritable(c, folder)') &&
@@ -129,12 +149,17 @@ check('Settings reset leaves unpublished staged links and torrents in recoverabl
   publication.includes('StorageManager.destinationLost(id,') &&
   publication.includes('val copyFailed = failedBefore || stuck || lostDestination') &&
   publication.includes('val copyFailed = lostDestination ||'));
+check('a staged link fails for a missing name, never for time waiting on another copy',
+  publication.includes('val stuck = awaitingCopy && ((d["name"] as? String).isNullOrBlank()') &&
+  (publication.match(/copying\.historyUnavailable\(/g) || []).length === 2 &&
+  (host.match(/if \(generations\?\.known\(id\) != true\) \{\s*copying\.missingHistory\(/g) || []).length === 2 &&
+  !host.includes('copyPendingSince') && !host.includes('COPY_START_GRACE_MS'));
 check('a lost destination cannot trigger a Saved notice for a link or torrent',
   /val lost = c != null && reportLostDestination[\s\S]*?if \(!lost && c != null && CompletionPolicy/.test(host) &&
   /val lost = reportLostDestination\(c, DL_PREFIX \+ id, folder, key, id, name\) \{\s+stagedDownloadTree\(c, d, id, it, downloads\)\s+\}\s+if \(lost\) continue\s+batchDoneLock.register\(key\) \{\s+noticeBatch.recordSaved/.test(host));
-const poll = host.slice(host.indexOf('private fun pollLocked'), host.indexOf('private fun copyCannotStart'));
+const poll = host.slice(host.indexOf('private fun pollLocked'), host.indexOf('private fun withFileMissing'));
 check('claim both copy kinds before service reconciliation and start only afterward',
-  /val copyPoll = copying\.snapshot\(\)[\s\S]*copyStagedTorrents\(torrents, copyPoll\)[\s\S]*copyStagedDownloads\(downloads, copyPoll\)[\s\S]*driveService\([\s\S]*copies\.forEach \{ it\.start\(\) \}/.test(poll) &&
+  /val copyPoll = copying\.snapshot\(\)[\s\S]*copyStagedTorrents\(torrents, copyPoll\)[\s\S]*copyStagedDownloads\(downloads, copyPoll\)[\s\S]*copying\.turns\(copyPoll, candidates\.keys\)[\s\S]*driveService\([\s\S]*copies\.forEach \{ it\.start\(\) \}/.test(poll) &&
   (host.match(/ioScope\.launch\(start = CoroutineStart\.LAZY\)/g) || []).length >= 2);
 check('copy work holds the service and defers auto exit',
   /val realWork = .*copying\.isNotEmpty\(\)/.test(host) && /fun checkAutoExit[\s\S]{0,180}copying\.isNotEmpty\(\)/.test(host));
@@ -194,7 +219,7 @@ check('a stale receipt defers both kinds of copy until a fresh snapshot',
   /copying\.changeRows \{\s*if \(copyPoll !== copying\.snapshot\(\) \|\| id in copying\) return@changeRows null\s*synchronized\(selectionLock\) \{\s*currentCopy\(c, id, id, folder, treeStr\)\.also \{ copied ->\s*if \(copied == true\) \{\s*recordTorrentPublication\(generations, id, replay = true\)/.test(host) &&
   /copying\.changeRows \{\s*if \(copyPoll !== copying\.snapshot\(\) \|\| key in copying\) return@changeRows null\s*synchronized\(downloadReceiptLock\) \{\s*currentCopy\(c, key, id, folder, treeStr\)\.also \{ copied ->\s*if \(copied == true\) recoverLinkPublication\([^\n]+\)\s*}\s*}\s*} \?: continue/.test(host));
 check('copy ownership rejects stale polls and keeps one worker until its own finish',
-  /@Synchronized fun start\(\s*poll: Any, key: String, snapshot: NewsCompletions\.Snapshot\?, targets: Set<String> = emptySet\(\),\s*\): Work\? \{\s*if \(epoch !== poll \|\| key in this \|\| cleanups\.any \{ overlaps\(it\.targets, targets\) }\) return null\s*return Work\(key, snapshot, targets\)\.also \{ active\[key\] = it }/.test(owners) &&
+  /@Synchronized fun start\(\s*poll: Any, key: String, snapshot: NewsCompletions\.Snapshot\?, targets: Set<String> = emptySet\(\),\s*\): Work\? \{\s*if \(epoch !== poll \|\| active\.size >= maxActive \|\| key in this \|\| cleanups\.any \{ overlaps\(it\.targets, targets\) }\) return null\s*missingSince\.remove\(key\)\s*waiting\.remove\(key\)\s*return Work\(key, snapshot, targets\)\.also \{ active\[key\] = it }/.test(owners) &&
   /@Synchronized fun retire\(key: String, delete: Boolean, clear: \(\) -> Unit\) \{\s*epoch = Any\(\)/.test(owners) &&
   /@Synchronized fun finish\(work: Work\) \{\s*active\.remove\(work\.key, work\)/.test(owners));
 check('cleanup reservation excludes stale, overlapping and in-flight work until the owner finishes',
@@ -209,8 +234,8 @@ check('both UI removal paths wait on the correct folder reservation',
   /fun retire\(key: String, delete: Boolean, clear: \(\) -> Unit\) \{\s*epoch = Any\(\)\s*synchronized\(pendingRemovals\) \{\s*pendingRemovals\.forEach \{ if \(it\.key == key\) it\.retired = true \}/.test(owners) &&
   host.includes('copying.reserveRemoval(request, targets, id)') && host.includes('copying.reserveRemoval(request, paths, key)'));
 check('the last native-removal guards check the registered confirmation and cancellation',
-  /if \(request != null && !request\.admit\(id\)\) \{\s*cleanup\?\.let\(copying::cancelCleanup\)\s*return@clearedFirst cleanupBusy\(\)\s*\}\s*val removed = call \{ NativeCore\.nativeDeleteInstance\(id, deleteFiles, transferInstance, fromNotice\) \}/.test(host) &&
-  /if \(request != null && !request\.admit\(key\)\) \{[\s\S]*?return@clearedFirst cleanupBusy\(\)[\s\S]*?NativeCore\.nativeRemoveDownloadInstance\(id, deleteFiles, transferInstance, onlyUnfinished, deleteCurrentFile\)/.test(host) &&
+  /if \(request != null && !request\.admit\(id\)\) \{\s*cleanup\?\.let\(copying::cancelCleanup\)\s*return@clearedFirst cleanupBusy\(\)\s*\}\s*val removed = call \{ NativeCore\.nativeDeleteInstance\(id, deleteFiles, transferInstance, fromNotice, savedElsewhere\(id\)\) \}/.test(host) &&
+  /if \(request != null && !request\.admit\(key\)\) \{[\s\S]*?return@clearedFirst cleanupBusy\(\)[\s\S]*?NativeCore\.nativeRemoveDownloadInstance\(id, deleteFiles, transferInstance, onlyUnfinished, deleteCurrentFile, savedElsewhere\(id\)\)/.test(host) &&
   /this\.key == key && !retired && !closed && !nativeStarted && worker\?\.isActive == true && remainingMs\(\) > 0/.test(removalQueue));
 check('the promise deadline reports an unconfirmed cleanup independently of the reservation holder',
   /ioScope\.launch\(Dispatchers\.Default\) \{[\s\S]*?request\.awaitResult\(removal\) \{[\s\S]*?request\.nativeRemoved -> removalCleanupUnconfirmed\(deleteFiles\)/.test(host) &&
@@ -221,7 +246,7 @@ check('notification Cancel queues with its original request and checks unfinishe
   /if \(verb == "cancel"\) \{[\s\S]*?queueRemoval\(id,[\s\S]*?fromNotice = true/.test(host) &&
   /if \(fromNotice && !initialized\)/.test(host) &&
   /if \(fromNotice && !unfinishedTorrent\(id\)\) \{[\s\S]*?return@clearedFirst[\s\S]*?request\.admit\(id\)[\s\S]*?NativeCore\.nativeDelete/.test(host) &&
-  /if \(onlyUnfinished && !unfinishedDownload\(id\)\) \{[\s\S]*?return@clearedFirst[\s\S]*?NativeCore\.nativeRemoveDownloadInstance\(id, deleteFiles, transferInstance, onlyUnfinished, deleteCurrentFile\)/.test(host));
+  /if \(onlyUnfinished && !unfinishedDownload\(id\)\) \{[\s\S]*?return@clearedFirst[\s\S]*?NativeCore\.nativeRemoveDownloadInstance\(id, deleteFiles, transferInstance, onlyUnfinished, deleteCurrentFile, savedElsewhere\(id\)\)/.test(host));
 check('queued torrent removal waits for the proof-based cleanup while holding its reservation',
   /cleanup\?\.let \{ lease ->\s*try \{\s*val copiesSettled = cleanCopies\(\)(?:\s*\/\/[^\n]*)?\s*cleanupConfirmed = cleanupConfirmed && copiesSettled && \(!deleteFiles \|\| lease\.work == null\)\s*\} finally \{\s*copying\.finishCleanup\(lease\)/.test(host) &&
   /if \(cleanupConfirmed\) res else removalCleanupUnconfirmed\(deleteFiles\)/.test(host));
@@ -238,9 +263,10 @@ check('staged link cleanup reserves its targets before freeing and releases them
   /reservation = copying\.reserveCleanup\(copyPoll, copyTargets\(folder, tree\.toString\(\)\) \+ "row:\$key", awaitWork = key\)\s*\?: return[\s\S]*?StorageManager\.copiedUri\(c, key\) != doc[\s\S]*?StorageManager\.freeStagedDownload\([\s\S]*?finally \{\s*reservation\?\.let\(copying::finishCleanup\)\s*copying\.endFileChange\(id, change\)/.test(host));
 check('a late claim rechecks the durable receipt before starting another copy',
   ['key', 'id'].every(key => {
-    const start = host.indexOf('val work = copying.start(copyPoll, ' + key + ', generations, copyTargets(folder, treeStr) + "row:$' + key + '") ?: continue');
+    const start = host.indexOf('val work = copying.start(copyPoll, ' + key + ', generations, copyTargets(folder, treeStr) + "row:$' + key + '") ?: return@claim null');
     if (start < 0) return false;
-    const end = host.indexOf('} finally {', start);
+    const end = host.indexOf('worker.invokeOnCompletion {', start);
+    if (end < 0 || !host.slice(end, host.indexOf('return jobs', end)).includes('copying.finish(work)')) return false;
     const claim = host.slice(start, end);
     const checkAt = claim.indexOf('if (StorageManager.publishedTree(c, ' + key + ', folder) != null) return@launch');
     return checkAt > 0 && checkAt < claim.indexOf('copyOne');
@@ -271,14 +297,14 @@ check('link publication cannot change the receipt while the folder action captur
   /openDownloadFolder\(id: String\)[\s\S]{0,1100}synchronized\(downloadReceiptLock\) \{[\s\S]{0,1100}FileActions.captureFolder[\s\S]{0,150}return revealFolder/.test(host));
 const removeLink = host.split('private fun removeDownload(')[1].split('\n    fun ')[0];
 check('link removal records unresolved output and checks the selected instance before retiring the row',
-  /synchronized\(pollLock\) \{\s*copying\.changeRows \{[\s\S]*?RemovalIdentity\.matches\(transferInstance, transferInstanceOf\(id, download = true\)\)[\s\S]*?rememberCancelledCopyDelete\(c, key, copiedUri\)[\s\S]*?nativeRemoveDownloadInstance\(id, deleteFiles, transferInstance, onlyUnfinished, deleteCurrentFile\)[\s\S]*?if \(isOk\(result\)\) copying\.retire\(key, deleteFiles\)[\s\S]*?synchronized\(downloadReceiptLock\)[\s\S]*?preservePending = deleteFiles && pending/.test(removeLink));
+  /synchronized\(pollLock\) \{\s*copying\.changeRows \{[\s\S]*?RemovalIdentity\.matches\(transferInstance, transferInstanceOf\(id, download = true\)\)[\s\S]*?rememberCancelledCopyDelete\(c, key, copiedUri\)[\s\S]*?nativeRemoveDownloadInstance\(id, deleteFiles, transferInstance, onlyUnfinished, deleteCurrentFile, savedElsewhere\(id\)\)[\s\S]*?if \(isOk\(result\)\) copying\.retire\(key, deleteFiles\)[\s\S]*?synchronized\(downloadReceiptLock\)[\s\S]*?preservePending = deleteFiles && pending/.test(removeLink));
 check('link publication checks cancellation and commits under the same lock',
   /@Synchronized fun commit\(work: Work, install: \(\) -> Unit\): Boolean \{\s*if \(work\.retired \|\| active\[work\.key\] !== work\) return false\s*install\(\)/.test(owners) &&
   /@Synchronized fun retire\(key: String, delete: Boolean, clear: \(\) -> Unit\) \{[\s\S]*?it\.retired = true[\s\S]*?clear\(\)/.test(owners) &&
   /val ownedByWorker = copying\.commit\(work\) \{\s*synchronized\(downloadReceiptLock\) \{[\s\S]*?StorageManager\.markCopied\([\s\S]*?\n {8}\}\n {8}if \(!ownedByWorker\)/.test(linkCopy));
 check('ambiguous link publication leaves evidence and returns partial without deleting by location',
   /RemovalIdentity\.linkCleanupConfirmed\([\s\S]*?StorageManager\.pendingFinal/.test(removeLink) &&
-  /return[\s\S]*?removalCleanupUnconfirmed\(deleteFiles\)/.test(removeLink) &&
+  /return[\s\S]*?removalCleanupUnconfirmed\(requestedDelete\)/.test(removeLink) &&
   !/SafStorageManager\.deleteDocument\(|File\(movedPath\)\.delete\(/.test(removeLink));
 check('cancelled unreadable copies retain their exact URI and only clean a document during its current attempt',
   /createdThisAttempt: Uri\? = null/.test(saf) &&
@@ -442,13 +468,17 @@ check('the poll never looks the staging folder up again for each finished link',
   !copyLinks.includes('stagingDir('));
 const downloadGovern = read('native/maglev-core/src/http_dl/driver/govern.rs');
 check('manual, startup and automatic resumes charge the whole selection to the target',
-  dispatchSource.includes('self.resume_bound(&folder, size, held, others, guard, target.as_ref())') &&
+  dispatchSource.includes('self.writer_admission(id, &folder, size, held, binding.as_deref())') && dispatchSource.includes('self.resume_bound(folder, size, held, others, guard, target.as_ref())') &&
   torrentControl.includes('self.selection_room(id, h.output_folder(), total, progress)') &&
   torrentControl.includes('self.downloads.resume_bound(folder, Some(total), progress, others, guard, reopened.as_ref())') &&
   (downloadGovern.match(/self.resume_bound\(folder, f.size, f.held, others, (?:tagged|false), target.as_ref\(\)\)/g) || []).length === 2);
 check('confirmed link trees reach capacity and debt checks independently of the current folder',
   storageMgr.includes('DownloadTree.resolve(key, null) { tree }?.let { "download:$key" }') &&
-  storageMgr.includes('bindings.keys.any { it.startsWith(DOWNLOAD_TREE_PREFIX) || it.startsWith(DebridDestination.TREE) }') &&
+  storageMgr.includes('name.startsWith(DOWNLOAD_TREE_PREFIX)') &&
+  storageMgr.includes('val measure = treeSpaceReader({') &&
+  storageMgr.includes('val free = pickedSpaces(root, bindings, measure)') &&
+  storageMgr.includes('val (expandedFree, rejected) = copySpace(root, bindings, measure)') &&
+  storageMgr.includes('val copies = stagedFree(bindings, measure)') &&
   dispatchSource.includes('self.download_target(r.delivery_tree.as_deref())') &&
   dispatchSource.includes('Path::new(&r.folder), r.delivery_tree.as_deref())') &&
   downloadGovern.includes('self.download_target(f.delivery_tree.as_deref())') &&

@@ -89,6 +89,9 @@ pub struct DownloadOptions {
     pub start: bool,
     /// Download a single file, or one HLS/DASH track, and keep it in `verifying` with `mux_needed` so Kotlin copies its audio track out. Not with `parts`.
     pub extract_audio: bool,
+    /// Language of the selected site format, independent of the video title or display label.
+    #[serde(alias = "audioLanguage")]
+    pub audio_language: Option<String>,
     /// The link is a secret handed out by a debrid service. It lives in memory only: the saved record keeps the host
     /// only, never the path or query, and after a restart the download waits for a fresh link.
     pub secret_link: bool,

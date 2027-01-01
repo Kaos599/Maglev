@@ -5,11 +5,12 @@ object QuickShareText {
     const val GETTING_DETAILS = "Getting details…"
     const val MAGNET_NAME = "Magnet link"
     const val TORRENT_NAME = "Torrent file"
+    const val LOCAL_TORRENT = "Local device blocked. Use a trusted IP address or .local name."
     const val ADDING = "Adding…"
     const val SIZE_UNKNOWN = "Size unknown"
     const val SAVES_TO = "Saves to"
     const val DOWNLOAD = "Download"
-    const val DOWNLOAD_ANYWAY = "Download anyway"
+    const val DOWNLOAD_ANYWAY = "Add anyway"
     const val OPEN_IN_MAGLEV = "Open in Maglev"
     const val FREE_UP_SPACE = "Free up space"
     const val FIND_VIDEOS = "Find media on this page"
@@ -45,6 +46,8 @@ object QuickShareText {
     const val REPAIRED = "Torrent details restored."
     const val ADDED_SERVICE_LATER = "Added to Maglev. It starts when you open the app."
     const val COULD_NOT_ADD = "Couldn't add that. Try again."
+    /** The queue that waits for the access to all files has no room left ([AccessHold.MAX]). */
+    val HELD_FULL = "Maglev is already holding ${AccessHold.MAX} things. Give it access to all files, then share this again."
     const val ENGINE_FAILED = "Maglev couldn't start. Open the app and try again."
 
     /** The low-space line: the space to free, as formatted by the card. Mirrors `quickShareCopy.notEnoughSpace`. */
@@ -115,6 +118,8 @@ object QuickShareText {
     fun barLine(site: String, what: String) = "$site · $what"
     const val STORAGE_TITLE = "Maglev can't save to your download folder"
     const val STORAGE_BODY = "Pick the folder again in Storage settings."
+    const val ACCESS_TITLE = "Maglev needs access to all files"
+    const val ACCESS_BODY = "Allow it, then try again."
     const val OPEN_STORAGE = "Storage settings"
 
     // Sign-in for video sites. Mirrors `signInCopy` in constants/copy.ts (the card's words).
@@ -198,9 +203,12 @@ object QuickShareText {
     /** The Video quality setting reaches a taller height, but this phone can't play it, so a shorter one is picked. */
     const val TALLER_WONT_PLAY = "Taller sizes won't play on this phone"
 
-    /** "You'll get 1080p video · 252 MB", "You'll get 1080p video · ~252 MB", "You'll get M4A audio · size unknown": what the read says the file will be. */
-    /** [size] is already a size label from `VideoSiteInfo.sizeLabel`, null when the site gave none. */
-    fun youllGet(what: String, size: String?) = "You'll get $what · ${size ?: "size unknown"}"
+    /** For joined tracks [size] already includes the selected audio. Preserve the estimate marker. */
+    fun youllGet(what: String, size: String?, joined: Boolean = false): String {
+        if (!joined) return "You'll get $what · ${size ?: "size unknown"}"
+        val total = if (size == null) "total size unknown" else "$size total"
+        return "$what · $total"
+    }
     /** [line] is the Audio plan's own line ("Opus audio, 160 kbps · ~4.1 MB"): the kind, the bitrate and the size in one. */
     fun youllGetLine(line: String) = "You'll get $line"
     fun postVideos(n: Int) = "This post has $n videos. Maglev saves the first."

@@ -177,7 +177,7 @@
     "expect": "Fits"
   },
   {
-    "name": "link paused because storage was full still holds its bytes",
+    "name": "a link held for storage must pass admission again before it can write",
     "freeBytes": 10737418240,
     "torrents": [],
     "downloads": [
@@ -192,8 +192,56 @@
     ],
     "stagingFactor": 1,
     "selectionBytes": 5368709120,
-    "expectPendingNeed": 6442450944,
-    "expect": "DoesntFit"
+    "expectPendingNeed": 0,
+    "expect": "Fits"
+  },
+  {
+    "name": "a blocked 1 PiB link leaves room for a small file while a pending card copy still counts",
+    "drives": {
+      "mode": "staging",
+      "path": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "stagingRoot": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+      "targetPath": "/storage/1234-ABCD/Movies",
+      "freeBytes": 3221225472,
+      "targetFreeBytes": 42949672960,
+      "totalBytes": 274877906944
+    },
+    "torrents": [],
+    "downloads": [
+      {
+        "folder": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+        "state": "paused",
+        "size": 1125899906842624,
+        "downloaded": 0,
+        "errorCode": null,
+        "httpStatus": null,
+        "copyPending": false,
+        "pausedBy": "storage_full"
+      },
+      {
+        "folder": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+        "state": "paused",
+        "size": 1073741824,
+        "downloaded": 0,
+        "errorCode": null,
+        "httpStatus": null,
+        "copyPending": false,
+        "pausedBy": "storage_unavailable"
+      },
+      {
+        "folder": "/storage/emulated/0/Android/data/com.maglev/files/Download/Staging",
+        "state": "finished",
+        "size": 32212254720,
+        "downloaded": 32212254720,
+        "errorCode": null,
+        "httpStatus": null,
+        "copyPending": true
+      }
+    ],
+    "selectionBytes": 51200,
+    "expectPendingNeed": 0,
+    "expectCardOwed": 32212254720,
+    "expect": "Fits"
   },
   {
     "name": "finished link holds nothing",

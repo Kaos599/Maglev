@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { targets, plan, validateReports, writeCache } = require('./model-shards.js');
+const { targets, plan, hasReusableResult, validateReports, writeCache } = require('./model-shards.js');
 
 // Discover the expected set independently, as check-models.js does when called on a folder.
 function files(target) {
@@ -50,7 +50,21 @@ assert.throws(() => validateReports(expectedReports, [results[0], { ...results[1
 const temporary = fs.mkdtempSync(path.join(process.cwd(), '.model-cache-test-'));
 try {
   const cache = path.join(temporary, 'models');
+  function* firstOnly() {
+    yield expectedReports[0];
+    assert.fail('Planning continued past the first cache hit');
+  }
+  function* noReads() {
+    assert.fail('Planning computed fingerprints without cached results');
+  }
+  assert.equal(hasReusableResult(noReads(), cache), false);
+  const empty = path.join(temporary, 'empty');
+  fs.mkdirSync(path.join(empty, 'passed'), { recursive: true });
+  assert.equal(hasReusableResult(noReads(), empty), false);
   writeCache(cache, merged);
+  assert.equal(hasReusableResult(firstOnly(), cache), true);
+  assert.equal(hasReusableResult([{ marker: 'new' }, expectedReports[1]], cache), true);
+  assert.equal(hasReusableResult([{ marker: 'old-toolchain' }], cache), false);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cache, 'timings.json'))), merged.timings);
   assert.deepEqual(fs.readdirSync(path.join(cache, 'passed')).sort(), merged.markers.sort());
   // A failed or stale report cannot replace an already published cache.
@@ -84,6 +98,14 @@ try {
     return proc;
   }
   const modelOutcomes = ['success', 'failure', 'cancelled', 'skipped', undefined];
+  const apkGate = stepShell('Require assembly and Android checks');
+  for (const assembly of modelOutcomes) {
+    for (const checks of modelOutcomes) {
+      const result = runGate(apkGate, { ASSEMBLY: assembly ?? '', CHECKS: checks ?? '' });
+      const passed = assembly === 'success' && checks === 'success';
+      assert.equal(result.status, passed ? 0 : 1, `APK result ${assembly}/${checks}`);
+    }
+  }
   for (const mode of ['true', 'false', '', 'maybe', 'True']) {
     for (const status of modelOutcomes) {
       const valid = (mode === 'true' || mode === 'false') && status === 'success';
@@ -113,6 +135,7 @@ try {
   for (const { name, code, reuse = outcome('skipped'), intentionalSkip = false } of scopeCases) {
     for (const status of modelOutcomes) {
       const needs = { changes: { result: 'success', outputs: { code } }, reuse, sign: outcome('skipped') };
+      needs['apk-check'] = outcome('skipped');
       if (status !== undefined) needs.models = outcome(status);
       const expected = status === 'success' || (intentionalSkip && status === 'skipped') ? 0 : 1;
       const actual = runGate(run, { NEEDS: JSON.stringify(needs), MUST_SIGN: 'false' });
@@ -120,8 +143,27 @@ try {
       else if (expected === 1) assert.match(actual.stdout, /Not passed:.*models/);
     }
   }
+  for (const [build, reuse, allowSkip] of [
+    ['true', outcome('skipped'), false],
+    ['true', { result: 'skipped', outputs: { found: 'true' } }, false],
+    ['true', { result: 'success', outputs: { found: 'false' } }, false],
+    ['true', { result: 'success', outputs: { found: 'true' } }, true],
+    ['false', outcome('skipped'), true],
+  ]) {
+    for (const status of modelOutcomes) {
+      const needs = {
+        changes: { result: 'success', outputs: { build_apk: build, code: 'true' } },
+        reuse, models: outcome('success'), apk: outcome('skipped'), lint: outcome('skipped'),
+      };
+      if (status !== undefined) needs['apk-check'] = outcome(status);
+      const expected = status === 'success' || (allowSkip && status === 'skipped') ? 0 : 1;
+      const actual = runGate(run, { NEEDS: JSON.stringify(needs), MUST_SIGN: 'false' });
+      assert.equal(actual.status, expected, `APK gate ${JSON.stringify(needs)}`);
+      if (expected === 1) assert.match(actual.stdout, /Not passed:.*apk-check/);
+    }
+  }
   assert.deepEqual(failures, []);
-  console.log('Models and CI result gates: passed');
+  console.log('Models, APK and CI result gates passed');
 } finally {
   fs.rmSync(temporary, { recursive: true, force: true });
 }

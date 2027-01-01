@@ -351,28 +351,40 @@ export function mergeResults(rows: SearchResult[], priority: string[]): MergedRe
   const groups = new Map<string, SearchResult[]>();
   for (const raw of rows) {
     // JSON providers (e.g. Internet Archive) return HTML-escaped titles too.
-    const r = raw.name.includes('&') ? { ...raw, name: decodeEntities(raw.name) } : raw;
+    // Web filenames already came from the decoded URL path and may contain literal entities.
+    const r = !raw.providerId.startsWith('web:') && raw.name.includes('&') ? { ...raw, name: decodeEntities(raw.name) } : raw;
     const g = groups.get(r.infoHash);
     if (g) g.push(r);
     else groups.set(r.infoHash, [r]);
   }
   const out: MergedResult[] = [];
   for (const g of groups.values()) {
-    const ordered = g.slice().sort((a, b) => compareSources(a, b, prio));
-    const best = ordered[0];
-    const sources = Array.from(new Set(g.slice().sort((a, b) => prio(a.providerId) - prio(b.providerId)).map((r) => r.providerId)));
-    const seeds = g.map((r) => r.seeders).filter((n): n is number => n !== undefined);
-    const leech = g.map((r) => r.leechers).filter((n): n is number => n !== undefined);
-    const dates = g.map((r) => r.publishedAt).filter((n): n is number => n !== undefined);
+    let best = g[0];
+    let bestTorrent: SearchResult | undefined;
+    let seeds: number | undefined;
+    let leech: number | undefined;
+    let date: number | undefined;
+    let size: number | undefined;
+    const sourceIds = new Set<string>();
+    for (const r of g) {
+      if (r !== best && compareSources(r, best, prio) < 0) best = r;
+      if (r.torrentUrl && (!bestTorrent || compareSources(r, bestTorrent, prio) < 0)) bestTorrent = r;
+      if (r.seeders !== undefined) seeds = seeds === undefined ? r.seeders : Math.max(seeds, r.seeders);
+      if (r.leechers !== undefined) leech = leech === undefined ? r.leechers : Math.max(leech, r.leechers);
+      if (r.publishedAt !== undefined) date = date === undefined ? r.publishedAt : Math.min(date, r.publishedAt);
+      if (size === undefined) size = r.sizeBytes;
+      sourceIds.add(r.providerId);
+    }
+    const sources = Array.from(sourceIds).sort((a, b) => prio(a) - prio(b));
     out.push({
       ...best,
       winnerSeeders: sourceSeeders(best) ?? null,
-      seeders: seeds.length ? Math.max(...seeds) : undefined,
-      leechers: leech.length ? Math.max(...leech) : undefined,
-      publishedAt: dates.length ? Math.min(...dates) : undefined,
-      sizeBytes: best.sizeBytes ?? g.find((r) => r.sizeBytes !== undefined)?.sizeBytes,
+      seeders: seeds,
+      leechers: leech,
+      publishedAt: date,
+      sizeBytes: best.sizeBytes ?? size,
       // The winning row may lack the .torrent link another source gave for the same hash.
-      torrentUrl: best.trackerPolicy ? best.torrentUrl : best.torrentUrl ?? ordered.find((r) => r.torrentUrl)?.torrentUrl,
+      torrentUrl: best.trackerPolicy ? best.torrentUrl : best.torrentUrl ?? bestTorrent?.torrentUrl,
       sources,
     });
   }
@@ -739,6 +751,13 @@ export async function testProvider(
     cancel: opts.signal,
   });
   const { state, count, ms, message } = out.status;
+  if (id.startsWith('web:') && (state === 'done' || state === 'empty')) {
+    const matches = out.results.filter(row => row.name.toLowerCase().includes('ubuntu')).length;
+    return {
+      ok: true, state: matches ? 'done' : 'empty', ms, count: matches,
+      message: matches ? `Found ${matches} filename${matches === 1 ? '' : 's'} containing “ubuntu”.` : 'Page reached. No filenames contained “ubuntu”.',
+    };
+  }
   if (state === 'done') return { ok: true, state, ms, count, message: `Working. ${count} result${count === 1 ? '' : 's'}.` };
   if (state === 'empty') return { ok: true, state, ms, count: 0, message: 'Reachable. No results for the test search.' };
   return { ok: false, state, ms, count: 0, message: message ?? 'Failed' };

@@ -38,6 +38,9 @@ pub struct DlRecord {
     /// The link without user name, password, or fragment.
     pub url: String,
     pub final_url: Option<String>,
+    /// The effective request URI may include a signed query. Keep only its digest in private state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) validator_target: Option<[u8; 32]>,
     /// Empty until the probe has run.
     pub name: String,
     pub requested_name: Option<String>,
@@ -80,6 +83,7 @@ pub struct DlRecord {
     pub resumable: bool,
     pub added_at: i64,
     pub down_limit_bps: u64,
+    /// Zero keeps the experimental automatic connection mode across restarts.
     pub segments: u32,
     /// The probe answered `Range: bytes=0-0` with 206 and the server says `Accept-Ranges: bytes`.
     pub parts_ok: bool,
@@ -134,21 +138,40 @@ pub struct DlRecord {
     /// recovered parts whenever a new playlist is resolved, even after restart.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verify_stream_prefix: bool,
+    /// Private proof of the old checkpoint accepted before a playlist URL changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) relinked_checkpoint: Option<[u8; 32]>,
+    /// Older sidecars have no part identities. Only a full prefix verification
+    /// can establish which files belong to that transfer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) verified_stream_parts: Vec<(String, (u64, u64))>,
     /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction or an
     /// MP4 rewrap) are in.
     pub mux_needed: bool,
+    /// Kept with the downloaded tracks so a process restart or a failed join needs no new playlist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mux_language: Option<String>,
     /// An HLS stream of one MPEG-TS track: once its bytes are in, Kotlin rewraps `<name>.part` into the MP4 `<name>`
     /// (no re-encoding). When that can't be done the bytes are kept and the download finishes as a `.ts` file instead
     /// (`finish_mux`). Set once, when the first probe picks the name; records from before this field load as false
     /// and keep finishing as `.ts`. Never set for an audio save.
     #[serde(default)]
     pub remux_to_mp4: bool,
-    /// The `.ts` name a failed rewrap finishes under. Saved before `<name>.part` is renamed to it, so a restart in
+    /// A fragmented MP4 stays MP4 when the device cannot flatten it.
+    #[serde(default)]
+    pub fragmented_input: bool,
+    /// The original container name a failed rewrap finishes under. Saved before `<name>.part` is renamed to it, so a restart in
     /// between finds the renamed file (`keep_as_ts`). None until a rewrap fails.
     #[serde(default)]
     pub ts_fallback: Option<String>,
+    /// Proves which file was published if a late collision changed the fallback name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ts_fallback_identity: Option<(u64, u64)>,
     /// Download a single video file, then extract its audio track into `<name>` during `Verifying`.
     pub extract_audio: bool,
+    /// An audio-only stream that needs the extraction step to save its language. Distinguishes it from an explicit audio request.
+    #[serde(default)]
+    pub auto_extract_audio: bool,
     /// Set when the extracted sound is converted (MP3). `None` keeps the site's sound as it is.
     pub audio_convert: Option<AudioConvert>,
     /// How far the conversion has come, in thousandths. Not saved: a restart starts the conversion over. `None` = unknown.
@@ -270,6 +293,7 @@ impl Default for DlRecord {
             instance_candidate: None,
             url: String::new(),
             final_url: None,
+            validator_target: None,
             name: String::new(),
             requested_name: None,
             keep_pending: false,
@@ -313,10 +337,16 @@ impl Default for DlRecord {
             stats: None,
             stream: None,
             verify_stream_prefix: false,
+            relinked_checkpoint: None,
+            verified_stream_parts: Vec::new(),
             mux_needed: false,
+            mux_language: None,
             remux_to_mp4: false,
+            fragmented_input: false,
             ts_fallback: None,
+            ts_fallback_identity: None,
             extract_audio: false,
+            auto_extract_audio: false,
             audio_convert: None,
             mux_progress: None,
             allowed_anyway: false,

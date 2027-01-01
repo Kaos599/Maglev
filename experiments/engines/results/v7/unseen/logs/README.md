@@ -1,0 +1,3 @@
+The five background workers finished writing every scheduled row. The outer shell returned status 1 after recording the end time. It did not identify a worker or explain the status. Each file here combines one worker's standard output and standard error. Every line matched the iteration, case, mode, seconds and verification flag in the corresponding raw row. No worker printed an error. No rounds were replaced.
+
+The separate report command succeeded. All 256 rows had the expected mode order, seed, CPU and executable hashes. Every download exited successfully and passed byte comparison. The server's duplicate count equaled the bytes sent minus payload size for every origin. The minimum number of complete four-process readings in one memory run was 22.

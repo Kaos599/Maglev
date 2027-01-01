@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { FlatList, Linking, ScrollView, Share, StyleSheet, Text, View, type LayoutChangeEvent, useWindowDimensions } from 'react-native';
+import { BackHandler, FlatList, Linking, ScrollView, Share, StyleSheet, Text, View, type LayoutChangeEvent, useWindowDimensions } from 'react-native';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { maglevEngine, type DetailFile, type FilePriority, type TorrentLimits } from 'maglev-engine';
@@ -59,10 +59,11 @@ import { cantUseSheet, checkingPage, differSheet, fileLeaf, filesHereSheet, type
 import { FileListRow } from '../../components/detail/FileListRow';
 import { ArrivalSlide, useArrival } from '../../components/ui/ArrivalSlide';
 import { PrioritySheet } from '../../components/detail/PrioritySheet';
-import { ALL_SKIPPED_TEXT, canResumeAnyway, isHeldByFiles, resumeAnywayLabel, torrentBoosting, torrentSituation } from '../../components/transfers/model';
+import { ALL_SKIPPED_TEXT, canResumeAnyway, heldForAccess, isHeldByFiles, resumeAnywayLabel, torrentBoosting, torrentSituation } from '../../components/transfers/model';
+import { openAllFilesSettings } from '../../modules/maglev-engine/src/MaglevAllFiles';
 import { useFlowClock } from '../../components/transfers/useStatusOpts';
 import { WhyStuck } from '../../components/detail/WhyStuck';
-import { reasonsForItem } from '../../utils/blocks/reasons';
+import { reasonsForItem, waitsForAccess } from '../../utils/blocks/reasons';
 import { WhyHeld } from '../../components/transfers/WhyHeld';
 import { useLiveBlockContext } from '../../utils/blocks/useActiveBlocks';
 import { WIFI_ANYWAY_NOTE, torrentResolvingWhy, torrentWhy } from '../../utils/downloadCopy';
@@ -75,16 +76,17 @@ import { MoveSheet } from '../../components/detail/MoveSheet';
 import { useTorrentDetail } from '../../components/detail/useTorrentDetail';
 import { buildMagnet, clockTime, isStreamable, limitText, moveFailure } from '../../components/detail/torrentLabels';
 import { actionsFor, type ErrorAction } from '../../components/detail/errorActions';
-import { addTorrentFilterCopy, banners, empty, folderViewCopy, existingFilesCopy, notices, playCopy, sortByTypeCopy, trackerListCopy } from '../../constants/copy';
+import { addTorrentFilterCopy, allFilesAccessCopy, banners, empty, folderViewCopy, existingFilesCopy, notices, playCopy, sortByTypeCopy, trackerListCopy } from '../../constants/copy';
 import { FolderRow, folderDoneLine, folderSpoken } from '../../components/files/FolderRow';
 import { UpRow } from '../../components/files/UpRow';
 import { FilesBar } from '../../components/files/FilesBar';
 import { useKeyboardInset } from '../../components/assistant/useKeyboardInset';
 import { useFileBrowser } from '../../components/files/useFileBrowser';
-import { dirName, setFiles, tickState, tickTotals, tickedProgress, toggleFiles, type FileRow } from '../../utils/fileTree';
+import { dirName, folderSummary, setFiles, tickState, tickedProgress, toggleFiles, type FileRow } from '../../utils/fileTree';
 import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { pickPlayFile, playVisible } from '../../components/detail/play';
 import { playFile } from '../../components/detail/playActions';
+import { savedToFolder } from '../../utils/savedTo';
 
 type Tab = 'files' | 'peers' | 'trackers' | 'pieces';
 
@@ -172,6 +174,27 @@ export default function TorrentDetailScreen() {
   const [tab, setTab] = useState<Tab>('files');
   const { detail, pieces, status, error, tick, retry } = useTorrentDetail(id, tab === 'pieces');
   const focused = useIsFocused();
+  const handoff = useRef<ReturnType<typeof BackHandler.addEventListener> | null>(null);
+  const cancelHandoff = useCallback(() => {
+    handoff.current?.remove();
+    handoff.current = null;
+  }, []);
+  useLayoutEffect(() => cancelHandoff, [cancelHandoff, id, focused]);
+  const openAfterSheet = (open: () => void) => {
+    if (!focused) return;
+    cancelHandoff();
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      cancelHandoff();
+      return true;
+    });
+    handoff.current = back;
+    afterSheetCloses(() => {
+      if (handoff.current !== back) return;
+      cancelHandoff();
+      open();
+    });
+  };
+
 
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<any>(null);
@@ -631,9 +654,10 @@ export default function TorrentDetailScreen() {
   }, [matchedFiles, filtering]);
 
   const goBack = useCallback(() => {
+    cancelHandoff();
     if (router.canGoBack()) router.back();
     else router.replace('/');
-  }, [router]);
+  }, [cancelHandoff, router]);
 
   const applyPriority = useCallback(
     async (indices: number[], priority: FilePriority) => {
@@ -864,18 +888,30 @@ export default function TorrentDetailScreen() {
       if (!deleteTarget) return;
       setDeleteBusy(true);
       setDeleteError(null);
-      const result = withFiles ? await removeTransfer(deleteTarget.row, true) : removeTransfers([deleteTarget.row]) ? 'removed' : 'failed';
+      let refused: string | null = null;
+      const result = withFiles
+        ? await removeTransfer(deleteTarget.row, true, (reason) => { refused = reason; })
+        : removeTransfers([deleteTarget.row]) ? 'removed' : 'failed';
       setDeleteBusy(false);
       if (result === 'removed' || result === 'partial') {
         setDeleteTarget(null);
-        if (result === 'partial') showEngineNotice({ message: removalSummary([result])!, error: true });
+        if (result === 'partial') showEngineNotice({ message: refused ?? removalSummary([result])!, error: true });
         goBack();
       } else {
-        setDeleteError(result === 'unconfirmed' ? notices.bulk.unconfirmedRemoval(1) : notices.inline.removeTorrentFailed);
+        setDeleteError(refused ?? (result === 'unconfirmed' ? notices.bulk.unconfirmedRemoval(1) : notices.inline.removeTorrentFailed));
       }
     },
     [deleteTarget, goBack, removeTransfer, removeTransfers, showEngineNotice],
   );
+
+  const askDelete = useCallback(() => {
+    if (!snap) return;
+    setDeleteError(null);
+    haptic('warn');
+    setDeleteTarget({ row: removalTarget('torrent', snap), bytes: snap.progressBytes,
+      storageGone: snap.health === 'storage_unavailable' || snap.pausedBy === 'storage_unavailable',
+      keepOnly: snap.error?.code === 'MEMBER_ACCESS_DENIED' });
+  }, [snap]);
 
   const handlePlayPause = useCallback(async () => {
     if (!id || !btn) return;
@@ -960,7 +996,7 @@ export default function TorrentDetailScreen() {
           void handleKeepTrying();
           return;
         case 'remove':
-          void handleDelete(false);
+          askDelete();
           return;
         case 'openPage': {
           const url = addedFrom(id ?? '').pageUrl;
@@ -972,7 +1008,7 @@ export default function TorrentDetailScreen() {
           return;
       }
     },
-    [fh.stopTarget, handleDelete, handleFreeSpace, handleKeepTrying, handleTryTorrent, sendFh, id, showNotice],
+    [fh.stopTarget, askDelete, handleFreeSpace, handleKeepTrying, handleTryTorrent, sendFh, id, showNotice],
   );
 
   const handleErrorAction = useCallback(
@@ -986,6 +1022,9 @@ export default function TorrentDetailScreen() {
           return;
         case 'pickFolder':
           router.push('/settings/storage');
+          return;
+        case 'allFiles':
+          void openAllFilesSettings();
           return;
         case 'retry':
           void handlePlayPause();
@@ -1016,11 +1055,13 @@ export default function TorrentDetailScreen() {
   const ruleResume = !btnRunning && btn?.state === 'PAUSED' && canResumeAnyway(btn.pausedBy, blockCtx);
   // A file health tag holds the torrent; the Recheck banner is the way out, not Resume.
   const heldByFiles = snap?.state === 'PAUSED' && isHeldByFiles(snap);
+  // Resume would be refused while Android's access to all files is off; the banner's button is the way out.
+  const heldByAccess = !!snap && heldForAccess(snap);
   // Finished and stopped by "Stop when done": Resume would leave it as it is, so there is no button to press.
   const doneForGood = snap?.state === 'COMPLETED' && snap.pausedBy === 'seed_limit' && !!snap.finished && stopOn;
   const headerActions = snap ? (
     <>
-      {snap.state === 'CHECKING' || snap.state === 'INITIALIZING' || snap.state === 'MOVING' || heldByFiles || snap.allSkipped || doneForGood ? null : (
+      {snap.state === 'CHECKING' || snap.state === 'INITIALIZING' || snap.state === 'MOVING' || heldByFiles || heldByAccess || snap.allSkipped || doneForGood ? null : (
         <IconButton
           icon={btnRunning ? 'pause' : btn?.state === 'ERROR' ? 'retry' : 'play'}
           accessibilityLabel={btnRunning ? 'Pause' : btn?.state === 'ERROR' ? 'Retry' : 'Resume'}
@@ -1096,6 +1137,7 @@ export default function TorrentDetailScreen() {
       move: 'Move',
       pickFolder: 'Pick folder again',
       filesMissing: 'Recheck',
+      allFiles: allFilesAccessCopy.open,
       retry: 'Retry',
       recheck: 'Recheck',
       none: '',
@@ -1104,11 +1146,13 @@ export default function TorrentDetailScreen() {
     if (errorMap.secondary) errorButtons.push({ action: errorMap.secondary, label: labels[errorMap.secondary], variant: 'secondary' });
   }
 
+  const accessOff = waitsForAccess(snap);
   // File health has its own machine; the storage-gone and looking-for-metadata banners come from the health tag. A health banner replaces the error one.
   const stuckFrom = !snap.privateDiscovery && snap.state === 'INITIALIZING' && snap.resolvingSecs != null && snap.resolvingSecs >= STUCK_MAGNET_SECS ? addedFrom(id ?? '') : undefined;
   const healthBanner: HealthBanner | null =
     fileHealthBanner(fh, snap.holdReason, snap.mismatchFiles?.length ?? 0) ??
-    healthBannerFor(snap.health) ??
+    // The tag of a missing card is there too while the access is off, and the error banner below names the access.
+    (accessOff ? null : healthBannerFor(snap.health)) ??
     (stuckFrom ? stuckMagnetBanner({ secs: snap.resolvingSecs, pageUrl: stuckFrom.pageUrl, torrentUrl: stuckFrom.torrentUrl }) : null);
   const healthBusy = fh.kind === 'working' || fh.kind === 'picking';
   const busyButton =
@@ -1170,7 +1214,7 @@ export default function TorrentDetailScreen() {
       : null;
   const resolving =
     snap.state === 'INITIALIZING' && snap.resolvingSecs != null ? { peersSeen: snap.peersSeen, secs: snap.resolvingSecs } : null;
-  const storageGone = snap.health === 'storage_unavailable' || snap.pausedBy === 'storage_unavailable';
+  const storageGone = !accessOff && (snap.health === 'storage_unavailable' || snap.pausedBy === 'storage_unavailable');
 
   const moving = snap.state === 'MOVING';
   const frac = moving
@@ -1258,7 +1302,11 @@ export default function TorrentDetailScreen() {
       ) : null}
       {snap.error && !healthBanner ? (
         <View style={styles.block}>
-          <Banner tone="danger" title={banners.detail.torrentProblem.title} body={errorMap?.message} />
+          {accessOff ? (
+            <Banner tone="warning" title={allFilesAccessCopy.held} />
+          ) : (
+            <Banner tone="danger" title={banners.detail.torrentProblem.title} body={errorMap?.message} />
+          )}
           {errorButtons.length ? (
             <View style={styles.errorActions}>
               {errorButtons.map((b) => (
@@ -1271,7 +1319,7 @@ export default function TorrentDetailScreen() {
 
       {/* In Compact the one speed and time line sits inside the card under the bar. */}
       <ProgressCard
-        badge={<StateBadge state={snap.state} label={snap.allSkipped ? ALL_SKIPPED_TEXT : undefined} pausedBy={snap.pausedBy} moveProgress={snap.moveProgress} resumesAt={resumesAt} resolving={resolving} blocks={blockCtx} finished={snap.finished} />}
+        badge={<StateBadge state={snap.state} label={snap.allSkipped ? ALL_SKIPPED_TEXT : heldByAccess ? allFilesAccessCopy.held : undefined} pausedBy={snap.pausedBy} moveProgress={snap.moveProgress} resumesAt={resumesAt} resolving={resolving} blocks={blockCtx} finished={snap.finished} />}
         percent={formatProgressPercent(frac)}
         percentLabel={`${(frac * 100).toFixed(1)} percent`}
         progress={frac}
@@ -1378,9 +1426,9 @@ export default function TorrentDetailScreen() {
           {snap.outputFolder ? (
             <InfoRow
               label="Saved to"
-              value={friendlyPath(snap.outputFolder)}
+              value={friendlyPath(savedToFolder(snap.outputFolder, snap.copyTargetPath))}
               onPress={() => void openSavedFolder()}
-              accessibilityLabel={`Saved to ${friendlyPath(snap.outputFolder)}. Opens the folder.`}
+              accessibilityLabel={`Saved to ${friendlyPath(savedToFolder(snap.outputFolder, snap.copyTargetPath))}. Opens the folder.`}
             />
           ) : null}
           <TimeRows addedAt={snap.addedAt} finishedAt={snap.finishedAt} />
@@ -1406,7 +1454,7 @@ export default function TorrentDetailScreen() {
       </View>
 
       <View style={styles.tabs}>
-        <SegmentedControl options={TABS} value={tab} onChange={setTab} accessibilityLabel="Detail section" />
+        <SegmentedControl variant="underline" options={TABS} value={tab} onChange={setTab} accessibilityLabel="Detail section" />
       </View>
       {tab === 'files' && files.length > 1 ? (
         <View style={styles.filterBlock} onLayout={(e) => { filterBlockY.current = e.nativeEvent.layout.y; }}>
@@ -1494,10 +1542,7 @@ export default function TorrentDetailScreen() {
             if (row.kind === 'up') return <UpRow parentName={dirName(row.parent)} onPress={browser.goUp} />;
             if (row.kind === 'folder') {
               const node = row.node;
-              const wanted = tickTotals(node.all, includedSet);
-              const prog = tickedProgress(node.all, includedSet, bytesOf);
-              const missingHere = missingSet.size > 0 ? node.all.reduce((n, f) => n + (missingSet.has(f.index) ? 1 : 0), 0) : 0;
-              const picked0 = selection ? tickTotals(node.all, selection).count : 0;
+              const { wanted, prog, missingHere, picked0, picked } = folderSummary(node.all, includedSet, bytesOf, missingSet, selection);
               const { line } = folderDoneLine(node.bytes, wanted, node.all.length, browser.show ? folderViewCopy.kindNouns[browser.show] : undefined);
               const pct = Math.floor(prog.fraction * 100);
               const lead = wanted.count === 0 ? undefined : prog.allDone ? folderViewCopy.done : `${pct}%`;
@@ -1508,7 +1553,6 @@ export default function TorrentDetailScreen() {
               ]
                 .filter(Boolean)
                 .join(', ');
-              const picked = selection ? tickState(node.all, selection) : tickState(node.all, includedSet);
               return (
                 <FolderRow
                   name={node.name}
@@ -1708,7 +1752,7 @@ export default function TorrentDetailScreen() {
         }
       >
         <Text style={styles.muted}>{choice?.body}</Text>
-        {fh.error ? <Text style={styles.muted}>{fh.error}</Text> : null}
+        {fh.error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.muted}>{fh.error}</Text> : null}
       </Dialog>
 
       <PrioritySheet
@@ -1731,7 +1775,11 @@ export default function TorrentDetailScreen() {
         })()}
         error={prioError}
         onSelect={(p) => prioTarget && applyPriority(prioTarget, p)}
-        onRemove={prioTarget && prioTarget.length === 1 ? () => askRemove(prioTarget) : undefined}
+        onRemove={prioTarget && prioTarget.length === 1 ? () => {
+          setPrioTarget(null);
+          setPrioError(null);
+          openAfterSheet(() => askRemove(prioTarget));
+        } : undefined}
       />
       <RemoveFilesSheet
         visible={removeState.kind === 'confirming' || removeState.kind === 'removing' || removeState.kind === 'failed'}
@@ -1755,32 +1803,29 @@ export default function TorrentDetailScreen() {
         onSaveTorrent={handleSaveTorrent}
         onFixProblems={() => {
           setMoreOpen(false);
-          afterSheetCloses(() => setFixOpen(true));
+          openAfterSheet(() => setFixOpen(true));
         }}
         subtitles={torrentSubtitles.mode}
         onFindSubtitles={() => {
           setMoreOpen(false);
           if (torrentSubtitles.file) {
             const target = torrentTarget(id, snap.outputFolder, torrentSubtitles.file, downloadedFiles);
-            afterSheetCloses(() => setSubtitleTarget(target));
+            openAfterSheet(() => setSubtitleTarget(target));
           }
         }}
         limitSummary={limitSummary}
         onSpeedLimit={() => {
           setMoreOpen(false);
-          afterSheetCloses(() => setLimitOpen(true));
+          openAfterSheet(() => setLimitOpen(true));
         }}
         onMove={() => {
           setMoreOpen(false);
           setMoveError(null);
-          afterSheetCloses(() => setMoveOpen(true));
+          openAfterSheet(() => setMoveOpen(true));
         }}
         onDelete={() => {
           setMoreOpen(false);
-          setDeleteError(null);
-          haptic('warn');
-          const target = { row: removalTarget('torrent', snap), bytes: snap.progressBytes, storageGone, keepOnly: snap.error?.code === 'MEMBER_ACCESS_DENIED' };
-          afterSheetCloses(() => setDeleteTarget(target));
+          openAfterSheet(() => askDelete());
         }}
       />
       <FixProblemsSheet
@@ -1847,7 +1892,7 @@ export default function TorrentDetailScreen() {
             ? () => {
                 const index = fileSheet.index;
                 setFileSheet(null);
-                afterSheetCloses(() => askRemove([index]));
+                openAfterSheet(() => askRemove([index]));
               }
             : undefined
         }
@@ -1855,7 +1900,8 @@ export default function TorrentDetailScreen() {
         subtitles={fileSheet && !missingSet.has(fileSheet.index) ? fileEntryMode(fileSheet, { ...subtitleAvail, folder: snap.outputFolder }) : 'hidden'}
         onFindSubtitles={(f) => {
           setFileSheet(null);
-          setSubtitleTarget(torrentTarget(id, snap.outputFolder, f, downloadedFiles));
+          const target = torrentTarget(id, snap.outputFolder, f, downloadedFiles);
+          openAfterSheet(() => setSubtitleTarget(target));
         }}
       />
       <SubtitleSheet
@@ -1866,7 +1912,7 @@ export default function TorrentDetailScreen() {
           setSubtitleStart('results');
           if (backToAll) {
             setBackToAll(false);
-            setSubtitlesAll(true);
+            openAfterSheet(() => setSubtitlesAll(true));
           }
         }}
       />
@@ -1882,9 +1928,11 @@ export default function TorrentDetailScreen() {
           const target = f ? torrentTarget(id, snap.outputFolder, f, downloadedFiles) : null;
           if (!target) return;
           setSubtitlesAll(false);
-          setBackToAll(true);
-          setSubtitleStart(start);
-          setSubtitleTarget(target);
+          openAfterSheet(() => {
+            setBackToAll(true);
+            setSubtitleStart(start);
+            setSubtitleTarget(target);
+          });
         }}
       />
     </Screen>
@@ -1928,7 +1976,7 @@ function SelectedFileActions({
                 accessibilityState={{ disabled: false }}
                 accessibilityLabel={accessibilityLabel}
                 onPress={onPress}
-                style={styles.selectAction}
+                style={(pressed) => [styles.selectAction, pressed && styles.selectAllPressed]}
               >
                 <PixelIcon name={icon} color={color} />
                 <Text
@@ -1967,8 +2015,10 @@ const makeStyles = (c: ThemeColors) =>
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, paddingHorizontal: spacing.xxxl },
     loadingBar: { width: '60%' },
     selectBar: {
-      borderTopLeftRadius: 16,
-      borderTopRightRadius: 16,
+      borderTopLeftRadius: radius.lg,
+      borderTopRightRadius: radius.lg,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: c.border,
       backgroundColor: c.surface,
       overflow: 'hidden',
       flexShrink: 1,
@@ -1987,7 +2037,7 @@ const makeStyles = (c: ThemeColors) =>
     selectAllPressed: { backgroundColor: c.surfaceRaised },
     selectAllLabel: { ...type.bodyStrong, fontSize: type.size.base, color: c.textMuted, textAlign: 'center' },
     selectActionRow: { flexDirection: 'row' },
-    selectAction: { flex: 1, minWidth: 48, minHeight: 60, alignItems: 'center', justifyContent: 'center', gap: spacing.xs, padding: spacing.xs },
+    selectAction: { flex: 1, minWidth: 48, minHeight: 60, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', gap: spacing.xs, padding: spacing.xs },
     selectActionLabel: { ...type.body, fontSize: type.size.md, textAlign: 'center' },
     selectCount: { ...type.bodyStrong, fontSize: type.size.base, color: c.text, flex: 1 },
     muted: { ...type.body, fontSize: type.size.md, color: c.textMuted },

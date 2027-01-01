@@ -91,6 +91,29 @@ class DownloadNoticeTextTest {
         val vpn = TransferSummary(pausedByRules = 2, ruleReason = "vpn_required")
         assertEquals("Paused: waiting for VPN", DownloadNoticeText.stateTitle(vpn))
         assertEquals("Turn on your VPN to go on", DownloadNoticeText.stateText(vpn))
+        val access = TransferSummary(pausedByRules = 2, ruleReason = StorageHealth.ACCESS_OFF)
+        assertEquals("Maglev needs access to all files", DownloadNoticeText.stateTitle(access))
+        assertEquals("2 downloads will go on by themselves", DownloadNoticeText.stateText(access))
+        assertEquals("Waiting for access to all files${sep}45%", DownloadNoticeText.childWaitingRule(StorageHealth.ACCESS_OFF, 45))
+    }
+
+    @Test fun theAccessIsAskedForOnceInTheOngoingNotice() {
+        assertEquals("Maglev needs access to all files", DownloadNoticeText.accessLine("3 on the way", off = true))
+        assertNull(DownloadNoticeText.accessLine(DownloadNoticeText.NEEDS_ACCESS, off = true))
+        assertNull(DownloadNoticeText.accessLine("3 on the way", off = false))
+    }
+
+    @Test fun aRowHeldForTheAccessNamesItAndIsNotStoppedForGood() {
+        fun row(by: String, code: String?) = mapOf(
+            "id" to "a", "state" to "PAUSED", "paused_by" to by, "error" to code?.let { mapOf("code" to it) },
+        )
+        fun item(by: String, code: String?) = DownloadNoticeModel.items(listOf(row(by, code)), emptyList(), emptyList()).single()
+        assertEquals(StorageHealth.ACCESS_OFF, item("storage_unavailable", StorageHealth.ACCESS_OFF).pausedBy)
+        assertEquals("storage_unavailable", item("storage_unavailable", null).pausedBy)
+        assertFalse(item("user", StorageHealth.ACCESS_OFF).errored)
+        assertTrue(item("user", "DISK_FULL").errored)
+        val link = mapOf("id" to "dl_a", "state" to "paused", "paused_by" to "storage_unavailable", "error" to mapOf("code" to StorageHealth.ACCESS_OFF))
+        assertEquals(StorageHealth.ACCESS_OFF, DownloadNoticeModel.items(emptyList(), listOf(link), emptyList()).single().pausedBy)
     }
 
     @Test fun pausedByYouAndSeedingOnlyKeepTheirWords() {

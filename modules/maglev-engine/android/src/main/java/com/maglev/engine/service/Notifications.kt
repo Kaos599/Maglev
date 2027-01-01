@@ -13,6 +13,7 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.maglev.engine.R
+import com.maglev.engine.permissions.PermissionHelper
 import com.maglev.engine.share.ShareHandoff
 
 /** Aggregate view of the torrent list used for the ongoing notification and service decisions. */
@@ -67,6 +68,8 @@ data class TransferSummary(
 }
 
 object Notifications {
+    @Volatile private var channelsReady = false
+
     const val CH_TRANSFERS = "transfers"
     const val CH_COMPLETED = "completed"
     const val ID_ONGOING = 4101
@@ -100,9 +103,8 @@ object Notifications {
         val reminders = NotificationChannel(CH_NEEDS_YOU, "Needs you", NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "Only when you need to do something, with the fix as its button"
         }
-        nm.createNotificationChannel(transfers)
-        nm.createNotificationChannel(completed)
-        nm.createNotificationChannel(reminders)
+        nm.createNotificationChannels(listOf(transfers, completed, reminders))
+        channelsReady = true
         NoticeGate.migrateOnce(context)
     }
 
@@ -227,6 +229,7 @@ object Notifications {
             .setPublicVersion(publicVersion(context, n.publicTitle, n.publicText))
             .setContentIntent(tapIntent(context, n))
         n.boostText?.let { b.setSubText(it) }
+        val ask = DownloadNoticeText.accessLine(n.title, PermissionHelper.allFilesOff(context))
         // Only while a download's own notification is up: a group summary with no children may be removed by Android,
         // and this one is the service's. The poster posts a child first and drops the group before the last child goes.
         if (n.grouped) b.setGroup(GROUP_DOWNLOADS).setGroupSummary(true)
@@ -246,12 +249,13 @@ object Notifications {
                 style.setProgress(n.progressMax)
             }
             b.setStyle(style)
-            val shown = if (ROWS_UNDER_PROGRESS_STYLE) n.expandedText else n.text
+            val shown = ask ?: if (ROWS_UNDER_PROGRESS_STYLE) n.expandedText else n.text
             if (shown.isNotEmpty()) b.setContentText(shown)
         } else {
-            if (n.text.isNotEmpty()) b.setContentText(n.text)
+            val text = ask ?: n.text
+            if (text.isNotEmpty()) b.setContentText(text)
             if (n.showBar) b.setProgress(100, n.barPct.coerceAtLeast(0), n.barPct < 0)
-            if (n.rows.isNotEmpty()) b.setStyle(NotificationCompat.BigTextStyle().bigText(n.expandedText))
+            if (n.rows.isNotEmpty()) b.setStyle(NotificationCompat.BigTextStyle().bigText(listOfNotNull(ask, n.expandedText).joinToString("\n")))
         }
         // A group summary can't be promoted, so One per download has no Live Update chip while its children show.
         if (n.promote && !n.grouped) {
@@ -608,6 +612,7 @@ object Notifications {
             NotificationCompat.Builder(context, CH_NEEDS_YOU)
                 .setSmallIcon(R.drawable.ic_tile_maglev)
                 .setContentTitle(com.maglev.engine.RestartEntryPolicy.reminderTitle(count))
+                .setContentText(if (PermissionHelper.allFilesOff(context)) DownloadNoticeText.NEEDS_ACCESS else null)
                 .setAutoCancel(true)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setContentIntent(contentIntent(context))
@@ -717,7 +722,8 @@ object Notifications {
     /** True when the notification was handed to the system (notifications allowed, permission granted). */
     internal fun post(context: Context, id: Int, n: Notification): Boolean {
         return try {
-            ensureChannels(context)
+            // Service startup and channel settings still refresh channel metadata explicitly.
+            if (!channelsReady) ensureChannels(context)
             val nm = NotificationManagerCompat.from(context)
             if (nm.areNotificationsEnabled()) {
                 nm.notify(id, n)

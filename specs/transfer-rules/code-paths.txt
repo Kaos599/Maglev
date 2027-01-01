@@ -15,3 +15,5 @@ native/maglev-core/src/http_dl/driver/actions.rs
 native/maglev-core/src/http_dl/driver/govern.rs
 native/maglev-core/src/http_dl/driver/dispatch.rs
 modules/maglev-engine/android/src/main/java/com/maglev/engine/AutoRetryWorker.kt
+native/maglev-core/src/http_dl/driver/stream_run.rs
+native/maglev-core/src/http_dl/driver/transfer.rs

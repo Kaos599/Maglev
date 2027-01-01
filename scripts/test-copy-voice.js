@@ -71,6 +71,28 @@ async function main() {
   collect(notices, ['notices'], 'notice', items);
   collect(banners, ['banners'], 'banner', items);
   collect(empty, ['empty'], 'empty', items);
+  // These titles and bodies reach the screen through conditional props and callbacks.
+  const options = fs.readFileSync(path.join(root, 'app/download-options.tsx'), 'utf8');
+  check('download option errors use shared confirmation and audio copy',
+    options.includes('downloadOptionsNotice.soundChanged(') && options.includes('downloadOptionsNotice.soundMissing') &&
+    !/Tap Download or Add to queue again|The sound track is now|confirm the sound track/.test(options));
+  for (const [key, text] of Object.entries(copy.downloadOptionsNotice)) {
+    collect(text, ['downloadOptionsNotice', key], key === 'title' ? 'banner.title' : 'banner.body', items);
+  }
+  collect(copy.sourceEditErrors, ['sourceEditErrors'], 'banner.body', items);
+  collect(copy.quickShareCopy.repairNote, ['quickShareCopy', 'repairNote'], 'empty.body', items);
+  for (const [key, value] of Object.entries(copy.addFlowCopy)) {
+    if (key === 'repairQueueNote') {
+      collect(value, ['addFlowCopy', key], 'empty.body', items);
+    } else if (key === 'duplicate') {
+      const titles = new Set(['fileExists', 'inTransfers', 'actionFailed', 'verifyFailed', 'replace']);
+      for (const [name, text] of Object.entries(value)) {
+        collect(text, ['addFlowCopy', key, name], titles.has(name) ? 'banner.title' : 'banner.body', items);
+      }
+    } else {
+      collect(value, ['addFlowCopy', key], key === 'transfersChanged' ? 'banner.body' : 'banner.title', items);
+    }
+  }
   // Font setting descriptions follow the banner body rules (16 words, ends with a period).
   for (const o of copy.fontStyleCopy.options) collect(o.description, ['fontStyleCopy', o.value], 'banner.body', items);
   // In-app updates: notices and hints follow the notice and banner body rules.
@@ -134,8 +156,11 @@ async function main() {
     }
   }
   check('empty titles exist', emptyBlocks.length > 10);
-  // Empty states without a body here get one from the engine at run time (an error message).
-  check('only run-time-body empty states omit a body', noBody.every((k) => ['timedOut', 'readFailed', 'waitingForNetwork', 'deviceOnNetwork', 'badLink', 'loadFailed'].includes(k)), noBody.join(', '));
+  // The engine supplies error details. Search may have no recents, and Reload and Retry stand alone.
+  const optionalBody = ['timedOut', 'readFailed', 'waitingForNetwork', 'deviceOnNetwork', 'badLink', 'loadFailed', 'idle', 'crashed', 'historyFailed'];
+  check('only known dynamic or action-only states omit a body', noBody.every((k) => optionalBody.includes(k)), noBody.join(', '));
+  const screenSource = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+  check('browser failures offer recovery without repeating the action', !empty.browser.crashed.body && !empty.browser.historyFailed.body && /label: 'Reload'/.test(screenSource('app/browser.tsx')) && /label: historyCopy.retry/.test(screenSource('app/browser-history.tsx')));
 
   // ---- call sites ----
   const SKIP = new Set(['node_modules', '.git']);

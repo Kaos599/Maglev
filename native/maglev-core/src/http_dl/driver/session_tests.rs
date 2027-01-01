@@ -24,10 +24,12 @@ struct Site {
     mode: AtomicU8,
     /// Once: send half the file, then want this cookie.
     cut_then: parking_lot::Mutex<Option<String>>,
+    /// Hold the cut response open until a test observes saved progress.
+    cut_wait: AtomicBool,
     /// The size of the file it serves.
     len: AtomicUsize,
     hits: AtomicUsize,
-    starts: parking_lot::Mutex<Vec<usize>>,
+    starts: parking_lot::Mutex<Vec<(String, usize)>>,
     /// Too busy to look at anyone's cookie: 503 with this Retry-After.
     busy: parking_lot::Mutex<Option<&'static str>>,
     /// Requests for /a.bin wait here before they are answered.
@@ -72,14 +74,16 @@ async fn answer(mut sock: TcpStream, st: Arc<Site>) -> std::io::Result<()> {
         let out = format!("HTTP/1.1 {head}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
         return sock.write_all(out.as_bytes()).await;
     }
-    let file = body(st.len.load(SeqCst));
+    let len = st.len.load(SeqCst);
     let range = req.split("range: bytes=").nth(1).and_then(|r| r.split("\r\n").next()).unwrap_or("0-");
     let (a, b) = range.split_once('-').unwrap_or(("0", ""));
     let start: usize = a.parse().unwrap_or(0);
-    let end = b.parse::<usize>().map(|e| e + 1).unwrap_or(file.len()).min(file.len());
+    let end = b.parse::<usize>().map(|e| e + 1).unwrap_or(len).min(len);
     if end - start > 1 {
-        st.starts.lock().push(start);
+        st.starts.lock().push((good, start));
     }
+    // Record a range in the accepting session before generating megabytes of fixture data.
+    let file = body(len);
     let head = format!(
         "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nETag: \"v{}\"\r\nContent-Range: bytes {start}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         file.len(), end - 1, file.len(), end - start
@@ -89,8 +93,14 @@ async fn answer(mut sock: TcpStream, st: Arc<Site>) -> std::io::Result<()> {
     if let Some(next) = cut {
         sock.write_all(&file[start..start + (end - start) / 2]).await?;
         sock.flush().await?;
-        // Other parts asked meanwhile still get theirs, and this one's bytes are saved before the site changes its mind.
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        // This test-controlled gate keeps the connection open until saved progress is observed.
+        if st.cut_wait.load(SeqCst) {
+            while st.cut_wait.load(SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        } else {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
         *st.good.lock() = next;
         return Ok(());
     }
@@ -102,6 +112,7 @@ async fn site(mode: u8) -> (u16, Arc<Site>) {
         good: parking_lot::Mutex::new("ok".into()),
         mode: AtomicU8::new(mode),
         cut_then: parking_lot::Mutex::new(None),
+        cut_wait: AtomicBool::new(false),
         len: AtomicUsize::new(LEN),
         hits: AtomicUsize::new(0),
         starts: parking_lot::Mutex::new(Vec::new()),
@@ -179,7 +190,7 @@ async fn a_check_waits_and_goes_on_with_the_session_that_passed_it() {
     d.refresh_url(&id, "", &session("passed")).await.unwrap();
     wait_state(&d, "finished").await;
     assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), body(LEN));
-    assert_eq!(st.starts.lock().last().copied(), Some(held), "nothing is downloaded twice");
+    assert_eq!(st.starts.lock().last().map(|(_, start)| *start), Some(held), "nothing is downloaded twice");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -550,9 +561,18 @@ async fn a_download_in_several_parts_waits_for_you_and_goes_on_too() {
     let len = 9 * 1024 * 1024 + 123;
     st.len.store(len, SeqCst);
     *st.cut_then.lock() = Some("passed".into());
+    st.cut_wait.store(true, SeqCst);
     let d = engine(&dir);
     let opts = found("ok").replace(r#""segments":1"#, r#""segments":4"#);
     let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), &opts).unwrap().id;
+    // The server must not invalidate the old session until the engine has written bytes, independent of load.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if d.snapshots().first().and_then(|s| s["downloaded"].as_u64()).unwrap_or(0) > 0 { break; }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }).await.expect("the first part never saved progress");
+    st.cut_wait.store(false, SeqCst);
     let snap = wait_state(&d, "needs_link").await;
     assert!(snap["downloaded"].as_u64().unwrap() > 0);
     assert_eq!((snap["error"]["code"].as_str(), snap["session_wait"].as_str()), (Some("PAGE_INSTEAD"), Some("open")));
@@ -588,12 +608,14 @@ async fn a_site_that_stops_a_download_in_several_parts_costs_none_of_its_bytes()
         assert_eq!(layout.len(), 4, "{tag}: the parts were given up");
         assert_eq!(snap["downloaded"].as_u64(), Some(held_of(&layout)), "{tag}");
         assert!(!d.inner.lock().records[&id].split_off, "{tag}");
-        let before = st.starts.lock().len();
+        // An old request can still be running when needs_link arrives. Identify the
+        // resumed requests by their accepted session, independent of completion order.
         d.refresh_url(&id, "", &session("passed")).await.unwrap();
         wait_state(&d, "finished").await;
         assert!(std::fs::read(dir.join("a.bin")).unwrap() == body(len), "{tag}: not the file");
         let mut left: Vec<usize> = layout.iter().filter(|s| s.pos <= s.end).map(|s| s.pos as usize).collect();
-        let mut asked = st.starts.lock()[before..].to_vec();
+        let mut asked: Vec<_> = st.starts.lock().iter()
+            .filter(|(sid, _)| sid == "passed").map(|(_, pos)| *pos).collect();
         left.sort();
         asked.sort();
         assert_eq!(asked, left, "{tag}: bytes were downloaded twice");

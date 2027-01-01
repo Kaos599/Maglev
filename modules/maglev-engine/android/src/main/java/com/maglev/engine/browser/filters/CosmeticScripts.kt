@@ -31,7 +31,7 @@ object CosmeticScripts {
   var ownDocument = document;
   function Hider(host, r, blankFrame) {
     var document = blankFrame || ownDocument;
-    var exceptions = r.exceptions || [];
+    var exceptions = r.exceptions || [], exceptionKey = r.exceptionKey || 0;
     var seenC = {}, seenI = {}, newC = [], newI = [], gTimer = 0;
     // The longest name in the lists is half as long. A page could use one to push a whole batch over the cap on a question.
     var BATCH = 400, NAME = 128;
@@ -55,7 +55,9 @@ object CosmeticScripts {
       resting = false;
       var c = newC.splice(0, BATCH), n = newI.splice(0, BATCH);
       if (c.length || n.length) {
-        host.ask('ids', { classes: c, ids: n, exceptions: exceptions }, function (sel) {
+        var question = { classes: c, ids: n, exceptions: exceptions };
+        if (exceptionKey) question.exceptionKey = exceptionKey;
+        host.ask('ids', question, function (sel) {
           if (!sel) askLater(c, n);
           else if (sel.length) host.hide(sel);
         });
@@ -199,7 +201,11 @@ object CosmeticScripts {
       var act = f.action;
       for (var i = 0; i < els.length; i++) {
         var e = els[i];
-        if (!act) e.style.setProperty('display', 'none', 'important');
+        if (!act) {
+          if (e.style.getPropertyValue('display') !== 'none' || e.style.getPropertyPriority('display') !== 'important') {
+            e.style.setProperty('display', 'none', 'important');
+          }
+        }
         else if (act.type === 'remove') e.remove();
         else if (act.type === 'style') applyStyle(e, act.arg);
         else if (act.type === 'remove-attr') e.removeAttribute(act.arg);
@@ -219,9 +225,18 @@ object CosmeticScripts {
       pTimer = 0;
       pIdle = 0;
       var t0 = Date.now();
-      for (var i = 0; i < procs.length; i++) {
-        try { apply(procs[i], find(procs[i])); } catch (e) {}
+      // Keep outstanding page records. Our own class and element removals must not start another pass.
+      if (watcher && watcher.takeRecords) {
+        var pending = watcher.takeRecords();
+        if (pending.length) changed(pending);
       }
+      if (watcher) watcher.disconnect();
+      try {
+        // A later selector can depend on what the previous one removed.
+        for (var i = 0; i < procs.length; i++) {
+          try { apply(procs[i], find(procs[i])); } catch (e) {}
+        }
+      } finally { if (watcher) observe(); }
       var spent = Date.now() - t0;
       if (spent > 40) gap = Math.min(gap * 2, 4000);
     }
@@ -235,20 +250,44 @@ object CosmeticScripts {
     }
 
     if (r.generichide && !procs.length) return;
-    function observe() {
-      var root = document.documentElement;
-      if (!root) return false;
-      new MutationObserver(function (list) {
+    var watcher;
+    function changed(list) {
         if (!r.generichide) {
+          var roots;
           for (var i = 0; i < list.length; i++) {
             var m = list[i];
             if (m.type === 'attributes') { note(m.target); }
-            else for (var j = 0; j < m.addedNodes.length; j++) scan(m.addedNodes[j]);
+            else for (var j = 0; j < m.addedNodes.length; j++) {
+              var added = m.addedNodes[j];
+              if (added.nodeType !== 1) continue;
+              if (!roots) roots = new Set();
+              roots.add(added);
+            }
           }
+          // A parent and its new children can arrive in either order. Use the final tree so moved nodes
+          // still get scanned. Very deep nesting falls back to an extra scan instead of an unbounded walk.
+          if (roots) roots.forEach(function (el) {
+            var parent = el.parentNode;
+            for (var depth = 0; parent && depth < 32; depth++, parent = parent.parentNode) {
+              if (roots.has(parent)) return;
+            }
+            scan(el);
+          });
           later();
         }
-        laterProcs();
-      }).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'id'] });
+        for (var k = 0; procs.length && k < list.length; k++) {
+          var change = list[k];
+          if (change.type !== 'attributes' || change.oldValue !== change.target.getAttribute(change.attributeName)) {
+            laterProcs();
+            break;
+          }
+        }
+    }
+    function observe() {
+      var root = document.documentElement;
+      if (!root) return false;
+      if (!watcher) watcher = new MutationObserver(changed);
+      watcher.observe(root, { childList: true, subtree: true, attributes: true, attributeOldValue: procs.length > 0, attributeFilter: ['class', 'id'] });
       return true;
     }
     // At once only when the page is parsed: before that there is little to find, and a phone has the most to do.
@@ -452,14 +491,17 @@ object CosmeticScripts {
         var sweepFrames = function (root) {
           if (root.nodeType !== 1) return;
           if (root.localName === 'iframe' || root.localName === 'frame') collapseFrame(root);
-          var inner = root.querySelectorAll ? root.querySelectorAll('iframe[src],frame[src]') : [];
+          if (!root.firstElementChild) return;
+          var inner = root.querySelectorAll('iframe[src],frame[src]');
           for (var i = 0; i < inner.length; i++) collapseFrame(inner[i]);
         };
         new MutationObserver(function (list) {
           for (var i = 0; i < list.length; i++) {
             var m = list[i];
-            if (m.type === 'attributes') sweepFrames(m.target);
-            else for (var j = 0; j < m.addedNodes.length; j++) sweepFrames(m.addedNodes[j]);
+            if (m.type === 'attributes') {
+              var target = m.target;
+              if (target.localName === 'iframe' || target.localName === 'frame') collapseFrame(target);
+            } else for (var j = 0; j < m.addedNodes.length; j++) sweepFrames(m.addedNodes[j]);
           }
         }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
         // Frames parsed before this script's observer existed are checked once now.
@@ -546,12 +588,15 @@ object CosmeticScripts {
       watched.add(doc);
       function sweep(node) {
         if (node.nodeType !== 1) return;
-        var all = node.querySelectorAll ? Array.prototype.slice.call(node.querySelectorAll('iframe')) : [];
-        if (node.localName === 'iframe') all.push(node);
-        for (var i = 0; i < all.length; i++) {
-          var src = all[i].getAttribute('src');
-          if (!src || /^(about|javascript):/i.test(src)) look(all[i], mute);
+        if (node.firstElementChild) {
+          var inner = node.querySelectorAll('iframe');
+          for (var i = 0; i < inner.length; i++) checkFrame(inner[i]);
         }
+        if (node.localName === 'iframe') checkFrame(node);
+      }
+      function checkFrame(frame) {
+        var src = frame.getAttribute('src');
+        if (!src || /^(about|javascript):/i.test(src)) look(frame, mute);
       }
       new MutationObserver(function (list) {
         // document.open() takes the listeners off as well. Adding one that is still there does nothing.
@@ -697,10 +742,22 @@ object CosmeticScripts {
     var waiting = {}, seq = 0, started = false;
     // borrowed: a blank frame's address is that of the page that wrote it, so what Maglev noted of it says nothing of this frame.
     var page = frameAddress(), borrowed = page !== location.href, waits = [1000, 4000, 11000];
-    function init() { h.postMessage(JSON.stringify({ t: 'init', url: page, borrowed: borrowed })); }
-    var askIds = function (kind, payload, cb) {
-      var n = ++seq; waiting[n] = cb;
-      payload.t = 'ids'; payload.n = n;
+    function init() { h.postMessage(JSON.stringify({ t: 'init', borrowed: borrowed, url: page })); }
+    var askIds = function (kind, data, cb) {
+      var n = ++seq;
+      var payload = { t: 'ids', n: n, frame: !!data.frame, classes: data.classes, ids: data.ids, exceptions: data.exceptions };
+      if (data.exceptionKey) payload.exceptionKey = data.exceptionKey;
+      var exceptions = payload.exceptions;
+      if (payload.exceptionKey) delete payload.exceptions;
+      waiting[n] = function receive(m) {
+        if (m.missingExceptions && payload.exceptionKey && !payload.exceptions) {
+          payload.exceptions = exceptions;
+          waiting[n] = receive;
+          h.postMessage(JSON.stringify(payload));
+          return;
+        }
+        cb(m.again ? null : m.selectors || []);
+      };
       h.postMessage(JSON.stringify(payload));
     };
     // WebView takes this script's questions for the page's own, so those for a blank frame say what they are.
@@ -708,7 +765,7 @@ object CosmeticScripts {
     // The rules for the blank frames in this page, asked for once, when the first one is found. "borrowed" has Maglev send
     // the styles as well: what it gave this page's start script never got into those frames.
     var frameRules = null, inLine = [], frameWaits = waits.slice();
-    function askFrameRules() { h.postMessage(JSON.stringify({ t: 'init', url: page, borrowed: true })); }
+    function askFrameRules() { h.postMessage(JSON.stringify({ t: 'init', borrowed: true, url: page })); }
     var rulesForFrames = function (cb) {
       if (frameRules) { cb(frameRules); return; }
       if (inLine.push(cb) === 1) askFrameRules();
@@ -732,7 +789,7 @@ object CosmeticScripts {
         // Last, and on its own: whatever a page does to these, its ads are hidden.
         if (m.script_calls) { try { runIsolatedCalls(m.script_calls); } catch (e) {} }
       } else if (m.t === 'ids' && waiting[m.n]) {
-        var cb = waiting[m.n]; delete waiting[m.n]; cb(m.again ? null : m.selectors || []);
+        var cb = waiting[m.n]; delete waiting[m.n]; cb(m);
       }
     };
     // Longer than the part Maglev looks a page up by, and far below what a message may hold.
