@@ -65,7 +65,7 @@ import { afterSheetCloses } from '../../components/browser/FloatingSheet';
 import { dismissClip } from '../../utils/prefs/clipboard';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import { findPage, sessionOpen, sessionOver, sessionPage } from '../../utils/browser/sessionHandOff';
-import { RELINK, advanceSlow, canOpenPageForLink, canUpdateLink, changeHeldReason, relinkOutcome, SLOW_MS } from '../../components/transfers/relink';
+import { RELINK, advanceSlow, canOpenPageForLink, canReplacePausedHls, canUpdateLink, changeHeldReason, relinkOutcome, SLOW_MS } from '../../components/transfers/relink';
 import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { ChangeLinkSheet } from '../../components/transfers/ChangeLinkSheet';
 import { ExistingDownloadSheet } from '../../components/detail/ExistingFilesSheet';
@@ -556,6 +556,7 @@ export default function DownloadScreen() {
         {compact && d.state === 'downloading' ? <CompactLine down={d.downBps} etaSecs={d.eta >= 0 ? d.eta : undefined} bolt={barFlow != null} /> : null}
         {/* Slow or stalled for a while: one text button that opens Change link. Never shown while the speed is normal. */}
         {showSlow ? <Button label={RELINK.slowHint} variant="ghost" onPress={() => void startChangeLink()} testID="slow-try-another" /> : null}
+        {canReplacePausedHls(d) ? <Button label={RELINK.fromPage} variant="ghost" onPress={linkFromPage} testID="paused-hls-relink" /> : null}
       </ProgressCard>
 
       {/* The one-line hint while a download that can't resume is running. */}

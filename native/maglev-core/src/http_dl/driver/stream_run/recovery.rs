@@ -87,7 +87,7 @@ pub(super) async fn check_prefix(
     let budget = memory.budget(MAX_SEGMENT_BYTES);
     std::io::Seek::rewind(file).map_err(|_| mismatch())?;
     let mut prefix = std::io::Read::take(file, old.bytes);
-    continuity::verify(&mut prefix, pos, track.items.len(), usize::from(legacy && track.fmp4), |i| {
+    continuity::verify(&mut prefix, pos, track.items.len(), if legacy { track.init_items } else { 0 }, |i| {
         // The previous item has been compared and dropped before the next fetch.
         if i > 0 { budget.release(i - 1); }
         let budget = &budget;
@@ -109,7 +109,7 @@ pub(super) async fn check_prefix(
                 let trim = data.len() - strip_ts_prefix(&data).len();
                 data.drain(..trim);
             }
-            Ok(data)
+            track.with_init(i, data).ok_or(FetchFail::Short)
         }
     }).await
 }

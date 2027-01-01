@@ -193,6 +193,7 @@ pub struct EngineError {
     /// Set for `HTTP_STATUS`: the status the server answered.
     pub http_status: Option<u16>,
     pub(crate) media: Option<(MediaStage, MediaReason)>,
+    pub(crate) live_hls: Option<bool>,
 }
 
 impl EngineError {
@@ -205,6 +206,7 @@ impl EngineError {
             merged_trackers: None,
             http_status: None,
             media: None,
+            live_hls: None,
         }
     }
 
@@ -233,6 +235,7 @@ impl EngineError {
             merged_trackers: None,
             http_status: None,
             media: None,
+            live_hls: None,
         }
     }
 
@@ -291,6 +294,9 @@ impl EngineError {
         }
         if let Some(status) = self.http_status {
             m.insert("http_status".into(), Value::from(status));
+        }
+        if let Some(hls) = self.live_hls {
+            m.insert("live_hls".into(), json!(hls));
         }
         if let Some((stage, reason)) = self.media {
             m.insert("media_stage".into(), json!(stage));

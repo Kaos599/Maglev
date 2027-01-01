@@ -1012,7 +1012,7 @@ async fn a_running_download_is_refused_untouched() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_paused_stream_does_not_take_a_new_link() {
+async fn a_paused_stream_does_not_take_an_unconfirmed_link() {
     let (dir, port) = (tmp("stream"), serve().await);
     let d = build(&dir, &[]);
     put(&d, &dir, port, State::Paused(PauseReason::User));
@@ -1501,7 +1501,7 @@ async fn a_refused_relink_keeps_the_audio_link_of_the_one_that_won() {
     let late = format!(r#"{{"parts":{{"video":{{"url":"http://127.0.0.1:{port}/late-video.mp4"}},"audio":{{"url":"http://127.0.0.1:{port}/late-audio.m4a"}}}}}}"#);
     let opts = parse_options(&late).unwrap();
     let (clean, auth) = parse_http_url(&format!("http://127.0.0.1:{port}/late-video.mp4")).unwrap();
-    let e = d.refresh_stream_url("dl_a", clean, auth, opts, &|| true).await.unwrap_err();
+    let e = d.refresh_stream_url("dl_a", clean, auth, opts, &|| true, (State::NeedsLink, &before.url, 0)).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::InvalidState);
     let after = rec(&d);
     assert_eq!(after.url, before.url);

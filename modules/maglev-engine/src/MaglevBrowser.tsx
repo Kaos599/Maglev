@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Platform, requireNativeViewManager, requireOptionalNativeModule } from 'expo-modules-core';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
+import type { StreamKind } from './MaglevEngine.types';
 import type { PasswordCharge, PasswordChargeEvent, PasswordFillEvent, PasswordReply } from './MaglevPasswords.ts';
 
 /**
@@ -32,7 +33,7 @@ export type FoundItem = {
   height: number | null;
   /** `stream-sniff`: a playlist the page fetched, found by the type the server sent rather than by its address. */
   source: 'network' | 'page' | 'page-more' | 'download' | 'stream-sniff';
-  stream: null | 'hls' | 'dash';
+  stream: null | StreamKind;
   /** An idle child player declared this playlist. Wait for selection or independent confirmation before probing. */
   provisional?: boolean;
   pageUrl: string;

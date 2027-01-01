@@ -477,6 +477,7 @@ export type EngineResult<T = object> =
       /** Set with `HTTP_STATUS` (and `AUTH_REQUIRED`, `LINK_REFUSED`): the status the server answered. */
       httpStatus?: number;
       /** Optional stream probe context. No request data or server text. */
+      liveHls?: boolean;
       mediaStage?: 'root' | 'quality';
       mediaReason?: 'empty' | 'nested' | 'changed_init' | 'page' | 'live' | 'protected' | 'unsupported' | 'http' | 'network' | 'too_large';
       /** Set by a failed update check or install: epoch ms when GitHub's wait ends, when known. */
@@ -1267,10 +1268,11 @@ export interface AddDebridOptions {
 }
 
 /** The adaptive stream format of a saved link. */
-export type StreamKind = 'hls' | 'dash';
+export type StreamKind = 'hls' | 'dash' | 'smooth';
 
 export interface DownloadStream {
   kind: StreamKind | 'parts';
+  canVerifyPartial?: boolean;
   segmentsDone: number;
   segmentsTotal: number;
 }
@@ -1299,6 +1301,7 @@ export interface StreamVariant {
 }
 
 export interface StreamAudioTrack {
+  codecs?: string | null;
   id: string;
   lang: string | null;
   name: string | null;
@@ -1907,7 +1910,7 @@ export interface MaglevEngineApi {
     userAgent: string,
     options: { cookie?: string | null; referer?: string | null },
     timeoutMs: number,
-  ): Promise<EngineResult<{ url: string; userAgent: string }>>;
+  ): Promise<EngineResult<{ url: string; userAgent: string; referer?: string }>>;
   /**
    * The page's files as trimmed yt-dlp JSON text. Never throws. With a `readId`, `videoSitesCancel(readId)` kills the
    * read, which then resolves `CANCELLED`. A fresh cached read of the link, or one still running, is reused; `fresh`

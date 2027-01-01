@@ -62,6 +62,26 @@ async function probeOwnership() {
       check('active probe keeps the accepted refreshed pair', result.res === success && result.url === fresh && result.userAgent === 'new');
     }
   }
+  for (const [hint, expected] of [
+    ['https://cdn.test/embed/episode', 'https://cdn.test/embed/episode'],
+    ['https://frame.test/private?personal=1', target.referer],
+    ['https://other.test/', target.referer],
+    ['https://cdn.test:8443/player', target.referer],
+    ['https://user@cdn.test/player', target.referer],
+    ['https://cdn.test/a.m3u8', target.referer],
+    ['http://cdn.test/player', target.referer],
+  ]) {
+    const refs = [];
+    const result = await probeStreamWithAgents({
+      headersFor: async t => { refs.push(t.referer); return {}; },
+      cookieFor: async () => null,
+      probeStream: async url => url === fresh ? success : refused,
+      resolveFreshStreamLink: async () => ({ ok: true, url: fresh, userAgent: 'new', referer: hint }),
+    }, target);
+    check('refresh keeps the proven frame context for probe and download ' + hint,
+      refs.join() === [target.referer, target.referer, expected].join() && result?.referer === expected);
+  }
+
   // Exercise the sheet's real wrapper and builder, deferring only the WebView cookie calls.
   const { buildDownloadHeaders } = await import('../components/browser/downloadHeaders.ts');
   const ts = require('typescript');

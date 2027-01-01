@@ -19,7 +19,7 @@ stateDiagram-v2
   Preview --> Error: playback fails
   Preview --> Sheet: leave
   Opening --> Sheet: leave
-  Error --> Sheet: dismiss
+  Error --> Sheet: dismiss or stop
 ```
 
 ## Rules
@@ -50,7 +50,7 @@ StreamPreview.cfg checks a foreground player that closes on stop.
 
 ## What the model leaves out
 
-Buffering, pausing, resuming and reaching the end all keep one player on screen. The model covers ownership. Kotlin tests check URL and proxy policy separately.
+Buffering, pausing, resuming and reaching the end all keep one player on screen. An error owns at most one dialog. Leaving the activity releases that dialog before the Android window goes away. A playable live stream offers Play live as its primary action and never offers Save. The model covers ownership. Kotlin tests check URL and proxy policy separately.
 
 ## Redirects
 

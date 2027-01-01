@@ -1,4 +1,5 @@
 import React, { useMemo, useRef } from 'react';
+import type { StreamKind } from 'maglev-engine';
 import { haptic } from '../../constants/haptics';
 import { ListRow } from '../ui';
 import { FloatingSheet, NoteRow } from './FloatingSheet';
@@ -11,8 +12,8 @@ export interface MediaMenuProps {
   onClose: () => void;
   /** Save image, Download video, Save preview image: a normal found download (name and folder sheet). `url` is the address to save. */
   onSave: (hit: MediaHit, url: string) => void;
-  /** A stream manifest (HLS or DASH). Falls back to `onSave` when not given. */
-  onStream?: (hit: MediaHit, url: string, kind: 'hls' | 'dash') => void;
+  /** A stream manifest. Falls back to `onSave` when not given. */
+  onStream?: (hit: MediaHit, url: string, kind: StreamKind) => void;
   onOpenNewTab: (url: string) => void;
   onCopy: (url: string) => void;
   onShare: (url: string) => void;

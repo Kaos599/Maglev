@@ -27,8 +27,8 @@ class PreviewPolicyTest {
         )) assertSame(original, previewDecoderOrder(original) { it })
     }
 
-    @Test fun acceptsBothKindsAndPublicCdnSegments() {
-        for (kind in listOf("hls", "dash")) {
+    @Test fun acceptsSupportedKindsAndPublicCdnSegments() {
+        for (kind in listOf("hls", "dash", "smooth")) {
             val policy = requireNotNull(PreviewPolicy.create(url, kind, false))
             assertTrue(policy.allows("https://cdn.example/part".toHttpUrl()))
             assertFalse(policy.allows("http://cdn.example/part".toHttpUrl()))
@@ -86,6 +86,15 @@ class PreviewPolicyTest {
         assertFalse(PreviewPolicy.directRoute(listOf(proxy, Proxy.NO_PROXY)))
         assertFalse(PreviewPolicy.directRoute(emptyList()))
         assertFalse(PreviewPolicy.directRoute(null))
+    }
+
+    @Test fun smoothPreviewRequiresClearFiniteMedia() {
+        PreviewPolicy.requireSmoothVod(live = false, hasProtection = false, durationUs = 3_000_000L)
+        assertThrows(IOException::class.java) { PreviewPolicy.requireSmoothVod(true, false, 3_000_000L) }
+        assertThrows(IOException::class.java) { PreviewPolicy.requireSmoothVod(false, true, 3_000_000L) }
+        for (duration in listOf(0L, Long.MIN_VALUE + 1)) {
+            assertThrows(IOException::class.java) { PreviewPolicy.requireSmoothVod(false, false, duration) }
+        }
     }
 
     @Test fun dynamicDashIsRejectedBeforeMedia3ProcessesIt() {
