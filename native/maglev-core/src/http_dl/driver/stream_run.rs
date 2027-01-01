@@ -44,11 +44,20 @@ const TS_SYNC_SCAN_LIMIT: usize = 4096;
 
 /// Drops disguised image/header bytes prepended before the first 188-byte MPEG-TS sync sequence.
 pub(super) fn strip_ts_prefix(data: &[u8]) -> &[u8] {
-    if data.first() == Some(&TS_SYNC_BYTE) || data.len() <= TS_PACKET_LEN * 2 + 1 {
+    if data.len() <= TS_PACKET_LEN * 2 + 1 {
+        return data;
+    }
+    // The sync byte is a plain 'G', which a GIF header starts with too. Only one at every packet shows a clean segment.
+    let first = data[0] == TS_SYNC_BYTE;
+    if first && data[TS_PACKET_LEN] == TS_SYNC_BYTE && data[TS_PACKET_LEN * 2] == TS_SYNC_BYTE {
         return data;
     }
     let max_i = (data.len() - (TS_PACKET_LEN * 2 + 1)).min(TS_SYNC_SCAN_LIMIT);
     for i in 1..=max_i {
+        // Whole packets behind a first sync byte, the bytes before belong to the stream: a packet there is damaged.
+        if first && i % TS_PACKET_LEN == 0 {
+            continue;
+        }
         // Require whole-packet alignment so packed-audio streams (AAC/MP3) with accidental 0x47 bytes stay intact.
         if data[i] == TS_SYNC_BYTE
             && data[i + TS_PACKET_LEN] == TS_SYNC_BYTE
@@ -3143,6 +3152,17 @@ mod tests {
         disguised[..4].copy_from_slice(b"\x89PNG");
         disguised.extend_from_slice(&ts);
         assert_eq!(strip_ts_prefix(&disguised), ts.as_slice());
+
+        // A GIF starts with 'G', which is the sync byte itself.
+        let mut gif = b"GIF89a".to_vec();
+        gif.resize(43, 0x3B);
+        gif.extend_from_slice(&ts);
+        assert_eq!(strip_ts_prefix(&gif), ts.as_slice());
+
+        // A clean stream with a damaged second packet keeps every packet.
+        let mut damaged = ts.repeat(3);
+        damaged[TS_PACKET_LEN] = 0;
+        assert_eq!(strip_ts_prefix(&damaged), damaged.as_slice());
 
         // Without 3-packet sync, bytes are left untouched.
         let raw = b"\x89PNGnot-a-ts-stream".to_vec();
