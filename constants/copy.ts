@@ -1007,6 +1007,7 @@ export const saveToCard = {
   chipByType: 'By type',
   chipMore: 'More',
   noteDefault: 'Straight into your download folder',
+  noteDefaultStaged: 'The full download needs space on your phone before Maglev copies it here.',
   noteStaged: 'Only for this download. The full download needs space on your phone before Maglev copies it here.',
   noteUnverified: 'Couldn’t check this folder. Check that it’s available before you download.',
   noteOnlyThis: 'Only for this download',
