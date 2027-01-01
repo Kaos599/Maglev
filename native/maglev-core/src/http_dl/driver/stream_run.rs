@@ -897,6 +897,11 @@ impl Downloads {
         let pick = legacy_pick(&spec, opts.confirmed_stream.as_ref());
         let (old_url, folder, name, bytes, old_stream, turn, epoch, recovered) = snapshot;
         let verify = pick.is_some() || recovered;
+        if holds && self.update(id, |r, _| r.relinked_checkpoint.map(|_| r.clone())).flatten()
+            .is_some_and(|r| files::stream_checkpoint(&r).is_none())
+        {
+            return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
+        }
         let unchanged = |rec: &DlRecord, live: &Live| {
             rec.state == State::NeedsLink && rec.url == old_url && rec.folder == folder && rec.name == name
                 && rec.held == bytes && rec.stream == old_stream && rec.verify_stream_prefix == recovered
@@ -1163,6 +1168,8 @@ impl Downloads {
             if free == name { return Ok(name); }
             let r = inner.records.get_mut(id).ok_or(Event::StorageGone)?;
             r.name = free.clone();
+            r.relinked_checkpoint = None;
+            r.verified_stream_parts.clear();
             r.held = 0;
             free
         };
@@ -1378,6 +1385,10 @@ impl Downloads {
         let Some(row) = self.update(&id, |r, _| r.clone()) else { return; };
         let tracks = &resolved.tracks;
         let checkpoint = files::stream_checkpoint(&row);
+        if checkpoint.is_none() && (verify || row.relinked_checkpoint.is_some()) {
+            self.dispatch(&id, Event::ValidatorChanged);
+            return;
+        }
         // The playlists can change again after a replacement link was accepted while paused.
         let saved = checkpoint.as_ref().and_then(|s| s.stream.as_ref());
         if !verify && spec.kind == StreamKind::Hls && resume_shape_changed(saved, tracks) {
@@ -1386,7 +1397,9 @@ impl Downloads {
         }
         let checkpoint = checkpoint.filter(|sc| {
             sc.stream.as_ref().is_some_and(|side| side.tracks.len() == tracks.len())
-                && (sc.stream_files.is_empty() || tracks.iter().all(|track| {
+                // A legacy checkpoint alone cannot authorize truncation. Only
+                // prefix verification returns open handles to such parts.
+                && (runs.len() == tracks.len() || tracks.iter().all(|track| {
                     let part = plan::part_file_name(&name, track.role);
                     let actual = publication::read_regular(&folder.join(&part)).and_then(|f| publication::identity(&f)).ok();
                     sc.stream_files.iter().any(|(n, id)| n == &part && Some(*id) == actual)
@@ -1425,7 +1438,7 @@ impl Downloads {
         for (i, t) in tracks.iter().enumerate().skip(opened) {
             let path = folder.join(plan::part_file_name(&name, t.role));
             let mut options = OpenOptions::new();
-            options.read(true).write(true).create(true).create_new(fresh).truncate(false);
+            options.read(true).write(true).create_new(fresh).truncate(false);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::OpenOptionsExt;
@@ -1444,8 +1457,8 @@ impl Downloads {
             };
             if fresh {
                 created.0.push((path, identity));
-            } else if checkpoint.as_ref().is_some_and(|sc| !sc.stream_files.is_empty()
-                && !sc.stream_files.contains(&(plan::part_file_name(&name, t.role), identity))) {
+            } else if !checkpoint.as_ref().is_some_and(|sc|
+                sc.stream_files.contains(&(plan::part_file_name(&name, t.role), identity))) {
                 self.dispatch(&id, Event::ValidatorChanged);
                 return;
             }
@@ -2809,6 +2822,27 @@ mod tests {
     }
 
     #[test]
+    fn a_legacy_rewrap_finishes_without_deleting_unproven_files() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-legacy");
+        let rec = rewrap_record("dl_r", &d);
+        let part = part_path(&d, &rec.name);
+        std::fs::write(&part, b"transport stream").unwrap();
+        let mut sc = Sidecar::new(&rec.url, &rec.name, None, None);
+        sc.stream = Some(StreamSide { tracks: vec![TrackSide { done: 1, total: 1, bytes: 16, last_len: Some(16) }] });
+        let side = sidecar_path(&d, &rec.name);
+        sc.save(&side).unwrap();
+        let m = manager_with(&rt, &d, vec![rec]);
+        std::fs::write(d.join("Film 1080p.mp4"), b"real mp4").unwrap();
+        m.finish_mux("dl_r", true, None).unwrap();
+        assert_eq!(m.state_of("dl_r"), Some(State::Finished));
+        assert_eq!(std::fs::read(&part).unwrap(), b"transport stream");
+        assert_eq!(Sidecar::load(&side), Some(sc));
+        assert!(m.snapshots()[0]["notice"].as_str().unwrap().contains("temporary files"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_failed_rewrap_finishes_as_the_ts_and_never_fails() {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let d = dir("rewrap-ts");
@@ -4077,6 +4111,10 @@ index.m3u8
         let side = sidecar_path(d, &record.name);
         let mut checkpoint = Sidecar::new(&url, &record.name, None, None);
         checkpoint.stream = Some(StreamSide { tracks });
+        for (path, _) in &parts {
+            let file = File::open(path).unwrap();
+            checkpoint.stream_files.push((path.file_name().unwrap().to_string_lossy().into_owned(), publication::identity(&file).unwrap()));
+        }
         checkpoint.save(&side).unwrap();
         parts.push((side.clone(), std::fs::read(&side).unwrap()));
         let r = record.stream.as_mut().unwrap();
@@ -4195,6 +4233,14 @@ index.m3u8
         assert!(matches!(m.state_of("dl_s"), Some(State::Paused(_))));
         assert_eq!(std::fs::read(&part).unwrap(), prefix);
         assert_eq!(Sidecar::load(&path).unwrap(), side);
+        let row = m.inner.lock().records["dl_s"].clone();
+        assert!(row.relinked_checkpoint.is_some());
+        assert!(files::stream_checkpoint(&row).is_some());
+        let mut changed = side.clone();
+        changed.stream.as_mut().unwrap().tracks[0].done -= 1;
+        changed.save(&path).unwrap();
+        assert!(files::stream_checkpoint(&row).is_none(), "a changed query keeps the same public URL");
+        side.save(&path).unwrap();
         assert_eq!(stats.nets.lock().len(), 3);
         stats.nets.lock().clear();
         m.resume("dl_s").unwrap();
@@ -4203,6 +4249,7 @@ index.m3u8
         assert_eq!(snap["name"], name);
         assert_eq!(std::fs::read(d.join(&name)).unwrap(), whole_stream());
         assert_eq!(stats.nets.lock().len(), PIECES);
+        assert!(m.inner.lock().records["dl_s"].relinked_checkpoint.is_none());
         assert_eq!(m.snapshots().len(), 1);
         m.shutdown();
         let _ = std::fs::remove_dir_all(&d);
@@ -4836,8 +4883,34 @@ index.m3u8
         let mut sc = Sidecar::new(&url, name, None, None);
         let kept = TrackSide { done: 1, bytes: PIECE_LEN as u64, total: PIECES, last_len: Some(PIECE_LEN as u64) };
         sc.stream = Some(StreamSide { tracks: vec![kept] });
+        sc.stream_files.push((format!("{name}.part"), publication::identity(&File::open(&part).unwrap()).unwrap()));
         sc.save(&sidecar_path(d, name)).unwrap();
         (m, part)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn legacy_stream_replacements_are_never_resized_or_overwritten() {
+        let _g = crate::boost::test_lock();
+        for len in [PIECE_LEN - 1, PIECE_LEN, PIECE_LEN + 1] {
+            let d = dir(&format!("legacy-replaced-{len}"));
+            let (m, part) = taken_over_with_other_bytes(&d).await;
+            let name = "Film 1080p.mp4";
+            let path = sidecar_path(&d, name);
+            let mut sc = Sidecar::load(&path).unwrap();
+            sc.stream_files.clear();
+            sc.save(&path).unwrap();
+            m.update("dl_s", |r, _| r.adopted = false);
+            let replacement = vec![7u8; len];
+            std::fs::write(&part, &replacement).unwrap();
+            let _stop = crate::moves::refusing::stop_after_sizing(&d);
+            m.clone().transfer_stream("dl_s".into()).await;
+            assert_eq!(std::fs::read(&part).unwrap(), replacement);
+            assert_eq!(Sidecar::load(&path), Some(sc));
+            let fresh = m.update("dl_s", |r, _| r.name.clone()).unwrap();
+            assert_ne!(fresh, name);
+            assert_eq!(std::fs::metadata(part_path(&d, &fresh)).unwrap().len(), 0);
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 
     // The part taken over holds another rendition. Android closes Maglev right after it is emptied: a record that still

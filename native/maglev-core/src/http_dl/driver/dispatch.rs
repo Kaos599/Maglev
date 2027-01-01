@@ -979,9 +979,20 @@ impl Downloads {
         };
         #[cfg(test)]
         self.restart_gap();
-        let guard = self.inner.lock();
-        let current = guard.records.contains_key(id) && guard.live.get(id).map_or(0, |l| l.side_epoch) == ticket;
-        current.then(|| staged.commit())
+        let mut guard = self.inner.lock();
+        if guard.live.get(id).map_or(0, |l| l.side_epoch) != ticket { return None; }
+        let rec = guard.records.get_mut(id)?;
+        let result = staged.commit();
+        // A relink may accept exactly one old checkpoint. Only a successful
+        // replacement makes the normal current-link identity authoritative.
+        if result.is_ok() && side.stream.is_some() && rec.relinked_checkpoint.take().is_some() {
+            rec.verified_stream_parts.clear();
+            drop(guard);
+            if !self.save() {
+                return Some(Err(io::Error::other("Couldn't save the new stream checkpoint")));
+            }
+        }
+        Some(result)
     }
 }
 

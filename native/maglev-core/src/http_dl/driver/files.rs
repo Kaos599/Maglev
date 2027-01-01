@@ -211,7 +211,9 @@ fn finish_files_with(
         // Kotlin wrote `<name>` (joined stream parts or extracted audio track). Remove any staging parts and sidecar.
         let len = std::fs::metadata(final_path(&folder, &rec.name)).map_err(|e| e.to_string())?.len();
         if rec.stream.is_some() {
-            remove_stream_parts(rec);
+            if !remove_stream_parts(rec) {
+                rec.notice = Some("Saved the file. Some temporary files were left in the download folder.".into());
+            }
         } else {
             let part = part_path(&folder, &rec.name);
             if let publication::Whose::Own(own) = publication::whose(rec, &part) {
@@ -538,8 +540,10 @@ pub(super) fn stream_checkpoint(rec: &DlRecord) -> Option<Sidecar> {
     let sc = Sidecar::load(&path)?;
     let side = sc.stream.as_ref()?;
     if sc.name != rec.name || sc.origin != sidecar_origin(rec)
-        || (sc.origin.is_none() && sc.url != safe_url(&rec.url) && sc.url != safe_url(&sidecar_url(rec))
-            && !rec.relinked_checkpoint.is_some_and(|key| checkpoint_key(&sc) == Some(key)))
+        || match rec.relinked_checkpoint {
+            Some(key) => checkpoint_key(&sc) != Some(key),
+            None => sc.origin.is_none() && sc.url != safe_url(&rec.url) && sc.url != safe_url(&sidecar_url(rec)),
+        }
         || !(1..=2).contains(&side.tracks.len())
         || side.tracks.iter().any(|t| t.done > t.total)
         || side.tracks.iter().try_fold(0u64, |n, t| n.checked_add(t.bytes)).is_none()

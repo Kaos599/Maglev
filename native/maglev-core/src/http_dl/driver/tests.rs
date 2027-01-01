@@ -1156,6 +1156,9 @@ fn finishing_under_a_new_extension_skips_active_names_and_sidecars() {
 
     assert_eq!(d.state_of("dl_a"), Some(State::Finished));
     assert_eq!(std::fs::read(dir.join("report (2).pdf")).unwrap(), bytes);
+    let reserved = d.reservation_paths("dl_b");
+    let paths = &reserved.iter().find(|(id, _)| id == "dl_a").unwrap().1;
+    assert_eq!(paths, &vec![dir.join("report (2).pdf")], "finished downloads only need their output");
     assert_eq!(std::fs::read(sidecar_path(&dir, "report (1).pdf")).unwrap(), b"checkpoint");
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -216,22 +216,17 @@ impl MaglevEngine {
         // Files that may be the person's, or that another download needs, stay where they are, and the torrent goes on with
         // copies of its own.
         let stay = job.copy;
-        let undo = |done: &[crate::relocate::FileMove]| {
-            if stay {
-                remove_copies(done);
-            } else {
-                rollback(done);
-            }
+        let moved = if stay {
+            execute_copies(&job.moves, &job.progress).map(|copies| (copies, Vec::new()))
+        } else {
+            execute_moves(&job.moves, &job.progress).map(|moves| (Vec::new(), moves))
         };
-
-        let moved =
-            if stay { execute_copies(&job.moves, &job.progress) } else { execute_moves(&job.moves, &job.progress) };
-        let done = match moved {
+        let (copies, moved_files) = match moved {
             Ok(done) => done,
             Err(fail) => {
                 warn!("move stopped: {}", fail.error);
                 let (code, message) = move_error(&fail.error);
-                undo(&fail.done);
+                rollback(&fail.done);
                 remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
                 return Err(EngineError::new(code, message));
             }
@@ -240,6 +235,13 @@ impl MaglevEngine {
         // Same path as Recheck: forget the torrent, then add it back at the new folder.
         let swap_err = {
             let _tick = self.tick_lock.lock().await;
+            if let Err(error) = copies.iter().try_for_each(|copy| copy.verify()) {
+                drop(_tick);
+                remove_copies(&copies);
+                remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
+                let (code, message) = move_error(&error);
+                return Err(EngineError::new(code, message));
+            }
             match self.session.delete(TorrentIdOrHash::Hash(job.hash), false).await {
                 Err(e) => {
                     let (code, message) = classify_runtime_error(&format!("{e:#}"));
@@ -255,7 +257,8 @@ impl MaglevEngine {
             }
         };
         if let Some((delete_failed, err)) = swap_err {
-            undo(&done);
+            remove_copies(&copies);
+            rollback(&moved_files);
             remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
             if delete_failed {
                 return Err(err);

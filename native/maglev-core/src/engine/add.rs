@@ -704,11 +704,12 @@ impl MaglevEngine {
         let folder = deferred.clone()
             .or_else(|| pending.as_ref().and_then(|p| p.output_folder.as_deref()).map(PathBuf::from))
             .unwrap_or_else(|| self.default_dir.clone());
-        let mut looks = START_CHECK_STAT_BUDGET;
-        let why = shut(&folder).or_else(|| {
+        let storage_issue = || shut(&folder).or_else(|| {
             deferred.as_ref()?;
+            let mut looks = START_CHECK_STAT_BUDGET;
             refused_name(&self.session_dir, id, &folder, &mut looks).map(|_| Shut::Access)
         });
+        let why = storage_issue();
         let news = self.meta.lock().update(id, |m| match why {
             Some(why) => {
                 let access = why == Shut::Access;
@@ -733,10 +734,12 @@ impl MaglevEngine {
         }
         if deferred.is_some() {
             let loaded = self.retry_saved(id, hash, None);
-            if loaded.as_ref().is_err_and(|e| e.code != ErrorCode::MetadataTimeout) {
-                // Not now: something else has it for a moment. It is asked about again.
-                self.meta.lock().update(id, |m| hold_for_storage(m, Shut::Access));
-                self.save_meta();
+            // The card or access can disappear again during restore. An unrelated failure must stay actionable.
+            if loaded.is_err() && self.session.is_restore_deferred(id) {
+                if let Some(reason) = storage_issue() {
+                    self.meta.lock().update(id, |m| hold_for_storage(m, reason));
+                    self.save_meta();
+                }
             }
             return loaded;
         }

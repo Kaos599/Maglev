@@ -3600,19 +3600,12 @@ async fn a_try_again_with_the_card_out_changes_nothing_and_the_next_one_works() 
             if !kept { plain_part(&d, &dir); }
             let home = rec(&d);
             d.update("dl_a", |r, _| r.folder = "/storage/0A1B-2C3D/Download/Maglev".into());
-            let _ = d.retry("dl_a");
-            // The missing card now leaves the transfer resumable. It is distinct from a refused folder.
-            for _ in 0..200 {
-                if d.state_of("dl_a") == Some(State::Paused(PauseReason::Storage)) { break; }
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            }
-            let r = rec(&d);
-            assert_eq!(r.state, State::Paused(PauseReason::Storage), "{what}");
-            assert_eq!(r.paused_tag.as_deref(), Some(crate::scheduler::HEALTH_STORAGE_UNAVAILABLE), "{what}");
-            assert!(!waits_for_access(&r), "{what}");
+            assert!(d.retry("dl_a").is_err(), "{what}: retry requires the original card");
+            let r = ended(&d).await;
+            assert_eq!(r.state, State::Error(DlError::StorageUnavailable), "{what}");
             assert_eq!((&r.validator, &r.final_url, r.size, r.held, &r.name), (&home.validator, &home.final_url, home.size, 1000, &home.name), "{what}");
             d.update("dl_a", |r, _| r.folder = home.folder.clone());
-            d.resume("dl_a").unwrap_or_else(|e| panic!("{what}: {}", e.message));
+            d.retry("dl_a").unwrap_or_else(|e| panic!("{what}: {}", e.message));
             let r = ended(&d).await;
             assert_eq!((r.state, r.name.as_str()), (State::Finished, "a.bin"), "{what} {:?}", r.error);
             assert!(std::fs::read(dir.join("a.bin")).unwrap() == vec![7; LEN], "{what}");

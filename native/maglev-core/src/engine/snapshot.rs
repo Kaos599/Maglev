@@ -260,8 +260,10 @@ impl MaglevEngine {
             .or_else(|| m.pending.as_ref().and_then(|p| p.name.clone()))
             .or_else(|| folder.file_name().and_then(|s| s.to_str()).map(|s| format!("Torrent in {s}")))
             .unwrap_or_else(|| "Saved torrent".into());
-        let cause = super::control::saved_load_error(member_denied);
-        let error = ErrorInfo { code: cause.code, message: cause.message };
+        let error = m.restore_error.clone().unwrap_or_else(|| {
+            let cause = super::control::saved_load_error(member_denied);
+            ErrorInfo { code: cause.code, message: cause.message }
+        });
         let mut row = self.inactive_snapshot(id, &m, name, folder.to_string_lossy().into_owned(), 0, Some(error));
         row.state = TorrentState::Error;
         // Only a loaded torrent can say it may be shared.

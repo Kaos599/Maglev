@@ -110,6 +110,9 @@ pub struct TorrentMeta {
     pub allowed_anyway_seeding: bool,
     pub sequential: bool,
     pub last_error: Option<ErrorInfo>,
+    /// A deferred session retry failed. Startup makes its own assessment of the files.
+    #[serde(skip)]
+    pub restore_error: Option<ErrorInfo>,
     pub pending: Option<PendingAdd>,
     /// Health tag: `files_missing`, `files_foreign`, `files_mismatch`, `files_changed`, `storage_full`,
     /// `storage_unavailable` or `no_peers`. While set the planner keeps the torrent paused.

@@ -166,7 +166,9 @@ impl Downloads {
             for folder in std::iter::once(base).chain((predicted != base).then_some(predicted.as_path())) {
                 for name in [Some(name_of(r)), r.ts_fallback.as_deref()].into_iter().flatten().filter(|n| !n.is_empty()) {
                     paths.push(folder.join(name));
-                    paths.extend(COMPANIONS.iter().map(|suffix| folder.join(format!("{name}{suffix}"))));
+                    if r.state != State::Finished || r.mux_needed || r.ts_fallback.is_some() {
+                        paths.extend(COMPANIONS.iter().map(|suffix| folder.join(format!("{name}{suffix}"))));
+                    }
                 }
             }
             (r.id.clone(), paths)

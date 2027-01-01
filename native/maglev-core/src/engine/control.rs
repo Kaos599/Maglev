@@ -170,6 +170,7 @@ impl MaglevEngine {
         if matches!(self.session.deferred_status(id), Some((true, _))) && self.admitting.lock().contains_key(id) {
             return Err(membership_busy());
         }
+        self.check_deferred_copy(id)?;
         let mut new_meta = false;
         {
             let mut meta = self.meta.lock();
@@ -207,10 +208,15 @@ impl MaglevEngine {
                 drop(meta);
                 self.save_meta();
             }
-            if err.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::FileTooLarge) {
-                return longer_saved_file_error();
-            }
-            saved_load_error(err.is::<librqbit::storage::filesystem::MemberAccessDenied>())
+            let failure = if err.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::FileTooLarge) {
+                longer_saved_file_error()
+            } else {
+                saved_load_error(err.is::<librqbit::storage::filesystem::MemberAccessDenied>())
+            };
+            self.meta.lock().update(id, |m| {
+                m.restore_error = Some(ErrorInfo { code: failure.code, message: failure.message.clone() });
+            });
+            failure
         })?;
         let h = self.find(hash).ok_or_else(EngineError::not_found)?;
         self.apply_saved_order(id, &h);
@@ -230,6 +236,7 @@ impl MaglevEngine {
             }
             meta.update(id, |m| {
                 m.pending = None;
+                m.restore_error = None;
                 m.resolving_since_ms = None;
                 // A record made for this Restore doesn't know yet. A later recheck or move reads the answer from it.
                 m.private_discovery = m.private_discovery || private;

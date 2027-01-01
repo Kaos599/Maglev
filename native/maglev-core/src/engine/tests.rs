@@ -5878,8 +5878,17 @@ fn a_file_changed_while_the_folder_was_closed_is_asked_about() {
 // With the card out a torrent waits without an error, over a restart too, and a new one waits with it.
 #[test]
 fn a_torrent_waits_for_its_card() {
+    returned_card("card-torrent", false);
+}
+
+#[test]
+fn a_larger_member_on_a_returned_card_never_requests_all_files_access() {
+    returned_card("card-oversized", true);
+}
+
+fn returned_card(name: &str, oversized: bool) {
     use std::os::unix::fs::PermissionsExt;
-    let (engine, base) = debrid_test_engine("card-torrent");
+    let (engine, base) = debrid_test_engine(name);
     engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
     let (cards, sd) = (base.join("cards"), base.join("cards/SD"));
     let card = crate::folder_access::tests::Card::new(&sd);
@@ -5914,9 +5923,24 @@ fn a_torrent_waits_for_its_card() {
         }
         mode(0o755);
         card.put_back();
-        for id in [&old, &new] {
-            engine.set_health(id, "").unwrap();
+        if oversized {
+            let file = sd.join("Show/a.bin");
+            let other = vec![7u8; 16_385];
+            std::fs::write(&file, &other).unwrap();
+            let failure = engine.set_health(&old, "").unwrap_err();
+            assert_eq!(failure.code, ErrorCode::Permission);
+            assert!(failure.message.contains("bigger"));
+            let row = engine.detail(&old).unwrap().snapshot;
+            assert!(row.health.is_none());
+            assert_eq!(row.error.unwrap().message, failure.message);
+            assert_eq!(std::fs::read(&file).unwrap(), other);
+            std::fs::write(&file, vec![1u8; 16_384]).unwrap();
+            let (_, hash) = MaglevEngine::parse_id(&old).unwrap();
+            engine.retry_saved(&old, hash, None).unwrap();
+        } else {
+            engine.set_health(&old, "").unwrap();
         }
+        engine.set_health(&new, "").unwrap();
         until_row(&engine, &old, "has its files again", |r| r["health"].is_null() && r["error"].is_null() && r["progress_bytes"] == 49_152);
         // The new one has the same names, so it asks.
         until_row(&engine, &new, "goes on", |r| r["health"] != HEALTH_STORAGE_UNAVAILABLE && r["state"] != "ERROR");

@@ -469,6 +469,14 @@ impl Downloads {
         let State::Error(e) = s else {
             return Err(EngineError::new(ErrorCode::InvalidState, "Only a failed download can be retried"));
         };
+        // A failed transfer needs Retry's fresh link check. Turning it into an ordinary
+        // storage pause while its card is out would later resume with a stale validator.
+        if e == DlError::StorageUnavailable {
+            let folder = self.update(id, |r, _| r.folder.clone()).ok_or_else(EngineError::not_found)?;
+            if folder_closed(Path::new(&folder)) == Some(Event::StorageGone) {
+                return Err(storage_error(&Event::StorageGone));
+            }
+        }
         if !auto {
             self.started_by_hand(id);
         }

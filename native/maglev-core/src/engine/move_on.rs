@@ -5,7 +5,7 @@
 //! saved files are looked at once more, are the first files deleted. Where anything is not sure, both copies stay.
 
 use super::*;
-use crate::relocate::{copy_file_chunked, FileMove, MoveFailure};
+use crate::relocate::{copy_file_chunked, CopyReceipt, FileMove, MoveFailure};
 use crate::takeover::{claim, claim_key, piece_ok, Layout, Source as PieceSource};
 use serde::Deserialize;
 use std::io;
@@ -853,6 +853,38 @@ impl MaglevEngine {
         Some(self.free_or_go_back(id, &h, &Note { files: read.files, ..note }))
     }
 
+    /// Only startup can safely redirect a deferred session row. A normal retry would open the
+    /// changed destination for writing before there is a handle to move back to staging.
+    pub(super) fn check_deferred_copy(&self, id: &str) -> Result<(), EngineError> {
+        if !self.session.is_restore_deferred(id) {
+            return Ok(());
+        }
+        let Some(note) = Note::load(&self.session_dir, id) else { return Ok(()) };
+        if shut(&note.saved).is_some() || note.saved_looks_the_same()
+            || !self.session.deferred_folders().iter().any(|(key, folder, _)| key == id && *folder == note.saved)
+        {
+            return Ok(());
+        }
+        let error = EngineError::new(ErrorCode::InvalidState, "The saved files changed. Restart Maglev to recover this torrent.");
+        let changed = self.meta.lock().update(id, |m| {
+            let held = waits_for_storage(m);
+            if held {
+                m.health = None;
+                m.access_off = false;
+                if m.paused_by.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
+                    m.paused_by = None;
+                }
+                m.queued = false;
+            }
+            m.restore_error = Some(ErrorInfo { code: error.code, message: error.message.clone() });
+            held
+        });
+        if changed == Some(true) {
+            self.save_meta();
+        }
+        Err(error)
+    }
+
     /// A held torrent is let go once its folder opens, but not onto a saved copy that changed while its first copy is
     /// still there: it goes back to that one first.
     pub(super) fn must_go_back_first(self: &Arc<Self>, id: &str) -> bool {
@@ -975,8 +1007,8 @@ fn delete_first_files(note: &Note, may: impl Fn(&SavedFile, &Look) -> bool) -> b
 }
 
 /// `execute_moves` for files that must stay where they are: each is copied. After a failure the copies are gone again.
-pub(super) fn execute_copies(moves: &[FileMove], progress: &MoveProgress) -> Result<Vec<FileMove>, MoveFailure> {
-    let mut done: Vec<FileMove> = Vec::with_capacity(moves.len());
+pub(super) fn execute_copies(moves: &[FileMove], progress: &MoveProgress) -> Result<Vec<CopyReceipt>, MoveFailure> {
+    let mut done = Vec::with_capacity(moves.len());
     for m in moves {
         if !m.from.is_file() {
             let error = match m.to.symlink_metadata() {
@@ -988,19 +1020,21 @@ pub(super) fn execute_copies(moves: &[FileMove], progress: &MoveProgress) -> Res
             return Err(MoveFailure { error, done: Vec::new() });
         }
         let parent = m.to.parent().map_or(Ok(()), std::fs::create_dir_all);
-        if let Err(error) = parent.and_then(|_| copy_file_chunked(&m.from, &m.to, progress)) {
-            remove_copies(&done);
-            return Err(MoveFailure { error, done: Vec::new() });
+        match parent.and_then(|_| copy_file_chunked(&m.from, &m.to, progress)) {
+            Ok(receipt) => done.push(receipt),
+            Err(error) => {
+                remove_copies(&done);
+                return Err(MoveFailure { error, done: Vec::new() });
+            }
         }
-        done.push(m.clone());
     }
     Ok(done)
 }
 
 /// Deletes what `execute_copies` made. The files they were made from are where they were.
-pub(super) fn remove_copies(done: &[FileMove]) {
-    for m in done {
-        if let Err(e) = std::fs::remove_file(&m.to) {
+pub(super) fn remove_copies(done: &[CopyReceipt]) {
+    for copy in done {
+        if let Err(e) = copy.remove() {
             warn!("could not delete a copy: {e}");
         }
     }
@@ -1159,6 +1193,25 @@ mod tests {
     }
 
     #[test]
+    fn rolling_back_a_batch_only_removes_unchanged_copies() {
+        let f = Fixture::new("move-on-replaced-copy");
+        let dest = f.base.join("new");
+        let moves = crate::relocate::plan_moves(&f.staged, &dest, &NAMES.map(PathBuf::from));
+        let done = execute_copies(&moves, &MoveProgress::default()).unwrap();
+        let first = dest.join("a.bin");
+        let second = dest.join("b.bin");
+        std::fs::rename(&first, dest.join("renamed.bin")).unwrap();
+        std::fs::write(&first, vec![7; 16_384]).unwrap();
+        std::fs::write(&second, b"edited").unwrap();
+        remove_copies(&done);
+        assert_eq!(std::fs::read(first).unwrap(), vec![7; 16_384]);
+        assert_eq!(std::fs::read(second).unwrap(), b"edited");
+        assert!(!dest.join("c.bin").exists());
+        assert!(Fixture::whole(&f.staged));
+        f.end();
+    }
+
+    #[test]
     fn active_http_companions_are_reserved_before_the_first_write() {
         let f = Fixture::new("move-on-http-companions");
         let opts = serde_json::json!({"paused": true, "sort": false, "name": "clip.mp4", "folder": f.saved});
@@ -1309,6 +1362,41 @@ mod tests {
             assert_eq!(f.handle().maglev_read_only(), f.unproven);
             f.end();
         }
+    }
+
+    #[test]
+    fn a_deferred_switch_with_changed_files_requires_recovery_before_retry() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut f = Fixture::new("move-on-deferred-change");
+        f.switched();
+        f.engine.shutdown().unwrap();
+        let shared = Shared::new(&f.saved);
+        let file = f.saved.join("b.bin");
+        if shared.close() {
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o444)).unwrap();
+            f.restart();
+            assert!(f.engine.session.is_restore_deferred(&f.id));
+            assert!(f.noted());
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+            let changed = vec![9; 16_385];
+            std::fs::write(&file, &changed).unwrap();
+            shared.open();
+            let err = f.engine.set_health(&f.id, "").unwrap_err();
+            assert!(err.message.contains("Restart Maglev"));
+            let list = f.engine.list().unwrap();
+            let row = &list["torrents"][0];
+            assert_eq!(row["state"], "ERROR");
+            assert_eq!(row["error"]["message"], err.message);
+            assert!(f.engine.resume(&f.id).unwrap_err().message.contains("Restart Maglev"));
+            assert_eq!(std::fs::read(&file).unwrap(), changed);
+            assert!(f.noted() && Fixture::whole(&f.staged));
+            f.restart();
+            f.shares_from(&f.staged);
+            assert_eq!(std::fs::read(&file).unwrap(), changed);
+            assert!(!f.noted());
+        }
+        drop(shared);
+        f.end();
     }
 
     #[test]
