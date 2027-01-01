@@ -1019,7 +1019,7 @@ export interface DownloadSnapshot {
   fromRead?: boolean;
   /** Saves sound only (set by the video-site screens and jobs). Absent on downloads from before the field. */
   sound?: boolean;
-  /** Bytes, or null while the server has not said. */
+  /** Bytes, or null while the server has not said. Until it does, the `seenSize` the add carried. */
   size: number | null;
   downloaded: number;
   downBps: number;
@@ -1357,6 +1357,11 @@ export interface DownloadOptions {
   /** Automatic probes must leave a stopped engine stopped until the restart button is pressed. */
   passiveProbe?: boolean;
   duplicateMime?: string | null;
+  /**
+   * The size in bytes the screen showed before the add. The engine only shows it, as `size`, until the server first answers
+   * the download, and never treats it as a fact about the file. Anything but a whole number above 0 is ignored.
+   */
+  seenSize?: number | null;
   openTicket?: string;
   name?: string | null;
   folder?: string | null;

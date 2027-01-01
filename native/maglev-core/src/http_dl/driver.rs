@@ -1354,6 +1354,8 @@ impl NewLinkBind<'_> {
         rec.validator_target = Some(if same_link || unproven_from(rec).is_some() { kept_target(rec, self.final_url, self.target) } else { self.target });
         rec.url = self.clean.to_string();
         rec.final_url = Some(self.final_url.to_string());
+        // That size belonged to the link the download was added with.
+        rec.seen_size = None;
         rec.status = None;
         rec.needs_login = self.auth.is_some()
             || h.cookie.is_some()
