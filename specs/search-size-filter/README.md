@@ -1,6 +1,6 @@
 # Search size filter
 
-On Search you can limit results by size. The slider picks a range between fixed stops. Under it, "Custom size" opens a sheet with a Smallest and a Largest field, each with a KB, MB, GB or TB switch, and Apply and Cancel. While a size filter is set, a chip above the results shows it, and removing the chip clears it. The filter lasts until Maglev closes.
+On Search you can limit results by size. The slider picks a range between fixed stops. Under it, "Custom size" replaces the controls in the same sheet with a Smallest and a Largest field, each with a KB, MB, GB or TB switch, and Apply and Cancel. While a size filter is set, a chip above the results shows it, and removing the chip clears it. The filter lasts until Maglev closes.
 
 The model checks three things that are easy to get wrong in that sheet: what you type must not move the results until you press Apply, Apply must never save a range that is the wrong way round, and the slider and the Custom sheet must not leave a filter that the thumbs don't show.
 
@@ -92,9 +92,10 @@ Paths are under the repo root. `SortFilterSheet` is `components/search/SortFilte
 |---|---|
 | `YouOpenFilters`, `YouCloseFilters` | `search`: `sortOpen` state, set by the Sort button and by `SortFilterSheet`'s `onClose`. |
 | `YouDragMin`, `YouDragMax` | `SortFilterSheet`: `RangeSlider` `onChange(low, high)` calls `onSizeFilterChange(toFilter(low, high))`. The thumbs come from `stopsFor(sizeFilter)`, so the other end is written as the stop its thumb shows. `search` keeps the result in `sizeFilter`. |
-| `YouOpenCustom` | `SortFilterSheet`: the "Custom size" button sets `customOpen`. `CustomSizeSheet` fills its fields from `sizeFilter` on open (`fieldFor`). |
-| `YouType`, `YouChangeUnit` | `CustomSizeSheet`: `minText`, `minUnit`, `maxText`, `maxUnit` state only. `readSize` and `checkCustomSize` in `sizeRange` turn them into bytes or an error. Nothing reaches `search`, so `shown` cannot change. |
-| `YouApply` | `CustomSizeSheet`: Apply is disabled unless `checkCustomSize(...).filter` is set. It calls `onApply(filter)`, and `SortFilterSheet` passes it to `onSizeFilterChange` and closes the sheet. The order check runs on rounded bytes inside `checkCustomSize`. |
+| Browser navigation | `components/browser/FoundTray.tsx` supplies the Files sheet. `components/browser/FoundFilterSheet.tsx` chooses that sheet, the filter page or the custom editor. |
+| `YouOpenCustom` | `SortFilterSheet`: the "Custom size" button calls `openCustom` in `useCustomSizeSheet`. `CustomSizeSheet` fills its fields from `sizeFilter` on open (`fieldFor`). |
+| `YouType`, `YouChangeUnit` | `CustomSizeSheet`: `min` and `max` draft fields only. `readSize` and `checkCustomSize` in `sizeRange` turn them into bytes or an error. Nothing reaches `search`, so `shown` cannot change. |
+| `YouApply` | `CustomSizeSheet`: Apply is disabled unless `checkCustomSize(...).filter` is set. It calls `onApply(filter)`, and `SortFilterSheet` passes it to `onSizeFilterChange` and returns to the filters. The order check runs on rounded bytes inside `checkCustomSize`. |
 | `YouCancel` | `CustomSizeSheet`: Cancel and Android Back call `onClose`. The fields are rebuilt from `sizeFilter` the next time it opens. |
 | `YouRemoveChip` | `components/search/SizeFilterChip.tsx`, shown in `search` while `hasSizeFilter(sizeFilter)`. Its `onRemove` calls `setSizeFilter({})`. |
 | `YouReset` | `search`: `onReset` calls `setSizeFilter({})`. `SortFilterSheet` shows Reset only when `dirty` (a source picked, a size set, or no-one-sharing off). |
@@ -115,7 +116,7 @@ Paths are under the repo root. `SortFilterSheet` is `components/search/SortFilte
 - **Real sizes.** Sizes are the numbers 1 to 5, with stops at 2 and 4. That gives a size below, between and above the stops, and both open ends. TLC has not checked more stops.
 - **Which stop a thumb shows for a custom size.** The model lets it be the nearest stop below or above, so any way of picking "nearest" is covered.
 - **Sort, source filter and Hide dead.** They change which results show but don't touch the size filter.
-- **Where Apply and Cancel go.** The model returns to the Sort and filter sheet. Closing both sheets instead would change nothing the rules check.
+- **Where Apply and Cancel go.** Apply and Cancel return to Sort and filter inside one native window. Android Back cancels the custom draft. Browser Files uses the same size editor and returns from Sort and filter to its list before handling Back on the list. The filter values belong to the parent throughout these transitions. Search stages them until the outer Apply. In Files the changes take effect immediately on returning to the filters.
 
 ## On a phone
 
@@ -124,3 +125,4 @@ Each path TLC found is a sequence to try on the shipped build. Each rule must ho
 1. **Typing doesn't filter** (the `LiveDraft` path). Search "dune" and, while sources are still answering, open Sort and filter, tap Custom size and type 500 MB in Largest. Don't press Apply. Results above 500 MB keep showing and arriving, and no chip appears. Press Cancel: the results are unchanged.
 2. **No inverted range** (the `AcceptInverted` and `Swap` path). Open Sort and filter, tap Custom size, type 2 GB in both fields. The error "Smallest must be less than largest" shows and Apply is off. Then try 5 GB and 2 GB: the same.
 3. **The slider shows the filter** (the `KeepsCustom` path). Apply Custom size Smallest 700 MB, Largest empty: the chip says "Over 700 MB". Drag the high thumb to 2 GB. The chip and the results now match the two thumbs exactly; no result between the low thumb's stop and 700 MB is still hidden.
+4. **One window during navigation.** In Files with two or more files, select a row, open filters, change the sort order and open Custom size. Type a new limit and dismiss the keyboard. Android Back should return first to filters without applying the draft and then to Files with the selection and sort order intact. Repeat from Search and verify that Cancel on the outer page discards staged changes. Check that each step has one backdrop, one dialog window and one accessible heading, with the scrollbar visible during scroll.

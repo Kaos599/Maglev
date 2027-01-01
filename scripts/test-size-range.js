@@ -51,6 +51,25 @@ check('no max keeps big files', s.passesResultFilter({ sizeBytes: 1e15 }, base) 
 check('min unchanged', s.passesResultFilter({ sizeBytes: 4 }, { hideDead: false, minBytes: 5 }) === false);
 
 const sheet = read('components/search/SortFilterSheet.tsx');
+const found = read('components/browser/FoundFilterSheet.tsx');
+const tray = read('components/browser/FoundTray.tsx');
+const custom = read('components/search/CustomSizeSheet.tsx');
+for (const [name, src] of [['Search', sheet], ['Files', found]]) {
+  check(name + ' exposes one sheet at a time', /useCustomSizeSheet\(/.test(src) && /if \(customSheet\) return customSheet;/.test(src) && !/<CustomSizeSheet\b/.test(src));
+  check(name + ' shows its scrollbar on scroll', /<ScrollView\b/.test(src) && !/showsVerticalScrollIndicator=\{false\}/.test(src));
+}
+check('Files replaces the tray in place and returns to the list on Back', /tray=\{tray\}/.test(tray) && /if \(!visible\) return tray;/.test(found) && /onClose=\{\(\) => setFilterOpen\(false\)\}/.test(tray));
+check('Back cancels without applying and a closed parent discards the draft', /onClose=\{cancel\}/.test(custom) && /if \(!visible\) setCustomOpen\(false\)/.test(custom));
+const rows = read('components/browser/FoundRows.tsx');
+const order = {};
+const { filesReturnTarget } = require(path.join(root, 'components/browser/foundList.ts'));
+const anchor = { order, id: 'file-50' };
+check('Back from unchanged filters brings the same file to the top', filesReturnTarget(anchor, order)?.id === 'file-50');
+check('a different sort, filter or page forgets the previous position', filesReturnTarget(anchor, {}) === null);
+check('there is nothing to restore on the first screen', filesReturnTarget(null, order) === null);
+check('Files records the first visible key before opening filters and restores it at the top',
+  rows.includes('firstVisible.current = viewableItems[0]?.key') && tray.includes('filesReturnTarget(filterAnchor, list.settled)') &&
+  rows.includes('goTo.alignTop ? 0 : 0.5'));
 const slider = read('components/ui/RangeSlider.tsx');
 check('sheet has no size chips', !sheet.includes('Over 100 MB') && !sheet.includes('MIN_SIZES'));
 check('sheet uses RangeSlider', /<RangeSlider\b/.test(sheet));

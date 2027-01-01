@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Button, ButtonPair, Sheet, TextField } from '../ui';
+import React, { useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { haptic } from '../../constants/haptics';
+import { spacing } from '../../constants/theme';
+import { Banner, Button, ButtonPair, Sheet, TextField } from '../ui';
 import { torznabAddress } from '../../utils/search/providers/torznab';
 import { notices } from '../../constants/copy';
 
@@ -26,8 +26,6 @@ export function TorznabSheet({
   onClose: () => void;
   onAdd: (draft: TorznabDraft) => Promise<void>;
 }) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -54,6 +52,7 @@ export function TorznabSheet({
     try {
       await onAdd({ name: name.trim(), url: cleanUrl, apiKey: apiKey.trim() });
     } catch {
+      haptic('fail');
       setError(notices.inline.apiKeyFailed);
       setBusy(false);
     }
@@ -67,7 +66,6 @@ export function TorznabSheet({
         value={value}
         onChangeText={set}
         placeholder={placeholder}
-        mono
         accessibilityLabel={label}
         {...extra}
       />
@@ -75,15 +73,11 @@ export function TorznabSheet({
   );
 
   return (
-    <Sheet visible={visible} onClose={onClose} title="Connect an indexer" subtitle="Jackett or Prowlarr, on your network or hosted.">
+    <Sheet visible={visible} onClose={onClose} title="Connect Jackett or Prowlarr" subtitle="Use a server on your network or a hosted server.">
       {field('Name', name, setName, { returnKeyType: 'next' }, 'My Jackett')}
-      {field('Address', url, setUrl, { keyboardType: 'url', returnKeyType: 'next', error: url.length > 0 && !validUrl(cleanUrl) ? 'The address must start with http:// or https://' : undefined }, 'http://192.168.1.20:9117/api/v2.0/indexers/all/results/torznab')}
-      {field('API key', apiKey, setApiKey, { secureTextEntry: true, returnKeyType: 'done', onSubmitEditing: submit }, 'Paste from your server')}
-      {error ? (
-        <Text style={styles.error} accessibilityLiveRegion="polite">
-          {error}
-        </Text>
-      ) : null}
+      {field('Address', url, setUrl, { mono: true, keyboardType: 'url', returnKeyType: 'next', error: url.length > 0 && !validUrl(cleanUrl) ? 'The address must start with http:// or https://' : undefined }, 'http://192.168.1.20:9117/api/v2.0/indexers/all/results/torznab')}
+      {field('API key', apiKey, setApiKey, { secureTextEntry: true, autoCorrect: false, autoCapitalize: 'none', returnKeyType: 'done', onSubmitEditing: submit }, 'Paste from your server')}
+      {error ? <Banner tone="danger" title={error} /> : null}
       <ButtonPair>
         <Button label="Add" fullWidth onPress={submit} disabled={!ready} loading={busy} />
         <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
@@ -92,8 +86,6 @@ export function TorznabSheet({
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
-  StyleSheet.create({
-    group: { gap: spacing.xs, marginBottom: spacing.md },
-    error: { ...type.body, fontSize: type.size.sm, color: c.danger, marginBottom: spacing.sm },
-  });
+const styles = StyleSheet.create({
+  group: { gap: spacing.xs, marginBottom: spacing.md },
+});

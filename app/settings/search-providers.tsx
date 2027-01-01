@@ -3,14 +3,17 @@ import { AccessibilityInfo, Keyboard, StyleSheet, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { spacing } from '../../constants/theme';
-import { IconButton, Sheet, EmptyBlock, ListRow, SectionHeader, SegmentedControl, TextField, Toggle } from '../../components/ui';
+import { haptic } from '../../constants/haptics';
+import { useEngineActions } from '../../context/EngineContext';
+import { afterSheetCloses } from '../../components/browser/FloatingSheet';
+import { Button, ButtonPair, IconButton, Sheet, EmptyBlock, ListRow, SectionHeader, SegmentedControl, TextField, Toggle } from '../../components/ui';
 import { Caption, Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { ProviderRow } from '../../components/search-providers/ProviderRow';
 import { ProviderSheet, TestOutcome } from '../../components/search-providers/ProviderSheet';
 import { TorznabDraft, TorznabSheet } from '../../components/search-providers/TorznabSheet';
 import { CATEGORY_LABEL, ProviderInfo, TORZNAB_PREFIX, allProviderInfo, providerMap, coverage, formatSeconds } from '../../components/search/meta';
 import { loadExtraProviders } from '../../components/search/extra';
-import { clearCookies } from 'maglev-engine';
+import { clearCookies, cookiesLeft } from 'maglev-engine';
 import { SearchPrefs, clearSiteChecks, deleteTorznabApiKey, setTorznabApiKey, useSearchPrefs } from '../../utils/prefs/search';
 import { empty, listsCopy, refusedSourceCopy, sourceCheckCopy } from '../../constants/copy';
 import { useListsVersion } from '../../utils/lists/hooks';
@@ -62,6 +65,13 @@ const keep = (map: Map<string, any>, id: string) => (node: any) => {
 
 export default function SearchProvidersSettings() {
   const [prefs, update] = useSearchPrefs();
+  const { showNotice } = useEngineActions();
+  const [confirmClear, setConfirmClear] = useState(false);
+  const clearTrigger = useRef<View>(null);
+  const optionsTrigger = useRef<View>(null);
+  const clearReturnRef = useMemo(() => ({
+    get current() { return clearTrigger.current ?? optionsTrigger.current; },
+  }), []);
   const [openId, setOpenId] = useState<string | null>(null);
   const [category, setCategory] = useState<Category>('all');
   const [group, setGroup] = useState<'on' | 'off' | 'risky'>('on');
@@ -268,7 +278,7 @@ export default function SearchProvidersSettings() {
       <Stack.Screen options={{ headerShown: false }} />
       <View style={styles.section}>
         <Card>
-          <ListRow title="Manage sources" value={managing ? 'Hide' : undefined}
+          <ListRow title="Manage sources" expanded={managing}
             accessibilityHint={managing ? 'Hide source settings' : 'Add web sources, connect a server, edit lists or change search options'}
             onPress={() => setManaging(value => !value)} />
         </Card>
@@ -279,7 +289,7 @@ export default function SearchProvidersSettings() {
               <ListRow icon="plus" title="Connect Jackett or Prowlarr" subtitle="Search any tracker your server supports, including private ones" onPress={() => setTorznabOpen(true)} />
             </Card>
             <SourceLists title="Source lists" providers={listProviders} enabled={[...prefs.enabled, ...enabledWebIds(web)]} adult={prefs.adult} />
-            <Card><ListRow title="Search options" subtitle={showOptions ? "Hide options" : "Adult sources, warnings and search behaviour"} onPress={() => setShowOptions((v) => !v)} /></Card>
+            <Card><ListRow title="Search options" expanded={showOptions} pressableRef={optionsTrigger} subtitle={showOptions ? "Hide options" : "Adult sources, warnings and search behaviour"} onPress={() => setShowOptions((v) => !v)} /></Card>
             {showOptions ? (
               <>
                 <View style={styles.section}>
@@ -310,10 +320,11 @@ export default function SearchProvidersSettings() {
                         icon="trash"
                         title="Clear robot-check passes"
                         subtitle={sourceCheckCopy.clear(prefs.clearances.length)}
+                        destructive
+                        pressableRef={clearTrigger}
                         onPress={() => {
-                          const hosts = clearSiteChecks();
-                          setPassedHere(new Set());
-                          void clearCookies(hosts.map((h) => `https://${h.host}/`));
+                          haptic('warn');
+                          setConfirmClear(true);
                         }}
                       />
                     ) : null}
@@ -476,6 +487,25 @@ export default function SearchProvidersSettings() {
 
       <Caption>Maglev doesn't host or index anything. Sources are third-party websites; you're responsible for what you download.</Caption>
 
+      <Sheet title={sourceCheckCopy.confirmClear} visible={confirmClear} onClose={() => setConfirmClear(false)}
+        returnFocusRef={clearReturnRef}
+        subtitle={prefs.clearances.length ? sourceCheckCopy.clearCookies : sourceCheckCopy.clear(0)}>
+        <ButtonPair>
+          <Button label="Clear" variant="dangerFilled" guardKey="clear-site-checks" onPress={async () => {
+            const hosts = clearSiteChecks();
+            setPassedHere(new Set());
+            const urls = hosts.map(h => `https://${h.host}/`);
+            setConfirmClear(false);
+            await clearCookies(urls);
+            const incomplete = (await Promise.all(urls.map(url => cookiesLeft(url)))).some(Boolean);
+            if (incomplete) haptic('fail');
+            afterSheetCloses(() => showNotice({
+              message: incomplete ? sourceCheckCopy.cookiesRemain : sourceCheckCopy.cleared, error: incomplete,
+            }));
+          }} />
+          <Button label="Cancel" variant="secondary" onPress={() => setConfirmClear(false)} />
+        </ButtonPair>
+      </Sheet>
       <Sheet title="Show sources for" visible={filterOpen} onClose={() => setFilterOpen(false)} returnFocusRef={filterRef}>
         <View accessibilityRole="radiogroup" accessibilityLabel="Show sources for">
           <Card>

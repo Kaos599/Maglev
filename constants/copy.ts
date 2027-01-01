@@ -322,6 +322,16 @@ export const refusedSourceCopy = {
 };
 /** In Settings → Search sources, after a check was passed. */
 export const sourceCheckCopy = {
+  confirmClear: 'Clear robot-check passes?',
+  clearCookies: "This also clears cookies for those sites. You may need to sign in again.",
+  cleared: 'Search checks reset.',
+  cookiesRemain: 'Search checks reset. Some site cookies may remain.',
+  listSaveFailed: "Couldn't save the list. Check your storage and try again.",
+  listReadFailed: "Couldn't read your lists. Try opening them again.",
+  listDeleteFailed: "Couldn't delete the list. Try again.",
+  webReadFailed: "Couldn't read your saved web sources. Maglev will skip them until it can read them again.",
+  webTestFailed: "Couldn't test this page. Check the address and try again.",
+  pickerFailed: "Couldn't open the file picker. Try again.",
   tap: 'Tap ? to open the site once',
   asking: 'Asking the source…',
   answered: (source: string | number): string => `${toName(source)} answered`,

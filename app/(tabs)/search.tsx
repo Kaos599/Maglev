@@ -6,8 +6,9 @@ import { useEngineActions, useEngineFact, useTorrentIds } from '../../context/En
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
+import { haptic } from '../../constants/haptics';
 import { PixelIcon } from '../../components/PixelIcon';
-import { Button, ButtonPair, Chip, EmptyBlock, IconButton, PressableScale, Screen, EDGES_NO_BOTTOM, SectionHeader, Sheet, TextField, type TextFieldRef } from '../../components/ui';
+import { Button, Chip, EmptyBlock, IconButton, PressableScale, Screen, EDGES_NO_BOTTOM, SectionHeader, TextField, type TextFieldRef } from '../../components/ui';
 import { useListsVersion } from '../../utils/lists/hooks';
 import { getListsVersion } from '../../utils/lists/store';
 import { afterListEdit, subscribeListEdits } from '../../components/search/listEdits';
@@ -471,6 +472,7 @@ function SearchScreen() {
         return;
       }
       const reason = r.sources.map((id) => providers.get(id)?.unsafeReason).find((x): x is string => !!x) ?? '';
+      haptic('warn');
       setConfirm({ result: r, reason });
     },
     [handleAdd, providers, prefs.warnUnsafe, currentResult],
@@ -1245,7 +1247,11 @@ function SearchScreen() {
               }
             : null
         }
-        onClose={() => openPreview(null)}
+        warning={confirm ? { reason: confirm.reason, accept: () => {
+          setConfirm(null);
+          void handleAdd(confirm.result);
+        } } : null}
+        onClose={() => { setConfirm(null); openPreview(null); }}
         linkKind={preview && canShareSearchResult(update, preview) ? (preview.directUrl && !preview.magnet ? 'file' : preview.magnet || PROVIDERS.find((p) => p.id === preview.providerId)?.resolveMagnet ? 'magnet' : null) : null}
         getLink={getShareLink}
         onAdd={() => {
@@ -1259,22 +1265,6 @@ function SearchScreen() {
           if (url) openBrowser(router, { url });
         }}
       />
-      <Sheet visible={!!confirm} onClose={() => setConfirm(null)} title="Add from a risky source?" subtitle={confirm?.reason}>
-        <View style={styles.confirmActions}>
-          <ButtonPair>
-            <Button
-              label="Add anyway"
-              fullWidth
-              onPress={() => {
-                const r = confirm?.result;
-                setConfirm(null);
-                if (r) void handleAdd(r);
-              }}
-            />
-            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setConfirm(null)} />
-          </ButtonPair>
-        </View>
-      </Sheet>
       {openFeedsDialog}
     </Screen>
   );
@@ -1283,7 +1273,6 @@ function SearchScreen() {
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     pad: { paddingHorizontal: spacing.lg },
-    confirmActions: { gap: spacing.sm },
     filterSummary: { ...type.bodyStrong, fontSize: type.size.md, color: c.accentText, marginTop: spacing.sm, paddingHorizontal: spacing.lg },
     scopeHint: { ...type.body, fontSize: type.size.md, color: c.textMuted, paddingHorizontal: spacing.lg, marginBottom: spacing.sm },
     choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg, marginBottom: spacing.sm },
