@@ -729,7 +729,7 @@ impl Client {
                 if only_if_cached { return Ok(AddOutcome::NotCached); }
                 let magnet = match source {
                     Source::Magnet(m) => m.clone(),
-                    Source::File { bytes, .. } => offcloud::magnet_for_torrent(hash, bytes)?,
+                    Source::File { bytes, .. } => offcloud::magnet_for_torrent_allow_private(hash, bytes),
                 };
                 let reply = self.call_if(&debridlink::add(key.expose(), &magnet), &reserve).await?;
                 let id = match debridlink::parse_added(&reply) {
