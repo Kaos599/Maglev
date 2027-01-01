@@ -29,6 +29,9 @@ use crate::{
 pub struct InflightPiece {
     pub peer: PeerHandle,
     pub started: Instant,
+    /// MAGLEV PATCH (hunk 37): every chunk is written and the hash is being checked. Nobody may take the piece now, and it
+    /// stays in flight so that a pause puts it back in the queue.
+    pub checking: bool,
 }
 
 /// Result of attempting to acquire a piece.
@@ -168,6 +171,7 @@ impl PieceTracker {
             InflightPiece {
                 peer,
                 started: Instant::now(),
+                checking: false,
             },
         );
         AcquireResult::Reserved(piece)
@@ -192,7 +196,7 @@ impl PieceTracker {
         let (piece, old_peer, _) = self
             .inflight
             .iter()
-            .filter(|(_, info)| info.peer != req.peer)
+            .filter(|(_, info)| info.peer != req.peer && !info.checking)
             .filter(|(p, _)| (req.peer_has_piece)(**p))
             .map(|(p, info)| (*p, info.peer, info.started.elapsed()))
             .filter(|(_, _, elapsed)| *elapsed >= min_elapsed)
@@ -216,11 +220,22 @@ impl PieceTracker {
 
     // === PIECE COMPLETION ===
 
-    /// Remove piece from inflight tracking (e.g., after all chunks received).
+    /// MAGLEV PATCH (hunk 37): all chunks are written, the hash check starts. The piece stays in flight, out of reach of
+    /// other peers, until the caller knows the result. Were it taken out here, a pause or a failed read during the check
+    /// would leave it neither queued, nor in flight, nor had, and nobody would fetch it before a restart.
     ///
     /// Returns download duration if piece was in-flight.
-    /// Note: Does NOT mark the piece as downloaded - caller should do hash check
-    /// and then call `mark_piece_hash_ok` or `mark_piece_hash_failed`.
+    pub fn begin_check(&mut self, piece: ValidPieceIndex) -> Option<Duration> {
+        let info = self.inflight.get_mut(&piece)?;
+        info.checking = true;
+        Some(info.started.elapsed())
+    }
+
+    /// Remove piece from inflight tracking, once its hash check has a result.
+    ///
+    /// Returns the time since it was reserved if the piece was in-flight.
+    /// Note: Does NOT mark the piece as downloaded - the caller then calls, under the same lock,
+    /// `mark_piece_hash_ok` or `mark_piece_hash_failed`.
     pub fn take_inflight(&mut self, piece: ValidPieceIndex) -> Option<Duration> {
         let inflight = self.inflight.remove(&piece)?;
         Some(inflight.started.elapsed())

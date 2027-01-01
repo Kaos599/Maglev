@@ -2290,8 +2290,8 @@ impl TorrentStateLive {
                 match chunk_marking_result {
                     Some(ChunkMarkingResult::Completed) => {
                         trace!("piece={} done, will write and checksum", piece.index);
-                        // Remove from inflight to prevent others from stealing it during hash check.
-                        g.get_pieces_mut()?.take_inflight(chunk_info.piece_index)
+                        // MAGLEV PATCH (hunk 37): it stays in flight, marked so that nobody steals it during the check.
+                        g.get_pieces_mut()?.begin_check(chunk_info.piece_index)
                     }
                     Some(ChunkMarkingResult::PreviouslyCompleted) => {
                         // TODO: we might need to send cancellations here.
@@ -2308,7 +2308,7 @@ impl TorrentStateLive {
                 }
             };
 
-            // We don't care about per piece lock anymore, as it's removed from inflight pieces.
+            // We don't care about per piece lock anymore, as a piece being checked can't be stolen.
             // It shouldn't impact perf anyway, but dropping just in case.
             drop(ppl_guard);
 
@@ -2317,14 +2317,26 @@ impl TorrentStateLive {
                 None => return Ok(()),
             };
 
-            match state
+            let checked = state
                 .file_ops()
                 .check_piece(chunk_info.piece_index)
-                .with_context(|| format!("error checking piece={index}"))?
-            {
+                .with_context(|| format!("error checking piece={index}"));
+            if checked.is_err() {
+                // MAGLEV PATCH (hunk 37): the piece couldn't be read back. It goes back to the queue. When the torrent was
+                // paused meanwhile there is no tracker here any more, and the pause has already requeued it.
+                let mut g = state.lock_write("mark_piece_unchecked");
+                if let Ok(pieces) = g.get_pieces_mut() {
+                    pieces.take_inflight(chunk_info.piece_index);
+                    pieces.mark_piece_hash_failed(chunk_info.piece_index);
+                }
+                drop(g);
+                state.new_pieces_notify.notify_waiters();
+            }
+            match checked? {
                 true => {
                     {
                         let mut g = state.lock_write("mark_piece_downloaded");
+                        g.get_pieces_mut()?.take_inflight(chunk_info.piece_index);
                         // MAGLEV PATCH: a stolen piece keeps its chunks, so its mobile share is counted per chunk,
                         // and it is added under this lock before the progress moves: a reader never sees the
                         // piece in the progress without its mobile share.
@@ -2385,10 +2397,12 @@ impl TorrentStateLive {
                         ?addr,
                         "checksum for piece={} did not validate. disconnecting peer.", index
                     );
-                    state
-                        .lock_write("mark_piece_broken")
-                        .get_pieces_mut()?
-                        .mark_piece_hash_failed(chunk_info.piece_index);
+                    {
+                        let mut g = state.lock_write("mark_piece_broken");
+                        let pieces = g.get_pieces_mut()?;
+                        pieces.take_inflight(chunk_info.piece_index);
+                        pieces.mark_piece_hash_failed(chunk_info.piece_index);
+                    }
                     state.new_pieces_notify.notify_waiters();
                     return Err(crate::webseed::PieceHashFailed.into());
                 }
