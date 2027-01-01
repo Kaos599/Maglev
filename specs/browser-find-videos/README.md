@@ -41,9 +41,18 @@ with its own default. The browser UI regression runs the synchronous probe setup
 [StreamCapacity](StreamCapacity.tla) follows four videos of one server that share two places. A full server's oldest row makes room
 for the newest (`ManifestAdmissions`), because the newest is most likely the video just opened. The one that plays never
 goes, and a row that made room comes back once, so channels that are all asked for in turn come to rest. Qualities named by
-a listed main playlist take no place. Reject refuses the newest, Evict drops the one that plays and Thrash lets rows return
+a main playlist take no place. Reject refuses the newest, Evict drops the one that plays and Thrash lets rows return
 for ever. Addresses that differ only in a token or a reload field still share four places, and a fifth is refused there:
 a live player asks for a new one every second.
+
+[StreamFeed](StreamFeed.tla) follows a page with several videos, where each has a main playlist and one that the main one
+names. They are asked for in any order, and all of them take a place until the main one has been read. Ask is
+`ManifestAdmissions.admit`. Read is `ManifestAdmissions.names`, when the page script has read a main playlist: what it
+names gives its place back, and `FoundTracker.restore` brings back a row that had made room. Files counts playlists
+instead of videos. Ignore doesn't listen to a main playlist that had to make room, and Forget frees the place but brings
+nobody back: each loses a video. A server has 40 places, enough for a feed of a dozen videos that nobody can read. The
+script reads eight playlists and two more for every main one it finds, 32 at most, most of them from the browser's own
+copy. In the background the list asks each server for the size of eight streams.
 
 [CarriedVideo](CarriedVideo.tla) covers an address change inside the page. Only the row of what plays crosses it, with its
 main playlist and its own title. Its frame is asked again: the row goes when nobody answers in three seconds, or when that
