@@ -71,7 +71,7 @@ class ManifestAdmissionsTest {
     }
 
     @Test fun askingForRoomTakesNone() {
-        val admissions = ManifestAdmissions()
+        val admissions = admissions()
         for (n in 1..8) {
             val url = "https://media.invalid/v$n/list"
             assertTrue(admissions.hasRoom(url))
