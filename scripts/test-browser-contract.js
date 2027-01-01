@@ -41,6 +41,31 @@ const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'crossSiteAllowHosts', 'deskto
 const MODULE_FUNCTIONS = ['clearBrowserData'];
 const FILTER_FUNCTIONS = ['filtersConfigure', 'filtersStatus', 'filtersUpdateNow'];
 
+check('repeat launch can leave Chromium cold only after a confirmed empty private profile sweep', () => {
+  const support = stripKotlinComments(read(BROWSER + '/WebViewSupport.kt'));
+  const profiles = stripKotlinComments(read(BROWSER + '/PrivateProfiles.kt'));
+  const idle = support.split('fun warmWhenIdle(')[1].split('fun probe(')[0];
+  assert(idle.includes('known == null && !unprobedLegacy() && PrivateProfiles.confirmedEmpty'));
+  assert.match(idle, /ok = usable\(\)\s*} else \{\s*ok = probe\(\)\s*if \(ok\) PrivateProfiles\.sweep/);
+  assert(idle.includes('settledListener?.invoke(ok)'));
+  assert.match(profiles, /Os\.remove\(emptyFile\(c\)\.path\)\s*true\s*} catch \(e: ErrnoException\) \{\s*e\.errno == OsConstants\.ENOENT/);
+  assert.match(profiles, /names\.none \{ isPrivateName\(it\) \}[\s\S]*?\.writeText\(installStamp/);
+  assert.match(profiles, /readText\(\) == installStamp[\s\S]*?getOrDefault\(false\)/);
+  assert.match(view, /if \(!PrivateProfiles\.invalidateEmpty\(context\)\) \{\s*privateRefused = true\s*return\s*}\s*val name = PrivateProfiles\.viewOpened\(\)\s*try \{\s*WebViewCompat\.setProfile\(w, name\)/);
+});
+
+check('a recovered WebView runs pending cleanup once on the main thread, including after a worker load', () => {
+  const support = stripKotlinComments(read(BROWSER + '/WebViewSupport.kt'));
+  const finish = support.split('private fun finishPendingSweep()')[1]?.split('fun loadedNow()')[0] ?? '';
+  assert.match(support, /pendingSweep\.set\(Runnable \{ PrivateProfiles\.sweep\(app\) \}\)\s*finishPendingSweep\(\)/);
+  assert.match(finish, /!loadedNow\(\).*return[\s\S]*?Looper\.myLooper\(\) != Looper\.getMainLooper\(\)[\s\S]*?post \{ finishPendingSweep\(\) \}\s*return[\s\S]*?pendingSweep\.getAndSet\(null\)/);
+  assert.match(support, /private fun recordLoaded\(\)\s*\{\s*known = true\s*finishPendingSweep\(\)/);
+  for (const method of ['probe', 'recheck', 'cookieManager']) {
+    const body = support.split('fun ' + method + '()')[1]?.split('\n    }')[0] ?? '';
+    assert(body.includes('recordLoaded()') && body.includes('loadedNow()'), method);
+  }
+});
+
 check('desktop request identity is ready before a UA-triggered restart', () => {
   const helper = stripKotlinComments(read(BROWSER + '/BrowserDesktop.kt'));
   assert(/setUserAgentMetadata\(settings, hints\)[\s\S]*settings.userAgentString = agent/.test(helper));
@@ -374,6 +399,17 @@ check('page scan bridge exposes exactly one method and validates input', () => {
   assert(/fun trace\(line: String\)/.test(jobs) && jobs.includes('blob reported by the page') && jobs.includes('blob refused: '), 'each step of a page-built file is traced');
   assert(/override fun trace\(line: String\) \{\s*if \(prBuild && !fromPrivate\(\)\) Log\.i\(FILE_TAG, line\)/.test(view), 'tracing is for pull request builds only, and never of a private page');
   assert(/onConsoleMessage[\s\S]{0,160}if \(prBuild &&/.test(view) && view.includes('traceFileHook(view)'), 'page errors and the hook check are logged in pull request builds only');
+});
+
+check('the browser loads its filters on demand and the first page waits for them', () => {
+  const store = stripKotlinComments(read(`${BROWSER}/filters/FilterStore.kt`));
+  const part = stripKotlinComments(read(`${ENGINE}/android/src/main/java/com/maglev/engine/FilterModulePart.kt`));
+  assert(!/FilterStore\.(warm|prepare)/.test(mod), 'module startup must leave the filter engine cold');
+  assert(/fun configure\([^{]*\) \{\s*prepare\(context, load = false,/.test(store), 'startup only reads the switches');
+  assert(/AsyncFunction\("filtersStatus"\)[\s\S]*?FilterStore\.warmForSettings\(c\)/.test(part), 'opening filter settings still requests the lists');
+  assert(view.includes('FilterStore.warm(context)') && view.includes('FilterStore.awaitPage(context)'), 'the browser warms and waits');
+  assert(/fun awaitPage\(context: Context\): Boolean \{[^}]*warm\(context\)/.test(store), 'a direct first request starts the load');
+  assert(/fun update\(context: Context,[\s\S]*?prepare\(context, load = true, deferred = false\)/.test(store), 'manual and eligible background updates start the engine');
 });
 
 check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s timeouts', () => {

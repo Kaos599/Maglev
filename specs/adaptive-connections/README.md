@@ -1,12 +1,20 @@
 # Automatic connection count
 
-One experimental HTTP download. An eligible split starts with up to four active primary connections. Auto doubles up to 16 after a full sample with more work waiting. After growth it keeps the new ceiling only if measured throughput improves by more than 5%. Boost retains a separate ceiling of six primary connections plus two on mobile data. Small layouts clip each count to the available parts. Manual counts and stream downloads never enter this model.
+One experimental HTTP download. An eligible split starts with up to four active primary connections. Auto doubles up to 16 after a qualifying sample with more work waiting. After growth it keeps the new ceiling only if measured throughput improves by more than 5%. Boost retains a separate ceiling of six primary connections plus two on mobile data. Small layouts clip each count to the available parts. Manual counts and stream downloads never enter this model.
+
+On an eligible fresh 16-range plan, the first four ranges receive up to 1 MiB extra each and the next four up to 512 KiB. Each final range gives up to 768 KiB while keeping at least 1 MiB. The first layout is saved before writing payload data. Resume preserves its exact ranges.
+
+On a fresh 16-range plan with a strong ETag, no Boost and no speed limit, quick ranges can finish before the first 250 ms report. Auto checks at about 72, 144 and 216 ms and on successful completions. The first increase needs a sample of at least 60 ms. After growing from four to eight, a second sample can qualify after 40 ms if throughput improves by at least 50%. Both require data from every active request and average throughput per connection above 1 MiB per 120 ms. Growth needs queued work beyond any replacement for a finished request. A trial from four to eight begun on a sample shorter than 240 ms keeps the 50% gain requirement through its first eligible full sample, including after a tick without full occupancy. A gain above 5% but below 50% then settles at eight. A gain of 5% or less returns to four.
+
+The ShortTrial model covers one optional check on a fresh, weighted 16-range layout. In segments.rs, publish wakes the coordinator after each of the four new ranges has committed a 256 KiB block. The coordinator can use this signal once, before the next timer tick, while eight original requests remain active and unfinished. A retry or a worker exit invalidates the opportunity. The regular 40 ms minimum and rate checks still apply, with another 128 KiB required above the 50% growth threshold. A missed opportunity leaves the scheduled checks untouched.
+
+A fresh, validated file of at least 128 MiB without Boost or a speed limit can use a wider plan, unless its link was redirected. Such a link can lead every range to a new target, and after 16 comparisons the parts go on one at a time. The usual 16 ranges stay within that, 32 do not. It has 32 ranges, each at least 4 MiB. Two extra checks at 125 and 375 ms can grow the plan before a full window. These short samples require progress on every active request, at least 128 KiB per connection on average and at least 50% growth after the first increase. They never trigger rollback. Reporting and checkpoint intervals stay the same. For a full window, only a gain of at least 25% going from eight to sixteen opens the final trial. A smaller gain above 5% settles at sixteen. An earlier refusal keeps recovery capped at sixteen. A stalled final trial drops back to sixteen. The aggregate write buffer budget stays at 4 MiB. A resumed plan keeps its saved ranges and its previous limit of at most sixteen active primary connections.
 
 | Action | Driver behavior |
 | --- | --- |
 | Admit, Finish | The coordinator starts a queued range under the current limit or reclaims a finished slot. |
-| Grow | A full window of progress can increase the admission cap. |
-| Accept | At the final ceiling a faster sample finishes the trial. |
+| Grow | A full window or a qualifying startup sample can increase the admission cap. |
+| Accept | At the final ceiling a faster sample finishes the trial. A moderate gain at eight after a short startup trial or at sixteen on a wide plan can also finish it. |
 | Stall | Drop an unmeasured increase and start a fresh sample. Settled ceilings and server backoff survive. |
 | NoGain | A failed trial lowers the cap for future starts. Already running ranges finish in place. |
 | Refusal, Recover | Room takes over for the rest of the run. After its backoff, it can recover one slot at a time up to the layout limit, or the lower limit settled by a no-gain trial. |
@@ -16,6 +24,8 @@ UnderCap bounds active connections including the mobile reserve. RespectsRoom pr
 ## Trial response timeout
 
 The trial timeout wraps only the first request through response headers. A 502 with Retry-After enters worker backoff, outside that timeout. TrialAnswer checks that requeuing an unanswered trial cannot allow another request before an accepted delay expires. Two clock steps represent the initial timeout and three represent a longer delay. Admitting the backoff state to TimeoutTrial violates RespectsDelay. The model covers one trial and its first retry. It excludes explicit stop, process restart, and independent requests for other ranges. The Rust loopback test exercises a 12 second delay against the 10 second timeout.
+
+A connection that takes the place of a silent one is not a trial, even while one is open. The count does not grow, so its answer is not limited to 10 seconds and its silence is not taken for a refusal.
 
 ## Sampling before a slot is reused
 
@@ -29,11 +39,13 @@ It covers a single decision. The existing model still owns the ceiling, rollback
 | Finish | At a successful primary completion, the coordinator can offer the occupied window to `AdaptiveSlots` before assigning a new range. |
 | Refill | `run_parts` admits queued work up to the revised cap. A reduced cap lets running requests drain. |
 
-`RequiresEvidence` excludes stale writes, partial measurements, throttling, a retry wait, mobile traffic or backoff.
-`UsesOpportunity` checks that a complete window with a gain survives turnover between ticks.
+`RequiresEvidence` excludes stale writes, partial measurements, throttling, a retry wait, mobile traffic, backoff or a sibling that has gone silent.
+A window that holds a silent connection would count its replacement as a gain of the trial, or the silence as a loss.
+`UsesOpportunity` checks that a gain sufficient for growth survives turnover between ticks.
+`KeepsModestTrial` keeps the current cap when a full sample on a short startup trial gains above 5% but below 50%.
 `DrainsFlatTrial` requires a trial without a gain to drain even when just one replacement waits.
 `NoSpareWork` forbids growth if that replacement would empty the queue.
-The three negative controls reuse a prior request’s write, rely on ticks alone or skip the last evaluation.
+The five negative controls reuse a prior request’s write, rely on ticks alone, skip the last evaluation, grow on a modest gain or measure beside a silent connection.
 The tick-only design can violate both opportunity and rollback. Its control isolates the missed opportunity.
 
 The model scales four and eight slots down to two and four. It abstracts the other workers as productive,
@@ -51,3 +63,67 @@ Wait and Reconnect model a longer refusal followed by a shorter one. The current
 The model abstracts a saved prefix and one affected replacement. The loopback tests check actual response ordering and progress on independent ranges. The model does not predict speed or represent a complete HTTP client.
 
 FreeSlot models a successful sibling vacating a slot. A primary part with a positive 429 or 503 delay stays in deferred until its own deadline. Other ready parts can still be admitted at the reduced cap. A replacement covering all missing bytes waits for all pending ranges. RangeSafety-Slot shows that returning the refused part to the ready queue immediately violates Deadline.
+`hold_back` applies that to every way into the queue: a part that ran out of tries or a taken tail
+that was set aside, and a tail asked for once more, also wait for the time the server named. Every status the
+driver retries can name one (408, 425, 429, 500, 502, 503, 504, 509 and 520 to 527).
+
+Uncollected models a primary receiving a 429 or 503 with a positive delay before
+the coordinator consumes its result. Drain lets a sibling trigger fallback first.
+The worker records its deadline before returning so a replacement covering those
+bytes waits through the longest accepted delay even when its result is discarded.
+This deadline does not excuse a stall on a different range. The Forget control
+also models losing the uncollected result.
+
+Pause and Resume model a new task for the same download and source in a running
+process. The refused range keeps its positive deadline through repeated pauses, even
+if a worker returned before the coordinator read its result. RangeSafety-Pause drops that deadline
+and violates Deadline. Process restart is outside this model.
+
+Accept and Detach model a primary that already read Retry-After while the
+coordinator is cancelled. LastWorker commits the deadline before a replacement
+can send. RangeSafety-Drain models reading it too early and violates Deadline.
+
+SplitHandoff covers an accepted primary delay on the current network. Register
+its receiver when the split starts. Pausing leaves it attached. A live network
+change detaches the old receiver under the list lock even for a paused row,
+without resuming that row. The refusal belonged to the previous network. A retiring
+worker can only finish its existing channel. It cannot attach one to a new run.
+Controls retain the old channel for all rows or only paused rows, or attach it again after a late reply.
+Storage synchronization follows the existing restart path in all cases.
+
+An explicit server delay also applies when only the one-byte verification
+request was refused. Record a primary refusal before reading any challenge
+body. Cancellation during that read or the subsequent backoff must preserve
+the deadline. A replacement waiting for the previous split on the same link
+reports zero active connections and waits for the server. The negative
+controls omit the single request, read the page first or count a connection
+that has not opened.
+
+## Resuming after a refusal
+
+A server that serves some connections can refuse one more with a long Retry-After.
+ResumeAfterRefusal decides what such a delay holds back when the download is paused and
+resumed. Bytes that arrive over another primary connection after the refusal show that it was
+about the extra connection. Then the resumed run starts at once, opens no more
+connections than were open beside the refused one and leaves the refused range alone
+until its deadline. When nothing arrived since, the download itself was refused and the
+whole resume waits. Bytes over mobile data prove nothing, because they come from
+another address.
+
+| Action | Driver behavior |
+| --- | --- |
+| Refuse, RefuseRest | `remember_split_delay` notes the range, its deadline, the connections beside it and the primary bytes so far. Requests refused in the same burst are not counted as beside it. |
+| Bytes | `segment_loop` counts primary bytes as they arrive, before a speed limit or a slow write can hold them. A higher count than at the refusal makes it one about an extra connection. |
+| Finish | A range completes and its slot takes queued work, if any. |
+| Pause | `SplitWorkers` publishes `handoff` when the last worker is gone. |
+| Resume, WaitOver | `start_with_body` sleeps only while `SplitDeadline::pending`. `run_parts` takes the rest over: `Room::carry` caps the count and the refused ranges start in `deferred`. |
+| Single, SingleOver | The saved ranges cannot be used again, so `transfer` goes on over one connection or plans afresh. Its next request covers the refused range too, so `wait_for_refused_ranges` first waits for the longest delay. |
+| AskRefused | A deferred range returns to the queue at its deadline. |
+
+`FlowsAtOnce` lets only a download that was refused itself stand still. `Deadline`
+forbids an early request for the refused range, and any early request after the whole
+download was refused. `UnderCap` keeps the count down until the delay is over. The
+controls hold the whole download for any refusal, treat a carried refusal as a fresh one
+at the second pause, forget the wait, forget the refused range, forget it when one connection takes over, forget the count or count
+a request refused in the same burst as open. The model uses one deadline for all refusals
+and ends at the next request for the refused range.

@@ -502,7 +502,12 @@ object EngineHost {
      * the first check after a restart finds them again. Rows in it carry `file_missing` (see [withFileMissing]).
      */
     private val missingDownloads = ConcurrentHashMap.newKeySet<String>()
-    private val checkingDownloads = AtomicBoolean(false)
+    private val downloadCheckLock = Any()
+    private var checkingDownloads = false
+    // A due check can satisfy a refused scan, but must leave requests made during this read alone.
+    @Volatile private var downloadCheckDeferred = false
+    // Claim before the list read so a scan requested during it still gets a fresh list.
+    private val downloadCheckPending = AtomicBoolean(false)
     /** Starts at the threshold so the first poll after start runs a check. */
     @Volatile private var pollsSinceDownloadCheck = DOWNLOAD_CHECK_POLLS
     @Volatile private var lastCopyError: String? = null
@@ -711,9 +716,8 @@ object EngineHost {
      * What sign-in for video sites needs at every start (specs/video-sites-cookies):
      * - `SignInFiles.sweep` deletes every cookies file of an earlier run and every file in `run/` no live record owns;
      * - `SignInGrants.sweep` keeps admitted live grants, parks completed ones, and drops orphan grants;
-     * - once the main thread is idle (`WebViewSupport.warmWhenIdle`): `CookieManager` is created once, so a headless read on
-     *   a worker thread rarely needs the main thread to start WebView (`WebViewSupport.probe`, which also records whether this
-     *   phone has a working WebView at all); only when that worked are the private profiles of earlier sessions deleted;
+     * - the idle WebView check loads the provider when earlier private profiles may need deleting.
+     *   A worker asking for cookies can also trigger the first load on the main thread.
      * - on a phone without profiles, a marker left set by a private session that never cleaned up runs the full cookie cleanup now.
      * Each step is its own try: one failing never keeps the engine from starting.
      */
@@ -733,7 +737,7 @@ object EngineHost {
             Log.w(TAG, "link share sweep skipped: ${t.javaClass.simpleName}")
         }
         // Not on the startup path: the probe and the profile sweep run once when the main thread is idle.
-        com.maglev.engine.browser.WebViewSupport.warmWhenIdle()
+        com.maglev.engine.browser.WebViewSupport.warmWhenIdle(c)
         try {
             com.maglev.engine.videosites.signin.PrivateMarker.runCleanup(c)
         } catch (t: Throwable) {
@@ -1404,7 +1408,9 @@ object EngineHost {
         val revisions = DebridAccounts.captureRevisions()
         val copyPoll = copying.snapshot()
         batchDoneLock.beginPoll()
+        val checkFiles = downloadCheckPending.getAndSet(false) || downloadCheckDeferred
         val raw = call { NativeCore.nativeListTorrents() }
+        val checkStarted = checkFiles && checkRequestedDownloads(raw)
         val newsLoad = NewsLoad.read(raw)
         val res = flagNotStarted(raw)
         if (!isOk(res)) {
@@ -1543,7 +1549,8 @@ object EngineHost {
         // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
         if (appInForeground && ++pollsSinceDownloadCheck >= DOWNLOAD_CHECK_POLLS) {
             pollsSinceDownloadCheck = 0
-            checkDownloadFiles(downloads)
+            val rows = raw["downloads"]
+            if (!checkStarted && rows is List<*> && rows.size == downloads.size) checkDownloadFiles(downloads)
         }
     }
 
@@ -1703,17 +1710,41 @@ object EngineHost {
         return out
     }
 
+    /** Use this poll's list for the scan even if the app has since gone to the background. */
+    private fun checkRequestedDownloads(raw: Map<String, Any?>): Boolean {
+        var offered = false
+        try {
+            val rows = raw["downloads"]
+            if (!isOk(raw) || rows !is List<*>) return false
+            val downloads = Json.list(rows)
+            if (downloads.size != rows.size) return false
+            val started = checkDownloadFiles(downloads, requested = true)
+            offered = true
+            return started
+        } finally {
+            if (!offered) downloadCheckPending.set(true)
+        }
+    }
+
     /**
      * Looks at the file of every finished link download, off the poll thread (a copy in a custom folder needs a
      * content query). Absent puts the row in [missingDownloads], present takes it out, and "can't look" changes
-     * nothing. Checks never overlap; a check asked for while one runs is skipped, the next one catches up.
+     * nothing. Checks never overlap. Return true only when this call started a check so a busy checker
+     * that finishes during the poll still gets its scheduled retry.
      */
-    private fun checkDownloadFiles(downloads: List<Map<String, Any?>>) {
-        val c = ctx ?: return
-        if (!checkingDownloads.compareAndSet(false, true)) return
+    private fun checkDownloadFiles(downloads: List<Map<String, Any?>>, requested: Boolean = false): Boolean {
+        val c = ctx ?: return false
+        synchronized(downloadCheckLock) {
+            if (checkingDownloads) {
+                if (requested) downloadCheckDeferred = true
+                return false
+            }
+            checkingDownloads = true
+            downloadCheckDeferred = false
+        }
         ioScope.launch {
+            var changed = false
             try {
-                var changed = false
                 val finished = HashSet<String>()
                 val treeCache = DownloadFileCheck.TreeCheckCache()
                 for (d in downloads) {
@@ -1732,16 +1763,18 @@ object EngineHost {
                 }
                 // A row that left the list or is downloading again has nothing to mark.
                 if (missingDownloads.retainAll(finished)) changed = true
-                if (changed) {
-                    forceEmit = true
-                    pollNow()
-                }
             } catch (t: Throwable) {
                 Log.w(TAG, "download file check failed", t)
             } finally {
-                checkingDownloads.set(false)
+                if (changed) forceEmit = true
+                val retry = synchronized(downloadCheckLock) {
+                    checkingDownloads = false
+                    downloadCheckDeferred
+                }
+                if (changed || retry) pollNow()
             }
         }
+        return true
     }
 
     private fun lookAtDownload(
@@ -4868,9 +4901,7 @@ object EngineHost {
         scansInFlight.incrementAndGet()
         try {
             val res = admit { NativeCore.nativeScanFileHealth() }
-            // The same check points look at the files of finished link downloads (Kotlin, see checkDownloadFiles).
-            val list = call { NativeCore.nativeListTorrents() }
-            if (isOk(list)) checkDownloadFiles(Json.list(list["downloads"]))
+            downloadCheckPending.set(true)
             pollNow()
             return res
         } finally {
