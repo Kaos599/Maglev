@@ -48,7 +48,8 @@ pub(super) fn strip_ts_prefix(data: &[u8]) -> &[u8] {
         return data;
     }
     // The sync byte is a plain 'G', which a GIF header starts with too. Only one at every packet shows a clean segment.
-    let first = data[0] == TS_SYNC_BYTE;
+    // Behind a header as long as whole packets the byte is there as well, so its signature counts too.
+    let first = data[0] == TS_SYNC_BYTE && !data.starts_with(b"GIF87a") && !data.starts_with(b"GIF89a");
     if first && data[TS_PACKET_LEN] == TS_SYNC_BYTE && data[TS_PACKET_LEN * 2] == TS_SYNC_BYTE {
         return data;
     }
@@ -3247,10 +3248,13 @@ mod tests {
         assert_eq!(strip_ts_prefix(&disguised), ts.as_slice());
 
         // A GIF starts with 'G', which is the sync byte itself.
-        let mut gif = b"GIF89a".to_vec();
-        gif.resize(43, 0x3B);
-        gif.extend_from_slice(&ts);
-        assert_eq!(strip_ts_prefix(&gif), ts.as_slice());
+        // A header as long as one or more packets looks like them.
+        for len in [43, TS_PACKET_LEN, TS_PACKET_LEN * 3] {
+            let mut gif = b"GIF89a".to_vec();
+            gif.resize(len, 0x3B);
+            gif.extend_from_slice(&ts);
+            assert_eq!(strip_ts_prefix(&gif), ts.as_slice(), "{len}");
+        }
 
         // A clean stream with a damaged second packet keeps every packet.
         let mut damaged = ts.repeat(3);
