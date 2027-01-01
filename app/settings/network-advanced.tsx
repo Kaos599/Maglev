@@ -10,6 +10,7 @@ import type { PixelIconName } from '../../components/PixelIcon';
 import { Caption, Card, InputSheet, SettingsPage, parseIntIn } from '../../components/settings/SettingsParts';
 import { NetworkRestartBanner, useNetworkStatus } from '../../components/settings/NetworkRestartBanner';
 import { networkAdvancedCopy as copy, notices } from '../../constants/copy';
+import { validProxyHost } from '../../modules/maglev-engine/src/toNativeConfig';
 import { blocklistSubtitle } from '../../utils/networkStatus';
 
 type Field = 'port' | 'proxyHost' | 'proxyPort' | 'proxyUser' | 'proxyPass';
@@ -139,9 +140,10 @@ export default function NetworkAdvancedSettings() {
       <InputSheet
         visible={field === 'proxyHost'}
         title="Proxy host"
+        inputKind="host"
         initial={n.proxy.host}
         placeholder="127.0.0.1"
-        validate={(r) => (/^[A-Za-z0-9.\-]+$/.test(r) ? null : 'Enter a host name or IP address.')}
+        validate={(r) => (validProxyHost(r) ? null : 'Enter a host name or IP address.')}
         onClose={() => setField(null)}
         onSubmit={(r) => {
           setProxy({ host: r });

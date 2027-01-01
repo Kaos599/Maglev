@@ -1,3 +1,4 @@
+import { ipv6Groups } from '../../../utils/ownNetwork.ts';
 import type { GovernanceConfig, NativeConfig, NativeEncryption, PausedBy } from './MaglevEngine.types.ts';
 import { SPEED_PRESET_MAP, type KotlinOnlySettings, type MaglevSettings } from './MaglevSettings.types.ts';
 
@@ -37,12 +38,20 @@ function buildProxyUrl(proxy: MaglevSettings['network']['proxy']): string | null
   return `${scheme}://${auth}${hostPart}:${Math.floor(proxy.port)}`;
 }
 
+/** Accept an address alone. A port and credentials have their own settings. */
+export function validProxyHost(host: string): boolean {
+  if (!host.includes(':')) return /^[a-z\d.-]+$/i.test(host);
+  const ip = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  if (ip.includes('.') && ip.slice(ip.lastIndexOf(':') + 1).split('.').some(octet => /^0\d/.test(octet))) return false;
+  return /^[a-f\d:.]+$/i.test(ip) && ipv6Groups(ip) !== null;
+}
+
 /** WebView cannot authenticate SOCKS. Only an explicit off may clear the process override. */
 export function browserProxyAddress(proxy: MaglevSettings['network']['proxy']): string | null | false {
   if (!proxy.enabled) return null;
   const host = proxy.host.trim();
   if (proxy.username || proxy.password || !Number.isInteger(proxy.port) || proxy.port > 65535 ||
-      !/^(?:[a-z\d.-]+|\[[\da-f:]+\]|[\da-f]*:[\da-f:]+)$/i.test(host)) return false;
+      !validProxyHost(host)) return false;
   return buildProxyUrl(proxy)?.replace(/^socks5h:/, 'socks5:') ?? false;
 }
 

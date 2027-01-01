@@ -157,6 +157,7 @@ export interface InputSheetProps {
   initial: string;
   unit?: string;
   numeric?: boolean;
+  inputKind?: 'host' | 'url';
   decimal?: boolean;
   secure?: boolean;
   placeholder?: string;
@@ -175,6 +176,7 @@ export function InputSheet({
   initial,
   unit,
   numeric,
+  inputKind,
   decimal,
   secure,
   placeholder,
@@ -217,8 +219,8 @@ export function InputSheet({
           setText(t);
           setTouched(true);
         }}
-        mono={numeric}
-        keyboardType={numeric ? (decimal ? 'decimal-pad' : 'number-pad') : 'default'}
+        mono={numeric || !!inputKind}
+        keyboardType={numeric ? (decimal ? 'decimal-pad' : 'number-pad') : inputKind === 'url' ? 'url' : 'default'}
         secureTextEntry={secure}
         autoCapitalize="none"
         autoCorrect={false}

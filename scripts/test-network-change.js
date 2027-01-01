@@ -9,7 +9,7 @@ const check = (name, ok) => {
   if (!ok) failed++;
 };
 
-const { browserProxyAddress } = require('../modules/maglev-engine/src/toNativeConfig.ts');
+const { browserProxyAddress, validProxyHost } = require('../modules/maglev-engine/src/toNativeConfig.ts');
 const proxy = { enabled: true, type: 'SOCKS5', host: 'proxy.test', port: 1080 };
 check('only disabling the proxy requests direct browser access', browserProxyAddress({ ...proxy, enabled: false }) === null);
 check('WebView gets SOCKS5 with a bracketed IPv6 host', browserProxyAddress({ ...proxy, host: '::1' }) === 'socks5://[::1]:1080');
@@ -17,6 +17,19 @@ check('credentials, incomplete settings and unsupported proxy types block the br
   [{ username: 'user' }, { password: 'secret' }, { host: '' }, { port: 0 }, { port: 65536 }, { type: 'HTTP' }]
     .every(change => browserProxyAddress({ ...proxy, ...change }) === false));
 check('WebView gets a single SOCKS5 route', browserProxyAddress(proxy) === 'socks5://proxy.test:1080');
+
+check('settings and WebView accept the same bare, bracketed and mapped IPv6 hosts',
+  ['::1', '2001:db8::2', '::ffff:192.0.2.1'].every(ip =>
+    [ip, '[' + ip + ']'].every(host => validProxyHost?.(host) && browserProxyAddress({ ...proxy, host }) === 'socks5://[' + ip + ']:1080')));
+check('invalid literals, ports, URLs and zone identifiers cannot become proxy hosts',
+  ['[abcd]', '[::1]:88', '::1]', '[::1', 'a::b::c', ':::', '::ffff:999.0.0.1', '::ffff:192.000.2.1', 'fe80::1%eth0', 'host:80', 'http://proxy', 'x@y', '[127.0.0.1]']
+    .every(host => !validProxyHost?.(host) && browserProxyAddress({ ...proxy, host }) === false));
+check('host entry delegates to the browser validator', read('app/settings/network-advanced.tsx').includes('validProxyHost(r)'));
+const gate = read('components/browser/ProxyGate.tsx');
+check('browser proxy wait and error screens remain reachable in the tab and on the navigation stack',
+  read('app/browser.tsx').includes('<ProxyGate inTab={inTab}>') &&
+  ['EDGES_NO_BOTTOM', 'onBack=', 'scroll', 'LoadingDots', '<EmptyBlock error', 'router.push'].every(x => gate.includes(x)) &&
+  !gate.includes('return null;') && read('components/browser/NoWebView.tsx').includes('<EmptyBlock error'));
 
 const A = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
 const sites = read(A + 'videosites/VideoSites.kt');
@@ -351,8 +364,44 @@ check('the hourly try waits its first hour, and a second request never moves it'
   /PeriodicWorkRequest\.Builder\(ResolveRetryWorker::class\.java, 1, TimeUnit\.HOURS\)\s*\.setInitialDelay\(1, TimeUnit\.HOURS\)/.test(again)
     && /enqueueUniquePeriodicWork\(UNIQUE, ExistingPeriodicWorkPolicy\.KEEP, req\)/.test(again));
 
-if (failed) {
-  console.log(`\n${failed} check(s) failed`);
-  process.exit(1);
+async function testProxyWait() {
+  const { watchBrowserProxy } = require('../components/browser/watchBrowserProxy.ts');
+  let complete;
+  const native = new Promise(resolve => { complete = resolve; });
+  const notices = [];
+  const turn = () => new Promise(resolve => setTimeout(resolve, 5));
+  const stop = watchBrowserProxy(() => native, state => notices.push(state), 0);
+  await turn();
+  check('a delayed native route stays hidden while Android is still installing it',
+    notices.join() === 'timeout' && gate.includes("ready?.state === 'timeout'") && gate.includes('|| timedOut ? undefined'));
+  complete(true);
+  await turn();
+  check('late confirmation for the same mounted route can recover', notices.join() === 'timeout,ready');
+  stop();
+
+  const stale = [];
+  let finish;
+  const blocked = new Promise(resolve => { finish = resolve; });
+  const cancel = watchBrowserProxy(() => blocked, state => stale.push(state), 1000);
+  await Promise.resolve();
+  cancel();
+  let calls = 0;
+  const fresh = [];
+  const close = watchBrowserProxy(async () => { calls++; return false; }, state => fresh.push(state), 0);
+  await turn();
+  check('changing routes never overlaps pending Android operations', calls === 0 && fresh.join() === 'timeout');
+  finish(true);
+  await turn();
+  check('an old route never unlocks the new page', !stale.length && calls === 1 && fresh.join() === 'timeout,failed');
+  close();
 }
-console.log('\nnetwork-change: all checks passed');
+
+testProxyWait().then(() => {
+  if (failed) {
+    console.log(`\n${failed} check(s) failed`);
+    process.exitCode = 1;
+  } else console.log('\nnetwork-change: all checks passed');
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

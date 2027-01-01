@@ -244,7 +244,7 @@ function normalSite(raw: string): string | null {
 export default function BrowserRoute({ inTab = false }: { inTab?: boolean }) {
   const hasWebView = useWebViewAvailable();
   if (!hasWebView) return <NoWebView inTab={inTab} />;
-  return <ProxyGate><BrowserScreen inTab={inTab} /></ProxyGate>;
+  return <ProxyGate inTab={inTab}><BrowserScreen inTab={inTab} /></ProxyGate>;
 }
 
 const NO_DEVICES: readonly string[] = [];

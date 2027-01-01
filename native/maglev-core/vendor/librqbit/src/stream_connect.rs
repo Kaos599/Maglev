@@ -85,13 +85,17 @@ impl SocksProxyConfig {
             "socks5" | "socks5h" => {}
             other => anyhow::bail!("unsupported proxy URL scheme \"{other}\""),
         }
-        let host = url.host_str().context("missing host")?;
+        // URL syntax brackets IPv6. The socket tuple passed to tokio-socks needs the bare address.
+        let host = match url.host().context("missing host")? {
+            ::url::Host::Ipv6(ip) => ip.to_string(),
+            other => other.to_string(),
+        };
         let port = url.port().context("missing port")?;
         let up = url
             .password()
             .map(|p| (url.username().to_owned(), p.to_owned()));
         Ok(Self {
-            host: host.to_owned(),
+            host,
             port,
             username_password: up,
         })
@@ -396,6 +400,17 @@ mod tests {
         let c = SocksProxyConfig::parse("socks5h://myhost:1234").unwrap();
         assert_eq!(c.host, "myhost");
         assert_eq!(c.port, 1234);
+    }
+
+    #[test]
+    fn test_proxy_ipv6_socket_address() {
+        use std::net::ToSocketAddrs;
+        for scheme in ["socks5", "socks5h"] {
+            let c = SocksProxyConfig::parse(&format!("{scheme}://[::1]:1080")).unwrap();
+            assert_eq!(c.host, "::1");
+            let mut addresses = (c.host.as_str(), c.port).to_socket_addrs().unwrap();
+            assert_eq!(addresses.next(), Some("[::1]:1080".parse().unwrap()));
+        }
     }
 
     #[test]

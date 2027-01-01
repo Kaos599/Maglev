@@ -2871,7 +2871,7 @@ object EngineHost {
         val ticket = java.util.UUID.randomUUID().toString()
         if (!repair && c != null) {
             val saved = c.getSharedPreferences("trackers", Context.MODE_PRIVATE).getString("state", null)
-            if (saved != null) opts["default_trackers"] = Json.parseObject(saved)["effective"]
+            opts["default_trackers"] = TrackerDefaults.forAdd(saved?.let(Json::parseObject))
         }
         opts["host_ticket"] = ticket
         opts["host_pause_epoch"] = pausesBefore
