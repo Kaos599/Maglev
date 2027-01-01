@@ -639,6 +639,8 @@ object VideoSites {
         @Volatile var finished = false
         @Volatile var killing = false
         var publishCaptions: (() -> Unit)? = null
+        /** The earliest time limit any holder has put on this read (elapsed time). Only ever moved earlier, under [readsLock]. */
+        @Volatile var endsAt = android.os.SystemClock.elapsedRealtime() + VideoJobs.READ_LIMIT_MS
         /** An `auto` read that must not go on with your account any more ([leaveAccountOut]). */
         @Volatile var accountOut = false
         /** Disconnects this read's photo or Spotlight lookup (a Stop must not wait for it). */
@@ -724,6 +726,8 @@ object VideoSites {
     }
     private val cardAccountRequests = HashMap<String, CardAccountRequest>()
     private val cancelledEarly = HashSet<String>()
+    /** When [limitRead] ends each holder's read (elapsed time), for a read that starts after it. Guarded by [readsLock]. */
+    private val limitEnds = HashMap<String, Long>()
 
     /**
      * The join key of a read: `url`, the mode and the source decided at start, so a read that is still running is joined
@@ -952,6 +956,10 @@ object VideoSites {
                 if (hit == null) {
                     read.holders += holder
                     readsByHolder[holder] = read
+                    limitEnds[holder]?.let { read.endsAt = minOf(read.endsAt, it) }
+                    if (queueId != null) {
+                        read.endsAt = minOf(read.endsAt, android.os.SystemClock.elapsedRealtime() + PlaylistQueue.ENTRY_LIMIT_MS)
+                    }
                 }
             }
         } catch (e: VideoSitesException) {
@@ -1392,8 +1400,26 @@ object VideoSites {
         val youtube = SignInSites.siteOf(read.url) == SignInSites.YOUTUBE
         var logRun = false
         var leftOut = false
-        // The one further run a read that left a client out may make. It passes no [onRunning]: the caller has had it.
-        fun again(): T = runRequest(context, read, acct, build, finish, allClients = true)
+        // The one further run a read that left a client out may make, or null when the read's time limit leaves no room for
+        // it. The limit lets go of the read exactly as a Stop does, which would lose what the first run found, so this run
+        // ends itself before that. It passes no [onRunning]: the caller has had it.
+        fun again(): T? {
+            val time = secondRunTime(read.endsAt - android.os.SystemClock.elapsedRealtime()) ?: return null
+            val outOfTime = java.util.concurrent.atomic.AtomicBoolean()
+            // Repeated, like a Stop: a call made before the process started finds nothing to end.
+            val end = limitTimer.scheduleWithFixedDelay({
+                outOfTime.set(true)
+                try { YoutubeDL.destroyProcessById(read.processId) } catch (t: Throwable) { }
+            }, time, KILL_RETRY_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+            return try {
+                runRequest(context, read, acct, build, finish, allClients = true)
+            } catch (e: VideoSitesException) {
+                if (read.killing || !outOfTime.get()) throw e
+                null
+            } finally {
+                end.cancel(false)
+            }
+        }
         val resp = try {
             // The read lock keeps a swap of the yt-dlp file away while this runs, so the version checked for the JavaScript
             // engine is the copy that runs. The library passes the engine itself (`--js-runtimes`, see JsEngine).
@@ -1459,7 +1485,7 @@ object VideoSites {
                     null -> Unit
                 }
             }
-            if (leftOut && retriesWithAllClients(e.code, t.message)) return again()
+            if (leftOut && retriesWithAllClients(e.code, t.message)) again()?.let { return it }
             // A plain failure on the built-in copy is almost always that copy's age, so say so instead of "Try again".
             // A refusal can be that too: sites turn an old reader away.
             if ((e.code == FAILED || e.code == MAY_NEED_LOGIN) && !YtDlpInstall.runsCheckedDownload(context)) throw VideoSitesException(OUTDATED, OUTDATED_MESSAGE)
@@ -1471,13 +1497,13 @@ object VideoSites {
         val result = try {
             finish(resp, acct)
         } catch (e: VideoSitesException) {
-            if (leftOut && retriesWithAllClients(e.code, null)) return again()
+            if (leftOut && retriesWithAllClients(e.code, null)) again()?.let { return it }
             throw e
         }
         if (!leftOut || !thin(result)) return result
         // The first answer can still be saved from, so only a Stop may take it away.
         return try {
-            again()
+            again() ?: result
         } catch (e: VideoSitesException) {
             if (e.code == CANCELLED || read.killing) throw e
             result
@@ -1512,6 +1538,16 @@ object VideoSites {
         val text = message.orEmpty().lowercase()
         return (code == FAILED || code == NO_VIDEO) && LIMIT_HINTS.none { it in text }
     }
+
+    /**
+     * How long the second run may take with [left] ms until the read's time limit, or null when that is too short to be
+     * worth starting: it asks more clients than the first run and is the slower of the two.
+     */
+    internal fun secondRunTime(left: Long): Long? = (left - SECOND_RUN_SPARE_MS).takeIf { it >= SECOND_RUN_MIN_MS }
+
+    /** Kept free before the limit, so the first answer is handed over while the caller still waits for it. */
+    private const val SECOND_RUN_SPARE_MS = 5_000L
+    private const val SECOND_RUN_MIN_MS = 15_000L
 
     private val LIMIT_HINTS = listOf(TOO_MANY, "too many requests", "rate-limit", "rate limit")
 
@@ -1832,7 +1868,11 @@ object VideoSites {
         val now = System.currentTimeMillis()
         val start = if (since != null && since in (now - VideoJobs.READ_LIMIT_MS)..now) since else now
         val wait = (start + VideoJobs.READ_LIMIT_MS - now).coerceAtLeast(0)
-        limitTimer.schedule({ cancel(holder) }, wait, java.util.concurrent.TimeUnit.MILLISECONDS)
+        synchronized(readsLock) { limitEnds[holder] = android.os.SystemClock.elapsedRealtime() + wait }
+        limitTimer.schedule({
+            synchronized(readsLock) { limitEnds.remove(holder) }
+            cancel(holder)
+        }, wait, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     /** True while [url] has a read running that isn't being killed. */

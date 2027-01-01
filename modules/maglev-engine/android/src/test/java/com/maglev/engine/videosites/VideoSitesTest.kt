@@ -250,6 +250,15 @@ class VideoSitesTest {
         }
     }
 
+    @Test fun aSecondYoutubeRunEndsBeforeTheReadsTimeLimit() {
+        for (limit in listOf(VideoJobs.READ_LIMIT_MS, PlaylistQueue.ENTRY_LIMIT_MS)) {
+            val time = VideoSites.secondRunTime(limit)
+            assertTrue("$limit", time != null && time > 0 && time < limit)
+        }
+        assertEquals(15_000L, VideoSites.secondRunTime(20_000))
+        for (left in listOf(19_999L, 5_000L, 0L, -1L)) assertNull("$left", VideoSites.secondRunTime(left))
+    }
+
     @Test fun aYoutubeAnswerWithNothingAbove360pIsThin() {
         fun answer(vararg formats: String) = org.json.JSONObject("""{"formats":[${formats.joinToString(",")}]}""")
         val sound = """{"vcodec":"none","acodec":"opus"}"""
