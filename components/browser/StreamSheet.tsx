@@ -322,6 +322,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   if (!it) return null;
   const adding = phase === 'adding';
   const failure = phase === 'error' && scope ? detail : null;
+  const explanation = failure ? <MediaDetails label={mediaHelp.failed} detail={failure.text} /> : null;
   const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, estimate, false) : null;
   const tracks = probe ? audioTracksFor(variant, probe.audioTracks) : [];
   const shownAudio = displayedAudio(variant, tracks, audioId);
@@ -636,7 +637,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
         <NoSpaceBanner admission={space} leave={(go) => { closeSheet(); afterSheetCloses(go); }} />
         {message ? <Banner tone="danger" title={failure?.refused ? mediaHelp.refused : message} /> : null}
-        {failure ? <MediaDetails label={mediaHelp.failed} detail={failure.text} /> : null}
+        {explanation}
 
         <View style={styles.footer}>
           {/* The quieter actions sit above the pair, so Start stays the lowest button. */}
