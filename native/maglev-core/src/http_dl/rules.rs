@@ -997,6 +997,14 @@ impl StallClock {
     }
 }
 
+/// How long one of several connections may say nothing while the others bring bytes: four times what the server took to
+/// answer, within limits. Mobile data pauses for longer by itself, and every new connection costs there.
+pub(super) fn silence_patience(answer: Option<Duration>, metered: bool) -> Duration {
+    let (least, most) = if metered { (6, 15) } else { (3, 8) };
+    let (least, most) = (Duration::from_secs(least), Duration::from_secs(most));
+    answer.map_or(most, |a| a.saturating_mul(4).clamp(least, most))
+}
+
 /// The names of the backups to delete so that only the newest `keep` stay. `corrupt-<secs>` names sort by time.
 pub fn backups_to_delete(names: &[String], keep: usize) -> Vec<String> {
     let mut stamped: Vec<(i64, &String)> = names

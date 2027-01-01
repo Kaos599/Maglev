@@ -56,7 +56,7 @@ use tokio::task::{AbortHandle, Id, JoinSet};
 
 use super::*;
 use crate::boost;
-use crate::http_dl::rules::{is_page, parse_content_range, parse_retry_after, not_a_file, resume_met_a_page, shown_speed, range_matches, strong_etag, SPEED_QUIET};
+use crate::http_dl::rules::{is_page, parse_content_range, parse_retry_after, not_a_file, resume_met_a_page, shown_speed, range_matches, silence_patience, strong_etag, SPEED_QUIET};
 use crate::http_dl::sidecar::{contiguous_prefix, held_of, Segment};
 
 /// Below this size a download is never split.
@@ -111,6 +111,10 @@ const TAIL_MIN_AGE: Duration = Duration::from_secs(3);
 /// A taken tail that is refused (401, 403, 404, 410) with nothing else left to do is asked for again this often, with a
 /// longer wait each time, before the download waits for a new link.
 const TAIL_REFUSALS: u32 = 3;
+/// A silent connection is replaced only while another one brought bytes this recently, so the network is up.
+const OTHERS_MOVE: Duration = Duration::from_secs(1);
+/// How often in a row a part's connection is replaced with no new byte in between. After that the stall rule judges it.
+const MAX_REPLACED: u32 = 3;
 /// How often a part that got the whole file or an odd status is asked for again before the split is in question.
 const UNRANGED_RETRIES: u32 = 2;
 /// A part keeps at least what it fetches in this many seconds: the taker's connection opens and asks meanwhile.
@@ -503,6 +507,8 @@ pub(super) fn judge_part(status: u16, h: &Headers, start: u64, end: u64, total: 
 
 /// What the segment tasks and the coordinator share for one run.
 pub(super) struct PartsShared {
+    /// The zero of the parts' own clocks (`WorkerPart`).
+    begun: Instant,
     write_block: usize,
     segs: Mutex<Vec<Segment>>,
     /// Only take_tail can shorten an active request. put_back runs after its task ends.
@@ -546,6 +552,7 @@ pub(super) struct PartsShared {
 impl PartsShared {
     pub(super) fn new(file: File, segs: Vec<Segment>, total: u64, validator: String, limit: u64, mobile_bytes: Arc<AtomicU64>) -> Self {
         PartsShared {
+            begun: Instant::now(),
             write_block: WRITE_BUF_BYTES,
             refresh_direct: false,
             share: false,
@@ -570,6 +577,11 @@ impl PartsShared {
             total,
             validator,
         }
+    }
+
+    /// Milliseconds since the run began, never 0.
+    fn ms(&self) -> u64 {
+        self.begun.elapsed().as_millis() as u64 + 1
     }
 
     /// A write still claims its exact range under the layout lock.
@@ -790,11 +802,45 @@ enum NotTaken {
 struct WorkerPart {
     idx: AtomicUsize,
     request_from: AtomicU64,
+    /// Times from `PartsShared::ms`, 0 for none. Since when the task waits for the server: cleared while it writes, waits
+    /// for a limiter or rests before another try, since none of that is the server's silence.
+    waiting_since: AtomicU64,
+    /// When the last bytes came.
+    heard: AtomicU64,
+    /// How long the server took to answer the last request, in milliseconds.
+    answer_ms: AtomicU64,
 }
 
 impl WorkerPart {
     fn new(idx: usize) -> Self {
-        Self { idx: AtomicUsize::new(idx), request_from: AtomicU64::new(u64::MAX) }
+        Self {
+            idx: AtomicUsize::new(idx),
+            request_from: AtomicU64::new(u64::MAX),
+            waiting_since: AtomicU64::new(0),
+            heard: AtomicU64::new(0),
+            answer_ms: AtomicU64::new(0),
+        }
+    }
+
+    /// The task waits for the server from now on, unless it did already.
+    fn listen(&self, now: u64) {
+        let _ = self.waiting_since.compare_exchange(0, now, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    fn busy(&self) {
+        self.waiting_since.store(0, Ordering::Relaxed);
+    }
+
+    fn heard_within(&self, now: u64, window: Duration) -> bool {
+        let at = self.heard.load(Ordering::Relaxed);
+        at > 0 && u128::from(now.saturating_sub(at)) <= window.as_millis()
+    }
+
+    fn silent(&self, now: u64, metered: bool) -> bool {
+        let since = self.waiting_since.load(Ordering::Relaxed);
+        let answer = self.answer_ms.load(Ordering::Relaxed);
+        let patience = silence_patience((answer > 0).then(|| Duration::from_millis(answer)), metered);
+        since > 0 && u128::from(now.saturating_sub(since)) >= patience.as_millis()
     }
 
     fn current_request_moved(&self, layout: &[Segment]) -> bool {
@@ -1150,6 +1196,8 @@ impl Downloads {
         // The server refused a part and then served one request alone: for the rest of the run one part at a time is asked
         // for, over Wi-Fi only. What it refuses now, it refuses the download.
         let mut one_by_one = false;
+        // Per part: where it stood when its silent connection was replaced, and how often that happened there.
+        let mut replaced: HashMap<usize, (u64, u32)> = HashMap::new();
 
         // Free lanes, Wi-Fi then mobile: clients that ended parts gave back, each with its own connection pool.
         let mut lanes: [Vec<Client>; 2] = Default::default();
@@ -1165,9 +1213,11 @@ impl Downloads {
             // Parts whose mobile task was told to stop. Each goes back to the queue only once that task has ended, so
             // a part never has a Wi-Fi task and a mobile task writing at once.
             let mut stopped: HashSet<usize> = HashSet::new();
+            // Of those, the ones whose connection went silent: its client is not used again.
+            let mut silenced: HashSet<usize> = HashSet::new();
             // Of those, the ones to cut at their written position (the tail rule).
             let mut cutting: HashSet<usize> = HashSet::new();
-            // Taken tails the server did not give again. They wait until nothing else is left to do.
+            // Taken tails the server did not give again, and parts out of tries. They wait until nothing else is left to do.
             let mut aside: Vec<usize> = Vec::new();
             // Only refused ranges need storage. Each is owned by exactly one queue or worker.
             let mut deferred: Vec<(usize, Instant)> = Vec::new();
@@ -1283,8 +1333,13 @@ impl Downloads {
                         } else {
                             wifi_n -= 1;
                         }
-                        lanes[usize::from(info.mobile)].push(info.lane.clone());
                         let idx = info.idx();
+                        if silenced.remove(&idx) {
+                            // The idle ones may have died the same way, so the next part opens a connection of its own.
+                            lanes[usize::from(info.mobile)].clear();
+                        } else {
+                            lanes[usize::from(info.mobile)].push(info.lane.clone());
+                        }
                         let was_stopped = stopped.remove(&idx);
                         let cut_it = cutting.remove(&idx);
                         // Bytes from before a reconnect cannot clear a sibling's refusal deadline.
@@ -1322,6 +1377,12 @@ impl Downloads {
                             }
                             Err(_) => break Outcome::Fallback,
                         };
+                        // Out of tries while another connection still brings bytes: the server is there. The part waits until the
+                        // others are done and is asked for once more, and only then may it end the download.
+                        if matches!(end, Some(SegEnd::Exhausted)) && running.values().any(|r| r.part.heard_within(shared.ms(), STALL_TICK)) {
+                            aside.push(idx);
+                            continue;
+                        }
                         // A taken tail the server does not give again, whatever it sends instead: the download needed no
                         // request for it before the takeover. So it stops nobody and waits until the others are done, and
                         // is judged like any other part only then.
@@ -1573,6 +1634,32 @@ impl Downloads {
                                 && wifi_n == room.now && (!waiting.is_empty() || room.now == slots.ceiling)
                                 && running.values().all(|r| r.part.current_request_moved(&layout));
                             slots.sample(&mut room, now, bytes, eligible);
+                        }
+                        // One dead connection must not hold the end of the file until the sum of all parts stalls. Its task is told
+                        // to stop, and the part is queued from its written position only once that task has ended.
+                        if !limited && !held_back && !self.is_offline() {
+                            let at = shared.ms();
+                            let metered = self.metered.load(Ordering::Relaxed);
+                            for (tid, r) in &running {
+                                let idx = r.idx();
+                                let Some(s) = layout.get(idx).filter(|s| s.pos <= s.end) else { continue };
+                                if stopped.contains(&idx)
+                                    || !r.part.silent(at, metered || r.mobile)
+                                    || !running.iter().any(|(other, o)| other != tid && o.part.heard_within(at, OTHERS_MOVE))
+                                {
+                                    continue;
+                                }
+                                let tries = replaced.entry(idx).or_insert((s.pos, 0));
+                                if tries.0 != s.pos {
+                                    *tries = (s.pos, 0);
+                                }
+                                if tries.1 < MAX_REPLACED {
+                                    tries.1 += 1;
+                                    r.abort.abort();
+                                    stopped.insert(idx);
+                                    silenced.insert(idx);
+                                }
+                            }
                         }
                         if takeovers && free && calm && welcome && !limited && now >= takeover_at {
                             let slowest = running
@@ -2073,6 +2160,10 @@ impl Downloads {
             // after a refusal until the coordinator has collected this worker.
             part.request_from.store(pos, Ordering::Relaxed);
             let asked = Instant::now();
+            // A trial and a taker have their own limit for the answer.
+            if !trial && take.is_none() {
+                part.listen(shared.ms());
+            }
             let answer = send_following(client, builder, &picker);
             let answer = match &take {
                 None if std::mem::take(&mut trial) => match tokio::time::timeout(ROOM_ANSWER, answer).await {
@@ -2085,6 +2176,8 @@ impl Downloads {
                     Ok(Err(_)) | Err(_) => return SegEnd::NotTaken(NotTaken::Odd),
                 },
             };
+            part.busy();
+            part.answer_ms.store((asked.elapsed().as_millis() as u64).max(1), Ordering::Relaxed);
             let mut resp = match answer {
                 Ok(r) => r,
                 Err(e) => {
@@ -2174,8 +2267,13 @@ impl Downloads {
                 tokio::task::block_in_place(|| write_all_at(&shared.file, &b[..own], off))
             };
             let stored = loop {
+                part.listen(shared.ms());
                 let chunk = match tokio::time::timeout(STALL_TICK, resp.chunk()).await {
-                    Ok(Ok(Some(c))) => c,
+                    Ok(Ok(Some(c))) => {
+                        part.busy();
+                        part.heard.store(shared.ms(), Ordering::Relaxed);
+                        c
+                    }
                     Ok(Ok(None)) | Ok(Err(_)) => break wb.flush(&mut write),
                     Err(_) => {
                         // Nothing for a few seconds: the coordinator's stall rule judges the sum. Held bytes go to
@@ -2222,6 +2320,7 @@ impl Downloads {
                     return SegEnd::Done;
                 }
             };
+            part.busy();
             publish(shared, idx, &wb, &mut pos, mobile);
             // Reset retries only when the next request can start further into the file.
             if pos > request_start {
@@ -3679,6 +3778,80 @@ mod tests {
         assert_eq!(closed_ranges(&stats), want);
         assert!(!part_path(&dir, "big.bin").exists());
         assert!(!sidecar_path(&dir, "big.bin").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_part_is_silent_only_while_it_waits_for_the_server() {
+        let part = WorkerPart::new(0);
+        assert!(!part.silent(60_000, false), "nothing was asked yet");
+        part.listen(1_000);
+        part.listen(5_000);
+        assert!(!part.silent(8_999, false) && part.silent(9_000, false), "the first wait counts");
+        assert!(!part.silent(15_999, true) && part.silent(16_000, true));
+        part.answer_ms.store(100, Ordering::Relaxed);
+        assert!(part.silent(4_000, false) && !part.silent(6_999, true));
+        part.busy();
+        assert!(!part.silent(60_000, false), "writing, a limiter or a rest is not the server's silence");
+        assert!(!part.heard_within(60_000, OTHERS_MOVE));
+        part.heard.store(59_000, Ordering::Relaxed);
+        assert!(part.heard_within(60_000, OTHERS_MOVE) && !part.heard_within(60_001, OTHERS_MOVE));
+    }
+
+    /// The second part's first connection stops in the middle and stays open. The first part is slow but alive. The silent one
+    /// is replaced from its written position long before the 40 s stall rule.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_silent_connection_is_replaced_while_another_one_moves() {
+        let dir = tmpdir("silent");
+        let data = Arc::new(sample(BIG));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let second = plan_split(BIG as u64, 2)[1].start as usize;
+        let asked: Arc<Mutex<Vec<usize>>> = Arc::default();
+        let (body, seen) = (data.clone(), asked.clone());
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let (body, seen) = (body.clone(), seen.clone());
+                tokio::spawn(async move {
+                    let mut head = Vec::new();
+                    while !head.ends_with(b"\r\n\r\n") {
+                        head.push(sock.read_u8().await?);
+                    }
+                    let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                    let range = head.split("range: bytes=").nth(1).and_then(|r| r.lines().next()).unwrap_or("0-");
+                    let (from, to) = range.split_once('-').unwrap();
+                    let from: usize = from.parse().unwrap();
+                    let to: usize = to.trim().parse().unwrap_or(body.len() - 1);
+                    sock.write_all(format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: {ETAG}\r\nContent-Range: bytes {from}-{to}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len(), to - from + 1
+                    ).as_bytes()).await?;
+                    if to > from && from >= second {
+                        seen.lock().push(from);
+                        if from == second {
+                            sock.write_all(&body[from..from + 1024 * 1024]).await?;
+                            tokio::time::sleep(Duration::from_secs(60)).await;
+                            return Ok::<(), std::io::Error>(());
+                        }
+                    }
+                    for block in body[from..=to].chunks(64 * 1024) {
+                        sock.write_all(block).await?;
+                        if to > from && from < second {
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                        }
+                    }
+                    sock.shutdown().await
+                });
+            }
+        });
+        let d = manager(&dir);
+        let t0 = Instant::now();
+        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":2}"#).unwrap();
+        wait_for(&d, "finished").await;
+        assert!(t0.elapsed() < Duration::from_secs(30), "{:?}", t0.elapsed());
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        let asked = asked.lock().clone();
+        assert!(asked.len() >= 2 && asked[1] > second, "not asked from the written position: {asked:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
