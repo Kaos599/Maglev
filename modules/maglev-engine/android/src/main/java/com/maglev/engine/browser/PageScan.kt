@@ -64,8 +64,9 @@ internal const val PLAYLIST_TEXT_JS = """
     var rows = [], m, url;
     text = text.replace(/^\s+/, '');
     if (/^(?:<\?xml[^>]*>\s*)?<MPD[\s>]/.test(text)) {
-      m = /<Location[^>]*>\s*([^<]{1,2048}?)\s*<\/Location>/.exec(text);
-      url = m && address(m[1].replace(/&amp;/g, '&'), base);
+      // One way to match only: two parts that both take spaces would keep the tab busy for minutes on a long run of them.
+      m = /<Location(?:\s[^>]{0,200})?>([^<]{1,2200})<\/Location>/.exec(text);
+      url = m && address(m[1].trim().replace(/&amp;/g, '&'), base);
       return { m: DASH, rows: url ? [{ u: url, m: DASH }] : [] };
     }
     if (!/^#EXTM3U(?:\s|$)/.test(text)) return { m: '', rows: rows };
