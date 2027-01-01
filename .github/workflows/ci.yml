@@ -427,7 +427,7 @@ jobs:
             --no-default-features --features rust-tls \
             --config 'patch.crates-io.librqbit-core.path="native/maglev-core/vendor/librqbit-core"' \
             --config 'patch.crates-io.rustls-platform-verifier.path="native/maglev-core/vendor/rustls-platform-verifier"' \
-            -- storage::filesystem:: torrent_state::whole_delete_after_fatal_write --test-threads=1 | tee "$log"
+            -- storage::filesystem:: torrent_state:: piece_tracker:: chunk_tracker:: read_buf:: --test-threads=1 | tee "$log"
           grep -Fx 'test storage::filesystem::opened_file::short_write_then_disk_full_preserves_only_verified_deletion ... ok' "$log"
           grep -Fx 'test torrent_state::whole_delete_after_fatal_write_checks_original_included_files ... ok' "$log"
 
