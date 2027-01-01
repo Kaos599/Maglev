@@ -31,9 +31,9 @@
     <string name="maglev_quick_repair">Restaurar detalles del torrent</string>
     <string name="maglev_quick_repair_note">Se conservan la carpeta de destino y la selección de archivos.</string>
     <string name="maglev_quick_repaired">Se restauraron los detalles del torrent.</string>
-    <string name="maglev_quick_added_service_later">Añadido a Maglev. Empezará cuando abras la aplicación.</string>
+    <string name="maglev_quick_added_service_later">Añadido a Maglev. Empezará cuando abras la app.</string>
     <string name="maglev_quick_could_not_add">No se pudo añadir. Inténtalo de nuevo.</string>
-    <string name="maglev_quick_engine_failed">Maglev no pudo iniciarse. Abre la aplicación e inténtalo de nuevo.</string>
+    <string name="maglev_quick_engine_failed">Maglev no pudo iniciarse. Abre la app e inténtalo de nuevo.</string>
     <string name="maglev_quick_too_big_for_card">El formato de la tarjeta no admite archivos de más de 4 GB. Usa el almacenamiento del teléfono.</string>
     <string name="maglev_quick_experimental">Experimental</string>
     <string name="maglev_quick_reading_song">Leyendo la canción…</string>
@@ -68,7 +68,7 @@
     <string name="maglev_quick_no_space_title">No hay espacio suficiente para esta descarga</string>
     <string name="maglev_quick_already_body">Está en Transferencias.</string>
     <string name="maglev_quick_show">Mostrar</string>
-    <string name="maglev_quick_bar_starts_later">Empezará cuando abras la aplicación.</string>
+    <string name="maglev_quick_bar_starts_later">Empezará cuando abras la app.</string>
     <string name="maglev_quick_bar_already">Ya se está añadiendo este enlace</string>
     <string name="maglev_quick_bar_cancelled">Cancelado</string>
     <string name="maglev_quick_bar_undo_pending">Quitando…</string>
@@ -76,7 +76,7 @@
     <string name="maglev_quick_undo">Deshacer</string>
     <string name="maglev_quick_ask_hint">Elegiste Preguntar cada vez para la calidad del vídeo. Para descargar sin esta tarjeta, elige una calidad en Ajustes › Sitios de vídeo.</string>
     <string name="maglev_quick_change">Cambiar</string>
-    <string name="maglev_quick_needs_notifications">Para descargar de inmediato, activa las notificaciones en Ajustes.</string>
+    <string name="maglev_quick_needs_notifications">«Descargar directamente» necesita notificaciones. Actívalas en Ajustes.</string>
     <string name="maglev_quick_storage_title">Maglev no puede guardar en tu carpeta de descargas</string>
     <string name="maglev_quick_storage_body">Vuelve a elegir la carpeta en Ajustes de almacenamiento.</string>
     <string name="maglev_quick_open_storage">Ajustes de almacenamiento</string>
@@ -238,7 +238,7 @@
     <string name="maglev_quick_error_body_video_sites_outdated">La compatibilidad con vídeo sigue usando la versión incluida en la app, que los sitios rechazan. Maglev descarga una nueva por Wi-Fi automáticamente; también puedes tocar Actualizar ahora.</string>
     <string name="maglev_quick_error_body_site_restore_pending">Reinicia Maglev para restaurar el lector de vídeo anterior. Después, vuelve a abrir el enlace.</string>
     <string name="maglev_quick_error_body_site_reader_failed">No se pudo iniciar el lector de vídeo. En Ajustes de Android, abre Apps → Maglev → Almacenamiento. Si Maglev está en una tarjeta SD, mueve la app al almacenamiento interno. No cambies la carpeta de descargas. Después, inténtalo de nuevo.</string>
-    <string name="maglev_quick_error_body_site_js_engine_failed">El asistente de YouTube no superó la comprobación. Si Maglev está en una tarjeta SD, mueve la aplicación al almacenamiento interno e inténtalo de nuevo. No cambies la carpeta de descargas.</string>
+    <string name="maglev_quick_error_body_site_js_engine_failed">El asistente de YouTube no superó la comprobación. Si Maglev está en una tarjeta SD, mueve la app al almacenamiento interno e inténtalo de nuevo. No cambies la carpeta de descargas.</string>
     <string name="maglev_quick_error_body_site_blocks_reader">Este sitio no deja que Maglev lea la página ahora. Ábrela en el navegador de Maglev.</string>
     <string name="maglev_quick_error_body_video_sites_unavailable">Esta versión no permite usar sitios de vídeo.</string>
     <string name="maglev_quick_error_body_playlist_empty">Está vacía o todos sus vídeos son privados o se han eliminado.</string>
@@ -409,7 +409,7 @@
     <string name="maglev_notice_saved">Guardado</string>
     <string name="maglev_notice_copy_failed">No se pudo guardar en tu carpeta. Vuelve a elegirla en Ajustes de almacenamiento.</string>
     <string name="maglev_notice_storage_settings">Ajustes de almacenamiento</string>
-    <string name="maglev_notice_copy_too_big">El formato de la tarjeta no admite archivos de más de 4 GB. Maglev conserva el archivo en la aplicación. Muévelo al almacenamiento del teléfono para guardarlo en Download/Maglev.</string>
+    <string name="maglev_notice_copy_too_big">El formato de la tarjeta no admite archivos de más de 4 GB. Maglev conserva el archivo en la app. Muévelo al almacenamiento del teléfono para guardarlo en Download/Maglev.</string>
     <string name="maglev_notice_copy_card_full">La tarjeta SD está llena. Libera espacio para que Maglev vuelva a intentarlo.</string>
     <plurals name="maglev_notice_files_saved">
         <item quantity="one">%1$d archivo guardado</item>

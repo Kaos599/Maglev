@@ -10,7 +10,7 @@
     <string name="maglev_quick_download_anyway">仍要下载</string>
     <string name="maglev_quick_open_in_maglev">在 Maglev 中打开</string>
     <string name="maglev_quick_free_up_space">释放空间</string>
-    <string name="maglev_quick_find_videos">查找此页面中的媒体</string>
+    <string name="maglev_quick_find_videos">查找此网页中的媒体</string>
     <string name="maglev_quick_close">关闭</string>
     <string name="maglev_quick_web_page">这是网页，不是文件</string>
     <string name="maglev_quick_checking">正在检查链接…</string>
@@ -38,9 +38,9 @@
     <string name="maglev_quick_experimental">实验性</string>
     <string name="maglev_quick_reading_song">正在读取歌曲…</string>
     <string name="maglev_quick_reading_video">正在读取视频…</string>
-    <string name="maglev_quick_looking_for_video">正在此页面查找视频…</string>
+    <string name="maglev_quick_looking_for_video">正在此网页查找视频…</string>
     <string name="maglev_quick_reading_media">正在读取媒体…</string>
-    <string name="maglev_quick_looking_for_media">正在此页面查找媒体…</string>
+    <string name="maglev_quick_looking_for_media">正在此网页查找媒体…</string>
     <string name="maglev_quick_reading_playlist">正在读取播放列表…</string>
     <string name="maglev_quick_still_reading">仍在读取。部分网站需要一些时间。</string>
     <string name="maglev_quick_download_after_read">选择“下载”后，读取完成就会立即保存。</string>
@@ -48,9 +48,9 @@
     <string name="maglev_quick_more_options">更多选项</string>
     <string name="maglev_quick_pick_quality">选择画质</string>
     <string name="maglev_quick_read_this_video">读取此视频</string>
-    <string name="maglev_quick_page_link_title">视频页面链接</string>
+    <string name="maglev_quick_page_link_title">视频网页链接</string>
     <string name="maglev_quick_look_for_media">查找媒体</string>
-    <string name="maglev_quick_page_media_title">可能包含媒体的页面</string>
+    <string name="maglev_quick_page_media_title">可能包含媒体的网页</string>
     <string name="maglev_quick_part_of_playlist">播放列表中的一项</string>
     <string name="maglev_quick_get_playlist">获取播放列表</string>
     <string name="maglev_quick_choose_videos">选择视频</string>
@@ -183,7 +183,7 @@
     <string name="maglev_quick_error_title_site_no_format">Maglev 无法保存此视频</string>
     <string name="maglev_quick_error_title_site_protected">此视频受保护</string>
     <string name="maglev_quick_error_title_site_may_need_login">可能需要登录你的账号</string>
-    <string name="maglev_quick_error_title_site_blocked_with_sign_in">YouTube 已拦截此内容</string>
+    <string name="maglev_quick_error_title_site_blocked_with_sign_in">YouTube 已屏蔽此内容</string>
     <string name="maglev_quick_error_title_site_rate_limited">下载次数过多，请稍后再试</string>
     <string name="maglev_quick_error_title_sign_in_browser_unsupported">无法使用 Maglev 浏览器</string>
     <string name="maglev_quick_error_title_sign_in_file_unreadable">请重新导入 Cookie 文件</string>
@@ -223,7 +223,7 @@
     <string name="maglev_quick_error_body_site_restore_pending">请重启 Maglev 以恢复之前的视频读取器，然后重新打开链接。</string>
     <string name="maglev_quick_error_body_site_reader_failed">视频读取器无法启动。请在 Android 设置中打开“应用”→“Maglev”→“存储”。如果 Maglev 安装在 SD 卡上，请将应用移至内部存储。请勿更改下载文件夹。然后重试。</string>
     <string name="maglev_quick_error_body_site_js_engine_failed">YouTube 辅助程序未通过检查。如果 Maglev 安装在 SD 卡上，请将应用移至手机内部存储后重试。请勿更改下载文件夹。</string>
-    <string name="maglev_quick_error_body_site_blocks_reader">此网站目前不允许 Maglev 读取此页面。请改用 Maglev 浏览器打开。</string>
+    <string name="maglev_quick_error_body_site_blocks_reader">此网站目前不允许 Maglev 读取此网页。请改用 Maglev 浏览器打开。</string>
     <string name="maglev_quick_error_body_video_sites_unavailable">此版本无法使用视频网站。</string>
     <string name="maglev_quick_error_body_playlist_empty">播放列表为空，或其中的视频都设为私密或已删除。</string>
     <string name="maglev_quick_error_body_lan_address">Maglev 无法读取你本地网络中的媒体地址。</string>
@@ -595,7 +595,7 @@
         <item quantity="other">点按以继续下载 %1$d 个任务</item>
     </plurals>
     <string name="maglev_restart_reminder_title_unknown">点按以继续下载</string>
-    <string name="maglev_restart_resumed">Maglev 已被 Android 停止。下载已恢复。</string>
+    <string name="maglev_restart_resumed">Maglev 已被 Android 停止。下载已继续。</string>
     <string name="maglev_storage_guard_paused_text">释放空间</string>
     <string name="maglev_storage_guard_paused_title">已暂停：手机存储空间快满了</string>
     <string name="maglev_storage_notice_disk_full">存储空间已满。</string>

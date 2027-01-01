@@ -81,7 +81,7 @@
         "copyFailed": "ID de UPI: {{id}}",
         "qrLabel": "Código QR de UPI para {{id}}",
         "copy": "Copiar ID",
-        "note": "Escanea este código o copia el ID en tu aplicación de pago."
+        "note": "Escanea este código o copia el ID en tu app de pago."
       },
       "ticket": {
         "top": "GRATUITO · SIN ANUNCIOS · CÓDIGO ABIERTO",
@@ -153,7 +153,7 @@
       "pickAccount": "Elige para qué cuenta es.",
       "pageChanged": "La página cambió y no se completó ningún campo. Toca el cuadro de nuevo.",
       "offerGone": "Ya no queda nada que guardar.",
-      "importGone": "Vuelve a seleccionar el archivo.",
+      "importGone": "Vuelve a elegir el archivo.",
       "fileUnreadable": "Maglev no pudo leer ese archivo.",
       "fileEmpty": "Ese archivo no contiene contraseñas.",
       "fileTooBig": "El archivo es demasiado grande.",
@@ -161,7 +161,7 @@
       "fileNotPasswords": "Ese archivo no tiene columnas de dirección, nombre y contraseña.",
       "undoGone": "Esta importación ya no se puede deshacer.",
       "exportFailed": "No se pudo escribir el archivo. Elige otra carpeta.",
-      "needsAndroid": "Las contraseñas guardadas requieren la aplicación de Android."
+      "needsAndroid": "Las contraseñas guardadas requieren la app de Android."
     },
     "signIn": {
       "browserAction": "Abrir en el navegador de Maglev",
@@ -258,7 +258,7 @@
     "replaceNamed": "¿Reemplazar {{name}}?",
     "progressUnchanged": "El progreso guardado no cambia.",
     "replaceBody": "Esto descarta el progreso guardado y empieza la descarga nueva desde cero.",
-    "startOver": "Empezar de cero…",
+    "startOver": "Empezar de nuevo…",
     "keepOldLink": "Conservar enlace anterior",
     "fileExists": "El archivo ya existe",
     "alreadyTransfers": "Ya está en Transferencias",
@@ -363,9 +363,9 @@
       "download": "Descargar",
       "tryAgain": "Intentar de nuevo",
       "close": "Cerrar",
-      "openElsewhere": "Abrir en otra aplicación",
-      "noOtherApp": "Ninguna otra aplicación de este teléfono puede aceptar este enlace.",
-      "openElsewhereFailed": "No se pudo abrir la lista de aplicaciones. Inténtalo de nuevo."
+      "openElsewhere": "Abrir en otra app",
+      "noOtherApp": "Ninguna otra app de este teléfono puede aceptar este enlace.",
+      "openElsewhereFailed": "No se pudo abrir la lista de apps. Inténtalo de nuevo."
     }
   },
   "addMenu": {
@@ -414,12 +414,12 @@
       "otherDownloads": "Supera el límite por {{over}}. Desmarca archivos para que quepa. Tus otras descargas usan el espacio restante.",
       "noOtherDownloads": "Supera el límite por {{over}}. Desmarca archivos para que quepa."
     },
-    "picked": "{{size}} seleccionados",
+    "picked": "Seleccionado: {{size}}",
     "roomFor": "Espacio para {{size}}",
     "stagingFree": "{{size}} libres",
     "barLabel": {
-      "overLimit": "{{picked}} seleccionados. Espacio para {{room}}. Excede el espacio.",
-      "withinLimit": "{{picked}} seleccionados. Espacio para {{room}}."
+      "overLimit": "Seleccionado: {{picked}}. Espacio para {{room}}. Excede el espacio.",
+      "withinLimit": "Seleccionado: {{picked}}. Espacio para {{room}}."
     }
   },
   "address": {
@@ -449,13 +449,13 @@
     "leaves": "Quedarán {{left}} libres ({{spare}} reservados)"
   },
   "appIcon": {
-    "label": "Icono de la aplicación",
+    "label": "Icono de la app",
     "hint": "Cambia cuando salgas de Maglev."
   },
   "appIconMessages": {
     "a11y": {
-      "selected": "Icono de la aplicación {{name}}, seleccionado",
-      "withoutSelected": "Icono de la aplicación {{name}}"
+      "selected": "Icono de la app {{name}}, seleccionado",
+      "withoutSelected": "Icono de la app {{name}}"
     }
   },
   "appLanguage": {
@@ -526,7 +526,7 @@
     "selectStandard": "Seleccionar lo habitual",
     "historyNote": "Incluye los sitios que visitaste. Cualquiera que tenga el archivo puede leerlos.",
     "fileAccess": "Esta copia de seguridad no está cifrada. Cualquiera que tenga el archivo puede leer lo que incluyas.",
-    "encryptedFileAccess": "Esta copia de seguridad está cifrada. Solo esta copia de Maglev puede restaurarla.",
+    "encryptedFileAccess": "Esta copia de seguridad está cifrada. Solo esta instalación de Maglev puede restaurarla.",
     "chooseFolder": "Elige una carpeta para guardar la selección de arriba, sin el historial de navegación.",
     "renewFolder": "Elige una carpeta o renueva el acceso. El contenido de la copia de seguridad cada hora no cambia.",
     "reviewHourly": "Revisar selección",
@@ -559,14 +559,14 @@
       "bookmarks": "Marcadores y carpetas",
       "history": "Historial de navegación",
       "search": "Fuentes de búsqueda",
-      "feeds": "Fuentes, reglas y títulos seguidos",
+      "feeds": "Feeds, reglas y títulos seguidos",
       "schedule": "Horario",
       "assistant": "Ajustes del asistente",
       "torrents": "Torrents",
       "downloads": "Descargas"
     },
     "scheduleNote": "Esto reemplaza el horario de este teléfono.",
-    "feedRulesNote": "Las reglas de fuentes nuevas empiezan desactivadas. Actívalas en Fuentes.",
+    "feedRulesNote": "Las reglas de feeds nuevas empiezan desactivadas. Actívalas en Feeds.",
     "torrentsNote": "Los torrents y las descargas se añaden en pausa. Los archivos no están en la copia de seguridad. Maglev comprueba primero las carpetas guardadas. Las carpetas que falten y las copias temporales de la ubicación predeterminada usarán la carpeta predeterminada de este teléfono.",
     "settingsConfirm": {
       "title": "¿Reemplazar tus ajustes?",
@@ -583,7 +583,7 @@
       "assistantKey": "Se quitó la clave guardada del asistente porque esta copia usa otro proveedor o dirección. Añade una clave en Ajustes › Asistente.",
       "proxyLogin": "Se quitaron el nombre de usuario y la contraseña del proxy porque esta copia usa otra dirección de proxy. Añádelos en Ajustes › Red › Avanzado.",
       "proxyLoginNoProxy": "Se quitaron el nombre de usuario y la contraseña del proxy porque esta copia no usa proxy. Para volver a usar uno, configúralo en Ajustes › Red › Avanzado.",
-      "feedKey": "A algunos enlaces de fuentes les falta una clave privada u otros datos de acceso. En Fuentes, quita cada fuente afectada y vuelve a añadirla con el enlace completo."
+      "feedKey": "A algunos enlaces de feeds les falta una clave privada u otros datos de acceso. En Feeds, quita cada feed afectado y vuelve a añadirlo con el enlace completo."
     },
     "folderUnavailable": "No se pudo verificar una carpeta guardada. Elige la carpeta de nuevo e intenta restaurar.",
     "restartNote": "Algunos cambios aparecerán al reiniciar Maglev.",
@@ -601,9 +601,9 @@
       "searchSources_one": "{{count}} fuente de búsqueda",
       "searchSources_many": "{{count}} fuentes de búsqueda",
       "searchSources_other": "{{count}} fuentes de búsqueda",
-      "feeds_one": "{{count}} fuente",
-      "feeds_many": "{{count}} fuentes",
-      "feeds_other": "{{count}} fuentes",
+      "feeds_one": "{{count}} feed",
+      "feeds_many": "{{count}} feeds",
+      "feeds_other": "{{count}} feeds",
       "bookmarks_one": "{{count}} marcador",
       "bookmarks_many": "{{count}} marcadores",
       "bookmarks_other": "{{count}} marcadores",
@@ -623,7 +623,7 @@
     },
     "read": {
       "notBackup": "Eso no es una copia de seguridad de Maglev.",
-      "tooNew": "Esta copia de seguridad es de una versión más reciente de Maglev. Actualiza la aplicación e inténtalo de nuevo."
+      "tooNew": "Esta copia de seguridad es de una versión más reciente de Maglev. Actualiza la app e inténtalo de nuevo."
     }
   },
   "backupMessages": {
@@ -642,7 +642,7 @@
     "expired_many": "No se pudieron restaurar {{count}} descargas porque los enlaces vencieron",
     "expired_other": "No se pudieron restaurar {{count}} descargas porque los enlaces vencieron",
     "signInAgain": "Vuelve a iniciar sesión en {{name}}",
-    "defaultFolder": "{{n}} configurado para usar la carpeta predeterminada de este teléfono",
+    "defaultFolder": "Con la carpeta predeterminada de este teléfono: {{n}}",
     "sortFoldersReset": {
       "singular": "Restaurado. Un nombre de carpeta no era válido, así que {{folder}} volvió a su valor predeterminado.",
       "multiple": "Restaurado. Algunos nombres de carpeta no eran válidos, así que {{folders}} volvieron a sus valores predeterminados."
@@ -663,7 +663,7 @@
       },
       "legacyStorageDenied": {
         "title": "Acceso al almacenamiento denegado",
-        "body": "Los archivos se guardan en el almacenamiento de la aplicación."
+        "body": "Los archivos se guardan en el almacenamiento de la app."
       }
     },
     "storage": {
@@ -672,13 +672,13 @@
         "body": "Maglev ya no puede escribir en la carpeta que elegiste."
       },
       "appStorageFallback": {
-        "title": "Los archivos se guardan en el almacenamiento de la aplicación",
+        "title": "Los archivos se guardan en el almacenamiento de la app",
         "body": "Elige una carpeta para guardarlos donde el gestor de archivos pueda verlos."
       }
     },
     "browser": {
       "installer": {
-        "title": "Este es un instalador de aplicaciones",
+        "title": "Este es un instalador de apps",
         "body": "Descárgalo solo si confías en el sitio."
       },
       "sslRefused": {
@@ -794,9 +794,9 @@
       "added_one": "Se añadió {{count}} marcador.",
       "added_many": "Se añadieron {{count}} marcadores.",
       "added_other": "Se añadieron {{count}} marcadores.",
-      "duplicates_one": "Ya estaba guardado {{count}}.",
-      "duplicates_many": "Ya estaban guardados {{count}}.",
-      "duplicates_other": "Ya estaban guardados {{count}}.",
+      "duplicates_one": " Ya estaba guardado {{count}}.",
+      "duplicates_many": " Ya estaban guardados {{count}}.",
+      "duplicates_other": " Ya estaban guardados {{count}}.",
       "overCap": " No cabían los demás: Maglev guarda hasta {{cap}}."
     },
     "exportResult": {
@@ -812,10 +812,10 @@
       "rowLabel_one": "Carpeta {{name}}, {{count}} página",
       "rowLabel_many": "Carpeta {{name}}, {{count}} páginas",
       "rowLabel_other": "Carpeta {{name}}, {{count}} páginas",
-      "deleted": "Se borró la carpeta {{name}}."
+      "deleted": "Se eliminó la carpeta {{name}}."
     },
     "select": {
-      "count": "{{count}} seleccionados",
+      "count": "Seleccionados: {{count}}",
       "movedToFolder_one": "Se movió {{count}} marcador a {{folder}}.",
       "movedToFolder_many": "Se movieron {{count}} marcadores a {{folder}}.",
       "movedToFolder_other": "Se movieron {{count}} marcadores a {{folder}}.",
@@ -850,7 +850,7 @@
     },
     "empty": {
       "title": "Aún no hay marcadores",
-      "body": "Abre una página y elige Marcador en el menú de la página."
+      "body": "Abre una página y elige Añadir a marcadores en el menú de la página."
     },
     "savedIndicator": "Guardado en marcadores",
     "tileHint": "Abre la página. Mantén pulsado para ver más opciones.",
@@ -895,7 +895,7 @@
     },
     "exportResult": {
       "folder": "No se pudo guardar el archivo. Vuelve a elegir la carpeta.",
-      "downloadRoot": "Android no permite que las aplicaciones guarden directamente en Download. Elige o crea una carpeta dentro, como Download/Maglev.",
+      "downloadRoot": "Android no permite que las apps guarden directamente en Download. Elige o crea una carpeta dentro, como Download/Maglev.",
       "picker": "Maglev no pudo abrir el selector de carpetas.",
       "pickFolder": "Elegir carpeta de nuevo"
     },
@@ -907,10 +907,10 @@
       "create": "Crear carpeta",
       "rename": "Cambiar nombre",
       "renameTitle": "Cambiar nombre de carpeta",
-      "remove": "Borrar carpeta",
+      "remove": "Eliminar carpeta",
       "removeSubtitle": "Los marcadores pasarán a la lista principal.",
       "exists": "Ya existe una carpeta con ese nombre.",
-      "full": "No puedes añadir más carpetas. Borra una primero.",
+      "full": "No puedes añadir más carpetas. Elimina una primero.",
       "empty": {
         "title": "Esta carpeta está vacía",
         "body": "Mantén pulsado un marcador y elige Mover a."
@@ -1080,7 +1080,7 @@
       "vpn": {
         "short": "Esperando la VPN",
         "title": "Esperando la VPN",
-        "body": "Solo VPN está activado y no hay ninguna VPN conectada.",
+        "body": "Descargar solo con VPN está activado y no hay ninguna VPN conectada.",
         "setting": "Solo VPN"
       },
       "offline": {
@@ -1115,7 +1115,7 @@
       "queued": {
         "queued": "En cola",
         "atATime": "En cola · {{count}} a la vez",
-        "title": "En pausa",
+        "title": "En cola",
         "runsAtATime": "Se ejecutan {{count}} descargas a la vez. Esta empezará cuando termine otra.",
         "generic": "Solo se ejecutan algunas descargas a la vez. Esta empezará cuando termine otra.",
         "setting": "Descargas activas"
@@ -1139,7 +1139,7 @@
         "short": "Necesita que elijas",
         "title": "Necesita que elijas"
       },
-      "filesMissing": "Se borraron algunos archivos fuera de Maglev.",
+      "filesMissing": "Se eliminaron algunos archivos fuera de Maglev.",
       "filesForeign": "Hay archivos de una instalación anterior de Maglev en esta carpeta y Android no permite que esta instalación los modifique.",
       "filesMismatch": "Algunos archivos que ya estaban aquí no coinciden con esta descarga.",
       "filesChanged": {
@@ -1209,7 +1209,7 @@
         "security": "Seguridad",
         "blockList": "Lista de bloqueo",
         "listAddresses": "Direcciones de listas",
-        "otherApps": "Otras aplicaciones"
+        "otherApps": "Otras apps"
       },
       "popupLines": {
         "ask": "Una tarjeta te pregunta antes de abrir una ventana emergente.",
@@ -1231,7 +1231,7 @@
         "desktopSite": "Versión de escritorio por defecto",
         "desktopSiteSubtitle": "Pide por defecto a los sitios su versión de escritorio.",
         "engineCaption": "Se usa cuando escribes palabras en vez de una dirección.",
-        "openLinks": "Abrir enlaces de otras aplicaciones",
+        "openLinks": "Abrir enlaces de otras apps",
         "openLinksSubtitle": "Muestra Maglev cuando tocas Abrir con en un enlace.",
         "openLinksCaption": "Las páginas web se abren en el navegador de Maglev. Los enlaces de archivos y vídeos abren una tarjeta de descarga.",
         "openLinksDefaultNote": "Maglev es tu navegador predeterminado.",
@@ -1247,7 +1247,7 @@
         "save": "Guardar",
         "full": "Puedes añadir hasta {{max}} buscadores. Quita uno para añadir otro.",
         "editLabel": "Editar {{name}}",
-        "deleteLabel": "Borrar {{name}}",
+        "deleteLabel": "Eliminar {{name}}",
         "deleted": "Se quitó {{name}}.",
         "deletedFallback": "Se quitó {{name}}. Ahora se busca con DuckDuckGo.",
         "undo": "Deshacer"
@@ -1373,7 +1373,7 @@
           "title": "Aún no se ha bloqueado nada",
           "body": "Las ventanas emergentes que bloquees aparecerán aquí junto con los sitios de origen."
         },
-        "countLineLast": "{{count}} bloqueadas · última: {{last}}",
+        "countLineLast": "Bloqueadas: {{count}} · última: {{last}}",
         "countLine_one": "{{count}} bloqueada",
         "countLine_many": "{{count}} bloqueadas",
         "countLine_other": "{{count}} bloqueadas",
@@ -1381,7 +1381,7 @@
         "kinds": {
           "window": "Ventana emergente",
           "redirect": "Redirección",
-          "app": "Abre otra aplicación"
+          "app": "Abre otra app"
         },
         "siteTitle": "Enlaces bloqueados",
         "siteEmpty": {
@@ -1474,10 +1474,10 @@
     "popup": {
       "windowTitle": "Esta página quiere abrir una ventana emergente",
       "redirectTitle": "Esta página quiere llevarte a otro sitio",
-      "appTitle": "Este enlace quiere abrir otra aplicación",
+      "appTitle": "Este enlace quiere abrir otra app",
       "open": "Abrir",
       "block": "Bloquear",
-      "noApp": "Ninguna aplicación puede abrir este enlace."
+      "noApp": "Ninguna app puede abrir este enlace."
     },
     "thisPage": {
       "popupsRow": "Ventanas emergentes",
@@ -1557,7 +1557,7 @@
       "openCount": "Abiertas ({{n}})",
       "groupCount": "Grupos ({{n}})",
       "optionsFor": "Opciones de {{title}}",
-      "selected": "{{count}} seleccionadas",
+      "selected": "Seleccionadas: {{count}}",
       "selectTab": "Seleccionar {{name}}",
       "confirmAll": {
         "singular": "¿Cerrar esta pestaña?",
@@ -1574,7 +1574,7 @@
       "moreBlocked": "y {{n}} más bloqueadas"
     },
     "thisPage": {
-      "blockedOnPage": "{{n}} bloqueadas en esta página",
+      "blockedOnPage": "Bloqueados en esta página: {{n}}",
       "clearSiteBody": "Se cerrará tu sesión en {{host}}."
     },
     "groups": {
@@ -1712,7 +1712,7 @@
         },
         "errors": {
           "title": "Puede equivocarse",
-          "body": "Revisa el nombre, el tamaño y el origen de cada tarjeta antes de confirmar."
+          "body": "Revisa el nombre, el tamaño y la fuente de cada tarjeta antes de confirmar."
         },
         "confirm": {
           "title": "No pasa nada sin que lo confirmes",
@@ -1735,7 +1735,7 @@
       "clear": "Borrar",
       "clearChat": "Borrar chat",
       "confirmClear": "¿Borrar este chat?",
-      "clearEffect": "Se borrarán los mensajes y las tarjetas. Las descargas se conservan.",
+      "clearEffect": "Se eliminarán los mensajes y las tarjetas. Las descargas se conservan.",
       "sentToProvider": "Tus mensajes y los nombres de tus descargas se envían a {{provider}}.",
       "savedOnPhone": "Este chat se guarda en tu teléfono hasta que toques Borrar.",
       "capabilitiesQuestion": "¿Qué puede hacer?",
@@ -1750,10 +1750,10 @@
         "working": "Procesando…",
         "tryAgain": "Intentar de nuevo",
         "needsApproval": "Necesita tu aprobación",
-        "sourceName": "Nombre del origen",
+        "sourceName": "Nombre de la fuente",
         "assistantSays": "El Asistente dice",
-        "checks": "Maglev comprueba los tamaños y el espacio. El nombre viene del origen.",
-        "riskySource": "¿Añadir desde un origen arriesgado?",
+        "checks": "Maglev comprueba los tamaños y el espacio. El nombre viene de la fuente.",
+        "riskySource": "¿Añadir desde una fuente de riesgo?",
         "addAnyway": "Añadir de todos modos"
       },
       "result": {
@@ -1823,7 +1823,7 @@
       }
     },
     "onboarding": {
-      "appStorage": "Almacenamiento de la aplicación",
+      "appStorage": "Almacenamiento de la app",
       "getStarted": "Empezar",
       "skipSetup": "Omitir configuración",
       "allow": "Permitir",
@@ -1931,14 +1931,14 @@
       "cityHelp": "Cada edificio representa el volumen de descargas por {{unit}}. Cuanto más alto, más se descargó. Arrastra el tren por las vías para consultar cada {{unit}}.",
       "cityLabel": "Ciudad pixelada de {{title}}. Un edificio por {{unit}}.",
       "dragTrain": "Arrastra el tren para consultar cada {{unit}}",
-      "busiestUnit": "{{unit}} con más actividad",
+      "busiestUnit": "Máxima actividad ({{unit}})",
       "bucketCurrent": "{{label}} · hasta ahora",
-      "bucketBusiest": "{{label}} · {{unit}} con más actividad",
-      "bucketCurrentBusiest": "{{label}} · hasta ahora · {{unit}} con más actividad",
-      "previousUnit": "{{unit}} anterior",
-      "nextUnit": "{{unit}} siguiente",
+      "bucketBusiest": "{{label}} · máxima actividad ({{unit}})",
+      "bucketCurrentBusiest": "{{label}} · hasta ahora · máxima actividad ({{unit}})",
+      "previousUnit": "Anterior: {{unit}}",
+      "nextUnit": "Siguiente: {{unit}}",
       "finishedLabel": "Terminados: {{finished}}",
-      "finishedAndFailedLabel": "Terminados: {{finished}}, {{failed}} fallidos",
+      "finishedAndFailedLabel": "Terminados: {{finished}}; fallidos: {{failed}}",
       "timeSpentLabel": "Tiempo descargando: {{time}}",
       "topPlaceLabel": "Lugar principal: {{place}}",
       "topPlaceWithShareLabel": "Lugar principal: {{place}}, {{share}}",
@@ -2106,7 +2106,7 @@
     "disconnectSettings": "Desconecta esta cuenta en Ajustes.",
     "planDisallows": "Tu plan de {{service}} no permite esto",
     "directDownload": "Descárgalo directamente.",
-    "planNoApps": "Tu plan de {{service}} no se puede usar desde aplicaciones",
+    "planNoApps": "Tu plan de {{service}} no se puede usar desde apps",
     "switchPaid": "Descárgalo directamente o cambia a un plan de pago de {{service}}.",
     "switchPaidOnly": "Cambia a un plan de pago de {{service}}.",
     "tooBig": "Demasiado grande para tu plan de {{service}}",
@@ -2180,7 +2180,7 @@
     "bannerBody": "Inicia sesión de nuevo para que tus transferencias continúen.",
     "bannerAction": "Iniciar sesión de nuevo",
     "experimentalNote": "Experimental. Cada servicio requiere un plan de pago y puede que no funcione con todas las cuentas.",
-    "torboxFreeNote": "TorBox requiere un plan de pago para usar aplicaciones."
+    "torboxFreeNote": "TorBox requiere un plan de pago para usar apps."
   },
   "debridSheet": {
     "fairUse": "Uso razonable: {{percent}}% usado",
@@ -2213,7 +2213,7 @@
     "expired": "Ese {{word}} caducó.",
     "newCode": "Obtener un {{word}} nuevo",
     "denied": "Se canceló el inicio de sesión en {{service}}.",
-    "tryAgain": "Inténtalo de nuevo",
+    "tryAgain": "Intentar de nuevo",
     "noNetwork": "No se pudo conectar con {{service}}. Comprueba tu conexión.",
     "waiting": "Esperando a que lo apruebes…",
     "keyLabel": "Clave de API",
@@ -2341,8 +2341,8 @@
       "screenTitle": "Buscar",
       "openBrowser": "Abrir el navegador",
       "browser": "Navegador",
-      "sourcesLabel": "Fuentes, {{count}} activas",
-      "sourcesWithChecksLabel": "Fuentes, {{count}} activas; algunas requieren una comprobación rápida",
+      "sourcesLabel": "Fuentes, activas: {{count}}",
+      "sourcesWithChecksLabel": "Fuentes, activas: {{count}}; algunas requieren una comprobación rápida",
       "clearSearch": "Borrar búsqueda",
       "placeholder": "Nombre, serie, archivo…",
       "searchTorrents": "Buscar torrents",
@@ -2353,7 +2353,7 @@
       "searchQuery": "Buscar {{query}}",
       "removeRecent": "Quitar {{query}} de las búsquedas recientes",
       "category": "Categoría",
-      "riskyTitle": "¿Añadir desde una fuente arriesgada?",
+      "riskyTitle": "¿Añadir desde una fuente de riesgo?",
       "addAnyway": "Añadir de todos modos",
       "cancel": "Cancelar",
       "cloudflareTitle": "Comprobar {{provider}}",
@@ -2381,13 +2381,13 @@
       "add": "Añadir",
       "pressHoldDetails": "Mantén pulsado para ver los mismos detalles",
       "resultDetails": "{{name}}. {{label}}. Mostrar detalles",
-      "riskySource": "Fuente arriesgada: {{sources}}",
+      "riskySource": "Fuente de riesgo: {{sources}}",
       "followItem": "Seguir a {{name}}",
       "addedResult": "{{name}}, añadido",
       "addingResult": "Añadiendo {{name}}",
       "addResult": "Añadir {{name}}",
       "seedersUnknown": "cantidad de seeders desconocida",
-      "downloadersUnknown": "cantidad de descargas desconocida",
+      "downloadersUnknown": "cantidad de personas descargando desconocida",
       "seeders": "{{count}} compartiendo",
       "downloaders": "{{count}} descargando",
       "mediaDetails": "{{kind}}, {{size}}, {{seeders}}, {{downloaders}}, mediante {{via}}",
@@ -2573,13 +2573,13 @@
     "connecting": "Conectando con el servidor",
     "stalledError": "El servidor dejó de enviar datos.",
     "authRequired": "Este enlace requiere que vuelvas a iniciar sesión. Pega el enlace otra vez.",
-    "noApp": "Ninguna aplicación de este teléfono puede abrir este archivo.",
+    "noApp": "Ninguna app de este teléfono puede abrir este archivo.",
     "folderUnreadable": "Maglev ya no puede abrir esa carpeta.",
-    "noAppHelp": "Ninguna aplicación puede abrir este archivo.",
+    "noAppHelp": "Ninguna app puede abrir este archivo.",
     "folderLost": "Maglev perdió el acceso a la carpeta donde está este archivo.",
     "fileMissingLead": "Archivo eliminado fuera de Maglev",
     "fileMissingBody": "El archivo se eliminó o se movió fuera de Maglev. Descárgalo de nuevo o quítalo de la lista.",
-    "probeBlocked": "La configuración de red bloquea las descargas ahora. Abre Ajustes para cambiarla, o añádela de todos modos y empezará cuando se permitan las descargas.",
+    "probeBlocked": "Los ajustes de red bloquean las descargas ahora. Abre Ajustes para cambiarlos, o añádela de todos modos y empezará cuando se permitan las descargas.",
     "authBody": "Este sitio quiere que inicies sesión. Inicia sesión en el sitio desde el navegador, copia otra vez el enlace de descarga y pégalo aquí.",
     "linkRefusedBody": "El sitio rechazó este enlace. Vuelve a abrir su página e inténtalo de nuevo.",
     "linkRefusedProbe": "El sitio rechazó este enlace. Abre la página en el navegador de Maglev e inicia la descarga desde allí, o pega un enlace nuevo.",
@@ -2589,7 +2589,7 @@
     "unexpectedStatus": "Algo salió mal",
     "unexpectedProblem": "Algo salió mal.",
     "gettingInfo": "Obteniendo información",
-    "finishing": "Finalizando",
+    "finishing": "Terminando",
     "paused": "En pausa",
     "signInPaste": "Necesita iniciar sesión · Pegar enlace nuevo",
     "actions": {
@@ -2613,9 +2613,9 @@
       "moveToPhone": "Mover al almacenamiento del teléfono"
     },
     "copyFailedLead": "No se pudo guardar en tu carpeta",
-    "copyFailed": "Maglev no pudo mover este archivo a tu carpeta de descargas. Está a salvo en la aplicación. Vuelve a elegir la carpeta en Ajustes de almacenamiento y Maglev lo intentará de nuevo.",
+    "copyFailed": "Maglev no pudo mover este archivo a tu carpeta de descargas. Está a salvo en la app. Vuelve a elegir la carpeta en Ajustes de almacenamiento y Maglev lo intentará de nuevo.",
     "cardFull": "La tarjeta SD está llena. Libera espacio para que Maglev vuelva a intentarlo.",
-    "copyTooBig": "El formato de la tarjeta no admite archivos de más de 4 GB. Maglev conserva el archivo en la aplicación. Muévelo al almacenamiento del teléfono para guardarlo en Download/Maglev.",
+    "copyTooBig": "El formato de la tarjeta no admite archivos de más de 4 GB. Maglev conserva el archivo en la app. Muévelo al almacenamiento del teléfono para guardarlo en Download/Maglev.",
     "cardTooBigTitle": "Demasiado grande para la tarjeta SD",
     "moving": "Moviendo al almacenamiento del teléfono…",
     "moveFailed": "No se pudo mover el archivo. Sigue en Maglev.",
@@ -2664,7 +2664,7 @@
     "removeDeletePartial": "Quitar y eliminar archivo parcial",
     "partMayStay": "Puedes conservar en tu dispositivo la parte descargada o eliminarla también.",
     "needsSignin": "Necesita iniciar sesión",
-    "siteRefused": "Sitio rechazó el enlace",
+    "siteRefused": "El sitio lo rechazó",
     "linkExpired": "Enlace caducado",
     "serverNoLongerAccepts": "El servidor ya no acepta este enlace.",
     "whyConnecting": "Por qué no ha empezado",
@@ -2673,8 +2673,8 @@
     "torrentNoPeers": "Todavía no se ha encontrado a nadie que lo comparta. Maglev sigue consultando rastreadores y otros pares.",
     "torrentNoPeersPrivate": "Todavía no se ha encontrado a nadie que lo comparta. Maglev sigue consultando su rastreador.",
     "resolvingSentence": "Maglev necesita que alguien que tenga este torrent le envíe su lista de archivos.",
-    "resolvingNoPeers": " Todavía no se ha encontrado a nadie que la comparta.",
-    "askTrackers": "Volver a consultar los trackers",
+    "resolvingNoPeers": " Todavía no se ha encontrado a nadie que lo comparta.",
+    "askTrackers": "Volver a consultar los rastreadores",
     "none": ", nadie envía",
     "peersFound": "Pares encontrados",
     "addressesFound": "Direcciones encontradas",
@@ -2707,7 +2707,7 @@
     "trackerCount": "{{working}} de {{total}}",
     "dataAgo": "hace {{span}}",
     "expiredUpdate": "Enlace caducado · Actualizar",
-    "refusedPaste": "Sitio rechazó el enlace · Pegar enlace nuevo",
+    "refusedPaste": "El sitio lo rechazó · Pegar enlace nuevo",
     "expiredPaste": "Enlace caducado · Pegar enlace nuevo"
   },
   "empty": {
@@ -2729,7 +2729,7 @@
     },
     "statsCargo": {
       "title": "No se completaron descargas en este periodo",
-      "body": "Aquí aparecen las descargas finalizadas en este periodo, agrupadas por origen."
+      "body": "Aquí aparecen las descargas terminadas en este periodo, agrupadas por origen."
     },
     "statsSites": {
       "title": "Todavía no hay sitios",
@@ -2760,7 +2760,7 @@
         "title": "Todavía no hay descargas",
         "body": "Pega un enlace de vídeo, archivo, magnet o torrent."
       },
-      "shareHint": "En otra aplicación, toca «Compartir» y luego Maglev.",
+      "shareHint": "En otra app, toca «Compartir» y luego Maglev.",
       "noMatch": {
         "title": "No hay transferencias coincidentes",
         "body": "Prueba con otra búsqueda."
@@ -2818,7 +2818,7 @@
       },
       "fileUnreadable": {
         "title": "No se pudo leer este archivo",
-        "body": "Vuelve a seleccionarlo."
+        "body": "Vuelve a elegirlo."
       }
     },
     "addDownload": {
@@ -2907,7 +2907,7 @@
     "engineStuck": {
       "title": "El descargador no se ha iniciado",
       "body": "Reinicia Maglev para volver a intentarlo. Tus descargas seguirán en la lista.",
-      "restartFailed": "Maglev no pudo reiniciarse. Ciérralo desde las aplicaciones recientes y vuelve a abrirlo."
+      "restartFailed": "Maglev no pudo reiniciarse. Ciérralo desde las apps recientes y vuelve a abrirlo."
     },
     "engineStopped": {
       "title": "El descargador se detuvo",
@@ -2966,20 +2966,20 @@
     },
     "bulk": {
       "pause": {
-        "partial": "Se pausaron {{done}}. No se pudieron completar {{failed}}.",
-        "none": "No se pudieron pausar {{failed}}."
+        "partial": "Pausadas: {{done}}. Sin completar: {{failed}}.",
+        "none": "Error al pausar: {{failed}}."
       },
       "resume": {
-        "partial": "Se reanudaron {{done}}. No se pudieron completar {{failed}}.",
-        "none": "No se pudieron reanudar {{failed}}."
+        "partial": "Reanudadas: {{done}}. Sin completar: {{failed}}.",
+        "none": "Error al reanudar: {{failed}}."
       },
       "delete": {
-        "partial": "Se eliminaron {{done}}. No se pudieron completar {{failed}}.",
-        "none": "No se pudieron eliminar {{failed}}."
+        "partial": "Eliminadas: {{done}}. Sin completar: {{failed}}.",
+        "none": "Error al eliminar: {{failed}}."
       },
       "remove": {
-        "partial": "Se quitaron {{done}}. No se pudieron completar {{failed}}.",
-        "none": "No se pudieron quitar {{failed}}."
+        "partial": "Quitadas: {{done}}. Sin completar: {{failed}}.",
+        "none": "Error al quitar: {{failed}}."
       }
     }
   },
@@ -3011,7 +3011,7 @@
       "again": "Descargar de nuevo",
       "detailsLink": "Tiene el mismo tamaño que el enlace y coinciden algunas muestras. Si descargas de nuevo, se guardará una copia con otro nombre.",
       "detailsVideo": "Tiene la misma duración y resolución que este vídeo. Si descargas de nuevo, se guardará una copia con otro nombre.",
-      "detailsOther": "Lo guardó otra aplicación, así que Maglev no puede comprobarlo. Si descargas de nuevo, se guardará una copia con otro nombre.",
+      "detailsOther": "Lo guardó otra app, así que Maglev no puede comprobarlo. Si descargas de nuevo, se guardará una copia con otro nombre.",
       "detailsOwn": "Maglev no pudo comprobarlo. Si descargas de nuevo, se guardará una copia con otro nombre."
     },
     "part": {
@@ -3022,7 +3022,7 @@
       "sound": "Sonido",
       "whole": "Descargado",
       "details": "Maglev guardó esta parte antes. Si empiezas de nuevo, se eliminará y volverá a descargarse.",
-      "detailsOther": "La guardó otra aplicación. Android te pedirá que permitas a Maglev abrir esta carpeta. Si empiezas de nuevo, se guardará una copia con otro nombre."
+      "detailsOther": "La guardó otra app. Android te pedirá que permitas a Maglev abrir esta carpeta. Si empiezas de nuevo, se guardará una copia con otro nombre."
     },
     "details": "Detalles"
   },
@@ -3037,8 +3037,8 @@
   },
   "existingFiles": {
     "filesHere": {
-      "detailsContinue": "Otra aplicación los guardó. Android te pedirá que abras esta carpeta para Maglev. Los archivos distintos nunca se cambian sin preguntarte.",
-      "detailsNoAccess": "Otra aplicación los guardó, así que Maglev no puede abrirlos. Una carpeta nueva los mantiene tal como están.",
+      "detailsContinue": "Otra app los guardó. Android te pedirá que abras esta carpeta para Maglev. Los archivos distintos nunca se cambian sin preguntarte.",
+      "detailsNoAccess": "Otra app los guardó, así que Maglev no puede abrirlos. Una carpeta nueva los mantiene tal como están.",
       "failed": "No se pudo empezar a comprobar estos archivos. Inténtalo de nuevo."
     },
     "cantUse": {
@@ -3144,7 +3144,7 @@
         "line": "Oculta los avisos «desactiva tu bloqueador de anuncios» para que los sitios te permitan leer."
       },
       "maglev-fixes": {
-        "line": "Ventanas de inicio de sesión y avisos de «abrir en la aplicación» que otras listas no detectan."
+        "line": "Ventanas de inicio de sesión y avisos de «abrir en la app» que otras listas no detectan."
       },
       "hagezi-pro": {
         "line": "Rastreadores, telemetría y servidores de anuncios que detectan los bloqueadores DNS."
@@ -3166,7 +3166,7 @@
       "count_one": "{{count}} lista",
       "count_many": "{{count}} listas",
       "count_other": "{{count}} listas",
-      "on": "{{count}} activadas",
+      "on": "Activadas: {{count}}",
       "show": "Mostrar",
       "hide": "Ocultar"
     },
@@ -3213,7 +3213,7 @@
     "failedTitle_other": "No se pudieron actualizar {{count}} listas",
     "failedBody": "{{hosts}} no respondió. El bloqueo sigue usando las copias de tu teléfono.",
     "failedBodyNoHost": "El servidor de una lista no respondió. El bloqueo sigue usando las copias de tu teléfono.",
-    "tryAgain": "Inténtalo de nuevo",
+    "tryAgain": "Intentar de nuevo",
     "couldntApply": "No se pudo aplicar ese cambio a {{names}}.",
     "addList": "Añadir dirección de lista",
     "addListSubtitle": "Un enlace a un archivo hosts.",
@@ -3299,7 +3299,7 @@
     "selection": {
       "some": "{{k}} de {{n}} seleccionados"
     },
-    "missing": "Faltan {{n}}",
+    "missing": "Faltantes: {{n}}",
     "selectAllIn": "Seleccionar todos los archivos de {{name}}",
     "deselectAllIn": "Desmarcar todos los archivos de {{name}}",
     "tickFolder": "Incluir todos los archivos de {{name}}",
@@ -3323,7 +3323,7 @@
     "label": "Fuente",
     "options": {
       "clean": {
-        "title": "Clara",
+        "title": "Limpia",
         "description": "Suave y fácil de leer."
       },
       "retro": {
@@ -3344,7 +3344,7 @@
     "buttonMoveUp": "Mover arriba",
     "buttonMoveDown": "Mover abajo",
     "hideSmall": "Ocultar archivos pequeños",
-    "clearAll": "Borrar todo",
+    "clearAll": "Quitar todo",
     "smallTag": "Archivo pequeño",
     "outsideSize": "Fuera del tamaño elegido",
     "playing": "Reproduciendo",
@@ -3358,7 +3358,7 @@
       "subtitle": "Subtítulo",
       "document": "Documento",
       "archive": "Archivo comprimido",
-      "app": "Aplicación",
+      "app": "App",
       "other": "Otros"
     },
     "typePlural": {
@@ -3368,7 +3368,7 @@
       "subtitle": "subtítulos",
       "document": "documentos",
       "archive": "archivos comprimidos",
-      "app": "aplicaciones",
+      "app": "apps",
       "other": "otros archivos"
     },
     "sorts": {
@@ -3436,7 +3436,7 @@
     "tapToSelect": "Toca los archivos que quieras",
     "tapShort": "Toca los archivos",
     "batchPace": "Se inician unas pocas cada vez, según lo configurado en Descargas activas.",
-    "doneRenaming": "Listo para cambiar el nombre",
+    "doneRenaming": "Terminar de cambiar el nombre",
     "checking": "Comprobando archivos…",
     "startReady": "Puedes empezar.",
     "scanAgain": "Volver a buscar",
@@ -3450,19 +3450,19 @@
       "files_one": "{{count}} archivo",
       "files_many": "{{count}} archivos",
       "files_other": "{{count}} archivos",
-      "failed": "{{failed}} fallidos",
+      "failed": "Fallidos: {{failed}}",
       "downloading": "{{downloading}} descargándose",
       "waiting": "{{waiting}} en pausa o en espera",
-      "finished": "{{finished}} finalizados"
+      "finished": "Terminados: {{finished}}"
     },
-    "buttonMovedVertical": "El botón Encontrados se movió {{dir}}",
-    "buttonMoved": "El botón Encontrados se movió al {{side}}",
-    "count": "{{n}} encontrados en esta página",
-    "countFull": "{{n}} encontrados · la lista está llena con {{most}}",
-    "countWithSmall": "{{n}} encontrados en esta página · se muestran {{small}} pequeños",
+    "buttonMovedVertical": "El botón Encontrados se movió ({{dir}})",
+    "buttonMoved": "El botón Encontrados cambió de lado ({{side}})",
+    "count": "Encontrados en esta página: {{n}}",
+    "countFull": "Encontrados: {{n}} · la lista está llena con {{most}}",
+    "countWithSmall": "Encontrados en esta página: {{n}} · pequeños mostrados: {{small}}",
     "countOf": "{{k}} de {{n}} archivos",
     "checkingSizes": "Comprobando tamaños de {{k}} de {{n}} archivos",
-    "clearAllLabel": "Quitar los {{n}} archivos de la lista",
+    "clearAllLabel": "Quitar todos los archivos de la lista ({{n}})",
     "remove": "Quitar {{name}} de la lista",
     "showSmall": "Mostrar {{n}} pequeños",
     "hideShownSmall": "Ocultar {{n}} pequeños",
@@ -3516,16 +3516,16 @@
     "removeTickedSpoken_one": "Quitar {{count}} archivo de la lista",
     "removeTickedSpoken_many": "Quitar {{count}} archivos de la lista",
     "removeTickedSpoken_other": "Quitar {{count}} archivos de la lista",
-    "leftOut": "{{n}} excluidos. ¿Por qué?",
-    "leftOutOpen": "{{n}} excluidos. Ocultar",
+    "leftOut": "Excluidos: {{n}}. ¿Por qué?",
+    "leftOutOpen": "Excluidos: {{n}}. Ocultar",
     "leftWhy": {
       "stream_one": "{{count}} transmisión. Descárgala por separado.",
       "stream_many": "{{count}} transmisiones. Descarga cada una por separado.",
       "stream_other": "{{count}} transmisiones. Descarga cada una por separado.",
-      "app_one": "{{count}} aplicación. Márcala tú si confías en el sitio.",
-      "app_many": "{{count}} aplicaciones. Márcalas tú si confías en el sitio.",
-      "app_other": "{{count}} aplicaciones. Márcalas tú si confías en el sitio.",
-      "transfers": "{{n}} ya están en Transferencias.",
+      "app_one": "{{count}} app. Márcala tú si confías en el sitio.",
+      "app_many": "{{count}} apps. Márcalas tú si confías en el sitio.",
+      "app_other": "{{count}} apps. Márcalas tú si confías en el sitio.",
+      "transfers": "Ya en Transferencias: {{n}}.",
       "unknown": "{{n}} de tamaño desconocido; hay un límite de tamaño activado.",
       "outside": "{{n}} fuera del tamaño elegido.",
       "small_one": "{{count}} archivo pequeño.",
@@ -3539,8 +3539,8 @@
     "addingToQueue_one": "Añadiendo {{count}} archivo a la cola.",
     "addingToQueue_many": "Añadiendo {{count}} archivos a la cola.",
     "addingToQueue_other": "Añadiendo {{count}} archivos a la cola.",
-    "selectedLabel": "{{n}} seleccionados",
-    "selectedHidden": "{{n}} no se muestran",
+    "selectedLabel": "Seleccionados: {{n}}",
+    "selectedHidden": "Sin mostrar: {{n}}",
     "overSize": "más de {{size}}",
     "batchTitle": "Descargar {{n}} archivos",
     "batchKnown": "{{size}} en total",
@@ -3551,14 +3551,14 @@
     "nameField": "Nombre de archivo para {{name}}",
     "renameFile": "Cambiar el nombre de {{name}}",
     "unchecked": {
-      "singular": "No se pudo comprobar 1 archivo. Puede que sea una aplicación.",
-      "multiple": "No se pudieron comprobar {{n}} archivos. Puede que sean aplicaciones."
+      "singular": "No se pudo comprobar 1 archivo. Puede que sea una app.",
+      "multiple": "No se pudieron comprobar {{n}} archivos. Puede que sean apps."
     },
     "removed": "Se quitó {{name}}.",
     "removedMany_one": "Se quitó {{count}} archivo.",
     "removedMany_many": "Se quitaron {{count}} archivos.",
     "removedMany_other": "Se quitaron {{count}} archivos.",
-    "cleared": "Se quitaron {{n}} archivos."
+    "cleared": "Archivos quitados: {{n}}."
   },
   "highlight": {
     "notNow": "Ahora no",
@@ -3710,7 +3710,7 @@
       "adding": "Añadiendo…"
     },
     "summaryUndone": "Se quitaron los enlaces que añadiste.",
-    "removalUnconfirmed": "Eliminación sin confirmar",
+    "removalUnconfirmed": "Sin confirmar que se quitó",
     "undoRetryFailed": "No se pudieron terminar de quitar las descargas.",
     "summaryUndoIncomplete": "No se pudo confirmar que se quitara todo. Comprueba Transferencias.",
     "detailsTitle": "Enlaces",
@@ -3742,10 +3742,10 @@
     "review_many": "Revisar {{count}} enlaces",
     "review_other": "Revisar {{count}} enlaces",
     "counts": {
-      "found": "{{n}} encontrados",
-      "ticked": "{{n}} seleccionados",
-      "inTransfers": "{{n}} ya están en Transferencias",
-      "cantAdd": "No se pueden añadir {{n}}"
+      "found": "Encontrados: {{n}}",
+      "ticked": "Seleccionados: {{n}}",
+      "inTransfers": "Ya en Transferencias: {{n}}",
+      "cantAdd": "No se pueden añadir: {{n}}"
     },
     "add_one": "Añadir {{count}} enlace",
     "add_many": "Añadir {{count}} enlaces",
@@ -3760,8 +3760,8 @@
       "link": "Enlace · {{host}}"
     },
     "notices": {
-      "added": "Se añadieron {{ok}} de {{total}} enlaces.",
-      "someFailed": "No se pudieron añadir {{n}}."
+      "added": "Enlaces añadidos: {{ok}} de {{total}}.",
+      "someFailed": "Sin añadir: {{n}}."
     },
     "options": {
       "row": {
@@ -3778,8 +3778,8 @@
       "videos_other": "Se leen {{count}} páginas de una en una."
     },
     "summary": {
-      "withFailures": "Se añadieron {{added}} de {{total}}. No se pudieron añadir {{failed}}.",
-      "allAdded": "Se añadieron {{added}} de {{total}}."
+      "withFailures": "Añadidos: {{added}} de {{total}}. Sin añadir: {{failed}}.",
+      "allAdded": "Añadidos: {{added}} de {{total}}."
     },
     "siteStopped": "{{site}} detuvo estos elementos. El resto continuó."
   },
@@ -3802,7 +3802,7 @@
     "hints": {
       "autoUpdateSubtitle": "Listas de filtros, fuentes de búsqueda y rastreadores, una vez al día.",
       "rejected": "La lista no superó las comprobaciones de Maglev, así que no se usó.",
-      "blocked": "La configuración de red bloquea esta descarga ahora mismo.",
+      "blocked": "Los ajustes de red bloquean esta descarga ahora mismo.",
       "noBrowser": "El navegador no se puede abrir en este teléfono, así que no se usan las listas de anuncios."
     },
     "providers": {
@@ -3821,7 +3821,7 @@
       "checked": "Comprobado {{when}}"
     },
     "values": {
-      "updatedSources": "Actualizado. Cambiaron {{n}} fuentes"
+      "updatedSources": "Actualizado. Fuentes modificadas: {{n}}"
     },
     "providers": {
       "turnedOffWithNote": "Desactivado por Maglev. {{note}}"
@@ -3852,7 +3852,7 @@
       "title": "No se pudo abrir esta página",
       "body": "Algo impidió que se cargara. Inténtalo de nuevo."
     },
-    "tryAgain": "Inténtalo de nuevo",
+    "tryAgain": "Intentar de nuevo",
     "goBack": "Volver"
   },
   "longName": {
@@ -3873,7 +3873,7 @@
       "undoEnded": "Se acabó el plazo para deshacer. Los enlaces que añadiste se conservan."
     },
     "undo": "Deshacer",
-    "tryAgain": "Inténtalo de nuevo",
+    "tryAgain": "Intentar de nuevo",
     "openSettings": "Abrir Ajustes",
     "boostAnnounce": "Impulso",
     "lowSpace": "Poco espacio",
@@ -3955,8 +3955,8 @@
     "more": "+{{n}}",
     "arrived": {
       "duplicates": {
-        "allDuplicates": "{{n}} ya están en Maglev",
-        "someDuplicates": "Se añadieron {{added}}; {{already}} ya estaban en Maglev"
+        "allDuplicates": "Ya en Maglev: {{n}}",
+        "someDuplicates": "Añadidos: {{added}}; ya en Maglev: {{already}}"
       }
     },
     "label_one": "Barra de mensajes, {{count}} elemento. {{line}}",
@@ -3993,7 +3993,7 @@
       "usedDay": "Usados hoy",
       "usedMonth": "Usados este mes",
       "reset": "Restablecer el contador",
-      "disabledVpnOnly": "El modo Impulso no funciona si está activado Solo descargar mediante VPN.",
+      "disabledVpnOnly": "El modo Impulso no funciona si está activado Descargar solo con VPN.",
       "disabledProxy": "El modo Impulso no funciona si se configura un proxy.",
       "disabledWifiOnly": "El modo Impulso no funciona si está activado Solo Wi-Fi.",
       "sheetTitle": "¿Activar el modo Impulso?",
@@ -4063,14 +4063,14 @@
   },
   "noWebView": {
     "title": "El navegador no se puede abrir",
-    "body": "El navegador de Maglev necesita Android System WebView o Chrome. Activa uno en los ajustes de la aplicación y vuelve. Si el navegador sigue sin abrirse, cierra Maglev desde las aplicaciones recientes y vuelve a abrirlo. Las descargas, los torrents y los enlaces de vídeo siguen funcionando.",
-    "openSettings": "Abrir ajustes de la aplicación",
+    "body": "El navegador de Maglev necesita Android System WebView o Chrome. Activa uno en los ajustes de la app y vuelve. Si el navegador sigue sin abrirse, cierra Maglev desde las apps recientes y vuelve a abrirlo. Las descargas, los torrents y los enlaces de vídeo siguen funcionando.",
+    "openSettings": "Abrir ajustes de la app",
     "back": "Atrás",
-    "restartBody": "El navegador de Maglev necesita Android System WebView o Chrome. Activa uno en los ajustes de la aplicación y reinicia Maglev para que el navegador pueda usarlo. Las descargas, los torrents y los enlaces de vídeo siguen funcionando.",
-    "restartBusyBody": "El navegador de Maglev necesita Android System WebView o Chrome. Activa uno en los ajustes de la aplicación. Después, Maglev debe reiniciarse, y solo puede hacerlo si no hay descargas ni torrents compartiéndose. Pausa tus descargas y vuelve aquí.",
+    "restartBody": "El navegador de Maglev necesita Android System WebView o Chrome. Activa uno en los ajustes de la app y reinicia Maglev para que el navegador pueda usarlo. Las descargas, los torrents y los enlaces de vídeo siguen funcionando.",
+    "restartBusyBody": "El navegador de Maglev necesita Android System WebView o Chrome. Activa uno en los ajustes de la app. Después, Maglev debe reiniciarse, y solo puede hacerlo si no hay descargas ni torrents compartiéndose. Pausa tus descargas y vuelve aquí.",
     "restart": "Reiniciar Maglev",
-    "restartFailed": "Maglev no pudo reiniciarse. Ciérralo desde las aplicaciones recientes y vuelve a abrirlo.",
-    "solver": "Esta comprobación necesita Android System WebView o Chrome. Activa uno y vuelve. Si aún no se abre, cierra Maglev desde las aplicaciones recientes y vuelve a abrirlo."
+    "restartFailed": "Maglev no pudo reiniciarse. Ciérralo desde las apps recientes y vuelve a abrirlo.",
+    "solver": "Esta comprobación necesita Android System WebView o Chrome. Activa uno y vuelve. Si aún no se abre, cierra Maglev desde las apps recientes y vuelve a abrirlo."
   },
   "notices": {
     "statsForgotten": "Se borró el historial de estadísticas.",
@@ -4088,8 +4088,8 @@
       "transfersNotChecked": "No se pudieron comprobar las Transferencias.",
       "folderPickerFailed": "No se pudo abrir el selector de carpetas. Inténtalo de nuevo.",
       "defaultFolderFailed": "No se pudo restablecer la carpeta de descargas. Inténtalo de nuevo.",
-      "folderNotDirect": "No se puede mantener el acceso a esta carpeta. Vuelve a seleccionarla o elige otra.",
-      "storageRefused": "Se denegó el acceso al almacenamiento. Los archivos se guardarán en el almacenamiento de la aplicación.",
+      "folderNotDirect": "No se puede mantener el acceso a esta carpeta. Vuelve a elegirla o elige otra.",
+      "storageRefused": "Se denegó el acceso al almacenamiento. Los archivos se guardarán en el almacenamiento de la app.",
       "readFileFailed": "No se pudo leer ese archivo. Elige otro.",
       "removeTorrentFailed": "No se pudo quitar este torrent. Inténtalo de nuevo.",
       "shareFailed": "No se pudo compartir. Inténtalo de nuevo.",
@@ -4119,7 +4119,7 @@
     },
     "browser": {
       "popup": "Se bloqueó una ventana emergente.",
-      "scheme": "Se bloqueó un enlace que abre otra aplicación.",
+      "scheme": "Se bloqueó un enlace que abre otra app.",
       "permission": "Se bloqueó una solicitud de acceso a la cámara, el micrófono o la ubicación.",
       "drm": "Este vídeo está protegido. Maglev no puede guardarlo.",
       "fileBusy": "Obteniendo el archivo de la página.",
@@ -4144,7 +4144,7 @@
       "historyRemoveFailed": "No se pudo quitar esa página.",
       "historyRestoreFailed": "No se pudo restaurar.",
       "listError": {
-        "BLOCKED": "Bloqueado por la configuración de red.",
+        "BLOCKED": "Bloqueado por los ajustes de red.",
         "INVALID_STATE": "El bloqueo está ocupado. Inténtalo de nuevo en un momento.",
         "NO_WEBVIEW": "El navegador no se puede abrir en este teléfono, así que no se usan sus listas.",
         "OTHER": "No se pudieron actualizar las listas. El bloqueo sigue usando las copias de tu teléfono."
@@ -4156,13 +4156,13 @@
     },
     "addTorrent": {
       "addedWaiting": "Añadido. Podrás elegir archivos cuando lleguen sus detalles.",
-      "otherTorrent": "El archivo de origen es de otro torrent. Prueba con otro resultado.",
+      "otherTorrent": "El archivo de la fuente es de otro torrent. Prueba con otro resultado.",
       "repaired": "Se restauraron los detalles del torrent.",
       "addFailed": "Algo salió mal. Inténtalo de nuevo."
     },
     "detail": {
       "keepOneFile": "Conserva al menos un archivo.",
-      "finishedCantSkip": "No se pueden omitir archivos finalizados. Usa Quitar para eliminarlos.",
+      "finishedCantSkip": "No se pueden omitir archivos terminados. Usa Quitar para eliminarlos.",
       "priorityFailed": "No se pudo cambiar la prioridad del archivo.",
       "lookingForPeers": "Buscando más pares.",
       "peersFailed": "No se pudieron buscar más pares.",
@@ -4186,22 +4186,22 @@
   "noticesMessages": {
     "engine": {
       "removed": "Se quitó {{name}}.",
-      "removedMany": "Se quitaron {{count}} transferencias.",
+      "removedMany": "Transferencias quitadas: {{count}}.",
       "removeFailed": "No se pudo quitar {{name}}. Inténtalo de nuevo.",
       "removeFailedMany": "No se pudieron quitar {{count}} transferencias. Inténtalo de nuevo.",
       "pauseFailed": "No se pudo pausar {{label}}. Inténtalo de nuevo.",
       "resumeFailed": "No se pudo reanudar {{label}}. Inténtalo de nuevo.",
-      "downloadActionFailed": "No se pudo {{verb}}. Inténtalo de nuevo."
+      "downloadActionFailed": "No se pudo completar la acción ({{verb}}). Inténtalo de nuevo."
     },
     "bulk": {
-      "removed": "Se quitaron {{count}}.",
+      "removed": "Quitadas: {{count}}.",
       "unconfirmedFiles": "No se pudo confirmar la limpieza de archivos de {{count}}.",
       "unconfirmedRemoval": {
-        "singular": "No se pudo confirmar la eliminación. Comprueba Transferencias antes de volver a intentarlo.",
-        "multiple": "No se pudieron confirmar {{count}} eliminaciones. Comprueba Transferencias antes de volver a intentarlo."
+        "singular": "No se pudo confirmar que se quitara. Comprueba Transferencias antes de volver a intentarlo.",
+        "multiple": "No se pudo confirmar que se quitaran {{count}} elementos. Comprueba Transferencias antes de volver a intentarlo."
       },
-      "someFailed": "{{verb}} {{done}}. No se pudo completar {{failed}}.",
-      "allFailed": "No se pudo {{verb}} {{failed}}."
+      "someFailed": "{{verb}}: {{done}}. Sin completar: {{failed}}.",
+      "allFailed": "Sin completar ({{verb}}): {{failed}}."
     },
     "search": {
       "following": "Sigues a {{title}}.",
@@ -4219,9 +4219,9 @@
         "queued_one": "Se añadió {{count}} archivo a la cola.",
         "queued_many": "Se añadieron {{count}} archivos a la cola.",
         "queued_other": "Se añadieron {{count}} archivos a la cola.",
-        "added": "Se añadieron {{added}}.",
-        "duplicates": "{{duplicate}} ya están en Transferencias.",
-        "failed": "No se pudieron añadir {{failed}}."
+        "added": "Añadidos: {{added}}.",
+        "duplicates": "Ya en Transferencias: {{duplicate}}.",
+        "failed": "Sin añadir: {{failed}}."
       },
       "adsAllowed": "Bloqueo desactivado en {{site}}.",
       "adsBlocked": "Bloqueo activado para {{site}}.",
@@ -4232,8 +4232,8 @@
     },
     "detail": {
       "skippedSome": {
-        "singular": "Se omitió {{n}} archivo. No se pueden omitir los ya finalizados. Usa Quitar.",
-        "multiple": "Se omitieron {{n}} archivos. No se pueden omitir los ya finalizados. Usa Quitar."
+        "singular": "Se omitió {{n}} archivo. No se pueden omitir los ya terminados. Usa Quitar.",
+        "multiple": "Se omitieron {{n}} archivos. No se pueden omitir los ya terminados. Usa Quitar."
       },
       "retryIn": "Vuelve a intentarlo en {{seconds}} s."
     },
@@ -4272,7 +4272,7 @@
     "stopConfirmBody": "Las descargas seguirán detenidas hasta que vuelvas a abrir Maglev.",
     "stopConfirmAction": "Detener",
     "stopFailed": "No se pudo detener Maglev. Inténtalo de nuevo.",
-    "stopRetry": "Inténtalo de nuevo"
+    "stopRetry": "Intentar de nuevo"
   },
   "onboarding": {
     "welcome": {
@@ -4318,7 +4318,7 @@
     "reloadWith": "Recargar con bloqueo",
     "reloadWithLine": "El bloqueo está desactivado en esta visita.",
     "visitOff": "El bloqueo está desactivado en esta visita",
-    "visitOn": "Volver a activarlo"
+    "visitOn": "Volver a activar"
   },
   "pageMenuMessages": {
     "files": {
@@ -4327,7 +4327,7 @@
     },
     "siteCookiesOn": "Activadas solo para {{site}}.",
     "popupsSummary": "Ventanas emergentes: {{mode}}",
-    "blockedHere": "{{n}} bloqueados aquí"
+    "blockedHere": "Bloqueados aquí: {{n}}"
   },
   "partsRow": {
     "title": "Partes",
@@ -4350,13 +4350,13 @@
   "passwordMessages": {
     "area": "El sitio lo llama {{name}}",
     "charge": {
-      "phoneNow": "{{app}} solicita guardarlas, no Maglev.",
+      "phoneNow": "{{app}} pide guardar, no Maglev.",
       "line": "{{app}} guarda y rellena tus contraseñas."
     },
     "page": {
-      "savedCount": "{{count}} guardados",
+      "savedCount": "{{count}} guardadas",
       "savedEmpty": "Aún no hay nada guardado",
-      "savedUnused": "{{count}} guardados; no se usan mientras está elegida {{app}}",
+      "savedUnused": "{{count}} guardadas; no se usan mientras está elegida {{app}}",
       "neverCount_one": "{{count}} sitio",
       "neverCount_many": "{{count}} sitios",
       "neverCount_other": "{{count}} sitios",
@@ -4366,7 +4366,7 @@
         "title_many": "Se borraron {{count}} contraseñas",
         "title_other": "Se borraron {{count}} contraseñas",
         "body": "Se desactivó el bloqueo de pantalla. Introdúcelas de nuevo o impórtalas.",
-        "action": "Verlos"
+        "action": "Verlas"
       },
       "undoAdded_one": "Se añadió {{count}} contraseña",
       "undoAdded_many": "Se añadieron {{count}} contraseñas",
@@ -4424,19 +4424,19 @@
       "sources": {
         "chrome": {
           "title": "Chrome, Edge, Brave o Google",
-          "line": "En los ajustes de contraseñas, elige Exportar contraseñas. Después, selecciona el archivo."
+          "line": "En los ajustes de contraseñas, elige Exportar contraseñas. Después, elige el archivo."
         },
         "firefox": {
-          "line": "En un ordenador: ve a Contraseñas y luego a Exportar. Después, selecciona el archivo."
+          "line": "En un ordenador: ve a Contraseñas y luego a Exportar. Después, elige el archivo."
         },
         "bitwarden": {
-          "line": "Ve a Ajustes y luego a Exportar bóveda, sin cifrado. Después, selecciona el archivo."
+          "line": "Ve a Ajustes y luego a Exportar bóveda, sin cifrado. Después, elige el archivo."
         },
         "1password": {
-          "line": "En un ordenador, expórtalas como CSV. Después, selecciona el archivo."
+          "line": "En un ordenador, expórtalas como CSV. Después, elige el archivo."
         },
         "other": {
-          "title": "Otra aplicación",
+          "title": "Otra app",
           "line": "Cualquier archivo CSV con una dirección, un nombre y una contraseña."
         }
       },
@@ -4459,9 +4459,9 @@
       "deleteBody": "{{name}} sigue en tu teléfono. Cualquiera que lo abra podrá leer todas las contraseñas que contiene.",
       "keepBody": "No todo lo que hay en {{name}} está en Maglev, así que consérvalo hasta que hayas trasladado el resto. Cualquiera que lo abra podrá leer todas las contraseñas que contiene.",
       "why": {
-        "app_one": "{{count}} pertenece a una aplicación, no a un sitio web.",
-        "app_many": "{{count}} pertenecen a aplicaciones, no a sitios web.",
-        "app_other": "{{count}} pertenecen a aplicaciones, no a sitios web.",
+        "app_one": "{{count}} pertenece a una app, no a un sitio web.",
+        "app_many": "{{count}} pertenecen a apps, no a sitios web.",
+        "app_other": "{{count}} pertenecen a apps, no a sitios web.",
         "http_one": "{{count}} es para una dirección que no es segura.",
         "http_many": "{{count}} son para direcciones que no son seguras.",
         "http_other": "{{count}} son para direcciones que no son seguras.",
@@ -4575,11 +4575,11 @@
       "unreadable": {
         "title": "No se pueden leer tus contraseñas",
         "body": "Maglev no podrá guardar contraseñas nuevas hasta que vuelva a funcionar. Si intentarlo de nuevo no ayuda, bórralas y empieza de cero.",
-        "delete": "Borrar contraseñas guardadas",
-        "askTitle": "¿Borrar las contraseñas guardadas?",
-        "askBody": "Maglev ya no puede leerlas. Esto las borra junto con la lista de sitios que nunca preguntan. No se puede deshacer.",
-        "action": "Borrar",
-        "done": "Contraseñas guardadas borradas."
+        "delete": "Eliminar contraseñas guardadas",
+        "askTitle": "¿Eliminar las contraseñas guardadas?",
+        "askBody": "Maglev ya no puede leerlas. Esto las elimina junto con la lista de sitios que nunca preguntan. No se puede deshacer.",
+        "action": "Eliminar",
+        "done": "Contraseñas guardadas eliminadas."
       },
       "undoImport": "Deshacer la última importación"
     },
@@ -4609,19 +4609,19 @@
     "entry": {
       "gone": {
         "title": "Ya no está guardada",
-        "body": "Se borró esta contraseña."
+        "body": "Se eliminó esta contraseña."
       },
       "copyName": "Copiar nombre de usuario",
       "copyPassword": "Copiar contraseña",
       "nameCopied": "Nombre de usuario copiado.",
       "passwordCopied": "Contraseña copiada.",
       "edit": "Editar",
-      "delete": "Borrar",
+      "delete": "Eliminar",
       "restore": "Usar la contraseña anterior",
       "restored": "Se recuperó la contraseña anterior.",
       "lost": "Se borró esta contraseña al desactivar el bloqueo de pantalla. Introdúcela de nuevo.",
-      "deleteTitle": "¿Borrar esta contraseña?",
-      "deleted": "Contraseña borrada.",
+      "deleteTitle": "¿Eliminar esta contraseña?",
+      "deleted": "Contraseña eliminada.",
       "saved": "Guardado.",
       "editTitle": "Editar contraseña",
       "editLine": "Esto solo cambia lo que guardó Maglev, no tu contraseña en el sitio.",
@@ -4706,21 +4706,21 @@
       },
       "changed": "Tus contraseñas guardadas cambiaron. Revísalo de nuevo.",
       "doneLine": "Ya están protegidas en Maglev.",
-      "deleteTitle": "¿Borrar el archivo?",
+      "deleteTitle": "¿Eliminar el archivo?",
       "lockLine": "Si desactivas el bloqueo de pantalla, se borrarán las contraseñas de Maglev.",
       "keepFile": "Conservar archivo",
-      "deleteFile": "Borrar archivo",
+      "deleteFile": "Eliminar archivo",
       "fileResult": {
         "deleted": {
-          "title": "Archivo borrado",
+          "title": "Archivo eliminado",
           "body": "Es posible que queden copias en una carpeta en la nube o en la papelera. Bórralas también."
         },
         "notAllowed": {
-          "title": "No se pudo borrar el archivo",
-          "body": "La aplicación no permite que Maglev lo borre. Bórralo en el gestor de archivos."
+          "title": "No se pudo eliminar el archivo",
+          "body": "La app no permite que Maglev lo elimine. Elimínalo en el gestor de archivos."
         },
         "failed": {
-          "title": "No se pudo borrar el archivo",
+          "title": "No se pudo eliminar el archivo",
           "body": "Es posible que siga ahí. Búscalo en el gestor de archivos."
         },
         "kept": {
@@ -4735,7 +4735,7 @@
     "export": {
       "title": "¿Exportar contraseñas?",
       "half": "La exportación no terminó",
-      "halfDone": "Lo borré",
+      "halfDone": "Lo eliminé",
       "body": "Cualquiera que abra el archivo podrá leer todas las contraseñas que contiene. No lo guardes en carpetas compartidas y bórralo cuando termines.",
       "spreadsheet": "No abras el archivo en una hoja de cálculo para guardarlo después. Eso podría cambiar las contraseñas.",
       "action": "Exportar"
@@ -4743,7 +4743,7 @@
     "clear": {
       "title": "Contraseñas",
       "line": "Todas las contraseñas guardadas en Maglev. No se puede deshacer.",
-      "unreadable": "No se borró nada porque Maglev no puede leer tus contraseñas guardadas. Bórralas en Ajustes → Navegador → Contraseñas o desmarca Contraseñas aquí."
+      "unreadable": "No se borró nada porque Maglev no puede leer tus contraseñas guardadas. Elimínalas en Ajustes → Navegador → Contraseñas o desmarca Contraseñas aquí."
     }
   },
   "photo": {
@@ -4827,7 +4827,7 @@
     "title": "Elegir vídeos",
     "reading": "Leyendo la lista de reproducción…",
     "readFailedTitle": "No se pudo leer esta lista de reproducción",
-    "tryAgain": "Inténtalo de nuevo.",
+    "tryAgain": "Intentar de nuevo",
     "back": "Atrás",
     "selectAll": "Seleccionar todo",
     "clear": "Borrar",
@@ -4877,7 +4877,7 @@
     "omittedVideos_one": "Maglev omitió {{count}} vídeo no disponible.",
     "omittedVideos_many": "Maglev omitió {{count}} vídeos no disponibles.",
     "omittedVideos_other": "Maglev omitió {{count}} vídeos no disponibles.",
-    "tryAgainFailed": "Volver a intentar los {{n}} que fallaron",
+    "tryAgainFailed": "Intentar de nuevo los fallidos ({{n}})",
     "picked": "{{n}} de {{total}} elegidos",
     "showingFirst": "Se muestran los primeros {{shown}} de {{total}}",
     "noLink_one": "Se omitió {{count}} vídeo. El sitio no proporcionó un enlace.",
@@ -4892,21 +4892,21 @@
     "summary": {
       "done": {
         "withDuplicates": {
-          "withFailures": "Se añadieron {{added}} de {{total}}. {{already}} ya estaban en Maglev. No se pudieron descargar {{notAdded}}.",
-          "noFailures": "Se añadieron {{added}} de {{total}}. {{already}} ya estaban en Maglev."
+          "withFailures": "Añadidos: {{added}} de {{total}}. Ya en Maglev: {{already}}. Sin descargar: {{notAdded}}.",
+          "noFailures": "Añadidos: {{added}} de {{total}}. Ya en Maglev: {{already}}."
         },
         "withoutDuplicates": {
-          "withFailures": "Se añadieron {{added}} de {{total}}. No se pudieron descargar {{notAdded}}.",
-          "noFailures": "Se añadieron {{added}} de {{total}}."
+          "withFailures": "Añadidos: {{added}} de {{total}}. Sin descargar: {{notAdded}}.",
+          "noFailures": "Añadidos: {{added}} de {{total}}."
         }
       },
       "full": {
-        "withDuplicates": "Almacenamiento lleno. Se añadieron {{added}} de {{total}}. {{already}} ya estaban en Maglev.",
-        "withoutDuplicates": "Almacenamiento lleno. Se añadieron {{added}} de {{total}}."
+        "withDuplicates": "Almacenamiento lleno. Añadidos: {{added}} de {{total}}. Ya en Maglev: {{already}}.",
+        "withoutDuplicates": "Almacenamiento lleno. Añadidos: {{added}} de {{total}}."
       },
       "stopped": {
-        "withDuplicates": "Se detuvo. Se añadieron {{added}} de {{total}}. {{already}} ya estaban en Maglev.",
-        "withoutDuplicates": "Se detuvo. Se añadieron {{added}} de {{total}}."
+        "withDuplicates": "Se detuvo. Añadidos: {{added}} de {{total}}. Ya en Maglev: {{already}}.",
+        "withoutDuplicates": "Se detuvo. Añadidos: {{added}} de {{total}}."
       }
     }
   },
@@ -4938,9 +4938,9 @@
     "view": "Ver",
     "rowStatus": "Sin iniciar",
     "startAll": "Iniciar todo",
-    "startAllLabel_one": "Iniciar {{count}} descarga que aún no ha comenzado",
-    "startAllLabel_many": "Iniciar las {{count}} descargas que aún no han comenzado",
-    "startAllLabel_other": "Iniciar las {{count}} descargas que aún no han comenzado",
+    "startAllLabel_one": "Iniciar {{count}} descarga que aún no ha empezado",
+    "startAllLabel_many": "Iniciar las {{count}} descargas que aún no han empezado",
+    "startAllLabel_other": "Iniciar las {{count}} descargas que aún no han empezado",
     "startAllFailed": "No se pudieron iniciar. Inténtalo de nuevo."
   },
   "queueMessages": {
@@ -4989,11 +4989,11 @@
     "repair": "Restaurar detalles del torrent",
     "repairNote": "Se conservan la carpeta de destino y la selección de archivos.",
     "repaired": "Se restauraron los detalles del torrent.",
-    "addedServiceLater": "Añadido a Maglev. Empezará cuando abras la aplicación.",
+    "addedServiceLater": "Añadido a Maglev. Empezará cuando abras la app.",
     "couldNotAdd": "No se pudo añadir. Inténtalo de nuevo.",
-    "engineFailed": "Maglev no pudo iniciarse. Abre la aplicación e inténtalo de nuevo.",
+    "engineFailed": "Maglev no pudo iniciarse. Abre la app e inténtalo de nuevo.",
     "bar": {
-      "startsLater": "Empezará cuando abras la aplicación.",
+      "startsLater": "Empezará cuando abras la app.",
       "already": "Ya se está añadiendo este enlace",
       "cancelled": "Cancelado",
       "undo": "Deshacer",
@@ -5035,7 +5035,7 @@
       "show": "Mostrar",
       "askHint": "Elegiste Preguntar cada vez para la calidad del vídeo. Para descargar sin esta tarjeta, elige una calidad en Ajustes › Sitios de vídeo.",
       "change": "Cambiar",
-      "needsNotifications": "Para descargar de inmediato, activa las notificaciones en Ajustes.",
+      "needsNotifications": "«Descargar directamente» necesita notificaciones. Actívalas en Ajustes.",
       "errorTitles": {
         "SITE_NOT_SUPPORTED": "No hay contenido multimedia que Maglev pueda guardar aquí",
         "SITE_STREAM_ONLY": "Guarda este contenido desde el navegador de Maglev",
@@ -5152,11 +5152,11 @@
         "points": {
           "engine": "Usa el motor de bloqueo de Brave y las listas de uBlock Origin",
           "fixSites": "Oculta los recuadros de anuncios restantes y corrige sitios que intentan evitar los bloqueadores",
-          "torBox": "Descarga torrents mediante TorBox, un servicio de debrid",
+          "torBox": "Descarga torrents mediante TorBox, un servicio Debrid",
           "playlistPictures": "Imágenes en todos los vídeos de una lista de reproducción",
           "tips": "Más consejos en Ajustes › Consejos"
         },
-        "note": "La descarga mediante debrid es experimental y requiere un plan de pago. Las cuentas gratuitas de TorBox no se pueden usar desde apps. Actívala en Ajustes › Servicios de debrid."
+        "note": "La descarga mediante debrid es experimental y requiere un plan de pago. Las cuentas gratuitas de TorBox no se pueden usar desde apps. Actívala en Ajustes › Servicios Debrid."
       },
       "boost": {
         "title": "Modo Impulso: Wi-Fi y datos móviles a la vez",
@@ -5170,7 +5170,7 @@
         "points": {
           "findPlaying": "Busca y filtra vídeos para encontrar lo que se está reproduciendo",
           "passwords": "Guarda contraseñas en el navegador",
-          "backup": "Elige qué quieres respaldar y restaurar"
+          "backup": "Elige qué guardar en la copia y qué restaurar"
         },
         "tryLabel": "Abrir navegador"
       }
@@ -5347,14 +5347,14 @@
     "waitingTitle": "Toca el archivo que quieras",
     "useForThis": "Usar este enlace",
     "useForThisLabel": "Usar este enlace para esta descarga",
-    "heldWifi": "En espera hasta que el Wi-Fi permita descargas.",
+    "heldWifi": "En espera hasta que Solo Wi-Fi permita descargar.",
     "heldOffline": "En espera hasta que vuelvas a estar en línea.",
     "heldVpn": "En espera hasta que la VPN permita descargas.",
     "updated": "Enlace actualizado.",
     "refusedReadPage": "Se rechazó ese enlace. Se obtuvo un enlace nuevo desde la página.",
     "keepOld": "Conservar el enlace anterior",
     "startOver": "Empezar de nuevo",
-    "choiceBody": "Conserva el enlace anterior o empieza de nuevo desde 0 con este. Si empiezas de nuevo, se borra lo descargado hasta ahora.",
+    "choiceBody": "Conserva el enlace anterior o empieza de nuevo desde 0 con este. Si empiezas de nuevo, se elimina lo descargado hasta ahora.",
     "differentFile": "Ese enlace apunta a otro archivo.",
     "failed": "No se pudo usar ese enlace.",
     "addAgain": "No se pudo usar ese enlace. Quita esta descarga y vuelve a añadir el enlace.",
@@ -5402,7 +5402,7 @@
     "providers": {
       "method": {
         "json": "API JSON",
-        "rss": "Fuente RSS",
+        "rss": "Feed RSS",
         "html": "Página web, lectura directa",
         "torznab": "Indexador Torznab"
       },
@@ -5412,7 +5412,7 @@
       "refused": "Esta fuente rechazó la búsqueda",
       "keyRefused": "Esta fuente rechazó la búsqueda. Revisa su clave de API.",
       "tryAgainIn": "En pausa tras varios fallos. Se volverá a intentar en {{minutes}} min.",
-      "privateLinkMissing": "El indexador no proporcionó un tracker privado ni un enlace .torrent. Prueba otro resultado.",
+      "privateLinkMissing": "El indexador no proporcionó un rastreador privado ni un enlace .torrent. Prueba otro resultado.",
       "mismatchedMagnet": "El indexador proporcionó un enlace magnet que no coincide. Prueba otro resultado.",
       "noMagnet": "Este resultado no tiene enlace magnet",
       "resultChanged": "El resultado cambió. Inténtalo de nuevo.",
@@ -5427,8 +5427,8 @@
       "minutes": "{{minutes}} min",
       "hours": "{{hours}} h",
       "days": "{{days}} d",
-      "months": "{{months}} mes",
-      "years": "{{years}} a",
+      "months": "{{months}} m.",
+      "years": "{{years}} a.",
       "seconds": "{{seconds}} s"
     },
     "age": {
@@ -5483,11 +5483,11 @@
       "monthsAgo": "Hace {{months}} meses",
       "yearsAgo": "Hace {{years}} a",
       "statusReadFailed": "No se pudo leer {{name}}.",
-      "invalidFormat": "Esta dirección no es una fuente RSS ni Atom.",
-      "response": "El servidor de la fuente respondió {{status}}.",
-      "tooLarge": "La fuente es demasiado grande para leerla.",
-      "timeout": "La fuente tardó demasiado en responder.",
-      "unreachable": "No se pudo conectar con la fuente. Revisa tu conexión."
+      "invalidFormat": "Esta dirección no es un feed RSS ni Atom.",
+      "response": "El servidor del feed respondió {{status}}.",
+      "tooLarge": "El feed es demasiado grande para leerlo.",
+      "timeout": "El feed tardó demasiado en responder.",
+      "unreachable": "No se pudo conectar con el feed. Revisa tu conexión."
     },
     "subtitles": {
       "sourceFailures_one": "{{count}} fuente no respondió",
@@ -5509,7 +5509,7 @@
       "fewLanguages": "Pocos idiomas",
       "moreLanguages": "{{languages}} y {{extra}} más",
       "noSources": "Aún no hay fuentes",
-      "activeSources": "{{count}} activas"
+      "activeSources": "Activas: {{count}}"
     },
     "languageNames": {
       "en": "Inglés",
@@ -5602,11 +5602,11 @@
           "withResolution": "Ya está disponible {{name}} en {{resolution}}p"
         },
         "risky": {
-          "title": "{{name}} está disponible en una fuente riesgosa",
-          "withResolution": "{{name}} en {{resolution}}p está disponible en una fuente riesgosa"
+          "title": "{{name}} está disponible en una fuente de riesgo",
+          "withResolution": "{{name}} en {{resolution}}p está disponible en una fuente de riesgo"
         },
         "sharing": "{{count}} compartiendo",
-        "riskySource": "fuente riesgosa",
+        "riskySource": "fuente de riesgo",
         "newResult": "Resultado nuevo"
       },
       "check": {
@@ -5664,9 +5664,9 @@
   "savedFolders": {
     "title": "Carpetas guardadas",
     "subtitle": "Carpetas que elegiste para una descarga",
-    "caption": "Quitar una carpeta solo la saca de esta lista. Tus archivos permanecen en su lugar.",
-    "clearAll": "Borrar todo",
-    "clearTitle": "¿Borrar todas las carpetas guardadas?",
+    "caption": "Quitar una carpeta solo la quita de esta lista. Tus archivos permanecen en su lugar.",
+    "clearAll": "Quitar todo",
+    "clearTitle": "¿Quitar todas las carpetas guardadas?",
     "clearBody": "Maglev olvidará estas carpetas. Tus archivos permanecerán donde están.",
     "keep": "Conservarlas",
     "undo": "Deshacer",
@@ -5676,9 +5676,9 @@
   "savedFoldersMessages": {
     "remove": "Quitar {{name}}",
     "removed": "Se quitó {{name}}.",
-    "cleared_one": "Se borró {{count}} carpeta guardada.",
-    "cleared_many": "Se borraron {{count}} carpetas guardadas.",
-    "cleared_other": "Se borraron {{count}} carpetas guardadas."
+    "cleared_one": "Se quitó {{count}} carpeta guardada.",
+    "cleared_many": "Se quitaron {{count}} carpetas guardadas.",
+    "cleared_other": "Se quitaron {{count}} carpetas guardadas."
   },
   "search": {
     "turnOnMore": "Activar más fuentes",
@@ -5774,7 +5774,7 @@
       "hourlyBackups": "Copias de seguridad cada hora",
       "lastSaved": "Última copia guardada: {{when}}",
       "noAutomaticBackupYet": "Aún no hay copias de seguridad automáticas",
-      "hourlyBackupHint": "Android puede retrasar las copias hasta que tengas conexión. Restaura aquí las copias cifradas antes de desinstalar o borrar los datos de la aplicación. Para pasar a otro dispositivo, exporta una copia manual.",
+      "hourlyBackupHint": "Android puede retrasar las copias hasta que tengas conexión. Restaura aquí las copias cifradas antes de desinstalar o borrar los datos de la app. Para pasar a otro dispositivo, exporta una copia manual.",
       "selected": "Selección: {{contents}}",
       "cancel": "Cancelar",
       "retainedFileHint": "Maglev dejó un archivo incompleto o modificado en tu carpeta. Conserva la última copia que funcionaba. Las copias automáticas pueden continuar.",
@@ -5783,7 +5783,7 @@
       "historyRestored": "Historial de navegación: {{count}} añadidas.",
       "historySkipped": "Se omitieron {{count}} porque las fechas de visita no eran válidas o eran de hace más de 90 días.",
       "statsRestoreFailed": "No se pudieron restaurar todas las estadísticas. Es posible que ya se hayan restaurado algunos datos.",
-      "partRestoreFailed": "No se pudo restaurar todo {{part}}.",
+      "partRestoreFailed": "No se pudo restaurar por completo: {{part}}.",
       "restoreSummary": "{{part}}: {{results}}.",
       "restoreDetail": "{{result}}.",
       "restoreIncomplete": "Restauración incompleta",
@@ -5839,17 +5839,17 @@
     "feeds": {
       "autoDownload": "Descarga automática",
       "downloadNewItemsAutomatically": "Descargar automáticamente los elementos nuevos",
-      "autoDownloadHint": "Revisa tus fuentes en segundo plano y añade los torrents que coincidan.",
+      "autoDownloadHint": "Revisa tus feeds en segundo plano y añade los torrents que coincidan.",
       "checkEvery": "Comprobar cada",
       "checkIntervalMinutes": "{{minutes}} min",
       "ruleSubtitle": "{{include}} · {{feeds}}",
       "anyTitle": "Cualquier título",
-      "feedRemoved": "Fuente eliminada",
+      "feedRemoved": "Feed quitado",
       "rules": "Reglas",
       "untitledRule": "Regla sin título",
       "off": "Desactivado",
       "addRule": "Añadir regla",
-      "openFeeds": "Abrir Fuentes",
+      "openFeeds": "Abrir Feeds",
       "status": "Estado",
       "lastChecked": "Última comprobación",
       "notYet": "Todavía no",
@@ -5863,7 +5863,7 @@
       "mode": "Modo",
       "modes": {
         "oled": "OLED",
-        "dim": "Oscuro",
+        "dim": "Atenuado",
         "light": "Claro",
         "system": "Sistema"
       },
@@ -5941,11 +5941,11 @@
     },
     "network": {
       "network": "Red",
-      "wiFiOnly": "Solo con Wi-Fi",
+      "wiFiOnly": "Solo Wi-Fi",
       "wifiOnlyHint": "Pausar las descargas con datos móviles.",
       "shareOnMobileData": "Compartir con datos móviles",
       "shareOnMobileDataHint": "Desactivado: los torrents terminados dejan de subir hasta que te conectes a una red Wi-Fi.",
-      "onlyDownloadOverAVPN": "Descargar solo mediante una VPN",
+      "onlyDownloadOverAVPN": "Descargar solo con VPN",
       "vpnOnlyHint": "Se pausa si no hay una VPN conectada."
     },
     "notifications": {
@@ -5976,7 +5976,7 @@
         "appearance": "{{mode}} · {{accent}}",
         "wifiOnly": "Solo Wi-Fi",
         "anyNetwork": "Cualquier red",
-        "sourcesOn": "{{count}} activas",
+        "sourcesOn": "Activas: {{count}}",
         "autoParts": "Partes · Automático",
         "fileParts_one": "{{count}} parte",
         "fileParts_many": "{{count}} partes",
@@ -6001,7 +6001,7 @@
       },
       "title": "AJUSTES",
       "sections": {
-        "app": "Aplicación",
+        "app": "App",
         "general": "General",
         "findingThings": "Buscar contenido",
         "transfers": "Transferencias",
@@ -6044,7 +6044,7 @@
       "showAdultSources": "Mostrar fuentes para adultos",
       "includeAdultInAll": "Incluir resultados para adultos en Todas",
       "includeAdultCaption": "Desactivado: los resultados para adultos solo aparecen en la ficha Adultos.",
-      "warnUnsafe": "Avisar sobre fuentes riesgosas",
+      "warnUnsafe": "Avisar sobre fuentes de riesgo",
       "warnUnsafeCaption": "Marca resultados de fuentes conocidas por subidas falsas o dañinas.",
       "clearSiteChecks": "Borrar aprobaciones de comprobación de sitios",
       "behavior": "Cómo funciona la búsqueda",
@@ -6061,7 +6061,7 @@
       "disabledSources": "Desactivadas",
       "ownIndexer": "Tu propio indexador",
       "connectIndexer": "Conectar Jackett o Prowlarr",
-      "connectIndexerCaption": "Busca en cualquier tracker compatible con tu servidor, incluidos los privados",
+      "connectIndexerCaption": "Busca en cualquier rastreador compatible con tu servidor, incluidos los privados",
       "thirdPartyNotice": "Maglev no aloja ni indexa nada. Las fuentes son sitios web de terceros; eres responsable de lo que descargues.",
       "enabledSources": "Activadas · {{count}}",
       "adultSourcesVisible": "Las fuentes para adultos aparecen en Desactivadas",
@@ -6162,7 +6162,7 @@
     },
     "updates": {
       "whenFound": "Cuando se encuentre una actualización",
-      "listCaption": "Lista de bloqueo de anuncios, fuentes de búsqueda y trackers.",
+      "listCaption": "Lista de bloqueo de anuncios, fuentes de búsqueda y rastreadores.",
       "progress": "{{action}} {{percent}}%",
       "title": "Actualizaciones",
       "appSection": "App",
@@ -6171,7 +6171,7 @@
     },
     "rule": {
       "allDayExplanation": "La hora de inicio y fin es la misma, así que se aplica todo el día.",
-      "overnightExplanation": "Se aplica durante la noche, desde {{start}} hasta {{end}} de la mañana siguiente. Los días indican cuándo empieza.",
+      "overnightExplanation": "Se aplica durante la noche, desde las {{start}} hasta las {{end}} de la mañana siguiente. Los días indican cuándo empieza.",
       "pause": "Pausar",
       "limitDownload": "Limitar descarga a {{download}}",
       "limitUpload": "Limitar subida a {{upload}}",
@@ -6205,7 +6205,7 @@
       "newTitle": "Nueva regla",
       "editTitle": "Editar regla",
       "startTime": "Hora de inicio",
-      "endTime": "Hora de finalización",
+      "endTime": "Hora de fin",
       "timeAccessibility": "Hora de {{label}}: {{time}}"
     },
     "timePicker": {
@@ -6793,7 +6793,7 @@
     "queueUseAccount": "Usar mi cuenta para estos {{n}} vídeos",
     "queueNextTime": "También usarla en {{site}} la próxima vez",
     "queueListStoppedLine": "La lista se detuvo. {{reason}}",
-    "queueNeedAccount": "{{n}} necesitan tu cuenta",
+    "queueNeedAccount": "Necesitan tu cuenta: {{n}}",
     "listStoppedRateLimited": {
       "site": "{{site}} está limitando tu cuenta o conexión por ahora.",
       "withoutSite": "YouTube está limitando tu cuenta durante un máximo de una hora."
@@ -6833,7 +6833,7 @@
     "padlockLabel": "Ajustes del sitio"
   },
   "siteSheetMessages": {
-    "blockedOnPage": "{{n}} bloqueados en esta página",
+    "blockedOnPage": "Bloqueados en esta página: {{n}}",
     "redirectFrom": "De {{host}}"
   },
   "snapchat": {
@@ -6959,7 +6959,7 @@
       "saved": "Guardado",
       "speed": "Velocidad",
       "blocker": "Bloqueador",
-      "records": "Registros"
+      "records": "Récords"
     },
     "sectionBarLabel": "Secciones de Estadísticas",
     "hero": {
@@ -7222,7 +7222,7 @@
       "since": "Desde {{d}}"
     },
     "tiles": {
-      "failed": "{{n}} fallidas",
+      "failed": "Fallidas: {{n}}",
       "ofBytes": "{{p}}% del total de bytes de las descargas completadas"
     },
     "cargo": {
@@ -7258,8 +7258,8 @@
       "boosted_other": "{{count}} descargas aceleradas",
       "usually": "Las descargas suelen terminar alrededor de las {{h}}",
       "heatRead": {
-        "busiest": "{{d}} {{from}}–{{to}} · {{n}} terminadas · más actividad",
-        "regular": "{{d}} {{from}}–{{to}} · {{n}} terminadas"
+        "busiest": "{{d}} {{from}}–{{to}} · terminadas: {{n}} · más actividad",
+        "regular": "{{d}} {{from}}–{{to}} · terminadas: {{n}}"
       },
       "histMost": "La mayoría tuvo una velocidad de {{a}} a {{b}} MB/s. Toca una barra para verla.",
       "histTop": "La mayoría alcanzó {{a}} MB/s o más. Toca una barra para verla.",
@@ -7299,8 +7299,8 @@
         }
       }
     },
-    "prev": "Anterior {{k}}",
-    "next": "Siguiente {{k}}"
+    "prev": "Anterior: {{k}}",
+    "next": "Siguiente: {{k}}"
   },
   "storage": {
     "pausedTitle": "En pausa: queda poco espacio en el teléfono",
@@ -7321,7 +7321,7 @@
     "selectAll": "Seleccionar todo"
   },
   "storageMessages": {
-    "removeSelected": "Revisar elementos para quitar ({{n}})",
+    "removeSelected": "Revisar y quitar ({{n}})",
     "confirmBody_one": "Esto quita {{count}} elemento y elimina hasta {{size}} del teléfono. No se puede deshacer.",
     "confirmBody_many": "Esto quita {{count}} elementos y elimina hasta {{size}} del teléfono. No se puede deshacer.",
     "confirmBody_other": "Esto quita {{count}} elementos y elimina hasta {{size}} del teléfono. No se puede deshacer.",
@@ -7442,7 +7442,7 @@
       "prefer": "Preferir",
       "avoid": "Evitar"
     },
-    "privacyLine": "Al buscar subtítulos, se envían al origen que usas el nombre del archivo de vídeo y un código corto que identifica el archivo exacto. El origen puede ver lo que estás viendo. No se envía nada hasta que toques Buscar subtítulos.",
+    "privacyLine": "Al buscar subtítulos, se envían a la fuente que usas el nombre del archivo de vídeo y un código corto que identifica el archivo exacto. La fuente puede ver lo que estás viendo. No se envía nada hasta que toques Buscar subtítulos.",
     "turnedOffByMaglev": "Desactivada por Maglev",
     "findSubtitles": "Buscar subtítulos…",
     "fileNotStarted": "Cuando empiece este archivo",
@@ -7481,7 +7481,7 @@
     "subtitleCount_one": "{{count}} subtítulo",
     "subtitleCount_many": "{{count}} subtítulos",
     "subtitleCount_other": "{{count}} subtítulos",
-    "noAnswerTail": " · {{n}} no respondieron",
+    "noAnswerTail": " · sin respuesta: {{n}}",
     "searchEndLine_one": "{{count}} fuente · {{found}} encontrados{{tail}}",
     "searchEndLine_many": "{{count}} fuentes · {{found}} encontrados{{tail}}",
     "searchEndLine_other": "{{count}} fuentes · {{found}} encontrados{{tail}}",
@@ -7502,7 +7502,7 @@
     "nonVideoMany_other": "{{count}} elementos añadidos más no son vídeos, así que no tendrán subtítulos.",
     "rowSaved": "{{language}} · guardado",
     "alreadyHasLanguage": "Ya tiene subtítulos en {{language}}",
-    "rowPack": "{{saved}} de {{total}} guardados",
+    "rowPack": "Guardados: {{saved}} de {{total}}",
     "rowPackNeedYou_one": "{{base}} · {{count}} te necesita",
     "rowPackNeedYou_many": "{{base}} · {{count}} te necesitan",
     "rowPackNeedYou_other": "{{base}} · {{count}} te necesitan",
@@ -7607,7 +7607,7 @@
       "third": " · {{position}}.º",
       "other": " · {{position}}.º"
     },
-    "statusSaved": "{{count}} guardados",
+    "statusSaved": "Guardados: {{count}}",
     "statusNeedsYou_one": "{{count}} te necesita",
     "statusNeedsYou_many": "{{count}} te necesitan",
     "statusNeedsYou_other": "{{count}} te necesitan",
@@ -7694,7 +7694,7 @@
     },
     "sharedLocations": {
       "shareToMaglev": "Cualquier app › Compartir › Maglev",
-      "typeLink": "Transferencias › + › Escribir un enlace",
+      "typeLink": "Transferencias › + › Escribir enlace",
       "browserPrivacy": "Ajustes › Navegador › Privacidad y datos de sitios"
     },
     "cards": {
@@ -7706,7 +7706,7 @@
       "accent": {
         "title": "Elige un color de acento",
         "body": "Ocho colores. Los botones y resaltados de Maglev usan el que elijas.",
-        "where": "Ajustes › Apariencia › Acento"
+        "where": "Ajustes › Apariencia › Color de énfasis"
       },
       "app-icon": {
         "title": "Cambiar el icono de la app",
@@ -7715,8 +7715,8 @@
       },
       "mode": {
         "title": "Elige tema claro, oscuro o del sistema",
-        "body": "Sistema sigue los ajustes del teléfono. OLED y Oscuro mantienen Maglev en tema oscuro.",
-        "where": "Ajustes › Apariencia › Tema"
+        "body": "Sistema sigue los ajustes del teléfono. OLED y Atenuado mantienen Maglev en tema oscuro.",
+        "where": "Ajustes › Apariencia › Modo"
       },
       "tabs": {
         "title": "Elige tus pestañas",
@@ -7726,7 +7726,7 @@
       "density": {
         "title": "Vista compacta o detallada",
         "body": "La vista compacta muestra la velocidad y el tiempo restante. La detallada añade cantidades, conexiones y duración.",
-        "where": "Ajustes › Apariencia › Aspecto de la descarga"
+        "where": "Ajustes › Apariencia › Aspecto de la página de descarga"
       },
       "video-defaults": {
         "title": "Configura tus opciones de vídeo",
@@ -7750,7 +7750,7 @@
       "clipboard": {
         "title": "Copia un enlace y Maglev te lo ofrece",
         "body": "Copia un enlace en cualquier app y abre Maglev. Tócalo una vez para descargarlo. Android muestra un aviso cuando lee el enlace.",
-        "where": "Ajustes › Añadir y finalizar › Preguntar por enlaces copiados"
+        "where": "Ajustes › Añadir y completar › Preguntar por los enlaces copiados"
       },
       "magnets": {
         "title": "Enlaces magnet y archivos .torrent",
@@ -7850,7 +7850,7 @@
       "reload-without": {
         "title": "¿La página no funciona bien?",
         "body": "Recarga una vez sin bloquear. El bloqueo vuelve a activarse en la página siguiente.",
-        "where": "Navegador › menú ⋮ de la página › Recargar sin bloquear"
+        "where": "Navegador › menú ⋮ de la página › Recargar sin bloqueo"
       },
       "popups": {
         "title": "Bloquea ventanas emergentes sitio por sitio",
@@ -7884,7 +7884,7 @@
       "watch": {
         "title": "Sigue un título",
         "body": "Sigue una búsqueda y Maglev la comprueba en segundo plano. Te avisa cuando aparece una copia nueva.",
-        "where": "Búsqueda › Seguir. Guardados: Ajustes › Seguimientos"
+        "where": "Buscar › Seguir. Guardados: Ajustes › Seguimientos"
       },
       "feeds": {
         "title": "Episodios nuevos automáticamente",
@@ -7894,7 +7894,7 @@
       "share-magnet": {
         "title": "Comparte sin añadir",
         "body": "Toca un resultado de búsqueda y luego Compartir o Copiar para compartir su enlace magnet.",
-        "where": "Búsqueda › toca un resultado"
+        "where": "Buscar › toca un resultado"
       },
       "jackett": {
         "title": "Añade Jackett o Prowlarr",
@@ -7903,7 +7903,7 @@
       },
       "subtitles": {
         "title": "Subtítulos con un toque",
-        "body": "Busca subtítulos en fuentes gratuitas; algunas vienen activadas de inicio. No hace falta una cuenta. Activa Obtener subtítulos para vídeos nuevos y Maglev los buscará al terminar cada descarga.",
+        "body": "Busca subtítulos en fuentes gratuitas; algunas vienen activadas de inicio. No hace falta una cuenta. Activa Descargar subtítulos para los vídeos nuevos y Maglev los buscará al terminar cada descarga.",
         "where": "Ajustes › Subtítulos"
       },
       "season": {
@@ -7923,7 +7923,7 @@
       },
       "swipe-row": {
         "title": "Desliza una descarga",
-        "body": "Desliza a la derecha para pausar o reanudar; a la izquierda para quitarlo de la lista. Los archivos se conservan.",
+        "body": "Desliza a la derecha para pausar o reanudar; a la izquierda para quitarla de la lista. Los archivos se conservan.",
         "where": "Ajustes › Apariencia › Deslizar para pausar o quitar"
       },
       "limit-one": {
@@ -7954,12 +7954,12 @@
       "parts": {
         "title": "Descarga enlaces por partes más rápido",
         "body": "Los enlaces se descargan en varias partes a la vez. Elige cuántas.",
-        "where": "Ajustes › Añadir y finalizar › Partes por descarga"
+        "where": "Ajustes › Añadir y completar › Partes por descarga"
       },
       "retry": {
         "title": "Reintenta automáticamente",
         "body": "Si una descarga falla por una mala conexión o porque el servidor está ocupado, se reintenta automáticamente con una pausa entre intentos.",
-        "where": "Ajustes › Añadir y finalizar › Reintentar descargas fallidas"
+        "where": "Ajustes › Añadir y completar › Reintentar descargas fallidas"
       },
       "move": {
         "title": "Mueve una descarga terminada",
@@ -7979,7 +7979,7 @@
       "stream-mp4": {
         "title": "Las transmisiones se guardan como MP4",
         "body": "Las transmisiones de vídeo se guardan como archivos MP4 que puedes reproducir y compartir en cualquier sitio. La calidad se mantiene.",
-        "where": "Navegador › Encontrado › Descargar"
+        "where": "Navegador › Encontrados › Descargar"
       },
       "slow-link": {
         "title": "¿Va lento? Prueba otro enlace",
@@ -8019,7 +8019,7 @@
       "cookies-file": {
         "title": "Un sitio no te deja iniciar sesión",
         "body": "Importa tu sesión desde un ordenador como archivo de cookies. Maglev lo guarda cifrado en el teléfono y nunca lo incluye en copias de seguridad.",
-        "where": "Ajustes › Sitios de vídeo › Sitios que usan tu cuenta › Importar archivo de cookies"
+        "where": "Ajustes › Sitios de vídeo › Sitios que usan tu cuenta › Importar un archivo de cookies"
       },
       "fresh-link": {
         "title": "Consigue un enlace nuevo",
@@ -8069,7 +8069,7 @@
       "backup": {
         "title": "Crea una copia de seguridad de tus ajustes",
         "body": "Elige qué guardar. Activa Historial de navegación en cada copia de seguridad si quieres incluirlo. Cualquiera que tenga el archivo puede leerlo. Copia los archivos descargados por separado.",
-        "where": "Ajustes › Copia de seguridad y restauración › Exportar copia"
+        "where": "Ajustes › Copias de seguridad y restauración › Exportar copia de seguridad"
       },
       "assistant": {
         "title": "Pregúntale al Asistente",
@@ -8082,9 +8082,9 @@
         "where": "Ajustes › Actualizaciones › Comprobar automáticamente"
       },
       "support": {
-        "title": "Apoya Maglev",
+        "title": "Apoya a Maglev",
         "body": "Una fila muestra cómo apoyar la app. Maglev es gratis y no tiene anuncios.",
-        "where": "Ajustes › Acerca de › Apoya Maglev"
+        "where": "Ajustes › Acerca de › Apoya a Maglev"
       }
     },
     "actions": {
@@ -8098,7 +8098,7 @@
       "openAudioQuality": "Abrir calidad de audio",
       "showHow": "Muéstrame cómo",
       "changeClipboardSetting": "Cambiar ajuste del portapapeles",
-      "typeLink": "Escribe un enlace",
+      "typeLink": "Escribir enlace",
       "openSetting": "Abrir el ajuste",
       "openBrowser": "Abrir el navegador",
       "turnOnPrivateBrowsing": "Activarlo",
@@ -8168,7 +8168,7 @@
       "multiple-links": {
         "openAddMenu": "Toca + en Transferencias.",
         "chooseMultipleLinks": "Toca Añadir varios enlaces.",
-        "pasteOrImportLinks": "Pega tus enlaces o toca Importar archivo .txt.",
+        "pasteOrImportLinks": "Pega tus enlaces o toca Importar un archivo .txt.",
         "reviewAndAdd": "Toca Revisar, marca los que quieras y toca Añadir."
       },
       "playlist": {
@@ -8198,7 +8198,7 @@
       },
       "reload-without": {
         "openPageMenu": "Abre la página en el Navegador y toca ⋮.",
-        "reloadWithoutBlocking": "Toca Recargar sin bloquear.",
+        "reloadWithoutBlocking": "Toca Recargar sin bloqueo.",
         "restoreBlocking": "Cuando termines, toca Volver a activar al final de la página."
       },
       "pull-reload": {
@@ -8274,7 +8274,7 @@
       "remove": "Quitar",
       "deletePermanent": "Eliminar archivos permanentemente",
       "delete": "Eliminar archivos",
-      "storageGone": "La tarjeta SD no está conectada.",
+      "storageGone": "La tarjeta SD no está insertada.",
       "cancel": "Cancelar"
     },
     "pieces": {
@@ -8312,7 +8312,7 @@
       "filterPlaceholder": "Filtrar por nombre",
       "clearFilters": "Borrar filtros",
       "filter": "Filtrar",
-      "selected": "{{label}} seleccionado"
+      "selected": "Selección: {{label}}"
     },
     "detail": {
       "priority": {
@@ -8364,8 +8364,8 @@
         "title_one": "¿Quitar {{count}} archivo?",
         "title_many": "¿Quitar {{count}} archivos?",
         "title_other": "¿Quitar {{count}} archivos?",
-        "bodyOne": "Borra {{size}} del teléfono y deja de descargarlo. Los demás archivos seguirán descargándose.",
-        "bodyMany": "Borra {{size}} del teléfono y deja de descargarlos. Los demás archivos seguirán descargándose.",
+        "bodyOne": "Elimina {{size}} del teléfono y deja de descargarlo. Los demás archivos seguirán descargándose.",
+        "bodyMany": "Elimina {{size}} del teléfono y deja de descargarlos. Los demás archivos seguirán descargándose.",
         "remove": "Quitar",
         "cancel": "Cancelar"
       },
@@ -8432,8 +8432,8 @@
       "title": "Ordenar por",
       "ascending": "Ascendente",
       "descending": "Descendente",
-      "clearFinished": "Borrar terminadas",
-      "done": "{{count}} terminadas"
+      "clearFinished": "Quitar terminadas",
+      "done": "Terminadas: {{count}}"
     },
     "empty": {
       "addLink": "Añadir un enlace",
@@ -8576,7 +8576,7 @@
       "detailSection": "Sección de detalles",
       "addTracker": "Añadir rastreador",
       "stopSelecting": "Dejar de seleccionar",
-      "selected": "{{count}} seleccionados",
+      "selected": "Seleccionados: {{count}}",
       "selectNone": "No seleccionar ninguno",
       "selectAll": "Seleccionar todo",
       "share": "Compartir",
@@ -8604,8 +8604,8 @@
       "clearTitle_one": "¿Quitar {{count}} transferencia terminada?",
       "clearTitle_many": "¿Quitar {{count}} transferencias terminadas?",
       "clearTitle_other": "¿Quitar {{count}} transferencias terminadas?",
-      "clearBody": "Las descargas que sigan compartiéndose se detienen y se quitan de esta lista. Los archivos permanecen en el dispositivo.",
-      "clear": "Borrar",
+      "clearBody": "Lo que siga compartiéndose se detiene. Todas salen de esta lista. Los archivos permanecen en el dispositivo.",
+      "clear": "Quitar",
       "pause": "Pausar",
       "chooseFiles": "Elegir archivos",
       "chooseFolder": "Elegir carpeta",
@@ -8664,7 +8664,7 @@
       "moveInProgress": "Moviendo archivos…",
       "moveWithProgress": "Moviendo archivos… {{percent}}%",
       "resumesAt": "{{reason}} · se reanuda a las {{time}}",
-      "finishing": "Finalizando",
+      "finishing": "Terminando",
       "allSkipped": "Todos los archivos omitidos",
       "waitingForPeers": "Esperando pares",
       "timeLeft": "Quedan {{time}}"
@@ -8721,8 +8721,8 @@
       "failed": "No se pudo completar. Inténtalo de nuevo.",
       "pickerFailed": "No se pudo abrir el selector de carpetas. Inténtalo de nuevo.",
       "notOnPhone": "No hay nada que quitar. Esos archivos no están en tu teléfono.",
-      "selectionChanged": "Estos archivos cambiaron. Selecciónalos de nuevo.",
-      "deleteFailed": "No se pudieron borrar los archivos. Comprueba que la carpeta siga existiendo.",
+      "selectionChanged": "Estos archivos cambiaron. Elígelos de nuevo.",
+      "deleteFailed": "No se pudieron eliminar los archivos. Comprueba que la carpeta siga existiendo.",
       "removeFailed": "No se pudieron quitar esos archivos.",
       "freed": "Se liberaron {{size}}.",
       "moveNoSpace": "No hay suficiente espacio libre ahí. Libera espacio o elige otra carpeta.",
@@ -8811,7 +8811,7 @@
     "resumeAllBody": "Reanuda todas las descargas pausadas.",
     "select": "Seleccionar…",
     "selectBody": "Elige varias descargas para pausarlas, reanudarlas o quitarlas.",
-    "clearFinished": "Borrar terminadas…",
+    "clearFinished": "Quitar terminadas…",
     "clearFinishedBody": "Quita de la lista las descargas terminadas.",
     "clearFinishedNone": "Todavía no hay descargas terminadas.",
     "openFolder": "Abrir carpeta de descargas",
@@ -8820,7 +8820,7 @@
     "showHiddenBody": "Vuelve a mostrar en la barra los avisos que ocultaste."
   },
   "transfersMenuMessages": {
-    "finishedCount": "{{n}} terminadas",
+    "finishedCount": "Terminadas: {{n}}",
     "showHidden": "Mostrar avisos ocultos ({{n}})"
   },
   "units": {
@@ -8911,7 +8911,7 @@
       "stillNewest": "Esta sigue siendo la versión más reciente.",
       "checkAgainFailed": "No se pudo comprobar. Inténtalo más tarde.",
       "install": "Instalar",
-      "retry": "Reintentar",
+      "retry": "Intentar de nuevo",
       "allowInstalls": "Permitir instalaciones",
       "downloading": "Descargando",
       "waitingForWifi": "Esperando Wi-Fi",
@@ -8921,7 +8921,7 @@
     },
     "blockedBy": {
       "wifi": "Solo Wi-Fi está activado, así que la descarga espera a una conexión Wi-Fi. Conéctate a Wi-Fi o cámbialo en Ajustes → Red.",
-      "vpn": "Solo VPN está activado, así que la descarga espera a una VPN. Conéctate a una VPN o cámbialo en Ajustes → Red."
+      "vpn": "Descargar solo con VPN está activado, así que la descarga espera a una VPN. Conéctate a una VPN o cámbialo en Ajustes → Red."
     },
     "refusals": {
       "missing file": "La descarga está dañada.",
@@ -9032,7 +9032,7 @@
       "SITE_NO_FORMAT": "El sitio lo ofrece de una forma que Maglev aún no puede guardar. Ábrelo en el navegador de Maglev para buscar otra copia.",
       "VIDEO_SITES_UNAVAILABLE": "Los sitios de vídeo no están disponibles en esta compilación.",
       "VIDEO_SITES_OUTDATED": "La compatibilidad con vídeo sigue usando la versión incluida en la app, que los sitios rechazan. Maglev descarga una nueva por Wi-Fi automáticamente; también puedes tocar Actualizar ahora.",
-      "SITE_STREAM_ONLY": "Este sitio envía el vídeo en fragmentos pequeños. Ábrelo en el navegador de Maglev, reprodúcelo y toca el vídeo en Encontrado.",
+      "SITE_STREAM_ONLY": "Este sitio envía el vídeo en fragmentos pequeños. Ábrelo en el navegador de Maglev, reprodúcelo y toca el vídeo en Encontrados.",
       "SITE_PROTECTED": "El sitio bloquea este vídeo, así que Maglev no puede guardarlo.",
       "SITE_UNAVAILABLE": "Puede ser privado, haberse eliminado o estar bloqueado en tu zona.",
       "SITE_UPCOMING": "Vuelve a intentarlo cuando esté disponible.",
@@ -9051,7 +9051,7 @@
       "NETWORK": "Conéctate a internet e inténtalo de nuevo.",
       "SITE_RESTORE_PENDING": "Reinicia Maglev para restaurar el lector de vídeo anterior. Después, vuelve a abrir el enlace.",
       "SITE_READER_FAILED": "No se pudo iniciar el lector de vídeo. En Ajustes de Android, abre Apps → Maglev → Almacenamiento. Si Maglev está en una tarjeta SD, mueve la app al almacenamiento interno. No cambies la carpeta de descargas. Después, inténtalo de nuevo.",
-      "SITE_JS_ENGINE_FAILED": "El asistente de YouTube no superó la comprobación. Si Maglev está en una tarjeta SD, mueve la aplicación al almacenamiento interno e inténtalo de nuevo. No cambies la carpeta de descargas.",
+      "SITE_JS_ENGINE_FAILED": "El asistente de YouTube no superó la comprobación. Si Maglev está en una tarjeta SD, mueve la app al almacenamiento interno e inténtalo de nuevo. No cambies la carpeta de descargas.",
       "SITE_BLOCKS_READER": "Este sitio no permite que Maglev lea esta página ahora. Ábrela en el navegador de Maglev.",
       "SITE_MAY_NEED_LOGIN": "Este sitio no mostró la publicación. Puede que necesites una cuenta o que se haya eliminado.",
       "SITE_PHOTOS_REFUSED": "Esta publicación no contiene vídeo. Si tiene fotos, X no permite que Maglev las lea. Ábrela en el navegador de Maglev para verlas."
@@ -9151,7 +9151,7 @@
   "videoSiteUpdates": {
     "builtIn": "Sigue siendo la versión incluida con la app, que los sitios rechazan. Se actualiza por Wi-Fi; también puedes tocar Comprobar ahora.",
     "results": {
-      "blocked": "La configuración de red bloquea esta descarga ahora.",
+      "blocked": "Los ajustes de red bloquean esta descarga ahora.",
       "rolledBack": "La última comprobación registrada restauró el lector de vídeo anterior. Toca Comprobar ahora para volver a intentarlo.",
       "unavailable": "El lector de vídeo no superó la comprobación de inicio. Ve a Ajustes de Android → Apps → Maglev → Almacenamiento. Si Maglev está en una tarjeta SD, toca Cambiar → Almacenamiento interno. Deja intacta la carpeta de descargas. Después, inténtalo de nuevo.",
       "slowStart": "El lector de vídeo tardó demasiado en iniciarse. Toca Comprobar ahora para volver a intentarlo.",
@@ -9166,7 +9166,7 @@
       "updatedNewest": "Lector de vídeo actualizado a la versión más reciente",
       "currentVersion": "El lector de vídeo está actualizado ({{version}})",
       "current": "El lector de vídeo está actualizado",
-      "blocked": "La configuración de red bloquea esta descarga ahora.",
+      "blocked": "Los ajustes de red bloquean esta descarga ahora.",
       "unavailable": "El lector de vídeo no superó la comprobación de inicio. Comprueba dónde está instalada Maglev.",
       "failed": "No se pudo comprobar el lector de vídeo. Inténtalo de nuevo."
     },
@@ -9226,7 +9226,7 @@
     "every": "Comprobar cada",
     "backgroundNote": "Las comprobaciones pueden retrasarse un poco. Forzar la detención de Maglev las pausa.",
     "riskyRow": "Descargar desde fuentes de riesgo",
-    "riskyHint": "Desactivado: si una copia solo aparece en una fuente de riesgo, primero se abre en Búsqueda con su advertencia.",
+    "riskyHint": "Desactivado: si una copia solo aparece en una fuente de riesgo, primero se abre en Buscar con su advertencia.",
     "riskyHintNoWarnings": "Activa primero «Avisar sobre fuentes de riesgo» en Ajustes, Fuentes de búsqueda."
   },
   "watchMessages": {
