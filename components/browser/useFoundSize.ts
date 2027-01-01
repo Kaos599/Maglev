@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type { DownloadOptions, FoundItem, StreamProbe } from 'maglev-engine';
 import { isEmbeddedVideoPage, isVideoSiteUrl } from '../../utils/videoSites';
 import { createHostRests, createSizeProber, fetchFileInfo, isProbeable, streamEstimate } from '../../utils/foundSize';
+import { getBrowserPrefs, subscribeBrowserPrefs, type StreamQuality } from '../../utils/prefs/browser';
 import { downloadHeaders } from './FoundDownload';
 import { listedFound } from './foundFilter';
 
@@ -69,6 +70,15 @@ export const forgetUnknownSizes = (): void => {
   rests.forget();
   prober.forgetUnknown();
 };
+// A stream's size is that of one quality, the one the setting picks. Null while no stream was asked.
+let quality: StreamQuality | null = null;
+subscribeBrowserPrefs(() => {
+  const next = getBrowserPrefs().streamQuality;
+  if (quality === null || next === quality) return;
+  quality = next;
+  askRound++;
+  prober.forget((key) => key.startsWith('s:'));
+});
 /** The end of private browsing: forgets every address. */
 export const clearFoundSizes = (): void => {
   prober.clear();
@@ -113,7 +123,8 @@ export function lookUpSize(item: FoundItem, userAgent: string, probeStream: Prob
       const headers = await downloadHeaders({ url: item.url, pageUrl: item.pageUrl, referer: item.referer, noReferer: item.noReferer, isPrivate: item.private === true, session: item.session, userAgent: item.userAgent || userAgent });
       if (item.stream) {
         const res = await probeStream(item.url, { headers });
-        const est = res.ok ? streamEstimate(res.variants ?? []) : null;
+        quality = getBrowserPrefs().streamQuality;
+        const est = res.ok ? streamEstimate(res.variants ?? [], quality) : null;
         return est ? { size: est.bytes, estimate: true, height: est.height } : UNKNOWN;
       }
       // A plain fetch takes string headers only: the per-host cookie list is for the engine's stream requests.
