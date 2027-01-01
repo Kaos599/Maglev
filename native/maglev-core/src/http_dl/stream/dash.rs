@@ -127,10 +127,11 @@ pub fn parse_iso_duration(s: &str) -> Option<f64> {
     Some(total)
 }
 
-/// The unit of the last digit of a written duration, in seconds: 0.1 for `PT134.2S`, 1 for `PT2M`.
+/// The unit of the last digit of a written duration, in seconds: 0.1 for `PT134.2S`, 1 for `PT2M`. A zero at the end is a
+/// digit like any other: `PT134.200S` was written to the millisecond.
 fn duration_unit(s: &str) -> f64 {
     let decimals = s.trim().rsplit_once('.').map_or(0, |(_, rest)| {
-        rest.trim_end_matches(|c: char| !c.is_ascii_digit()).trim_end_matches('0').len()
+        rest.trim_end_matches(|c: char| !c.is_ascii_digit()).len()
     });
     0.1_f64.powi(decimals.min(9) as i32)
 }
@@ -410,11 +411,15 @@ impl DashRep {
         super::plan::identity("dv1", &format!("{picture:?}"))
     }
 
-    /// Whether the last segment, which starts `rest` ticks before the stated end, may be there only because the duration
-    /// was rounded up: 134.134 s written as `PT134.2S` leaves 66 ms that no segment has. A real last segment can be as
-    /// short, so it stays in the plan, and only the server saying that it isn't there ends the track before it.
-    fn may_be_rounding(&self, rest: u64, timescale: f64) -> bool {
-        rest as f64 <= self.rounding * timescale
+    /// Whether the last segment, which starts `start` ticks into the period and has `d` ticks, may be there only because
+    /// the duration was rounded up: 134.134 s written as `PT134.2S` leaves 66 ms that no segment has. A real last segment
+    /// can be as short, so it stays in the plan, and only the server saying that it isn't there ends the track before it.
+    /// Counted in seconds, since a tick can be longer than what is left. Under a millisecond there is nothing to play.
+    fn may_be_rounding(&self, start: u64, d: u64, timescale: f64) -> bool {
+        // Two floats can be a hair further apart than the numbers they stand for.
+        const HAIR: f64 = 1e-6;
+        let rest = self.period_dur - start as f64 / timescale;
+        rest < d as f64 / timescale - HAIR && rest <= self.rounding.max(0.001) + HAIR
     }
 
     /// The segments of this representation (`STREAM_UNSUPPORTED` when there would be too many or none).
@@ -463,8 +468,12 @@ impl DashRep {
                                         .checked_add(t.presentation_time_offset)
                                         .ok_or(StreamError::Unsupported)?;
                                     let left = end.saturating_sub(cursor);
-                                    last_optional = i + 1 == t.timeline.len() && left > *d && left % *d != 0
-                                        && self.may_be_rounding(left % *d, t.timescale);
+                                    if i + 1 == t.timeline.len() && left > *d {
+                                        let last = cursor + (left - 1) / *d * *d;
+                                        last_optional = self.may_be_rounding(
+                                            last.saturating_sub(t.presentation_time_offset), *d, t.timescale,
+                                        );
+                                    }
                                     end
                                 }
                             };
@@ -490,7 +499,7 @@ impl DashRep {
                     if count > MAX_SEGMENTS as u64 {
                         return Err(StreamError::Unsupported);
                     }
-                    last_optional = count > 1 && ticks % d != 0 && self.may_be_rounding(ticks % d, t.timescale);
+                    last_optional = count > 1 && self.may_be_rounding((count - 1) * d, d, t.timescale);
                     for n in 0..count {
                         let number = t.start.checked_add(n).ok_or(StreamError::Unsupported)?;
                         let time = n.checked_mul(d).ok_or(StreamError::Unsupported)?;
@@ -694,12 +703,19 @@ media=\"$RepresentationID$/s$Number$.m4s\"/>\
     fn a_rounded_duration_leaves_the_last_segment_to_the_server() {
         // 67 segments of 2.002 s are 134.134 s. Written with one decimal that is 134.2, which leaves room for a 68th.
         assert_eq!(counted("PT2M14.2S", "1000", 2002), (68, true));
-        assert_eq!(counted("PT134.200S", "24000", 48048), (68, true));
+        assert_eq!(counted("PT134.2S", "24000", 48048), (68, true));
+        // Ticks of a whole second are longer than what is left.
+        assert_eq!(counted("PT6.1S", "1", 2), (4, true));
+        assert_eq!(counted("PT6.1S", "1", 1), (7, true));
+        assert_eq!(counted("PT6S", "1", 1), (6, false));
         // The exact duration has no 68th.
         assert_eq!(counted("PT134.134S", "1000", 2002), (67, false));
         // More is left than rounding explains: a short last segment that has to be there.
         assert_eq!(counted("PT134.3S", "1000", 2002), (68, false));
-        assert_eq!(counted("PT134.140S", "1000", 2002), (68, true));
+        assert_eq!(counted("PT134.14S", "1000", 2002), (68, true));
+        // Written to the millisecond, rounding doesn't explain 6 or 66 of them.
+        assert_eq!(counted("PT134.140S", "1000", 2002), (68, false));
+        assert_eq!(counted("PT134.200S", "24000", 48048), (68, false));
         assert_eq!(counted("PT134.145S", "1000", 2002), (68, false));
         // Part of a tick is still a segment.
         assert_eq!(counted("PT30.4S", "1", 10), (4, false));
@@ -711,12 +727,18 @@ media=\"$RepresentationID$/s$Number$.m4s\"/>\
 
     #[test]
     fn an_open_timeline_leaves_its_rounded_end_to_the_server() {
-        for (length, optional) in [("PT134.2S", true), ("PT134.3S", false)] {
+        // The last length leaves a part of one tick.
+        for (length, timescale, offset, d, count, optional) in [
+            ("PT134.2S", 1000, 0, 2002, 68, true),
+            ("PT134.2S", 1000, 500_000, 2002, 68, true),
+            ("PT134.3S", 1000, 0, 2002, 68, false),
+            ("PT6.006006S", 90_000, 0, 180_180, 4, true),
+        ] {
             let text = format!(
-                r#"<MPD type="static" mediaPresentationDuration="{length}"><Period><AdaptationSet mimeType="video/mp4"><SegmentTemplate timescale="1000" media="$Time$.m4s"><SegmentTimeline><S t="0" d="2002" r="-1"/></SegmentTimeline></SegmentTemplate><Representation id="v"/></AdaptationSet></Period></MPD>"#
+                r#"<MPD type="static" mediaPresentationDuration="{length}"><Period><AdaptationSet mimeType="video/mp4"><SegmentTemplate timescale="{timescale}" presentationTimeOffset="{offset}" media="$Time$.m4s"><SegmentTimeline><S t="{offset}" d="{d}" r="-1"/></SegmentTimeline></SegmentTemplate><Representation id="v"/></AdaptationSet></Period></MPD>"#
             );
             let plan = parse(&text, BASE).unwrap().video[0].plan().unwrap();
-            assert_eq!((plan.segments.len(), plan.last_optional), (68, optional), "{length}");
+            assert_eq!((plan.segments.len(), plan.last_optional), (count, optional), "{length} {offset}");
         }
     }
 
