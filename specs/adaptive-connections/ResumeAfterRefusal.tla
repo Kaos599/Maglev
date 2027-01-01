@@ -33,7 +33,9 @@ Pause == /\ run \in {"on", "waiting"} /\ run' = "paused" /\ open' = 0
 Waits == /\ time < End
          /\ \/ held = "itself" /\ Design # "forget"
             \/ held = "extra" /\ Design = "whole"
-Slots == IF held # "none" /\ time < End /\ Design # "uncapped" THEN Max(served, 1) ELSE 2
+\* A request refused in the same burst was not served. "burst" counts it as an open connection.
+Noted == IF Design = "burst" THEN served + 1 ELSE served
+Slots == IF held # "none" /\ time < End /\ Design # "uncapped" THEN Max(Noted, 1) ELSE 2
 Carry == IF held = "none" THEN "none" ELSE IF Design = "recount" THEN "itself" ELSE "extra"
 Begin == /\ run' = "on" /\ open' = Min(left, Slots) /\ held' = Carry
          /\ early' = (early \/ (alone /\ time < End /\ left > 0))

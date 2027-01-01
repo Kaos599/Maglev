@@ -104,7 +104,7 @@ another address.
 
 | Action | Driver behavior |
 | --- | --- |
-| Refuse, RefuseRest | `remember_split_delay` notes the range, its deadline, the connections beside it and the primary bytes so far. |
+| Refuse, RefuseRest | `remember_split_delay` notes the range, its deadline, the connections beside it and the primary bytes so far. Requests refused in the same burst are not counted as beside it. |
 | Bytes | `segment_loop` counts primary bytes. A higher count than at the refusal makes it one about an extra connection. |
 | Finish | A range completes and its slot takes queued work, if any. |
 | Pause | `SplitWorkers` publishes `handoff` when the last worker is gone. |
@@ -115,5 +115,6 @@ another address.
 forbids an early request for the refused range, and any early request after the whole
 download was refused. `UnderCap` keeps the count down until the delay is over. The
 controls hold the whole download for any refusal, treat a carried refusal as a fresh one
-at the second pause, forget the wait, forget the refused range or forget the count. The
-model uses one deadline for all refusals and ends at the next request for the refused range.
+at the second pause, forget the wait, forget the refused range, forget the count or count
+a request refused in the same burst as open. The model uses one deadline for all refusals
+and ends at the next request for the refused range.

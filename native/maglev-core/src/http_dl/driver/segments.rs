@@ -644,6 +644,8 @@ pub(super) struct PartsShared {
     validator: String,
     /// Segment tasks that wait before they ask again (a refusal, a broken connection, no network).
     resting: AtomicU32,
+    /// Primary tasks whose request was just refused. Each still exists while it reads the page that came with the answer.
+    turned_away: AtomicU32,
     /// An explicit per-range Retry-After must survive an aggregate stall check.
     retry_until: Mutex<Option<Instant>>,
     /// Uncollected primary refusals also bind a replacement GET, but do not excuse unrelated stalls.
@@ -677,6 +679,7 @@ impl PartsShared {
             piece: None,
             taken: Mutex::new(HashSet::new()),
             resting: AtomicU32::new(0),
+            turned_away: AtomicU32::new(0),
             retry_until: Mutex::new(None),
             refused_until: Mutex::new(None),
             refusals: Mutex::new(Vec::new()),
@@ -2049,8 +2052,10 @@ impl Downloads {
         let delay = parse_retry_after(headers.retry_after.as_deref()).filter(|d| !d.is_zero())?;
         let until = Instant::now() + delay;
         let bytes_before = Some(shared.primary_bytes.load(Ordering::Relaxed));
-        // Without this one, those on mobile data and those that only wait to ask again.
-        let not_open = shared.mobile_active() + shared.resting.load(Ordering::Relaxed) + 1;
+        // Without this one, others the server refused at the same moment, those on mobile data and those that only wait
+        // to ask again. Requests sent in one burst are refused together, and none of them was served.
+        let refused = shared.turned_away.load(Ordering::Relaxed).max(1);
+        let not_open = shared.mobile_active() + shared.resting.load(Ordering::Relaxed) + refused;
         let beside = shared.active().saturating_sub(not_open) as usize;
         #[cfg(test)]
         {
@@ -2453,6 +2458,9 @@ impl Downloads {
             };
             let status = resp.status().as_u16();
             let mut headers = read_headers(resp.headers());
+            // Counted before the refusal is noted, so the last of several refused together sees only those still served.
+            let turned_away = (!mobile && matches!(status, 408 | 429 | 500 | 502 | 503 | 504))
+                .then(|| Resting::new(&shared.turned_away));
             let until = if mobile { None } else { self.remember_split_delay(shared, pos, status, &headers) };
             // A share link's file address that is refused, gone or answers a page has usually run out: every part
             // stops and the share link is read again, instead of leaving the split for good.
@@ -2491,6 +2499,8 @@ impl Downloads {
                 }
                 PartReply::Retry { .. } if mobile => return SegEnd::MobileLost,
                 PartReply::Retry { retry_after } => {
+                    // From here on it counts as resting.
+                    drop(turned_away);
                     if !self.part_retry(shared, &mut attempts, retry_after).await {
                         return SegEnd::Exhausted;
                     }
@@ -6202,6 +6212,33 @@ mod tests {
         assert_eq!(room.now, 2);
         assert!(!room.one_more(2, true, now));
         assert!(room.one_more(2, true, until));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Four requests go out together and the server serves one. Each refused task still reads its answer while the next
+    /// refusal comes in. They were not served, so the next run must not open as many.
+    #[test]
+    fn requests_refused_together_do_not_count_as_served() {
+        let (_rt, dir, d, file) = super::super::tests::gap_download("refused-together");
+        let shared = PartsShared::new(file, plan_split(1000, 4), 1000, ETAG.into(), 0, Arc::default());
+        let busy = Headers { retry_after: Some("600".into()), ..Default::default() };
+        shared.active.store(4, Ordering::Relaxed);
+        let mut reading = Vec::new();
+        for from in [250, 500, 750] {
+            reading.push(Resting::new(&shared.turned_away));
+            assert!(d.remember_split_delay(&shared, from, 429, &busy).is_some());
+        }
+        shared.primary_bytes.fetch_add(1, Ordering::Relaxed);
+        let left = shared.handoff();
+        assert_eq!(left.until, None);
+        assert_eq!(left.refusals.iter().map(|r| r.beside).collect::<Vec<_>>(), vec![3, 2, 1]);
+        let mut room = Room::new(4);
+        for r in &left.refusals {
+            room.carry(r.beside, r.until);
+        }
+        assert_eq!(room.now, 1);
+        drop(reading);
+        assert_eq!(shared.turned_away.load(Ordering::Relaxed), 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 
