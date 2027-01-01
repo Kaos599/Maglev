@@ -142,6 +142,13 @@ object StreamMuxer {
     internal fun timeJumps(maxUs: Long, t: Long): Boolean =
         maxUs != Long.MIN_VALUE && (t < maxUs - MAX_STEP_BACK_US || t > maxUs + MAX_STEP_AHEAD_US)
 
+    /**
+     * True for a piece of sound at [atUs] that overlaps what was written up to the piece at [endUs] (`Long.MIN_VALUE` before the
+     * first): two stretches that run into each other where they were put together. An mp4 can't play two pieces at once, so the
+     * second is left out. More than a second back isn't an overlap.
+     */
+    internal fun playedAlready(endUs: Long, atUs: Long): Boolean = atUs <= endUs && atUs >= endUs - MAX_STEP_BACK_US
+
     /** Whether a track's sound can be copied out into an `.m4a`. */
     fun canExtractAudio(audioMime: String?): Boolean = audioMime?.lowercase() in joinableAudio()
 
@@ -873,6 +880,7 @@ object StreamMuxer {
                     var lastAudioUs = Long.MIN_VALUE
                     var maxVideoUs = Long.MIN_VALUE
                     var maxAudioUs = Long.MIN_VALUE
+                    var soundEndUs = Long.MIN_VALUE
                     while (true) {
                         val source = nextSource(nextTime(vx), audioTime())
                         if (source == Source.NONE) break
@@ -893,7 +901,12 @@ object StreamMuxer {
                         val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                         val t = ex.sampleTime
                         if (rewrap && timeJumps(if (source == Source.VIDEO) maxVideoUs else maxAudioUs, t)) throw MuxException(CANT_JOIN)
-                        muxer.writeSampleData(track, sample, BufferInfo(maxOf(0L, t - base), sample.remaining(), flags))
+                        val at = maxOf(0L, t - base)
+                        if (source == Source.AUDIO && playedAlready(soundEndUs, at)) {
+                            ex.advance()
+                            continue
+                        }
+                        muxer.writeSampleData(track, sample, BufferInfo(at, sample.remaining(), flags))
                         if (source == Source.VIDEO) {
                             videoSamples++
                             lastVideoUs = t
@@ -902,6 +915,7 @@ object StreamMuxer {
                             audioSamples++
                             lastAudioUs = t
                             maxAudioUs = maxOf(maxAudioUs, t)
+                            soundEndUs = at
                         }
                         ex.advance()
                     }
