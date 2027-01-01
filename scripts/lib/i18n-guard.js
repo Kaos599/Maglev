@@ -5,7 +5,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const root = path.join(__dirname, '../..');
 const ts = require('typescript');
-const { androidTokens } = require('./placeholder-signature');
+const { androidTokens, unescapeAndroid } = require('./placeholder-signature');
 
 const BASELINE_FILE = path.join(root, 'scripts/i18n-baseline.json');
 const KT_ROOT = 'modules/maglev-engine/android/src/main/java';
@@ -395,8 +395,7 @@ function scanKt(src, { masked, lits } = ktTokenize(src)) {
 
 // Flags, width and precision (`%1$.1f`, `%1$02d`) only shape the text, so only the argument number and type are compared.
 function fmtArgs(text, key, problems) {
-  const { XML } = require('expo/config-plugins');
-  const tokens = androidTokens(XML.unescapeAndroidString(text));
+  const tokens = androidTokens(unescapeAndroid(text));
   if (!tokens) {
     problems.push(`${key} has an invalid format specifier`);
     return '';

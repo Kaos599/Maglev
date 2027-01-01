@@ -16,4 +16,10 @@ function androidTokens(display) {
   return (display.match(positional) ?? []).sort();
 }
 
-module.exports = { placeholderNames, androidTokens };
+/** Android's escapes decoded. Our own, because the one in expo/config-plugins differs between its patch versions. */
+function unescapeAndroid(text) {
+  return text.replace(/\\(?:u([0-9a-fA-F]{4})|([\s\S]))/g, (_, code, char) =>
+    code ? String.fromCharCode(parseInt(code, 16)) : { n: '\n', t: '\t' }[char] ?? char);
+}
+
+module.exports = { placeholderNames, androidTokens, unescapeAndroid };
