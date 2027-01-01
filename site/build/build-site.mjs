@@ -34,6 +34,7 @@ const RELEASES = `${REPO}/releases/latest`;
 const ALL_RELEASES = `${REPO}/releases`;
 const ISSUES = `${REPO}/issues`;
 const LICENSE_URL = `${REPO}/blob/main/LICENSE`;
+const CLI_INSTALL = 'https://github.com/Kaos599/mgl-engine#install-maglev';
 const OBTAINIUM = 'https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev';
 const OBTAINIUM_REPO = 'https://github.com/ImranR98/Obtainium';
 const MAKER = { name: 'Harsh Dayal', url: 'https://harshdayal.dev', github: 'https://github.com/Kaos599' };
@@ -763,6 +764,16 @@ ${cmp.alternatives.map((x) => `        <a href="${BASE_PATH}/${esc(x.slug)}">Mag
       <noscript><p class="nojs">${esc(s('home.install.otherFiles'))} ${APK_FILES.map((f) => `<a href="${apkUrl(f.kind)}" rel="noopener" title="${esc(s(`home.install.apk.${f.kind}`))}">${f.kind}</a>`).join(', ')}. <a href="${ALL_RELEASES}" rel="noopener">${esc(s('home.install.allReleases'))}</a></p></noscript>
       <a class="btn small" href="${OBTAINIUM}" rel="noopener" aria-label="${esc(s('home.install.obtainiumAria'))}">${icon('retry')}<span>${esc(s('home.install.addObtainium'))}</span></a>
     </div>
+    <a class="cli" href="${CLI_INSTALL}" rel="noopener">
+      <svg class="px shell" viewBox="0 0 24 24" width="32" height="32" aria-hidden="true" focusable="false">
+        <path fill="currentColor" fill-rule="evenodd" d="M1 3h22v18H1zM3 5v14h18V5zM5 7h2v2H5zm2 2h2v2H7zm2 2h2v2H9zm-2 2h2v2H7zm-2 2h2v2H5zm7 0h6v2h-6z"/>
+      </svg>
+      <span>
+        <span class="cli-title">${esc(s('home.cli.title'))} <span lang="en">BETA</span></span>
+        <span class="cli-platforms">${esc(s('home.cli.platforms'))}</span>
+      </span>
+      <span class="cli-action"><span>${esc(s('home.cli.action'))}</span>${icon('external')}</span>
+    </a>
   </div>
 </section>
 

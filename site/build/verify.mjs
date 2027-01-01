@@ -191,6 +191,11 @@ const landingFaqCount = readJson(path.join(HERE, 'content.json')).faq.length + f
 function checkLanding(name, html, locale) {
   const source = readLocale(locale);
   const strings = source.strings || source;
+  const install = html.match(/<section id="install"[^>]*>([\s\S]*?)<\/section>/)?.[1] || '';
+  const cli = install.match(/<a [^>]*href="https:\/\/github\.com\/Kaos599\/mgl-engine#install-maglev"[^>]*>[\s\S]*?<\/a>/)?.[0];
+  if (!cli || cli.includes('data-dl') || !cli.includes('BETA') ||
+      !['title', 'platforms', 'action'].every(key => decode(cli).includes(strings['home.cli.' + key])))
+    fail(name + ': Install needs a localized CLI beta link separate from the Android download');
   const faq = html.match(/<section id="faq"[^>]*>([\s\S]*?)<\/section>/)?.[1] || '';
   const more = decode(faq.match(/<details class="faq-more">\s*<summary><span class="q">([^<]+)<\/span>/)?.[1] || '');
   if (!more || more === strings['home.faq.title'] || more !== strings['home.faq.more'])
@@ -1051,6 +1056,7 @@ async function phoneChecks(outDir) {
       await page.locator('.menu summary').click();
       await page.locator('.menu a[href$="#install"]').click();
       if (!await page.locator('#install .steps').isVisible()) fail(tag + ': hidden install steps');
+      if (!await page.locator('#install a[href$="#install-maglev"]').isVisible()) fail(tag + ': hidden CLI link');
       const sticky = page.locator('.top .dl');
       if (!await sticky.evaluate(a => a.getBoundingClientRect().top >= 0 && a.getBoundingClientRect().bottom <= 76 && a.href.includes('.apk'))) fail(tag + ': Download did not stay in reach');
       const install = page.locator('#install [data-dl]').first();
