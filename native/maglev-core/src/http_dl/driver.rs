@@ -48,7 +48,7 @@ use super::rules::{
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 pub use super::cookies::HostCookie;
 use super::cookies::pick_cookie;
-use super::redirect::{is_https, send_following, CookiePicker};
+use super::redirect::{is_https, send_following, CookiePicker, SendError};
 use super::sign_in::SignIn;
 use super::share_link::{self, Resolved, ShareProblem};
 use super::stream::fetch::host_lower;
@@ -2359,6 +2359,46 @@ async fn probe_request(
     probe_with_body(client, url, auth, hdrs, false).await.map(|(reply, _)| reply)
 }
 
+/// How long the first question about a link may go without an answer before it is asked again beside it.
+const PROBE_QUIET: Duration = Duration::from_secs(10);
+
+/// Sends the first question about a link. A server that took it and says nothing often answers the next one at once, so after
+/// `PROBE_QUIET` it is asked once more over a connection of its own. The first request stays open, because a slow server may
+/// still be making the file, and whatever it answers counts. The second one counts when it brings the file, or when the first
+/// breaks off: a refusal or a page can be about the second request only.
+async fn first_answer(client: &Client, question: reqwest::RequestBuilder, picker: &CookiePicker) -> Result<reqwest::Response, SendError> {
+    let again = question.try_clone();
+    let first = send_following(client, question, picker);
+    tokio::pin!(first);
+    if let Ok(answer) = tokio::time::timeout(PROBE_QUIET, &mut first).await {
+        return answer;
+    }
+    let (Some(again), Ok(other)) = (again, client.fresh()) else {
+        return first.await;
+    };
+    let second = send_following(&other, again, picker);
+    tokio::pin!(second);
+    tokio::select! {
+        biased;
+        answer = &mut first => match answer {
+            Ok(resp) => Ok(resp),
+            Err(_) => second.await,
+        },
+        answer = &mut second => {
+            let brings_file = answer.as_ref().is_ok_and(|r| {
+                r.status().is_success() && !super::rules::is_page(read_headers(r.headers()).content_type.as_deref())
+            });
+            if brings_file {
+                return answer;
+            }
+            match first.await {
+                Ok(resp) => Ok(resp),
+                Err(_) => answer,
+            }
+        }
+    }
+}
+
 /// Only a full 200 can replace a fresh single-stream GET. Keep its original
 /// length because reading a manifest prefix changes the remaining size hint.
 /// Keep this local to the probe task until admission has been decided.
@@ -2380,7 +2420,7 @@ async fn probe_with_body(
     if let Some((u, p)) = auth {
         b = b.basic_auth(u, Some(p));
     }
-    let mut resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|e| match refusal(&e, &host_of(url)) {
+    let mut resp = first_answer(client, b, &hdrs.picker(url)).await.map_err(|e| match refusal(&e, &host_of(url)) {
         Some(Refusal::LanAddress) => ProbeFail::LanAddress,
         Some(Refusal::Redirect) => ProbeFail::LocalRedirect,
         None => ProbeFail::Net,

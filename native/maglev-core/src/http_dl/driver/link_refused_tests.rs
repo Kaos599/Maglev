@@ -166,6 +166,65 @@ async fn serve_origin(needs_origin: bool) -> u16 {
     port
 }
 
+/// The first request is taken and gets its answer only after `first`, the second one gets a 403 with `refuse_second`. Gives
+/// the port and the number of requests so far.
+async fn serve_slow_first(first: Duration, refuse_second: bool) -> (u16, Arc<AtomicU32>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = Arc::new(AtomicU32::new(0));
+    let count = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let n = count.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                if n == 0 {
+                    tokio::time::sleep(first).await;
+                }
+                if n == 1 && refuse_second {
+                    let mut head = [0u8; 2048];
+                    let _ = sock.read(&mut head).await;
+                    let _ = sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                    let _ = sock.shutdown().await;
+                } else {
+                    let _ = answer(sock, false).await;
+                }
+            });
+        }
+    });
+    (port, asked)
+}
+
+const ORIGIN_FREE: &str = r#"{"segments":1,"headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+
+/// The server takes the first request and never answers it. The download asks once more and finishes, long before the silence
+/// would end it in an error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_that_never_answers_the_first_request_is_asked_again() {
+    let dir = tmpdir("silent");
+    let (port, asked) = serve_slow_first(Duration::from_secs(300), false).await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    let t0 = Instant::now();
+    d.add(&format!("http://127.0.0.1:{port}/a.bin"), ORIGIN_FREE).unwrap();
+    wait_state(&d, "finished").await;
+    assert!(t0.elapsed() < PROBE_QUIET + Duration::from_secs(10), "took {:?}", t0.elapsed());
+    assert!(asked.load(Ordering::SeqCst) <= 3, "{asked:?} requests");
+    assert_eq!(std::fs::metadata(dir.join("a.bin")).unwrap().len(), FILE_LEN as u64);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A server that is only slow and refuses a second request beside the first: its late answer still counts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_first_answer_wins_over_a_refused_second_request() {
+    let dir = tmpdir("slow-first");
+    let (port, asked) = serve_slow_first(PROBE_QUIET + Duration::from_secs(3), true).await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    d.add(&format!("http://127.0.0.1:{port}/a.bin"), ORIGIN_FREE).unwrap();
+    wait_state(&d, "finished").await;
+    assert!(asked.load(Ordering::SeqCst) >= 2, "no second request was sent");
+    assert_eq!(std::fs::metadata(dir.join("a.bin")).unwrap().len(), FILE_LEN as u64);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn tmpdir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("maglev-dl-refused-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
