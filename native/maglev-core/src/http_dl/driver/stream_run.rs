@@ -2219,6 +2219,8 @@ impl Downloads {
                     let (file, len) = (&runs[ti].file, runs[ti].bytes);
                     let sent = numbers[ti].get_or_insert_with(|| tokio::task::block_in_place(|| stream::ts::Numbers::of(file, len)));
                     sent.go_on(media);
+                } else {
+                    numbers[ti] = None;
                 }
                 &data[from..]
             };
