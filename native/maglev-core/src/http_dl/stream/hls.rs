@@ -365,7 +365,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
         None => None,
     };
     let fmp4 = init.is_some() || segments.first().map(|s| is_fmp4_name(&s.url)).unwrap_or(false);
-    Ok(MediaPlan { init, later_maps, segments, duration_sec: duration, fmp4 })
+    Ok(MediaPlan { init, later_maps, segments, duration_sec: duration, fmp4, last_optional: false })
 }
 
 #[cfg(test)]

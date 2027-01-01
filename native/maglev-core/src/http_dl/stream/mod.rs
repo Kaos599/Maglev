@@ -463,6 +463,8 @@ pub struct MediaPlan {
     pub duration_sec: f64,
     /// fMP4 / CMAF (has an init segment or `.m4s`-like names). Otherwise MPEG-TS.
     pub fmp4: bool,
+    /// The last segment may be there only because the stated duration was rounded up (see `TrackPlan`).
+    pub last_optional: bool,
 }
 
 impl MediaPlan {
@@ -495,6 +497,9 @@ pub struct TrackPlan {
     /// The init segment (when there is one) first.
     pub items: Vec<Segment>,
     pub fmp4: bool,
+    /// The last item may not exist. It is asked for like any other, and only a server that keeps saying it isn't there
+    /// ends the track before it.
+    pub last_optional: bool,
 }
 
 /// A stream ready to download: what to fetch, in which files.
@@ -602,8 +607,8 @@ pub fn parts_resolved(video_url: &str, parts: &PartsSpec) -> Resolved {
         tagged_aac_audio_only: false,
         audio_language: None,
         tracks: vec![
-            TrackPlan { role: TrackRole::Video, items: part_items(video_url, parts.video.size), fmp4: true },
-            TrackPlan { role: TrackRole::Audio, items: part_items(&parts.audio.url, parts.audio.size), fmp4: true },
+            TrackPlan { role: TrackRole::Video, items: part_items(video_url, parts.video.size), fmp4: true, last_optional: false },
+            TrackPlan { role: TrackRole::Audio, items: part_items(&parts.audio.url, parts.audio.size), fmp4: true, last_optional: false },
         ],
         duration_sec: 0.0,
         est_bytes,
@@ -691,7 +696,7 @@ async fn fetch_media(ctx: &fetch::ReqCtx, url: &str) -> Result<MediaPlan, Resolv
 }
 
 fn track_of(role: TrackRole, plan: &MediaPlan) -> TrackPlan {
-    TrackPlan { role, items: plan.items(), fmp4: plan.fmp4 }
+    TrackPlan { role, items: plan.items(), fmp4: plan.fmp4, last_optional: plan.last_optional }
 }
 
 /// A master may still advertise an unavailable quality. Only try other advertised
@@ -1402,7 +1407,7 @@ mod tests {
     #[test]
     fn extension_follows_the_tracks() {
         let seg = Segment::plain("https://a.test/a".into());
-        let t = |role, fmp4| TrackPlan { role, items: vec![seg.clone()], fmp4 };
+        let t = |role, fmp4| TrackPlan { role, items: vec![seg.clone()], fmp4, last_optional: false };
         let one_ts = Resolved { tagged_aac_audio_only: false, audio_language: None, tracks: vec![t(TrackRole::Main, false)], duration_sec: 1.0, est_bytes: None, height: None };
         assert_eq!(one_ts.extension(), "ts");
         assert!(!one_ts.mux_needed());
@@ -1436,7 +1441,7 @@ mod tests {
         let main = Resolved {
             tagged_aac_audio_only: false,
             audio_language: None,
-            tracks: vec![TrackPlan { role: TrackRole::Main, items: vec![Segment::plain("https://a.test/a.ts".into())], fmp4: false }],
+            tracks: vec![TrackPlan { role: TrackRole::Main, items: vec![Segment::plain("https://a.test/a.ts".into())], fmp4: false, last_optional: false }],
             duration_sec: 1.0,
             est_bytes: None,
             height: None,
@@ -1452,14 +1457,14 @@ mod tests {
         assert!(!fmp4.remuxable_ts(StreamKind::Hls));
         let mut separate = main;
         separate.tracks[0].role = TrackRole::Video;
-        separate.tracks.push(TrackPlan { role: TrackRole::Audio, items: vec![], fmp4: false });
+        separate.tracks.push(TrackPlan { role: TrackRole::Audio, items: vec![], fmp4: false, last_optional: false });
         assert!(!separate.remuxable_ts(StreamKind::Hls));
     }
 
     #[test]
     fn an_audio_save_keeps_only_the_sound_as_the_one_part_file() {
         let seg = Segment::plain("https://a.test/a".into());
-        let t = |role, fmp4| TrackPlan { role, items: vec![seg.clone(), seg.clone()], fmp4 };
+        let t = |role, fmp4| TrackPlan { role, items: vec![seg.clone(), seg.clone()], fmp4, last_optional: false };
         let split = Resolved {
             tagged_aac_audio_only: false,
             audio_language: Some("fr".into()),
