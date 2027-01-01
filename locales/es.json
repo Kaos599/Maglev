@@ -469,7 +469,8 @@
         "label": "Idioma del teléfono"
       }
     },
-    "reloadNote": "Las pantallas se recargan en el nuevo idioma. Las descargas siguen. En la navegación privada, el cambio se aplica la próxima vez que se abre Maglev."
+    "reloadNote": "Las pantallas se recargan en el nuevo idioma. Las descargas siguen. En la navegación privada, el cambio se aplica la próxima vez que se abre Maglev.",
+    "experimentalNote": "Los idiomas experimentales son traducciones hechas con IA que hablantes nativos todavía están revisando. Puede que algunas palabras estén mal."
   },
   "audio": {
     "qualityLabel": "Calidad de audio",
@@ -6656,7 +6657,7 @@
       "subtitle-sources-list": "subtítulos | fuentes | proveedores | opensubtitles | huella digital | imdb | desactivado por Maglev | lista actualizada | activado | desactivado | subtítulos",
       "appearance-mode": "oscuro | claro | oled | tenue | noche | tema | negro | sistema | color | tono | día",
       "appearance-accent": "color | tono | tema | lima | cian | rosa | naranja | resaltado | violeta | azul | ámbar | menta | morado | magenta | amarillo | verde",
-      "appearance-language": "idioma | idioma de la app | idioma del teléfono | idioma del sistema | inglés | configuración regional | traducción | cambiar idioma | general",
+      "appearance-language": "idioma | idioma de la app | idioma del teléfono | idioma del sistema | inglés | configuración regional | traducción | cambiar idioma | general | experimental",
       "appearance-font": "estilo de fuente | tipografía | texto | limpio | retro | monoespaciado | inter | píxel | cambiar fuente | tamaño de fuente",
       "appearance-transfer-details": "compacto | detallado | página de descarga | aspecto de la página de descarga | página de transferencia | detalles | estadísticas | pares | proporción | densidad",
       "appearance-transfer-name-lines": "líneas del nombre | nombres largos | nombre largo | nombre completo | título | ajustar | líneas | recortado | truncado | nombre de archivo | transferencias | tarjetas",

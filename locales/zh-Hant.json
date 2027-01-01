@@ -457,7 +457,8 @@
         "label": "手機語言"
       }
     },
-    "reloadNote": "畫面會以新語言重新載入。下載會繼續進行。無痕瀏覽期間，要到下次啟動 Maglev 時才會變更。"
+    "reloadNote": "畫面會以新語言重新載入。下載會繼續進行。無痕瀏覽期間，要到下次啟動 Maglev 時才會變更。",
+    "experimentalNote": "實驗性功能語言是 AI 翻譯，母語人士仍在檢查。部分用詞可能有誤。"
   },
   "audio": {
     "qualityLabel": "音訊品質",
@@ -6302,7 +6303,7 @@
       "subtitle-sources-list": "字幕 | 來源 | 提供者 | OpenSubtitles | 指紋 | IMDb | 已由 Maglev 關閉 | 清單已更新 | 開啟 | 關閉 | 字幕",
       "appearance-mode": "深色 | 淺色 | OLED | 暗色 | 夜間 | 主題 | 黑色 | 系統 | 顏色 | 色彩 | 日間",
       "appearance-accent": "顏色 | 色彩 | 主題 | 萊姆綠 | 青色 | 粉紅色 | 橘色 | 重點色 | 紫色 | 藍色 | 琥珀色 | 薄荷綠 | 紫色 | 洋紅色 | 黃色 | 綠色",
-      "appearance-language": "語言 | 應用程式語言 | 手機語言 | 系統語言 | 英文 | 地區設定 | 翻譯 | 變更語言 | 一般",
+      "appearance-language": "語言 | 應用程式語言 | 手機語言 | 系統語言 | 英文 | 地區設定 | 翻譯 | 變更語言 | 一般 | 實驗性功能",
       "appearance-font": "字型樣式 | 字體 | 文字 | 簡潔 | 復古 | 等寬 | inter | 像素 | 變更字型 | 字體大小",
       "appearance-transfer-details": "精簡 | 詳細 | 下載頁面 | 下載頁面外觀 | 傳輸頁面 | 詳細資料 | 統計資料 | 節點 | 分享率 | 資訊密度",
       "appearance-transfer-name-lines": "名稱行數 | 長名稱 | 長名稱 | 完整名稱 | 標題 | 換行 | 行數 | 截斷 | 省略 | 檔名 | 傳輸 | 卡片",

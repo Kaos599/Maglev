@@ -1042,7 +1042,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "language",
     "Language",
     ["language", "app language", "phone language", "system language", "english", "locale", "translation", "change language",
-      "general", settingsBCopy.settings.sections.general,
+      "general", "experimental", settingsBCopy.settings.sections.general,
       ...languageCopy.options.map((option) => option.label)],
     undefined,
     { lead: [

@@ -4,7 +4,8 @@ import { Stack } from 'expo-router';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { ListRow } from '../../components/ui';
-import { languageCopy } from '../../constants/languageCopy';
+import { commonCopy } from '../../constants/commonCopy';
+import { experimentalLanguages, languageCopy } from '../../constants/languageCopy';
 import { useSettings } from '../../context/SettingsContext';
 import { chooseLanguage } from '../../utils/i18n/switchLanguage';
 
@@ -22,6 +23,7 @@ export default function LanguageSettings() {
                 key={value}
                 title={label}
                 titleNumberOfLines={0}
+                subtitle={experimentalLanguages[value] ? commonCopy.experimental : undefined}
                 selected={current === value}
                 onPress={() => chooseLanguage(value, (appLanguage) => updateSettings((prev) => ({ appearance: { ...prev.appearance, appLanguage } })))}
               />
@@ -29,6 +31,7 @@ export default function LanguageSettings() {
           </View>
         </Card>
       </FocusAnchor>
+      {Object.values(experimentalLanguages).some(Boolean) ? <Caption>{languageCopy.experimentalNote}</Caption> : null}
       <Caption>{languageCopy.reloadNote}</Caption>
     </SettingsPage>
   );

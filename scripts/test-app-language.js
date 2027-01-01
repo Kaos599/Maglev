@@ -65,6 +65,8 @@ async function main() {
     assert.deepEqual(choices(app).map((p) => p.title), [phone, 'English', 'Español', '한국어', '简体中文', '繁體中文', '日本語']);
     assert.equal(choice(app, phone).selected, true);
     assert.equal(choice(app, 'English').selected, false);
+    assert.deepEqual(choices(app).map((p) => p.subtitle),
+      [undefined, undefined, 'Experimental', 'Experimental', 'Experimental', 'Experimental', 'Experimental']);
     assert.match(app.text, /Screens reload in the new language\. Downloads keep going\./);
     await app.run(() => {
       choice(app, 'English').onPress();
@@ -195,7 +197,9 @@ async function main() {
   try {
     const radios = () => accessible.all('Pressable').filter((row) => row.accessibilityRole === 'radio');
     const selected = () => radios().filter((row) => row.accessibilityState.checked).map((row) => row.accessibilityLabel);
-    assert.deepEqual(radios().map((row) => row.accessibilityLabel), [phone, 'English', 'Español', '한국어', '简体中文', '繁體中文', '日本語']);
+    assert.deepEqual(radios().map((row) => row.accessibilityLabel), [phone, 'English',
+      ...['Español', '한국어', '简体中文', '繁體中文', '日本語'].map((name) => name + ', Experimental')]);
+    assert.match(accessible.text, /Experimental languages are AI translations that native speakers are still checking\./);
     assert.deepEqual(selected(), [phone]);
     await accessible.run(() => radios()[1].onPress());
     assert.deepEqual(selected(), ['English']);
