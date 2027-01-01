@@ -159,9 +159,10 @@ export default function UpdatesSettings() {
     : listPrefs.appliedSerial > 0 && sourcesStamp
       ? listsCopy.sources.updated(relativeTime(sourcesStamp))
       : listsCopy.sources.builtIn;
-  // A bare "Updated" result under a line that already starts with "Updated 3 h ago" says the same thing twice.
-  const lines = (...parts: (string | null)[]) =>
-    parts.filter((part, i) => part && !(i > 0 && part === listsCopy.values.updated && parts[0]?.startsWith(listsCopy.values.updated))).join('\n');
+  const sourcesLineIsUpdated = !listPrefs.lastSourcesOkAt && listPrefs.appliedSerial > 0 && !!sourcesStamp;
+  // A bare "Updated" result under a line that already says "Updated 3 h ago" says the same thing twice.
+  const lines = (line: string | null, result: string | null, lineIsUpdated: boolean) =>
+    [line, lineIsUpdated && result === listsCopy.values.updated ? null : result].filter(Boolean).join('\n');
 
   const checking = update.kind === 'checking' || managedCheck.status === 'checking';
 
@@ -322,7 +323,7 @@ export default function UpdatesSettings() {
         />
         <ListRow
           title={listsCopy.adList.title}
-          subtitle={lines(adLine, adResult(lists.ad))}
+          subtitle={lines(adLine, adResult(lists.ad), adLine !== null)}
           accessory={
             <View style={s.checkNow}>
               <Button
@@ -339,7 +340,7 @@ export default function UpdatesSettings() {
         />
         <ListRow
           title={listsCopy.sources.title}
-          subtitle={lines(sourcesLine, sourcesResult(lists.sources))}
+          subtitle={lines(sourcesLine, sourcesResult(lists.sources), sourcesLineIsUpdated)}
           accessory={
             <View style={s.checkNow}>
               <Button
