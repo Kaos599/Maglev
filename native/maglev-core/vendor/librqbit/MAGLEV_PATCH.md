@@ -684,9 +684,10 @@ Model: `specs/torrent-pieces/`.
 39. `src/session.rs` `PeerRxTorrentInfo`: trackers get `left` = 16 KiB while a magnet's size is unknown, and the whole size
     while the files are checked. Upstream sent 0, or close to it, which says "seeder".
     Test: `peer_diag::tests::wire::a_magnet_does_not_tell_the_tracker_it_is_a_seeder`.
-40. `src/peer_connection.rs` `PEER_IDLE_LIMIT`, `maglev_owed_for`; `src/read_buf.rs` `read_message_or_wait`: the 10 s read
+40. `src/peer_connection.rs` `PEER_IDLE_LIMIT`, `maglev_may_stay_silent`; `src/read_buf.rs` `read_message_or_wait`: the 10 s read
     timeout now ends a peer that owes us a block or stopped inside a message. One that owes nothing may be silent for
     150 s: keep-alives come about every two minutes, so every seed that kept us choked used to be dropped after 10 s.
+    With every peer slot taken the 10 s hold for all, as upstream: silent peers must not keep out the ones waiting for a slot.
     Test: `peer_diag::tests::wire::a_silent_peer_that_owes_nothing_is_kept`.
 41. `src/storage/filesystem/unsynced.rs` (new), `src/storage/mod.rs` (`unsynced_files`, `note_unsynced`),
     `src/storage/filesystem/{fs,opened_file}.rs`, `src/bitv.rs`, `src/torrent_state/initializing.rs` (`sync_checked_files`):

@@ -1464,11 +1464,14 @@ impl PeerConnectionHandler for &'_ PeerHandler {
         }
     }
 
-    fn maglev_owed_for(&self) -> Option<Duration> {
+    fn maglev_may_stay_silent(&self, answer_within: Duration) -> bool {
+        // With every peer slot taken, a peer that only keeps us choked would keep out one that may send. The extra peers
+        // over mobile data have slots of their own, and their own rule (`maglev_watch_mobile_peer`).
+        let has_room = self.maglev_mobile || self.state.peer_semaphore.available_permits() > 0;
         self.state
             .peers
-            .with_live(self.addr, |live| live.owed_for())
-            .flatten()
+            .with_live(self.addr, |live| peer::may_stay_silent(live.owed_for(), answer_within, has_room))
+            .unwrap_or(false)
     }
 
     fn on_handshake(&self, handshake: Handshake, ckind: ConnectionKind) -> anyhow::Result<()> {
@@ -2140,12 +2143,11 @@ impl PeerHandler {
             .with_live_mut(self.addr, "i_am_choked", |live| {
                 live.forget_inflight_requests();
                 let mut g = self.state.lock_write("i_am_choked");
-                let released = match g.get_pieces_mut() {
+                match g.get_pieces_mut() {
                     Ok(pieces) => pieces.release_pieces_owned_by(self.addr),
                     // Paused: the pieces are back in the queue already.
                     Err(_) => 0,
-                };
-                released
+                }
             })
             .unwrap_or(0);
         self.notify_request_slots_changed();

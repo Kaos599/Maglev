@@ -44,10 +44,10 @@ pub trait PeerConnectionHandler {
     fn maglev_upload_allowed(&self) -> bool {
         true
     }
-    /// MAGLEV PATCH (hunk 40): how long this peer has owed us an answer to a request, None when it owes us nothing.
-    /// The default, always overdue, keeps the short read timeout for every silence (the metadata reader wants that).
-    fn maglev_owed_for(&self) -> Option<Duration> {
-        Some(Duration::MAX)
+    /// MAGLEV PATCH (hunk 40): whether a peer that said nothing for the read timeout, `answer_within`, may stay.
+    /// The default keeps the short read timeout for every silence (the metadata reader wants that).
+    fn maglev_may_stay_silent(&self, _answer_within: Duration) -> bool {
+        false
     }
     fn should_send_bitfield(&self) -> bool;
     fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize>;
@@ -591,8 +591,7 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 // MAGLEV PATCH (hunk 40): `rwtimeout` is for a peer that owes us a block or stopped inside a message.
                 let message = read_buf
                     .read_message_or_wait(&mut read, rwtimeout, |waited| {
-                        waited < PEER_IDLE_LIMIT
-                            && self.handler.maglev_owed_for().is_none_or(|owed| owed < rwtimeout)
+                        waited < PEER_IDLE_LIMIT && self.handler.maglev_may_stay_silent(rwtimeout)
                     })
                     .await?;
                 trace!("received: {:?}", &message);

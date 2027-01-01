@@ -395,3 +395,28 @@ pub(crate) enum RemoveInflightRequestResult {
     LateCanceled,
     Unexpected,
 }
+
+/// MAGLEV PATCH (hunk 40): whether a peer that said nothing for `answer_within` may stay connected. One that owes us a
+/// block gets that long to answer. One that owes us nothing is only waiting to unchoke us, and may stay while there is room
+/// for other peers as well.
+pub(crate) fn may_stay_silent(owed_for: Option<Duration>, answer_within: Duration, has_room: bool) -> bool {
+    match owed_for {
+        Some(owed) => owed < answer_within,
+        None => has_room,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_silent_peer_stays_while_it_owes_nothing_and_keeps_nobody_out() {
+        let limit = Duration::from_secs(10);
+        assert!(may_stay_silent(None, limit, true));
+        assert!(!may_stay_silent(None, limit, false));
+        // Just asked: it gets its time, also with every slot taken.
+        assert!(may_stay_silent(Some(Duration::from_secs(1)), limit, false));
+        assert!(!may_stay_silent(Some(limit), limit, true));
+    }
+}
