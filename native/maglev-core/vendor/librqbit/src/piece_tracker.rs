@@ -340,7 +340,15 @@ impl PieceTracker {
         file_infos: &FileInfos,
         new_only_files: &HashSet<usize>,
     ) -> anyhow::Result<crate::chunk_tracker::HaveNeededSelected> {
-        self.chunks.update_only_files(file_infos, new_only_files)
+        let hns = self.chunks.update_only_files(file_infos, new_only_files)?;
+        // MAGLEV PATCH (hunk 37): a file turned off and on again queues its pieces, also one whose hash is being checked. A
+        // peer that took it now could write into a piece that is about to count as had. A failed check queues it again.
+        for (piece, info) in &self.inflight {
+            if info.checking {
+                self.chunks.reserve_needed_piece(*piece);
+            }
+        }
+        Ok(hns)
     }
 
     /// Update per-file have bytes when a piece completes. Returns remaining bytes for the file.
@@ -805,6 +813,21 @@ mod tests {
         (0..4).for_each(|n| write_chunk(&mut tracker, n));
         tracker.begin_check(piece);
         assert!(!tracker.maglev_is_shared(piece));
+    }
+
+    #[test]
+    fn a_file_turned_on_again_does_not_hand_out_a_piece_being_checked() {
+        let (mut tracker, files) = four_chunk_tracker();
+        let piece = reserved(acquire(&mut tracker, &files, 1, None));
+        (0..4).for_each(|n| write_chunk(&mut tracker, n));
+        tracker.begin_check(piece);
+        tracker.update_only_files(&files, &HashSet::new()).unwrap();
+        tracker.update_only_files(&files, &HashSet::from([0])).unwrap();
+        assert!(matches!(acquire(&mut tracker, &files, 2, None), AcquireResult::NoneAvailable));
+        // A failed check still gives it back.
+        tracker.take_inflight(piece);
+        tracker.mark_piece_hash_failed(piece);
+        assert_eq!(reserved(acquire(&mut tracker, &files, 2, None)), piece);
     }
 
     #[test]
