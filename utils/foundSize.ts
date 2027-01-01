@@ -4,8 +4,10 @@
  * probeStream gives an estimate. Anything unknown stays null and the UI shows an em dash.
  */
 import type { StreamVariant } from '../modules/maglev-engine/src/MaglevEngine.types';
+import { pickStreamVariant } from '../components/browser/streamChoice.ts';
 import { guardedFetch } from './guardedFetch.ts';
 import { hostOf, isOwnNetworkHost } from './ownNetwork.ts';
+import { getBrowserPrefs, type StreamQuality } from './prefs/browser.ts';
 
 // Not the plain `fetch`: Android adds the normal session's cookies to that by itself, also for a file of a private tab, and
 // it follows a redirect with a Cookie header set by hand. This one sends only the headers given, and drops the login
@@ -144,14 +146,15 @@ export async function fetchContentLength(
   return (await fetchFileInfo(url, headers, fetchImpl, timeoutMs)).size;
 }
 
-/** The biggest quality's estimated size and height from a stream probe, or null when the manifest has no estimate. */
-export function streamEstimate(variants: readonly Pick<StreamVariant, 'estBytes' | 'height'>[]): { bytes: number; height: number | null } | null {
-  let best: { bytes: number; height: number | null } | null = null;
-  for (const v of variants) {
-    if (v.estBytes == null || !(v.estBytes > 0)) continue;
-    if (!best || v.estBytes > best.bytes) best = { bytes: v.estBytes, height: v.height ?? null };
-  }
-  return best;
+/**
+ * The estimated size and height of the quality the stream sheet preselects, so the row promises what a tap then offers.
+ * With "Ask for quality" the sheet preselects none, and the biggest estimate stands for the stream. Null when the
+ * manifest has no estimate for it: another quality's size would be wrong.
+ */
+export function streamEstimate(variants: readonly StreamVariant[], quality: StreamQuality = getBrowserPrefs().streamQuality): { bytes: number; height: number | null } | null {
+  const biggest = () => variants.reduce<StreamVariant | null>((a, b) => ((b.estBytes ?? 0) > (a?.estBytes ?? 0) ? b : a), null);
+  const shown = quality === 'ask' ? biggest() : pickStreamVariant(variants, quality);
+  return shown?.estBytes != null && shown.estBytes > 0 ? { bytes: shown.estBytes, height: shown.height ?? null } : null;
 }
 
 export interface SizeProber {
@@ -163,6 +166,8 @@ export interface SizeProber {
   run<T>(key: string, task: () => Promise<T>, wanted?: () => boolean): Promise<T>;
   /** Forgets the answers that found no size, so they are asked again. */
   forgetUnknown(): void;
+  /** Forgets the answers whose key `match`es, so they are asked again. */
+  forget(match: (key: string) => boolean): void;
   /** Forgets every address and answer. */
   clear(): void;
   /** The cached answer, or undefined when `run` has not finished for this key. */
@@ -231,6 +236,10 @@ export function createSizeProber({ concurrency = PROBE_CONCURRENCY, timeoutMs = 
         const v = value as { size?: number | null; page?: boolean } | null;
         if (!v || (v.size == null && !v.page)) cache.delete(key);
       }
+      changed();
+    },
+    forget(match) {
+      for (const key of [...cache.keys()]) if (match(key)) cache.delete(key);
       changed();
     },
     clear() {

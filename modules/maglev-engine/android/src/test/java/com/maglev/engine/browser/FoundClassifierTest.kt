@@ -1326,4 +1326,124 @@ class FoundClassifierTest {
         assertEquals("<media address>", FoundClassifier.forLog("https://user:secret@s-94.test/private-token/master.txt?token=secret#a"))
         assertEquals("", FoundClassifier.forLog(null))
     }
+
+    private fun asked(url: String, n: Long) =
+        FoundClassifier.item(url, FoundClassifier.classifyNetwork(url)!!, "network", "https://page.test/", "Old title", asked = n)!!
+
+    @Test fun onePlainFileAskedForInPartsIsOneRow() {
+        val tracker = FoundTracker()
+        for (n in 0..12) tracker.add(asked("https://cdn.test/f/clip.mp4?sig=1&bytestart=${n * 1000}&byteend=${n * 1000 + 999}", n.toLong()))
+        assertEquals(listOf("https://cdn.test/f/clip.mp4?sig=1"), tracker.drain().map { it.url })
+        val list = "https://cdn.test/f/list.m3u8?sig=1&bytestart=0&byteend=9"
+        assertEquals("a playlist can be chosen by these fields", list, asked(list, 1).url)
+    }
+
+    @Test fun threeNumberedPiecesWithNoPlaylistAreNoVideos() {
+        for (name in listOf("seg-%d.ts", "frag_%d.mp4")) {
+            val tracker = FoundTracker()
+            for (n in 1..2) tracker.add(asked("https://cdn.test/h/" + name.format(n), n.toLong()))
+            assertEquals(2, tracker.drain().size)
+            for (n in 3..40) tracker.add(asked("https://cdn.test/h/" + name.format(n), n.toLong()))
+            assertTrue(tracker.drain().isEmpty())
+            assertEquals("the first two go again", 2, tracker.drainRemoved().size)
+        }
+        val episodes = FoundTracker()
+        for (n in 1..5) episodes.add(asked("https://cdn.test/show/episode-$n.mp4", n.toLong()))
+        assertEquals(5, episodes.drain().size)
+    }
+
+    @Test fun onlyWhatPlaysCrossesAnAddressChange() {
+        val tracker = FoundTracker()
+        val main = "https://cdn.test/a/master.m3u8"
+        val quality = "https://cdn.test/a/hi.m3u8"
+        val other = "https://cdn.test/b/master.m3u8"
+        for ((n, url) in listOf(main, quality, other).withIndex()) tracker.add(asked(url, n + 1L))
+        tracker.names(main, listOf(quality))
+        tracker.drain()
+        val playing = setOf(FoundClassifier.idOf(quality))
+        val stayed = tracker.carry(playing, "https://page.test/next")
+        assertEquals(setOf(FoundClassifier.idOf(main), FoundClassifier.idOf(quality)), stayed)
+        val rows = tracker.drain()
+        assertEquals(listOf(main, quality), rows.map { it.url })
+        assertTrue(rows.all { it.pageUrl == "https://page.test/next" && it.pageTitle == "Old title" && it.referer == "https://page.test/" })
+        assertEquals("its qualities go with the main playlist", stayed, tracker.drop(setOf(FoundClassifier.idOf(main))))
+        assertEquals(stayed, tracker.drainRemoved().toSet())
+        assertTrue(tracker.carry(playing, "https://page.test/third").isEmpty())
+    }
+
+    @Test fun aRowThePageNamesDoesNotMakeRoom() {
+        val tracker = FoundTracker()
+        val url = "https://cdn.test/a/master.m3u8"
+        tracker.add(asked(url, 1).copy(source = "page"))
+        assertTrue(tracker.drop(setOf(FoundClassifier.idOf(url))).isEmpty())
+        assertEquals(1, tracker.size())
+    }
+
+    @Test fun lessCommonPlaylistTypesCount() {
+        for (type in listOf("application/mpegurl", "application/octet-stream-m3u8", "audio/vnd.apple.mpegurl; charset=utf-8"))
+            assertEquals("hls", FoundClassifier.classifyByMime("https://cdn.test/pl/abc", type)?.stream)
+    }
+
+    @Test fun aFileOfKnownSizeOrOfThePageIsNeverAPiece() {
+        fun whole(n: Int, size: Long?) = FoundClassifier.item(
+            "https://cdn.test/v/seg-$n", FoundClassifier.classifyWhole("https://cdn.test/v/seg-$n", "video/mp4")!!,
+            "network", "https://page.test/", "", size = size, asked = n.toLong(),
+        )!!
+        val known = FoundTracker()
+        for (n in 1..3) known.add(whole(n, 900_000L))
+        assertEquals(3, known.drain().size)
+        val guessed = FoundTracker()
+        for (n in 1..3) guessed.add(whole(n, null))
+        assertTrue(guessed.drain().isEmpty())
+        val linked = FoundTracker()
+        for (n in 1..3) linked.add(asked("https://cdn.test/v/part/seg-$n.mp4", n.toLong()))
+        for (n in 1..3) linked.add(asked("https://cdn.test/v/part/seg-$n.mp4", n.toLong()).copy(source = "page", asked = null))
+        assertEquals(3, linked.drain().size)
+        for (name in listOf("ep-%d.mp4", "track %d.mp3", "IMG_%d.mov")) {
+            val album = FoundTracker()
+            for (n in 1..40) album.add(asked("https://cdn.test/a/" + name.format(n), n.toLong()))
+            assertEquals(name, 40, album.drain().size)
+        }
+    }
+
+    @Test fun aWholeFileWithNoSizeSaysWhetherItsBytesDescribeAllOfIt() {
+        fun parsed(more: String) = StreamSniff.parse("""{"t":"f","n":"A","u":"https://cdn.test/v/1","m":"video/mp4","z":0$more}""", "A")!!
+        assertTrue(parsed(""","c":1""").complete)
+        assertFalse(parsed("").complete)
+        assertEquals(0L, parsed("").whole)
+        val player = StreamSniff.parse("""{"t":"b","n":"A","p":1}""", "A")!!
+        assertTrue(player.blob && player.pieces)
+        assertFalse(StreamSniff.parse("""{"t":"b","n":"A"}""", "A")!!.pieces)
+    }
+
+    @Test fun aCarriedRowTheNewViewAsksForIsItsOwn() {
+        val tracker = FoundTracker()
+        val film = "https://cdn.test/a/film.m3u8"
+        val other = "https://cdn.test/b/other.m3u8"
+        for ((n, url) in listOf(film, other).withIndex()) tracker.add(asked(url, n + 1L))
+        tracker.drain()
+        val ids = setOf(FoundClassifier.idOf(film), FoundClassifier.idOf(other))
+        assertEquals(ids, tracker.carry(ids, "https://page.test/next"))
+        tracker.add(asked(film, 9))
+        assertEquals(setOf(FoundClassifier.idOf(other)), tracker.dropMoved(ids))
+        assertEquals(listOf(film), tracker.drain().map { it.url })
+        assertTrue(tracker.dropMoved(ids).isEmpty())
+    }
+
+    @Test fun anAddressOnlySentSomethingIsNoGet() {
+        val seen = RecentRequestHeaders()
+        val sent = SentRequests()
+        val url = "https://page.test/api/play"
+        sent.note("POST", url)
+        seen.put(url, null, null, byGet = false)
+        assertTrue(url in sent && seen.get(url)?.byGet == false)
+        seen.put(url, null, null, byGet = true)
+        seen.put(url, null, null, byGet = false)
+        assertEquals("a page that also got it with a GET can download it", true, seen.get(url)?.byGet)
+    }
+
+    @Test fun aDashListIsKnownByItsEndingWhateverItsType() {
+        assertEquals("dash", FoundClassifier.classifyNetwork("https://cdn.test/a/film.mpd?t=1")?.stream)
+        assertNull("plain XML alone proves nothing", FoundClassifier.classifyByMime("https://cdn.test/feed", "application/xml"))
+    }
 }

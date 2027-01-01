@@ -38,11 +38,20 @@ new selection. Preserved rejects resetting an edit on retry; Fresh requires a ne
 with its own default. The browser UI regression runs the synchronous probe setup itself.
 
 
-[StreamCapacity](StreamCapacity.tla) exposes the unresolved admission tradeoff using a two-entry abstraction of
-the host cap. Two opaque query values can be a rotation or distinct selections. Rejecting the next observation
-can lose a new stream; evicting an earlier one can lose a distinct stream. The implementation has no evidence to
-identify credentials. StreamSniffIdentityTest checks that a burst of related requests leaves room for
-another channel without combining their identities.
+[StreamCapacity](StreamCapacity.tla) follows four videos of one server that share two places. A full server's oldest row makes room
+for the newest (`ManifestAdmissions`), because the newest is most likely the video just opened. The one that plays never
+goes, and a row that made room comes back once, so channels that are all asked for in turn come to rest. Qualities named by
+a listed main playlist take no place. Reject refuses the newest, Evict drops the one that plays and Thrash lets rows return
+for ever. Addresses that differ only in a token or a reload field still share four places, and a fifth is refused there:
+a live player asks for a new one every second.
+
+[CarriedVideo](CarriedVideo.tla) covers an address change inside the page. Only the row of what plays crosses it, with its
+main playlist and its own title. Its frame is asked again: the row goes when nobody answers in three seconds, or when that
+player plays something else, and a pause keeps it. It crosses a second change too, makes no room for other playlists, and
+belongs to the new view once that asks for it itself. Clear drops the video that plays, All shows the old view's files as
+the new page's, Keep ignores the next video, Trust never asks, Twice forgets the row at a second change, Crowd lets other
+playlists push it out and Disown drops a row the new view asked for. The model has two changes; `CarriedRows` stops after
+three without an answer.
 
 [StreamIdentity](StreamIdentity.tla) models three admissions per host and two per group.
 Key represents the exact request in StreamSniffGate and the HLS row in Files. Different rejects

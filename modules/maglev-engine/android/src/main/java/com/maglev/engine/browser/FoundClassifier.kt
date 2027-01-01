@@ -80,6 +80,7 @@ object FoundClassifier {
     private val urlRe = Regex("^(https?)://([^/?#]*)([^?#]*)(\\?[^#]*)?(#.*)?$", RegexOption.IGNORE_CASE)
     // For ordinary file URLs only. Any of these fields can select or authorize an HLS response.
     private val dropParams = setOf("range", "bytes", "_hls_msn", "_hls_part", "_hls_skip")
+    private val partParams = setOf("bytestart", "byteend")
 
     /**
      * The normalized form used for dedupe: lowercase scheme and host, no fragment, none of [dropParams] in the query
@@ -97,6 +98,20 @@ object FoundClassifier {
         val host = authority.substring(at + 1).lowercase()
         if (host.isEmpty()) return null
         return "${m.groupValues[1].lowercase()}://$user$host${m.groupValues[3].ifEmpty { "/" }}${m.groupValues[4]}"
+    }
+
+    /**
+     * A player can ask for one file in parts and write the part into the address. For a file with a media ending every
+     * part is that same file, and a download wants all of it. Any other address keeps the fields: a playlist can be
+     * chosen or signed by them.
+     */
+    internal fun fileAddress(url: String): String {
+        val ext = extensionOf(url) ?: return url
+        if ('?' !in url || (ext !in video && ext !in audio)) return url
+        val fields = url.substringAfter('?').substringBefore('#').split('&')
+        val kept = fields.filter { it.substringBefore('=').lowercase() !in partParams }
+        if (kept.size == fields.size) return url
+        return url.substringBefore('?') + if (kept.isEmpty()) "" else "?" + kept.joinToString("&")
     }
 
     /** A fixed-size in-memory key; addresses, including signatures, do not become map keys. */
@@ -275,7 +290,10 @@ object FoundClassifier {
         return Classified(mime.substringBefore('/'), ext, null, false)
     }
 
-    private val hlsMimes = setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl")
+    private val hlsMimes = setOf(
+        "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/mpegurl", "application/octet-stream-m3u8",
+        "audio/mpegurl", "audio/x-mpegurl", "audio/vnd.apple.mpegurl",
+    )
 
     /**
      * A response the page's own player fetched, judged by its `Content-Type` instead of its address. Players on
@@ -340,12 +358,13 @@ object FoundClassifier {
         declaredName: Boolean = false,
         explicitDownload: Boolean = false,
     ): FoundItem? {
-        val n = normalize(url) ?: return null
+        val address = if (c.stream == null && !explicitDownload) fileAddress(url) else url
+        val n = normalize(address) ?: return null
         // A file may prove to be HLS. Its id can remember the exact request without keeping a second URL.
-        val identity = requestAddress(url) ?: return null
+        val identity = requestAddress(address) ?: return null
         val keepAddress = c.stream != null || explicitDownload || '%' in pathOf(url).substringAfterLast('/')
         return FoundItem(
-            id = idOf(identity), url = if (keepAddress) url else n, kind = c.kind, mime = mime, ext = c.ext, name = name?.takeIf { it.isNotBlank() } ?: nameOf(n),
+            id = idOf(identity), url = if (keepAddress) address else n, kind = c.kind, mime = mime, ext = c.ext, name = name?.takeIf { it.isNotBlank() } ?: nameOf(n),
             size = if (c.stream == null) size else null, width = width, height = height, source = source, stream = c.stream,
             pageUrl = pageUrl, pageTitle = pageTitle, playerTitle = playerTitle,
             referer = httpHeaderUrl(referer),
@@ -383,6 +402,8 @@ internal object StreamPieces {
     private val initWord = Regex("(?:^|[^a-z])init(?![a-z])")
     private val pieceWord = Regex("(?:^|[^a-z])(?:seg|segment|frag|fragment|chunk)(?![a-z])")
     private const val MAX_RUNS = 6
+    // Marks a numbering in [of]'s counted set that had three pieces in a row. No address ends like this.
+    private const val LONG = "\n3"
 
     private fun place(url: String): Place? {
         val key = FoundClassifier.streamKey(url) ?: return null
@@ -418,23 +439,29 @@ internal object StreamPieces {
     }
 
     /**
-     * The ids among [items] that are pieces of a stream there. [own] holds the ids known to be files of their own.
+     * The ids among [items] that are pieces of a stream there. [own] holds the ids known to be files of their own, and
+     * one whose full size was read from its first bytes is a file too.
      * [counted] keeps the numberings seen counting on, so the last piece left of a long run is still one.
+     *
+     * A page can build its playlist itself, and then no stream is listed. Three pieces in a row that look like pieces
+     * say enough there: none of them is a video to save, and there can be hundreds.
      */
     fun of(items: Collection<FoundItem>, own: Set<String>, counted: MutableSet<String>): Set<String> {
         val streams = items.filter { it.stream != null }.mapNotNull { s -> place(s.url)?.let { s to it } }
-        if (streams.isEmpty()) return emptySet()
-        val files = items.filter { it.stream == null && it.asked != null && it.id !in own && (it.kind == "video" || it.kind == "audio") }
+        val files = items.filter { it.stream == null && it.size == null && it.asked != null && it.id !in own && (it.kind == "video" || it.kind == "audio") }
             .mapNotNull { f -> place(f.url)?.let { f to it } }
         val numbers = HashMap<String, MutableSet<Long>>()
         val runsOf = files.associate { (f, p) -> f.id to runs(p, f.ext) }
         for (run in runsOf.values.flatten()) {
             val seen = numbers.getOrPut(run.first) { hashSetOf() }
-            if (run.second - 1 in seen || run.second + 1 in seen) counted.add(run.first)
-            seen.add(run.second)
+            val n = run.second
+            if (n - 1 in seen || n + 1 in seen) counted.add(run.first)
+            if ((n - 1 in seen && (n - 2 in seen || n + 1 in seen)) || (n + 1 in seen && n + 2 in seen)) counted.add(run.first + LONG)
+            seen.add(n)
         }
         return files.filter { (f, p) ->
             val run = runsOf.getValue(f.id).any { it.first in counted }
+            if ((f.ext == "ts" || named(p.stem)) && runsOf.getValue(f.id).any { it.first + LONG in counted }) return@filter true
             val claimed = streams.any { (s, at) -> claims(s, at, f, p) }
             if (f.ext == "ts") claimed || (run && streams.any { (s, _) -> s.stream == "hls" && (s.asked ?: 0L) < (f.asked ?: 0L) })
             else claimed && (run || named(p.stem))
@@ -465,6 +492,10 @@ class FoundTracker(
     private val sentAsFile = mutableMapOf<String, Boolean>()
     // Files the page itself names or a media element loaded: never a piece of a stream.
     private val own = mutableSetOf<String>()
+    // Rows the page or a frame names itself. They don't go when a server has too many playlists.
+    private val declared = mutableSetOf<String>()
+    // Rows that came along when the page changed its address, until the new view asks for them itself.
+    private val moved = mutableSetOf<String>()
     // Pieces of a stream, kept out of the list. Worked out again for every batch, so they return if their stream goes.
     private val pieces = mutableSetOf<String>()
     private val counted = mutableSetOf<String>()
@@ -508,11 +539,14 @@ class FoundTracker(
         val item = if (hit.asked != null) hit else hit.copy(asked = askedAt(hit.url)?.takeIf {
             hit.stream == "hls" || FoundClassifier.idOf(hit.url) == hit.id
         })
+        moved.remove(item.id)
+        mainOf[item.id]?.let { moved.remove(it) }
         val prev = items[item.id]
         if (prev == null && item.source != "network" && item.stream == null && items.size >= cap && item.id in madeRoom) return false
         // A small picture that only "Show all images" lists never takes a file's place, and one page adds only so many.
         if (prev == null && item.source == MORE && (items.size >= cap || items.values.count { it.source == MORE } >= MAX_MORE)) return false
         val returns = (item.source != "network" || frame != null) && own.add(item.id) && item.id in pieces
+        if (frame != null || item.source == "page" || item.source == MORE) declared.add(item.id)
         val owners = frameOwners[item.id]
         if (frame == null) frameOwners.remove(item.id)
         else if (prev == null || owners != null) {
@@ -587,17 +621,78 @@ class FoundTracker(
     private fun makeRoom() {
         val id = pieces.firstOrNull() ?: (items.values.firstOrNull { it.source == MORE }
             ?: items.values.firstOrNull { it.stream == null } ?: items.values.first()).id
-        items.remove(id)
-        own.remove(id)
-        pieces.remove(id)
-        frameOwners.remove(id)
         madeRoom.remove(id)
         madeRoom.add(id)
         if (madeRoom.size > MAX_NAMED) madeRoom.remove(madeRoom.first())
+        withdraw(id)
+    }
+
+    private fun withdraw(id: String) {
+        items.remove(id)
+        own.remove(id)
+        declared.remove(id)
+        moved.remove(id)
+        pieces.remove(id)
+        frameOwners.remove(id)
         requestUas.remove(id)
         pending.removeAll { it.id == id }
         if (sentAsFile.remove(id) != null) removed.add(id)
     }
+
+    /**
+     * Takes rows out to make room for newer ones. What a main playlist names goes with it, or its qualities would turn up
+     * as rows of their own. A row the page names itself stays. Answers the ids that went.
+     */
+    @Synchronized
+    fun drop(ids: Set<String>): Set<String> {
+        val rows = ids.filterTo(hashSetOf()) { it !in declared }
+        val gone = (rows + mainOf.filterValues { it in rows }.keys).filterTo(hashSetOf()) { it in items && it !in declared }
+        gone.forEach(::withdraw)
+        return gone
+    }
+
+    /** [drop] for rows whose player moved on. One the new view asked for as well is its own by now and stays. */
+    @Synchronized
+    fun dropMoved(ids: Set<String>): Set<String> = drop(ids.filterTo(hashSetOf()) { it in moved })
+
+    /**
+     * The page changed its address without loading again. Everything of the old view goes but the rows [ids] of what
+     * still plays, and the main playlists those belong to. They move to [pageUrl], or the app would leave them out as
+     * rows of another page, but keep their own title, and the old page as Referer. Answers the ids that stayed.
+     */
+    @Synchronized
+    fun carry(ids: Set<String>, pageUrl: String): Set<String> {
+        val stay = ids + ids.mapNotNull { mainOf[it] }
+        val rows = items.values.filter { it.id in stay }
+        val names = mainOf.filterValues { it in stay }
+        val uas = requestUas.filterKeys { it in stay }
+        val files = own.filter { it in stay }
+        val frame = frameUa
+        val settings = settingsUa
+        clear()
+        if (rows.isEmpty()) return emptySet()
+        // The document is the same one, and so is the browser it was served to.
+        frameUa = frame
+        settingsUa = settings
+        mainOf.putAll(names)
+        requestUas.putAll(uas)
+        own.addAll(files)
+        for (row in rows) {
+            moved.add(row.id)
+            val moved = row.copy(pageUrl = pageUrl, referer = row.referer ?: row.pageUrl.takeUnless { row.noReferer })
+            items[row.id] = moved
+            pending.add(moved)
+        }
+        return rows.mapTo(linkedSetOf()) { it.id }
+    }
+
+    /** The row of the main playlist that names the one at [url], or null. */
+    @Synchronized
+    fun mainRow(url: String): String? = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf)?.let { mainOf[it] }
+
+    /** [ids] and the main playlists they belong to. */
+    @Synchronized
+    fun withMains(ids: Set<String>): Set<String> = ids + ids.mapNotNull { mainOf[it] }
 
     /** Drops files that turned out to be pieces. One the page itself names or a player loaded stays. True when a row goes. */
     @Synchronized
@@ -620,7 +715,7 @@ class FoundTracker(
     /** A video or audio element loaded this address by itself, so it is a whole file. True when a row returns. */
     @Synchronized
     fun loadedAlone(url: String): Boolean {
-        val id = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf) ?: return false
+        val id = FoundClassifier.requestAddress(FoundClassifier.fileAddress(url))?.let(FoundClassifier::idOf) ?: return false
         return id in items && own.add(id) && id in pieces
     }
 
@@ -666,6 +761,7 @@ class FoundTracker(
                 requestUas.remove(id)
                 sentAsFile.remove(id)
                 own.remove(id)
+                declared.remove(id)
                 pieces.remove(id)
                 gone.add(id)
             } else {
@@ -739,6 +835,8 @@ class FoundTracker(
         pieces.clear()
         counted.clear()
         own.clear()
+        declared.clear()
+        moved.clear()
         pending.clear()
     }
 
@@ -835,9 +933,9 @@ class SentRequests(private val cap: Int = 256) {
  * limit reserves room for other candidates without claiming that rotating addresses are the same stream. Thread-safe.
  */
 class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
-    private val keys = HashSet<String>()
-    private val hosts = HashMap<String, Int>()
-    private val groups = HashMap<String, Int>()
+    private class Place(val id: String, val host: String, val group: String?)
+    // By row id, oldest first. Hashes only: addresses, including signatures, do not become map keys.
+    private val places = LinkedHashMap<String, Place>()
 
     // This limits admission only. A matching bucket does not establish that its addresses name the same stream.
     private fun fairnessGroup(url: String): String? {
@@ -860,32 +958,47 @@ class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
         return FoundClassifier.boundedKey(group)
     }
 
-    @Synchronized
-    fun admit(url: String): Boolean {
-        val address = FoundClassifier.requestAddress(url) ?: return false
-        val key = FoundClassifier.boundedKey(address)
-        if (key in keys) return false
-        if (keys.size >= MAX_PER_PAGE) return false
+    private fun placeFor(url: String): Place? {
+        val address = FoundClassifier.requestAddress(url) ?: return null
         val host = try { java.net.URI(address).host?.lowercase() } catch (_: Exception) { null }
             ?: address.substringAfter("://").substringBefore('/').substringAfterLast('@').substringBefore(':')
-        if (host.isEmpty()) return false
-        val hostKey = FoundClassifier.boundedKey(host)
-        val n = hosts[hostKey] ?: 0
-        if (n >= perHost) return false
-        val group = fairnessGroup(url)
-        if (group != null && (groups[group] ?: 0) >= MAX_PER_GROUP) return false
-        keys.add(key)
-        hosts[hostKey] = n + 1
-        if (group != null) groups[group] = (groups[group] ?: 0) + 1
+        if (host.isEmpty()) return null
+        return Place(FoundClassifier.idOf(address), FoundClassifier.boundedKey(host), fairnessGroup(url))
+    }
+
+    private fun hostFull(place: Place) = places.values.count { it.host == place.host } >= perHost
+    private fun groupFull(place: Place) = place.group != null && places.values.count { it.group == place.group } >= MAX_PER_GROUP
+
+    @Synchronized
+    fun admit(url: String): Boolean {
+        val place = placeFor(url) ?: return false
+        if (place.id in places || places.size >= MAX_PER_PAGE || hostFull(place) || groupFull(place)) return false
+        places[place.id] = place
         return true
     }
 
+    /**
+     * The row that has to go for [url] to get a place: the oldest one in its way that [keep] doesn't hold. Null when none
+     * may go. Nor does one go for another address of the same group: a live player asks for a new one every second, and
+     * the rows would never stand still.
+     */
     @Synchronized
-    fun clear() {
-        keys.clear()
-        hosts.clear()
-        groups.clear()
+    fun inTheWay(url: String, keep: (String) -> Boolean): String? {
+        val place = placeFor(url) ?: return null
+        val full = hostFull(place)
+        if (place.id in places || groupFull(place) || (!full && places.size < MAX_PER_PAGE)) return null
+        return places.values.firstOrNull { (!full || it.host == place.host) && !keep(it.id) }?.id
     }
+
+    @Synchronized
+    operator fun contains(id: String): Boolean = id in places
+
+    /** Gives the place of row [id] back. True when it had one. */
+    @Synchronized
+    fun release(id: String): Boolean = places.remove(id) != null
+
+    @Synchronized
+    fun clear() = places.clear()
 
     companion object {
         const val MAX_PER_HOST = 8

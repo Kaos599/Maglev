@@ -125,7 +125,7 @@ export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playi
   // Scan again: running, and then what it found.
   const [scanning, setScanning] = useState(false);
   const [said, setSaid] = useState<(TrayNote & { cleared?: boolean }) | null>(null);
-  const list = useFoundList({ visible, items, view, transfers, userAgent, undoIds: undo?.ids, quiet: scanning || said !== null });
+  const list = useFoundList({ visible, items, playing: playingIds, view, transfers, userAgent, undoIds: undo?.ids, quiet: scanning || said !== null });
   // Size requests wait until the sheet is on screen. Set before the rows' own effects, which ask for them.
   const startLookups = useRef(() => {});
   useLayoutEffect(() => {

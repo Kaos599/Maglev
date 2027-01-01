@@ -7,7 +7,7 @@ import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { hasSizeFilter } from '../search/sizeRange';
 import { useScreenReader } from '../ui/useScreenReader';
 import { splitSmall } from './foundFilter';
-import { fileTypeOf, keepParts, keepTicked, listFiles, lookupsLeft, whyLeftOut, type FileList, type FilesView, type HeldOrder, type Lookup } from './foundList';
+import { fileTypeOf, keepParts, keepTicked, listFiles, lookupsLeft, nextLead, whyLeftOut, type FileList, type FilesView, type HeldOrder, type Lookup } from './foundList';
 import { foundRowName } from './foundRowText';
 import { lookUpSize, restLeft, sizeSettled, useAskRound, useKnownFiles } from './useFoundSize';
 
@@ -25,9 +25,11 @@ const SPEAK_MS = 800;
  * The rows of the Files list, in order, with everything the sheet says about them. A row that has been listed keeps its
  * place, and stays, until the person changes a filter, the order or the search, or opens the list again.
  */
-export function useFoundList({ visible, items: live, view, transfers, userAgent, undoIds, quiet }: {
+export function useFoundList({ visible, items: live, playing = NONE, view, transfers, userAgent, undoIds, quiet }: {
   visible: boolean;
   items: readonly FoundItem[];
+  /** The rows that play now. */
+  playing?: ReadonlySet<string>;
   view: FilesView;
   /** Found item id to the download that has its link. */
   transfers: ReadonlyMap<string, string>;
@@ -85,6 +87,11 @@ export function useFoundList({ visible, items: live, view, transfers, userAgent,
     if (undoIds?.length) setOld((was) => was && new Set([...was, ...undoIds]));
   }, [undoIds]);
 
+  // A row that moves while files are ticked, or under a screen reader, would put a tap on the wrong one.
+  const led = useRef<ReadonlySet<string> | null>(null);
+  if (visible) led.current = nextLead(restarting ? null : led.current, playing, reader || picked !== null);
+  const lead = led.current ?? NONE;
+
   const nameOf = useMemo(() => {
     // By item, so new files leave the names of the others alone and those of files that left are not kept.
     const names = new WeakMap<FoundItem, string>();
@@ -112,12 +119,12 @@ export function useFoundList({ visible, items: live, view, transfers, userAgent,
   const lastList = useRef<FileList | null>(null);
   const list = useMemo(() => {
     if (restarting && lastList.current) return lastList.current;
-    const next = listFiles({ items, tiny: small.hidden, filters, sort, hideSmall: hideSmallFiles, showSmall, ctx: { sizeOf: known.sizeOf, nameOf, inTransfers, lookup: lookupOf }, held: settled.held });
+    const next = listFiles({ items, tiny: small.hidden, filters, sort, hideSmall: hideSmallFiles, showSmall, ctx: { sizeOf: known.sizeOf, nameOf, inTransfers, lookup: lookupOf }, held: settled.held, lead });
     settled.held = next.held;
     return (lastList.current = keepParts(lastList.current, next));
     // `restarting` is left out: the draw after it has a new `settled`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settled, small, known, lookupOf, nameOf, inTransfers, items, filters, sort, hideSmallFiles, showSmall]);
+  }, [settled, small, known, lookupOf, nameOf, inTransfers, items, filters, sort, hideSmallFiles, showSmall, lead]);
   // Small files that are hidden are not in `base`, so they are not called new.
   const newIds = useMemo<ReadonlySet<string>>(() => (old ? new Set(list.base.filter((i) => !old.has(i.id)).map((i) => i.id)) : NONE), [old, list.base]);
   // Still to be shown: neither led to by Show nor sorted in since.

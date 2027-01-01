@@ -49,17 +49,20 @@ type SizeOf = (item: FoundItem) => number | null | undefined;
 export type Lookup = 'done' | 'asking' | 'later';
 type LookupOf = (item: FoundItem) => Lookup;
 
-/** Places under "Largest", first to last. */
+/** Places under "Largest", first to last, before `sortFiles` moves the unknown videos below the largest known one. */
 const PLACE = { unknownVideo: 0, known: 1, asking: 2, later: 3, unknown: 4 } as const;
 
 /**
- * `items` in the order they were found. Largest: streams without a size and videos whose size nobody would tell, or
- * nobody will ask for (on mobile data), first: the video wanted is often one of them. Then known sizes, then the files
- * whose size is on its way in page order, then the other files. "On its way" is not "unknown": put on top, those files
- * would push the measured ones off the screen while the answers come in. Ties: newest found first.
+ * `items` in the order they were found. Largest: known sizes first, then the files whose size is on its way in page
+ * order, then the other files. Streams without a size and videos whose size nobody would tell, or nobody will ask for
+ * (on mobile data), go right after the largest known video, and first when there is none: the video wanted is often one
+ * of them, but not knowing a size is no reason to beat a video that is known to be large. "On its way" is not
+ * "unknown": put that high, those files would push the measured ones off the screen while the answers come in. Ties:
+ * newest found first.
  */
 export function sortFiles(items: readonly FoundItem[], sort: FileSort, sizeOf: SizeOf, nameOf: (item: FoundItem) => string, lookup: LookupOf = () => 'done'): FoundItem[] {
   if (sort === 'found') return [...items];
+  const isVideo = (item: FoundItem): boolean => !!item.stream || item.kind === 'video';
   const placeOf = (item: FoundItem, size: number): number => {
     if (size > 0) return PLACE.known;
     const state = lookup(item);
@@ -75,6 +78,11 @@ export function sortFiles(items: readonly FoundItem[], sort: FileSort, sizeOf: S
     const by = sort === 'largest' ? a.place - b.place || b.size - a.size : sort === 'name' ? a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) : 0;
     return by || b.index - a.index;
   });
+  if (sort === 'largest') {
+    const unknown = rows.filter((r) => r.place === PLACE.unknownVideo).length;
+    const main = rows.findIndex((r) => r.place === PLACE.known && isVideo(r.item));
+    if (main > 0) rows.splice(main + 1 - unknown, 0, ...rows.splice(0, unknown));
+  }
   return rows.map((r) => r.item);
 }
 
@@ -171,12 +179,15 @@ export function afterBatch(view: FilesView, items: readonly FoundItem[], failed:
 
 /**
  * The files to list. A page that goes on finding files pushes the oldest out once its list is full, and a ticked file
- * must not be taken out of a selection without a word: it stays, in its place, until it is no longer ticked.
+ * must not be taken out of a selection without a word: it stays, in its place, until it is no longer ticked. A ticked
+ * file can turn out to be a stream, and a page with many streams gives up its oldest long before the list is full, so a
+ * ticked stream stays however short the list is.
  */
 export function keepTicked(before: readonly FoundItem[], live: readonly FoundItem[], picked: ReadonlySet<string> | null): readonly FoundItem[] {
-  if (!picked?.size || Math.max(before.length, live.length) < MAX_FOUND) return live;
+  if (!picked?.size) return live;
+  const full = Math.max(before.length, live.length) >= MAX_FOUND;
   const listed = new Set(live.map((i) => i.id));
-  const kept = before.filter((i) => picked.has(i.id) && !listed.has(i.id));
+  const kept = before.filter((i) => (full || i.stream) && picked.has(i.id) && !listed.has(i.id));
   return kept.length > 0 ? [...kept, ...live] : live;
 }
 
@@ -301,20 +312,40 @@ function heldFor(held: HeldOrder | null, ids: ReadonlySet<string>): { before: He
   return { before: held, emptied: old };
 }
 
+const NO_LEAD: ReadonlySet<string> = new Set();
+
+/** `ids` with those of `lead` first, otherwise as they were. */
+function leadFirst(ids: readonly string[], lead: ReadonlySet<string>): readonly string[] {
+  return ids.some((id) => lead.has(id)) ? [...ids.filter((id) => lead.has(id)), ...ids.filter((id) => !lead.has(id))] : ids;
+}
+
+/**
+ * The rows to put first: what plays, when the list opens (`lead` null) and when something else starts. A pause moves
+ * nothing, and neither does anything while the rows have to keep `still`.
+ */
+export function nextLead(lead: ReadonlySet<string> | null, playing: ReadonlySet<string>, still: boolean): ReadonlySet<string> {
+  if (!lead) return playing;
+  return still || !playing.size || sameIds(lead, playing) ? lead : playing;
+}
+
 /**
  * Keeps rows where the person last saw them. `ranked` is the list as it would be sorted now; `held` null sorts
- * afresh. A late size moves nothing, and a new file goes after the rows already there, never above them.
+ * afresh. A late size moves nothing, and a new file goes after the rows already there, never above them. Only the rows
+ * of `lead` go to the top.
  */
-export function holdOrder(held: HeldOrder | null, ranked: readonly string[]): HeldOrder {
-  if (!held) return { order: ranked, sorted: new Set(ranked), view: ranked, stale: false };
-  const view = stableOrder(held.order, ranked, held.order.length, (id) => id);
+export function holdOrder(held: HeldOrder | null, ranked: readonly string[], lead: ReadonlySet<string> = NO_LEAD): HeldOrder {
+  if (!held) {
+    const order = leadFirst(ranked, lead);
+    return { order, sorted: new Set(ranked), view: order, stale: false };
+  }
+  const view = leadFirst(stableOrder(held.order, ranked, held.order.length, (id) => id), lead);
   const placed = new Set(held.order);
   const added = view.filter((id) => !placed.has(id));
   return {
-    order: added.length ? [...held.order, ...added] : held.order,
+    order: leadFirst(added.length ? [...held.order, ...added] : held.order, lead),
     sorted: held.sorted,
     view,
-    stale: view.some((id, i) => ranked[i] !== id),
+    stale: leadFirst(ranked, lead).some((id, i) => view[i] !== id),
   };
 }
 
@@ -352,6 +383,8 @@ export function listFiles(o: {
   showSmall: boolean;
   ctx: FilterContext;
   held: HeldOrder | null;
+  /** What plays, from `nextLead`: it goes first in every order. */
+  lead?: ReadonlySet<string>;
 }): FileList {
   const { items, filters, ctx } = o;
   const { before, emptied } = heldFor(o.held, new Set(items.map((i) => i.id)));
@@ -360,7 +393,7 @@ export function listFiles(o: {
   const hidden = (i: FoundItem) => o.hideSmall && !o.showSmall && small.has(i.id) && !placed.has(i.id);
   const base = items.filter((i) => !hidden(i));
   const rows = base.filter((i) => placed.has(i.id) || passes(i, filters, ctx));
-  const held = { ...holdOrder(before, sortFiles(rows, o.sort, ctx.sizeOf, ctx.nameOf, ctx.lookup).map((i) => i.id)), emptied };
+  const held = { ...holdOrder(before, sortFiles(rows, o.sort, ctx.sizeOf, ctx.nameOf, ctx.lookup).map((i) => i.id), o.lead), emptied };
   const byId = new Map(rows.map((i) => [i.id, i]));
   const counts = new Map<FileType, number>();
   let all = 0;

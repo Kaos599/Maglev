@@ -776,9 +776,9 @@ async function main() {
   });
   check('network and response reports share admission without stopping requests or playback', () => {
     const network = body('noteNetwork'), sniff = body('onSniffMessage'), reset = body('resetPageState');
-    assert.ok(/c\.stream != null && !manifestAdmissions\.admit\(url\)/.test(network));
-    assert.ok(/sniffDocument != documentId[\s\S]*!manifestAdmissions\.admit\(url\)/.test(sniff));
-    assert.ok(sniff.indexOf('playing.report(reply, m.playing)') < sniff.indexOf('manifestAdmissions.admit(url)'));
+    assert.ok(/if \(c\.stream != null\) \{\s+if \(synchronized\(tracker\) \{ addStream\(item\) \}\) scheduleFlush\(\)\s+return/.test(network));
+    assert.ok(/sniffDocument != documentId[\s\S]*addStream\(item\)/.test(sniff) && /manifestAdmissions\.admit\(item\.url/.test(body('addStream')));
+    assert.ok(sniff.indexOf('playing.report(reply, m.playing)') < sniff.indexOf('addStream(item)'));
     assert.ok(reset.indexOf('manifestAdmissions.clear()') < reset.indexOf('noteNetwork(early.url'));
     assert.ok(/noteNetwork\(url, request\.requestHeaders[\s\S]*?return null/.test(view));
   });
@@ -837,8 +837,8 @@ async function main() {
   });
   check('every frame channel is asked again, and a frame that goes takes its mark along', () => {
     assert.ok(/for \(\(reply, main\) in sniffers\) bindSniffer\(reply, main\)/.test(body('bindSniffers')));
-    assert.ok(/resetPageState\(\)\s*emitPage\(\)[\s\S]*?bindSniffers\(\)/.test(view));
-    assert.ok(/"gone":true[\s\S]{0,140}?playing\.gone\(reply\)\s*schedulePlaying\(\)\s*return/.test(body('onSniffMessage')));
+    assert.ok(/resetPageState\(movedTo = url\)\s*emitPage\(\)[\s\S]*?bindSniffers\(\)/.test(view));
+    assert.ok(/"gone":true[\s\S]{0,140}?playing\.gone\(reply\)\s*letGo\(carried\.gone\(reply\)\)\s*schedulePlaying\(\)\s*return/.test(body('onSniffMessage')));
   });
 
   check('bars move only in a playing row on screen, any other playing row has a still icon', () => {

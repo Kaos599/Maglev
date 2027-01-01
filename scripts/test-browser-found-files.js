@@ -371,7 +371,7 @@ async function main() {
         if (changePage === 'before') channel.onmessage({ data: 'two' });
         feed(beforePlay);
         check('only the existing header check can run before a blob appears', calls.length === (legacy ? Math.min(3, beforePlay.length) : 0) && calls.every(c => !c.init.headers.Range && c.init.headers.Accept.startsWith('application/vnd.apple.mpegurl')));
-        if (['route', 'gap', 'rapid', 'child'].includes(changePage)) {
+        if (['route', 'gap', 'full', 'rapid', 'child'].includes(changePage)) {
           const from = { url: win.location.href };
           win.location.href = 'https://site.test/b';
           events.currententrychange?.({from});
@@ -385,6 +385,11 @@ async function main() {
             events.currententrychange({ from: { url: 'https://site.test/b' } });
           }
           const started = performance.now();
+          // The browser's own list is full, so only an observer that is listening hears of these loads.
+          if (changePage === 'full') {
+            observe({ getEntries: () => afterPlay.map(([name, contentType], i) => ({ name, contentType, startTime: i ? started : 0, initiatorType: 'fetch' })) });
+            afterPlay = [];
+          }
           if (changePage === 'gap' || changePage === 'rapid') {
             buffered.push(...afterPlay.map(([name, contentType]) => ({name, contentType, startTime: started, initiatorType: 'fetch'})));
             observe({ getEntries: () => buffered });
@@ -401,7 +406,7 @@ async function main() {
           afterPlay = afterPlay.map(([name, type]) => [name, type, 'fetch', started]);
         }
         if (changePage !== 'early') play();
-        channel.onmessage({ data: ['before', 'route', 'gap', 'rapid', 'child'].includes(changePage) ? 'inspect:two' : 'inspect:one' });
+        channel.onmessage({ data: ['before', 'route', 'gap', 'full', 'rapid', 'child'].includes(changePage) ? 'inspect:two' : 'inspect:one' });
         if (changePage === 'hide') channel.onmessage({ data: 'suspend:one' });
         feed(afterPlay);
         if (changePage === 'hide') {
@@ -591,7 +596,7 @@ async function main() {
           headers: { 'content-type': /data[012]$/.test(url) ? 'application/vnd.apple.mpegurl' : 'text/plain' },
         }), false, true);
         check(world + ' successful headers do not consume unused body requests',
-          proven.calls.length === 40 && proven.calls.filter(c => c.init.headers.Range).length === 5);
+          proven.calls.length === 40 && proven.calls.filter(c => c.init.headers.Range).length === 4);
         const busy = await masked(world, [txt, ...burst], [], checkBody, false, true);
         check(world + ' pending legacy headers leave room for authorized playlist evidence',
           busy.hits.some(m => m.u === txt[0]) && busy.calls.length === 40 && busy.calls.filter(c => c.init.headers.Range).length === 8);
@@ -698,7 +703,58 @@ async function main() {
           const oneUse = await masked(world, [], ['get/1?ticket=a', 'get/2?x=1&nonce=5', 'once/3', 'get/4?sid=8'].map(p => load(p)), answer(film));
           check(world + ' an address good for one use is never asked for again', !oneUse.calls.length, oneUse.calls.map(c => c.url).join());
           const init = await masked(world, [], [load('i', 'video/mp4', { decodedBodySize: 1200 }), load('j', 'video/mp4', {})], answer(film, 1200));
-          check(world + ' the short start of a stream is no file, whoever tells its size', !files(init).length && init.calls.length === 1);
+          check(world + ' the short start of a stream is no file, whoever tells its size', !files(init).length && init.calls.length === 2);
+          {
+            // Any small reply can hide a playlist, whatever type the server gives it, and the likeliest are read first.
+            const small = (path, type) => ['https://cdn.test/' + path, type, 'fetch'];
+            for (const type of ['image/gif', 'image/webp', 'video/mp4', 'application/octet-stream', 'font/woff2']) {
+              const r = await masked(world, [small('pl/abc', type)], [], () => master);
+              check(world + ' finds a playlist served as ' + type, r.hits.length === 1 && r.hits[0].u === 'https://cdn.test/pl/abc');
+            }
+            const crowded = await masked(world, [], [small('old/master.m3u8', 'application/vnd.apple.mpegurl'), small('new/master.m3u8', 'application/vnd.apple.mpegurl')], () => master, 'full');
+            check(world + ' a full list of loads hides no playlist of the new view', crowded.hits.length === 1 && crowded.hits[0].u === 'https://cdn.test/new/master.m3u8', JSON.stringify(crowded.hits));
+            const own = path => ['https://site.test/' + path, 'application/json', 'fetch'];
+            const data = await masked(world, [own('pl/abc')], [], () => master);
+            check(world + ' finds a playlist served as data in the page\'s own cache', data.hits.length === 1 && data.calls.length === 1 && data.calls[0].init.cache === 'only-if-cached');
+            const miss = await masked(world, [own('api/feed'), own('get/playlist'), small('api/state', 'application/json'), small('get/playlist', 'application/problem+json')], [], () => new Response('', { status: 504 }));
+            check(world + ' data is never asked for over the network', !miss.hits.length && miss.calls.length === 2 && miss.calls.every(c => c.init.cache === 'only-if-cached' && c.init.mode === 'same-origin'), miss.calls.map(c => c.url + ' ' + c.init.cache).join());
+            const long = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n' + '#EXTINF:6.0,\nhttps://cdn.test/v/piece.jpg?sig=abcdefghijklmnop\n'.repeat(3000);
+            for (const [path, type] of [['watch/list.txt', 'text/plain'], ['watch/list', 'text/plain'], ['watch/list', 'application/octet-stream'], ['watch/list', '']]) {
+              const size = { decodedBodySize: long.length };
+              let pulled = 0, stopped = false;
+              // A server that ignores Range and sends all of it, in pieces of 16 KB.
+              const endless = () => new Response(new ReadableStream({
+                pull(c) { c.enqueue(new TextEncoder().encode(long.slice(pulled * 16384, ++pulled * 16384))); if (pulled * 16384 >= long.length) c.close(); },
+                cancel() { stopped = true; },
+              }));
+              const r = await masked(world, [['https://site.test/' + path, type, 'fetch', undefined, size]], [], endless);
+              check(world + ' finds a long disguised playlist: ' + path + ' ' + type, r.hits.length === 1, JSON.stringify(r.sent));
+              check(world + ' and reads no more of it than its start', stopped && pulled <= 3, pulled);
+            }
+            const text = await masked(world, [['https://site.test/book.txt', 'text/plain', 'fetch', undefined, { decodedBodySize: 1 << 20 }]], [], () => 'word '.repeat(200000));
+            check(world + ' a long text is no playlist', !text.hits.length && text.calls.length === 1);
+            const json = await masked(world, [['https://site.test/big', 'application/json', 'fetch', undefined, { decodedBodySize: 190000 }], ['https://cdn.test/big.js', 'text/javascript', 'fetch', undefined, { decodedBodySize: 190000 }]], [], () => master);
+            check(world + ' long data and scripts are not read', !json.calls.length);
+            const texts = [...Array(9).keys()].map(i => ['https://cdn.test/t/' + 'abcdefghi'[i] + '.txt', 'text/plain', 'fetch', undefined, { decodedBodySize: 1 << 20 }]);
+            const after = await masked(world, [], [...texts, small('pl/abc', 'text/plain')], url => /abc$/.test(url) ? master : 'word');
+            check(world + ' long texts come after short replies and get three places', after.hits.length === 1 && after.calls.length === 4 && /abc$/.test(after.calls[0].url), after.calls.map(c => c.url).join());
+            const mpd = '<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period></Period></MPD>';
+            const xml = await masked(world, [small('get/a', 'application/xml'), small('get/b', 'application/xml')], [], url => /a$/.test(url) ? mpd : '<rss version="2.0"></rss>');
+            check(world + ' plain XML is DASH only when its text says so', xml.hits.length === 1 && xml.hits[0].m === 'application/dash+xml' && /a$/.test(xml.hits[0].u));
+            const hinted = await masked(world, [], [...Array(12).keys()].map(i => small('playlist/' + 'abcdefghijkl'[i], 'image/jpeg')), () => 'ok');
+            check(world + ' pictures never get all the places, whatever their address says', hinted.calls.length === 6, hinted.calls.length);
+            const among = async (rows, last) => {
+              const r = await masked(world, [], [...rows, last], url => url === last[0] ? master : 'ok');
+              return r.hits.length === 1 && r.hits[0].u === last[0] && r.calls.filter(c => c.init.headers.Range).length <= 8;
+            };
+            check(world + ' numbered pictures leave room for a playlist', await among([0, 1, 2].map(i => small('i/' + i + '.jpg', 'image/jpeg')), small('pl/abc.jpg', 'image/jpeg')));
+            check(world + ' numbered data leaves room for a playlist', await among([...Array(9).keys()].map(i => small('api/' + i, 'text/plain')), small('pl/abc', 'text/plain')));
+            check(world + ' an address that says playlist is read before other data', await among([...Array(20).keys()].map(i => own('api/x' + 'abcdefghijklmnopqrst'[i])), own('get/playlist')));
+            const quiet = await masked(world, [small('h/seg-1.ts', 'video/mp2t'), small('h/seg-2.ts', 'video/mp2t')], []);
+            check(world + ' two pieces of a stream tell of a player', quiet.sent.filter(m => m.t === 'b' && m.p === 1).length === 1 && !quiet.calls.length);
+            const one = await masked(world, [small('h/seg-1.ts', 'video/mp2t')], []);
+            check(world + ' one piece does not', !one.sent.some(m => m.p === 1));
+          }
           const unknown = await masked(world, [], [load('j', 'video/mp4', {})], () => new Response(film, { status: 206 }));
           check(world + ' leaves a file of unknown size to the app', files(unknown)[0]?.z === 0);
           const seg = await masked(world, [], [load('s/one')], answer(piece), false, false, ({ feed }) => feed(Array.from({ length: 9 }, (_, i) => load('t/' + i))));
@@ -953,7 +1009,7 @@ async function main() {
 
     {
       // A load can start while evaluateJavascript still sees the outgoing DOM.
-      const mainScan = (page, selectors, nonce) => {
+      const mainScan = (page, selectors, nonce, kept) => {
         const template = /private fun mainScript\(nonce: String\): String = """([\s\S]*?)"""/.exec(scanKt)[1];
         const [, extra, after] = /scanExtra = "(.*)", after = "(.*)"\)}/.exec(template);
         const sources = unescape(sourcesTpl).replace(/\$max/g, '500').replace(/\$frame/g, 'false')
@@ -961,11 +1017,24 @@ async function main() {
           .replace('$scanExtra', extra).replace('$after', after.replaceAll('\\n', '\n'));
         const script = template.replace('$nonce', nonce).replace(/^\$\{sources\(.*\)\}$/m, () => sources);
         const reports = [];
-        const win = { MaglevScan: { report: m => reports.push(JSON.parse(m)) }, addEventListener() {} };
-        const doc = { URL: page, baseURI: page, images: [], addEventListener() {}, querySelectorAll: s => selectors[s] ?? [] };
+        const win = kept?.win ?? { addEventListener() {} };
+        win.MaglevScan = { report: m => reports.push(JSON.parse(m)) };
+        const doc = { URL: page, baseURI: page, images: [], addEventListener() {}, ...kept?.doc, querySelectorAll: s => selectors[s] ?? [] };
         new Function('window', 'document', 'setTimeout', script)(win, doc, () => {});
         return reports.flatMap(r => r.items.map(item => ({ ...item, documentUrl: r.documentUrl })));
       };
+      {
+        const live = [];
+        const target = {
+          addEventListener: (type, run, capture) => live.push([type, run, !!capture]),
+          removeEventListener: (type, run, capture) => { const at = live.findIndex(x => x[0] === type && x[1] === run && x[2] === !!capture); if (at >= 0) live.splice(at, 1); },
+        };
+        const kept = { win: { ...target }, doc: target };
+        mainScan('https://blog.test/0', {}, 'n0', kept);
+        const one = live.length;
+        for (let i = 1; i <= 30; i++) mainScan('https://blog.test/' + i, {}, 'n' + i, kept);
+        check('thirty address changes leave one scan listening, not thirty', one > 4 && live.length === one, one + ' then ' + live.length);
+      }
       const trackPlayer = video({});
       const tracks = [el('track', { src: '/en.vtt', kind: 'captions' }), el('track', { src: '/fr.ttml' }),
         el('track', { src: '/de.dfxp', kind: 'subtitles' }), el('track', { src: '/chapters.vtt', kind: 'chapters' }),
@@ -1668,13 +1737,15 @@ async function main() {
       const letters = [...new Set([...scanKt.matchAll(/send\(\{ t: ([^,]+),/g)].flatMap((m) => m[1].match(/'\w'/g)).map((l) => l[1]))];
       check('every message of a frame has a letter of its own that the app reads', letters.length >= 7 && new Set(branches).size === branches.length && letters.every((l) => branches.includes(l)), letters.join() + ' read as ' + branches.join());
       check('a piece found later takes back what was only guessed', /if \(m\.piece\) \{\s+dropFiles\(reply, m\.locked\)/.test(viewKt) && /scripted\[item\.id\] = ScriptedFile\(reply, seen\.whole\)/.test(body('onWholeFile')) && /filterValues \{ it\.frame === reply && \(locked \|\| !it\.whole\) \}/.test(body('dropFiles')));
-      check('the note that a player can\'t be saved is held back by a file, not lost with it', /if \(!blobOwed \|\| streamFound \|\| scripted\.isNotEmpty\(\)\) return\s+blobOwed = false\s+onPageNote\(mapOf\("note" to "blob"\)\)/.test(body('noteBlob')) &&
+      check('the note that a player can\'t be saved is held back by a file, not lost with it', /if \(!blobOwed \|\| streamFound \|\| scripted\.isNotEmpty\(\) \|\| !carried\.isEmpty\(\)\) return\s+blobOwed = false\s+onPageNote\(mapOf\("note" to "blob"\)\)/.test(body('noteBlob')) &&
         /takeBack\([^\n]*\)\s+noteBlob\(\)/.test(body('dropFiles')) && /blobOwed = true\s+noteBlob\(\)[\s\S]*?BLOB_NOTE_WAIT_MS\)/.test(body('oweBlobNote')) && /oweBlobNote\(nonce\)/.test(body('onSniffMessage')) && (viewKt.match(/blobOwed = false/g) ?? []).length === 3);
       check('a player on the page itself waits the same way, so the note never shows beside its file or playlist',
         /if \(report\.blob\) oweBlobNote\(page\)/.test(body('onScanReport')) && (viewKt.match(/"note" to "blob"/g) ?? []).length === 1);
       check('a file taken back that stays listed still holds the note back', /if \(tracker\.takeBack\(ids\)\) scheduleFlush\(\)[\s\S]*?scripted\.keys\.removeAll \{ it in ids && it !in tracker \}/.test(body('takeBack')) && !/scripted\.keys\.removeAll\(/.test(viewKt));
+      check('a playlist the page had to send something for is no row, by address or by type', /if \(c\.stream == "hls"\) hlsSeen = true[\s\S]*?if \(c\.stream != null && !method\.equals\("GET", ignoreCase = true\)\) return[\s\S]*?addStream\(item\)/.test(body('noteNetwork')) && /if \(url in posted && seen\?\.byGet != true\) return[\s\S]*?addStream\(item\)/.test(body('onSniffMessage')));
+      check('and the script\'s own look at it is refused before it is sent', /if \(repeatsPost\(url, request\.requestHeaders\)\) return refusedLook\(\)\s+if \(accepted\) posted\.note/.test(viewKt) && /INSPECTION_ACCEPT \} &&\s+url in posted && recentHeaders\.get\(url\)\?\.byGet != true/.test(viewKt));
       check('the app keeps which requests were a GET', /byGet = method == "GET"\)/.test(body('noteNetwork')) && /noteNetwork\(url, request\.requestHeaders, mainFrame = request\.isForMainFrame, method = request\.method\)/.test(viewKt));
-      check('a whole file needs a request of this page and no playlist', /return\s+val seen = recentHeaders\.get\(url\) \?: return\s+if \(!seen\.byGet \|\| \(size == 0L && !seen\.whole\)\) return/.test(body('onWholeFile')));
+      check('a whole file needs a request of this page and no playlist', /return\s+val seen = recentHeaders\.get\(url\) \?: return\s+if \(!seen\.byGet \|\| \(size == 0L && !seen\.whole && !complete\)\) return/.test(body('onWholeFile')));
     }
     check('a frame\'s items carry that frame\'s origin as Referer',
       /val referer = origin\?\.toString\(\)/.test(viewKt) && /PageScan\.toItem\(e, curUrl, curTitle, referer\)/.test(viewKt));
@@ -1865,8 +1936,10 @@ async function main() {
     const asks = [];
     let clock = 0, busy = true, after = '30', refuses = () => busy;
     const net = async (url, init) => { asks.push(init.method + ' ' + url); return url.includes('busy.test') && refuses() ? resp(429, { 'retry-after': after }) : resp(200, { 'content-length': '500' }); };
+    let setting = '1080', onSetting;
     const modules = {
       react: {},
+      '../../utils/prefs/browser': { getBrowserPrefs: () => ({ streamQuality: setting }), subscribeBrowserPrefs: (run) => { onSetting = run; } },
       '../../utils/videoSites': { isVideoSiteUrl: () => false, isEmbeddedVideoPage: () => false },
       '../../utils/foundSize': { ...s, createHostRests: () => s.createHostRests(() => clock), fetchFileInfo: (url, headers) => s.fetchFileInfo(url, headers, net) },
       './FoundDownload': { downloadHeaders: async () => ({}) },
@@ -1878,6 +1951,19 @@ async function main() {
     const [a, b2, other, live] = [file('a', 'busy.test'), file('b', 'busy.test'), file('c', 'cdn.test'), mk('l', { url: 'https://busy.test/l.m3u8', stream: 'hls', ext: 'm3u8', size: null })];
     let wants = 0, probes = 0;
     const look = (i) => lib.lookUpSize(i, 'ua', async () => { probes++; return { ok: true }; }, () => { wants++; return true; });
+    {
+      const film = mk('film', { url: 'https://cdn.test/film.m3u8', stream: 'hls', ext: 'm3u8', size: null });
+      const variant = (id, height, estBytes) => ({ id, height, width: null, bandwidth: height, codecs: null, estBytes, audio: 'muxed' });
+      const size = async () => (await lib.lookUpSize(film, 'ua', async () => { probes++; return { ok: true, variants: [variant('a', 1080, 5000), variant('b', 720, 3000)] }; }, () => true)).size;
+      const first = await size();
+      onSetting();
+      const same = await size();
+      const before = probes;
+      setting = '720';
+      onSetting();
+      check('a new quality setting drops the size of the old one', first === 5000 && same === 5000 && before === 1 && lib.knownSizeOf(film) === null && (await size()) === 3000, [first, same, before].join());
+      probes = 0;
+    }
     await look(a);
     check('one refusal stops every lookup at that server', (await look(b2)) === undefined && (await look(live)) === undefined && asks.join() === 'HEAD https://busy.test/a.mp4' && probes === 0, asks.join());
     check('and they do not count as asked', wants === 1, wants);
@@ -1932,6 +2018,19 @@ async function main() {
   const v = (o) => ({ id: 'x', height: null, width: null, bandwidth: 0, codecs: null, estBytes: null, audio: 'muxed', ...o });
   check('largest quality estimate, flagged as an estimate', JSON.stringify(s.streamEstimate([v({ height: 480, estBytes: 100 }), v({ height: 1080, estBytes: 900 })])) === JSON.stringify({ bytes: 900, height: 1080 }));
   check('no estimate in the manifest is null', s.streamEstimate([v({ height: 480 })]) === null && s.streamEstimate([]) === null);
+  {
+    const { pickStreamVariant } = await import('../components/browser/streamChoice.ts');
+    const { STREAM_QUALITIES } = await import('../utils/prefs/browser.ts');
+    const ladder = [v({ id: 'a', height: 2160, bandwidth: 9, estBytes: 9000 }), v({ id: 'b', height: 720, bandwidth: 3, estBytes: 3000 }), v({ id: 'c', height: 1080, bandwidth: 5, estBytes: 5000 })];
+    const blind = [v({ id: 'hi', bandwidth: 9, estBytes: 9000 }), v({ id: 'lo', bandwidth: 2, estBytes: 2000 })];
+    check('the row shows the quality the sheet preselects, for every setting', [ladder, blind].every((all) => STREAM_QUALITIES.filter((q) => q !== 'ask').every((q) => {
+      const row = s.streamEstimate(all, q), sheet = pickStreamVariant(all, q);
+      return row?.bytes === sheet.estBytes && row.height === sheet.height;
+    })));
+    check('the saved setting counts when none is passed: 1080p by default', s.streamEstimate(ladder)?.height === 1080);
+    check('"Ask for quality" preselects none, so the biggest stands for the stream', s.streamEstimate(ladder, 'ask')?.bytes === 9000);
+    check('a preselected quality without an estimate never borrows another one', s.streamEstimate([ladder[0], v({ height: 1080 })], '1080') === null);
+  }
   {
     const src = read('components/browser/useFoundSize.ts');
     check('streams are probed through the engine, not guessed', /probeStream/.test(src) && /streamEstimate\(/.test(src));

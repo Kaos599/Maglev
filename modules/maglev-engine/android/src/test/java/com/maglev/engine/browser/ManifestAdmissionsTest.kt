@@ -22,8 +22,10 @@ class ManifestAdmissionsTest {
             assertEquals(1, tracker.size())
             assertEquals(setOf("network", "stream-sniff"), tracker.drain().single().userAgents.toSet())
             for (n in 2..8) assertTrue(admissions.admit("https://media.invalid/manifest.m3u8?channel=$n"))
-            assertFalse(admissions.admit("https://media.invalid/manifest.m3u8?channel=9"))
             assertTrue("a previously admitted request can still add metadata", admissions.admit(first))
+            val made = mutableListOf<String>()
+            assertTrue("the newest video is listed", admissions.admit("https://media.invalid/manifest.m3u8?channel=9", drop = { made.add(it) }))
+            assertEquals("the oldest one makes room", listOf(FoundClassifier.idOf(FoundClassifier.requestAddress(first)!!)), made)
         }
     }
 
@@ -38,8 +40,10 @@ class ManifestAdmissionsTest {
         assertTrue(admissions.admit("https://media.invalid/manifest?channel=two&token=5"))
         admissions.clear()
         for (n in 1..100) assertTrue(admissions.admit("https://h$n.invalid/manifest"))
-        assertFalse(admissions.admit("https://h101.invalid/manifest"))
-        assertTrue(admissions.admit("https://h1.invalid/manifest"))
+        var went = 0
+        assertTrue(admissions.admit("https://h101.invalid/manifest", drop = { went++ }))
+        assertEquals("the page never holds more than its limit", 1, went)
+        assertTrue(admissions.admit("https://h2.invalid/manifest"))
         admissions.clear()
         assertTrue(admissions.admit("https://h101.invalid/manifest"))
     }
@@ -52,8 +56,39 @@ class ManifestAdmissionsTest {
         assertTrue(admissions.admit("https://media.invalid/master.m3u8?sig=a%2fb&&"))
         assertTrue(admissions.admit("https://media.invalid/master.m3u8?sig=a%2Fb&"))
         for (n in 4..8) assertTrue(admissions.admit("https://media.invalid/master.m3u8?channel=$n"))
-        assertFalse(admissions.admit("https://media.invalid/master.m3u8?channel=9"))
+        assertFalse(admissions.admit("https://media.invalid/master.m3u8?channel=9", keep = { true }))
         assertTrue(admissions.admit(first))
+    }
+
+    private fun id(url: String) = FoundClassifier.idOf(FoundClassifier.requestAddress(url)!!)
+
+    @Test fun whatPlaysNeverMakesRoomAndARowReturnsOnce() {
+        val admissions = ManifestAdmissions()
+        val videos = (1..10).map { "https://media.invalid/v$it/master.m3u8" }
+        val out = mutableListOf<String>()
+        for (v in videos.take(9)) assertTrue(admissions.admit(v, keep = { it == id(videos[0]) }, drop = { out.add(it) }))
+        assertEquals(listOf(id(videos[1])), out)
+        assertTrue("the page went back to it", admissions.admit(videos[1]))
+        for (v in videos.drop(2)) admissions.admit(v)
+        for (v in videos.take(1) + videos.drop(2)) admissions.admit(v)
+        assertFalse("nine channels asked for in turn do not push each other out for ever",
+            (1..20).all { n -> var moved = false; admissions.admit(videos[n % 9], drop = { moved = true }); moved })
+    }
+
+    @Test fun whatAMainPlaylistNamesTakesNoPlace() {
+        val admissions = ManifestAdmissions()
+        val main = "https://media.invalid/p0/master.m3u8"
+        val parts = (1..6).map { "https://media.invalid/p0/$it.m3u8" }
+        assertTrue(admissions.admit(main))
+        for (p in parts.take(3)) assertTrue(admissions.admit(p))
+        admissions.names(id(main), parts)
+        for (p in parts) assertTrue(admissions.admit(p, main = id(main)))
+        val out = mutableListOf<String>()
+        for (n in 1..7) assertTrue(admissions.admit("https://media.invalid/p$n/master.m3u8", drop = { out.add(it) }))
+        assertTrue("eight videos fit", out.isEmpty())
+        assertTrue(admissions.admit("https://media.invalid/p8/master.m3u8", drop = { out.add(it) }))
+        assertEquals(listOf(id(main)), out)
+        assertFalse("a quality does not outlive its video", admissions.admit(parts[0], main = id(main)))
     }
 
     @Test fun concurrentObservationsChargeTheSameRequestOnce() {
@@ -66,10 +101,19 @@ class ManifestAdmissionsTest {
             }
             start.countDown()
             assertTrue(results.all { it.get(5, TimeUnit.SECONDS) })
-            for (n in 2..8) assertTrue(admissions.admit("https://media.invalid/master.m3u8?channel=$n"))
-            assertFalse(admissions.admit("https://media.invalid/master.m3u8?channel=9"))
+            for (n in 2..8) assertTrue(admissions.admit("https://media.invalid/master.m3u8?channel=$n", drop = { throw AssertionError("charged twice") }))
+            assertFalse(admissions.admit("https://media.invalid/master.m3u8?channel=9", keep = { true }))
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    @Test fun aQualityThatPlaysKeepsItsPlaceAmongHundreds() {
+        val admissions = ManifestAdmissions()
+        val main = id("https://media.invalid/p0/master.m3u8")
+        val parts = (0..ManifestAdmissions.MAX_PARTS).map { "https://media.invalid/p0/$it.m3u8" }
+        val out = mutableListOf<String>()
+        for (p in parts) assertTrue(admissions.admit(p, main = main, keep = { it == id(parts[0]) }, drop = { out.add(it) }))
+        assertEquals(listOf(id(parts[1])), out)
     }
 }

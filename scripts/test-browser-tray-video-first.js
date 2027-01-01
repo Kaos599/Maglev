@@ -48,7 +48,20 @@ async function filesListRules() {
   ];
   const sizeOf = (i) => i.size;
   const nameOf = (i) => i.name;
-  check('largest: unknown videos and streams, then known sizes, then other unknowns; newest first in a tie', ids(l.sortFiles(files, 'largest', sizeOf, nameOf)) === 'live,clip,film,photo,doc,unknownImg');
+  check('largest: known sizes with the unknown videos and streams right after the largest video, then other unknowns; newest first in a tie', ids(l.sortFiles(files, 'largest', sizeOf, nameOf)) === 'film,live,clip,photo,doc,unknownImg');
+  {
+    const big = mk('zip', { kind: 'archive', ext: 'zip', size: 900 * MB });
+    const short = mk('short', { size: 2 * MB });
+    const after = ids(l.sortFiles([short, ...files, big], 'largest', sizeOf, nameOf));
+    check('a larger file that is no video stays above, smaller videos go below', after === 'zip,film,live,clip,short,photo,doc,unknownImg', after);
+    const measured = mk('hls', { stream: 'hls', ext: 'm3u8', size: 50 * MB });
+    const stream = ids(l.sortFiles([measured, ...files], 'largest', sizeOf, nameOf));
+    check('a stream with a known size counts as a known video', stream === 'hls,live,clip,film,photo,doc,unknownImg', stream);
+    const none = ids(l.sortFiles([...files.filter((i) => i.id !== 'film'), big], 'largest', sizeOf, nameOf));
+    check('with no video of a known size the unknown ones are first', none === 'live,clip,zip,photo,doc,unknownImg', none);
+    const known = ids(l.sortFiles([files[0], short, files[3]], 'largest', sizeOf, nameOf));
+    check('with no unknown video the order is by size', known === 'film,short,photo', known);
+  }
   check('newest found first', ids(l.sortFiles(files, 'newest', sizeOf, nameOf)) === 'doc,live,film,clip,unknownImg,photo');
   check('by the shown name', ids(l.sortFiles([mk('b', { name: 'b10' }), mk('a', { name: 'B9' }), mk('c', { name: 'a' })], 'name', sizeOf, nameOf)) === 'c,a,b');
   check('0, 1 and 500 files sort', l.sortFiles([], 'largest', sizeOf, nameOf).length === 0 && l.sortFiles([mk('a')], 'largest', sizeOf, nameOf).length === 1 && l.sortFiles(many(500), 'largest', sizeOf, nameOf).length === 500);
@@ -62,11 +75,11 @@ async function filesListRules() {
     check('files still waiting keep page order below them', half.slice(15).join() === clips.slice(15).map((i) => i.id).join(), half.slice(15).join());
     const state = { photo: 'done', unknownImg: 'later', clip: 'later', film: 'done', live: 'asking', doc: 'asking' };
     const mixed = ids(l.sortFiles(files, 'largest', sizeOf, nameOf, (i) => state[i.id]));
-    check('a video nobody will measure leads like a stream; a picture nobody will measure comes last', mixed === 'live,clip,film,photo,doc,unknownImg', mixed);
+    check('a video nobody will measure goes where a stream goes; a picture nobody will measure comes last', mixed === 'film,live,clip,photo,doc,unknownImg', mixed);
     const waits = ids(l.sortFiles(files, 'largest', sizeOf, nameOf, (i) => (i.id === 'clip' ? 'asking' : state[i.id])));
-    check('a video that waits for its size stays below the measured files', waits === 'live,film,photo,clip,doc,unknownImg', waits);
+    check('a video that waits for its size stays below the measured files', waits === 'film,live,photo,clip,doc,unknownImg', waits);
     const mobile = ids(l.sortFiles(files, 'largest', sizeOf, nameOf, (i) => (sizeOf(i) ? 'done' : 'later')));
-    check('on mobile data, with no lookups planned, the video is still first', mobile === 'live,clip,film,photo,unknownImg,doc', mobile);
+    check('on mobile data, with no lookups planned, the videos are still above the other files', mobile === 'film,live,clip,photo,unknownImg,doc', mobile);
     check('before any answer the list is in page order', ids(l.sortFiles(clips, 'largest', () => null, nameOf, () => 'asking')) === ids(clips));
   }
 
@@ -215,6 +228,17 @@ async function filesListRules() {
     check('also when more files come', l.keepTicked(kept, [...pushed.slice(1), mk('n3')], ticked)[0].id === 'f0');
     check('and goes once it is not ticked', l.keepTicked(kept, pushed, new Set(['f400'])) === pushed && l.keepTicked(kept, pushed, null) === pushed);
     check('a list with room keeps nothing the page took back', l.keepTicked(many(3), many(2), new Set(['f2'])).length === 2);
+    {
+      const streams = many(9, () => ({ stream: 'hls', ext: 'm3u8' }));
+      const left = streams.slice(1);
+      const tick = new Set(['f0']);
+      const held = l.keepTicked(streams, left, tick);
+      check('a ticked stream the page took back stays, also in a short list', ids(held) === ids(streams), ids(held));
+      check('and goes once it is not ticked', l.keepTicked(held, left, new Set(['f3'])) === left && l.keepTicked(held, left, null) === left);
+      check('a stream that was not ticked goes', l.keepTicked(streams, left, new Set(['f3'])) === left);
+      const back = [...left, mk('f0', { stream: 'hls', ext: 'm3u8' })];
+      check('one that comes back is listed once', l.keepTicked(held, back, tick) === back);
+    }
     const view = { ...l.newFilesView(), picked: new Set() };
     check('a batch that ends leaves select mode open', l.afterBatch(view, [full[0]], []).picked?.size === 0 && l.afterBatch({ ...view, picked: null }, [full[0]], []).picked === null);
   }
@@ -315,6 +339,34 @@ async function timedSort() {
     s.wait(10000);
     check('and is not repeated for a file that comes later', s.order() === 'd,c,b,a,e' && s.list().stale, s.order());
   }
+  {
+    const sized = [mk('a', { size: 9 * MB }), mk('b', { size: 5 * MB }), mk('c', { size: 2 * MB })];
+    const plays = (...x) => ({ playing: new Set(x) });
+    const s = open(sized);
+    check('with nothing playing the largest is first', s.order() === 'a,b,c', s.order());
+    s.set(plays('c'));
+    check('what starts to play goes first and the others keep their order', s.order() === 'c,a,b' && !s.list().stale, s.order());
+    s.set(plays());
+    s.set(plays('c'));
+    check('a pause moves nothing', s.order() === 'c,a,b', s.order());
+    s.set(plays());
+    check('nor does its end', s.order() === 'c,a,b', s.order());
+    s.set({ ...plays('n'), items: [...sized, mk('n', { size: MB })] });
+    check('the next video goes above it, also one that was just found', s.order() === 'n,c,a,b', s.order());
+    s.view({ picked: new Set(['a']) });
+    s.set(plays('b'));
+    check('no row moves while files are ticked', s.order() === 'n,c,a,b', s.order());
+    s.view({ picked: null });
+    check('it moves when that is over', s.order() === 'b,n,c,a', s.order());
+    s.set({ visible: false, ...plays() });
+    s.set({ visible: true, view: l.newFilesView() });
+    check('the next opening sorts afresh', s.order() === 'a,b,c,n', s.order());
+    const read = open(sized, { reader: true });
+    read.set(plays('c'));
+    check('no row moves under a screen reader', read.order() === 'a,b,c', read.order());
+    check('the playing row is first in every order', ['largest', 'newest', 'name', 'found'].every((sort) =>
+      l.listFiles({ items: sized, tiny: [], filters: l.NO_FILTERS, sort, hideSmall: false, showSmall: false, ctx: { sizeOf: (i) => i.size, nameOf: (i) => i.id, inTransfers: () => false }, held: null, lead: new Set(['b']) }).shown[0].id === 'b'));
+  }
   const ways = {
     'a touch or a scroll': (s) => s.act((list) => list.noteTouch()),
     Select: (s) => s.view({ picked: new Set() }),
@@ -395,8 +447,8 @@ async function timedSort() {
     check('a closed list asks for nothing', asked.length === 2, asked.join());
   }
   {
-    const s = open([mk('film', { size: 9 * MB }), mk('clip'), mk('pic', { kind: 'image', ext: 'jpg' })], { metered: true });
-    check('on mobile data the video of unknown size is on top, the picture at the end', s.order() === 'clip,film,pic', s.order());
+    const s = open([mk('pic', { kind: 'image', ext: 'jpg' }), mk('clip'), mk('film', { size: 9 * MB })], { metered: true });
+    check('on mobile data the video of unknown size is right after the known one, the picture at the end', s.order() === 'film,clip,pic', s.order());
   }
 }
 
@@ -464,7 +516,8 @@ async function main() {
 
   console.log('small and late files');
   {
-    const big = mk('big', { size: 9 * MB });
+    // No video has a known size, so the unknown one sorts first. Its late size would move it, unless its place is held.
+    const big = mk('big', { kind: 'archive', ext: 'zip', size: 9 * MB });
     const late = mk('late');
     const icon = mk('icon', { kind: 'image', ext: 'png', size: 1024 });
     const files = [big, late, icon];
@@ -484,7 +537,7 @@ async function main() {
     const gone = listOf([big], { held: first.held });
     check('Undo puts a removed file back in its place', idsOf(gone) === 'big' && idsOf(listOf([big, late], { held: gone.held })) === 'late,big');
     const cleared = listOf([], { held: first.held });
-    check('after an emptied list the next files are sorted afresh', idsOf(listOf([mk('y', { size: MB }), mk('x')], { held: cleared.held })) === 'x,y');
+    check('after an emptied list the next files are sorted afresh', idsOf(listOf([mk('y', { kind: 'archive', ext: 'zip', size: MB }), mk('x')], { held: cleared.held })) === 'x,y');
     {
       const twenty = Array.from({ length: 20 }, (_, i) => mk('d' + i, { size: (20 - i) * MB }));
       const news = mk('news', { size: 99 * MB });
@@ -502,7 +555,7 @@ async function main() {
       check('and said', l.noMatchText({ ...l.NO_FILTERS, query: 'big' }, 1) === '1 file with "big" in its name is hidden.' && l.noMatchText({ ...l.NO_FILTERS, query: 'i' }, 2) === '2 files with "i" in their names are hidden.' && l.noMatchText({ ...l.NO_FILTERS, query: 'zzz' }, 0) === 'Nothing here is called "zzz".');
     }
     const only = listOf(files, { filters: { ...l.NO_FILTERS, types: new Set(['video']) } });
-    check('chip counts ignore the chosen types', only.counts.get('image') === 1 && only.all === 3 && idsOf(only) === 'late,big');
+    check('chip counts ignore the chosen types', only.counts.get('image') === 1 && only.all === 3 && idsOf(only) === 'late');
   }
 
   console.log('select mode and the line');
