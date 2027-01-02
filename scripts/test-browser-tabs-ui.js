@@ -28,7 +28,8 @@ const menu = read('components/browser/LinkMenu.tsx');
 const card = read('components/browser/PopupCard.tsx');
 const set = read('app/settings/browser-blocking.tsx');
 const popupSites = read('app/settings/browser-popup-sites.tsx');
-const copy = read('constants/copy.ts');
+const { browserTabs, historyCopy } = require('../constants/copy.ts');
+const { browserCopy } = require('../constants/browserCopy.ts');
 const pkg = read('package.json');
 
 const retryBridge = read('modules/maglev-engine/src/MaglevBrowser.tsx');
@@ -159,7 +160,8 @@ check('configured sites share one manager with independent controls', /copy\.sit
   /popupOverridePatch/.test(read('app/settings/browser-site-rules.tsx')) && /redirectBlockHosts/.test(read('app/settings/browser-site-rules.tsx')));
 
 console.log('copy and style');
-check('copy keys exist', ['tabButtonMany', 'capNotice', 'openedInNewTab', 'switchTo', 'closedTab', 'closedAll', 'popupsRow', 'blockedOnPage'].every((k) => copy.includes(k)));
+check('copy keys exist', ['tabButtonMany', 'capNotice', 'openedInNewTab', 'switchTo', 'closedTab', 'closedAll'].every((k) =>
+  Object.hasOwn(browserTabs, k)) && Object.hasOwn(browserTabs.thisPage, 'popupsRow') && typeof browserTabs.thisPage.blockedOnPage === 'function');
 check('no hex colours and no system monospace in the new files', [view, hook, sw, menu, card, set, scr].every((s) => !HEX.test(s) && !/fontFamily: 'monospace'/.test(s)));
 check('icons come from PixelIcon only', [sw, menu, card].every((s) => !/@expo\/vector-icons/.test(s)));
 check('the test is chained after test-browser-tabs.js', /node scripts\/test-browser-tabs\.js && node scripts\/test-browser-tabs-ui\.js/.test(pkg));
@@ -169,9 +171,10 @@ check('in the tab bar the screen skips the bottom inset (the tab bar already pad
 
 // History from a blank tab
 const recent = read('components/browser/StartPage.tsx'); // the Recent list now lives in StartPage (RecentHistory.tsx is gone)
-check('⋮ is enabled on a blank tab (gated on ready, not on a page)', /accessibilityLabel="More"[\s\S]{0,40}disabled=\{!ready\}/.test(scr) && !/accessibilityLabel="More"[\s\S]{0,40}disabled=\{!hasPage\}/.test(scr));
-check('with no page the sheet is titled Browser', /hasPage \? historyCopy\.menuTitlePage : historyCopy\.menuTitleBlank/.test(scr) && /menuTitleBlank: 'Browser'/.test(read('constants/copy.ts')));
-check('page tools and site controls require a page; library remains available on a blank tab', /hasPage \? <ListRow icon="file-doc" title="Page tools"/.test(scr) && /hasPage \? <ListRow icon="shield" title="Site controls"/.test(scr) && /<ListRow icon="bookmark" title="Library"/.test(scr) && /menuSection === 'library'[\s\S]*?bookmarkCopy\.menuRow[\s\S]*?historyCopy\.menuRow[\s\S]*?pageMenuCopy\.browserSettings/.test(scr));
+check('⋮ is enabled on a blank tab (gated on ready, not on a page)', browserCopy.address.more === 'More' &&
+  /accessibilityLabel=\{bc\.address\.more\}[\s\S]{0,40}disabled=\{!ready\}/.test(scr) && !/accessibilityLabel=\{bc\.address\.more\}[\s\S]{0,40}disabled=\{!hasPage\}/.test(scr));
+check('with no page the sheet is titled Browser', /hasPage \? historyCopy\.menuTitlePage : historyCopy\.menuTitleBlank/.test(scr) && historyCopy.menuTitleBlank === 'Browser');
+check('page tools and site controls require a page; library remains available on a blank tab', browserCopy.menu.tools === 'Page tools' && browserCopy.menu.site === 'Site controls' && browserCopy.menu.library === 'Library' && /hasPage \? <ListRow icon="file-doc" title=\{bc\.menu\.tools\}/.test(scr) && /hasPage \? <ListRow icon="shield" title=\{bc\.menu\.site\}/.test(scr) && /<ListRow icon="bookmark" title=\{bc\.menu\.library\}/.test(scr) && /menuSection === 'library'[\s\S]*?bookmarkCopy\.menuRow[\s\S]*?historyCopy\.menuRow[\s\S]*?pageMenuCopy\.browserSettings/.test(scr));
 check('a blank tab shows the start page (Recent folded in, with its own empty state)', /<StartPage[\s\S]{0,200}onOpen=/.test(scr) && /<EmptyBlock icon="bookmark"/.test(recent));
 check('Recent lists 6 from history, refreshes on change, and links to the History screen', /listHistory\(\{ limit: HISTORY_SAMPLE \}\)/.test(recent) && /START_RECENT_LIMIT = 6/.test(recent) && /useHistoryVersion\(\)/.test(recent) && /\/browser-history/.test(recent) && /bookmarkCopy\.seeAll/.test(recent));
 check('Recent shows nothing when Save history is off or the store fails', /saveHistory/.test(recent) && /\(\) => live && setRows\(\[\]\)/.test(recent));

@@ -35,7 +35,6 @@ const tab = read('components/browser/TabWebView.tsx');
 const bar = read('components/browser/FindBar.tsx');
 const scr = read('app/browser.tsx');
 const set = read('app/settings/browser-general.tsx');
-const copy = read('constants/copy.ts');
 const pkg = read('package.json');
 
 async function main() {
@@ -79,7 +78,11 @@ async function main() {
   check('switching tabs closes find', /findTab\.current !== activeId\) closeFind\(\)/.test(scr));
   check('a new document closes find', /newDocument && id === findTab\.current\) closeFind\(\)/.test(scr));
   check('the menu has a Find in page row (Text size lives in Settings, Browser, General)', /findCopy\.menuRow/.test(scr));
-  check('copy: find and text size strings', /export const findCopy/.test(copy) && /'Find in page'/.test(copy) && /'No matches'/.test(copy) && /`Match \$\{n\} of \$\{total\}`/.test(copy) && /'Previous match'/.test(copy) && /'Next match'/.test(copy) && /'Close find'/.test(copy) && /export const textSizeCopy/.test(copy));
+  const { findCopy, textSizeCopy } = await import('../constants/copy.ts');
+  check('copy: find and text size strings', findCopy.menuRow === 'Find in page' && findCopy.noMatches === 'No matches' &&
+    findCopy.count(2, 3) === '2/3' && findCopy.matchLabel(2, 3) === 'Match 2 of 3' &&
+    findCopy.previous === 'Previous match' && findCopy.next === 'Next match' && findCopy.close === 'Close find' &&
+    textSizeCopy.title === 'Text size' && textSizeCopy.reset === 'Reset');
 
   console.log('text size');
   const P = await import('../utils/prefs/browser.ts');

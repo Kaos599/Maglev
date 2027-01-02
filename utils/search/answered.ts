@@ -2,6 +2,7 @@
 import type { SourceStatus } from './types';
 import { API_KEY_REFUSED_MESSAGE, REFUSED_MESSAGE } from './http.ts';
 import { refusedSourceCopy } from '../../constants/copy.ts';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 /**
  * A source answered when it returned a list (with or without hits). A source that is still searching,
@@ -34,10 +35,9 @@ export function tallySources(sources: SourceStatus[]): SourceTally {
 
 /** "1 needs a quick check", "2 need a quick check · 1 didn't respond", or "" when everything answered. */
 export function unansweredNote(t: SourceTally): string {
-  const parts: string[] = [];
-  if (t.needsCheck > 0) parts.push(t.needsCheck === 1 ? '1 needs a quick check' : `${t.needsCheck} need a quick check`);
-  if (t.failed > 0) parts.push(t.failed === 1 ? "1 didn't respond" : `${t.failed} didn't respond`);
-  return parts.join(' · ');
+  const checks = t.needsCheck > 0 ? discoveryCopy.search.needsCheck(t.needsCheck) : '';
+  const failures = t.failed > 0 ? discoveryCopy.search.failed(t.failed) : '';
+  return checks && failures ? discoveryCopy.search.unansweredChecksAndFailures({ checks, failures }) : checks || failures;
 }
 
 /**
@@ -46,8 +46,8 @@ export function unansweredNote(t: SourceTally): string {
  */
 export function sourcesLine(t: SourceTally): { text: string; bad: boolean } | null {
   if (t.total === 0 || t.answered >= t.total) return null;
-  if (t.answered === 0) return { text: 'No source answered', bad: true };
-  return { text: `${t.answered} of ${t.total} sources`, bad: false };
+  if (t.answered === 0) return { text: discoveryCopy.search.noSourceAnswered, bad: true };
+  return { text: discoveryCopy.search.sourceCount({ answered: t.answered, total: t.total }), bad: false };
 }
 
 /** True when no source answered at all (and there was at least one). */
@@ -57,24 +57,27 @@ export function allFailed(t: SourceTally): boolean {
 
 /** "84 results · 1 didn't respond"; "Stopped · " leads when the user stopped the search. */
 export function resultsSummary(count: number, t: SourceTally, stopped: boolean): string {
-  const base = `${stopped ? 'Stopped · ' : ''}${count} ${count === 1 ? 'result' : 'results'}`;
   const note = unansweredNote(t);
-  return note ? `${base} · ${note}` : base;
+  if (note) return stopped ? discoveryCopy.search.summaryStopped(count, { note }) : discoveryCopy.search.summaryRunning(count, { note });
+  return stopped ? discoveryCopy.search.stoppedResults(count) : discoveryCopy.search.results(count);
 }
 
 /** A plain reason a source did not answer. Built from the state and the message the search already keeps. */
 export function unansweredReason(s: SourceStatus): string {
-  if (s.state === 'timeout') return "Didn't answer in time";
+  if (s.state === 'timeout') return discoveryCopy.search.timedOut;
   if (s.state === 'blocked') {
-    const known = [REFUSED_MESSAGE, API_KEY_REFUSED_MESSAGE, refusedSourceCopy.reason];
-    return s.message !== undefined && known.includes(s.message) ? s.message : 'Blocked by a bot check';
+    if (s.failureReason === 'refused-after-check') return refusedSourceCopy.reason;
+    if (s.failureReason === 'key-refused') return API_KEY_REFUSED_MESSAGE;
+    if (s.failureReason === 'refused') return REFUSED_MESSAGE;
+    if (s.message === refusedSourceCopy.reason || s.message === API_KEY_REFUSED_MESSAGE || s.message === REFUSED_MESSAGE) return s.message;
+    return discoveryCopy.search.blockedByBotCheck;
   }
-  if (s.state === 'challenge') return 'Needs a quick check';
+  if (s.state === 'challenge') return discoveryCopy.search.needsQuickCheck;
   const m = s.message ?? '';
-  if (m === 'Down for maintenance' || m === 'Not answering right now') return m;
-  if (/^HTTP 5\d\d$/.test(m)) return 'Not answering right now';
-  if (/network|failed to fetch|offline|connection|dns|resolve|timed? ?out/i.test(m)) return 'No connection';
-  return "Didn't respond";
+  if (m === discoveryCopy.search.downForMaintenance || m === discoveryCopy.search.notAnswering) return m;
+  if (/^HTTP 5\d\d$/.test(m)) return discoveryCopy.search.notAnswering;
+  if (s.failureReason === 'network' || /network|failed to fetch|offline|connection|dns|resolve|timed? ?out/i.test(m)) return discoveryCopy.search.noConnection;
+  return discoveryCopy.search.didntRespond;
 }
 
 export interface UnansweredSource {
@@ -95,7 +98,7 @@ export const isRefusal = (s: SourceStatus): boolean => s.state === 'challenge' |
 
 /** A source that refused Maglev right after its check needs no check any more: it counts as one that didn't respond. */
 export function asRefused(s: SourceStatus): SourceStatus {
-  return { ...s, state: 'blocked', message: refusedSourceCopy.reason };
+  return { ...s, state: 'blocked', failureReason: 'refused-after-check', message: refusedSourceCopy.reason };
 }
 
 /** After the user closes the "needs a quick check" line, it stays away this long. */

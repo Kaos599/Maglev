@@ -32,6 +32,8 @@ import org.json.JSONObject
  * - `yt-dlp.new`: a download in progress. Never run. Deleted at start-up.
  * - `yt-dlp.prev`: the copy that was in use, kept until the new one has run once. While it exists, the copy at the path
  *   hasn't proved itself, so start-up puts `yt-dlp.prev` back.
+ * - `yt-dlp.compiled`: the copy in use with its modules compiled on this phone ([YtDlpCompiled]). Reads run it while it
+ *   matches the checked copy; it never replaces that copy.
  *
  * Library source (0.18.1): https://github.com/yausername/youtubedl-android/blob/master/library/src/main/java/com/yausername/youtubedl_android/YoutubeDL.kt
  * zipimport: https://github.com/python/cpython/blob/3.12/Lib/zipimport.py
@@ -55,7 +57,7 @@ object YtDlpInstall {
     private const val REASON_CHARS = 1200
 
     private val lock = ReentrantReadWriteLock()
-    private val killer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "maglev-ytdlp-test").apply { isDaemon = true } }
+    internal val killer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "maglev-ytdlp-test").apply { isDaemon = true } }
 
     private const val PLUGIN_ASSET = "yt-dlp-plugins"
     private const val PLUGIN_DIR = "maglev-ytdlp-plugins"
@@ -96,7 +98,28 @@ object YtDlpInstall {
     private fun prevFile(context: Context): File = File(dir(context), YoutubeDL.ytdlpBin + PREV)
 
     /** Runs [block] while no swap can happen. Many reads can run together. */
-    fun <T> reading(context: Context, block: () -> T): T = reading(prevFile(context), block)
+    fun <T> reading(context: Context, block: () -> T): T = try {
+        reading(prevFile(context), block)
+    } finally {
+        YtDlpCompiled.afterRead(context)
+    }
+
+    /** True while at least one read holds the lock. */
+    internal fun readsRunning(): Boolean = lock.readLockCount > 0
+
+    /**
+     * Runs [block] with the write lock when nobody has it now, else returns null at once. It never waits in line: a
+     * waiting writer would also hold back every read that comes after it.
+     */
+    internal fun <T : Any> ifIdle(block: () -> T): T? {
+        val w = lock.writeLock()
+        if (!w.tryLock()) return null
+        try {
+            return block()
+        } finally {
+            w.unlock()
+        }
+    }
 
     /** An installation is provisional as long as startup would restore the previous copy. */
     internal fun discardBackup(backup: File): Boolean = !backup.exists() || backup.delete()
@@ -138,6 +161,7 @@ object YtDlpInstall {
             }
             downloadFile(context).delete()
             File(dir(context), YoutubeDL.ytdlpBin + PREV + ".tmp").delete()
+            YtDlpCompiled.sweep(dir(context))
         } finally {
             w.unlock()
         }
@@ -223,6 +247,8 @@ object YtDlpInstall {
                 if (!discardBackup(prev)) return InstallResult(Outcome.FAILED)
                 // Reads cached by the old copy may hold what it got wrong: the next read uses the new one.
                 VideoSites.clearReadCache(context)
+                YtDlpCompiled.discard(context)
+                YtDlpCompiled.soon(context)
                 return InstallResult(Outcome.INSTALLED)
             }
             return try {
@@ -242,7 +268,8 @@ object YtDlpInstall {
     }
 
     /**
-     * `yt-dlp --version` through the library, the same way a read runs it (same Python, same options). A run that takes
+     * `yt-dlp --version` through the library, the same way a read runs it (same Python, same options), always on the
+     * copy at the library's path and never on the compiled one made from it. A run that takes
      * longer than [TEST_RUN_MS] gets repeated stop requests through the library until `execute` returns.
      * The library throws a [YoutubeDLException] holding stderr when the exit code isn't 0, so that message is the reason.
      * A failure is logged with its reason (redacted), because "didn't run" alone can't be fixed from a bug report.
@@ -261,7 +288,7 @@ object YtDlpInstall {
             val request = YoutubeDLRequest(emptyList<String>()).addOption("--version")
             // Same plugin option a read passes, so a release that rejects it or breaks on the plugin is rolled back here.
             pluginDir(context, expectedVersion)?.let { request.addOption("--plugin-dirs", it.absolutePath) }
-            val out = YoutubeDL.execute(request, id, null)
+            val out = YtDlpCompiled.original(context) { YoutubeDL.execute(request, id, null) }
             // How long a bare Python start plus yt-dlp import takes, to compare with a read's process time.
             Log.i(YouTubePeek.TIMING_TAG, "ytdlp --version stage=python_start ms=${(System.nanoTime() - started) / 1_000_000L}")
             val first = out.out.trim().lineSequence().firstOrNull()?.trim().orEmpty()
@@ -320,27 +347,31 @@ object YtDlpInstall {
         }
     }
 
-    @Volatile
-    private var hashCache: Triple<Long, Long, String>? = null
+    /** The SHA-256 of one path, as lowercase hex, kept until the file's size or time changes. */
+    internal class HashCache {
+        @Volatile
+        private var hit: Triple<Long, Long, String>? = null
+
+        /** Null when there is no file or it can't be read. */
+        fun of(f: File): String? = try {
+            // Taken before reading: a file swapped in meanwhile then misses the cache instead of getting this hash.
+            val size = f.length()
+            val time = f.lastModified()
+            val known = hit
+            when {
+                !f.isFile -> null
+                known != null && known.first == size && known.second == time -> known.third
+                else -> FileInputStream(f).use { sha256(it) }.also { hit = Triple(size, time, it) }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    private val runningHash = HashCache()
 
     /** SHA-256 of the copy in use, as lowercase hex, or null when there is none. Cached on the file's size and time. */
-    fun runningSha256(context: Context): String? = try {
-        val f = file(context)
-        if (!f.isFile) {
-            null
-        } else {
-            val hit = hashCache
-            if (hit != null && hit.first == f.length() && hit.second == f.lastModified()) {
-                hit.third
-            } else {
-                val h = FileInputStream(f).use { sha256(it) }
-                hashCache = Triple(f.length(), f.lastModified(), h)
-                h
-            }
-        }
-    } catch (t: Throwable) {
-        null
-    }
+    fun runningSha256(context: Context): String? = runningHash.of(file(context))
 
     fun sha256(input: java.io.InputStream): String {
         val md = MessageDigest.getInstance("SHA-256")
@@ -360,7 +391,9 @@ object YtDlpInstall {
      * record from one phone with a file from another. Fields: `installedSha` (the copy this updater put in place and
      * saw run), `checkedAt` (epoch ms the last check reached GitHub), `result`, `error`, `badSha` (a release that failed
      * its test run, with `badReason`, `badKind` ("error" or "timeout") and `badTries` beside it; skipped by the background
-     * check until a newer one is out, except that a timeout gets one automatic retry; Check now always tries again).
+     * check until a newer one is out, except that a timeout gets one automatic retry; Check now always tries again),
+     * `compiled` (see [YtDlpCompiled]: `source` and `sha`, the SHA-256 of the copy it was made from and of the compiled
+     * file, `python`, the Python that made it, and `tries`).
      */
     @Synchronized
     fun readStatus(context: Context): JSONObject = try {
@@ -387,7 +420,10 @@ object YtDlpInstall {
         }
     }
 
-    /** True when the copy in use is one this updater checked and saw run, not the library's built-in one. */
+    /**
+     * True when the copy in use is one this updater checked and saw run, not the library's built-in one. A read on the
+     * compiled file counts too: [YtDlpCompiled] runs it only while this is true and it was made from this copy.
+     */
     fun runsCheckedDownload(context: Context): Boolean {
         val installed = readStatus(context).optString("installedSha", "")
         return installed.isNotEmpty() && installed == runningSha256(context)

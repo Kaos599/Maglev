@@ -12,6 +12,7 @@ import {
 import { PixelIcon } from '../PixelIcon';
 import { Button, Sheet } from '../ui';
 import { Collapsible } from './Collapsible';
+import { commonCopy } from '../../constants/commonCopy.ts';
 
 export interface CapabilitiesSheetProps {
   visible: boolean;
@@ -30,7 +31,7 @@ export function CapabilitiesSheet({ visible, onClose, modelName, providerName }:
   return (
     <Sheet visible={visible} onClose={onClose} title={CAPABILITIES_TITLE} scroll={false}>
       <ScrollView style={styles.scroll} contentContainerStyle={styles.body}>
-        <Text style={styles.label}>It can</Text>
+        <Text style={styles.label}>{commonCopy.assistantUi.can}</Text>
         {CAN_DO.map((t) => (
           <View key={t} style={styles.row}>
             <View style={styles.icon}>
@@ -39,7 +40,7 @@ export function CapabilitiesSheet({ visible, onClose, modelName, providerName }:
             <Text style={styles.copy}>{t}</Text>
           </View>
         ))}
-        <Text style={[styles.label, styles.gap]}>It can't</Text>
+        <Text style={[styles.label, styles.gap]}>{commonCopy.assistantUi.cant}</Text>
         {CANT_DO.map((t) => (
           <View key={t} style={styles.row}>
             <View style={styles.icon}>
@@ -57,8 +58,8 @@ export function CapabilitiesSheet({ visible, onClose, modelName, providerName }:
         <Collapsible
           open={techOpen}
           onToggle={() => setTechOpen((o) => !o)}
-          accessibilityLabel={techOpen ? 'Hide technical details' : 'Show technical details'}
-          header={<Text style={styles.techLabel}>Technical details</Text>}
+          accessibilityLabel={techOpen ? commonCopy.assistantUi.hideTechnical : commonCopy.assistantUi.showTechnical}
+          header={<Text style={styles.techLabel}>{commonCopy.assistantUi.technicalDetails}</Text>}
         >
           <View style={styles.tech}>
             {facts.map((f) => (
@@ -70,7 +71,7 @@ export function CapabilitiesSheet({ visible, onClose, modelName, providerName }:
         </Collapsible>
       </ScrollView>
       <View style={styles.footer}>
-        <Button label="Got it" fullWidth onPress={onClose} />
+        <Button label={commonCopy.assistantUi.gotIt} fullWidth onPress={onClose} />
       </View>
     </Sheet>
   );

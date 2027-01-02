@@ -4,7 +4,9 @@ const { createModeChange } = require('../utils/browser/modeChange.ts');
 (async () => {
   let retries = 0, mode = false, ready = false, wipes = 0, pending = false;
   const events = [];
+  let warnings = 0;
   const change = createModeChange({
+    warnBeforeEnd: () => { warnings++; },
     checkWipe: async () => {},
     current: () => mode,
     ready: async retry => { if (retry) retries++; return ready; },
@@ -78,7 +80,10 @@ const { createModeChange } = require('../utils/browser/modeChange.ts');
   assert.equal(mode, true);
   assert.equal(wipes, 0);
   ready = false;
+  assert.equal(warnings, 0);
   change.ask(false);
+  change.ask(false);
+  assert.equal(warnings, 1, 'warn only when opening a real exit confirmation');
   await change.confirm();
   assert.equal(mode, true);
   assert.equal(change.snapshot(), 'failed');

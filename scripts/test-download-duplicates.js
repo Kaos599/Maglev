@@ -1,6 +1,7 @@
 // Local fixture for interactive link adds. The production lock and real files are tested in Rust.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { readAndroidStrings } = require('./lib/android-strings');
 const read = name => fs.readFileSync(name, 'utf8');
 /** Runs the real hook: a new name keeps the last answer on screen, but nothing can act on it until the new one is in. */
 async function lookupKeepsPlace(source) {
@@ -17,6 +18,7 @@ async function lookupKeepsPlace(source) {
     useEffect: (run, deps) => { const s = slot(() => ({})); if (!same(s.deps, deps)) effects.push(() => { s.off?.(); s.off = run(); s.deps = deps; }); },
   };
   const deps = {
+    '../../constants/addCopy': await import('../constants/addCopy.ts'),
     react: { ...react, default: react }, '../../constants/copy': { empty: {}, notices: {} },
     '../../context/EngineContext': { useEngineActions: () => ({ restartEngine: async () => true }), useEngineState: () => state },
     'maglev-engine': { maglevEngine: { downloadConflict: (url, options) => new Promise(done => asked.push({ name: options.name, done })) } },
@@ -102,7 +104,7 @@ async function lookupKeepsPlace(source) {
 }
 
 async function checkDuplicates() {
-  const { MockDownloads } = await import('../modules/maglev-engine/src/MaglevMockDownloads.ts');
+  const { MockDownloads, mockSizeFor } = await import('../modules/maglev-engine/src/MaglevMockDownloads.ts');
   const m = new MockDownloads({ blockedReason: () => null, folder: () => '/a', changed: () => {} });
   const saved = new MockDownloads({ blockedReason: () => null, folder: () => '/a', changed: () => {} });
   const original = await saved.add('https://files.test/a.bin', { name: 'a.bin' });
@@ -250,7 +252,9 @@ async function checkDuplicates() {
   assert.match(askUi, /above\.map\([\s\S]*?<ButtonPair>\s*\{choiceButton\(main, 'primary'\)\}\s*\{choiceButton\('cancel', 'secondary'\)\}\s*<\/ButtonPair>/,
     'the other choices sit above the last row, which is Cancel on the left and the main action on the right');
   assert.match(askUi, /above\.map\(c => choiceButton\(c, 'secondary'\)\)/, 'only the main action is filled');
-  assert.match(confirmUi, /<ButtonPair>[\s\S]*?'Replace'[\s\S]*?'Keep old link' : 'Cancel'[\s\S]*?<\/ButtonPair>/,
+  const { addCopy } = await import('../constants/addCopy.ts');
+  assert.deepEqual([addCopy.startOver, addCopy.replace, addCopy.keepOldLink, addCopy.cancel], ['Start over…', 'Replace', 'Keep old link', 'Cancel']);
+  assert.match(confirmUi, /<ButtonPair>[\s\S]*?label=\{step === 'mismatch' \? addCopy\.startOver : addCopy\.replace\}[\s\S]*?label=\{step === 'mismatch' \? addCopy\.keepOldLink : decisionCopy\.cancel\.duplicate\}[\s\S]*?<\/ButtonPair>/,
     'replacing is on the right and the way back on the left');
   assert.ok(panel.includes("if (!hit || hit.state === 'staging') return null"));
   assert.ok(panel.includes('pendingConflict(current?.hit, removingDl)'));
@@ -288,6 +292,26 @@ async function checkDuplicates() {
   saved.step(1);
   assert.equal(saved.stateOf(waiting.id), 'error');
   console.log('PASS offline queue checks the plan and defers the probe to Resume');
+  // The size the screen showed stays on the queued row, is no reason to refuse another link, and goes once the link answers.
+  const seen = async (url, seenSize) => {
+    const opts = { name: url.slice(-5), paused: true, queued: true, duplicateAction: 'check', seenSize };
+    const { id } = await sized.add(url, { ...opts, duplicatePlan: sized.plan(url, opts) });
+    return { id, size: () => sized.snapshots().find(d => d.id === id).size };
+  };
+  const sized = new MockDownloads({ blockedReason: () => null, folder: () => '/a', changed: () => {} });
+  const shown = await seen('https://files.test/a.zip', 524288);
+  sized.step(1);
+  assert.equal(shown.size(), 524288);
+  sized.resume(shown.id);
+  sized.step(1);
+  assert.equal(shown.size(), mockSizeFor('https://files.test/a.zip'));
+  const moved = await seen('https://files.test/b.zip', 524288);
+  assert.equal((await sized.refreshUrl(moved.id, 'https://files.test/c.zip', {})).ok, true);
+  assert.equal(moved.size(), null);
+  for (const [i, bad] of [-1, 0, 1.5, NaN, null, undefined].entries()) {
+    assert.equal((await seen(`https://files.test/${i}.bin`, bad)).size(), null);
+  }
+  console.log('PASS a queued row shows the size the screen showed until its link answers');
   const share = read(root + 'share/QuickShareAdd.kt');
   assert.ok(share.includes('"duplicatePlan" to file?.plan'));
   assert.ok(share.includes('knownInfo.plan != got.plan'));
@@ -323,8 +347,15 @@ async function checkDuplicates() {
   assert.ok(staged.includes('it + ("plan" to res["plan"])'));
   assert.ok(activity.includes('out.duplicate && cls.kind == ShareKind.FILE_LINK'));
   assert.ok(activity.includes('if (card == null) attachCard()'));
-  assert.ok(activity.includes('CardButton(CardAction.OPEN_IN_MAGLEV, "Review choices")'));
+  const android = await readAndroidStrings();
+  assert.ok(activity.includes('CardButton(CardAction.OPEN_IN_MAGLEV, text(R.string.maglev_share_card_review_choices))'));
+  assert.equal(android.maglev_share_card_review_choices, 'Review choices');
   assert.ok(activity.includes('CardAction.OPEN_IN_MAGLEV -> openMaglev(null)'));
+  const { browserCopy } = await import('../constants/browserCopy.ts');
+  assert.equal(addCopy.start, 'Start');
+  assert.equal(browserCopy.download.start, 'Start');
+  assert.equal(addCopy.cancel, 'Cancel');
+  assert.equal(browserCopy.download.cancel, 'Cancel');
   for (const file of ['app/add-download.tsx', 'components/browser/FoundDownload.tsx']) {
     const s = read(file);
     assert.ok(s.includes('useDownloadConflict(') && s.includes('<DuplicateChoices'));
@@ -335,11 +366,13 @@ async function checkDuplicates() {
     assert.ok(s.includes('<LookupRecovery recovery={duplicate.recovery}'));
     assert.doesNotMatch(s, /duplicate\.checking \?[^:]*: duplicate\.recovery/, file + ' keeps its buttons while a name is checked');
     assert.match(s, /label=\{queueCopy\.addToQueue\}[^>]*?duplicate\.checking/, file + ' waits for the answer before Add to queue');
-    assert.match(s, /label="Start"[^>]*?duplicate\.checking/, file + ' waits for the answer before Start');
+    const start = file.startsWith('app/') ? /label=\{addCopy\.start\}[^>]*?duplicate\.checking/ : /label=\{bc\.download\.start\}[^>]*?duplicate\.checking/;
+    assert.match(s, start, file + ' waits for the answer before Start');
     assert.equal(s.match(/held=\{duplicate\.checking\}/g)?.length, 2, file + ' cannot be pressed during a check');
     assert.doesNotMatch(s, /disabled=\{[^}]*duplicate\.checking/, file + ' dims only for a slow check');
     assert.equal(s.match(/disabled=\{[^}]*duplicate\.slow/g)?.length, 2);
-    assert.ok(!/label="Cancel"[^>]*duplicate\.(checking|slow)/.test(s), file + ' can always be canceled');
+    const cancel = s.match(/<Button label=\{(?:addCopy|bc\.download)\.cancel\}[^>]*>/g);
+    assert.ok(cancel?.length && cancel.every(button => !/duplicate\.(checking|slow)/.test(button)), file + ' can always be canceled');
     assert.match(s, /<LookupRecovery recovery=\{duplicate\.recovery\}[^>]*onCancel=/, file + ' offers Cancel when the check fails');
     assert.ok(!s.includes('if (ok) void start(false, queuedAdd)'));
     assert.match(s, /await startDownload\((?:urlRef\.current|t\.url), \{[^;]*duplicateAction: 'check'/);

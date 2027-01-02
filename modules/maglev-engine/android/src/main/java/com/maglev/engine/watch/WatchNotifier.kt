@@ -10,6 +10,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.maglev.engine.R
 import com.maglev.engine.service.Notifications
 import com.maglev.engine.share.ShareHandoff
+import com.maglev.engine.text
 
 /**
  * Posts "<title> is up" for a watch. Open and Download are routes
@@ -25,11 +26,11 @@ object WatchNotifier {
      */
     fun notificationId(watchId: String): Int = Notifications.banded(Notifications.WATCH_BAND, watchId)
 
-    private fun ensureChannel(c: Context) {
+    fun ensureChannel(c: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val ch = NotificationChannel(CHANNEL, "Watches", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "A title you are watching for has a new result"
+        val ch = NotificationChannel(CHANNEL, text(R.string.maglev_watch_channel), NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = text(R.string.maglev_watch_channel_description)
         }
         nm.createNotificationChannel(ch)
     }
@@ -41,7 +42,7 @@ object WatchNotifier {
     fun notify(c: Context, n: Map<String, Any?>): Boolean {
         val id = n["id"]?.toString() ?: return false
         val title = n["title"]?.toString() ?: return false
-        val text = n["text"]?.toString() ?: ""
+        val body = n["text"]?.toString() ?: ""
         val openUrl = n["openUrl"]?.toString() ?: return false
         val downloadUrl = n["downloadUrl"]?.toString()
         return try {
@@ -50,12 +51,12 @@ object WatchNotifier {
             val b = NotificationCompat.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.ic_tile_maglev)
                 .setContentTitle(title)
-                .setContentText(text)
+                .setContentText(body)
                 .setAutoCancel(true)
                 .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
                 .setContentIntent(link(c, openUrl, nid))
-                .addAction(0, "Open", link(c, openUrl, nid))
-            if (!downloadUrl.isNullOrEmpty()) b.addAction(0, "Download", link(c, downloadUrl, nid + 0x10000))
+                .addAction(0, text(R.string.maglev_watch_open), link(c, openUrl, nid))
+            if (!downloadUrl.isNullOrEmpty()) b.addAction(0, text(R.string.maglev_watch_download), link(c, downloadUrl, nid + 0x10000))
             val nm = NotificationManagerCompat.from(c)
             if (!nm.areNotificationsEnabled()) return false
             nm.notify(nid, b.build())

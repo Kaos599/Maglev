@@ -5,6 +5,7 @@
 import type { StreamAudioTrack, StreamKind, StreamProbe, StreamSelection, StreamVariant } from '../../modules/maglev-engine/src/MaglevEngine.types';
 import { playlistKind } from './defaultName.ts';
 import { sizeLabel } from '../../constants/format.ts';
+import { browserCopy as bc } from '../../constants/browserCopy.ts';
 import type { StreamQuality } from '../../utils/prefs/browser.ts';
 
 /** Some playlists advertise 0x0 when the video dimensions are unknown. */
@@ -54,29 +55,29 @@ export function isAudioOnly(v: StreamVariant): boolean {
 
 /** "1080p", "Audio only", or Low / Medium / High quality by bandwidth when the stream gives no height. */
 export function qualityName(v: StreamVariant, all: readonly StreamVariant[]): string {
-  if (hasHeight(v)) return `${v.height}p`;
-  if (isAudioOnly(v)) return 'Audio only';
+  if (hasHeight(v)) return bc.stream.height({ pixels: v.height });
+  if (isAudioOnly(v)) return bc.stream.audioOnly;
   if (!Number.isFinite(v.bandwidth) || v.bandwidth <= 0) {
     const index = all.findIndex(x => x.id === v.id);
-    return all.length > 1 && index >= 0 ? `Stream ${index + 1}` : 'Stream';
+    return all.length > 1 && index >= 0 ? bc.stream.numbered({ position: index + 1 }) : bc.stream.title;
   }
   const blind = all.filter((x) => !hasHeight(x) && !isAudioOnly(x) && x.bandwidth > 0 && Number.isFinite(x.bandwidth)).sort((a, b) => a.bandwidth - b.bandwidth);
-  if (blind.length <= 1) return 'Medium quality';
+  if (blind.length <= 1) return bc.stream.mediumQuality;
   const i = blind.findIndex((x) => x.id === v.id);
-  if (i <= 0) return 'Low quality';
-  if (i === blind.length - 1) return 'High quality';
-  return 'Medium quality';
+  if (i <= 0) return bc.stream.lowQuality;
+  if (i === blind.length - 1) return bc.stream.highQuality;
+  return bc.stream.mediumQuality;
 }
 
 /** "1080p · ~1.2 GB" (a stream's size is always an estimate). The size is left out when it is unknown. */
 export function qualityLabel(v: StreamVariant, all: readonly StreamVariant[]): string {
   const name = qualityName(v, all);
-  return v.estBytes != null && v.estBytes > 0 ? `${name} · ${sizeLabel(v.estBytes, false)}` : name;
+  return v.estBytes != null && v.estBytes > 0 ? bc.stream.withSize({ name, size: sizeLabel(v.estBytes, false) }) : name;
 }
 
 /** The track name, else its language, else "Track N" (N counts from 1). */
 export function audioLabel(t: StreamAudioTrack, index: number): string {
-  return t.name?.trim() || t.lang?.trim() || `Track ${index + 1}`;
+  return t.name?.trim() || t.lang?.trim() || bc.stream.track({ position: index + 1 });
 }
 
 /** Keep probe order and original IDs. An empty HLS group shares no tracks. */

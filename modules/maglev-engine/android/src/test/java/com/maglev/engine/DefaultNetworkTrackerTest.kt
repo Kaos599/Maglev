@@ -12,7 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class DefaultNetworkTrackerTest {
+class DefaultNetworkTrackerTest : WithEnglishTexts() {
     @Test fun firstNetworkIsNotASwitch() {
         val t = DefaultNetworkTracker<String>()
         assertFalse(t.available("wifi"))

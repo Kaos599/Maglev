@@ -28,8 +28,10 @@ use std::time::Instant;
 use adblock::lists::{
     parse_filter, FilterFormat, FilterParseError, FilterSet, ParseOptions, RuleTypes,
 };
-use adblock::request::Request;
-use adblock::resources::{PermissionMask, Resource};
+use adblock::request::{Request, RequestType};
+use adblock::resources::{
+    InMemoryResourceStorage, PermissionMask, Resource, ResourceImpl, ResourceStorageBackend,
+};
 use adblock::Engine;
 use arc_swap::ArcSwapOption;
 use parking_lot::Mutex;
@@ -146,12 +148,20 @@ pub fn compile_texts_trusted(lists: &[(&str, &str, &str)], trusted: &[&str]) -> 
 
 /// The scriptlet and redirect resources Kotlin loaded from the APK (`load_resources`). An engine doesn't keep them in
 /// its file, so each engine, compiled or read back, gets them again.
-static RESOURCES: Mutex<Option<Arc<Vec<Resource>>>> = Mutex::new(None);
+static RESOURCES: Mutex<Option<Arc<InMemoryResourceStorage>>> = Mutex::new(None);
+
+struct SharedResources(Arc<InMemoryResourceStorage>);
+
+impl ResourceStorageBackend for SharedResources {
+    fn get_resource(&self, resource_ident: &str) -> Option<ResourceImpl> {
+        self.0.get_resource(resource_ident)
+    }
+}
 
 fn use_loaded_resources(engine: &mut Engine) {
     let loaded = RESOURCES.lock().clone();
     if let Some(r) = loaded {
-        engine.use_resources(r.iter().cloned());
+        engine.use_resource_storage(SharedResources(r));
     }
 }
 
@@ -165,7 +175,8 @@ pub fn load_resources(path: &str) -> Result<usize, FilterError> {
         FilterError::new("FILTERS_UNREADABLE", "The filter resources couldn't be read.")
     })?;
     let n = list.len();
-    *RESOURCES.lock() = Some(Arc::new(list));
+    let storage = InMemoryResourceStorage::from_resources(list);
+    *RESOURCES.lock() = Some(Arc::new(storage));
     Ok(n)
 }
 
@@ -191,6 +202,10 @@ pub fn encode(engine: &Engine) -> Vec<u8> {
 
 /// Reads an engine file back. Refuses another file, another adblock version or build, or a damaged body.
 pub fn decode(bytes: &[u8]) -> Result<Engine, FilterError> {
+    decode_owned(bytes.to_vec())
+}
+
+fn decode_owned(mut bytes: Vec<u8>) -> Result<Engine, FilterError> {
     let format = || {
         FilterError::new(
             "FILTERS_FORMAT",
@@ -203,7 +218,12 @@ pub fn decode(bytes: &[u8]) -> Result<Engine, FilterError> {
         return Err(format());
     }
     let mut engine = Engine::default();
-    engine.deserialize(&rest[nl + 1..]).map_err(|_| format())?;
+    // Move the body to the aligned start of the allocation without retaining a second copy.
+    let start = MAGIC.len() + nl + 1;
+    bytes.copy_within(start.., 0);
+    bytes.truncate(bytes.len() - start);
+    // SAFETY: the engine takes sole ownership of this Vec; its byte slice is stable and immutable.
+    unsafe { engine.deserialize_from_owner(bytes) }.map_err(|_| format())?;
     use_loaded_resources(&mut engine);
     Ok(engine)
 }
@@ -284,8 +304,7 @@ pub fn compile_to_file(
         FilterError::new("FILTERS_WRITE", "The filter engine couldn't be read back.")
     })?;
     let bytes = written.len();
-    let engine = decode(&written)?;
-    drop(written);
+    let engine = decode_owned(written)?;
     let ids: Vec<&str> = specs.iter().map(|s| s.id.as_str()).collect();
     canary::run(&engine, &ids).map_err(|m| FilterError::new("FILTERS_CANARY", m))?;
     {
@@ -316,7 +335,7 @@ pub fn load(path: &str, epoch: i64) -> Result<usize, FilterError> {
             let bytes = fs::read(path).map_err(|_| {
                 FilterError::new("FILTERS_FORMAT", "The saved filter engine is missing.")
             })?;
-            Arc::new(decode(&bytes)?)
+            Arc::new(decode_owned(bytes)?)
         }
     };
     ACTIVE.store(Some(engine));
@@ -342,26 +361,45 @@ pub const UNREADABLE: i32 = -2;
 /// One request against an engine. `should_block` already folds in exceptions, `$important` and
 /// `$badfilter`; a `$redirect` match without a resource is a block.
 pub fn check_with(engine: &Engine, url: &str, source: &str, kind: &str, method: &str) -> i32 {
+    let (kind, second) = match kind {
+        "media,xmlhttprequest" => ("media", Some(RequestType::Xmlhttprequest)),
+        "other,xmlhttprequest" => ("other", Some(RequestType::Xmlhttprequest)),
+        "xmlhttprequest,other" => ("xmlhttprequest", Some(RequestType::Other)),
+        _ => (kind, None),
+    };
     match Request::new(
         url,
         source,
         kind,
         if method.is_empty() { "GET" } else { method },
     ) {
-        Ok(req) => {
-            let result = engine.check_network_request(&req);
-            if result.should_block() {
-                match result.redirect.as_deref() {
-                    Some(url) if url.starts_with("data:") => REDIRECT,
-                    _ => BLOCK,
-                }
-            } else if result.exception.is_some() {
-                EXCEPTED
-            } else {
-                ALLOW
+        Ok(mut req) => {
+            let first = verdict(engine, &req);
+            let Some(other) = second else { return first };
+            if first == EXCEPTED {
+                return first;
             }
+            // Request::new overrides the caller's type for WebSocket URLs.
+            if req.request_type != RequestType::Websocket {
+                req.request_type = other;
+            }
+            first | (verdict(engine, &req) << 2)
         }
         Err(_) => UNREADABLE,
+    }
+}
+
+fn verdict(engine: &Engine, req: &Request) -> i32 {
+    let result = engine.check_network_request(req);
+    if result.should_block() {
+        match result.redirect.as_deref() {
+            Some(url) if url.starts_with("data:") => REDIRECT,
+            _ => BLOCK,
+        }
+    } else if result.exception.is_some() {
+        EXCEPTED
+    } else {
+        ALLOW
     }
 }
 
@@ -397,8 +435,9 @@ fn as_javascript(data_url: &str) -> String {
 
 pub fn redirect(url: &str, source: &str, kind: &str, method: &str) -> Option<String> {
     ACTIVE
-        .load_full()
-        .and_then(|e| redirect_with(&e, url, source, kind, method))
+        .load()
+        .as_ref()
+        .and_then(|e| redirect_with(e, url, source, kind, method))
 }
 
 /// The address a main-frame navigation should go to instead, when a `$removeparam` rule strips something. `None` when
@@ -581,14 +620,109 @@ fn wrap_scriptlets(script: &str) -> String {
 /// The cosmetic resources of one address against the engine in use.
 pub fn cosmetic(url: &str) -> Cosmetic {
     match ACTIVE.load().as_ref() {
-        Some(engine) => cosmetic_with(engine, url),
+        Some(engine) => {
+            let result = cosmetic_with(engine, url);
+            #[cfg(any(feature = "jni-bridge", test))]
+            remember_exceptions(&result.exceptions);
+            result
+        }
         None => Cosmetic::default(),
     }
 }
 
 #[cfg(any(feature = "jni-bridge", test))]
-fn parse_exceptions(json: &str) -> serde_json::Result<HashSet<String>> {
-    serde_json::from_str(json)
+struct ExceptionSet {
+    canonical: Box<str>,
+    android: Option<Box<str>>,
+    selectors: Arc<HashSet<String>>,
+    charge: usize,
+}
+
+// Cache only list-derived selectors. Never retain an address, a page's classes or arbitrary JNI input.
+#[cfg(any(feature = "jni-bridge", test))]
+static EXCEPTIONS: Mutex<Vec<ExceptionSet>> = Mutex::new(Vec::new());
+
+#[cfg(any(feature = "jni-bridge", test))]
+fn remember_exceptions(selectors: &[String]) {
+    remember_exceptions_in(&EXCEPTIONS, selectors);
+}
+
+#[cfg(any(feature = "jni-bridge", test))]
+fn remember_exceptions_in(cache: &Mutex<Vec<ExceptionSet>>, selectors: &[String]) {
+    const BUDGET: usize = 1024 * 1024;
+    if selectors.is_empty() || selectors.len() > 4000 {
+        return;
+    }
+    let Ok(json) = serde_json::to_string(selectors) else { return };
+    if json.len() > 256 * 1024 || cached_exceptions(cache, &json).is_some() {
+        return;
+    }
+    let android = json.contains('/').then(|| json.replace('/', "\\/").into_boxed_str());
+    let parsed: HashSet<String> = selectors.iter().cloned().collect();
+    // Admission budget, not process RSS. Include both encodings and charge two slots per
+    // usable entry for hash table slack, in addition to the owned selector strings.
+    let charge = json.len()
+        + android.as_deref().map_or(0, str::len)
+        + parsed.capacity() * 2 * (std::mem::size_of::<String>() + 1)
+        + parsed.iter().map(String::capacity).sum::<usize>();
+    if charge > BUDGET {
+        return;
+    }
+    let set = ExceptionSet {
+        android,
+        canonical: json.into_boxed_str(),
+        selectors: Arc::new(parsed),
+        charge,
+    };
+    let mut entries = cache.lock();
+    if entries.iter().any(|s| s.canonical == set.canonical) {
+        return;
+    }
+    let mut total = charge + entries.iter().map(|s| s.charge).sum::<usize>();
+    while entries.len() >= 8 || total > BUDGET {
+        total -= entries.remove(0).charge;
+    }
+    entries.push(set);
+}
+
+#[cfg(any(feature = "jni-bridge", test))]
+fn cached_exceptions(cache: &Mutex<Vec<ExceptionSet>>, json: &str) -> Option<Arc<HashSet<String>>> {
+    cache
+        .lock()
+        .iter()
+        .find(|s| s.canonical.as_ref() == json || s.android.as_deref() == Some(json))
+        .map(|s| Arc::clone(&s.selectors))
+}
+
+#[cfg(any(feature = "jni-bridge", test))]
+fn parse_exceptions(json: &str) -> serde_json::Result<Arc<HashSet<String>>> {
+    if json != "[]" {
+        if let Some(set) = cached_exceptions(&EXCEPTIONS, json) {
+            return Ok(set);
+        }
+    }
+    serde_json::from_str(json).map(Arc::new)
+}
+
+/// Stop before JNI makes a second, oversized copy. Always emit complete JSON strings.
+#[cfg(any(feature = "jni-bridge", test))]
+fn selectors_reply(selectors: Vec<String>) -> String {
+    let mut out = String::from(r#"{"ok":true,"selectors":["#);
+    for (index, selector) in selectors.into_iter().take(4000).enumerate() {
+        if selector.len() > 256 * 1024 {
+            break;
+        }
+        let Ok(encoded) = serde_json::to_string(&selector) else { break };
+        if out.len() + encoded.len() + usize::from(index != 0) + 2 > 256 * 1024 {
+            break;
+        }
+        if index != 0 {
+            out.push(',');
+        }
+        out.push_str(&encoded);
+    }
+    out.push_str("]}");
+    out
 }
 
 /// The generic selectors for the classes and ids a page has, minus the page's exceptions.

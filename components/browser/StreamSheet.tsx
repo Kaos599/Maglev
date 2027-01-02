@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
+import { browserCopy as bc } from '../../constants/browserCopy';
 import { useNavigation } from 'expo-router';
 import { getCookies, getDownloadCookies, previewStream, sanitizeFileName, type FoundItem, type StreamProbe, type StreamSelection } from 'maglev-engine';
 import { explainStreamFailure, mediaHelp } from '../../constants/mediaDiagnostics';
@@ -11,6 +12,7 @@ import { streamBitrate } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
 import { banners, copiedCopy, foundTray, mobileDataLine, notices, queueCopy, streamSheet } from '../../constants/copy';
 import { useCopied } from '../motion';
+import { engineText } from '../../utils/engineText';
 import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { duplicateNotice } from '../../utils/duplicateNotice';
@@ -447,7 +449,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       const say = () => showNotice(startFailedNotice(res));
       if (navigation.isFocused()) keepUnread(say);
       else say();
-      setMessage(res.debugMessage || notices.inline.startDownloadFailed);
+      setMessage(engineText(res, notices.inline.startDownloadFailed));
       release();
       setPhase('ready');
     } catch {
@@ -472,7 +474,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
           {explanation}
           <ButtonPair>
             <Button label={RELINK.useForThis} accessibilityLabel={RELINK.useForThisLabel} icon="link" fullWidth loading={relinking} onPress={() => void giveLink()} />
-            <Button label="Cancel" variant="secondary" fullWidth disabled={relinking} onPress={closeSheet} />
+            <Button label={bc.stream.cancel} variant="secondary" fullWidth disabled={relinking} onPress={closeSheet} />
           </ButtonPair>
         </View>
       </FloatingSheet>
@@ -532,13 +534,13 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         {probe && phase !== 'probing' && phase !== 'error' ? (
           <>
             <Text style={styles.label}>{streamSheet.quality}</Text>
-            <View style={styles.cards} accessibilityRole="radiogroup">
+            <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={streamSheet.quality}>
               {probe.variants.map((v) => (
                 <RadioCard
                   disabled={adding || relinking || opening}
                   key={v.id}
                   title={qualityLabel(v, probe.variants)}
-                  description={v.audio === 'none' ? 'No sound' : streamBitrate(v.bandwidth)}
+                  description={v.audio === 'none' ? bc.stream.noSound : streamBitrate(v.bandwidth)}
                   icon="file"
                   selected={v.id === variantId}
                   onPress={() => {
@@ -554,7 +556,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             {askAudio ? (
               <>
                 <Text style={styles.label}>{streamSheet.audio}</Text>
-                <View style={styles.cards} accessibilityRole="radiogroup">
+                <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={streamSheet.audio}>
                   {tracks.map((t) => (
                     <RadioCard
                       disabled={adding || relinking || opening}
@@ -577,7 +579,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             {!waiting && !!probe.subtitleTracks?.length ? (
               <>
                 <Text style={styles.label}>{streamSheet.captions}</Text>
-                <View style={styles.cards} accessibilityRole="radiogroup">
+                <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={streamSheet.captions}>
                   {probe.subtitleTracks.map((t) => (
                     <RadioCard
                       key={t.id}
@@ -610,7 +612,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               minLines={1}
               size="lg"
               editable={!adding}
-              accessibilityLabel="File name"
+              accessibilityLabel={bc.download.fileName}
             />
             <SaveToCard save={save} disabled={adding || opening} />
           </>
@@ -624,7 +626,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         <View style={styles.footer}>
           {/* The quieter actions sit above the pair, so Start stays the lowest button. */}
           <Button
-            label="Copy link"
+            label={bc.stream.copyLink}
             icon={copiedNow ? 'check' : 'copy'}
             variant="secondary"
             fullWidth
@@ -648,15 +650,15 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             />
           )}
           {live || (phase === 'error' && !canRetry) ? (
-            <Button label="Close" fullWidth onPress={closeSheet} />
+            <Button label={bc.stream.close} fullWidth onPress={closeSheet} />
           ) : (
             <ButtonPair>
               {phase === 'error' ? (
-                <Button label="Try again" fullWidth onPress={() => setTries((n) => n + 1)} />
+                <Button label={bc.stream.tryAgain} fullWidth onPress={() => setTries((n) => n + 1)} />
               ) : (
-                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={opening || phase !== 'ready' || (!variant && !caption) || !selection || doesntFit || save.blocked || relinking} onPress={() => void start()} />
+                <MorphButton label={bc.stream.start} morphed={adding && !queuedAdd} disabled={opening || phase !== 'ready' || (!variant && !caption) || !selection || doesntFit || save.blocked || relinking} onPress={() => void start()} />
               )}
-              <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding || relinking} onPress={closeSheet} />
+              <Button label={bc.stream.cancel} variant="secondary" size="lg" fullWidth disabled={adding || relinking} onPress={closeSheet} />
             </ButtonPair>
           )}
         </View>

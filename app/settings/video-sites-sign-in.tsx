@@ -1,20 +1,23 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import { maglevEngine, type CookiesFileInfo, type SignInSite, type SignInStatusWord } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
+import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { signInCopy } from '../../constants/copy';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { haptic } from '../../constants/haptics';
-import { Button, ListRow, PressableScale } from '../../components/ui';
+import { Banner, Button, ButtonPair, Dialog, ListRow, PressableScale } from '../../components/ui';
 import { PixelIcon } from '../../components/PixelIcon';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { SiteStatusLine } from '../../components/settings/SiteStatusLine';
 import { SignInSiteSheet } from '../../components/settings/SignInSiteSheet';
 import { AddSiteSheet } from '../../components/settings/AddSiteSheet';
+import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { signInStatusLabel } from '../../utils/signIn';
 import { coveredList, importErrorLine, isSignInWarning, shortDate } from '../../utils/signInSettings';
+import { decisionCopy } from '../../constants/decisionCopy';
 
 interface ImportResult {
   sites: number;
@@ -38,6 +41,9 @@ export default function VideoSitesSignIn() {
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [pendingRemoval, setPendingRemoval] = useState<number | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const reading = useRef(0);
   const [importErr, setImportErr] = useState<string | null>(null);
   const [imported, setImported] = useState<ImportResult | null>(null);
 
@@ -46,10 +52,12 @@ export default function VideoSitesSignIn() {
   }, [wantsOther]);
 
   const load = useCallback(() => {
+    const request = ++reading.current;
     maglevEngine
       .signInSites()
       .then((r) => {
-        if (!r.ok) return;
+        if (!r.ok || request !== reading.current) return;
+        setPendingRemoval((target) => target === r.file?.importedAt ? target : null);
         setSites(r.sites);
         setFile(r.file);
       })
@@ -59,7 +67,7 @@ export default function VideoSitesSignIn() {
   useFocusEffect(load);
 
   const pickFile = async () => {
-    if (importing) return;
+    if (importing || removing || pendingRemoval !== null) return;
     haptic('tap');
     setImporting(true);
     setImportErr(null);
@@ -71,6 +79,9 @@ export default function VideoSitesSignIn() {
         const r = await maglevEngine.signInImportCookies(picked.assets[0].uri);
         if (r.ok) {
           haptic('done');
+          // A failed refresh must not leave Remove attached to the previous file.
+          setPendingRemoval(null);
+          setFile(null);
           setImported({ sites: r.sites.length, coversYouTube: r.sites.includes('youtube.com') });
           load();
         } else {
@@ -79,20 +90,31 @@ export default function VideoSitesSignIn() {
         }
       }
     } catch {
+      haptic('fail');
       setImportErr(importErrorLine(undefined));
     }
     setImporting(false);
   };
 
+  const cancelRemoval = () => {
+    if (!removing) setPendingRemoval(null);
+  };
+
   const removeFile = async () => {
-    haptic('warn');
-    try {
-      await maglevEngine.signInRemoveCookies();
-    } catch {
-      // The next read shows what is left.
-    }
+    if (importing || removing || !file || file.importedAt !== pendingRemoval) return;
+    setRemoving(true);
     setImported(null);
     setImportErr(null);
+    const removed = await maglevEngine.signInRemoveCookies().then((r) => r.ok, () => false);
+    if (removed) {
+      setFile(null);
+      haptic('done');
+    } else {
+      haptic('fail');
+      setImportErr(signInCopy.removeFileError);
+    }
+    setRemoving(false);
+    setPendingRemoval(null);
     load();
   };
 
@@ -101,7 +123,9 @@ export default function VideoSitesSignIn() {
   return (
     <SettingsPage title={signInCopy.settingsRow}>
       <Stack.Screen options={{ headerShown: false }} />
-      <Text style={s.intro}>{signInCopy.pageIntro}</Text>
+      <FocusAnchor anchorKey={rowKey(signInCopy.playlistFirst)}>
+        <Text style={s.intro}>{signInCopy.pageIntro}</Text>
+      </FocusAnchor>
 
       <Card>
         {sites.map((site) => (
@@ -127,6 +151,7 @@ export default function VideoSitesSignIn() {
       <Card>
         <ListRow
           title={signInCopy.otherWays}
+          expanded={expanded}
           subtitle={expanded ? undefined : signInCopy.otherWaysCaption}
           onPress={() => setExpanded((v) => !v)}
           accessory={
@@ -134,7 +159,7 @@ export default function VideoSitesSignIn() {
               <PixelIcon name="chevron-down" size={16} color={colors.textFaint} />
             </View>
           }
-          accessibilityHint={expanded ? 'Collapse' : 'Expand'}
+          accessibilityHint={expanded ? settingsBCopy.videoSites.collapse : settingsBCopy.videoSites.expand}
         />
         {expanded ? (
           <View style={s.other}>
@@ -153,15 +178,21 @@ export default function VideoSitesSignIn() {
                   title={signInCopy.fileRow}
                   subtitle={file.unreadable ? undefined : signInCopy.fileCovers(coveredList(file.sites), shortDate(file.importedAt))}
                 />
-                {file.unreadable ? <Caption tone="warning">{signInCopy.fileUnreadable}</Caption> : null}
-                <View style={s.fileButtons}>
-                  <View style={s.fileButton}>
-                    <Button label={signInCopy.replace} variant="secondary" fullWidth loading={importing} onPress={pickFile} />
-                  </View>
-                  <View style={s.fileButton}>
-                    <Button label={signInCopy.removeFile} variant="danger" fullWidth onPress={removeFile} />
-                  </View>
-                </View>
+                {file.unreadable ? <Banner tone="warning" title={signInCopy.fileUnreadable} /> : null}
+                <ButtonPair keepOrder>
+                  <Button label={signInCopy.replace} variant="secondary" fullWidth loading={importing} disabled={removing} onPress={pickFile} />
+                  <Button
+                    label={signInCopy.removeFile}
+                    variant="dangerFilled"
+                    guardKey={String(file.importedAt)}
+                    fullWidth
+                    disabled={importing || removing}
+                    onPress={() => {
+                      haptic('warn');
+                      setPendingRemoval(file.importedAt);
+                    }}
+                  />
+                </ButtonPair>
               </View>
             ) : (
               <>
@@ -169,11 +200,7 @@ export default function VideoSitesSignIn() {
                 <Caption>{signInCopy.importCaption}</Caption>
               </>
             )}
-            {importErr ? (
-              <Text style={s.error} accessibilityLiveRegion="polite">
-                {importErr}
-              </Text>
-            ) : null}
+            {importErr ? <Banner tone="danger" title={importErr} /> : null}
             {imported ? (
               <View style={s.result} accessibilityLiveRegion="polite">
                 <Text style={s.body}>{signInCopy.imported(imported.sites)}</Text>
@@ -184,6 +211,20 @@ export default function VideoSitesSignIn() {
         ) : null}
       </Card>
 
+      <Dialog
+        visible={pendingRemoval !== null && file?.importedAt === pendingRemoval}
+        title={signInCopy.removeFileTitle}
+        icon="warning"
+        onClose={cancelRemoval}
+        actions={
+          <ButtonPair>
+            <Button label={decisionCopy.confirm.cookiesFile} variant="dangerFilled" guardKey="remove-cookies" fullWidth loading={removing} onPress={removeFile} />
+            <Button label={decisionCopy.cancel.cookiesFile} variant="secondary" fullWidth disabled={removing} onPress={cancelRemoval} />
+          </ButtonPair>
+        }
+      >
+        <Text style={s.body}>{signInCopy.removeFileBody}</Text>
+      </Dialog>
       <SignInSiteSheet site={open} status={openStatus} onClose={() => setOpen(null)} onChanged={load} />
       <AddSiteSheet
         visible={adding}
@@ -216,8 +257,8 @@ const makeStyles = (c: ThemeColors) =>
     body: { ...type.body, fontSize: type.size.md, color: c.textMuted },
     step: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
     stepNumber: {
-      width: 24,
-      height: 24,
+      minWidth: 24,
+      minHeight: 24,
       borderRadius: radius.sm,
       borderWidth: 1,
       borderColor: c.borderStrong,
@@ -227,8 +268,5 @@ const makeStyles = (c: ThemeColors) =>
     stepNumberText: { ...type.mono, fontSize: type.size.sm, color: c.text },
     stepText: { flex: 1, color: c.text },
     fileBlock: { gap: spacing.sm },
-    fileButtons: { flexDirection: 'row', gap: spacing.sm },
-    fileButton: { flex: 1, minHeight: touch.min },
-    error: { ...type.body, fontSize: type.size.sm, color: c.danger },
     result: { gap: spacing.sm },
   });

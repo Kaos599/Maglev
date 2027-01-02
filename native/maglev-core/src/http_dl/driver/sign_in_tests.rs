@@ -1394,3 +1394,17 @@ async fn a_download_that_waits_for_its_sign_in_offers_no_start_over() {
     assert_eq!(d.update(&id, |r, _| r.unproven_whole), Some(false));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The site took the password and is slow to answer. A second question beside the first would send the password again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_site_gets_the_password_once() {
+    let (port, seen) = site(PROBE_QUIET + Duration::from_secs(3)).await;
+    let client = build_client(None, LanScope::LanOrigin).unwrap();
+    let with = SignIn::any_scheme(&client, &format!("http://127.0.0.1:{port}"), "Media", "ann", PASSWORD);
+    let hdrs = LinkHeaders { sign_in: Some(Arc::new(with)), ..LinkHeaders::default() };
+    let url = format!("http://127.0.0.1:{port}/a.bin");
+    let answer = first_answer(&client, client.get(url.as_str()), &hdrs.picker(&url)).await;
+    assert!(answer.is_ok_and(|r| r.status().is_success()));
+    // The question, and the same one with the password.
+    assert_eq!(*seen.lock(), [None, Some(GOOD.to_string())]);
+}

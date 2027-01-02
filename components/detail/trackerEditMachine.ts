@@ -1,6 +1,7 @@
 // Tracker edit. Pure: no React, no IO. The component runs the effects.
 // Anything not in the transition table is a no-op. The engine still checks every address; this only
 // catches obvious mistakes before a call is made.
+import { transfersCopy } from '../../constants/transfersCopy.ts';
 
 export type TrackerEditKind = 'idle' | 'adding' | 'saving' | 'confirmRemove' | 'removing';
 
@@ -85,10 +86,6 @@ export function parseTrackerLines(text: string, existing: readonly string[]): Pa
   return { valid, invalid, duplicates };
 }
 
-function plural(n: number): string {
-  return n === 1 ? 'tracker' : 'trackers';
-}
-
 /** One step of the tracker-edit machine. Returns the next state and the effects to run. */
 export function trackerEditStep(state: TrackerEditState, event: TrackerEditEvent): TrackerEditStep {
   const same: TrackerEditStep = { state, effects: [] };
@@ -113,11 +110,11 @@ export function trackerEditStep(state: TrackerEditState, event: TrackerEditEvent
       if (event.type === 'SUBMIT') {
         const { valid, invalid } = state.parsed;
         if (valid.length === 0) {
-          const message = invalid.length ? `Not a tracker address: ${invalid[0]}` : 'Paste at least one tracker address.';
+          const message = invalid.length ? transfersCopy.trackers.invalid({ address: invalid[0] }) : transfersCopy.trackers.empty;
           return { state: { ...state, error: message }, effects: [{ type: 'show', message }] };
         }
         if (invalid.length > 0) {
-          const message = `Not a tracker address: ${invalid[0]}`;
+          const message = transfersCopy.trackers.invalid({ address: invalid[0] });
           return { state: { ...state, error: message }, effects: [{ type: 'show', message }] };
         }
         return {
@@ -134,12 +131,12 @@ export function trackerEditStep(state: TrackerEditState, event: TrackerEditEvent
       if (event.type === 'OK') {
         const n = event.addedCount ?? state.parsed.valid.length;
         const d = state.parsed.duplicates.length;
-        const skipped = d > 0 ? ` Skipped ${d} already in the list.` : '';
+        const skipped = d > 0 ? transfersCopy.trackers.skipped(d) : '';
         return {
           state: TRACKER_EDIT_INITIAL,
           effects: [
             { type: 'closeSheet' },
-            { type: 'notice', text: `Added ${n} ${plural(n)}.${skipped}`, tone: 'info' },
+            { type: 'notice', text: transfersCopy.trackers.added(n, { skipped }), tone: 'info' },
           ],
         };
       }
@@ -165,7 +162,7 @@ export function trackerEditStep(state: TrackerEditState, event: TrackerEditEvent
       if (event.type === 'OK') {
         return {
           state: { ...state, kind: 'idle', url: undefined },
-          effects: [{ type: 'closeSheet' }, { type: 'notice', text: 'Tracker removed.', tone: 'info' }],
+          effects: [{ type: 'closeSheet' }, { type: 'notice', text: transfersCopy.trackers.removed, tone: 'info' }],
         };
       }
       if (event.type === 'ERR') {

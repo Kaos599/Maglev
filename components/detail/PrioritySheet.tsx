@@ -6,6 +6,7 @@ import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { PixelIcon } from '../PixelIcon';
 import { Banner, Button, RadioCard, Sheet } from '../ui';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 interface Props {
   visible: boolean;
@@ -34,38 +35,38 @@ export function PrioritySheet({ visible, onClose, title, subtitle, current, onSe
   const hasSize = typeof skipBytes === 'number' && Number.isFinite(skipBytes) && skipBytes > 0;
   const hasFree = typeof freeBytes === 'number' && Number.isFinite(freeBytes) && freeBytes >= 0;
   const skipDesc = !hasSize
-    ? 'Not downloaded.'
+    ? transfersCopy.detail.priority.notDownloaded
     : hasFree
-      ? `Not downloaded. Saves ${formatBytes(skipBytes as number)}, leaves ${formatBytes(freeBytes as number)} free.`
-      : `Not downloaded. Saves ${formatBytes(skipBytes as number)}.`;
+      ? transfersCopy.detail.priority.savedLeaves({ saved: formatBytes(skipBytes as number), free: formatBytes(freeBytes as number) })
+      : transfersCopy.detail.priority.saved({ saved: formatBytes(skipBytes as number) });
 
   return (
     <Sheet visible={visible} onClose={onClose} title={title} subtitle={subtitle}>
       {error ? <Banner tone="warning" title={error} /> : null}
-      <View style={styles.cards} accessibilityRole="radiogroup">
+      <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={title}>
         <RadioCard
-          title="Download first"
-          description="Fetched before the other files. Same speed, earlier turn."
+          title={transfersCopy.detail.priority.downloadFirst}
+          description={transfersCopy.detail.priority.downloadFirstDescription}
           icon="priority-first"
           iconColor={colors.accentText}
           titleAccessory={
             <View style={styles.chip}>
               <PixelIcon name="priority-first" size={16} color={colors.firstFg} />
-              <Text style={styles.chipText}>First</Text>
+              <Text style={styles.chipText}>{transfersCopy.detail.priority.first}</Text>
             </View>
           }
           selected={current === 'first'}
           onPress={() => onSelect('first')}
         />
         <RadioCard
-          title="Normal"
-          description="In torrent order with the rest."
+          title={transfersCopy.detail.priority.normal}
+          description={transfersCopy.detail.priority.normalDescription}
           icon="file"
           selected={current === 'normal'}
           onPress={() => onSelect('normal')}
         />
         <RadioCard
-          title="Skip"
+          title={transfersCopy.detail.priority.skip}
           description={skipDesc}
           icon="file"
           iconColor={colors.textFaint}
@@ -76,10 +77,10 @@ export function PrioritySheet({ visible, onClose, title, subtitle, current, onSe
       </View>
       {onRemove ? (
         <View style={styles.remove}>
-          <Button label="Remove file" icon="trash" variant="danger" fullWidth onPress={onRemove} />
+          <Button label={transfersCopy.detail.priority.removeFile} icon="trash" variant="danger" fullWidth onPress={onRemove} />
         </View>
       ) : null}
-      <Text style={styles.foot}>Changes apply at once. You can change it again any time.</Text>
+      <Text style={styles.foot}>{transfersCopy.detail.priority.priorityNote}</Text>
     </Sheet>
   );
 }

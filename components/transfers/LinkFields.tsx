@@ -2,10 +2,12 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { Button, ButtonPair, TextField } from '../ui';
 import { RELINK } from './relink';
 import { recognisedLink } from '../../utils/linkRecognised';
 import { recognisedCopy } from '../../constants/copy';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 /**
  * The paste field and its buttons, the one form for a new link. The Change link sheet shows it, and so does a
@@ -47,7 +49,7 @@ export function LinkFields({
         label={RELINK.fieldLabel}
         value={value}
         onChangeText={onChangeText}
-        placeholder="https://…"
+        placeholder={transfersCopy.transferControls.linkPlaceholder}
         mono
         onSurface={onSurface}
         editable={!busy}
@@ -69,7 +71,7 @@ export function LinkFields({
       {onCancel ? (
         <ButtonPair>
           <Button label={RELINK.use} fullWidth loading={busy} disabled={!value.trim() || busy} onPress={onUse} testID="link-use" />
-          <Button label="Cancel" variant="secondary" fullWidth disabled={busy} onPress={onCancel} />
+          <Button label={transfersCopy.detail.trackers.cancel} variant="secondary" fullWidth disabled={busy} onPress={onCancel} />
         </ButtonPair>
       ) : (
         <Button label={RELINK.use} fullWidth loading={busy} disabled={!value.trim() || busy} onPress={onUse} testID="link-use" />
@@ -78,8 +80,8 @@ export function LinkFields({
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     stack: { gap: spacing.sm },
     checking: { ...type.body, fontSize: type.size.md, color: c.textMuted },
-  });
+  }));

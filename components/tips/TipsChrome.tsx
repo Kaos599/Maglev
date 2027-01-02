@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
+import { commonCopy } from '../../constants/commonCopy.ts';
 import { tipsCopy } from '../../constants/tipsCopy';
 import { PixelIcon } from '../PixelIcon';
 import { PressableScale } from '../ui';
@@ -13,7 +14,7 @@ export function TipsHeader({ topic, onBack, onOpenPicker }: { topic: DeckTopic; 
   const s = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={s.header}>
-      <PressableScale onPress={onBack} accessibilityRole="button" accessibilityLabel="Go back" feedback="sink" style={s.back} testID="tips-back">
+      <PressableScale onPress={onBack} accessibilityRole="button" accessibilityLabel={commonCopy.actions.goBack} feedback="sink" style={s.back} testID="tips-back">
         <PixelIcon name="back" size={24} color={colors.text} />
       </PressableScale>
       <PressableScale
@@ -114,7 +115,7 @@ const makeStyles = (c: ThemeColors) =>
       height: touch.min + 4,
       borderRadius: radius.lg,
       borderWidth: 1,
-      borderColor: c.border,
+      borderColor: c.borderStrong,
       backgroundColor: c.surface,
       alignItems: 'center',
       justifyContent: 'center',

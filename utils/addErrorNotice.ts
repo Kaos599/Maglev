@@ -1,14 +1,16 @@
 import { empty, notices, refusedSourceCopy } from '../constants/copy.ts';
+import { transfersCopy } from '../constants/transfersCopy.ts';
+import { engineText } from './engineText.ts';
 
-/** Button labels (buttons are not sentences, so they live here and not in the copy voice lint). */
-export const START_ENGINE_LABEL = 'Start the downloader';
-const PICK_FOLDER_LABEL = 'Pick folder again';
+export const START_ENGINE_LABEL = transfersCopy.actions.startEngine;
+const PICK_FOLDER_LABEL = transfersCopy.actions.pickAgain;
 
 export interface AddNotice {
   tone: 'info' | 'danger';
   title: string;
   body?: string;
   actionLabel?: string;
+  action?: 'startEngine';
   onAction?: () => void;
   /** How long the notice stays, when longer than the default. */
   durationMs?: number;
@@ -26,7 +28,7 @@ export function engineStoppedBody(e: unknown): string {
   const m = x?.debugMessage ?? x?.message;
   // The bare "isn't running yet" text is what a failed restart replaces; do not show it as a reason.
   if (!m || (x?.code === 'NOT_INITIALIZED' && /isn't running/.test(m))) return empty.engineStopped.noReason;
-  return m;
+  return engineText({ debugMessage: m }, empty.engineStopped.noReason);
 }
 
 /**
@@ -44,6 +46,9 @@ export function addErrorNotice(
   if (code === 'DUPLICATE') {
     return { duplicate: true, notice: { tone: 'info', title: notices.addError.duplicate } };
   }
+  if (code === 'LAN_ADDRESS') {
+    return { duplicate: false, notice: { tone: 'danger', title: notices.addError.localAddress, durationMs: 12_000 } };
+  }
   if (code === 'INVALID_SOURCE') {
     return { duplicate: false, notice: { tone: 'danger', title: notices.addError.badLink } };
   }
@@ -54,7 +59,7 @@ export function addErrorNotice(
         tone: 'danger',
         title: empty.engineStopped.title,
         body: engineStoppedBody(e),
-        ...(startEngine ? { actionLabel: START_ENGINE_LABEL, onAction: startEngine, durationMs: 12_000 } : {}),
+        ...(startEngine ? { action: 'startEngine', actionLabel: START_ENGINE_LABEL, onAction: startEngine, durationMs: 12_000 } : {}),
       },
     };
   }
@@ -64,7 +69,7 @@ export function addErrorNotice(
       notice: { tone: 'danger', title: notices.search.pageCheck(page.source), actionLabel: refusedSourceCopy.open(page.source), onAction: page.open, durationMs: 12_000 },
     };
   }
-  const message = e instanceof Error && e.message ? e.message : notices.addError.tryAgain;
+  const message = engineText(e instanceof Error ? e : undefined, notices.addError.tryAgain);
   return { duplicate: false, notice: { tone: 'danger', title: notices.addError.failed, body: message } };
 }
 
@@ -79,7 +84,7 @@ export function addErrorSnackbar(n: AddNotice): [{ message: string; actionLabel?
     {
       message: noticeLine(n.title, n.body),
       ...(n.actionLabel ? { actionLabel: n.actionLabel, onAction: n.onAction } : {}),
-      ...(n.actionLabel === START_ENGINE_LABEL ? { stopped: true } : {}),
+      ...(n.action === 'startEngine' ? { stopped: true } : {}),
       ...(n.tone === 'danger' ? { error: true } : {}),
     },
     n.durationMs,

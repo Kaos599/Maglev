@@ -16,12 +16,17 @@ check('wrapper goes through downloadCall', /setDownloadLimits = useCallback\([\s
 check('wrapper is provided', /^\s+setDownloadLimits,$/m.test(ctx));
 
 const sheet = read('components/detail/SpeedLimitSheet.tsx');
+const { transfersCopy } = require('../constants/transfersCopy.ts');
 check('SpeedLimitSheet has a mode prop', /mode\?: 'both' \| 'download'/.test(sheet));
 check('upload group hidden in download mode', /mode !== 'download'|mode === 'both'/.test(sheet));
-check('download mode says link, torrent copy kept', /Only for this download/.test(sheet) && /Only for this torrent/.test(sheet));
+check('download mode says link, torrent copy kept', transfersCopy.detail.speedLimit.onlyDownload === 'Only for this download' &&
+  transfersCopy.detail.speedLimit.onlyTorrent === 'Only for this torrent' &&
+  sheet.includes("subtitle={mode === 'download' ? transfersCopy.detail.speedLimit.onlyDownload : transfersCopy.detail.speedLimit.onlyTorrent}"));
 // The per-transfer limit is the Settings slider (same stops, No limit at the right end), not a row of preset chips.
 check('limit is the shared SliderSetting, no chips', /<SliderSetting/.test(sheet) && !/ChipGroup/.test(sheet) && /SPEED_STOPS/.test(sheet));
-check('Custom opens the exact-value field', /customLabel="Custom"/.test(sheet) && /onCustom=\{\(\) => moveTo\('down'\)\}/.test(sheet) && /afterSheetCloses\(\(\) =>/.test(sheet) && /parseMb\(raw\)/.test(sheet));
+check('Custom opens the exact-value field', transfersCopy.actions.custom === 'Custom' &&
+  /customLabel=\{transfersCopy\.actions\.custom\}\s+onCustom=\{\(\) => moveTo\('down'\)\}/.test(sheet) && /afterSheetCloses\(\(\) =>/.test(sheet) &&
+  /<InputSheet\s+visible=\{visible && !moving && custom !== null\}/.test(sheet) && /onSubmit=\{\(raw\) => \{\s*if \(handoff\.current\) return;\s*const mb = parseMb\(raw\);/.test(sheet));
 check('SliderSetting Custom can be handled by its owner', /onCustom \? onCustom\(\) : setOpen\(true\)/.test(read('components/settings/SliderSetting.tsx')));
 
 const settingSlider = read('components/settings/SliderSetting.tsx');
@@ -30,8 +35,10 @@ check('large text can move the speed value and Custom below the label',
 
 const ds = read('app/download/[id].tsx');
 check('download page imports SpeedLimitSheet', /SpeedLimitSheet/.test(ds));
-check('download page has Speed limit row', /label="Speed limit"/.test(ds));
-check('row shows No limit or formatted limit', /No limit/.test(ds) && /formatLimit\(/.test(ds));
+check('download page has Speed limit row', transfersCopy.downloadPage.speedLimit === 'Speed limit' && ds.includes('label={transfersCopy.downloadPage.speedLimit}'));
+check('row shows No limit or formatted limit', transfersCopy.limits.noLimit === 'No limit' &&
+  /const limitText = limit > 0 \? formatLimit\(limit\) : transfersCopy\.limits\.noLimit;/.test(ds) &&
+  /<InfoRow\s+label=\{transfersCopy\.downloadPage\.speedLimit\}\s+value=\{limitText\}/.test(ds));
 check('row reads downLimitBps', /downLimitBps/.test(ds));
 check('page sets the limit through the shared handler', /await actions\.setLimit\(downId, bps\)/.test(ds) && /onChange=\{\(l\) => setLimit\(d\.id, l\.downBps\)\}/.test(ds));
 check('page holds the picked limit until the engine reports it', /limitPending \?\? d\.downLimitBps/.test(ds) && /mine === limitSeq\.current/.test(ds));

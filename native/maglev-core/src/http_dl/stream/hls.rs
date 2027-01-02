@@ -3,9 +3,12 @@
 //! What it refuses:
 //! - `STREAM_PROTECTED`: any `#EXT-X-KEY` that is not `METHOD=NONE` or plain `METHOD=AES-128` (`SAMPLE-AES`,
 //!   `SAMPLE-AES-CTR`, a `KEYFORMAT` other than `identity`, a key link that is not http(s)).
-//! - `STREAM_LIVE`: a media playlist without `#EXT-X-ENDLIST`.
+//! - `STREAM_LIVE`: a media playlist with neither `#EXT-X-ENDLIST` nor `#EXT-X-PLAYLIST-TYPE:VOD`, which says as well that
+//!   nothing is added to it any more.
+//!
+//! A segment under `#EXT-X-GAP` has no media and is left out. It still counts for the numbers of the ones behind it.
 //! - `STREAM_UNSUPPORTED`: more than 20,000 segments, no segments, an invalid `IV`, `#EXT-X-I-FRAMES-ONLY`,
-//!   malformed ranges, mixed playlists or an incomplete recording (gaps, deltas or orphan parts).
+//!   malformed ranges, mixed playlists or an incomplete recording (deltas or orphan parts).
 //!
 //! A key link is only resolved here; it is never fetched by the parser.
 
@@ -211,6 +214,36 @@ pub fn parse(text: &str, base: &str) -> Result<Doc, StreamError> {
     }
 }
 
+fn parse_height_token(token: &str) -> Option<u32> {
+    let digit_len = token.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digit_len == 0 {
+        return None;
+    }
+    let after_p = token[digit_len..].strip_prefix(['p', 'P'])?;
+    if !after_p.is_empty() {
+        let fps_digits = after_p.bytes().take_while(|b| b.is_ascii_digit()).count();
+        let tail = &after_p[fps_digits..];
+        if !(1..=3).contains(&fps_digits) || (!tail.is_empty() && !tail.eq_ignore_ascii_case("fps")) {
+            return None;
+        }
+    }
+    let height: u32 = token[..digit_len].parse().ok()?;
+    (144..=8640).contains(&height).then_some(height)
+}
+
+fn parse_name_height(name: &str) -> Option<u32> {
+    let mut found = None;
+    for token in name.split(|c: char| !c.is_alphanumeric()) {
+        if let Some(h) = parse_height_token(token) {
+            if found.is_some_and(|prev| prev != h) {
+                return None;
+            }
+            found = Some(h);
+        }
+    }
+    found
+}
+
 fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
     let mut variants: Vec<Variant> = Vec::new();
     let mut subtitles = Vec::new();
@@ -227,10 +260,18 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
             }
             let raw = lines.get(j).filter(|line| !line.starts_with('#')).ok_or(StreamError::Unsupported)?;
             let uri = resolve_url(base, raw).ok_or(StreamError::Unsupported)?;
-            let (width, height) = match attr(&attrs, "RESOLUTION").and_then(|r| r.split_once(['x', 'X'])) {
+            let (mut width, mut height) = match attr(&attrs, "RESOLUTION").and_then(|r| r.split_once(['x', 'X'])) {
                 Some((w, h)) => (w.trim().parse().ok(), h.trim().parse().ok()),
                 None => (None, None),
             };
+            if height.is_none_or(|h| h == 0) {
+                if let Some(h) = attr(&attrs, "NAME").and_then(parse_name_height) {
+                    if width == Some(0) {
+                        width = None;
+                    }
+                    height = Some(h);
+                }
+            }
             let identity_attrs = identity_attrs(&attrs, &[]);
             variants.push(Variant {
                 index: variants.len(),
@@ -297,8 +338,13 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
     // The resource and inclusive end of the previous byte range, for a range with no offset.
     let mut last_range_end: Option<(String, u64)> = None;
     let mut endlist = false;
+    let mut vod = false;
     let mut duration = 0.0_f64;
     let mut segments: Vec<Segment> = Vec::new();
+    // Every segment listed so far, the left out ones too: the media sequence numbers, and so the IVs, count them.
+    let mut listed = 0usize;
+    let mut gap = false;
+    let mut gaps = Vec::new();
     let mut later_maps = Vec::new();
     let mut discontinuity = false;
     let mut map_key_seq: Option<u64> = None;
@@ -336,7 +382,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
             }
             if map.as_ref() != Some(&next) {
                 map = Some(next);
-                map_key_seq = Some(media_seq.checked_add(segments.len() as u64).ok_or(StreamError::Unsupported)?);
+                map_key_seq = Some(media_seq.checked_add(listed as u64).ok_or(StreamError::Unsupported)?);
             }
         } else if let Some(rest) = l.strip_prefix("#EXTINF:") {
             let d = rest.split(',').next().unwrap_or("").trim();
@@ -350,6 +396,8 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
                 return Err(StreamError::Unsupported);
             }
             pending_range = Some(parse_byterange(rest).ok_or(StreamError::Unsupported)?);
+        } else if *l == "#EXT-X-GAP" && !gap {
+            gap = true;
         } else if *l == "#EXT-X-GAP" || l.starts_with("#EXT-X-GAP:") || l.starts_with("#EXT-X-SKIP:") {
             // A standalone export has neither the missing segment nor the skipped playlist history.
             incomplete = true;
@@ -360,18 +408,20 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
             last_range_end = None;
         } else if *l == "#EXT-X-ENDLIST" && !endlist {
             endlist = true;
+        } else if let Some(kind) = l.strip_prefix("#EXT-X-PLAYLIST-TYPE:") {
+            vod |= kind.trim() == "VOD";
         } else if matches!(*l, "#EXT-X-I-FRAMES-ONLY" | "#EXT-X-ENDLIST" | "#EXT-X-BYTERANGE" | "#EXTINF"
             | "#EXT-X-SKIP" | "#EXT-X-PART" | "#EXT-X-MEDIA-SEQUENCE" | "#EXT-X-MAP" | "#EXT-X-KEY") {
             return Err(StreamError::Unsupported);
         } else if l.starts_with('#') {
             // Ignore comments and unrecognized extension tags.
         } else {
-            discontinuity = false;
-            if segments.len() >= MAX_SEGMENTS {
+            if listed >= MAX_SEGMENTS {
                 return Err(StreamError::Unsupported);
             }
             let url = resolve_url(base, l).ok_or(StreamError::Unsupported)?;
-            let seq = media_seq.checked_add(segments.len() as u64).ok_or(StreamError::Unsupported)?;
+            let seq = media_seq.checked_add(listed as u64).ok_or(StreamError::Unsupported)?;
+            listed += 1;
             let range = match pending_range.take() {
                 Some((len, Some(off))) => Some((off, len)),
                 Some((len, None)) => match &last_range_end {
@@ -388,6 +438,13 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
             } else {
                 last_range_end = None;
             }
+            if std::mem::take(&mut gap) {
+                gaps.push(listed - 1);
+                pending_dur.take();
+                pending_parts = false;
+                continue;
+            }
+            discontinuity = false;
             let seg_key = key.as_ref().map(|k| SegKey { uri: k.uri.clone(), iv: k.iv.unwrap_or_else(|| iv_from_sequence(seq)) });
             segments.push(Segment { url, range, key: seg_key, whole_file: false });
             duration += pending_dur.take().unwrap_or_default();
@@ -395,16 +452,17 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
             pending_parts = false;
         }
     }
-    if !endlist && (pending_parts || incomplete) {
+    let ended = endlist || vod;
+    if !ended && (pending_parts || incomplete || gap) {
         return Err(StreamError::Live);
     }
-    if pending_parts || incomplete || pending_dur.is_some() || pending_range.is_some() || !duration.is_finite() {
+    if pending_parts || incomplete || gap || pending_dur.is_some() || pending_range.is_some() || !duration.is_finite() {
         return Err(StreamError::Unsupported);
     }
     if segments.is_empty() {
         return Err(StreamError::Empty);
     }
-    if !endlist {
+    if !ended {
         return Err(StreamError::Live);
     }
     let init = match map {
@@ -422,7 +480,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
         return Err(StreamError::Unsupported);
     }
     let fmp4 = init.is_some() || has_extension(&segments[0].url, &["mp4", "m4a", "m4v", "cmf"]);
-    Ok(MediaPlan { init, later_maps, segments, duration_sec: duration, fmp4 })
+    Ok(MediaPlan { init, later_maps, segments, duration_sec: duration, fmp4, last_optional: false, gaps })
 }
 
 #[cfg(test)]
@@ -446,6 +504,26 @@ mod tests {
         assert_eq!(attr(&a, "RESOLUTION"), Some("640x360"));
         assert_eq!(attr(&a, "AUDIO"), Some("aud"));
         assert_eq!(a.len(), 4);
+    }
+
+    #[test]
+    fn a_video_on_demand_playlist_needs_no_end_tag() {
+        let text = |kind: &str| format!("#EXTM3U\n{kind}#EXTINF:4,\na.ts\n#EXTINF:4,\nb.ts\n");
+        assert_eq!(media(&text("#EXT-X-PLAYLIST-TYPE:VOD\n")).unwrap().segments.len(), 2);
+        for live in ["", "#EXT-X-PLAYLIST-TYPE:EVENT\n"] {
+            assert_eq!(media(&text(live)), Err(StreamError::Live), "{live}");
+        }
+    }
+
+    #[test]
+    fn a_gap_is_left_out_and_the_segments_behind_it_keep_their_numbers() {
+        let text = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:4,\n#EXT-X-BYTERANGE:10@0\na.ts\n\
+#EXTINF:4,\n#EXT-X-GAP\n#EXT-X-BYTERANGE:5\na.ts\n#EXTINF:4,\n#EXT-X-BYTERANGE:20\na.ts\n#EXT-X-ENDLIST\n";
+        let m = media(text).unwrap();
+        assert_eq!(m.segments.iter().map(|s| s.range).collect::<Vec<_>>(), [Some((0, 10)), Some((15, 20))]);
+        assert_eq!(m.segments[1].key.as_ref().unwrap().iv, iv_from_sequence(9));
+        assert_eq!((m.duration_sec, m.gaps), (8.0, vec![1]));
+        assert_eq!(media("#EXTM3U\n#EXTINF:4,\n#EXT-X-GAP\na.ts\n#EXT-X-ENDLIST\n"), Err(StreamError::Empty));
     }
 
     #[test]
@@ -594,7 +672,7 @@ https://other.test/360.m3u8\n";
         assert_eq!(media("#EXTM3U\na.ts\n#EXT-X-ENDLIST-OTHER"), Err(StreamError::Live));
         for tail in [
             "#EXT-X-MAP:URI=\"\"\nb.ts",
-            "#EXT-X-GAP\nb.ts",
+            "#EXT-X-GAP",
             "#EXT-X-GAP:YES\nb.ts",
             "#EXT-X-SKIP:SKIPPED-SEGMENTS=4",
             "#EXT-X-PART:DURATION=1,URI=\"p1.ts\"",
@@ -728,5 +806,33 @@ https://other.test/360.m3u8\n";
         }
         text.push_str("#EXT-X-ENDLIST\n");
         assert_eq!(media(&text), Err(StreamError::Unsupported));
+    }
+    #[test]
+    fn master_falls_back_to_name_attribute_for_height() {
+        let text = "#EXTM3U\n\
+#EXT-X-STREAM-INF:BANDWIDTH=2500000,NAME=\"1080p\"\n1080.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=1200000,NAME=720p\n720.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=800000,NAME=\"480P HD\"\n480.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=640x360,NAME=\"999p\"\n360.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=200000,NAME=\"auto\"\nauto.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=4000000,NAME=\"1080p60\"\n1080p60.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=1800000,RESOLUTION=0x0,NAME=\"HD 720p\"\n720hd.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=600000,NAME=\"60p\"\nfps.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=600000,NAME=\"1080px\"\npx.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=600000,NAME=\"720p / 1080p\"\nambig.m3u8\n";
+        let Doc::Master(m) = parse(text, BASE).unwrap() else {
+            panic!("expected master playlist");
+        };
+        assert_eq!(m.variants.len(), 10);
+        assert_eq!((m.variants[0].width, m.variants[0].height), (None, Some(1080)));
+        assert_eq!((m.variants[1].width, m.variants[1].height), (None, Some(720)));
+        assert_eq!((m.variants[2].width, m.variants[2].height), (None, Some(480)));
+        assert_eq!((m.variants[3].width, m.variants[3].height), (Some(640), Some(360)));
+        assert_eq!((m.variants[4].width, m.variants[4].height), (None, None));
+        assert_eq!((m.variants[5].width, m.variants[5].height), (None, Some(1080)));
+        assert_eq!((m.variants[6].width, m.variants[6].height), (None, Some(720)));
+        assert_eq!((m.variants[7].width, m.variants[7].height), (None, None));
+        assert_eq!((m.variants[8].width, m.variants[8].height), (None, None));
+        assert_eq!((m.variants[9].width, m.variants[9].height), (None, None));
     }
 }

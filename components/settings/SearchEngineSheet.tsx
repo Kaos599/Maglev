@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { StyleSheet, View } from 'react-native';
 import { spacing } from '../../constants/theme';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
@@ -70,7 +71,7 @@ export function SearchEngineSheet({ visible, onClose, editing, onSave }: Props) 
             setAddress(v);
             setTouched((x) => ({ ...x, address: true }));
           }}
-          placeholder="https://example.com/search?q=%s"
+          placeholder="https://example.com/search?q=%s" /* i18n-ok: Example URL template. */
           error={touched.address && !t.ok ? t.error : undefined}
           mono
           onSurface
@@ -80,7 +81,7 @@ export function SearchEngineSheet({ visible, onClose, editing, onSave }: Props) 
         />
         <ButtonPair>
           <Button label={copy.save} variant="primary" fullWidth disabled={!valid} onPress={save} />
-          <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+          <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>

@@ -1,7 +1,4 @@
-/**
- * Steady speed and time-left helpers.
- * Pure functions with no imports so Node can run them directly in tests.
- */
+import { unitsCopy } from '../constants/unitsCopy.ts';
 
 /** Time constant of the speed moving average. */
 export const TAU_MS = 5000;
@@ -29,11 +26,8 @@ export function etaSecs(remainingBytes: number, smoothedBps: number): number {
   return Math.ceil(remainingBytes / smoothedBps);
 }
 
-const UNKNOWN = '—';
-// Short on purpose: a row's left side shares one line with the percent, size and speed, and "under a minute left" got cut off.
-const UNDER_MINUTE = '<1 min';
-const OVER_DAY = 'over a day';
 const DAY = 86_400;
+const HOUR_STEP_MINUTES = 5;
 
 type Band = 'under' | 'min' | 'hour' | 'day';
 
@@ -47,29 +41,39 @@ function bandOf(secs: number): Band {
 function labelFor(secs: number): string {
   switch (bandOf(secs)) {
     case 'under':
-      return UNDER_MINUTE;
+      return unitsCopy.eta.underMinute;
     case 'min':
-      return `${Math.max(1, Math.round(secs / 60))} min`;
+      return unitsCopy.eta.minutes(Math.max(1, Math.round(secs / 60)));
     case 'hour': {
-      const total = Math.min(24 * 60 - 5, Math.round(secs / 300) * 5);
-      const h = Math.floor(total / 60);
+      const total = Math.min(DAY / 60 - HOUR_STEP_MINUTES, Math.round(secs / (HOUR_STEP_MINUTES * 60)) * HOUR_STEP_MINUTES);
+      const hours = unitsCopy.eta.hours(Math.floor(total / 60));
       const m = total % 60;
-      return m === 0 ? `${h} h` : `${h} h ${m} min`;
+      return m === 0 ? hours : unitsCopy.eta.hourMinutes({ hours, minutes: unitsCopy.eta.minutes(m) });
     }
     default:
-      return OVER_DAY;
+      return unitsCopy.eta.overDay;
   }
 }
 
-/** The number of seconds a label stands for. NaN for the unknown dash. */
+/** Index the possible display labels once so hysteresis does not need to parse the translated units. */
+function buildEtaLabelIndex(): Map<string, number> {
+  const labels = new Map([[labelFor(30), 30], [labelFor(DAY), DAY]]);
+  for (let minutes = 1; minutes < 60; minutes += 1) {
+    labels.set(labelFor(minutes * 60), minutes * 60);
+  }
+  for (let minutes = 60; minutes < DAY / 60; minutes += HOUR_STEP_MINUTES) {
+    labels.set(labelFor(minutes * 60), minutes * 60);
+  }
+  return labels;
+}
+
+let etaLabelIndex: Map<string, number> | undefined;
+
+/** The number of seconds a displayed ETA stands for, or NaN when there is no ETA. */
 export function etaLabelSecs(label: string): number {
-  if (label === UNDER_MINUTE) return 30;
-  if (label === OVER_DAY) return DAY;
-  const hm = /^(\d+) h(?: (\d+) min)?$/.exec(label);
-  if (hm) return Number(hm[1]) * 3600 + Number(hm[2] ?? 0) * 60;
-  const m = /^(\d+) min$/.exec(label);
-  if (m) return Number(m[1]) * 60;
-  return NaN;
+  if (label === unitsCopy.eta.unknown) return NaN;
+  etaLabelIndex ??= buildEtaLabelIndex();
+  return etaLabelIndex.get(label) ?? NaN;
 }
 
 /**
@@ -77,7 +81,7 @@ export function etaLabelSecs(label: string): number {
  * while the new value is within 10% of what it stands for and in the same step.
  */
 export function formatEta(secs: number, prevLabel: string | null | undefined): string {
-  if (!Number.isFinite(secs) || secs < 0) return UNKNOWN;
+  if (!Number.isFinite(secs) || secs < 0) return unitsCopy.eta.unknown;
   const next = labelFor(secs);
   if (!prevLabel || prevLabel === next) return next;
   const prevSecs = etaLabelSecs(prevLabel);

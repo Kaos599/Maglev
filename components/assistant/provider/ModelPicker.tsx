@@ -1,3 +1,4 @@
+import { commonCopy } from '../../../constants/commonCopy.ts';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../../context/ThemeContext';
@@ -15,12 +16,15 @@ import {
 } from '../../../utils/assistant/models';
 import { Field } from './Field';
 
+const C = commonCopy.assistantUi.provider;
+
 type Tab = 'free' | 'paid';
 
 interface Row {
   id: string;
   name: string;
   detail: string;
+  custom?: boolean;
 }
 
 /**
@@ -62,24 +66,23 @@ export function ModelPicker({
     const toRow = (m: ModelEntry): Row => ({
       id: m.id,
       name: shortModelName(m.name),
-      detail: [contextLabel(m.contextLength), 'Uses tools'].filter(Boolean).join(' · '),
+      detail: [contextLabel(m.contextLength), C.usesTools].filter(Boolean).join(' · '),
     });
     const source = list ? (tab === 'free' ? list.free : list.paid) : [];
     const out: Row[] = [];
-    if (tab === 'free') out.push({ id: AUTO_MODEL.id, name: AUTO_MODEL.name, detail: 'Maglev lets OpenRouter pick a free model · Uses tools' });
+    if (tab === 'free') out.push({ id: AUTO_MODEL.id, name: AUTO_MODEL.name, detail: C.autoModel });
     for (const m of source) out.push(toRow(m));
     const found = q ? out.filter((r) => r.name.toLowerCase().includes(q) || r.id.toLowerCase().includes(q)) : out;
     // A typed model id that is not on the list can still be used.
     if (q && /^[^\s/]+\/[^\s]+$/.test(query.trim()) && !out.some((r) => r.id.toLowerCase() === q)) {
-      found.push({ id: query.trim(), name: query.trim(), detail: 'Use this model name' });
+      found.push({ id: query.trim(), name: query.trim(), detail: C.useModelName, custom: true });
     }
     return found;
   }, [list, tab, query]);
 
   const pick = useCallback(
     (r: Row) => {
-      const custom = r.detail === 'Use this model name';
-      onChange(r.id, r.id === AUTO_MODEL.id || custom ? null : r.name);
+      onChange(r.id, r.id === AUTO_MODEL.id || r.custom ? null : r.name);
       setOpen(false);
       setQuery('');
     },
@@ -89,25 +92,25 @@ export function ModelPicker({
   return (
     <View style={s.wrap}>
       <ListRow
-        title="Model"
+        title={C.model}
         value={displayName}
         onPress={() => setOpen(true)}
         disabled={!editable}
-        accessibilityLabel={`Model, ${displayName}`}
-        accessibilityHint="Opens the list of models"
+        accessibilityLabel={C.currentModel({ model: displayName })}
+        accessibilityHint={C.opensModels}
         testID="assistant-model-picker"
       />
-      <Sheet visible={open} onClose={() => setOpen(false)} title="Choose a model" subtitle="Free models may be slower and have daily limits." scroll={false}>
+      <Sheet visible={open} onClose={() => setOpen(false)} title={C.chooseModel} subtitle={C.freeModelLimits} scroll={false}>
         <View style={s.sheetBody}>
-          <Field label="Search" value={query} onChangeText={setQuery} placeholder="Name or provider/name" testID="assistant-model-search" />
+          <Field label={C.search} value={query} onChangeText={setQuery} placeholder={C.searchHint} testID="assistant-model-search" />
           <SegmentedControl
             options={[
-              { value: 'free', label: 'Free' },
-              { value: 'paid', label: 'Paid' },
+              { value: 'free', label: C.free },
+              { value: 'paid', label: C.paid },
             ]}
             value={tab}
             onChange={setTab}
-            accessibilityLabel="Free or paid models"
+            accessibilityLabel={C.priceFilter}
             testID="assistant-model-tabs"
           />
           <FlatList
@@ -115,7 +118,7 @@ export function ModelPicker({
             data={rows}
             keyExtractor={(r) => r.id}
             keyboardShouldPersistTaps="handled"
-            ListEmptyComponent={<Text style={s.empty}>{list ? 'No models match.' : 'Loading models.'}</Text>}
+            ListEmptyComponent={<Text style={s.empty}>{list ? C.noModels : C.loadingModels}</Text>}
             renderItem={({ item }) => (
               <ListRow
                 title={item.name}

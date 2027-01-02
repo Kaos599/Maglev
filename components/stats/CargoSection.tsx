@@ -5,6 +5,7 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { empty, statsCopy as C } from '../../constants/copy';
+import { joinList } from '../../constants/joinedListCopy';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { SegmentedControl } from '../ui';
 import { PressableScale } from '../ui/PressableScale';
@@ -52,7 +53,7 @@ export function CargoSection({ slice, kind }: SectionProps) {
             wagons={cargo.rows.map((r) => ({ kind: kindOf(r.via), pct: r.pct, label: nameOf(r.via) }))}
             selected={sel ? pick : -1}
             onSelect={setPick}
-            label={cargo.rows.map((r) => `${nameOf(r.via)} ${r.pct}%`).join(', ')}
+            label={joinList(cargo.rows.map((r) => `${nameOf(r.via)} ${r.pct}%`))}
             ink={ink}
           />
           <Text style={s.cap}>
@@ -102,7 +103,7 @@ export function CargoSection({ slice, kind }: SectionProps) {
               valueText: by === 'count' ? C.cargo.items(x.count, fmtCount(x.count)) : fmtSize(x.bytes),
               fraction: (by === 'count' ? x.count : x.bytes) / topSite,
             }))}
-            label={sites.map((x) => x.host).join(', ')}
+            label={joinList(sites.map((x) => x.host))}
             ink={ink}
           />
         </Card>

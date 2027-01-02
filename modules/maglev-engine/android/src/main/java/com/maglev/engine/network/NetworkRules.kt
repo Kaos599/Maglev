@@ -49,4 +49,14 @@ internal class NetworkRules(n: NetworkLink, wifiOnly: Boolean, vpnOnly: Boolean,
         }
         return installed && (startupTag == null || send(startupTag, true))
     }
+
+    companion object {
+        /**
+         * Whether a rule keeps link downloads from starting. [answers] has the engine's last answer to each rule: true when
+         * it lets transfers go, null when it was not confirmed. Seeding on mobile data is a rule for finished torrents only,
+         * and it is on by default on every metered network, so it must not hold back a link's own retry there.
+         */
+        fun holdsLinks(answers: Map<String, Boolean?>): Boolean =
+            answers.any { (tag, allowed) -> tag != "seed_metered" && allowed != true }
+    }
 }

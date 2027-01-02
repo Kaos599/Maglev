@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.maglev.engine.R
 import com.maglev.engine.share.ShareHandoff
+import com.maglev.engine.text
 
 /** The "Updates" notification channel and the three update notices. */
 object UpdateNotices {
@@ -22,8 +23,8 @@ object UpdateNotices {
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val ch = NotificationChannel(CH_UPDATES, "Updates", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "New Maglev versions and update results"
+        val ch = NotificationChannel(CH_UPDATES, text(R.string.maglev_update_channel), NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = text(R.string.maglev_update_channel_description)
         }
         nm.createNotificationChannel(ch)
     }
@@ -73,13 +74,13 @@ object UpdateNotices {
      */
     fun show(context: Context, kind: String, version: String, path: String? = null, sha256: String? = null): Boolean {
         when (kind) {
-            "available" -> post(context, ID_AVAILABLE, "Maglev $version is available", null, aboutIntent(context))
+            "available" -> post(context, ID_AVAILABLE, text(R.string.maglev_update_available, version), null, aboutIntent(context))
             "ready" -> {
                 val about = aboutIntent(context)
                 val action = if (path != null && sha256 != null) installAction(context, version, path, sha256) else about
-                post(context, ID_READY, "Maglev $version is ready", null, about, "Install", action)
+                post(context, ID_READY, text(R.string.maglev_update_ready_version, version), null, about, text(R.string.maglev_update_install), action)
             }
-            "updated" -> post(context, ID_UPDATED, "Maglev was updated to $version", null, aboutIntent(context))
+            "updated" -> post(context, ID_UPDATED, text(R.string.maglev_update_updated, version), null, aboutIntent(context))
             else -> return false
         }
         return true
@@ -97,14 +98,14 @@ object UpdateNotices {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             PendingIntent.getActivity(context, ID_UPDATED, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
-        post(context, ID_UPDATED, "Maglev was updated to $version", "Tap to open Maglev", tap)
+        post(context, ID_UPDATED, text(R.string.maglev_update_updated, version), text(R.string.maglev_update_open), tap)
     }
 
     /** "Ready, Install" whose tap opens the system confirm screen. Used when the confirm intent arrives in the background. */
     fun showConfirm(context: Context, version: String?, confirm: Intent) {
         confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val tap = PendingIntent.getActivity(context, 4202, confirm, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        post(context, ID_READY, if (version != null) "Maglev $version is ready" else "Maglev update is ready", null, tap, "Install")
+        post(context, ID_READY, if (version != null) text(R.string.maglev_update_ready_version, version) else text(R.string.maglev_update_ready), null, tap, text(R.string.maglev_update_install))
     }
 
     fun clear(context: Context, kind: String) {

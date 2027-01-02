@@ -33,7 +33,7 @@ async function nameAfterReadAgain(video, options, { pickKey, mode = 'video', typ
   return name;
 }
 
-async function scenario(video, queued, alreadyReading, blocked) {
+async function scenario(video, options, queued, alreadyReading, blocked) {
   const { read: original, track } = JSON.parse(fs.readFileSync('scripts/fixtures/video-sites/format-safety.json', 'utf8')).selectedLanguageDoesNotUseUnknownPicture;
   const fresh = structuredClone(original);
   const german = fresh.formats.find(f => f.language === track);
@@ -47,7 +47,7 @@ async function scenario(video, queued, alreadyReading, blocked) {
     ...video, ...Object.fromEntries([...code.matchAll(/\bset[A-Z]\w+/g)].map(([key]) => [key, noop])), optionKey: () => 'row',
     info: video.buildVideoSiteInfo(original, { track }), activeMode: 'audio', itemMode: false,
     downloadOptionsNotice: (await import('../constants/copy.ts')).downloadOptionsNotice,
-    qualityPick: 'best', C: { qualityChanged: 'changed' }, itemTiles: [], quietChoice: ref(null), requestedPost: ref(''), requestedTrack: ref(null), needsLanguage: false, startTick: 0,
+    qualityPick: 'best', C: options.OPTIONS_COPY, itemTiles: [], quietChoice: ref(null), requestedPost: ref(''), requestedTrack: ref(null), needsLanguage: false, startTick: 0,
     postPickKey: () => 'audio', postItemTiles: () => [], postChangedSince: () => false, readAt: 1, answerIsFresh: n => n === 2,
     setReadAt: n => { ctx.readAt = n; }, setTrackKey: change => { selected = typeof change === 'function' ? change(selected) : change; },
     setStartTick: change => { tick = change(tick); }, setAddError: text => { message = text; },
@@ -96,7 +96,7 @@ async function scenario(video, queued, alreadyReading, blocked) {
   assert.equal(await nameAfterReadAgain(video, options, { pickKey: '288', typed: 'Mine' }), 'Mine');
   console.log('PASS the file name follows the picked quality after the page is read again');
   for (const blocked of [false, 'locked', 'removed']) for (const queued of [false, true]) for (const running of [false, true]) {
-    await scenario(video, queued, running, blocked);
+    await scenario(video, options, queued, running, blocked);
     console.log('PASS', blocked || 'retained', queued ? 'queue' : 'download', running ? 'already refreshing' : 'expired at tap');
   }
 })().catch(e => { console.error(e); process.exitCode = 1; });

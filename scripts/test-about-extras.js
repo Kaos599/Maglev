@@ -27,14 +27,19 @@ const exists = (p) => fs.existsSync(path.join(root, p));
 
   const about = read('app/settings/about.tsx');
   const layout = read('app/_layout.tsx');
-  check('About has an Open-source license row valued GPL-3.0', /Open-source license/.test(about + read('constants/aboutCopy.ts')) && /GPL-3\.0/.test(about + read('constants/aboutCopy.ts')));
-  check('licence row opens /settings/licenses', about.includes("/settings/licenses"));
+  const { aboutExtrasCopy: copy, LICENCE_URL } = await import('../constants/aboutCopy.ts');
+  const { settingsACopy } = await import('../constants/settingsACopy.ts');
+  check('About has an Open-source license row valued GPL-3.0',
+    copy.licence.title === 'Open-source license' && copy.licence.value === 'GPL-3.0' &&
+    /<ListRow\s+title=\{aboutExtrasCopy\.licence\.title\}\s+value=\{aboutExtrasCopy\.licence\.value\}/.test(about));
+  check('licence row opens /settings/licenses', /title=\{aboutExtrasCopy\.licence\.title\}[\s\S]{0,160}router\.push\('\/settings\/licenses'/.test(about));
   check('licences page exists and is registered', exists('app/settings/licenses.tsx') && layout.includes('name="settings/licenses"'));
   const page = exists('app/settings/licenses.tsx') ? read('app/settings/licenses.tsx') : '';
-  const copy = read('constants/aboutCopy.ts');
-  check('licences page says GPL v3 free software', /free software under the GNU General Public License v3\.0/.test(copy));
-  check('licences page links to LICENSE on GitHub via REPO_URL', /REPO_URL/.test(page + copy) && /blob\/main\/LICENSE/.test(page + copy));
-  check('licences page titled Licences with Built with section', /Licences/.test(page + copy) && /Built with/.test(page + copy));
+  check('licences page says GPL v3 free software', /free software under the GNU General Public License v3\.0/.test(copy.licences.intro) && /\{copy\.intro\}/.test(page));
+  check('licences page links to LICENSE on GitHub', LICENCE_URL === 'https://github.com/Kaos599/Maglev/blob/main/LICENSE' && /Linking\.openURL\(LICENCE_URL\)/.test(page));
+  check('licences page titled Licenses with Built with section',
+    copy.licences.title === 'Licenses' && copy.licences.builtWith === 'Built with' &&
+    /const copy = aboutExtrasCopy\.licences;/.test(page) && /<SettingsPage title=\{copy\.title\}>/.test(page) && /<SectionHeader title=\{copy\.builtWith\}/.test(page));
 
   const lic = await import('../constants/licenses.generated.ts');
   const list = lic.LICENSES;
@@ -64,7 +69,8 @@ const exists = (p) => fs.existsSync(path.join(root, p));
   }
   check('every runtime dependency is listed', Object.keys(pkg.dependencies).filter((d) => d !== 'maglev-engine').every((d) => find(d)));
 
-  check('Release notes row in About shows installed version', /Release notes/.test(copy) && /aboutExtrasCopy\.releaseNotes\b/.test(about) && /value=\{appVersion\}/.test(about) && about.includes('/settings/whats-new'));
+  check('Release notes row in About shows installed version', copy.releaseNotes === 'Release notes' &&
+    /title=\{aboutExtrasCopy\.releaseNotes\}\s+value=\{appVersion\}[\s\S]{0,120}router\.push\('\/settings\/whats-new'/.test(about));
   check('whats-new page exists and is registered', exists('app/settings/whats-new.tsx') && layout.includes('name="settings/whats-new"'));
   const wn = exists('app/settings/whats-new.tsx') ? read('app/settings/whats-new.tsx') : '';
   check('whats-new reads bundled notes, no fetch', /releaseNotes\.generated/.test(wn) && !/fetch\(/.test(wn));
@@ -72,7 +78,9 @@ const exists = (p) => fs.existsSync(path.join(root, p));
   const rn = await import('../constants/releaseNotes.generated.ts');
   check('bundled notes include the installed version or an older one', typeof rn.RELEASE_NOTES === 'object' && Object.keys(rn.RELEASE_NOTES).length > 5);
   check('bundled notes match release-notes/*.md', fs.readdirSync(path.join(root, 'release-notes')).filter((f) => /^\d+\.\d+(\.\d+)?\.md$/.test(f)).every((f) => rn.RELEASE_NOTES[f.replace('.md', '')]));
-  check('footer still opens Updates', about.includes("openUpdates") && /Opens Updates/.test(about));
+  check('footer still opens Updates', settingsACopy.about.versionAnnouncement({ version: '1.8' }) === 'Version 1.8. Opens Updates' &&
+    /const openUpdates = \(\) => router\.push\('\/settings\/updates'/.test(about) &&
+    /<PressableScale\s+onPress=\{openUpdates\}[^>]*accessibilityLabel=\{settingsACopy\.about\.versionAnnouncement\(\{ version: appVersion \}\)\}/.test(about));
 
   if (failed) {
     console.error(`${failed} check(s) failed`);

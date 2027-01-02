@@ -1,5 +1,21 @@
 package com.maglev.engine.feeds
 
+import com.maglev.engine.util.OwnNetwork
+
+/** Keep the reason for a refused read until the current feed list is checked at commit. */
+internal data class FeedRead(val items: List<FeedItem>?, val localAddress: Boolean = false) {
+    fun observe(poll: FeedPoll, feed: FeedSource, allowedSource: (String) -> Boolean): FeedObservation =
+        if (localAddress) FeedObservation(feed, null, emptyList(), localAddress = true)
+        else poll.observe(feed, items, allowedSource)
+}
+
+/** A refused lookup must not cancel the other feed in the pair. */
+internal fun readFeed(fetch: () -> List<FeedItem>?): FeedRead = try {
+    FeedRead(fetch())
+} catch (_: OwnNetwork.LocalAddress) {
+    FeedRead(null, localAddress = true)
+}
+
 /** Captures which feeds and title filters were active when fetching began. */
 internal class FeedPoll(val config: FeedConfig, private val firstReads: Set<String>) {
     private val rules = config.rules.filter { it.enabled }.map { it to FeedRuleMatcher.compileTitle(it) }
@@ -36,6 +52,7 @@ internal data class FeedObservation(
     val feed: FeedSource,
     val keys: List<String>?,
     val candidates: List<FeedCandidate>,
+    val localAddress: Boolean = false,
 )
 
 internal data class FeedCandidate(

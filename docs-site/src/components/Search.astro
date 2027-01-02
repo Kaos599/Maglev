@@ -7,7 +7,8 @@ import Search from '@astrojs/starlight/components/Search.astro';
 <script>
   const button = document.querySelector<HTMLButtonElement>('site-search button[data-open-modal]');
   // Starlight substitutes the platform key in its inline script before this module runs.
-  const shortcut = button?.querySelector('kbd')?.textContent?.trim();
+  const shortcut = Array.from(button?.querySelectorAll('kbd > kbd') ?? [], key => key.textContent?.trim())
+    .filter(Boolean).join(' ');
   const label = button?.querySelector('span')?.textContent?.trim();
   if (button && label && shortcut) button.setAttribute('aria-label', `${label} ${shortcut}`);
 

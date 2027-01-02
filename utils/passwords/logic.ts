@@ -43,10 +43,7 @@ export const fileTotal = (p: ImportPreview) => p.new + p.same + p.differsCount +
 
 /** One line per reason. A reason this build doesn't know is counted too, so the numbers add up. */
 export function leftOutLines(counts: Record<string, number>): string[] {
-  return Object.entries(counts).filter(([, count]) => count > 0).map(([why, count]) => {
-    const [one, many] = c.import.why[why] ?? c.import.why.other;
-    return count === 1 ? one : `${count.toLocaleString('en-US')} ${many}`;
-  });
+  return Object.entries(counts).filter(([, count]) => count > 0).map(([why, count]) => c.import.why(why, count));
 }
 
 /** What else the person should know before deleting the file. */

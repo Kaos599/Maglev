@@ -40,6 +40,7 @@ use tracing::warn;
 use crate::Session;
 use crate::chunk_tracker::ChunkTracker;
 use crate::file_info::FileInfo;
+use crate::file_ops::{FileOps, files_in_piece};
 use crate::limits::LimitsConfig;
 use crate::session::TorrentId;
 use crate::spawn_utils::BlockingSpawner;
@@ -122,6 +123,8 @@ pub(crate) struct ManagedTorrentOptions {
     pub keep_missing_files: bool,
     /// MAGLEV PATCH: see `AddTorrentOptions::private_discovery`.
     pub private_discovery: bool,
+    /// MAGLEV PATCH (hunk 35): see `AddTorrentOptions::read_only_files`.
+    pub read_only_files: bool,
     pub output_folder: PathBuf,
     pub ratelimits: LimitsConfig,
     pub initial_peers: Vec<SocketAddr>,
@@ -295,6 +298,11 @@ impl ManagedTorrent {
     /// The resolved on-disk folder this torrent's files are written under.
     pub fn output_folder(&self) -> &Path {
         &self.shared.options.output_folder
+    }
+
+    /// MAGLEV PATCH (hunk 35): see `AddTorrentOptions::read_only_files`.
+    pub fn maglev_read_only(&self) -> bool {
+        self.shared.options.read_only_files
     }
 
     /// MAGLEV PATCH: true when this torrent may use only its own tracker, because its metadata says so or because it was
@@ -643,27 +651,134 @@ impl ManagedTorrent {
 
     /// Check the entire included set before revoking the instance. Keep the selection
     /// fixed through the session commit without holding the state lock across an await.
-    pub(crate) fn freeze_file_removal(&self) -> anyhow::Result<(NoticeRemoval<'_>, Vec<usize>)> {
+    pub(crate) fn freeze_file_removal(&self, keep: &std::collections::HashSet<usize>) -> anyhow::Result<(NoticeRemoval<'_>, Vec<usize>)> {
         let metadata = self.metadata.load_full().ok_or(StaleSelectedFile)?;
         let mut g = self.locked.write();
-        let files = match &g.state {
-            ManagedTorrentState::Paused(paused) => &paused.files,
-            ManagedTorrentState::Live(live) => &live.files,
-            ManagedTorrentState::Error(_) => g.failed_files.as_ref().ok_or(StaleSelectedFile)?,
-            _ => return Err(StaleSelectedFile.into()),
-        };
-        let mut included = g.only_files.clone().unwrap_or_else(|| (0..metadata.file_infos.len()).collect());
-        included.sort_unstable();
-        included.dedup();
-        if included.last().is_some_and(|&index| index >= metadata.file_infos.len()) {
-            return Err(StaleSelectedFile.into());
-        }
-        included.retain(|&index| !metadata.file_infos[index].attrs.padding);
+        let files = Self::removal_storage(&g)?;
+        let included = Self::removal_files(&metadata, g.only_files.clone(), keep)?;
         for &index in &included {
             files.check_selected_file(index, &metadata.file_infos[index].relative_filename)?;
         }
         g.notice_removal = true;
         Ok((NoticeRemoval(self), included))
+    }
+
+    fn removal_storage(g: &ManagedTorrentLocked) -> anyhow::Result<&crate::type_aliases::FileStorage> {
+        match &g.state {
+            ManagedTorrentState::Paused(paused) => Ok(&paused.files),
+            ManagedTorrentState::Live(live) => Ok(&live.files),
+            ManagedTorrentState::Error(_) => Ok(g.failed_files.as_ref().ok_or(StaleSelectedFile)?),
+            _ => Err(StaleSelectedFile.into()),
+        }
+    }
+
+    /// The chosen files in order, or every file when `only` is None, without padding and those to keep.
+    fn removal_files(
+        metadata: &TorrentMetadata, only: Option<Vec<usize>>, keep: &HashSet<usize>,
+    ) -> anyhow::Result<Vec<usize>> {
+        let mut files = only.unwrap_or_else(|| (0..metadata.file_infos.len()).collect());
+        files.sort_unstable();
+        files.dedup();
+        if files.last().is_some_and(|&index| index >= metadata.file_infos.len()) {
+            return Err(StaleSelectedFile.into());
+        }
+        files.retain(|&index| !metadata.file_infos[index].attrs.padding && !keep.contains(&index));
+        Ok(files)
+    }
+
+    /// MAGLEV PATCH (hunk 24): the files of a removal that need `prove_files` first, because only their change time moved.
+    /// `only`: the chosen files, or None for every file the torrent includes. Reads no bytes. A file that changed in any
+    /// other way is an error. While the torrent is being checked the list is empty: the removal itself refuses then.
+    pub fn files_to_prove(
+        &self, only: Option<&HashSet<usize>>, keep: &HashSet<usize>,
+    ) -> anyhow::Result<Vec<usize>> {
+        let metadata = self.metadata.load_full().ok_or(StaleSelectedFile)?;
+        let g = self.locked.read();
+        let Ok(storage) = Self::removal_storage(&g) else { return Ok(Vec::new()) };
+        let chosen = only.map(|files| files.iter().copied().collect()).or_else(|| g.only_files.clone());
+        let mut files = Self::removal_files(&metadata, chosen, keep)?;
+        let mut error = None;
+        files.retain(|&index| {
+            let file = &metadata.file_infos[index];
+            error.is_none() && match storage.start_proof(index, &file.relative_filename, file.len) {
+                Ok(proof) => proof.is_some(),
+                Err(e) => {
+                    error = Some(e);
+                    false
+                }
+            }
+        });
+        error.map_or(Ok(files), Err)
+    }
+
+    /// MAGLEV PATCH (hunk 24): proves by the torrent's own piece hashes that these files hold the torrent's bytes, so that
+    /// a removal may take them although their change time moved. An error means that they are not proved. Deletes nothing.
+    ///
+    /// It can read many GB, so it holds no lock while it reads and lets other work in after each piece. A caller can drop it
+    /// there. It needs every piece of the files whole: a piece that is missing, or that reaches into a neighbour that is
+    /// gone, proves nothing.
+    pub async fn prove_files(&self, files: &[usize]) -> anyhow::Result<()> {
+        let metadata = self.metadata.load_full().ok_or(StaleSelectedFile)?;
+        let infos = &metadata.file_infos;
+        let stop = self.shared.session.upgrade().context("session is dead")?.cancellation_token().clone();
+        // On shared storage the read itself can bring out a new change time. Such a file gets one more read.
+        for _ in 0..2 {
+            let proofs = {
+                let g = self.locked.read();
+                let storage = Self::removal_storage(&g)?;
+                let mut proofs = Vec::new();
+                for &index in files {
+                    let file = infos.get(index).ok_or(StaleSelectedFile)?;
+                    // The version is taken here, before the first byte is read.
+                    if let Some(proof) = storage.start_proof(index, &file.relative_filename, file.len)? {
+                        proofs.push((index, proof));
+                    }
+                }
+                proofs
+            };
+            let mut pieces: Vec<u32> = proofs.iter()
+                .filter(|(index, _)| infos[*index].len > 0)
+                .flat_map(|(index, _)| infos[*index].piece_range.clone())
+                .collect();
+            pieces.sort_unstable();
+            pieces.dedup();
+            for piece in pieces {
+                anyhow::ensure!(!stop.is_cancelled(), "the session is stopping");
+                let right = self.shared.spawner
+                    .block_in_place_with_semaphore(|| self.check_piece_for_removal(&metadata, piece))
+                    .await?;
+                if !right {
+                    return Err(StaleSelectedFile.into());
+                }
+                tokio::task::yield_now().await;
+            }
+            let g = self.locked.read();
+            let storage = Self::removal_storage(&g)?;
+            let moved = proofs.iter().filter(|(index, proof)| {
+                storage.finish_proof(*index, &infos[*index].relative_filename, proof).is_err()
+            }).count();
+            if moved == 0 {
+                return Ok(());
+            }
+        }
+        Err(StaleSelectedFile.into())
+    }
+
+    /// Reads through descriptors of its own, so the torrent can go on, pause or fail meanwhile.
+    fn check_piece_for_removal(&self, metadata: &TorrentMetadata, piece: u32) -> anyhow::Result<bool> {
+        let lengths = metadata.info.lengths();
+        let piece = lengths.validate_piece_index(piece).ok_or(StaleSelectedFile)?;
+        let members = files_in_piece(&metadata.file_infos, lengths, piece);
+        let files = {
+            let g = self.locked.read();
+            Self::removal_storage(&g)?.open_for_proof(&members)
+        };
+        let right = files.and_then(|files| FileOps::new(&metadata.info, &files, &metadata.file_infos).check_piece(piece));
+        // The error names the file, which the log must not.
+        Ok(right.unwrap_or_else(|_| {
+            warn!(%piece, "could not read a piece to prove a file that is being removed");
+            false
+        }))
     }
 
     /// Closes live writes under the piece lock before a notification may remove the row.
@@ -1231,6 +1346,97 @@ async fn whole_delete_after_fatal_write_checks_original_included_files() -> anyh
         }
         assert_eq!(std::fs::read(foreign)?, replacement);
         assert!(session.get(id.into()).is_none());
+        session.stop().await;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn piece_hashes_decide_when_only_the_change_time_moved() -> anyhow::Result<()> {
+    use crate::{AddTorrent, AddTorrentOptions, SessionOptions};
+    use sha1w::{ISha1, Sha1};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    // Three files in one piece. The one in the middle is skipped.
+    let mut torrent = b"d4:infod5:filesld6:lengthi16384e4:pathl3:oneeed6:lengthi16384e4:pathl3:twoeed6:lengthi16384e4:pathl5:threeeee4:name4:test12:piece lengthi65536e6:pieces20:".to_vec();
+    let mut hash = Sha1::new();
+    hash.update(&[1u8; 3 * 16384]);
+    torrent.extend_from_slice(&hash.finish());
+    torrent.extend_from_slice(b"ee");
+    for case in [
+        "paused", "paused, edited",
+        "failed", "failed, edited", "failed, neighbour missing", "failed, neighbour changed",
+    ] {
+        let dir = tempfile::tempdir()?;
+        let [one, two, three] = ["one", "two", "three"].map(|name| dir.path().join(name));
+        for path in [&one, &two, &three] {
+            std::fs::write(path, [1u8; 16384])?;
+        }
+        let session = Session::new_with_opts(
+            dir.path().to_owned(),
+            SessionOptions {
+                listen: None,
+                dht: None,
+                disable_local_service_discovery: true,
+                disable_trackers: true,
+                ..Default::default()
+            },
+        ).await?;
+        let handle = session.add_torrent(
+            AddTorrent::from_bytes(torrent.clone()),
+            Some(AddTorrentOptions {
+                only_files: Some(vec![0, 2]),
+                output_folder: Some(dir.path().to_string_lossy().into_owned()),
+                overwrite: true,
+                paused: case.starts_with("paused"),
+                ..Default::default()
+            }),
+        ).await?.into_handle().unwrap();
+        timeout(Duration::from_secs(10), handle.wait_until_initialized()).await??;
+        let keep = HashSet::new();
+        assert!(handle.files_to_prove(None, &keep)?.is_empty(), "{case}");
+
+        let changed = || std::fs::metadata(&one).map(|m| (m.ctime(), m.ctime_nsec())).unwrap();
+        let before = changed();
+        if case.ends_with("edited") {
+            let date = std::fs::metadata(&one)?.modified()?;
+            std::fs::write(&one, [9u8; 16384])?;
+            std::fs::File::options().write(true).open(&one)?.set_modified(date)?;
+        }
+        while changed() == before {
+            std::thread::sleep(Duration::from_millis(2));
+            std::fs::set_permissions(&one, std::fs::Permissions::from_mode(0o600))?;
+        }
+        if let Some(live) = handle.live() {
+            handle.stop_with_error(anyhow::anyhow!("stopped"), &live);
+            assert!(matches!(handle.stats().state, TorrentStatsState::Error));
+        }
+        match case {
+            "failed, neighbour missing" => std::fs::remove_file(&two)?,
+            "failed, neighbour changed" => std::fs::write(&two, [9u8; 16384])?,
+            _ => {}
+        }
+
+        let id = handle.id();
+        let asked = handle.files_to_prove(None, &keep)?;
+        assert_eq!(asked, [0], "{case}");
+        let unproved = session.remove_for_good(id.into(), true, || panic!("revoked")).await;
+        assert!(unproved.unwrap_err().is::<StaleSelectedFile>(), "{case}");
+        let proved = handle.prove_files(&asked).await;
+        if matches!(case, "paused" | "failed") {
+            proved?;
+            assert!(handle.files_to_prove(None, &keep)?.is_empty(), "{case}");
+            session.remove_for_good(id.into(), true, || Ok(())).await?;
+            assert!(!one.exists() && !three.exists(), "{case}");
+        } else {
+            assert!(proved.unwrap_err().is::<StaleSelectedFile>(), "{case}");
+            let refused = session.remove_for_good(id.into(), true, || panic!("revoked")).await;
+            assert!(refused.unwrap_err().is::<StaleSelectedFile>(), "{case}");
+            assert!(one.exists() && three.exists(), "{case}");
+            session.remove_for_good(id.into(), false, || Ok(())).await?;
+        }
+        assert_eq!(two.exists(), case != "failed, neighbour missing", "{case}");
         session.stop().await;
     }
     Ok(())

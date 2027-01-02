@@ -248,8 +248,48 @@ pub fn resolve_type_subfolder_in(
     }
 }
 
-/// Copies `from` to `to` in `COPY_CHUNK` pieces, then fsyncs. A failed copy removes the partial target.
-pub fn copy_file_chunked(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<()> {
+/// Capture from the exclusively created handle. Looking up the name to establish ownership
+/// would accept any file that replaced it while this or a subsequent member was copying.
+#[derive(Debug)]
+pub(crate) struct CopyReceipt {
+    path: PathBuf,
+    created: std::fs::Metadata,
+}
+
+impl CopyReceipt {
+    pub(crate) fn verify(&self) -> std::io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let named = self.path.symlink_metadata()?;
+        let version = |m: &std::fs::Metadata| {
+            (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec())
+        };
+        if !named.is_file() || version(&named) != version(&self.created) {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn remove(&self) -> std::io::Result<()> {
+        self.verify()?;
+        std::fs::remove_file(&self.path)
+    }
+}
+
+fn finish_copy(file: &std::fs::File, path: &Path, result: std::io::Result<()>) -> std::io::Result<CopyReceipt> {
+    let receipt = file.metadata().map(|created| CopyReceipt { path: path.to_owned(), created });
+    if let Err(error) = result {
+        if let Ok(own) = receipt {
+            let _ = own.remove();
+        }
+        return Err(error);
+    }
+    let receipt = receipt?;
+    receipt.verify()?;
+    Ok(receipt)
+}
+
+/// Copies `from` to `to` in `COPY_CHUNK` pieces, then fsyncs. A failed copy removes only its own partial target.
+pub(crate) fn copy_file_chunked(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<CopyReceipt> {
     let mut src = std::fs::File::open(from)?;
     let mut dst = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
     let result = (|| {
@@ -264,11 +304,7 @@ pub fn copy_file_chunked(from: &Path, to: &Path, progress: &MoveProgress) -> std
         }
         dst.sync_all()
     })();
-    if result.is_err() {
-        drop(dst);
-        let _ = std::fs::remove_file(to);
-    }
-    result
+    finish_copy(&dst, to, result)
 }
 
 /// Renames `from` to `to`. If the rename fails (for example across volumes, EXDEV), the file is
@@ -290,10 +326,9 @@ pub fn move_file_with(
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
         Err(_) => {
-            copy_file_chunked(from, to, progress)?;
+            let copy = copy_file_chunked(from, to, progress)?;
             if let Err(e) = std::fs::remove_file(from) {
-                // Leave exactly one copy: the original.
-                let _ = std::fs::remove_file(to);
+                let _ = copy.remove();
                 return Err(e);
             }
             Ok(())
@@ -524,6 +559,24 @@ mod tests {
         assert!(copy_file_chunked(&missing, &bad, &p).is_err());
         assert!(!bad.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_copy_cleanup_preserves_a_replacement_at_the_target() {
+        let dir = temp_dir("failed-copy-replaced");
+        let target = dir.join("out.bin");
+        let mut handle = std::fs::File::create_new(&target).unwrap();
+        handle.write_all(b"partial").unwrap();
+        std::fs::rename(&target, dir.join("moved.bin")).unwrap();
+        write(&target, b"foreign");
+        let error = std::io::Error::from_raw_os_error(28);
+        assert_eq!(finish_copy(&handle, &target, Err(error)).unwrap_err().raw_os_error(), Some(28));
+        assert_eq!(std::fs::read(&target).unwrap(), b"foreign");
+        let own = dir.join("own.bin");
+        let partial = std::fs::File::create_new(&own).unwrap();
+        assert!(finish_copy(&partial, &own, Err(std::io::Error::from_raw_os_error(28))).is_err());
+        assert!(!own.exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

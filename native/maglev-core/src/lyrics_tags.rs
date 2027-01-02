@@ -1,3 +1,4 @@
+//! Late covers use the same copy writer. Existing pictures are refused and lyrics are kept.
 //! The song's words added to an MP3, Opus or M4A file that is already saved, for lyrics found after the file was written
 //! (the lookup took longer than the conversion's wait). [`add_lyrics_file`] writes a copy at `dst` (which must not exist)
 //! with the lyrics tag added or replaced and everything else kept; Kotlin checks the song did not change meanwhile and
@@ -76,11 +77,32 @@ pub fn add_lyrics_file(src: &Path, dst: &Path, lyrics: &str) -> Result<(), Lyric
     if lyrics.is_empty() || lyrics.len() > MAX_LYRICS_BYTES {
         return Err(LyricsTagError::BadLyrics);
     }
+    write_tag(src, dst, Tag::Words(lyrics))
+}
+
+#[derive(Clone, Copy)]
+enum Tag<'a> {
+    Words(&'a str),
+    Cover(&'a [u8]),
+}
+
+/// Only accepts bounded JPEG output from the app's own thumbnail encoder.
+pub fn add_cover_file(src: &Path, dst: &Path, cover: &[u8]) -> Result<(), LyricsTagError> {
+    if !cover.starts_with(&[0xff, 0xd8, 0xff]) || cover.len() > 120 * 1024 {
+        return Err(LyricsTagError::Unsupported);
+    }
+    write_tag(src, dst, Tag::Cover(cover))
+}
+
+fn write_tag(src: &Path, dst: &Path, tag: Tag<'_>) -> Result<(), LyricsTagError> {
     let mut r = BufReader::with_capacity(256 * 1024, File::open(src).map_err(|e| io_error(&e))?);
     let first = r.fill_buf().map_err(|e| io_error(&e))?;
     if first.len() >= 8 && &first[4..8] == b"ftyp" {
         drop(r);
-        let tags = Mp4Tags { lyrics: lyrics.to_string(), ..Mp4Tags::default() };
+        let tags = match tag {
+            Tag::Words(lyrics) => Mp4Tags { lyrics: lyrics.to_string(), ..Mp4Tags::default() },
+            Tag::Cover(bytes) => Mp4Tags { cover: bytes.to_vec(), only_missing_cover: true, ..Mp4Tags::default() },
+        };
         return mp4_tags::tag_file(src, dst, &tags, true).map(|_| ()).map_err(|e| match e {
             Mp4TagError::NotPlain => LyricsTagError::Unsupported,
             Mp4TagError::Io => LyricsTagError::Io,
@@ -94,7 +116,7 @@ pub fn add_lyrics_file(src: &Path, dst: &Path, lyrics: &str) -> Result<(), Lyric
     }
     let out = OpenOptions::new().write(true).create_new(true).open(dst).map_err(|e| io_error(&e))?;
     let mut w = BufWriter::with_capacity(256 * 1024, out);
-    let done = if ogg { opus_with_lyrics(&mut r, &mut w, lyrics) } else { mp3_with_lyrics(&mut r, &mut w, lyrics) }
+    let done = if ogg { opus_with_tag(&mut r, &mut w, tag) } else { mp3_with_tag(&mut r, &mut w, tag) }
         .and_then(|()| w.flush().map_err(|e| io_error(&e)));
     if done.is_err() {
         drop(w);
@@ -126,7 +148,7 @@ fn synchsafe(n: u32) -> [u8; 4] {
 }
 
 /// The MP3 at `r` with its ID3v2.3 tag rebuilt to hold `lyrics` (see the module notes), written to `w`.
-fn mp3_with_lyrics<R: Read, W: Write>(r: &mut R, w: &mut W, lyrics: &str) -> Result<(), LyricsTagError> {
+fn mp3_with_tag<R: Read, W: Write>(r: &mut R, w: &mut W, change: Tag<'_>) -> Result<(), LyricsTagError> {
     let mut head = [0u8; 10];
     read_all(r, &mut head)?;
     let mut frames = Vec::new();
@@ -155,14 +177,20 @@ fn mp3_with_lyrics<R: Read, W: Write>(r: &mut R, w: &mut W, lyrics: &str) -> Res
             let len = u32::from_be_bytes([tag[pos + 4], tag[pos + 5], tag[pos + 6], tag[pos + 7]]) as usize;
             // Checked: a length near the top of a 32-bit usize must not wrap round to a small end.
             let end = len.checked_add(10).and_then(|n| pos.checked_add(n)).filter(|e| *e <= tag.len()).ok_or(LyricsTagError::Unsupported)?;
-            if id != b"USLT" {
+            if matches!(change, Tag::Cover(_)) && id == b"APIC" {
+                return Err(LyricsTagError::Unsupported);
+            }
+            if !matches!(change, Tag::Words(_)) || id != b"USLT" {
                 frames.extend_from_slice(&tag[pos..end]);
             }
             pos = end;
         }
     }
-    let body = uslt_body(lyrics);
-    frames.extend_from_slice(b"USLT");
+    let (id, body) = match change {
+        Tag::Words(lyrics) => (b"USLT", uslt_body(lyrics)),
+        Tag::Cover(bytes) => (b"APIC", [&b"\x00image/jpeg\x00\x03\x00"[..], bytes].concat()),
+    };
+    frames.extend_from_slice(id);
     frames.extend_from_slice(&(body.len() as u32).to_be_bytes());
     frames.extend_from_slice(&[0, 0]);
     frames.extend_from_slice(&body);
@@ -270,7 +298,7 @@ fn le32(b: &[u8], at: usize) -> Option<usize> {
 }
 
 /// The `OpusTags` packet with every `LYRICS=` comment replaced by one holding `lyrics`; None when it doesn't read.
-fn tags_with_lyrics(tags: &[u8], lyrics: &str) -> Option<Vec<u8>> {
+fn tags_with_change(tags: &[u8], change: Tag<'_>) -> Option<Vec<u8>> {
     if !tags.starts_with(b"OpusTags") {
         return None;
     }
@@ -284,12 +312,18 @@ fn tags_with_lyrics(tags: &[u8], lyrics: &str) -> Option<Vec<u8>> {
         let end = (pos + 4).checked_add(len).filter(|e| *e <= tags.len())?;
         let c = &tags[pos + 4..end];
         let key = c.split(|b| *b == b'=').next().unwrap_or(&[]);
-        if !key.eq_ignore_ascii_case(b"LYRICS") {
+        if matches!(change, Tag::Cover(_)) && (key.eq_ignore_ascii_case(b"METADATA_BLOCK_PICTURE") || key.eq_ignore_ascii_case(b"COVERART")) {
+            return None;
+        }
+        if !matches!(change, Tag::Words(_)) || !key.eq_ignore_ascii_case(b"LYRICS") {
             kept.push(c);
         }
         pos = end;
     }
-    let new = format!("LYRICS={lyrics}");
+    let new = match change {
+        Tag::Words(lyrics) => format!("LYRICS={lyrics}"),
+        Tag::Cover(bytes) => crate::ogg_opus::picture_comment(bytes, "image/jpeg"),
+    };
     let mut out = Vec::with_capacity(tags.len() + new.len() + 4);
     out.extend_from_slice(&tags[..vendor_end]);
     out.extend_from_slice(&((kept.len() + 1) as u32).to_le_bytes());
@@ -305,7 +339,7 @@ fn tags_with_lyrics(tags: &[u8], lyrics: &str) -> Option<Vec<u8>> {
 }
 
 /// The Ogg Opus file at `r` with its `OpusTags` rebuilt to hold `lyrics` (see the module notes), written to `w`.
-fn opus_with_lyrics<R: Read, W: Write>(r: &mut R, w: &mut W, lyrics: &str) -> Result<(), LyricsTagError> {
+fn opus_with_tag<R: Read, W: Write>(r: &mut R, w: &mut W, change: Tag<'_>) -> Result<(), LyricsTagError> {
     let head = read_page(r)?.ok_or(LyricsTagError::Unsupported)?;
     // The OpusHead page: first of its stream, one whole packet.
     let one_packet = head.lacing.last().is_some_and(|n| *n < 255) && head.lacing[..head.lacing.len() - 1].iter().all(|n| *n == 255);
@@ -336,7 +370,7 @@ fn opus_with_lyrics<R: Read, W: Write>(r: &mut R, w: &mut W, lyrics: &str) -> Re
             break;
         }
     }
-    let packet = tags_with_lyrics(&tags, lyrics).ok_or(LyricsTagError::Unsupported)?;
+    let packet = tags_with_change(&tags, change).ok_or(LyricsTagError::Unsupported)?;
     let pages = packet_pages(&packet, serial, head.sequence().wrapping_add(1), granule);
     w.write_all(&head.bytes()).map_err(|e| io_error(&e))?;
     for p in &pages {
@@ -398,7 +432,31 @@ mod tests {
 
     fn mp3(input: &[u8], lyrics: &str) -> Result<Vec<u8>, LyricsTagError> {
         let mut out = Vec::new();
-        mp3_with_lyrics(&mut &input[..], &mut out, lyrics).map(|()| out)
+        mp3_with_tag(&mut &input[..], &mut out, Tag::Words(lyrics)).map(|()| out)
+    }
+
+    #[test]
+    fn deferred_cover_preserves_words_and_audio_and_never_replaces_a_picture() {
+        let cover = &[0xff, 0xd8, 0xff, 1];
+        let audio = [0xff, 0xfb, 0x90, 0x64, 0, 0, 0, 0, 0, 0];
+        let input = [id3(&[frame(b"USLT", b"words")], 0), audio.to_vec()].concat();
+        let mut out = Vec::new();
+        mp3_with_tag(&mut input.as_slice(), &mut out, Tag::Cover(cover)).unwrap();
+        let (frames, at) = frames_of(&out);
+        assert_eq!(frames[0].1, b"words");
+        assert_eq!(frames[1].0, *b"APIC");
+        assert!(frames[1].1.ends_with(cover));
+        assert_eq!(out[at..], audio);
+        assert!(mp3_with_tag(&mut out.as_slice(), &mut Vec::new(), Tag::Cover(cover)).is_err());
+        let (input, packets) = opus_file(0, "words");
+        let mut out = Vec::new();
+        opus_with_tag(&mut input.as_slice(), &mut out, Tag::Cover(cover)).unwrap();
+        let saved = parse(&out);
+        let tags = comments(&saved.packets[1]);
+        assert!(tags.contains(&"LYRICS=words".to_string()));
+        assert!(tags.iter().any(|c| c.starts_with("METADATA_BLOCK_PICTURE=")));
+        assert_eq!(saved.packets[2..], packets);
+        assert!(opus_with_tag(&mut out.as_slice(), &mut Vec::new(), Tag::Cover(cover)).is_err());
     }
 
     #[test]
@@ -527,7 +585,7 @@ mod tests {
 
     fn opus(input: &[u8], lyrics: &str) -> Result<Vec<u8>, LyricsTagError> {
         let mut out = Vec::new();
-        opus_with_lyrics(&mut &input[..], &mut out, lyrics).map(|()| out)
+        opus_with_tag(&mut &input[..], &mut out, Tag::Words(lyrics)).map(|()| out)
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Banner, ListRow, Sheet } from '../ui';
 import { banners } from '../../constants/copy';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 interface Props {
   visible: boolean;
@@ -16,12 +17,12 @@ interface Props {
 }
 
 /** Destination chooser for "Move to…". */
-export function MoveSheet({ visible, onClose, currentFolder, busy, error, pickAgain, onDefault, onPick }: Props) {
+export const MoveSheet = React.memo(function MoveSheet({ visible, onClose, currentFolder, busy, error, pickAgain, onDefault, onPick }: Props) {
   return (
-    <Sheet visible={visible} onClose={onClose} title="Move to…" subtitle={`Now in ${currentFolder}`}>
-      {error ? <Banner tone="danger" title={banners.detail.moveFailed.title} body={error} actionLabel={pickAgain ? 'Pick a folder again' : undefined} onAction={pickAgain ? onPick : undefined} /> : null}
-      <ListRow title="Download/Maglev (default)" icon="folder" disabled={busy} onPress={onDefault} />
-      <ListRow title="Pick a folder" icon="move" disabled={busy} onPress={onPick} />
+    <Sheet visible={visible} onClose={onClose} title={transfersCopy.detailRows.moveTo} subtitle={transfersCopy.detailRows.nowIn({ folder: currentFolder })}>
+      {error ? <Banner tone="danger" title={banners.detail.moveFailed.title} body={error} actionLabel={pickAgain ? transfersCopy.detailRows.pickAgain : undefined} onAction={pickAgain ? onPick : undefined} /> : null}
+      <ListRow title={transfersCopy.detailRows.defaultFolder} icon="folder" disabled={busy} onPress={onDefault} />
+      <ListRow title={transfersCopy.detailRows.pickFolder} icon="move" disabled={busy} onPress={onPick} />
     </Sheet>
   );
-}
+}, (before, next) => !before.visible && !next.visible);

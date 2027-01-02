@@ -1530,8 +1530,9 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
     const guarded = {};
     new Function('require', 'exports', code)(id => {
       if (id === './ownNetwork.ts') return require('../utils/ownNetwork.ts');
-      if (id !== 'expo/fetch') throw Error('Unexpected transport import');
-      return { fetch };
+      if (id === '../constants/transfersCopy.ts') return require('../constants/transfersCopy.ts');
+      if (id === 'expo/fetch') return { fetch };
+      throw Error(`Unexpected transport import: ${id}`);
     }, guarded);
     return guarded;
   }

@@ -23,8 +23,8 @@ internal object SavePage {
     const val FAILED = "failed"
 
     /** What a page with no title and no site is called, and the only name a private tab gives Android's print queue. */
-    private const val PLAIN_NAME = "Web page"
-    private const val ENDING = ".pdf"
+    private const val PLAIN_NAME = "Web page" // i18n-ok: a file name, the same in every language
+    private const val ENDING = ".pdf" // i18n-ok: PDF filename extension
     // A file name may take 255 bytes; the rest is room for the ending and the " (1)" a file manager adds.
     private const val MAX_BYTES = 200
     private const val MAX_CHARS = 100
@@ -53,7 +53,7 @@ internal object SavePage {
     private fun isAddress(title: String, url: String?): Boolean {
         val host = HttpsFirst.hostOf(url)?.let { HttpsFirst.bareHost(it) } ?: return false
         val text = title.trim().trimStart { it.category == CharCategory.FORMAT }
-            .replaceFirst(Regex("^https?://", RegexOption.IGNORE_CASE), "").replaceFirst(Regex("^www\\.", RegexOption.IGNORE_CASE), "")
+            .replaceFirst(Regex("^https?://", RegexOption.IGNORE_CASE), "").replaceFirst(Regex("^www\\.", RegexOption.IGNORE_CASE), "") // i18n-ok: patterns for URL scheme and host prefix
         // A name in other letters is xn-- in the address and can be readable in the title.
         val readable = try { IDN.toUnicode(host) } catch (_: IllegalArgumentException) { host }
         return listOf(host, "[$host]", readable).any { name ->

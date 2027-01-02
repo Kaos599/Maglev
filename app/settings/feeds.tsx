@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
-import { Stack, useIsFocused, useRouter } from 'expo-router';
+import { settingsACopy } from '../../constants/settingsACopy';
+import { AppState, StyleSheet, View } from 'react-native';
+import { Stack, useIsFocused } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
 import type { FeedAutomationStatus, FeedRule } from 'maglev-engine';
-import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, spacing, type } from '../../constants/theme';
+import { spacing } from '../../constants/theme';
 import { empty } from '../../constants/copy';
-import { Button, EmptyBlock, ListRow, SectionHeader, Toggle } from '../../components/ui';
+import { discoveryCopy } from '../../constants/discoveryCopy';
+import { joinList } from '../../constants/joinedListCopy';
+import { feedStatusErrorText } from '../../constants/resultsCopy';
+import { Banner, Button, EmptyBlock, ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { RuleEditorSheet } from '../../components/feeds/RuleEditorSheet';
 import { sameFields } from '../../components/transfers/snapshots';
@@ -19,15 +22,12 @@ const STATUS_REFRESH_MS = 20_000;
 const SETTLE_MS = 250;
 
 function ruleSubtitle(r: FeedRule, feeds: Feed[]): string {
-  const where = r.feedIds.length === 0 ? 'All feeds' : feeds.filter((f) => r.feedIds.includes(f.id)).map((f) => f.name).join(', ') || 'Feed removed';
-  return `${r.include.trim() || 'Anything'} · ${where}`;
+  const where = r.feedIds.length === 0 ? discoveryCopy.feeds.allFeeds : joinList(feeds.filter((f) => r.feedIds.includes(f.id)).map((f) => f.name)) || settingsACopy.feeds.feedRemoved;
+  return settingsACopy.feeds.ruleSubtitle({ include: r.include.trim() || settingsACopy.feeds.anyTitle, feeds: where });
 }
 
 export default function AutoDownloadSettings() {
-  const router = useRouter();
   const focused = useIsFocused();
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
   const [auto] = useFeedAutomation();
   const { open: openFeeds, dialog: openFeedsDialog } = useOpenFeeds();
   // The saved feed list is read after the transition, not during the first render.
@@ -127,32 +127,32 @@ export default function AutoDownloadSettings() {
   };
 
   return (
-    <SettingsPage title="Auto-download">
+    <SettingsPage title={settingsACopy.feeds.autoDownload}>
       <Stack.Screen options={{ headerShown: false }} />
       <Card>
         <ListRow
           icon="feeds"
-          title="Download new items automatically"
-          subtitle="Checks your feeds in the background and adds matching torrents."
+          title={settingsACopy.feeds.downloadNewItemsAutomatically}
+          subtitle={settingsACopy.feeds.autoDownloadHint}
           accessory={
             <Toggle
               value={auto.enabled}
               onValueChange={(enabled) => updateFeedAutomation({ enabled })}
-              accessibilityLabel="Download new items automatically"
+              accessibilityLabel={settingsACopy.feeds.downloadNewItemsAutomatically}
             />
           }
         />
       </Card>
 
       <ChipGroup
-        label="Check every"
-        options={INTERVALS.map((m) => ({ value: m, label: `${m} min` }))}
+        label={settingsACopy.feeds.checkEvery}
+        options={INTERVALS.map((m) => ({ value: m, label: settingsACopy.feeds.checkIntervalMinutes({ minutes: m }) }))}
         value={auto.intervalMins}
         onChange={(intervalMins) => updateFeedAutomation({ intervalMins })}
       />
 
       <View style={styles.section}>
-        <SectionHeader title="Rules" />
+        <SectionHeader title={settingsACopy.feeds.rules} />
         {loadedFeeds !== null && feeds.length === 0 ? (
           <EmptyBlock icon="feeds" title={empty.settingsFeedRulesNoFeeds.title} body={empty.settingsFeedRulesNoFeeds.body} />
         ) : null}
@@ -163,34 +163,30 @@ export default function AutoDownloadSettings() {
             {auto.rules.map((r) => (
               <ListRow
                 key={r.id}
-                title={r.name || 'Untitled rule'}
+                title={r.name || settingsACopy.feeds.untitledRule}
                 subtitle={ruleSubtitle(r, feeds)}
-                value={r.enabled ? undefined : 'Off'}
+                value={r.enabled ? undefined : settingsACopy.feeds.off}
                 onPress={() => setEditing({ rule: r, isNew: false })}
               />
             ))}
           </Card>
         )}
         {feeds.length > 0 ? (
-          <Button label="Add rule" icon="plus" variant="secondary" onPress={() => setEditing({ rule: newFeedRule(), isNew: true })} />
+          <Button label={settingsACopy.feeds.addRule} icon="plus" variant="secondary" onPress={() => setEditing({ rule: newFeedRule(), isNew: true })} />
         ) : (
-          <Button label="Open Feeds" icon="feeds" variant="secondary" onPress={openFeeds} />
+          <Button label={settingsACopy.feeds.openFeeds} icon="feeds" variant="secondary" onPress={openFeeds} />
         )}
       </View>
 
       <View style={styles.section}>
-        <SectionHeader title="Status" />
+        <SectionHeader title={settingsACopy.feeds.status} />
         <Card>
-          <ListRow title="Last checked" value={status?.lastRunAt ? relativeTime(status.lastRunAt) : 'Not yet'} />
-          <ListRow title="Added so far" value={String(status?.addedTotal ?? 0)} />
-          <ListRow title="Waiting to be added" value={String(status?.pending ?? 0)} />
+          <ListRow title={settingsACopy.feeds.lastChecked} value={status?.lastRunAt ? relativeTime(status.lastRunAt) : settingsACopy.feeds.notYet} />
+          <ListRow title={settingsACopy.feeds.addedSoFar} value={String(status?.addedTotal ?? 0)} />
+          <ListRow title={settingsACopy.feeds.waitingToBeAdded} value={String(status?.pending ?? 0)} />
         </Card>
-        {status?.lastError ? (
-          <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
-            {status.lastError}
-          </Text>
-        ) : null}
-        <Button label="Check now" icon="recheck" variant="secondary" loading={checking} onPress={checkNow} />
+        {status?.lastError ? <Banner tone="danger" title={feedStatusErrorText(status.lastError)} /> : null}
+        <Button label={settingsACopy.feeds.checkNow} icon="recheck" variant="secondary" loading={checking} onPress={checkNow} />
       </View>
 
       {editing ? (
@@ -210,8 +206,6 @@ export default function AutoDownloadSettings() {
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
-  StyleSheet.create({
-    section: { gap: spacing.sm },
-    error: { ...type.body, fontSize: type.size.md, color: c.danger },
-  });
+const styles = StyleSheet.create({
+  section: { gap: spacing.sm },
+});

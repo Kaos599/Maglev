@@ -220,13 +220,15 @@
       "./plugins/withNewApiLint.js",
       "./plugins/withSizeReduction.js",
       "./plugins/withShareIntents.js",
+      "./plugins/withLanguageChanges.js",
       "./plugins/withAppIcons.js",
       "./plugins/withWindowBackground.js",
       "./plugins/withBackupRules.js",
       "./plugins/withCleartextLan.js",
       "./plugins/withReleaseSigning.js",
       "./plugins/withPrBuild.js",
-      "./plugins/withSelfUpdate.js"
+      "./plugins/withSelfUpdate.js",
+      "./plugins/withAllFilesAccess.js"
     ],
     "experiments": {
       "typedRoutes": true

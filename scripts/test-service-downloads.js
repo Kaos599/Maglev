@@ -6,10 +6,11 @@
  * an app open. headlessStart counted torrents only, summarize ignored the "offline" pause tag, and
  * downloads restored as needs_link were dropped without a word.
  *
- * Checks the Kotlin sources.
+ * Checks the Kotlin sources and Android notice copy.
  */
 const fs = require('fs');
 const path = require('path');
+const { readAndroidPlurals } = require('./lib/android-strings');
 
 const root = path.join(__dirname, '..');
 const kt = path.join(root, 'modules/maglev-engine/android/src/main/java/com/maglev/engine');
@@ -52,7 +53,6 @@ check('summarize handles the offline pause tag', /(?:"offline"|TAG_OFFLINE)\s*->
 check('offline counts as a rule pause', /(?:"offline"|TAG_OFFLINE)\s*->\s*\{[^}]*byRules\+\+/.test(summarize));
 
 check('a needs-link notification exists', /fun notifyNeedsLink\(/.test(notif));
-check('it says "need(s) a new link"', /new link/.test(notif));
 check('EngineHost posts it for needs_link downloads', /"needs_link"/.test(host) && /notifyNeedsLink\(/.test(host));
 check('headlessStart posts it too', /needsLink|NeedsLink/.test(headless));
 
@@ -65,7 +65,9 @@ const boot = (manifest.match(/<receiver\b[^>]*"\.BootReceiver"[\s\S]*?<\/receive
 check('the boot receiver starts after a reboot and an app update',
   /"android\.intent\.action\.BOOT_COMPLETED"/.test(boot) && /"android\.intent\.action\.MY_PACKAGE_REPLACED"/.test(boot));
 check('nothing starts Maglev before the phone is unlocked', !/directBootAware\s*=\s*"true"|LOCKED_BOOT_COMPLETED/.test(manifest));
-check('WorkManager keeps its own start-up initialiser', !/WorkManagerInitializer|InitializationProvider/.test(manifest));
+const startupProviders = [...manifest.matchAll(/<provider\b[^>]*android:name="androidx\.startup\.InitializationProvider"[^>]*>/g)];
+check('WorkManager keeps its own start-up initialiser', !/WorkManagerInitializer/.test(manifest) &&
+  startupProviders.every(([provider]) => !/tools:node=/.test(provider) || /tools:node="merge"/.test(provider)));
 
 check('app open checks historical exit reasons', /getHistoricalProcessExitReasons/.test(entry));
 check('that check is guarded by an SDK version', /SDK_INT\s*(?:>=|<)\s*(?:Build\.VERSION_CODES\.R|30)/.test(entry));
@@ -86,4 +88,16 @@ check('running files include queued and verifying ones', /RUNNING_DOWNLOAD = set
 check('the poll passes whether the service runs in the foreground',
   /serviceHolds = MaglevTorrentService\.instance\?\.isForeground == true[\s\S]{0,200}DebridWait\.state\(debridJobs, downloads, serviceHolds\)/.test(poll));
 
-process.exit(failed ? 1 : 0);
+async function checkNoticeCopy() {
+  const plurals = await readAndroidPlurals();
+  const needsLink = body(notif, /fun notifyNeedsLink\(/);
+  const title = plurals.maglev_notice_need_new_link;
+  check('it says "need(s) a new link"', /quantity\(R\.plurals\.maglev_notice_need_new_link, count, count\)/.test(needsLink) &&
+    title?.one === '%1$d download needs a new link' && title?.other === '%1$d downloads need a new link');
+  process.exitCode = failed ? 1 : 0;
+}
+
+checkNoticeCopy().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

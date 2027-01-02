@@ -4,6 +4,7 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { PasswordBox } from 'maglev-engine';
 import { passwordCopy as c } from '../../constants/passwordCopy';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { haptic } from '../../constants/haptics';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
@@ -22,6 +23,7 @@ import { useNewest } from '../../utils/passwords/useNewest';
 import { usePasswordsList } from '../../utils/passwords/usePasswords';
 import { useSecret } from '../../utils/passwords/useSecret';
 import { onWindowFocus } from '../../utils/passwords/windowFocus';
+import { decisionCopy } from '../../constants/decisionCopy';
 
 type Edit = { ticket: string; username: string; password: string | null };
 
@@ -143,11 +145,11 @@ export default function PasswordEntry() {
       ) : null}
       <Dialog visible={asking} title={c.entry.deleteTitle} onClose={() => { if (!busy) setAsking(false); }} actions={
         <ButtonPair>
-          <Button fullWidth label={c.entry.delete} variant="dangerFilled" loading={busy} disabled={busy} onPress={() => void remove()} />
-          <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={() => setAsking(false)} />
+          <Button fullWidth label={decisionCopy.confirm.password} variant="dangerFilled" loading={busy} disabled={busy} onPress={() => void remove()} />
+          <Button fullWidth label={decisionCopy.cancel.password} variant="secondary" disabled={busy} onPress={() => setAsking(false)} />
         </ButtonPair>
       }>
-        <Text style={styles.note}>{row ? c.entry.deleteBody(row.username || c.noName, row.host) : deletePending ? "The password was removed, but the change isn't confirmed yet. Try again." : ''}</Text>
+        <Text accessibilityLiveRegion="polite" style={styles.note}>{row ? c.entry.deleteBody(row.username || c.deleteWords.noName, row.host) : deletePending ? settingsBCopy.passwords.removeUnconfirmed : ''}</Text>
       </Dialog>
     </PasswordPage>
   );

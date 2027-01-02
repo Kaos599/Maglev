@@ -1,3 +1,4 @@
+import { commonCopy } from '../../../constants/commonCopy.ts';
 import React from 'react';
 import { Field } from './Field';
 
@@ -5,13 +6,13 @@ import { Field } from './Field';
 export function KeyField({ value, onChange, editable = true }: { value: string; onChange: (t: string) => void; editable?: boolean }) {
   return (
     <Field
-      label="API key"
+      label={commonCopy.assistantUi.provider.apiKey}
       value={value}
       onChangeText={onChange}
       secure
       editable={editable}
-      placeholder="Paste your key"
-      caption="Kept in this phone's secure storage. Never sent anywhere except the provider."
+      placeholder={commonCopy.assistantUi.provider.pasteKey}
+      caption={commonCopy.assistantUi.provider.keyPrivacy}
       testID="assistant-key"
     />
   );

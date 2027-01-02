@@ -156,8 +156,9 @@ async function scenario({ watch = false, privateAtStart = true, slow = false, di
   const privateAudio = await saveAudio(true);
   assert.equal(privateAudio.coverCalls, 0, 'saving private audio must not fetch its cover');
   assert.equal(privateAudio.saved.audioCoverPath, undefined, 'private audio has no cached cover');
+  assert.equal(privateAudio.saved.audioCoverUrl, undefined, 'private audio sends no thumbnail URL');
   const regularAudio = await saveAudio(false);
-  assert.equal(regularAudio.coverCalls, 1, 'regular audio can still fetch its cover');
-  assert.equal(regularAudio.saved.audioCoverPath, '/tmp/cover', 'regular audio keeps its cover');
+  assert.equal(regularAudio.coverCalls, 0, 'the screen never waits for a thumbnail');
+  assert.equal(regularAudio.saved.audioCoverUrl, 'https://example.test/cover', 'regular audio passes the thumbnail to native staging');
   console.log('private page read checks passed');
 })().catch(e => { console.error(e); process.exitCode = 1; });

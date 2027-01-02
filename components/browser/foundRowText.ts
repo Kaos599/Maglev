@@ -50,7 +50,7 @@ export function foundRowMeta(
   const rest = [foundDetail(known), streamHostLabel(item), streamLabel];
   const asked = found.size === null && !found.pending;
   const size = asked ? foundTray.sizeUnknown : foundSizeLabel(found);
-  const spokenSize = asked ? size : found.size === null ? null : found.estimate ? `${foundTray.about} ${formatBytes(found.size)}` : size;
+  const spokenSize = asked ? size : found.size === null ? null : found.estimate ? foundTray.about(formatBytes(found.size)) : size;
   return {
     // Left-to-right marks keep "312 MB" in one piece in a right-to-left language.
     text: [rtl ? `\u{2066}${size}\u{2069}` : size, ...rest].filter(Boolean).join(' · '),
