@@ -4,6 +4,7 @@
 // The output (index.html, compare/index.html, brand/index.html, 404.html, sitemap.xml, brand.json, llms.txt, ...) is committed;
 // GitHub Pages serves it as is. site/assets/site.css and site/assets/site.js are hand-written.
 import fs from 'node:fs';
+import { speedHero, benchmarks, datasets } from './benchmarks.mjs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -34,6 +35,7 @@ const RELEASES = `${REPO}/releases/latest`;
 const ALL_RELEASES = `${REPO}/releases`;
 const ISSUES = `${REPO}/issues`;
 const LICENSE_URL = `${REPO}/blob/main/LICENSE`;
+const CLI_INSTALL = 'https://github.com/Kaos599/mgl-engine#install-maglev';
 const OBTAINIUM = 'https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev';
 const OBTAINIUM_REPO = 'https://github.com/ImranR98/Obtainium';
 const MAKER = { name: 'Harsh Dayal', url: 'https://harshdayal.dev', github: 'https://github.com/Kaos599' };
@@ -52,8 +54,13 @@ const APK_FILES = [
   { kind: 'x86_64', label: 'Chromebooks and emulators' },
   { kind: 'universal', label: 'Any device, if you are not sure' },
 ];
+// Keep the visible command intact in languages where adding the product name changes the verb.
+const downloadName = (strings, key, fallback) => {
+  const label = t(strings, key);
+  return esc(fallback.includes(label) ? fallback : `${label}, Maglev ${VERSION} APK`);
+};
 /** The smart Download button. download.js points it at the right file of the newest release and adds the version and size. */
-const dlButton = (strings = EN) => `<a class="btn primary" href="${BAKED_APK}" data-dl="main" title="${esc(t(strings, 'home.download.title', { VERSION }))}" aria-label="${esc(t(strings, 'home.download.aria', { VERSION }))}" rel="noopener">${icon('download')}<span data-dl-label>${esc(t(strings, 'home.download.latest'))}</span></a>`;
+const dlButton = (strings = EN, mode = 'main') => `<a class="btn primary" href="${BAKED_APK}" data-dl="${mode}" title="${esc(t(strings, 'home.download.title', { VERSION }))}" aria-label="${downloadName(strings, 'home.download.latest', t(strings, 'home.download.aria', { VERSION }))}" rel="noopener">${icon('download')}<span data-dl-label>${esc(t(strings, 'home.download.latest'))}</span></a>`;
 const UPDATED = process.env.SITE_DATE || new Date().toISOString().slice(0, 10);
 const human = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 const UPDATED_HUMAN = human(UPDATED);
@@ -424,19 +431,19 @@ const header = (base, home, { landing = false, compare = true, compareHref = COM
     </nav>
 ${(landing ? [languages, menu] : [menu, languages]).join('\n')}
     <a class="gh" href="${REPO}" rel="noopener" aria-label="GitHub">${icon('github')}<span>${esc(t(strings, 'chrome.github'))}</span></a>
-    <a class="btn primary dl" href="${BAKED_APK}" data-dl="link" rel="noopener" aria-label="${esc(t(strings, 'home.download.title', { VERSION }))}">${icon('download')}<span>${esc(t(strings, 'chrome.download'))}</span></a>
+    <a class="btn primary dl" href="${BAKED_APK}" data-dl="link" rel="noopener" aria-label="${downloadName(strings, 'chrome.download', t(strings, 'home.download.title', { VERSION }))}">${icon('download')}<span>${esc(t(strings, 'chrome.download'))}</span></a>
   </div>
 </header>`;
 };
 
 /** The credits line at the foot of every page. finishLocale swaps the English one for the page's language. */
-const fineLine = (meta = null, date = UPDATED) => `<p class="fine"${meta && meta.dir === 'rtl' ? '' : ' dir="ltr"'}>${esc(t(meta ? localeStrings(meta.code) : EN, 'chrome.footer.fine', { VERSION, DATE: meta ? humanIn(date, meta.hreflang) : human(date) })).replace('Pixelarticons', `<a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>`)}</p>`;
+const fineLine = (meta = null, date = UPDATED, strings = EN) => `<p class="fine"${meta && meta.dir === 'rtl' ? '' : ' dir="ltr"'}>${esc(t(meta ? localeStrings(meta.code) : strings, 'chrome.footer.fine', { VERSION, DATE: meta ? humanIn(date, meta.hreflang) : human(date) })).replace('Pixelarticons', `<a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a>`)}</p>`;
 
-const footer = (home, { landing = false, meta = null, compare = true, compareHref = COMPARE, strings = EN, updated = UPDATED } = {}) => `<footer class="foot">
+const footer = (home, { landing = false, meta = null, compare = true, compareHref = COMPARE, strings = EN, credits = EN, updated = UPDATED } = {}) => `<footer class="foot">
   <div class="wrap foot-in">
     <p class="made">${esc(t(strings, 'chrome.footer.madeBy'))} <a href="${MAKER.url}" rel="author">${MAKER.name}</a></p>
     <ul class="foot-links">
-      <li><a href="${BAKED_APK}" data-dl="link" rel="noopener" aria-label="${esc(t(strings, 'home.download.title', { VERSION }))} APK">${esc(t(strings, 'chrome.footer.download'))}</a></li>
+      <li><a href="${BAKED_APK}" data-dl="link" rel="noopener" aria-label="${downloadName(strings, 'chrome.footer.download', t(strings, 'home.download.title', { VERSION }) + ' APK')}">${esc(t(strings, 'chrome.footer.download'))}</a></li>
       <li><a href="${BASE_PATH}/docs">${esc(t(strings, 'chrome.footer.docs'))}</a></li>
       <li><a href="${REPO}" rel="noopener">${esc(t(strings, 'chrome.footer.source'))}</a></li>${compare ? `\n      <li><a href="${compareHref}">${esc(t(strings, 'chrome.footer.compare'))}</a></li>` : ''}
       <li><a href="${home}#faq">${esc(t(strings, 'chrome.footer.faq'))}</a></li>
@@ -448,7 +455,7 @@ const footer = (home, { landing = false, meta = null, compare = true, compareHre
       <li><a href="${LICENSE_URL}" rel="noopener">${esc(t(strings, 'chrome.footer.license'))}</a></li>
     </ul>
     ${landing ? `<details class="languages"><summary>${esc(t(strings, 'chrome.footer.languages'))}</summary><p class="fine" dir="ltr">` : `<p class="fine" dir="ltr">${esc(t(strings, 'chrome.footer.languages'))}: `}<a href="${HOME}" hreflang="en" lang="en">English</a>${I18N.languages.map((l) => ` · <a href="${BASE_PATH}/${l.code}" hreflang="${l.hreflang}" lang="${l.hreflang}">${esc(l.label)}</a>`).join('')}</p>${landing ? '</details>' : ''}
-    ${landing ? `<details class="credits"><summary>${esc(t(strings, 'home.credits'))}</summary>${fineLine(meta, HOME_UPDATED)}</details>` : fineLine(meta, updated)}
+    ${landing ? `<details class="credits"><summary>${esc(t(strings, 'home.credits'))}</summary>${fineLine(meta, HOME_UPDATED)}</details>` : fineLine(meta, updated, credits)}
   </div>
 </footer>`;
 
@@ -622,8 +629,12 @@ function makerSection(strings) {
 function landingMain({ strings, content, cmp, home, lang = 'en-GB', compareHref = COMPARE }) {
   const s = (k, vars) => t(strings, k, vars);
   const formatCount = new Intl.NumberFormat(lang);
-  const count = new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 0 });
-  const date = humanIn(downloads.date, lang);
+  const count = new Intl.NumberFormat(lang, {
+    notation: 'compact', compactDisplay: 'long', maximumFractionDigits: 1, roundingMode: 'floor',
+  });
+  const month = new Intl.DateTimeFormat(lang, {
+    month: 'long', year: 'numeric', calendar: 'gregory', timeZone: 'UTC',
+  }).format(new Date('2026-12-01'));
   return `<main id="main">
 <section class="hero" aria-labelledby="hero-title">
   <div class="grid-bg" aria-hidden="true"></div>
@@ -646,10 +657,19 @@ function landingMain({ strings, content, cmp, home, lang = 'en-GB', compareHref 
       <ul class="facts" aria-label="${esc(s('home.hero.factsLabel'))}">
         ${['heart', 'shield', 'code', 'smartphone'].map((name, i) => `<li>${icon(name)}${esc(s(`home.hero.facts.${i}`))}</li>`).join('')}
       </ul>
-      <details class="download-total">
-        <summary>${esc(s('home.hero.downloads', { COUNT: count.format(downloads.total) }))}</summary>
-        <p><a href="${REPO}/releases">${esc(s('home.hero.downloads', { COUNT: formatCount.format(downloads.total) }))}</a> · ${esc(s('home.hero.apks', { COUNT: formatCount.format(downloads.apk) }))} · <time datetime="${downloads.date}">${esc(date)}</time></p>
-      </details>
+      <span class="download-total" title="${esc(s('home.hero.downloads', { COUNT: formatCount.format(downloads.total) }))}">${icon('download')}${esc(s('home.hero.milestone', { COUNT: count.format(downloads.total) }))}</span>
+      </div>
+      <div class="press">
+        <a href="https://www.youtube.com/watch?v=fGkEOOmwYto&amp;t=607s" rel="noreferrer">
+          <strong lang="en">HowToMen</strong>
+          <span>${esc(s('home.hero.topApps'))}</span>
+          <time datetime="2026-12">${esc(month)}</time>
+        </a>
+        <a href="https://www.androidpolice.com/maglev-downloader-open-source/" rel="noreferrer">
+          <strong lang="en">Android Police</strong>
+          <span>${esc(s('home.hero.featured'))}</span>
+          <time datetime="2026-12">${esc(month)}</time>
+        </a>
       </div>
     </div>
     <div class="hero-phones" aria-hidden="true">
@@ -758,6 +778,16 @@ ${cmp.alternatives.map((x) => `        <a href="${BASE_PATH}/${esc(x.slug)}">Mag
       <noscript><p class="nojs">${esc(s('home.install.otherFiles'))} ${APK_FILES.map((f) => `<a href="${apkUrl(f.kind)}" rel="noopener" title="${esc(s(`home.install.apk.${f.kind}`))}">${f.kind}</a>`).join(', ')}. <a href="${ALL_RELEASES}" rel="noopener">${esc(s('home.install.allReleases'))}</a></p></noscript>
       <a class="btn small" href="${OBTAINIUM}" rel="noopener" aria-label="${esc(s('home.install.obtainiumAria'))}">${icon('retry')}<span>${esc(s('home.install.addObtainium'))}</span></a>
     </div>
+    <a class="cli" href="${CLI_INSTALL}" rel="noopener">
+      <svg class="px shell" viewBox="0 0 24 24" width="32" height="32" aria-hidden="true" focusable="false">
+        <path fill="currentColor" fill-rule="evenodd" d="M1 3h22v18H1zM3 5v14h18V5zM5 7h2v2H5zm2 2h2v2H7zm2 2h2v2H9zm-2 2h2v2H7zm-2 2h2v2H5zm7 0h6v2h-6z"/>
+      </svg>
+      <span>
+        <span class="cli-title">${esc(s('home.cli.title'))} <span lang="en">BETA</span></span>
+        <span class="cli-platforms">${esc(s('home.cli.platforms'))}</span>
+      </span>
+      <span class="cli-action"><span>${esc(s('home.cli.action'))}</span>${icon('external')}</span>
+    </a>
   </div>
 </section>
 
@@ -1104,7 +1134,7 @@ function alternativePage(d, alt, meta = null) {
   <div class="wrap">
     <h2 id="table-title" class="h2">${esc(s('alt.tableTitle'))}</h2>
     <p class="section-lede">${md(s((alt.homeGroups || []).length ? 'alt.tableIntro.home' : 'alt.tableIntro.diff', { APP }))}</p>
-    ${table}
+${!meta && ['1dm','adm'].includes(alt.app) ? `    <p><a href="${BASE_PATH}/download-speed-benchmarks#app-http">Compare Maglev, ADM and 1DM download speeds on Android</a></p>\n` : ''}    ${table}
 ${sourcesDrawer(foot, [maglev, other], c)}
   </div>
 </section>
@@ -1155,14 +1185,27 @@ ${rows.map(([label, ...values]) => `          <tr><th scope="row">${md(label)}</
 
 /** Reuse the same visible questions and instructions in the machine-readable answer. */
 function guidePage(g) {
+  const speed = g.slug === 'download-speed-benchmarks';
   const url = abs(g.slug);
+  const trials = speed ? datasets(url, abs, PERSON_REF) : [];
+  const strings = speed ? {
+    ...EN,
+    'home.download.title': 'Download Maglev',
+    'home.download.aria': 'Download latest Maglev',
+    'chrome.footer.fine': EN['chrome.footer.fine'].replace('Maglev v{{VERSION}}, page', 'Page'),
+  } : EN;
+  const download = dlButton(strings, speed ? 'link' : 'main');
   const faq = g.faq;
   const translated = G.guides.includes(g);
   const others = englishGuides.filter((x) => x.slug !== g.slug);
-  const updated = directoryUpdated;
+  const updated = g.updated || directoryUpdated;
   const app = indexLd()['@graph'].find((n) => n['@id'] === `${SITE_URL}#app`);
   const appNode = { ...app };
   delete appNode.screenshot;
+  if (speed) {
+    delete appNode.softwareVersion;
+    appNode.operatingSystem = 'Android';
+  }
   const ld = {
     '@context': 'https://schema.org',
     '@graph': [
@@ -1175,6 +1218,10 @@ function guidePage(g) {
         description: g.description,
         isPartOf: { '@id': `${SITE_URL}#website` },
         about: { '@id': `${SITE_URL}#app` },
+        ...(speed ? {
+          mainEntity: { '@id': url + '#data-apps-http' },
+          hasPart: trials.map(t => ({ '@id': t['@id'] })),
+        } : {}),
         datePublished: g.published,
         dateModified: updated,
         author: PERSON_REF,
@@ -1189,11 +1236,12 @@ function guidePage(g) {
           { '@type': 'ListItem', position: 2, name: g.h1, item: url },
         ],
       },
+      ...trials,
       appNode,
       PERSON,
     ],
   };
-  const howTo = {
+  const howTo = speed ? null : {
     '@context': 'https://schema.org',
     '@type': 'HowTo',
     name: g.stepsTitle,
@@ -1203,25 +1251,25 @@ function guidePage(g) {
   return `${head({ title: g.title, desc: g.description, base: A, canonical: url, alternates: translated ? hreflangTagsFor(g.slug) : '' })}
 ${ogTags({ title: g.title, desc: g.description, url })}
 ${ldBlock(ld)}
-${ldBlock(howTo)}
-${ldBlock(faqLd(faq))}
+${speed ? `<link rel="stylesheet" href="${A}assets/speed.css">` : `${ldBlock(howTo)}
+${ldBlock(faqLd(faq))}`}
 </head>
 <body>
-${header(A, HOME, { enHref: `${BASE_PATH}/${g.slug}`, langHref: (l) => (translated && pageLocale(l.code) ? `${BASE_PATH}/${l.code}/${g.slug}` : `${BASE_PATH}/${l.code}`) })}
+${header(A, HOME, { strings, enHref: `${BASE_PATH}/${g.slug}`, langHref: (l) => (translated && pageLocale(l.code) ? `${BASE_PATH}/${l.code}/${g.slug}` : `${BASE_PATH}/${l.code}`) })}
 <script src="${A}assets/site.js" defer></script>
 <script src="${A}assets/download.js" defer></script>
 <main id="main">
 <section class="page-head" aria-labelledby="page-title">
   <div class="grid-bg" aria-hidden="true"></div>
   <div class="wrap">
-    <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="${HOME}">Maglev</a></li><li aria-current="page">${esc(g.h1)}</li></ol></nav>
+${speed ? speedHero(download, esc(g.answer), icon) + '\n' : `    <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="${HOME}">Maglev</a></li><li aria-current="page">${esc(g.h1)}</li></ol></nav>
     <h1 id="page-title">${esc(g.h1)}</h1>
     <p class="lede">${md(g.answer)}</p>
-    <div class="ctas">${dlButton()}${g.extra.table ? `<a class="btn" href="#guide-details">${esc(g.extra.table.jump)}</a>` : `<a class="btn" href="${HOME}#install">How to install</a>`}</div>
+    <div class="ctas">${download}${g.extra.table ? `<a class="btn" href="#guide-details">${esc(g.extra.table.jump)}</a>` : `<a class="btn" href="${HOME}#install">How to install</a>`}</div>
     <p class="meta">Free, GPL-3.0, no ads, no tracking, no account. Android 7 and up. Version ${esc(VERSION)}. Guide updated <time datetime="${updated}">${esc(human(updated))}</time>.</p>
-  </div>
+`}  </div>
 </section>
-
+${speed ? benchmarks() : `
 <section class="install" aria-labelledby="steps-title">
   <div class="wrap">
     <h2 id="steps-title" class="h2">${esc(g.stepsTitle)}</h2>
@@ -1249,25 +1297,25 @@ ${g.limits.map((x) => `      <li>${md(x)}</li>`).join('\n')}
     <h2 id="faq-title" class="h2">Questions about ${esc(g.short)} downloads</h2>
 ${faqList(faq)}
   </div>
-</section>
+</section>`}
 
 <section class="maker">
   <div class="wrap narrow">
     <div class="card cta-card">
       <h2 class="h3">Try Maglev</h2>
-      <p>Free, open source and without ads. Android 7 and up.</p>
-      <div class="ctas">${dlButton()}<a class="btn" href="${COMPARE}">Compare apps</a></div>
+      <p>${speed ? 'Free and open source for Android. No ads.' : 'Free, open source and without ads. Android 7 and up.'}</p>
+      <div class="ctas">${download}<a class="btn" href="${COMPARE}">${speed ? 'Compare app features' : 'Compare apps'}</a></div>
     </div>
-    <div class="feature-guides">
+${speed ? '' : `    <div class="feature-guides">
       <h3>More guides</h3>
       <div class="directory-links">
 ${others.map(x => `        <a href="${BASE_PATH}/${esc(x.slug)}"><span>${esc(x.h1)}</span>${icon('chevron-right')}</a>`).join('\n')}
       </div>
-    </div>
+    </div>`}
   </div>
 </section>
 </main>
-${footer(HOME, { updated })}
+${footer(HOME, { updated, strings, credits: strings })}
 </body>
 </html>
 `;
@@ -1701,7 +1749,7 @@ const sitemap = (cmp) => `<?xml version="1.0" encoding="UTF-8"?>
   </url>`).join('') : ''}${englishGuides.map((x) => `
   <url>
     <loc>${abs(x.slug)}</loc>
-    <lastmod>${directoryUpdated}</lastmod>
+    <lastmod>${x.updated || directoryUpdated}</lastmod>
   </url>`).join('')}${I18N.languages.filter((l) => pageLocale(l.code)).map((l) => G.guides.map((x) => `
   <url>
     <loc>${abs(`${l.code}/${x.slug}`)}</loc>
@@ -1764,7 +1812,7 @@ ${G.guides.map((x) => `- [${x.h1}](${abs(x.slug)}): ${plain(x.answer)}`).join('\
 
 ## More guides in English
 
-${englishOnly.map(g => `### [${g.h1}](${abs(g.slug)})\n\n${plain(g.answer)}\n\n${g.limits.map(limit => `- ${plain(limit)}`).join('\n')}`).join('\n\n')}
+${englishOnly.map(g => `### [${g.h1}](${abs(g.slug)})\n\n${g.slug === 'download-speed-benchmarks' ? `${g.description} [Measurements](${abs(g.slug)}#app-http)` : plain(g.answer)}${g.limits ? '\n\n' + g.limits.map(limit => `- ${plain(limit)}`).join('\n') : ''}`).join('\n\n')}
 
 ## Key facts
 

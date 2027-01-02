@@ -11,6 +11,11 @@ const fs = require('fs');
 const path = require('path');
 const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
 const { readRustModule } = require('./lib/rust-module');
+const { addCopy } = require('../constants/addCopy.ts');
+const { commonCopy } = require('../constants/commonCopy.ts');
+const { settingsACopy } = require('../constants/settingsACopy.ts');
+const { transfersCopy } = require('../constants/transfersCopy.ts');
+const { formatGroupedNumber } = require('../utils/i18n/locale.ts');
 
 let failed = 0;
 function check(name, ok) {
@@ -21,7 +26,7 @@ function check(name, ok) {
 const addTorrent = read('app', 'add-torrent.tsx');
 const addDownload = read('app', 'add-download.tsx');
 {
-  const retry = addDownload.match(/label: 'Try again', onPress: (\(\) => void submit\(urlRef\.current, [^}]+?\))/)?.[1];
+  const retry = addDownload.match(/label: addCopy\.tryAgain, onPress: (\(\) => void submit\(urlRef\.current, [^}]+?\))/)?.[1];
   const calls = [];
   const allowLanRef = { current: true };
   if (retry) {
@@ -33,7 +38,7 @@ const addDownload = read('app', 'add-download.tsx');
     press();
   }
   check('Try again preserves the current local approval without granting a new one',
-    JSON.stringify(calls) === JSON.stringify([['http://192.168.1.50/file', true, true],
+    addCopy.tryAgain === 'Try again' && JSON.stringify(calls) === JSON.stringify([['http://192.168.1.50/file', true, true],
       ['http://192.168.1.50/file', false, true]]));
 }
 const empty = read('components', 'transfers', 'TeachingEmptyState.tsx');
@@ -43,22 +48,28 @@ const fab = read('components', 'FloatingActionButton.tsx');
 
 const inputStart = addTorrent.indexOf('// ---------- Input');
 const inputBlock = inputStart >= 0 ? addTorrent.slice(inputStart) : addTorrent.slice(-2500);
-check('entry screen is titled "Add a link"', /<Screen title=\{params\.multiple \? addMenu\.multipleTitle : 'Add a link'\}/.test(inputBlock));
-check('entry screen is not titled "Add torrent"', !/<Screen title="Add torrent"/.test(inputBlock));
-check('input label is "Link" and the help names videos, pages, files and torrents', /label="Link"/.test(addTorrent) && /: 'A video, web page, file, magnet or \.torrent link'\}/.test(addTorrent) && !addTorrent.includes('info hash"'));
-check('placeholder is not a magnet URI', !/placeholder="magnet:/.test(addTorrent) && /placeholder="Paste a link"/.test(addTorrent));
-check('Open .torrent file is kept', addTorrent.includes('Open .torrent file'));
+check('entry screen is titled "Add a link"', /<Screen title=\{params\.multiple \? addMenu\.multipleTitle : addCopy\.addLink\}/.test(inputBlock) && addCopy.addLink === 'Add a link');
+check('entry screen is not titled "Add torrent"', !/<Screen title=(?:"Add torrent"|\{addCopy\.torrent\})/.test(inputBlock));
+check('input label is "Link" and the help names videos, pages, files and torrents', /label=\{addCopy\.link\}/.test(inputBlock) && addCopy.link === 'Link' && inputBlock.includes(': addCopy.torrentLinkHelp}') && addCopy.torrentLinkHelp === 'A video, web page, file, magnet or .torrent link' && !addTorrent.includes('info hash"'));
+check('placeholder is not a magnet URI', !/placeholder="magnet:/.test(addTorrent) && /placeholder=\{addCopy\.pasteLink\}/.test(inputBlock) && addCopy.pasteLink === 'Paste a link');
+check('Open .torrent file is kept', inputBlock.includes('label={addCopy.openTorrent}') && addCopy.openTorrent === 'Open .torrent file');
+const resolveProgress = read('components', 'add', 'ResolveProgress.tsx');
+check('torrent discovery singles and groups the address count',
+  resolveProgress.includes('addCopy.tryingAddresses(activity.peersFound, { count: formatGroupedNumber(activity.peersFound) })') &&
+  addCopy.tryingAddresses(1, { count: formatGroupedNumber(1) }) === 'Looking for people sharing it · trying 1 address' &&
+  addCopy.tryingAddresses(1234, { count: formatGroupedNumber(1234) }) === 'Looking for people sharing it · trying 1,234 addresses');
 
 const blocked = addDownload.split("if (phase === 'error' && errorView?.primary === 'blocked') {")[1]?.split('</Screen>')[0];
 check('blocked link keeps Network settings available while checking or resolving a duplicate',
-  /\(duplicate\.checking \|\| duplicate\.recovery \|\| duplicate\.hit\)[\s\S]*label="Open settings"[\s\S]*router\.push\('\/settings\/network'\)/.test(blocked ?? ''));
+  /\(duplicate\.checking \|\| duplicate\.recovery \|\| duplicate\.hit\)[\s\S]*label=\{addCopy\.openSettings\}[\s\S]*router\.push\('\/settings\/network'\)/.test(blocked ?? '') && addCopy.openSettings === 'Open settings');
 check('blocked link pushes the typed Network route so Back returns to Add a link',
-  blocked?.includes("label: 'Open settings', onPress: () => router.push('/settings/network')")
-  && read('app', 'settings', 'network.tsx').includes('<SettingsPage title="Network">')
+  blocked?.includes("label: addCopy.openSettings, onPress: () => router.push('/settings/network')")
+  && read('app', 'settings', 'network.tsx').includes('<SettingsPage title={settingsACopy.network.network}>')
+  && settingsACopy.network.network === 'Network'
   && read('components', 'settings', 'SettingsParts.tsx').includes('onBack={() => router.back()}'));
 
 check('Add anyway submits the original blocked link without reusing a stale probe name',
-  blocked?.includes("label: 'Add anyway', onPress: () => void start(true)")
+  blocked?.includes('label: addCopy.addAnyway, onPress: () => void start(true)') && addCopy.addAnyway === 'Add anyway'
   && addDownload.includes('const renamed = !fromError && probe')
   && addDownload.includes('await startDownload(urlRef.current, {'));
 
@@ -70,11 +81,12 @@ check('the Save to card keeps 44px chips and rows', /<Chip/.test(saveToCard) && 
 
 check('empty state copy mentions links and torrents', /No downloads yet/.test(copy) && /link/i.test(copy.match(/none:\s*\{[^}]*\}/)[0]) && /torrent/i.test(copy.match(/none:\s*\{[^}]*\}/)[0]));  // 0.15: new title
 // 0.15: Search and Browser are now always-shown tiles (required props), not optional quiet buttons.
-check('empty state offers Search and Browser tiles', /onSearch:/.test(empty) && /onBrowse:/.test(empty) && /title="Search"/.test(empty) && /title="Browser"/.test(empty));
+check('empty state offers Search and Browser tiles', /onSearch:/.test(empty) && /onBrowse:/.test(empty) && empty.includes('title={transfersCopy.empty.search}') && empty.includes('title={transfersCopy.empty.browser}') && transfersCopy.empty.search === 'Search' && transfersCopy.empty.browser === 'Browser');
 check('empty state tiles are wired to Search and Browser', /onPress=\{onSearch\}/.test(empty) && /onPress=\{onBrowse\}/.test(empty));
 check('clipboard copy works for any link', /Add the link you copied/.test(copy) && !/Magnet link in clipboard/.test(copy));
 check('the message bar offers the copied link by its name or host', /clipboardLabel\((p\.)?clip\)/.test(bar) && /new URL|host/i.test(read('constants', 'clipboardCopy.ts')));
-check('FAB label mentions link and torrent', /Add a link or torrent/.test(fab));
+check('FAB label mentions link and torrent', fab.includes('accessibilityLabel = commonCopy.actions.addLinkOrTorrent') &&
+  fab.includes('accessibilityLabel={accessibilityLabel}') && commonCopy.actions.addLinkOrTorrent === 'Add a link or torrent');
 
 // Add multiple links: the + menu row, the paste box and the review list.
 const indexTabs = read('app', '(tabs)', 'index.tsx');
@@ -148,6 +160,21 @@ async function finder() {
   const vHave = matchTransfers(v, [], [{ pageUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', urlDisplay: 'x' }]);
   check('a video page matches a saved page link', vHave.size === 1 && vHave.has(v[0].key));
   const big = Array.from({ length: 534 }, (_, i) => `https://example.com/f${i}.zip`).join('\n');
+  let displays = 0;
+  const finished = Array.from({ length: 500 }, (_, i) => ({
+    state: 'finished', get urlDisplay() { displays++; return `https://example.com/f${i}.zip`; },
+  }));
+  const matches = matchTransfers(extractLinks(big), [], finished);
+  check('each saved display URL is indexed once for the entire batch', matches.size === 500 && displays === 500);
+  const queryFiles = extractLinks('https://example.com/a.zip?id=1\nhttps://example.com/a.zip\nhttps://example.com/b.zip');
+  const { findFinishedDownload } = await import('../utils/alreadyDownloaded.ts');
+  const mixed = [
+    { state: 'finished', urlDisplay: 'https://example.com/a.zip' },
+    { state: 'finished', pageUrl: 'https://example.com/other', urlDisplay: 'https://example.com/b.zip' },
+  ];
+  const indexed = matchTransfers(queryFiles, [], mixed);
+  check('batch matches the single-link rule for signed files and page-backed downloads',
+    queryFiles.length === 3 && queryFiles.every(f => indexed.has(f.key) === !!findFinishedDownload(f.url, mixed)));
   const t0 = Date.now();
   check('534 links are found in well under a second', extractLinks(big).length === 534 && Date.now() - t0 < 500 && MAX_LINKS === 500);
   const { buildQueueEntries, isSafeShareId } = await import('../utils/linkBatch.ts');
@@ -228,7 +255,7 @@ async function recognised() {
   check('recognised: a channel page is just a link to the site', recognisedLink('https://www.youtube.com/@someone') === 'Link to youtube.com');
   check('recognised: empty, text and magnets say nothing', recognisedLink('') === null && recognisedLink('hello world') === null && recognisedLink('magnet:?xt=urn:btih:abc') === null && recognisedLink('foo') === null);
   check('recognised: Add a link shows it as the field help', /help=\{recognised \? recognisedCopy\.line\(recognised\) : undefined\}/.test(fs.readFileSync('app/add-download.tsx', 'utf8')));
-  check('recognised: Type a link (add-torrent) shows it too, with the kinds list when nothing is recognised', /: recognised \? recognisedCopy\.line\(recognised\) : '/.test(read('app/add-torrent.tsx')) && /help=\{params\.multiple \? 'One link on each line/.test(read('app/add-torrent.tsx')));
+  check('recognised: Type a link (add-torrent) shows it too, with the kinds list when nothing is recognised', /help=\{params\.multiple \? addCopy\.multipleLinksHelp : recognised \? recognisedCopy\.line\(recognised\) : addCopy\.torrentLinkHelp\}/.test(addTorrent) && addCopy.multipleLinksHelp === 'One link on each line, or a block of text with links in it');
   const addLink = read('app/add-download.tsx');
   const toPhotos = addLink.slice(addLink.indexOf('if (info && info.photos.length > 0) {'), addLink.indexOf('if (info && info.options.length > 0) {'));
   check('Back from a photo post finds the link field, not a read that ended', /setPhase\('input'\);[\s\S]*router\.push\(/.test(toPhotos));
@@ -237,7 +264,7 @@ async function recognised() {
 
 // Run the screen's resolve and add handlers with controlled native answers.
 async function repairFlow() {
-  const { quickShareCopy, addFlowCopy } = await import('../constants/copy.ts');
+  const { quickShareCopy, notices } = await import('../constants/copy.ts');
   const { addErrorNotice, addErrorSnackbar } = await import('../utils/addErrorNotice.ts');
   const { privateFileHash } = await import('../utils/search/magnet.ts');
   const preview = addTorrent.slice(addTorrent.indexOf('const adding = phase'), addTorrent.indexOf('const boxState ='));
@@ -251,11 +278,11 @@ async function repairFlow() {
   for (const repickQueue of [false, true]) {
     const calls = [];
     const close = () => calls.push('close');
-    const render = new Function('React', 'Screen', 'EmptyBlock', 'Button', 'meta', 'quickShareCopy', 'addFlowCopy', 'close', 'styles',
+    const render = new Function('React', 'Screen', 'EmptyBlock', 'Button', 'meta', 'quickShareCopy', 'addCopy', 'close', 'styles',
       'riskyBanner', 'addFailureBanner', 'adding', 'doAdd', 'repickQueue', outputText + '\nreturn render();');
     const screen = render({ createElement: (type, props, ...children) => ({ type, props, children }) },
       'Screen', 'EmptyBlock', 'Button', { name: 'Saved', infoHash: 'match', canRepair: true },
-      quickShareCopy, addFlowCopy, close, {},
+      quickShareCopy, addCopy, close, {},
       null, null, false, (...args) => calls.push(args), repickQueue);
     const detail = screen.children.find(node => node?.type === 'EmptyBlock').props.body;
     const action = screen.children.find(node => node?.type === 'Button').props;
@@ -273,18 +300,18 @@ async function repairFlow() {
   const restartHandler = addTorrent.slice(addTorrent.indexOf('  const startEngineAndRetry ='), addTorrent.indexOf('  // `queued` adds'));
   const code = stripTypeScriptTypes(closeHandler + restartHandler + handlers);
   const noop = () => {};
-  for (const mode of ['duplicate', 'repair', 'queuedRepair', 'fresh', 'backBeforeRestore', 'systemBackBeforeRestore', 'restartAfterBack', 'restartWhileOpen', 'backBeforeRestart']) {
+  for (const mode of ['splitDns', 'duplicate', 'repair', 'queuedRepair', 'fresh', 'backBeforeRestore', 'systemBackBeforeRestore', 'restartAfterBack', 'restartWhileOpen', 'backBeforeRestart']) {
     const events = [];
     const stopped = mode === 'restartAfterBack' || mode === 'restartWhileOpen' || mode === 'backBeforeRestart';
     const repaired = mode !== 'duplicate' && mode !== 'fresh';
     let finishRestart;
     const restarting = new Promise(resolve => { finishRestart = resolve; });
-    const meta = { ok: true, infoHash: 'match', files: [{ index: 0 }], canRepair: repaired };
+    const meta = mode === 'splitDns' ? { ok: false, code: 'LAN_ADDRESS' } : { ok: true, infoHash: 'match', files: [{ index: 0 }], canRepair: repaired };
     let focused = true;
     const leftRef = { current: false };
     const inputs = {
       useCallback: f => f, useEffect: f => f(), invalidateStart: noop, startAttempt: { current: 0 },
-      ownsAddRoute: () => focused && !leftRef.current, token: { current: 0 }, sourceRef: {}, setMessage: noop, setAddStopped: noop,
+      ownsAddRoute: () => focused && !leftRef.current, token: { current: 0 }, sourceRef: {}, setMessage: message => { if (message) events.push(message); }, setAddStopped: noop,
       navigation: { isFocused: () => focused }, inFront: () => focused, goAway: go => { if (focused) go(); }, addErrorNotice, addErrorSnackbar,
       failAdd: () => 'stopped', restartEngine: () => { events.push('restart'); return restarting; },
       setFileUnreadable: noop, setAddError: noop, setQueuedAdd: noop, setPhase: phase => events.push(phase),
@@ -300,10 +327,18 @@ async function repairFlow() {
       }, videoFiles: [0], subs: { show: true, on: true },
       buildAsk: noop, askSubtitles: () => events.push('subtitles'), settleMorph: noop, leftRef,
       haptic: noop, finishAdded: () => events.push('detail'), queuedNotice: () => ({ message: 'queued' }),
-      notices: { addTorrent: { repaired: 'repaired' } }, showNotice: n => events.push(n.message),
+      notices: { ...notices, addTorrent: { repaired: 'repaired' } }, showNotice: n => events.push(n.message),
       router: { replace: noop, canGoBack: () => true, back: () => events.push('back') },
     };
     const screen = new Function(...Object.keys(inputs), code + '\nreturn { resolve, doAdd, close, startEngineAndRetry };')(...Object.values(inputs));
+    if (mode === 'splitDns') {
+      await screen.resolve('https://nas.example.org/file.torrent');
+      const { notice } = addErrorNotice(meta);
+      check('local torrent names keep the link editable and explain trusted local addresses',
+        events.includes('invalid') && events.some(line => /IP.*\.local/.test(line))
+        && /IP.*\.local/.test(addErrorSnackbar(notice)[0].message));
+      continue;
+    }
     await screen.resolve('/cache/match.torrent');
     if (mode === 'duplicate') {
       check('an ordinary duplicate opens the existing row', events.includes('duplicate'));
@@ -752,7 +787,7 @@ async function blockedStartFlow() {
     const named = [];
     const noop = () => {};
     const inputs = {
-      startingRef: { current: false }, token: { current: 1 }, leftRef: { current: false },
+      addCopy, startingRef: { current: false }, token: { current: 1 }, leftRef: { current: false },
       setQueuedAdd: noop, setPhase: noop, setAddError: noop, setAddStopped: noop,
       probe: { name: 'old-private-name.zip', contentType: 'application/zip', size: 4 },
       nameInvalid: false, fullName: 'old-private-name.zip', urlRef: { current: 'https://example.test/new.bin?token=fixture' },
@@ -765,10 +800,14 @@ async function blockedStartFlow() {
     };
     const start = new Function(...Object.keys(inputs), code + '\nreturn start;')(...Object.values(inputs));
     await start(true, false, decision);
+    check('an add after a failed check sends no size from an earlier link', calls[0].opts.seenSize === undefined);
     check(`blocked Add ${decision.duplicateAction ?? 'without conflict'} sends the original link and derives its name from that link`,
       calls.length === 1 && calls[0].url === inputs.urlRef.current && calls[0].opts.name === 'new.bin' &&
       named.length === 1 && named[0] === inputs.urlRef.current &&
       calls[0].opts.duplicateAction === (decision.duplicateAction ?? 'check') && calls[0].opts.duplicatePlan === 'plan');
+    inputs.startingRef.current = false;
+    await start(false, true, decision);
+    check('Add to queue sends the size the check found', calls[1].opts.queued === true && calls[1].opts.seenSize === 4);
   }
 }
 

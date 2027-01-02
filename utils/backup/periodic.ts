@@ -3,7 +3,7 @@ import * as BackgroundTask from 'expo-background-task';
 import * as TaskManager from 'expo-task-manager';
 import { BACKUP_TASK, syncBackgroundJobs } from '../backgroundJobs';
 import { type ScheduledRun } from './scheduled';
-import { publishPeriodicBackup, recoverPeriodicBackup } from './rotation';
+import type { recoverPeriodicBackup } from './rotation';
 
 const native = requireOptionalNativeModule<{ periodicBackup(command: string, payload: string): Promise<string> }>('MaglevEngine');
 type Store = Parameters<typeof recoverPeriodicBackup>[0];
@@ -44,6 +44,7 @@ TaskManager.defineTask(BACKUP_TASK, async () => {
     if (!claim) return Success;
     let saved = false;
     try {
+      const { publishPeriodicBackup, recoverPeriodicBackup } = await import('./rotation');
       const store = adapter(claim.revision);
       if (!claim.options || !await recoverPeriodicBackup(store)) return Failed;
       if (claim.options.parts.some(part => part === 'downloads' || part === 'torrents')) {

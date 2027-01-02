@@ -310,11 +310,15 @@ impl Downloads {
             }
             // What is on disk is the truth for how much we hold.
             if !rec.keep_pending && rec.state != State::Finished {
-                let checkpoint = if rec.keep_started {
+                let checkpoint = if rec.stream.is_some() {
+                    files::stream_checkpoint(&rec)
+                } else if rec.keep_started {
                     Self::restore_keep_checkpoint(&mut rec)
                 } else {
                     Sidecar::load(&sidecar_path(Path::new(&rec.folder), &rec.name))
                 };
+                let was_clear = std::mem::take(&mut rec.clear_stream_media);
+                let previous_bytes = rec.held;
                 if let Some(sc) = checkpoint {
                     rec.held = if sc.stream.is_some() { sc.stream_held() } else { sc.held() };
                     // The stream checkpoint can be newer than the list after a process stop.
@@ -324,6 +328,7 @@ impl Downloads {
                             && side.tracks.iter().all(|t| t.done <= t.total)
                         {
                             if let Some(done) = side.tracks.iter().try_fold(0usize, |n, t| n.checked_add(t.done)) {
+                                rec.clear_stream_media = was_clear && previous_bytes == rec.held && done == stream.segments_done;
                                 stream.segments_done = done;
                             }
                         }
@@ -408,19 +413,25 @@ impl Downloads {
         if prepare(&mut next, live).is_none() {
             return Ok(false);
         }
-        // NeedsLink -> Queued only rebinds the URL. Add to queue also takes UserPause, with no task in between.
-        next.state = step(next.state, Event::NewLink { matches: true }).0;
-        next.error = None;
-        next.page_on_resume = false;
-        next.unproven_whole = false;
-        next.resume_paused = false;
-        next.wait_for = None;
-        next.asks_password = false;
-        next.paused_tag = None;
-        if next.start_paused {
+        // A verified user-paused replacement updates only the link. Preserve the
+        // pause owner and queue position without a transient runnable state.
+        if next.state == State::Paused(PauseReason::User) {
             next.start_paused = false;
-            next.state = step(next.state, Event::UserPause).0;
-            next.paused_tag = Some("user".to_string());
+        } else {
+            // NeedsLink -> Queued only rebinds the URL. Add to queue also takes UserPause, with no task in between.
+            next.state = step(next.state, Event::NewLink { matches: true }).0;
+            next.error = None;
+            next.page_on_resume = false;
+            next.unproven_whole = false;
+            next.resume_paused = false;
+            next.wait_for = None;
+            next.asks_password = false;
+            next.paused_tag = None;
+            if next.start_paused {
+                next.start_paused = false;
+                next.state = step(next.state, Event::UserPause).0;
+                next.paused_tag = Some("user".to_string());
+            }
         }
         let records = inner.records.values().map(|row| persisted(if row.id == id { &next } else { row })).collect();
         if !self.write_snapshot(records, &inner.news) {

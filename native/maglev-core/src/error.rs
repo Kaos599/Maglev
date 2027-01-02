@@ -19,6 +19,8 @@ pub enum ErrorCode {
     FilesMissing,
     /// The memory card the files are on isn't there.
     StorageUnavailable,
+    /// Android's access to all files is off and the folder needs it. What was stopped goes on once it is back.
+    AllFilesAccessOff,
     Tracker,
     NotInitialized,
     EngineUnavailable,
@@ -94,6 +96,9 @@ pub enum ErrorCode {
     Debrid(crate::debrid::errors::DebridCode),
 }
 
+/// What a download held for the access says, and the answer to a call that needs the folder.
+pub const ALL_FILES_ACCESS_OFF_MSG: &str = "Maglev needs access to your files for this folder. The download goes on once you allow it.";
+
 /// Copy of the stream errors. `scripts/test-stream-contract.js` checks these strings.
 pub const STREAM_PROTECTED_MSG: &str = "This stream is protected. Maglev can't save it.";
 pub const STREAM_LIVE_MSG: &str = "This is a live stream. Maglev can only save videos that have an end.";
@@ -113,6 +118,7 @@ impl ErrorCode {
             ErrorCode::Permission => "PERMISSION",
             ErrorCode::FilesMissing => "FILES_MISSING",
             ErrorCode::StorageUnavailable => "STORAGE_UNAVAILABLE",
+            ErrorCode::AllFilesAccessOff => "ALL_FILES_ACCESS_OFF",
             ErrorCode::Tracker => "TRACKER",
             ErrorCode::NotInitialized => "NOT_INITIALIZED",
             ErrorCode::EngineUnavailable => "ENGINE_UNAVAILABLE",
@@ -193,6 +199,7 @@ pub struct EngineError {
     /// Set for `HTTP_STATUS`: the status the server answered.
     pub http_status: Option<u16>,
     pub(crate) media: Option<(MediaStage, MediaReason)>,
+    pub(crate) live_hls: Option<bool>,
 }
 
 impl EngineError {
@@ -205,6 +212,7 @@ impl EngineError {
             merged_trackers: None,
             http_status: None,
             media: None,
+            live_hls: None,
         }
     }
 
@@ -233,6 +241,7 @@ impl EngineError {
             merged_trackers: None,
             http_status: None,
             media: None,
+            live_hls: None,
         }
     }
 
@@ -292,6 +301,9 @@ impl EngineError {
         if let Some(status) = self.http_status {
             m.insert("http_status".into(), Value::from(status));
         }
+        if let Some(hls) = self.live_hls {
+            m.insert("live_hls".into(), json!(hls));
+        }
         if let Some((stage, reason)) = self.media {
             m.insert("media_stage".into(), json!(stage));
             m.insert("media_reason".into(), json!(reason));
@@ -337,6 +349,17 @@ pub fn ok_envelope<T: Serialize>(payload: &T) -> String {
 
 pub fn ok_empty() -> String {
     json!({ "ok": true }).to_string()
+}
+
+/// Move the nested rows from a telemetry poll straight into the response.
+pub(crate) fn owned_result_envelope(r: Result<Value, EngineError>) -> String {
+    match r {
+        Ok(Value::Object(mut fields)) => {
+            fields.entry("ok").or_insert(Value::Bool(true));
+            Value::Object(fields).to_string()
+        }
+        other => result_envelope(other),
+    }
 }
 
 pub fn result_envelope<T: Serialize>(r: Result<T, EngineError>) -> String {
@@ -547,6 +570,20 @@ mod tests {
             "\"CANCELLED\""
         );
         assert_eq!(ErrorCode::Cancelled.as_str(), "CANCELLED");
+    }
+
+    #[test]
+    fn owned_poll_envelope_preserves_wire_values() {
+        for payload in [
+            json!({"downloads": [{"name": "Æ", "size": u64::MAX}], "debrid_jobs": []}),
+            json!({"ok": false}), json!(null), json!([1]), json!(3),
+        ] {
+            let expected = result_envelope(Ok(payload.clone()));
+            let actual = owned_result_envelope(Ok(payload));
+            assert_eq!(serde_json::from_str::<Value>(&expected).unwrap(), serde_json::from_str::<Value>(&actual).unwrap());
+        }
+        let err = || EngineError::internal("poll failed");
+        assert_eq!(owned_result_envelope(Err(err())), result_envelope::<Value>(Err(err())));
     }
 
     #[test]

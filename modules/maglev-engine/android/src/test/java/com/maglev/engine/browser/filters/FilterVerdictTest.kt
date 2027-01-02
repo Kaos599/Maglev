@@ -33,6 +33,16 @@ class FilterVerdictTest {
         }
     }
 
+    @Test fun pairedVerdictsKeepBothRedirectsAndRespectExceptions() {
+        for (first in 0..3) for (second in 0..3) {
+            val split = FilterVerdict.candidates(types) { if (it == types.first()) first else second }
+            val pair = FilterVerdict.paired(types, first or (second shl 2))
+            assertEquals(split.blocked, pair.blocked)
+            assertEquals(split.redirects, pair.redirects)
+        }
+        assertEquals(false, FilterVerdict.paired(types, -1).blocked)
+    }
+
     @Test fun firstResourceWins() {
         val result = FilterVerdict.candidates(types) { 3 }
         val calls = mutableListOf<String>()

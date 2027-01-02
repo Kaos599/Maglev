@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
+import { browserCopy as bc } from '../../constants/browserCopy';
 import { useNavigation } from 'expo-router';
 import { getCookies, getDownloadCookies, previewStream, sanitizeFileName, type FoundItem, type StreamProbe, type StreamSelection } from 'maglev-engine';
 import { explainStreamFailure, mediaHelp } from '../../constants/mediaDiagnostics';
@@ -11,6 +12,7 @@ import { streamBitrate } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
 import { banners, copiedCopy, foundTray, mobileDataLine, notices, queueCopy, streamSheet } from '../../constants/copy';
 import { useCopied } from '../motion';
+import { engineText } from '../../utils/engineText';
 import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { duplicateNotice } from '../../utils/duplicateNotice';
@@ -33,7 +35,7 @@ import { useSaveTo } from '../add/useSaveTo';
 import { saveOptions } from '../../utils/saveChoice';
 import { pageUrlOption } from './pageUrlOption';
 import { noteStarted, visitOf } from './foundButtonMarks';
-import { audioLabel, audioTracksFor, buildSelection, displayedAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
+import { audioLabel, audioTracksFor, buildSelection, displayedAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel, selectionBytes } from './streamChoice';
 import { preferredStreamName } from './defaultName';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 import { browserTag, statsOption } from '../../utils/stats/tag';
@@ -120,9 +122,10 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   const nameOwner = useRef<object | null>(null);
   // The link and User-Agent the probe was answered with. The download must use the same pair.
   const [relinking, setRelinking] = useState(false);
-  const accepted = useRef<{ url: string; userAgent: string } | null>(null);
+  const accepted = useRef<{ url: string; userAgent: string; referer?: string | null } | null>(null);
   const explicitPick = useRef<{ token: number; id: string; done: RelinkCompletion; choice: StreamSelection | null } | null>(null);
   const actionAttempt = useRef<{ isStale: () => boolean } | null>(null);
+  const pausedHls = relink?.download.state === 'paused' && relink.download.stream?.kind === 'hls' && !item?.private;
   const relinkNow = useRef({ id: relink?.download.id, done: onRelinkDone });
   relinkNow.current = { id: relink?.download.id, done: onRelinkDone };
   const selected = item as (FoundItem & { selectedTab?: string; selectedDocument?: string; selectionOccurrence?: object }) | null;
@@ -212,7 +215,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       }
       const res = outcome.res;
       if (res.ok) {
-        accepted.current = { url: outcome.url, userAgent: outcome.userAgent };
+        accepted.current = { url: outcome.url, userAgent: outcome.userAgent, referer: outcome.referer };
         setProbe(res);
         const initial = pickStreamVariant(res.variants, getBrowserPrefs().streamQuality);
         setVariantId(initial?.id ?? null);
@@ -232,8 +235,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         setPhase('ready');
         return;
       }
-      if (res.code === 'STREAM_LIVE' && item.stream === 'hls') {
-        accepted.current = { url: outcome.url, userAgent: outcome.userAgent };
+      if (res.code === 'STREAM_LIVE' && (res.liveHls ?? (item.stream === 'hls'))) {
+        accepted.current = { url: outcome.url, userAgent: outcome.userAgent, referer: outcome.referer };
         setPhase('live');
         return;
       }
@@ -273,6 +276,15 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     setRelinking(false);
   }, [onRelinkDone, relink?.download.id]);
 
+  // The download can arrive after the probe. A paused replacement always needs a deliberate choice.
+  useLayoutEffect(() => {
+    if (pausedHls && probe?.kind === 'hls') {
+      explicitPick.current = null;
+      setVariantId(null);
+      setAudioId(null);
+    }
+  }, [onRelinkDone, relink?.download.id, pausedHls, probe]);
+
   useEffect(() => {
     if (!item || editedRef.current) return;
     const next = preferredStreamName({
@@ -295,7 +307,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
 
   // Where this stream goes. The card shows it and Start sends exactly that (`save.target`).
   const save = useSaveTo({ detectedFolder: previewFolder });
-  const space = useDownloadAdmission(variant?.estBytes ?? null, item != null && phase === 'ready', { estimate: true, folder: save.target.folder });
+  const estimate = selectionBytes(variant, probe, audioId);
+  const space = useDownloadAdmission(estimate, item != null && phase === 'ready', { estimate: true, folder: save.target.folder });
   const { doesntFit } = space;
   resetSave.current = () => save.select(null);
 
@@ -309,7 +322,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   if (!it) return null;
   const adding = phase === 'adding';
   const explanation = phase === 'error' && scope && detail ? <MediaDetails label={mediaHelp.failed} detail={detail} /> : null;
-  const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, variant?.estBytes ?? null, false) : null;
+  const mobileNote = phase === 'ready' ? mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, estimate, false) : null;
   const tracks = probe ? audioTracksFor(variant, probe.audioTracks) : [];
   const shownAudio = displayedAudio(variant, tracks, audioId);
   const selection: StreamSelection | null = probe && caption
@@ -319,12 +332,13 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
 
   // The pair the probe was answered with, so the link is fetched the way the probe was.
   const headerTarget = () =>
-    ({ url: accepted.current?.url ?? it.url, pageUrl: it.pageUrl || pageUrl, referer: it.referer, noReferer: it.noReferer, isPrivate: it.private === true, session: it.session, userAgent: accepted.current?.userAgent ?? (it.userAgent || userAgent) });
+    ({ url: accepted.current?.url ?? it.url, pageUrl: it.pageUrl || pageUrl, referer: accepted.current?.referer ?? it.referer, noReferer: it.noReferer, isPrivate: it.private === true, session: it.session, userAgent: accepted.current?.userAgent ?? (it.userAgent || userAgent) });
   // From a private tab: marked, so its link is never asked with the normal session.
   const privateOption = it.private ? { privateTab: true } : {};
 
   // A download waiting for a link from this page. The engine reads the stream again for the quality it saves.
-  const waiting = relink && probe && phase === 'ready' && takesStream(relink.download, probe.kind) ? relink.download : null;
+  const waiting = relink && probe && phase === 'ready' && takesStream(relink.download, probe.kind)
+    && !(relink.download.state === 'paused' && it.private) ? relink.download : null;
   // A matching name cannot recover an old positional HLS choice. Keep its picker reachable.
   const sameStream = waiting != null && looksLikeSameStream(waiting, name)
     && !(probe?.kind === 'hls' && (waiting.downloaded > 0 || (waiting.stream?.segmentsDone ?? 0) > 0));
@@ -355,6 +369,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     const manual = pick?.token === actionToken && pick.id === waiting.id && pick.done === onRelinkDone;
     const confirmedStream = manual ? pick.choice : null;
     if (manual && !confirmedStream) return;
+    const paused = waiting.state === 'paused';
+    if (paused && (!confirmedStream || confirmedStream.kind !== 'hls')) return;
     const isStale = () => selectionChanged() || pick !== explicitPick.current || waiting.id !== relinkNow.current.id
       || onRelinkDone !== relinkNow.current.done || !onRelinkDone.isCurrent();
     const release = claimAction(isStale);
@@ -366,7 +382,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       const headers = await streamHeaders(target, isStale).catch(() => null);
       if (isStale()) return;
       const res = headers
-        ? await refreshDownloadUrl(waiting.id, target.url, { headers, ...(confirmedStream ? { confirmedStream } : {}), ...(allowLan ? { allowLan: true } : {}), ...privateOption, ...(it.private ? {} : pageUrlOption(it.pageUrl || pageUrl)) })
+        ? await refreshDownloadUrl(waiting.id, target.url, { headers, ...(paused ? { paused: true } : {}), ...(confirmedStream ? { confirmedStream } : {}), ...(allowLan ? { allowLan: true } : {}), ...privateOption, ...(it.private ? {} : pageUrlOption(it.pageUrl || pageUrl)) })
         : { ok: false as const };
       const out = relinkOutcome(res, waiting.state);
       if (out.kind === 'updated') {
@@ -447,7 +463,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       const say = () => showNotice(startFailedNotice(res));
       if (navigation.isFocused()) keepUnread(say);
       else say();
-      setMessage(res.debugMessage || notices.inline.startDownloadFailed);
+      setMessage(engineText(res, notices.inline.startDownloadFailed));
       release();
       setPhase('ready');
     } catch {
@@ -472,7 +488,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
           {explanation}
           <ButtonPair>
             <Button label={RELINK.useForThis} accessibilityLabel={RELINK.useForThisLabel} icon="link" fullWidth loading={relinking} onPress={() => void giveLink()} />
-            <Button label="Cancel" variant="secondary" fullWidth disabled={relinking} onPress={closeSheet} />
+            <Button label={bc.stream.cancel} variant="secondary" fullWidth disabled={relinking} onPress={closeSheet} />
           </ButtonPair>
         </View>
       </FloatingSheet>
@@ -524,21 +540,22 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         {live ? <NoteRow text={previewUrl ? streamSheet.liveNote : banners.browser.streamLive.title} /> : null}
         {previewUrl ? (
           <>
-            <Button label={live ? streamSheet.playLive : streamSheet.preview} icon="play" variant="secondary" fullWidth loading={opening} onPress={() => void play()} />
+            {!live ? <Button label={streamSheet.preview} icon="play" variant="secondary" fullWidth loading={opening} onPress={() => void play()} /> : null}
             {onMeteredNetwork ? <NoteRow text={live ? streamSheet.liveData : streamSheet.previewData} /> : null}
             {previewFailure === actionToken ? <Banner tone="danger" title={live ? streamSheet.liveFailed : streamSheet.previewFailed} /> : null}
           </>
         ) : null}
         {probe && phase !== 'probing' && phase !== 'error' ? (
           <>
+            {waiting?.state === 'paused' ? <NoteRow text="Choose the original quality and audio, then use this link. The download will stay paused." /> : null}
             <Text style={styles.label}>{streamSheet.quality}</Text>
-            <View style={styles.cards} accessibilityRole="radiogroup">
+            <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={streamSheet.quality}>
               {probe.variants.map((v) => (
                 <RadioCard
                   disabled={adding || relinking || opening}
                   key={v.id}
-                  title={qualityLabel(v, probe.variants)}
-                  description={v.audio === 'none' ? 'No sound' : streamBitrate(v.bandwidth)}
+                  title={qualityLabel(v, probe.variants, selectionBytes(v, probe, audioId))}
+                  description={v.audio === 'none' ? bc.stream.noSound : streamBitrate(v.bandwidth)}
                   icon="file"
                   selected={v.id === variantId}
                   onPress={() => {
@@ -554,7 +571,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             {askAudio ? (
               <>
                 <Text style={styles.label}>{streamSheet.audio}</Text>
-                <View style={styles.cards} accessibilityRole="radiogroup">
+                <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={streamSheet.audio}>
                   {tracks.map((t) => (
                     <RadioCard
                       disabled={adding || relinking || opening}
@@ -577,7 +594,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             {!waiting && !!probe.subtitleTracks?.length ? (
               <>
                 <Text style={styles.label}>{streamSheet.captions}</Text>
-                <View style={styles.cards} accessibilityRole="radiogroup">
+                <View style={styles.cards} accessibilityRole="radiogroup" accessibilityLabel={streamSheet.captions}>
                   {probe.subtitleTracks.map((t) => (
                     <RadioCard
                       key={t.id}
@@ -610,7 +627,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               minLines={1}
               size="lg"
               editable={!adding}
-              accessibilityLabel="File name"
+              accessibilityLabel={bc.download.fileName}
             />
             <SaveToCard save={save} disabled={adding || opening} />
           </>
@@ -624,7 +641,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         <View style={styles.footer}>
           {/* The quieter actions sit above the pair, so Start stays the lowest button. */}
           <Button
-            label="Copy link"
+            label={bc.stream.copyLink}
             icon={copiedNow ? 'check' : 'copy'}
             variant="secondary"
             fullWidth
@@ -634,7 +651,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             disabled={adding}
           />
           {/* A full phone allows this one too: it downloads nothing by itself. */}
-          {waiting ? <Button label={RELINK.useFor(waiting.name)} icon="link" variant="secondary" size="lg" fullWidth loading={relinking} disabled={relinking || (probe?.kind === 'hls' && variant != null && !selection)} onPress={() => void giveLink()} /> : null}
+          {waiting ? <Button label={RELINK.useFor(waiting.name)} icon="link" variant="secondary" size="lg" fullWidth loading={relinking} disabled={relinking || (waiting.state === 'paused' && !variant) || (probe?.kind === 'hls' && variant != null && !selection)} onPress={() => void giveLink()} /> : null}
           {/* Add to queue downloads nothing, so a full phone still allows it. */}
           {live || phase === 'error' ? null : (
             <Button
@@ -647,16 +664,21 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               onPress={() => void start(true)}
             />
           )}
-          {live || (phase === 'error' && !canRetry) ? (
-            <Button label="Close" fullWidth onPress={closeSheet} />
+          {live && previewUrl ? (
+            <ButtonPair>
+              <Button label={streamSheet.playLive} icon="play" fullWidth loading={opening} onPress={() => void play()} />
+              <Button label={bc.stream.close} variant="secondary" fullWidth onPress={closeSheet} />
+            </ButtonPair>
+          ) : live || (phase === 'error' && !canRetry) ? (
+            <Button label={bc.stream.close} fullWidth onPress={closeSheet} />
           ) : (
             <ButtonPair>
               {phase === 'error' ? (
-                <Button label="Try again" fullWidth onPress={() => setTries((n) => n + 1)} />
+                <Button label={bc.stream.tryAgain} fullWidth onPress={() => setTries((n) => n + 1)} />
               ) : (
-                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={opening || phase !== 'ready' || (!variant && !caption) || !selection || doesntFit || save.blocked || relinking} onPress={() => void start()} />
+                <MorphButton label={bc.stream.start} morphed={adding && !queuedAdd} disabled={opening || phase !== 'ready' || (!variant && !caption) || !selection || doesntFit || save.blocked || relinking} onPress={() => void start()} />
               )}
-              <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding || relinking} onPress={closeSheet} />
+              <Button label={bc.stream.cancel} variant="secondary" size="lg" fullWidth disabled={adding || relinking} onPress={closeSheet} />
             </ButtonPair>
           )}
         </View>

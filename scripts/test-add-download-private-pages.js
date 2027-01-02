@@ -15,7 +15,7 @@ const effectTo = source.indexOf('  }, [cancelRead]);', effectFrom) + '  }, [canc
 assert(effectFrom >= 0 && effectTo > effectFrom);
 const code = ts.transpileModule(source.slice(effectFrom, effectTo) + source.slice(closeFrom, closeTo) + source.slice(from, to) + '\n({ submit, close })', { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
 
-async function scenario({ privateAtStart = true, slow = false, direct = false, photos = false, repeat = false, failure = false, stream = false, playlist = false, music = false, nextLink = false, delayedClose = false, lookup = null, ended = null } = {}) {
+async function scenario({ watch = false, privateAtStart = true, slow = false, direct = false, photos = false, repeat = false, failure = false, stream = false, playlist = false, music = false, nextLink = false, delayedClose = false, lookup = null, ended = null } = {}) {
   const calls = [], pushes = [], stats = [], peeks = [], phases = [], uses = [], notes = [];
   const codes = [], streams = [];
   let checks = 0, probes = 0, releaseLookup, unmount;
@@ -34,10 +34,10 @@ async function scenario({ privateAtStart = true, slow = false, direct = false, p
     isPlaylistUrl: () => playlist, isMusicLink: () => music, isVideoLink: () => direct || music,
     getLinkHeaders: async () => delayedClose ? await new Promise(resolve => { releaseLookup = resolve; }) : lookup ? await lookup() : ({ private: privateAtStart && checks++ === 0 }),
     privateReadMode: (mode, priv) => priv && mode !== 'on' ? 'off' : mode,
-    streamKindOfLink: () => null, probeStream: noop, selectStream: x => x, setStreamItem: x => streams.push(x),
+    streamKindOfLink: () => watch ? 'hls' : null, probeStream: () => assert.fail('watch path must use the content probe first'), selectStream: x => x, setStreamItem: x => streams.push(x),
     probeUrl: async () => stream ? { ok: false, code: 'IS_STREAM' } : ++probes && slow ? new Promise(resolve => setTimeout(() => resolve({ ok: true, name: 'file' }), 25)) : failure ? ({ ok: false, code: 'NOT_A_FILE' }) : ({ ok: true, name: 'file' }),
     probeErrorView: () => ({ expired: false }),
-    mayBeReaderPage: () => true, afterCheck: () => stream ? 'final' : 'page', isEngineStopped: () => false,
+    mayBeReaderPage: () => !watch, afterCheck: () => stream || watch ? 'final' : 'page', isEngineStopped: () => false,
     loadPlaybackSupport: async () => null, buildVideoSiteInfo: () => ({ photos: photos ? [{}] : [], options: [{ id: 'v' }] }),
     defaultVideoOption: x => x[0], suggestedBaseName: () => 'name', splitName: () => ({ base: 'file' }),
     foundOnParam: () => ({}), isSignInCode: () => false,
@@ -46,7 +46,7 @@ async function scenario({ privateAtStart = true, slow = false, direct = false, p
       videoSitesResolve: async (url, id, fresh, mode) => { calls.push({ url, mode, id }); return { ok: true, json: '{"formats":[{}]}', signIn: { used: mode === 'on', site: 'example.test' } }; } },
   };
   const app = vm.runInNewContext(code, ctx);
-  const pending = app.submit('https://example.test/page');
+  const pending = app.submit(watch ? 'https://example.test/watch/m3u8?asset=1' : 'https://example.test/page');
   if (delayedClose) { await Promise.resolve(); if (delayedClose === 'unmount') unmount(); else app.close(); releaseLookup({}); }
   await pending;
   if (repeat) await app.submit('https://example.test/page', false, true, repeat === 'plain' ? 'auto' : 'on');
@@ -54,6 +54,12 @@ async function scenario({ privateAtStart = true, slow = false, direct = false, p
   return { streams, account: ctx.privateAccountRef.current, uses, notes, codes, probes, calls, pushes, stats, peeks, phases, headers: ctx.linkHeadersRef.current };
 }
 (async () => {
+  const ordinary = await scenario({ watch: true });
+  assert.equal(ordinary.streams.length, 0);
+  assert.equal(ordinary.phases.at(-1), 'ready');
+  const manifest = await scenario({ watch: true, stream: true });
+  assert.equal(manifest.streams.length, 1);
+  assert.equal(manifest.streams[0].stream, null);
   const opaque = await scenario({ stream: true });
   assert.equal(opaque.streams.length, 1);
   assert.equal(opaque.streams[0].private, true);
@@ -150,8 +156,9 @@ async function scenario({ privateAtStart = true, slow = false, direct = false, p
   const privateAudio = await saveAudio(true);
   assert.equal(privateAudio.coverCalls, 0, 'saving private audio must not fetch its cover');
   assert.equal(privateAudio.saved.audioCoverPath, undefined, 'private audio has no cached cover');
+  assert.equal(privateAudio.saved.audioCoverUrl, undefined, 'private audio sends no thumbnail URL');
   const regularAudio = await saveAudio(false);
-  assert.equal(regularAudio.coverCalls, 1, 'regular audio can still fetch its cover');
-  assert.equal(regularAudio.saved.audioCoverPath, '/tmp/cover', 'regular audio keeps its cover');
+  assert.equal(regularAudio.coverCalls, 0, 'the screen never waits for a thumbnail');
+  assert.equal(regularAudio.saved.audioCoverUrl, 'https://example.test/cover', 'regular audio passes the thumbnail to native staging');
   console.log('private page read checks passed');
 })().catch(e => { console.error(e); process.exitCode = 1; });

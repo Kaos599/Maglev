@@ -246,7 +246,16 @@ fn tmpdir(tag: &str) -> PathBuf {
 }
 
 fn build(dir: &Path) -> Arc<Downloads> {
-    Downloads::build(tokio::runtime::Handle::current(), None, dir, dir, None, Vec::new())
+    let downloads = Downloads::build(tokio::runtime::Handle::current(), None, dir, dir, None, Vec::new());
+    // The typed URL must still look like Drive for recognition. Only this fixture's
+    // client may follow the generated file addresses to its loopback server.
+    let scope = LanScope::Allow {
+        host: "127.0.0.1".into(),
+        pinned: vec![std::net::Ipv4Addr::LOCALHOST.into()],
+    };
+    let fixture = build_client(None, scope).unwrap();
+    downloads.clients.lock().insert((None, LanScope::Public, true), fixture, 1);
+    downloads
 }
 
 async fn wait_until(d: &Arc<Downloads>, states: &[&str]) -> Value {

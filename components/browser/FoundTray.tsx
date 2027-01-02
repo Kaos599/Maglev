@@ -26,7 +26,7 @@ import { FoundRows, TransferMatches } from './FoundRows';
 import { allSelected, canSelect, toggleSelected } from './foundBatch';
 import { queueFits, reasonsRoom, tooTight } from './foundRoom';
 import { MAX_FOUND } from './foundFilter';
-import { NO_FILTERS, filesReturnTarget, type FilesAnchor, availableFormats, clearHiding, filterCount, isFiltered, keptFormats, leftOut, noMatchText, orderText, passes, selectMore, selectedText, type FileFilters, type FileType } from './foundList';
+import { NO_FILTERS, availableFormats, clearHiding, filterCount, isFiltered, keptFormats, leftOut, noMatchText, orderText, passes, selectMore, selectedText, type FileFilters, type FileType } from './foundList';
 import { sameMatches } from './foundTransfers';
 import { NONE_PLAYING } from './nowPlaying';
 import { useFoundList } from './useFoundList';
@@ -101,14 +101,15 @@ export interface FoundTrayProps {
   playingIds?: ReadonlySet<string>;
 }
 
-function useKeyboardUp(): boolean {
-  const [up, setUp] = useState(false);
-  useEffect(() => {
-    const subs = [Keyboard.addListener('keyboardDidShow', () => setUp(true)), Keyboard.addListener('keyboardDidHide', () => setUp(false))];
-    return () => subs.forEach((s) => s.remove());
-  }, []);
-  return up;
+function subscribeKeyboard(notify: () => void) {
+  const show = Keyboard.addListener('keyboardDidShow', notify);
+  const hide = Keyboard.addListener('keyboardDidHide', notify);
+  return () => { show.remove(); hide.remove(); };
 }
+
+const skipKeyboard = () => () => {};
+const keyboardVisible = () => Keyboard.isVisible();
+const keyboardHidden = () => false;
 
 /** The files the page loaded or links to: search, filter and sort them, tap one to download it, or select several. */
 export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playingIds = NONE_PLAYING, refused, onClose, onPick, onPickStream, onRemove, onRemoveMany, onClear, onScanAgain, allImages = false, onAllImages, onDownloadSelected, onQueueSelected, note = null, onNoteEnd, onNoteAction, onNoteSeen, undo = null, onUndo, onUndoDismiss, onNoteDismiss, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
@@ -116,7 +117,7 @@ export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playi
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const narrow = useNarrowText();
   const { height, fontScale } = useWindowDimensions();
-  const keyboardUp = useKeyboardUp();
+  const keyboardUp = useSyncExternalStore(visible ? subscribeKeyboard : skipKeyboard, visible ? keyboardVisible : keyboardHidden, keyboardHidden);
   const [prefs] = useBrowserPrefs();
   const view = useSyncExternalStore(subscribeFilesView, () => getFilesView(tab), () => getFilesView(tab));
   const { filters, asked } = view;
@@ -124,7 +125,7 @@ export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playi
   // Scan again: running, and then what it found.
   const [scanning, setScanning] = useState(false);
   const [said, setSaid] = useState<(TrayNote & { cleared?: boolean }) | null>(null);
-  const list = useFoundList({ visible, items, view, transfers, userAgent, undoIds: undo?.ids, quiet: scanning || said !== null });
+  const list = useFoundList({ visible, items, playing: playingIds, view, transfers, userAgent, undoIds: undo?.ids, quiet: scanning || said !== null });
   // Size requests wait until the sheet is on screen. Set before the rows' own effects, which ask for them.
   const startLookups = useRef(() => {});
   useLayoutEffect(() => {
@@ -133,12 +134,7 @@ export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playi
     return () => startLookups.current();
   }, [visible]);
   const onOpened = useCallback(() => startLookups.current(), []);
-  const firstVisible = useRef<string | undefined>(undefined);
-  const [filterAnchor, setFilterAnchor] = useState<FilesAnchor | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
-  useEffect(() => {
-    if (!visible) { setFilterOpen(false); setFilterAnchor(null); }
-  }, [visible]);
   // Pull request builds only: the row's connection test, shown in place of the list.
   const testOn = useMemo(() => debugActionsOn(), []);
   const [testing, setTesting] = useState<FoundItem | null>(null);
@@ -174,11 +170,6 @@ export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playi
   const openFilters = () => {
     list.noteTouch();
     setFilterOpen(true);
-    const id = firstVisible.current;
-    setFilterAnchor(id && id !== list.shown[0]?.id ? { id, order: list.settled, alignTop: true } : null);
-    setNewRow(null);
-    typeAtOnce.current = false;
-    Keyboard.dismiss();
   };
   const close = () => {
     typeAtOnce.current = false;
@@ -245,7 +236,6 @@ export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playi
       updateFilesView(tab, { filters: next, ...(next.query ? {} : { searching: false }) });
     }
     setSaid(inList ? null : { message: foundTray.shownCleared(list.base.filter((i) => ids.has(i.id)).length), cleared: true });
-    setFilterAnchor(null);
     setNewRow({ id: first.id, ids });
     focusOn(() => rowNodes.current.get(first.id));
   };
@@ -536,7 +526,8 @@ export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playi
 
   const filtersOn = filterCount(filters);
   const formats = useMemo(() => [...new Set([...availableFormats(list.base, filters.types), ...filters.formats])], [list.base, filters.types, filters.formats]);
-  const tray = (
+  return (
+    <>
       <Sheet
         visible={visible}
         onClose={close}
@@ -597,6 +588,15 @@ export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playi
           </View>
         }
       >
+        <TransferMatches
+          items={list.items}
+          onChange={(matches, opened) => {
+            // The opening list was just sorted by these: a second sort would only hold back its first frame.
+            if (sameMatches(matches, transfers)) return;
+            setTransfers(matches);
+            if (opened) list.sortNow();
+          }}
+        />
         {testing ? (
           <ConnectionTestPanel item={testing} userAgent={userAgent} onBack={() => setTesting(null)} />
         ) : !some ? (
@@ -631,8 +631,7 @@ export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playi
                 newIds={list.newIds}
                 tinted={newRow?.ids ?? null}
                 tint={tint}
-                firstVisible={firstVisible}
-                goTo={newRow ?? filesReturnTarget(filterAnchor, list.settled)}
+                goTo={newRow}
                 sorted={list.settled}
                 header={tight ? top : undefined}
                 footer={videoHelp}
@@ -664,22 +663,7 @@ export function FoundTray({ visible, mediaDiagnostics = false, tab, items, playi
           </View>
         )}
       </Sheet>
-  );
-  return (
-    <>
-      {visible ? (
-        <TransferMatches
-          items={list.items}
-          onChange={(matches, opened) => {
-            // The opening list was just sorted by these: a second sort would only hold back its first frame.
-            if (sameMatches(matches, transfers)) return;
-            setTransfers(matches);
-            if (opened) list.sortNow();
-          }}
-        />
-      ) : null}
       <FoundFilterSheet
-        tray={tray}
         visible={visible && filterOpen}
         onClose={() => setFilterOpen(false)}
         sort={list.sort}

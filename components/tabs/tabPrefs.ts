@@ -1,10 +1,12 @@
 /**
- * Which tabs show and in what order. Pure helpers (no imports) so node tests can run them.
+ * Which tabs show and in what order. Pure helpers so node tests can run them.
  * Ids are the route names under app/(tabs). Transfers and Settings are always shown.
  * The Assistant tab also needs Settings > Assistant to be on: that setting decides whether the
  * assistant exists, this list only decides where its tab sits and whether it shows.
  * The switch for the names under the icons lives here too, so it is saved and backed up with the rest of the bar.
  */
+
+import { readoutCopy } from '../../constants/readoutCopy.ts';
 
 export type TabId = 'index' | 'search' | 'feeds' | 'settings' | 'assistant' | 'browse';
 
@@ -39,8 +41,8 @@ export interface TabPrefs {
 /** An icon-only tab needs a spoken name even when navigation supplies no label. */
 export function tabSpokenName(title: string, label?: string, count?: number, dot?: boolean): string {
   const name = label?.trim() || title;
-  if (count) return name + ', ' + count + ' new';
-  return dot ? name + ', new reply' : name;
+  if (count) return readoutCopy.tabs.newItems(count, { name });
+  return dot ? readoutCopy.tabs.newReply({ name }) : name;
 }
 
 /** Height of the bar in dp, without the system navigation area below it. Never under 48, or a tab gets hard to hit. */

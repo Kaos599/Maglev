@@ -5,12 +5,14 @@
  *
  * The page script is utils/browser/mediaHitScript.ts. Everything it sends is untrusted: every field is checked here.
  */
+import type { StreamKind } from 'maglev-engine';
+import { browserCopy } from '../../constants/browserCopy.ts';
 import { streamKindOfLink } from '../../components/browser/streamChoice.ts';
 import { isReadableSiteUrl } from '../videoSites.ts';
 
 export type MediaKind = 'image' | 'video' | 'audio';
 /** direct: a plain http(s) file. hls / dash: a manifest, handed to the stream path. blob: MediaSource or a blob: address. data: inline. none: no address at all. */
-export type VideoClass = 'direct' | 'hls' | 'dash' | 'blob' | 'data' | 'none';
+export type VideoClass = 'direct' | StreamKind | 'blob' | 'data' | 'none';
 
 export interface MediaHit {
   kind: MediaKind;
@@ -55,28 +57,7 @@ export interface MediaMenu {
   items: MenuItem[];
 }
 
-export const mediaMenuCopy = {
-  saveImage: 'Save image',
-  openImageNewTab: 'Open image in new tab',
-  copyImageAddress: 'Copy image address',
-  shareImageLink: 'Share image link',
-  downloadVideo: 'Download video',
-  downloadAudio: 'Download audio',
-  downloadStream: 'Download stream',
-  savePoster: 'Save preview image',
-  openVideoNewTab: 'Open video in new tab',
-  openAudioNewTab: 'Open audio in new tab',
-  copyVideoAddress: 'Copy video address',
-  copyAudioAddress: 'Copy audio address',
-  showFound: 'Show files found on this page',
-  linkOptions: 'Link options',
-  imageInline: "This image is part of the page, so Maglev can't save it from here.",
-  downloadPageVideo: 'Download this video',
-  videoInline: "This video is part of the page, so Maglev can't save it from here.",
-  videoNone: 'This video has no address Maglev can save.',
-  audioInline: "This audio is part of the page, so Maglev can't save it from here.",
-  audioNone: 'This audio has no address Maglev can save.',
-} as const;
+export const mediaMenuCopy = browserCopy.mediaMenu;
 
 const MAX_URL = 4096;
 const MAX_TEXT = 300;
@@ -147,8 +128,8 @@ function resolveLink(ref: unknown, pageUrl: string): string | null {
 
 const text = (v: unknown): string => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, MAX_TEXT) : '');
 
-/** "hls", "dash", "direct" for an http(s) address, by its path. */
-export function classifyVideoUrl(url: string): 'direct' | 'hls' | 'dash' {
+/** The playlist format or "direct" for an HTTP(S) address, by its path. */
+export function classifyVideoUrl(url: string): 'direct' | StreamKind {
   return streamKindOfLink(url) ?? 'direct';
 }
 
@@ -201,7 +182,7 @@ export function buildMediaMenu(hit: MediaHit): MediaMenu {
     const audio = hit.kind === 'audio';
     const downloadTitle = audio ? C.downloadAudio : C.downloadVideo;
     if (hit.url && cls === 'direct') items.push({ id: audio ? 'download-audio' : 'download-video', title: downloadTitle, icon: 'download', url: hit.url });
-    else if (hit.url && (cls === 'hls' || cls === 'dash')) items.push({ id: 'download-stream', title: downloadTitle, icon: 'stream', url: hit.url });
+    else if (hit.url && (cls === 'hls' || cls === 'dash' || cls === 'smooth')) items.push({ id: 'download-stream', title: downloadTitle, icon: 'stream', url: hit.url });
     else if (!audio && isReadableSiteUrl(hit.pageUrl)) {
       // Video sites (prototype): YouTube, X, Instagram play through blob: streams with no file address.
       // The add sheet reads the page itself and lists qualities.

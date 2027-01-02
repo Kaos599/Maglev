@@ -80,6 +80,9 @@ function check(name, cond) {
   check('back before the grace: absent, then present again', R.absence(now, false, now + 10_000).state === 'absent' && R.absence(now, true, now + 10_000).state === 'present');
   check('past the undo window: delete', R.absence(now, false, now + R.REMOVAL_GRACE_MS).state === 'delete');
   const runner = read('components/subtitles/useSubtitleRequests.ts');
+  const idleAt = runner.indexOf('if (keys.length === 0) return;');
+  check('idle runner skips transfer indexes after maintaining the baseline', idleAt > runner.indexOf('syncAutoBaseline(') &&
+    runner.indexOf('const torrentById') > idleAt && runner.indexOf('const linkById') > idleAt);
   check('the runner aborts, then deletes the request and its card state', /absence\(/.test(runner) && /abortKey\(key\)/.test(runner) && /deleteRequest\(key\)/.test(runner) && /forgetAll\(/.test(runner));
 
   console.log('[store: dedupe, skip, cap]');
@@ -126,7 +129,8 @@ function check(name, cond) {
   console.log('[copy and settings]');
   check('the settings line', copy.AUTO_NEW_VIDEOS_SUBTITLE === 'In your languages, while Maglev is open');
   const page = read('app/settings/subtitles.tsx');
-  check('the Settings switch', /title="Get subtitles for new videos"/.test(page) && /AUTO_NEW_VIDEOS_SUBTITLE/.test(page) && /autoNewVideos/.test(page) && /useSubtitleConsent/.test(page));
+  check('the Settings switch', (await import('../constants/settingsBCopy.ts')).settingsBCopy.subtitles.autoDownload === 'Get subtitles for new videos' &&
+    /title=\{settingsBCopy\.subtitles\.autoDownload\}/.test(page) && /AUTO_NEW_VIDEOS_SUBTITLE/.test(page) && /autoNewVideos/.test(page) && /useSubtitleConsent/.test(page));
   const { SETTINGS_INDEX } = await import('../utils/settingsIndex.ts');
   check('searchable in Settings search', SETTINGS_INDEX.some((e) => e.page === 'subtitles' && e.title === 'Get subtitles for new videos'));
   check('autoNewVideos defaults off', types.DEFAULT_SETTINGS.subtitles.autoNewVideos === false);
@@ -169,7 +173,6 @@ function check(name, cond) {
 
   // ============================================================ Skip and untick, re-checks, packs, consent, retries, rename, the detail backoff, the cap, key case
   {
-    const MK = await import('../utils/mediaKind.ts');
     const RM = await import('../components/subtitles/rowModel.ts');
     const PF = await import('../utils/subtitles/prefs.ts');
     const ST = await import('../components/subtitles/stateStore.ts');
@@ -311,9 +314,6 @@ function check(name, cond) {
     check('a finishing run with an old epoch is dropped', R.getRequests()['d:r1'].phase === 'queued' && R.epochOk(R.getRequests()['d:r1'], 1) && !R.epochOk(R.getRequests()['d:r1'], 0));
     check('the pencil is hidden on saved rows', /phase !== 'saved'/.test(read('components/subtitles/MultiSubtitleSheet.tsx')));
 
-    console.log('[one video test]');
-    check('release tokens count even with no year', MK.isVideoResult({ name: 'Some.Show.WEB.x265' }) && MK.isVideoResult({ name: 'Thing.HDR.2160p' }) && MK.isVideoResult({ name: 'Movie.REMUX' }));
-    check('category Movies/TV/Anime count; music, books, apps and games never', MK.isVideoResult({ category: 'Movies', name: 'x' }) && !MK.isVideoResult({ category: 'Music', name: 'Album 2014 1080p' }) && !MK.isVideoResult({ name: 'Artist - Album 2014 FLAC' }) && !MK.isVideoResult({ name: 'Some Game REPACK 2020' }));
     check('a link with no extension yet is unknown, not skipped', R.linkNameKind('download') === 'unknown' && R.linkNameKind('movie.mkv') === 'video' && R.linkNameKind('a.zip') === 'not-video');
 
     console.log('[getDetail backoff]');

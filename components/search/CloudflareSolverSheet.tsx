@@ -7,6 +7,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { Button, ButtonPair, Sheet } from '../ui';
 import { noWebView, refusedSourceCopy, sourceCheckCopy } from '../../constants/copy';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 import { clearanceValue, hostOf, isCheckPageTitle, solveVerdict } from '../../utils/search/challenge';
 import { setClearance } from '../../utils/search/clearance';
 
@@ -192,34 +193,34 @@ export function CloudflareSolverSheet({
       variant="full"
       visible={visible}
       onClose={close}
-      title={`Check ${providerName}`}
-      subtitle={hasWebView && !stuck ? "Cloudflare is checking that you're a person. If a box appears, tick it." : undefined}
+      title={discoveryCopy.search.cloudflareTitle({ provider: providerName })}
+      subtitle={hasWebView && !stuck ? discoveryCopy.search.cloudflareSubtitle : undefined}
       returnFocusRef={returnFocusRef}
       testID="cloudflare-solver-sheet"
       footer={
         <View style={styles.foot}>
-          {stuck && offerBrowser ? <Button label="Try again" variant="secondary" fullWidth onPress={retry} /> : null}
+          {stuck && offerBrowser ? <Button label={discoveryCopy.search.tryAgain} variant="secondary" fullWidth onPress={retry} /> : null}
           {stuck ? (
             <ButtonPair>
               {offerBrowser ? (
                 <Button label={refusedSourceCopy.open(providerName)} fullWidth onPress={openSite} />
               ) : (
-                <Button label="Try again" variant="secondary" onPress={retry} />
+                <Button label={discoveryCopy.search.tryAgain} variant="secondary" onPress={retry} />
               )}
-              <Button label="Close" variant="secondary" onPress={close} />
+              <Button label={discoveryCopy.search.close} variant="secondary" onPress={close} />
             </ButtonPair>
           ) : (
-            <Button label="Close" variant={!hasWebView ? 'primary' : 'secondary'} onPress={close} />
+            <Button label={discoveryCopy.search.close} variant={!hasWebView ? 'primary' : 'secondary'} onPress={close} />
           )}
         </View>
       }
     >
       <View style={styles.web}>
         {!hasWebView ? (
-          <Text style={styles.noWebView}>{noWebView.solver}</Text>
+          <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.noWebView}>{noWebView.solver}</Text>
         ) : stuck ? (
-          <Text style={styles.noWebView}>
-            {stopped === 'loop' ? 'This site keeps repeating the check.' : noCheck ? sourceCheckCopy.noCheck(providerName) : "The check didn't finish."}
+          <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.noWebView}>
+            {stopped === 'loop' ? discoveryCopy.search.repeatingCheck : noCheck ? sourceCheckCopy.noCheck(providerName) : discoveryCopy.search.checkDidntFinish}
           </Text>
         ) : visible && ready === session ? (
           <WebView

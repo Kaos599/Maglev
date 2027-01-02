@@ -6,6 +6,7 @@
 process.removeAllListeners('warning');
 const fs = require('fs');
 const { readRustModule } = require('./lib/rust-module');
+const { readAndroidStrings, readAndroidPlurals } = require('./lib/android-strings');
 const path = require('path');
 const { spawnSync } = require('node:child_process');
 
@@ -34,6 +35,8 @@ const ktUnder = (rel) => {
 const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`));
 
 (async () => {
+  const [android, plurals] = await Promise.all([readAndroidStrings(), readAndroidPlurals()]);
+  const formatAndroid = (template, ...args) => template?.replace(/%(\d+)\$[ds]/g, (_, index) => String(args[Number(index) - 1]));
   const playlistSites = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt');
   const playlistCard = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt');
   const playlistPicker = read('app/choose-videos.tsx');
@@ -100,6 +103,83 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     /retrySite == linkSite[\s\S]*?Need\.Grant\(read\.queueId, grantOnly = true\)/.test(playlistSites) &&
     /e\.code != SignInCodes\.NEEDS_LOGIN \|\| SignInGrants\.allows\(context, retrySite, need\)/.test(playlistSites));
 
+  const readerDirectory = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+  const streamAdmission = read(readerDirectory + 'videosites/VideoStreams.kt');
+  const videoJobs = read(readerDirectory + 'videosites/VideoJobs.kt');
+  const startupGuard = read(readerDirectory + 'videosites/ReaderWait.kt');
+  check('startup wakes cancelled and transferred callers without periodic checks',
+    startupGuard.includes('monitor.wait()') && startupGuard.includes('monitor.notifyAll()') &&
+    !startupGuard.includes('TimeUnit.MILLISECONDS') && playlistSites.includes('ReaderStartup(readsLock)') &&
+    playlistSites.includes('retireReservation(from, reserved, cancelledEarly)\n        readsLock.notifyAll()'));
+  check('lookahead, stream validation and active account checks avoid copying queue entries',
+    playlistQueue.includes('matchesEntry(c, qid, eid, run, "waiting")') &&
+    playlistQueue.includes('matchesEntry(c, qid, eid, q.optString("cleanupRun"), "adding")') &&
+    read(readerDirectory + 'videosites/signin/SignInGrants.kt').includes('VideoWork.accountRun(c, queueId, states)'));
+  check('sign-in status uses one metadata snapshot and still collects fresh page cookies per read',
+    read(readerDirectory + 'videosites/signin/SignInSources.kt').includes('val flags = SignInStore.siteFlags(c, site)') &&
+    playlistSites.includes('SignInCookies.collect(context, site, source, read.url)'));
+  check('playlist audio transfers the durable cover only after the actual add returns',
+    playlistQueue.includes('CoverFetch.pending(c, info.thumbnail, publicQueue, read.routeId)') &&
+    playlistQueue.includes('folder, cover?.path, tag') && playlistQueue.includes('cover?.added(c, res)') &&
+    playlistQueue.includes('cover?.close()'));
+  check('saved sign-in is checked before anonymous playlist reads and public fallback needs proof',
+    playlistSites.includes('PlaylistSignIn.eligible(') && playlistSites.includes('SignInGrants.allows(context, linkSite, savedNeed)') &&
+    playlistSites.includes('PlaylistSignIn.confirmPublic(') && playlistSites.includes('PlaylistSignIn.canFallback(') &&
+    playlistSites.includes('read.fallbackError == null') && playlistSites.includes('playlistStart = first'));
+  check('legacy listings do not opt into playlist sign-in and the writer checks the separate permission',
+    playlistSites.includes('val savedNeed = Need.PlaylistFirst') &&
+    read(readerDirectory + 'videosites/signin/SignInStore.kt').includes('optBoolean("playlistFirst", false)') &&
+    read(readerDirectory + 'videosites/signin/SignInGrants.kt').includes('Need.PlaylistFirst -> SignInStore.playlistFirstLocked') &&
+    read('components/settings/SignInSiteSheet.tsx').includes('maglevEngine.signInPlaylistFirst(') &&
+    read('utils/settingsIndex.ts').includes('sign in first for playlists'));
+  check('the Add a site sheet includes consent with the save and resets for the next site',
+    read('components/settings/AddSiteSheet.tsx').includes('signInAddSite(entry, playlistFirst)') &&
+    read('components/settings/AddSiteSheet.tsx').includes('setPlaylistFirst(false)') &&
+    read(readerDirectory + 'MaglevEngineModule.kt').includes('restamp = true, playlistFirst = true'));
+  const subtitleStage = read(readerDirectory + 'videosites/SubtitleStaging.kt');
+  check('subtitle joins wake when a fetch ends and skip idle directory scans',
+    subtitleStage.includes('if (downloadId in fetching) return') && subtitleStage.includes('VideoEmbed.awaitWhile') && !subtitleStage.includes('Thread.sleep(') &&
+    ['VideoEmbed', 'SubtitleStaging', 'LyricsStaging'].every(name => {
+      const stage = read(readerDirectory + 'videosites/' + name + '.kt');
+      return stage.includes('folders.changed()') && stage.includes('folders.ids(');
+    }));
+  check('running checks inspect state without serialising playlist entries',
+    playlistQueue.includes('VideoWork.isRunning(c, qid)') && !playlistQueue.includes('VideoWork.load(c, qid)?.optString("state")'));
+  check('only subsequent public anonymous pages use a bounded lookahead and flat reads skip the player probe',
+    playlistSites.includes('first > 1 && !privateRead && queueId == null && mode == SIGN_IN_AUTO') &&
+    playlistSites.includes('youtube && !flatPlaylist && JsEngine.used') &&
+    playlistSites.includes('acct == null && !read.memoryOnly') && playlistSites.includes('playlistWindow = null'));
+  check('a retried entry can keep a hint only for resumed consent and its own exact site',
+    playlistQueue.includes('!withAccount || QueueRetryRules.accountHint(x.optString("url"), x.optString("accountRetrySite")) == null'));
+  const queueGrants = read(readerDirectory + 'videosites/signin/SignInGrants.kt');
+  check('only the revocation UI may reuse the projection and writes drop it before touching disk',
+    queueGrants.includes('presentation = null') && queueGrants.includes('VideoWork.liveAccountRuns(c, queueIds)') &&
+    queueGrants.includes('forQueue(c, queueId, read(c), READING)'));
+  check('stopped or removed jobs and queue entries cannot start network probes after a slow cover',
+    /VideoStreams.probe[\s\S]*?synchronized\(VideoWork.lock\)[\s\S]*?EngineHost.videoAddHeld\(c, id\)[\s\S]*?synchronized\(VideoWork.lock\)/.test(videoJobs) &&
+    /VideoStreams.probe[\s\S]*?synchronized\(addLock\)[\s\S]*?EngineHost.videoAddHeld\(c, qid\)[\s\S]*?full = commit/.test(playlistQueue) &&
+    streamAdmission.includes('beforeRequest()'));
+  check('job-only polls skip Android notification lookups',
+    read(readerDirectory + 'videosites/VideoWork.kt').includes('val showing by lazy { VideoNotices.showingIds(c) }'));
+  const covers = read(readerDirectory + 'videosites/CoverFetch.kt');
+  check('only anonymous playlist covers can be reused and a consumer always owns its own file',
+    playlistQueue.includes('!read.signIn.used && !read.keepsCookies && site == null') &&
+    covers.includes('coverKey') && covers.includes('file.writeBytes(cached.bytes)') &&
+    covers.includes('getHeaderField("Set-Cookie") == null'));
+  check('stream probes run outside admission and only the checked result reaches the engine',
+    /val probe = VideoStreams.probe[\s\S]*?synchronized\(VideoWork.lock\)[\s\S]*?VideoSites.routeMatches[\s\S]*?probe = probe/.test(videoJobs) &&
+    /val probe = VideoStreams.probe[\s\S]*?full = commit[\s\S]*?VideoSites.routeMatches[\s\S]*?probe = probe/.test(playlistQueue) &&
+    streamAdmission.includes('EngineHost.probeStream') && !streamAdmission.slice(streamAdmission.indexOf('fun addStream(')).includes('EngineHost.probeStream'));
+  check('a prefetched playlist result also starts the next lookahead without clearing its successor',
+    playlistQueue.includes('if (pending != null) readAhead(') && playlistQueue.includes('ahead === pending'));
+  check('slot waits use release notifications and rate limit configuration reads',
+    playlistQueue.includes('readSlots.awaitAvailable(holder, budget)') && !playlistQueue.includes('Thread.sleep(250)'));
+  check('public cache disk reads precede the atomic claim and private lookups stay in memory',
+    /val diskHit = if \(!memoryOnly && !fresh && mode == SIGN_IN_AUTO && !preferAccount && accountRetrySite == null\) cachedEntry[\s\S]*?synchronized\(readsLock\) \{\s*claimLocked\(holder\)/.test(playlistSites) &&
+    playlistSites.includes('cachedAnswer(diskHit, clean, mode, route)'));
+  check('warmup is idle-only, local and shares initialization with reads',
+    read(readerDirectory + 'MaglevEngineModule.kt').includes('VideoSites.warmWhenIdle') &&
+    /fun warmWhenIdle[\s\S]*?isLowRamDevice[\s\S]*?addIdleHandler[\s\S]*?ensureInit\(app\)/.test(playlistSites));
   check('playlist lookahead shares the active read budget and consumes its own entry in order',
     playlistQueue.includes('VideoJobs.readSlots.acquire(token, budget)') &&
     playlistQueue.includes('VideoJobs.readSlots.release(token)') &&
@@ -377,7 +457,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const singleOff = V.buildVideoSiteInfo({ formats: [m4a, ytf('j', 'avc1.640028', 720, 1500), { ...ytf('one', 'av01.0.05M.08', 720, 2000), acodec: 'mp4a.40.2' }] }, {}, phone({}));
   check('playable: a single file the phone cannot decode loses its height to a joined picture that plays', ids(singleOff) === '720:j+140', ids(singleOff));
   const kPick = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSiteInfo.kt');
-  check('playable: Kotlin ranks by the probe the same way, and its pick and the callers use it', /fun decodeLevel\(vcodec: String\?, support: Map<String, Any\?>\?\)/.test(kPick) && /PLAY_ORDER = mapOf\("hardware" to 0, "unknown" to 1, "software" to 2, "none" to 3\)/.test(kPick) && /filter \{ !it\.wontPlay \}\.ifEmpty \{ pictures \}/.test(kPick) && (ktUnder('modules/maglev-engine/android/src/main/java/com/maglev/engine').match(/VideoSiteInfo\.build\([^\n]*CodecProbe\.get\(/g) ?? []).length === 3);
+  check('playable: Kotlin ranks by the probe the same way, and its pick and the callers use it', /fun decodeLevel\(vcodec: String\?, support: Map<String, Any\?>\?\)/.test(kPick) && /PLAY_ORDER = mapOf\("hardware" to 0, "unknown" to 1, "software" to 2, "none" to 3\)/.test(kPick) && /filter \{ !it\.wontPlay \}\.ifEmpty \{ pictures \}/.test(kPick) && (ktUnder('modules/maglev-engine/android/src/main/java/com/maglev/engine').match(/VideoSiteInfo\.build\([^\n]*CodecProbe\.get\(/g) ?? []).length === 4);
   check('playable: the bridge answers vp9_10 too, unknown when the probe fails', /vp9_10: 'unknown'/.test(read('modules/maglev-engine/src/MaglevNativeBridge.ts')) && /"vp9_10" to level\(decoders\(VP9, VP9_10\)\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/CodecProbe.kt')));
   const hdrInfo = V.buildVideoSiteInfo({ title: 'Sky', formats: [m4a, ytf('s', 'vp09.00.51.08', 2160, 9000), ytf('h', 'vp09.02.51.10', 2160, 12000, { dynamic_range: 'HDR10' }), ytf('t', 'av01.0.13M.10', 2160, 9500), ytf('d', 'avc1.640028', 1080, 3000, { dynamic_range: 'HDR10' }), ytf('p', 'avc1.640028', 720, 1500), ytf('u', 'vp9.2', 1080, 6000, { dynamic_range: 'HDR10', ext: 'webm' }), ytf('lo', 'vp9.2', 720, 3000, { dynamic_range: 'HDR10', ext: 'webm' })] });
   const hdrRows = hdrInfo.options.filter((o) => !o.audioOnly);
@@ -419,6 +499,22 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('base name has the height', V.suggestedBaseName(yt, top) === `${yt.title} 1080p`);
   check('base name without a height is the title', V.suggestedBaseName(yt, aud) === yt.title);
   check('base name falls back to the site and id, then Video', V.suggestedBaseName({ ...ig, title: '', id: 'abc' }, ig.options[0]) === 'Instagram abc' && V.suggestedBaseName({ ...ig, title: '', id: '', site: '' }, ig.options[0]) === 'Video');
+  {
+    const { videoSiteUi } = await import('../constants/addCopy.ts');
+    const { photoCopy } = await import('../constants/copy.ts');
+    const videoLabel = videoSiteUi.video;
+    const photoLabel = photoCopy.label;
+    try {
+      const untitled = { ...ig, title: '', id: '', site: '' };
+      videoSiteUi.video = 'Vídeo';
+      photoCopy.label = 'Foto';
+      check('a file with no title of its own has the same name in every language',
+        V.suggestedBaseName(untitled, { height: 720, audioOnly: false }) === 'Video 720p' && V.photoBaseName(untitled) === 'Photo');
+    } finally {
+      videoSiteUi.video = videoLabel;
+      photoCopy.label = photoLabel;
+    }
+  }
   const hdr = V.engineHeaders({ url: 'https://a.test', size: null, headers: { 'user-agent': 'UA', Referer: 'https://r.test', Accept: 'x', 'Sec-Fetch-Mode': 'navigate' } });
   check('only the headers the engine understands are sent', JSON.stringify(hdr) === JSON.stringify({ 'User-Agent': 'UA', Referer: 'https://r.test' }), hdr);
   const tagged = fixture('youtube');
@@ -474,6 +570,17 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
 
   const ktAll = ktUnder('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites');
   const quickText = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareText.kt');
+  const quickResource = (property, key, label) =>
+    quickText.includes(`val ${property} get() = text(R.string.${key})`) && android[key] === label;
+  const errorTitle = quickText.slice(quickText.indexOf('    fun errorTitle('), quickText.indexOf('    fun errorBody('));
+  const errorBody = quickText.slice(quickText.indexOf('    fun errorBody('), quickText.indexOf('    private fun needsLoginBody('));
+  function whenBranch(source, code) {
+    const label = code === 'else' ? 'else' : `"${code}"`;
+    return source.split(`\n        ${label} ->`)[1]?.split(/\n        (?:"[A-Z_]+"|else) ->/)[0] ?? '';
+  }
+  function usedStrings(source) {
+    return [...source.matchAll(/R\.string\.(maglev_\w+)/g)].map((match) => android[match[1]]);
+  }
   // SITE_NO_FORMAT comes from TS; READ_TIMEOUT from the card and its job, which kill a read at the hard limit.
   // The sign-in codes live in videosites/signin/ (SignInCodes) and VideoSites.classify, so the whole folder is searched.
   for (const code of Object.keys(M).filter((c) => c !== 'SITE_NO_FORMAT' && c !== 'READ_TIMEOUT')) check(`kotlin has ${code}`, ktAll.includes(`"${code}"`) || ktAll.includes(`= "${code}"`));
@@ -530,14 +637,16 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE', 'SITE_STREAM_ONLY', 'SITE_PROTECTED', 'SITE_UNAVAILABLE', 'SITE_UPCOMING', 'STREAM_LIVE', 'PLAYLIST_EMPTY', 'SITE_SNAPCHAT_DOWN', 'SITE_SNAPCHAT_STORY', 'SITE_BLOCKS_READER', 'SITE_READER_FAILED', 'SITE_JS_ENGINE_FAILED']) {
     check(`kotlin message for ${code} matches the app copy`, kt.includes(JSON.stringify(M[code]).slice(1, -1)));
   }
-  // The card's and the notification's body is QuickShareText.errorBody. Every code's TS body is in it (a code that names the
-  // site holds the words after the site), and its titles are quickShareCopy.video.errorTitles.
+  // Compare the copy used by each error branch. The card shows the unsupported site's first sentence as its title.
   for (const code of Object.keys(M).filter((c) => c !== 'SITE_NO_FORMAT' && c !== 'SITE_FAILED')) {
-    // The tail of the sentence is the part Kotlin holds as plain text (it builds the site's name in front of it).
-    const tail = M[code].slice(-40).replace(/"/g, '\\"');
-    // A body that says "post" for a post link holds the noun as `${if (post) "post" else "video"}`; read it as the video wording.
-    const videoText = quickText.split('${if (post) "post" else "video"}').join('video');
-    check(`QuickShareText has the body of ${code}`, quickText.includes(`"${code}"`) && videoText.includes(tail), M[code]);
+    const branch = whenBranch(errorBody, code);
+    const copy = code === 'SITE_NOT_SUPPORTED' ? M[code].slice(M[code].indexOf('. ') + 2) : M[code];
+    const choices = usedStrings(branch);
+    if (branch.includes('needsLoginBody(site, post)')) {
+      const needsLogin = quickText.slice(quickText.indexOf('    private fun needsLoginBody('), quickText.indexOf('enum class ErrorStep'));
+      choices.push(...usedStrings(needsLogin));
+    }
+    check(`QuickShareText has the body of ${code}`, choices.includes(copy), copy);
   }
   // A post link says "post" on the card and in the notification too: Kotlin's post hosts are exactly the post sites' hosts in the shared list.
   {
@@ -573,13 +682,20 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         && /MIXED_HOSTS = setOf\("facebook\.com", "tiktok\.com", "vk\.com", "vk\.ru"\)/.test(hostsKt));
     check('QuickShareText distinguishes failed songs, posts and videos',
       quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false, page: Boolean = false)')
-        && quickText.includes("Couldn't read this post. Try again.")
-        && /song -> "Couldn't read this song"\s+post -> "Couldn't read this post"\s+else -> "Couldn't read this video"/.test(quickText));
+        && /if \(post\) text\(R\.string\.maglev_quick_error_body_failed_post\)/.test(whenBranch(errorBody, 'else'))
+        && android.maglev_quick_error_body_failed_post === "Couldn't read this post. Try again."
+        && /song -> text\(R\.string\.maglev_quick_error_title_failed_song\)\s+post -> text\(R\.string\.maglev_quick_error_title_failed_post\)\s+else -> text\(R\.string\.maglev_quick_error_title_failed_video\)/.test(whenBranch(errorTitle, 'else'))
+        && android.maglev_quick_error_title_failed_song === "Couldn't read this song"
+        && android.maglev_quick_error_title_failed_post === "Couldn't read this post"
+        && android.maglev_quick_error_title_failed_video === "Couldn't read this video");
   }
   const Q = await import('../constants/copy.ts');
+  const { addCopy } = await import('../constants/addCopy.ts');
+  const { transfersCopy } = await import('../constants/transfersCopy.ts');
+  const { settingsBCopy } = await import('../constants/settingsBCopy.ts');
   check('the media action says Browser on the share card, Transfers, and account screens',
     Q.signInCopy.openInBrowser === 'Browser' && Q.quickShareCopy.video.openInBrowser === 'Browser' &&
-    quickText.includes('const val OPEN_IN_BROWSER = "Browser"'));
+    quickResource('OPEN_IN_BROWSER', 'maglev_quick_open_in_browser', Q.signInCopy.openInBrowser));
   check('media error screens share the Browser label and still open the link',
     ['add-download', 'choose-videos', 'download-options'].every(name =>
       /label: signInCopy\.openInBrowser,\s*accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL,\s*onPress:[\s\S]{0,170}openBrowser\(router,/.test(read('app/' + name + '.tsx'))));
@@ -596,12 +712,19 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const C = Q.quickShareCopy.video;
     check('the card before the read says media', C.readingMedia === 'Reading the media…' && C.lookingForMedia === 'Looking for media on this page…' && C.lookForMedia === 'Look for media'
       && C.pageMediaTitle === 'A page that may have media' && C.videosAndPhotos('720p') === 'Videos up to 720p, photos full size' && C.media === 'Media'
-      && ['"Reading the media…"', '"Looking for media on this page…"', '"Look for media"', '"A page that may have media"', 'fun videosAndPhotos(quality: String) = "Videos up to $quality, photos full size"', 'const val MEDIA = "Media"'].every((w) => quickText.includes(w)));
+      && quickResource('READING_MEDIA', 'maglev_quick_reading_media', C.readingMedia)
+      && quickResource('LOOKING_FOR_MEDIA', 'maglev_quick_looking_for_media', C.lookingForMedia)
+      && quickResource('LOOK_FOR_MEDIA', 'maglev_quick_look_for_media', C.lookForMedia)
+      && quickResource('PAGE_MEDIA_TITLE', 'maglev_quick_page_media_title', C.pageMediaTitle)
+      && quickText.includes('fun videosAndPhotos(quality: String) = text(R.string.maglev_quick_videos_and_photos, quality)')
+      && formatAndroid(android.maglev_quick_videos_and_photos, '720p') === C.videosAndPhotos('720p')
+      && quickResource('MEDIA', 'maglev_quick_media', C.media));
     const title = Q.videoReadErrorTitle;
     check('a failed read names the link by what it is',
       title('SITE_FAILED', false, false, true) === "Couldn't read this link" && title('SITE_FAILED') === "Couldn't read this video"
         && V.videoSiteErrorMessage('SITE_FAILED', null, false, false, true) === "Couldn't read this link. Try again."
-        && quickText.includes('page -> "Couldn\'t read this link"')
+        && whenBranch(errorTitle, 'else').includes('page -> text(R.string.maglev_quick_error_title_failed_page)')
+        && android.maglev_quick_error_title_failed_page === title('SITE_FAILED', false, false, true)
         && title('SITE_NO_VIDEO') === 'No media here' && title('SITE_UNAVAILABLE', true) === "This post isn't available" && title('SITE_UNAVAILABLE') === "This video isn't available"
         && title('SITE_SIGN_IN_REFUSED', true) === "Your account can't see this" && title('SITE_SIGN_IN_REFUSED') === "Your account can't watch this"
         && title('SITE_RATE_LIMITED') === 'Too many downloads for now' && title('SITE_MAY_NEED_LOGIN', true) === 'May need your account' && title('SITE_PHOTOS_REFUSED', true) === "Couldn't read this post");
@@ -622,10 +745,19 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('the list of links, the queue and the empty screen never claim a video',
       Q.linkBatchCopy.lines.post('pin.it') === 'Post · pin.it' && Q.linkBatchCopy.line.videos(2) === '2 pages are read one at a time.' && Q.linkBatchCopy.notAFile === 'Not a file, and no media on the page.'
         && Q.quickShareCopy.findVideos === 'Find media on this page' && Q.quickShareCopy.bar.already === 'Already adding this link' && C.noSpaceTitle === 'Not enough space for this download'
-        && read('components/transfers/TeachingEmptyState.tsx').includes('Find media on a page') && read('app/add-download.tsx').includes('Some links can fail.'));
+        && read('components/transfers/TeachingEmptyState.tsx').includes('subtitle={transfersCopy.empty.browserSubtitle}')
+        && transfersCopy.empty.browserSubtitle === 'Find media on a page'
+        && read('app/add-download.tsx').includes('{addCopy.failureLead}') && addCopy.failureLead.startsWith('Some links can fail.'));
   }
   const titles = Q.quickShareCopy.video.errorTitles;
-  for (const [code, title] of Object.entries(titles)) check(`QuickShareText has the card title of ${code}`, quickText.includes(`\"${title}\"`) || quickText.includes(`"${title}"`), title);
+  for (const [code, title] of Object.entries(titles)) {
+    const branchName = code === 'SITE_FAILED' ? 'else' : code === 'SIGN_IN_MISSING_FILE' ? 'SIGN_IN_MISSING' : code;
+    const branch = whenBranch(errorTitle, branchName);
+    const alias = code === 'SIGN_IN_PRIVATE' ? ['PRIVATE_SIGN_IN_TITLE', 'maglev_quick_private_sign_in_title'] :
+      ['SITE_NEEDS_LOGIN', 'SIGN_IN_MISSING'].includes(code) ? ['NEEDS_TITLE_SHORT', 'maglev_quick_needs_title_short'] : null;
+    const matches = alias ? branch.includes(alias[0]) && quickResource(...alias, title) : usedStrings(branch).includes(title);
+    check(`QuickShareText has the card title of ${code}`, matches, title);
+  }
   check('every sign-in code has a card title', V.SIGN_IN_ERROR_CODES.every((c) => typeof titles[c] === 'string'));
   check('the card title of a missing cookies file is its own', titles.SIGN_IN_MISSING_FILE === Q.signInCopy.notInCookiesFile && titles.SITE_NEEDS_LOGIN === Q.signInCopy.needsTitleShort);
   // Kotlin's main step for each code is the app's (a code that no branch names is a failed read: Try again).
@@ -663,8 +795,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const handlers = rows.slice(rows.indexOf('function jobFix('), rows.indexOf('export function WorkRows('));
     const { CARD_TOO_BIG_TEXT } = await import('../utils/downloadCopy.ts');
     const jobRow = new Function('quickShareCopy', 'workRowCopy', 'C', 'isSignInCode', 'videoSiteErrorMessage',
-      'isPostLink', 'CARD_TOO_BIG_TEXT', require('node:module').stripTypeScriptTypes(handlers) + '\nreturn jobRow;')(
-      Q.quickShareCopy, Q.workRowCopy, Q.PLAYLIST_COPY, () => false, V.videoSiteErrorMessage, V.isPostLink, CARD_TOO_BIG_TEXT);
+      'isPostLink', 'CARD_TOO_BIG_TEXT', 'allFilesAccessCopy', 'inLanguageOf', require('node:module').stripTypeScriptTypes(handlers) + '\nreturn jobRow;')(
+      Q.quickShareCopy, Q.workRowCopy, Q.PLAYLIST_COPY, () => false, V.videoSiteErrorMessage, V.isPostLink, CARD_TOO_BIG_TEXT, Q.allFilesAccessCopy, (_question, words) => words);
     for (const [code, action, line, destination] of [
       ['FILE_TOO_LARGE', ktJob('FILE_TOO_LARGE'), CARD_TOO_BIG_TEXT, '/settings/storage'],
       ['FILE_TOO_LARGE', 'try_again', CARD_TOO_BIG_TEXT, '/settings/storage'],
@@ -678,6 +810,11 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       check('Transfers explains and routes ' + code + ' with saved action ' + action,
         row.line === line && route === destination, { line: row.line, route });
     }
+    const lost = jobRow({ id: 'video', url: 'https://example.org/video', state: 'failed', code: 'ALL_FILES_ACCESS_OFF', action: ktJob('ALL_FILES_ACCESS_OFF') }, { push() {} }, {});
+    check('a job stopped by the access says so, not to pick the folder again', lost.line === 'Maglev needs access to all files.' && lost.buttons[0].label !== Q.quickShareCopy.video.openStorage, lost.line);
+    check('its notice says so too', !/STORAGE_CODES = setOf\([^)]*ACCESS_OFF/.test(jobs) &&
+      /ACCESS_OFF -> QuickShareText\.ACCESS_TITLE/.test(jobs) && /ACCESS_OFF -> QuickShareText\.ACCESS_BODY/.test(jobs));
+    check('and its button belongs to the same protected texts', /if \(code == ACCESS_OFF\) QuickShareText\.ACCESS_TRY_AGAIN else QuickShareText\.TRY_AGAIN/.test(jobs));
     const queue = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
     check('file probes and video reads both check the card limit before claiming an add',
       /if \(!checkEntrySpace\(c, qid, eid, size, size, folderOf\(q\)\)\) return\s+if \(!claimLink/.test(queue) &&
@@ -1462,7 +1599,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       gridSrc.includes('disabled={disabled || !tile.selectable}') && gridSrc.includes('itemCount === available') &&
       gridSrc.includes("itemTiles.filter(t => t.kind === 'video' && t.checked)") &&
       picker.includes('it.isEnabled = ready && tile.selectable') && picker.includes('n == available') &&
-      read(`${KT}share/QuickShareText.kt`).includes(CP.photoCopy.unknownVideo));
+      quickResource('UNKNOWN_VIDEO', 'maglev_quick_unknown_video', CP.photoCopy.unknownVideo));
     check('native previews: evict drawables, the whole screen included, and release every slot on detach',
       picker.includes('if (bitmap == null) image.setImageDrawable(null)') && /setOnDismissListener \{\s*image\.setImageDrawable\(null\)/.test(picker) &&
       /override fun onDetachedFromWindow\(\) \{[\s\S]*?dialog\?\.dismiss\(\)[\s\S]*?if \(!isAttachedToWindow\) post\.previews\.show\(emptyList\(\)\)/.test(picker));
@@ -1499,10 +1636,22 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('kotlin card: a picture that lands after its view took another item is dropped',
       /cell = PreviewCell\(link, box\(shape\), spare\) \{ if \(preview === cell\) put\(it\) \}/.test(picker) && !picker.includes('::put'));
     check('kotlin card: Photo and All go to the queue, All with the videos and each photo marked', /if \(photo \|\| all\) \{ downloadItems\(all\); return \}/.test(flow) && /if \(withVideos\) e \+ \("kind" to \(if \(isPhoto\) "photo" else "video"\)\)/.test(read(`${KT}share/PostSelection.kt`)) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
-    const qt = read(`${KT}share/QuickShareText.kt`);
     const C = (await import('../constants/copy.ts')).photoCopy;
-    check('kotlin card: the All words are the app\'s', qt.includes(`ALL = "${C.allLabel}"`) && qt.includes(`"${C.allOneByOne('best')}"`) && qt.includes(`"${C.allOneByOne('720p').replace('720p', '$quality')}"`) && C.youllGetItems(3, 2) === "You'll get 3 photos and 2 videos" && C.youllGetItems(1, 1) === "You'll get 1 photo and 1 video" && C.youllGetItems(0, 2) === "You'll get 2 videos");
-    check('kotlin card: the photo words are the app\'s', qt.includes(`PHOTO = "${C.label}"`) && qt.includes(`"${C.youllGetOne(1080, 1350).replace('1080 × 1350', '$width × $height')}"`) && qt.includes(`"${C.picked(3, 6).replace('3', '$n').replace('6', '$total')}"`) && [C.pickAll, C.clearAll, C.noPreview].every(label => qt.includes(`"${label}"`)) && qt.includes(`"${C.oneByOne}"`));
+    check('kotlin card: the All words are the app\'s', quickResource('ALL', 'maglev_quick_all', C.allLabel)
+      && quickText.includes('if (quality == "best") text(R.string.maglev_quick_all_one_by_one_best)')
+      && quickText.includes('else text(R.string.maglev_quick_all_one_by_one, quality)')
+      && android.maglev_quick_all_one_by_one_best === C.allOneByOne('best')
+      && formatAndroid(android.maglev_quick_all_one_by_one, '720p') === C.allOneByOne('720p')
+      && C.youllGetItems(3, 2) === "You'll get 3 photos and 2 videos" && C.youllGetItems(1, 1) === "You'll get 1 photo and 1 video" && C.youllGetItems(0, 2) === "You'll get 2 videos");
+    check('kotlin card: the photo words are the app\'s', quickResource('PHOTO', 'maglev_quick_photo', C.label)
+      && quickText.includes('text(R.string.maglev_quick_youll_get_photo_with_size, width, height)')
+      && formatAndroid(android.maglev_quick_youll_get_photo_with_size, 1080, 1350) === C.youllGetOne(1080, 1350)
+      && quickText.includes('fun picked(n: Int, total: Int) = text(R.string.maglev_quick_picked, n, total)')
+      && formatAndroid(android.maglev_quick_picked, 3, 6) === C.picked(3, 6)
+      && quickResource('SELECT_ALL', 'maglev_quick_select_all', C.pickAll)
+      && quickResource('CLEAR_ALL', 'maglev_quick_clear_all', C.clearAll)
+      && quickResource('NO_PREVIEW', 'maglev_quick_no_preview', C.noPreview)
+      && quickResource('PHOTOS_ONE_BY_ONE', 'maglev_quick_photos_one_by_one', C.oneByOne));
     check('post photos mark their generated suffix for the transfer finishing the file',
       /fun photoAddOptions\([\s\S]*?opts\["photoSuffix"\] = true/.test(kInfo)
       && read(`${KT}videosites/PlaylistQueue.kt`).includes('VideoSiteInfo.photoAddOptions(photo, url, name, folder'));
@@ -1621,10 +1770,11 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       songForm.includes('videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url), linkKind(url) === \'page\')')
         && songForm.includes('videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url), linkKind(url) === \'page\')')
         && readingFlow.includes('song = !isPlaylistLink && VideoHosts.isMusic(app, url)')
-        && quickText.includes("Couldn't read this song"));
+        && whenBranch(errorTitle, 'else').includes('song -> text(R.string.maglev_quick_error_title_failed_song)')
+        && android.maglev_quick_error_title_failed_song === failureTitle('SITE_FAILED', false, true));
     check('Quick Share gives playlists priority and calls a music link a song while reading',
       /list -> QuickShareText\.READING_PLAYLIST\s+VideoHosts\.isMusic\(app, url\) -> QuickShareText\.READING_SONG/.test(readingFlow)
-        && read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareText.kt').includes('READING_SONG = "Reading the song…"'));
+        && quickResource('READING_SONG', 'maglev_quick_reading_song', 'Reading the song…'));
     const ktHosts = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt');
     check('jiosaavn: the card, its background job and both screens ask the same playlist question', /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(app, url\)/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt`)) && read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt`).includes('VideoHosts.isPlaylist(c, url)') && ktHosts.includes('fun isSongList') && read('app/add-download.tsx').includes('isPlaylistUrl(input)') && read('app/download-options.tsx').includes('isPlaylistUrl(url)'));
     check('jiosaavn: a queue entry with only sound saves as Audio, and list links lose yt-dlp\'s own fragment', /val soundOnly = postVideo == null && info != null && info\.options\.isNotEmpty\(\) && info\.options\.none \{ !it\.audioOnly \}\s*val quality = if \(soundOnly\) "audio"/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt`)) && kt.includes('#__youtubedl_smuggle=') && kt.includes('plainEntryUrl(rawUrl)'));
@@ -1743,8 +1893,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('mock engine never invents video qualities', /videoSitesResolve[\s\S]{0,200}VIDEO_SITES_UNAVAILABLE/.test(mock));
   const screen = read('app/add-download.tsx');
   check('screen reads video pages and shows the reading state', screen.includes('videoSitesResolve') && screen.includes('readingLine(urlRef.current, pageRead)') && screen.includes('isVideoLink'));
-  check('screen exposes Sound chips and forwards extractAudio', screen.includes('label="Sound"') && screen.includes('extractAudio: true') && screen.includes('applySoundQuality'));
-  check('screen: Open in browser for login and unsupported errors', screen.includes('errorOffersBrowser') && screen.includes("label: 'Open in browser'"));
+  check('screen exposes Sound chips and forwards extractAudio', screen.includes('label={addCopy.sound}') && addCopy.sound === 'Sound' &&
+    screen.includes('extractAudio: true') && screen.includes('applySoundQuality'));
+  check('screen: Open in browser for login and unsupported errors', screen.includes('errorOffersBrowser') &&
+    screen.includes('label: addCopy.openBrowser, onPress: () => openBrowser(') && addCopy.openBrowser === 'Open in browser');
   check('screen: never says yt-dlp', !/yt-dlp|ytdlp/i.test(screen));
   const mh = await import('../utils/browser/mediaHit.ts');
   const ytHit = { kind: 'video', url: null, unusable: 'blob', videoClass: 'blob', poster: null, linkHref: null, alt: '', pageUrl: 'https://m.youtube.com/watch?v=jNQXAC9IVRw' };
@@ -1802,7 +1954,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const t0 = 1_000_000_000;
   check('refresh: a refused YouTube download with no try yet', R.shouldRefresh(dl({}), undefined, t0));
   check('refresh: an expired link too', R.shouldRefresh(dl({ error: { code: 'LINK_EXPIRED' } }), undefined, t0));
-  check('refresh: not within the hour', !R.shouldRefresh(dl({}), t0 - 30 * 60_000, t0) && R.shouldRefresh(dl({}), t0 - 61 * 60_000, t0));
+  check('refresh: the screen asks Kotlin for its turn at most every 30 seconds', !R.shouldRefresh(dl({}), t0 - 29_000, t0) && R.shouldRefresh(dl({}), t0 - 30_000, t0));
+  check('refresh: a read names its download and says whether you tapped', /^refresh-auto:d1:/.test(R.refreshReadId('d1', true)) && /^refresh-tap:d1:/.test(R.refreshReadId('d1', false)) && R.refreshReadId('d1', true) !== R.refreshReadId('d1', true));
   check('refresh: not for sign-in, other states, other sites or no page', !R.shouldRefresh(dl({ error: { code: 'AUTH_REQUIRED' } }), undefined, t0)
     && !R.shouldRefresh(dl({ state: 'error' }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: 'https://example.com/a' }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: null }), undefined, t0));
   // A download started from a read refreshes on any site; one the browser found refreshes only on a listed host.
@@ -1811,14 +1964,14 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('refresh: an unmarked download on an unlisted site does not (a browser-found one, or one from before the mark)', !R.shouldRefresh(dl({ pageUrl: off }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: off, fromRead: false }), undefined, t0));
   check('refresh: a listed host refreshes marked or not', R.shouldRefresh(dl({ fromRead: true }), undefined, t0) && R.shouldRefresh(dl({ fromRead: false }), undefined, t0) && R.shouldRefresh(dl({}), undefined, t0));
   check('refresh: a mark with no page has nothing to read', !R.shouldRefresh(dl({ pageUrl: null, fromRead: true }), undefined, t0));
-  check('refresh: a marked download still obeys the state, the code and the hour', !R.shouldRefresh(dl({ pageUrl: off, fromRead: true, state: 'error' }), undefined, t0)
+  check('refresh: a marked download still obeys the state, the code and the time between asks', !R.shouldRefresh(dl({ pageUrl: off, fromRead: true, state: 'error' }), undefined, t0)
     && !R.shouldRefresh(dl({ pageUrl: off, fromRead: true, error: { code: 'AUTH_REQUIRED' } }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: off, fromRead: true }), t0 - 1000, t0));
   const gone = dl({ id: 'gone', pageUrl: off, fromRead: true });
   check('refresh: the card offers Update for a marked unlisted download, then Paste new link once a try failed', R.offersFreshLink(gone) && (R.noteRefreshFailed(gone), !R.offersFreshLink(gone)) && (R.noteRefreshWorked('gone'), R.offersFreshLink(gone)));
   const ytGone = dl({ id: 'ytgone' });
   check('refresh: a failed try on a listed host keeps Update (a yt-dlp update can fix it)', (R.noteRefreshFailed(ytGone), R.offersFreshLink(ytGone)));
   const hookSrc = read('components/transfers/useVideoSiteRefresh.ts');
-  check('refresh: the page is read with the default sign-in mode (never forced on or off, and never your account for a private download) and a playlist on an unlisted page is not guessed at', hookSrc.includes('videoSitesResolve(readUrl, undefined, true, signIn)') && hookSrc.includes('const signIn = privateReadMode(null, d.stats?.noSite === true && d.stats.account !== true);') && !/videoSitesResolve\([^)]*'(on|off)'/.test(hookSrc) && /!listed && \(raw\?\._type === 'playlist'/.test(hookSrc));
+  check('refresh: the page is read with the default sign-in mode (never forced on or off, and never your account for a private download) and a playlist on an unlisted page is not guessed at', hookSrc.includes('videoSitesResolve(readUrl, refreshReadId(d.id, auto), true, signIn)') && hookSrc.includes('const signIn = privateReadMode(null, d.stats?.noSite === true && d.stats.account !== true);') && !/videoSitesResolve\([^)]*'(on|off)'/.test(hookSrc) && /!listed && \(raw\?\._type === 'playlist'/.test(hookSrc));
   const ENGINE_KT2 = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
   check('mark: Kotlin addOptions (job, queue, streams) and both screens set fromRead; the browser adds do not', read(ENGINE_KT2 + 'videosites/VideoSiteInfo.kt').includes('opts["fromRead"] = true')
     && read('app/add-download.tsx').includes('fromRead: true') && read('app/download-options.tsx').includes('fromRead: true')
@@ -1945,7 +2098,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('both handoff paths retire a still-reserved source under the same lock',
       /private fun handOverLocked[\s\S]{0,240}retireReservation\(from, reserved, cancelledEarly\)[\s\S]{0,100}readsByHolder.remove\(from\)/.test(updater));
     check('the first caller and every joiner stop waiting when their own hold ends',
-      updater.includes('awaitRead(read.done) { synchronized(readsLock) { readsByHolder[holder] === read } }') &&
+      updater.includes('awaitRead(readsLock, read.done) { readsByHolder[holder] === read }') &&
+      updater.includes('read.done.countDown()\n            readsLock.notifyAll()') &&
+      updater.includes('readsLock.notifyAll()\n        val read = readsByHolder.remove(from) ?: return false') &&
+      updater.includes('val found = readsByHolder.remove(holder)\n            readsLock.notifyAll()') &&
       !updater.includes('if (starts) run(context, read) else read.done.await()'));
     check('a waiting read can leave startup without stopping another reader',
       updater.includes('startup.await(stopped)') && updater.includes('ensureReadReady(context) { read.killing }') &&
@@ -1998,6 +2154,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       'maglev-engine': { maglevEngine: { videoSitesUpdate: () => update() } },
       '../../context/EngineContext': { useEngineActions: () => ({ showNotice: n => notices.push(n.message) }) },
       '../../constants/copy': { listsCopy: {} }, '../../constants/selfUpdateCopy': copy,
+      '../../constants/settingsBCopy.ts': { settingsBCopy },
       '../../utils/prefs/update': { useUpdatePrefs: () => [{}] },
       '../../utils/videoSitesStatus': { getVideoSitesReport: () => report() },
     };
@@ -2053,7 +2210,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const retry = require('node:vm').runInNewContext(ts.transpileModule(addCode, {
       compilerOptions: { target: ts.ScriptTarget.ES2020 },
     }).outputText + '\nupdateReaderAndRetry', {
-      ...copy, ...modules['maglev-engine'], ...modules['../../utils/videoSitesStatus'], token, Promise,
+      ...copy, ...modules['maglev-engine'], ...modules['../../utils/videoSitesStatus'], addCopy, token, Promise,
       useCallback: fn => fn, submit() { throw Error('unexpected submit'); },
       setPhase: p => phases.push(p), setErrorView: e => errors.push(e.body),
       setTimeout: (fn, ms) => { timers.set(fn, ms); return fn; }, clearTimeout: fn => timers.delete(fn),
@@ -2204,7 +2361,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
           else if (node?.children) walk(node.children);
         };
         walk(require('node:vm').runInNewContext(js, {
-          ...copy, state, styles: {}, close() {}, onClose() {}, Screen: 'Screen', View: 'View', Text: 'Text', ProgressBar: 'ProgressBar', Button: 'Button',
+          ...copy, addCopy, state, styles: {}, close() {}, onClose() {}, Screen: 'Screen', View: 'View', Text: 'Text', ProgressBar: 'ProgressBar', Button: 'Button',
           React: { createElement: (type, props, ...children) => ({ type, props, children }) }, ...scope,
         })());
         return live.join('|');
@@ -2239,8 +2396,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     }
 
     // Run the actual two Add callbacks and the error card they select. Supply only the screen and bridge edges.
-    const { empty } = await import('../constants/copy.ts');
-    const { isSignInCode, privateReadMode } = await import('../utils/signIn.ts');
+    const { empty, sessionCopy, signInCopy } = Q;
+    const { BROWSER_ACTION_ACCESSIBILITY_LABEL, isSignInCode, privateReadMode } = await import('../utils/signIn.ts');
     const { isEngineStopped } = await import('../utils/addErrorNotice.ts');
     const pageCallbacks = addReader.slice(addReader.indexOf('const showReadError = useCallback('), addReader.indexOf('  // Update now:'));
     const errorCards = addReader.slice(addReader.indexOf("  if (phase === 'error' && noVideo)"), addReader.indexOf('  // ---------- Ready: a video page'));
@@ -2264,7 +2421,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
             if (key === 'Phase') phases.push(value);
           }]));
         const add = require('node:vm').runInNewContext(pageJs, {
-          ...V, ...RSites, ...setters, state, empty, cancelRead() {}, isSignInCode, privateReadMode, isEngineStopped, probeErrorView: DC.probeErrorView,
+          ...V, ...RSites, ...setters, state, addCopy, empty, sessionCopy, signInCopy, BROWSER_ACTION_ACCESSIBILITY_LABEL,
+          cancelRead() {}, isSignInCode, privateReadMode, isEngineStopped, probeErrorView: DC.probeErrorView,
           token: { current: 0 }, urlRef: {}, readIdRef: {}, linkHeadersRef: {}, privateLinkRef: { current: false }, allowLanRef: {}, handed: { current: { url: '', page: '', file: false } },
           Promise, setTimeout: readerCode === 'timeout' ? fn => setTimeout(fn, 0) : setTimeout, clearTimeout, useCallback: fn => fn, resetState() {
             Object.assign(state, { noVideo: false, notAFile: false, siteCode: null, errorView: null });
@@ -2363,7 +2521,12 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const vset = read('app/settings/video-sites.tsx') + read('components/settings/VideoSiteUpdates.tsx');
   const idx = read('utils/settingsIndex.ts');
   check('settings: the video site update rows live on the Video sites page, not on Updates or Downloads', !dset.includes('Video sites') && !dset.includes('VideoSitesRow')
-    && !uset.includes('Keep video sites working') && !uset.includes('VideoSitesSection') && vset.includes('<VideoSiteUpdates />') && vset.includes('title="Video reader"') && vset.includes('Update automatically') && vset.includes('Update on mobile data') && vset.includes('videoSitesUpdate()'));
+    && !uset.includes('Keep video sites working') && !uset.includes('VideoSitesSection')
+    && !dset.includes('<VideoSiteUpdates') && !uset.includes('<VideoSiteUpdates') && vset.includes('<VideoSiteUpdates />')
+    && vset.includes('title={settingsBCopy.videoUpdates.reader}') && settingsBCopy.videoUpdates.reader === 'Video reader'
+    && vset.includes('title={settingsBCopy.videoUpdates.autoUpdate}') && settingsBCopy.videoUpdates.autoUpdate === 'Update automatically'
+    && vset.includes('title={settingsBCopy.videoUpdates.mobileData}') && settingsBCopy.videoUpdates.mobileData === 'Update on mobile data'
+    && vset.includes('videoSitesUpdate()'));
   check('settings: prefs default on / off and reach native', /videoSitesAuto: true, videoSitesMobile: false/.test(read('utils/prefs/update.ts')) && hook.includes('videoSitesConfigure(videoSitesAuto, videoSitesMobile)'));
   check('settings rows are searchable', ['video-sites-keep-working', 'video-sites-update-mobile', 'video-sites-helper'].every((id) => idx.includes(`"${id}"`)));
 
@@ -2675,6 +2838,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const PLc = (await import('../utils/videoPlaylist.ts'));
     const Sc = (await import('../constants/copy.ts')).PLAYLIST_COPY.summary;
     const again = Array.from({ length: 11 }, () => ({ result: 'duplicate' }));
+    const notices = read(`${ktDir}videosites/VideoNotices.kt`);
+    const already = plurals.maglev_video_notice_already_in_maglev;
     check('queue: adding a playlist again reads "Added 0 of 11. 11 already in Maglev." on the results, Transfers and the notice',
       PLc.addedCount(again) === 0 && PLc.alreadyCount(again) === 11 &&
       Sc.done(PLc.addedCount(again), 11, 0, PLc.alreadyCount(again)) === 'Added 0 of 11. 11 already in Maglev.' &&
@@ -2682,7 +2847,12 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       /const requested = queue\.total \+ \(queue\.omittedVideos \?\? 0\);[\s\S]*?C\.summary\.done\(added, requested, notAddedCount\(queue\.entries\), already\)/.test(chooseSrc) &&
       /const requested = q\.total \+ \(q\.omittedVideos \?\? 0\);[\s\S]*?C\.summary\.done\(added, requested, notAddedCount\(q\.entries\), already\)/.test(read('components/transfers/WorkRows.tsx')) &&
       /addedCount\(q\.entries\) \+ alreadyCount\(q\.entries\) === q\.total/.test(read('components/transfers/useVideoWork.ts')) &&
-      /val alreadyLine = if \(!batch && n\.already > 0\) " \$\{n\.already\} already in Maglev\."/.test(read(`${ktDir}videosites/VideoNotices.kt`)));
+      notices.includes('val alreadyLine = if (!batch && n.already > 0) quantity(R.plurals.maglev_video_notice_already_in_maglev, n.already, n.already) else null') &&
+      /n\.already > 0 -> sentences\(\s*addedOf\(n\.added, n\.total\), alreadyLine/.test(notices) &&
+      notices.includes('text(R.string.maglev_video_notice_added_of, added, total)') &&
+      notices.includes('R.string.maglev_video_notice_join_sentences') &&
+      formatAndroid(already?.one, 1) === '1 already in Maglev.' &&
+      formatAndroid(android.maglev_video_notice_join_sentences, formatAndroid(android.maglev_video_notice_added_of, 0, 11), formatAndroid(already?.other, 11)) === Sc.done(0, 11, 0, 11));
   }
   const mp3Src = read(`${ktDir}storage/Mp3Route.kt`);
   check('mp3: the final name is claimed with an exclusive create just before the rename, so another file is never overwritten', mp3Src.includes('output.createNewFile()') && mp3Src.indexOf('output.createNewFile()') < mp3Src.indexOf('tmp.renameTo(output)'));
@@ -2739,6 +2909,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       const plain = list('plain', 1000, { ...limited, entries: limited.entries.slice(0, 2) });
       check('a list with nothing left waiting is still cleared', VW.staleQueueIds([plain, newer], new Set(), 9e9).join() === 'plain' && VW.staleQueueIds([plain], all, 9e9).join() === 'plain');
       const screen = read('app/choose-videos.tsx');
+      check('queue gives pending and error states a visible signal', /if \(!queue\) \{[^]*?C.reading[^]*?<ProgressBar indeterminate/.test(screen) &&
+        !screen.includes('styles.error') && /<Banner tone="danger" title=\{startError\}/.test(screen));
+      check('a single stop action is full width without an empty button slot',
+        /accountAction && stopAction \? <ButtonPair keepOrder>/.test(screen) && screen.includes('accountAction ?? stopAction'));
       // Render the real footer component and press its controls for the queue states it can receive.
       {
         const React = require('react');
@@ -2934,9 +3108,19 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     // The notice of a stopped list says why with the same sentences as the list itself.
     {
       const notices = read(`${ktDir}videosites/VideoNotices.kt`), C = (await import('../constants/copy.ts')).signInCopy;
-      const kotlin = (s) => notices.includes('"' + s.replace('pinterest.com', '$site') + '"');
-      check('the notice of a stopped list has the words of the list', [C.listStoppedNotSignedIn('pinterest.com'), C.listStoppedRateLimited('pinterest.com'), C.listStoppedRateLimited('youtube.com'), C.listStoppedReasons.SIGN_IN_PRIVATE, C.listStoppedReasons.SIGN_IN_FILE_UNREADABLE, C.listStoppedReasons.SIGN_IN_BROWSER_UNSUPPORTED, C.queueListStopped].every(kotlin)
-        && notices.includes('"' + C.queueListStoppedLine('$why') + '"') && /val stopped = QueueText\.stoppedLine\(/.test(notices));
+      const stoppedLine = notices.slice(notices.indexOf('    fun stoppedLine('), notices.indexOf('    fun result('));
+      const expected = [
+        ['maglev_video_notice_sign_in_missing', C.listStoppedNotSignedIn('pinterest.com'), 'pinterest.com'],
+        ['maglev_video_notice_rate_limited', C.listStoppedRateLimited('pinterest.com'), 'pinterest.com'],
+        ['maglev_video_notice_youtube_rate_limited', C.listStoppedRateLimited('youtube.com')],
+        ['maglev_video_notice_private_browsing', C.listStoppedReasons.SIGN_IN_PRIVATE],
+        ['maglev_video_notice_import_cookies_again', C.listStoppedReasons.SIGN_IN_FILE_UNREADABLE],
+        ['maglev_video_notice_browser_sign_in_unsupported', C.listStoppedReasons.SIGN_IN_BROWSER_UNSUPPORTED],
+        ['maglev_video_notice_list_stopped', C.queueListStopped],
+        ['maglev_video_notice_list_stopped_reason', C.queueListStoppedLine('Example reason'), 'Example reason'],
+      ];
+      check('the notice of a stopped list has the words of the list', /val stopped = QueueText\.stoppedLine\(/.test(notices) &&
+        expected.every(([key, value, ...args]) => stoppedLine.includes(`R.string.${key}`) && formatAndroid(android[key], ...args) === value));
     }
     const words = (await import('../constants/copy.ts'));
     check('a stopped list: an entry never tried says Waiting', PL.entryResultLabel(limited.entries[2], words.PLAYLIST_COPY.results) === 'Waiting');
@@ -3085,8 +3269,11 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       /shareAction: p\.shareAction/.test(ctx) && /shareAction: audio\.shareAction === 'download' \? 'download' : 'card'/.test(bridge) &&
         /KEY_SHARE_ACTION = "share_action"/.test(prefsKt) && /rules\["shareAction"\][\s\S]{0,80}SHARE_ACTIONS/.test(prefsKt) && /getString\(KEY_SHARE_ACTION, "card"\) == "download"/.test(prefsKt));
     const page = read('app/settings/video-sites.tsx');
+    const shareLabel = page.indexOf('label={videoSitesCopy.shareAction.label}');
+    const saveAsLabel = page.indexOf('label={settingsBCopy.videoSites.saveAs}');
     check('share setting is the first card on Video sites, and asks for notifications when Download right away is picked',
-      page.indexOf('videoSitesCopy.shareAction.label') > 0 && page.indexOf('videoSitesCopy.shareAction.label') < page.indexOf('label="Save as"') && /requestNotifications\(\)/.test(page));
+      shareLabel > 0 && shareLabel < saveAsLabel && settingsBCopy.videoSites.saveAs === 'Save as' &&
+      /if \(shareAction === 'download'[^\n]+\{[\s\S]*?await maglevEngine\.requestNotifications\(\)/.test(page));
     {
       const VS = V;
       const C = (await import('../constants/copy.ts')).videoSitesCopy.shareAction;

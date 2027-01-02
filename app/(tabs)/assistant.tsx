@@ -1,3 +1,4 @@
+import { commonCopy } from '../../constants/commonCopy.ts';
 import React, { useCallback, useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -11,33 +12,15 @@ import { createAppToolRunner } from '../../utils/assistantApp/appToolRunner';
 import { useAssistantChat } from '../../utils/assistantApp/useAssistantChat';
 import { assistantPrefs, useAssistantPrefs } from '../../utils/prefs/assistantApp';
 
+const C = commonCopy.assistantUi;
+
 /** The usage notice: shown until accepted (Settings > Assistant can show it again). */
 const NOTICE: { icon: PixelIconName; title: string; body: string }[] = [
-  {
-    icon: 'external',
-    title: 'What gets sent',
-    body: 'Your messages, and the torrent names, sizes and search results the Assistant looks at, go to the AI provider you choose. Your files never leave the phone.',
-  },
-  {
-    icon: 'shield',
-    title: 'Your key stays here',
-    body: "Your API key is kept in this phone's secure storage and only sent to that provider.",
-  },
-  {
-    icon: 'warning',
-    title: 'It can be wrong',
-    body: 'Check the name, size and source on every card before you confirm.',
-  },
-  {
-    icon: 'check',
-    title: 'Nothing happens without your tap',
-    body: 'It only suggests. Adding, removing and changing anything needs you to press Confirm.',
-  },
-  {
-    icon: 'bandwidth',
-    title: 'Your provider may charge',
-    body: 'Each message uses tokens on your provider account. Maglev shows the count, not the cost.',
-  },
+  { icon: 'external', ...C.notice.sent },
+  { icon: 'shield', ...C.notice.key },
+  { icon: 'warning', ...C.notice.errors },
+  { icon: 'check', ...C.notice.confirm },
+  { icon: 'bandwidth', ...C.notice.cost },
 ];
 
 /** One runner for the app's lifetime: the chat controller is keyed by it, so the chat survives leaving the tab. */
@@ -55,11 +38,11 @@ export default function AssistantTab() {
 
   if (!prefs.warningAcceptedAt) {
     return (
-      <Screen title="ASSISTANT" edges={EDGES_NO_BOTTOM}>
+      <Screen title={C.title} edges={EDGES_NO_BOTTOM}>
         <ScrollView contentContainerStyle={styles.notice}>
-          <Text style={styles.lead} accessibilityRole="header">Before you start</Text>
+          <Text style={styles.lead} accessibilityRole="header">{C.notice.title}</Text>
           {NOTICE.map((n) => (
-            <View key={n.title} style={styles.point}>
+            <View key={n.icon} style={styles.point}>
               <PixelIcon name={n.icon} size={20} color={colors.accentText} />
               <View style={styles.pointText}>
                 <Text style={styles.pointTitle}>{n.title}</Text>
@@ -67,11 +50,11 @@ export default function AssistantTab() {
               </View>
             </View>
           ))}
-          <Text style={styles.legal}>Only download what you have the right to.</Text>
+          <Text style={styles.legal}>{C.notice.legal}</Text>
           <View style={styles.actions}>
             <ButtonPair>
-              <Button label="I understand" fullWidth onPress={() => assistantPrefs.update({ warningAcceptedAt: Date.now() })} />
-              <Button label="Not now" variant="secondary" fullWidth onPress={() => router.navigate('/')} />
+              <Button label={C.notice.accept} fullWidth onPress={() => assistantPrefs.update({ warningAcceptedAt: Date.now() })} />
+              <Button label={C.notice.notNow} variant="secondary" fullWidth onPress={() => router.navigate('/')} />
             </ButtonPair>
           </View>
         </ScrollView>

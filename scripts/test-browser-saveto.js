@@ -29,6 +29,15 @@ async function main() {
   const verified = saveCardPreview({ ...pending, choice: { kind: 'auto' }, storageStatus: { safUnverified: false } });
   check('a verified preview recovers its type folder', verified.destination === 'Card/Videos');
 
+  for (const batch of [false, true]) {
+    const input = { ...pending, batch, choice: { kind: 'default' }, storageStatus: { safUnverified: false } };
+    const staged = saveCardPreview(input);
+    check('a staged default explains phone space and copying without promising a one-off pick', staged.destination === 'Card' &&
+      /space on your phone/i.test(staged.note) && /copies/i.test(staged.note) && !/straight into|only for this/i.test(staged.note));
+    const direct = saveCardPreview({ ...input, isStagingRoot: false });
+    check('a direct default keeps its original caption', direct.destination === 'Card' && direct.note === 'Straight into your download folder');
+  }
+
   const s = await import('../components/browser/saveTo.ts');
   const R = '/storage/emulated/0/Download/Maglev';
 

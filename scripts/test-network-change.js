@@ -9,7 +9,36 @@ const check = (name, ok) => {
   if (!ok) failed++;
 };
 
-const { browserProxyAddress } = require('../modules/maglev-engine/src/toNativeConfig.ts');
+const { browserProxyAddress, validProxyHost } = require('../modules/maglev-engine/src/toNativeConfig.ts');
+const peers = read('native/maglev-core/vendor/librqbit/src/stream_connect.rs');
+const listener = read('native/maglev-core/vendor/librqbit/src/listen.rs');
+check('SOCKS peers use independent TCP halves after the proxy handshake',
+  peers.includes('split_peer(stream.into_inner())') && !peers.includes('tokio::io::split(stream)'));
+check('peer TCP paths tune small control messages after accepting the connection',
+  peers.includes('stream.set_nodelay(true)') && peers.includes('let (r, w) = split_peer(stream)') &&
+  listener.includes('crate::stream_connect::split_peer(stream)'));
+check('recovered stream commits leave the async worker free while persisting the checkpoint',
+  read('native/maglev-core/src/http_dl/driver/stream_run.rs').includes('on_disk(|| self.commit_stream_recovery('));
+check('the telemetry poll reuses the native download and job arrays across the bridge',
+  ['downloads', 'debrid_jobs', 'debrid_accounts'].every(field =>
+    read('native/maglev-core/src/engine/snapshot.rs').includes('Value::Array(' + field + ')')) &&
+  read('native/maglev-core/src/jni.rs').includes('owned_result_envelope(e.list())'));
+const activeRows = read('native/maglev-core/src/engine/snapshot.rs')
+  .split('for (h, stats) in &handles {')[1].split('for (id, folder, _, member_denied)')[0];
+check('poll borrows torrent metadata and strips provisional identities from the outgoing row',
+  !activeRows.includes('.cloned()') && activeRows.includes('snapshot.transfer_instance = None') &&
+  activeRows.includes('snapshot.backup_instance_id = None'));
+check('polling or removing one torrent does not scan other torrents’ peer samples',
+  read('native/maglev-core/src/engine/control.rs').includes('peer_cache.lock().remove(&id)') &&
+  !read('native/maglev-core/src/engine/snapshot.rs').includes('.extract_if('));
+check('detail polls borrow metadata without exposing a provisional transfer identity', (() => {
+  const details = read('native/maglev-core/src/engine/snapshot.rs').split('let stats = h.stats();').pop().split('drop(meta);')[0];
+  return !details.includes('.cloned()') && details.includes('if !owned {') &&
+    details.includes('snapshot.transfer_instance = None') && details.includes('snapshot.backup_instance_id = None');
+})());
+check('the torrent list reads just the number of web seeds, including disabled entries',
+  read('native/maglev-core/src/engine/snapshot.rs').includes('h.web_seed_count()') &&
+  read('native/maglev-core/vendor/librqbit/src/webseed/mod.rs').includes('self.shared.web_seeds.list.read().len()'));
 const proxy = { enabled: true, type: 'SOCKS5', host: 'proxy.test', port: 1080 };
 check('only disabling the proxy requests direct browser access', browserProxyAddress({ ...proxy, enabled: false }) === null);
 check('WebView gets SOCKS5 with a bracketed IPv6 host', browserProxyAddress({ ...proxy, host: '::1' }) === 'socks5://[::1]:1080');
@@ -18,7 +47,26 @@ check('credentials, incomplete settings and unsupported proxy types block the br
     .every(change => browserProxyAddress({ ...proxy, ...change }) === false));
 check('WebView gets a single SOCKS5 route', browserProxyAddress(proxy) === 'socks5://proxy.test:1080');
 
+check('settings and WebView accept the same bare, bracketed and mapped IPv6 hosts',
+  ['::1', '2001:db8::2', '::ffff:192.0.2.1'].every(ip =>
+    [ip, '[' + ip + ']'].every(host => validProxyHost?.(host) && browserProxyAddress({ ...proxy, host }) === 'socks5://[' + ip + ']:1080')));
+check('invalid literals, ports, URLs and zone identifiers cannot become proxy hosts',
+  ['[abcd]', '[::1]:88', '::1]', '[::1', 'a::b::c', ':::', '::ffff:999.0.0.1', '::ffff:192.000.2.1', 'fe80::1%eth0', 'host:80', 'http://proxy', 'x@y', '[127.0.0.1]']
+    .every(host => !validProxyHost?.(host) && browserProxyAddress({ ...proxy, host }) === false));
+check('host entry delegates to the browser validator', read('app/settings/network-advanced.tsx').includes('validProxyHost(r)'));
+const gate = read('components/browser/ProxyGate.tsx');
+check('browser proxy wait and error screens remain reachable in the tab and on the navigation stack',
+  read('app/browser.tsx').includes('<ProxyGate inTab={inTab}>') &&
+  ['EDGES_NO_BOTTOM', 'onBack=', 'scroll', 'LoadingDots', '<EmptyBlock error', 'router.push'].every(x => gate.includes(x)) &&
+  !gate.includes('return null;') && read('components/browser/NoWebView.tsx').includes('<EmptyBlock error'));
+
 const A = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+for (const file of ['videosites/CoverFetch', 'videosites/VideoSites', 'share/QuickVideoFlow', 'browser/filters/FilterFetch']) {
+  const source = read(A + file + '.kt');
+  check(file + ' uses the checked HTTP transport',
+    !source.includes('.openConnection(') && /EngineHost\.openPage\(|OwnNetwork\.connection\(/.test(source));
+}
+
 const sites = read(A + 'videosites/VideoSites.kt');
 const jobs = read(A + 'videosites/VideoJobs.kt');
 check('fresh reads join only the same video route and reject stale handoffs',
@@ -32,11 +80,11 @@ check('pending jobs refresh answers after a proxy change',
 const queue = read(A + 'videosites/PlaylistQueue.kt');
 check('playlist checks the completed read-ahead answer and retries before adding on a different route',
   /pending\?\.answer\?\.get\(\)\?\.getOrThrow\(\)\?\.also \{ answer ->\s*if \(!VideoSites\.routeMatches\(answer\.routeId\)\) return/.test(queue) &&
-  /CoverFetch\.fetch[\s\S]*?full = commit[\s\S]*?if \(!VideoSites\.routeMatches\(read\.routeId\)\) return@commit null\s*val res/.test(queue) &&
+  /CoverFetch\.pending[\s\S]*?full = commit[\s\S]*?if \(!VideoSites\.routeMatches\(read\.routeId\)\) return@commit null\s*val res/.test(queue) &&
   queue.includes('val res = add(fresh) ?: return@synchronized null') &&
   /if \(!VideoSites\.routeMatches\(routeId\)\) return\s*val res = EngineHost\.addDownload\(photo.url/.test(queue));
 check('Quick jobs requeue stale formats after cover fetch under the add lock',
-  /CoverFetch\.fetch[\s\S]*?synchronized\(VideoWork.lock\)[\s\S]*?if \(!VideoSites.routeMatches\(j.optString\("answerRoute"\)\)\) return reread\(\)\s*val added = if/.test(jobs));
+  /CoverFetch\.pending[\s\S]*?synchronized\(VideoWork.lock\)[\s\S]*?if \(!VideoSites.routeMatches\(j.optString\("answerRoute"\)\)\) return reread\(\)\s*val added = if/.test(jobs));
 const native = read(A + 'NativeCore.kt');
 const host = read(A + 'EngineHost.kt');
 const hostCode = host.replace(/^[ \t]*\/\/[^\n]*\n/gm, '');
@@ -167,7 +215,8 @@ const liveInputs = hostCode.split('private fun governanceInputsCurrent(')[1]?.sp
 const blocked = hostCode.split('private fun governanceBlocked(')[1]?.split('\n\n')[0] ?? '';
 check('AutoRetry needs confirmed startup and every recorded rule allowed before counting a round or calling Rust',
   /synchronized\(this\) \{[^{}]*lastAllowed\.clear\(\)\s*initialized = true\s*\}/.test(startEngine) &&
-  /lastAllowed\[REASON_STARTUP\] != true/.test(blocked) && /lastAllowed\.values\.any \{ it != true \}/.test(blocked) &&
+  /lastAllowed\[REASON_STARTUP\] != true/.test(blocked) && /NetworkRules\.holdsLinks\(lastAllowed\)/.test(blocked) &&
+  /answers\.any \{ \(tag, allowed\) -> tag != "seed_metered" && allowed != true \}/.test(rules) &&
   /!retryInputsCurrent\(inputs, epoch\)/.test(blocked) && /!releaseInputsCurrent\(inputs\)/.test(blocked) &&
   /val limitsReady = !staleRelease && limitsApplied/.test(hostCode) &&
   /if \(applied && timeoutApplied && limitsReady\) \{\s*confirmedReleaseInputs = governanceInputs\?\.takeIf \{ lastAllowed\[REASON_STARTUP\] == true \}/.test(hostCode) &&
@@ -239,7 +288,8 @@ check('reminder: AutoRetry needs confirmed startup and every recorded rule allow
   /synchronized\(this\) \{[^{}]*lastAllowed\.clear\(\)\s*initialized = true\s*\}/.test(startEngine) &&
   /val limitsReady = !staleRelease && limitsApplied/.test(hostCode) &&
   /if \(applied && timeoutApplied && limitsReady\) \{\s*confirmedReleaseInputs = governanceInputs\?\.takeIf \{ lastAllowed\[REASON_STARTUP\] == true \}/.test(hostCode) && /lastAllowed\[REASON_STARTUP\] != true/.test(blocked) &&
-  /lastAllowed\.values\.any \{ it != true \}/.test(blocked) && /!retryInputsCurrent\(inputs, epoch\)/.test(blocked) &&
+  /NetworkRules\.holdsLinks\(lastAllowed\)/.test(blocked) &&
+  /answers\.any \{ \(tag, allowed\) -> tag != "seed_metered" && allowed != true \}/.test(rules) && /!retryInputsCurrent\(inputs, epoch\)/.test(blocked) &&
   /!releaseInputsCurrent\(inputs\)/.test(blocked) &&
   /val chargeIfAllowed = \{\s*if \(governanceBlocked\(inputs, epoch\)\) false else \{\s*AutoRetry\.countRound\(c, id\)\s*true\s*\}\s*\}\s*val res = copying\.startRows\(targets\) \{\s*chargeIfAllowed\.admitIfReady \{ NativeCore\.nativeRetryDownload\(id, true\) \}\s*\} \?: return null/.test(retryAdmission) &&
   (retryAdmission.match(/AutoRetry\.countRound\(/g) ?? []).length === 1 &&
@@ -351,8 +401,44 @@ check('the hourly try waits its first hour, and a second request never moves it'
   /PeriodicWorkRequest\.Builder\(ResolveRetryWorker::class\.java, 1, TimeUnit\.HOURS\)\s*\.setInitialDelay\(1, TimeUnit\.HOURS\)/.test(again)
     && /enqueueUniquePeriodicWork\(UNIQUE, ExistingPeriodicWorkPolicy\.KEEP, req\)/.test(again));
 
-if (failed) {
-  console.log(`\n${failed} check(s) failed`);
-  process.exit(1);
+async function testProxyWait() {
+  const { watchBrowserProxy } = require('../components/browser/watchBrowserProxy.ts');
+  let complete;
+  const native = new Promise(resolve => { complete = resolve; });
+  const notices = [];
+  const turn = () => new Promise(resolve => setTimeout(resolve, 5));
+  const stop = watchBrowserProxy(() => native, state => notices.push(state), 0);
+  await turn();
+  check('a delayed native route stays hidden while Android is still installing it',
+    notices.join() === 'timeout' && gate.includes("ready?.state === 'timeout'") && gate.includes('|| timedOut ? undefined'));
+  complete(true);
+  await turn();
+  check('late confirmation for the same mounted route can recover', notices.join() === 'timeout,ready');
+  stop();
+
+  const stale = [];
+  let finish;
+  const blocked = new Promise(resolve => { finish = resolve; });
+  const cancel = watchBrowserProxy(() => blocked, state => stale.push(state), 1000);
+  await Promise.resolve();
+  cancel();
+  let calls = 0;
+  const fresh = [];
+  const close = watchBrowserProxy(async () => { calls++; return false; }, state => fresh.push(state), 0);
+  await turn();
+  check('changing routes never overlaps pending Android operations', calls === 0 && fresh.join() === 'timeout');
+  finish(true);
+  await turn();
+  check('an old route never unlocks the new page', !stale.length && calls === 1 && fresh.join() === 'timeout,failed');
+  close();
 }
-console.log('\nnetwork-change: all checks passed');
+
+testProxyWait().then(() => {
+  if (failed) {
+    console.log(`\n${failed} check(s) failed`);
+    process.exitCode = 1;
+  } else console.log('\nnetwork-change: all checks passed');
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import { Stack, useIsFocused } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
@@ -8,6 +9,7 @@ import { ThemeColors, spacing, type } from '../../constants/theme';
 import { empty } from '../../constants/copy';
 import { Button, EmptyBlock, ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { Card, SettingsPage } from '../../components/settings/SettingsParts';
+import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { RuleSheet } from '../../components/schedule/RuleSheet';
 import { useForegroundPoll } from '../../utils/useForegroundPoll';
 import {
@@ -25,14 +27,17 @@ import {
 const STATUS_REFRESH_MS = 30_000;
 
 function statusLine(status: ScheduleStatus | null, rules: ScheduleRule[], enabled: boolean): string {
-  if (!enabled) return 'Schedule is off';
-  if (!status) return 'Checking the schedule';
+  if (!enabled) return settingsBCopy.scheduling.statusDisabled;
+  if (!status) return settingsBCopy.scheduling.statusChecking;
   const until = status.nextBoundary ? formatClock(status.nextBoundary) : null;
-  if (status.paused) return until ? `Paused now · resumes ${until}` : 'Paused now';
+  if (status.paused) return until ? settingsBCopy.scheduling.statusPausedUntil({ time: until }) : settingsBCopy.scheduling.statusPaused;
   const active = rules.filter((r) => status.activeRuleIds.includes(r.id));
   const limit = active.find((r) => r.action === 'limit');
-  if (limit) return `Active rule: ${actionLabel(limit)}${until ? ` until ${until}` : ''}`;
-  return 'No rule active';
+  if (!limit) return settingsBCopy.scheduling.statusInactive;
+  const action = actionLabel(limit);
+  return until
+    ? settingsBCopy.scheduling.statusActiveUntil({ action, time: until })
+    : settingsBCopy.scheduling.statusActive({ action });
 }
 
 function sameScheduleStatus(a: ScheduleStatus, b: ScheduleStatus): boolean {
@@ -106,18 +111,18 @@ export default function SchedulingSettings() {
   };
 
   return (
-    <SettingsPage title="Scheduling">
+    <SettingsPage title={settingsBCopy.scheduling.title}>
       <Stack.Screen options={{ headerShown: false }} />
       <Card>
         <ListRow
           icon="schedule"
-          title="Use a schedule"
-          subtitle="Pause or slow downloads at set times."
+          title={settingsBCopy.scheduling.enable}
+          subtitle={settingsBCopy.scheduling.enableCaption}
           accessory={
             <Toggle
               value={schedule.enabled}
               onValueChange={(enabled) => updateSchedule({ enabled })}
-              accessibilityLabel="Use a schedule"
+              accessibilityLabel={settingsBCopy.scheduling.enable}
             />
           }
         />
@@ -127,35 +132,42 @@ export default function SchedulingSettings() {
       </Text>
 
       {hasNightRule ? null : (
-        <Button
-          label={`Only download at night (${NIGHT_PRESET.start}–${NIGHT_PRESET.end})`}
-          variant="secondary"
-          icon="moon"
-          onPress={() => {
-            // "Only at night" means paused outside 07:00-01:00, so the pause window is the daytime.
-            updateSchedule((s) => ({ enabled: true, rules: [...s.rules, pauseRule(NIGHT_PRESET.end, NIGHT_PRESET.start)] }));
-          }}
-        />
+        <FocusAnchor anchorKey={rowKey(settingsBCopy.scheduling.nightPresetTitle)}>
+          <Button
+            label={settingsBCopy.scheduling.nightPreset({ start: NIGHT_PRESET.start, end: NIGHT_PRESET.end })}
+            variant="secondary"
+            icon="moon"
+            onPress={() => {
+              // "Only at night" means paused outside 07:00-01:00, so the pause window is the daytime.
+              updateSchedule((s) => ({ enabled: true, rules: [...s.rules, pauseRule(NIGHT_PRESET.end, NIGHT_PRESET.start)] }));
+            }}
+          />
+        </FocusAnchor>
       )}
 
       <View style={styles.section}>
-        <SectionHeader title="Rules" />
+        <SectionHeader title={settingsBCopy.scheduling.rules} />
         {schedule.rules.length === 0 ? (
           <EmptyBlock icon="schedule" title={empty.settingsScheduleRules.title} body={empty.settingsScheduleRules.body} />
         ) : (
           <Card>
-            {schedule.rules.map((r) => (
-              <ListRow
-                key={r.id}
-                title={`${r.start}–${r.end} · ${actionLabel(r)}`}
-                subtitle={`${daysLabel(r.days)}${isAllDay(r) ? ' · All day' : isOvernight(r) ? ' · Overnight' : ''}`}
-                onPress={() => setEditing({ rule: r, isNew: false })}
-              />
-            ))}
+            {schedule.rules.map((r) => {
+              const days = daysLabel(r.days);
+              const subtitle = isAllDay(r) ? settingsBCopy.scheduling.allDay({ days })
+                : isOvernight(r) ? settingsBCopy.scheduling.overnight({ days }) : days;
+              return (
+                <ListRow
+                  key={r.id}
+                  title={settingsBCopy.scheduling.ruleTitle({ start: r.start, end: r.end, action: actionLabel(r) })}
+                  subtitle={subtitle}
+                  onPress={() => setEditing({ rule: r, isNew: false })}
+                />
+              );
+            })}
           </Card>
         )}
         <Button
-          label="Add rule"
+          label={settingsBCopy.scheduling.addRule}
           icon="plus"
           variant="secondary"
           onPress={() => setEditing({ rule: pauseRule('09:00', '17:00'), isNew: true })}

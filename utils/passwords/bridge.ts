@@ -3,6 +3,7 @@
  * resolves; without the native store it answers PW_NOT_AVAILABLE. Nothing here keeps, logs or copies a reply.
  */
 import { Platform } from 'react-native';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import * as SecureStore from 'expo-secure-store';
 import * as engine from 'maglev-engine';
@@ -27,11 +28,11 @@ const OLD_SIGN_INS = 'browser.httpAuth';
 const CLEAR_COMPLETE = '__maglev_clear_complete__';
 const WRITE_FAILED = { ok: false, code: 'PW_WRITE_FAILED' } as const;
 const BUSY = { ok: false, code: 'PW_BUSY' } as const;
-const PARTIAL = { ok: false, code: 'PW_CLEAR_PARTIAL', message: "Passwords were removed, but clearing isn't finished. Check your saved passwords and try again." } as const;
-const CHANGED = { ok: false, code: 'PW_CLEAR_PARTIAL', message: 'Passwords were cleared, but newer passwords or exceptions may remain. Check them first. Clearing again removes all saved passwords and exceptions.' } as const;
+const PARTIAL = { ok: false, code: 'PW_CLEAR_PARTIAL', message: settingsBCopy.passwords.clearIncomplete } as const;
+const CHANGED = { ok: false, code: 'PW_CLEAR_PARTIAL', message: settingsBCopy.passwords.clearNewerRemain } as const;
 const UNREADABLE = { ok: false, code: 'PW_STORE_UNREADABLE' } as const;
 const REFUSED = { ok: false, code: 'PW_CLEAR_CHANGED' } as const;
-const UNCERTAIN = { ok: false, code: 'PW_CLEAR_PARTIAL', message: "A previous clear wasn't confirmed. Passwords may have been removed. Check them first. Clearing again removes all saved passwords and exceptions." } as const;
+const UNCERTAIN = { ok: false, code: 'PW_CLEAR_PARTIAL', message: settingsBCopy.passwords.previousClearUnconfirmed } as const;
 
 // Keep a foreground Clear and restart cleanup in order. A second Clear tap joins the first one.
 let pendingWork: Promise<void> = Promise.resolve();

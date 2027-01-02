@@ -1,3 +1,4 @@
+import { commonCopy } from '../../constants/commonCopy.ts';
 import React, { memo, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
@@ -21,7 +22,7 @@ export const WorkingRow = memo(function WorkingRow({ label }: { label: string })
     return () => clearInterval(id);
   }, [reduce]);
   return (
-    <View style={styles.row} accessible accessibilityLiveRegion="polite" accessibilityLabel="Assistant is working">
+    <View style={styles.row} accessible accessibilityLiveRegion="polite" accessibilityLabel={commonCopy.assistantUi.working}>
       <View style={styles.squares} importantForAccessibility="no-hide-descendants">
         {Array.from({ length: SQUARES }, (_, i) => (
           <View key={i} style={[styles.square, { opacity: reduce || i === lit ? 1 : 0.25 }]} />

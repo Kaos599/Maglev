@@ -37,10 +37,10 @@ const PING_TOOL = {
   type: 'function',
   function: {
     name: 'ping',
-    description: 'Reports that the tool call worked.',
+    description: 'Reports that the tool call worked.', // i18n-ok: wire protocol prompt
     parameters: {
       type: 'object',
-      properties: { ok: { type: 'boolean', description: 'Always true.' } },
+      properties: { ok: { type: 'boolean', description: 'Always true.' } }, // i18n-ok: wire protocol prompt
       required: ['ok'],
     },
   },

@@ -4,6 +4,7 @@ import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../constants/theme';
 import { formatSpeed } from '../constants/format';
 import { Button } from './ui';
+import { transfersCopy } from '../constants/transfersCopy';
 
 export interface SpeedTelemetryHeaderProps {
   downloadBytes: number;
@@ -21,17 +22,17 @@ export function SpeedTelemetryHeader({ downloadBytes, uploadBytes, canPause, can
   return (
     <View style={styles.strip}>
       <View style={styles.speeds}>
-        <Text style={[styles.speed, { color: colors.download }]} accessibilityLabel={`Download ${formatSpeed(downloadBytes)}`}>
+        <Text style={[styles.speed, { color: colors.download }]} accessibilityLabel={transfersCopy.speed.download({ speed: formatSpeed(downloadBytes) })}>
           {`↓ ${formatSpeed(downloadBytes)}`}
         </Text>
-        <Text style={[styles.speed, { color: colors.upload }]} accessibilityLabel={`Upload ${formatSpeed(uploadBytes)}`}>
+        <Text style={[styles.speed, { color: colors.upload }]} accessibilityLabel={transfersCopy.speed.upload({ speed: formatSpeed(uploadBytes) })}>
           {`↑ ${formatSpeed(uploadBytes)}`}
         </Text>
       </View>
       {canPause ? (
-        <Button label="Pause all" variant="secondary" icon="pause" onPress={onPauseAll} />
+        <Button label={transfersCopy.speed.pauseAll} variant="secondary" icon="pause" onPress={onPauseAll} />
       ) : canResume ? (
-        <Button label="Resume all" variant="secondary" icon="play" onPress={onResumeAll} />
+        <Button label={transfersCopy.speed.resumeAll} variant="secondary" icon="play" onPress={onResumeAll} />
       ) : null}
     </View>
   );

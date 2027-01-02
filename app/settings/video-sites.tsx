@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { Platform } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
@@ -20,8 +21,8 @@ const SHARE_ACTIONS: readonly { value: ShareAction; label: string }[] = [
 
 
 const TYPES: readonly { value: VideoType; label: string }[] = [
-  { value: 'video', label: 'Video' },
-  { value: 'audio', label: 'Audio' },
+  { value: 'video', label: settingsBCopy.videoSites.video },
+  { value: 'audio', label: settingsBCopy.videoSites.audio },
 ];
 
 // The list goes up to 2160p and has no "Best available": 4K only when it is picked here. Default 1080p.
@@ -32,12 +33,12 @@ const QUALITIES: readonly { value: StreamQuality; label: string }[] = [
   { value: '720', label: '720p' },
   { value: '480', label: '480p' },
   { value: '360', label: '360p' },
-  { value: 'ask', label: 'Ask each time' },
+  { value: 'ask', label: settingsBCopy.videoSites.askEachTime },
 ];
 
 const LANGUAGES: readonly { value: SoundLanguage; label: string }[] = [
-  { value: 'original', label: 'Original' },
-  { value: 'phone', label: "Phone's language" },
+  { value: 'original', label: settingsBCopy.videoSites.originalLanguage },
+  { value: 'phone', label: settingsBCopy.videoSites.phoneLanguage },
 ];
 
 const AUDIO_QUALITY_OPTIONS = AUDIO_QUALITIES.map((value) => ({ value, label: audioCopy.qualities[value] }));
@@ -93,7 +94,7 @@ export default function VideoSitesSettings() {
   );
 
   return (
-    <SettingsPage title="Video sites">
+    <SettingsPage title={settingsBCopy.videoSites.title}>
       <Stack.Screen options={{ headerShown: false }} />
       <Card>
         <ChipGroup
@@ -109,14 +110,14 @@ export default function VideoSitesSettings() {
             // Kotlin opens Maglev's own notification page while they are off as a whole, else the Needs you channel;
             // coming back re-reads both, so the caption and the share card follow at once.
             onPress={() => void maglevEngine.openNotificationSettings('problems')}
-            accessibilityHint="Opens Android settings"
+            accessibilityHint={settingsBCopy.videoSites.opensAndroidSettings}
           />
         ) : null}
       </Card>
       <Card>
         <ChipGroup
-          label="Save as"
-          caption="Music sites always start on Audio."
+          label={settingsBCopy.videoSites.saveAs}
+          caption={settingsBCopy.videoSites.saveAsCaption}
           options={TYPES}
           value={prefs.videoType}
           onChange={(videoType) => setPrefs({ videoType })}
@@ -124,8 +125,8 @@ export default function VideoSitesSettings() {
       </Card>
       <Card>
         <ChipGroup
-          label="Video quality"
-          caption="Or the closest one below it. Picks a normal (SDR) version when there is one."
+          label={settingsBCopy.videoSites.videoQuality}
+          caption={settingsBCopy.videoSites.videoQualityCaption}
           options={QUALITIES}
           value={prefs.streamQuality}
           onChange={(streamQuality) => setPrefs({ streamQuality })}
@@ -133,8 +134,8 @@ export default function VideoSitesSettings() {
       </Card>
       <Card>
         <ChipGroup
-          label="Sound language"
-          caption="For videos with more than one. Falls back to the original."
+          label={settingsBCopy.videoSites.soundLanguage}
+          caption={settingsBCopy.videoSites.soundLanguageCaption}
           options={LANGUAGES}
           value={prefs.soundLanguage}
           onChange={(soundLanguage) => setPrefs({ soundLanguage })}

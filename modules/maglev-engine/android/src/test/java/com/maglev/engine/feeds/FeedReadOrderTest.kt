@@ -16,9 +16,9 @@ class FeedReadOrderTest {
                 events.add("read ${feed.id}")
                 if (feed.id == "a") second.await()
                 if (feed.id == "b") second.complete(Unit)
-                if (feed.id == "b") null else emptyList()
-            }) { feed, items ->
-                events.add("use ${feed.id} ${items?.size}")
+                FeedRead(if (feed.id == "b") null else emptyList())
+            }) { feed, read ->
+                events.add("use ${feed.id} ${read.items?.size}")
             }
         }
         assertEquals(listOf("read a", "read b", "use a 0", "use b null", "read c", "use c 0"), events)

@@ -16,6 +16,18 @@ class FoundClassifierTest {
 
     // ---- network: video and audio ----
 
+    @Test fun watchEndpointStaysAPageHintUntilTheResponseArrives() {
+        for (url in listOf("https://cdn.test/watch/m3u8?token=abc", "https://cdn.test/v/WATCH/M3U8/")) {
+            assertNull(net(url))
+            assertEquals("hls", page(url)?.stream)
+            assertEquals("mp4", FoundClassifier.classifyWhole(url, "video/mp4")?.ext)
+        }
+        for (url in listOf("https://watch/m3u8", "https://cdn.test/watch/m3u8/no", "https://cdn.test/?next=/watch/m3u8")) {
+            assertNull(net(url))
+            assertNull(page(url))
+        }
+    }
+
     @Test fun networkVideoExtensions() {
         for (e in listOf("mp4", "m4v", "webm", "mkv", "mov", "avi", "ts")) {
             val c = net("https://cdn.example.com/v/clip.$e")
@@ -26,12 +38,34 @@ class FoundClassifierTest {
         }
     }
 
+    @Test fun smoothStreamingRequiresManifestPathOrMime() {
+        for (url in listOf("https://cdn.test/show.ism/Manifest?range=90&v=3", "https://cdn.test/LIVE.ISML/manifest")) {
+            val c = net(url)!!
+            assertEquals("smooth", c.stream)
+            assertEquals(c, page(url, "video"))
+            assertEquals(c, PageScan.classifyDownload(url, "application/xml"))
+            assertEquals(url, FoundClassifier.item(url, c, "network", "", "")?.url)
+        }
+        assertNull(net("https://cdn.test/show.ism/QualityLevels(64000)/Fragments(audio=17)", "audio/mp4", true))
+        val type = "application/vnd.ms-sstr+xml"
+        val opaque = "https://cdn.test/resource"
+        assertEquals("smooth", FoundClassifier.classifyByMime(opaque, "$type; charset=utf-8")?.stream)
+        assertEquals("smooth", PageScan.classifyDownload(opaque, type)?.stream)
+        assertEquals(type, StreamSniff.parse("""{"n":"A","t":"m","u":"$opaque","m":"$type"}""", "A")?.mime)
+        assertNull(PageScan.classifyDownload("https://cdn.test/file.apk", type)?.stream)
+        for (path in listOf("movie.ism", "Manifest", "watch?q=a.ism/Manifest", "a.ism/Manifest(format=m3u8-aapl)", "a.ism/QualityLevels(30)/Fragments(video=0)")) {
+            assertNull(path, net("https://cdn.test/$path"))
+        }
+    }
+
     @Test fun networkCaptionsAreFilesAndCannotTurnAnInstallerIntoACaption() {
         for (ext in listOf("ttml", "dfxp", "srt", "vtt")) {
             val url = "https://cdn.test/en.$ext?language=en"
             assertEquals("other", net(url)?.kind)
             assertEquals(ext, PageScan.toItem(ScanEntry(url, "caption", 0, 0), "", "")?.ext)
         }
+        val exact = "https://cdn.test/subtitle?range=4&lang=de"
+        assertEquals(exact, PageScan.toItem(ScanEntry(exact, "caption", 0, 0, mime = "text/vtt"), "", "")?.url)
         assertNull(PageScan.toItem(ScanEntry("https://cdn.test/x.apk", "caption", 0, 0), "", ""))
     }
 
@@ -71,6 +105,37 @@ class FoundClassifierTest {
         assertEquals("audio", net("https://cdn.example.com/stream/12345", accept = "audio/mpeg", range = true)!!.kind)
         assertNull(net("https://cdn.example.com/stream/12345", accept = "video/mp4", range = false))
         assertNull(net("https://cdn.example.com/stream/12345", accept = "*/*", range = true))
+    }
+
+    @Test fun aQueryThatNamesThePlaylistIsEnoughWithoutAnEnding() {
+        for (u in listOf(
+            "https://cdn.test/get/77?format=m3u8", "https://cdn.test/get/77?id=3&Format=M3U8&sig=a%2Fb", "https://cdn.test/x.php?type=m3u8",
+            "https://cdn.test/get?mime=application%2Fx-mpegURL", "https://cdn.test/v1/manifest?type=hls", "https://cdn.test/v1/playlist/?protocol=hls",
+        )) assertEquals(u, "hls", net(u, accept = "*/*")?.stream)
+        for (u in listOf("https://cdn.test/get/77?format=mpd", "https://cdn.test/master?type=dash", "https://cdn.test/get?mime=application/dash+xml")) {
+            val c = net(u)!!
+            assertEquals(u, "dash", c.stream)
+            assertEquals(u, "mpd", c.ext)
+            assertTrue(u, FoundClassifier.namedByQuery(u, c))
+        }
+        assertEquals("hls", page("https://cdn.test/get/77?format=m3u8", "video")?.stream)
+        assertNull("a link only counts by its ending", page("https://cdn.test/get/77?format=m3u8"))
+        val named = "https://cdn.test/a.m3u8?format=mpd"
+        assertEquals("the ending comes first", "hls", net(named)?.stream)
+        assertFalse(FoundClassifier.namedByQuery(named, net(named)!!))
+    }
+
+    @Test fun aQueryThatOnlyMentionsAPlaylistIsNone() {
+        for (u in listOf(
+            "https://site.test/collect?type=m3u8", "https://stats.site.test/b?format=m3u8", "https://site.test/v1/events/stream?type=hls",
+            "https://site.test/b?type=hls", "https://site.test/api/play?type=hls", "https://site.test/player.js?format=m3u8",
+            "https://cdn.test/stream/segment/4?type=dash", "https://cdn.test/stream/key?format=hls", "https://site.test/x?format=m3u8&page=https%3A%2F%2Fsite.test%2Fa",
+            "https://site.test/x?format=m3u8&type=dash", "https://site.test/x?format=notm3u8", "https://site.test/x?name=m3u8", "https://site.test/x?m3u8",
+            "https://site.test/cover.jpg?format=m3u8",
+        )) assertNull(u, net(u, accept = "*/*"))
+        val list = "https://cdn.test/get/77?format=m3u8"
+        for (a in listOf("text/html,application/xhtml+xml", "image/avif,image/webp,*/*", "text/css,*/*;q=0.1", "application/json")) assertNull(a, net(list, accept = a))
+        assertEquals("hls", net(list, accept = "application/json, text/plain, */*")?.stream)
     }
 
     @Test fun networkSkipsBlobDataAndOtherSchemes() {
@@ -429,6 +494,132 @@ class FoundClassifierTest {
         }
     }
 
+    private fun early(name: String, at: Long, page: String? = null, accept: String = "*/*") =
+        EarlyRequests.Hit("https://cdn.test/$name.mp4", mapOf("accept" to accept), "GET", at, at, page)
+
+    private fun names(hits: List<EarlyRequests.Hit>) = hits.map { it.url.substringAfterLast('/').removeSuffix(".mp4") }
+
+    @Test fun requestsBeforeThePageStartGoToTheDocumentThatMadeThem() {
+        val url = "https://site.test/watch/2"
+        for (ahead in listOf(false, true)) {
+            val requests = EarlyRequests()
+            requests.asked(url, 100)
+            // The old page goes on until the new document is there, and both are of one site.
+            assertNull(requests.hold(early("old", 110, "first")))
+            assertNull(requests.hold(early("new", 120, "first")))
+            assertNull(requests.hold(early("failedPage", 121)))
+            assertNull(requests.hold(early("poster", 122, accept = "image/avif,image/webp")))
+            if (ahead) assertTrue(requests.began(120, 130, "first").isEmpty())
+            else assertTrue(requests.started("$url#chapter", "second").isEmpty())
+            assertEquals(ahead, requests.isAhead)
+            val own = if (ahead) requests.started("$url#chapter", "second") else requests.began(120, 130, "second")
+            assertEquals(listOf("new", "failedPage"), names(own))
+            assertFalse(requests.pending)
+            assertFalse(requests.isAhead)
+            // Filtering can outlast both.
+            assertNotNull(requests.hold(early("late", 125)))
+            assertNull(requests.hold(early("lateOld", 119)))
+            assertTrue("only the first word counts", requests.began(1, 130, "second").isEmpty())
+        }
+    }
+
+    @Test fun aDownloadOrAFailedLoadLeavesNoRequestsForTheNextPage() {
+        val requests = EarlyRequests()
+        requests.asked("https://site.test/file.zip", 100)
+        requests.hold(early("player", 110, "first"))
+        requests.asked("https://site.test/next", 200)
+        assertTrue(requests.started("https://site.test/next", "second").isEmpty())
+        assertTrue("the first page's word is no news", requests.began(90, 210, "second").isEmpty())
+        assertTrue("nor one from the future", requests.began(999, 210, "second").isEmpty())
+        requests.hold(early("video", 206))
+        assertEquals(listOf("video"), names(requests.began(205, 210, "second")))
+
+        requests.asked("https://site.test/broken", 300)
+        requests.hold(early("video", 310))
+        requests.clear()
+        assertFalse(requests.pending)
+        assertTrue(requests.started("https://site.test/broken", "third").isEmpty())
+        assertTrue(requests.began(305, 320, "third").isEmpty())
+    }
+
+    @Test fun aPageAlreadyListedOrLeftGetsNoEarlyRequests() {
+        val requests = EarlyRequests(cap = 2)
+        requests.asked("https://site.test/a", 100)
+        requests.started("https://site.test/a", "a")
+        // The page starts a download before its script has spoken. Its own requests are listed already.
+        requests.asked("https://site.test/file.zip", 120)
+        requests.hold(early("listed", 125, "a"))
+        requests.hold(early("lost", 104))
+        assertEquals(listOf("lost"), names(requests.began(103, 130, "a")))
+
+        // A start at an address nobody asked for takes nothing, and leaves nothing waiting.
+        requests.asked("https://site.test/b", 200)
+        requests.hold(early("b", 221, "a"))
+        requests.began(220, 230, "a")
+        assertTrue(requests.started("https://site.test/c", "c").isEmpty())
+        assertFalse(requests.pending)
+        assertFalse(requests.isAhead)
+        assertTrue(requests.began(225, 231, "c").isEmpty())
+        assertFalse(requests.isAhead)
+
+        requests.asked("https://site.test/d", 300)
+        for (i in 1L..3L) requests.hold(early("d$i", 310 + i))
+        requests.started("https://site.test/d", "d")
+        assertEquals("the newest stay", listOf("d2", "d3"), names(requests.began(310, 320, "d")))
+        requests.moved()
+        assertNull("an address change inside the page ends it", requests.hold(early("before", 315)))
+    }
+
+    @Test fun aPageGivenUpForAnotherNeverSpeaksForIt() {
+        val b = "https://site.test/b"
+        val c = "https://site.test/c"
+        for (wordFirst in listOf(true, false)) {
+            val requests = EarlyRequests()
+            requests.asked("https://site.test/a", 10)
+            requests.began(12, 13, "-")
+            requests.started("https://site.test/a", "a")
+            // B is arriving already when the person opens C, so its document still comes, after C was asked for.
+            requests.asked(b, 100)
+            requests.asked(c, 140)
+            requests.asked(c, 141)
+            if (wordFirst) assertTrue(requests.began(150, 151, "a", "$b#top").isEmpty())
+            assertFalse(requests.isAhead)
+            requests.hold(early("filmOfB", 160, "a"))
+            assertTrue(requests.started(c, "c").isEmpty())
+            if (!wordFirst) assertTrue(requests.began(150, 290, "c", b).isEmpty())
+            requests.hold(early("filmOfC", 310))
+            assertEquals(listOf("filmOfC"), names(requests.began(300, 320, "c", c)))
+
+            // Opened again it is the page that is wanted, and a redirect may end anywhere.
+            requests.asked(c, 400)
+            requests.asked(b, 410)
+            requests.asked(c, 420)
+            requests.began(430, 431, "c", "https://site.test/elsewhere")
+            assertTrue(requests.isAhead)
+            requests.began(440, 441, "c", c)
+            requests.hold(early("again", 445, "c"))
+            assertEquals(listOf("again"), names(requests.started(c, "c2")))
+        }
+    }
+
+    @Test fun nothingWaitsForThePageOfAStoppedLoad() {
+        val requests = EarlyRequests()
+        requests.asked("https://site.test/a", 100)
+        requests.began(120, 121, "-", "https://site.test/a")
+        assertTrue(requests.isAhead)
+        requests.asked(null, 130)
+        assertFalse(requests.isAhead)
+        assertFalse(requests.pending)
+    }
+
+    @Test fun aFrameSaysOnceWhenItsDocumentBegan() {
+        assertEquals(StreamSniff.Ready(0), StreamSniff.ready("""{"ready":true}"""))
+        assertEquals(StreamSniff.Ready(1798826427218L), StreamSniff.ready("""{"ready":true,"began":1798826427218}"""))
+        assertEquals(StreamSniff.Ready(5, "https://site.test/a?b=[1]"), StreamSniff.ready("""{"ready":true,"began":5,"at":"https://site.test/a?b=[1]"}"""))
+        for (other in listOf("""{"ready":true,"at":"https://site.test/"}""", """{"ready":true,"began":5,"at":"a\"b"}""", null, "", """{"gone":true}""", """{"ready":true,"began":-1}""", """{"ready":true,"began":1.5}""",
+            """{"ready":true,"began":12345678901234567890}""", """{"ready":true,"began":1}x""")) assertNull(other, StreamSniff.ready(other))
+    }
+
     @Test fun rewrittenMainAddressSurvivesEitherCallbackOrder() {
         for ((scheme, port) in listOf("https" to 443, "http" to 80)) {
             val typed = "$scheme://CDN.example:$port/a.m3u8?channel=1"
@@ -745,6 +936,46 @@ class FoundClassifierTest {
         assertEquals(listOf(main.id, null), t.drain().map { x -> x.partOf })
     }
 
+    @Test fun aTrackFileFoldsIntoTheDashListThatNamesIt() {
+        val at = "https://cdn.test/film/"
+        fun file(name: String, source: String = "network") =
+            FoundClassifier.item(at + name, net(at + name)!!, source, "https://e.com/", "P")!!
+        val list = file("dash.mpd")
+        val track = file("v576.mp4")
+        val other = file("trailer.mp4")
+        fun tracker(vararg rows: FoundItem) = FoundTracker().apply { rows.forEach { add(it) } }
+
+        val t = tracker(track, list, other)
+        assertEquals(3, t.drain().size)
+        assertTrue(t.names(list.url, listOf(track.url, at + "a128.mp4")))
+        assertTrue("the rest of the folder stays", t.drain().none { it.id == track.id || it.id == other.id })
+        assertEquals(listOf(track.id), t.drainRemoved())
+        t.add(file("a128.mp4"))
+        assertTrue("one asked for later is never shown", t.drain().isEmpty())
+
+        val named = tracker(list, track, file("v576.mp4", "page"))
+        named.names(list.url, listOf(track.url))
+        assertEquals("the page offers it itself", setOf(list.id, track.id), named.drain().map { it.id }.toSet())
+
+        val frame = Any()
+        val gone = FoundTracker()
+        gone.add(file("dash.mpd", "page"), frame, 1)
+        gone.add(track)
+        gone.names(list.url, listOf(track.url))
+        assertEquals(listOf(list.id), gone.drain().map { it.id })
+        assertTrue(gone.reconcile(frame, emptySet()))
+        assertEquals("without its list it is all there is", listOf(track.id), gone.drain().map { it.id })
+
+        val crowded = tracker(list, track)
+        crowded.names(list.url, listOf(track.url))
+        assertEquals(listOf(list.id), crowded.drain().map { it.id })
+        assertEquals("a list that makes room for others takes no file along", setOf(list.id), crowded.drop(setOf(list.id)))
+        assertEquals(listOf(track.id), crowded.drain().map { it.id })
+        assertTrue(crowded.restore(list.id))
+        assertEquals("the list comes back and stands for it again", listOf(list.id), crowded.drain().map { it.id })
+        assertTrue(track.id in crowded.drainRemoved())
+    }
+
     @Test fun namesReadFromAPlaylistAreChecked() {
         val url = "https://cdn.test/v/list?id=5"
         fun parsed(list: String, n: String = "one", u: String = url) = StreamSniff.parse("""{"t":"l","n":"$n","u":"$u","l":$list}""", "one")
@@ -1001,6 +1232,15 @@ class FoundClassifierTest {
         assertEquals("video", FoundClassifier.classifyLoaded("https://cdn.test/get.php?id=1", "video", hlsSeen = false)!!.kind)
         assertNull("its request already listed it", FoundClassifier.classifyLoaded("https://cdn.test/a.mp3", "audio", hlsSeen = false))
         assertNull(FoundClassifier.classifyLoaded("https://cdn.test/cover.jpg", "video", hlsSeen = false))
+        assertEquals("audio", FoundClassifier.classifyLoaded("https://cdn.test/listen?id=2", "audio", true, wholeGet = true)?.kind)
+        assertNull(FoundClassifier.classifyLoaded("https://cdn.test/listen", "audio", true))
+        for (part in listOf("seg/2", "init", "chunk-123", "piece.m4s", "get?segment=3", "get?part=5")) {
+            assertNull(part, FoundClassifier.classifyLoaded("https://cdn.test/$part", "video", true, wholeGet = true))
+        }
+        assertEquals("ssa", FoundClassifier.classifyNetwork("https://cdn.test/video.ssa")?.ext)
+        assertEquals("vtt", FoundClassifier.classifyCaption("https://cdn.test/captions", "text/vtt")?.ext)
+        assertNull(FoundClassifier.classifyCaption("https://cdn.test/file.apk", "text/vtt"))
+        assertNull(FoundClassifier.classifyCaption("https://cdn.test/get", "text/html"))
         assertNull("a piece of a playlist", FoundClassifier.classifyLoaded("https://cdn.test/seg/1", "video", hlsSeen = true))
         assertNull(FoundClassifier.classifyLoaded("blob:https://cdn.test/1", "video", hlsSeen = false))
     }
@@ -1081,6 +1321,23 @@ class FoundClassifierTest {
         assertTrue("the page's own file can still be saved", film("own").id in t)
         assertFalse(film("s1").id in t)
         assertFalse(t.takeBack(listOf(film("s1").id)))
+    }
+
+    @Test fun theRowAWikiPageMadeByItselfGoesUnlessThePageNamesIt() {
+        val page = "https://wiki.test/wiki/File:A_film.webm"
+        fun report(fields: String) = PageScan.parse("""{"n":"A","documentUrl":"$page","items":[]$fields}""", "A", page)!!
+        assertTrue(report(""","wikiPage":true""").wikiPage)
+        assertFalse(report("").wikiPage)
+        fun row(source: String) = FoundClassifier.item(page, net(page)!!, source, page, "")!!
+        assertEquals(row("network").id, FoundClassifier.rowId("$page#file"))
+        val t = FoundTracker()
+        t.add(row("network"))
+        t.drain()
+        assertTrue(t.takeBack(listOf(row("network").id)))
+        assertEquals(listOf(row("network").id), t.drainRemoved())
+        t.add(row("network"))
+        t.add(row("page"))
+        assertFalse(t.takeBack(listOf(row("network").id)))
     }
 
     @Test fun aRequestForEverythingIsRemembered() {
@@ -1314,16 +1571,141 @@ class FoundClassifierTest {
     @Test fun admissionKeysDoNotKeepPlaybackTokens() {
         val gate = StreamSniffGate()
         assertTrue(gate.admit("https://cdn.test/manifest?channel=one&token=private-token"))
-        for (name in listOf("keys", "groups", "hosts")) {
-            val field = gate.javaClass.getDeclaredField(name).apply { isAccessible = true }
-            val text = field.get(gate).toString()
-            assertFalse(text.contains("private-token"))
-            assertFalse(text.contains("channel=one"))
+        val places = gate.javaClass.getDeclaredField("places").apply { isAccessible = true }.get(gate) as Map<*, *>
+        assertEquals(1, places.size)
+        for ((id, place) in places) {
+            val kept = place!!.javaClass.declaredFields.filter { it.type == String::class.java }
+                .map { it.isAccessible = true; it.get(place)?.toString() }
+            assertTrue("a place keeps an id, a host and a group", kept.size >= 3)
+            for (text in kept + id.toString()) {
+                assertFalse(text.orEmpty().contains("private-token"))
+                assertFalse(text.orEmpty().contains("channel=one"))
+            }
         }
     }
 
     @Test fun logsNeverCarryTheToken() {
         assertEquals("<media address>", FoundClassifier.forLog("https://user:secret@s-94.test/private-token/master.txt?token=secret#a"))
         assertEquals("", FoundClassifier.forLog(null))
+    }
+
+    private fun asked(url: String, n: Long) =
+        FoundClassifier.item(url, FoundClassifier.classifyNetwork(url)!!, "network", "https://page.test/", "Old title", asked = n)!!
+
+    @Test fun onePlainFileAskedForInPartsIsOneRow() {
+        val tracker = FoundTracker()
+        for (n in 0..12) tracker.add(asked("https://cdn.test/f/clip.mp4?sig=1&bytestart=${n * 1000}&byteend=${n * 1000 + 999}", n.toLong()))
+        assertEquals(listOf("https://cdn.test/f/clip.mp4?sig=1"), tracker.drain().map { it.url })
+        val list = "https://cdn.test/f/list.m3u8?sig=1&bytestart=0&byteend=9"
+        assertEquals("a playlist can be chosen by these fields", list, asked(list, 1).url)
+    }
+
+    @Test fun threeNumberedPiecesWithNoPlaylistAreNoVideos() {
+        for (name in listOf("seg-%d.ts", "frag_%d.mp4")) {
+            val tracker = FoundTracker()
+            for (n in 1..2) tracker.add(asked("https://cdn.test/h/" + name.format(n), n.toLong()))
+            assertEquals(2, tracker.drain().size)
+            for (n in 3..40) tracker.add(asked("https://cdn.test/h/" + name.format(n), n.toLong()))
+            assertTrue(tracker.drain().isEmpty())
+            assertEquals("the first two go again", 2, tracker.drainRemoved().size)
+        }
+        val episodes = FoundTracker()
+        for (n in 1..5) episodes.add(asked("https://cdn.test/show/episode-$n.mp4", n.toLong()))
+        assertEquals(5, episodes.drain().size)
+    }
+
+    @Test fun onlyWhatPlaysCrossesAnAddressChange() {
+        val tracker = FoundTracker()
+        val main = "https://cdn.test/a/master.m3u8"
+        val quality = "https://cdn.test/a/hi.m3u8"
+        val other = "https://cdn.test/b/master.m3u8"
+        for ((n, url) in listOf(main, quality, other).withIndex()) tracker.add(asked(url, n + 1L))
+        tracker.names(main, listOf(quality))
+        tracker.drain()
+        val playing = setOf(FoundClassifier.idOf(quality))
+        val stayed = tracker.carry(playing, "https://page.test/next")
+        assertEquals(setOf(FoundClassifier.idOf(main), FoundClassifier.idOf(quality)), stayed)
+        val rows = tracker.drain()
+        assertEquals(listOf(main, quality), rows.map { it.url })
+        assertTrue(rows.all { it.pageUrl == "https://page.test/next" && it.pageTitle == "Old title" && it.referer == "https://page.test/" })
+        assertEquals("its qualities go with the main playlist", stayed, tracker.drop(setOf(FoundClassifier.idOf(main))))
+        assertEquals(stayed, tracker.drainRemoved().toSet())
+        assertTrue(tracker.carry(playing, "https://page.test/third").isEmpty())
+    }
+
+    @Test fun aRowThePageNamesDoesNotMakeRoom() {
+        val tracker = FoundTracker()
+        val url = "https://cdn.test/a/master.m3u8"
+        tracker.add(asked(url, 1).copy(source = "page"))
+        assertTrue(tracker.drop(setOf(FoundClassifier.idOf(url))).isEmpty())
+        assertEquals(1, tracker.size())
+    }
+
+    @Test fun lessCommonPlaylistTypesCount() {
+        for (type in listOf("application/mpegurl", "application/octet-stream-m3u8", "audio/vnd.apple.mpegurl; charset=utf-8"))
+            assertEquals("hls", FoundClassifier.classifyByMime("https://cdn.test/pl/abc", type)?.stream)
+    }
+
+    @Test fun aFileOfKnownSizeOrOfThePageIsNeverAPiece() {
+        fun whole(n: Int, size: Long?) = FoundClassifier.item(
+            "https://cdn.test/v/seg-$n", FoundClassifier.classifyWhole("https://cdn.test/v/seg-$n", "video/mp4")!!,
+            "network", "https://page.test/", "", size = size, asked = n.toLong(),
+        )!!
+        val known = FoundTracker()
+        for (n in 1..3) known.add(whole(n, 900_000L))
+        assertEquals(3, known.drain().size)
+        val guessed = FoundTracker()
+        for (n in 1..3) guessed.add(whole(n, null))
+        assertTrue(guessed.drain().isEmpty())
+        val linked = FoundTracker()
+        for (n in 1..3) linked.add(asked("https://cdn.test/v/part/seg-$n.mp4", n.toLong()))
+        for (n in 1..3) linked.add(asked("https://cdn.test/v/part/seg-$n.mp4", n.toLong()).copy(source = "page", asked = null))
+        assertEquals(3, linked.drain().size)
+        for (name in listOf("ep-%d.mp4", "track %d.mp3", "IMG_%d.mov")) {
+            val album = FoundTracker()
+            for (n in 1..40) album.add(asked("https://cdn.test/a/" + name.format(n), n.toLong()))
+            assertEquals(name, 40, album.drain().size)
+        }
+    }
+
+    @Test fun aWholeFileWithNoSizeSaysWhetherItsBytesDescribeAllOfIt() {
+        fun parsed(more: String) = StreamSniff.parse("""{"t":"f","n":"A","u":"https://cdn.test/v/1","m":"video/mp4","z":0$more}""", "A")!!
+        assertTrue(parsed(""","c":1""").complete)
+        assertFalse(parsed("").complete)
+        assertEquals(0L, parsed("").whole)
+        val player = StreamSniff.parse("""{"t":"b","n":"A","p":1}""", "A")!!
+        assertTrue(player.blob && player.pieces)
+        assertFalse(StreamSniff.parse("""{"t":"b","n":"A"}""", "A")!!.pieces)
+    }
+
+    @Test fun aCarriedRowTheNewViewAsksForIsItsOwn() {
+        val tracker = FoundTracker()
+        val film = "https://cdn.test/a/film.m3u8"
+        val other = "https://cdn.test/b/other.m3u8"
+        for ((n, url) in listOf(film, other).withIndex()) tracker.add(asked(url, n + 1L))
+        tracker.drain()
+        val ids = setOf(FoundClassifier.idOf(film), FoundClassifier.idOf(other))
+        assertEquals(ids, tracker.carry(ids, "https://page.test/next"))
+        tracker.add(asked(film, 9))
+        assertEquals(setOf(FoundClassifier.idOf(other)), tracker.dropMoved(ids))
+        assertEquals(listOf(film), tracker.drain().map { it.url })
+        assertTrue(tracker.dropMoved(ids).isEmpty())
+    }
+
+    @Test fun anAddressOnlySentSomethingIsNoGet() {
+        val seen = RecentRequestHeaders()
+        val sent = SentRequests()
+        val url = "https://page.test/api/play"
+        sent.note("POST", url)
+        seen.put(url, null, null, byGet = false)
+        assertTrue(url in sent && seen.get(url)?.byGet == false)
+        seen.put(url, null, null, byGet = true)
+        seen.put(url, null, null, byGet = false)
+        assertEquals("a page that also got it with a GET can download it", true, seen.get(url)?.byGet)
+    }
+
+    @Test fun aDashListIsKnownByItsEndingWhateverItsType() {
+        assertEquals("dash", FoundClassifier.classifyNetwork("https://cdn.test/a/film.mpd?t=1")?.stream)
+        assertNull("plain XML alone proves nothing", FoundClassifier.classifyByMime("https://cdn.test/feed", "application/xml"))
     }
 }

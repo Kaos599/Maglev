@@ -2,8 +2,12 @@
  * Copy for the browser's filter lists: Settings › Filter lists, and the list names the blocked page and notices use.
  * Kept apart from browserSettingsCopy.ts so its section keys (ads, privacy...) don't shadow the hub's.
  */
+import { defineCopy } from '../utils/i18n/defineCopy.ts';
+import { msg, plural } from '../utils/i18n/messages.ts';
+import { formatGroupedNumber } from '../utils/i18n/locale.ts';
+
 /** Settings › Browser › Blocking › Filter lists. One plain line per list; the names are the lists' own. */
-export const filterListsCopy = {
+const filterListMessages = defineCopy('filterLists', {
   sections: { ads: 'Ads', privacy: 'Privacy', security: 'Security', fixes: 'Fixes', hosts: 'Hosts' },
   lists: {
     easylist: { name: 'EasyList', line: 'Ads on most websites.' },
@@ -30,8 +34,8 @@ export const filterListsCopy = {
   },
   /** Regions: a closed row with the count; the codes under a list are its countries. */
   regions: {
-    count: (n: number) => `${n} ${n === 1 ? 'list' : 'lists'}`,
-    on: (n: number) => `${n} on`,
+    count: plural({ one: '{{count}} list', other: '{{count}} lists' }),
+    on: msg<{ count: number }>('{{count}} on'),
     show: 'Show',
     hide: 'Hide',
     codes: (codes: string[]) => codes.join(' · '),
@@ -41,11 +45,14 @@ export const filterListsCopy = {
   notOnPhone: 'Not on your phone until you turn it on.',
   /** The line under the title. */
   status: {
-    ready: (n: number, auto: boolean) =>
-      `${n} ${n === 1 ? 'list' : 'lists'} on.${auto ? ' Updated daily on Wi-Fi.' : ''}`,
+    ready: plural({ one: '{{count}} list on.', other: '{{count}} lists on.' }),
+    readyDaily: plural({
+      one: '{{count}} list on. Updated daily on Wi-Fi.',
+      other: '{{count}} lists on. Updated daily on Wi-Fi.',
+    }),
     applying: 'Applying changes',
     applyingBody: "A page you open now waits until it's done.",
-    updating: (n: number) => `Checking ${n} ${n === 1 ? 'list' : 'lists'} for new versions`,
+    updating: plural({ one: 'Checking {{count}} list for new versions', other: 'Checking {{count}} lists for new versions' }),
     updatingBody: 'Blocking keeps working meanwhile.',
     starting: 'Getting the lists ready.',
     /** No engine yet on a 2 GB phone: it comes into memory only with the browser. */
@@ -55,9 +62,9 @@ export const filterListsCopy = {
   },
   /** A row's last line. */
   row: {
-    updated: (when: string) => `Updated ${when}`,
+    updated: msg<{ when: string }>('Updated {{when}}'),
     downloading: 'Downloading…',
-    rules: (n: number) => `${String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')} ${Math.round(n) === 1 ? 'rule' : 'rules'}`,
+    rules: plural({ one: '{{count}} rule', other: '{{count}} rules' }),
     couldntUpdate: "Couldn't update",
     waiting: 'Not on your phone yet. Tap Update now to get it.',
     /** A first download that didn't work: the switch went back off (you tapped it) or stays on and tries again. */
@@ -74,21 +81,65 @@ export const filterListsCopy = {
   updating: 'Updating',
   /** Update now's result line. Not stored; the "Updated" times are the answer when a list went live. */
   upToDate: 'Up to date',
-  refused: (names: string) => `Didn't use the new version of ${names}. Blocking still uses the copy on your phone.`,
-  failedTitle: (n: number) => `Couldn't update ${n} ${n === 1 ? 'list' : 'lists'}`,
-  failedBody: (hosts: string) => `${hosts} didn't answer. Blocking still uses the copies on your phone.`,
+  refused: msg<{ names: string }>("Didn't use the new version of {{names}}. Blocking still uses the copy on your phone."),
+  failedTitle: plural({ one: "Couldn't update {{count}} list", other: "Couldn't update {{count}} lists" }),
+  failedBody: msg<{ hosts: string }>("{{hosts}} didn't answer. Blocking still uses the copies on your phone."),
   failedBodyNoHost: 'A list host didn\'t answer. Blocking still uses the copies on your phone.',
   tryAgain: 'Try again',
   /** A rebuild after a switch failed or ran out of time: the switch went back. */
-  couldntApply: (names: string) => `Couldn't apply that change to ${names}.`,
+  couldntApply: msg<{ names: string }>("Couldn't apply that change to {{names}}."),
   addList: 'Add list address',
   addListSubtitle: 'A link to a hosts file.',
   addListInvalid: 'Use an address that starts with https.',
-  remove: (name: string) => `Remove ${name}`,
+  removeTitle: 'Remove filter list?',
+  removeAction: 'Remove',
+  cancel: 'Cancel',
+  removeNote: "To use this list again, you'll need to add its address.",
+  remove: msg<{ name: string }>('Remove {{name}}'),
   credit: 'Lists come from the projects that make them: easylist.to, uBlock Origin and StevenBlack on GitHub.',
   /** Lists from uBlock Origin's catalog are not part of Maglev. */
   downloadedNote: 'A list you turn on is downloaded to your phone from its authors. The list of lists comes from uBlock Origin, at a version a day old or more.',
-} as const;
+  fallbackName: 'a list you added',
+} as const, [
+  'lists.easylist.name',
+  'lists.ubo-filters.name',
+  'lists.easyprivacy.name',
+  'lists.ubo-privacy.name',
+  'lists.ubo-badware.name',
+  'lists.ubo-unbreak.name',
+  'lists.ubo-quick-fixes.name',
+  'lists.anti-adblock.name',
+  'lists.maglev-fixes.name',
+  'lists.hagezi-pro.name',
+  'lists.stevenblack.name',
+]);
+
+export const filterListsCopy = {
+  ...filterListMessages,
+  regions: {
+    ...filterListMessages.regions,
+    count: (n: number) => filterListMessages.regions.count(n),
+    on: (n: number) => filterListMessages.regions.on({ count: n }),
+  },
+  status: {
+    ...filterListMessages.status,
+    ready: (n: number, auto: boolean) => auto ? filterListMessages.status.readyDaily(n) : filterListMessages.status.ready(n),
+    updating: (n: number) => filterListMessages.status.updating(n),
+  },
+  row: {
+    ...filterListMessages.row,
+    updated: (when: string) => filterListMessages.row.updated({ when }),
+    rules: (n: number) => {
+      const rounded = Math.round(n);
+      return filterListMessages.row.rules(rounded, { count: formatGroupedNumber(rounded) });
+    },
+  },
+  refused: (names: string) => filterListMessages.refused({ names }),
+  failedTitle: (n: number) => filterListMessages.failedTitle(n),
+  failedBody: (hosts: string) => filterListMessages.failedBody({ hosts }),
+  couldntApply: (names: string) => filterListMessages.couldntApply({ names }),
+  remove: (name: string) => filterListMessages.remove({ name }),
+};
 
 /** The names of uBlock Origin's catalog lists (`ubo:<id>`), filled by utils/filters/catalogStore.ts. */
 export const catalogNames = new Map<string, string>();
@@ -103,5 +154,5 @@ export function filterListName(id: string, url?: string | null): string {
     const m = /^https:\/\/([^/?#]+)/i.exec(url);
     if (m) return m[1];
   }
-  return 'a list you added';
+  return filterListsCopy.fallbackName;
 }

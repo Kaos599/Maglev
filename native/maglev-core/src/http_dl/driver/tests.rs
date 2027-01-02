@@ -1,5 +1,7 @@
 use super::*;
 
+mod adoption;
+
 fn info(size: Option<u64>, validator: Option<&str>) -> ProbeInfo {
     ProbeInfo { size, validator: validator.map(str::to_string), resumable: true, probe_was_206: true }
 }
@@ -1154,6 +1156,9 @@ fn finishing_under_a_new_extension_skips_active_names_and_sidecars() {
 
     assert_eq!(d.state_of("dl_a"), Some(State::Finished));
     assert_eq!(std::fs::read(dir.join("report (2).pdf")).unwrap(), bytes);
+    let reserved = d.reservation_paths("dl_b");
+    let paths = &reserved.iter().find(|(id, _)| id == "dl_a").unwrap().1;
+    assert_eq!(paths, &vec![dir.join("report (2).pdf")], "finished downloads only need their output");
     assert_eq!(std::fs::read(sidecar_path(&dir, "report (1).pdf")).unwrap(), b"checkpoint");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1642,6 +1647,42 @@ fn confirmed_links_charge_active_and_unpublished_copy_debt_to_their_own_drive() 
             r.held = 2 * GIB;
         });
         assert_eq!(d.resume_admission("dl_next"), Admitted { held, for_others: held }, "{state:?} {tree} published={published} rejected={rejected}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The picked folder is written directly by now, but what was staged before still has to be copied there. Its own Resume has
+// to find room for that copy, or it stops at the end with the phone full.
+#[test]
+fn a_staged_download_needs_room_for_its_copy_once_the_folder_is_written_directly() {
+    let (rt, dir) = (rt(), tmp("staged_resume_after_direct"));
+    let staging = dir.join("Staging");
+    for (free, drive, figure, held) in [
+        // On the phone: 1 GiB to download and 3 GiB to copy.
+        (3, "internal", 3 * GIB as i64, true),
+        (6, "internal", 6 * GIB as i64, false),
+        // On a card only the copy counts there.
+        (3, "0a1b-2c3d", 2 * GIB as i64, true),
+        (3, "0a1b-2c3d", 5 * GIB as i64, false),
+        (3, "0a1b-2c3d", TARGET_UNKNOWN, true),
+        (3, "", TARGET_NOT_STAGING, false),
+    ] {
+        // The engine can have started before or after the folder became a direct one.
+        for default in [staging.as_path(), Path::new("/storage/emulated/0/Torrents")] {
+            let d = Downloads::build(rt.handle().clone(), None, &dir, default, None, tags(&[]));
+            *d.space_test.lock() = Some(Space { free: free * GIB, total: 64 * GIB });
+            let mut targets = TargetSpaces { staging: Some(staging.clone()), staging_free: Some(figure), ..Default::default() };
+            if !drive.is_empty() {
+                targets.drives.insert(String::new(), drive.into());
+            }
+            d.set_target_snapshot(TARGET_NOT_STAGING, targets);
+            put(&d, "dl_staged", State::Paused(PauseReason::User), |r| {
+                r.folder = staging.join("Films").to_string_lossy().into_owned();
+                r.size = Some(3 * GIB);
+                r.held = 2 * GIB;
+            });
+            assert_eq!(d.resume_admission("dl_staged").held, held, "{free} GiB, {drive} {figure}, {default:?}");
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -3892,7 +3933,7 @@ fn snapshots_order_ties_and_keep_session_details_private() {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum ProbeCase { LowSpace, Fresh, Inspected, Paused, Queued, Truncated, OneByte }
+enum ProbeCase { LowSpace, Fresh, Deferred, Inspected, Paused, Queued, Truncated, OneByte }
 
 fn inspected_payload(size: usize) -> Vec<u8> {
     let mut bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
@@ -3901,7 +3942,7 @@ fn inspected_payload(size: usize) -> Vec<u8> {
     bytes
 }
 
-async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
+async fn ignored_range_probe_download(tag: &str, case: ProbeCase, segments: u32) {
     let paused = case == ProbeCase::Paused;
     let truncated = case == ProbeCase::Truncated;
     let one_byte = case == ProbeCase::OneByte;
@@ -3959,8 +4000,16 @@ async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
         d.set_max_active(1);
         put(&d, "active", State::Downloading, |r| r.name = "active.bin".into());
     }
-    let opts = format!(r#"{{"segments":0,"paused":{paused}}}"#);
+    if case == ProbeCase::Deferred {
+        d.set_blocked(&tags(&["wifi_only"]));
+    }
+    let opts = format!(r#"{{"segments":{segments},"paused":{paused}}}"#);
     let id = d.add(&url, &opts).unwrap().id;
+    if case == ProbeCase::Deferred {
+        assert_eq!(d.state_of(&id), Some(State::Paused(PauseReason::Network)));
+        assert!(requests.lock().unwrap().is_empty());
+        d.set_blocked(&[]);
+    }
     let wait_for = |state| {
         let d = d.clone();
         let id = id.clone();
@@ -4002,7 +4051,7 @@ async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
         assert!(!dir.join("probe.bin").exists());
         d.set_max_active(2);
     }
-    let fresh = !matches!(case, ProbeCase::Fresh | ProbeCase::Inspected);
+    let needs_second_get = !matches!(case, ProbeCase::Fresh | ProbeCase::Deferred | ProbeCase::Inspected);
     if one_byte {
         // A normal GET that contradicts the probe must retain the size check.
         wait_for(State::Error(DlError::FileChanged)).await;
@@ -4011,7 +4060,7 @@ async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
         wait_for(State::Finished).await;
         let expected = match case {
             ProbeCase::Inspected => inspected_payload(SIZE),
-            ProbeCase::Fresh => vec![0x31; SIZE],
+            ProbeCase::Fresh | ProbeCase::Deferred => vec![0x31; SIZE],
             _ => vec![0x72; SIZE],
         };
         let actual = std::fs::read(dir.join("probe.bin")).unwrap();
@@ -4019,9 +4068,9 @@ async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
         assert_eq!(actual.iter().zip(expected).position(|(a, b)| *a != b), None, "first differing byte");
     }
     let seen = requests.lock().unwrap();
-    assert_eq!(seen.len(), if fresh { 2 } else { 1 }, "{seen:?}");
+    assert_eq!(seen.len(), if needs_second_get { 2 } else { 1 }, "{seen:?}");
     assert!(seen[0].starts_with("get ") && seen[0].contains("\r\nrange: bytes=0-0\r\n"));
-    if fresh {
+    if needs_second_get {
         assert!(seen[1].starts_with("get ") && !seen[1].contains("\r\nrange:"));
     }
     server.abort();
@@ -4030,37 +4079,58 @@ async fn ignored_range_probe_download(tag: &str, case: ProbeCase) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_add_reuses_the_whole_probe_response_from_a_server_that_ignores_range() {
-    ignored_range_probe_download("auto-probe-whole", ProbeCase::Fresh).await;
+    ignored_range_probe_download("auto-probe-whole", ProbeCase::Fresh, 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deferred_first_probe_reuses_the_body_after_wifi_returns() {
+    ignored_range_probe_download("auto-deferred", ProbeCase::Deferred, 0).await;
+    ignored_range_probe_download("manual-deferred", ProbeCase::Deferred, 8).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_add_replays_a_split_manifest_prefix_once() {
-    ignored_range_probe_download("auto-probe-inspected", ProbeCase::Inspected).await;
+    ignored_range_probe_download("auto-probe-inspected", ProbeCase::Inspected, 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_add_paused_drops_the_probe_and_fetches_a_fresh_body_on_resume() {
-    ignored_range_probe_download("auto-probe-paused", ProbeCase::Paused).await;
+    ignored_range_probe_download("auto-probe-paused", ProbeCase::Paused, 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_add_replaces_a_truncated_whole_probe_without_publishing_its_prefix() {
-    ignored_range_probe_download("auto-probe-short", ProbeCase::Truncated).await;
+    ignored_range_probe_download("auto-probe-short", ProbeCase::Truncated, 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_add_does_not_publish_a_one_byte_200_as_the_whole_file() {
-    ignored_range_probe_download("auto-probe-one-byte", ProbeCase::OneByte).await;
+    ignored_range_probe_download("auto-probe-one-byte", ProbeCase::OneByte, 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_add_drops_a_whole_probe_when_no_slot_is_available() {
-    ignored_range_probe_download("auto-probe-queued", ProbeCase::Queued).await;
+    ignored_range_probe_download("auto-probe-queued", ProbeCase::Queued, 0).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn late_storage_budget_before_consuming_a_probe_body() {
-    ignored_range_probe_download("probe-reserve", ProbeCase::LowSpace).await;
+    ignored_range_probe_download("probe-reserve", ProbeCase::LowSpace, 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn manual_connections_reuse_a_whole_probe_only_on_fresh_admission() {
+    for (tag, case) in [
+        ("manual-fresh", ProbeCase::Fresh),
+        ("manual-inspected", ProbeCase::Inspected),
+        ("manual-paused", ProbeCase::Paused),
+        ("manual-queued", ProbeCase::Queued),
+        ("manual-short", ProbeCase::Truncated),
+        ("manual-one", ProbeCase::OneByte),
+        ("manual-reserve", ProbeCase::LowSpace),
+    ] {
+        ignored_range_probe_download(tag, case, 8).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -4123,4 +4193,233 @@ fn late_storage_budget_gives_the_oldest_queued_writer_first_claim() {
     assert_eq!(d.state_of("first"), Some(State::Downloading));
     assert_eq!(d.state_of("second"), Some(State::Paused(PauseReason::Storage)));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn finished_history_leaves_queued_work_and_rule_holds_intact() {
+    let (rt, dir) = (rt(), tmp("finished_pump"));
+    let d = manager(&rt, &dir, &[]);
+    d.set_target_free(TARGET_NOT_STAGING);
+    for i in 0..128 {
+        put(&d, &format!("dl_done_{i}"), State::Finished, |_| {});
+    }
+    d.pump();
+    let release = hold_worker(&rt);
+    put(&d, "dl_wait", State::Queued, |_| {});
+    put(&d, "dl_user", State::Paused(PauseReason::User), |_| {});
+    d.set_blocked(&tags(&["battery"]));
+    assert_eq!(d.state_of("dl_wait"), Some(State::Paused(PauseReason::Battery)));
+    d.set_blocked(&[]);
+    assert_eq!(d.state_of("dl_wait"), Some(State::Downloading));
+    assert_eq!(d.state_of("dl_user"), Some(State::Paused(PauseReason::User)));
+    assert_eq!(d.inner.lock().records.values().filter(|r| r.state == State::Finished).count(), 128);
+    d.shutdown();
+    drop(release);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn finished_history_rechecks_restarted_jobs_during_a_rule_lift() {
+    for held in [false, true] {
+        let (rt, dir) = (rt(), tmp(if held { "late_hold" } else { "late_queue" }));
+        let d = manager(&rt, &dir, &["wifi_only"]);
+        let release = hold_worker(&rt);
+        d.set_target_free(TARGET_NOT_STAGING);
+        d.max_active.store(1, Ordering::Relaxed);
+        *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+        put(&d, "dl_old", State::Finished, |r| r.added_at = 1);
+        put(&d, "dl_new", State::Paused(PauseReason::Network), |r| {
+            r.paused_tag = Some("wifi_only".into());
+            r.added_at = 2;
+        });
+        // The writer read falls between the initial snapshot and the second rule check.
+        let weak = Arc::downgrade(&d);
+        d.set_torrent_writers(Box::new(move || {
+            let d = weak.upgrade().unwrap();
+            let mut inner = d.inner.lock();
+            let old = inner.records.get_mut("dl_old").unwrap();
+            if old.state == State::Finished {
+                old.state = if held { State::Resolving } else { State::Queued };
+            }
+            Vec::new()
+        }));
+        d.set_blocked(&if held { tags(&["battery"]) } else { Vec::new() });
+        if held {
+            assert_eq!(d.state_of("dl_old"), Some(State::Paused(PauseReason::Battery)));
+        } else {
+            assert_eq!(d.state_of("dl_old"), Some(State::Downloading));
+            assert_eq!(d.state_of("dl_new"), Some(State::Queued));
+        }
+        d.shutdown();
+        drop(release);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// A row that is gone can't be asked to delete its file again, so it stays, with its file, while Android refuses.
+#[test]
+fn a_link_stays_in_the_list_while_android_refuses_to_delete_its_file() {
+    let (rt, dir) = (rt(), tmp("refused-delete"));
+    let folder = dir.join("Films");
+    std::fs::create_dir_all(&folder).unwrap();
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    let rows = [
+        ("dl_done", State::Finished, "done.bin", "done.bin"),
+        ("dl_kept", State::Finished, "kept.bin", "kept.bin"),
+        ("dl_part", State::Paused(PauseReason::User), "part.mp4", "part.mp4.part"),
+        ("dl_lost", State::Finished, "lost.bin", ""),
+    ];
+    for (id, state, name, file) in rows {
+        if !file.is_empty() { std::fs::write(folder.join(file), b"bytes").unwrap(); }
+        put(&d, id, state, |r| {
+            r.folder = folder.to_string_lossy().into_owned();
+            r.name = name.into();
+            if id == "dl_part" {
+                r.stream = Some(StreamRec {
+                    kind: StreamKind::Hls,
+                    variant_id: "v1".into(),
+                    audio_id: None,
+                    segments_done: 1,
+                    segments_total: 9,
+                    chunks: 0,
+                });
+            }
+        });
+    }
+    let remove = |id: &str, delete: bool| {
+        assert!(d.save());
+        let token = d.update(id, |r, _| r.transfer_instance.clone()).flatten().unwrap();
+        d.remove_instance(id, delete, &token, false, true)
+    };
+    let shared = crate::folder_access::tests::Shared::new(&folder);
+    if shared.close() {
+        for id in ["dl_done", "dl_part"] {
+            assert_eq!(remove(id, true).unwrap_err().code, ErrorCode::AllFilesAccessOff, "{id}");
+        }
+        assert_eq!(d.cancel_unfinished("dl_part").unwrap_err().code, ErrorCode::AllFilesAccessOff);
+        assert_eq!(d.state_of("dl_done"), Some(State::Finished));
+        assert_eq!(d.state_of("dl_part"), Some(State::Paused(PauseReason::User)));
+        assert!(folder.join("done.bin").exists() && folder.join("part.mp4.part").exists());
+        // Nothing to delete, or nothing asked to be: the row goes as ever.
+        remove("dl_lost", true).unwrap();
+        remove("dl_kept", false).unwrap();
+        assert!(folder.join("kept.bin").exists());
+        shared.open();
+        for id in ["dl_done", "dl_part"] {
+            let result = remove(id, true).unwrap();
+            assert_eq!(result["files_unconfirmed"], id == "dl_part");
+            assert_eq!(d.state_of(id), None, "{id}");
+        }
+        assert!(!folder.join("done.bin").exists());
+        assert_eq!(std::fs::read(folder.join("part.mp4.part")).unwrap(), b"bytes");
+    }
+    drop(shared);
+    // Refused for another reason than this access: the row stays all the same, and the answer is a plain refusal.
+    std::fs::write(folder.join("done.bin"), b"bytes").unwrap();
+    put(&d, "dl_other", State::Finished, |r| {
+        r.folder = folder.to_string_lossy().into_owned();
+        r.name = "done.bin".into();
+    });
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(folder.join("probe"), b"").is_err() {
+        assert_eq!(remove("dl_other", true).unwrap_err().code, ErrorCode::Permission);
+        assert_eq!(d.state_of("dl_other"), Some(State::Finished));
+        assert!(folder.join("done.bin").exists());
+    }
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    remove("dl_other", true).unwrap();
+    assert!(!folder.join("done.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Pulling the card out makes a write fail in one of several ways, by the moment. The download waits for the card, says so,
+// and goes on by itself when the card is back.
+#[test]
+fn a_link_waits_for_its_card() {
+    let (rt, dir) = (rt(), tmp("card-out"));
+    let card = crate::folder_access::tests::Card::new(&dir.join("card"));
+    let folder = dir.join("card/Films");
+    std::fs::create_dir_all(&folder).unwrap();
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    let failures = [
+        ("dl_refused", State::Downloading, Event::Eacces),
+        ("dl_gone", State::Downloading, Event::StorageGone),
+        ("dl_cut", State::Downloading, Event::Transient { attempts: MAX_ATTEMPTS }),
+        ("dl_join", State::Verifying, Event::MuxFailed),
+    ];
+    for (id, state, _) in failures {
+        put(&d, id, state, |r| r.folder = folder.to_string_lossy().into_owned());
+    }
+    // Failed while the card's folder was still there.
+    put(&d, "dl_early", State::Downloading, |r| r.folder = folder.to_string_lossy().into_owned());
+    d.dispatch("dl_early", Event::StorageGone);
+    assert_eq!(d.state_of("dl_early"), Some(State::Error(DlError::StorageUnavailable)));
+    card.pull();
+    for (id, _, ev) in failures {
+        d.dispatch(id, ev);
+    }
+    // The drive that is left has room, which says nothing about the card.
+    d.govern();
+    d.govern();
+    for id in ["dl_refused", "dl_gone", "dl_cut", "dl_join", "dl_early"] {
+        assert_eq!(d.state_of(id), Some(State::Paused(PauseReason::Storage)), "{id}");
+        assert_eq!(tag_of(&d, id).as_deref(), Some("storage_unavailable"), "{id}");
+        assert!(d.inner.lock().records[id].error.is_none(), "{id}: a missing card is no missing access and no failure");
+    }
+    card.put_back();
+    // Wi-Fi only holds what is let go here, so nothing downloads.
+    d.govern();
+    for id in ["dl_refused", "dl_gone", "dl_cut", "dl_join", "dl_early"] {
+        assert_eq!(d.state_of(id), Some(State::Paused(PauseReason::Network)), "{id}");
+    }
+    drop(card);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Android can take the access to a folder away while a download writes there: files that are there can still be read and
+// written, a new one is refused. The download waits for the access and goes on by itself, it never fails.
+#[test]
+fn a_link_waits_for_the_access_to_its_folder() {
+    let (rt, dir) = (rt(), tmp("access-off"));
+    let folder = dir.join("Films");
+    std::fs::create_dir_all(&folder).unwrap();
+    let shared = crate::folder_access::tests::Shared::new(&folder);
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    let refusals = [
+        ("dl_open", State::Downloading, Event::Eacces),
+        ("dl_gone", State::Downloading, Event::StorageGone),
+        ("dl_join", State::Verifying, Event::MuxFailed),
+    ];
+    for (id, state, _) in refusals {
+        put(&d, id, state, |r| r.folder = folder.to_string_lossy().into_owned());
+    }
+    let code = |id: &str| d.inner.lock().records[id].error.as_ref().map(|e| e.code.clone());
+    if shared.close() {
+        for (id, _, ev) in refusals {
+            d.dispatch(id, ev);
+            assert_eq!(d.state_of(id), Some(State::Paused(PauseReason::Storage)), "{id}");
+            assert_eq!(tag_of(&d, id).as_deref(), Some("storage_unavailable"), "{id}");
+            assert_eq!(code(id).as_deref(), Some("ALL_FILES_ACCESS_OFF"), "{id}");
+        }
+        d.govern();
+        assert_eq!(code("dl_open").as_deref(), Some("ALL_FILES_ACCESS_OFF"), "the folder is still closed");
+        // Your pause wins and is no longer about the folder.
+        d.dispatch("dl_gone", Event::UserPause);
+        assert_eq!(code("dl_gone"), None);
+        shared.open();
+        // Wi-Fi only holds what is let go here, so nothing downloads.
+        d.govern();
+        for id in ["dl_open", "dl_join"] {
+            assert_eq!(d.state_of(id), Some(State::Paused(PauseReason::Network)), "{id}");
+            assert_eq!(code(id), None, "{id}");
+        }
+        assert_eq!(d.state_of("dl_gone"), Some(State::Paused(PauseReason::User)));
+        // The same refusal in an open folder is a failure as before.
+        put(&d, "dl_other", State::Downloading, |r| r.folder = folder.to_string_lossy().into_owned());
+        d.dispatch("dl_other", Event::Eacces);
+        assert_eq!(d.state_of("dl_other"), Some(State::Error(DlError::Permission)));
+    }
+    drop(shared);
+    let _ = std::fs::remove_dir_all(&dir);
 }

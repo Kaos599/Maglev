@@ -1,3 +1,4 @@
+import { resultsCopy } from '../../constants/resultsCopy.ts';
 /**
  * Subtitle flow helpers. Pure: no React, no react-native, so Node
  * tests run them with fakes. The sheet's UI and the cards only call these.
@@ -263,7 +264,7 @@ export function noAnswerCount(sources: readonly SubtitleSourceStatus[]): number 
 export function didntRespondLine(sources: readonly SubtitleSourceStatus[]): string {
   const n = failedSources(sources).length;
   if (n === 0) return '';
-  return n === 1 ? "1 source didn't respond" : `${n} sources didn't respond`;
+  return resultsCopy.subtitles.sourceFailures(n);
 }
 
 // ---------------------------------------------------------------- card icon
@@ -286,11 +287,11 @@ export function sameCardIcon(a: CardIconModel | null | undefined, b: CardIconMod
 
 /** What TalkBack says: the state in words. */
 export function cardIconLabel(m: CardIconModel): string {
-  return `${CARD_ICON_WORDS[m.state] ?? CARD_ICON_WORDS['needs-look']}. Opens subtitles.`;
+  return resultsCopy.subtitles.openSubtitleState({ state: CARD_ICON_WORDS[m.state] ?? CARD_ICON_WORDS['needs-look'] });
 }
 
 /** The saved toast, e.g. "English subtitles saved". */
-export const savedToast = (lang: string): string => `${languageName(lang)} subtitles saved`;
+export const savedToast = (lang: string): string => resultsCopy.subtitles.saved({ language: languageName(lang) });
 
 // ---------------------------------------------------------------- download and save
 

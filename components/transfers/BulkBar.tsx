@@ -8,6 +8,7 @@ import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { LongName, PressableScale } from '../ui';
 import { useMotion } from '../ui/useMotion';
 import { noticeObstaclesChanged, useNoticeObstacle } from '../ui/noticeObstacles';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 // The actions share one row. The icon says what each does, so the label stops growing at 1.3x instead of
 // wrapping the row into a stack that covers half a narrow screen.
@@ -30,7 +31,7 @@ export interface BulkBarProps {
   onHeight?: (height: number) => void;
 }
 
-export function BulkBar({ visible, disabled, onPause, onResume, onDelete, onShare, shareDisabled, shareHint, name, onHeight }: BulkBarProps) {
+export const BulkBar = React.memo(function BulkBar({ visible, disabled, onPause, onResume, onDelete, onShare, shareDisabled, shareHint, name, onHeight }: BulkBarProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { fontScale } = useWindowDimensions();
@@ -102,7 +103,7 @@ export function BulkBar({ visible, disabled, onPause, onResume, onDelete, onShar
       onPress={onPress}
       disabled={cellDisabled}
       accessibilityRole="button"
-      accessibilityLabel={`${label} selected`}
+      accessibilityLabel={transfersCopy.list.selected({ label })}
       accessibilityState={{ disabled: cellDisabled }}
       style={(pressed) => [
         styles.cell,
@@ -136,14 +137,14 @@ export function BulkBar({ visible, disabled, onPause, onResume, onDelete, onShar
       ) : null}
       {shownHint ? <Text style={styles.shareHint} accessibilityLiveRegion="polite">{shownHint}</Text> : null}
       <View style={styles.cells}>
-        {cell('Pause', 'pause', onPause, colors.text)}
-        {cell('Resume', 'play', onResume, colors.text)}
-        {cell('Share', 'share', onShare, colors.text, disabled || shareDisabled)}
-        {cell('Delete', 'trash', onDelete, colors.danger)}
+        {cell(transfersCopy.actions.pause, 'pause', onPause, colors.text)}
+        {cell(transfersCopy.actions.resume, 'play', onResume, colors.text)}
+        {cell(transfersCopy.actions.share, 'share', onShare, colors.text, disabled || shareDisabled)}
+        {cell(transfersCopy.actions.delete, 'trash', onDelete, colors.danger)}
       </View>
     </Animated.View>
   );
-}
+}, (before, next) => !before.visible && !next.visible);
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({

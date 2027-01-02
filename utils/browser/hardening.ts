@@ -3,6 +3,7 @@
  * Mirrored in Kotlin (BrowserHardening.kt). No React, no native imports.
  */
 import { TAP_MS } from './popups.ts';
+import { browserCopy } from '../../constants/browserCopy.ts';
 
 // ---- downloads ----
 
@@ -18,10 +19,10 @@ export function downloadTapped(tapAgeMs: number | null, usesSoFar: number, userL
 const DOWNLOAD_VOUCH_MS = 30_000;
 
 /** Shown when a download is held. A download is never held silently, and the view still lists it in Found. */
-export const DOWNLOAD_HELD_NOTICE = 'A download was held. Open Found to save it.';
-export const DOWNLOAD_HELD_ACTION = 'Open';
+export const DOWNLOAD_HELD_NOTICE = browserCopy.heldDownload.notice;
+export const DOWNLOAD_HELD_ACTION = browserCopy.heldDownload.action;
 /** The same news while the Found list is already open. */
-export const DOWNLOAD_HELD_LISTED = 'A download was held. You can save it from this list.';
+export const DOWNLOAD_HELD_LISTED = browserCopy.heldDownload.listed;
 
 /** The save sheet opens only for a download the user asked for. An event with no `tapped` (an old build) counts as asked for. */
 export const opensSaveSheet = (tapped: boolean | undefined): boolean => tapped !== false;
@@ -154,4 +155,4 @@ export const foundHintDue = (count: number, state: FoundHintState, trayOpen: boo
 export const foundNote = (p: { showFilesButton: boolean; sayFilesFound: boolean }): 'spoken' | 'shown' | null =>
   p.showFilesButton ? 'spoken' : p.sayFilesFound ? 'shown' : null;
 
-export const foundHintText = (count: number): string => `Maglev found ${count} ${count === 1 ? 'file' : 'files'} on this page`;
+export const foundHintText = (count: number): string => browserCopy.foundHint(count);

@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { formatSpeed } from '../constants/format';
 import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
+import { transfersCopy } from '../constants/transfersCopy';
 
 interface SpeedChartProps {
   downBps: number;
@@ -43,15 +44,15 @@ function SpeedChartBase({ downBps, upBps, sampleId, showUp = true }: SpeedChartP
     <View
       style={styles.card}
       accessible
-      accessibilityLabel={showUp ? `Speed. Download ${formatSpeed(downBps)}, upload ${formatSpeed(upBps)}` : `Speed. Download ${formatSpeed(downBps)}`}
+      accessibilityLabel={showUp ? transfersCopy.speed.summaryBoth({ download: formatSpeed(downBps), upload: formatSpeed(upBps) }) : transfersCopy.speed.summaryDownload({ download: formatSpeed(downBps) })}
     >
       <View style={styles.header}>
-        <Text style={styles.title}>Speed</Text>
-        <Text style={styles.peak}>Peak {formatSpeed(peak === 1 ? 0 : peak)}</Text>
+        <Text style={styles.title}>{transfersCopy.speed.title}</Text>
+        <Text style={styles.peak}>{transfersCopy.speed.peak({ speed: formatSpeed(peak === 1 ? 0 : peak) })}</Text>
       </View>
       <View style={styles.plot}>
         {history.length === 0 ? (
-          <Text style={styles.empty}>Collecting…</Text>
+          <Text style={styles.empty}>{transfersCopy.speed.collecting}</Text>
         ) : (
           history.map((s, i) => (
             <View key={i} style={styles.col}>
@@ -64,12 +65,12 @@ function SpeedChartBase({ downBps, upBps, sampleId, showUp = true }: SpeedChartP
       <View style={styles.legend}>
         <View style={styles.legendItem}>
           <View style={[styles.swatch, { backgroundColor: colors.download }]} />
-          <Text style={[styles.legendText, { color: colors.download }]}>Down {formatSpeed(downBps)}</Text>
+          <Text style={[styles.legendText, { color: colors.download }]}>{transfersCopy.speed.down({ speed: formatSpeed(downBps) })}</Text>
         </View>
         {showUp ? (
           <View style={styles.legendItem}>
             <View style={[styles.swatch, { backgroundColor: colors.upload }]} />
-            <Text style={[styles.legendText, { color: colors.upload }]}>Up {formatSpeed(upBps)}</Text>
+          <Text style={[styles.legendText, { color: colors.upload }]}>{transfersCopy.speed.up({ speed: formatSpeed(upBps) })}</Text>
           </View>
         ) : null}
       </View>

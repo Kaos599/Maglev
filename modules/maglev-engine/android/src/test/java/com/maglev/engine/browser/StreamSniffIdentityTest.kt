@@ -8,6 +8,32 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class StreamSniffIdentityTest {
+    @Test fun aWrittenPlaylistIsToldApartFromAFetchedOne() {
+        fun parsed(more: String, n: String = "one") =
+            StreamSniff.parse("""{"t":"m","n":"$n","u":"https://cdn.test/mid?a=1","m":"application/vnd.apple.mpegurl"$more}""", "one")
+        assertFalse(parsed("")!!.written)
+        assertNull("only a written one brings a size", parsed(""","w":1280,"h":720""")!!.height)
+        val m = parsed(""","i":1,"w":1280,"h":720""")!!
+        assertTrue(m.written)
+        assertEquals(1280, m.width)
+        assertEquals(720, m.height)
+        assertNull(parsed(""","i":1,"h":99999""")!!.height)
+        assertNull("the page's former document", parsed(""","i":1""", n = "two"))
+    }
+
+    @Test fun aWrittenPlaylistChangesNoRowThatIsThere() {
+        val url = "https://cdn.test/mid.m3u8"
+        val c = FoundClassifier.classifyByMime(url, "application/vnd.apple.mpegurl")!!
+        val tracker = FoundTracker()
+        assertTrue(tracker.add(FoundClassifier.item(url, c, "stream-sniff", "https://page.test/", "Title", referer = "https://frame.test/a")!!))
+        val before = tracker.drain().single()
+        tracker.add(FoundClassifier.item(url, c, "page", "https://page.test/", "Title", height = 720)!!)
+        val after = tracker.snapshot().single()
+        assertEquals(before.id, after.id)
+        assertEquals("stream-sniff", after.source)
+        assertEquals("https://frame.test/a", after.referer)
+    }
+
     @Test fun volatileVariantsUseAFairShareWithoutMergingAdmittedItems() {
         val gate = StreamSniffGate()
         for (n in 1..4) assertTrue(gate.admit("https://media.test/manifest?channel=one&token=$n"))
@@ -46,8 +72,8 @@ class StreamSniffIdentityTest {
 
     @Test fun hostAndPageCapsStillCountEveryAdmission() {
         val gate = StreamSniffGate()
-        for (n in 1..8) assertTrue(gate.admit("https://media.test/manifest?channel=$n"))
-        assertFalse(gate.admit("https://media.test:443/manifest?channel=9"))
+        for (n in 1..StreamSniffGate.MAX_PER_HOST) assertTrue(gate.admit("https://media.test/manifest?channel=$n"))
+        assertFalse(gate.admit("https://media.test:443/manifest?channel=0"))
         val page = StreamSniffGate()
         for (n in 1..100) assertTrue(page.admit("https://host$n.test/manifest"))
         assertFalse(page.admit("https://host101.test/manifest"))

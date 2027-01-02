@@ -1,4 +1,5 @@
 import { maglevEngine } from 'maglev-engine';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import React, { useMemo, useRef } from 'react';
 import { Animated, Easing, Linking, StyleSheet, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
@@ -11,12 +12,12 @@ import { useReduceMotion } from '../motion';
 export const REPO_URL = 'https://github.com/Kaos599/Maglev';
 
 const starTicketCopy = {
-  top: 'FREE · NO ADS · OPEN SOURCE',
-  title: 'Like Maglev? Give it a star',
-  body: 'It takes a second on GitHub and helps others find the app.',
-  stub: 'STAR',
-  label: 'Like Maglev? Give it a star on GitHub',
-  hint: 'Opens Maglev on GitHub',
+  top: settingsBCopy.star.headline,
+  title: settingsBCopy.star.title,
+  body: settingsBCopy.star.caption,
+  stub: settingsBCopy.star.stub,
+  label: settingsBCopy.star.accessibilityLabel,
+  hint: settingsBCopy.star.opensGitHub,
 } as const;
 
 const BURST_STEPS = 4;

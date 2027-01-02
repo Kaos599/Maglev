@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { TabThumbnail } from 'maglev-engine';
 import { FlatList, Keyboard, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { browserCopy as bc } from '../../constants/browserCopy';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { browserTabs } from '../../constants/copy';
+import { joinList } from '../../constants/joinedListCopy';
 import { haptic } from '../../constants/haptics';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { usePageIcons } from '../../utils/browser/siteIcons';
@@ -81,7 +83,7 @@ function shownEntries(entries: SwitcherEntry[], section: Section, query: string)
 /** The hosts of a group's first tabs, for the second line of its card. */
 function hostsOf(tabs: Tab[]): string {
   const hosts = [...new Set(tabs.map((t) => (isBlank(t) ? '' : hostOf(t.url))).filter(Boolean))].slice(0, 4);
-  return hosts.length ? hosts.join(', ') : browserTabs.switcher.blankTitle;
+  return hosts.length ? joinList(hosts) : browserTabs.switcher.blankTitle;
 }
 
 type SheetState =
@@ -450,9 +452,9 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
               variant="underline"
               accessibilityLabel={S.view}
               options={[
-                { value: 'tabs', label: S.title, accessibilityLabel: prefs.privateBrowsing ? S.title : S.title + ', ' + S.openCount(openCount) },
+                { value: 'tabs', label: S.title, accessibilityLabel: prefs.privateBrowsing ? S.title : bc.itemWithDetails({ title: S.title, details: S.openCount(openCount) }) },
                 { value: 'groups', label: S.groups, accessibilityLabel: S.groupCount(groupCount) },
-                { value: 'private', label: S.private, accessibilityLabel: prefs.privateBrowsing ? S.private + ', ' + S.openCount(openCount) : S.private },
+                { value: 'private', label: S.private, accessibilityLabel: prefs.privateBrowsing ? bc.itemWithDetails({ title: S.private, details: S.openCount(openCount) }) : S.private },
               ]}
               value={library ? 'groups' : tabSection}
               onChange={next => {

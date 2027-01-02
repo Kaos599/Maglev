@@ -20,30 +20,30 @@ object LinkText {
         "txt", "srt", "vtt", "jpg", "jpeg", "png", "gif", "webp", "csv", "json", "bin", "m3u8", "mpd",
     )
 
-    private val ANY_LINK = Regex("https?://", I)
+    private val ANY_LINK = Regex("https?://", I) // i18n-ok: URL scheme pattern
     private val MAGNET = Regex("magnet:", I)
     /** Every kind of space, as `\s` has it in JavaScript. Here `\s` means less in a unit test than on a phone. */
-    private const val SPACES = "\\t-\\r \\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}\\x{feff}"
+    private const val SPACES = "\\t-\\r \\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}\\x{feff}" // i18n-ok: whitespace character class
     private val SPACE = Regex("[$SPACES]")
     private val WORD = Regex("[^$SPACES]+")
     /** What a link can go on after. More spaces than this in a row are a gap in the text. */
     private val GAP = Regex(" {1,8}")
-    private val LINK_START = Regex("https?://[^/?#\"'<>]", I)
+    private val LINK_START = Regex("https?://[^/?#\"'<>]", I) // i18n-ok: URL start pattern
     private val INSIDE = Regex("[a-z0-9_=&?/%]", I)
     private val BARE_HASH = Regex("^(?:[0-9a-f]{40}|[a-z2-7]{32})$", I)
     private val NO_SCHEME_LINK = Regex("^[a-z0-9-]+(?:\\.[a-z0-9-]+){1,20}(?::\\d+)?/", I)
     /** A site's name that has ended: only what comes after it can grow. */
-    private val SITE_DONE = Regex("^https?://[^\\s/?#\"'<>]+[/?]", I)
+    private val SITE_DONE = Regex("^https?://[^\\s/?#\"'<>]+[/?]", I) // i18n-ok: URL prefix pattern
     /** A `?` before the `&` is another link's query. */
     private val NEXT_VALUE = Regex("^[^?]*?&[a-z0-9_.*\\[\\]%-]+=", I)
     private val FIRST_VALUE = Regex("[^?]\\?[a-z0-9_.*\\[\\]%-]+=", I)
-    private val DISPOSITION = Regex("[?&][^?&=\"<>]*=(?:attachment|inline)(?:;|%3B)", I)
+    private val DISPOSITION = Regex("[?&][^?&=\"<>]*=(?:attachment|inline)(?:;|%3B)", I) // i18n-ok: Content-Disposition parameter pattern
     private val QUOTED = Regex("\"[^\"]*\"?")
-    private val STARTS_NAME = Regex("^filename\\*?(?:=|%3D)", I)
-    private val OPEN_NAME = Regex("filename\\*?(?:=|%3D)[^\"]*$", I)
-    private val HAS_PATH = Regex("^https?://[^/?#]+/[^?#]", I)
+    private val STARTS_NAME = Regex("^filename\\*?(?:=|%3D)", I) // i18n-ok: Content-Disposition filename parameter pattern
+    private val OPEN_NAME = Regex("filename\\*?(?:=|%3D)[^\"]*$", I) // i18n-ok: Content-Disposition filename parameter pattern
+    private val HAS_PATH = Regex("^https?://[^/?#]+/[^?#]", I) // i18n-ok: URL path pattern
     /** The space before the name is already escaped, so whoever wrote the link escaped the name too: a raw space after it ends the link. */
-    private val ESCAPED_NAME = Regex("(?:;|%3B)(?:%20|\\+)+filename\\*?(?:=|%3D)[^&]*$", I)
+    private val ESCAPED_NAME = Regex("(?:;|%3B)(?:%20|\\+)+filename\\*?(?:=|%3D)[^&]*$", I) // i18n-ok: Content-Disposition filename parameter pattern
     private val FILE_END = Regex("\\.(?:" + NAME_ENDINGS.joinToString("|") + ")$", I)
     private val ENDS_LINK = Regex("[\"<>]")
     private val ENDS_PART = Regex("(?:;|%3B)$", I)
@@ -162,7 +162,7 @@ object LinkText {
         return out.append(src, at, src.length).toString()
     }
 
-    private val WEB_LINK = Regex("^https?://[^$SPACES/?#\"'<>]+([/?#])?", I)
+    private val WEB_LINK = Regex("^https?://[^$SPACES/?#\"'<>]+([/?#])?", I) // i18n-ok: URL authority pattern
 
     /** Twin of `linkFromApp`: a link another app handed over as a link. All of it is the link, each kind of space escaped as itself. Null when it is no web link. */
     @JvmStatic
@@ -228,9 +228,9 @@ object LinkText {
     /** What a signed link says about its own answer. [name] is null when it names no file. */
     data class Attachment(val name: String?)
 
-    private val ATTACHMENT = Regex("^attachment(?:\\s*;|$)", I)
-    private val LONG_FILE_NAME = Regex(";\\s*filename\\*\\s*=\\s*[a-z0-9-]*'[^']*'([^;]+)", I)
-    private val FILE_NAME = Regex(";\\s*filename\\s*=\\s*(?:\"([^\"]*)\"|([^;]+))", I)
+    private val ATTACHMENT = Regex("^attachment(?:\\s*;|$)", I) // i18n-ok: Content-Disposition attachment pattern
+    private val LONG_FILE_NAME = Regex(";\\s*filename\\*\\s*=\\s*[a-z0-9-]*'[^']*'([^;]+)", I) // i18n-ok: Content-Disposition encoded filename pattern
+    private val FILE_NAME = Regex(";\\s*filename\\s*=\\s*(?:\"([^\"]*)\"|([^;]+))", I) // i18n-ok: Content-Disposition filename pattern
 
     /** Twin of `linkAttachment`: the file a storage service was told to send, read from the link itself. Null when it says no such thing. */
     fun attachment(url: String): Attachment? {
@@ -252,7 +252,7 @@ object LinkText {
     private val LIFE = Regex("^\\d{1,9}$")
     private val SECONDS = Regex("^\\d{9,11}$")
     private val TOKEN = Regex("^[^.]+\\.([a-z0-9_-]+)\\.", I)
-    private val TOKEN_END = Regex("\"exp\"\\s*:\\s*(\\d{9,11})(?!\\d)")
+    private val TOKEN_END = Regex("\"exp\"\\s*:\\s*(\\d{9,11})(?!\\d)") // i18n-ok: JSON token expiry field pattern
 
     private fun utc(stamp: String): Long? {
         val v = STAMP.find(stamp)?.groupValues?.drop(1)?.map { it.toIntOrNull() ?: 0 } ?: return null
@@ -268,7 +268,7 @@ object LinkText {
         var bits = 0
         var held = 0
         for (c in s) {
-            val v = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".indexOf(c)
+            val v = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".indexOf(c) // i18n-ok: base64url alphabet
             if (v < 0) break
             held = ((held shl 6) or v) and 0xFFFF
             bits += 6
@@ -285,8 +285,8 @@ object LinkText {
         fun text(name: String) = decode(queryValue(url, name) ?: "")
         if (has("se") && has("sig")) return utc(text("se"))
         for (kind in listOf("x-amz", "x-goog")) {
-            val from = utc(text("$kind-date"))
-            val life = text("$kind-expires")
+            val from = utc(text("$kind-date")) // i18n-ok: URL query parameter name
+            val life = text("$kind-expires") // i18n-ok: URL query parameter name
             if (from != null && LIFE.matches(life)) return from + life.toLong() * 1000
         }
         if (SECONDS.matches(text("expires")) && listOf("signature", "key-pair-id", "awsaccesskeyid", "googleaccessid").any { has(it) }) {

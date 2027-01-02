@@ -6,6 +6,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { perTheme } from '../../constants/perTheme';
 import { IconButton } from './IconButton';
+import { commonCopy } from '../../constants/commonCopy.ts';
 import { ScreenTitleTrace } from '../debug/UiTraceHost';
 import { uiTraceOn } from '../../utils/debug/uiTrace';
 import { useKeyboardPad } from './useKeyboardPad';
@@ -82,7 +83,7 @@ export function Screen({
       {uiTraceOn() ? <ScreenTitleTrace title={title} /> : null}
       {hasHeader ? (
         <View style={styles.header}>
-          {onBack ? <IconButton icon="back" onPress={onBack} accessibilityLabel="Go back" /> : null}
+          {onBack ? <IconButton icon="back" onPress={onBack} accessibilityLabel={commonCopy.actions.goBack} /> : null}
           {title ? (
             <Text style={[styles.title, !onBack && styles.titleNoBack]} numberOfLines={1} accessibilityRole="header" accessibilityLabel={titleAccessibilityLabel}>
               {title}

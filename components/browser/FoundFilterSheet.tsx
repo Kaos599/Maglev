@@ -1,19 +1,16 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { customSizeCopy, foundTray } from '../../constants/copy';
-import { useCustomSizeSheet } from '../search/CustomSizeSheet';
-import { hasSizeFilter, sizeLabel, stopLabel, stopsFor, toFilter } from '../search/sizeRange';
+import { CustomSizeForm } from '../search/CustomSizeForm';
+import { hasSizeFilter, sizeLabel, sizeThumbLabels, stopsFor, toFilter } from '../search/sizeRange';
 import { Button, ButtonPair, Chip, ListRow, RangeSlider, SectionHeader, Sheet, Toggle, useNarrowText } from '../ui';
 import { FILE_SIZE_STOPS, NO_FILTERS, filterCount, type FileFilters, type FileSort } from './foundList';
 
 const SORTS: readonly FileSort[] = ['largest', 'newest', 'name', 'found'];
-const stopText = (index: number) => stopLabel(index, FILE_SIZE_STOPS);
 
 export interface FoundFilterSheetProps {
-  /** Return this same Sheet when the user leaves the filters. */
-  tray: React.ReactElement;
   visible: boolean;
   onClose: () => void;
   sort: FileSort;
@@ -33,10 +30,13 @@ export interface FoundFilterSheetProps {
 }
 
 /** Sort and filter for the Files list. Every change shows at once in the list under it. */
-export function FoundFilterSheet({ tray, visible, onClose, sort, onSort, filters, onFilters, formats, hideSmall, onHideSmall, allImages, onAllImages, shownCount, totalCount }: FoundFilterSheetProps) {
+export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFilters, formats, hideSmall, onHideSmall, allImages, onAllImages, shownCount, totalCount }: FoundFilterSheetProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { customSheet, openCustom } = useCustomSizeSheet(visible, filters.size, (size) => onFilters({ size }));
+  const [customOpen, setCustomOpen] = useState(false);
+  useEffect(() => {
+    if (!visible) setCustomOpen(false);
+  }, [visible]);
   const narrow = useNarrowText();
   const thumbs = useMemo(() => stopsFor(filters.size, FILE_SIZE_STOPS), [filters.size]);
   const changed = sort !== 'largest' || filterCount(filters) > 0 || !hideSmall || allImages;
@@ -48,20 +48,19 @@ export function FoundFilterSheet({ tray, visible, onClose, sort, onSort, filters
   };
   const toggleFormat = (f: string) => onFilters({ formats: new Set(filters.formats.has(f) ? [...filters.formats].filter((x) => x !== f) : [...filters.formats, f]) });
 
-  const customSize = <Button label={customSizeCopy.button} variant="ghost" onPress={openCustom} />;
+  const customSize = <Button label={customSizeCopy.button} variant="ghost" onPress={() => setCustomOpen(true)} />;
 
-  if (!visible) return tray;
-  if (customSheet) return customSheet;
   return (
     <Sheet
       visible={visible}
-      onClose={onClose}
-      title={foundTray.sortAndFilter}
+      onClose={customOpen ? () => setCustomOpen(false) : onClose}
+      title={customOpen ? customSizeCopy.title : foundTray.sortAndFilter}
+      subtitle={customOpen ? customSizeCopy.subtitle : undefined}
       scroll={false}
       // A size limit brings the switch for unknown sizes, and any change brings Reset. With one height for the sheet
       // both take room below, and the slider stays under the finger that drags it.
       fixedHeight
-      footer={
+      footer={customOpen ? undefined :
         <View style={styles.footer}>
           <Text style={styles.count} accessibilityLiveRegion="polite">{foundTray.showing(shownCount, totalCount)}</Text>
           <ButtonPair>
@@ -71,7 +70,19 @@ export function FoundFilterSheet({ tray, visible, onClose, sort, onSort, filters
         </View>
       }
     >
-      <ScrollView style={styles.scroll} keyboardShouldPersistTaps="handled">
+      {customOpen ? (
+        <ScrollView style={styles.form} keyboardShouldPersistTaps="handled">
+          <CustomSizeForm
+            onClose={() => setCustomOpen(false)}
+            current={filters.size}
+            onApply={(size) => {
+              onFilters({ size });
+              setCustomOpen(false);
+            }}
+          />
+        </ScrollView>
+      ) : null}
+      <ScrollView style={[styles.scroll, customOpen && styles.hidden]} keyboardShouldPersistTaps="handled">
         <SectionHeader title={foundTray.sortBy} />
         <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel={foundTray.sortBy}>
           {SORTS.map((s) => (
@@ -95,7 +106,7 @@ export function FoundFilterSheet({ tray, visible, onClose, sort, onSort, filters
               onChange={(low, high) => onFilters({ size: toFilter(low, high, FILE_SIZE_STOPS) })}
               labelLow={foundTray.smallestSize}
               labelHigh={foundTray.largestSize}
-              valueText={stopText}
+              valueText={sizeThumbLabels(filters.size)}
             />
           </View>
           {narrow ? customSize : null}
@@ -148,6 +159,8 @@ export function FoundFilterSheet({ tray, visible, onClose, sort, onSort, filters
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     // Rows and section titles bring their own side padding: without this they stand in from the sheet's title.
+    hidden: { display: 'none' },
+    form: { flexShrink: 1 },
     scroll: { flexGrow: 0, flexShrink: 1, marginHorizontal: -spacing.lg },
     section: { marginTop: spacing.md },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg },

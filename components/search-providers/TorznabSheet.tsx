@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { StyleSheet, View } from 'react-native';
 import { haptic } from '../../constants/haptics';
 import { spacing } from '../../constants/theme';
@@ -73,14 +74,14 @@ export function TorznabSheet({
   );
 
   return (
-    <Sheet visible={visible} onClose={onClose} title="Connect Jackett or Prowlarr" subtitle="Use a server on your network or a hosted server.">
-      {field('Name', name, setName, { returnKeyType: 'next' }, 'My Jackett')}
-      {field('Address', url, setUrl, { mono: true, keyboardType: 'url', returnKeyType: 'next', error: url.length > 0 && !validUrl(cleanUrl) ? 'The address must start with http:// or https://' : undefined }, 'http://192.168.1.20:9117/api/v2.0/indexers/all/results/torznab')}
-      {field('API key', apiKey, setApiKey, { secureTextEntry: true, autoCorrect: false, autoCapitalize: 'none', returnKeyType: 'done', onSubmitEditing: submit }, 'Paste from your server')}
+    <Sheet visible={visible} onClose={onClose} title={settingsBCopy.indexer.title} subtitle={settingsBCopy.indexer.caption}>
+      {field(settingsBCopy.indexer.name, name, setName, { returnKeyType: 'next' }, settingsBCopy.indexer.namePlaceholder)}
+      {field(settingsBCopy.provider.address, url, setUrl, { keyboardType: 'url', mono: true, returnKeyType: 'next', error: url.length > 0 && !validUrl(cleanUrl) ? settingsBCopy.indexer.addressError : undefined }, 'http://192.168.1.20:9117/api/v2.0/indexers/all/results/torznab')}
+      {field(settingsBCopy.indexer.key, apiKey, setApiKey, { secureTextEntry: true, mono: true, returnKeyType: 'done', onSubmitEditing: submit }, settingsBCopy.indexer.keyPlaceholder)}
       {error ? <Banner tone="danger" title={error} /> : null}
       <ButtonPair>
-        <Button label="Add" fullWidth onPress={submit} disabled={!ready} loading={busy} />
-        <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+        <Button label={settingsBCopy.actions.add} fullWidth onPress={submit} disabled={!ready} loading={busy} />
+        <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={onClose} />
       </ButtonPair>
     </Sheet>
   );

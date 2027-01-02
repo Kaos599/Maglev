@@ -12,7 +12,7 @@ A page that says where its video is lists it in Found before play: in the main p
 
 [PlayerScan](PlayerScan.tla) checks one initial scan and one possible source attachment in either scan context. A supplied source on an ordinary player must appear even before Play. The model treats ad evidence as an input. PosterLost rejects size-only filtering, AdPlayer admits a blocked player and Decoration schedules work for class or style churn. The observer still coalesces source mutations. The executable scan fixtures check the actual attributes and ad hints.
 
-- The full FrameScan script requires document-start injection in Maglev's isolated world. Private mode skips registration and discards frame messages. Basic discovery needs no quality lookup or permission to contact a provider.
+- The full FrameScan script requires document-start injection in Maglev's isolated world. Private frame declarations are provisional and require a live isolated profile whose session matches the document. Never grant private body reads, legacy declarations or automatic lookups. Basic discovery needs no quality lookup or permission to contact a provider.
 - An isolated frame asks for its document nonce through the WebView reply channel. The first reply starts discovery after commit. A full navigation drops the previous proxies. A history change rotates the nonce. Surviving frames scan their current DOM again. The cleared tracker needs each live declaration once, even when its URL appeared on an earlier route. They never resend a saved report. Scan again always delivers the final live slots, even for an empty frame. On pagehide the frame releases its channel and its rows. A cached page requests another binding when it returns. The browser retains at most 128 frame proxies per document and rejects a report whose captured nonce has expired. The [transport model](../video-sites-quick/EarlyRead.tla) covers delayed delivery.
 - An item a frame declared carries that frame's origin as its Referer, never the frame's full address.
 - A frame declares media only (video, audio, player meta): its images and file links stay the main page's scan's.
@@ -21,7 +21,8 @@ A page that says where its video is lists it in Found before play: in the main p
 - An open web component is searched like the page for media elements, player settings and known embeds, also before play, and watched for changes. No search finds a component, so the first 4,000 elements of a page are asked one by one, for at most 20 components, nested ones included. A blocked component, one inside a link and a clip inside a link of one add nothing.
 - Structured data, scripts and settings share one 200,000-character text budget per document, in that order. Ordinary scripts contribute up to 20,000 characters each. A longer script is searched for media addresses and only the text around them is read, over at most 2,000,000 characters per document; past that a long script gives only its first 20,000. Scan again resets both limits for the main document.
 - A known YouTube, Vimeo or Dailymotion embed (iframe, or a JSON-LD `embedUrl`) becomes a row for the video's own page, named by the iframe's title when it has one. So does one that keeps its address in `data-src` or `data-lazy-src` until a tap or a scroll. The original address still goes to the blocker's subdocument rules.
-- An element the scan cannot reach (never added to the page, or inside a closed web component) is known from the page's own list of loaded media, reported by `StreamSniff`. The page's word is only a hint: a row needs a request Maglev let through with a Range header in the same document, which a blocked file, a poster and a made-up address all lack. An address whose ending already says what it is has a row from its request; there the report tells that it is a file of its own and no piece of a stream. An address with no such ending is not taken once a playlist was seen, because it would be a piece of it. The browser lists a load when it ends, so a file of more than a few megabytes shows up once it has loaded or the player moves on. A request for the whole file (`Range: bytes=0-`) can say the same at once for other formats; it cannot establish that a transport stream is not a segment. One frame reports at most 50 of each kind for each page it shows, and nothing is read from the network.
+- An element the scan cannot reach (never added to the page, or inside a closed web component) is known from the page's own list of loaded media, reported by `StreamSniff`. The page's word is only a hint: a row needs a request Maglev let through with a Range header in the same document, which a blocked file, a poster and a made-up address all lack. An address whose ending already says what it is has a row from its request; there the report tells that it is a file of its own and no piece of a stream. Alongside a playlist, an unnamed media load requires an independent GET for bytes=0- and a non-segment address. A separate frame's whole-file signature can qualify with the same request proof and a known size. The one-frame FileAlone rule still applies. The browser lists a load when it ends, so a file of more than a few megabytes shows up once it has loaded or the player moves on. A request for the whole file (`Range: bytes=0-`) can say the same at once for other formats; it cannot establish that a transport stream is not a segment. One frame reports at most 50 of each kind for each page it shows, and nothing is read from the network.
+- A wiki run by MediaWiki (its pages say so in `<meta name="generator">`) has a page for every file at an address that ends like the file, `/wiki/File:Title.webm`, and more for its subtitles and discussion. Its file names can't hold a colon, so on such a page a link whose last part is `Name:title` is a page and adds nothing. A link the wiki marks as external counts only in the page's own folder, and so does one to another host, where the top of a site is no such folder. A link with a `download` attribute and one below another page's name stay, because those can lead to the file. The page itself loses the row its own request made, unless the page names that address as media or a player loaded it.
 - The main frame also reports the UA, DRM and blob notes. Scan again asks every committed frame to report current declarations, including previously shown items. The [delivery model](../video-sites-quick/FrameDelivery.tla) covers the reset and history races. A reset does not refill a subframe’s script or item allowance.
 
 ## A stream and its parts
@@ -38,11 +39,29 @@ new selection. Preserved rejects resetting an edit on retry; Fresh requires a ne
 with its own default. The browser UI regression runs the synchronous probe setup itself.
 
 
-[StreamCapacity](StreamCapacity.tla) exposes the unresolved admission tradeoff using a two-entry abstraction of
-the host cap. Two opaque query values can be a rotation or distinct selections. Rejecting the next observation
-can lose a new stream; evicting an earlier one can lose a distinct stream. The implementation has no evidence to
-identify credentials. StreamSniffIdentityTest checks that a burst of related requests leaves room for
-another channel without combining their identities.
+[StreamCapacity](StreamCapacity.tla) follows four videos of one server that share two places. A full server's oldest row makes room
+for the newest (`ManifestAdmissions`), because the newest is most likely the video just opened. The one that plays never
+goes, and a row that made room comes back once, so channels that are all asked for in turn come to rest. Qualities named by
+a main playlist take no place. Reject refuses the newest, Evict drops the one that plays and Thrash lets rows return
+for ever. Addresses that differ only in a token or a reload field still share four places, and a fifth is refused there:
+a live player asks for a new one every second.
+
+[StreamFeed](StreamFeed.tla) follows a page with several videos, where each has a main playlist and one that the main one
+names. They are asked for in any order, and all of them take a place until the main one has been read. Ask is
+`ManifestAdmissions.admit`. Read is `ManifestAdmissions.names`, when the page script has read a main playlist: what it
+names gives its place back, and `FoundTracker.restore` brings back a row that had made room. Files counts playlists
+instead of videos. Ignore doesn't listen to a main playlist that had to make room, and Forget frees the place but brings
+nobody back: each loses a video. A server has 40 places, enough for a feed of a dozen videos that nobody can read. The
+script reads eight playlists and two more for every main one it finds, 32 at most, most of them from the browser's own
+copy. In the background the list asks each server for the size of eight streams.
+
+[CarriedVideo](CarriedVideo.tla) covers an address change inside the page. Only the row of what plays crosses it, with its
+main playlist and its own title. Its frame is asked again: the row goes when nobody answers in three seconds, or when that
+player plays something else, and a pause keeps it. It crosses a second change too, makes no room for other playlists, and
+belongs to the new view once that asks for it itself. Clear drops the video that plays, All shows the old view's files as
+the new page's, Keep ignores the next video, Trust never asks, Twice forgets the row at a second change, Crowd lets other
+playlists push it out and Disown drops a row the new view asked for. The model has two changes; `CarriedRows` stops after
+three without an answer.
 
 [StreamIdentity](StreamIdentity.tla) models three admissions per host and two per group.
 Key represents the exact request in StreamSniffGate and the HLS row in Files. Different rejects
@@ -76,6 +95,26 @@ A piece folds into its stream even when it was sent as a row before. What counts
 A piece no playlist claims stays a file, and one held back returns when the playlist that claimed it is withdrawn.
 Sticky never takes a sent row back, Always drops every piece and AnyPage accepts the batch of the page before.
 
+[DashTracks](DashTracks.tla) follows a DASH list that plays from whole files of one track each, one such file and another
+film of the same folder. Alone a track file is a film with no sound, or only the sound, so it is held back while the
+list that names it has a row. The proof is the list's own text again.
+
+| Action | Code |
+|---|---|
+| Ask, Recognise | The request passes `noteNetwork`, or the frame reports the list (`report` in StreamSniff) |
+| Read | `read` in StreamSniff, for two lists a page, from the browser's cache when it is there; `tracksOf` finds the files |
+| Name | The page scan, or a media element that loads the file by itself (`own` in FoundTracker) |
+| Withdraw | The last frame that declared the list goes (`FoundTracker.reconcile`), or the list makes room for a newer one (`FoundTracker.drop`) |
+| Send | `FoundTracker.drain`, which works out again what is held back |
+
+The list is read only after a script asked for a file it could name (ReadForATrack, which Eager breaks). Folder takes
+the place for the proof and loses the other film. Blind believes a list that Maglev can't save: a live or protected one,
+one of several periods, one with no length, one whose only sound can't be joined to its picture, or one the engine's
+reader refuses. `tracksOf` keeps the rules of `stream/dash.rs` for that. Then the file is all there is, and it stays, as it does when only the start
+of the list could be read. Sticky keeps it hidden after the list has gone, and Overrule hides a file that the page itself
+offers. A list that names one file only, on however many servers, holds nothing back, because that file is the whole film. FoundClassifierTest and
+`scripts/test-browser-found-files.js` check the code.
+
 ## Files a script loads, and playlists a service worker answers
 
 A script can load a whole file and hand it to a player as a blob. An address with no ending then says nothing, so a player
@@ -102,6 +141,33 @@ second time, and a refused one is left out. The app saw no headers for it, so it
 
 Not covered, by choice: a playlist with a disguised ending that a web worker fetched. No list the page keeps names it, and
 the app can't tell such a request from the page's own. Asking for it again could use up a link or upset a chat session.
+
+An address with no ending can say in its query what it is (`format=m3u8`). `classifyQuery` in FoundClassifier takes only a
+whole value of a few known names, and leaves out statistics, scripts, pieces and addresses that carry another one.
+FoundClassifierTest has the examples.
+
+## Playlists written out in the page
+
+A page can carry a whole playlist as text, in one of its own scripts or in a `data:` address, plain or in base64. No
+request names it. So a script in Maglev's isolated world reads each inline script once, when the page is complete or when
+a script is added later, in idle time: two million characters a document at most. It asks the network for nothing. It tells
+the app the addresses the playlist names, with the same message a fetched playlist gets and `i: 1`: the best quality of
+each height of an HLS main playlist, and the `Location` of a DASH one. The app treats such an address like a request of the
+page that it did not see: ad blocking decides first, a page on the internet can't name one in the home network, and a page
+gets 24 such rows. They take no other row's place, and a row that is there already stays as it is. This also works in a
+private tab, since nothing is asked for and nothing is kept.
+
+[PageText](PageText.tla) has a page that changes its scripts and its address while messages are on their way. Read maps to
+`take`, Bind to `again`, Move to resetPageState and Arrive to onWrittenPlaylist. Current rejects a message of the former view
+(Late) and a script the page no longer holds (Ghost). Told rejects an address change that loses what the page still holds
+(Forget), ReadOnce rejects reading everything on each pass (Again) and Bounded a list without a limit (Flood).
+
+Not covered, by choice: a playlist in the page that names only its pieces. It has no address of its own, and the engine
+saves from an address. The same goes for a quality whose sound is a list of its own: saved alone it would have no sound.
+
+Not covered, by choice: the look at a playlist with a misleading type, in a private tab. That tab's WebView keeps no cache
+(`LOAD_NO_CACHE`), and it then sends even a request marked `only-if-cached` to the server. So the look can't be done without
+asking a second time.
 
 Not covered, by choice: a playlist written inside a JSON reply. It has no address, so nothing could be saved from it, and
 reading the reply again repeats the page's own request, which may work only once.
@@ -297,7 +363,7 @@ lock. Only a matching main request can carry its URL and discovery headers
 across Start. A failed page cannot show them. Start maps to onPageStarted
 and resetPageState, which consumes the saved observation once after clearing
 the old tracker. A healthy page can show a direct download that never starts
-a page. Child requests always need their original nonce.
+a page. EarlyRequest covers the requests that the page's own elements make.
 
 Retire covers a later navigation, failure, Stop or history replacement.
 Current requires the matching main result on either side of Start. Isolated
@@ -312,6 +378,38 @@ port, or carry another query. Matches maps to the navigation address used
 by expect, filtered and start. LiteralAddress loses a matching request in
 two steps. The JVM fixtures check the concrete HTTP and HTTPS spellings,
 including raw query differences that file deduplication would discard.
+
+EarlyRequest covers what a page asks for before the app hears that it started.
+WebView queues the page start on the main thread when the document is already
+there, while its requests reach shouldInterceptRequest on another thread. The
+start clears the list, so a video that only its own request shows was lost.
+
+| Action | Code |
+|---|---|
+| Begin, BeginLeft | The document exists and its document-start script runs (`began` in StreamSniff) |
+| Ask | shouldInterceptRequest notes the time before filtering |
+| Filter | The end of shouldInterceptRequest, under the tracker lock: listed, held or given back by `EarlyRequests.hold` |
+| Hear, HearLeft | The main frame's `ready` in onSniffMessage, `documentBegan`, with the document's address |
+| Start | onPageStarted: resetPageState, then `EarlyRequests.started` |
+
+Hear and Start come in either order. Isolated keeps the old page's requests out
+of the new list, also when both pages are of one site. Complete gives the new
+page its own. Listening keeps the frame registered when it spoke first.
+EarlyRequestDrop is the older design, which forgot them all. EarlyRequestAll
+hands over everything that waited. EarlyRequestArrival compares with the moment
+the word was heard, not with the moment the document began. EarlyRequestForget
+clears the frames at the page start even when they are the new page's.
+
+A page that was given up for another one can still come first, when its document
+was already on its way. Its start is never told, but its script speaks, and it
+began after the new page was asked for. EarlyRequestNameless takes that word for
+the new page's and lists the other one's files there. So the word carries the
+document's address, and `EarlyRequests` knows the addresses that were given up.
+
+The model assumes one clock and a start that matches the approved address. A
+failed load, a start at another address and an address change inside the page
+drop what waits. A WebView without document-start scripts never says when its
+document began and keeps the older behaviour. FoundClassifierTest checks these.
 
 ### Late main-frame callbacks
 

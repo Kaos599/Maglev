@@ -149,7 +149,7 @@ export function qualifyingRuns(entry: Pick<RequestEntry, 'files' | 'ask'> | unde
 }
 
 /** The page row shows "Use best match" when its pack has at least one qualifying run, else "See all". */
-export const pageRowAction = (k: number): 'use-best' | 'see-all' => (k >= 1 ? 'use-best' : 'see-all');
+export const pageRowAction = (k: number): 'use-best' | 'see-all' => (k >= 1 ? 'use-best' : 'see-all'); // i18n-ok: these are action identifiers consumed by the sheet
 
 // ---------------------------------------------------------------- the episode rows
 

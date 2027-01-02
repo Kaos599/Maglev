@@ -38,6 +38,62 @@ async function main() {
   const Src = await import('../utils/stats/source.ts');
   const Bk = await import('../utils/stats/backup.ts');
 
+  {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { createRequire } = require('node:module');
+    const ts = require('typescript');
+    const file = path.join(__dirname, '../constants/copy.ts');
+    const load = createRequire(file);
+    const source = load('./coreMessagesCopy.ts');
+    const { localise } = load('../utils/i18n/defineCopy.ts');
+    const statsMessages = localise('statsMessages', source.statsMessages, {
+      'statsMessages.cargo.items_many': 'Artículos: {{count}}',
+      'statsMessages.saved.albums_many': 'Álbumes: {{count}}',
+      'statsMessages.quality.picked4k_many': 'Selecciones 4K: {{count}}',
+      'statsMessages.quality.videos_many': 'Vídeos: {{count}}',
+      'statsMessages.quality.tracks_many': 'Pistas: {{count}}',
+      'statsMessages.quality.photosUnit_many': 'Fotos: {{count}}',
+      'statsMessages.speed.boosted_many': 'Descargas aceleradas: {{count}}',
+      'statsMessages.speed.histRead_many': 'Descargas: {{count}} · {{k}} MB/s',
+      'statsMessages.year.downloadsUnit_many': '{{count}} descargas acumuladas',
+      'statsMessages.year.story.withCount.afterDark_many': '{{count}} descargas, sobre todo de noche.',
+      'statsMessages.year.story.withCount.anyTime_many': '{{count}} descargas en el año.',
+    }, [], 'es');
+    const { outputText } = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    });
+    const localized = {};
+    new Function('require', 'exports', outputText)((name) =>
+      name === './coreMessagesCopy.ts' ? { ...source, statsMessages } : load(name), localized);
+
+    const count = 1_000_000;
+    const shown = '1.000.000';
+    const copy = localized.statsCopy;
+    check('Stats copy uses the target plural and displays the caller-formatted count', eq([
+      copy.cargo.items(count, shown),
+      copy.saved.albums(shown, count),
+      copy.quality.picked4k(count, shown),
+      copy.speed.histRead('25–30', count, shown),
+    ], [
+      'Artículos: 1.000.000',
+      'Álbumes: 1.000.000',
+      'Selecciones 4K: 1.000.000',
+      'Descargas: 1.000.000 · 25–30 MB/s',
+    ]));
+    check('Stats formats quality and Boost totals in the target language', eq([
+      copy.quality.videos(count, shown),
+      copy.quality.tracks(count, shown),
+      copy.quality.photosUnit(count, shown),
+      copy.speed.boosted(count, shown),
+    ], ['Vídeos: 1.000.000', 'Pistas: 1.000.000', 'Fotos: 1.000.000', 'Descargas aceleradas: 1.000.000']));
+    check('Year ticket uses the target plural for its total and both story captions', eq([
+      copy.year.downloadsUnit(count),
+      copy.year.story(shown, count, true),
+      copy.year.story(shown, count, false),
+    ], ['descargas acumuladas', '1.000.000 descargas, sobre todo de noche.', '1.000.000 descargas en el año.']));
+  }
+
   // ---- schema / migrations
   const db = fakeDb();
   await Schema.migrate(db);
@@ -214,6 +270,28 @@ async function main() {
   check('flush: after a minute', Rec.shouldFlush(T0, T0 + 60000, false) === true);
   check('flush: events are immediate', Rec.shouldFlush(T0, T0 + 1, true) === true);
   check('flush: first ever', Rec.shouldFlush(0, T0, false) === true);
+
+  {
+    let at = T0, writes = 0;
+    const store = {
+      gen: () => 0, getBaseline: async () => null, setBaseline: async () => {},
+      commitPlan: async () => { writes++; return true; },
+    };
+    const r = Rec.createRecorder({ store, prefs: () => ({ keepStats: true }), now: () => at, tz: () => 0, origin: () => ({ source: null, category: null }) });
+    const paused = lsnap({ state: 'paused', sessionBytes: 12 });
+    await r.onSnapshot([], [paused]);
+    for (let i = 0; i < 60; i++) {
+      at += 60000;
+      await r.onSnapshot([], [paused]);
+    }
+    check('an idle hour does not rewrite an unchanged paused baseline', writes === 0, writes);
+    await r.onSnapshot([], [paused, lsnap({ id: 'd2', state: 'paused' })]);
+    await r.flush();
+    check('a new zero-byte paused item still persists on explicit flush', writes === 1, writes);
+    at += 60000;
+    await r.onSnapshot([], [lsnap({ state: 'downloading', sessionBytes: 12 }), lsnap({ id: 'd2', state: 'paused' })]);
+    check('time spent downloading persists even when no bytes moved', writes === 2, writes);
+  }
 
   // The app goes to the background between a removal and the next snapshot: the write in between must not forget it.
   for (const flushBetween of [false, true]) {
@@ -1088,6 +1166,22 @@ async function main() {
     const T = DN(2026, 11, 28);
     const all = await st.slice(Sl.allRange(T), 0);
     const c = Sl.cardsOf(all, { today: T, tz: 0 });
+    let detailReads = 0;
+    const observed = { ...all, rows: new Proxy(all.rows, {
+      get(target, key) {
+        if (/^\d+$/.test(String(key))) detailReads++;
+        return Reflect.get(target, key);
+      },
+    }) };
+    const cardsForLive = Sl.prepareCards(observed, 0);
+    detailReads = 0;
+    const todayLive = { days: { '2026-11-28': { downloaded: 51, activeSecs: 8 } } };
+    const beforeLive = cardsForLive({ today: T });
+    const afterLive = cardsForLive({ today: T, live: todayLive });
+    check('live stats update without rescanning finished transfers',
+      detailReads === 0 && beforeLive.cargoSize === afterLive.cargoSize && beforeLive.heat === afterLive.heat &&
+      afterLive.downloaded === c.downloaded + 51 && afterLive.activeSecs === c.activeSecs + 8 &&
+      afterLive.board.downloadingSecs === afterLive.activeSecs);
     check('slice all: rows plus folded months', all.rows.length === 2 && all.monthly.length === 1 && all.parts.via.video.count === 1 && all.parts.via.torrent.count === 1);
     check('slice all: cargo has an unknown row', c.cargoCount.rows.some((r) => r.via === '') && c.cargoCount.rows.reduce((a, r) => a + r.pct, 0) === 100);
     const month = await st.slice({ kind: 'month', start: DN(2026, 11, 1), end: DN(2026, 11, 30) }, 0);

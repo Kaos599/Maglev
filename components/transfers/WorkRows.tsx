@@ -4,10 +4,11 @@ import { useRouter } from 'expo-router';
 import type { VideoJob, VideoQueue } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, videoReadErrorTitle, workRowCopy } from '../../constants/copy';
+import { allFilesAccessCopy, PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, videoReadErrorTitle, workRowCopy } from '../../constants/copy';
 import { Button, PressableScale, ProgressBar, type ButtonVariant } from '../ui';
 import { OPTIONS_COPY } from '../../utils/downloadOptions';
 import { addedCount, alreadyCount, bulkRetryCount, safeBulkRetryCount, canTryWithAccount, failedCount, isPlaylistUrl, reselectPost, needAccountCount, notAddedCount, unreachedCount } from '../../utils/videoPlaylist';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { CARD_TOO_BIG_TEXT } from '../../utils/downloadCopy';
 import { isMusicLink, isPostLink, linkKind, videoSiteErrorMessage } from '../../utils/videoSites';
 import { BROWSER_ACTION_ACCESSIBILITY_LABEL, isSignInCode } from '../../utils/signIn';
@@ -160,7 +161,7 @@ export function filterRows(rows: readonly WorkRow[], filter: TransferFilter, que
   return rows.filter((r) => rowShown(r.working, filter, r.paused) && (!q || r.name.toLowerCase().includes(q)));
 }
 
-function jobFix(j: VideoJob, router: ReturnType<typeof useRouter>): RowButton | null {
+function jobFix(j: VideoJob, router: ReturnType<typeof useRouter>, words: Pick<typeof C, 'openJob' | 'tryAgain' | 'title'> = C): RowButton | null {
   const b = (label: string, onPress: () => void, accessibilityLabel?: string): RowButton => ({ label, onPress, variant: 'secondary', accessibilityLabel });
   // Old jobs can still carry a browser action. A private link stays private even after its tab closes.
   const action = j.private && j.action === 'open_browser' ? 'open' : j.action;
@@ -169,15 +170,15 @@ function jobFix(j: VideoJob, router: ReturnType<typeof useRouter>): RowButton | 
     case 'open_browser':
       return b(quickShareCopy.video.openInBrowser, () => openBrowser(router, { url: j.url }), BROWSER_ACTION_ACCESSIBILITY_LABEL);
     case 'open':
-      return b(C.openJob, () => router.push({ pathname: '/download-options', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
+      return b(words.openJob, () => router.push({ pathname: '/download-options', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
     case 'try_again':
-      return b(C.tryAgain, () => router.push({ pathname: '/add-download', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
+      return b(words.tryAgain, () => router.push({ pathname: '/add-download', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
     case 'free_space':
       return b(workRowCopy.freeSpace, () => router.push('/free-space'));
     case 'update':
       return b(workRowCopy.update, () => router.push('/settings/updates'));
     case 'choose_videos':
-      return b(C.title, () => router.push({ pathname: '/choose-videos', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
+      return b(words.title, () => router.push({ pathname: '/choose-videos', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
     case 'storage':
       return b(quickShareCopy.video.openStorage, () => router.push('/settings/storage'));
     default:
@@ -218,8 +219,10 @@ function jobRow(j: VideoJob, router: ReturnType<typeof useRouter>, work: VideoWo
       buttons: [{ label: C.cancelJob, variant: 'secondary', onPress: () => void work.cancel(j.id) }],
     };
   }
-  const fix = jobFix(j, router);
-  const remove: RowButton = { label: workRowCopy.remove, variant: 'ghost', onPress: () => void work.dismiss(j.id) };
+  // The line about the access waits for a native speaker, so its buttons keep its language.
+  const say = <T,>(words: T): T => j.code === 'ALL_FILES_ACCESS_OFF' ? inLanguageOf('allFilesAccess.held', words) : words;
+  const fix = jobFix(j, router, say(C));
+  const remove: RowButton = { label: say(workRowCopy).remove, variant: 'ghost', onPress: () => void work.dismiss(j.id) };
   // The line always says what happened; the video's own title is the row's name, so a title that reads like an alert
   // is never mistaken for one from Maglev or the phone. A sign-in code names the problem in its own words.
   let line: string;
@@ -233,6 +236,8 @@ function jobRow(j: VideoJob, router: ReturnType<typeof useRouter>, work: VideoWo
     line = quickShareCopy.video.noSpaceTitle;
   } else if (j.code === 'FILE_TOO_LARGE') {
     line = CARD_TOO_BIG_TEXT;
+  } else if (j.code === 'ALL_FILES_ACCESS_OFF') {
+    line = allFilesAccessCopy.heldSentence;
   } else if (j.action === 'storage') {
     // A download folder the engine can't write to is not the video's fault: say what to fix instead.
     line = quickShareCopy.video.storageBody;

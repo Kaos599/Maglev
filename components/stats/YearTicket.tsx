@@ -9,6 +9,7 @@ import Svg, { Defs, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg
 import { maglevEngine } from 'maglev-engine';
 import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, alpha, shareCardColors as K, shareCardType as F, spacing, touch, type } from '../../constants/theme';
+import { commonCopy } from '../../constants/commonCopy.ts';
 import { notices, statsCopy as C } from '../../constants/copy';
 import { Button, ButtonPair, Sheet } from '../ui';
 import { PressableScale } from '../ui/PressableScale';
@@ -17,6 +18,8 @@ import { Card, SecHead, type SectionProps, useStatsStyles } from './cards';
 import { frameD, rectD, spriteD, SPRITES } from './pixels';
 import { MARK_BODY, MARK_CYAN, MARK_LIME, MARK_LINES, MARK_RAILS } from '../brand/markPaths';
 import { getStatsStore } from '../../utils/stats';
+import { partsText } from '../../utils/stats/format';
+import { readoutCopy } from '../../constants/readoutCopy.ts';
 import { asSliceRange, type Slice } from '../../utils/stats/slice';
 import {
   figureRows, getTicketOptions, setTicketOptions, ticketFileName, ticketLines, ticketWindow, yearRange, TICKET_OPTION_KEYS,
@@ -245,10 +248,10 @@ function Tile({ size }: { size: number }) {
 const cardLabel = (l: TicketLines): string =>
   [
     l.kicker,
-    `${l.big.n} ${l.big.unit}`,
+    partsText(l.big),
     l.story,
     l.hour ? C.year.departs.replace('|', l.hour) : '',
-    ...l.figures.map((f) => `${f.label}: ${f.n}${f.unit ? ` ${f.unit}` : ''}`),
+    ...l.figures.map((f) => readoutCopy.stats.itemValue({ title: f.label, value: partsText(f) })),
   ]
     .filter(Boolean)
     .join('. ');
@@ -285,8 +288,13 @@ export function ShareCard({ lines, width, viewRef }: { lines: TicketLines; width
       <View style={st.head}>
         <Text allowFontScaling={false} style={st.kick}>{lines.kicker}</Text>
         <View style={st.bigRow}>
+          {lines.big.before ? (
+            <Text allowFontScaling={false} style={[st.bigU, /\s$/.test(lines.big.before) && st.bigBefore]}>{lines.big.before.trimEnd()}</Text>
+          ) : null}
           <Text allowFontScaling={false} style={st.bigN}>{lines.big.n}</Text>
-          <Text allowFontScaling={false} style={st.bigU}>{lines.big.unit}</Text>
+          {lines.big.after ? (
+            <Text allowFontScaling={false} style={[st.bigU, /^\s/.test(lines.big.after) && st.bigAfter]}>{lines.big.after.trimStart()}</Text>
+          ) : null}
         </View>
         <Text allowFontScaling={false} style={st.story}>
           {lines.story}
@@ -307,12 +315,15 @@ export function ShareCard({ lines, width, viewRef }: { lines: TicketLines; width
               {row.map((f) => (
                 <View key={f.key} style={st.fig}>
                   <View style={st.figV}>
+                    {f.before ? (
+                      <Text allowFontScaling={false} style={[st.figU, /\s$/.test(f.before) && st.figBefore]}>{f.before.trimEnd()}</Text>
+                    ) : null}
                     <Text allowFontScaling={false} style={st.figN} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
                       {f.n}
                     </Text>
-                    {f.unit ? (
-                      <Text allowFontScaling={false} style={st.figU}>
-                        {f.unit}
+                    {f.after ? (
+                      <Text allowFontScaling={false} style={[st.figU, /^\s/.test(f.after) && st.figAfter]}>
+                        {f.after.trimStart()}
                       </Text>
                     ) : null}
                   </View>
@@ -330,7 +341,7 @@ export function ShareCard({ lines, width, viewRef }: { lines: TicketLines; width
       </View>
       <View style={st.foot}>
         <Tile size={26 * k} />
-        <Text allowFontScaling={false} style={st.word}>MAGLEV</Text>
+        <Text allowFontScaling={false} style={st.word}>{'MAGLEV' /* i18n-ok: product name */}</Text>
         <Text allowFontScaling={false} style={st.tag}>{C.year.tagline}</Text>
       </View>
     </View>
@@ -445,7 +456,7 @@ export function TicketSheet({ visible, onClose, now }: { visible: boolean; onClo
       <Text style={[s.cap, { marginVertical: spacing.sm }]}>{C.year.privacyNote}</Text>
       <ButtonPair>
         <Button label={C.year.shareImage} fullWidth disabled={!lines || busy} onPress={share} />
-        <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+        <Button label={commonCopy.actions.cancel} variant="secondary" fullWidth onPress={onClose} />
       </ButtonPair>
     </Sheet>
   );
@@ -469,9 +480,11 @@ const makeCardStyles = (k: number) =>
     moon: { position: 'absolute', right: 26 * k, top: 22 * k },
     head: { paddingTop: 22 * k, paddingHorizontal: 24 * k },
     kick: { ...F.bold, fontSize: SZ.kick * k, lineHeight: SZ.kick * 1.25 * k, letterSpacing: SZ.kick * 0.12 * k, color: K.kicker, textTransform: 'uppercase' },
-    bigRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 * k, marginTop: 8 * k },
+    bigRow: { flexDirection: 'row', alignItems: 'baseline', marginTop: 8 * k },
     bigN: { ...F.hero, fontSize: SZ.hero * k, lineHeight: SZ.hero * 0.95 * k, letterSpacing: -SZ.hero * 0.035 * k, color: K.hero, includeFontPadding: false },
     bigU: { ...F.hero, fontSize: SZ.heroUnit * k, letterSpacing: -SZ.heroUnit * 0.01 * k, color: K.hero, includeFontPadding: false },
+    bigBefore: { marginEnd: 8 * k },
+    bigAfter: { marginStart: 8 * k },
     story: { ...F.medium, fontSize: SZ.story * k, lineHeight: SZ.story * 1.42 * k, color: K.story, marginTop: 10 * k },
     storyB: { ...F.semi, color: K.strong },
     grid: { paddingTop: 18 * k, paddingHorizontal: 24 * k, rowGap: 12 * k },
@@ -479,7 +492,9 @@ const makeCardStyles = (k: number) =>
     fig: { flex: 1, minWidth: 0 },
     figV: { flexDirection: 'row', alignItems: 'baseline' },
     figN: { ...F.bold, flexShrink: 1, fontSize: SZ.fig * k, lineHeight: SZ.fig * 1.1 * k, letterSpacing: -SZ.fig * 0.02 * k, color: K.strong, includeFontPadding: false },
-    figU: { ...F.bold, fontSize: SZ.figUnit * k, marginLeft: 3 * k, color: K.unit, includeFontPadding: false },
+    figU: { ...F.bold, fontSize: SZ.figUnit * k, color: K.unit, includeFontPadding: false },
+    figBefore: { marginEnd: 3 * k },
+    figAfter: { marginStart: 3 * k },
     figL: { ...F.medium, fontSize: SZ.label * k, lineHeight: SZ.label * 1.25 * k, marginTop: 4 * k, color: K.label },
     scene: { flex: 1, minHeight: SCENE_MIN * k },
     foot: { position: 'absolute', left: 0, right: 0, bottom: 0, height: FOOT_H * k, flexDirection: 'row', alignItems: 'center', gap: 9 * k, paddingHorizontal: 24 * k },

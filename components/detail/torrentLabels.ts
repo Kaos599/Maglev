@@ -1,4 +1,5 @@
 import type { PausedBy, TorrentState } from 'maglev-engine';
+import { transfersCopy } from '../../constants/transfersCopy.ts';
 import type { ThemeColors } from '../../constants/theme';
 import { formatLimit } from '../../utils/speedLimits';
 import { fileKind } from '../../utils/fileKind';
@@ -16,28 +17,28 @@ export function stateLabel(
 ): string {
   switch (state) {
     case 'MOVING':
-      return extra?.moveProgress != null ? `Moving files… ${Math.round(extra.moveProgress * 100)}%` : 'Moving files…';
+      return extra?.moveProgress != null ? transfersCopy.status.moveWithProgress({ percent: Math.round(extra.moveProgress * 100) }) : transfersCopy.status.moveInProgress;
     case 'INITIALIZING':
-      return extra?.resolving ? resolvingLine(extra.resolving.peersSeen, extra.resolving.secs) : 'Getting info';
+      return extra?.resolving ? resolvingLine(extra.resolving.peersSeen, extra.resolving.secs) : transfersCopy.status.gettingInfo;
     case 'QUEUED':
       return reasonFor('queued', extra?.blocks)!.short;
     case 'DOWNLOADING':
       // Torrents never carry `offline`; the engine's block list says why one is stalled.
-      return extra?.blocks?.blocks?.some((b) => b.tag === 'offline') ? reasonFor('offline')!.short : 'Downloading';
+      return extra?.blocks?.blocks?.some((b) => b.tag === 'offline') ? reasonFor('offline')!.short : transfersCopy.status.downloading;
     case 'SEEDING':
-      return 'Done · Seeding';
+      return transfersCopy.status.seedingDone;
     case 'CHECKING':
-      return 'Checking';
+      return transfersCopy.status.checking;
     case 'ERROR':
-      return 'Error';
+      return transfersCopy.status.error;
     case 'COMPLETED':
-      return 'Done';
+      return transfersCopy.status.done;
     case 'PAUSED': {
       // A seed-limit stop with files ticked since it finished is paused, not done.
       const key = pausedBy === 'seed_limit' && extra?.finished === false ? 'seed_limit_more' : pausedBy;
-      const short = reasonFor(key, extra?.blocks)?.short ?? 'Paused';
-      if (pausedBy === 'seed_metered') return `Done · ${short}`;
-      if (pausedBy === 'schedule' && extra?.resumesAt) return `${short} · resumes ${extra.resumesAt}`;
+      const short = reasonFor(key, extra?.blocks)?.short ?? transfersCopy.status.paused;
+      if (pausedBy === 'seed_metered') return transfersCopy.status.doneWithReason({ reason: short });
+      if (pausedBy === 'schedule' && extra?.resumesAt) return transfersCopy.status.resumesAt({ reason: short, time: extra.resumesAt });
       return short;
     }
   }
@@ -80,15 +81,15 @@ export interface MoveFailure {
 export function moveFailure(code: string, message?: string): MoveFailure {
   switch (code) {
     case 'PERMISSION':
-      return { text: "Maglev can't write to that folder. Pick another one.", pickAgain: true };
+      return { text: transfersCopy.fileErrors.unwritableFolder, pickAgain: true };
     case 'DISK_FULL':
-      return { text: 'Not enough free storage there. Free some space or pick another folder.', pickAgain: true };
+      return { text: transfersCopy.fileErrors.moveNoSpace, pickAgain: true };
     case 'NOT_FOUND':
-      return { text: 'This torrent is no longer in your list.', pickAgain: false };
+      return { text: transfersCopy.fileErrors.moveTorrentGone, pickAgain: false };
     case 'UNSUPPORTED':
-      return { text: message || "Can't move this torrent right now. Try again in a moment.", pickAgain: true };
+      return { text: message || transfersCopy.fileErrors.moveBusy, pickAgain: true };
     default:
-      return { text: message || "Couldn't move the files. Try again.", pickAgain: false };
+      return { text: message || transfersCopy.fileErrors.moveFailed, pickAgain: false };
   }
 }
 
@@ -122,7 +123,7 @@ export function streamReadiness(file: {
 /** "Down 1 MB/s · Up 512 KB/s" for the limits that are set, or undefined when there are none. Same words as the sheet. */
 export function limitText(l: { downBps: number; upBps: number }): string | undefined {
   const parts: string[] = [];
-  if (l.downBps > 0) parts.push(`Down ${formatLimit(l.downBps)}`);
-  if (l.upBps > 0) parts.push(`Up ${formatLimit(l.upBps)}`);
+  if (l.downBps > 0) parts.push(transfersCopy.speed.down({ speed: formatLimit(l.downBps) }));
+  if (l.upBps > 0) parts.push(transfersCopy.speed.up({ speed: formatLimit(l.upBps) }));
   return parts.length ? parts.join(' · ') : undefined;
 }

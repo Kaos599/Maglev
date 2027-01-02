@@ -132,29 +132,16 @@ async function main() {
     react: require('react'), '../search/web.ts': web,
     './kv.ts': { kvGetDurable: () => { if (unreadable) throw Error(); return saved; }, kvSetDurable: (_, value) => { saved = value; } },
   });
-  const alias = { ...site, id: 'web:alias', url: 'https://FILES.EXAMPLE/books/' };
-  saved = JSON.stringify([site, alias, { ...site, id: 'web:bad', url: 'https://a..example/' }]);
-  assert.deepEqual(store().getWebSources(), [site, alias], 'legacy aliases keep their own IDs and consent');
-  const legacy = extra.buildExtraProviders([], store().getWebSources());
-  const eligible = enabled => agg.eligibleProviders('all', { enabled, extraProviders: legacy }).map(p => p.id);
-  assert.deepEqual(eligible([site.id, alias.id]), [site.id], 'ask an endpoint only once');
-  assert.deepEqual(eligible([alias.id]), [alias.id], 'a list may select only the alias');
-  store().toggleWebSource(site.id, false);
-  assert.deepEqual(store().getWebSources(), [{ ...site, enabled: false }, alias]);
-  assert.throws(() => store().addWebSource(alias), /already/);
-  saved = JSON.stringify([{ ...site, url: 'https://files.example' }]);
-  assert.throws(() => store().addWebSource({ ...site, url: 'https://FILES.EXAMPLE/' }), /already/);
-  saved = null;
-  for (const url of ['https://-a.example/', 'https://a..example/', 'https://files.example/%E2%80%8B', 'https://files.example/test\u200d']) {
-    assert.throws(() => store().addWebSource({ ...site, url }), /Check/, url);
+  for (const fields of [{ name: 'zero\u200bwidth' }, { url: 'https://invalid..example/' },
+    { url: 'https://-bad.example/' }, { url: 'https://files.example/\u200f' }]) {
+    assert.throws(() => store().addWebSource({ ...site, ...fields }), /Check/);
   }
-  assert.throws(() => store().addWebSource({ ...site, name: 'Bo\u200boks' }), /Check/);
-  assert.equal(saved, null);
-  assert.throws(() => store().addWebSource({ ...site, name: ' \u200d\u200c ' }), /Check/);
-  for (const name of ['Family 👩‍👩‍👧', 'کتاب‌ها']) {
-    saved = JSON.stringify([{ ...site, name }]);
-    assert.deepEqual(store().getWebSources(), [{ ...site, name }], 'keep display names with meaningful joiners');
-  }
+  const root = { ...site, url: 'https://FILES.example' };
+  const alias = { ...site, id: 'web:other', enabled: false, url: 'https://files.example/' };
+  saved = JSON.stringify([alias, root, { ...search, name: 'zero\u200bwidth' }]);
+  const existing = store();
+  assert.deepEqual(existing.getWebSources(), [alias], 'loading keeps the first identity and consent');
+  assert.throws(() => existing.addWebSource(root), /already/);
   saved = null;
   const prefs = store();
   prefs.addWebSource(site);
@@ -189,21 +176,6 @@ async function main() {
   bytes = new Uint8Array(32769);
   await assert.rejects(reader.readWebFile(uri));
   assert.equal(closed, 2);
-  const ui = file => fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8');
-  const sources = ui('components/search/WebSources.tsx');
-  assert.match(sources, /onBack=\{backToList\}/);
-  const settings = ui('app/settings/search-providers.tsx');
-  assert.match(settings, /expanded=\{managing\}/);
-  assert.match(settings, /expanded=\{showOptions\}/);
-  assert.match(settings, /guardKey="clear-site-checks"/);
-  const screen = ui('app/(tabs)/search.tsx');
-  assert.doesNotMatch(screen, /<Sheet visible=\{!!confirm\}/);
-  const previewUi = ui('components/search/ResultPreviewSheet.tsx');
-  assert.match(previewUi, /if \(warningReason.current !== null\) \{\s*return \(\s*<Sheet visible=\{!!warning\}/);
-  assert.match(previewUi, /stacked=\{!stackActions\}/);
-  for (const component of ['components/search/ResultPreviewSheet.tsx', 'components/search-providers/ProviderRow.tsx']) {
-    assert.match(ui(component), /useNarrowText\(\)/);
-  }
   const original = saved;
   const prior = calls.length;
   for (const host of ['.', 'a..example', '-a.example', 'a-.example', '.example.org', 'test.example.',

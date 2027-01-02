@@ -1140,6 +1140,11 @@ impl TorrentStateLive {
         if let Err(e) = self.files.on_piece_completed(id) {
             debug!(?id, "file storage errored in on_piece_completed(): {e:#}");
         }
+        // MAGLEV PATCH (hunk 41): a sync failed since the last piece. Nothing more can be saved, so going on would only
+        // download what the next start downloads again. It stops with the error, as after a failed write.
+        if let Some(e) = self.files.unsynced_files().and_then(|files| files.failure()) {
+            return self.on_fatal_error(anyhow::anyhow!("error saving torrent data to the disk: {e}"));
+        }
         let mut g = self.lock_write("on_piece_completed");
         let locked = &mut **g;
         let pieces = locked.get_pieces_mut()?;
@@ -1462,6 +1467,16 @@ impl PeerConnectionHandler for &'_ PeerHandler {
                 .maglev_connect_diag
                 .encryption(encrypted, fell_back);
         }
+    }
+
+    fn maglev_may_stay_silent(&self, answer_within: Duration) -> bool {
+        // With every peer slot taken, a peer that only keeps us choked would keep out one that may send. The extra peers
+        // over mobile data have slots of their own, and their own rule (`maglev_watch_mobile_peer`).
+        let has_room = self.maglev_mobile || self.state.peer_semaphore.available_permits() > 0;
+        self.state
+            .peers
+            .with_live(self.addr, |live| peer::may_stay_silent(live.owed_for(), answer_within, has_room))
+            .unwrap_or(false)
     }
 
     fn on_handshake(&self, handshake: Handshake, ckind: ConnectionKind) -> anyhow::Result<()> {
@@ -2049,6 +2064,14 @@ impl PeerHandler {
             };
 
             for chunk in self.state.lengths.iter_chunk_infos(next) {
+                // MAGLEV PATCH (hunk 38): another peer may have written part of this piece before it was given back or
+                // stolen. Those chunks are not fetched twice, and take nothing from the speed limit.
+                match self.chunk_wanted(&chunk) {
+                    Some(true) => {}
+                    Some(false) => continue,
+                    None => break,
+                }
+
                 let request = Request {
                     index: next.get(),
                     begin: chunk.offset,
@@ -2070,6 +2093,11 @@ impl PeerHandler {
                 }
 
                 aframe!(self.wait_for_request_slot()).await;
+
+                // MAGLEV PATCH (hunk 38): a choke or a steal may have taken the piece away during the waits above.
+                if self.chunk_wanted(&chunk).is_none() {
+                    break;
+                }
 
                 match self
                     .state
@@ -2111,7 +2139,36 @@ impl PeerHandler {
 
     fn on_i_am_choked(&self) {
         self.lock_flow_control("i_am_choked = true").i_am_choked = true;
+        // MAGLEV PATCH (hunk 38): a choke drops every request the peer had not answered (BEP 3; we don't offer the fast
+        // extension, which would have it say so per request). Its pieces go back to the queue for other peers. Before,
+        // they waited here for blocks that would never come. The blocks already written are kept.
+        let given_back = self
+            .state
+            .peers
+            .with_live_mut(self.addr, "i_am_choked", |live| {
+                live.forget_inflight_requests();
+                let mut g = self.state.lock_write("i_am_choked");
+                match g.get_pieces_mut() {
+                    Ok(pieces) => pieces.release_pieces_owned_by(self.addr),
+                    // Paused: the pieces are back in the queue already.
+                    Err(_) => 0,
+                }
+            })
+            .unwrap_or(0);
         self.notify_request_slots_changed();
+        if given_back > 0 {
+            trace!(given_back, "choked, gave pieces back to the queue");
+            self.state.new_pieces_notify.notify_waiters();
+        }
+    }
+
+    /// MAGLEV PATCH (hunk 38): whether this chunk still has to be asked for. None when the piece is not this peer's any
+    /// more: a choke gave it back, another peer stole it, or the torrent was paused.
+    fn chunk_wanted(&self, chunk: &ChunkInfo) -> Option<bool> {
+        let g = self.state.lock_read("chunk_wanted");
+        let pieces = g.get_pieces().ok()?;
+        let inflight = pieces.get_inflight(chunk.piece_index)?;
+        (inflight.peer == self.addr).then(|| !pieces.chunks().maglev_chunk_written(chunk))
     }
 
     fn on_peer_interested(&self) {
@@ -2170,7 +2227,8 @@ impl PeerHandler {
         if !should_process {
             return Ok(());
         }
-        self.state
+        let processed = self
+            .state
             .process_received_chunk(
                 self.addr,
                 &self.counters,
@@ -2179,7 +2237,19 @@ impl PeerHandler {
                 piece.len() as u64,
                 self.maglev_mobile,
             )
-            .await
+            .await;
+        match processed {
+            // MAGLEV PATCH (hunk 38): the bad block may be from a peer that had the piece before, so this one stays. The
+            // piece is fetched again from one peer alone, and that peer is dropped if it fails again.
+            Err(e)
+                if e.downcast_ref::<crate::webseed::PieceHashFailed>()
+                    .is_some_and(|failed| failed.shared) =>
+            {
+                debug!("a piece with blocks from several peers failed its check, keeping the peer");
+                Ok(())
+            }
+            processed => processed,
+        }
     }
 }
 
@@ -2290,8 +2360,8 @@ impl TorrentStateLive {
                 match chunk_marking_result {
                     Some(ChunkMarkingResult::Completed) => {
                         trace!("piece={} done, will write and checksum", piece.index);
-                        // Remove from inflight to prevent others from stealing it during hash check.
-                        g.get_pieces_mut()?.take_inflight(chunk_info.piece_index)
+                        // MAGLEV PATCH (hunk 37): it stays in flight, marked so that nobody steals it during the check.
+                        g.get_pieces_mut()?.begin_check(chunk_info.piece_index)
                     }
                     Some(ChunkMarkingResult::PreviouslyCompleted) => {
                         // TODO: we might need to send cancellations here.
@@ -2308,7 +2378,7 @@ impl TorrentStateLive {
                 }
             };
 
-            // We don't care about per piece lock anymore, as it's removed from inflight pieces.
+            // We don't care about per piece lock anymore, as a piece being checked can't be stolen.
             // It shouldn't impact perf anyway, but dropping just in case.
             drop(ppl_guard);
 
@@ -2317,14 +2387,42 @@ impl TorrentStateLive {
                 None => return Ok(()),
             };
 
-            match state
+            let checked = state
                 .file_ops()
                 .check_piece(chunk_info.piece_index)
-                .with_context(|| format!("error checking piece={index}"))?
-            {
+                .with_context(|| format!("error checking piece={index}"));
+            let checked = match checked {
+                Ok(checked) => checked,
+                Err(e) => {
+                    // MAGLEV PATCH (hunk 37): the piece couldn't be read back. It goes back to the queue. When the torrent
+                    // was paused meanwhile there is no tracker here any more, and the pause has already requeued it.
+                    let give_up = {
+                        let mut g = state.lock_write("mark_piece_unreadable");
+                        match g.get_pieces_mut() {
+                            Ok(pieces) => {
+                                pieces.take_inflight(chunk_info.piece_index);
+                                pieces.mark_piece_unreadable(chunk_info.piece_index)
+                            }
+                            Err(_) => false,
+                        }
+                    };
+                    if give_up {
+                        error!(
+                            id = state.shared.id,
+                            info_hash = ?state.shared.info_hash,
+                            "FATAL: error reading a written piece from disk: {e:#}"
+                        );
+                        return state.on_fatal_error(e);
+                    }
+                    state.new_pieces_notify.notify_waiters();
+                    return Err(e);
+                }
+            };
+            match checked {
                 true => {
                     {
                         let mut g = state.lock_write("mark_piece_downloaded");
+                        g.get_pieces_mut()?.take_inflight(chunk_info.piece_index);
                         // MAGLEV PATCH: a stolen piece keeps its chunks, so its mobile share is counted per chunk,
                         // and it is added under this lock before the progress moves: a reader never sees the
                         // piece in the progress without its mobile share.
@@ -2379,18 +2477,23 @@ impl TorrentStateLive {
                     state.transmit_haves(chunk_info.piece_index);
                 }
                 false => {
+                    let shared = {
+                        let mut g = state.lock_write("mark_piece_broken");
+                        let pieces = g.get_pieces_mut()?;
+                        let shared = pieces.maglev_is_shared(chunk_info.piece_index);
+                        pieces.take_inflight(chunk_info.piece_index);
+                        pieces.mark_piece_hash_failed(chunk_info.piece_index);
+                        shared
+                    };
                     warn!(
                         id = state.shared.id,
                         info_hash = ?state.shared.info_hash,
                         ?addr,
-                        "checksum for piece={} did not validate. disconnecting peer.", index
+                        shared,
+                        "checksum for piece={} did not validate", index
                     );
-                    state
-                        .lock_write("mark_piece_broken")
-                        .get_pieces_mut()?
-                        .mark_piece_hash_failed(chunk_info.piece_index);
                     state.new_pieces_notify.notify_waiters();
-                    return Err(crate::webseed::PieceHashFailed.into());
+                    return Err(crate::webseed::PieceHashFailed { shared }.into());
                 }
             };
             Ok(())
@@ -2511,3 +2614,136 @@ fn format_peer_client_name(value: &ByteBuf<'_>) -> Option<String> {
     Some(client_name)
 }
 
+#[cfg(all(test, unix))]
+mod tests {
+    use std::path::Path;
+
+    use sha1w::{ISha1, Sha1};
+
+    use super::*;
+    use crate::{
+        AddTorrent, AddTorrentOptions, Session, SessionOptions,
+        torrent_state::{ManagedTorrentHandle, stats::TorrentStatsState},
+    };
+
+    const CHUNK: u32 = 16384;
+
+    /// One piece over two files of a chunk each, and nobody to fetch it from.
+    async fn one_piece_torrent(dir: &Path) -> anyhow::Result<(Arc<Session>, ManagedTorrentHandle)> {
+        let mut torrent = b"d4:infod5:filesld6:lengthi16384e4:pathl3:oneeed6:lengthi16384e4:pathl3:twoeee4:name4:test12:piece lengthi32768e6:pieces20:".to_vec();
+        let mut hash = Sha1::new();
+        hash.update(&[1u8; 2 * CHUNK as usize]);
+        torrent.extend_from_slice(&hash.finish());
+        torrent.extend_from_slice(b"ee");
+        let session = Session::new_with_opts(
+            dir.to_owned(),
+            SessionOptions {
+                persistence: None,
+                listen: None,
+                dht: None,
+                disable_local_service_discovery: true,
+                disable_trackers: true,
+                ..Default::default()
+            },
+        )
+        .await?;
+        let handle = session
+            .add_torrent(
+                AddTorrent::from_bytes(torrent),
+                Some(AddTorrentOptions {
+                    output_folder: Some(dir.to_string_lossy().into_owned()),
+                    overwrite: true,
+                    ..Default::default()
+                }),
+            )
+            .await?
+            .into_handle()
+            .context("no handle")?;
+        tokio::time::timeout(Duration::from_secs(10), handle.wait_until_initialized()).await??;
+        Ok((session, handle))
+    }
+
+    fn peer_addr() -> PeerHandle {
+        PeerHandle::from(([127, 0, 0, 1], 6881))
+    }
+
+    fn take_piece(live: &TorrentStateLive) {
+        let mut g = live.lock_write("test");
+        let locked = &mut **g;
+        let got = locked.pieces.as_mut().unwrap().acquire_piece(AcquireRequest {
+            peer: peer_addr(),
+            peer_avg_time: None,
+            priority_pieces: std::iter::empty(),
+            file_priorities: &locked.file_priorities,
+            file_infos: &live.metadata.file_infos,
+            peer_has_piece: |_| true,
+            can_steal: |_| true,
+        });
+        assert!(matches!(got, AcquireResult::Reserved(_)), "the piece is not in the queue: {got:?}");
+    }
+
+    async fn receive_chunk(live: &TorrentStateLive, begin: u32) -> anyhow::Result<()> {
+        let data = vec![1u8; CHUNK as usize];
+        let index = live.lengths.validate_piece_index(0).unwrap();
+        let chunk = live.lengths.chunk_info_from_received_data(index, begin, CHUNK).unwrap();
+        let piece = Piece::from_data(0, begin, &data[..]);
+        live.process_received_chunk(
+            peer_addr(),
+            &AtomicPeerCounters::default(),
+            &piece,
+            &chunk,
+            u64::from(CHUNK),
+            false,
+        )
+        .await
+    }
+
+    fn running(live: &TorrentStateLive) -> bool {
+        live.lock_read("test").fatal_errors_tx.is_some()
+    }
+
+    async fn wait_for_error(handle: &ManagedTorrentHandle) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !matches!(handle.stats().state, TorrentStatsState::Error) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the torrent did not stop with the error");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_piece_that_cannot_be_read_back_is_tried_again_then_stops_the_torrent() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (session, handle) = one_piece_torrent(dir.path()).await?;
+        let live = handle.live().context("not live")?;
+        for attempt in 1..=3 {
+            assert!(running(&live), "stopped after {} failed reads", attempt - 1);
+            take_piece(&live);
+            receive_chunk(&live, 0).await?;
+            // The first chunk is gone from the disk when the second one completes the piece.
+            std::fs::File::options().write(true).open(dir.path().join("one"))?.set_len(0)?;
+            assert!(receive_chunk(&live, CHUNK).await.is_err());
+        }
+        assert!(!running(&live));
+        wait_for_error(&handle).await;
+        session.stop().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_sync_stops_the_torrent_at_the_next_piece() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (session, handle) = one_piece_torrent(dir.path()).await?;
+        let live = handle.live().context("not live")?;
+        take_piece(&live);
+        receive_chunk(&live, 0).await?;
+        let files = live.files.unsynced_files().context("nothing to sync")?;
+        files.sync_with(|_| Err(std::io::Error::from_raw_os_error(28)));
+        let err = receive_chunk(&live, CHUNK).await.unwrap_err();
+        assert!(format!("{err:#}").contains("os error 28"), "{err:#}");
+        wait_for_error(&handle).await;
+        session.stop().await;
+        Ok(())
+    }
+}

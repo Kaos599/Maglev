@@ -35,10 +35,11 @@ object QuickShareAdd {
         val largestFile: Long? = sizeBytes,
         val canRepair: Boolean = false,
         val expired: Boolean = false,
+        val localTorrentAddress: Boolean = false,
     ) {
         /** An early or stale queue tap cannot grant permission to restore a saved torrent. */
         fun allowsTorrentAction(loaded: Boolean, restore: Boolean, queued: Boolean): Boolean =
-            loaded && restore == canRepair && !(restore && queued)
+            !localTorrentAddress && loaded && restore == canRepair && !(restore && queued)
     }
     data class Existing(val percent: Int)
     /** [shortfallBytes]: what the user must free for the share to fit. [othersPending]: unfinished downloads hold part of the space. */
@@ -122,7 +123,9 @@ object QuickShareAdd {
             ShareKind.MAGNET, ShareKind.TORRENT_FILE -> {
                 val src = localTorrent ?: cls.source ?: return Info(null, null, null, null)
                 val meta = EngineHost.resolveMetadata(src, METADATA_MS)
-                if (meta["ok"] != true) Info(null, null, null, cls.infoHash)
+                if (meta["ok"] != true) Info(
+                    null, null, null, cls.infoHash, localTorrentAddress = meta["code"] == "LAN_ADDRESS",
+                )
                 else {
                     val files = Json.list(meta["files"])
                     Info(
@@ -265,7 +268,7 @@ object QuickShareAdd {
         val code = probe["code"] as? String
         // A share link with no file behind it: the engine's words, never the read for video.
         if (code != null && code.startsWith("SHARE_")) {
-            return Answer.Share(code, (probe["message"] as? String)?.ifEmpty { null } ?: QuickShareText.COULD_NOT_CHECK)
+            return Answer.Share(code, QuickShareText.shareBody(code, probe["message"] as? String))
         }
         val status = (probe["http_status"] as? Number)?.toInt() ?: -1
         // Said by the server itself, whatever page came with it (a sign-in, too many asks).
@@ -370,7 +373,7 @@ object QuickShareAdd {
             return Json.failure("CHECK_LINK", "Check this link again.")
         }
         return add(url, namedOptions(name, paused, noSession, signIn) + hints + mapOf(
-            "duplicateAction" to "check", "duplicatePlan" to plan,
+            "duplicateAction" to "check", "duplicatePlan" to plan, "seenSize" to file.sizeBytes,
         ))
     }
 
@@ -442,6 +445,7 @@ object QuickShareAdd {
             EngineHost.addDownload(url, login + heldMark(held) + mapOf(
                 "stats" to shareTag(held), "duplicateAction" to "check",
                 "name" to file?.name, "duplicateMime" to file?.mime, "duplicatePlan" to file?.plan,
+                "seenSize" to file?.sizeBytes,
             ) + hold)
         } else {
             EngineHost.addTorrent(localTorrent ?: cls.source ?: "", mapOf("stats" to mapOf("via" to "share")) + hold)

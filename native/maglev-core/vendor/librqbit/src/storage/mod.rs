@@ -23,6 +23,7 @@
 //! Vectored so that we issue 1 write call for a potentially non-contiguous chunk.
 
 pub mod filesystem;
+pub use filesystem::{FileProof, Synced, UnsyncedFiles};
 
 #[cfg(feature = "storage_examples")]
 pub mod examples;
@@ -37,6 +38,7 @@ use std::{
     any::{Any, TypeId},
     io::IoSlice,
     path::Path,
+    sync::Arc,
 };
 
 use librqbit_core::lengths::ValidPieceIndex;
@@ -189,6 +191,22 @@ pub trait TorrentStorage: Send + Sync {
         Err(StaleSelectedFile.into())
     }
 
+    /// MAGLEV PATCH (hunk 24): the file's version when only its change time moved, so its bytes need the proof of the piece
+    /// hashes before `check_selected_file` lets it go. None when it needs none. `len` is its length in the torrent.
+    fn start_proof(&self, _file_id: usize, _filename: &Path, _len: u64) -> anyhow::Result<Option<FileProof>> {
+        Ok(None)
+    }
+
+    /// MAGLEV PATCH (hunk 24): a storage of its own descriptors to read these files through, and no others. It can't write.
+    fn open_for_proof(&self, _file_ids: &[usize]) -> anyhow::Result<Box<dyn TorrentStorage>> {
+        Err(StaleSelectedFile.into())
+    }
+
+    /// MAGLEV PATCH (hunk 24): the hashes matched. An error when the file moved since `start_proof`.
+    fn finish_proof(&self, _file_id: usize, _filename: &Path, _proof: &FileProof) -> anyhow::Result<()> {
+        Err(StaleSelectedFile.into())
+    }
+
     /// Removes a selected file only if it still passes the local storage check.
     fn remove_selected_file(&self, _file_id: usize, _filename: &Path) -> anyhow::Result<()> {
         Err(StaleSelectedFile.into())
@@ -209,6 +227,16 @@ pub trait TorrentStorage: Send + Sync {
     fn close_file(&self, _file_id: usize) -> anyhow::Result<()> {
         Ok(())
     }
+
+    /// MAGLEV PATCH (hunk 41): where this storage notes the files it wrote and has not synced. The saved bitfield is written
+    /// only after they are. None for a storage that keeps nothing on a disk of ours.
+    fn unsynced_files(&self) -> Option<Arc<UnsyncedFiles>> {
+        None
+    }
+
+    /// MAGLEV PATCH (hunk 41): notes a file as if it had just been written. The full check at the start needs it: it may
+    /// read bytes that an earlier run wrote and that are not on the disk yet.
+    fn note_unsynced(&self, _file_id: usize) {}
 
     /// Callback called every time a piece has completed and has been validated.
     /// Default implementation does nothing, but can be override in trait implementations.
@@ -255,6 +283,18 @@ impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
         (**self).check_selected_file(file_id, filename)
     }
 
+    fn start_proof(&self, file_id: usize, filename: &Path, len: u64) -> anyhow::Result<Option<FileProof>> {
+        (**self).start_proof(file_id, filename, len) // MAGLEV PATCH (hunk 24)
+    }
+
+    fn open_for_proof(&self, file_ids: &[usize]) -> anyhow::Result<Box<dyn TorrentStorage>> {
+        (**self).open_for_proof(file_ids) // MAGLEV PATCH (hunk 24)
+    }
+
+    fn finish_proof(&self, file_id: usize, filename: &Path, proof: &FileProof) -> anyhow::Result<()> {
+        (**self).finish_proof(file_id, filename, proof) // MAGLEV PATCH (hunk 24)
+    }
+
     fn remove_selected_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {
         (**self).remove_selected_file(file_id, filename)
     }
@@ -285,6 +325,14 @@ impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
 
     fn close_file(&self, file_id: usize) -> anyhow::Result<()> {
         (**self).close_file(file_id) // MAGLEV PATCH (hunk 25)
+    }
+
+    fn unsynced_files(&self) -> Option<Arc<UnsyncedFiles>> {
+        (**self).unsynced_files() // MAGLEV PATCH (hunk 41)
+    }
+
+    fn note_unsynced(&self, file_id: usize) {
+        (**self).note_unsynced(file_id) // MAGLEV PATCH (hunk 41)
     }
 }
 

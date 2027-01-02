@@ -20,10 +20,10 @@ export function BlockerSection({ cards }: SectionProps) {
   const split = b.trackers > 0 || b.cookies > 0;
   const sub = b.cookies > 0 ? C.blocker.sub : C.tiles.blockedSub;
   const est = (title: string, value: string) => (
-    <View style={h.est} accessible accessibilityLabel={`${title}, ${C.blocker.about} ${value}, ${C.blocker.estimate}`}>
+    <View style={h.est} accessible accessibilityLabel={`${title}, ${C.blocker.about(value)}, ${C.blocker.estimate}`}>
       <View style={{ flex: 1 }}>
         <Text style={s.cap}>{title}</Text>
-        <Text style={h.estV}>{`${C.blocker.about} ${value}`}</Text>
+        <Text style={h.estV}>{C.blocker.about(value)}</Text>
       </View>
       <Tag label={C.blocker.estimate} strong />
     </View>

@@ -47,7 +47,7 @@ object StreamLinkRefresh {
         // page is on the own network (a media server at home, a Tailscale address), it is the user's own choice, so its
         // refresh may read there too, as the rule for feeds and torrent links allows a start at home.
         val homeStart = startsAtHome(referer?.takeIf { it.isNotBlank() } ?: frameUrl)
-        val html = try {
+        val document = try {
             fetch(page, userAgent, cookie, frameUrl, if (outer != null) null else referer, readMs, homeStart)
         } catch (e: IllegalArgumentException) {
             return Json.failure("INVALID_SOURCE", "That page address isn't one Maglev can read.")
@@ -56,18 +56,37 @@ object StreamLinkRefresh {
         } catch (e: Exception) {
             return Json.failure("NETWORK", "Couldn't read the page.")
         }
-        findInFrames(foundUrl, page, html, sites) { src, parent ->
+        findInFrames(foundUrl, document, sites) { src, parent ->
             fetch(src, userAgent, cookie, frameUrl, parent, readMs, homeStart)
-        }?.let { return linkedMapOf("ok" to true, "url" to it, "userAgent" to userAgent) }
+        }?.let { match ->
+            val reply = linkedMapOf<String, Any?>("ok" to true, "url" to match.url, "userAgent" to userAgent)
+            match.referer(frameUrl)?.let { reply["referer"] = it }
+            return reply
+        }
         return Json.failure("NOT_FOUND", "The page doesn't hold a new link for this stream.")
     }
 
+    internal class Page(val url: String, val html: String)
+    internal class Match(val url: String, val page: String) {
+        /** A redirect or sibling site cannot introduce a new header origin. */
+        fun referer(frameUrl: String): String? {
+            val source = try { URI(page) } catch (_: Exception) { return null }
+            if (source.scheme != "https" || source.host == null || source.rawUserInfo != null) return null
+            val target = try { URL(url) } catch (_: Exception) { return null }
+            if (target.protocol != "https") return null
+            val frame = try { URI(frameUrl) } catch (_: Exception) { return null }
+            if (!source.rawAuthority.equals(target.authority, true) &&
+                !(frame.scheme == "https" && source.rawAuthority.equals(frame.rawAuthority, true))) return null
+            return referrerFor(page, target)
+        }
+    }
+
     /** Breadth first, with the same site allowlist and request budget across the entire frame tree. */
-    internal fun findInFrames(found: String, page: String, html: String, sites: List<String>, load: (String, String) -> String): String? {
+    internal fun findInFrames(found: String, page: Page, sites: List<String>, load: (String, String) -> Page): Match? {
         val selection = Selection(found)
-        selection.scan(html)?.let { return it }
+        selection.scan(page)?.let { return it }
         val pending = ArrayDeque<Pair<String, String>>()
-        val seen = mutableSetOf(page.substringBefore('#'))
+        val seen = mutableSetOf(page.url.substringBefore('#'))
         fun enqueue(parent: String, body: String) {
             for (url in iframeSources(body, parent, sites, found)) {
                 if (seen.size > MAX_IFRAMES) break
@@ -75,12 +94,12 @@ object StreamLinkRefresh {
                 if (seen.add(src)) pending.addLast(src to parent)
             }
         }
-        enqueue(page, html)
+        enqueue(page.url, page.html)
         while (pending.isNotEmpty()) {
             val (src, parent) = pending.removeFirst()
             val inner = try { load(src, parent) } catch (_: Exception) { continue }
             selection.scan(inner)?.let { return it }
-            if (seen.size <= MAX_IFRAMES) enqueue(src, inner)
+            if (seen.size <= MAX_IFRAMES) enqueue(inner.url, inner.html)
         }
         return selection.result()
     }
@@ -204,15 +223,15 @@ object StreamLinkRefresh {
     private class Selection(private val found: String) {
         private val selected = found.substringBefore('#')
         private val initial = signed(selected)
-        private var newer: String? = null
+        private var newer: Match? = null
         private var ambiguous = false
-        private var exact = false
+        private var exact: Match? = null
         private var remaining = 256
-        fun result(): String? = if (ambiguous) null else newer ?: found.takeIf { exact }
+        fun result(): Match? = if (ambiguous) null else newer ?: exact
 
-        fun scan(page: String): String? {
+        fun scan(page: Page): Match? {
             if (hostOf(selected) == null || originOnly(selected)) return null
-            for (text in listOf(page) + PackedScript.unpackAll(page)) {
+            for (text in listOf(page.html) + PackedScript.unpackAll(page.html)) {
                 val plain = unescape(text)
                 val links = urlRe.findAll(plain).map { it.value }
                 // Decoder calls are checked separately so incomplete expressions cannot count as literals.
@@ -226,16 +245,16 @@ object StreamLinkRefresh {
                 for (url in links + decoded + decodedCalls(text)) {
                     val bare = url.substringBefore('#')
                     if (bare == selected) {
-                        if (initial == null) return found
-                        exact = true
+                        if (exact == null) exact = Match(found, page.url)
+                        if (initial == null) return exact
                         continue
                     }
                     if (initial == null || bare.length > 2048) continue
                     if (--remaining < 0) { ambiguous = true; return null }
                     val other = signed(bare) ?: continue
                     if (other.identity != initial.identity || other.expires <= initial.expires || other.token == initial.token) continue
-                    if (newer != null && newer != bare) ambiguous = true
-                    newer = bare
+                    if (newer == null) newer = Match(bare, page.url)
+                    else if (newer?.url != bare) ambiguous = true
                 }
             }
             return null
@@ -244,7 +263,7 @@ object StreamLinkRefresh {
 
     fun findFresh(foundUrl: String, page: String): String? {
         val selection = Selection(foundUrl)
-        return selection.scan(page) ?: selection.result()
+        return (selection.scan(Page("", page)) ?: selection.result())?.url
     }
 
     /** Complete decoder calls contribute to the same renewal and ambiguity checks as plain URLs. */
@@ -338,7 +357,7 @@ object StreamLinkRefresh {
      * Reads [start], following redirects. [cookie] is the one the browser holds for [cookieUrl]. [homeStart] lets the first
      * address be on the own network; after that, as in OwnNetwork.open, no outside hop may lead there.
      */
-    private fun fetch(start: String, ua: String, cookie: String?, cookieUrl: String, referer: String?, readMs: Int, homeStart: Boolean): String {
+    private fun fetch(start: String, ua: String, cookie: String?, cookieUrl: String, referer: String?, readMs: Int, homeStart: Boolean): Page {
         var url = start
         var own = homeStart
         // An address that isn't a web page's owns no cookie; the page itself can still be read.
@@ -359,7 +378,7 @@ object StreamLinkRefresh {
                 (EngineHost.pageProxy() == null && OwnNetwork.isOwn(host, resolve = true))
             require(own || !hopOwn)
             own = hopOwn
-            val conn = EngineHost.openPage(u)
+            val conn = EngineHost.openPage(u, allowOwn = hopOwn)
             try {
                 conn.connectTimeout = CONNECT_MS
                 conn.readTimeout = readMs
@@ -384,7 +403,7 @@ object StreamLinkRefresh {
                         out.write(buf, 0, n)
                     }
                 }
-                return out.toString(Charsets.UTF_8.name())
+                return Page(url.substringBefore('#'), out.toString(Charsets.UTF_8.name()))
             } finally {
                 conn.disconnect()
             }
