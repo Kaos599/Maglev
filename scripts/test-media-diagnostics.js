@@ -121,7 +121,7 @@ async function main() {
     const page = { url: 'https://example.invalid/watch', documentId: 'watch', userAgent: 'mobile' };
     const preview = () => button('Preview stream');
     assert(!preview(), 'a failed probe cannot start playback');
-    for (const kind of ['hls', 'dash']) {
+    for (const kind of ['hls', 'smooth', 'dash']) {
       response = { ok: true, kind, variants: [{ id: 'hi', height: 720, bandwidth: 600000, audio: 'muxed' }], audioTracks: [] };
       const movie = selectStream({ ...video, pageUrl: page.url, id: kind, stream: kind, url: canary + '&signature=%2B%2F' }, 't', page, 't');
       assert.equal(movie.diagnosticTab, 't');
@@ -192,6 +192,15 @@ async function main() {
     const live = () => button('Play live');
     const station = { ...video, id: 'live', url: canary + '&signature=%2B%2F' };
     response = { ok: false, code: 'STREAM_LIVE' };
+    const opaque = { ...station, url: 'https://example.invalid/opaque', stream: null, ext: null };
+    response = { ...response, liveHls: true };
+    await app.show(sheet(opaque));
+    assert(live(), 'the native parser confirmed an extensionless live HLS response');
+    response = { ...response, liveHls: false };
+    await app.show(sheet(station));
+    assert(!live(), 'a non-HLS live response cannot be played based on its file name');
+    response = { ok: false, code: 'STREAM_LIVE' };
+    await app.show(null);
     const beforeLive = previews.length;
     await app.show(sheet(station));
     assert(live(), 'confirmed HLS broadcasts offer native playback');
@@ -205,7 +214,7 @@ async function main() {
     assert(!live());
     await app.run(launch);
     assert.equal(previews.length, beforeLive + 1);
-    for (const props of [{ private: true }, { session: 'private-session' }, { stream: 'dash' }, { stream: null, ext: null },
+    for (const props of [{ private: true }, { session: 'private-session' }, { stream: 'dash' }, { stream: 'smooth' }, { stream: null, ext: null },
       { url: 'https://192.168.1.1/live.m3u8' }, { url: 'http://example.invalid/live.m3u8' }]) {
       await app.show(sheet({ ...station, ...props }));
       assert(!live());

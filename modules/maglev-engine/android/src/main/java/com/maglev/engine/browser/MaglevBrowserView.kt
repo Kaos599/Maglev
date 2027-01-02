@@ -2527,22 +2527,30 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         return gone.isNotEmpty()
     }
 
+    /** A private frame may only declare media inside its own still-open isolated profile. */
+    private fun frameSessionAllowed(): Boolean {
+        if (!privateMode) return !privateDocument && privateSession == null && documentSession == null
+        val session = documentSession ?: return false
+        return privateDocument && !privateRefused && !mediaInspection &&
+            session == profileName && session == privateSession && DownloadCookies.sessionOpen(session)
+    }
+
     private fun bindFrameScanners(rescan: Boolean = false) {
-        if (destroyed || loadFailed || privateMode || pageForgotten || nonce.isEmpty()) return
+        if (destroyed || loadFailed || !frameSessionAllowed() || pageForgotten || nonce.isEmpty()) return
         val message = if (rescan) "rescan:$nonce" else nonce
         for (frame in frameScanners) runCatching { frame.postMessage(message) }
     }
 
     /** Older WebViews keep the main scan. Never expose the new bridge to page scripts. */
     private fun installFrameScan(w: WebView) {
-        if (privateMode || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
+        if ((privateMode && profileName == null) || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) return
         var listener = false
         try {
             val rules = setOf("*")
             val world = WebViewCompat.getExecutionWorld(w, CosmeticScripts.WORLD_NAME)
             WebViewCompat.addWebMessageListener(w, FrameScan.WORLD_OBJECT, rules, world) { sender, m, origin, main, reply ->
-                if (sender !== webView || destroyed || main || privateMode || pageForgotten || loadFailed) return@addWebMessageListener
+                if (sender !== webView || destroyed || main || !frameSessionAllowed() || pageForgotten || loadFailed) return@addWebMessageListener
                 if (m.data == """{"ready":true}""") {
                     if (frameScanners.add(reply) && pageCommitted && nonce.isNotEmpty() && !documentAhead()) {
                         runCatching { reply.postMessage(nonce) }
@@ -2569,7 +2577,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /** Media a frame's document declared ([FrameScan]), found before it plays. Main thread. */
     private fun onFrameScanMessage(data: String?, origin: Uri?, isMainFrame: Boolean, frame: JavaScriptReplyProxy) {
-        if (destroyed || pageForgotten || privateMode || loadFailed || isMainFrame) return
+        if (destroyed || pageForgotten || !frameSessionAllowed() || loadFailed || isMainFrame) return
         val report = FrameScan.parse(data, nonce) ?: return
         // The frame's origin, never its full address: the page's referrer policy is unknown here.
         val referer = origin?.toString()?.trimEnd('/')?.takeIf { FoundClassifier.normalize(it) != null }?.plus("/") ?: return
@@ -2578,7 +2586,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         for (e in report.entries) {
             if (blockedEmbed(e)) continue
             val item = PageScan.toItem(e, curUrl, curTitle, referer) ?: continue
-            if (tracker.add(item, frame, e.slot)) added = true
+            val declaration = if (privateMode) item.copy(provisional = true) else item
+            if (tracker.add(declaration, frame, e.slot)) added = true
         }
         val removed = report.live?.let { tracker.reconcile(frame, it) } ?: false
         if (added || removed) scheduleFlush()
@@ -2844,7 +2853,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun onMediaLoaded(url: String, media: String) {
         if (tracker.loadedAlone(url)) scheduleFlush()
         val seen = recentHeaders.getRanged(url) ?: return
-        val c = FoundClassifier.classifyLoaded(url, media, hlsSeen) ?: return
+        val c = FoundClassifier.classifyLoaded(url, media, streamFound, seen.whole && seen.byGet) ?: return
         val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
         val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return
         tracker.setPageUserAgents(null, currentUserAgent)
@@ -2862,9 +2871,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * a page that plays something protected it could not be watched.
      */
     private fun onWholeFile(reply: JavaScriptReplyProxy, url: String, mime: String, size: Long, complete: Boolean) {
-        if (streamFound || lockedSeen) return
+        if (lockedSeen) return
         val seen = recentHeaders.get(url) ?: return
         if (!seen.byGet || (size == 0L && !seen.whole && !complete)) return
+        if (streamFound && (!seen.whole || size == 0L || !StreamPieces.independent(url))) return
         val c = FoundClassifier.classifyWhole(url, mime) ?: return
         val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
         val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, mime = mime, size = size.takeIf { it > 0L }, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return

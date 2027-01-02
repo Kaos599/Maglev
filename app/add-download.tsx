@@ -478,7 +478,7 @@ export default function AddDownloadScreen() {
         await readSite(input, mine, false, fresh, signIn, privateLink);
         return;
       }
-      // An .m3u8 or .mpd link is a stream: offer the same quality sheet the browser uses.
+      // A recognized playlist link is a stream: offer the same quality sheet the browser uses.
       // When the probe says it is not a stream, carry on as a plain file.
       const streamKind = streamKindOfLink(input);
       if (streamKind) {
@@ -487,7 +487,7 @@ export default function AddDownloadScreen() {
         if (!sp.ok && isEngineStopped(sp)) { setStoppedProbe(sp); setPhase('error'); return; }
         if (sp.ok || (sp.code ?? '').toUpperCase().startsWith('STREAM_')) {
           setStreamItem(selectStream({
-            id: input, url: input, kind: 'video', mime: null, ext: streamKind === 'hls' ? 'm3u8' : 'mpd',
+            id: input, url: input, kind: 'video', mime: null, ext: streamKind === 'hls' ? 'm3u8' : streamKind === 'dash' ? 'mpd' : null,
             name: '', size: null, width: null, height: null, source: 'page', stream: streamKind, pageUrl: '', pageTitle: '',
             private: privateLink,
           }, '', null));

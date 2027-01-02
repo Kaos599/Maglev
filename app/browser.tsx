@@ -26,6 +26,7 @@ import {
   type BrowserPageEvent,
   type BrowserRefusalReason,
   type FoundItem,
+  type StreamKind,
   maglevEngine,
   type MaglevBrowserRef,
   useWebViewAvailable,
@@ -92,7 +93,7 @@ import { batchJournal } from '../utils/browser/batchStore';
 import { saveOptions } from '../utils/saveChoice';
 import { noteBlockedTotal } from '../utils/stats/blocker';
 import { browserTag, statsOption } from '../utils/stats/tag';
-import { fillPageTitle, isInstaller, followStreamPage, isNewDocument, mergeFound, navigationAddress, pruneToPage, selectStream, withPlayerTitle, type SelectedStream } from '../components/browser/foundFilter';
+import { fillPageTitle, foundPlaylist, isInstaller, followStreamPage, isNewDocument, mergeFound, navigationAddress, pruneToPage, selectStream, withPlayerTitle, type SelectedStream } from '../components/browser/foundFilter';
 import { clearFoundSizes, forgetUnknownSizes, useListedCount } from '../components/browser/useFoundSize';
 import { undoWindowMs } from '../utils/undoWindow';
 import { afterBatch, newFilesView } from '../components/browser/foundList';
@@ -1345,12 +1346,17 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         return;
       }
       // A playlist is a video, not a text file: it goes to the stream sheet.
-      const streamKind = e.handed ? null : playlistKind(e.mime, e.url);
+      const name = e.name || nameFromUrl(e.url);
+      const generic = !e.mime || /^(?:(?:application|binary)\/octet-stream|text\/plain)(?:;|$)/i.test(e.mime);
+      const streamKind = e.handed ? null : playlistKind(e.mime, e.url) ?? (
+        generic && !e.noReferer && d.page && !!e.private === !!d.page.private &&
+        (e.session ?? null) === (d.page.session ?? null) && !isInstaller({ ext: null, name })
+          ? foundPlaylist(d.found, d.page, e.url)?.stream : null
+      );
       if (streamKind) {
         openStreamFor(e.url, streamKind, { pageUrl: e.referer || d.page?.url || '', pageTitle: d.page?.title ?? '', referer: e.referer, noReferer: e.noReferer, userAgent: e.userAgent || d.page?.userAgent || '', isPrivate: tabIsPrivate(id, e.private), session: e.session }, id);
         return;
       }
-      const name = e.name || nameFromUrl(e.url);
       openTarget({
         url: e.url,
         name,
@@ -1513,6 +1519,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const downloadLink = useCallback(
     (url: string, current?: () => boolean) => {
       const d = getData(activeIdRef.current);
+      const playlist = foundPlaylist(d.found, d.page, url);
+      if (playlist) {
+        setStreamItem(selectStream(playlist, activeIdRef.current, d.page));
+        return;
+      }
       openTarget({
         url,
         name: nameFromUrl(url),
@@ -1529,7 +1540,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const notify = useCallback((message: string) => showNotice({ message }, 2500), [showNotice]);
   // A video manifest from the media menu goes through the same stream sheet as a found one.
   // The request's referer (an iframe player) and user agent go with it: the host may check them, as the first probe did.
-  const openStreamFor = useCallback((url: string, kind: 'hls' | 'dash' | null, from: { pageUrl: string; pageTitle: string; referer?: string | null; noReferer?: boolean; userAgent?: string; allowLan?: boolean; isPrivate?: boolean; session?: string | null }, tab = activeIdRef.current) => {
+  const openStreamFor = useCallback((url: string, kind: StreamKind | null, from: { pageUrl: string; pageTitle: string; referer?: string | null; noReferer?: boolean; userAgent?: string; allowLan?: boolean; isPrivate?: boolean; session?: string | null }, tab = activeIdRef.current) => {
     setStreamItem({ ...selectStream({
       id: `media:${url}`, url, kind: 'video', mime: null, ext: kind === 'hls' ? 'm3u8' : kind === 'dash' ? 'mpd' : null, name: nameFromUrl(url), size: null,
       width: null, height: null, source: 'page', stream: kind, pageUrl: from.pageUrl, pageTitle: from.pageTitle,
@@ -1537,7 +1548,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     }, tab, getData(tab).page), allowLan: from.allowLan });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const streamFromHit = useCallback((hit: MediaHit, url: string, kind: 'hls' | 'dash') => {
+  const streamFromHit = useCallback((hit: MediaHit, url: string, kind: StreamKind) => {
     const d = getData(activeIdRef.current);
     setStreamItem(selectStream({
       id: `media:${url}`,

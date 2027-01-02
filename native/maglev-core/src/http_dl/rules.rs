@@ -181,11 +181,11 @@ pub fn not_a_file(content_type: Option<&str>) -> bool {
 /// An HLS or DASH playlist, by its type or by the end of the link's path.
 fn is_playlist(content_type: Option<&str>, url: &str) -> bool {
     let ct = content_type.map(|c| c.split(';').next().unwrap_or("").trim().to_ascii_lowercase()).unwrap_or_default();
-    if matches!(ct.as_str(), "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "audio/mpegurl" | "audio/x-mpegurl" | "application/dash+xml") {
+    if matches!(ct.as_str(), "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "audio/mpegurl" | "audio/x-mpegurl" | "application/dash+xml" | "application/vnd.ms-sstr+xml") {
         return true;
     }
     let path = url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
-    path.ends_with(".m3u8") || path.ends_with(".mpd")
+    path.ends_with(".m3u8") || path.ends_with(".mpd") || path.ends_with(".ism/manifest") || path.ends_with(".isml/manifest")
 }
 
 /// Reads the answer to the `Range: bytes=0-0` probe.
@@ -1479,6 +1479,9 @@ mod tests {
             assert_eq!(classify_probe(200, &hd, "https://x.test/a"), ProbeVerdict::Stream, "{ct}");
         }
         let plain = Headers { content_type: Some("text/plain".into()), ..h() };
+        assert_eq!(classify_probe(206, &plain, "https://x.test/v.isml/Manifest?t=1"), ProbeVerdict::Stream);
+        assert!(!is_playlist(None, "https://x.test/Manifest"));
+        assert!(is_playlist(Some("application/vnd.ms-sstr+xml"), "https://x.test/watch"));
         assert_eq!(classify_probe(206, &plain, "https://x.test/hls/master.m3u8?t=1"), ProbeVerdict::Stream);
         assert_eq!(classify_probe(200, &plain, "https://x.test/v/manifest.mpd"), ProbeVerdict::Stream);
         assert!(matches!(classify_probe(200, &plain, "https://x.test/notes.txt"), ProbeVerdict::Ok(_)));
