@@ -458,6 +458,18 @@ class VideoSiteInfoTest : WithEnglishTexts() {
         assertEquals(null, VideoStreams.selection(mapOf("kind" to "hls", "variants" to emptyList<Any>()), null, true))
     }
 
+    @Test fun lockedPicturesAndSoundNeverEnterThePair() {
+        val read = fixture("youtube")
+        val formats = read.getJSONArray("formats")
+        for (i in 0 until formats.length()) {
+            val f = formats.getJSONObject(i)
+            if (f.optString("format_id") in setOf("299", "140")) f.put("has_drm", true)
+        }
+        val rows = VideoSiteInfo.build(read).options
+        assertTrue(rows.any { it.height == 1080 && it.id.endsWith("+139") })
+        assertTrue(rows.none { "299" in it.id || "140" in it.id })
+    }
+
     @Test fun eachHeightTakesAPictureThePhonePlays() {
         fun phone(vararg o: Pair<String, String>): Map<String, Any?> =
             mapOf("avc" to "hardware", "hevc" to "hardware", "hevc10" to "none", "av1" to "none", "av1_10" to "none", "vp9" to "hardware", "vp9_10" to "none") + o
@@ -472,6 +484,15 @@ class VideoSiteInfoTest : WithEnglishTexts() {
         streams.getJSONArray("formats").getJSONObject(2).put("language", "de")
         assertEquals("1080:high!,720:fast!", ids(VideoSiteInfo.build(streams, null, phone())))
         val old = VideoSiteInfo.build(fixture("youtube"), null, phone("vp9" to "none"))
+        val languageStreams = JSONObject("""{"formats":[
+            {"format_id":"en-audio","vcodec":"none","acodec":"mp4a.40.2","language":"en","language_preference":10,"tbr":64,"url":"https://s.test/en-audio.m3u8","protocol":"m3u8_native"},
+            {"format_id":"en-fast","height":720,"vcodec":"av01.0.05M.08","acodec":"mp4a.40.2","language":"en","tbr":3000,"url":"https://s.test/en-fast.m3u8","protocol":"m3u8_native"},
+            {"format_id":"en-compatible","height":720,"vcodec":"avc1.64001f","acodec":"mp4a.40.2","language":"en","tbr":1000,"url":"https://s.test/en-compatible.m3u8","protocol":"m3u8_native"},
+            {"format_id":"unknown","height":720,"vcodec":"avc1.64001f","acodec":"mp4a.40.2","tbr":5000,"url":"https://s.test/unknown.m3u8","protocol":"m3u8_native"},
+            {"format_id":"de","height":720,"vcodec":"avc1.64001f","acodec":"mp4a.40.2","language":"de","tbr":6000,"url":"https://s.test/de.m3u8","protocol":"m3u8_native"}
+        ]}""")
+        assertEquals("720:en-compatible", ids(VideoSiteInfo.build(languageStreams, null, phone())))
+        assertEquals("720:en-fast", ids(VideoSiteInfo.build(languageStreams)))
         assertTrue(ids(old), ids(old).startsWith("2160:315+140!,1440:308+140!,1080:299+140,"))
         assertEquals(1080, VideoSiteInfo.pick(old, "2160p")?.height)
         assertTrue(ids(VideoSiteInfo.build(fixture("youtube"), null, phone("vp9" to "software", "av1" to "hardware"))).startsWith("2160:401+140,1440:400+140,1080:299+140,"))

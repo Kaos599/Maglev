@@ -23,6 +23,7 @@ import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { isOwnNetworkHost } from '../../utils/ownNetwork';
 import { debugActionsOn } from '../../utils/debug/uiTrace';
 import { hostOf } from '../../utils/browserUrl';
+import { loadPlaybackSupport } from '../../utils/playbackSupport';
 import { Banner, Button, ButtonPair, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
@@ -214,9 +215,12 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       }
       const res = outcome.res;
       if (res.ok) {
+        const quality = getBrowserPrefs().streamQuality;
+        const support = quality === 'ask' ? null : await loadPlaybackSupport();
+        if (mine !== token.current) return;
         accepted.current = { url: outcome.url, userAgent: outcome.userAgent };
         setProbe(res);
-        const initial = pickStreamVariant(res.variants, getBrowserPrefs().streamQuality);
+        const initial = pickStreamVariant(res.variants, quality, support);
         setVariantId(initial?.id ?? null);
         setAudioId(null);
         if (!editedRef.current) {

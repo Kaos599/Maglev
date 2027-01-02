@@ -299,7 +299,7 @@ async function deferredProbe() {
   const program = ts.transpileModule('exports.run = function() {\n' + body + '\n}', { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
   const token = { current: 0 }, accepted = { current: null }, nameOwner = { current: null }, editedRef = { current: false };
   const pending = [], states = [];
-  function mount(document, session, owner) {
+  function mount(document, session, owner, loadSupport = async () => null) {
     const item = { id: 'same', url: 'https://sample.test/manifest', pageUrl: 'https://sample.test/page', selectedDocument: document, session, stream: 'hls' };
     const ctx = { exports: {}, item, url: item.url, referer: null, selectionOwner: owner, token, accepted, nameOwner, editedRef,
       pageLeftNow: { current: false }, diagnosticsNow: { current: false }, resetSave: { current() {} },
@@ -307,7 +307,8 @@ async function deferredProbe() {
       setName() {}, preferredStreamName: () => 'Title', sanitizeFileName: s => s, pageTitle: '', pageUrl: item.pageUrl,
       probeStreamWithAgents: () => new Promise(resolve => pending.push(resolve)), streamHeaders() {}, probeStream() {}, resolveFreshStreamLink() {},
       getDownloadCookies() {}, getCookies() {}, userAgentCandidates: () => [], userAgent: '', allowLan: false,
-      pickStreamVariant: () => null, getBrowserPrefs: () => ({}), defaultAudio: () => null, audioTracksFor: () => [],
+      pickStreamVariant: () => null, getBrowserPrefs: () => ({ streamQuality: '720' }), loadPlaybackSupport: loadSupport,
+      defaultAudio: () => null, audioTracksFor: () => [],
     };
     vm.runInNewContext(program, ctx);
     return ctx.exports.run();
@@ -324,6 +325,20 @@ async function deferredProbe() {
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(accepted.current?.url, 'https://sample.test/new', 'late prior probe must not replace the current accepted request');
   assert.equal(states.filter(p => p === 'ready').length, 1);
+
+  let finishSupport;
+  const stop = mount('same-document', 'same-session', {}, () => new Promise(resolve => { finishSupport = resolve; }));
+  pending[2]({ res: { ok: true, variants: [], audioTracks: [] }, url: 'https://sample.test/old-support', userAgent: 'old' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof finishSupport, 'function', 'the old probe waits for decoder support');
+  stop();
+  mount('same-document', 'same-session', {});
+  pending[3]({ res: { ok: true, variants: [], audioTracks: [] }, url: 'https://sample.test/new-support', userAgent: 'new' });
+  await new Promise(resolve => setImmediate(resolve));
+  finishSupport({ avc: 'hardware' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(accepted.current?.url, 'https://sample.test/new-support', 'late decoder support must not replace the current accepted request');
+  assert.equal(states.filter(p => p === 'ready').length, 2);
 }
 
 function recovery() {

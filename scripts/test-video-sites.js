@@ -447,6 +447,24 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     ids(compatibleStream) === '1080:high!,720:compatible' && defaultVideoOption(compatibleStream.options, '1080').height === 720, ids(compatibleStream));
   check('playable: without a probe stream rows keep their bitrate order', ids(V.buildVideoSiteInfo(streamsOnly)) === '1080:high,720:fast');
   const ytOld = V.buildVideoSiteInfo(fixture('youtube'), {}, phone({ vp9: 'none' }));
+  const partlyLocked = fixture('youtube');
+  for (const f of partlyLocked.formats) if (['299', '140'].includes(f.format_id)) f.has_drm = true;
+  const unlocked = V.buildVideoSiteInfo(partlyLocked);
+  check('youtube: skip locked pictures and audio before pairing tracks',
+    unlocked.options.some((o) => o.height === 1080 && o.id.endsWith('+139')) &&
+    unlocked.options.every((o) => !/299|140/.test(o.id)), ids(unlocked));
+  const playlist = (id, height, vcodec, tbr) => ({
+    format_id: id, height, vcodec, tbr, acodec: 'mp4a.40.2', protocol: 'm3u8_native', url: 'https://s.test/' + id + '.m3u8',
+  });
+  const languageStreams = { formats: [
+    { ...playlist('en-audio', null, 'none', 64), language: 'en', language_preference: 10 },
+    { ...playlist('en-fast', 720, 'av01.0.05M.08', 3000), language: 'en' },
+    { ...playlist('en-compatible', 720, 'avc1.64001f', 1000), language: 'en' },
+    playlist('unknown', 720, 'avc1.64001f', 5000),
+    { ...playlist('de', 720, 'avc1.64001f', 6000), language: 'de' },
+  ] };
+  check('stream playback preference stays within the known sound language', ids(V.buildVideoSiteInfo(languageStreams, {}, phone({}))) === '720:en-compatible');
+  check('without a probe the known language still wins by bitrate', ids(V.buildVideoSiteInfo(languageStreams)) === '720:en-fast');
   check('playable: no probe lists exactly as before', ids(V.buildVideoSiteInfo(fixture('youtube'), {}, null)) === ids(V.buildVideoSiteInfo(fixture('youtube'))) && !ids(V.buildVideoSiteInfo(fixture('youtube'))).includes('!'));
   check('playable: heights only VP9 and AV1 reach are marked when the phone decodes neither; H.264 heights still play', ids(ytOld).startsWith('2160:315+140!,1440:308+140!,1080:299+140,'), ids(ytOld));
   check('playable: no setting starts on a height that will not play while another plays', defaultVideoOption(ytOld.options, '2160').height === 1080 && defaultVideoOption(ytOld.options, 'ask').height === 1080);
