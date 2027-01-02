@@ -83,9 +83,8 @@ impl SignIn {
                 self.sessions.lock().insert(svc, Session::RealDebrid { device_code: d.device_code, until, creds: None });
                 Ok(Started { user_code: d.user_code, verify_url: d.verify_url, expires_in_sec: d.expires_in_sec, interval_sec: d.interval_sec })
             }
-            // Offcloud takes a pasted API key only, and Premiumize does for now (its device code needs a client id):
-            // the app shows no sign-in button for either.
-            Service::Offcloud | Service::Premiumize => Err(DebridError::new(svc, DebridCode::Unknown, None, None)),
+            // These services connect in Maglev with a pasted API key.
+            Service::Offcloud | Service::Premiumize | Service::DebridLink => Err(DebridError::new(svc, DebridCode::Unknown, None, None)),
         }
     }
 

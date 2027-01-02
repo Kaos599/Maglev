@@ -15,13 +15,14 @@ export const settingsIndexCopy = defineCopy('settingsIndex', {
   },
   /** Separate search words or phrases with |. Use words people type in the target language. */
   keywords: {
-    "debrid-services": "debrid | torbox | alldebrid | all debrid | real-debrid | realdebrid | real debrid | offcloud | off cloud | premiumize | premium | cloud | cached | cache | debrid account | experimental | check debrid copies | private copies | copies left on service",
-    "debrid-use": "use debrid | debrid | turn on | turn off | enable | disable | switch | torbox | alldebrid | real-debrid | offcloud | premiumize | cloud | premium",
+    "debrid-services": "debrid | torbox | alldebrid | all debrid | real-debrid | realdebrid | real debrid | offcloud | off cloud | premiumize | debrid-link | debridlink | debrid link | premium | cloud | cached | cache | debrid account | check debrid copies | private copies | copies left on service",
+    "debrid-use": "use debrid | debrid | turn on | turn off | enable | disable | switch | torbox | alldebrid | real-debrid | offcloud | premiumize | debrid-link | cloud | premium",
     "debrid-torbox": "torbox | debrid | connect | sign in | api key | account | disconnect | code",
-    "debrid-alldebrid": "alldebrid | all debrid | debrid | pin | connect | sign in | api key | account | disconnect | experimental",
-    "debrid-realdebrid": "real-debrid | realdebrid | real debrid | rd | debrid | code | connect | sign in | api token | api key | account | disconnect | experimental",
-    "debrid-offcloud": "offcloud | off cloud | debrid | connect | api key | account | disconnect | experimental",
-    "debrid-premiumize": "premiumize | premiumize.me | debrid | connect | api key | account | disconnect | experimental",
+    "debrid-alldebrid": "alldebrid | all debrid | debrid | pin | connect | sign in | api key | account | disconnect",
+    "debrid-realdebrid": "real-debrid | realdebrid | real debrid | rd | debrid | code | connect | sign in | api token | api key | account | disconnect",
+    "debrid-offcloud": "offcloud | off cloud | debrid | connect | api key | account | disconnect",
+    "debrid-premiumize": "premiumize | premiumize.me | debrid | connect | api key | account | disconnect",
+    "debrid-debridlink": "debrid-link | debridlink | debrid link | debrid-link.com | debrid | connect | api key | account | disconnect",
     "debrid-default": "default | download torrents with | download with | direct | debrid | torbox | service | peers | send to",
     "debrid-not-cached": "not cached | uncached | cache | cached | fetch | slot | wait | fallback | torbox | alldebrid | debrid | real-debrid",
     "debrid-remove-done": "download more files | keep files | select files | delete | clean up | remove | space | slot | cloud | cache | torbox | alldebrid | debrid | real-debrid",
@@ -298,6 +299,7 @@ export const settingsIndexCopy = defineCopy('settingsIndex', {
   /** Whole queries that should put the matching setting first. Separate queries with |. */
   lead: {
     "debrid-premiumize": "premiumize paste api key | premiumize api key",
+    "debrid-debridlink": "debrid-link paste api key | debrid-link api key",
     "about-support-maglev": "donate | donation | donations",
     "updates-check": "update | updates | app update",
     "updates-ad-list": "update filters | check filter lists now",

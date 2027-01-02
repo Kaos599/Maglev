@@ -1,6 +1,6 @@
 # Debrid services with Maglev
 
-_Connect your own TorBox, AllDebrid, Real-Debrid, Offcloud, or Premiumize account to turn torrents into direct downloads inside Maglev without peer sharing._
+_Connect your own TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize, or Debrid-Link account to turn torrents into direct downloads inside Maglev without peer sharing._
 
 **Quick answer:** Connect your account in **Settings → Debrid services**, then pick **Debrid** when you add a torrent.
 
@@ -10,20 +10,20 @@ A **debrid** service downloads a torrent on its own servers, then gives you the 
 
 1. Open **Settings → Debrid services**.
 2. Turn on **Use debrid**.
-3. Tap a service under **Services**: **TorBox**, **AllDebrid**, **Real-Debrid**, **Offcloud** or **Premiumize**.
-4. Sign in on the service's website with the code or PIN Maglev shows, or paste an API key. Offcloud and Premiumize use an API key only.
+3. Tap a service under **Services**: **TorBox**, **AllDebrid**, **Real-Debrid**, **Offcloud**, **Premiumize** or **Debrid-Link**.
+4. Sign in on the service's website with the code or PIN Maglev shows, or paste an API key. Offcloud, Premiumize and Debrid-Link use an API key.
 
-Every debrid service in Maglev is marked Experimental. Each needs a paid plan with that service that allows app access, and may not work for every account. TorBox Free accounts work on TorBox's website; a paid TorBox plan lets Maglev use them.
+Your account needs a plan that allows app access. TorBox Free accounts work on TorBox's website; a paid TorBox plan lets Maglev use them.
 
 ## Add a torrent with debrid
 
-When **Use debrid** is on, Add torrent shows a choice between **Direct** and **Debrid · \<service\>**. **Direct** downloads from people sharing the torrent; **Debrid** asks the service to fetch it and then saves the files to your phone.
+When **Use debrid** is on, Add torrent shows a choice between **Direct** and **Debrid · \<service\>**. **Direct** downloads from people sharing the torrent; **Debrid** asks the service to fetch it and then saves the files to your phone. Debrid-Link accepts magnets and .torrent files.
 
 Under **Settings → Debrid services → Adding torrents**:
 
 - **Default for new torrents** is the choice Add torrent starts on. You can change it for each torrent.
 - **If the service doesn't have it** chooses what happens when the service has not cached the torrent yet: **Ask**, **Fetch it there** (uses one of your account's active downloads), or **Download directly**.
-- **Remove from the service after download** tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage.
+- **Remove from the service after download** tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Debrid-Link keeps its transfers when you finish or remove a download in Maglev.
 
 ## Download more files
 

@@ -171,7 +171,7 @@ object DebridAccounts {
         )
     }
 
-    /** Device code (TorBox, Real-Debrid) or PIN (AllDebrid); Offcloud and Premiumize have none. Answers `{user_code, verify_url, expires_in_sec, interval_sec}`. */
+    /** Device code (TorBox, Real-Debrid) or PIN (AllDebrid); Offcloud, Premiumize and Debrid-Link use pasted keys. Answers `{user_code, verify_url, expires_in_sec, interval_sec}`. */
     fun connectStart(service: DebridService, ticket: Long): Map<String, Any?> =
         sessions.getValue(service).deviceCommand(ticket, {
             call { NativeCore.nativeDebridSignInStart(service.wire) }

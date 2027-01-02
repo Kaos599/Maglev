@@ -272,9 +272,9 @@ Maglevの**Settings**タブ上部にある検索ボックスを使うと、任�
 | <span id="setting-debrid-services">Debrid services</span> | General | サーバー上でトレントをダウンロードし、直接リンクでファイルを送ってくれる有料Debridサービスを接続します。MaglevはDebridなしでも同じように動作します。 |
 | <span id="setting-debrid-use">Use debrid</span> | General | トレントを追加するときにDirectかDebridの選択を表示します。デフォルト：オフ。 |
 | <span id="setting-debrid-torbox">TorBox</span> | Services | TorBoxのシートを開き、コードでサインインするかAPIキーを貼り付け、切断できます。無料プランはアプリから使えないため、有料プランが必要です。 |
-| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | AllDebridのシートを開き、PINでサインインするかAPIキーを貼り付け、切断できます。試験的で、有料プランが必要です。 |
-| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | Real-Debridのシートを開き、コードでサインインするかAPIトークンを貼り付け、切断できます。試験的で、有料プランが必要です。 |
-| <span id="setting-debrid-offcloud">Offcloud</span> | Services | Offcloudのシートを開き、APIキーを貼り付け、切断できます。試験的で、有料プランが必要です。 |
+| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | AllDebridのシートを開き、PINでサインインするかAPIキーを貼り付け、切断できます。有料プランが必要です。 |
+| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | Real-Debridのシートを開き、コードでサインインするかAPIトークンを貼り付け、切断できます。有料プランが必要です。 |
+| <span id="setting-debrid-offcloud">Offcloud</span> | Services | Offcloudのシートを開き、APIキーを貼り付け、切断できます。有料プランが必要です。 |
 | <span id="setting-debrid-default">Default for new torrents</span> | Adding torrents | Add torrentが最初に選ぶもの（Directまたは接続済みサービス）を設定します。デフォルト：Direct。 |
 | <span id="setting-debrid-not-cached">If the service doesn't have it</span> | Adding torrents | サービスがトレントをキャッシュしていない場合の動作を選びます：尋ねる、サービス側で取得する、直接ダウンロードする。デフォルト：尋ねる。 |
 | <span id="setting-debrid-remove-done">Remove from the service after download</span> | Adding torrents | ファイルがスマホに届いたらDebridアカウントからトレントを削除し、容量を空けます。デフォルト：オン。 |

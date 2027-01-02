@@ -233,9 +233,9 @@ Use a caixa de busca no topo da aba **Settings** do Maglev para ir direto a qual
 | Debrid services | General | Conecta um serviço de debrid pago que baixa torrents nos servidores dele e envia os arquivos por um link direto. O Maglev funciona igual sem um. |
 | Use debrid | General | Mostra uma escolha Direct ou Debrid quando você adiciona um torrent. Padrão: Off. |
 | TorBox | Services | Abre a janela do TorBox para entrar com um código ou colar uma chave de API, e para desconectar. Um plano Free não pode ser usado por apps, então precisa de um plano pago. |
-| AllDebrid | Services | Abre a janela do AllDebrid para entrar com um PIN ou colar uma chave de API, e para desconectar. É experimental e precisa de um plano pago. |
-| Real-Debrid | Services | Abre a janela do Real-Debrid para entrar com um código ou colar um token de API, e para desconectar. É experimental e precisa de um plano pago. |
-| Offcloud | Services | Abre a janela do Offcloud para colar uma chave de API e desconectar. É experimental e precisa de um plano pago. |
+| AllDebrid | Services | Abre a janela do AllDebrid para entrar com um PIN ou colar uma chave de API, e para desconectar. Precisa de um plano pago. |
+| Real-Debrid | Services | Abre a janela do Real-Debrid para entrar com um código ou colar um token de API, e para desconectar. Precisa de um plano pago. |
+| Offcloud | Services | Abre a janela do Offcloud para colar uma chave de API e desconectar. Precisa de um plano pago. |
 | Default for new torrents | Adding torrents | Define com o que Add torrent começa, Direct ou um serviço conectado. Padrão: Direct. |
 | If the service doesn't have it | Adding torrents | Escolhe o que acontece quando o serviço não tem um torrent em cache: perguntar, buscar lá ou baixar diretamente. Padrão: Ask. |
 | Remove from the service after download | Adding torrents | Remove o torrent da sua conta de debrid quando os arquivos estão no celular, o que libera espaço. Padrão: On. |

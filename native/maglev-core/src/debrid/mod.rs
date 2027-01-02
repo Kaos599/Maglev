@@ -1,4 +1,4 @@
-//! Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize): the clients that talk to them.
+//! Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize, Debrid-Link): the clients that talk to them.
 //!
 //! This part holds only what is needed to talk to a service safely: request building and answer parsing as pure
 //! functions (`torbox`, `alldebrid`, `realdebrid`, `offcloud`, `premiumize`), the shared HTTP layer with its rate limits and redaction (`http`), the error
@@ -10,6 +10,7 @@
 
 pub mod alldebrid;
 pub mod client;
+mod debridlink;
 pub mod errors;
 pub mod host;
 pub mod http;
@@ -50,11 +51,12 @@ pub enum Service {
     RealDebrid,
     Offcloud,
     Premiumize,
+    DebridLink,
 }
 
 impl Service {
     /// Every service, in the order the app lists them.
-    pub const ALL: [Service; 5] = [Service::TorBox, Service::AllDebrid, Service::RealDebrid, Service::Offcloud, Service::Premiumize];
+    pub const ALL: [Service; 6] = [Service::TorBox, Service::AllDebrid, Service::RealDebrid, Service::Offcloud, Service::Premiumize, Service::DebridLink];
 
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -63,6 +65,7 @@ impl Service {
             Service::RealDebrid => "realdebrid",
             Service::Offcloud => "offcloud",
             Service::Premiumize => "premiumize",
+            Service::DebridLink => "debridlink",
         }
     }
 
@@ -74,6 +77,7 @@ impl Service {
             Service::RealDebrid => "Real-Debrid",
             Service::Offcloud => "Offcloud",
             Service::Premiumize => "Premiumize",
+            Service::DebridLink => "Debrid-Link",
         }
     }
 

@@ -1997,7 +1997,7 @@
     "bannerTitle": "{{service}}에서 로그아웃했습니다",
     "bannerBody": "전송을 계속하려면 다시 로그인하세요.",
     "bannerAction": "다시 로그인",
-    "experimentalNote": "실험 기능입니다. 각 서비스의 유료 요금제가 필요하며 계정에 따라 작동하지 않을 수 있습니다.",
+    "planNote": "토렌트를 다운로드하려면 서비스의 유료 요금제가 필요할 수 있습니다.",
     "torboxFreeNote": "TorBox 앱 사용에는 유료 요금제가 필요합니다."
   },
   "debridSheet": {
@@ -2006,7 +2006,6 @@
     "connectTitle": "{{service}} 연결",
     "connectBody": "{{service}} 웹사이트에서 로그인하거나 API 키를 붙여넣으세요.",
     "connectBodyKeyOnly": "{{service}} API 키를 붙여넣으세요.",
-    "experimental": "실험 기능입니다. 유료 {{service}} 요금제가 필요하며 계정에 따라 작동하지 않을 수 있습니다. GitHub에서 사용 경험을 알려주세요.",
     "signInButton": "로그인",
     "pasteKeyButton": "API 키 입력",
     "signedOutBody": "{{service}}에서 로그아웃했습니다. 전송을 계속하려면 다시 로그인하세요.",
@@ -2015,7 +2014,8 @@
       "torbox": "코드",
       "realdebrid": "코드",
       "offcloud": "코드",
-      "premiumize": "코드"
+      "premiumize": "코드",
+      "debridlink": "코드"
     },
     "openSite": "사이트 열기",
     "openService": "{{service}} 열기",
@@ -2038,7 +2038,8 @@
       "alldebrid": "alldebrid.com/apikeys에서 확인하세요.",
       "realdebrid": "real-debrid.com/apitoken에서 비공개 API 토큰을 확인하세요.",
       "offcloud": "Offcloud의 계정에서 API 키를 확인하세요.",
-      "premiumize": "Premiumize의 계정에서 API 키를 확인하세요."
+      "premiumize": "Premiumize의 계정에서 API 키를 확인하세요.",
+      "debridlink": "debrid-link.com/webapp/apikey에서 API 키를 찾을 수 있습니다."
     },
     "connect": "연결",
     "keyRefused": "{{service}}에서 이 키를 승인하지 않았습니다.",
@@ -5036,7 +5037,7 @@
           "playlistPictures": "재생목록의 모든 동영상에 사진 표시",
           "tips": "설정 › 팁에서 더 많은 도움말 보기"
         },
-        "note": "디브리드는 실험 기능이며 해당 서비스의 유료 요금제가 필요합니다. TorBox 무료 계정은 앱에서 사용할 수 없습니다. 설정 › 디브리드 서비스에서 켜세요."
+        "note": "토렌트를 다운로드하려면 서비스의 유료 요금제가 필요할 수 있습니다. TorBox 무료 계정은 앱에서 사용할 수 없습니다. 설정 › 디브리드 서비스에서 켜세요."
       },
       "boost": {
         "title": "부스트 모드: Wi-Fi와 모바일 데이터 함께 사용",
@@ -6260,13 +6261,14 @@
       "boost": "부스트"
     },
     "keywords": {
-      "debrid-services": "디브리드 | TorBox | AllDebrid | All Debrid | Real-Debrid | RealDebrid | Real Debrid | Offcloud | Off Cloud | Premiumize | 프리미엄 | 클라우드 | 캐시됨 | 캐시 | 디브리드 계정 | 실험 기능 | 디브리드 사본 확인 | 서비스에 남은 비공개 사본 | 서비스에 남은 사본",
-      "debrid-use": "디브리드 사용 | 디브리드 | 켜기 | 끄기 | 사용 설정 | 사용 중지 | 전환 | TorBox | AllDebrid | Real-Debrid | Offcloud | Premiumize | 클라우드 | 프리미엄",
+      "debrid-services": "디브리드 | TorBox | AllDebrid | All Debrid | Real-Debrid | RealDebrid | Real Debrid | Offcloud | Off Cloud | Premiumize | 프리미엄 | 클라우드 | 캐시됨 | 캐시 | 디브리드 계정 | 디브리드 사본 확인 | 서비스에 남은 비공개 사본 | 서비스에 남은 사본 | debrid-link | debridlink | debrid link",
+      "debrid-use": "디브리드 사용 | 디브리드 | 켜기 | 끄기 | 사용 설정 | 사용 중지 | 전환 | TorBox | AllDebrid | Real-Debrid | Offcloud | Premiumize | 클라우드 | 프리미엄 | debrid-link | debridlink | debrid link",
       "debrid-torbox": "TorBox | 디브리드 | 연결 | 로그인 | API 키 | 계정 | 연결 해제 | 코드",
-      "debrid-alldebrid": "AllDebrid | All Debrid | 디브리드 | PIN | 연결 | 로그인 | API 키 | 계정 | 연결 해제 | 실험 기능",
-      "debrid-realdebrid": "Real-Debrid | RealDebrid | Real Debrid | RD | 디브리드 | 코드 | 연결 | 로그인 | API 토큰 | API 키 | 계정 | 연결 해제 | 실험 기능",
-      "debrid-offcloud": "Offcloud | Off Cloud | 디브리드 | 연결 | API 키 | 계정 | 연결 해제 | 실험 기능",
-      "debrid-premiumize": "Premiumize | Premiumize.me | 디브리드 | 연결 | API 키 | 계정 | 연결 해제 | 실험 기능",
+      "debrid-alldebrid": "AllDebrid | All Debrid | 디브리드 | PIN | 연결 | 로그인 | API 키 | 계정 | 연결 해제",
+      "debrid-realdebrid": "Real-Debrid | RealDebrid | Real Debrid | RD | 디브리드 | 코드 | 연결 | 로그인 | API 토큰 | API 키 | 계정 | 연결 해제",
+      "debrid-offcloud": "Offcloud | Off Cloud | 디브리드 | 연결 | API 키 | 계정 | 연결 해제",
+      "debrid-premiumize": "Premiumize | Premiumize.me | 디브리드 | 연결 | API 키 | 계정 | 연결 해제",
+      "debrid-debridlink": "debrid-link | debridlink | debrid link | debrid-link.com | 디브리드 | 연결 | API 키 | 계정 | 연결 해제",
       "debrid-default": "기본값 | 토렌트 다운로드 서비스 | 다음으로 다운로드 | 직접 | 디브리드 | TorBox | 서비스 | 피어 | 전송",
       "debrid-not-cached": "캐시 없음 | 캐시되지 않음 | 캐시 | 캐시됨 | 가져오기 | 슬롯 | 대기 | 대체 | TorBox | AllDebrid | 디브리드 | Real-Debrid",
       "debrid-remove-done": "파일 더 다운로드 | 파일 유지 | 파일 선택 | 삭제 | 정리 | 제거 | 공간 | 슬롯 | 클라우드 | 캐시 | TorBox | AllDebrid | 디브리드 | Real-Debrid",
@@ -6542,6 +6544,7 @@
     },
     "lead": {
       "debrid-premiumize": "Premiumize 붙여넣기 API 키 | Premiumize API 키",
+      "debrid-debridlink": "Debrid-Link 붙여넣기 API 키 | Debrid-Link API 키",
       "about-support-maglev": "기부 | 기부 | 기부",
       "updates-check": "업데이트 | 업데이트 | 앱 업데이트",
       "updates-ad-list": "필터 업데이트 | 지금 필터 목록 확인",
@@ -7789,7 +7792,7 @@
       },
       "debrid": {
         "title": "디브리드 서비스로 다운로드",
-        "body": "TorBox, AllDebrid, Real-Debrid, Offcloud 또는 Premiumize를 연결한 다음 토렌트를 추가할 때 직접 또는 디브리드를 선택하세요. 해당 서비스의 유료 요금제가 필요합니다. 실험 기능입니다.",
+        "body": "TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize 또는 Debrid-Link에 연결한 후 토렌트를 추가할 때 직접 또는 디브리드를 선택하세요. 토렌트를 다운로드하려면 서비스의 유료 요금제가 필요할 수 있습니다.",
         "where": "설정 › 디브리드 서비스"
       },
       "stream-mp4": {

@@ -24,6 +24,9 @@ pub struct Metadata {
     /// Only local metadata matching a deferred row may pass the duplicate prompt.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub can_repair: bool,
+    /// SHA-256 of the exact public local file used for the preview.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub torrent_file_digest: Option<String>,
     pub info_hash: String,
     pub name: String,
     pub total_bytes: u64,

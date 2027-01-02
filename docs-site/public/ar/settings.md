@@ -233,9 +233,9 @@ _فهرس كامل لكل شاشات الإعدادات التسع والثلا�
 | Debrid services | General | يربط خدمة debrid مدفوعة تنزّل التورنتات على خوادمها وترسل إليك الملفات عبر رابط مباشر. ويعمل Maglev بالطريقة نفسها من دونها. |
 | Use debrid | General | يعرض خيار Direct أو Debrid عند إضافة تورنت. الافتراضي: Off. |
 | TorBox | Services | يفتح نافذة TorBox لتسجيل الدخول برمز أو لصق مفتاح API، ولقطع الاتصال. الخطة المجانية لا يمكن استخدامها من التطبيقات، لذا تحتاج خطة مدفوعة. |
-| AllDebrid | Services | يفتح نافذة AllDebrid لتسجيل الدخول بـPIN أو لصق مفتاح API، ولقطع الاتصال. وهو تجريبي ويحتاج خطة مدفوعة. |
-| Real-Debrid | Services | يفتح نافذة Real-Debrid لتسجيل الدخول برمز أو لصق رمز API، ولقطع الاتصال. وهو تجريبي ويحتاج خطة مدفوعة. |
-| Offcloud | Services | يفتح نافذة Offcloud للصق مفتاح API ولقطع الاتصال. وهو تجريبي ويحتاج خطة مدفوعة. |
+| AllDebrid | Services | يفتح نافذة AllDebrid لتسجيل الدخول بـPIN أو لصق مفتاح API، ولقطع الاتصال. تحتاج إلى خطة مدفوعة. |
+| Real-Debrid | Services | يفتح نافذة Real-Debrid لتسجيل الدخول برمز أو لصق رمز API، ولقطع الاتصال. تحتاج إلى خطة مدفوعة. |
+| Offcloud | Services | يفتح نافذة Offcloud للصق مفتاح API ولقطع الاتصال. تحتاج إلى خطة مدفوعة. |
 | Default for new torrents | Adding torrents | يضبط ما يبدأ عليه Add torrent: Direct أو خدمة متصلة. الافتراضي: Direct. |
 | If the service doesn't have it | Adding torrents | يختار ما يحدث عندما لا تكون الخدمة قد خزّنت تورنتًا: اسأل، أو اجلبه هناك، أو نزّل مباشرةً. الافتراضي: Ask. |
 | Remove from the service after download | Adding torrents | يزيل التورنت من حساب debrid بمجرد وصول الملفات إلى هاتفك، فيحرّر مساحة. الافتراضي: On. |

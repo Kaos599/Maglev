@@ -554,6 +554,8 @@ export interface Metadata {
   /** Matching local metadata can restore an existing deferred torrent. */
   canRepair?: true;
   infoHash: string;
+  /** SHA-256 of the exact local torrent file previewed, when available. */
+  torrentFileDigest?: string;
   name: string;
   totalBytes: number;
   files: MetadataFile[];
@@ -1127,11 +1129,11 @@ export interface DownloadSnapshot {
 }
 
 // ---------------------------------------------------------------------------
-// Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud). Contract: handbook/engine-boundary.md "Debrid services".
+// Debrid services. Contract: handbook/engine-boundary.md "Debrid services".
 // ---------------------------------------------------------------------------
 
-/** All five are labelled Experimental in the app, and each needs a paid plan with that service. */
-export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud' | 'premiumize';
+/** Each service needs a paid plan. */
+export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud' | 'premiumize' | 'debridlink';
 
 /**
  * `sign_in`: the service refused the saved key, so the account needs "Sign in again". `checking`: an older version saved
@@ -1265,6 +1267,8 @@ export type DebridJobAction = 'fetch' | 'retry' | 'cancel' | 'resend' | 'forget'
 
 export interface AddDebridOptions {
   service: DebridService;
+  /** Digest returned by the preview, required when sending a local torrent file. */
+  expectedTorrentFileDigest?: string;
   /** Keys of the files to take; omitted means all of them (or a choice later when there are several). */
   onlyFiles?: string[];
   folder?: string;
@@ -2106,7 +2110,7 @@ export interface MaglevEngineApi {
   // Debrid services. Without the native module these answer `UNSUPPORTED` (web) or the dev mock's pretend accounts (dev only).
   /** Every service, connected or not. */
   debridAccounts(): Promise<EngineResult<{ accounts: DebridAccount[] }>>;
-  /** Sign-in by device code (TorBox, Real-Debrid) or PIN (AllDebrid). Offcloud has none: its key is pasted. Errors: DEBRID_UNAVAILABLE, DEBRID_NETWORK_REFUSED, NETWORK. */
+  /** Sign-in by device code (TorBox, Real-Debrid) or PIN (AllDebrid). Offcloud, Premiumize and Debrid-Link use pasted keys. Errors: DEBRID_UNAVAILABLE, DEBRID_NETWORK_REFUSED, NETWORK. */
   debridConnectStart(service: DebridService, attemptId: DebridSignInId): Promise<EngineResult<DebridConnectStart>>;
   /** Kotlin saves the key when the user approved; the answer never holds it. */
   debridConnectPoll(service: DebridService, attemptId: DebridSignInId): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>>;

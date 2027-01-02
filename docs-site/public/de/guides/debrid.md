@@ -13,7 +13,7 @@ Ein **Debrid**-Dienst lädt einen Torrent auf seinen eigenen Servern herunter un
 3. Tippe unter **Dienste** auf einen Dienst: **TorBox**, **AllDebrid**, **Real-Debrid** oder **Offcloud**.
 4. Melde dich mit dem Code oder der PIN, die Maglev zeigt, auf der Webseite des Dienstes an, oder füge einen API-Schlüssel ein.
 
-Jeder Debrid-Dienst in Maglev ist als Experimentell markiert. Jeder braucht einen kostenpflichtigen Tarif bei dem Dienst, der App-Zugriff erlaubt, und funktioniert vielleicht nicht für jedes Konto. Kostenlose TorBox-Konten funktionieren auf der Webseite von TorBox; ein kostenpflichtiger TorBox-Tarif erlaubt Maglev, sie zu nutzen.
+Jeder braucht einen kostenpflichtigen Tarif bei dem Dienst, der App-Zugriff erlaubt, und funktioniert vielleicht nicht für jedes Konto. Kostenlose TorBox-Konten funktionieren auf der Webseite von TorBox; ein kostenpflichtiger TorBox-Tarif erlaubt Maglev, sie zu nutzen.
 
 ## Einen Torrent mit Debrid hinzufügen
 

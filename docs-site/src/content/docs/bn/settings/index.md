@@ -272,9 +272,9 @@ Maglev-এর **Settings** ট্যাবের উপরের সার্চ
 | <span id="setting-debrid-services">Debrid services</span> | General | একটি পেইড debrid সেবা যুক্ত করে, যা তার সার্ভারে টরেন্ট ডাউনলোড করে আপনাকে সরাসরি লিঙ্কে ফাইল দেয়। এটি ছাড়া Maglev একইভাবে কাজ করে। |
 | <span id="setting-debrid-use">Use debrid</span> | General | টরেন্ট যোগ করলে Direct বা Debrid বাছাই দেখায়। ডিফল্ট: Off। |
 | <span id="setting-debrid-torbox">TorBox</span> | Services | TorBox-এর শিট খোলে: কোড দিয়ে সাইন ইন বা API key পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। Free প্ল্যান অ্যাপ থেকে ব্যবহার করা যায় না, তাই পেইড প্ল্যান লাগে। |
-| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | AllDebrid-এর শিট খোলে: PIN দিয়ে সাইন ইন বা API key পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। এটি পরীক্ষামূলক আর পেইড প্ল্যান লাগে। |
-| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | Real-Debrid-এর শিট খোলে: কোড দিয়ে সাইন ইন বা API টোকেন পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। এটি পরীক্ষামূলক আর পেইড প্ল্যান লাগে। |
-| <span id="setting-debrid-offcloud">Offcloud</span> | Services | Offcloud-এর শিট খোলে: API key পেস্ট করুন আর সংযোগ বিচ্ছিন্ন করুন। এটি পরীক্ষামূলক আর পেইড প্ল্যান লাগে। |
+| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | AllDebrid-এর শিট খোলে: PIN দিয়ে সাইন ইন বা API key পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। একটি পেইড প্ল্যান লাগে। |
+| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | Real-Debrid-এর শিট খোলে: কোড দিয়ে সাইন ইন বা API টোকেন পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। একটি পেইড প্ল্যান লাগে। |
+| <span id="setting-debrid-offcloud">Offcloud</span> | Services | Offcloud-এর শিট খোলে: API key পেস্ট করুন আর সংযোগ বিচ্ছিন্ন করুন। একটি পেইড প্ল্যান লাগে। |
 | <span id="setting-debrid-default">Default for new torrents</span> | Adding torrents | Add torrent যে বাছাই দিয়ে শুরু করবে তা ঠিক করে: Direct বা যুক্ত কোনো সেবা। ডিফল্ট: Direct। |
 | <span id="setting-debrid-not-cached">If the service doesn't have it</span> | Adding torrents | সেবার কাছে টরেন্ট ক্যাশে না থাকলে কী হবে তা বাছে: জিজ্ঞেস করা, সেখানে আনানো, বা সরাসরি ডাউনলোড। ডিফল্ট: Ask। |
 | <span id="setting-debrid-remove-done">Remove from the service after download</span> | Adding torrents | ফাইলগুলো আপনার ফোনে এলে আপনার debrid অ্যাকাউন্ট থেকে টরেন্টটি সরায়, যা জায়গা খালি করে। ডিফল্ট: On। |

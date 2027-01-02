@@ -233,9 +233,9 @@ Usa el cuadro de búsqueda de la parte superior de la pestaña **Ajustes** de Ma
 | Debrid services | General | Conecta un servicio debrid de pago que descarga torrents en sus servidores y te envía los archivos por un enlace directo. Maglev funciona igual sin uno. |
 | Use debrid | General | Muestra una elección Direct o Debrid cuando añades un torrent. Predeterminado: Desactivado. |
 | TorBox | Services | Abre la hoja de TorBox para iniciar sesión con un código o pegar una clave de API, y para desconectar. Un plan Free no se puede usar desde apps, así que necesita un plan de pago. |
-| AllDebrid | Services | Abre la hoja de AllDebrid para iniciar sesión con un PIN o pegar una clave de API, y para desconectar. Es experimental y necesita un plan de pago. |
-| Real-Debrid | Services | Abre la hoja de Real-Debrid para iniciar sesión con un código o pegar un token de API, y para desconectar. Es experimental y necesita un plan de pago. |
-| Offcloud | Services | Abre la hoja de Offcloud para pegar una clave de API y desconectar. Es experimental y necesita un plan de pago. |
+| AllDebrid | Services | Abre la hoja de AllDebrid para iniciar sesión con un PIN o pegar una clave de API, y para desconectar. Necesita un plan de pago. |
+| Real-Debrid | Services | Abre la hoja de Real-Debrid para iniciar sesión con un código o pegar un token de API, y para desconectar. Necesita un plan de pago. |
+| Offcloud | Services | Abre la hoja de Offcloud para pegar una clave de API y desconectar. Necesita un plan de pago. |
 | Default for new torrents | Adding torrents | Define con qué empieza Add torrent, Direct o un servicio conectado. Predeterminado: Direct. |
 | If the service doesn't have it | Adding torrents | Elige qué pasa cuando el servicio no tiene un torrent en caché: preguntar, obtenerlo allí o descargar directamente. Predeterminado: Preguntar. |
 | Remove from the service after download | Adding torrents | Quita el torrent de tu cuenta debrid una vez que los archivos están en tu teléfono, lo que libera espacio. Predeterminado: Activado. |

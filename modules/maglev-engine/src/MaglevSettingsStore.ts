@@ -140,7 +140,8 @@ function sanitizeDebrid(v: unknown): MaglevSettings['debrid'] {
       o.downloadWith === 'alldebrid' ||
       o.downloadWith === 'realdebrid' ||
       o.downloadWith === 'offcloud' ||
-      o.downloadWith === 'premiumize'
+      o.downloadWith === 'premiumize' ||
+      o.downloadWith === 'debridlink'
         ? o.downloadWith
         : d.downloadWith,
     notCached: o.notCached === 'fetch' || o.notCached === 'maglev' || o.notCached === 'ask' ? o.notCached : d.notCached,
