@@ -14,14 +14,38 @@ object RegistrableHost {
         if (h.isEmpty()) return ""
         // IPv6 literal or IPv4 address: no registrable part to cut.
         if (h.contains(':') || h.all { it.isDigit() || it == '.' }) return h
-        val labels = h.split('.').filter { it.isNotEmpty() }
-        if (labels.size <= 2) return labels.joinToString(".")
-        val last = labels[labels.size - 1]
-        val second = labels[labels.size - 2]
-        val ccTld = last.length == 2 && last.all { it in 'a'..'z' }
+        val end1 = h.length
+        val dot1 = h.lastIndexOf('.', end1 - 1)
+        if (dot1 < 0) return h
+        val start1 = dot1 + 1
+        var p = dot1 - 1
+        while (p >= 0 && h[p] == '.') p--
+        if (p < 0) return h.substring(start1, end1)
+        val end2 = p + 1
+        val dot2 = h.lastIndexOf('.', end2 - 1)
+        val start2 = dot2 + 1
+        if (dot2 < 0) {
+            return if (end2 == dot1) h else "${h.substring(start2, end2)}.${h.substring(start1, end1)}"
+        }
+        p = dot2 - 1
+        while (p >= 0 && h[p] == '.') p--
+        if (p < 0) {
+            return if (end2 == dot1) h.substring(start2, end1) else "${h.substring(start2, end2)}.${h.substring(start1, end1)}"
+        }
+        val ccTld = end1 - start1 == 2 && h[start1] in 'a'..'z' && h[start1 + 1] in 'a'..'z'
         // Only generic second-level labels count, so `www.ard.de` and `ard.de` stay one site.
-        val take = if (ccTld && second in SECOND_LEVEL) 3 else 2
-        return labels.takeLast(take).joinToString(".")
+        val takeThree = ccTld && h.substring(start2, end2) in SECOND_LEVEL
+        if (!takeThree) {
+            return if (end2 == dot1) h.substring(start2, end1) else "${h.substring(start2, end2)}.${h.substring(start1, end1)}"
+        }
+        val end3 = p + 1
+        val dot3 = h.lastIndexOf('.', end3 - 1)
+        val start3 = dot3 + 1
+        return if (end3 == dot2 && end2 == dot1) {
+            h.substring(start3, end1)
+        } else {
+            "${h.substring(start3, end3)}.${h.substring(start2, end2)}.${h.substring(start1, end1)}"
+        }
     }
 
     /**
