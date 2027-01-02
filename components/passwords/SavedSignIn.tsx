@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, AppState, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, AppState, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { maglevEngine, type DownloadOptions } from 'maglev-engine';
 import { passwordCopy as c } from '../../constants/passwordCopy';
-import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { ThemeColors, radius, spacing } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { onPasswordEvent, passwordsApi as api } from '../../utils/passwords/bridge';
-import { ListRow } from '../ui';
+import { Banner, ListRow, LoadingDots } from '../ui';
 
 /** A link that isn't a download yet, with the options it was looked up with. Keep the object: a new one asks the site again. */
 export type SignInLink = { url: string; options: Pick<DownloadOptions, 'allowLan' | 'headers'> };
@@ -144,12 +144,13 @@ export function SavedSignIn({ from, onPick, onNames, linksTaken }: {
             icon="lock"
             title={x.username || c.noName}
             subtitle={picked === x.id ? c.download.signingIn : c.box.saved}
+            accessory={picked === x.id ? <LoadingDots color={colors.textMuted} /> : undefined}
             disabled={picked !== null}
             onPress={() => void pick(x.id)}
           />
         ))}
       </View>
-      {line ? <Text style={styles.line}>{line}</Text> : null}
+      {line ? <Banner tone="danger" title={line} /> : null}
     </View>
   );
 }
@@ -158,5 +159,4 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     wrap: { alignSelf: 'stretch', marginTop: spacing.md, gap: spacing.sm },
     card: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: radius.lg },
-    line: { ...type.body, fontSize: type.size.md, color: c.danger },
   });
