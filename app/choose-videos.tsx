@@ -12,6 +12,7 @@ import { PLAYLIST_COPY as C, playlistCopy, linkBatchCopy as BC, notices, signInC
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
 import { Banner, Button, ButtonPair, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, Screen, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
+import { MIN_PINNED_HEIGHT } from '../components/ui/Screen';
 import { SignInErrorBlock } from '../components/videoSites/SignInBlock';
 import { BROWSER_ACTION_ACCESSIBILITY_LABEL, isSignInCode, privateReadMode } from '../utils/signIn';
 import { ChipGroup } from '../components/settings/SettingsParts';
@@ -85,6 +86,8 @@ const RowThumb = React.memo(function RowThumb({ uri, style }: { uri: string | nu
 function PickerView({ url, playlistRead, privateOpen, onClose, leave, inFront }: { url: string; playlistRead?: string; privateOpen: boolean; onClose: () => void } & ReturnType<typeof useLeaveScreen>) {
   // A music site's album or set is songs: the words say so there, and stay "videos" on video sites.
   const C = playlistCopy(isMusicLink(url));
+  const { height: windowHeight } = useWindowDimensions();
+  const pinned = windowHeight >= MIN_PINNED_HEIGHT;
   const { colors } = useTheme();
   const narrow = useNarrowText();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -124,6 +127,16 @@ function PickerView({ url, playlistRead, privateOpen, onClose, leave, inFront }:
   // The native read this screen is waiting on, so leaving the screen or starting another read can stop it.
   const readIdRef = useRef<string | null>(null);
   const startingRef = useRef(false);
+  const footerScroll = useRef<ScrollViewInstance>(null);
+  const footerPositioned = useRef(false);
+
+  useEffect(() => {
+    if (!pinned || phase !== 'ready') footerPositioned.current = false;
+  }, [pinned, phase]);
+
+  useEffect(() => {
+    if (pinned && startError) footerScroll.current?.scrollTo({ y: 0, animated: false });
+  }, [pinned, startError]);
 
   const chosen: PlaylistQuality = quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType, url);
 
@@ -485,12 +498,32 @@ function PickerView({ url, playlistRead, privateOpen, onClose, leave, inFront }:
     </View>
   );
 
-  const footer = more ? (
+  const pickerFooter = (
+    <View style={styles.bottom}>
+      {startError ? <Banner tone="danger" title={startError} /> : null}
+      <Text style={styles.picked}>{count === 0 ? C.pickAtLeastOne : C.toDownload(Math.min(count, C.addLimit))}</Text>
+      <ButtonPair>
+        <MorphButton label={C.download} morphed={starting} disabled={count === 0} onPress={() => void start()} />
+        <Button label={addCopy.cancel} variant="secondary" size="lg" fullWidth disabled={starting} onPress={onClose} />
+      </ButtonPair>
+    </View>
+  );
+
+  const moreFooter = more ? (
     <View style={styles.moreWrap}>
       {moreFailed ? <Banner tone="danger" title={videoSiteErrorMessage('SITE_FAILED', null, isPostLink(url), isMusicLink(url))} /> : null}
       <Button label={loadingMore ? C.loadingMore : C.loadMore} variant="secondary" disabled={loadingMore} fullWidth onPress={() => void loadMore()} />
     </View>
-  ) : undefined;
+  ) : null;
+
+  const footer = pinned
+    ? moreFooter ?? undefined
+    : (
+      <>
+        {moreFooter}
+        {pickerFooter}
+      </>
+    );
 
   return (
     <Screen title={C.title} onBack={onClose}>
@@ -525,14 +558,20 @@ function PickerView({ url, playlistRead, privateOpen, onClose, leave, inFront }:
           );
         }}
       />
-      <View style={styles.bottom}>
-        {startError ? <Banner tone="danger" title={startError} /> : null}
-        <Text style={styles.picked}>{count === 0 ? C.pickAtLeastOne : C.toDownload(Math.min(count, C.addLimit))}</Text>
-        <ButtonPair>
-          <MorphButton label={C.download} morphed={starting} disabled={count === 0} onPress={() => void start()} />
-          <Button label={addCopy.cancel} variant="secondary" size="lg" fullWidth disabled={starting} onPress={onClose} />
-        </ButtonPair>
-      </View>
+      {pinned ? (
+        <ScrollView
+          ref={footerScroll}
+          style={[styles.bottomScroll, { maxHeight: windowHeight * 0.45 }]}
+          onContentSizeChange={() => {
+            if (!footerPositioned.current) {
+              footerPositioned.current = true;
+              footerScroll.current?.scrollToEnd({ animated: false });
+            }
+          }}
+        >
+          {pickerFooter}
+        </ScrollView>
+      ) : null}
       <Sheet visible={rangeOpen} onClose={() => setRangeOpen(false)} title={C.rangeTitle} subtitle={C.rangeHelper}>
         <View style={styles.sheetBody}>
           <TextField label={C.from} value={from} onChangeText={setFrom} placeholder="1" keyboardType="number-pad" mono onSurface maxLength={5} />
@@ -1011,7 +1050,7 @@ const makeStyles = (c: ThemeColors) =>
     rowText: { flex: 1, justifyContent: 'center' },
     thumb: { width: 96, height: 54, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
     thumbCompact: { width: 48, height: 27, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
-    pickerExtras: { gap: spacing.sm },
+    pickerExtras: { alignSelf: 'stretch', gap: spacing.sm },
     rowTitle: { ...type.mono, fontSize: type.size.md, color: c.text },
     rowMuted: { color: c.textMuted },
     rowMeta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.xs },
