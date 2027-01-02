@@ -624,6 +624,11 @@
         "title": "无法添加此种子"
       }
     },
+    "feeds": {
+      "loadFailedFallback": {
+        "body": "无法加载此订阅源。"
+      }
+    },
     "transfers": {
       "magnetInClipboard": {
         "title": "添加你复制的磁力链接？"
@@ -2402,7 +2407,6 @@
       "all": "全部",
       "invalidAddress": "输入以 http:// 或 https:// 开头的网址。",
       "alreadyFollowing": "你已关注此订阅源。",
-      "cannotLoad": "无法加载此订阅源。",
       "view": "查看",
       "rowNew": "新",
       "noTorrentLink": "{{meta}} · 没有种子链接",

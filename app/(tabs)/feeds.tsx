@@ -30,6 +30,7 @@ import {
 } from '../../utils/feeds';
 import { syncFeedAutomationToNative } from '../../utils/prefs/feedAutomation';
 import { banners, empty, notices } from '../../constants/copy';
+import { haptic } from '../../constants/haptics';
 import { RefreshTrain, renderRefreshScroll } from '../../components/transfers/RefreshTrain';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
 import { discoveryCopy } from '../../constants/discoveryCopy.ts';
@@ -106,7 +107,7 @@ export default function FeedsScreen() {
     } catch (e) {
       setStates((p) => ({
         ...p,
-        [feed.id]: { status: 'error', items: p[feed.id]?.items ?? [], error: e instanceof Error ? e.message : discoveryCopy.feeds.cannotLoad },
+        [feed.id]: { status: 'error', items: p[feed.id]?.items ?? [], error: e instanceof Error ? e.message : banners.feeds.loadFailedFallback.body },
       }));
     }
   }, [updateSeen]);
@@ -182,7 +183,7 @@ export default function FeedsScreen() {
         setSheetOpen(false);
         return null;
       } catch (e) {
-        return e instanceof Error ? e.message : discoveryCopy.feeds.cannotLoad;
+        return e instanceof Error ? e.message : banners.feeds.loadFailedFallback.body;
       }
     },
     [feeds, updateSeen],
@@ -396,7 +397,14 @@ export default function FeedsScreen() {
           <Text style={styles.feedHost} numberOfLines={1}>
             {hostOf(selectedFeed.url)}
           </Text>
-          <Button label={discoveryCopy.feeds.remove} variant="danger" onPress={() => setRemoving(selectedFeed)} />
+          <Button
+            label={discoveryCopy.feeds.remove}
+            variant="danger"
+            onPress={() => {
+              haptic('warn');
+              setRemoving(selectedFeed);
+            }}
+          />
         </View>
       ) : null}
       <RefreshTrain onRefresh={onRefresh}>

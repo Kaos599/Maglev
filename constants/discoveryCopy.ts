@@ -291,7 +291,6 @@ export const discoveryCopy = defineCopy('discovery', {
     all: 'All',
     invalidAddress: 'Enter a web address that starts with http:// or https://.',
     alreadyFollowing: 'You already follow this feed.',
-    cannotLoad: 'Could not load this feed.',
     view: 'View',
     rowNew: 'New',
     noTorrentLink: msg<{ meta: string }>('{{meta}} · No torrent link'),

@@ -5,6 +5,7 @@ import { Stack } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
 import { spacing, type } from '../../constants/theme';
 import { watchCopy } from '../../constants/copy';
+import { haptic } from '../../constants/haptics';
 import { Button, ButtonPair, Dialog, EmptyBlock, ListRow, Toggle } from '../../components/ui';
 import { Caption, Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { INTERVALS, filtersLine, lastCheckedText, type IntervalHours, type Watch } from '../../utils/watch/logic';
@@ -40,7 +41,10 @@ export default function WatchSettings() {
     return () => sub.remove();
   }, []);
 
-  const confirmDelete = useCallback((w: Watch) => setPendingDelete(w), []);
+  const confirmDelete = useCallback((w: Watch) => {
+    haptic('warn');
+    setPendingDelete(w);
+  }, []);
   const closeDelete = useCallback(() => setPendingDelete(null), []);
 
   return (

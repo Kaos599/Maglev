@@ -6889,7 +6889,6 @@
       "all": "すべて",
       "invalidAddress": "http://またはhttps://で始まるウェブアドレスを入力してください。",
       "alreadyFollowing": "このフィードはすでにフォローしています。",
-      "cannotLoad": "このフィードを読み込めませんでした。",
       "view": "表示",
       "rowNew": "新着",
       "noTorrentLink": "{{meta}} · トレントのリンクがありません",
@@ -7813,6 +7812,11 @@
     "sources": {
       "unsafe": {
         "title": "安全でない検索元"
+      }
+    },
+    "feeds": {
+      "loadFailedFallback": {
+        "body": "このフィードを読み込めませんでした。"
       }
     }
   },

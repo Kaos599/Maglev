@@ -624,6 +624,11 @@
         "title": "このトレントを追加できませんでした"
       }
     },
+    "feeds": {
+      "loadFailedFallback": {
+        "body": "このフィードを読み込めませんでした。"
+      }
+    },
     "transfers": {
       "magnetInClipboard": {
         "title": "コピーしたマグネットリンクを追加しますか？"
@@ -2402,7 +2407,6 @@
       "all": "すべて",
       "invalidAddress": "http://またはhttps://で始まるウェブアドレスを入力してください。",
       "alreadyFollowing": "このフィードはすでにフォローしています。",
-      "cannotLoad": "このフィードを読み込めませんでした。",
       "view": "表示",
       "rowNew": "新着",
       "noTorrentLink": "{{meta}} · トレントのリンクがありません",
