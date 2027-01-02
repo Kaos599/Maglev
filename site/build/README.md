@@ -70,7 +70,7 @@ Rules for translators are in `i18n/TRANSLATING.md`. `_template.json` (all Englis
 
 The four translated intent guide pages (`youtube-downloader-android`, `instagram-reels-downloader`, `twitter-video-downloader`, `torrent-downloader-android`) have their own per-language files in `i18n/pages/<code>.json`, checked with `node site/build/check-i18n-pages.mjs [code...]`. A language without one keeps the English guide pages; `verify.mjs` requires all of them.
 
-The English-only guides in `discovery.json`, `social*.json` and `speed.json` share `guidePage`. The English homepage links to them, and their language menu leads to translated homepages until equivalent guides exist. Add translated guides to `guides.json` only when every locale has the matching copy. Keep new answers, HowTo steps, limitations and FAQs grounded in the shipped app. Use `extra.table` for a decision table or measurements with a visible jump link. The Linux benchmark table links to a fixed report revision. The checker compares the numbers with the committed report in `experiments/engines/results/v7-independent/`. Keep future Android measurements separate and record failed transfers.
+The English-only guides in `discovery.json`, `social*.json` and `speed.json` share `guidePage`. The English homepage links to them, and their language menu leads to translated homepages until equivalent guides exist. Add translated guides to `guides.json` only when every locale has the matching copy. Keep new answers, HowTo steps, limitations and FAQs grounded in the shipped app. Use `extra.table` for a decision table or measurements with a visible jump link. Record failed transfers and keep Android app, Android engine and Linux results separate.
 
 The six app pages (`*-alternative`), `privacy`, `sponsor`, `brand` and the download pop-up are translated in `i18n/more/<code>.json`. The English words stay in `compare.json`, `content.json`, `i18n-lib.mjs` (`moreTemplate`) and `assets/download.js`; after changing one, run `node site/build/check-i18n-pages.mjs more --write-template` and update each language. A translated page's links go to the translated page or docs page when there is one.
 
@@ -80,3 +80,25 @@ The six app pages (`*-alternative`), `privacy`, `sponsor`, `brand` and the downl
 - Every claim must be backed by the README or `docs/NATIVE_CONTRACT.md`. Cells about other apps come only from their own pages (`compare.json` lists the sources). Use “Not listed” for an undocumented capability. Reserve “No” for a supported negative finding.
 - `index.html` and `compare/index.html` use root-absolute paths under `/maglev`, so the same files work under any host that serves the site at that path. `404.html` is served at any depth, so it uses absolute `SITE_URL` paths.
 - Run `verify.mjs` before committing. CI runs its static checks on every deploy.
+
+## Download speed guide
+
+The English speed guide uses `speed.json` and `benchmarks.mjs`. It presents five selected results. The first chart compares Maglev, 1DM and ADM at default settings. The separate feature guide covers 1DM+. Keep internal build comparisons and version numbers out of the public charts. Preserve all measured rows in the source files. The three interactive charts use `engine-matrix.mjs` for static tables and `assets/speed-explorer.js` for speed, elapsed time and observed ranges. Each table is visible by default. Once the chart renders, hide its source table and keyboard stop. Keep the play and pause icons in the same button and change the accessible name with the action. The train scene uses `assets/benchmark-train.webp` as its reduced motion fallback.
+
+The 128 MiB emulator chart uses the `tight` workload with `mode=confirm`. Check the full CSV against the measurement receipts before updating the digest in `auto-max.mjs`. The Android phone chart shows the 32-part retest. The 32 MiB defaults chart, the 1 GiB engine memory comparison and the interrupted Linux transfer each come from a separate study. Keep other workloads in the original CSVs. The page links seven source files, including the earlier phone rotations.
+
+Each CSV has one row per measured transfer. The small reader accepts unquoted fields only. Keep distinct sessions separate and record the app or engine revision, run order, file size, timing boundaries and verification results. Check the headline percentages, search description and source link in `llms-full.txt` when changing data. Run `node site/build/audit-seo.mjs` after rebuilding.
+
+| File under site/assets | Scope |
+| --- | --- |
+| auto-max.csv | Three workloads with six entries in six orders on Android, plus six warmups |
+| phone-apps.csv | Physical Android apps, all six orders at the installed settings including Maglev PR 1.8 with four parts |
+| phone-parts.csv | Same phone, six Maglev-only runs each at 16 parts, 32 parts and Auto |
+| phone-confirm.csv | Second rotation of all three apps with Maglev set to 32 parts and the others unchanged |
+| apps-http.csv | Five rotated rounds per app, 32 MiB on an Android emulator |
+| engine-android.csv | Seven native workloads, Maglev 61d7a41de and aria2-next |
+| engine-linux-arm64.csv | Nine HTTP workloads, seven rounds, two classic aria2 thresholds and a repeat Maglev control |
+
+The app comparisons use server writes, which can finish before a file is ready to open. Server byte counts include overlap. They cannot measure mobile data billing. For the emulator comparisons, use each session’s own Maglev control. The 32 MiB clock starts at the first qualifying GET. The 128 MiB clock starts at a guest signal just before the Start tap.
+
+The phone app chart uses `phone-apps.mjs`. Validate both complete rotations and the independent Maglev runs before rendering. Each of the three CSVs has 18 rows. The first rotation used four parts for Maglev. The 32-part follow-up determined which configuration to retest. Never pool the follow-up and second rotation. These trials measure 64 MiB served through USB reverse forwarding. Throughput uses Start dispatch to server coverage. CPU uses the app process tick delta over the recorded window. Memory is the median of in-transfer PSS samples per file. This differs from native engine peak RSS and from the emulator's first-GET clock.

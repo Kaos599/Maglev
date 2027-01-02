@@ -45,8 +45,14 @@ pub const MAX_MAGNET_LINKS: usize = 8;
 /// A link a magnet may make the engine fetch: https, a host, and nowhere on the local network. A link in a pasted
 /// magnet is untrusted, so it must never reach a router page or a device at home.
 pub fn is_fetchable_https(url: &str) -> bool {
+    is_public_torrent_url(url, false)
+}
+
+fn is_public_torrent_url(url: &str, allow_http: bool) -> bool {
     let lower = url.to_ascii_lowercase();
-    let Some(rest) = lower.strip_prefix("https://") else {
+    let Some(rest) = lower.strip_prefix("https://").or_else(|| {
+        if allow_http { lower.strip_prefix("http://") } else { None }
+    }) else {
         return false;
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -60,6 +66,9 @@ pub fn is_fetchable_https(url: &str) -> bool {
         authority.split(':').next().unwrap_or("")
     };
     !host.trim_start_matches('[').is_empty() && !crate::http_dl::rules::is_non_public_host(host)
+        && reqwest::Url::parse(url).is_ok_and(|parsed| {
+            parsed.host_str().is_some_and(|h| !crate::http_dl::rules::is_non_public_host(h))
+        })
 }
 
 fn invalid(msg: &str) -> EngineError {
@@ -101,18 +110,12 @@ pub fn parse_source(raw: &str) -> Result<Source, EngineError> {
     ))
 }
 
-/// librqbit's HTTP client verifies certificates with the bundled Mozilla roots (see
-/// `vendor/rustls-platform-verifier`), so https works without any JNI setup. Flip this to
-/// `false` to reject https sources again.
-const HTTPS_SUPPORTED: bool = true;
-
+/// Android localizes user-entered torrent URLs before entering Rust. Any
+/// remaining remote source must use a public destination.
 pub fn check_supported(src: &Source) -> Result<(), EngineError> {
-    if let Source::Url(u) = src {
-        if !HTTPS_SUPPORTED && u.to_ascii_lowercase().starts_with("https://") {
-            return Err(EngineError::new(
-                ErrorCode::Unsupported,
-                "Secure (https) torrent links aren't supported yet. Download the .torrent file and open it instead.",
-            ));
+    if let Source::Url(url) = src {
+        if !is_public_torrent_url(url, true) {
+            return Err(invalid("Use a public torrent link or open the .torrent file."));
         }
     }
     Ok(())
@@ -444,9 +447,12 @@ mod tests {
     }
 
     #[test]
-    fn https_sources_are_supported() {
+    fn native_torrent_urls_require_public_hosts() {
         assert!(check_supported(&parse_source("https://example.org/a.torrent").unwrap()).is_ok());
         assert!(check_supported(&parse_source("http://example.org/a.torrent").unwrap()).is_ok());
+        for url in ["http://127.0.0.1/a.torrent", "https://127.0.0.1/a.torrent", "https://[::1]/a.torrent"] {
+            assert!(check_supported(&parse_source(url).unwrap()).is_err());
+        }
         assert!(check_supported(&parse_source(&format!("magnet:?xt=urn:btih:{}", "a".repeat(40))).unwrap()).is_ok());
     }
 

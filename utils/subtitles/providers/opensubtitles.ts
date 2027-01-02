@@ -6,6 +6,7 @@
  * and a registered store (`registerOpenSubtitlesStore`) wired at app startup by `opensubtitlesApp.ts`.
  */
 import { ProviderError } from '../../search/http.ts';
+import { discoveryCopy } from '../../../constants/discoveryCopy.ts';
 import { normalizeLanguage } from '../languages.ts';
 import { formatFromName, httpBytes, toPayload } from '../http.ts';
 import { SubtitleError } from '../payload.ts';
@@ -328,7 +329,7 @@ export async function probeOpenSubtitlesKey(opts: {
   now?: number;
 }): Promise<ProbeKeyResult> {
   const key = opts.apiKey.trim();
-  if (!key) return { ok: false, status: 401, message: 'Paste your OpenSubtitles API key.' };
+  if (!key) return { ok: false, status: 401, message: discoveryCopy.search.openSubtitlesKeyPrompt };
   const f = opts.fetchFn ?? fetch;
   const base = normalizeApiBaseUrl(opts.baseUrl);
   const now = opts.now ?? Date.now();
@@ -340,18 +341,18 @@ export async function probeOpenSubtitlesKey(opts: {
       headers: requestHeaders({ apiKey: key, userAgent: opts.userAgent }),
     });
     if (res.status === 401 || res.status === 403) {
-      return { ok: false, status: res.status, message: "OpenSubtitles didn't accept this key. Check it on opensubtitles.com." };
+      return { ok: false, status: res.status, message: discoveryCopy.search.openSubtitlesKeyRejected };
     }
     if (res.status === 429) {
       return {
         ok: false,
         status: 429,
-        message: 'Too many requests. Wait a moment and test again.',
+        message: discoveryCopy.search.openSubtitlesRateLimit,
         retryAfterMs: parseRetryAfterMs(res.headers.get('retry-after'), now),
       };
     }
     if (!res.ok) {
-      return { ok: false, status: res.status, message: "Couldn't reach OpenSubtitles right now." };
+      return { ok: false, status: res.status, message: discoveryCopy.search.openSubtitlesReachFailed };
     }
     if (opts.token) {
       const userRes = await f(`${base}/infos/user`, {
@@ -384,8 +385,8 @@ export async function probeOpenSubtitlesKey(opts: {
     };
   } catch (e) {
     const name = e instanceof Error ? e.name : '';
-    if (name === 'AbortError') return { ok: false, status: 'timeout', message: 'OpenSubtitles took too long to answer.' };
-    return { ok: false, status: 'net', message: "Couldn't reach OpenSubtitles. Check your connection." };
+    if (name === 'AbortError') return { ok: false, status: 'timeout', message: discoveryCopy.search.openSubtitlesTimeout };
+    return { ok: false, status: 'net', message: discoveryCopy.search.openSubtitlesConnection };
   }
 }
 
@@ -443,18 +444,18 @@ export async function loginOpenSubtitles(opts: {
       if (!keyProbe.ok && (keyProbe.status === 401 || keyProbe.status === 403)) {
         return { ok: false, status: keyProbe.status, reason: 'key_rejected', message: keyProbe.message };
       }
-      return { ok: false, status: res.status, reason: 'credentials', message: 'Check your OpenSubtitles username and password.' };
+      return { ok: false, status: res.status, reason: 'credentials', message: discoveryCopy.search.openSubtitlesCredentials };
     }
     if (res.status === 429) {
-      return { ok: false, status: 429, reason: 'rate_limit', message: 'Too many requests. Wait a minute and try again.' };
+      return { ok: false, status: 429, reason: 'rate_limit', message: discoveryCopy.search.openSubtitlesLoginRateLimit };
     }
     if (!res.ok) {
-      return { ok: false, status: res.status, reason: 'other', message: "OpenSubtitles couldn't sign in right now." };
+      return { ok: false, status: res.status, reason: 'other', message: discoveryCopy.search.openSubtitlesLoginFailed };
     }
     const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     const token = typeof json?.token === 'string' ? json.token.trim() : '';
     if (!token) {
-      return { ok: false, status: 500, reason: 'other', message: 'OpenSubtitles sent an unexpected sign-in response.' };
+      return { ok: false, status: 500, reason: 'other', message: discoveryCopy.search.openSubtitlesUnexpectedLogin };
     }
     const user = (json?.user && typeof json.user === 'object' ? json.user : null) as Record<string, unknown> | null;
     const initial = parseUserQuota(user, 20, now);
@@ -492,8 +493,8 @@ export async function loginOpenSubtitles(opts: {
     };
   } catch (e) {
     const name = e instanceof Error ? e.name : '';
-    if (name === 'AbortError') return { ok: false, status: 'timeout', reason: 'other', message: 'Sign-in took too long. Try again.' };
-    return { ok: false, status: 'net', reason: 'other', message: "Couldn't reach OpenSubtitles. Check your connection." };
+    if (name === 'AbortError') return { ok: false, status: 'timeout', reason: 'other', message: discoveryCopy.search.openSubtitlesLoginTimeout };
+    return { ok: false, status: 'net', reason: 'other', message: discoveryCopy.search.openSubtitlesConnection };
   }
 }
 

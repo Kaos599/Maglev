@@ -31,11 +31,16 @@ internal class PreviewPolicy private constructor(val source: HttpUrl, val kind: 
             if (dynamic) throw IOException("Dynamic DASH preview unavailable")
         }
 
+        /** Smooth Streaming preview is limited to clear, on-demand presentations. */
+        fun requireSmoothVod(live: Boolean, hasProtection: Boolean, durationUs: Long) {
+            if (live || hasProtection || durationUs <= 0L) throw IOException("Unsupported Smooth Streaming preview")
+        }
+
         fun directRoute(routes: List<Proxy>?): Boolean =
             !routes.isNullOrEmpty() && routes.all { it.type() == Proxy.Type.DIRECT }
 
         fun create(url: String, kind: String, debug: Boolean): PreviewPolicy? {
-            if (kind != "dash" && kind != "hls") return null
+            if (kind != "dash" && kind != "hls" && kind != "smooth") return null
             val source = url.toHttpUrlOrNull() ?: return null
             val fixture = debug && source.host == "127.0.0.1" && source.scheme == "http"
             return PreviewPolicy(source, kind, fixture).takeIf { it.allows(source) }
@@ -72,7 +77,20 @@ internal class HlsPreviewSession {
         sawLive = sawLive || live
         sawKey = sawKey || inheritedKey
         if (drm) throw IOException("Protected playlist")
+        var masterTags = false
+        var mediaTags = false
         for (tag in tags) {
+            when {
+                tag.startsWith("#EXT-X-ENDLIST") && tag != "#EXT-X-ENDLIST" ->
+                    throw IOException("Invalid playlist ending")
+                live && tag == "#EXT-X-PLAYLIST-TYPE:VOD" ->
+                    throw IOException("Incomplete video playlist")
+                tag.startsWith("#EXT-X-STREAM-INF:") || tag.startsWith("#EXT-X-MEDIA:") ||
+                    tag.startsWith("#EXT-X-I-FRAME-STREAM-INF:") -> masterTags = true
+                tag.startsWith("#EXTINF:") || tag.startsWith("#EXT-X-TARGETDURATION:") ||
+                    tag.startsWith("#EXT-X-PART:") || tag == "#EXT-X-ENDLIST" -> mediaTags = true
+            }
+            if (masterTags && mediaTags) throw IOException("Mixed playlist types")
             if (!tag.startsWith("#EXT-X-KEY") && !tag.startsWith("#EXT-X-SESSION-KEY")) continue
             if (tag == "#EXT-X-KEY:METHOD=NONE") continue
             sawKey = true

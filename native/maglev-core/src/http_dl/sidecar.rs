@@ -41,6 +41,9 @@ pub struct TrackSide {
 /// The stream part of a resume record: one entry per track (video then audio, or one).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct StreamSide {
+    /// Older checkpoints do not say whether any track used byte ranges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ranged: Option<bool>,
     pub tracks: Vec<TrackSide>,
 }
 
@@ -55,6 +58,10 @@ pub struct Sidecar {
     /// Set by stream downloads only (`segments` then holds one placeholder range).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream: Option<StreamSide>,
+    /// Part names and open-file identities. Old checkpoints remain resumable,
+    /// but do not grant permission to remove a part solely by its name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stream_files: Vec<(String, (u64, u64))>,
     /// Which video this partial file is: the site and video id from the read, then the quality (`youtube:abc|1080|mp4`).
     /// The media links of a site are signed and change on every read, so `url` can't tell a later add of the same video
     /// from another one; this can. Left out for a plain link download.
@@ -92,6 +99,7 @@ impl Sidecar {
             validator,
             segments: vec![Segment { start: 0, end, pos: 0 }],
             stream: None,
+            stream_files: Vec::new(),
             origin: None,
             tail: None,
         }
@@ -409,6 +417,7 @@ mod tests {
         let p = sidecar_path(&d, "a.mp4");
         let mut s = Sidecar::new("https://x.test/i.m3u8?token=SECRET", "a.mp4", Some(9), None);
         s.stream = Some(StreamSide {
+            ranged: Some(true),
             tracks: vec![TrackSide { done: 3, bytes: 300, total: 10, last_len: Some(100) }, TrackSide { done: 1, bytes: 50, total: 4, last_len: None }],
         });
         s.save(&p).unwrap();

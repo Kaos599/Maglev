@@ -1,6 +1,8 @@
 package com.maglev.engine.service
 
-import java.util.Locale
+import com.maglev.engine.R
+import com.maglev.engine.quantity
+import com.maglev.engine.text
 
 /** Pure rules and text for the "Download finished" notification. */
 object CompletionPolicy {
@@ -15,19 +17,19 @@ object CompletionPolicy {
 
     /** "Downloaded · 1.4 GB". Without a known size, just "Downloaded". */
     fun body(sizeBytes: Long): String =
-        if (sizeBytes > 0) "Downloaded · ${size(sizeBytes)}" else "Downloaded"
+        if (sizeBytes > 0) text(R.string.maglev_notice_downloaded_size, size(sizeBytes)) else text(R.string.maglev_notice_downloaded)
 
-    fun summaryTitle(count: Int): String = if (count == 1) "1 download finished" else "$count downloads finished"
+    fun summaryTitle(count: Int): String = quantity(R.plurals.maglev_notice_downloads_finished, count, count)
 
     /** Binary units, same style as [Notifications.speed]. */
     fun size(bytes: Long): String {
         val v = bytes.toDouble()
         return when {
-            v >= 1024.0 * 1024 * 1024 * 1024 -> String.format(Locale.US, "%.1f TB", v / (1024.0 * 1024 * 1024 * 1024))
-            v >= 1024.0 * 1024 * 1024 -> String.format(Locale.US, "%.1f GB", v / (1024.0 * 1024 * 1024))
-            v >= 1024.0 * 1024 -> String.format(Locale.US, "%.1f MB", v / (1024.0 * 1024))
-            v >= 1024.0 -> String.format(Locale.US, "%.0f KB", v / 1024.0)
-            else -> "$bytes B"
+            v >= 1024.0 * 1024 * 1024 * 1024 -> text(R.string.maglev_notice_size_terabytes, v / (1024.0 * 1024 * 1024 * 1024))
+            v >= 1024.0 * 1024 * 1024 -> text(R.string.maglev_notice_size_gigabytes, v / (1024.0 * 1024 * 1024))
+            v >= 1024.0 * 1024 -> text(R.string.maglev_notice_size_megabytes, v / (1024.0 * 1024))
+            v >= 1024.0 -> text(R.string.maglev_notice_size_kilobytes, v / 1024.0)
+            else -> text(R.string.maglev_notice_size_bytes, bytes)
         }
     }
 }

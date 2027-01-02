@@ -53,8 +53,6 @@ export interface SearchProvider {
   name: string;
   abbr: string;
   homepage: string;
-  /** Legacy saved aliases may refer to the same web request from different source lists. */
-  webRequestKey?: string;
   mirrors: string[];
   categories: Category[];
   nsfw: boolean;
@@ -83,12 +81,16 @@ export interface ParseContext {
 
 export type SourceState = 'searching' | 'done' | 'empty' | 'timeout' | 'error' | 'blocked' | 'challenge';
 
+/** Known failure causes carried independently of the localized message. */
+export type SourceFailureReason = 'refused' | 'key-refused' | 'refused-after-check' | 'network';
+
 export interface SourceStatus {
   providerId: string;
   state: SourceState;
   count: number;
   ms: number;
   message?: string;
+  failureReason?: SourceFailureReason;
   /** For a check or a refusal: the page of the source that answered with it. */
   checkPage?: string;
 }

@@ -57,9 +57,11 @@ async function main() {
   const parts = read('components/settings/PartsSection.tsx');
   check('exports PartsSection', /export function PartsSection\(\s*\)/.test(parts));
   check('takes no props', /PartsSection\(\s*\)\s*\{/.test(parts));
-  check('uses the Parts per download label', parts.includes('label="Parts per download"'));
+  const { settingsBCopy } = await import('../constants/settingsBCopy.ts');
+  check('uses the Parts per download label', settingsBCopy.parts.fileParts === 'Parts per download' &&
+    /label=\{settingsBCopy\.parts\.fileParts\}/.test(parts));
   check('uses SliderSetting', /SliderSetting/.test(parts) && /from '\.\/SliderSetting'/.test(parts));
-  check('offers Auto and every manual count in order', /<SliderSetting\s+label="Parts per download"/.test(parts) && !/<ChipGroup/.test(parts) && /DOWNLOAD_PART_CHOICES\.map/.test(parts) && P.DOWNLOAD_PART_CHOICES.map(P.segmentCount).join() === '0,1,2,4,8,16,32');
+  check('offers Auto and every manual count in order', /<SliderSetting\s+label=\{settingsBCopy\.parts\.fileParts\}/.test(parts) && !/<ChipGroup/.test(parts) && /DOWNLOAD_PART_CHOICES\.map/.test(parts) && P.DOWNLOAD_PART_CHOICES.map(P.segmentCount).join() === '0,1,2,4,8,16,32');
   check('link part controls omit the speed explanations', !/More can be faster|Faster on a fast connection/.test(parts));
   check('both link part controls are caption-free', !/\bcaption\s*=/.test(parts));
   check('writes through the pref hook updater', /useLinkDownloadPrefs\(\)/.test(parts) && /update\(\{ downloadParts: DOWNLOAD_PART_CHOICES\[index\] \}\)/.test(parts));
@@ -92,7 +94,10 @@ async function main() {
   check('Parts row: no Change when the file decides, pick closes the chips', /decided \? null/.test(row) && /onPick\(n\);\s*setOpen\(false\)/.test(row));
   check('Parts row: TalkBack reads the title once (the value says Parts)', (row.match(/importantForAccessibility="no"/g) || []).length === 2);
   check('Settings > Downloads shows PartsSection', /<PartsSection \/>/.test(read('app/settings/downloads.tsx')));
-  check('main list row shows the parts count', /downloadParts === 1 \? '1 part'/.test(read('app/(tabs)/settings.tsx')));
+  const list = read('app/(tabs)/settings.tsx');
+  const { fileParts } = settingsBCopy.settings.summary;
+  check('main list row shows the parts count', fileParts(1) === '1 part' && fileParts(8) === '8 parts' &&
+    list.includes('const summary = settingsBCopy.settings.summary;') && list.includes('summary.fileParts(linkPrefs.downloadParts)') && /value: downloadsValue, route: 'downloads'/.test(list));
   // Video-site and browser downloads take the same setting as link downloads.
   const opts = read('app/download-options.tsx');
   check('download options pass segments for a single file', /partsSegments\(\)/.test(opts) && /from '\.\.\/utils\/prefs\/linkDownloads'/.test(opts));
@@ -127,7 +132,8 @@ async function main() {
   check('update with a bad chunk count is coerced to 6', (P.updateLinkDownloadPrefs({ streamChunks: 5 }), P.getLinkDownloadPrefs().streamChunks === 6));
   check('changing chunks leaves parts alone', (P.updateLinkDownloadPrefs({ downloadParts: 32, streamChunks: 9 }), P.getLinkDownloadPrefs().downloadParts === 32 && P.getLinkDownloadPrefs().streamChunks === 9));
   P.updateLinkDownloadPrefs({ downloadParts: 8, streamChunks: 6 });
-  check('PartsSection offers the chunk choices with a plain label only', /stops=\{STREAM_CHUNK_CHOICES\}/.test(parts) && parts.includes('label="Video stream parts at once"') && /update\(\{ streamChunks: v as StreamChunks \}\)/.test(parts) && !/Uses more memory/.test(parts));
+  check('PartsSection offers the chunk choices with a plain label only', /stops=\{STREAM_CHUNK_CHOICES\}/.test(parts) && settingsBCopy.parts.videoParts === 'Video stream parts at once' &&
+    parts.includes('label={settingsBCopy.parts.videoParts}') && /update\(\{ streamChunks: v as StreamChunks \}\)/.test(parts) && !/Uses more memory/.test(parts));
   const track = read('components/ui/StepSlider.tsx');
   check('the parts slider keeps a full touch target and screen reader controls',
     /<StepSlider/.test(read('components/settings/SliderSetting.tsx')) && /const height = touch.min/.test(track) &&

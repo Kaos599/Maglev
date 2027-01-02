@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import Storage from 'expo-sqlite/kv-store';
 import { maglevEngine } from 'maglev-engine';
 import type { ScheduleConfig, ScheduleRule } from 'maglev-engine';
@@ -7,16 +8,17 @@ import type { ScheduleConfig, ScheduleRule } from 'maglev-engine';
 const KEY = 'maglev.schedule.v1';
 const MB = 1_048_576;
 
-export const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+const words = settingsBCopy.rule;
+export const DAY_LABELS = [words.weekday.mon, words.weekday.tue, words.weekday.wed, words.weekday.thu, words.weekday.fri, words.weekday.sat, words.weekday.sun] as const;
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 
 /** Speed presets in bytes per second. 0 means no limit in that direction. */
 export const LIMIT_PRESETS: readonly { bps: number; label: string }[] = [
-  { bps: 0, label: 'No limit' },
-  { bps: 256 * 1024, label: '256 KB/s' },
-  { bps: MB, label: '1 MB/s' },
-  { bps: 5 * MB, label: '5 MB/s' },
-  { bps: 10 * MB, label: '10 MB/s' },
+  { bps: 0, label: settingsBCopy.states.noLimit },
+  { bps: 256 * 1024, label: words.kilobytesPerSecond({ speed: 256 }) },
+  { bps: MB, label: words.megabytesPerSecond({ speed: 1 }) },
+  { bps: 5 * MB, label: words.megabytesPerSecond({ speed: 5 }) },
+  { bps: 10 * MB, label: words.megabytesPerSecond({ speed: 10 }) },
 ];
 
 export const NIGHT_PRESET = { start: '01:00', end: '07:00' } as const;
@@ -121,38 +123,42 @@ export function isAllDay(r: Pick<ScheduleRule, 'start' | 'end'>): boolean {
 }
 
 function speedLabel(bps: number | undefined): string {
-  if (!bps || bps <= 0) return 'No limit';
+  if (!bps || bps <= 0) return settingsBCopy.states.noLimit;
   const preset = LIMIT_PRESETS.find((p) => p.bps === bps);
   if (preset) return preset.label;
-  return bps >= MB ? `${+(bps / MB).toFixed(1)} MB/s` : `${Math.round(bps / 1024)} KB/s`;
+  return bps >= MB
+    ? words.megabytesPerSecond({ speed: +(bps / MB).toFixed(1) })
+    : words.kilobytesPerSecond({ speed: Math.round(bps / 1024) });
 }
 
 /** "Limit 1 MB/s down, 256 KB/s up", or "Pause". */
 export function actionLabel(r: ScheduleRule): string {
-  if (r.action === 'pause') return 'Pause';
-  const parts: string[] = [];
-  if (r.downBps) parts.push(`${speedLabel(r.downBps)} down`);
-  if (r.upBps) parts.push(`${speedLabel(r.upBps)} up`);
-  return `Limit ${parts.join(', ') || 'none'}`;
+  if (r.action === 'pause') return words.pause;
+  if (r.downBps && r.upBps) return words.limitBoth({ download: speedLabel(r.downBps), upload: speedLabel(r.upBps) });
+  if (r.downBps) return words.limitDownload({ download: speedLabel(r.downBps) });
+  if (r.upBps) return words.limitUpload({ upload: speedLabel(r.upBps) });
+  return words.limitNone;
 }
 
 export function daysLabel(days: number[]): string {
-  if (days.length === 7) return 'Every day';
-  if (days.length === 0) return 'No days';
-  if (days.join() === '0,1,2,3,4') return 'Weekdays';
-  if (days.join() === '5,6') return 'Weekends';
+  if (days.length === 7) return words.everyDay;
+  if (days.length === 0) return words.noDays;
+  if (days.join() === '0,1,2,3,4') return words.weekdays;
+  if (days.join() === '5,6') return words.weekends;
   return days.map((d) => DAY_LABELS[d]).join(' ');
 }
 
 /** Short value for the Settings list. */
 export function scheduleSummary(s: ScheduleConfig): string {
-  if (!s.enabled) return 'Off';
-  if (s.rules.length === 0) return 'No rules';
+  if (!s.enabled) return settingsBCopy.states.off;
+  const copy = settingsBCopy.scheduling;
+  if (s.rules.length === 0) return copy.summaryEmpty;
   if (s.rules.length === 1) {
     const r = s.rules[0];
-    return `${r.action === 'pause' ? 'Pause' : 'Limit'} ${r.start}–${r.end}`;
+    const summary = r.action === 'pause' ? copy.summaryPause : copy.summaryLimit;
+    return summary({ start: r.start, end: r.end });
   }
-  return `${s.rules.length} rules`;
+  return copy.summaryRules(s.rules.length);
 }
 
 export function formatClock(epochMs: number): string {

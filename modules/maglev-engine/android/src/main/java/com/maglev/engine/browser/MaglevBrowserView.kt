@@ -5,7 +5,6 @@ import com.maglev.engine.browser.filters.BridgePage
 import com.maglev.engine.browser.filters.CosmeticBridge
 import com.maglev.engine.browser.filters.CosmeticScripts
 import com.maglev.engine.browser.filters.FilterStore
-import com.maglev.engine.browser.filters.FilterVerdict
 import com.maglev.engine.browser.filters.ListNames
 import com.maglev.engine.browser.filters.RedirectResponse
 import com.maglev.engine.browser.filters.RequestType
@@ -103,21 +102,87 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-/** Shares one bounded observation budget between network and response-type reports. */
+/**
+ * Which playlists get a row, by address or by type alike. A place stands for one video: what a main playlist names takes
+ * none. A playlist mostly comes before anyone has read the main one, and holds a place until then. When a server has no
+ * place left the oldest row makes room, because the newest is most likely the video the person just opened. It comes back
+ * when a place turns out not to be needed. Rows are known by their id, and every set here is bounded.
+ */
 internal class ManifestAdmissions(private val gate: StreamSniffGate = StreamSniffGate()) {
-    private val admitted = HashSet<String>()
+    private val parts = LinkedHashSet<String>()
+    // Rows that made room. Each may come back once, when the page returns to its video. Nine live channels that are all
+    // asked for again and again would otherwise push each other out for as long as the page is open.
+    private val dropped = LinkedHashMap<String, StreamSniffGate.Place>()
+    private val returned = LinkedHashSet<String>()
 
-    @Synchronized fun admit(url: String): Boolean {
-        val key = FoundClassifier.requestAddress(url)?.let(FoundClassifier::boundedKey) ?: return false
-        if (key in admitted) return true
-        if (!gate.admit(url)) return false
-        admitted.add(key)
+    /**
+     * Whether the playlist at [url] gets a row. [main] is the row of the main playlist that names it. Rows that [keep]
+     * holds, such as the one that plays, never make room. [drop] hears of each row that does.
+     */
+    @Synchronized fun admit(url: String, main: String? = null, keep: (String) -> Boolean = { false }, drop: (String) -> Unit = {}): Boolean {
+        val id = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf) ?: return false
+        if (main != null && main in dropped) return false
+        if (id in gate || id in parts) return true
+        if (main != null) {
+            addPart(id, keep, drop)
+            return true
+        }
+        if (id in dropped && id in returned) return false
+        if (!gate.admit(url)) {
+            val oldest = gate.inTheWay(url, keep) ?: return false
+            gate.release(oldest)?.let { dropped[oldest] = it }
+            if (dropped.size > MAX_REMEMBERED) dropped.remove(dropped.keys.first())
+            drop(oldest)
+            if (!gate.admit(url)) return false
+        }
+        if (dropped.remove(id) != null) remember(returned, id)
         return true
+    }
+
+    /**
+     * The main playlist at row [main] names [urls]: those give their places back, and rows that made room take them. The
+     * main one goes first, or its qualities would stand as rows of their own. [back] hears of each row that returns.
+     */
+    @Synchronized fun names(
+        main: String, urls: Collection<String>, keep: (String) -> Boolean = { false }, back: (String) -> Unit = {}, drop: (String) -> Unit = {},
+    ) {
+        for (url in urls) {
+            val id = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf) ?: continue
+            if (id == main) continue
+            // One that made room has nothing to wait for any more.
+            dropped.remove(id)
+            if (gate.release(id) != null) addPart(id, keep, drop)
+        }
+        for (id in listOf(main) + dropped.keys.reversed()) {
+            if (!gate.admit(dropped[id] ?: continue)) continue
+            dropped.remove(id)
+            back(id)
+        }
+    }
+
+    private fun addPart(id: String, keep: (String) -> Boolean, drop: (String) -> Unit) {
+        parts.add(id)
+        if (parts.size <= MAX_PARTS) return
+        val oldest = parts.firstOrNull { !keep(it) } ?: return
+        parts.remove(oldest)
+        drop(oldest)
+    }
+
+    private fun remember(ids: LinkedHashSet<String>, id: String) {
+        ids.add(id)
+        if (ids.size > MAX_REMEMBERED) ids.remove(ids.first())
     }
 
     @Synchronized fun clear() {
         gate.clear()
-        admitted.clear()
+        parts.clear()
+        dropped.clear()
+        returned.clear()
+    }
+
+    companion object {
+        const val MAX_PARTS = 200
+        private const val MAX_REMEMBERED = 256
     }
 }
 
@@ -165,6 +230,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Headers of recent page requests, for playlists found later by their response type (StreamSniff).
     private val recentHeaders = RecentRequestHeaders()
     private val posted = SentRequests()
+    private val earlyRequests = EarlyRequests()
     private val tracker = FoundTracker(askedAt = { recentHeaders.get(it)?.asked })
     // Numbers the page's requests, so Found can tell a main playlist from its qualities whatever is recognised first.
     private val requestsSeen = AtomicLong()
@@ -179,6 +245,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var blobOwed = false
     // Per page load: the page played something protected, so no file a script loaded is listed.
     private var lockedSeen = false
+    /** Rows of this page that only a playlist written out in it names, over all its frames. */
+    private var writtenLists = 0
     // Per page load: files a script loaded, the frame that told of each, and whether its player asked for all of it.
     private class ScriptedFile(val frame: JavaScriptReplyProxy, val whole: Boolean)
     private val scripted = HashMap<String, ScriptedFile>()
@@ -187,6 +255,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val playing = PlayingFrames<JavaScriptReplyProxy>()
     private val playingRunnable = Runnable { tellPlaying() }
     private var playingTold = 0L
+    // The rows of what plays or came along, for the request threads: they never make room for another playlist.
+    @Volatile private var playingRows: Set<String> = emptySet()
+    private val carried = CarriedRows<JavaScriptReplyProxy>()
+    private val carriedRunnable = Runnable { letGo(carried.settle()) }
+    // A stream came along with its player, so its numbered pieces are still no files. Apart from [hlsSeen], which says
+    // that this view has a stream: a film of the new view may have an address that only looks like a piece.
+    @Volatile private var carriedHls = false
     private val blockedPage = AtomicInteger(0)
     private val blockedTotal = AtomicInteger(0)
     // Per page load: blocked requests by host (hosts only, never a path or query), so the debug log can show whether
@@ -829,6 +904,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         synchronized(tracker) {
             pageCallbacks.begin(url)
             mainRequests.expect(url)
+            earlyRequests.asked(url, System.currentTimeMillis())
         }
         siteCookies.begin(url)
         archiveHandoff.clear()
@@ -964,6 +1040,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 privateSession = null
             }
         } else if (PrivateProfiles.supportedAfterBuild()) {
+            if (!PrivateProfiles.invalidateEmpty(context)) {
+                privateRefused = true
+                return
+            }
             val name = PrivateProfiles.viewOpened()
             try {
                 WebViewCompat.setProfile(w, name)
@@ -1514,7 +1594,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         navigationUrl = null
         historyMode.begin()
         pageCallbacks.stop()
-        synchronized(tracker) { mainRequests.expect(null) }
+        synchronized(tracker) {
+            mainRequests.expect(null)
+            // The start of a page that was already there is ignored from now on, so nothing may wait for it.
+            earlyRequests.asked(null, System.currentTimeMillis())
+        }
         clearTypedLoad()
         webView.stopLoading()
         applyViewport(webView)
@@ -2202,6 +2286,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         inspections.clear()
         declarations.clear()
         playing.clear()
+        playingRows = emptySet()
         documentId = java.util.UUID.randomUUID().toString()
         val n = java.util.UUID.randomUUID().toString().replace("-", "")
         nonce = n
@@ -2231,26 +2316,43 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         tallyHost = null
     }
 
-    private fun resetPageState(startingUrl: String? = null, freshLoad: Boolean = false) {
+    /** [movedTo] is the new address when the same document goes on under it: what still plays keeps its row. */
+    private fun resetPageState(startingUrl: String? = null, freshLoad: Boolean = false, movedTo: String? = null) {
         // A private tally is cleared, never logged.
         if (tallyPrivate) clearBlockedTally() else logBlockedHosts()
         tallyPrivate = privateMode
+        // The address can change again before the frames have answered for the last change.
+        val still: Map<String, JavaScriptReplyProxy> = if (movedTo == null) emptyMap() else carried.crossing() + playing.rows(::rowsOf)
+        mainHandler.removeCallbacks(carriedRunnable)
         synchronized(tracker) {
             newNonce()
             manifestAdmissions.clear()
-            tracker.clear()
+            val stayed: Set<String> = if (movedTo == null) emptySet() else tracker.carry(still.keys, movedTo)
+            if (movedTo == null) tracker.clear()
+            carried.start(still.filterKeys { it in stayed })
+            playingRows = carried.rows()
+            val streams = tracker.snapshot().filter { it.stream != null }
+            for (row in streams) manifestAdmissions.admit(row.url, tracker.mainRow(row.url))
             recentHeaders.clear()
             posted.clear()
+            // A page start keeps them: onPageStarted takes the new page's out.
+            if (movedTo != null) earlyRequests.moved() else if (startingUrl == null) earlyRequests.clear()
             streamFound = false
             blobOwed = false
             lockedSeen = false
+            writtenLists = 0
             scripted.clear()
             hlsSeen = false
+            carriedHls = streams.any { it.stream == "hls" }
             if (freshLoad) loadFailed = false
             val early = mainRequests.start(startingUrl)
             if (early != null && !loadFailed) noteNetwork(early.url, early.headers, mainFrame = true)
         }
         synchronized(sniffed) { sniffed.clear() }
+        if (!carried.isEmpty()) {
+            mainHandler.postDelayed(carriedRunnable, CARRIED_WAIT_MS)
+            scheduleFlush()
+        }
         sniffBlobNoted = false
         blockedPage.set(0)
         blockedHosts.clear()
@@ -2377,28 +2479,80 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (destroyed) return
         val now = playing.change() ?: return
         playingTold = SystemClock.uptimeMillis()
-        fun ids(addresses: Set<String>) = addresses.mapNotNull { FoundClassifier.requestAddress(it)?.let(FoundClassifier::idOf) }
-        onPlayingMedia(mapOf("ids" to ids(now.urls), "streamIds" to ids(now.streams), "documentId" to documentId))
+        fun ids(addresses: Collection<String>) = addresses.mapNotNull { FoundClassifier.requestAddress(it)?.let(FoundClassifier::idOf) }
+        onPlayingMedia(mapOf("ids" to ids(now.urls.map(FoundClassifier::fileAddress)), "streamIds" to ids(now.streams), "documentId" to documentId))
+    }
+
+    /** The rows of what a frame plays, and of the main playlists those belong to. */
+    private fun rowsOf(now: Playing): Set<String> = tracker.withMains(
+        (now.urls.map(FoundClassifier::fileAddress) + now.streams)
+            .mapNotNullTo(linkedSetOf()) { FoundClassifier.requestAddress(it)?.let(FoundClassifier::idOf) },
+    )
+
+    /** What never makes room now: what plays, and what came along and may only be paused. */
+    private fun noteKept() {
+        playingRows = rowsOf(playing.all()) + carried.rows()
+    }
+
+    /** Rows that came along with a player which has moved on since. */
+    private fun letGo(rows: Set<String>) {
+        if (destroyed) return
+        noteKept()
+        if (rows.isEmpty()) return
+        if (carried.isEmpty()) carriedHls = false
+        if (tracker.dropMoved(rows).isNotEmpty()) scheduleFlush()
+        noteBlob()
+    }
+
+    /**
+     * Lists a playlist, and takes out the rows that make room for it. Call it with the tracker locked. True when the list
+     * changed.
+     */
+    private fun addStream(item: FoundItem): Boolean {
+        val keep = tracker.withMains(playingRows)
+        var changed = false
+        val admitted = manifestAdmissions.admit(item.url, tracker.mainRow(item.url), { it in keep }) { if (makeRoom(it)) changed = true }
+        if (!admitted) return changed
+        tracker.setPageUserAgents(null, currentUserAgent)
+        if (tracker.add(item)) changed = true
+        // Only a listed playlist says that the page's video can be saved.
+        if (item.id in tracker) streamFound = true
+        return changed
+    }
+
+    /** Scan again must not bring the row back either. */
+    private fun makeRoom(id: String): Boolean {
+        val gone = tracker.drop(setOf(id))
+        synchronized(sniffed) { sniffed.removeAll { it.id in gone } }
+        return gone.isNotEmpty()
+    }
+
+    /** A private frame may only declare media inside its own still-open isolated profile. */
+    private fun frameSessionAllowed(): Boolean {
+        if (!privateMode) return !privateDocument && privateSession == null && documentSession == null
+        val session = documentSession ?: return false
+        return privateDocument && !privateRefused && !mediaInspection &&
+            session == profileName && session == privateSession && DownloadCookies.sessionOpen(session)
     }
 
     private fun bindFrameScanners(rescan: Boolean = false) {
-        if (destroyed || loadFailed || privateMode || pageForgotten || nonce.isEmpty()) return
+        if (destroyed || loadFailed || !frameSessionAllowed() || pageForgotten || nonce.isEmpty()) return
         val message = if (rescan) "rescan:$nonce" else nonce
         for (frame in frameScanners) runCatching { frame.postMessage(message) }
     }
 
     /** Older WebViews keep the main scan. Never expose the new bridge to page scripts. */
     private fun installFrameScan(w: WebView) {
-        if (privateMode || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
+        if ((privateMode && profileName == null) || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) return
         var listener = false
         try {
             val rules = setOf("*")
             val world = WebViewCompat.getExecutionWorld(w, CosmeticScripts.WORLD_NAME)
             WebViewCompat.addWebMessageListener(w, FrameScan.WORLD_OBJECT, rules, world) { sender, m, origin, main, reply ->
-                if (sender !== webView || destroyed || main || privateMode || pageForgotten || loadFailed) return@addWebMessageListener
+                if (sender !== webView || destroyed || main || !frameSessionAllowed() || pageForgotten || loadFailed) return@addWebMessageListener
                 if (m.data == """{"ready":true}""") {
-                    if (frameScanners.add(reply) && pageCommitted && nonce.isNotEmpty()) {
+                    if (frameScanners.add(reply) && pageCommitted && nonce.isNotEmpty() && !documentAhead()) {
                         runCatching { reply.postMessage(nonce) }
                     }
                 } else if (m.data == """{"gone":true}""") {
@@ -2423,7 +2577,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /** Media a frame's document declared ([FrameScan]), found before it plays. Main thread. */
     private fun onFrameScanMessage(data: String?, origin: Uri?, isMainFrame: Boolean, frame: JavaScriptReplyProxy) {
-        if (destroyed || pageForgotten || privateMode || loadFailed || isMainFrame) return
+        if (destroyed || pageForgotten || !frameSessionAllowed() || loadFailed || isMainFrame) return
         val report = FrameScan.parse(data, nonce) ?: return
         // The frame's origin, never its full address: the page's referrer policy is unknown here.
         val referer = origin?.toString()?.trimEnd('/')?.takeIf { FoundClassifier.normalize(it) != null }?.plus("/") ?: return
@@ -2432,7 +2586,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         for (e in report.entries) {
             if (blockedEmbed(e)) continue
             val item = PageScan.toItem(e, curUrl, curTitle, referer) ?: continue
-            if (tracker.add(item, frame, e.slot)) added = true
+            val declaration = if (privateMode) item.copy(provisional = true) else item
+            if (tracker.add(declaration, frame, e.slot)) added = true
         }
         val removed = report.live?.let { tracker.reconcile(frame, it) } ?: false
         if (added || removed) scheduleFlush()
@@ -2513,22 +2668,59 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
+    private fun documentAhead(): Boolean = synchronized(tracker) { earlyRequests.isAhead }
+
+    /**
+     * The main frame's document began, by the phone's clock, or at 0 when its script didn't say. WebView can tell its
+     * start before or after this. What the frames of the last document registered ends at the first of the two.
+     */
+    private fun documentBegan(word: StreamSniff.Ready) {
+        if (word.began == 0L) return
+        val ahead = synchronized(tracker) {
+            val own = earlyRequests.began(word.began, System.currentTimeMillis(), nonce, word.address)
+            if (prBuild && !fromPrivate()) Log.i("MaglevMedia", "document began ahead=${earlyRequests.isAhead} early=${own.size}")
+            noteEarly(own)
+            earlyRequests.isAhead
+        }
+        if (ahead) {
+            frameScanners.clear()
+            sniffers.clear()
+        }
+    }
+
+    /** Requests of this page that were made before its start was told. Call it with the tracker locked. */
+    private fun noteEarly(hits: List<EarlyRequests.Hit>) {
+        if (loadFailed) return
+        for (hit in hits) {
+            posted.note(hit.method, hit.url)
+            noteNetwork(hit.url, hit.headers, method = hit.method, asked = hit.asked)
+        }
+    }
+
     /** A playlist a frame fetched, found by its response type, a player frame's blob: video, or active playback. Main thread. */
     private fun onSniffMessage(sender: WebView, data: String?, origin: Uri?, isMainFrame: Boolean, reply: JavaScriptReplyProxy) {
-        if (destroyed || sender !== webView || pageForgotten || loadFailed) return
+        if (destroyed || sender !== webView || pageForgotten) return
+        val began = StreamSniff.ready(data)
+        if (began != null) {
+            if (isMainFrame) documentBegan(began)
+            val ahead = documentAhead()
+            // After a failed load the next document can be there before its start ends the failure.
+            if (loadFailed && !ahead) return
+            if (sniffers.size < 128 && reply !in sniffers) {
+                sniffers[reply] = isMainFrame
+                // Until the start is told, [documentId] is the old page's. The commit binds the frame.
+                if (!ahead && canScan(sender)) bindSniffer(reply, isMainFrame)
+            }
+            return
+        }
+        if (loadFailed) return
         if (data == """{"gone":true}""") {
             withdrawDeclarations(reply)
             sniffers.remove(reply)
             inspections.remove(reply)
             playing.gone(reply)
+            letGo(carried.gone(reply))
             schedulePlaying()
-            return
-        }
-        if (data == """{"ready":true}""") {
-            if (sniffers.size < 128 && reply !in sniffers) {
-                sniffers[reply] = isMainFrame
-                if (canScan(sender)) bindSniffer(reply, isMainFrame)
-            }
             return
         }
         if (reply !in sniffers || !canScan(sender)) return
@@ -2551,6 +2743,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // The page's own world gets no playback part, so there such a message is the page's own.
             if (!legacySniff && reply in sniffers) {
                 playing.report(reply, m.playing)
+                letGo(carried.plays(reply, rowsOf(m.playing)))
                 schedulePlaying()
             }
             return
@@ -2558,8 +2751,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (m.blob) {
             if (mediaInspection && !privateMode && !privateDocument && inspections.size < 2 && inspections.add(reply)) {
                 if (active) syncInspections()
-                if (prBuild && active) Log.i("MaglevMedia", "blob main=$isMainFrame")
+                if (prBuild && active) Log.i("MaglevMedia", "player main=$isMainFrame pieces=${m.pieces}")
             }
+            // Pieces show that a player runs, not that its video can't be saved.
+            if (m.pieces) return
             // The main frame's own blob: video is the page scan's to report.
             if (!isMainFrame && !sniffBlobNoted) {
                 sniffBlobNoted = true
@@ -2574,7 +2769,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val url = m.url ?: return
         if (m.names != null) {
             // The page's own world reads no playlists either.
-            if (!legacySniff && tracker.names(url, m.names)) scheduleFlush()
+            if (legacySniff) return
+            synchronized(tracker) {
+                var changed = tracker.names(url, m.names)
+                val main = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf) ?: return
+                val keep = tracker.withMains(playingRows)
+                manifestAdmissions.names(main, m.names, { it in keep }, { if (tracker.restore(it)) changed = true }) { if (makeRoom(it)) changed = true }
+                if (changed) scheduleFlush()
+            }
             return
         }
         if (m.media == "pdf") {
@@ -2586,11 +2788,17 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         if (m.whole != null) {
-            onWholeFile(reply, url, m.mime ?: return, m.whole)
+            onWholeFile(reply, url, m.mime ?: return, m.whole, m.complete)
+            return
+        }
+        if (m.written) {
+            onWrittenPlaylist(url, m, origin, isMainFrame)
             return
         }
         val c = FoundClassifier.classifyByMime(url, m.mime) ?: return
         val seen = recentHeaders.get(url)
+        // The page sent something to get it. Asking again without that gives another answer, so it is no download.
+        if (url in posted && seen?.byGet != true) return
         val referer = StreamSniff.refererFor(seen, origin?.toString(), curUrl)
         val ua = seen?.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
         val item = FoundClassifier.item(url, c, "stream-sniff", curUrl, curTitle, mime = m.mime, referer = referer, userAgent = ua, noReferer = seen != null && referer == null, asked = seen?.asked) ?: return
@@ -2598,14 +2806,43 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (loadFailed) return
         val added = synchronized(tracker) {
             if (sniffDocument != documentId || sender !== webView || destroyed || pageForgotten || loadFailed) return@synchronized false
-            if (!manifestAdmissions.admit(url)) return@synchronized false
             if (c.stream == "hls") hlsSeen = true
-            streamFound = true
-            tracker.setPageUserAgents(null, currentUserAgent)
+            val changed = addStream(item)
             // Repeated reports enrich the tracker without crowding the rescan list.
-            synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED && sniffed.none { it.id == item.id }) sniffed.add(item) }
-            tracker.add(item)
+            if (item.id in tracker) synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED && sniffed.none { it.id == item.id }) sniffed.add(item) }
+            changed
         }
+        if (added) scheduleFlush()
+    }
+
+    /**
+     * A playlist that is only written out in the page names [url]. Nothing asked for it, so it has to pass what a request
+     * of this page would have met: ad blocking, and a page on the internet names nothing in the home network. It adds a
+     * row and never takes the place of another.
+     */
+    private fun onWrittenPlaylist(url: String, m: SniffMessage, origin: Uri?, isMainFrame: Boolean) {
+        // In the page's own world the page could send this itself.
+        if (legacySniff || writtenLists >= MAX_WRITTEN_LISTS) return
+        val c = FoundClassifier.classifyByMime(url, m.mime) ?: return
+        if (LocalHost.isLanHost(Uri.parse(url).host) && !LocalHost.isLanHost(pageHost)) return
+        if (blockingOn(pageHost) && FilterStore.check(url, curUrl, "xmlhttprequest", "GET") == 1) return
+        val seen = recentHeaders.get(url)
+        if (url in posted && seen?.byGet != true) return
+        // The main page is its own Referer, like for everything else it names. A frame only tells its origin.
+        val referer = if (seen == null && isMainFrame) null else StreamSniff.refererFor(seen, origin?.toString(), curUrl)
+        val ua = seen?.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
+        val item = FoundClassifier.item(url, c, "page", curUrl, curTitle, mime = m.mime, width = m.width, height = m.height, referer = referer, userAgent = ua, noReferer = seen != null && referer == null, asked = seen?.asked) ?: return
+        val added = synchronized(tracker) {
+            // A full list would push its oldest file out for this one.
+            if (item.id !in tracker && tracker.size() >= FoundClassifier.MAX_ITEMS) return
+            tracker.setPageUserAgents(null, currentUserAgent)
+            if (item.id !in tracker) writtenLists++
+            val changed = tracker.add(item)
+            if (item.id in tracker) streamFound = true
+            changed
+        }
+        // The page is read once, so Scan again needs its own copy.
+        synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED && sniffed.none { it.id == item.id }) sniffed.add(item) }
         if (added) scheduleFlush()
     }
 
@@ -2616,7 +2853,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun onMediaLoaded(url: String, media: String) {
         if (tracker.loadedAlone(url)) scheduleFlush()
         val seen = recentHeaders.getRanged(url) ?: return
-        val c = FoundClassifier.classifyLoaded(url, media, hlsSeen) ?: return
+        val c = FoundClassifier.classifyLoaded(url, media, streamFound, seen.whole && seen.byGet) ?: return
         val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
         val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return
         tracker.setPageUserAgents(null, currentUserAgent)
@@ -2629,16 +2866,18 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /**
      * A whole film or song a script loaded for a player, from an address with no ending, told by its first bytes. The
      * GET request Maglev saw is what makes it a row. The first piece of a stream can look the same, so one whose [size] is
-     * not certain (0) counts only when the player asked for everything. With a playlist on the page it is a piece, and on
+     * not certain (0) counts only when the player asked for everything, or when nobody told a size and its bytes describe
+     * all of it ([complete]). That last one is a guess, so a piece found later takes it back. With a playlist on the page it is a piece, and on
      * a page that plays something protected it could not be watched.
      */
-    private fun onWholeFile(reply: JavaScriptReplyProxy, url: String, mime: String, size: Long) {
-        if (streamFound || lockedSeen) return
+    private fun onWholeFile(reply: JavaScriptReplyProxy, url: String, mime: String, size: Long, complete: Boolean) {
+        if (lockedSeen) return
         val seen = recentHeaders.get(url) ?: return
-        if (!seen.byGet || (size == 0L && !seen.whole)) return
+        if (!seen.byGet || (size == 0L && !seen.whole && !complete)) return
+        if (streamFound && (!seen.whole || size == 0L || !StreamPieces.independent(url))) return
         val c = FoundClassifier.classifyWhole(url, mime) ?: return
         val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
-        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, mime = mime, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return
+        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, mime = mime, size = size.takeIf { it > 0L }, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return
         scripted[item.id] = ScriptedFile(reply, seen.whole)
         tracker.setPageUserAgents(null, currentUserAgent)
         // The frame looks once, so Scan again needs its own copy.
@@ -2685,7 +2924,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /** Says that the player can't be saved, unless something of the page can. */
     private fun noteBlob() {
-        if (!blobOwed || streamFound || scripted.isNotEmpty()) return
+        if (!blobOwed || streamFound || scripted.isNotEmpty() || !carried.isEmpty()) return
         blobOwed = false
         onPageNote(mapOf("note" to "blob"))
     }
@@ -2712,6 +2951,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             var added = false
             if (report.userAgent != null && tracker.setPageUserAgents(report.userAgent, currentUserAgent)) added = true
             for (item in items) if (tracker.add(item)) added = true
+            // Its own request ends like a file's, so it made a row that would save the page as a broken video.
+            if (report.wikiPage && tracker.takeBack(listOfNotNull(docUrl?.let(FoundClassifier::rowId)))) added = true
             if (added) scheduleFlush()
         }
         if (report.eme) mainHandler.post {
@@ -2790,11 +3031,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // A file the page built itself has no address to fetch: it is copied out of the page (blob:) or decoded (data:).
         val isBlob = url.startsWith("blob:", ignoreCase = true)
         if (isBlob || url.startsWith("data:", ignoreCase = true)) {
+            if (isBlob) fileJobs.fromBlobDownload(url, disposition, mime) else fileJobs.fromDataDownload(url, disposition)
             if (loading) {
                 loading = false
                 emitPage()
             }
-            if (isBlob) fileJobs.fromBlobDownload(url, disposition, mime) else fileJobs.fromDataDownload(url, disposition)
             return
         }
         val norm = FoundClassifier.normalize(url) ?: return
@@ -2805,6 +3046,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val size = if (length > 0) length else null
         httpAuth.ended(url, mainRequestUrl)
         finishHttpAuth(url, true)
+        val tapped = DownloadRules.tapped(tapAge(), dlTapUses, pendingUserNav, vouchEpoch == docEpoch, loading)
         // A navigation that became a download never reaches onPageFinished.
         if (loading) {
             loading = false
@@ -2819,7 +3061,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val typedReferer = if (typed) loadReferer else null
         val noReferer = typed && loadReferer == null
         if (typed) clearTypedLoad()
-        val tapped = DownloadRules.tapped(tapAge(), dlTapUses, pendingUserNav, vouchEpoch == docEpoch, loading)
         dlTapUses++
         pendingUserNav = false
         onDownloadRequest(
@@ -3430,8 +3671,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val visit: PageCallbacks.FilterVisit?
             val approvedReload: Boolean
             val historyOwner: Any
+            val at = System.currentTimeMillis()
             synchronized(tracker) {
                 if (!currentView(view)) return null
+                if (request.isForMainFrame) earlyRequests.asked(url, at)
                 pageNonce = nonce
                 navigation = mainRequests.current
                 visit = if (request.isForMainFrame) pageCallbacks.captureFilter(url) else null
@@ -3463,6 +3706,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                             return blankPage()
                         }
                     }
+                    // Give the cache the document's network round trip before the first subresource.
+                    CnameUncloak.prefetch(host)
                 }
             } else {
                 val page = pageHost
@@ -3482,6 +3727,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 val accepted = if (request.isForMainFrame) {
                     mainRequests.filtered(navigation, url, request.requestHeaders, pageNonce == nonce, loadFailed)
                 } else pageNonce == nonce && !loadFailed
+                if (!request.isForMainFrame && (!accepted || earlyRequests.pending)) {
+                    val hit = EarlyRequests.Hit(url, request.requestHeaders.orEmpty(), request.method ?: "GET",
+                        requestsSeen.incrementAndGet(), at, pageNonce.takeIf { accepted })
+                    earlyRequests.hold(hit)?.let { noteEarly(listOf(it)) }
+                }
+                // The frame script can't see how the page asked. A second request without what was sent is never made.
+                if (repeatsPost(url, request.requestHeaders)) return refusedLook()
                 if (accepted) posted.note(request.method, url)
                 if (accepted) {
                     if (navigation != null && request.isForMainFrame && request.method == "GET") {
@@ -3755,8 +4007,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             synchronized(tracker) {
                 newNonce()
                 tracker.clear()
+                carried.clear()
                 recentHeaders.clear()
                 posted.clear()
+                earlyRequests.clear()
                 mainRequests.expect(null)
                 loadFailed = true
                 // The bar must end on an error: nothing more arrives for a load that never got a page.
@@ -3803,15 +4057,19 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (url == null || HttpsFirst.historyKey(url) != failedTryKey) failedTryKey = null
             pageCommitted = false
             documentSession = if (privateMode) privateSession else null
-            frameScanners.clear()
-            sniffers.clear()
             historyChanged = false
-            // Start the lookups for this site's remembered names now, so the first request finds them answered.
-            CnameUncloak.prefetch(pageHost)
+            // Redirect destinations can skip interception. Requests already in flight are coalesced.
+            if (blockingOn(pageHost)) CnameUncloak.prefetch(pageHost)
             // Where the WebView outlives private browsing, its private pages end here.
             if (privateDocument && !privateMode) cosmetic.dropPrivate()
             // "Reload without blocking" lasts one visit: another site ends it.
             pageState = pageState.starts(pageHost, url, privateMode)
+            // The new document can have made itself known already. Then only its own frames are in here.
+            val ahead = documentAhead()
+            if (!ahead) {
+                frameScanners.clear()
+                sniffers.clear()
+            }
             enableSiteIconsIfAllowed()
             // A new top-level load starts a new document; a server redirect hop continues the current load.
             if (!redirectInFlight) loadedOnce = false
@@ -3833,6 +4091,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             loading = true
             progress = 0
             emitPage()
+            // After emitPage: a row carries the address of the page it was found on.
+            synchronized(tracker) {
+                val own = earlyRequests.started(url, nonce)
+                if (prBuild && !fromPrivate()) Log.i("MaglevMedia", "page start ahead=$ahead early=${own.size}")
+                noteEarly(own)
+            }
             // evaluateJavascript can still run in the outgoing DOM. Keep the fresh scan nonce until commit.
             injectPageTools(view)
         }
@@ -3930,7 +4194,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (changedRoute) {
                 pageState = prevState.shows(nextHost, url)
                 mainHandler.removeCallbacks(scanRunnable)
-                resetPageState()
+                resetPageState(movedTo = url)
                 emitPage()
                 if (pageCommitted) bindFrameScanners()
                 bindSniffers()
@@ -4130,8 +4394,20 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         ByteArrayInputStream("<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><title></title>".toByteArray()),
     )
 
+    /** Whether this is StreamSniff's own look at an address the page only ever sent something to. */
+    private fun repeatsPost(url: String, headers: Map<String, String>?): Boolean =
+        headers != null && headers.any { (k, v) -> k.equals("Accept", ignoreCase = true) && v == StreamSniff.INSPECTION_ACCEPT } &&
+            url in posted && recentHeaders.get(url)?.byGet != true
+
+    private fun refusedLook() = WebResourceResponse(
+        "text/plain", "utf-8", 403, "Forbidden", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0)),
+    )
+
     /** A sub-resource or main request the page made. Background thread. */
-    private fun noteNetwork(url: String, headers: Map<String, String>?, mainFrame: Boolean = false, method: String = "GET") {
+    private fun noteNetwork(
+        url: String, headers: Map<String, String>?, mainFrame: Boolean = false, method: String = "GET",
+        asked: Long = requestsSeen.incrementAndGet(),
+    ) {
         var accept: String? = null
         var range: String? = null
         var referer: String? = null
@@ -4148,25 +4424,26 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         if (accept == StreamSniff.INSPECTION_ACCEPT) return
         val hasRange = range != null
-        val asked = requestsSeen.incrementAndGet()
-        val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen)
+        val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen || carriedHls)
         val session = pageSession()
         // A private page can outlive its session when the setting goes off; that session's addresses are forgotten by then.
         val listed = if (session == null) !fromPrivate() else session == privateSession
         if (!mainFrame && !loadFailed && listed && MediaHosts.isMedia(url, hasRange, c?.kind)) {
             MediaHosts.note(curUrl, url, others = siteCookies.lets(curUrl), session = session)
         }
-        if (c == null) {
+        val guessed = c != null && FoundClassifier.namedByQuery(url, c)
+        if (c == null || guessed) {
             // Kept for StreamSniff: a playlist behind a fake extension looks like this until its response type is known.
             // Images, styles and documents are never playlists, so they don't push the player's requests out.
             val a = accept?.trim()?.lowercase().orEmpty()
             if (!a.startsWith("image/") && !a.startsWith("text/css") && !a.startsWith("text/html")) {
                 recentHeaders.put(url, referer, ua, hasRange, asked, FoundClassifier.asksForAll(range), byGet = method == "GET")
             }
-            return
+            if (c == null) return
         }
-        if (c.stream == "hls") hlsSeen = true
-        if (c.stream != null) streamFound = true
+        if (c.stream == "hls" && !guessed) hlsSeen = true
+        // The page sent something to get this playlist. Asking again without that gives another answer, so it is no download.
+        if (c.stream != null && !method.equals("GET", ignoreCase = true)) return
         // Capture the request's own Referer (e.g. an embedded iframe player) and UA without touching webView.settings off-main-thread.
         val resolvedUa = ua?.trim()?.takeIf { it.isNotEmpty() } ?: currentUserAgent.takeIf { it.isNotEmpty() }
         // The page's own request arrives before the view has moved to it, so curUrl and curTitle still belong to the
@@ -4177,7 +4454,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // A request of the page being left, while the error page shows, is not a file of that page.
         if (loadFailed && !mainFrame) return
         // This limits only what is listed, never the WebView request itself.
-        if (c.stream != null && !manifestAdmissions.admit(url)) return
+        if (c.stream != null) {
+            if (synchronized(tracker) { addStream(item) }) scheduleFlush()
+            return
+        }
         // Every distinct UA a request carried is kept (the playlist's may differ from the one the player page was served to).
         tracker.setPageUserAgents(null, currentUserAgent)
         val added = tracker.add(item)
@@ -4244,8 +4524,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         const val FLUSH_MS = 250L
         /** How long a player frame's blob: video waits for its playlist before the "can't save" note shows. */
         const val BLOB_NOTE_WAIT_MS = 2000L
+        /** How long the frames have to say that a player goes on after the page changed its address. */
+        const val CARRIED_WAIT_MS = 3000L
         /** Items StreamSniff keeps per page for Scan again. */
         const val MAX_SNIFFED = 100
+        const val MAX_WRITTEN_LISTS = 24
 
         private const val PRIVACY_TAG = "MaglevBrowserView"
 
@@ -4434,7 +4717,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val types = RequestType.candidates(false, headers, url)
             val type = types.first()
             val from = if (frame != null && type !in LOADED_BY_STYLESHEETS) frame else source
-            val verdict = FilterVerdict.candidates(types) { FilterStore.verdict(url, from, it, method) }
+            val verdict = FilterStore.candidates(url, from, types, method)
             if (!verdict.blocked) {
                 // The lists let the name through, but it may be a site's own subdomain that is a CNAME for a tracker.
                 // A video or a player's playlist on the site's own subdomain is not checked this way: it is first-party
@@ -4448,7 +4731,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                             // the party block it. A request that may be a script is judged from the page: that is how a
                             // tracker hidden behind the site's name looks, and most rules for one are `$third-party`.
                             val cnameFrom = if (RequestType.isFetch(types, headers)) "https://$target/" else from
-                            val cnameVerdict = FilterVerdict.candidates(types) { FilterStore.verdict(swapped, cnameFrom, it, method) }
+                            val cnameVerdict = FilterStore.candidates(swapped, cnameFrom, types, method)
                             if (cnameVerdict.blocked) {
                                 val stub = cnameVerdict.replacement { RedirectResponse.responseFor(swapped, cnameFrom, it, method) }
                                 if (!privateTab) logBlocked(if (stub != null) "cname-redirect" else "cname", types, url, cnameFrom, target)

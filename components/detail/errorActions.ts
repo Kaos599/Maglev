@@ -4,8 +4,11 @@
 import { notices } from '../../constants/copy.ts';
 import type { DebridService } from 'maglev-engine';
 import { ERROR_ACTION_KIND, debridErrorCopy, type DebridRowActionKind } from '../../utils/debridCopy.ts';
+import { transfersCopy } from '../../constants/transfersCopy.ts';
+import { allFilesAccessCopy } from '../../constants/copy.ts';
+import { waitsForAccess } from '../../utils/blocks/reasons.ts';
 
-export type ErrorAction = 'freeSpace' | 'move' | 'pickFolder' | 'filesMissing' | 'retry' | 'recheck' | 'none';
+export type ErrorAction = 'freeSpace' | 'move' | 'pickFolder' | 'filesMissing' | 'allFiles' | 'retry' | 'recheck' | 'none';
 
 export interface ErrorActions {
   message: string;
@@ -13,19 +16,22 @@ export interface ErrorActions {
   secondary?: ErrorAction;
 }
 
-const DISK_FULL: ErrorActions = { message: 'Storage full.', primary: 'freeSpace', secondary: 'move' };
-const PERMISSION: ErrorActions = { message: "Maglev can't write to this folder.", primary: 'pickFolder' };
-const FILES_MISSING: ErrorActions = { message: 'Some files are missing.', primary: 'filesMissing' };
-const STORAGE_UNAVAILABLE: ErrorActions = { message: "The SD card isn't there.", primary: 'none', secondary: 'move' };
-const NETWORK: ErrorActions = { message: "Can't reach anyone right now.", primary: 'retry' };
-const INTERNAL: ErrorActions = { message: 'Something went wrong.', primary: 'retry', secondary: 'recheck' };
+const DISK_FULL: ErrorActions = { message: transfersCopy.errorActions.storageFull, primary: 'freeSpace', secondary: 'move' };
+const PERMISSION: ErrorActions = { message: transfersCopy.errorActions.permission, primary: 'pickFolder' };
+const FILES_MISSING: ErrorActions = { message: transfersCopy.errorActions.filesMissing, primary: 'filesMissing' };
+const STORAGE_UNAVAILABLE: ErrorActions = { message: transfersCopy.errorActions.storageGone, primary: 'none', secondary: 'move' };
+const ALL_FILES: ErrorActions = { message: allFilesAccessCopy.held, primary: 'allFiles' };
+const NETWORK: ErrorActions = { message: transfersCopy.errorActions.network, primary: 'retry' };
+const INTERNAL: ErrorActions = { message: transfersCopy.errorActions.internal, primary: 'retry', secondary: 'recheck' };
 
 /**
  * Maps an engine error code (plus the torrent's pausedBy reason) to a banner message and buttons.
- * `storage_unavailable` is a pause reason, so it wins over the error code. Any code containing
+ * `storage_unavailable` is a pause reason, so it wins over the error code, except the one that says why the folder is
+ * closed: access to all files is off, and no card is missing. Any code containing
  * TRACKER maps to the NETWORK row. Unknown codes map to INTERNAL.
  */
 export function actionsFor(code: string, ctx: { pausedBy?: string | null }): ErrorActions {
+  if (waitsForAccess({ error: { code } })) return { ...ALL_FILES };
   if (ctx.pausedBy === 'storage_unavailable') return { ...STORAGE_UNAVAILABLE };
   if (ctx.pausedBy === 'storage_full') return { ...DISK_FULL };
   if (code === 'DISK_FULL') return { ...DISK_FULL };

@@ -17,7 +17,7 @@ pub(super) enum Inspect {
     /// An own file of the same name that is a different file: free name, with a notice saying why.
     Different,
     /// Maglev's own part and record for this link: keep the name, the transfer continues from the record.
-    Adopt,
+    Adopt(Option<(u64, publication::Identity)>),
     /// Ask the user.
     Hold(Existing),
 }
@@ -86,7 +86,25 @@ impl Downloads {
                     {
                         return Inspect::Fresh;
                     }
-                    return Inspect::Adopt;
+                    // A saved prefix reduces the reservation only when it will be reused in
+                    // place. A split layout or a legacy copy may still need the full size.
+                    let prefix = side.resume_offset();
+                    if reply.info.resumable && side.name == wanted && side.validator == reply.info.validator
+                        && side.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
+                        && side.total.is_some_and(|n| prefix > 0 && prefix < n && side.segments[0].end == n - 1)
+                        && side.tail.is_some()
+                    {
+                        let identity = tokio::task::block_in_place(|| {
+                            let file = publication::read_regular(&part).ok()?;
+                            if publication::tail_of(&file, &side) != side.tail { return None; }
+                            publication::identity(&file).ok()
+                        });
+                        return match identity {
+                            Some(id) => Inspect::Adopt(Some((prefix, id))),
+                            None => Inspect::Fresh,
+                        };
+                    }
+                    return Inspect::Adopt(None);
                 }
                 // A video's media link is signed anew on every read, so its validator may differ: the last bytes of
                 // the longest finished range are compared with the new link instead. Two links without a validator prove
@@ -224,9 +242,13 @@ impl Downloads {
     /// part to continue or a file to ask about, a free one otherwise.
     pub(super) fn apply_inspect(rec: &mut DlRecord, found: Inspect, wanted: &str, taken: impl Fn(&str) -> bool) -> Result<(), ProbeFail> {
         match found {
-            Inspect::Adopt => {
+            Inspect::Adopt(prefix) => {
                 rec.name = wanted.to_string();
                 rec.adopted = true;
+                if let Some((held, identity)) = prefix {
+                    rec.held = held;
+                    rec.part_identity = Some(identity);
+                }
                 // The part was on disk before this add: the finished file is partly an earlier download's.
                 rec.kept_existing = true;
             }
@@ -579,6 +601,7 @@ impl Downloads {
                 }
             }
         };
+        let Some(data) = track.with_init(saved.done - 1, data) else { return false };
         let caption;
         let slice = if matches!(track.role, stream::TrackRole::Vtt | stream::TrackRole::Ttml) {
             let Some(text) = stream::captions::text(track.role, saved.done - 1, &data) else { return false };

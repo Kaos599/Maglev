@@ -6,18 +6,15 @@ const vm = require('node:vm');
 const ts = require('typescript');
 const format = require('../utils/backup/format.ts');
 const importBackup = require('../utils/backup/import.ts');
+const { searchSettings } = require('../utils/settingsIndex.ts');
 
 const source = fs.readFileSync('app/settings/backup.tsx', 'utf8');
-const copySource = fs.readFileSync('constants/copy.ts', 'utf8');
-const begin = copySource.indexOf('export const backupCopy =');
-const end = copySource.indexOf('\n} as const;', begin) + '\n} as const;'.length;
-assert(begin >= 0 && end > begin, 'backup copy exists');
+const { backupCopy: copy } = require('../constants/copy.ts');
+const settingsCopy = require('../constants/settingsACopy.ts');
+const joinedLists = require('../constants/joinedListCopy.ts');
 const compile = (text, jsx = false) => ts.transpileModule(text, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, ...(jsx ? { jsx: ts.JsxEmit.React } : {}),
 } }).outputText;
-const copyExports = {};
-vm.runInNewContext(compile(copySource.slice(begin, end)), { exports: copyExports });
-const copy = copyExports.backupCopy;
 const all = ['settings', 'browser', 'bookmarks', 'search', 'feeds', 'schedule', 'assistant', 'torrents', 'downloads', 'history'];
 assert.deepEqual([...format.BACKUP_PARTS], all, 'backend and screen agree on all categories and their order');
 const emptyPending = { torrentsAdded: 0, addedTorrents: [], addedDownloads: [], addedQueueIds: [] };
@@ -43,6 +40,7 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
     Fragment: 'Fragment',
     useCallback: (fn) => fn,
     useMemo: (fn) => fn(),
+    useEffect: () => {},
     useRef: (value) => {
       const i = at++;
       if (!(i in states)) states[i] = { current: value };
@@ -83,6 +81,10 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
     '../../components/settings/SettingsParts': { Caption: 'Caption', Card: 'Card', SettingsPage: 'SettingsPage' },
     '../../components/settings/settingsFocus': { FocusAnchor: 'FocusAnchor', rowKey: (x) => `row:${x.toLowerCase()}` },
     '../../constants/copy': { backupCopy: copy },
+    '../../constants/settingsACopy': settingsCopy,
+    '../../constants/joinedListCopy': joinedLists,
+    '../../constants/decisionCopy': require('../constants/decisionCopy.ts'),
+    '../../utils/i18n/switchLanguage': { holdLanguageReload: () => () => {} },
     '../../constants/haptics': { haptic: (verb) => calls.haptics.push(verb) },
     '../../modules/maglev-engine/src/sortFolders': { DEFAULT_SORT_FOLDERS: {} },
     '../../utils/feeds': { relativeTime: () => 'now' },
@@ -414,20 +416,18 @@ function screen({ storedStats = false, restore, schedule = {}, syncPeriodic = as
   }
   const s = screen();
   {
-    const indexExports = {};
-    vm.runInNewContext(compile(fs.readFileSync('utils/settingsIndex.ts', 'utf8')), { exports: indexExports });
     const rowSource = fs.readFileSync('components/ui/ListRow.tsx', 'utf8');
     assert(/<FocusAnchor anchorKey=\{rowKey\(props\.title\)\}>/.test(rowSource), 'ListRow registers its visible title');
     for (const p of all) {
       const title = copy.parts[p];
-      const result = indexExports.searchSettings(`${title} backup`);
+      const result = searchSettings(`${title} backup`);
       const entry = result.find((x) => x.page === 'backup' && x.title === title);
       assert(entry, `search must find the backup category ${title}`);
       assert.equal(entry.section, copy.exportPartsHeader, `${title} points to the visible export section`);
       assert(s.find('ListRow', (props) => props.title === title), `${title} has a mounted row anchor`);
     }
     assert(s.find('FocusAnchor', (props) => props.anchorKey === 'row:export backup'), 'export action has a matching anchor');
-    const statsEntry = indexExports.searchSettings('stats backup').find((x) => x.page === 'backup' && x.title === copy.includeStats.restore);
+    const statsEntry = searchSettings('stats backup').find((x) => x.page === 'backup' && x.title === copy.includeStats.restore);
     assert(statsEntry && statsEntry.section === copy.exportPartsHeader, 'stats search targets the visible row');
     assert(s.find('ListRow', (props) => props.title === copy.includeStats.restore), 'stats has a mounted row anchor');
   }

@@ -9,6 +9,7 @@ import { Banner, Button, ButtonPair, Chip, EDGES_NO_BOTTOM, EmptyBlock, Screen, 
 import { FeedItemRow } from '../../components/feeds/FeedItemRow';
 import { NewFeedSheet } from '../../components/feeds/NewFeedSheet';
 import { MobileDataSheet } from '../../components/search/MobileDataSheet';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { oneTapAddNote } from '../../utils/addChecks';
 import { SkeletonRows } from '../../components/search/SkeletonRows';
 import { addErrorNotice, addErrorSnackbar } from '../../utils/addErrorNotice';
@@ -31,6 +32,7 @@ import { syncFeedAutomationToNative } from '../../utils/prefs/feedAutomation';
 import { banners, empty, notices } from '../../constants/copy';
 import { RefreshTrain, renderRefreshScroll } from '../../components/transfers/RefreshTrain';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 import { debridOn, effectiveDefault, peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
 
 interface FeedState {
@@ -104,7 +106,7 @@ export default function FeedsScreen() {
     } catch (e) {
       setStates((p) => ({
         ...p,
-        [feed.id]: { status: 'error', items: p[feed.id]?.items ?? [], error: e instanceof Error ? e.message : 'Could not load this feed.' },
+        [feed.id]: { status: 'error', items: p[feed.id]?.items ?? [], error: e instanceof Error ? e.message : discoveryCopy.feeds.cannotLoad },
       }));
     }
   }, [updateSeen]);
@@ -158,8 +160,8 @@ export default function FeedsScreen() {
   const addFeed = useCallback(
     async (rawUrl: string): Promise<string | null> => {
       const url = normalizeFeedUrl(rawUrl);
-      if (!url) return 'Enter a web address that starts with http:// or https://.';
-      if (feeds.some((f) => f.url === url)) return 'You already follow this feed.';
+      if (!url) return discoveryCopy.feeds.invalidAddress;
+      if (feeds.some((f) => f.url === url)) return discoveryCopy.feeds.alreadyFollowing;
       try {
         const parsed = await fetchFeed(url, { allowOwnStart: true });
         const feed: Feed = {
@@ -180,7 +182,7 @@ export default function FeedsScreen() {
         setSheetOpen(false);
         return null;
       } catch (e) {
-        return e instanceof Error ? e.message : 'Could not load this feed.';
+        return e instanceof Error ? e.message : discoveryCopy.feeds.cannotLoad;
       }
     },
     [feeds, updateSeen],
@@ -266,7 +268,9 @@ export default function FeedsScreen() {
         await startTorrent(item.source);
         setSessionAdded((p) => new Set(p).add(key));
         markSeen([item]);
-        showNotice({ message: [notices.browser.addedToTransfers, note].filter(Boolean).join(' '), added: true, brief: !note, actionLabel: 'View', onAction: () => router.push('/' as never) });
+        // The mobile data line is part of a question, so the notice follows its language.
+        const say = <T,>(words: T): T => note ? inLanguageOf('mobileDataMessages.wifiOnly', words) : words;
+        showNotice({ message: [say(notices.browser).addedToTransfers, note].filter(Boolean).join(' '), added: true, brief: !note, actionLabel: say(discoveryCopy.feeds).view, onAction: () => router.push('/' as never) });
       } catch (e) {
         let tapped = false;
         const { duplicate, notice: n } = addErrorNotice(e, () => {
@@ -309,11 +313,11 @@ export default function FeedsScreen() {
   const sheet = (
     <>
       <NewFeedSheet visible={sheetOpen} onClose={() => setSheetOpen(false)} onSubmit={addFeed} />
-      <Sheet visible={!!removing} onClose={() => setRemoving(null)} title={`Remove ${removing?.name ?? 'feed'}?`} subtitle="Torrents you already added stay in your list.">
+      <Sheet visible={!!removing} onClose={() => setRemoving(null)} title={removing ? discoveryCopy.feeds.removeTitle({ name: removing.name }) : discoveryCopy.feeds.removeUntitled} subtitle={discoveryCopy.feeds.removeSubtitle}>
         <View style={styles.stack}>
           <ButtonPair>
-            <Button label="Remove feed" variant="dangerFilled" fullWidth onPress={() => removing && removeFeed(removing)} />
-            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setRemoving(null)} />
+            <Button label={discoveryCopy.feeds.remove} variant="dangerFilled" fullWidth onPress={() => removing && removeFeed(removing)} />
+            <Button label={discoveryCopy.feeds.cancel} variant="secondary" fullWidth onPress={() => setRemoving(null)} />
           </ButtonPair>
         </View>
       </Sheet>
@@ -331,13 +335,13 @@ export default function FeedsScreen() {
 
   if (feeds.length === 0) {
     return (
-      <Screen title="Feeds" edges={EDGES_NO_BOTTOM}>
+      <Screen title={discoveryCopy.feeds.screenTitle} edges={EDGES_NO_BOTTOM}>
         <EmptyBlock
           icon="feeds"
           title={empty.feeds.none.title}
           body={empty.feeds.none.body}
-          primary={{ label: 'New feed', icon: 'plus', onPress: () => setSheetOpen(true) }}
-          secondary={{ label: 'Auto-download rules', onPress: () => router.push('/settings/feeds' as never) }}
+          primary={{ label: discoveryCopy.feeds.newFeed, icon: 'plus', onPress: () => setSheetOpen(true) }}
+          secondary={{ label: discoveryCopy.feeds.autoRules, onPress: () => router.push('/settings/feeds' as never) }}
         />
         {sheet}
       </Screen>
@@ -354,7 +358,7 @@ export default function FeedsScreen() {
             tone="danger"
             title={banners.feeds.loadFailed(f.name).title}
             body={states[f.id]?.error}
-            actionLabel="Retry"
+            actionLabel={discoveryCopy.feeds.retry}
             onAction={() => void loadOne(f)}
             actionBeside
           />
@@ -364,25 +368,25 @@ export default function FeedsScreen() {
   );
 
   return (
-    <Screen title="Feeds" edges={EDGES_NO_BOTTOM}>
+    <Screen title={discoveryCopy.feeds.screenTitle} edges={EDGES_NO_BOTTOM}>
       <View style={styles.sub}>
         <Text style={styles.subText} accessibilityLiveRegion="polite">
-          {`${feeds.length} ${feeds.length === 1 ? 'feed' : 'feeds'} · ${newCount} new`}
+          {discoveryCopy.feeds.summary(feeds.length, { newCount })}
         </Text>
-        <Button label="New feed" icon="plus" onPress={() => setSheetOpen(true)} />
+        <Button label={discoveryCopy.feeds.newFeed} icon="plus" onPress={() => setSheetOpen(true)} />
       </View>
       <View style={styles.autoRow}>
         {newCount > 0 ? (
           <Button
-            label="Mark all seen"
+            label={discoveryCopy.feeds.markAllSeen}
             variant="ghost"
             onPress={() => markSeen(feeds.flatMap((f) => (states[f.id]?.items ?? []).map((i) => ({ feedId: f.id, id: i.id }))))}
           />
         ) : null}
-        <Button label="Auto-download rules" icon="rule" variant="ghost" onPress={() => router.push('/settings/feeds' as never)} />
+        <Button label={discoveryCopy.feeds.autoRules} icon="rule" variant="ghost" onPress={() => router.push('/settings/feeds' as never)} />
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Feed">
-        <Chip label="All" role="radio" selected={selected === ALL} onPress={() => setSelected(ALL)} />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chips} accessibilityRole="radiogroup" accessibilityLabel={discoveryCopy.feeds.feed}>
+        <Chip label={discoveryCopy.feeds.all} role="radio" selected={selected === ALL} onPress={() => setSelected(ALL)} />
         {feeds.map((f) => (
           <Chip key={f.id} label={f.name} role="radio" selected={selected === f.id} onPress={() => setSelected(f.id)} />
         ))}
@@ -392,7 +396,7 @@ export default function FeedsScreen() {
           <Text style={styles.feedHost} numberOfLines={1}>
             {hostOf(selectedFeed.url)}
           </Text>
-          <Button label="Remove feed" variant="danger" onPress={() => setRemoving(selectedFeed)} />
+          <Button label={discoveryCopy.feeds.remove} variant="danger" onPress={() => setRemoving(selectedFeed)} />
         </View>
       ) : null}
       <RefreshTrain onRefresh={onRefresh}>

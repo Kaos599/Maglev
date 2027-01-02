@@ -11,6 +11,7 @@
  */
 
 import { guardReserveOf } from '../components/transfers/freeSpace.ts';
+import { transfersCopy } from '../constants/transfersCopy.ts';
 
 /** The part of the storage reserve `admit` keeps itself; `admissionFree` takes off the rest. */
 export const ADMISSION_RESERVE_BYTES = 200 * 1024 * 1024;
@@ -341,7 +342,7 @@ export function biggestPending(torrents: readonly PendingTorrent[], downloads: r
   const consider = (kind: PendingHolder['kind'], id: string | undefined, name: string | undefined, remaining: number, pausable: boolean) => {
     if (remaining <= 0) return;
     count++;
-    if (id && (!best || remaining > best.remaining)) best = { kind, id, name: name || 'Unnamed download', remaining, count: 0, pausable };
+    if (id && (!best || remaining > best.remaining)) best = { kind, id, name: name || transfersCopy.admission.unnamed, remaining, count: 0, pausable };
   };
   for (const t of torrents) consider('torrent', t.id, t.name, torrentNeedOf(t), TORRENT_PAUSABLE.has(t.state ?? ''));
   for (const d of downloads) consider('download', d.id, d.name, downloadNeedOf(d), d.state === 'queued' || d.state === 'resolving' || d.state === 'downloading');

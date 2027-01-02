@@ -1,5 +1,8 @@
 package com.maglev.engine.preview
 
+import androidx.media3.common.ParserException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,8 +14,21 @@ import java.net.Proxy
 class PreviewPolicyTest {
     private val url = "https://video.example/watch?sig=abc"
 
-    @Test fun acceptsBothKindsAndPublicCdnSegments() {
-        for (kind in listOf("hls", "dash")) {
+    @Test fun onlyDemoteTheStalledGoldfishDecoderWhenAndroidHevcIsAvailable() {
+        val emulator = "c2.goldfish.hevc.decoder"
+        val android = "c2.android.hevc.decoder"
+        val hardware = "c2.vendor.hevc.decoder"
+        val withAlternative = listOf(hardware, emulator, android)
+        assertEquals(listOf(hardware, android, emulator), previewDecoderOrder(withAlternative) { it })
+        assertEquals(listOf(hardware, emulator, android), withAlternative)
+        for (original in listOf(
+            emptyList(), listOf(emulator), listOf(emulator, hardware), listOf(android, emulator),
+            listOf(hardware, android), listOf("c2.goldfish.avc.decoder", "c2.android.avc.decoder"),
+        )) assertSame(original, previewDecoderOrder(original) { it })
+    }
+
+    @Test fun acceptsSupportedKindsAndPublicCdnSegments() {
+        for (kind in listOf("hls", "dash", "smooth")) {
             val policy = requireNotNull(PreviewPolicy.create(url, kind, false))
             assertTrue(policy.allows("https://cdn.example/part".toHttpUrl()))
             assertFalse(policy.allows("http://cdn.example/part".toHttpUrl()))
@@ -72,6 +88,15 @@ class PreviewPolicyTest {
         assertFalse(PreviewPolicy.directRoute(null))
     }
 
+    @Test fun smoothPreviewRequiresClearFiniteMedia() {
+        PreviewPolicy.requireSmoothVod(live = false, hasProtection = false, durationUs = 3_000_000L)
+        assertThrows(IOException::class.java) { PreviewPolicy.requireSmoothVod(true, false, 3_000_000L) }
+        assertThrows(IOException::class.java) { PreviewPolicy.requireSmoothVod(false, true, 3_000_000L) }
+        for (duration in listOf(0L, Long.MIN_VALUE + 1)) {
+            assertThrows(IOException::class.java) { PreviewPolicy.requireSmoothVod(false, false, duration) }
+        }
+    }
+
     @Test fun dynamicDashIsRejectedBeforeMedia3ProcessesIt() {
         assertThrows(IOException::class.java) { PreviewPolicy.requireStaticDash(dynamic = true) }
         PreviewPolicy.requireStaticDash(dynamic = false)
@@ -92,6 +117,31 @@ class PreviewPolicyTest {
         }
         val finite = HlsPreviewSession()
         finite.check(listOf(key), live = false, drm = false)
+    }
+
+    @Test fun malformedOrMixedPlaylistsCannotMasqueradeAsLive() {
+        for (tags in listOf(
+            listOf("#EXT-X-ENDLIST-OTHER"),
+            listOf("#EXT-X-ENDLIST:INVALID"),
+            listOf("#EXT-X-PLAYLIST-TYPE:VOD", "#EXTINF:1,"),
+            listOf("#EXT-X-STREAM-INF:BANDWIDTH=1", "#EXTINF:2,"),
+            listOf("#EXT-X-TARGETDURATION:3", "#EXT-X-MEDIA:TYPE=AUDIO"),
+        )) assertThrows(IOException::class.java) {
+            HlsPreviewSession().check(tags, live = true, drm = false)
+        }
+        HlsPreviewSession().check(listOf("#EXT-X-PLAYLIST-TYPE:EVENT", "#EXT-X-PART:DURATION=0.5"), live = true, drm = false)
+        HlsPreviewSession().check(listOf("#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-ENDLIST"), live = false, drm = false)
+    }
+
+    @UnstableApi
+    @Test fun parserPreservesRecoverableRefreshSignalsAndRejectsMissingHistory() {
+        val refresh = HlsPlaylistParser.DeltaUpdateException()
+        assertSame(refresh, assertThrows(IOException::class.java) {
+            parsePreviewPlaylist { throw refresh }
+        })
+        for (error in listOf(IllegalStateException(), NumberFormatException(), IndexOutOfBoundsException())) {
+            assertThrows(ParserException::class.java) { parsePreviewPlaylist { throw error } }
+        }
     }
 
     @Test fun clearHlsCanReloadAndEndWithoutChangingPlayers() {

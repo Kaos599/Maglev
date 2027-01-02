@@ -1,4 +1,5 @@
 import type { BoostStatus } from 'maglev-engine';
+import { transfersCopy } from '../constants/transfersCopy.ts';
 import { formatDecimalBytes, formatSpeed } from '../constants/format';
 import { networkCopy } from '../constants/copy';
 import type { PixelIconName } from '../components/PixelIcon';
@@ -8,16 +9,16 @@ const c = networkCopy.boost;
 /** "1st", "2nd", "3rd", "11th", "22nd": the value shown for the day a month starts on. */
 export function ordinalDay(n: number): string {
   const tens = n % 100;
-  if (tens >= 11 && tens <= 13) return `${n}th`;
+  if (tens >= 11 && tens <= 13) return transfersCopy.boost.ordinalOther({ day: n });
   switch (n % 10) {
     case 1:
-      return `${n}st`;
+      return transfersCopy.boost.ordinalFirst({ day: n });
     case 2:
-      return `${n}nd`;
+      return transfersCopy.boost.ordinalSecond({ day: n });
     case 3:
-      return `${n}rd`;
+      return transfersCopy.boost.ordinalThird({ day: n });
     default:
-      return `${n}th`;
+      return transfersCopy.boost.ordinalOther({ day: n });
   }
 }
 
@@ -54,15 +55,22 @@ export function boostStripModel(enabled: boolean, s: BoostStatus | null, oneConn
   if (!enabled || !s || !s.downloading) return stays;
   const month = s.period === 'month';
   switch (s.state) {
-    case 'boosting':
+    case 'boosting': {
+      const network = c.onMobileData;
+      const used = formatDecimalBytes(s.usedBytes);
+      const words = transfersCopy.boost;
+      const line = s.limitBytes > 0
+        ? (month ? words.limitThisMonth : words.limitToday)({ network, used, limit: formatDecimalBytes(s.limitBytes) })
+        : (month ? words.usedThisMonth : words.usedToday)({ network, used });
       return {
         icon: 'boost',
         title: c.stripOn,
         speed: `↓ ${formatSpeed(s.mobileBps)}`,
-        line: `${c.onMobileData} · ${formatDecimalBytes(s.usedBytes)}${s.limitBytes > 0 ? ` of ${formatDecimalBytes(s.limitBytes)}` : ''} ${month ? 'this month' : 'today'}`,
+        line,
         mono: true,
         button: 'stop',
       };
+    }
     case 'waiting':
       return { icon: 'boost', title: c.stripStarting, line: c.stripWaiting, mono: false, button: 'stop' };
     case 'mobileFailing':

@@ -5,8 +5,8 @@
  * The engine (`refreshDownloadUrl`) has the last word: it compares size and ETag or date. The match here only decides
  * whether the browser offers "Use this link for …" instead of a new download.
  */
-import type { ActiveBlock, DownloadSnapshot } from 'maglev-engine';
-import { RELINK } from '../../constants/copy';
+import type { ActiveBlock, DownloadSnapshot, StreamKind } from 'maglev-engine';
+import { RELINK, allFilesAccessCopy } from '../../constants/copy';
 import { displayHold } from '../../utils/blocks/reasons';
 import { PERMISSION_TEXT } from '../../utils/downloadCopy';
 
@@ -16,7 +16,7 @@ export { RELINK };
 const STORAGE_PAUSES = new Set(['storage_full', 'storage_unavailable']);
 
 /**
- * True when the download page offers Change link: a plain file (a stream takes a new link only when it needs one)
+ * True when the download page offers Change link: a plain file
  * that is downloading or paused. A downloading one is paused first.
  */
 export function canUpdateLink(d: Pick<DownloadSnapshot, 'state' | 'pausedBy' | 'stream'>): boolean {
@@ -25,16 +25,25 @@ export function canUpdateLink(d: Pick<DownloadSnapshot, 'state' | 'pausedBy' | '
   return d.state === 'paused' && !STORAGE_PAUSES.has(d.pausedBy ?? '');
 }
 
+type LinkCandidate = Pick<DownloadSnapshot, 'state' | 'pausedBy' | 'stream' | 'pageUrl' | 'privateTab' | 'secretLink' | 'debridJobId' | 'notStarted'>;
+
+/** A paused stream needs an explicit picker and saved segments for the engine to verify. */
+export function canReplacePausedHls(d: LinkCandidate): boolean {
+  return d.state === 'paused' && d.pausedBy === 'user' && d.stream?.kind === 'hls'
+    && d.stream.canVerifyPartial === true && d.stream.segmentsDone > 0 && !d.notStarted && !d.privateTab && !d.secretLink && !d.debridJobId
+    && !!d.pageUrl && /^https?:\/\//i.test(d.pageUrl);
+}
+
 /** True when "Get a new link from the page" can open the page the download came from. */
-export function canOpenPageForLink(d: Pick<DownloadSnapshot, 'state' | 'pausedBy' | 'stream' | 'pageUrl'>): boolean {
+export function canOpenPageForLink(d: LinkCandidate): boolean {
   if (!d.pageUrl || !/^https?:\/\//i.test(d.pageUrl)) return false;
-  return d.state === 'needs_link' || (d.state === 'paused' && canUpdateLink(d));
+  return d.state === 'needs_link' || (d.state === 'paused' && canUpdateLink(d)) || canReplacePausedHls(d);
 }
 
 /** True while a download can still take the link the browser was opened for. Anything else ends the hand-off. */
-export function waitsForLink(d: Pick<DownloadSnapshot, 'state' | 'pausedBy' | 'stream'> | null | undefined): boolean {
+export function waitsForLink(d: LinkCandidate | null | undefined): boolean {
   if (!d) return false;
-  return d.state === 'needs_link' || (d.state === 'paused' && canUpdateLink(d));
+  return d.state === 'needs_link' || (d.state === 'paused' && canUpdateLink(d)) || canReplacePausedHls(d);
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
@@ -57,9 +66,9 @@ export function looksLikeSameStream(d: Pick<DownloadSnapshot, 'name'>, foundName
   return base(d.name) !== '' && base(d.name) === base(foundName);
 }
 
-/** True when a stream of this kind can be the link the download waits for: only a stream takes one, and only when it needs one. */
-export function takesStream(d: Pick<DownloadSnapshot, 'state' | 'stream'>, kind: 'hls' | 'dash'): boolean {
-  return d.state === 'needs_link' && d.stream?.kind === kind;
+/** True when a stream of this kind can be the link the download waits for: the kinds must agree. */
+export function takesStream(d: LinkCandidate, kind: StreamKind): boolean {
+  return d.stream?.kind === kind && (d.state === 'needs_link' || canReplacePausedHls(d));
 }
 
 export type RelinkOutcome =
@@ -81,6 +90,7 @@ export function relinkOutcome(res: { ok: boolean; code?: string }, state: Downlo
   if (res.code === 'ADD_AGAIN') return { kind: 'error', message: RELINK.addAgain };
   if (res.code === 'STORAGE_UNAVAILABLE') return { kind: 'error', message: RELINK.storageFailed };
   if (res.code === 'PERMISSION') return { kind: 'error', message: PERMISSION_TEXT };
+  if (res.code === 'ALL_FILES_ACCESS_OFF') return { kind: 'error', message: allFilesAccessCopy.heldSentence };
   return { kind: 'error', message: RELINK.failed };
 }
 

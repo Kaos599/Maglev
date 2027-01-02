@@ -18,6 +18,7 @@ use crate::{
     bitv_factory::BitVFactory,
     chunk_tracker::{ChunkTracker, compute_selected_pieces},
     file_ops::FileOps,
+    storage::Synced,
     type_aliases::{BF, FileStorage},
 };
 
@@ -154,7 +155,9 @@ impl TorrentStateInitializing {
                     })
                     .enumerate()
                 {
-                    if fo.check_piece(piece_id).is_err() {
+                    // MAGLEV PATCH (hunk 36): only Ok(true) is a good piece. Ok(false) means the bytes were read and
+                    // their hash is wrong, which is exactly the damage this check looks for.
+                    if !matches!(fo.check_piece(piece_id), Ok(true)) {
                         return true;
                     }
 
@@ -186,6 +189,24 @@ impl TorrentStateInitializing {
         Some(hp)
     }
 
+    /// MAGLEV PATCH (hunk 41): the full check reads the page cache, which may hold bytes that a run killed moments ago
+    /// wrote and that are not on the disk yet. They must be there before the bitfield that names them is saved.
+    async fn sync_checked_files(&self, have_pieces: &BF) -> anyhow::Result<()> {
+        let Some(files) = self.files.unsynced_files() else {
+            return Ok(());
+        };
+        for (idx, fi) in self.metadata.file_infos.iter().enumerate() {
+            if !fi.attrs.padding
+                && have_pieces.get(fi.piece_range_usize()).is_some_and(|pieces| pieces.any())
+            {
+                self.files.note_unsynced(idx);
+            }
+        }
+        let synced = tokio::task::spawn_blocking(move || files.sync()).await?;
+        anyhow::ensure!(synced == Synced::Done, "could not sync the checked files to the disk");
+        Ok(())
+    }
+
     pub async fn check(&self) -> anyhow::Result<TorrentStatePaused> {
         let id: TorrentIdOrHash = self.shared.info_hash.into();
         let bitv_factory = self
@@ -209,7 +230,7 @@ impl TorrentStateInitializing {
 
         let have_pieces = self.validate_fastresume(&*bitv_factory, have_pieces).await;
 
-        let have_pieces = match have_pieces {
+        let mut have_pieces = match have_pieces {
             Some(h) => h,
             None => {
                 info!("Doing initial checksum validation, this might take a while...");
@@ -221,12 +242,17 @@ impl TorrentStateInitializing {
                             .initial_check(&self.checked_bytes, &self.pause_requested)
                     })
                     .await?;
+                self.sync_checked_files(&have_pieces).await?;
                 bitv_factory
                     .store_initial_check(id, have_pieces)
                     .await
                     .context("error storing initial check bitfield")?
             }
         };
+
+        if let Some(files) = self.files.unsynced_files() {
+            have_pieces.sync_first(files);
+        }
 
         let selected_pieces = compute_selected_pieces(
             self.metadata.lengths(),

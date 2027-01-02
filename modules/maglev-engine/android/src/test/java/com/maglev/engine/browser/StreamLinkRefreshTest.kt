@@ -5,12 +5,43 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class StreamLinkRefreshTest {
+    private fun findInFrames(found: String, page: String, html: String, sites: List<String>, load: (String, String) -> String): String? =
+        StreamLinkRefresh.findInFrames(found, StreamLinkRefresh.Page(page, html), sites) { src, parent ->
+            StreamLinkRefresh.Page(src, load(src, parent))
+        }?.url
+
+    @Test fun uniqueRenewalKeepsItsEffectivePlayerAddress() {
+        val found = "https://cdn.test/film42/master.m3u8?sig=aaaaaaaaaaaaaaaa&expires=1700000000&q=720"
+        val fresh = found.replace("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb").replace("1700", "1800")
+        val html = "'$found'<iframe src='https://cdn.test/embed'><iframe src='/empty'>"
+        val player = "https://cdn.test/player/redirect"
+        val result = StreamLinkRefresh.findInFrames(found, StreamLinkRefresh.Page("https://outer.test/a", html),
+            listOf("outer.test")) { src, _ ->
+            if (src.endsWith("embed")) StreamLinkRefresh.Page(player, "'$fresh'")
+            else StreamLinkRefresh.Page(src, "")
+        }
+        assertEquals(fresh, result?.url)
+        assertEquals(player, result?.referer("https://frame.test/"))
+    }
+
+    @Test fun refreshedContextNeverIntroducesAnUnknownOriginOrLeaksTheFramePath() {
+        val found = "https://cdn.test/index.m3u8"
+        val frame = "https://player.test/"
+        fun from(url: String) = StreamLinkRefresh.Match(found, url).referer(frame)
+        assertEquals(frame, from("https://player.test/embed?personal=1"))
+        assertNull(from("https://player.test:8443/embed"))
+        assertNull(from("https://unknown.test/embed"))
+        assertNull(from("https://name@cdn.test/embed"))
+        assertNull(from("http://cdn.test/embed"))
+        assertEquals("https://cdn.test/embed", from("https://cdn.test/embed#fragment"))
+    }
+
     @Test fun nestedPlayerUsesItsParentAndSharesTheFrameBudget() {
         val page = "https://example.org/watch"
         val selected = "https://cdn.example.org/master.m3u8?sig=abc"
         val outer = "<iframe src='/embed/index'>"
         val frames = mutableListOf<Pair<String, String>>()
-        val result = StreamLinkRefresh.findInFrames(selected, page, outer, listOf("example.org")) { url, parent ->
+        val result = findInFrames(selected, page, outer, listOf("example.org")) { url, parent ->
             frames.add(url to parent)
             if (url.endsWith("index")) "<iframe src='/watch#again'><iframe src='https://other.test/a'><iframe src='player'>"
             else "<a href='$selected'>"
@@ -19,7 +50,7 @@ class StreamLinkRefreshTest {
         val embed = "https://example.org/embed/index"
         assertEquals(listOf(embed to page, "https://example.org/embed/player" to embed), frames)
         var calls = 0
-        assertNull(StreamLinkRefresh.findInFrames(selected, page, outer, listOf("example.org")) { _, _ ->
+        assertNull(findInFrames(selected, page, outer, listOf("example.org")) { _, _ ->
             calls++
             "<iframe src='/next$calls'>"
         })
@@ -91,7 +122,7 @@ class StreamLinkRefreshTest {
         }
         val second = fresh.replace("1800", "1900")
         assertNull(StreamLinkRefresh.findFresh(old, "'$fresh' '$second'"))
-        assertNull(StreamLinkRefresh.findInFrames(old, "https://host.test/watch", "'$fresh'<iframe src='https://cdn.test/embed'>",
+        assertNull(findInFrames(old, "https://host.test/watch", "'$fresh'<iframe src='https://cdn.test/embed'>",
             listOf("host.test")) { _, _ -> "'$second'" })
         val path = "https://cdn.test/token/aaaaaaaaaaaaaaaa/film42/main.mpd?exp=1700000000"
         val renewed = path.replace("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb").replace("1700", "1800")
@@ -129,7 +160,7 @@ class StreamLinkRefreshTest {
         val found = "https://cdn.test/movie/index.m3u8"
         val visited = mutableListOf<String>()
         val page = "<iframe src='https://other.test/a'><iframe src='https://cdn.test:8080/wrong'><iframe src='$player'>"
-        assertEquals(found, StreamLinkRefresh.findInFrames(found, parent, page, listOf("page.test")) { src, _ ->
+        assertEquals(found, findInFrames(found, parent, page, listOf("page.test")) { src, _ ->
             visited.add(src)
             found
         })

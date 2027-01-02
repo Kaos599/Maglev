@@ -1,6 +1,7 @@
 // Pure helpers for playlists (YouTube, and music sites' albums and lists): spotting a playlist link, reading the playlist JSON, picking entries.
 // Plain Node can import this file directly (relative `.ts` imports only). The queue itself runs in Kotlin.
 import { CARD_TOO_BIG_TEXT } from './downloadCopy.ts';
+import { transfersCopy } from '../constants/transfersCopy.ts';
 import { cleanTitle, isMusicLink, isPostLink, isSongListUrl, VIDEO_SITE_MESSAGES, videoSiteErrorMessage } from './videoSites.ts';
 import type { VideoQueue } from 'maglev-engine';
 
@@ -57,7 +58,7 @@ function fallbackEntryTitle(entryUrl: string, position: number, music: boolean):
     const words = slug.replace(/[-_+]+/g, ' ').trim().split(/\s+/);
     return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
   }
-  return music ? `Song ${position}` : `Video ${position}`;
+  return music ? transfersCopy.playlist.song({ position }) : transfersCopy.playlist.video({ position });
 }
 
 /** Entry availabilities that can't be downloaded. The same list Kotlin keeps (`VideoSites.UNAVAILABLE_ENTRY`). */
@@ -139,7 +140,7 @@ export function extractYouTubePlaylistUrl(url: string): string | null {
 export function buildVideoPlaylistInfo(raw: unknown): VideoPlaylistInfo {
   const r = (raw ?? {}) as Record<string, unknown>;
   const id = typeof r.id === 'string' || typeof r.id === 'number' ? String(r.id).trim() : '';
-  const title = cleanTitle(typeof r.title === 'string' ? r.title.trim() : '') || (id ? `Playlist ${id}` : 'Playlist');
+  const title = cleanTitle(typeof r.title === 'string' ? r.title.trim() : '') || (id ? transfersCopy.playlist.fallbackNamed({ id }) : transfersCopy.playlist.fallback);
   const url = typeof r.webpage_url === 'string' ? r.webpage_url.trim() : '';
   const truncated = r.truncated === true;
   const next = typeof r.next === 'number' && Number.isInteger(r.next) && r.next > 0 ? r.next : null;

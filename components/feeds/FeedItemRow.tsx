@@ -2,9 +2,11 @@ import React, { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { formatBytes } from '../../constants/format';
 import { relativeTime } from '../../utils/feeds';
 import { IconButton } from '../ui';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 export interface FeedItemRowProps {
   title: string;
@@ -31,18 +33,18 @@ function FeedItemRowImpl({ title, feedName, sizeBytes, publishedAt, hasSource, a
         <Text style={styles.title} numberOfLines={2}>
           {title}
         </Text>
-        {isNew ? <Text style={styles.newTag}>New</Text> : null}
+        {isNew ? <Text style={styles.newTag}>{discoveryCopy.feeds.rowNew}</Text> : null}
         <Text style={styles.meta} numberOfLines={1}>
-          {hasSource ? meta : `${meta} · No torrent link`}
+          {hasSource ? meta : discoveryCopy.feeds.noTorrentLink({ meta })}
         </Text>
       </View>
       {added ? (
-        <IconButton icon="check" color={colors.success} accessibilityLabel={`${title}, added`} disabled />
+        <IconButton icon="check" color={colors.success} accessibilityLabel={discoveryCopy.feeds.addedItem({ title })} disabled />
       ) : (
         <IconButton
           icon="download"
           color={colors.accentText}
-          accessibilityLabel={hasSource ? `Add ${title}` : `${title}, no torrent link`}
+          accessibilityLabel={hasSource ? discoveryCopy.feeds.addItem({ title }) : discoveryCopy.feeds.noTorrentFor({ title })}
           onPress={onAdd}
           disabled={!hasSource || busy}
         />
@@ -53,7 +55,7 @@ function FeedItemRowImpl({ title, feedName, sizeBytes, publishedAt, hasSource, a
 
 export const FeedItemRow = memo(FeedItemRowImpl);
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     row: {
       flexDirection: 'row',
@@ -72,4 +74,4 @@ const makeStyles = (c: ThemeColors) =>
     title: { ...type.bodyStrong, fontSize: type.size.base, lineHeight: 19, color: c.text },
     newTag: { ...type.bodyStrong, fontSize: type.size.xs, color: c.accentText },
     meta: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
-  });
+  }));

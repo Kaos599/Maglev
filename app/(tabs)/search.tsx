@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { haptic } from '../../constants/haptics';
+import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, AppState, Dimensions, ScrollView, StyleSheet, Text, View, findNodeHandle, useWindowDimensions, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
@@ -6,9 +7,8 @@ import { useEngineActions, useEngineFact, useTorrentIds } from '../../context/En
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
-import { haptic } from '../../constants/haptics';
 import { PixelIcon } from '../../components/PixelIcon';
-import { Button, Chip, EmptyBlock, IconButton, PressableScale, Screen, EDGES_NO_BOTTOM, SectionHeader, TextField, type TextFieldRef } from '../../components/ui';
+import { Button, ButtonPair, Chip, EmptyBlock, IconButton, PressableScale, Screen, EDGES_NO_BOTTOM, SectionHeader, Sheet, TextField, type TextFieldRef } from '../../components/ui';
 import { useListsVersion } from '../../utils/lists/hooks';
 import { getListsVersion } from '../../utils/lists/store';
 import { afterListEdit, subscribeListEdits } from '../../components/search/listEdits';
@@ -51,11 +51,13 @@ import { passesResultFilter } from '../../components/search/sharing';
 import { hasSizeFilter, type SizeFilter } from '../../components/search/sizeRange';
 import { SizeFilterChip } from '../../components/search/SizeFilterChip';
 import { SEARCH_ADD_SOURCES, SEARCH_TURN_ON_MORE, empty, notices, refusedSourceCopy, watchCopy } from '../../constants/copy';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 import { countOffSources } from '../../utils/search/offSources';
 import { addWatchToStore } from '../../utils/watch/store';
 import { Reveal } from '../../components/motion';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import { noteOrigin } from '../../utils/stats/sourceStore';
+import { decisionCopy } from '../../constants/decisionCopy';
 
 interface SearchFilters {
   kind: ResultKind;
@@ -120,7 +122,7 @@ function SearchScreen() {
   const [activeList, setActiveList] = useState<SourceList | null>(null);
   const savedWeb = useWebSources();
   const listsVersion = useListsVersion();
-  const providerKey = sourceKey(prefs, savedWeb, listsVersion);
+  const providerKey = useMemo(() => sourceKey(prefs, savedWeb, listsVersion), [prefs, savedWeb, listsVersion]);
   const [input, setInput] = useState({ text: '', authorized: providerKey, fromWatch: false });
   const query = input.text;
   const setQuery = (text: string) => setInput({ text, authorized: providerKey, fromWatch: false });
@@ -198,13 +200,14 @@ function SearchScreen() {
     setRankTick(n => n + 1);
     setSortOpen(false);
   };
-  useEffect(() => subscribeListEdits((previous, next) => {
+  const listEdited = useEffectEvent((previous: string, next: SourceList | null) => {
     const change = afterListEdit(activeList, previous, next, input);
     if (!change) return;
     setInput(change.input);
     setActiveList(change.list);
     setSortOpen(false);
-  }), [activeList, input]);
+  });
+  useEffect(() => subscribeListEdits(listEdited), []);
   const [previewHash, setPreviewHash] = useState<string | null>(null);
   const previewIntent = useRef<{ hash: string } | null>(null);
   const openPreview = useCallback((hash: string | null) => {
@@ -284,7 +287,7 @@ function SearchScreen() {
   const eligible = useMemo(() => eligibleProviders(category, {
     ...engPrefs, enabled: listSources(enabled, activeList),
   }), [category, engPrefs, enabled, activeList, listsVersion]);
-  const scopeKey = JSON.stringify([activeList, providerKey, input.fromWatch]);
+  const scopeKey = useMemo(() => JSON.stringify([activeList, providerKey, input.fromWatch]), [activeList, providerKey, input.fromWatch]);
   const background = useMemo(() => eligibleProviders(category, {
     ...prefs, adult: false, extraProviders: buildExtraProviders(prefs.torznab),
   }), [prefs, category, listsVersion]);
@@ -294,7 +297,7 @@ function SearchScreen() {
   useEffect(() => setSourceFilter(null), [trimmed, category, scopeKey]);
 
   // Anything that changes what a search asks for restarts it. Sort and recents do not.
-  const searchKey = JSON.stringify([prefs.enabled, prefs.useFor, prefs.mirrorOverride, prefs.adult, prefs.adultInAll, prefs.waitSeconds, prefs.limit, prefs.hideDead, prefs.trustedUploadersOnly, prefs.torznab]);
+  const searchKey = useMemo(() => JSON.stringify([prefs.enabled, prefs.useFor, prefs.mirrorOverride, prefs.adult, prefs.adultInAll, prefs.waitSeconds, prefs.limit, prefs.hideDead, prefs.trustedUploadersOnly, prefs.torznab]), [prefs]);
 
   useEffect(() => {
     reqId.current += 1;
@@ -319,7 +322,7 @@ function SearchScreen() {
       if (ctl.signal.aborted || sourcesChanged(providerKey)) return;
       if (spoken.current.start !== mine) {
         spoken.current.start = mine;
-        announce(`Searching ${plural(eligible.length, 'source', 'sources')}`);
+        announce(discoveryCopy.search.searchingCount(eligible.length));
       }
       const current = prefs;
       loadExtraProviders(current.torznab, undefined, webSources).then((extraProviders) =>
@@ -441,7 +444,7 @@ function SearchScreen() {
         if (!tabFocusedRef.current || leaving()) return;
         const selected = selectResolvedResult(ready, currentResult(busyKey), r, asked, latestUpdate.current);
         const source = selected.magnet;
-        if (!source) throw new Error('The search result changed. Tap Add again.');
+        if (!source) throw new Error(discoveryCopy.search.resultChanged);
         if (selected === ready && !r.magnet && !cached) resolvedMagnets.current.set(r.infoHash, source);
         // Stats: remember which source this came from for when it finishes.
         // A cached magnet comes with the stand-in key again, so the real hash is read from the magnet itself.
@@ -498,7 +501,7 @@ function SearchScreen() {
       setFollowing(null);
       showNotice({
         message: status === 'already' ? notices.search.alreadyFollowing(target.title) : notices.search.following(target.title),
-        actionLabel: 'Open Feeds',
+        actionLabel: discoveryCopy.search.openFeeds,
         onAction: openFeeds,
       });
     },
@@ -704,11 +707,11 @@ function SearchScreen() {
       .catch(() => {});
   }, [solving, trimmed, category, providers, openNextCheck, publishUpdate, enabled, activeList, webSources, needsSubmit, providerKey, prefs.torznab]);
 
-  const fixLine = `${plural(challenged.length, 'source needs', 'sources need')} a quick check. They'll add more results.`;
-  const fixTitleText = challenged.length === 1 ? '1 source needs a quick check' : `${challenged.length} sources need a quick check`;
+  const fixLine = discoveryCopy.search.fixLine(challenged.length);
+  const fixTitleText = discoveryCopy.search.fixTitle(challenged.length);
   const dismissFix = useCallback(() => {
     updatePrefs({ fixHintDismissedAt: Date.now() });
-    announce('Hidden for a day');
+    announce(discoveryCopy.search.hiddenForDay);
     focusView(inputRef.current);
   }, [updatePrefs]);
   // Said once per search, the first time the line shows.
@@ -748,7 +751,7 @@ function SearchScreen() {
   }, [providers, prefs.mirrorOverride, router]);
   const hideRefusal = useCallback((id: string) => {
     setHiddenRefusals((prev) => new Set(prev).add(keyOfRefusal(id)));
-    announce('Hidden');
+    announce(discoveryCopy.search.hidden);
     focusView(noteBtnRef.current ?? inputRef.current);
   }, [keyOfRefusal]);
   const showHint = showFix || refusedShown.length > 0;
@@ -767,10 +770,10 @@ function SearchScreen() {
           </View>
           <View style={styles.fixText} accessible accessibilityLabel={fixLine}>
             <Text style={styles.fixTitle}>{fixTitleText}</Text>
-            <Text style={styles.fixBody}>They'll add more results.</Text>
+            <Text style={styles.fixBody}>{discoveryCopy.search.addMoreResults}</Text>
           </View>
-          <Button label="Fix" variant="ghost" buttonRef={fixBtnRef} onPress={startFix} accessibilityLabel="Fix sources that need a quick check" />
-          <IconButton icon="close" size={16} onPress={dismissFix} accessibilityLabel="Dismiss" />
+          <Button label={discoveryCopy.search.fix} variant="ghost" buttonRef={fixBtnRef} onPress={startFix} accessibilityLabel={discoveryCopy.search.fixSources} />
+          <IconButton icon="close" size={16} onPress={dismissFix} accessibilityLabel={discoveryCopy.search.dismiss} />
         </View>
         ) : null}
         {refusedShown.map((s) => {
@@ -836,11 +839,11 @@ function SearchScreen() {
     if (searching || trimmed.length < MIN_QUERY || failed || (!update && !stopped)) return;
     if (spoken.current.end === reqId.current) return;
     spoken.current.end = reqId.current;
-    announce(shown.length === 0 ? 'No results' : plural(shown.length, 'result', 'results'));
+    announce(shown.length === 0 ? discoveryCopy.search.noResults : discoveryCopy.search.results(shown.length));
   }, [searching, trimmed, failed, update, stopped, shown.length]);
   const showRecents = focused && idle && recents.length > 0;
   useEffect(() => {
-    if (showRecents) announce(`Recent searches, ${recents.length}`);
+    if (showRecents) announce(discoveryCopy.search.recentCount(recents.length));
     // Said when the list opens, not on each change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showRecents]);
@@ -849,7 +852,7 @@ function SearchScreen() {
       const at = recents.indexOf(text);
       const next = removeRecentSearch(text);
       setRecents(next);
-      announce(`Removed ${text}`);
+      announce(discoveryCopy.search.recentRemoved({ query: text }));
       const nextText = next[at] ?? next[at - 1];
       focusView(nextText !== undefined ? recentRows.current.get(nextText) : inputRef.current);
     },
@@ -857,7 +860,7 @@ function SearchScreen() {
   );
   const clearRecents = useCallback(() => {
     setRecents(clearRecentSearches());
-    announce('Recent searches cleared');
+    announce(discoveryCopy.search.recentSearchesCleared);
     focusView(inputRef.current);
   }, []);
   const filterSummary = [
@@ -877,7 +880,7 @@ function SearchScreen() {
         icon="search"
         title={empty.search.listEmpty.title}
         body={empty.search.listEmpty.body}
-        primary={{ label: 'Change filters', onPress: () => openFilters() }}
+        primary={{ label: discoveryCopy.search.changeFilters, onPress: () => openFilters() }}
       />
     );
   } else if (needsSubmit && eligible.length > 0) {
@@ -886,7 +889,7 @@ function SearchScreen() {
         icon="search"
         title={empty.search.sourcesChanged.title}
         body={empty.search.sourcesChanged.body}
-        primary={{ label: 'Search again', onPress: () => setQuery(query) }}
+        primary={{ label: discoveryCopy.search.searchAgain, onPress: () => setQuery(query) }}
       />
     );
   } else if (idle) {
@@ -897,7 +900,7 @@ function SearchScreen() {
           icon="search"
           title={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).title}
           body={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).body}
-          primary={{ label: 'Change sources', onPress: openProviders }}
+          primary={{ label: discoveryCopy.search.changeSources, onPress: openProviders }}
         />
       ) : (
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.idle}>
@@ -909,7 +912,7 @@ function SearchScreen() {
           />
           <View style={styles.disclaimerRow}>
             <PixelIcon name="shield" size={16} color={colors.textMuted} />
-            <Text style={styles.disclaimer}>Maglev doesn't host or index anything. You're responsible for what you download.</Text>
+            <Text style={styles.disclaimer}>{discoveryCopy.search.disclaimer}</Text>
           </View>
         </ScrollView>
       );
@@ -920,7 +923,7 @@ function SearchScreen() {
         error
         title={empty.search.unavailable.title}
         body={empty.search.unavailable.body}
-        primary={{ label: 'Retry', icon: 'retry', onPress: () => setRetryTick((n) => n + 1) }}
+        primary={{ label: discoveryCopy.search.retry, icon: 'retry', onPress: () => setRetryTick((n) => n + 1) }}
       />
     );
   } else if (eligible.length === 0) {
@@ -929,7 +932,7 @@ function SearchScreen() {
         icon="search"
         title={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).title}
         body={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).body}
-        primary={{ label: 'Change sources', onPress: openProviders }}
+        primary={{ label: discoveryCopy.search.changeSources, onPress: openProviders }}
       />
     );
   } else {
@@ -939,7 +942,7 @@ function SearchScreen() {
           icon="filter"
           title={empty.search.filtered.title}
           body={empty.search.filtered.body}
-          primary={{ label: 'Change filters', onPress: () => openFilters() }}
+          primary={{ label: discoveryCopy.search.changeFilters, onPress: () => openFilters() }}
         />
       ) : update && answered === 0 ? (
         <EmptyBlock
@@ -947,7 +950,7 @@ function SearchScreen() {
           error
           title={empty.search.noAnswer.title}
           body={empty.search.noAnswer.body}
-          primary={{ label: 'Retry', icon: 'retry', onPress: () => setRetryTick((n) => n + 1) }}
+          primary={{ label: discoveryCopy.search.retry, icon: 'retry', onPress: () => setRetryTick((n) => n + 1) }}
         />
       ) : (
         <EmptyBlock
@@ -992,8 +995,8 @@ function SearchScreen() {
           {searching ? (
             <>
               <View style={styles.summaryRow}>
-                <Text style={styles.summary}>{`Searching… ${answered} of ${total || eligible.length} sources`}</Text>
-                <Button label="Stop" variant="ghost" onPress={stop} accessibilityLabel="Stop searching" />
+                <Text style={styles.summary}>{discoveryCopy.search.searching({ answered, total: total || eligible.length })}</Text>
+                <Button label={discoveryCopy.search.stop} variant="ghost" onPress={stop} accessibilityLabel={discoveryCopy.search.stopSearching} />
               </View>
               <View style={styles.track} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                 <View style={[styles.trackFill, { width: `${Math.min(100, Math.round((answered / Math.max(1, total || eligible.length)) * 100))}%` }]} />
@@ -1003,7 +1006,7 @@ function SearchScreen() {
             <View style={styles.summaryRow}>
               {/* At large text the counts ask for a real width, so Watch moves to its own row and the counts stay whole. */}
               <View style={[styles.summaryText, fontScale > 1.15 && { flexBasis: 110 * fontScale }]}>
-                <Text style={styles.count} numberOfLines={1}>{`${stopped ? 'Stopped · ' : ''}${shown.length} ${shown.length === 1 ? 'result' : 'results'}`}</Text>
+                <Text style={styles.count} numberOfLines={1}>{stopped ? discoveryCopy.search.stoppedResults(shown.length) : discoveryCopy.search.results(shown.length)}</Text>
                 {srcLine ? (
                   <View style={styles.noteRow}>
                     <PressableScale
@@ -1012,7 +1015,7 @@ function SearchScreen() {
                       style={styles.noteBtn}
                       hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
                       accessibilityRole="button"
-                      accessibilityLabel={`${resultsSummary(shown.length, tally, stopped)}. Show which sources did not respond`}
+                      accessibilityLabel={discoveryCopy.search.showUnanswered({ summary: resultsSummary(shown.length, tally, stopped) })}
                     >
                       <Text style={[styles.note, srcLine.bad && styles.noteBad]} numberOfLines={1}>
                         {srcLine.text}
@@ -1039,7 +1042,7 @@ function SearchScreen() {
                     variant="ghost"
                     buttonRef={resultSortRef}
                     onPress={() => openFilters(true)}
-                    accessibilityLabel={`Sort: ${SORT_LABEL[prefs.sort]}`}
+                    accessibilityLabel={discoveryCopy.search.sortLabel({ sort: SORT_LABEL[prefs.sort] })}
                   />
                 ) : null}
               </View>
@@ -1058,7 +1061,7 @@ function SearchScreen() {
 
   return (
     <Screen
-      title="Search"
+      title={discoveryCopy.search.screenTitle}
       edges={EDGES_NO_BOTTOM}
       actions={
         <>
@@ -1068,10 +1071,10 @@ function SearchScreen() {
               onPress={() => openBrowser(router)}
               style={styles.browserBtn}
               accessibilityRole="button"
-              accessibilityLabel="Open the browser"
+              accessibilityLabel={discoveryCopy.search.openBrowser}
             >
               <PixelIcon name="network" size={16} color={colors.text} />
-              <Text style={styles.browserText}>Browser</Text>
+              <Text style={styles.browserText}>{discoveryCopy.search.browser}</Text>
             </PressableScale>
           ) : null}
           {compactHeader || needsCheckOn ? (
@@ -1079,12 +1082,14 @@ function SearchScreen() {
               icon="grid"
               dot={needsCheckOn}
               onPress={openProviders}
-              accessibilityLabel={`Sources, ${enabled.length} on${needsCheckOn ? ', some need a quick check' : ''}`}
+              accessibilityLabel={needsCheckOn
+                ? discoveryCopy.search.sourcesWithChecksLabel({ count: enabled.length })
+                : discoveryCopy.search.sourcesLabel({ count: enabled.length })}
             />
           ) : (
-            <PressableScale onPress={openProviders} style={styles.browserBtn} accessibilityRole="button" accessibilityLabel={`Sources, ${enabled.length} on`}>
+            <PressableScale onPress={openProviders} style={styles.browserBtn} accessibilityRole="button" accessibilityLabel={discoveryCopy.search.sourcesLabel({ count: enabled.length })}>
               <PixelIcon name="grid" size={16} color={colors.text} />
-              <Text style={styles.browserText}>Sources</Text>
+              <Text style={styles.browserText}>{discoveryCopy.search.sources}</Text>
             </PressableScale>
           )}
           <IconButton
@@ -1092,7 +1097,7 @@ function SearchScreen() {
             selected={!!filterSummary || hasSizeFilter(sizeFilter) || !hideNoShare}
             pressableRef={filterBtnRef}
             onPress={() => openFilters()}
-            accessibilityLabel={filterSummary ? `Filters, ${filterSummary}` : 'Filters'}
+            accessibilityLabel={filterSummary ? discoveryCopy.search.filtersWith({ summary: filterSummary }) : discoveryCopy.search.filters}
           />
         </>
       }
@@ -1101,7 +1106,7 @@ function SearchScreen() {
         <TextField
           leadingIcon="search"
           clearable
-          clearLabel="Clear search"
+          clearLabel={discoveryCopy.search.clearSearch}
           size="lg"
           value={query}
           onChangeText={setQuery}
@@ -1110,11 +1115,11 @@ function SearchScreen() {
             remember(query);
             setRetryTick((n) => n + 1);
           }}
-          placeholder="Search files and torrents"
+          placeholder={discoveryCopy.search.placeholder}
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="search"
-          accessibilityLabel="Search files and torrents"
+          accessibilityLabel={discoveryCopy.search.searchTorrents}
           ref={inputRef}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
@@ -1122,12 +1127,12 @@ function SearchScreen() {
         <Reveal visible={showRecents}>
           {/* A scroll view with handled taps: a tap on a row registers before the field loses focus. */}
           <ScrollView keyboardShouldPersistTaps="handled" scrollEnabled={false} style={styles.recentsWrap}>
-            <View style={styles.recentsCard} accessibilityLabel="Recent searches">
+            <View style={styles.recentsCard} accessibilityLabel={discoveryCopy.search.recentSearches}>
               <View style={styles.recentsHead}>
                 <Text style={styles.sectionLabel} accessibilityRole="header">
-                  Recent
+                  {discoveryCopy.search.recent}
                 </Text>
-                <Button label="Clear" variant="ghost" onPress={clearRecents} accessibilityLabel="Clear recent searches" />
+                <Button label={discoveryCopy.search.clear} variant="ghost" onPress={clearRecents} accessibilityLabel={discoveryCopy.search.clearRecentSearches} />
               </View>
               {recents.map((r) => (
                 <View key={r} style={styles.recentRow}>
@@ -1144,14 +1149,14 @@ function SearchScreen() {
                       inputRef.current?.blur();
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={`Search ${r}`}
+                    accessibilityLabel={discoveryCopy.search.searchQuery({ query: r })}
                   >
                     <PixelIcon name="clock" size={16} color={colors.textMuted} />
                     <Text style={styles.recentText} numberOfLines={1}>
                       {r}
                     </Text>
                   </PressableScale>
-                  <IconButton icon="close" size={16} onPress={() => removeRecent(r)} accessibilityLabel={`Remove ${r} from recent searches`} />
+                  <IconButton icon="close" size={16} onPress={() => removeRecent(r)} accessibilityLabel={discoveryCopy.search.removeRecent({ query: r })} />
                 </View>
               ))}
             </View>
@@ -1194,12 +1199,12 @@ function SearchScreen() {
         scopeActive={!!draft.list || draft.category !== 'all'}
         scope={
           <>
-            <SectionHeader title="Source list" />
+            <SectionHeader title={discoveryCopy.search.sourceList} />
             {savedLists?.length ? (
-              <NamedChoices items={savedLists} placeholder="Find a list" selected={draft.list?.name}>
+              <NamedChoices items={savedLists} placeholder={discoveryCopy.search.findList} selected={draft.list?.name}>
                 {rows => (
-                  <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel="Source list">
-                    <Chip role="radio" label="All sources" selected={!draft.list} onPress={() => setDraft({ ...draft, list: null })} />
+                  <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel={discoveryCopy.search.sourceList}>
+                    <Chip role="radio" label={discoveryCopy.search.allSourceLists} selected={!draft.list} onPress={() => setDraft({ ...draft, list: null })} />
                     {rows.map(list => (
                       <Chip key={list.name} role="radio" label={list.name} selected={list.name === draft.list?.name} onPress={() => setDraft({ ...draft, list })} />
                     ))}
@@ -1207,10 +1212,10 @@ function SearchScreen() {
                 )}
               </NamedChoices>
             ) : (
-              <Text style={styles.scopeHint}>{savedLists ? 'Group sources in Sources → Source lists.' : "Couldn't read your lists. Try opening Filters again."}</Text>
+              <Text style={styles.scopeHint}>{savedLists ? discoveryCopy.search.groupSourcesHint : discoveryCopy.search.listsReadFailed}</Text>
             )}
-            <SectionHeader title="Category" />
-            <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel="Category">
+            <SectionHeader title={discoveryCopy.search.category} />
+            <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel={discoveryCopy.search.category}>
               {categories.map((c) => (
                 <Chip key={c} role="radio" label={CATEGORY_LABEL[c]} selected={c === draft.category} onPress={() => setDraft({ ...draft, category: c })} />
               ))}
@@ -1247,11 +1252,7 @@ function SearchScreen() {
               }
             : null
         }
-        warning={confirm ? { reason: confirm.reason, accept: () => {
-          setConfirm(null);
-          void handleAdd(confirm.result);
-        } } : null}
-        onClose={() => { setConfirm(null); openPreview(null); }}
+        onClose={() => openPreview(null)}
         linkKind={preview && canShareSearchResult(update, preview) ? (preview.directUrl && !preview.magnet ? 'file' : preview.magnet || PROVIDERS.find((p) => p.id === preview.providerId)?.resolveMagnet ? 'magnet' : null) : null}
         getLink={getShareLink}
         onAdd={() => {
@@ -1265,6 +1266,22 @@ function SearchScreen() {
           if (url) openBrowser(router, { url });
         }}
       />
+      <Sheet visible={!!confirm} onClose={() => setConfirm(null)} title={discoveryCopy.search.riskyTitle} subtitle={confirm?.reason}>
+        <View style={styles.confirmActions}>
+          <ButtonPair>
+            <Button
+              label={discoveryCopy.search.addAnyway}
+              fullWidth
+              onPress={() => {
+                const r = confirm?.result;
+                setConfirm(null);
+                if (r) void handleAdd(r);
+              }}
+            />
+            <Button label={decisionCopy.cancel.addAnyway} variant="secondary" fullWidth onPress={() => setConfirm(null)} />
+          </ButtonPair>
+        </View>
+      </Sheet>
       {openFeedsDialog}
     </Screen>
   );
@@ -1273,6 +1290,7 @@ function SearchScreen() {
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     pad: { paddingHorizontal: spacing.lg },
+    confirmActions: { gap: spacing.sm },
     filterSummary: { ...type.bodyStrong, fontSize: type.size.md, color: c.accentText, marginTop: spacing.sm, paddingHorizontal: spacing.lg },
     scopeHint: { ...type.body, fontSize: type.size.md, color: c.textMuted, paddingHorizontal: spacing.lg, marginBottom: spacing.sm },
     choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg, marginBottom: spacing.sm },

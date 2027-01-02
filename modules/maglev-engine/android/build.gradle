@@ -11,6 +11,18 @@ def safeExtGet(prop, fallback) {
     rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
 }
 
+// Use only the staged resources. The Weblate files in src/main/res can include drafts.
+// https://developer.android.com/build/build-variants#sourcesets
+def stagedRes = file('build/generated/maglevRes')
+def prepareLanguages = tasks.register('prepareMaglevLanguages', Exec) {
+    inputs.dir file('src/main/res')
+    inputs.dir file('../../../release-languages/android')
+    inputs.files file('../../../release-languages/languages.json'), file('../../../scripts/prepare-language-resources.js')
+    outputs.dir stagedRes
+    commandLine 'node', file('../../../scripts/prepare-language-resources.js')
+}
+tasks.named('preBuild').configure { dependsOn prepareLanguages }
+
 android {
     namespace "com.maglev.engine"
     compileSdkVersion safeExtGet("compileSdkVersion", 37)
@@ -34,6 +46,7 @@ android {
 
     sourceSets {
         main {
+            res.srcDirs = [stagedRes]
             jniLibs.srcDirs = ['src/main/jniLibs']
         }
     }
@@ -92,6 +105,7 @@ dependencies {
     // 2.12.0 is the version in use. CoroutineWorker lives in work-runtime since 2.9; -ktx is an empty alias.
     // https://developer.android.com/jetpack/androidx/releases/work
     implementation "androidx.work:work-runtime-ktx:2.12.0"
+    implementation "androidx.startup:startup-runtime:1.1.1"
 
     // Video sites (prototype): yt-dlp for Android. Library module only (no ffmpeg, no aria2c). It needs
     // extractNativeLibs=true, which expo.useLegacyPackaging=true (plugins/withSizeReduction.js) already gives.
@@ -113,6 +127,7 @@ dependencies {
     implementation "androidx.media3:media3-exoplayer:$media3"
     implementation "androidx.media3:media3-exoplayer-dash:$media3"
     implementation "androidx.media3:media3-exoplayer-hls:$media3"
+    implementation "androidx.media3:media3-exoplayer-smoothstreaming:$media3"
     implementation "androidx.media3:media3-datasource-okhttp:$media3"
     implementation "androidx.media3:media3-ui:$media3"
     implementation "androidx.media3:media3-inspector:$media3"

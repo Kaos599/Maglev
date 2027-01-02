@@ -1,4 +1,5 @@
 import React, { memo, useMemo } from 'react';
+import { transfersCopy } from '../../constants/transfersCopy.ts';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
@@ -22,7 +23,7 @@ function UpRowBase({ parentName, onPress }: Props) {
       onPress={onPress}
       scaleTo={0.99}
       accessibilityRole="button"
-      accessibilityLabel={copy.upLabel(parentName || 'all files')}
+      accessibilityLabel={copy.upLabel(parentName || transfersCopy.fileActions.allFiles)}
       style={styles.row}
     >
       <PixelIcon name="back" size={20} color={colors.textMuted} />

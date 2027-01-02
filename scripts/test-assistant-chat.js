@@ -1311,6 +1311,7 @@ async function main() {
     let probed = null;
     const setup = hook('components/assistant/provider/useProviderSetup.tsx', {
       react, '../../../utils/prefs/assistant': A, '../../../utils/prefs/assistantApp': app,
+      '../../../constants/commonCopy.ts': await import('../constants/commonCopy.ts'),
       '../../../utils/assistant/providerMachine': await import('../utils/assistant/providerMachine.ts'),
       '../../../utils/assistantApp/openrouterAuth': { createOpenRouterAuth: () => ({}) },
       '../../../utils/assistantApp/probe': { probeModel: async (input) => { probed = input; return null; } },

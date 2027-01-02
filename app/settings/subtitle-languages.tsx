@@ -9,6 +9,7 @@ import { useSubtitleSettings } from '../../components/subtitles-settings/useSubt
 import { languageInfo, languageName } from '../../utils/subtitles/languages';
 import { moveLanguage, phoneLanguageLabel, pickableLanguages, toggleLanguage } from '../../utils/subtitleSettings';
 import { subtitleSettingsCopy } from '../../constants/copy';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 
 const copy = subtitleSettingsCopy.languages;
 
@@ -62,7 +63,7 @@ export default function SubtitleLanguagesSettings() {
         <TextField
           leadingIcon="search"
           clearable
-          clearLabel="Clear search"
+          clearLabel={settingsBCopy.settings.search.clear}
           size="lg"
           value={query}
           onChangeText={setQuery}
@@ -76,7 +77,7 @@ export default function SubtitleLanguagesSettings() {
         ) : (
           <Card>
             {pickable.map((l) => (
-              <ListRow key={l.code} title={l.name} subtitle={l.native !== l.name ? l.native : undefined} icon="plus" onPress={() => set(toggleLanguage(chosen, l.code))} accessibilityLabel={`Add ${l.name}`} />
+              <ListRow key={l.code} title={l.name} subtitle={l.native !== l.name ? l.native : undefined} icon="plus" onPress={() => set(toggleLanguage(chosen, l.code))} accessibilityLabel={settingsBCopy.subtitles.addLanguage({ language: l.name })} />
             ))}
           </Card>
         )}

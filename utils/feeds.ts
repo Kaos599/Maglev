@@ -1,3 +1,4 @@
+import { resultsCopy } from '../constants/resultsCopy.ts';
 import Storage from 'expo-sqlite/kv-store';
 import { countNewFromStored, setFeedsNewCount } from './feedsBadge';
 import { LinkRefused, guardedFetch, readCapped } from './guardedFetch.ts';
@@ -153,16 +154,16 @@ export function infoHashFromMagnet(magnet: string): string | null {
 export function relativeTime(ts: number | null, now: number = Date.now()): string {
   if (ts === null) return '';
   const s = Math.max(0, Math.round((now - ts) / 1000));
-  if (s < 60) return 'just now';
+  if (s < 60) return resultsCopy.age.now;
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m} min ago`;
+  if (m < 60) return resultsCopy.feeds.minutesAgo({ minutes: m });
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h} h ago`;
+  if (h < 24) return resultsCopy.feeds.hoursAgo({ hours: h });
   const d = Math.floor(h / 24);
-  if (d < 30) return `${d} d ago`;
+  if (d < 30) return resultsCopy.feeds.daysAgo({ days: d });
   const mo = Math.floor(d / 30);
-  if (mo < 12) return `${mo} mo ago`;
-  return `${Math.floor(mo / 12)} y ago`;
+  if (mo < 12) return resultsCopy.feeds.monthsAgo({ months: mo });
+  return resultsCopy.feeds.yearsAgo({ years: Math.floor(mo / 12) });
 }
 
 function decode(s: string): string {
@@ -225,9 +226,11 @@ export interface ParsedFeed {
   items: Omit<FeedItem, 'feedId'>[];
 }
 
+class FeedReadError extends Error {}
+
 /** Lightweight RSS 2.0 / Atom parser. Throws when the text is not a feed. */
 export function parseFeed(xml: string): ParsedFeed {
-  if (!/<(rss|feed|rdf:RDF)[\s>]/i.test(xml)) throw new Error('This address is not an RSS or Atom feed.');
+  if (!/<(rss|feed|rdf:RDF)[\s>]/i.test(xml)) throw new FeedReadError(resultsCopy.feeds.invalidFormat);
   const blocks = xml.split(/<item[\s>]|<entry[\s>]/i).slice(1);
   const head = xml.split(/<item[\s>]|<entry[\s>]/i)[0];
   const feedTitle = tagText(head, 'title') ?? '';
@@ -269,15 +272,15 @@ export async function fetchFeed(url: string, opts: { allowOwnStart?: boolean } =
   try {
     // No cookies, as the background feed check sends none: a feed that needs them would fail there anyway.
     const res = await guardedFetch(url, { signal: controller.signal, credentials: 'omit', allowOwnStart: opts.allowOwnStart === true });
-    if (!res.ok) throw new Error(`The feed server answered ${res.status}.`);
+    if (!res.ok) throw new FeedReadError(resultsCopy.feeds.response({ status: res.status }));
     const bytes = await readCapped(res, MAX_FEED_BYTES);
-    if (!bytes) throw new Error('The feed is too large to read.');
+    if (!bytes) throw new FeedReadError(resultsCopy.feeds.tooLarge);
     return parseFeed(new TextDecoder().decode(bytes));
   } catch (e) {
-    if (controller.signal.aborted) throw new Error('The feed took too long to respond.');
+    if (controller.signal.aborted) throw new Error(resultsCopy.feeds.timeout);
     if (e instanceof LinkRefused) throw new Error(e.message);
-    if (e instanceof Error && /answered|not an RSS|too large/.test(e.message)) throw e;
-    throw new Error('Could not reach the feed. Check your connection.');
+    if (e instanceof FeedReadError) throw e;
+    throw new Error(resultsCopy.feeds.unreachable);
   } finally {
     clearTimeout(timer);
   }

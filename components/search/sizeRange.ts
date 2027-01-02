@@ -1,3 +1,4 @@
+import { resultsCopy } from '../../constants/resultsCopy.ts';
 /** Size range for Search results. Pure, no React Native, so tests run it directly. */
 
 const KB = 1024;
@@ -20,13 +21,6 @@ export const MAX_FIELD_BYTES = 1024 * TB;
 
 /** Slider stops in binary bytes. Index 0 is "no minimum", the last index is "no maximum". */
 export const SIZE_STOPS: number[] = [0, 50 * MB, 100 * MB, 250 * MB, 500 * MB, GB, 2 * GB, 4 * GB, 8 * GB, 16 * GB, 32 * GB, 64 * GB, Infinity];
-
-/** "Any" at both ends, otherwise "100 KB", "50 MB", "1 GB". The Files list passes its own smaller stops. */
-export function stopLabel(idx: number, stops: readonly number[] = SIZE_STOPS): string {
-  if (idx <= 0 || idx >= stops.length - 1) return 'Any';
-  const b = stops[idx];
-  return b >= GB ? `${b / GB} GB` : b >= MB ? `${b / MB} MB` : `${b / KB} KB`;
-}
 
 /** Keeps both indices inside the stops and at least one stop apart. */
 export function clampRange(minIdx: number, maxIdx: number, stops: readonly number[] = SIZE_STOPS): { low: number; high: number } {
@@ -83,17 +77,50 @@ function amount(bytes: number, unit: SizeUnit): string {
   return s === '0' ? trimmed(n, 4) : s;
 }
 
+function sizePart(bytes: number): string {
+  const unit = unitFor(bytes);
+  return resultsCopy.size.amount({ amount: amount(bytes, unit), unit });
+}
+
+/** Custom bounds may share a slider stop. Use the same actual sizes for the readout and both thumbs. */
+export function sizeThumbLabels({ minBytes, maxBytes }: SizeFilter) {
+  const min = minBytes && minBytes > 0 ? minBytes : undefined;
+  if (min === undefined || maxBytes === undefined) {
+    const low = min === undefined ? resultsCopy.size.any : sizePart(min);
+    const high = maxBytes === undefined ? resultsCopy.size.any : sizePart(maxBytes);
+    return { low, high, readout: min !== undefined ? resultsCopy.size.over({ size: low }) : maxBytes !== undefined ? resultsCopy.size.under({ size: high }) : resultsCopy.size.anySize };
+  }
+  const unit = unitFor(min);
+  if (unit !== unitFor(maxBytes)) {
+    const low = sizePart(min);
+    const high = sizePart(maxBytes);
+    return { low, high, readout: resultsCopy.size.range({ low, high }) };
+  }
+  // 1024 and 1025 MB both round to 1 GB. Prefer a smaller unit before adding digits.
+  for (let i = SIZE_UNITS.indexOf(unit); i >= 0; i--) {
+    const u = SIZE_UNITS[i];
+    const a = amount(min, u);
+    const b = amount(maxBytes, u);
+    if (a !== b) {
+      return {
+        low: resultsCopy.size.amount({ amount: a, unit: u }),
+        high: resultsCopy.size.amount({ amount: b, unit: u }),
+        readout: resultsCopy.size.rangeSingleUnit({ low: a, high: b, unit: u }),
+      };
+    }
+  }
+  const a = trimmed(min / KB, 4);
+  const b = trimmed(maxBytes / KB, 4);
+  return {
+    low: resultsCopy.size.amount({ amount: a, unit: 'KB' }),
+    high: resultsCopy.size.amount({ amount: b, unit: 'KB' }),
+    readout: resultsCopy.size.rangeSingleUnit({ low: a, high: b, unit: 'KB' }),
+  };
+}
+
 /** "Any size", "Over 700 MB", "Under 2 GB", "1.5–4 GB" or "700 MB–1.5 TB". */
 export function sizeLabel(f: SizeFilter): string {
-  const min = f.minBytes && f.minBytes > 0 ? f.minBytes : undefined;
-  const max = f.maxBytes;
-  const part = (b: number) => `${amount(b, unitFor(b))} ${unitFor(b)}`;
-  if (min === undefined && max === undefined) return 'Any size';
-  if (max === undefined) return `Over ${part(min as number)}`;
-  if (min === undefined) return `Under ${part(max)}`;
-  const u = unitFor(min);
-  if (u === unitFor(max)) return `${amount(min, u)}–${amount(max, u)} ${u}`;
-  return `${part(min)}–${part(max)}`;
+  return sizeThumbLabels(f).readout;
 }
 
 /** What one size field holds: nothing, a size in bytes, text that is not a number, or more than the cap. */

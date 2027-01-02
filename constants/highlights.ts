@@ -1,4 +1,5 @@
 import type { PixelIconName } from '../components/PixelIcon';
+import { readoutCopy } from './readoutCopy.ts';
 
 /**
  * New-feature highlight after an update. Only versions with a headline
@@ -24,76 +25,61 @@ export interface Highlight {
   notesLabel?: string;
 }
 
+const copy = readoutCopy.highlights;
+
 export const HIGHLIGHTS: Record<string, Highlight> = {
   '0.30': {
-    title: 'Subtitles',
-    body: "Find and save subtitles for videos you've downloaded, from free sources. No account needed.",
+    title: copy.subtitles.title,
+    body: copy.subtitles.body,
     icon: 'subtitles',
     tryRoute: '/settings/subtitles',
-    tryLabel: 'Set up subtitles',
+    tryLabel: copy.subtitles.tryLabel,
   },
   '1.0': {
-    title: 'Download almost any link',
-    body: 'Share or paste a YouTube, X or Instagram link and pick a quality. Files, magnets and torrents work as before.',
+    title: copy.anyLink.title,
+    body: copy.anyLink.body,
     icon: 'link',
     tryRoute: '/add-torrent',
-    tryLabel: 'Try a link',
-    note: 'Video links are new and some sites may fail. If one does, tell us with Report a bug in Settings › About.',
+    tryLabel: copy.tryLink,
+    note: copy.anyLink.note,
   },
   '1.3': {
-    title: 'A big update',
-    body: 'Video downloads grew up, and much more came with them:',
+    title: copy.moreVideo.title,
+    body: copy.moreVideo.body,
     icon: 'play',
     tryRoute: '/add-torrent',
-    tryLabel: 'Try a link',
-    points: [
-      'Share a video and download it without leaving your app',
-      'Save sound in best quality, Opus, M4A or MP3',
-      'Download playlists, and videos from almost any site',
-      'Sign in for videos that need your account',
-      'Give a stuck download a new link',
-      'Sort new downloads into folders by type',
-    ],
-    note: 'Plus many smaller improvements and fixes. Read the release notes to see everything.',
-    notesLabel: 'See everything new',
+    tryLabel: copy.tryLink,
+    points: Object.values(copy.moreVideo.points),
+    note: copy.moreVideo.note,
+    notesLabel: copy.seeEverything,
   },
   '1.4': {
-    title: 'A new ad blocker, and debrid',
-    body: "Maglev's browser blocks ads like the best blockers do, and torrents can download through TorBox:",
+    title: copy.blocking.title,
+    body: copy.blocking.body,
     icon: 'shield',
     tryRoute: '/settings/browser-blocklists',
-    tryLabel: 'See filter lists',
+    tryLabel: copy.blocking.tryLabel,
     experimental: true,
-    points: [
-      "Built on Brave's blocking engine, with uBlock Origin's lists",
-      'Hides leftover ad boxes and fixes sites that fight blockers',
-      'Download torrents through TorBox, a debrid service',
-      'Pictures on every video in a playlist',
-      'More tips in Settings › Tips',
-    ],
-    note: "Debrid is experimental and needs a paid plan with the service. TorBox Free accounts can't be used from apps. Turn it on in Settings › Debrid services.",
-    notesLabel: 'See everything new',
+    points: Object.values(copy.blocking.points),
+    note: copy.blocking.note,
+    notesLabel: copy.seeEverything,
   },
   '1.5': {
-    title: 'Boost mode: Wi-Fi and mobile data together',
-    body: 'Link and video downloads can use both connections at once, so they finish faster. You set a daily or monthly limit for mobile data.',
+    title: copy.boost.title,
+    body: copy.boost.body,
     icon: 'bandwidth',
     tryRoute: '/settings/speed',
-    tryLabel: 'Try Boost',
-    note: 'Plus a lot more. See the release notes for everything new.',
-    notesLabel: 'See everything new',
+    tryLabel: copy.boost.tryLabel,
+    note: copy.boost.note,
+    notesLabel: copy.seeEverything,
   },
   '1.8': {
-    title: 'Maglev is faster and better!',
-    body: 'Tab groups now have a bottom strip. Switch tabs with one tap.',
-    points: [
-      'Search and filter videos to find what’s playing',
-      'Save passwords in the browser',
-      'Choose what to back up and restore',
-    ],
+    title: copy.browser.title,
+    body: copy.browser.body,
+    points: Object.values(copy.browser.points),
     icon: 'download',
     tryRoute: '/browser',
-    tryLabel: 'Open browser',
-    notesLabel: 'See everything new',
+    tryLabel: copy.browser.tryLabel,
+    notesLabel: copy.seeEverything,
   },
 };

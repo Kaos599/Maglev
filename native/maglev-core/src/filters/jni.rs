@@ -166,9 +166,7 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFiltersHiddenIds(
         (Some(c), Some(i), Some(x)) => guarded(|| {
             let parse = |s: &str| serde_json::from_str::<Vec<String>>(s);
             match (parse(&c), parse(&i), super::parse_exceptions(&x)) {
-                (Ok(c), Ok(i), Ok(x)) => ok_envelope(&serde_json::json!({
-                    "selectors": super::hidden_selectors(&c, &i, &x)
-                })),
+                (Ok(c), Ok(i), Ok(x)) => super::selectors_reply(super::hidden_selectors(&c, &i, &x)),
                 _ => bad_argument(),
             }
         }),

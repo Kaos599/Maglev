@@ -1,3 +1,4 @@
+import { commonCopy } from '../constants/commonCopy.ts';
 import React, { useMemo, useRef, type ComponentRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
@@ -13,7 +14,7 @@ export interface FloatingActionButtonProps {
   buttonRef?: React.Ref<any>;
 }
 
-export function FloatingActionButton({ onPress, accessibilityLabel = 'Add a link or torrent', buttonRef }: FloatingActionButtonProps) {
+export function FloatingActionButton({ onPress, accessibilityLabel = commonCopy.actions.addLinkOrTorrent, buttonRef }: FloatingActionButtonProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const anchor = useRef<ComponentRef<typeof View>>(null);

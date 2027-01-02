@@ -111,7 +111,10 @@ export async function refreshTrackers(source: string, manual = true) {
   } catch (error) {
     const latest = trackerSettings();
     if (active?.controller !== controller) return latest;
-    if (latest.source === start.source && latest.updated === start.updated) persist({ ...latest, failed: true });
+    // A saved warning offers Retry for the saved URL. A replacement error belongs only to the open editor.
+    if ((!latest.source || source === latest.source) && latest.source === start.source && latest.updated === start.updated) {
+      persist({ ...latest, failed: true });
+    }
     throw error;
   } finally {
     if (active?.controller === controller) active = undefined;

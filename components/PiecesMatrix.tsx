@@ -2,6 +2,7 @@ import React, { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../constants/theme';
+import { transfersCopy } from '../constants/transfersCopy';
 
 interface PiecesMatrixProps {
   /** 256 cells, as the engine reports them: 0 missing, 1 have, 2 partial. */
@@ -31,14 +32,14 @@ function PiecesMatrixBase({ cells, totalPieces }: PiecesMatrixProps) {
   return (
     <View style={styles.card}>
       <View style={styles.headerRow}>
-        <Text style={styles.title}>Pieces</Text>
-        <Text style={styles.meta}>{cells === null ? 'Loading…' : totalPieces > 0 ? `${totalPieces} total` : '—'}</Text>
+        <Text style={styles.title}>{transfersCopy.pieces.title}</Text>
+        <Text style={styles.meta}>{cells === null ? transfersCopy.pieces.loading : totalPieces > 0 ? transfersCopy.pieces.total({ count: totalPieces }) : '—'}</Text>
       </View>
 
       <View
         style={styles.grid}
         accessible
-        accessibilityLabel={`Pieces: ${counts.have} complete, ${counts.partial} partial, ${counts.missing} missing, shown as a 16 by 16 grid`}
+        accessibilityLabel={transfersCopy.pieces.summary({ complete: counts.have, partial: counts.partial, missing: counts.missing })}
       >
         {ROWS.map((r) => (
           <PieceRow key={r} values={ROWS.map((c) => cells?.[r * SIDE + c] ?? 0).join('')} colors={colors} styles={styles} />
@@ -46,9 +47,9 @@ function PiecesMatrixBase({ cells, totalPieces }: PiecesMatrixProps) {
       </View>
 
       <View style={styles.legend}>
-        <LegendItem fill={colors.accent} label={`Have ${counts.have}`} styles={styles} />
-        <LegendItem fill={alpha(colors.accent, 0.5)} label={`Partial ${counts.partial}`} styles={styles} />
-        <LegendItem fill={colors.surfaceRaised} label={`Missing ${counts.missing}`} styles={styles} />
+        <LegendItem fill={colors.accent} label={transfersCopy.pieces.have({ count: counts.have })} styles={styles} />
+        <LegendItem fill={alpha(colors.accent, 0.5)} label={transfersCopy.pieces.partial({ count: counts.partial })} styles={styles} />
+        <LegendItem fill={colors.surfaceRaised} label={transfersCopy.pieces.missing({ count: counts.missing })} styles={styles} />
       </View>
     </View>
   );

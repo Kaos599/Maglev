@@ -3,6 +3,8 @@ package com.maglev.engine.util
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.maglev.engine.R
+import com.maglev.engine.text
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -33,7 +35,7 @@ object ZipEntryText {
 
     private class TooBig : Exception()
 
-    private fun isHtml(lower: String) = lower.endsWith(".html") || lower.endsWith(".htm")
+    private fun isHtml(lower: String) = lower.endsWith(".html") || lower.endsWith(".htm") // i18n-ok: HTML filename extensions inside a ZIP archive
 
     private fun isJunk(name: String): Boolean {
         val parts = name.replace('\\', '/').split('/')
@@ -59,20 +61,20 @@ object ZipEntryText {
 
     fun read(context: Context, uri: String, nameContains: String, maxBytes: Long): Map<String, Any?> {
         val needle = nameContains.trim().lowercase()
-        if (needle.isEmpty() || maxBytes <= 0) return Json.failure("INVALID_ARGUMENT", "Missing entry name.")
+        if (needle.isEmpty() || maxBytes <= 0) return Json.failure("INVALID_ARGUMENT", text(R.string.maglev_zip_missing_entry_name))
         val limit = maxBytes.coerceAtMost(Int.MAX_VALUE.toLong() / 4)
         val parsed = try {
             Uri.parse(uri)
         } catch (_: Exception) {
             null
-        } ?: return Json.failure("ZIP_UNREADABLE", "Couldn't open that file.")
+        } ?: return Json.failure("ZIP_UNREADABLE", text(R.string.maglev_zip_open_failed))
         return try {
             if (parsed.scheme == "file") readFile(File(parsed.path ?: ""), needle, limit)
             else readContent(context, parsed, needle, limit)
         } catch (_: TooBig) {
-            Json.failure("ZIP_ENTRY_TOO_BIG", "That file is too big.")
+            Json.failure("ZIP_ENTRY_TOO_BIG", text(R.string.maglev_zip_entry_too_big))
         } catch (_: Exception) {
-            Json.failure("ZIP_UNREADABLE", "Couldn't read that ZIP.")
+            Json.failure("ZIP_UNREADABLE", text(R.string.maglev_zip_read_failed))
         }
     }
 
@@ -96,14 +98,14 @@ object ZipEntryText {
         val dir = File(context.cacheDir, "zip-import")
         // A crash or process death mid-copy leaves a file behind: each read starts from an empty folder.
         dir.deleteRecursively()
-        if (!dir.mkdirs() && !dir.isDirectory) return Json.failure("ZIP_UNREADABLE", "Couldn't open that file.")
+        if (!dir.mkdirs() && !dir.isDirectory) return Json.failure("ZIP_UNREADABLE", text(R.string.maglev_zip_open_failed))
         try {
             val size = knownSize(context, uri)
             if (size > MAX_ZIP_BYTES) throw TooBig()
             val needed = (if (size > 0) size else 0L) + SPACE_MARGIN
-            if (dir.usableSpace < needed) return Json.failure("ZIP_UNREADABLE", "Not enough free space to read that file.")
+            if (dir.usableSpace < needed) return Json.failure("ZIP_UNREADABLE", text(R.string.maglev_zip_not_enough_space))
             val temp = File(dir, "bookmarks.zip")
-            val src = context.contentResolver.openInputStream(uri) ?: return Json.failure("ZIP_UNREADABLE", "Couldn't open that file.")
+            val src = context.contentResolver.openInputStream(uri) ?: return Json.failure("ZIP_UNREADABLE", text(R.string.maglev_zip_open_failed))
             src.use { input ->
                 temp.outputStream().use { out ->
                     val buf = ByteArray(16 * 1024)
@@ -135,7 +137,7 @@ object ZipEntryText {
             }
             val pick = html.firstOrNull { it.name.lowercase().contains(needle) }
                 ?: html.filter { isTopLevel(it.name) }.singleOrNull()
-                ?: return Json.failure("ZIP_ENTRY_NOT_FOUND", "No bookmarks file in that ZIP.")
+                ?: return Json.failure("ZIP_ENTRY_NOT_FOUND", text(R.string.maglev_zip_no_bookmarks))
             val out = ByteArrayOutputStream()
             zf.getInputStream(pick).use { readBounded(it, limit, ByteArray(16 * 1024), out) }
             found(pick.name, out)

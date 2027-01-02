@@ -196,12 +196,12 @@ check('Rust parses Origin and Cookies and keeps them in memory per download', ()
 });
 
 check('every ReqCtx is built with origin and host_cookies (probe, stored download, refresh)', () => {
-  const built = (code) => [...code.matchAll(/ReqCtx \{\n([\s\S]*?)\n\s*\}/g)].map((m) => m[1]);
-  // The app's own three pass on what the page or the download gave. The fourth is a Rust test that fetches a key from a
-  // server of its own with no headers.
+  const built = (code) => [...code.matchAll(/(?<!-> )ReqCtx \{\n([\s\S]*?)\n\s*\}/g)].map((m) => m[1]);
+  // The app's own three pass on what the page or the download gave. The other two are Rust tests that ask a
+  // server of their own with no headers.
   const app = built(run.split(/#\[cfg\(test\)\]\s*mod tests \{/)[0]);
   assert.strictEqual(app.length, 3, `expected 3 ReqCtx builds in the app, found ${app.length}`);
-  assert.strictEqual(built(run).length, 4, 'a ReqCtx build this check does not know');
+  assert.strictEqual(built(run).length, 5, 'a ReqCtx build this check does not know');
   for (const ctx of built(run)) assert(/\borigin: /.test(ctx) && /\bhost_cookies\b/.test(ctx), `origin or host_cookies missing in: ${ctx}`);
   for (const ctx of app) assert(!/\borigin: None|host_cookies: Vec::new/.test(ctx), `the page's headers are dropped in: ${ctx}`);
   assert(/live\.host_cookies = host_cookies/.test(run) && /live\.origin = h\.origin/.test(run), 'refresh does not update the headers');

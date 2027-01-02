@@ -3,6 +3,7 @@ import { Animated, StyleSheet, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, radius, spacing } from '../../constants/theme';
 import { useReduceMotion } from '../motion';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 // Two bars per row, the release name and the source line, at uneven widths so the rows read as text to come.
 const WIDTHS: [`${number}%`, `${number}%`][] = [
@@ -37,7 +38,7 @@ export function SubtitleSkeleton() {
   }, [reduce, v]);
 
   return (
-    <View style={styles.list} accessibilityLabel="Loading" importantForAccessibility="yes">
+    <View style={styles.list} accessibilityLabel={discoveryCopy.search.loading} importantForAccessibility="yes">
       {WIDTHS.map(([name, meta], i) => (
         <View key={i} style={styles.row} importantForAccessibility="no-hide-descendants">
           <Animated.View style={[styles.name, { width: name, opacity: v }]} />

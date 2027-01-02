@@ -3,6 +3,8 @@ import type { BackupHistoryEntry } from './format.ts';
 
 // Same limit as the history store. A larger union would evict local pages on its next prune.
 const MAX_PAGES = 10_000;
+// Six parameters per page. Keep each statement below the oldest supported Android SQLite limit of 999.
+const BATCH_SIZE = 100;
 
 export type HistoryRestoreReceipt = {
   added: number;
@@ -33,14 +35,19 @@ export async function insertHistory(
   return db.tx(async (t) => {
     let added = 0;
     await t.run(`CREATE TEMP TABLE backup_capacity (n INTEGER CHECK (n <= ${MAX_PAGES}))`, []);
-    for (const r of retained) {
-      const result = await t.run('INSERT OR IGNORE INTO pages (url, title, host, first_visited, last_visited, visits) VALUES (?, ?, ?, ?, ?, ?)',
-        [r.url, r.title, r.host, r.firstVisited, r.lastVisited, r.visits]);
-      if (result.changes === 0) {
-        // SQLite may ignore an insert for reasons other than an existing URL.
-        // A missing URL fails this guard and rolls back any earlier inserts.
+    for (let i = 0; i < retained.length; i += BATCH_SIZE) {
+      const batch = retained.slice(i, i + BATCH_SIZE);
+      const values = batch.map(() => '(?, ?, ?, ?, ?, ?)').join(',');
+      const result = await t.run(
+        `INSERT OR IGNORE INTO pages (url, title, host, first_visited, last_visited, visits) VALUES ${values}`,
+        batch.flatMap((r) => [r.url, r.title, r.host, r.firstVisited, r.lastVisited, r.visits]),
+      );
+      if (result.changes < batch.length) {
+        // Duplicates are fine. Any other ignored page must still fail the entire restore.
+        const urls = batch.map(() => '(?)').join(',');
         await t.run(`INSERT INTO temp.backup_capacity SELECT ${MAX_PAGES + 1}
-          WHERE NOT EXISTS (SELECT 1 FROM pages WHERE url = ?)`, [r.url]);
+          FROM (VALUES ${urls}) AS incoming
+          WHERE NOT EXISTS (SELECT 1 FROM pages WHERE url = incoming.column1) LIMIT 1`, batch.map((r) => r.url));
       }
       added += result.changes;
     }

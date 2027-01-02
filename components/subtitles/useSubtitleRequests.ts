@@ -135,8 +135,6 @@ export function useSubtitleRequests(): void {
   useEffect(() => {
     const now = Date.now();
     const lid = (id: string) => id.toLowerCase();
-    const torrentById = new Map(telemetry.torrents.map((t) => [lid(t.id), t]));
-    const linkById = new Map(downloads.map((d) => [d.id, d]));
     const live = ready && listsLive;
 
     // The store never evicts a request whose transfer is still in the lists.
@@ -171,6 +169,8 @@ export function useSubtitleRequests(): void {
     const keys = Object.keys(reqs);
     if (keys.length === 0) return;
 
+    const torrentById = new Map(telemetry.torrents.map((t) => [lid(t.id), t]));
+    const linkById = new Map(downloads.map((d) => [d.id, d]));
     const osState = openSubtitlesPrefs.get();
     const providers = enabledProviders(sub, listSubtitleEntries()).filter((p) => {
       if (p.id !== OPENSUBTITLES_ID) return true;

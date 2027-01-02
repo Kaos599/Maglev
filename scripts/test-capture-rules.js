@@ -50,6 +50,10 @@ assert.equal(rows[7].type, 'document');
 assert.equal(rows[11].installer, true);
 assert.equal(rows[12].type, 'dash');
 
+const watch = replay(['/watch/m3u8?x=1', 'WATCH/m3u8/', '/a/watch/m3u8', '/?next=/watch/m3u8', '/watch/m3u8/ads', 'https://watch/m3u8']);
+assert.equal(watch.reports, 3);
+assert.deepEqual(watch.rows.map(row => row.type), ['hls', 'hls', 'hls', null, null, null]);
+
 // URL normalization drops trailing spaces. Only links that passed the scanner's raw check can own a report.
 const aliases = replay(['/a.pdf ', '/a.pdf', '/a.pdf ', './a.pdf']);
 assert.equal(aliases.reports, 1);

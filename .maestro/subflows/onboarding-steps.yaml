@@ -7,6 +7,18 @@ appId: com.maglev
     timeout: 10000
 - tapOn: "Not now"
 - extendedWaitUntil:
+    visible: "Allow access to all files|Download folder"
+    timeout: 10000
+# Android 11 and newer only, and only while the access is off. Android 10 has no such access. To skip the page, give the
+# access first: adb shell appops set <package> MANAGE_EXTERNAL_STORAGE allow
+- runFlow:
+    when:
+      visible: "Allow access to all files"
+    commands:
+      - tapOn: "Open settings"
+      - tapOn: "Allow access to manage all files"
+      - back
+- extendedWaitUntil:
     visible: "Download folder"
     timeout: 10000
 - tapOn: "Skip"

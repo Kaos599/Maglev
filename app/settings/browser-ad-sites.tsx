@@ -1,6 +1,7 @@
 import React from 'react';
 import { Stack } from 'expo-router';
 import { empty } from '../../constants/copy';
+import { accountControlsCopy } from '../../constants/accountControlsCopy';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { Caption, SettingsPage } from '../../components/settings/SettingsParts';
 import { HostList } from '../../components/browser/HostList';
@@ -20,7 +21,7 @@ export default function BrowserAdSites() {
       <HostList
         hosts={prefs.allowAdsHosts}
         empty={{ icon: 'shield', title: empty.browser.noAllowedSites.title, body: empty.browser.noAllowedSites.body }}
-        removeLabel={(h) => `Turn blocking back on for ${h}`}
+        removeLabel={(host) => accountControlsCopy.restoreBlocking({ host })}
         onRemove={(h) => setPrefs({ allowAdsHosts: prefs.allowAdsHosts.filter((x) => x !== h) })}
       />
     </SettingsPage>

@@ -47,19 +47,11 @@ struct ManifestPrefix;
 // A playlist must be the document itself. A player page quoting manifest text is still a page.
 fn manifest_prefix(bytes: &[u8]) -> bool {
     let text = String::from_utf8_lossy(bytes);
-    let mut root = text.trim_start_matches('\u{feff}').trim_start();
+    let root = text.trim_start_matches('\u{feff}').trim_start();
     if let Some(rest) = root.strip_prefix("#EXTM3U") {
         return rest.starts_with(char::is_whitespace) && rest.lines().any(|l| l.trim_start().starts_with("#EXT-X-"));
     }
-    if let Some(xml) = root.strip_prefix("<?xml") {
-        let Some((_, rest)) = xml.split_once("?>") else { return false };
-        root = rest.trim_start();
-    }
-    while let Some(comment) = root.strip_prefix("<!--") {
-        let Some((_, rest)) = comment.split_once("-->") else { return false };
-        root = rest.trim_start();
-    }
-    root.strip_prefix("<MPD").is_some_and(|s| s.starts_with('>') || s.starts_with(char::is_whitespace))
+    stream::detect(root).is_ok()
 }
 
 /// Keep the inspected bytes with this response only. A chunk that crosses
@@ -67,20 +59,41 @@ fn manifest_prefix(bytes: &[u8]) -> bool {
 #[derive(Clone)]
 pub(super) struct ProbePrefix(pub [bytes::Bytes; 2]);
 
+/// Some servers expand the requested byte to a larger range. Only a prefix of the
+/// original document can prove a manifest, and a normal one-byte reply proves nothing.
+fn manifest_limit(status: u16, h: &Headers) -> usize {
+    const MAX: u64 = 4096;
+    if status == 200 { return MAX as usize; }
+    if status != 206 { return 0; }
+    let Some((Some(0), Some(end), total)) = h.content_range.as_deref().and_then(crate::http_dl::rules::parse_content_range) else {
+        return 0;
+    };
+    let Some(len) = end.checked_add(1) else { return 0 };
+    if len < 5 || total.is_some_and(|size| size < len) || h.content_length.is_some_and(|size| size != len) {
+        return 0;
+    }
+    len.min(MAX) as usize
+}
+
 /// Keep the one-byte range contract. Some servers ignore it and send an entire playlist.
 pub(super) async fn probe_manifest(resp: &mut reqwest::Response, h: &Headers) -> bool {
-    if h.check || resp.status().as_u16() != 200 { return false; }
+    let status = resp.status().as_u16();
+    let limit = manifest_limit(status, h);
+    if h.check || limit == 0 { return false; }
     if resp.extensions().get::<ManifestPrefix>().is_some() { return true; }
     let mime = h.content_type.as_deref().unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    if !matches!(mime.as_str(), "" | "text/plain" | "text/xml" | "application/xml" | "application/octet-stream") {
+    // mark_check already inspected full HTML responses. On a 206, body proof
+    // precedes classify_probe's page verdict, so a login page still stays a page.
+    let partial_page = status == 206 && crate::http_dl::rules::is_page(h.content_type.as_deref());
+    if !partial_page && !matches!(mime.as_str(), "" | "text/plain" | "text/xml" | "application/xml" | "application/octet-stream" | "binary/octet-stream") {
         return false;
     }
     let mut prefix = Vec::new();
     let mut rest = bytes::Bytes::new();
     let _ = tokio::time::timeout(Duration::from_millis(250), async {
-        while prefix.len() < 4096 {
+        while prefix.len() < limit {
             let Ok(Some(chunk)) = resp.chunk().await else { break };
-            let take = chunk.len().min(4096 - prefix.len());
+            let take = chunk.len().min(limit - prefix.len());
             prefix.extend_from_slice(&chunk[..take]);
             if take < chunk.len() {
                 rest = chunk.slice(take..);
@@ -106,18 +119,29 @@ mod manifest_tests {
     async fn extensionless_probe_sees_plain_and_mislabeled_manifests_but_leaves_pages_alone() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let client = Client::new();
-        for (mime, document, playlist) in [
-            ("text/plain", "#EXTM3U\n#EXT-X-VERSION:3", true),
-            ("text/html", "<?xml version='1.0'?><MPD type='static'/>", true),
-            ("text/html", "<html><script>let example='<MPD>'</script></html>", false),
+        let hls = "#EXTM3U\n#EXT-X-VERSION:3";
+        let dash = "<?xml version='1.0'?><MPD type='static'/>";
+        let page = "<html><script>let example='<MPD>'</script></html>";
+        for (status, mime, document, playlist) in [
+            (200, "text/plain", hls, true),
+            (200, "text/html", dash, true),
+            (200, "text/html", page, false),
+            (206, "application/octet-stream", hls, true),
+            (206, "text/html", dash, true),
+            (206, "text/html", page, false),
         ] {
+            let range = if status == 206 {
+                format!("Content-Range: bytes 0-{}/999\r\n", document.len() - 1)
+            } else {
+                String::new()
+            };
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("http://{}/watch", listener.local_addr().unwrap());
             let server = tokio::spawn(async move {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut buf = [0; 1024];
                 let _ = socket.read(&mut buf).await.unwrap();
-                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nConnection: close\r\n\r\n{document}").as_bytes()).await.unwrap();
+                socket.write_all(format!("HTTP/1.1 {status} OK\r\n{range}Content-Type: {mime}\r\nConnection: close\r\n\r\n{document}").as_bytes()).await.unwrap();
             });
             let result = probe_request(&client, &url, None, &LinkHeaders::default()).await;
             server.await.unwrap();
@@ -127,6 +151,23 @@ mod manifest_tests {
                 assert!(matches!(result, Err(ProbeFail::Html)));
             }
         }
+    }
+
+    #[test]
+    fn only_verified_initial_ranges_can_supply_manifest_evidence() {
+        let mut h = Headers::default();
+        for range in ["bytes 1-60/100", "bytes 0-40/40", "bytes 0-0/100", "bytes */10", "bytes 0-18446744073709551615/*", "bad"] {
+            h.content_range = Some(range.into());
+            assert_eq!(manifest_limit(206, &h), 0, "{range}");
+        }
+        h.content_range = Some("bytes 0-40/100".into());
+        assert_eq!(manifest_limit(206, &h), 41);
+        assert_eq!(manifest_limit(403, &h), 0);
+        h.content_length = Some(40);
+        assert_eq!(manifest_limit(206, &h), 0);
+        h.content_range = Some("bytes 0-5000/*".into());
+        h.content_length = None;
+        assert_eq!(manifest_limit(206, &h), 4096);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import { commonCopy } from '../../../constants/commonCopy.ts';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -7,8 +8,7 @@ import { ThemeColors, spacing, type } from '../../../constants/theme';
 import { Button, ButtonPair } from '../../ui';
 import { Field } from './Field';
 
-/** OpenRouter's own page talks about a terminal; this is not one. */
-const TERMINAL_NOTE = "OpenRouter's page may say to paste the code into a terminal. Paste it here in Maglev instead.";
+const C = commonCopy.assistantUi.provider;
 
 /** Sign in with OpenRouter: the primary way to get a key (noKey, editing, invalid). */
 export function OpenRouterSignInButton({ onPress, primary = true }: { onPress: () => void; primary?: boolean }) {
@@ -16,9 +16,9 @@ export function OpenRouterSignInButton({ onPress, primary = true }: { onPress: (
   const s = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={s.wrap}>
-      <Button label="Sign in with OpenRouter" onPress={onPress} variant={primary ? 'primary' : 'secondary'} fullWidth testID="assistant-sign-in" />
-      <Text style={s.caption}>One account works with many AI models. You sign in on openrouter.ai, then paste the code it shows you.</Text>
-      <Text style={s.caption}>{TERMINAL_NOTE}</Text>
+      <Button label={C.signIn} onPress={onPress} variant={primary ? 'primary' : 'secondary'} fullWidth testID="assistant-sign-in" />
+      <Text style={s.caption}>{C.signInHint}</Text>
+      <Text style={s.caption}>{C.terminalNote}</Text>
     </View>
   );
 }
@@ -68,12 +68,12 @@ export function OpenRouterCodeEntry({
   };
   return (
     <View style={s.wrap}>
-      <Text style={s.title}>{exchanging ? 'Getting your key…' : 'Finish on OpenRouter'}</Text>
+      <Text style={s.title}>{exchanging ? C.gettingKey : C.finishSignIn}</Text>
       {exchanging ? null : (
         <>
-          <Text style={s.caption}>Sign in and tap Allow. OpenRouter shows a code. Copy it, come back, and tap Paste and submit. The code works for 10 minutes.</Text>
-          <Text style={s.caption}>{TERMINAL_NOTE}</Text>
-          <Field label="Code from OpenRouter" value={code} onChangeText={setCode} placeholder="Paste the code" onSubmitEditing={() => onSubmit(code)} testID="assistant-code" />
+          <Text style={s.caption}>{C.codeHint}</Text>
+          <Text style={s.caption}>{C.terminalNote}</Text>
+          <Field label={C.codeLabel} value={code} onChangeText={setCode} placeholder={C.pasteCode} onSubmitEditing={() => onSubmit(code)} testID="assistant-code" />
           {error ? (
             <Text style={s.error} accessibilityLiveRegion="polite">
               {error}
@@ -82,10 +82,10 @@ export function OpenRouterCodeEntry({
         </>
       )}
       <View style={s.actions}>
-        {exchanging ? null : <Button label="Paste and submit" variant="secondary" onPress={paste} testID="assistant-code-paste" />}
+        {exchanging ? null : <Button label={C.pasteAndSubmit} variant="secondary" onPress={paste} testID="assistant-code-paste" />}
         <ButtonPair>
-          {exchanging ? null : <Button label="Submit code" fullWidth onPress={() => onSubmit(code)} disabled={!code.trim()} testID="assistant-code-continue" />}
-          <Button label="Cancel" variant="secondary" fullWidth onPress={onCancel} testID="assistant-sign-in-cancel" />
+          {exchanging ? null : <Button label={C.submitCode} fullWidth onPress={() => onSubmit(code)} disabled={!code.trim()} testID="assistant-code-continue" />}
+          <Button label={commonCopy.actions.cancel} variant="secondary" fullWidth onPress={onCancel} testID="assistant-sign-in-cancel" />
         </ButtonPair>
       </View>
     </View>

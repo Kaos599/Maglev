@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { spacing } from '../../constants/theme';
+import { browserCopy as bc } from '../../constants/browserCopy.ts';
 import { bookmarkCopy } from '../../constants/bookmarkCopy';
 import { createFolder, renameFolder } from '../../utils/browser/bookmarks';
 import { Button, ButtonPair, Sheet, TextField } from '../ui';
@@ -43,7 +44,7 @@ export function FolderNameSheet({ folder, onClose, onDone }: { folder: string | 
           onSubmitEditing={save}
           returnKeyType="done"
           clearable
-          clearLabel="Clear name"
+          clearLabel={bc.filter.clearName}
           onSurface
           autoCapitalize="sentences"
         />

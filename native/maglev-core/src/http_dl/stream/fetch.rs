@@ -12,7 +12,9 @@
 //! (docs.rs/cbc/0.1.2): `cbc::Decryptor<aes::Aes128>`, `KeyIvInit::new`, `BlockDecryptMut::decrypt_padded_mut`,
 //! `aes::cipher::block_padding::Pkcs7`.
 
+use std::collections::HashMap;
 use std::time::Duration;
+use parking_lot::Mutex;
 
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_RANGE, CONTENT_TYPE, COOKIE, ORIGIN, RANGE, REFERER, RETRY_AFTER, USER_AGENT};
@@ -60,10 +62,14 @@ pub enum FetchFail {
     Body(reqwest::Error),
     /// The body ended before the promised length.
     Short,
+    /// The server said yes and sent a segment without a single byte.
+    Empty,
     /// The body is bigger than the limit.
     TooBig,
     /// A range was asked for and the server sent the whole file.
     RangeIgnored,
+    /// A ranged resource answered with an invalid or different validator.
+    RangeChanged,
     /// The caller's sink failed (disk).
     Sink(std::io::Error),
 }
@@ -103,6 +109,7 @@ impl ReqCtx {
     pub async fn send(&self, url: &str, range: Option<(u64, u64)>) -> Result<reqwest::Response, SendError> {
         let picker = CookiePicker {
             asked_password: self.asked_password.clone(),
+            answered: Default::default(),
             host_cookies: self.host_cookies.clone(),
             link_cookie: self.cookie.clone(),
             link_host: self.origin_host.clone(),
@@ -134,7 +141,7 @@ impl ReqCtx {
             }
         }
         if let Some((off, len)) = range {
-            b = b.header(RANGE, format!("bytes={}-{}", off, off + len.saturating_sub(1)));
+            b = b.header(RANGE, format!("bytes={}-{}", off, off.saturating_add(len.saturating_sub(1))));
         }
         b
     }
@@ -145,26 +152,77 @@ fn retry_after(resp: &reqwest::Response) -> Option<Duration> {
     super::super::rules::parse_retry_after(Some(v))
 }
 
-/// True when this 206 (sent for a request without `Range`) carries the whole file (issue #168).
-pub fn whole_body_206(resp: &reqwest::Response) -> bool {
-    let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
-    super::super::rules::is_whole_body_206(cr, resp.content_length())
+/// A single range must describe a possible interval and agree with the wire length, when given.
+fn interval(resp: &reqwest::Response) -> Option<(u64, u64, Option<u64>)> {
+    let mut values = resp.headers().get_all(CONTENT_RANGE).iter();
+    let value = values.next()?.to_str().ok()?;
+    if values.next().is_some() { return None; }
+    let (Some(start), Some(end), total) = super::super::rules::parse_content_range(value)? else { return None };
+    let len = end.checked_sub(start)?.checked_add(1)?;
+    if total.is_some_and(|n| end >= n) || resp.content_length().is_some_and(|n| n != len) {
+        return None;
+    }
+    Some((start, len, total))
 }
 
-/// True when this 206 starts at `offset` and ends at the last byte of `(offset, length)`, the range that was asked.
-fn range_206_matches(resp: &reqwest::Response, offset: u64, length: u64) -> bool {
-    let Some(end) = offset.checked_add(length.saturating_sub(1)) else {
-        return false;
-    };
-    let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
-    matches!(
-        cr.and_then(super::super::rules::parse_content_range),
-        Some((Some(s), Some(e), _)) if s == offset && e == end
-    )
+/// For an unsolicited 206 the complete length may be available only in Content-Range.
+pub fn whole_body_len(resp: &reqwest::Response) -> Option<u64> {
+    if resp.status().as_u16() != 206 { return resp.content_length(); }
+    let (0, len, total) = interval(resp)? else { return None };
+    (total.or_else(|| resp.content_length()) == Some(len)).then_some(len)
+}
+
+/// True when this 206 (sent for a request without Range) carries the whole file (issue #168).
+pub fn whole_body_206(resp: &reqwest::Response) -> bool {
+    resp.status().as_u16() == 206 && whole_body_len(resp).is_some()
+}
+
+#[derive(PartialEq)]
+struct RangeVersion {
+    total: Option<u64>,
+    redirect: Option<String>,
+    etag: Option<reqwest::header::HeaderValue>,
+    modified: Option<reqwest::header::HeaderValue>,
+}
+
+/// Wi-Fi, mobile and recovered segments share this table for one transfer. A server that
+/// supplies a validator must keep supplying the same one for each slice of that URL.
+#[derive(Default)]
+pub struct RangeVersions(Mutex<HashMap<String, RangeVersion>>);
+
+impl RangeVersions {
+    fn check(&self, url: &str, resp: &reqwest::Response, total: Option<u64>) -> Result<(), FetchFail> {
+        let headers = resp.headers();
+        let mut tags = headers.get_all(reqwest::header::ETAG).iter();
+        let mut dates = headers.get_all(reqwest::header::LAST_MODIFIED).iter();
+        let etag = tags.next().cloned();
+        let modified = dates.next().cloned();
+        if tags.next().is_some() || dates.next().is_some()
+            || etag.as_ref().is_some_and(|v| !v.to_str().is_ok_and(super::super::rules::strong_etag))
+        {
+            return Err(FetchFail::RangeChanged);
+        }
+        // Fragments are local to the player and never distinguish HTTP requests.
+        let url = url.split_once('#').map_or(url, |(request, _)| request);
+        let target = resp.url().as_str();
+        let target = target.split_once('#').map_or(target, |(request, _)| request);
+        let redirect = (target != url).then(|| target.to_owned());
+        let version = RangeVersion { total, redirect, etag, modified };
+        let mut pinned = self.0.lock();
+        match pinned.get(url) {
+            Some(old) if *old != version => Err(FetchFail::RangeChanged),
+            Some(_) => Ok(()),
+            None => {
+                pinned.insert(url.to_owned(), version);
+                Ok(())
+            }
+        }
+    }
 }
 
 /// True when the reply is labelled a web page. A label alone is weak: PHP puts it on keys and segments too, so
-/// [`fetch_vec_in`] also looks at the bytes. Binary data can start with markup, so the bytes alone are not enough either.
+/// [`fetch_vec_in`] also looks at the bytes. For a key both must say so. A segment without the label is a page when it
+/// is plain text as well (`is_message`), since binary data can start with markup.
 pub(crate) fn is_page_response(resp: &reqwest::Response) -> bool {
     resp.headers().get_all(CONTENT_TYPE).iter().any(|value| {
         let mime = value.as_bytes().split(|b| *b == b';').next().unwrap_or_default().trim_ascii();
@@ -175,12 +233,15 @@ pub(crate) fn is_page_response(resp: &reqwest::Response) -> bool {
 /// Sends the request and checks the status. `Ok` means 200 for a request without `Range`, or a 206 that is the whole
 /// file (issue #168), or a 206 for exactly the range asked. Anything else that is a 200 or 206 is `RangeIgnored`.
 async fn open(ctx: &ReqCtx, url: &str, range: Option<(u64, u64)>) -> Result<reqwest::Response, FetchFail> {
+    if range.is_some_and(|(off, len)| off.checked_add(len).is_none() || len == 0) {
+        return Err(FetchFail::RangeIgnored);
+    }
     let resp = ctx.send(url, range).await.map_err(FetchFail::Send)?;
     let status = resp.status().as_u16();
     match (status, range) {
-        (200, None) => Ok(resp),
+        (200, None) if !resp.headers().contains_key(CONTENT_RANGE) => Ok(resp),
         (206, None) if whole_body_206(&resp) => Ok(resp),
-        (206, Some((offset, length))) if range_206_matches(&resp, offset, length) => Ok(resp),
+        (206, Some((offset, length))) if interval(&resp).is_some_and(|(start, len, _)| start == offset && len == length) => Ok(resp),
         (200 | 206, _) => Err(FetchFail::RangeIgnored),
         _ => Err(FetchFail::Status(status, retry_after(&resp))),
     }
@@ -188,7 +249,7 @@ async fn open(ctx: &ReqCtx, url: &str, range: Option<(u64, u64)>) -> Result<reqw
 
 /// The whole body in memory, at most `cap` bytes.
 pub async fn fetch_vec(ctx: &ReqCtx, url: &str, range: Option<(u64, u64)>, cap: u64) -> Result<Vec<u8>, FetchFail> {
-    fetch_vec_in(ctx, url, range, cap, None).await
+    fetch_vec_in(ctx, url, range, cap, None, None).await
 }
 
 /// One segment of a track, its memory counted in the track's `budget` as `seq`. The body is read only while the budget
@@ -201,8 +262,9 @@ pub async fn fetch_segment(
     cap: u64,
     budget: &super::ByteBudget,
     seq: usize,
+    versions: &RangeVersions,
 ) -> Result<Vec<u8>, FetchFail> {
-    fetch_vec_in(ctx, url, range, cap, Some((budget, seq))).await
+    fetch_vec_in(ctx, url, range, cap, Some((budget, seq)), Some(versions)).await
 }
 
 async fn fetch_vec_in(
@@ -211,14 +273,19 @@ async fn fetch_vec_in(
     range: Option<(u64, u64)>,
     cap: u64,
     budget: Option<(&super::ByteBudget, usize)>,
+    versions: Option<&RangeVersions>,
 ) -> Result<Vec<u8>, FetchFail> {
     let progress = budget.and_then(|(b, seq)| b.progress(seq));
     let mut resp = open(ctx, url, range).await?;
     let labelled_page = is_page_response(&resp);
     let too_big = || if labelled_page { FetchFail::Page } else { FetchFail::TooBig };
-    let promised = range.map(|(_, l)| l).or_else(|| resp.content_length());
+    let promised = range.map(|(_, l)| l).or_else(|| whole_body_len(&resp));
     if promised.map(|p| p > cap).unwrap_or(false) {
         return Err(too_big());
+    }
+    // reqwest reports remaining body length, so validate the range before consuming any bytes.
+    if let (Some(_), Some(versions)) = (range, versions) {
+        versions.check(url, &resp, interval(&resp).and_then(|(_, _, total)| total))?;
     }
     let size = promised.unwrap_or(cap);
     let cap = if budget.is_some() { size } else { cap };
@@ -246,10 +313,11 @@ async fn fetch_vec_in(
             if let Some(progress) = &progress {
                 progress.store(now, std::sync::atomic::Ordering::Relaxed);
             }
+            b.pay(chunk.len()).await;
         }
         out.extend_from_slice(&chunk);
     }
-    if labelled_page && is_document(&String::from_utf8_lossy(&out[..out.len().min(PAGE_START_BYTES)])) {
+    if (labelled_page && starts_as_page(&out)) || (budget.is_some() && is_message(&out, true)) {
         return Err(FetchFail::Page);
     }
     if let Some(p) = promised {
@@ -257,7 +325,112 @@ async fn fetch_vec_in(
             return Err(FetchFail::Short);
         }
     }
+    if budget.is_some() && out.is_empty() {
+        return Err(FetchFail::Empty);
+    }
     Ok(out)
+}
+
+/// The most that is thrown away for one download to get to the next segment of a file the server only sends whole.
+const MAX_THROWN_BYTES: u64 = 128 * 1024 * 1024;
+/// The files of one stream that are read at the same time: picture and sound.
+const MAX_ANSWERS: usize = 2;
+
+/// Files the server sends whole, whatever range it is asked for. The segments of a file are read one after the other from
+/// one answer, so it comes over the network once and not once for every segment. Picture and sound take turns, so each
+/// of their files keeps its own answer.
+#[derive(Default)]
+pub struct WholeFile {
+    answers: tokio::sync::Mutex<Vec<Answer>>,
+    thrown: std::sync::atomic::AtomicU64,
+}
+
+struct Answer {
+    url: String,
+    resp: reqwest::Response,
+    /// Where `rest`, what has come and was not used yet, begins in the file.
+    at: u64,
+    rest: Vec<u8>,
+}
+
+impl WholeFile {
+    /// Ends the answers, for connections that can't be used any more. What was thrown away still counts.
+    pub fn hang_up(&self) {
+        if let Ok(mut answers) = self.answers.try_lock() {
+            answers.clear();
+        }
+    }
+
+    /// Like `fetch_segment`, for `len` bytes from `from`. Only the segment next to write may ask, or the answer would be
+    /// past the one before it. A request that ends early takes the answer with it, and the next one starts a new one.
+    pub async fn fetch(
+        &self, ctx: &ReqCtx, url: &str, (from, len): (u64, u64), cap: u64, budget: &super::ByteBudget, seq: usize,
+        versions: &RangeVersions,
+    ) -> Result<Vec<u8>, FetchFail> {
+        if len > cap {
+            return Err(FetchFail::TooBig);
+        }
+        let progress = budget.progress(seq);
+        budget.take(seq, len).await;
+        let mut answers = self.answers.lock().await;
+        let open_one = answers.iter().position(|a| a.url == url).map(|i| answers.remove(i)).filter(|a| a.at <= from);
+        // Known before a byte of it is paid for.
+        let way = from - open_one.as_ref().map_or(0, |a| a.at);
+        if self.thrown.load(std::sync::atomic::Ordering::Relaxed).saturating_add(way) > MAX_THROWN_BYTES {
+            return Err(FetchFail::TooBig);
+        }
+        let mut answer = match open_one {
+            Some(answer) => answer,
+            None => {
+                let resp = open(ctx, url, None).await?;
+                versions.check(url, &resp, whole_body_len(&resp))?;
+                let labelled_page = is_page_response(&resp);
+                let mut ended = false;
+                let mut answer = Answer { url: url.to_string(), resp, at: 0, rest: Vec::new() };
+                // A page is told by its start, which is not in the piece that is asked for.
+                while answer.rest.len() < PAGE_START_BYTES {
+                    let Some(chunk) = answer.resp.chunk().await.map_err(FetchFail::Body)? else {
+                        ended = true;
+                        break;
+                    };
+                    answer.rest.extend_from_slice(&chunk);
+                }
+                if (labelled_page && starts_as_page(&answer.rest)) || is_message(&answer.rest, ended) {
+                    return Err(FetchFail::Page);
+                }
+                budget.pay(answer.rest.len()).await;
+                answer
+            }
+        };
+        let mut out: Vec<u8> = Vec::new();
+        let _ = out.try_reserve_exact(len as usize);
+        let mut skipped = 0;
+        loop {
+            let skip = from.saturating_sub(answer.at).min(answer.rest.len() as u64) as usize;
+            self.thrown.fetch_add(skip as u64, std::sync::atomic::Ordering::Relaxed);
+            skipped += skip as u64;
+            let end = skip + (len as usize - out.len()).min(answer.rest.len() - skip);
+            out.extend_from_slice(&answer.rest[skip..end]);
+            answer.rest.drain(..end);
+            answer.at += end as u64;
+            // The way to the segment counts as its progress, or a long one would look like a dead connection.
+            if let Some(progress) = &progress {
+                progress.store(skipped + out.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
+            if out.len() as u64 == len {
+                break;
+            }
+            let Some(chunk) = answer.resp.chunk().await.map_err(FetchFail::Body)? else { return Err(FetchFail::Short) };
+            // Also for what is thrown away.
+            budget.pay(chunk.len()).await;
+            answer.rest.extend_from_slice(&chunk);
+        }
+        if answers.len() >= MAX_ANSWERS {
+            answers.remove(0);
+        }
+        answers.push(answer);
+        Ok(out)
+    }
 }
 
 /// `len` bytes from `from` of a file that must be exactly `total` long. `RangeIgnored` when the server can't send a range
@@ -284,7 +457,8 @@ pub async fn fetch_slice(ctx: &ReqCtx, url: &str, total: u64, from: u64, len: u6
 pub async fn fetch_text(ctx: &ReqCtx, url: &str) -> Result<(String, String), FetchFail> {
     let mut resp = open(ctx, url, None).await?;
     let final_url = resp.url().to_string();
-    let size = resp.content_length().unwrap_or(0);
+    let promised = whole_body_len(&resp);
+    let size = promised.unwrap_or(0);
     if size > MAX_PLAYLIST_BYTES {
         return Err(FetchFail::TooBig);
     }
@@ -295,6 +469,7 @@ pub async fn fetch_text(ctx: &ReqCtx, url: &str) -> Result<(String, String), Fet
         }
         out.extend_from_slice(&chunk);
     }
+    if promised.is_some_and(|size| size != out.len() as u64) { return Err(FetchFail::Short); }
     Ok((playlist_text(out)?, final_url))
 }
 
@@ -317,6 +492,28 @@ fn is_document(text: &str) -> bool {
             || (first.eq_ignore_ascii_case("<!doctype") && words.next().is_some_and(|s| s.eq_ignore_ascii_case("html")));
     }
     false
+}
+
+/// Whether the first bytes of a body open a web page.
+fn starts_as_page(body: &[u8]) -> bool {
+    is_document(&String::from_utf8_lossy(&body[..body.len().min(PAGE_START_BYTES)]))
+}
+
+/// True when a server sent a page or an error message in place of a segment, whatever the label says. Only plain text
+/// counts: media and encrypted bytes can start with any character, but don't go on without control bytes. `ended`:
+/// `body` is all there is, so JSON can be told for sure.
+fn is_message(body: &[u8], ended: bool) -> bool {
+    let start = &body[..body.len().min(PAGE_START_BYTES)];
+    if start.iter().any(|b| *b < 0x20 && !matches!(*b, b'\t' | b'\n' | b'\r' | 0x0c)) {
+        return false;
+    }
+    starts_as_page(start) || if ended { is_json(body) } else { matches!(start.trim_ascii_start().first(), Some(b'{' | b'[')) }
+}
+
+/// True when all of it is one JSON object or list: an error message in place of a segment.
+fn is_json(bytes: &[u8]) -> bool {
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).trim_ascii_start();
+    matches!(text.first(), Some(b'{' | b'[')) && serde_json::from_slice::<serde::de::IgnoredAny>(text).is_ok()
 }
 
 /// Decode playlist responses separately from binary segments and keys.
@@ -374,6 +571,33 @@ mod tests {
         ] {
             assert_eq!(playlist_text(other.as_bytes().to_vec()).unwrap(), other);
         }
+    }
+
+    #[test]
+    fn only_a_whole_json_answer_counts_as_one() {
+        for error in [&b"{\"error\":\"expired\"}\n"[..], b"\xef\xbb\xbf [1]", b"{}"] {
+            assert!(is_json(error));
+        }
+        for other in [&b""[..], b"{\x00\x01", b"{} G", b"12", b"GET", b"\x47{}"] {
+            assert!(!is_json(other));
+        }
+    }
+
+    #[test]
+    fn media_and_captions_are_never_taken_for_a_page() {
+        for message in [&b"<!doctype html><title>Busy</title>"[..], b"\r\n<html>\n<body>", b"{\"error\": \"busy\"}"] {
+            assert!(is_message(message, true) && is_message(message, false), "{message:?}");
+        }
+        let ts = [&b"\x47\x40\x00\x10\x00"[..], b"<html>"].concat();
+        for media in [
+            &ts[..], b"\0\0\0\x18ftypiso6", b"\0\0\0\x18stypmsdh", b"\0\0\0\x10moof", b"ID3\x04\0\0", b"\xff\xf1\x50\x80",
+            b"WEBVTT\n\n00:01.000 --> 00:02.000\n<b>{Hi}</b>", b"<?xml version=\"1.0\"?>\n<tt><body><p>Hi</p></body></tt>", b"<tt/>",
+            // Encrypted or unknown bytes that happen to begin like a message.
+            b"<html>\0A", b"{\x01\x9c\x02", b"[\0\0", b"",
+        ] {
+            assert!(!is_message(media, true) && !is_message(media, false), "{media:?}");
+        }
+        assert!(!is_message(b"[1, 2", true));
     }
 
     type Aes128CbcEnc = cbc::Encryptor<aes::Aes128>;
@@ -467,6 +691,52 @@ mod tests {
         }
         let named_port = ctx.request("https://CDN.test:443/a.ts", None).build().unwrap();
         assert!(named_port.headers().get(reqwest::header::AUTHORIZATION).is_some());
+    }
+
+    #[tokio::test]
+    async fn partial_replies_must_cover_exactly_the_bytes_promised() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/media", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for (range, tag, body) in [
+                ("2-3/3", "a", "ok"),
+                ("2-3/4\r\nContent-Range: bytes 0-1/4", "a", "ok"),
+                ("0-3/4", "a", "ab"),
+                ("0-1/4", "a\"\r\nETag: \"b", "ab"),
+                ("0-1/4", "weak", "ab"),
+                ("0-1/4", "a", "ab"),
+                ("2-3/4", "b", "cd"),
+                ("2-3/4", "b", "cd"),
+                ("2-3/5", "a", "cd"),
+                ("2-3/4", "a", "cd"),
+                ("2-3/4", "a", "cd"),
+            ] {
+                let (mut conn, _) = listener.accept().await.unwrap();
+                conn.read(&mut [0; 1024]).await.unwrap();
+                let length = if range == "0-3/4" { "" } else { "Content-Length: 2\r\n" };
+                let strength = if tag == "weak" { "W/" } else { "" };
+                let reply = format!("HTTP/1.1 206 Partial Content\r\n{length}Content-Range: bytes {range}\r\nETag: {strength}\"{tag}\"\r\nConnection: close\r\n\r\n{body}");
+                conn.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let ctx = ctx_with(&[]);
+        for range in [(0, 0), (u64::MAX, 2), (2, 2), (2, 2)] {
+            assert!(matches!(fetch_vec(&ctx, &url, Some(range), 16).await, Err(FetchFail::RangeIgnored)));
+        }
+        assert!(matches!(fetch_vec(&ctx, &url, None, 16).await, Err(FetchFail::Short)));
+        let versions = RangeVersions::default();
+        let read = |offset| fetch_vec_in(&ctx, &url, Some((offset, 2)), 16, None, Some(&versions));
+        assert!(matches!(read(0).await, Err(FetchFail::RangeChanged)));
+        assert!(matches!(read(0).await, Err(FetchFail::RangeChanged)));
+        assert_eq!(read(0).await.unwrap(), b"ab");
+        let fragment = format!("{url}#second");
+        assert!(matches!(fetch_vec_in(&ctx, &fragment, Some((2, 2)), 16, None, Some(&versions)).await, Err(FetchFail::RangeChanged)));
+        assert!(matches!(read(2).await, Err(FetchFail::RangeChanged)));
+        assert!(matches!(read(2).await, Err(FetchFail::RangeChanged)));
+        assert_eq!(fetch_vec_in(&ctx, &fragment, Some((2, 2)), 16, None, Some(&versions)).await.unwrap(), b"cd");
+        assert_eq!(read(2).await.unwrap(), b"cd");
+        server.await.unwrap();
     }
 
     fn ctx_with(host_cookies: &[(&str, &str)]) -> ReqCtx {

@@ -16,6 +16,8 @@ pub struct Headers {
     pub accept_ranges: Option<String>,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
+    /// When the server sent the answer.
+    pub date: Option<String>,
     pub content_disposition: Option<String>,
     pub retry_after: Option<String>,
     /// The answer is clearly a check that a person is there. It only picks the words and the button.
@@ -60,11 +62,26 @@ pub(super) fn strong_etag(value: &str) -> bool {
         .is_some_and(|s| s.bytes().all(|b| b == b'!' || (b'#'..=b'~').contains(&b)))
 }
 
+/// A file can change twice within the second its date names. The date stands for one version only when the answer was sent
+/// well after that second (RFC 9110, 8.8.2.2).
+pub(super) fn date_is_strong(h: &Headers) -> bool {
+    let at = |v: &Option<String>| v.as_deref().and_then(|v| httpdate::parse_http_date(v.trim()).ok());
+    matches!((at(&h.date), at(&h.last_modified)), (Some(sent), Some(changed))
+        if sent.duration_since(changed).is_ok_and(|age| age >= Duration::from_secs(60)))
+}
+
+/// Does this 206 carry the size and the very date (or unquoted tag) the record holds? Its start is checked by
+/// `judge_response`.
+pub(super) fn dated_range_holds(h: &Headers, total: Option<u64>, stored: &str) -> bool {
+    bare_resume_holds(h, total) && validator_matches(h, stored) == Some(true)
+}
+
 pub(super) fn range_matches(h: &Headers, stored: &str) -> bool {
     strong_etag(stored) && h.etag.as_deref().map(str::trim) == Some(stored)
 }
 
-/// Keep dates for comparing full responses and refreshed links, never for joining ranges.
+/// A date or an unquoted tag joins ranges only after the bytes on disk were compared with the link (`dated_resume` in the
+/// driver says when that is enough).
 pub fn pick_validator(etag: Option<&str>, last_modified: Option<&str>) -> Option<String> {
     if let Some(e) = etag.map(str::trim) {
         if !e.is_empty() && !e.starts_with("W/") && !e.starts_with("w/") {
@@ -164,11 +181,11 @@ pub fn not_a_file(content_type: Option<&str>) -> bool {
 /// An HLS or DASH playlist, by its type or by the end of the link's path.
 fn is_playlist(content_type: Option<&str>, url: &str) -> bool {
     let ct = content_type.map(|c| c.split(';').next().unwrap_or("").trim().to_ascii_lowercase()).unwrap_or_default();
-    if matches!(ct.as_str(), "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "audio/mpegurl" | "audio/x-mpegurl" | "application/dash+xml") {
+    if matches!(ct.as_str(), "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "audio/mpegurl" | "audio/x-mpegurl" | "application/dash+xml" | "application/vnd.ms-sstr+xml") {
         return true;
     }
     let path = url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
-    path.ends_with(".m3u8") || path.ends_with(".mpd")
+    path.ends_with(".m3u8") || path.ends_with(".mpd") || path.ends_with(".ism/manifest") || path.ends_with(".isml/manifest")
 }
 
 /// Reads the answer to the `Range: bytes=0-0` probe.
@@ -399,7 +416,7 @@ pub(crate) fn validator_matches(h: &Headers, stored: &str) -> Option<bool> {
 
 /// Text that reads as a date rather than a tag: an HTTP date in any of its forms, or anything with a space and a
 /// clock time (`08:49:37`), which a server's own date format always has and an ETag never does.
-fn looks_like_date(s: &str) -> bool {
+pub(super) fn looks_like_date(s: &str) -> bool {
     is_http_date(s)
         || (s.contains(' ')
             && s.split_whitespace().any(|t| {
@@ -525,6 +542,10 @@ fn card_mount(folder: &std::path::Path) -> Option<(&str, usize)> {
 
 /// Is `folder` on a removable card that isn't there now? Android takes the card's own folder away with it.
 pub fn card_is_out(folder: &std::path::Path) -> bool {
+    #[cfg(test)]
+    if let Some(root) = crate::folder_access::tests::card_root(folder) {
+        return !root.is_dir();
+    }
     card_mount(folder).is_some_and(|(_, depth)| !folder.components().take(depth).collect::<std::path::PathBuf>().is_dir())
 }
 
@@ -993,6 +1014,14 @@ impl StallClock {
     }
 }
 
+/// How long one of several connections may say nothing while the others bring bytes: four times what the server took to
+/// answer, within limits. Mobile data pauses for longer by itself, and every new connection costs there.
+pub(super) fn silence_patience(answer: Option<Duration>, metered: bool) -> Duration {
+    let (least, most) = if metered { (6, 15) } else { (3, 8) };
+    let (least, most) = (Duration::from_secs(least), Duration::from_secs(most));
+    answer.map_or(most, |a| a.saturating_mul(4).clamp(least, most))
+}
+
 /// The names of the backups to delete so that only the newest `keep` stay. `corrupt-<secs>` names sort by time.
 pub fn backups_to_delete(names: &[String], keep: usize) -> Vec<String> {
     let mut stamped: Vec<(i64, &String)> = names
@@ -1138,10 +1167,32 @@ fn is_fresh_key(key: &str) -> bool {
         || matches!(k.as_str(), "token" | "access_token" | "auth_token" | "sig" | "hm" | "jwt" | "expires" | "expire" | "expiry" | "exp")
 }
 
-/// Times and rules that a signed link renews with its signature (Discord's `ex` and `is`, Azure's `st` and `se`), but that
-/// say which file it is on another site: the start of a recording, or an episode.
+/// Times and rules that a signed link renews with its signature (Discord's `ex` and `is`, Azure's `st`, `se`, `skt` and
+/// `ske`), but that say which file it is on another site: the start of a recording, or an episode.
 fn may_name_the_file(key: &str) -> bool {
-    matches!(key.to_ascii_lowercase().as_str(), "ts" | "timestamp" | "st" | "se" | "is" | "ex" | "policy")
+    matches!(key.to_ascii_lowercase().as_str(), "ts" | "timestamp" | "st" | "se" | "skt" | "ske" | "is" | "ex" | "policy")
+}
+
+/// The address without what a fresh signature changes: the values of its tokens, signatures and expiry times. Times and
+/// rules that could also name a file count only beside a signature. Scheme, host, port, path and every other key stay as they
+/// are, so an address that differs in an `id` stays another address. So does one where such a value is blank: it lost its secret.
+pub(super) fn unsigned(uri: &str) -> String {
+    let Some((address, query)) = uri.split_once('?') else {
+        return uri.to_string();
+    };
+    let pair = |p: &str| p.split_once('=').map(|(k, v)| (k.to_ascii_lowercase(), !v.is_empty())).unwrap_or_default();
+    let signed = query.split('&').map(pair)
+        .any(|(k, filled)| filled && (k.ends_with("signature") || matches!(k.as_str(), "sig" | "hm")));
+    let query: Vec<String> = query
+        .split('&')
+        .map(|p| {
+            let (k, filled) = pair(p);
+            let renewed = filled && (is_fresh_key(&k) || (signed && may_name_the_file(&k)));
+            // The name stays, with its `=`.
+            if renewed { format!("{}*", &p[..=k.len()]) } else { p.to_string() }
+        })
+        .collect();
+    format!("{address}?{}", query.join("&"))
 }
 
 /// Is `b` the same link as `a`, maybe with a fresh token, signature or time?
@@ -1275,6 +1326,19 @@ mod tests {
     }
 
     // ---- validators and parsing ----
+
+    #[test]
+    fn a_date_names_one_version_only_a_minute_after_it() {
+        let sent = |date: Option<&str>| Headers {
+            last_modified: Some("Mon, 01 Jan 2024 00:00:00 GMT".into()),
+            date: date.map(Into::into),
+            ..h()
+        };
+        assert!(date_is_strong(&sent(Some("Mon, 01 Jan 2024 00:01:00 GMT"))));
+        for date in [None, Some("Mon, 01 Jan 2024 00:00:59 GMT"), Some("Sun, 31 Dec 2023 00:00:00 GMT"), Some("soon")] {
+            assert!(!date_is_strong(&sent(date)), "{date:?}");
+        }
+    }
 
     #[test]
     fn strong_etag_is_preferred_and_weak_is_not_used() {
@@ -1415,6 +1479,9 @@ mod tests {
             assert_eq!(classify_probe(200, &hd, "https://x.test/a"), ProbeVerdict::Stream, "{ct}");
         }
         let plain = Headers { content_type: Some("text/plain".into()), ..h() };
+        assert_eq!(classify_probe(206, &plain, "https://x.test/v.isml/Manifest?t=1"), ProbeVerdict::Stream);
+        assert!(!is_playlist(None, "https://x.test/Manifest"));
+        assert!(is_playlist(Some("application/vnd.ms-sstr+xml"), "https://x.test/watch"));
         assert_eq!(classify_probe(206, &plain, "https://x.test/hls/master.m3u8?t=1"), ProbeVerdict::Stream);
         assert_eq!(classify_probe(200, &plain, "https://x.test/v/manifest.mpd"), ProbeVerdict::Stream);
         assert!(matches!(classify_probe(200, &plain, "https://x.test/notes.txt"), ProbeVerdict::Ok(_)));
@@ -2290,6 +2357,37 @@ mod tests {
         }
         assert!(!same_but_fresh("https://x.test/f?token=a", "https://x.test/g?token=a"));
         assert!(!same_but_fresh("https://x.test/f?token=a", "http://x.test/f?token=a"));
+    }
+
+    #[test]
+    fn only_what_a_signature_renews_is_left_out_of_an_address() {
+        let same = |a: &str, b: &str| unsigned(&format!("https://x.test/f?{a}")) == unsigned(&format!("https://x.test/f?{b}"));
+        for (a, b) in [
+            // Hugging Face, GitHub, Amazon and Google.
+            ("id=1&Expires=1&Policy=a&Signature=a&Key-Pair-Id=K", "id=1&Expires=2&Policy=b&Signature=b&Key-Pair-Id=K"),
+            ("skt=1&ske=1&se=1&sig=a&jwt=a", "skt=2&ske=2&se=2&sig=b&jwt=b"),
+            ("X-Amz-Date=1&X-Amz-Signature=a", "X-Amz-Date=2&X-Amz-Signature=b"),
+            ("X-Goog-Date=1&X-Goog-Signature=a", "X-Goog-Date=2&X-Goog-Signature=b"),
+        ] {
+            assert!(same(a, b), "{b}");
+        }
+        for (a, b) in [
+            ("id=1&Signature=a", "id=2&Signature=b"),
+            // Without a signature these can name the file.
+            ("st=1", "st=2"),
+            ("se=1&token=a", "se=2&token=b"),
+            ("policy=1&sig=", "policy=2&sig="),
+            ("token=a", "token="),
+            ("token=a", "token=a&part=2"),
+            ("key=a&sig=a", "key=b&sig=b"),
+        ] {
+            assert!(!same(a, b), "{b}");
+        }
+        for url in ["https://x.test/f", "https://x.test/f?id=1&x", "https://x.test/f?"] {
+            assert_eq!(unsigned(url), url);
+        }
+        assert_ne!(unsigned("https://x.test/f?sig=a"), unsigned("https://x.test/g?sig=a"));
+        assert_ne!(unsigned("https://x.test/f?sig=a"), unsigned("https://y.test/f?sig=a"));
     }
 
     #[test]

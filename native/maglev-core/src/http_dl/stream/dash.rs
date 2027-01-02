@@ -4,7 +4,7 @@
 //! descendants}`, `Node::{children, is_element, tag_name, attribute, text}`; a document with a DTD is an error, so
 //! entity tricks never run).
 //!
-//! Refused: any `ContentProtection` (`STREAM_PROTECTED`), `type="dynamic"` (`STREAM_LIVE`), more than one `Period`,
+//! Refused: any `ContentProtection` (`STREAM_PROTECTED`), `type="dynamic"` (`STREAM_LIVE`), incompatible periods,
 //! no duration, anything that would need more than 20,000 segments (`STREAM_UNSUPPORTED`).
 //!
 //! Segments come from `SegmentTemplate` (`$Number$` or `$Time$`, with or without a `SegmentTimeline`),
@@ -52,8 +52,12 @@ pub struct DashRep {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub codecs: Option<String>,
+    pub webm: bool,
+    following: Vec<DashRep>,
     src: SegSource,
     period_dur: f64,
+    /// The unit of the last digit `period_dur` was written with, in seconds.
+    rounding: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -123,6 +127,28 @@ pub fn parse_iso_duration(s: &str) -> Option<f64> {
         return None;
     }
     Some(total)
+}
+
+/// The unit of the last digit of a written duration, in seconds: 0.1 for `PT134.2S`, 1 for `PT2M`. A zero at the end is a
+/// digit like any other: `PT134.200S` was written to the millisecond.
+fn duration_unit(s: &str) -> f64 {
+    let decimals = s.trim().rsplit_once('.').map_or(0, |(_, rest)| {
+        rest.trim_end_matches(|c: char| !c.is_ascii_digit()).len()
+    });
+    0.1_f64.powi(decimals.min(9) as i32)
+}
+
+/// A duration in whole ticks. Part of a tick counts as one, so a short last segment is never rounded away. The product of
+/// two floats can be a hair off the whole number it stands for, and that hair, far shorter than any sample, adds nothing.
+fn whole_ticks(seconds: f64, timescale: f64) -> Result<u64, StreamError> {
+    let exact = seconds * timescale;
+    // A float-to-integer cast would saturate an out-of-range value.
+    if !exact.is_finite() || exact >= u64::MAX as f64 {
+        return Err(StreamError::Unsupported);
+    }
+    let near = exact.round();
+    let ticks = if (exact - near).abs() < 0.001 { near } else { exact.ceil() };
+    Ok(ticks as u64)
 }
 
 fn parse_width(fmt: &str) -> Option<usize> {
@@ -295,7 +321,7 @@ fn list_range(range: Option<&str>) -> Result<Option<(u64, u64)>, StreamError> {
     range.map(|value| parse_range(value).ok_or(StreamError::Unsupported)).transpose()
 }
 
-fn list_src(lists: &[Node], base: &str) -> Result<SegSource, StreamError> {
+fn list_src(lists: &[Node], base: &str, mut admit: impl FnMut(&str) -> Result<(), StreamError>) -> Result<SegSource, StreamError> {
     let init = match lists.iter().find_map(|l| child(*l, "Initialization")) {
         Some(i) => {
             let url = match i.attribute("sourceURL") {
@@ -316,6 +342,7 @@ fn list_src(lists: &[Node], base: &str) -> Result<SegSource, StreamError> {
             Some(m) => resolve_url(base, m).ok_or(StreamError::Unsupported)?,
             None => base.to_string(),
         };
+        admit(&url)?;
         items.push(Segment { url, range: list_range(s.attribute("mediaRange"))?, key: None, whole_file: false });
     }
     if items.is_empty() {
@@ -331,7 +358,7 @@ fn build_rep(
     base: &str,
     has_base: bool,
     id: String,
-    period_dur: f64,
+    (period_dur, rounding): (f64, f64),
 ) -> Result<DashRep, StreamError> {
     let nodes = [rep, adapt, period];
     let bandwidth: u64 = rep.attribute("bandwidth").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
@@ -341,12 +368,24 @@ fn build_rep(
     let src = if !tpls.is_empty() {
         SegSource::Template(template_src(&tpls, rep_id, bandwidth, base)?)
     } else if !lists.is_empty() {
-        list_src(&lists, base)?
+        list_src(&lists, base, |_| Ok(()))?
     } else if has_base {
         // `SegmentBase` (with `indexRange`) or nothing: the BaseURL is one whole file.
         SegSource::Single(base.to_string())
     } else {
         return Err(StreamError::Unsupported);
+    };
+    let webm = match inherited(&nodes[..2], "mimeType") {
+        Some(mime) => mime.split(';').next().is_some_and(|m| m.trim().eq_ignore_ascii_case("video/webm")
+            || m.trim().eq_ignore_ascii_case("audio/webm")),
+        None => {
+            let url = match &src {
+                SegSource::Single(url) => Some(url),
+                SegSource::Template(t) => t.init.as_ref().or(Some(&t.media)),
+                SegSource::List { init, items } => init.as_ref().or_else(|| items.first()).map(|i| &i.url),
+            };
+            url.is_some_and(|u| u.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase().ends_with(".webm"))
+        }
     };
     Ok(DashRep {
         id,
@@ -356,16 +395,37 @@ fn build_rep(
         bandwidth,
         width: parse_u32(inherited(&nodes[..2], "width")),
         height: parse_u32(inherited(&nodes[..2], "height")),
+        webm,
+        following: Vec::new(),
         codecs: inherited(&nodes[..2], "codecs").map(str::to_string),
         src,
         period_dur,
+        rounding,
     })
 }
 
 impl DashRep {
+    /// Old saved audio IDs predate WebM and joined periods.
+    pub(super) fn has_legacy_layout(&self) -> bool {
+        !self.webm && self.following.is_empty()
+    }
+
     /// Hash only the addresses used by a template. A relative segment path discards the manifest query.
     pub(super) fn anonymous_source(&self) -> Option<String> {
-        if !self.representation_id.is_empty() { return None; }
+        // Preserve the old identity for single MP4 periods. For new containers
+        // and joined periods, never let a refresh silently change the layout.
+        let layout = if self.webm {
+            Some("webm".to_owned())
+        } else if !self.following.is_empty() {
+            let clocks = std::iter::once(self).chain(&self.following).map(|r| {
+                let SegSource::Template(t) = &r.src else { unreachable!() };
+                (t.presentation_time_offset, t.timescale, &t.timeline)
+            }).collect::<Vec<_>>();
+            Some(format!("periods:{clocks:?}"))
+        } else { None };
+        if !self.representation_id.is_empty() {
+            return layout.map(|s| super::plan::identity("ds2", &s));
+        }
         let source = match &self.src {
             SegSource::Template(t) => {
                 let address = |s: &str| resolve_url(&t.base, s).unwrap_or_else(|| s.to_owned());
@@ -375,7 +435,10 @@ impl DashRep {
             }
             other => format!("{other:?}"),
         };
-        Some(super::plan::identity("ds1", &source))
+        Some(match layout {
+            Some(tag) => super::plan::identity("ds2", &format!("{tag}:{source}")),
+            None => super::plan::identity("ds1", &source),
+        })
     }
 
     /// Bind anonymous video to its source as equal dimensions and bitrate can describe different pictures.
@@ -386,8 +449,41 @@ impl DashRep {
         super::plan::identity("dv1", &format!("{picture:?}"))
     }
 
+    /// Whether the last segment, which starts `start` ticks into the period and has `d` ticks, may be there only because
+    /// the duration was rounded up: 134.134 s written as `PT134.2S` leaves 66 ms that no segment has. A real last segment
+    /// can be as short, so it stays in the plan, and only the server saying that it isn't there ends the track before it.
+    /// Counted in seconds, since a tick can be longer than what is left. Under a millisecond there is nothing to play.
+    fn may_be_rounding(&self, start: u64, d: u64, timescale: f64) -> bool {
+        // Two floats can be a hair further apart than the numbers they stand for.
+        const HAIR: f64 = 1e-6;
+        let rest = self.period_dur - start as f64 / timescale;
+        rest < d as f64 / timescale - HAIR && rest <= self.rounding.max(0.001) + HAIR
+    }
+
     /// The segments of this representation (`STREAM_UNSUPPORTED` when there would be too many or none).
     pub fn plan(&self) -> Result<MediaPlan, StreamError> {
+        let mut plan = self.period_plan()?;
+        if self.following.is_empty() { return Ok(plan); }
+        for rep in &self.following {
+            let next = rep.period_plan()?;
+            if next.init != plan.init || plan.segments.len() + next.segments.len() > MAX_SEGMENTS {
+                return Err(StreamError::Unsupported);
+            }
+            if plan.last_optional { return Err(StreamError::Unsupported); }
+            plan.last_optional = next.last_optional;
+            plan.segments.extend(next.segments);
+            plan.duration_sec += next.duration_sec;
+        }
+        let mut seen = std::collections::HashSet::new();
+        if plan.segments.iter().any(|s| !seen.insert(&s.url)) { return Err(StreamError::Unsupported); }
+        Ok(plan)
+    }
+
+    fn period_plan(&self) -> Result<MediaPlan, StreamError> {
+        self.bounded_plan(|_| Ok(()))
+    }
+
+    fn bounded_plan(&self, mut admit: impl FnMut(&str) -> Result<(), StreamError>) -> Result<MediaPlan, StreamError> {
         match &self.src {
             SegSource::Single(url) => Ok(MediaPlan {
                 later_maps: vec![],
@@ -395,6 +491,8 @@ impl DashRep {
                 segments: vec![Segment { url: url.clone(), range: None, key: None, whole_file: true }],
                 duration_sec: self.period_dur,
                 fmp4: true,
+                last_optional: false,
+                gaps: vec![],
             }),
             SegSource::List { init, items } => Ok(MediaPlan {
                 later_maps: vec![],
@@ -402,13 +500,18 @@ impl DashRep {
                 segments: items.clone(),
                 duration_sec: self.period_dur,
                 fmp4: true,
+                last_optional: false,
+                gaps: vec![],
             }),
             SegSource::Template(t) => {
-                let url = |number: u64, time: u64| -> Result<String, StreamError> {
-                    resolve_url(&t.base, &expand_template(&t.media, &t.rep_id, t.bandwidth, number, time))
-                        .ok_or(StreamError::Unsupported)
+                let mut url = |number: u64, time: u64| -> Result<String, StreamError> {
+                    let url = resolve_url(&t.base, &expand_template(&t.media, &t.rep_id, t.bandwidth, number, time))
+                        .ok_or(StreamError::Unsupported)?;
+                    admit(&url)?;
+                    Ok(url)
                 };
                 let mut segments: Vec<Segment> = Vec::new();
+                let mut last_optional = false;
                 if !t.timeline.is_empty() {
                     let mut cursor: u64 = 0;
                     for (i, (tt, d, r)) in t.timeline.iter().enumerate() {
@@ -425,13 +528,17 @@ impl DashRep {
                             let limit = match t.timeline.get(i + 1).and_then(|n| n.0) {
                                 Some(next) => next,
                                 None => {
-                                    let ticks = self.period_dur * t.timescale;
-                                    // A float-to-integer cast would saturate an out-of-range value.
-                                    if !ticks.is_finite() || ticks >= u64::MAX as f64 {
-                                        return Err(StreamError::Unsupported);
+                                    let end = whole_ticks(self.period_dur, t.timescale)?
+                                        .checked_add(t.presentation_time_offset)
+                                        .ok_or(StreamError::Unsupported)?;
+                                    let left = end.saturating_sub(cursor);
+                                    if i + 1 == t.timeline.len() && left > *d {
+                                        let last = cursor + (left - 1) / *d * *d;
+                                        last_optional = self.may_be_rounding(
+                                            last.saturating_sub(t.presentation_time_offset), *d, t.timescale,
+                                        );
                                     }
-                                    (ticks as u64).checked_add(t.presentation_time_offset)
-                                        .ok_or(StreamError::Unsupported)?
+                                    end
                                 }
                             };
                             if limit > cursor {
@@ -451,11 +558,13 @@ impl DashRep {
                     }
                 } else {
                     let d = t.duration.filter(|d| *d > 0).ok_or(StreamError::Unsupported)?;
-                    let count = ((self.period_dur * t.timescale) / d as f64).ceil();
-                    if !(count >= 1.0) || count > MAX_SEGMENTS as f64 {
+                    let ticks = whole_ticks(self.period_dur, t.timescale)?;
+                    let count = ticks.div_ceil(d).max(1);
+                    if count > MAX_SEGMENTS as u64 {
                         return Err(StreamError::Unsupported);
                     }
-                    for n in 0..(count as u64) {
+                    last_optional = count > 1 && self.may_be_rounding((count - 1) * d, d, t.timescale);
+                    for n in 0..count {
                         let number = t.start.checked_add(n).ok_or(StreamError::Unsupported)?;
                         let time = n.checked_mul(d).ok_or(StreamError::Unsupported)?;
                         segments.push(Segment::plain(url(number, time)?));
@@ -472,7 +581,7 @@ impl DashRep {
                     }
                     None => None,
                 };
-                Ok(MediaPlan { later_maps: vec![], init, segments, duration_sec: self.period_dur, fmp4: true })
+                Ok(MediaPlan { later_maps: vec![], init, segments, duration_sec: self.period_dur, fmp4: true, last_optional, gaps: vec![] })
             }
         }
     }
@@ -492,16 +601,6 @@ pub fn parse(text: &str, base: &str) -> Result<Dash, StreamError> {
         return Err(StreamError::Live);
     }
     let periods: Vec<Node> = root.children().filter(|c| c.is_element() && c.tag_name().name() == "Period").collect();
-    if periods.len() != 1 {
-        return Err(StreamError::Unsupported);
-    }
-    let period = periods[0];
-    let duration_sec = period
-        .attribute("duration")
-        .or_else(|| root.attribute("mediaPresentationDuration"))
-        .and_then(parse_iso_duration)
-        .filter(|d| *d > 0.0)
-        .ok_or(StreamError::Unsupported)?;
     let title = child(root, "ProgramInformation")
         .and_then(|p| child(p, "Title"))
         .and_then(|t| t.text())
@@ -509,8 +608,177 @@ pub fn parse(text: &str, base: &str) -> Result<Dash, StreamError> {
         .filter(|t| !t.is_empty());
 
     let (mpd_base, mpd_has) = base_of(root, base);
-    let (period_base, period_has) = base_of(period, &mpd_base);
+    if periods.len() > MAX_SEGMENTS { return Err(StreamError::Unsupported); }
+    if periods.len() == 1 {
+        let duration = periods[0].attribute("duration").or_else(|| root.attribute("mediaPresentationDuration"))
+            .and_then(parse_iso_duration).filter(|d| d.is_finite() && *d > 0.0).ok_or(StreamError::Unsupported)?;
+        let rounding = periods[0].attribute("duration").or_else(|| root.attribute("mediaPresentationDuration"))
+            .map_or(0.0, duration_unit);
+        return parse_period(periods[0], &mpd_base, mpd_has, (duration, rounding), title, false);
+    }
+    let seconds = |s: &str| parse_iso_duration(s).filter(|d| d.is_finite()).ok_or(StreamError::Unsupported);
+    let total = root.attribute("mediaPresentationDuration").map(seconds).transpose()?;
+    let mut result: Option<Dash> = None;
+    let mut cursor = 0.0;
+    for (i, &period) in periods.iter().enumerate() {
+        let start = period.attribute("start").map(seconds).transpose()?.unwrap_or(cursor);
+        let boundary = match periods.get(i + 1) {
+            Some(next) => next.attribute("start").map(seconds).transpose()?,
+            None => total,
+        };
+        let duration = period.attribute("duration").map(seconds).transpose()?
+            .or_else(|| boundary.map(|end| end - start)).ok_or(StreamError::Unsupported)?;
+        let end = start + duration;
+        if (start - cursor).abs() > 1e-7 || end <= start || !end.is_finite()
+            || boundary.is_some_and(|limit| (limit - end).abs() > 1e-7) {
+            return Err(StreamError::Unsupported);
+        }
+        let next = parse_period(period, &mpd_base, mpd_has, (duration, 0.0), None, true)?;
+        for rep in next.video.iter().chain(next.audio.iter().flat_map(|set| &set.reps)) {
+            rep.continuous_template(start, end)?;
+        }
+        if let Some(all) = &mut result {
+            all.append(next)?;
+        } else {
+            result = Some(next);
+        }
+        cursor = end;
+    }
+    let mut result = result.ok_or(StreamError::Unsupported)?;
+    result.title = title;
+    Ok(result)
+}
+
+impl DashRep {
+    // Concatenating fragments cannot retime them. Require an explicit continuous
+    // media clock, including presentationTimeOffset, across every boundary.
+    fn continuous_template(&self, start: f64, end: f64) -> Result<(), StreamError> {
+        let SegSource::Template(t) = &self.src else { return Err(StreamError::Unsupported) };
+        if self.webm || self.codecs.as_deref().is_none_or(|c| c.trim().is_empty())
+            || self.representation_id.is_empty() || t.timeline.is_empty()
+            || t.init.as_deref().is_none_or(|i| i.trim().is_empty()) || t.media.trim().is_empty()
+            || t.timescale.fract() != 0.0 {
+            return Err(StreamError::Unsupported);
+        }
+        let ticks = |s: f64| {
+            let n = s * t.timescale;
+            if n > (1u64 << 53) as f64 || (n - n.round()).abs() > 1e-5 { return Err(StreamError::Unsupported); }
+            Ok(n.round() as u64)
+        };
+        let mut cursor = ticks(start)?;
+        let limit = ticks(end)?;
+        if t.presentation_time_offset != cursor || t.timeline[0].0.unwrap_or(0) != cursor || limit <= cursor {
+            return Err(StreamError::Unsupported);
+        }
+        for (i, &(at, d, r)) in t.timeline.iter().enumerate() {
+            if at.is_some_and(|a| a != cursor) || d == 0 || r < -1 { return Err(StreamError::Unsupported); }
+            let span = if r == -1 {
+                let until = match t.timeline.get(i + 1) {
+                    Some(next) => next.0.ok_or(StreamError::Unsupported)?,
+                    None => limit,
+                };
+                until.checked_sub(cursor).filter(|v| *v > 0 && v % d == 0).ok_or(StreamError::Unsupported)?
+            } else {
+                d.checked_mul(r as u64 + 1).ok_or(StreamError::Unsupported)?
+            };
+            cursor = cursor.checked_add(span).ok_or(StreamError::Unsupported)?;
+        }
+        if cursor != limit { return Err(StreamError::Unsupported); }
+        Ok(())
+    }
+
+    fn append_reps(existing: &mut [Self], next: Vec<Self>) -> Result<(), StreamError> {
+        if existing.len() != next.len() { return Err(StreamError::Unsupported); }
+        for (rep, other) in existing.iter_mut().zip(next) {
+            let (SegSource::Template(a), SegSource::Template(b)) = (&rep.src, &other.src) else {
+                return Err(StreamError::Unsupported);
+            };
+            if rep.representation_id != other.representation_id || rep.adaptation_id != other.adaptation_id
+                || rep.codecs != other.codecs || rep.width != other.width || rep.height != other.height
+                || rep.lang != other.lang || a.timescale != b.timescale || a.init != b.init || a.base != b.base
+                || rep.bandwidth != other.bandwidth {
+                return Err(StreamError::Unsupported);
+            }
+            rep.following.push(other);
+        }
+        Ok(())
+    }
+}
+
+impl Dash {
+    fn append(&mut self, next: Dash) -> Result<(), StreamError> {
+        DashRep::append_reps(&mut self.video, next.video)?;
+        if self.audio.len() != next.audio.len() { return Err(StreamError::Unsupported); }
+        for (set, other) in self.audio.iter_mut().zip(next.audio) {
+            if set.label != other.label || set.lang != other.lang || set.manifest_id != other.manifest_id {
+                return Err(StreamError::Unsupported);
+            }
+            DashRep::append_reps(&mut set.reps, other.reps)?;
+        }
+        self.subtitles.retain(|c| next.subtitles.contains(c));
+        self.duration_sec += next.duration_sec;
+        Ok(())
+    }
+}
+
+/// Unlike video, caption segments are enumerated during probing. Charge
+/// all tracks against one budget, including work on a malformed track.
+struct CaptionBudget {
+    segments: usize,
+    bytes: usize,
+}
+
+impl CaptionBudget {
+    fn accept(&mut self, url: &str) -> Result<(), StreamError> {
+        self.segments = self.segments.checked_sub(1).ok_or(StreamError::Unsupported)?;
+        self.bytes = self.bytes.checked_sub(url.len()).ok_or(StreamError::Unsupported)?;
+        let path = url.split(['?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+        if !super::is_http(url) || url.len() > 8192 || path.ends_with('/') ||
+            [".mp4", ".m4s", ".cmft", ".cmfv"].iter().any(|ext| path.ends_with(ext)) {
+            return Err(StreamError::Unsupported);
+        }
+        Ok(())
+    }
+
+    /// Plain WebVTT documents already carry presentation timestamps. Do
+    /// not infer segment-relative offsets or try to concatenate MP4 boxes.
+    fn vtt(&mut self, nodes: &[Node; 3], base: &str, duration: f64) -> Option<Vec<Segment>> {
+        if self.segments == 0 || self.bytes == 0 || base.len() > 8192
+            || inherited(nodes, "codecs").is_some_and(|c| c != "vtt")
+            || parse_iso_duration(nodes[2].attribute("start").unwrap_or("PT0S"))? != 0.0 {
+            return None;
+        }
+        let lists: Vec<_> = nodes.iter().filter_map(|&n| child(n, "SegmentList")).collect();
+        let templates: Vec<_> = nodes.iter().filter_map(|&n| child(n, "SegmentTemplate")).collect();
+        if lists.is_empty() == templates.is_empty() { return None; }
+        for &node in lists.iter().chain(&templates) {
+            if node.attribute("initialization").is_some() || child(node, "Initialization").is_some()
+                || node.attribute("presentationTimeOffset").unwrap_or("0").parse::<u64>().ok()? != 0 {
+                return None;
+            }
+        }
+        let items = if lists.is_empty() {
+            let media = inherited(&templates, "media")?;
+            if media.len() > 2048 || media.matches('$').count() > 16 ||
+                nodes[0].attribute("id").unwrap_or("").len() > 256 { return None; }
+            let rep = build_rep(nodes[0], nodes[1], nodes[2], base, false, String::new(), (duration, 0.0)).ok()?;
+            rep.bounded_plan(|url| self.accept(url)).ok()?.segments
+        } else {
+            let SegSource::List { items, .. } = list_src(&lists, base, |url| self.accept(url)).ok()? else { return None };
+            items
+        };
+        let mut seen = std::collections::HashSet::new();
+        if items.iter().any(|s| !seen.insert((&s.url, s.range))) { return None; }
+        Some(items)
+    }
+}
+
+fn parse_period(
+    period: Node, mpd_base: &str, mpd_has: bool, (duration_sec, rounding): (f64, f64), title: Option<String>, multiple: bool,
+) -> Result<Dash, StreamError> {
+    let (period_base, period_has) = base_of(period, mpd_base);
     let mut subtitles = Vec::new();
+    let mut budget = CaptionBudget { segments: MAX_SEGMENTS, bytes: 8 * 1024 * 1024 };
     let mut video = Vec::new();
     let mut audio = Vec::new();
     let adapts = period.children().filter(|c| c.is_element() && c.tag_name().name() == "AdaptationSet");
@@ -530,21 +798,32 @@ pub fn parse(text: &str, base: &str) -> Result<Dash, StreamError> {
                     Some("application/ttml+xml" | "application/dfxp+xml") => "ttml",
                     _ => continue,
                 };
-                if subtitles.len() >= 64 || nodes.iter().any(|&n| ["SegmentTemplate", "SegmentList", "SegmentBase"]
-                    .iter().any(|tag| child(n, tag).is_some())) { continue; }
+                if subtitles.len() >= 64 || nodes.iter().any(|&n| child(n, "SegmentBase").is_some()) { continue; }
                 let (uri, direct) = base_of(rep, &adapt_base);
-                if direct || (adapt_has && child(rep, "BaseURL").is_none() && !uri.ends_with('/')) {
-                    let label = child(adapt, "Label").and_then(|n| n.text());
-                    let caption = super::captions::Caption::new(uri, inherited(&nodes, "lang"), label, format);
-                    if !subtitles.contains(&caption) { subtitles.push(caption); }
-                }
+                let label = child(adapt, "Label").and_then(|n| n.text());
+                let lang = inherited(&nodes, "lang");
+                let caption = if nodes.iter().any(|&n| child(n, "SegmentTemplate").is_some() || child(n, "SegmentList").is_some()) {
+                    if multiple || format != "vtt" { continue; }
+                    let Some(items) = budget.vtt(&nodes, &uri, duration_sec) else { continue };
+                    super::captions::Caption::segmented(items, lang, label)
+                } else if direct || (adapt_has && child(rep, "BaseURL").is_none() && !uri.ends_with('/')) {
+                    super::captions::Caption::new(uri, lang, label, format)
+                } else { continue };
+                if !subtitles.contains(&caption) { subtitles.push(caption); }
                 continue;
+            }
+            if multiple {
+                let expected = if kind == Kind::Video { "video/mp4" } else { "audio/mp4" };
+                if inherited(&[rep, adapt], "mimeType") != Some(expected)
+                    || (set_kind != Kind::Other && kind != set_kind) {
+                    return Err(StreamError::Unsupported);
+                }
             }
             set_kind = kind;
             let (rep_base, rep_has) = base_of(rep, &adapt_base);
             let prefix = if kind == Kind::Video { "v" } else { "a" };
             let id = format!("{prefix}{ai}.{ri}");
-            let r = build_rep(rep, adapt, period, &rep_base, mpd_has || period_has || adapt_has || rep_has, id, duration_sec)?;
+            let r = build_rep(rep, adapt, period, &rep_base, mpd_has || period_has || adapt_has || rep_has, id, (duration_sec, rounding))?;
             if kind == Kind::Video {
                 video.push(r);
             } else {
@@ -582,6 +861,56 @@ mediaPresentationDuration=\"PT30S\">{body}</MPD>"
 
     fn urls(p: &MediaPlan) -> Vec<String> {
         p.segments.iter().map(|s| s.url.clone()).collect()
+    }
+
+    fn with_vtt(source: &str) -> Dash {
+        parse(&mpd(&format!(r#"<Period><AdaptationSet mimeType="video/mp4"><Representation><BaseURL>movie.mp4</BaseURL></Representation></AdaptationSet><AdaptationSet mimeType="text/vtt" lang="fr"><Representation id="captions">{source}</Representation></AdaptationSet></Period>"#)), BASE).unwrap()
+    }
+
+    #[test]
+    fn vtt_template_and_list_are_ordered_and_do_not_expose_urls() {
+        let template = r#"<SegmentTemplate duration="10" startNumber="2" media="sub-$Number$.vtt?secret=one"/>"#;
+        let d = with_vtt(template);
+        assert_eq!(d.subtitles.len(), 1);
+        let c = &d.subtitles[0];
+        assert!(c.id.starts_with("sub1"));
+        assert_eq!(c.id, with_vtt(template).subtitles[0].id);
+        assert_ne!(c.id, with_vtt(&template.replace("sub-", "other-")).subtitles[0].id);
+        let json = serde_json::to_string(c).unwrap();
+        assert!(!json.contains("secret") && !json.contains("cdn.test"));
+        let segments = c.dash_items();
+        assert_eq!(segments.len(), 3);
+        assert_eq!(segments[0].url, "https://cdn.test/dash/sub-2.vtt?secret=one");
+        assert!(segments[2].url.ends_with("sub-4.vtt?secret=one"));
+        let listed = with_vtt(r#"<SegmentList><SegmentURL media="en.vtt" mediaRange="0-89"/><SegmentURL media="en.vtt" mediaRange="90-169"/></SegmentList>"#);
+        assert_eq!(listed.subtitles[0].dash_items()[1].range, Some((90, 80)));
+    }
+
+    #[test]
+    fn caption_templates_and_lists_share_a_single_budget() {
+        let xml = r#"<Period><AdaptationSet><Representation><SegmentTemplate duration="10" media="$Number$.vtt"/></Representation><Representation><SegmentList><SegmentURL media="one.vtt"/><SegmentURL media="two.vtt"/></SegmentList></Representation></AdaptationSet></Period>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let period = doc.root_element();
+        let adapt = child(period, "AdaptationSet").unwrap();
+        let mut reps = adapt.children().filter(|n| n.is_element());
+        let mut budget = CaptionBudget { segments: 4, bytes: 1024 };
+        assert_eq!(budget.vtt(&[reps.next().unwrap(), adapt, period], BASE, 30.0).unwrap().len(), 3);
+        assert!(budget.vtt(&[reps.next().unwrap(), adapt, period], BASE, 30.0).is_none());
+        assert_eq!(budget.segments, 0);
+    }
+
+    #[test]
+    fn unsupported_subtitle_segments_never_break_the_video() {
+        for source in [
+            r#"<SegmentTemplate duration="1" initialization="init.mp4" media="sub-$Number$.m4s"/>"#,
+            r#"<SegmentTemplate duration="1" presentationTimeOffset="30" media="sub-$Number$.vtt"/>"#,
+            r#"<SegmentTemplate duration="1" timescale="1000" media="sub-$Number$.vtt"/>"#,
+            r#"<SegmentTemplate duration="1" media="same.vtt"/>"#,
+            r#"<SegmentList><SegmentURL media="file.m4s"/></SegmentList>"#,
+            r#"<SegmentList><SegmentURL media="file.vtt" mediaRange="7-3"/></SegmentList>"#,
+        ] {
+            assert!(with_vtt(source).subtitles.is_empty(), "{source}");
+        }
     }
 
     #[test]
@@ -643,6 +972,58 @@ media=\"$RepresentationID$/s$Number$.m4s\"/>\
         assert_eq!(p.init.as_ref().unwrap().url, "https://cdn.test/dash/hd/init.mp4");
         assert!(p.fmp4);
         assert_eq!(p.items().len(), 9);
+    }
+
+    /// How many segments a video of `length` has in segments of `d` ticks, and whether the last one may not exist.
+    fn counted(length: &str, timescale: &str, d: u64) -> (usize, bool) {
+        let text = format!(
+            r#"<MPD type="static" mediaPresentationDuration="{length}"><Period><AdaptationSet mimeType="video/mp4"><SegmentTemplate timescale="{timescale}" duration="{d}" media="$Number$.m4s"/><Representation id="v"/></AdaptationSet></Period></MPD>"#
+        );
+        let plan = parse(&text, BASE).unwrap().video[0].plan().unwrap();
+        (plan.segments.len(), plan.last_optional)
+    }
+
+    #[test]
+    fn a_rounded_duration_leaves_the_last_segment_to_the_server() {
+        // 67 segments of 2.002 s are 134.134 s. Written with one decimal that is 134.2, which leaves room for a 68th.
+        assert_eq!(counted("PT2M14.2S", "1000", 2002), (68, true));
+        assert_eq!(counted("PT134.2S", "24000", 48048), (68, true));
+        // Ticks of a whole second are longer than what is left.
+        assert_eq!(counted("PT6.1S", "1", 2), (4, true));
+        assert_eq!(counted("PT6.1S", "1", 1), (7, true));
+        assert_eq!(counted("PT6S", "1", 1), (6, false));
+        // The exact duration has no 68th.
+        assert_eq!(counted("PT134.134S", "1000", 2002), (67, false));
+        // More is left than rounding explains: a short last segment that has to be there.
+        assert_eq!(counted("PT134.3S", "1000", 2002), (68, false));
+        assert_eq!(counted("PT134.14S", "1000", 2002), (68, true));
+        // Written to the millisecond, rounding doesn't explain 6 or 66 of them.
+        assert_eq!(counted("PT134.140S", "1000", 2002), (68, false));
+        assert_eq!(counted("PT134.200S", "24000", 48048), (68, false));
+        assert_eq!(counted("PT134.145S", "1000", 2002), (68, false));
+        // Part of a tick is still a segment.
+        assert_eq!(counted("PT30.4S", "1", 10), (4, false));
+        // As floats, 4.35 * 100 is 434.99999999999994 and 0.07 * 100 is 7.000000000000001.
+        assert_eq!(counted("PT4.35S", "100", 435), (1, false));
+        assert_eq!(counted("PT0.07S", "100", 7), (1, false));
+        assert_eq!(counted("PT0.5S", "1", 10), (1, false));
+    }
+
+    #[test]
+    fn an_open_timeline_leaves_its_rounded_end_to_the_server() {
+        // The last length leaves a part of one tick.
+        for (length, timescale, offset, d, count, optional) in [
+            ("PT134.2S", 1000, 0, 2002, 68, true),
+            ("PT134.2S", 1000, 500_000, 2002, 68, true),
+            ("PT134.3S", 1000, 0, 2002, 68, false),
+            ("PT6.006006S", 90_000, 0, 180_180, 4, true),
+        ] {
+            let text = format!(
+                r#"<MPD type="static" mediaPresentationDuration="{length}"><Period><AdaptationSet mimeType="video/mp4"><SegmentTemplate timescale="{timescale}" presentationTimeOffset="{offset}" media="$Time$.m4s"><SegmentTimeline><S t="{offset}" d="{d}" r="-1"/></SegmentTimeline></SegmentTemplate><Representation id="v"/></AdaptationSet></Period></MPD>"#
+            );
+            let plan = parse(&text, BASE).unwrap().video[0].plan().unwrap();
+            assert_eq!((plan.segments.len(), plan.last_optional), (count, optional), "{length} {offset}");
+        }
     }
 
     #[test]
@@ -810,6 +1191,42 @@ media=\"s$Number$.m4s\"><SegmentTimeline><S t=\"0\" d=\"10\" r=\"1\"/></SegmentT
 <SegmentTemplate timescale=\"1\" duration=\"10\" media=\"s$Number$.m4s\"/><Representation id=\"r\" bandwidth=\"1\"/></AdaptationSet></Period>",
         );
         assert_eq!(parse(&text, BASE), Err(StreamError::Protected));
+    }
+
+    #[test]
+    fn continuous_periods_keep_one_init_and_the_complete_timeline() {
+        let first = r#"<Period><AdaptationSet mimeType="video/mp4" codecs="avc1.64001f"><Representation id="v"><SegmentTemplate initialization="init.mp4" media="a-$Time$.m4s"><SegmentTimeline><S t="0" d="5" r="-1"/></SegmentTimeline></SegmentTemplate></Representation></AdaptationSet></Period>"#;
+        let next = r#"<Period start="PT10S"><AdaptationSet mimeType="video/mp4" codecs="avc1.64001f"><Representation id="v"><SegmentTemplate presentationTimeOffset="10" initialization="init.mp4" media="b-$Time$.m4s"><SegmentTimeline><S t="10" d="10" r="1"/></SegmentTimeline></SegmentTemplate></Representation></AdaptationSet></Period>"#;
+        let join = |tail: &str| parse(&mpd(&format!("{first}{tail}")), BASE);
+        let d = join(next).unwrap();
+        let plan = d.video[0].plan().unwrap();
+        assert_eq!(plan.duration_sec, 30.0);
+        assert_eq!(plan.items().len(), 5);
+        assert_eq!(urls(&plan), ["a-0", "a-5", "b-10", "b-20"].map(|n| format!("https://cdn.test/dash/{n}.m4s")));
+        for invalid in [
+            next.replace("init.mp4", "other.mp4"),
+            next.replace("video/mp4", "video/mp2t"),
+            next.replace("video/mp4", "video/webm"),
+            next.replace("avc1", "hvc1"),
+            next.replace("t=\"10\" d", "t=\"0\" d"),
+            next.replace("Offset=\"10\"", "Offset=\"0\""),
+            next.replace("PT10S", "PT11S"),
+            next.replace("r=\"1\"", "r=\"2\""),
+            next.replace("PT10S", "PT10S\" duration=\"PT19S"),
+        ] {
+            assert_eq!(join(&invalid), Err(StreamError::Unsupported), "{invalid}");
+        }
+        assert_eq!(join(&next.replace("<Representation", "<ContentProtection/><Representation")), Err(StreamError::Protected));
+    }
+
+    #[test]
+    fn webm_representation_keeps_its_container_without_guessing_from_codec() {
+        let text = mpd(r#"<Period><AdaptationSet mimeType="video/webm"><Representation id="v" codecs="vp09"><BaseURL>opaque</BaseURL></Representation></AdaptationSet></Period>"#);
+        assert!(parse(&text, BASE).unwrap().video[0].webm);
+        assert!(!parse(&text.replace("video/webm", "video/mp4"), BASE).unwrap().video[0].webm);
+        assert!(parse(&text.replace("video/webm", "audio/webm"), BASE).unwrap().audio[0].reps[0].webm);
+        assert!(parse(&text.replace("mimeType=\"video/webm\"", "contentType=\"video\"")
+            .replace("opaque", "clip.webm?version=1"), BASE).unwrap().video[0].webm);
     }
 
     #[test]

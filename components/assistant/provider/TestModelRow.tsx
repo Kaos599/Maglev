@@ -1,3 +1,4 @@
+import { commonCopy } from '../../../constants/commonCopy.ts';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { spacing } from '../../../constants/theme';
@@ -7,7 +8,7 @@ import { Button } from '../../ui';
 export function TestModelRow({ testing, onTest }: { testing: boolean; onTest: () => void }) {
   return (
     <View style={styles.row}>
-      <Button label={testing ? 'Testing' : 'Test model'} onPress={onTest} loading={testing} fullWidth testID="assistant-test-model" />
+      <Button label={testing ? commonCopy.assistantUi.provider.testing : commonCopy.assistantUi.provider.testModel} onPress={onTest} loading={testing} fullWidth testID="assistant-test-model" />
     </View>
   );
 }

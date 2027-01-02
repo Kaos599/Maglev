@@ -177,7 +177,7 @@ fn write_all_at(
 }
 
 #[cfg(unix)]
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct FileVersion {
     device: u64,
     inode: u64,
@@ -209,6 +209,24 @@ impl FileVersion {
             && self.inode == before.inode
             && self.size == before.size.max(end)
     }
+
+    /// Android can set the change time of a finished file without a write, and shared storage passes the new time on with
+    /// a later read. An edit of the same length that puts the modification time back looks the same from here, so only the
+    /// torrent's piece hashes can tell the two apart.
+    fn only_change_time_moved(&self, now: &Self) -> bool {
+        self.device == now.device
+            && self.inode == now.inode
+            && self.size == now.size
+            && self.modified == now.modified
+            && self.changed != now.changed
+    }
+}
+
+/// What a file looked like just before its bytes were read to prove them. See `OpenedFile::start_proof`.
+#[derive(Debug)]
+pub struct FileProof {
+    #[cfg(unix)]
+    version: FileVersion,
 }
 
 #[derive(Default, Debug)]
@@ -222,6 +240,9 @@ struct OpenedFileLocked {
     /// A changed version after a failed write can identify the retry target, never authorize deletion.
     #[cfg(unix)]
     retry_only: bool,
+    /// The change time moved alone, so the bytes still have to be proved by the torrent's piece hashes.
+    #[cfg(unix)]
+    unproved: bool,
     #[cfg(windows)]
     tried_marking_sparse: bool,
 }
@@ -237,6 +258,33 @@ impl Deref for OpenedFileLocked {
 impl DerefMut for OpenedFileLocked {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.fd
+    }
+}
+
+impl OpenedFileLocked {
+    /// Takes a file opened by its path. Without a descriptor the inode number could go to another file, so a version kept
+    /// from before has to match in every part, the change time too: a copy someone put there can have the right bytes.
+    fn hold(&mut self, file: File) {
+        #[cfg(unix)]
+        if self.version.as_ref().is_some_and(|version| FileVersion::read(&file).as_ref() != Some(version)) {
+            self.version = None;
+            self.retry_only = true;
+        }
+        self.fd = Some(file);
+    }
+
+    /// Reads the version of the open file. A change time that moved alone is taken over, and the bytes count as unproved
+    /// from then on, also through later writes and after the file is closed.
+    #[cfg(unix)]
+    fn follow_change_time(&mut self) -> Option<FileVersion> {
+        let now = self.fd.as_ref().and_then(FileVersion::read);
+        if let (Some(kept), Some(now)) = (&self.version, &now)
+            && kept.only_change_time_moved(now)
+        {
+            self.version = Some(now.clone());
+            self.unproved = true;
+        }
+        now
     }
 }
 
@@ -273,13 +321,20 @@ impl OpenedFile {
         #[cfg(unix)]
         {
             state.version = None;
+            state.unproved = false;
         }
+    }
+
+    /// MAGLEV PATCH (hunk 41)
+    pub(super) fn path(&self) -> PathBuf {
+        self.file.read().path.clone()
     }
 
     /// Only used on storage taken out of service. Never pin an unlinked file while waiting for space.
     #[cfg(unix)]
     pub fn detach_after_failure(&self) {
         let mut state = self.file.write();
+        state.follow_change_time();
         if let Some(file) = state.fd.take() {
             if state.version.is_some() && FileVersion::read(&file) != state.version {
                 state.version = None;
@@ -294,7 +349,11 @@ impl OpenedFile {
     pub fn check_for_retry(&self) -> anyhow::Result<()> {
         let state = self.file.read();
         if state.version.is_some() || state.retry_only {
-            Self::check_selected_locked(&state, &state.path, true)?;
+            let named = Self::check_selected_locked(&state, &state.path, true)?;
+            // The check that follows a retry writes over pieces that don't match, so an edit would be lost.
+            if named && state.unproved {
+                return Err(crate::storage::StaleSelectedFile.into());
+            }
         }
         Ok(())
     }
@@ -311,11 +370,14 @@ impl OpenedFile {
                 let file = options.create_new(true).open(&state.path).map_err(super::MemberAccessDenied::classify)?;
                 state.version = FileVersion::read(&file);
                 state.retry_only = false;
+                state.unproved = false;
                 Ok(file)
             }
             Ok(file) => {
                 let actual = FileVersion::read(&file).ok_or(crate::storage::StaleSelectedFile)?;
-                if actual.size > max_len || state.version.as_ref().map_or(state.retry_only, |v| v != &actual) {
+                if actual.size > max_len || state.unproved
+                    || state.version.as_ref().map_or(state.retry_only, |v| v != &actual)
+                {
                     return Err(crate::storage::StaleSelectedFile.into());
                 }
                 Ok(file)
@@ -348,6 +410,7 @@ impl OpenedFile {
                     {
                         g.version = FileVersion::read(&file);
                         g.retry_only = false;
+                        g.unproved = false;
                     }
                     g.fd = Some(file);
                     return Ok(());
@@ -356,9 +419,22 @@ impl OpenedFile {
                 Err(error) => return Err(error.into()),
             }
         }
-        g.fd = Some(options.open(&g.path)
-            .with_context(|| format!("error opening {:?} in read/write mode", g.path))?);
+        let file = options.open(&g.path)
+            .with_context(|| format!("error opening {:?} in read/write mode", g.path))?;
+        g.hold(file);
         Ok(())
+    }
+
+    /// Reopen a saved copy for seeding without needing write access or creating missing files.
+    pub(super) fn lock_read_only(&self) -> anyhow::Result<impl Deref<Target = File>> {
+        if self.file.read().fd.is_none() {
+            let mut state = self.file.write();
+            if state.fd.is_none() {
+                let file = File::open(&state.path).map_err(super::MemberAccessDenied::classify)?;
+                state.hold(file);
+            }
+        }
+        Ok(self.lock_read()?)
     }
 
     /// MAGLEV PATCH (hunk 25): `lock_read`, but a closed file is opened first. Writes pass
@@ -423,8 +499,10 @@ impl OpenedFile {
         if state.fd.is_none() {
             Self::reopen(&mut state, create)?;
         }
+        // Our own write gives the file new times. Note first that the change time had moved, or an edit would be forgotten.
+        let before = state.follow_change_time();
         let file = state.fd.as_ref().ok_or(Error::FsFileIsNone)?;
-        let mut known = state.version.is_some() && FileVersion::read(file) == state.version;
+        let mut known = state.version.is_some() && before == state.version;
         let mut progress = None;
         let result = write(file, &mut |written_end| {
             if known {
@@ -461,21 +539,86 @@ impl OpenedFile {
         result
     }
 
+    /// An error unless the file may go as it is. A file whose change time moved alone is refused until `start_proof` and
+    /// `finish_proof` showed that its bytes are the torrent's.
     /// Only failed storage retains a version without a descriptor. Ordinary close clears both.
     pub fn check_selected(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut state = self.file.write();
+        #[cfg(unix)]
+        state.follow_change_time();
+        Self::check_removable(&state, path)?;
+        Ok(())
+    }
+
+    /// Whether the name is still there. Both the check of a batch and the unlink itself ask this, so neither depends on the
+    /// other to refuse a file that is not proved.
+    fn check_removable(state: &OpenedFileLocked, path: &std::path::Path) -> anyhow::Result<bool> {
+        let named = Self::check_selected_locked(state, path, false)?;
+        #[cfg(unix)]
+        if named && state.unproved {
+            tracing::warn!("only the change time of a torrent file moved, and its bytes are not proved");
+            return Err(crate::storage::StaleSelectedFile.into());
+        }
+        Ok(named)
+    }
+
+    /// Notes what the file looks like before the caller reads its bytes. None when it needs no proof. `len` is its length in
+    /// the torrent: the hashes say nothing about bytes after that.
+    #[cfg(unix)]
+    pub fn start_proof(&self, path: &std::path::Path, len: u64) -> anyhow::Result<Option<FileProof>> {
+        let mut state = self.file.write();
+        state.follow_change_time();
+        if !Self::check_selected_locked(&state, path, false)? || !state.unproved {
+            return Ok(None);
+        }
+        let version = state.version.clone().filter(|version| version.size == len)
+            .ok_or(crate::storage::StaleSelectedFile)?;
+        Ok(Some(FileProof { version }))
+    }
+
+    /// The bytes read since `start_proof` are the torrent's. That holds for the file only if no part of its version moved
+    /// meanwhile, so a change time that moved again is not taken over here: it can be an edit of bytes already read.
+    #[cfg(unix)]
+    pub fn finish_proof(&self, path: &std::path::Path, proof: &FileProof) -> anyhow::Result<()> {
+        let mut state = self.file.write();
+        if state.version.as_ref() != Some(&proof.version) || !Self::check_selected_locked(&state, path, false)? {
+            return Err(crate::storage::StaleSelectedFile.into());
+        }
+        state.unproved = false;
+        Ok(())
+    }
+
+    /// A second descriptor to read the bytes through without holding up this file. One that is closed is opened by its path,
+    /// and when it has a version it has to be that very file.
+    #[cfg(unix)]
+    pub fn open_for_proof(&self) -> anyhow::Result<Self> {
         let state = self.file.read();
-        Self::check_selected_locked(&state, path, false).map(|_| ())
+        let file = match &state.fd {
+            Some(file) => file.try_clone()?,
+            None => {
+                let file = File::open(&state.path)?;
+                if state.version.is_some() && FileVersion::read(&file) != state.version {
+                    return Err(crate::storage::StaleSelectedFile.into());
+                }
+                file
+            }
+        };
+        Ok(Self {
+            file: RwLock::new(OpenedFileLocked { path: state.path.clone(), fd: Some(file), ..Default::default() }),
+        })
     }
 
     pub fn remove_selected(&self, path: &std::path::Path) -> anyhow::Result<bool> {
         let mut state = self.file.write();
-        let named = Self::check_selected_locked(&state, path, false)?;
+        let named = Self::check_removable(&state, path)?;
         if named {
             std::fs::remove_file(path)?;
         }
         #[cfg(unix)]
         {
             state.version = None;
+            state.unproved = false;
             if let Some(file) = state.fd.as_ref().filter(|file| is_unlinked(file)) {
                 // Boundary pieces still need the descriptor. Reclaim space only after the
                 // filesystem confirms that this inode has no names left, including aliases.
@@ -515,11 +658,16 @@ impl OpenedFile {
         };
         #[cfg(unix)]
         if let Some(named) = FileVersion::from_metadata(metadata) {
-            if (for_retry || !state.retry_only) && state.version.as_ref() == Some(&named)
-                && state.fd.as_ref().is_none_or(|file| FileVersion::read(file).as_ref() == Some(&named))
-            {
+            let matches = state.version.as_ref() == Some(&named)
+                && state.fd.as_ref().is_none_or(|file| FileVersion::read(file).as_ref() == Some(&named));
+            if matches && (for_retry || !state.retry_only) {
                 return Ok(true);
             }
+            // The person only reads that it couldn't be removed. This says which part differs, without the file's name.
+            tracing::warn!(
+                kept = ?state.version, found = ?named, open = state.fd.is_some(), retry_only = state.retry_only,
+                "a torrent file is not as Maglev left it"
+            );
         }
         #[cfg(not(unix))]
         let _ = (metadata, for_retry);
@@ -814,6 +962,200 @@ fn final_write_rejects_unexplained_growth() -> anyhow::Result<()> {
         member.detach_after_failure();
         assert!(member.remove_selected(&path).is_err(), "{case}");
         assert_eq!(std::fs::read(&path)?, b"abcdefghijklmnop!", "{case}");
+    }
+    Ok(())
+}
+
+/// What Android's media scanner does to a finished file: a new change time, with the bytes and their date as they were.
+#[cfg(all(test, unix))]
+fn change_attributes_only(path: &std::path::Path) -> anyhow::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let before = std::fs::metadata(path)?;
+    let changed = |m: &std::fs::Metadata| (m.ctime(), m.ctime_nsec());
+    // The clock of a file system can tick slowly.
+    for _ in 0..1000 {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        let now = std::fs::metadata(path)?;
+        if changed(&now) != changed(&before) {
+            assert_eq!(now.modified()?, before.modified()?);
+            assert_eq!(now.len(), before.len());
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    anyhow::bail!("the change time did not move")
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn attributes_changed_by_the_system_do_not_stop_a_removal() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for case in ["finished", "between writes", "failed"] {
+        let path = dir.path().join(case);
+        let member = OpenedFile::new(path.clone(), None, Directories::new(dir.path().to_owned()));
+        member.pwrite_all(0, b"first")?;
+        change_attributes_only(&path)?;
+        match case {
+            "between writes" => member.pwrite_all(5, b"second")?,
+            "failed" => member.detach_after_failure(),
+            _ => {}
+        }
+        assert!(member.check_selected(&path).is_err(), "{case}");
+        assert!(member.remove_selected(&path).is_err(), "{case}: a refused check doesn't let the next call delete");
+        let proof = member.start_proof(&path, std::fs::metadata(&path)?.len())?.context("it needs a proof")?;
+        member.finish_proof(&path, &proof)?;
+        member.check_selected(&path)?;
+        assert!(member.remove_selected(&path)?, "{case}");
+        assert!(!path.exists(), "{case}");
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn an_edit_or_a_replacement_still_stops_a_removal_after_an_attribute_change() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for case in ["edited", "replaced", "changed after the descriptor closed"] {
+        let path = dir.path().join(case);
+        let member = OpenedFile::new(path.clone(), None, Directories::new(dir.path().to_owned()));
+        member.pwrite_all(0, b"mine")?;
+        change_attributes_only(&path)?;
+        let date = std::fs::metadata(&path)?.modified()?;
+        match case {
+            "edited" => {
+                std::fs::write(&path, b"safe")?;
+                // A coarse clock could give the edit the same date.
+                File::options().write(true).open(&path)?.set_modified(std::time::UNIX_EPOCH)?;
+            }
+            "replaced" => {
+                // A copy that keeps the date. Only the inode tells it apart.
+                let other = dir.path().join("other");
+                std::fs::write(&other, b"safe")?;
+                File::options().write(true).open(&other)?.set_modified(date)?;
+                std::fs::rename(&other, &path)?;
+            }
+            _ => {
+                // An inode number can be used again once nothing holds it, so here the change time counts.
+                member.detach_after_failure();
+                std::fs::write(&path, b"safe")?;
+                File::options().write(true).open(&path)?.set_modified(date)?;
+                change_attributes_only(&path)?;
+            }
+        }
+        assert!(member.check_selected(&path).is_err(), "{case}");
+        assert!(member.remove_selected(&path).is_err(), "{case}");
+        assert_eq!(std::fs::read(&path)?, b"safe", "{case}");
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_file_opened_again_still_has_to_match_its_change_time() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for read_only in [false, true] {
+        for changed in [false, true] {
+            let path = dir.path().join(format!("{read_only}-{changed}"));
+            let member = OpenedFile::new(path.clone(), None, Directories::new(dir.path().to_owned()));
+            member.pwrite_all(0, b"mine")?;
+            let date = std::fs::metadata(&path)?.modified()?;
+            member.detach_after_failure();
+            if changed {
+                // Same name, inode, size and date. Only the change time tells that these are other bytes.
+                std::fs::write(&path, b"safe")?;
+                File::options().write(true).open(&path)?.set_modified(date)?;
+                change_attributes_only(&path)?;
+            }
+            if read_only {
+                drop(member.lock_read_only()?);
+            } else {
+                drop(member.lock_or_open(false)?);
+            }
+            assert_eq!(member.check_selected(&path).is_ok(), !changed, "{path:?}");
+            assert_eq!(member.remove_selected(&path).is_ok(), !changed, "{path:?}");
+            assert_eq!(path.exists(), changed, "{path:?}");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_proof_holds_only_for_a_file_that_stayed_as_it_was_while_it_was_read() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for case in ["still", "touched again", "edited"] {
+        let path = dir.path().join(case);
+        let member = OpenedFile::new(path.clone(), None, Directories::new(dir.path().to_owned()));
+        member.pwrite_all(0, b"mine")?;
+        assert!(member.start_proof(&path, 4)?.is_none(), "nothing moved");
+        change_attributes_only(&path)?;
+        assert!(member.check_selected(&path).is_err());
+        assert!(member.start_proof(&path, 3).is_err(), "the hashes say nothing about the last byte");
+        let proof = member.start_proof(&path, 4)?.context("it needs a proof")?;
+        match case {
+            "touched again" => change_attributes_only(&path)?,
+            "edited" => {
+                let date = std::fs::metadata(&path)?.modified()?;
+                std::fs::write(&path, b"safe")?;
+                File::options().write(true).open(&path)?.set_modified(date)?;
+                change_attributes_only(&path)?;
+            }
+            _ => {}
+        }
+        assert_eq!(member.finish_proof(&path, &proof).is_ok(), case == "still", "{case}");
+        assert_eq!(member.check_selected(&path).is_ok(), case == "still", "{case}");
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_moved_change_time_is_remembered_through_writes_and_after_closing() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("member");
+    let member = OpenedFile::new(path.clone(), None, Directories::new(dir.path().to_owned()));
+    member.pwrite_all(0, b"mine")?;
+    member.check_selected(&path)?;
+    change_attributes_only(&path)?;
+    member.pwrite_all(4, b"more")?;
+    assert!(member.remove_selected(&path).is_err());
+    assert!(member.check_selected(&path).is_err());
+    member.detach_after_failure();
+    assert!(member.check_selected(&path).is_err());
+    assert!(member.check_for_retry().is_err(), "a retry would write over an edit");
+    assert!(member.open_for_retry(8).is_err());
+
+    let proof = member.start_proof(&path, 8)?.context("it needs a proof")?;
+    member.finish_proof(&path, &proof)?;
+    member.check_selected(&path)?;
+    member.check_for_retry()?;
+    assert!(member.remove_selected(&path)?);
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_proof_reads_the_open_file_and_never_one_that_took_its_name() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for open in [true, false] {
+        let path = dir.path().join(format!("{open}"));
+        let member = OpenedFile::new(path.clone(), None, Directories::new(dir.path().to_owned()));
+        member.pwrite_all(0, b"mine")?;
+        if !open {
+            member.detach_after_failure();
+        }
+        let other = dir.path().join("other");
+        std::fs::write(&other, b"safe")?;
+        std::fs::rename(&other, &path)?;
+        if open {
+            let mut bytes = [0u8; 4];
+            member.open_for_proof()?.lock_read()?.pread_exact(0, &mut bytes)?;
+            assert_eq!(&bytes, b"mine");
+        } else {
+            assert!(member.open_for_proof().is_err());
+        }
+        assert!(member.start_proof(&path, 4).is_err());
     }
     Ok(())
 }

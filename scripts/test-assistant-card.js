@@ -102,9 +102,17 @@ async function main() {
 
   // The card text keeps a stranger's name apart from the facts Maglev computed (source check; no RN renderer in Node).
   const src = (await import('node:fs')).readFileSync(new URL('../components/assistant/ProposalCard.tsx', import.meta.url), 'utf8');
+  const { commonCopy } = await import('../constants/commonCopy.ts');
+  const proposal = commonCopy.assistantUi.proposal;
   check('confirm sits right of dismiss, filled, red when it removes', /<ButtonPair>\s*<Button\s+label=\{confirmLabel\}\s+variant=\{view\.danger \? 'dangerFilled' : 'primary'\}[\s\S]*?label=\{view\.dismissLabel\} variant="secondary"/.test(src));
-  check('card shows sourceName under the label "Name from the source"', /view\.sourceName/.test(src) && src.includes('Name from the source'));
-  check('card footer separates checked facts from the source name', src.includes('Sizes and space are checked by Maglev. The name comes from the source.') && !src.includes('Facts above come from Maglev.'));
+  check('card shows sourceName under the label "Name from the source"',
+    proposal.sourceName === 'Name from the source'
+    && /const C = commonCopy\.assistantUi\.proposal/.test(src)
+    && /\{view\.sourceName \? \([\s\S]*?<Text style=\{styles\.sourceLabel\}>\{C\.sourceName\}<\/Text>\s*<Text style=\{styles\.fact\}>\{view\.sourceName\}<\/Text>/.test(src));
+  check('card footer separates checked facts from the source name',
+    proposal.checks === 'Sizes and space are checked by Maglev. The name comes from the source.'
+    && /<Text style=\{styles\.footer\}>\{C\.checks\}<\/Text>/.test(src)
+    && !src.includes('Facts above come from Maglev.'));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

@@ -72,6 +72,19 @@ async function main() {
   console.log('simulator torrents');
   const { MaglevMockEngine } = await import('../modules/maglev-engine/src/MaglevMockEngine.ts');
   const e = new MaglevMockEngine();
+  const original = structuredClone(e.settings);
+  e.updateNetworkState({ networkType: 'CELLULAR' });
+  e.updatePowerState({ isCharging: false, batteryPercentage: 8 });
+  e.applySettings({
+    ...original, network: { ...original.network, wifiOnly: true },
+    power: { ...original.power, batteryCutoffThreshold: 15 },
+  });
+  const blocks = await e.getActiveBlocks();
+  check('saving settings keeps the live network and battery readings',
+    blocks.some(b => b.tag === 'wifi_only') && blocks.some(b => b.tag === 'battery' && b.levelPct === 8));
+  e.updateNetworkState({ networkType: 'WIFI' });
+  e.updatePowerState({ isCharging: true, batteryPercentage: 85 });
+  e.applySettings(original);
   const snaps = async () => (await e.listTorrents()).torrents;
   const mag = 'magnet:?xt=urn:btih:' + 'ab'.repeat(20) + '&dn=Timing%20Test&xl=40000000';
   const added = await e.addTorrent(mag, {});

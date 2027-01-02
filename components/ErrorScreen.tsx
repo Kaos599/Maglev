@@ -73,7 +73,7 @@ function Button({ colors, label, onPress, primary }: { colors: ThemeColors; labe
         paddingHorizontal: spacing.xl,
         borderRadius: radius.md,
         borderWidth: 1,
-        borderColor: primary ? colors.accent : colors.border,
+        borderColor: primary ? colors.accent : colors.borderStrong,
         backgroundColor: primary ? colors.accent : colors.surface,
       }}
     >

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
+const { commonCopy } = require('../constants/commonCopy.ts');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const file = 'components/search/CloudflareSolverSheet.tsx';
 const js = ts.transpileModule(read(file), {
@@ -39,7 +40,8 @@ function mount(available = true, passed = true) {
     useEffect: effect, useLayoutEffect: effect,
   };
   const deps = {
-    '../../constants/copy': { noWebView: { solver: 'Unavailable' }, sourceCheckCopy: { noCheck: s => 'No check at ' + s }, refusedSourceCopy: { open: s => 'Open ' + s } },
+    '../../constants/copy': require('../constants/copy.ts'),
+    '../../constants/discoveryCopy.ts': require('../constants/discoveryCopy.ts'),
     react, 'react-native': { StyleSheet: { create: x => x } },
     'react-native-webview': { WebView: 'web' },
     'maglev-engine': { useWebViewAvailable: () => available, getCookies: () => readResult() },
@@ -227,7 +229,11 @@ function sheet(variant, bottom, keyboard, reduce, order, props) {
     motion: { duration: {} },
   };
   const exports = {};
-  vm.runInNewContext(code, { exports, require: () => mock, setTimeout: noop });
+  vm.runInNewContext(code, {
+    exports,
+    require: (name) => name === '../../constants/commonCopy.ts' ? { commonCopy } : mock,
+    setTimeout: noop,
+  });
   let closes = 0, unmounted = 0, slot = 0;
   const shared = [], effects = [];
   Object.assign(mock, {
@@ -277,6 +283,12 @@ function sheet(variant, bottom, keyboard, reduce, order, props) {
   assert.equal(closes, 1);
   all.find(n => n?.type === 'modal').onRequestClose();
   assert.equal(closes, 2);
+  const backdrop = all.find(n => n?.accessibilityRole === 'button' && n.accessibilityLabel === 'Close');
+  if (variant === 'floating') {
+    assert.ok(backdrop, 'the floating sheet offers a labelled backdrop');
+    backdrop.onPress();
+    assert.equal(closes, 3, 'the accessible backdrop closes the sheet');
+  }
   const scroll = nodes(all.find(n => n?.type === 'scroll'));
   assert.ok(scroll.includes('body'));
   assert.equal(scroll.includes('actions'), variant === 'full');

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type { DownloadOptions, FoundItem, StreamProbe } from 'maglev-engine';
 import { isEmbeddedVideoPage, isVideoSiteUrl } from '../../utils/videoSites';
 import { createHostRests, createSizeProber, fetchFileInfo, isProbeable, streamEstimate } from '../../utils/foundSize';
+import { getBrowserPrefs, subscribeBrowserPrefs, type StreamQuality } from '../../utils/prefs/browser';
 import { downloadHeaders } from './FoundDownload';
 import { listedFound } from './foundFilter';
 
@@ -29,10 +30,14 @@ function sizeKey(item: Pick<FoundItem, 'stream' | 'url' | 'referer' | 'noReferer
   return `${item.stream ? 's' : 'f'}:${item.url}\0${item.referer ?? ''}\0${item.noReferer ? 'n' : ''}${item.private ? `p${item.session ?? ''}` : ''}`;
 }
 
+// Defer these estimates until selection because they require a full manifest read.
+function requiresManifest(stream: FoundItem['stream']): boolean {
+  return stream === 'dash' || stream === 'smooth';
+}
+
 /** Whether asking the server can tell this file's size. A video site's page is HTML, never the file: its size would be wrong. */
 function askable(item: FoundItem): boolean {
-  // A DASH size estimate consumes a full manifest read before the user selects a stream.
-  return item.stream !== 'dash' && !item.provisional && !(item.size != null && item.size > 0) && isProbeable(item.url) && !isVideoSiteUrl(item.url) && !isEmbeddedVideoPage(item.url);
+  return !requiresManifest(item.stream) && !item.provisional && !(item.size != null && item.size > 0) && isProbeable(item.url) && !isVideoSiteUrl(item.url) && !isEmbeddedVideoPage(item.url);
 }
 
 // Both answers take several looks at the address, and a list of hundreds needs them for every file each time sizes come
@@ -69,6 +74,15 @@ export const forgetUnknownSizes = (): void => {
   rests.forget();
   prober.forgetUnknown();
 };
+// A stream's size is that of one quality, the one the setting picks. Null while no stream was asked.
+let quality: StreamQuality | null = null;
+subscribeBrowserPrefs(() => {
+  const next = getBrowserPrefs().streamQuality;
+  if (quality === null || next === quality) return;
+  quality = next;
+  askRound++;
+  prober.forget((key) => key.startsWith('s:'));
+});
 /** The end of private browsing: forgets every address. */
 export const clearFoundSizes = (): void => {
   prober.clear();
@@ -103,7 +117,7 @@ export function holdLookups(): () => void {
  * the server asked for a break: see restLeft. Unknown, without a request, when it only ever refuses.
  */
 export function lookUpSize(item: FoundItem, userAgent: string, probeStream: ProbeStream, wanted: () => boolean): Promise<FoundSize | undefined> {
-  if (item.stream === 'dash') return Promise.resolve(UNKNOWN);
+  if (requiresManifest(item.stream)) return Promise.resolve(UNKNOWN);
   if (opening) return opening.then(() => lookUpSize(item, userAgent, probeStream, wanted));
   const resting = rests;
   return prober.run<FoundSize | undefined>(
@@ -113,7 +127,8 @@ export function lookUpSize(item: FoundItem, userAgent: string, probeStream: Prob
       const headers = await downloadHeaders({ url: item.url, pageUrl: item.pageUrl, referer: item.referer, noReferer: item.noReferer, isPrivate: item.private === true, session: item.session, userAgent: item.userAgent || userAgent });
       if (item.stream) {
         const res = await probeStream(item.url, { headers });
-        const est = res.ok ? streamEstimate(res.variants ?? []) : null;
+        quality = getBrowserPrefs().streamQuality;
+        const est = res.ok ? streamEstimate(res.variants ?? [], quality) : null;
         return est ? { size: est.bytes, estimate: true, height: est.height } : UNKNOWN;
       }
       // A plain fetch takes string headers only: the per-host cookie list is for the engine's stream requests.
@@ -207,7 +222,7 @@ export function knownPageOf(item: FoundItem): boolean {
 /** The size to count for a row right now: the engine's own, else an answer a row already probed. Null when unknown. */
 export function knownSizeOf(item: FoundItem): number | null {
   if (item.size != null && item.size > 0) return item.size;
-  if (item.provisional || item.stream === 'dash') return null;
+  if (item.provisional || requiresManifest(item.stream)) return null;
   const cached = prober.peek<FoundSize>(factsOf(item).key);
   return cached?.size != null && cached.size > 0 ? cached.size : null;
 }

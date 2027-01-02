@@ -47,13 +47,32 @@ object LinkShare {
 
     /** Writes [text] under a new safe id and returns the id, or null when it can't be written. */
     fun put(c: Context, text: String): String? = try {
-        val id = VideoWork.newId("share")
-        val d = dir(c).also { it.mkdirs() }
-        val tmp = File(d, "$id.txt.tmp")
-        tmp.writeText(text, Charsets.UTF_8)
-        if (tmp.renameTo(File(d, "$id.txt"))) id else { tmp.delete(); null }
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_BYTES) null else {
+            val id = VideoWork.newId("share")
+            val d = dir(c).also { it.mkdirs() }
+            val tmp = File(d, "$id.txt.tmp")
+            tmp.writeBytes(bytes)
+            if (tmp.renameTo(File(d, "$id.txt"))) id else { tmp.delete(); null }
+        }
     } catch (t: Throwable) {
         null
+    }
+
+    /** Leave the old list untouched if the review screen could no longer open it. */
+    internal fun appendLine(file: File, text: String): Boolean {
+        if (!file.isFile) return false
+        val line = ("\n" + text).toByteArray(Charsets.UTF_8)
+        if (file.length() > MAX_BYTES - line.size) return false
+        file.appendBytes(line)
+        return true
+    }
+
+    /** False if the link needs a separate queue slot. */
+    fun append(c: Context, id: String, text: String): Boolean = try {
+        VideoWork.safeId(id) && appendLine(File(dir(c), "$id.txt"), text)
+    } catch (t: Exception) {
+        false
     }
 
     /** `linkShareTake`: the text, once. The file is deleted when read. NOT_FOUND for an id that isn't ours or is gone. */
@@ -71,11 +90,12 @@ object LinkShare {
         }
     }
 
-    /** Engine start: texts nobody opened for an hour go. */
+    /** Engine start: texts nobody opened for an hour go, but not one that still waits for the access to all files. */
     fun sweep(c: Context) {
         try {
             val cutoff = System.currentTimeMillis() - MAX_AGE_MS
-            dir(c).listFiles()?.forEach { if (it.lastModified() < cutoff) it.delete() }
+            val held = ShareHandoff.heldLinks(c)
+            dir(c).listFiles()?.forEach { f -> if (f.lastModified() < cutoff && held.none { it.endsWith("=" + f.nameWithoutExtension) }) f.delete() }
         } catch (t: Throwable) {
             // The next start tries again.
         }

@@ -12,6 +12,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { alpha, motion, radius, spacing, touch, type, type ThemeColors } from '../../constants/theme';
+import { readoutCopy } from '../../constants/readoutCopy.ts';
 import { useTheme } from '../../context/ThemeContext';
 import { MaglevMark } from '../brand/MaglevMark';
 import { MARK_RATIO } from '../brand/markPaths';
@@ -26,6 +27,7 @@ import type { FireStage } from '../../utils/stats/delight';
 
 const N = 20;
 const SCALE = 2;
+const labels = readoutCopy.stats.picture;
 const pic = (p: Pix, structure: string, accent: string, label: string) => <PixelPic w={N} h={N} scale={SCALE} layers={p.layers(structure, accent)} label={label} />;
 
 /** How many crates the Finished picture shows at most. */
@@ -42,7 +44,8 @@ export function Crates({ finished, ink }: { finished: number; ink: StatsInk }) {
     const y = i < 3 ? 11 : 5;
     P.frame(x, y, 5, 5, 'a').h(x + 1, x + 3, y + 2, 'a');
   }
-  return pic(P, ink.pic, ink.hi, `${fmtCount(finished)} finished, one crate per ${per === 1 ? 'download' : `${per} downloads`}`);
+  const total = fmtCount(finished);
+  return pic(P, ink.pic, ink.hi, per === 1 ? labels.oneCrate({ finished: total }) : labels.groupedCrates({ finished: total, downloads: per }));
 }
 
 /** Sand in the bottom bulb: this range's time against the most in one range. */
@@ -62,7 +65,7 @@ export function Hourglass({ fraction, ink }: { fraction: number; ink: StatsInk }
   for (let i = 0; i < k; i++) P.h(o + sides[bottom[i]] + 1, o + 14 - sides[bottom[i]], o + bottom[i], 'a');
   for (let j = 0; j < 5 - k && f > 0; j++) P.h(o + sides[top[j]] + 1, o + 14 - sides[top[j]], o + top[j], 'a');
   if (f > 0 && f < 1) P.v(o + 7, o + 8, o + bottom[k - 1] - 1, 'a');
-  return pic(P, ink.pic, ink.data, 'Time against your busiest period');
+  return pic(P, ink.pic, ink.data, labels.hourglass);
 }
 
 /** A compact gauge: a one-pixel arc lit up to the value, and a needle. `v` and `max` in the same unit. */
@@ -82,7 +85,7 @@ export function Speedo({ v, max, ink }: { v: number; max: number; ink: StatsInk 
   P.h(3, 17, 17, 's');
   const ang = Math.PI * (1 - f);
   P.line(cx, cy, Math.round(cx + 5 * Math.cos(ang)), Math.round(cy - 5 * Math.sin(ang)), f > 0 ? 'a' : 's');
-  return pic(P, ink.pic, ink.data, 'Speedometer');
+  return pic(P, ink.pic, ink.data, labels.speedometer);
 }
 
 /** A 12-hour face with one lime hand, and a tiny moon (pm) or sun (am) in the corner. `hour` null: not enough data, no accent. */
@@ -97,7 +100,7 @@ export function Clock({ hour, ink }: { hour: number | null; ink: StatsInk }) {
     if (isPm(hour)) P.p(16, 2, 's').p(15, 3, 's').p(16, 4, 's');
     else P.p(16, 2, 's').p(15, 3, 's').p(17, 3, 's').p(16, 4, 's');
   } else P.p(cx, cy, 's');
-  return pic(P, ink.pic, ink.hi, hour == null ? 'Not enough downloads yet' : `Usually around ${hour}:00`);
+  return pic(P, ink.pic, ink.hi, hour == null ? labels.clockUnknown : labels.clockHour({ hour }));
 }
 
 const FIRE_SHAPES: Record<1 | 2, string[]> = {
@@ -128,7 +131,7 @@ export function Fire({ stage, ink }: { stage: FireStage; ink: StatsInk }) {
     }
     for (const [x, y] of FIRE_CORE[stage]) P.p(o + x, o + y, 'a');
   }
-  return pic(P, ink.pic, ink.hi, ['An ember: no streak right now', 'A flame: a streak has started', 'A full fire: a week or more in a row'][stage]);
+  return pic(P, ink.pic, ink.hi, [labels.fire.ember, labels.fire.flame, labels.fire.full][stage]);
 }
 
 /** Mobile data against the monthly limit: a battery. */
@@ -138,14 +141,14 @@ export function Battery({ used, limit, ink }: { used: number; limit: number; ink
   const P = new Pix(N);
   P.frame(1, 5, 16, 10, 's').fill(17, 8, 2, 4, 's');
   for (let i = 0; i < n; i++) P.fill(3 + i * 3, 7, 2, 6, 'a');
-  return pic(P, ink.pic, over ? ink.danger : ink.data, 'Mobile data against your monthly limit');
+  return pic(P, ink.pic, over ? ink.danger : ink.data, labels.battery);
 }
 
 /** A phone, when there is no limit to measure against. */
 export function Phone({ ink }: { ink: StatsInk }) {
   const P = new Pix(N);
   P.frame(5, 1, 10, 18, 's').h(8, 11, 16, 'a');
-  return pic(P, ink.pic, ink.data, 'Mobile');
+  return pic(P, ink.pic, ink.data, labels.phone);
 }
 
 /** Downloaded against uploaded: two bars under two arrows. */
@@ -159,7 +162,7 @@ export function UpDown({ down, up, ink }: { down: number; up: number; ink: Stats
   P.p(13, 1, 's').h(12, 14, 2, 's').h(11, 15, 3, 's').p(13, 4, 's');
   if (hd) P.fill(4, 18 - hd, 5, hd, 'a');
   if (hu) P.fill(11, 18 - hu, 5, hu, 's');
-  return pic(P, ink.pic, ink.data, 'Downloaded against uploaded');
+  return pic(P, ink.pic, ink.data, labels.upDown);
 }
 
 /** The speedometer's full scale: a download at this speed (60 MB/s) lights the whole arc. */

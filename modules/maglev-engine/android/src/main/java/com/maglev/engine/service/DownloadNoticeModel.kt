@@ -122,6 +122,14 @@ object DownloadNoticeModel {
 
     private fun long(v: Any?): Long = (v as? Number)?.toLong() ?: 0L
 
+    private fun waitsForAccess(row: Map<String, Any?>) = (row["error"] as? Map<*, *>)?.get("code") == StorageHealth.ACCESS_OFF
+
+    /** The pause reason to show: a folder closed for want of the access comes with the reason of a missing card. */
+    private fun heldBy(row: Map<String, Any?>): String? {
+        val by = row["paused_by"] as? String
+        return if (by == StorageHealth.UNAVAILABLE && waitsForAccess(row)) StorageHealth.ACCESS_OFF else by
+    }
+
     private fun pausedPhase(by: Any?): Phase = when (by) {
         null, "user", "schedule" -> Phase.PAUSED
         else -> Phase.PAUSED_RULE
@@ -146,8 +154,9 @@ object DownloadNoticeModel {
                 "PAUSED" -> pausedPhase(t["paused_by"])
                 else -> null
             }
-            // A torrent with an error that isn't running is stopped for good. One still moving, or being moved, is not.
-            val errored = t["error"] != null && (phase == null || phase == Phase.PAUSED) && state != "MOVING"
+            // A torrent with an error that isn't running is stopped for good. One still moving, or being moved, is not, and
+            // neither is one that waits for the access.
+            val errored = t["error"] != null && !waitsForAccess(t) && (phase == null || phase == Phase.PAUSED) && state != "MOVING"
             if (phase == null && !errored) continue
             out.add(
                 Item(
@@ -155,7 +164,7 @@ object DownloadNoticeModel {
                     done = long(t["progress_bytes"]), total = long(t["total_bytes"]),
                     downBps = long(t["down_bps"]), upBps = long(t["up_bps"]),
                     etaSecs = (t["eta_secs"] as? Number)?.toLong() ?: -1L,
-                    addedAt = long(t["added_at"]), errored = errored, pausedBy = t["paused_by"] as? String,
+                    addedAt = long(t["added_at"]), errored = errored, pausedBy = heldBy(t),
                     transferInstance = t["transferInstance"] as? String,
                     complete = t["finished"] == true,
                 ),
@@ -181,7 +190,7 @@ object DownloadNoticeModel {
                     done = long(d["downloaded"]), total = long(d["size"]),
                     downBps = long(d["down_bps"]), upBps = 0,
                     etaSecs = (d["eta"] as? Number)?.toLong() ?: -1L,
-                    addedAt = long(d["added_at"]), errored = errored, pausedBy = d["paused_by"] as? String,
+                    addedAt = long(d["added_at"]), errored = errored, pausedBy = heldBy(d),
                     transferInstance = d["transferInstance"] as? String,
                     verifying = state == "verifying",
                 ),
@@ -454,7 +463,7 @@ object DownloadNoticeModel {
             slots = if (indeterminate) listOf(Slot(listOf(Seg(SLOT_LEN, TORRENT_DONE)))) else slots,
             indeterminate = indeterminate,
             barPct = barPct,
-            chip = if (chipPct >= 0) "$chipPct%" else null,
+            chip = if (chipPct >= 0) DownloadNoticeText.percent(chipPct) else null,
             promote = downloading.isNotEmpty(),
             publicTitle = publicTitle ?: title,
             publicText = if (publicTitle != null) DownloadNoticeText.UNLOCK_TO_SEE_MORE else "",

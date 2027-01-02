@@ -66,6 +66,7 @@ async function jobAtStart() {
   };
   require('node:module').registerHooks({
     resolve(spec, ctx, next) {
+      if (spec === './rotation' && ctx.parentURL?.endsWith('/backup/periodic.ts')) job.rotationLoaded = true;
       if (stubs[spec] && /\/utils\/(watch\/(task|store)|trackers|backup\/periodic|backgroundJobs)\.ts/.test(ctx.parentURL ?? '')) return { url: 'data:text/javascript,' + encodeURIComponent(stubs[spec]), shortCircuit: true, format: 'module' };
       return next(spec.startsWith('.') && !/\.\w+$/.test(spec) ? spec + '.ts' : spec, ctx);
     },
@@ -138,6 +139,7 @@ async function jobAtStart() {
   check('turning off both cancels background work', job.delay === null);
 
   const { syncPeriodic } = await import('../utils/backup/periodic.ts');
+  check('registering the backup task does not load rotation until a claimed run', !job.rotationLoaded);
   const backup = 'maglev-hourly-backup';
   const bothHourly = () => job.delay === 60 && [backup, watch].every(k => job.registered.get(k)?.minimumInterval === 60);
   await task.syncWatchTask(daily);

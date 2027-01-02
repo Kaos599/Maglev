@@ -25,7 +25,7 @@ import { TicketSheet, useTicketOffer } from '../components/stats/YearTicket';
 import { getLiveCounts, getStatsStore, subscribeLive } from '../utils/stats';
 import type { LiveCounts } from '../utils/stats/recorder';
 import { setStatsPrefs, useStatsPrefs } from '../utils/stats/prefs';
-import { allRange, asSliceRange, cardsOf, type Slice, type SliceRange } from '../utils/stats/slice';
+import { allRange, asSliceRange, prepareCards, type Slice, type SliceRange } from '../utils/stats/slice';
 import { canStepRange, rangeOf, stepRange, switchRangeKind, type StatsRange } from '../utils/stats/insights';
 import { rangeTitle } from '../utils/stats/format';
 import { dayKey, dayNumber } from '../utils/stats/time';
@@ -166,7 +166,8 @@ function StatsBody() {
   const today = useMemo(() => dayNumber(dayKey(now)), [now]);
   const slice = useMemo(() => loaded ?? emptySlice(sr), [loaded, sr]);
   const liveDays = live.days;
-  const cards = useMemo(() => cardsOf(slice, { today, live: { days: liveDays, running: false } }), [slice, today, liveDays]);
+  const cardsOf = useMemo(() => prepareCards(slice), [slice]);
+  const cards = useMemo(() => cardsOf({ today, live: { days: liveDays, running: false } }), [cardsOf, today, liveDays]);
   const firstDay = slice.firstDay;
   const offer = useTicketOffer(slice.dailyAll, now);
   // A deep link may ask for the sheet before the year's days are in. Once they are and there is nothing to share, drop the
@@ -248,7 +249,7 @@ function StatsBody() {
         <View style={s.rnav}>
           {view.range ? (
             <View style={s.flip}>
-              <IconButton icon="chevron-right" size={24} accessibilityLabel={C.prev(view.kind)} disabled={!canBack} onPress={() => tap.current.step(-1)} />
+              <IconButton icon="chevron-right" size={24} accessibilityLabel={C.prev[view.range.kind]} disabled={!canBack} onPress={() => tap.current.step(-1)} />
             </View>
           ) : (
             <View style={s.navGap} />
@@ -257,7 +258,7 @@ function StatsBody() {
             {title}
           </Text>
           {view.range ? (
-            <IconButton icon="chevron-right" size={24} accessibilityLabel={C.next(view.kind)} disabled={!canForward} onPress={() => tap.current.step(1)} />
+            <IconButton icon="chevron-right" size={24} accessibilityLabel={C.next[view.range.kind]} disabled={!canForward} onPress={() => tap.current.step(1)} />
           ) : (
             <View style={s.navGap} />
           )}

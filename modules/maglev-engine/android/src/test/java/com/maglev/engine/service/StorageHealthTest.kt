@@ -1,12 +1,13 @@
 package com.maglev.engine.service
 
+import com.maglev.engine.WithEnglishTexts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class StorageHealthTest {
+class StorageHealthTest : WithEnglishTexts() {
     private val mb = 1024L * 1024
     private fun t(
         id: String,
@@ -21,6 +22,16 @@ class StorageHealthTest {
     private val gb = 1024 * mb
     // A 16 GiB volume: reserve 500 MiB, released by the guard at 700 MiB.
     private val small = 16 * gb
+
+    @Test fun aTorrentThatWaitsForTheAccessGoesByTheAccessAndIsNoMissingCard() {
+        val rows = listOf(
+            t("card", health = StorageHealth.UNAVAILABLE),
+            t("access", health = StorageHealth.UNAVAILABLE).copy(errorCode = StorageHealth.ACCESS_OFF),
+        )
+        assertEquals(listOf("access"), StorageHealth.remountTargets(rows, accessBack = { true }, mounted = { false }))
+        assertEquals(listOf("card"), StorageHealth.remountTargets(rows, accessBack = { false }, mounted = { true }))
+        assertEquals(1, StorageHealth.countGone(rows))
+    }
 
     @Test fun twoTorrentsInOneFolderMayHaveDifferentReceiptTrees() {
         val rows = listOf("old", "new").map { t(it, included = 50 * gb, health = StorageHealth.FULL) }

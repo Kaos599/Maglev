@@ -540,6 +540,9 @@ function heldPictures(M, S) {
   check('mp4 is direct', vc('https://a.test/v.mp4') === 'direct');
   check('relative mp4 is direct', vc('v.mp4') === 'direct');
   check('m3u8 is hls', vc('https://a.test/live/master.m3u8?t=1') === 'hls');
+  const smooth = M.parseMediaHit(payload({ kind: 'video', src: '/film.ism/Manifest?v=1' }));
+  check('Smooth Streaming stays a playlist in the long-press menu',
+    smooth?.videoClass === 'smooth' && ids(M.buildMediaMenu(smooth))[0] === 'download-stream');
   check('mpd is dash', vc('/dash/manifest.mpd') === 'dash');
   check('blob is blob', vc('blob:https://example.com/uuid') === 'blob');
   check('data video is data', vc('data:video/mp4;base64,AAAA') === 'data');

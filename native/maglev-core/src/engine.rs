@@ -105,6 +105,9 @@ mod tick;
 mod health;
 mod gate;
 mod takeover;
+mod move_on;
+mod shared_files;
+pub(crate) use shared_files::{parse_saved_elsewhere, SavedElsewhere};
 
 pub use takeover::{ProviderIo, TakeoverEnd};
 
@@ -112,6 +115,9 @@ type Handle20 = Arc<ManagedTorrent>;
 
 const OP_TIMEOUT: Duration = Duration::from_secs(20);
 const DELETE_TIMEOUT: Duration = Duration::from_secs(90);
+/// The slowest storage a proof before a removal is given time for, on top of `DELETE_TIMEOUT`. A phone's own storage reads
+/// many times faster, a worn memory card about this fast.
+const PROOF_BYTES_PER_SEC: u64 = 10 * 1024 * 1024;
 /// How long Recheck waits for librqbit to check every piece before it hands the torrent back.
 /// Shorter than `DELETE_TIMEOUT`, so a slow check on a big torrent never turns Recheck into an error.
 const RECHECK_SETTLE: Duration = Duration::from_secs(45);
@@ -272,10 +278,19 @@ fn is_disk_full_stop(stats: &TorrentStats) -> bool {
             .map(|e| classify_runtime_error(e).0 == ErrorCode::DiskFull)
             .unwrap_or(false)
 }
+/// True when librqbit stopped the torrent because Android refuses to write in its folder without access to all files.
+fn is_access_stop(stats: &TorrentStats, folder: &Path) -> bool {
+    rq_state(stats) == RqState::Error
+        && stats.error.as_deref().is_some_and(|e| classify_runtime_error(e).0 == ErrorCode::Permission)
+        && crate::folder_access::must_wait_lately(folder)
+}
+
 
 fn nonzero_bps(v: u64) -> Option<NonZeroU32> {
     NonZeroU32::new(v.min(u32::MAX as u64) as u32)
 }
+
+type PeerSamples = HashMap<String, (u64, u64, Instant)>;
 
 /// Download and upload speed in bytes per second since the previous sample `(fetched, uploaded, taken_at)`.
 /// `(0, 0)` without a sample or when it is under 200 ms old.
@@ -338,6 +353,10 @@ struct MoveJob {
     own_folder: bool,
     rels: Vec<PathBuf>,
     moves: Vec<crate::relocate::FileMove>,
+    /// The files stay where they are and are copied.
+    copy: bool,
+    /// How the torrent used its old folder, for when the move fails.
+    read_only: bool,
     progress: Arc<MoveProgress>,
 }
 
@@ -426,6 +445,8 @@ enum AddOutcome {
     /// Held for the user's folder choice (`hold_for_choice`): an earlier install's files are in its folder,
     /// and nothing was added to the session.
     Held,
+    /// Its folder is closed for now (`wait_for_folder`): a saved record waits, and nothing was added to the session.
+    Waiting,
 }
 
 // Android's Pause all callers must be able to record a tap even during a metadata checkpoint.
@@ -558,6 +579,8 @@ pub struct MaglevEngine {
     /// that polls `effective_config` does not decode a tens-of-MB list each time. Leaf lock: never held across I/O.
     blocklist_count_cache: Mutex<Option<BlocklistCountEntry>>,
     tick_lock: tokio::sync::Mutex<()>,
+    /// One proof before a removal reads at a time. A second tap on the same torrent waits here and finds it proved.
+    proof_lock: tokio::sync::Mutex<()>,
     check_wake: Arc<tokio::sync::Notify>,
     scheduler_resume_lock: tokio::sync::Mutex<()>,
     #[cfg(test)]
@@ -567,7 +590,7 @@ pub struct MaglevEngine {
     last_save: Mutex<Instant>,
     stream: StreamServer,
     default_dir: PathBuf,
-    peer_cache: Mutex<HashMap<String, (u64, u64, Instant)>>,
+    peer_cache: Mutex<HashMap<String, PeerSamples>>,
     #[cfg(test)]
     after_inspection: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pending_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
@@ -590,6 +613,17 @@ pub struct MaglevEngine {
     filehealth: Mutex<HealthStore>,
     /// True while a file health scan runs, so scans never overlap.
     scanning: AtomicBool,
+    /// Saved copies read back since the start, by torrent (see `move_on`).
+    saved_reads: Mutex<HashMap<String, move_on::SavedRead>>,
+    /// True while a thread goes on with what a stop left of moving on.
+    settling: AtomicBool,
+    /// Torrents that point at their saved copy while their first one is still there. They don't run until the saved copy
+    /// was read again, since a download would write over what the person changed in it.
+    unsettled: Mutex<HashSet<String>>,
+    /// How far the read of a saved copy got before it had to rest, by torrent: the files as they were, and the next piece.
+    read_places: Mutex<HashMap<String, move_on::ReadPlace>>,
+    /// When a saved copy that couldn't be read may be read again.
+    read_waits: Mutex<HashMap<String, Instant>>,
     /// Downloads from http(s) links, persisted in `maglev-downloads.json`.
     downloads: Arc<Downloads>,
     /// Torrents sent to a debrid service, persisted in `maglev-debrid.json`.
@@ -914,6 +948,120 @@ fn lost_while_closed_all(session_dir: &Path, meta: &MetaStore) -> Vec<(String, I
     out
 }
 
+/// Why nothing can be written in a folder now, though it may open again by itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shut {
+    /// Android refuses, until Maglev is given access to all files.
+    Access,
+    /// The card is out.
+    Card,
+}
+
+fn shut(folder: &Path) -> Option<Shut> {
+    if crate::http_dl::rules::card_is_out(folder) {
+        Some(Shut::Card)
+    } else {
+        crate::folder_access::must_wait(folder).then_some(Shut::Access)
+    }
+}
+
+/// The torrents in the saved session whose folder `shut` answers for, with the answer. Folders side by side that Android
+/// treats alike are asked once: a write test in shared storage goes through Android's media library.
+fn waiting_for_folder<T: Copy>(
+    session_dir: &Path, hold: &mut HashSet<Id20>, shut: impl Fn(&Path) -> Option<T>,
+) -> Vec<(String, Id20, T)> {
+    let Ok(raw) = std::fs::read(session_dir.join("session.json")) else { return Vec::new() };
+    let Ok(db) = serde_json::from_slice::<serde_json::Value>(&raw) else { return Vec::new() };
+    let Some(torrents) = db.get("torrents").and_then(|t| t.as_object()) else { return Vec::new() };
+    let mut asked: HashMap<(PathBuf, bool), Option<T>> = HashMap::new();
+    let mut out = Vec::new();
+    for st in torrents.values() {
+        let Some(id) = st.get("info_hash").and_then(|v| v.as_str()).map(str::to_ascii_lowercase) else { continue };
+        let Ok(hash) = Id20::from_str(&id) else { continue };
+        let Some(folder) = st.get("output_folder").and_then(|v| v.as_str()).map(PathBuf::from) else { continue };
+        // A previous run may have ended before recording why a read-only copy
+        // needs a decision. Restore paused until the planner sees verified pieces.
+        if st["read_only_files"].as_bool() == Some(true) {
+            hold.insert(hash);
+        }
+        // Download and a folder of the person's own can share a parent, and only one of them needs the access.
+        let alike = (folder.parent().unwrap_or(&folder).to_path_buf(), crate::folder_access::needs_access(&folder));
+        if let Some(why) = *asked.entry(alike).or_insert_with(|| shut(&folder)) {
+            out.push((id, hash, why));
+        }
+    }
+    out
+}
+
+/// The saved torrents with a file that Android won't open for writing while the access is off, with the torrent's name.
+/// Android 11 does that to files that Maglev made while it had the access, in Download too, where new files are allowed.
+fn refused_files(session_dir: &Path) -> Vec<(String, String)> {
+    if !crate::folder_access::access_off() {
+        return Vec::new();
+    }
+    let Ok(raw) = std::fs::read(session_dir.join("session.json")) else { return Vec::new() };
+    let Ok(db) = serde_json::from_slice::<serde_json::Value>(&raw) else { return Vec::new() };
+    let Some(torrents) = db.get("torrents").and_then(|t| t.as_object()) else { return Vec::new() };
+    let mut looks = START_CHECK_STAT_BUDGET;
+    torrents
+        .values()
+        .filter_map(|st| {
+            let id = st.get("info_hash").and_then(|v| v.as_str())?.to_ascii_lowercase();
+            let folder = st.get("output_folder").and_then(|v| v.as_str())?;
+            Some((refused_name(session_dir, &id, Path::new(folder), &mut looks)?, id))
+        })
+        .map(|(name, id)| (id, name))
+        .collect()
+}
+
+/// The name of a saved torrent if Android refuses one of its files in `folder`. `looks`: how many files may still be tried.
+fn refused_name(session_dir: &Path, id: &str, folder: &Path, looks: &mut usize) -> Option<String> {
+    // All files access only governs shared storage. Denied members in private folders need their own recovery.
+    if !folder.starts_with("/storage") && !crate::folder_access::needs_access(folder) {
+        return None;
+    }
+    let bytes = std::fs::read(session_dir.join(format!("{id}.torrent"))).ok()?;
+    let torrent = librqbit::torrent_from_bytes(&bytes).ok()?;
+    let info = torrent.info.data.validate().ok()?;
+    let refused = info.iter_file_details().filter(|d| !d.attrs().padding).any(|d| {
+        *looks > 0 && {
+            *looks -= 1;
+            crate::folder_access::file_refused(&folder.join(d.filename.to_string()))
+        }
+    });
+    let name = info.name().map(|n| n.into_owned()).unwrap_or_default();
+    refused.then_some(name)
+}
+
+/// Holds a torrent until its folder can be written again. A pause of yours and a stop at a seed limit stay.
+fn hold_for_storage(m: &mut TorrentMeta, why: Shut) {
+    m.health = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
+    m.access_off = why == Shut::Access;
+    m.last_error = None;
+    if m.paused_by.is_none() {
+        m.paused_by = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
+    }
+    m.queued = false;
+}
+
+fn hold_for_access(m: &mut TorrentMeta) {
+    hold_for_storage(m, Shut::Access);
+}
+
+/// Does this torrent wait for its folder: the access to it, or its card?
+fn waits_for_storage(m: &TorrentMeta) -> bool {
+    m.health.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE)
+}
+
+/// Does this torrent wait for the access, and not for a card?
+fn waits_for_access(m: &TorrentMeta) -> bool {
+    m.access_off && m.health.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE)
+}
+
+fn access_off_error() -> EngineError {
+    EngineError::new(ErrorCode::AllFilesAccessOff, crate::error::ALL_FILES_ACCESS_OFF_MSG)
+}
+
 /// The folder the user picked, as an absolute path.
 fn picked_dir(dir: &str) -> Result<PathBuf, EngineError> {
     let d = dir.trim();
@@ -1082,7 +1230,50 @@ impl MaglevEngine {
             .filter(|(_, row)| row.host_ticket.is_some())
             .filter_map(|(id, _)| Id20::from_str(id).ok())
             .collect();
-        let lost = lost_while_closed_all(&session_dir, &meta);
+        // Before any look at the files: a torrent that was moving on is put back where its files are whole.
+        let unsettled = move_on::recover(&session_dir);
+        // A folder Android no longer lets Maglev write in, or a card that is out: the files can look gone, so these
+        // torrents wait before the check for deleted files and are not counted by it. Kotlin lets them go once the
+        // folder works again.
+        let mut waiting = waiting_for_folder(&session_dir, &mut hold, shut);
+        for id in &unsettled {
+            if move_on::missing_destination(&session_dir, id) && !waiting.iter().any(|(w, ..)| w == id) {
+                if let Ok(hash) = Id20::from_str(id) {
+                    hold.insert(hash);
+                    waiting.push((id.clone(), hash, Shut::Card));
+                }
+            }
+        }
+        for (id, name) in refused_files(&session_dir) {
+            meta.update(&id, |m| m.saved_name = Some(name));
+            if let Some(hash) = Id20::from_str(&id).ok().filter(|_| !waiting.iter().any(|(w, ..)| *w == id)) {
+                waiting.push((id, hash, Shut::Access));
+            }
+        }
+        for (id, hash, why) in &waiting {
+            // With the card out no file can be read, and a torrent restored all the same would count its pieces as lost.
+            // Left out here it isn't restored, and it is loaded when the card is back.
+            if *why == Shut::Access {
+                hold.insert(*hash);
+            }
+            meta.update(id, |m| {
+                // A torrent that already waits for a choice keeps it.
+                if m.health.as_deref().is_none_or(|h| [HEALTH_FILES_MISSING, HEALTH_STORAGE_FULL, HEALTH_STORAGE_UNAVAILABLE].contains(&h)) {
+                    m.health = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
+                    m.access_off = *why == Shut::Access;
+                    // A refused write before this start must not keep it stopped once the folder opens.
+                    if m.last_error.as_ref().is_some_and(|e| e.code == ErrorCode::Permission) {
+                        m.last_error = None;
+                    }
+                }
+                if m.paused_by.is_none() {
+                    m.paused_by = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
+                }
+                m.queued = false;
+            });
+        }
+        let mut lost = lost_while_closed_all(&session_dir, &meta);
+        lost.retain(|(id, ..)| !waiting.iter().any(|(w, ..)| w == id));
         for (id, hash, files) in &lost {
             hold.insert(*hash);
             meta.update(id, |m| {
@@ -1095,7 +1286,7 @@ impl MaglevEngine {
                 m.queued = false;
             });
         }
-        if !lost.is_empty() {
+        if !lost.is_empty() || !waiting.is_empty() {
             if let Err(e) = meta.save() {
                 warn!("could not save maglev meta: {e}");
             }
@@ -1198,7 +1389,8 @@ impl MaglevEngine {
                 )
             })?;
 
-        if session.has_deferred_restores() {
+        let failed = |id: &String| !waiting.iter().any(|(w, ..)| w == id);
+        if session.deferred_folders().iter().any(|(id, _, _)| failed(id)) {
             config_warning = Some(join_warnings(
                 config_warning.take(),
                 "Some torrents couldn’t load. Tap Retry.".into(),
@@ -1244,6 +1436,7 @@ impl MaglevEngine {
             blocked: Mutex::new(blocked),
             blocklist_count_cache: Mutex::new(None),
             tick_lock: tokio::sync::Mutex::new(()),
+            proof_lock: tokio::sync::Mutex::new(()),
             check_wake: Arc::new(tokio::sync::Notify::new()),
             scheduler_resume_lock: tokio::sync::Mutex::new(()),
             #[cfg(test)]
@@ -1268,6 +1461,11 @@ impl MaglevEngine {
             resolves: Arc::new(ResolveRegistry::new()),
             filehealth: Mutex::new(filehealth),
             scanning: AtomicBool::new(false),
+            saved_reads: Mutex::new(HashMap::new()),
+            settling: AtomicBool::new(false),
+            unsettled: Mutex::new(unsettled),
+            read_places: Mutex::new(HashMap::new()),
+            read_waits: Mutex::new(HashMap::new()),
             downloads,
             debrid,
             debrid_signin: SignIn::new(debrid_client),
@@ -1290,11 +1488,17 @@ impl MaglevEngine {
         engine.restore_limits();
         engine.restore_trackers();
         engine.resume_pending_adds();
+        for (id, hash, _) in &waiting {
+            if let Some(h) = engine.find(*hash) {
+                engine.note_closed_files(id, &h);
+            }
+        }
         if periodic_tick {
             engine.start_tick_loop(Duration::ZERO);
         }
         // Apply queue and governance rules once before the first list call.
         let _ = engine.run(OP_TIMEOUT, engine.tick());
+        engine.settle_move_ons();
         Ok(engine)
     }
 
@@ -1508,8 +1712,21 @@ impl MaglevEngine {
 
     pub fn remove_download_instance(
         &self, id: &str, delete_files: bool, transfer_instance: &str, only_unfinished: bool, delete_current_file: bool,
+        saved: &SavedElsewhere,
     ) -> Result<serde_json::Value, EngineError> {
-        self.downloads.remove_instance(id, delete_files, transfer_instance, only_unfinished, delete_current_file)
+        let finished_file = || {
+            let links = self.downloads.snapshots();
+            let d = links.iter().find(|d| d["id"] == id && d["state"] == "finished")?;
+            Some(Path::new(d["folder"].as_str()?).join(d["name"].as_str().filter(|n| !n.is_empty())?))
+        };
+        let shared = delete_files && finished_file().is_some_and(|f| !self.used_elsewhere(id, &[f], saved).is_empty());
+        let mut result = self.downloads.remove_instance(
+            id, delete_files && !shared, transfer_instance, only_unfinished, delete_current_file,
+        )?;
+        if shared {
+            result["files_unconfirmed"] = serde_json::json!(true);
+        }
+        Ok(result)
     }
 
     pub fn download_again(&self, id: &str, transfer_instance: &str) -> Result<control::Admitted, EngineError> {

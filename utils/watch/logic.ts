@@ -1,3 +1,5 @@
+import { resultsCopy } from '../../constants/resultsCopy.ts';
+import { joinList } from '../../constants/joinedListCopy.ts';
 import { privateMagnet } from '../search/magnet.ts';
 // Watch for a title: pure logic. A watch is a saved search that Maglev re-runs in the background. The first check only
 // records what exists; after that, a check that finds unseen results posts one notification for the best of them.
@@ -147,12 +149,12 @@ export function sameWatch(a: { query: string; category: string }, b: { query: st
 
 export type AddResult = { ok: true; list: Watch[]; watch: Watch } | { ok: false; error: string };
 
-const CAP_MESSAGE = `You can watch up to ${MAX_WATCHES} titles. Delete one first.`;
-const DUPLICATE_MESSAGE = 'You are already watching that.';
+const CAP_MESSAGE = resultsCopy.watch.cap({ limit: MAX_WATCHES });
+const DUPLICATE_MESSAGE = resultsCopy.watch.duplicate;
 
 export function addWatch(list: readonly Watch[], input: WatchInput, now: number, rand?: () => number): AddResult {
   const w = newWatch(input, now, rand);
-  if (!w.query) return { ok: false, error: 'Type what to watch for.' };
+  if (!w.query) return { ok: false, error: resultsCopy.watch.missingQuery };
   if (list.some((x) => sameWatch(x, w))) return { ok: false, error: DUPLICATE_MESSAGE };
   if (list.length >= MAX_WATCHES) return { ok: false, error: CAP_MESSAGE };
   return { ok: true, list: [...list, w], watch: w };
@@ -261,8 +263,6 @@ export function networkAllows(w: Watch, net: NetworkState): boolean {
 
 // ---------------------------------------------------------------- notification
 
-const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
-
 /**
  * How a notification treats a copy that only risky sources list. 'none': not risky. 'held': no Download, the title
  * says "on a risky source" and the tap opens Search, where the row carries its warning. 'marked': Download is offered
@@ -273,12 +273,14 @@ export type RiskHandling = 'none' | 'held' | 'marked';
 export function watchNotificationText(w: Watch, r: MergedResult, risk: RiskHandling = 'none'): { title: string; text: string } {
   const p = parseRelease(r.name);
   const name = (p.title ?? '').trim() || w.query;
-  const title = `${name}${p.resolution ? ` ${p.resolution}p` : ''} is up${risk === 'held' ? ' on a risky source' : ''}`;
+  const copy = resultsCopy.watch.notification;
+  const wording = risk === 'held' ? copy.risky : copy.available;
+  const title = p.resolution ? wording.withResolution({ name, resolution: p.resolution }) : wording.title({ name });
   const parts: string[] = [];
   if (r.sizeBytes !== undefined && r.sizeBytes > 0) parts.push(formatBytes(r.sizeBytes));
-  if (r.seeders !== undefined && r.seeders >= 0) parts.push(`${r.seeders} sharing`);
-  if (risk === 'marked') parts.push('risky source');
-  return { title, text: parts.length > 0 ? parts.join(' · ') : 'New result' };
+  if (r.seeders !== undefined && r.seeders >= 0) parts.push(resultsCopy.watch.notification.sharing({ count: r.seeders }));
+  if (risk === 'marked') parts.push(resultsCopy.watch.notification.riskySource);
+  return { title, text: parts.length > 0 ? parts.join(' · ') : resultsCopy.watch.notification.newResult };
 }
 
 export function openUrl(w: Pick<Watch, 'query' | 'category'>): string {
@@ -347,26 +349,26 @@ export function notificationId(watchId: string): number {
 // ---------------------------------------------------------------- copy for the list
 
 export function lastCheckedText(at: number, now: number): string {
-  if (!at) return 'Not checked yet';
+  if (!at) return resultsCopy.watch.check.never;
   const mins = Math.floor((now - at) / 60000);
-  if (mins < 1) return 'Checked just now';
-  if (mins < 60) return `Checked ${mins} min ago`;
+  if (mins < 1) return resultsCopy.watch.check.now;
+  if (mins < 60) return resultsCopy.watch.check.minutes({ minutes: mins });
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `Checked ${hours} h ago`;
+  if (hours < 24) return resultsCopy.watch.check.hours({ hours });
   const days = Math.floor(hours / 24);
-  return `Checked ${days} ${plural(days, 'day', 'days')} ago`;
+  return resultsCopy.watch.check.days(days);
 }
 
 export function filtersLine(w: Watch): string {
   const parts: string[] = [];
-  if (w.minResolution !== undefined) parts.push(`${w.minResolution}p or better`);
-  if (w.maxSizeGb !== undefined) parts.push(`up to ${w.maxSizeGb} GB`);
-  if (w.mustContain.length > 0) parts.push(w.mustContain.join(', '));
-  return parts.length > 0 ? parts.join(' · ') : 'Any quality';
+  if (w.minResolution !== undefined) parts.push(resultsCopy.watch.quality.resolution({ resolution: w.minResolution }));
+  if (w.maxSizeGb !== undefined) parts.push(resultsCopy.watch.quality.size({ size: w.maxSizeGb }));
+  if (w.mustContain.length > 0) parts.push(joinList(w.mustContain));
+  return parts.length > 0 ? parts.join(' · ') : resultsCopy.watch.quality.any;
 }
 
 export function intervalLabel(h: IntervalHours): string {
-  return h === 1 ? 'Every hour' : h === 24 ? 'Every day' : `Every ${h} hours`;
+  return h === 1 ? resultsCopy.watch.interval.hour : h === 24 ? resultsCopy.watch.interval.day : resultsCopy.watch.interval.hours({ hours: h });
 }
 
 // Preserve non-Latin titles, which the ordinary ASCII match can collapse to an empty string.

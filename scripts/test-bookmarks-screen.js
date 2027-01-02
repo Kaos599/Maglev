@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const ts = require('typescript');
+const { browserCopy } = require('../constants/browserCopy.ts');
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 const exists = (p) => fs.existsSync(path.join(__dirname, '..', p));
 let failed = 0;
@@ -86,7 +87,7 @@ check('Bookmarks row uses the bookmark icon and menuRow copy', /icon="bookmark"\
 check('Library and Bookmarks remain reachable on a blank tab', (() => {
   const root = browser.slice(browser.indexOf("{menuSection === 'root' ? (<>"), browser.indexOf("{menuSection === 'tools' && hasPage"));
   const library = browser.slice(browser.indexOf("{menuSection === 'library' ? (<>"), browser.indexOf('</Sheet>', browser.indexOf("{menuSection === 'library' ? (<>")));
-  return /<ListRow icon="bookmark" title="Library" onPress=\{\(\) => setMenuSection\('library'\)\} \/>/.test(root) &&
+  return browserCopy.menu.library === 'Library' && /<ListRow icon="bookmark" title=\{bc\.menu\.library\} onPress=\{\(\) => setMenuSection\('library'\)\} \/>/.test(root) &&
     /title=\{bookmarkCopy\.menuRow\}[\s\S]*?router\.push\('\/browser-bookmarks'\)/.test(library) &&
     !/menuSection === 'library' && hasPage/.test(browser);
 })());

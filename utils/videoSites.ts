@@ -1,12 +1,13 @@
+import { phoneLanguage as phoneLocale, uiLocale } from './i18n/locale.ts';
 // Video sites. Pure helpers: which links are video pages, and the quality list built from the format list the
 // native side reads from the page. Plain node can import this file.
 import { sha256Hex } from './search/sha256.ts';
 import { sizeLabel } from '../constants/format.ts';
-import { videoSitesCopy } from '../constants/copy.ts';
+import { photoCopy, snapchatCopy, videoSitesCopy } from '../constants/copy.ts';
+import { videoSiteUi } from '../constants/addCopy.ts';
 import type { AudioCodec, AudioSource } from './audioLadder.ts';
 import type { CodecSupport, PlaybackSupport, VideoTags } from '../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { VIDEO_HOST_RULES } from '../constants/videoHosts.generated.ts';
-import { snapchatCopy } from '../constants/copy.ts';
 
 /**
  * Hosts whose links can be video pages, not files. A subdomain counts (m.youtube.com, www.instagram.com). The list is
@@ -119,6 +120,14 @@ export function isReadableSiteUrl(url: string): boolean {
  */
 export function isEmbeddedVideoPage(url: string): boolean {
   return /^https:\/\/www\.dailymotion\.com\/video\/[A-Za-z0-9]+$/.test(url);
+}
+
+/**
+ * A player on a page of its own (`player.example.com/…`). Without the page that shows it the site often refuses to read
+ * it again, but it names the finished files it can play, and each of those downloads by itself.
+ */
+export function isPlayerPage(url: string): boolean {
+  return /^https?:\/\/player\./i.test(url);
 }
 
 /** True for any link on a music site (JioSaavn, YouTube Music, SoundCloud, Bandcamp, Audiomack): it opens on Audio. Mirrors `VideoHosts.isMusic`. */
@@ -339,53 +348,9 @@ export interface VideoSiteErrorDetails {
  * and `videoSiteErrorMessage` puts the site in.
  */
 export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
-  SITE_NOT_SUPPORTED: "No media Maglev can save here. Open it in Maglev's browser to look there.",
-  SITE_NEEDS_LOGIN: 'This site only shows this video to people who are signed in.',
-  SITE_FAILED: "Couldn't read this video. Try again.",
-  /** The page has nothing to save (a text post). Nothing to retry; Maglev's browser can still show the post. */
-  SITE_NO_VIDEO: "There's no media Maglev can save here. Open it in Maglev's browser to see it.",
-  /** The page lists video, but none of it is a file Maglev can save. The browser may still find one. */
-  SITE_NO_FORMAT: "The site offers it in a way Maglev can't save yet. Open it in Maglev's browser to look for another copy.",
-  VIDEO_SITES_UNAVAILABLE: "Video sites aren't available in this build.",
-  /**
-   * The read failed while the copy that came with the app still runs (a fresh install that hasn't reached Wi-Fi yet).
-   * The screen offers Update now, which may use mobile data because the person asked for it.
-   */
-  VIDEO_SITES_OUTDATED:
-    'Video support still runs the version that came with the app, and sites refuse it. Maglev gets the new one by itself on Wi-Fi, or tap Update now.',
-  /** Only HLS or DASH pieces: the browser's Found list can save the stream. */
-  SITE_STREAM_ONLY: "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Found.",
-  SITE_PROTECTED: "The site locks this video, so Maglev can't save it.",
-  SITE_UNAVAILABLE: 'It may be private, removed or blocked where you are.',
-  SITE_UPCOMING: "Try again once it's out.",
-  STREAM_LIVE: 'Maglev can save it once the stream has ended.',
-  PLAYLIST_EMPTY: "It's empty, or every video in it is private or removed.",
-  READ_TIMEOUT: "The site didn't answer in time. Try again.",
-  LAN_ADDRESS: "Maglev doesn't read media from addresses on your own network.",
-  /** Snapchat's reader is broken until it updates itself: nothing to retry now, and the browser can't save it either. */
+  ...videoSiteUi.errors,
   SITE_SNAPCHAT_DOWN: snapchatCopy.down,
-  /** A Snapchat story or profile: no reader saves these. */
   SITE_SNAPCHAT_STORY: snapchatCopy.story,
-  SITE_SIGN_IN_REFUSED: "Your account can't watch this video. It may be for members only or private.",
-  SITE_BLOCKED_WITH_SIGN_IN: "YouTube blocked this video even with your account. Signing in again won't help. Try again later.",
-  SITE_RATE_LIMITED: 'YouTube is limiting your account or connection for up to an hour. Try again later.',
-  SIGN_IN_PRIVATE:
-    "Turn off private browsing to use your account. On this phone, turning it off also signs you out of every site in Maglev's browser.",
-  SIGN_IN_BROWSER_UNSUPPORTED: "Maglev's browser can't share its sign-in on this phone.",
-  SIGN_IN_MISSING: 'This site only shows this video to people who are signed in.',
-  SIGN_IN_FILE_UNREADABLE: "Maglev can't open the cookies file you imported any more.",
-  SIGN_IN_UNAVAILABLE: "Maglev couldn't use your account just now. Try again.",
-  NETWORK: 'Connect to the internet, then try again.',
-  SITE_RESTORE_PENDING: "Restart Maglev to restore the previous video reader. Then open the link again.",
-  SITE_READER_FAILED: "The video reader couldn't start. In Android Settings, open Apps → Maglev → Storage. If Maglev is on an SD card, move the app to internal storage. Leave your download folder as it is. Then try again.",
-  /** YouTube needs the JavaScript engine the app ships, and it doesn't run on this phone: a newer reader can't help. */
-  SITE_JS_ENGINE_FAILED: "The YouTube helper failed its check. If Maglev is on an SD card, move the app to internal storage and try again. Leave your download folder as it is.",
-  /** The site sent a check page that keeps programs out. Reading again gets the same page, so there is no Try again. */
-  SITE_BLOCKS_READER: "This site isn't letting Maglev read this page right now. Open it in Maglev's browser instead.",
-  /** A post site turned away a read without an account and didn't say why. */
-  SITE_MAY_NEED_LOGIN: "This site didn't show this post. It may need an account, or it was removed.",
-  /** X gives a post's video but refuses its photos to everyone. */
-  SITE_PHOTOS_REFUSED: "There's no video in this post. If it has photos, X doesn't let Maglev read them. Open it in Maglev's browser to see them.",
 };
 
 /** The read failed because video support still runs the copy that came with the app: offer Update now. */
@@ -512,34 +477,35 @@ export function isVideoSiteErrorCode(code: string | undefined | null): code is V
  * job's or queue entry's `site` and `source`). Mirrors `QuickShareText.errorBody`.
  */
 export function videoSiteErrorMessage(code: string | undefined, details?: VideoSiteErrorDetails | null, post = false, song = false, page = false): string {
-  const known = (code ?? '') as VideoSiteErrorCode;
   const site = details?.site?.trim() || null;
-  switch (known) {
+  const words = videoSiteUi.variants;
+  switch (code) {
     case 'SITE_NO_VIDEO':
-      return post ? "Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser." : VIDEO_SITE_MESSAGES.SITE_NO_VIDEO;
-    case 'SITE_NEEDS_LOGIN':
-      return `${site ?? 'This site'} only shows this ${post ? 'post' : 'video'} to people who are signed in.`;
-    case 'SITE_MAY_NEED_LOGIN':
-      return `${site ?? 'This site'} didn't show this post. It may need an account, or it was removed.`;
-    case 'SITE_SIGN_IN_REFUSED':
-      return post
-        ? `Your ${site ? `${site} ` : ''}account can't see this post. It may be for members only or private.`
-        : `Your ${site ? `${site} ` : ''}account can't watch this video. It may be for members only or private.`;
+      return post ? words.noMediaInPost : VIDEO_SITE_MESSAGES.SITE_NO_VIDEO;
     case 'SIGN_IN_MISSING':
-      return details?.source === 'file'
-        ? `The cookies file you imported has nothing for ${site ?? 'this site'}.`
-        : `${site ?? 'This site'} only shows this ${post ? 'post' : 'video'} to people who are signed in.`;
+      if (details?.source === 'file') return site ? words.cookiesMissing({ site }) : words.cookiesMissingUnknownSite;
+      return needsVideoSiteLogin(site, post);
+    case 'SITE_NEEDS_LOGIN':
+      return needsVideoSiteLogin(site, post);
+    case 'SITE_MAY_NEED_LOGIN':
+      return site ? words.postMayNeedLogin({ site }) : VIDEO_SITE_MESSAGES.SITE_MAY_NEED_LOGIN;
+    case 'SITE_SIGN_IN_REFUSED':
+      if (post) return site ? words.postSignInRefused({ site }) : words.postSignInRefusedUnknownSite;
+      return site ? words.videoSignInRefused({ site }) : VIDEO_SITE_MESSAGES.SITE_SIGN_IN_REFUSED;
     case 'SITE_RATE_LIMITED':
-      return site && site !== 'youtube.com'
-        ? `${site} is limiting your account or connection for now. Try again later.`
-        : VIDEO_SITE_MESSAGES.SITE_RATE_LIMITED;
-    default: {
-      const text = VIDEO_SITE_MESSAGES[known] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
-      if (song && text === VIDEO_SITE_MESSAGES.SITE_FAILED) return "Couldn't read this song. Try again.";
-      if (page && text === VIDEO_SITE_MESSAGES.SITE_FAILED) return "Couldn't read this link. Try again.";
-      return post && text === VIDEO_SITE_MESSAGES.SITE_FAILED ? POST_FAILED_MESSAGE : text;
-    }
+      return site && site !== 'youtube.com' ? words.rateLimited({ site }) : VIDEO_SITE_MESSAGES.SITE_RATE_LIMITED;
+    default:
+      if (isVideoSiteErrorCode(code) && code !== 'SITE_FAILED') return VIDEO_SITE_MESSAGES[code];
+      if (song) return words.failedSong;
+      if (page) return words.failedPage;
+      return post ? words.failedPost : VIDEO_SITE_MESSAGES.SITE_FAILED;
   }
+}
+
+function needsVideoSiteLogin(site: string | null, post: boolean): string {
+  const words = videoSiteUi.variants;
+  if (post) return site ? words.postNeedsLogin({ site }) : words.postNeedsLoginUnknownSite;
+  return site ? words.videoNeedsLogin({ site }) : VIDEO_SITE_MESSAGES.SITE_NEEDS_LOGIN;
 }
 
 /** The sites whose links are posts of photos (and sometimes videos), so a failed read must not say "video". */
@@ -573,12 +539,12 @@ export function linkKind(url: string): LinkKind {
 export function readingLine(url: string, page = false, again = false): string {
   const kind = linkKind(url);
   const what = kind === 'song' ? 'song' : kind === 'video' ? 'video' : 'media';
-  if (again) return `Checking the ${what} again…`;
-  if (page && kind !== 'song') return `Looking for ${kind === 'video' ? 'a video' : 'media'} on this page…`;
-  return `Reading the ${what}…`;
+  if (again) return videoSiteUi.checkingAgain[what];
+  if (page && kind !== 'song') return kind === 'video' ? videoSiteUi.lookingForVideo : videoSiteUi.lookingForMedia;
+  return videoSiteUi.reading[what];
 }
 
-const POST_FAILED_MESSAGE = "Couldn't read this post. Try again.";
+
 
 interface RawFormat {
   format_id?: string;
@@ -932,12 +898,12 @@ function xSizeOf(f: RawFormat, formats: RawFormat[], durationSec: number | null)
 }
 
 function labelFor(prefix: string, est: number | null, exact: boolean): string {
-  return est ? `${prefix} · ${sizeLabel(est, exact)}` : `${prefix} · —`;
+  return est ? videoSiteUi.withSize({ label: prefix, size: sizeLabel(est, exact) }) : videoSiteUi.unknownSize({ label: prefix });
 }
 
 /** Audio only taken out of a video: the number is what is downloaded, the m4a that comes out is smaller. Always an estimate. */
 function extractLabel(est: number | null): string {
-  return est ? `Audio only · downloads ${sizeLabel(est, false)}` : 'Audio only · —';
+  return est ? videoSiteUi.audioDownloadSize({ size: sizeLabel(est, false) }) : videoSiteUi.audioUnknownSize;
 }
 
 /**
@@ -997,11 +963,11 @@ function tiersOf(pool: Cand[]): Map<SoundQuality, Cand> {
 function audioOption(tier: SoundQuality, c: Cand, duration: number | null): VideoSiteAudioOption {
   const est = sizeOf(c.fmt) ?? streamSizeOf(c.fmt, duration);
   const rate = audioRate(c);
-  const label = rate ? `AAC · ${rate} kbps` : 'AAC';
+  const label = rate ? videoSiteUi.aacRate({ rate }) : 'AAC';
   return {
     tier,
     id: String(c.fmt.format_id ?? `audio-${c.index}`),
-    label: est ? `${label} (${sizeLabel(est, isExactSize(c.fmt))})` : label,
+    label: est ? videoSiteUi.audioRateAndSize({ label, size: sizeLabel(est, isExactSize(c.fmt)) }) : label,
     abrKbps: num(c.fmt.abr) ?? num(c.fmt.tbr),
     estBytes: est,
     sizeExact: est !== null && isExactSize(c.fmt),
@@ -1310,7 +1276,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     const oneFile = best(knownSingles.length ? knownSingles : playableSingles);
     const single = oneFile && !plays(oneFile) && audio && plays(joined) ? null : oneFile;
     const video = single ? null : joined;
-    const prefix = h ? `${h}p` : 'Video';
+    const prefix = h ? `${h}p` : videoSiteUi.video;
     if (single) {
       const est = singleEstimate(single.fmt);
       const exact = est !== null && isExactSize(single.fmt);
@@ -1389,7 +1355,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     const est = sizeOf(sound.fmt);
     options.push({
       id: `audio-${sound.fmt.format_id ?? sound.index}`,
-      label: labelFor('Audio only', est, est !== null && isExactSize(sound.fmt)),
+      label: labelFor(videoSiteUi.audioOnly, est, est !== null && isExactSize(sound.fmt)),
       height: null,
       audioOnly: true,
       ext: 'm4a',
@@ -1450,7 +1416,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
       const est = streamSizeOf(c.fmt, duration);
       rows.push({
         id: String(c.fmt.format_id ?? `stream-${c.index}`),
-        label: labelFor(h ? `${h}p` : 'Video', est, false),
+        label: labelFor(h ? `${h}p` : videoSiteUi.video, est, false),
         height: h,
         audioOnly: false,
         ext: 'mp4',
@@ -1472,7 +1438,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
       const est = streamSizeOf(c.fmt, duration);
       options.push({
         id: `audio-${c.fmt.format_id ?? c.index}`,
-        label: labelFor('Audio only', est, false),
+        label: labelFor(videoSiteUi.audioOnly, est, false),
         height: null,
         audioOnly: true,
         ext: 'm4a',
@@ -1495,7 +1461,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
       const est = sizeOf(c.fmt) ?? streamSizeOf(c.fmt, duration);
       options.push({
         id: `audio-${c.fmt.format_id ?? c.index}`,
-        label: labelFor('Audio only', est, est !== null && isExactSize(c.fmt)),
+        label: labelFor(videoSiteUi.audioOnly, est, est !== null && isExactSize(c.fmt)),
         height: null,
         audioOnly: true,
         ext: c.fmt.ext || SOURCE_EXT[audioCodecOf(c.fmt) as AudioCodec],
@@ -1778,11 +1744,11 @@ export function applySoundQuality(info: VideoSiteInfo, tier: SoundQuality): Vide
       const aBytes = pickedAudio.estBytes;
       const estBytes = vBytes !== null && aBytes !== null ? vBytes + aBytes : null;
       const sizeExact = estBytes !== null && (o.videoSizeExact ?? false) && pickedAudio.sizeExact;
-      const prefix = o.height ? `${o.height}p${o.hdr ? ' HDR' : ''}` : 'Video';
+      const prefix = o.height ? `${o.height}p${o.hdr ? ' HDR' : ''}` : videoSiteUi.video;
       return { ...o, audio: pickedAudio.part, estBytes, sizeExact, label: labelFor(prefix, estBytes, sizeExact), sound: pickedAudio.tier };
     }
     if (o.audioOnly && !o.extractAudio) {
-      return { ...o, video: pickedAudio.part, estBytes: pickedAudio.estBytes, sizeExact: pickedAudio.sizeExact, label: labelFor('Audio only', pickedAudio.estBytes, pickedAudio.sizeExact), sound: pickedAudio.tier };
+      return { ...o, video: pickedAudio.part, estBytes: pickedAudio.estBytes, sizeExact: pickedAudio.sizeExact, label: labelFor(videoSiteUi.audioOnly, pickedAudio.estBytes, pickedAudio.sizeExact), sound: pickedAudio.tier };
     }
     return o;
   });
@@ -1814,11 +1780,7 @@ export function phoneTrackKey(info: Pick<VideoSiteInfo, 'audioTracks'>): string 
 
 /** The phone's language, for the order of the language list. */
 function phoneLanguage(): string {
-  try {
-    return (Intl.DateTimeFormat().resolvedOptions().locale || 'en').split('-')[0].toLowerCase();
-  } catch {
-    return 'en';
-  }
+  return (phoneLocale() || 'en').split('-')[0].toLowerCase();
 }
 
 /** Original first, then the phone's language, then A to Z by name, then audio description last. */
@@ -1829,14 +1791,7 @@ function orderTracks(tracks: VideoSiteAudioTrack[]): VideoSiteAudioTrack[] {
 }
 
 /** Language names for when the JS engine has no `Intl.DisplayNames`. */
-const LANGUAGE_NAMES: Record<string, string> = {
-  ar: 'Arabic', bn: 'Bengali', cs: 'Czech', da: 'Danish', de: 'German', el: 'Greek', en: 'English', es: 'Spanish',
-  fa: 'Persian', fi: 'Finnish', fil: 'Filipino', fr: 'French', he: 'Hebrew', hi: 'Hindi', hu: 'Hungarian',
-  id: 'Indonesian', it: 'Italian', ja: 'Japanese', kn: 'Kannada', ko: 'Korean', ml: 'Malayalam', mr: 'Marathi',
-  ms: 'Malay', nl: 'Dutch', no: 'Norwegian', pa: 'Punjabi', pl: 'Polish', pt: 'Portuguese', ro: 'Romanian',
-  ru: 'Russian', sv: 'Swedish', ta: 'Tamil', te: 'Telugu', th: 'Thai', tr: 'Turkish', uk: 'Ukrainian', ur: 'Urdu',
-  vi: 'Vietnamese', zh: 'Chinese',
-};
+const LANGUAGE_NAMES: Record<string, string> = videoSiteUi.languageNames;
 
 /** A language code as a name in the app's language ("es-419" → "Spanish (Latin America)"), else the code. */
 export function languageName(code: string | null | undefined): string {
@@ -1847,7 +1802,7 @@ export function languageName(code: string | null | undefined): string {
   try {
     const DN = (Intl as unknown as { DisplayNames?: new (l: string[], o: { type: string }) => { of(x: string): string | undefined } }).DisplayNames;
     if (DN) {
-      const name = new DN(['en'], { type: 'language' }).of(c);
+      const name = new DN([uiLocale()], { type: 'language' }).of(c);
       if (name && name.toLowerCase() !== c.toLowerCase()) return name;
     }
   } catch {
@@ -1865,25 +1820,25 @@ function regionalName(code: string): string | null {
   const parts = code.toLowerCase().replace(/_/g, '-').split('-');
   const rest = parts.slice(1);
   if (parts[0] === 'zh') {
-    if (rest.includes('hant') || rest.some((p) => p === 'tw' || p === 'hk' || p === 'mo')) return 'Chinese (Traditional)';
-    if (rest.includes('hans') || rest.some((p) => p === 'cn' || p === 'sg')) return 'Chinese (Simplified)';
+    if (rest.includes('hant') || rest.some((p) => p === 'tw' || p === 'hk' || p === 'mo')) return videoSiteUi.regionalLanguages.zhHant;
+    if (rest.includes('hans') || rest.some((p) => p === 'cn' || p === 'sg')) return videoSiteUi.regionalLanguages.zhHans;
   }
-  if (parts[0] === 'pt' && rest.includes('br')) return 'Portuguese (Brazil)';
-  if (parts[0] === 'pt' && rest.includes('pt')) return 'Portuguese (Portugal)';
-  if (parts[0] === 'es' && rest.includes('419')) return 'Spanish (Latin America)';
-  if (parts[0] === 'es' && rest.includes('es')) return 'Spanish (Spain)';
+  if (parts[0] === 'pt' && rest.includes('br')) return videoSiteUi.regionalLanguages.ptBr;
+  if (parts[0] === 'pt' && rest.includes('pt')) return videoSiteUi.regionalLanguages.ptPt;
+  if (parts[0] === 'es' && rest.includes('419')) return videoSiteUi.regionalLanguages.es419;
+  if (parts[0] === 'es' && rest.includes('es')) return videoSiteUi.regionalLanguages.esEs;
   return null;
 }
 
 /** A track's name for the list: its language, or "Track 3" when it has none. */
 export function soundLanguageName(t: VideoSiteAudioTrack): string {
-  return languageName(t.language) || `Track ${t.position + 1}`;
+  return languageName(t.language) || videoSiteUi.track({ position: t.position + 1 });
 }
 
 /** The language row and a replacement offered after refresh use the same wording. */
 function soundLabel(name: string, description: boolean, original: boolean): string {
-  if (description) return `${name} · Audio description`;
-  return original ? `${name} (original)` : name;
+  if (description) return videoSiteUi.descriptionTrack({ name });
+  return original ? videoSiteUi.originalTrack({ name }) : name;
 }
 
 /** The Sound language row's value: "English (original)", "English · Audio description". */
@@ -1893,9 +1848,9 @@ export function soundLanguageLabel(t: VideoSiteAudioTrack): string {
 
 /** The tag a row shows in the language sheet: Original only at rank 10, Dubbed for the other ranked tracks. */
 export function soundLanguageTag(t: VideoSiteAudioTrack): 'Original' | 'Dubbed' | 'Audio description' | null {
-  if (t.isDescription) return 'Audio description';
-  if (t.isOriginal) return 'Original';
-  return t.rank !== null && t.rank < 5 ? 'Dubbed' : null;
+  if (t.isDescription) return videoSiteUi.audioDescription;
+  if (t.isOriginal) return videoSiteUi.original;
+  return t.rank !== null && t.rank < 5 ? videoSiteUi.dubbed : null;
 }
 
 /**
@@ -2025,7 +1980,8 @@ export function cleanTitle(title: string): string {
 /** The file name without its extension: the cleaned title (else the site and id, else "Video"), then the height when there is one ("Title 1080p"). A sound has none: its height only says which video it came from. */
 export function suggestedBaseName(info: VideoSiteInfo, option: Pick<VideoSiteOption, 'height' | 'audioOnly' | 'hdr'>): string {
   const site = cleanTitle(info.site);
-  const fallback = cleanTitle(site && info.id ? `${site} ${info.id}` : site || info.id) || 'Video';
+  const fallback = cleanTitle(site && info.id ? `${site} ${info.id}` : site || info.id)
+    || 'Video'; // i18n-ok: a file name, the same in every language
   const title = cleanTitle(info.title);
   const base = title && baseNameProblem(title) === null ? title : fallback;
   return option.height && !option.audioOnly ? `${base} ${option.height}p${option.hdr ? ' HDR' : ''}` : base;
@@ -2035,7 +1991,8 @@ export function suggestedBaseName(info: VideoSiteInfo, option: Pick<VideoSiteOpt
 export function photoBaseName(info: Pick<VideoSiteInfo, 'title' | 'site'>): string {
   const title = cleanTitle(info.title);
   if (title && baseNameProblem(title) === null) return title;
-  return cleanTitle(info.site) || 'Photo';
+  return cleanTitle(info.site)
+    || 'Photo'; // i18n-ok: a file name, the same in every language
 }
 
 /** The headers the engine understands, taken from a part's own (the engine sends one set for both files). */

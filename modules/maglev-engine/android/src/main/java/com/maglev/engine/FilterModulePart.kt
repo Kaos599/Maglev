@@ -56,7 +56,7 @@ internal fun ModuleDefinitionBuilder.filterFunctions(context: () -> Context?) {
         if (c == null) {
             promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
         } else {
-            FilterStore.warmAtStart(c)
+            FilterStore.warmForSettings(c)
             promise.resolve(FilterStore.status())
         }
     }

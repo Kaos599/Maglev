@@ -1,28 +1,21 @@
 import React from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { AUTO_RETRY_DELAYS, AUTO_RETRY_MAX_MIN, isAutoRetryDelay } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
 import { ListRow, Toggle } from '../ui';
 import { Caption, Card, parseIntIn } from './SettingsParts';
 import { SliderSetting } from './SliderSetting';
 
-const retryCopy = {
-  title: 'Retry failed downloads',
-  keepTitle: 'Retry with no limit',
-  keepSubtitle: 'Off: stops after 3 tries.',
-  caption: 'Only for downloads that failed on a bad connection or a busy server.',
-  custom: 'Custom',
-  typeSubtitle: 'Minutes to wait before trying again: 1 to 1440 (one day). 0 is Off.',
-  typeError: 'Pick 1 to 1440 minutes, or 0 for Off.',
-} as const;
+const retryCopy = settingsBCopy.retry;
 
 /** The slider's stops: 0 is Off, the rest are minutes to wait. A typed wait that is not a stop keeps its exact value. */
 const STOPS: readonly number[] = [0, ...AUTO_RETRY_DELAYS];
 
 /** "Off", "5 min", "1 h", "90 min": whole hours read as hours, everything else as minutes. */
 export const retryWaitText = (min: number): string => {
-  if (min === 0) return 'Off';
-  if (min % 60 === 0) return `${min / 60} h`;
-  return `${min} min`;
+  if (min === 0) return settingsBCopy.states.off;
+  if (min % 60 === 0) return retryCopy.waitHours({ hours: min / 60 });
+  return retryCopy.waitMinutes({ minutes: min });
 };
 
 /**
@@ -53,26 +46,26 @@ export function RetrySection() {
           value={value}
           format={retryWaitText}
           onChange={pick}
-          customLabel={retryCopy.custom}
+          customLabel={retryCopy.customDelay}
           exactPosition
           typing={{
             title: retryCopy.title,
-            subtitle: retryCopy.typeSubtitle,
+            subtitle: retryCopy.inputCaption,
             unit: 'min',
             toText: String,
             parse: (raw) => parseIntIn(raw, 0, AUTO_RETRY_MAX_MIN),
-            error: retryCopy.typeError,
+            error: retryCopy.inputError,
           }}
         />
         {b.autoRetry === 'off' ? null : (
           <ListRow
-            title={retryCopy.keepTitle}
-            subtitle={retryCopy.keepSubtitle}
+            title={retryCopy.unlimitedTitle}
+            subtitle={retryCopy.unlimitedCaption}
             accessory={
               <Toggle
                 value={b.autoRetryAlways}
                 onValueChange={(v) => updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, autoRetryAlways: v } }))}
-                accessibilityLabel={retryCopy.keepTitle}
+                accessibilityLabel={retryCopy.unlimitedTitle}
               />
             }
           />

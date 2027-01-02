@@ -20,6 +20,9 @@ function check(name, cond, extra) {
 }
 
 // --- Search: row, badge, preview -----------------------------------------------------------
+const { discoveryCopy } = require('../constants/discoveryCopy.ts');
+const { settingsBCopy } = require('../constants/settingsBCopy.ts');
+const { SETTINGS_INDEX } = require('../utils/settingsIndex.ts');
 const row = read('components/search/ResultRow.tsx');
 const search = read('app/(tabs)/search.tsx');
 check('sharing helper exists', exists('components/search/sharing.ts'));
@@ -42,28 +45,36 @@ if (exists('components/search/sharing.ts')) {
 check('row shows the zero-seeder badge', /sharingBadge/.test(row));
 check('row identifies low sharing without dimming the text', /sharingBadge\(seeders\)/.test(row) && !/styles\.dim/.test(row));
 check('whole row opens the preview (onOpen)', /onOpen/.test(row) && /Pressable/.test(row));
-check('row keeps the quick add', /Add \$\{name\}/.test(row) && /onAdd/.test(row));
+check('row keeps the quick add', discoveryCopy.search.addResult({ name: 'Example' }) === 'Add Example' &&
+  /accessibilityLabel=\{discoveryCopy\.search\.addResult\(\{ name \}\)\} onPress=\{onAdd\}/.test(row));
 check('row label says sharing, not seeds', !/seeds/.test(row.replace(/\/\*[\s\S]*?\*\//g, '')));
 check('preview sheet exists', exists('components/search/ResultPreviewSheet.tsx'));
 if (exists('components/search/ResultPreviewSheet.tsx')) {
   const p = read('components/search/ResultPreviewSheet.tsx');
-  check('preview has Add and Open page', /Add/.test(p) && /Open page/.test(p));
+  check('preview has Add and Open page', discoveryCopy.search.add === 'Add' && discoveryCopy.search.openPage === 'Open page' &&
+    /label=\{shown\?\.added \? discoveryCopy\.search\.alreadyAdded : discoveryCopy\.search\.add\}[^>]+onPress=\{onAdd\}/.test(p) &&
+    /label=\{discoveryCopy\.search\.openPage\}[^>]+onPress=\{onOpenInBrowser\}/.test(p));
 }
 check('search wires the preview', /ResultPreviewSheet/.test(search));
 check('search opens Add torrent for every torrent', /pathname: '\/add-torrent'/.test(search) && !/startTorrent|useAddedTray|MobileDataSheet|oneTapAddNote/.test(search));
 const sortSheet = read('components/search/SortFilterSheet.tsx');
-check('sort labels have no "seeders"', !/Most seeders|Seeders'/.test(search + sortSheet) && /Most shared/.test(sortSheet));
-check('header filter is labelled Sources', /accessibilityLabel=\{`Sources,/.test(search));
-check('sort sheet has a result filter', /Hide torrents no one is sharing/.test(sortSheet) && /SortFilterSheet/.test(search));
+check('sort labels have no "seeders"', !/Most seeders|Seeders'/.test(search + sortSheet) && discoveryCopy.search.sortOptions.seeders.label === 'Most shared' &&
+  /seeders: discoveryCopy\.search\.sortOptions\.seeders\.label/.test(sortSheet) &&
+  Object.values(discoveryCopy.search.sortOptions).every(({ label }) => !/seeders/i.test(label)));
+check('header filter is labelled Sources', discoveryCopy.search.sourcesLabel({ count: 2 }) === 'Sources, 2 on' &&
+  /accessibilityLabel=\{needsCheckOn\s*\? discoveryCopy\.search\.sourcesWithChecksLabel\(/.test(search) && /: discoveryCopy\.search\.sourcesLabel\(/.test(search));
+check('sort sheet has a result filter', discoveryCopy.search.hideUnshared === 'Hide torrents no one is sharing' &&
+  /title=\{discoveryCopy\.search\.hideUnshared\}/.test(sortSheet) && /SortFilterSheet/.test(search));
 check('mobile data sheet exists (Feeds uses it)', exists('components/search/MobileDataSheet.tsx'));
 
 // --- Feeds ---------------------------------------------------------------------------------
 const feeds = read('app/(tabs)/feeds.tsx');
 check('feeds refreshes on focus (throttled)', /useFocusEffect/.test(feeds) && /REFRESH_MIN_MS/.test(feeds) && /2 \* 60/.test(feeds));
 check('feeds has no Alert.alert', !/Alert\.alert/.test(feeds) && !/\bAlert\b/.test(feeds));
-check('remove feed asks in a sheet', /Sheet/.test(feeds) && /Remove feed\?|Remove \$\{/.test(feeds));
+check('remove feed asks in a sheet', discoveryCopy.feeds.removeTitle({ name: 'Example' }) === 'Remove Example?' &&
+  /<Sheet visible=\{!!removing\}[^\n]*title=\{removing \? discoveryCopy\.feeds\.removeTitle\(/.test(feeds));
 check('leaving the tab no longer marks everything seen', !/Leaving the tab marks everything shown as seen/.test(feeds));
-check('Mark all seen exists', /Mark all seen/.test(feeds));
+check('Mark all seen exists', discoveryCopy.feeds.markAllSeen === 'Mark all seen' && /label=\{discoveryCopy\.feeds\.markAllSeen\}/.test(feeds));
 check('opening an item marks it seen', /markSeen/.test(feeds));
 check('feeds uses oneTapAddNote', /oneTapAddNote/.test(feeds) && /MobileDataSheet/.test(feeds));
 
@@ -76,9 +87,14 @@ for (const f of fs.readdirSync(settingsDir)) {
   const src = fs.readFileSync(path.join(settingsDir, f), 'utf8');
   for (const m of src.matchAll(/SettingsPage title="([^"]+)"/g)) if (m[1] === m[1].toUpperCase() && /[A-Z]{2}/.test(m[1])) caps.push(`${f}: ${m[1]}`);
 }
+for (const title of new Set(SETTINGS_INDEX.map(({ pageTitle }) => pageTitle))) {
+  if (title === title.toUpperCase() && /[A-Z]{2}/.test(title)) caps.push(title);
+}
 check('settings page titles are sentence case', caps.length === 0, caps.join('; '));
 const queue = read('components/settings/QueueSection.tsx');
-check('queue: no "Active seeds" / "Seed ratio limit"', !/Active seeds|Seed ratio limit/.test(queue) && /Sharing at once/.test(queue) && /Share until I have uploaded this many times the size/.test(queue));
+check('queue: no "Active seeds" / "Seed ratio limit"', !/Active seeds|Seed ratio limit/.test(queue) && settingsBCopy.queue.activeUploads === 'Sharing at once' &&
+  settingsBCopy.queue.shareRatio === 'Share until I have uploaded this many times the size' &&
+  /label=\{settingsBCopy\.queue\.activeUploads\}/.test(queue) && /label=\{settingsBCopy\.queue\.shareRatio\}/.test(queue));
 const copy = read('constants/copy.ts');
 check('copy: empty transfers title', /none: \{ title: 'No downloads yet'/.test(copy));
 check('copy: Wi-Fi wait title', /waitingForNetwork: \{ title: 'Waiting for Wi-Fi' \}/.test(copy));
@@ -88,7 +104,8 @@ check('no second toast component', !exists('components/search/Notice.tsx'));
 for (const [name, src] of [['Search', search], ['Feeds', feeds]]) {
   check(`${name} raises showNotice`, /showNotice\(/.test(src) && !/useNotice|NoticeBanner/.test(src));
 }
-check('Feeds says an add with the app notice and View', /showNotice\(\{ message: [^\n]*notices\.browser\.addedToTransfers[^\n]*actionLabel: 'View'/.test(feeds));
+check('Feeds says an add with the app notice and View', discoveryCopy.feeds.view === 'View' &&
+  /showNotice\(\{ message: [^\n]*say\(notices\.browser\)\.addedToTransfers[^\n]*actionLabel: say\(discoveryCopy\.feeds\)\.view/.test(feeds));
 {
   const { addErrorNotice, addErrorSnackbar } = require('../utils/addErrorNotice.ts');
   const say = (e, start) => addErrorSnackbar(addErrorNotice(e, start).notice);
@@ -109,7 +126,8 @@ function noticeApp() {
   const body = cut(ctx, '  const dismissNotice = useCallback(', '  /** Every change to the pending map')
     .replace('if (notice ||', 'if (current() ||').replace('[notice, putNotice]', '[]');
   const { VIEW_NOTICE_MS, viewNoticeMs } = require('../utils/viewNotice.ts');
-  const make = new Function('setTimeout', 'clearTimeout', 'setNotice', 'useEffect', 'current', 'viewNoticeMs', 'VIEW_NOTICE_MS',
+  const { saidLater } = require('../utils/accessRules.ts');
+  const make = new Function('setTimeout', 'clearTimeout', 'setNotice', 'useEffect', 'current', 'viewNoticeMs', 'VIEW_NOTICE_MS', 'saidLater',
     js(`const ERROR_NOTICE_MS = 4000; const useCallback = (f) => f;
       const ref = (current) => ({ current });
       const pendingRemoval = ref(null);
@@ -124,7 +142,7 @@ function noticeApp() {
     notice = next;
     queueMicrotask(effect);
   };
-  const api = make(() => 0, () => {}, set, (f) => { effect = f; }, () => notice, viewNoticeMs, VIEW_NOTICE_MS);
+  const api = make(() => 0, () => {}, set, (f) => { effect = f; }, () => notice, viewNoticeMs, VIEW_NOTICE_MS, saidLater);
   const flush = () => new Promise((r) => setImmediate(r));
 
   // Feeds' own add, with the downloader stopped until `app.up`.
@@ -133,7 +151,7 @@ function noticeApp() {
   const app = { ...api, flush, up: false, restarts: 0, startsOk: true, get notice() { return notice; }, remove: () => api.dismissNotice(notice?.id) };
   const deps = {
     useCallback: (f) => f, peersFirst: true, oneTapAddNote: () => null, onMeteredNetwork: false, settings: { network: { wifiOnly: false } },
-    setMobileAsk() {}, setBusyId() {}, setSessionAdded() {}, markSeen() {}, router: { push() {} }, notices, addErrorNotice, addErrorSnackbar,
+    setMobileAsk() {}, setBusyId() {}, setSessionAdded() {}, markSeen() {}, router: { push() {} }, notices, discoveryCopy, addErrorNotice, addErrorSnackbar,
     showNotice: api.showNotice, dismissNotice: api.dismissNotice,
     startTorrent: async () => { if (!app.up) throw Object.assign(new Error('boom'), { code: 'NOT_INITIALIZED' }); },
     restartEngine: async () => { app.restarts++; app.up = app.startsOk; return app.startsOk; },
