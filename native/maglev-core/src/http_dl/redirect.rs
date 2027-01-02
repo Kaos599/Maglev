@@ -18,6 +18,7 @@
 //! `Request::{new, url, method, headers, headers_mut}`, `Response::{status, headers}`.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, COOKIE, LOCATION, ORIGIN, PROXY_AUTHORIZATION};
@@ -38,6 +39,7 @@ pub const MAX_HOPS: usize = 10;
 pub enum SendError {
     /// reqwest could not send it (DNS, connect, TLS, or the client's local-network refusal). The source says which.
     Http(reqwest::Error),
+    Local,
     /// More than `MAX_HOPS` redirects.
     TooManyHops,
     /// A redirect from https to http.
@@ -46,9 +48,14 @@ pub enum SendError {
     BadLocation,
 }
 
+impl From<reqwest::Error> for SendError {
+    fn from(error: reqwest::Error) -> Self { Self::Http(error) }
+}
+
 impl fmt::Display for SendError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            SendError::Local => f.write_str(super::driver::LOCAL_REDIRECT_MSG),
             SendError::Http(_) => f.write_str("the request could not be sent"),
             SendError::TooManyHops => f.write_str("too many redirects"),
             SendError::Downgrade => f.write_str("redirect from https to http"),
@@ -72,6 +79,8 @@ impl std::error::Error for SendError {
 pub struct CookiePicker {
     /// Noted from the final answer, for whoever judges the refusal.
     pub asked_password: AskedPassword,
+    /// Some server on the way has answered a request made with this picker, if only with a redirect.
+    pub answered: Arc<AtomicBool>,
     pub host_cookies: Vec<HostCookie>,
     pub link_cookie: Option<String>,
     pub link_host: String,
@@ -100,6 +109,7 @@ impl CookiePicker {
     pub fn for_link(link_url: &str, link_cookie: Option<&str>, host_cookies: &[HostCookie]) -> Self {
         Self {
             asked_password: AskedPassword::default(),
+            answered: Arc::default(),
             host_cookies: host_cookies.to_vec(),
             link_cookie: link_cookie.map(str::to_string),
             link_host: host_lower(link_url),
@@ -228,17 +238,18 @@ async fn follow(
     loop {
         // Kept for the next hop; the request itself is consumed by `execute`. Our requests have no body.
         let mut sent = copy_of(&req);
-        let mut resp = client.execute_with(req, switch && alt.is_none()).await.map_err(SendError::Http)?;
+        let mut resp = client.execute_with(req, switch && alt.is_none()).await?;
+        picker.answered.store(true, Relaxed);
         if let Some(a) = alt.take() {
             if matches!(resp.status().as_u16(), 400 | 403) {
                 info!("redirect to {} answered {} without Origin; one retry with it", host_lower(a.url().as_str()), resp.status().as_u16());
                 sent = copy_of(&a);
-                resp = client.execute_with(a, switch).await.map_err(SendError::Http)?;
+                resp = client.execute_with(a, switch).await?;
             }
         }
         // `sent` stays the request without the password, so the next hop can't carry it.
         if let Some(s) = &picker.sign_in {
-            if let Some(answered) = s.answer(client, &sent, &mut resp).await.map_err(SendError::Http)? {
+            if let Some(answered) = s.answer(client, &sent, &mut resp).await? {
                 resp = answered;
             }
         }
@@ -765,12 +776,25 @@ mod wire {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn request_scope_applies_before_connecting_and_survives_fresh_lanes() {
+        let client = build_client(None, LanScope::Public).unwrap();
+        for lane in [client.clone(), client.fresh().unwrap()] {
+            for host in ["127.0.0.1", "[::1]", "router.local"] {
+                let request = lane.get(format!("https://{host}/")).build().unwrap();
+                assert!(matches!(lane.execute(request).await, Err(SendError::Local)));
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_redirect_onto_the_local_network_is_still_refused_from_a_public_link() {
-        // The first request goes to a literal address (no lookup); what matters is the hop.
+        // Only the first local fixture is allowed. The redirect must still be checked.
         for target in ["http://localhost:9/x", "http://192.168.1.1/x", "http://router.local/x"] {
             let t = target.to_string();
             let (pa, _) = serve(move |_, _| redirect_to("302 Found", &t)).await;
-            let client = build_client(None, LanScope::Public).unwrap();
+            let client = build_client(None, LanScope::Allow {
+                host: "127.0.0.1".into(), pinned: vec!["127.0.0.1".parse().unwrap()],
+            }).unwrap();
             let first = client.get(format!("http://127.0.0.1:{pa}/f"));
             let err = send_following(&client, first, &picker(&[])).await.unwrap_err();
             assert!(chain_says(&err, "redirect to a device on the local network"), "{target}: {err:?}");

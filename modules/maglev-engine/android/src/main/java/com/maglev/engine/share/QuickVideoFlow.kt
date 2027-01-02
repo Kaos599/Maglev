@@ -9,8 +9,10 @@ import android.util.Log
 import android.util.LruCache
 import com.maglev.engine.CodecProbe
 import com.maglev.engine.EngineHost
+import com.maglev.engine.R
 import com.maglev.engine.browser.LocalHost
 import com.maglev.engine.news.News
+import com.maglev.engine.text
 import com.maglev.engine.util.readAtMost
 import com.maglev.engine.videosites.AudioAdd
 import com.maglev.engine.videosites.AudioLadder
@@ -28,7 +30,6 @@ import com.maglev.engine.videosites.signin.SignInSources
 import com.maglev.engine.videosites.signin.SignInStore
 import com.maglev.engine.videosites.signin.SignInTickets
 import org.json.JSONObject
-import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -888,7 +889,7 @@ class QuickVideoFlow(
     }
 
     private fun fetchPreview(link: String): ByteArray? {
-        val c = URL(link).openConnection() as HttpURLConnection
+        val c = EngineHost.openPage(URL(link))
         c.connectTimeout = 5000
         c.readTimeout = 5000
         c.instanceFollowRedirects = false
@@ -1027,10 +1028,31 @@ class QuickVideoFlow(
                     low != null -> QuickShareText.notEnoughSpace(VideoSiteInfo.bytes(low.shortfallBytes), low.othersPending)
                     else -> null
                 }
+                val selectionLine = when {
+                    ask || !available -> null
+                    audio && v.plan != null -> QuickShareText.youllGetLine(v.plan.line)
+                    pick != null -> {
+                        val sound = info.soundName
+                        val height = pick.height
+                        val kind = when {
+                            pick.audioOnly -> if (audioPrefs.format == "mp3") QuickShareText.MP3_AUDIO else QuickShareText.M4A_AUDIO
+                            height != null && sound != null -> text(R.string.maglev_share_video_height_and_sound, height, sound)
+                            height != null -> text(R.string.maglev_share_video_height, height)
+                            sound != null -> text(R.string.maglev_share_video_sound, sound)
+                            else -> text(R.string.maglev_share_video_type)
+                        }
+                        val size = pick.estBytes?.let { bytes ->
+                            val label = VideoSiteInfo.sizeLabel(bytes, !pick.extractAudio && pick.sizeExact)
+                            if (pick.extractAudio) text(R.string.maglev_share_video_download_size, label) else label
+                        }
+                        QuickShareText.youllGet(kind, size, joined = pick.audio != null)
+                    }
+                    else -> null
+                }
                 VideoCardState(
                     site, if (audio) Icon.AUDIO else Icon.VIDEO, info.durationSec?.let { duration(it) }, info.title.ifEmpty { null } ?: peeked?.title ?: sharedTitle ?: titleFallback(info),
                     null, false, null,
-                    if (ask || !available) null else if (audio && v.plan != null) QuickShareText.youllGetLine(v.plan.line) else pick?.let { QuickShareText.youllGet(if (it.audioOnly) (if (audioPrefs.format == "mp3") QuickShareText.MP3_AUDIO else QuickShareText.M4A_AUDIO) else (it.height?.let { h -> "${h}p video" } ?: "video") + (info.soundName?.let { n -> ", $n sound" } ?: ""), it.estBytes?.let { b -> if (it.extractAudio) "downloads ${VideoSiteInfo.sizeLabel(b, false)}" else VideoSiteInfo.sizeLabel(b, it.sizeExact) }, joined = it.audio != null) }, lines,
+                    selectionLine, lines,
                     if (ask) askIndexes().map { i -> VChip(chipLabel(info.options[i]), picked == i) } else emptyList(),
                     warning, folder, above, main,
                     if (playlistOf(url) != null) VButton(CardAction.GET_PLAYLIST, QuickShareText.GET_PLAYLIST) else null,
@@ -1078,7 +1100,7 @@ class QuickVideoFlow(
         val compact = compactSite != null && QuickShareText.compactAccountActions(code, main.action.name, other?.action?.name, browser != null)
         val compactBody = QuickShareText.MAY_NEED_ACCOUNT_BODY +
             (compactSite?.takeIf { compact && errSnap?.known == true }?.let { "\n" + QuickShareText.signedInTo(it) } ?: "")
-        val mayNeedBody = code == VideoSites.MAY_NEED_LOGIN && notice.title == QuickShareText.errorTitle(code)
+        val mayNeedBody = code == VideoSites.MAY_NEED_LOGIN && block?.privateBrowsing != true
         val shownNotice = if (mayNeedBody) Notice(notice.icon, notice.title, compactBody, notice.meta, notice.error) else notice
         return VideoCardState(
             siteName, Icon.VIDEO, null, null, null, false, shownNotice,
@@ -1089,7 +1111,14 @@ class QuickVideoFlow(
     }
 
     /** [other] sits above [main]; the card adds Close by itself. */
-    private class SignInBlock(val icon: Icon, val title: String, val body: String, val main: VButton, val other: VButton? = null)
+    private class SignInBlock(
+        val icon: Icon,
+        val title: String,
+        val body: String,
+        val main: VButton,
+        val other: VButton? = null,
+        val privateBrowsing: Boolean = false,
+    )
 
     /**
      * The sign-in block for [code] (spec: A video needs your account, and the code table), or null for a code that isn't one.
@@ -1120,7 +1149,7 @@ class QuickVideoFlow(
                     // A phone without profiles with private browsing in use: signing in only lasts until you leave the browser.
                     snap.privateActive && !snap.fileCovers && snap.browserAvailable ->
                         SignInBlock(Icon.LOCK, QuickShareText.PRIVATE_SIGN_IN_TITLE, QuickShareText.PRIVATE_SIGN_IN_BODY,
-                            VButton(CardAction.PRIVATE_SETTINGS, QuickShareText.OPEN_SETTINGS))
+                            VButton(CardAction.PRIVATE_SETTINGS, QuickShareText.OPEN_SETTINGS), privateBrowsing = true)
                     !snap.browserAvailable -> SignInBlock(
                         Icon.WARNING, title, body,
                         otherWays, if (snap.fileCovers && !snap.fileUnreadable) VButton(CardAction.TRY_ACCOUNT, QuickShareText.TRY_WITH_ACCOUNT) else null,
@@ -1205,7 +1234,9 @@ class QuickVideoFlow(
     private fun nextTimeQuestion(v: Result.Video): Question? = v.askSite?.let { askedSite ->
         Question(
             QuickShareText.useMyAccount(askedSite),
-            QuickShareText.ACCOUNT_NOTE + if (askedSite == SignInSites.YOUTUBE) " " + QuickShareText.YT_RISK else "",
+            if (askedSite == SignInSites.YOUTUBE) {
+                text(R.string.maglev_share_account_youtube_note, QuickShareText.ACCOUNT_NOTE, QuickShareText.YT_RISK)
+            } else QuickShareText.ACCOUNT_NOTE,
             on = accountOn, enabled = !leaving,
         )
     }
@@ -1331,10 +1362,10 @@ class QuickVideoFlow(
             picked: List<PostTile> = postTiles(info, withVideos),
         ): Map<String, Any?> {
             val count = info.photos.size + if (withVideos) info.videoItems.size else 0
-            val base = VideoSiteInfo.cleanTitle(info.title).ifEmpty { QuickShareText.PHOTO }
+            val base = VideoSiteInfo.cleanTitle(info.title).ifEmpty { VideoSiteInfo.PHOTO_NAME }
             val entries = postEntries(picked, count, base, withVideos) { position, total -> photoPage(link, position, total) }
             return mapOf(
-                "title" to (info.title.ifEmpty { base }), "pageUrl" to VideoHosts.postLink(link),
+                "title" to info.title.ifEmpty { QuickShareText.PHOTO }, "pageUrl" to VideoHosts.postLink(link),
                 "quality" to (if (withVideos) allQuality(videoSetting) else "photo"),
                 "signIn" to VideoSites.SIGN_IN_AUTO, "entries" to entries,
             )

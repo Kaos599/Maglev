@@ -61,7 +61,9 @@ test-follow|feeds|Follow this: result to rule, feed choice, and saving through t
 test-optimistic|transfers|Pause, resume and remove show at once, then settle.
 test-tab-glyphs|ui|Each tab icon draws the original icon at rest and every animated track ends at rest.
 test-haptics|ui|Every buzz uses a named haptic verb, and none fires without a user action.
-test-copy-voice|ui|Every string in constants/copy.ts follows the copy voice, and call sites read from it.
+test-copy-voice|ui|Copy voice and hardcoded text checks in app screens and Android.
+test-i18n|ui|English catalog freshness, stable keys, message formatting and language fallback.
+test-app-language|settings,ui|App language selection, storage, restart and backup migration.
 test-font-style|settings,ui|Clean, Retro and Mono map every font slot to a loaded font; the setting persists.
 test-browser-contract|browser,engine|Browser Kotlin view, module registration, TS binding and the bundled block list agree.
 test-browser-ui|browser|Address bar parsing, browser prefs, found-files tray and screen wiring.
@@ -199,6 +201,8 @@ test-network-change|engine|A default-network change reaches Rust.
 test-underline|ui|Section tabs reveal the active label and keep accessible counts.
 test-private-selector|browser|Private browsing waits for cleanup before restoring regular tabs.
 test-browser-toolbar|browser|Browser toolbar position and shortcuts follow saved choices.
+test-settings-layout|ui,settings|Scaled slider labels, headings, dialog focus and filter list removal.
+test-destructive-sheet-flows|ui,settings|Confirmed rule and cookies removal and one-window schedule editing.
 test-design-system|ui|Code follows DESIGN.md and DESIGN.md follows code.
 test-textfield|ui|The TextField component keeps its source contract.
 test-session-hand-off|downloads,browser|A download a site stopped goes on after you do its check or sign in on its page: one try per changed session, never from a private tab.

@@ -1,3 +1,4 @@
+import { commonCopy } from '../../constants/commonCopy.ts';
 import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, TextInputProps, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
@@ -59,7 +60,7 @@ export const TextField = forwardRef<TextFieldRef, TextFieldProps>(function TextF
     error,
     leadingIcon,
     clearable = false,
-    clearLabel = 'Clear',
+    clearLabel = commonCopy.actions.clear,
     onSurface = false,
     mono = false,
     size = 'md',
@@ -154,7 +155,7 @@ export const TextField = forwardRef<TextFieldRef, TextFieldProps>(function TextF
     );
   }
 
-  const hint = invalid ? `Error: ${error}` : help ? help : undefined;
+  const hint = error ? commonCopy.fieldError({ error }) : help || undefined;
   const a11yLabel = accessibilityLabel ?? label ?? placeholder;
 
   return (

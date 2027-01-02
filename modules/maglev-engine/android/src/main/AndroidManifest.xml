@@ -46,6 +46,16 @@
         android:requestLegacyExternalStorage="true"
         tools:targetApi="q">
 
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="com.maglev.engine.EngineTextsInitializer"
+                android:value="androidx.startup" />
+        </provider>
+
         <activity
             android:name=".preview.StreamPreviewActivity"
             android:exported="false"

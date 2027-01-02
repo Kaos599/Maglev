@@ -1,6 +1,7 @@
 // Remove files. Pure: no React, no IO. The component runs the effects.
 // Anything not in the transition table is a no-op.
 import { formatBytes } from '../../constants/format.ts';
+import { transfersCopy } from '../../constants/transfersCopy.ts';
 import type { FileRemovalEntry, FileRemovalSelection } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
 
 interface FileSelectionSource {
@@ -54,9 +55,9 @@ export const REMOVE_FILES_INITIAL: RemoveFilesState = { kind: 'idle', target: nu
 
 const IDLE: RemoveFilesState = REMOVE_FILES_INITIAL;
 
-export const NOTHING_TO_REMOVE = "Nothing to remove. Those files aren't on your phone.";
+export const NOTHING_TO_REMOVE = transfersCopy.fileErrors.notOnPhone;
 
-export const STALE_FILE_SELECTION = 'These files changed. Choose them again.';
+export const STALE_FILE_SELECTION = transfersCopy.fileErrors.selectionChanged;
 
 export interface RemovableFile extends FileRemovalEntry {
   progressBytes: number;
@@ -106,20 +107,31 @@ export function captureFileSelection(
   return { id: source.id, transferInstance: source.transferInstance, files: selected };
 }
 
+/** A message of the question, for the words shown inside it (`inLanguageOf`). */
+export const REMOVE_FILES_QUESTION = 'transfers.detail.fileRemoval.remove';
+
 /** Copy for a failed removal. Known codes get fixed text; anything else shows the native message. */
 export function removeErrorCopy(code: string, message: string): string {
   switch (code) {
     case 'INVALID_STATE':
-      return 'Wait until the move or check finishes.';
+      return transfersCopy.fileErrors.waiting;
     case 'IO_ERROR':
-      return "Couldn't delete the files. Check the folder still exists.";
+      return transfersCopy.fileErrors.deleteFailed;
     case 'STALE_TRANSFER':
       return STALE_FILE_SELECTION;
     case 'NOT_FOUND':
-      return 'This torrent is gone.';
+      return transfersCopy.fileErrors.torrentGone;
     default:
-      return message || "Couldn't remove those files.";
+      return message || transfersCopy.fileErrors.removeFailed;
   }
+}
+
+/**
+ * What to say when a whole torrent couldn't be removed because Maglev has no access to its files, or null for the usual
+ * text. The engine's words say whether some files are gone already.
+ */
+export function refusedRemoval(res: { ok: boolean; code?: string; message?: string }): string | null {
+  return !res.ok && res.code === 'ALL_FILES_ACCESS_OFF' && res.message ? res.message : null;
 }
 
 /** One step of the remove-files machine. Returns the next state and the effects to run. */
@@ -162,7 +174,7 @@ export function removeFilesStep(state: RemoveFilesState, event: RemoveFilesEvent
           effects: [
             { type: 'closeSheet' },
             { type: 'clearSelection' },
-            { type: 'notice', text: `Freed ${formatBytes(event.freedBytes)}.`, tone: 'info' },
+            { type: 'notice', text: transfersCopy.fileErrors.freed({ size: formatBytes(event.freedBytes) }), tone: 'info' },
             { type: 'haptic', style: 'success' },
           ],
         };

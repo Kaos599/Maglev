@@ -12,15 +12,18 @@ import { createWebProbe, readsWebFiles, validWebAddress, type WebSource } from '
 import { readWebFile } from '../../utils/search/webFile';
 import { NamedChoices } from './NamedChoices';
 import { Caption, Card } from '../settings/SettingsParts';
-import { Button, ButtonPair, ListRow, SegmentedControl, Sheet, TextField, Toggle } from '../ui';
+import { haptic } from '../../constants/haptics';
+import { sourceEditErrors } from '../../constants/copy';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
+import { Banner, Button, ButtonPair, ListRow, SegmentedControl, Sheet, TextField, Toggle } from '../ui';
 
 /** Keep the consent explanation and the exact test request beside each switch. */
 function Source({ source }: { source: WebSource }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const destination = `${source.name}, ${new URL(source.url).hostname}`;
+  const destination = { name: source.name, host: new URL(source.url).hostname };
   const [deleting, setDeleting] = useState(false);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
@@ -29,12 +32,12 @@ function Source({ source }: { source: WebSource }) {
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
-    setMessage('');
+    setMessage(null);
     try {
       const result = await testProvider(source.id, { extraProviders: [createWebProbe(source)], signal: controller.signal });
-      if (!controller.signal.aborted) setMessage(result.message);
+      if (!controller.signal.aborted) setMessage({ ok: result.ok, text: result.message });
     } catch {
-      setMessage('Could not test this page. Check the address and try again.');
+      setMessage({ ok: false, text: sourceEditErrors.test });
     } finally {
       setBusy(false);
     }
@@ -43,9 +46,9 @@ function Source({ source }: { source: WebSource }) {
     try {
       if (enabled === undefined) removeWebSource(source.id);
       else toggleWebSource(source.id, enabled);
-      setMessage('');
+      setMessage(null);
     } catch (error) {
-      setMessage((error as Error).message);
+      setMessage({ ok: false, text: (error as Error).message });
     }
     setDeleting(false);
   };
@@ -54,24 +57,24 @@ function Source({ source }: { source: WebSource }) {
       <View style={styles.source}>
         <View style={styles.row}>
           <Text style={styles.name}>{source.name}</Text>
-          <Toggle value={source.enabled} accessibilityLabel={source.kind === 'website' ? `Show ${destination} in website search` : `Search ${destination}`} onValueChange={change} />
+          <Toggle value={source.enabled} accessibilityLabel={source.kind === 'website' ? discoveryCopy.webSources.showInWebsiteSearch(destination) : discoveryCopy.webSources.searchSource(destination)} onValueChange={change} />
         </View>
         <Text style={styles.address}>{source.url}</Text>
         <Caption>{source.kind === 'directory'
-          ? 'Maglev reads this directory and matches names on your phone. Test looks for “ubuntu” locally.'
+          ? discoveryCopy.webSources.directoryNote
           : source.kind === 'search'
-            ? 'Turning this on sends your searches to this site. Test sends “ubuntu” once.'
-            : 'This site only receives your query when you choose it under Search a website.'}</Caption>
-        {message ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text> : null}
+            ? discoveryCopy.webSources.searchNote
+            : discoveryCopy.webSources.websiteNote}</Caption>
+        {message ? <Banner tone={message.ok ? 'success' : 'danger'} title={message.text} /> : null}
         {deleting ? (
           <ButtonPair>
-            <Button label="Remove source" variant="dangerFilled" guardKey={source.id} onPress={() => change()} />
-            <Button label="Cancel" variant="secondary" onPress={() => setDeleting(false)} />
+            <Button label={discoveryCopy.webSources.removeSource} variant="dangerFilled" guardKey={source.id} onPress={() => change()} />
+            <Button label={discoveryCopy.webSources.cancel} variant="secondary" onPress={() => setDeleting(false)} />
           </ButtonPair>
         ) : (
           <ButtonPair keepOrder>
-            {readsWebFiles(source) ? <Button label="Test" loading={busy} variant="secondary" onPress={test} /> : null}
-            <Button label="Remove" variant="ghostDanger" onPress={() => setDeleting(true)} />
+            {readsWebFiles(source) ? <Button label={discoveryCopy.webSources.test} loading={busy} variant="secondary" onPress={test} /> : null}
+            <Button label={discoveryCopy.webSources.remove} variant="ghostDanger" onPress={() => { haptic('warn'); setDeleting(true); }} />
           </ButtonPair>
         )}
       </View>
@@ -116,7 +119,7 @@ export function WebSources({ title }: { title: string }) {
     try {
       const file = await DocumentPicker.getDocumentAsync({
         type: ['application/json', 'text/plain', 'application/octet-stream'], copyToCacheDirectory: false, multiple: false,
-      }).catch(() => { throw new Error('Could not open the file picker. Try again.'); });
+      }).catch(() => { throw new Error(sourceEditErrors.picker); });
       if (controller.signal.aborted || file.canceled) return;
       const text = await readWebFile(file.assets[0].uri);
       if (!controller.signal.aborted) setPreview(previewWebSources(text));
@@ -132,7 +135,7 @@ export function WebSources({ title }: { title: string }) {
   const confirm = () => {
     try {
       importWebSources(preview);
-      setImported(preview.length === 1 ? 'Imported 1 source.' : `Imported ${preview.length} sources.`);
+      setImported(discoveryCopy.webSources.imported(preview.length));
       setPreview([]);
       setError('');
     } catch (reason) {
@@ -159,71 +162,71 @@ export function WebSources({ title }: { title: string }) {
   return (
     <>
       <Card>
-        <ListRow icon="plus" iconTone="accent" title="Web sources" pressableRef={trigger} subtitle="Add a file source or website shortcut"
-          value={rows.length ? `${rows.filter(source => source.enabled).length} on` : undefined}
+        <ListRow icon="plus" iconTone="accent" title={discoveryCopy.webSources.title} pressableRef={trigger} subtitle={discoveryCopy.webSources.subtitle}
+          value={rows.length ? discoveryCopy.webSources.onCount({ count: rows.filter(source => source.enabled).length }) : undefined}
           onPress={() => setOpen(true)} />
       </Card>
-      <Sheet visible={open} title={adding ? 'Add web source' : preview.length ? 'Review sources' : title} returnFocusRef={trigger}
+      <Sheet visible={open} title={adding ? discoveryCopy.webSources.addTitle : preview.length ? discoveryCopy.webSources.reviewTitle : title} returnFocusRef={trigger}
         footer={imported ? <Text style={styles.notice} accessibilityLiveRegion="polite">{imported}</Text> : null}
         onClose={close}>
         <View style={styles.stack}>
           {webSourcesUnavailable() ? (
             <>
-              <Caption tone="warning">Could not read your saved web sources. Maglev will skip them until it can read them again.</Caption>
+              <Banner tone="danger" title={sourceEditErrors.web} />
               <ButtonPair>
-                <Button label="Try again" onPress={retryWebSources} />
-                <Button label="Close" variant="secondary" onPress={close} />
+                <Button label={discoveryCopy.webSources.tryAgain} onPress={retryWebSources} />
+                <Button label={discoveryCopy.webSources.close} variant="secondary" onPress={close} />
               </ButtonPair>
             </>
           ) : preview.length ? (
             <>
-              <Caption>Check each address before importing. All sources start off. Turn on only the ones you trust.</Caption>
+              <Caption>{discoveryCopy.webSources.checkAddresses}</Caption>
               {preview.map(source => (
                 <Card key={source.url}>
                   <View style={styles.source}>
                     <Text style={styles.previewName}>{source.name}</Text>
                     <Text style={styles.address}>{source.url}</Text>
                     <Caption>{source.kind === 'directory'
-                      ? 'Directory. Maglev matches file names on your phone.'
+                      ? discoveryCopy.webSources.directoryPreview
                       : source.kind === 'search'
-                        ? 'File search. When enabled, this site receives your searches.'
-                        : 'Website. Your search goes here only when you choose this site.'}</Caption>
+                        ? discoveryCopy.webSources.searchPreview
+                        : discoveryCopy.webSources.websitePreview}</Caption>
                   </View>
                 </Card>
               ))}
-              {error ? <Caption tone="warning">{error}</Caption> : null}
+              {error ? <Banner tone="danger" title={error} /> : null}
               <ButtonPair>
-                <Button label={preview.length === 1 ? 'Import 1 source' : `Import ${preview.length} sources`} onPress={confirm} />
-                <Button label="Cancel" variant="secondary" onPress={() => { setPreview([]); setError(''); }} />
+                <Button label={discoveryCopy.webSources.importCount(preview.length)} onPress={confirm} />
+                <Button label={discoveryCopy.webSources.cancel} variant="secondary" onPress={() => { setPreview([]); setError(''); }} />
               </ButtonPair>
             </>
           ) : adding ? (
             <>
-              <SegmentedControl<WebSource['kind']> value={kind} onChange={setKind} accessibilityLabel="Source type"
-                options={[{ value: 'directory', label: 'Directory' }, { value: 'search', label: 'File search' }, { value: 'website', label: 'Website' }]} />
-              <TextField label="Name" onSurface value={name} onChangeText={setName} maxLength={60} placeholder="My library" />
-              <TextField label="Address" mono onSurface keyboardType="url" value={url} onChangeText={setUrl} maxLength={2048}
-                placeholder={kind === 'directory' ? 'https://example.org/files/' : 'https://example.org/search?q={query}'}
-                error={url && !valid ? (kind === 'directory' ? 'Use a public HTTPS page without search parameters.' : 'Use a public HTTPS page with one parameter, like ?q={query}.') : undefined}
-                help={kind === 'directory' ? 'Search file names on your phone.' : 'Use {query} where the site expects your search words.'} />
+              <SegmentedControl<WebSource['kind']> value={kind} onChange={setKind} accessibilityLabel={discoveryCopy.webSources.sourceType}
+                options={[{ value: 'directory', label: discoveryCopy.webSources.kinds.directory }, { value: 'search', label: discoveryCopy.webSources.kinds.search }, { value: 'website', label: discoveryCopy.webSources.kinds.website }]} />
+              <TextField label={discoveryCopy.webSources.nameLabel} onSurface value={name} onChangeText={setName} maxLength={60} placeholder={discoveryCopy.webSources.namePlaceholder} />
+              <TextField label={discoveryCopy.webSources.addressLabel} mono onSurface keyboardType="url" value={url} onChangeText={setUrl} maxLength={2048}
+                placeholder={kind === 'directory' ? 'https://example.org/files/' : 'https://example.org/search?q={query}' /* i18n-ok: example addresses */}
+                error={url && !valid ? (kind === 'directory' ? discoveryCopy.webSources.directoryAddressError : discoveryCopy.webSources.queryAddressError({ token: '{query}' })) : undefined}
+                help={kind === 'directory' ? discoveryCopy.webSources.directoryHelp : discoveryCopy.webSources.queryHelp({ token: '{query}' })} />
               <Caption>{kind === 'website'
-                ? 'Open this search in the browser from Search a website. New sources start off.'
-                : 'Use a public page with direct links to files on the same site. Leave out private links and passwords. New sources start off.'}</Caption>
-              {error ? <Caption tone="warning">{error}</Caption> : null}
+                ? discoveryCopy.webSources.websiteNewNote
+                : discoveryCopy.webSources.fileNewNote}</Caption>
+              {error ? <Banner tone="danger" title={error} /> : null}
               <ButtonPair>
-                <Button label="Add source" disabled={!valid || !name.trim()} onPress={save} />
-                <Button label="Cancel" variant="secondary" onPress={() => { setAdding(false); setError(''); }} />
+                <Button label={discoveryCopy.webSources.addSource} disabled={!valid || !name.trim()} onPress={save} />
+                <Button label={discoveryCopy.webSources.cancel} variant="secondary" onPress={() => { setAdding(false); setError(''); }} />
               </ButtonPair>
             </>
           ) : (
             <>
-              <Caption>File sources work in All and Other. Website shortcuts appear under Search a website. Watches skip both.</Caption>
+              <Caption>{discoveryCopy.webSources.sectionNote}</Caption>
               <ButtonPair keepOrder>
-                <Button label="Add web source" icon="plus" variant="secondary" disabled={reading} onPress={start} />
-                <Button label="Import JSON" variant="secondary" loading={reading} onPress={pick} />
+                <Button label={discoveryCopy.webSources.addTitle} icon="plus" variant="secondary" disabled={reading} onPress={start} />
+                <Button label={discoveryCopy.webSources.importJson} variant="secondary" loading={reading} onPress={pick} />
               </ButtonPair>
-              {error ? <Caption tone="warning">{error}</Caption> : null}
-              <NamedChoices items={rows} placeholder="Find a web source">
+              {error ? <Banner tone="danger" title={error} /> : null}
+              <NamedChoices items={rows} placeholder={discoveryCopy.webSources.find}>
                 {matches => matches.map(source => <Source key={source.id} source={source} />)}
               </NamedChoices>
             </>

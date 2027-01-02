@@ -1,4 +1,5 @@
-import { RELINK, sessionCopy } from '../../constants/copy.ts';
+import { RELINK, allFilesAccessCopy, sessionCopy } from '../../constants/copy.ts';
+import { accountControlsCopy } from '../../constants/accountControlsCopy.ts';
 import { passwordCopy as c } from '../../constants/passwordCopy.ts';
 import { PERMISSION_TEXT } from '../downloadCopy.ts';
 import type { PasswordFailure, Reply } from './types.ts';
@@ -7,47 +8,49 @@ import type { PasswordFailure, Reply } from './types.ts';
 export type FailureAction = 'settings' | 'edit' | 'retry' | 'open' | 'import' | 'pickFile' | 'pickFolder';
 export type Failure = { text: string; action?: FailureAction; label?: string };
 
+const words = accountControlsCopy.passwordFailure;
+
 const LABEL: Record<FailureAction, string> = {
   settings: c.page.noLock.action,
   edit: c.entry.edit,
   retry: c.tryAgain,
-  open: 'Open it',
-  import: 'Import',
-  pickFile: 'Pick a file',
-  pickFolder: 'Pick folder',
+  open: words.labels.open,
+  import: words.labels.import,
+  pickFile: words.labels.pickFile,
+  pickFolder: words.labels.pickFolder,
 };
 
 const LINES: Record<string, [string, FailureAction?, string?]> = {
   PW_NO_SCREEN_LOCK: [c.page.noLock.body, 'settings'],
   PW_KEY_LOST: [c.entry.lost, 'edit'],
-  PW_UNLOCK_FAILED: ["Couldn't check that it's you.", 'retry'],
-  PW_UNLOCK_LOCKED: ['Too many tries. Lock your phone, unlock it, and try again.', 'retry'],
-  PW_USE_PIN: ['Use your PIN, pattern or password this time.', 'retry'],
+  PW_UNLOCK_FAILED: [words.unlockFailed, 'retry'],
+  PW_UNLOCK_LOCKED: [words.unlockLocked, 'retry'],
+  PW_USE_PIN: [words.usePin, 'retry'],
   PW_BUSY: [c.page.busy.body, 'retry'],
-  PW_STORE_UNREADABLE: ["Maglev can't read your saved passwords.", 'retry'],
-  PW_WRITE_FAILED: ["Couldn't save. Your phone may be full. Nothing was changed.", 'retry'],
-  PW_CLEAR_PARTIAL: ["Passwords were removed, but clearing isn't finished. Try again.", 'retry'],
-  PW_CLEAR_CHANGED: ['Your saved passwords changed. Check them before clearing again.', 'retry'],
-  PW_GONE: ["This password isn't saved any more."],
-  PW_EXISTS: ['That name is already saved for this site.', 'open'],
-  PW_BAD_ADDRESS: ['Type a website address, like example.com.'],
-  PW_NOT_SECURE: ["This address isn't secure, so Maglev won't save or fill a password for it."],
-  PW_EMPTY: ['Type a password.'],
-  PW_TOO_LONG: ["That's too long to save."],
-  PW_PICK_ACCOUNT: ['Choose which account this is for.'],
-  PW_PAGE_CHANGED: ['The page changed, so nothing was filled in. Tap the box again.'],
-  PW_OFFER_GONE: ['There is nothing left to save.'],
+  PW_STORE_UNREADABLE: [words.storeUnreadable, 'retry'],
+  PW_WRITE_FAILED: [words.writeFailed, 'retry'],
+  PW_CLEAR_PARTIAL: [words.clearPartial, 'retry'],
+  PW_CLEAR_CHANGED: [words.clearChanged, 'retry'],
+  PW_GONE: [words.gone],
+  PW_EXISTS: [words.exists, 'open'],
+  PW_BAD_ADDRESS: [words.badAddress({ example: c.add.addressPlaceholder })],
+  PW_NOT_SECURE: [words.notSecure],
+  PW_EMPTY: [words.empty],
+  PW_TOO_LONG: [words.tooLong],
+  PW_PICK_ACCOUNT: [words.pickAccount],
+  PW_PAGE_CHANGED: [words.pageChanged],
+  PW_OFFER_GONE: [words.offerGone],
   PW_OLD_WEBVIEW: [c.page.oldWebView.body],
   PW_IMPORT_CHANGED: [c.import.changed, 'import'],
-  PW_IMPORT_GONE: ['Pick the file again.', 'pickFile'],
-  PW_FILE_UNREADABLE: ["Maglev couldn't read that file.", 'pickFile', 'Pick another file'],
-  PW_FILE_EMPTY: ['There are no passwords in that file.', 'pickFile', 'Pick another file'],
-  PW_FILE_TOO_BIG: ['That file is too big.', 'pickFile', 'Pick another file'],
-  PW_FILE_LOCKED: ['That file is locked with a password. Export it again without one.', 'pickFile', 'Pick another file'],
-  PW_FILE_NOT_PASSWORDS: ['That file has no address, name and password columns.', 'pickFile', 'Pick another file'],
-  PW_UNDO_GONE: ["This import can't be undone any more."],
-  PW_EXPORT_FAILED: ["Couldn't write the file. Pick another folder.", 'pickFolder'],
-  PW_NOT_AVAILABLE: [`${c.needsAndroid}.`],
+  PW_IMPORT_GONE: [words.importGone, 'pickFile'],
+  PW_FILE_UNREADABLE: [words.fileUnreadable, 'pickFile', words.labels.pickAnother],
+  PW_FILE_EMPTY: [words.fileEmpty, 'pickFile', words.labels.pickAnother],
+  PW_FILE_TOO_BIG: [words.fileTooBig, 'pickFile', words.labels.pickAnother],
+  PW_FILE_LOCKED: [words.fileLocked, 'pickFile', words.labels.pickAnother],
+  PW_FILE_NOT_PASSWORDS: [words.fileNotPasswords, 'pickFile', words.labels.pickAnother],
+  PW_UNDO_GONE: [words.undoGone],
+  PW_EXPORT_FAILED: [words.exportFailed, 'pickFolder'],
+  PW_NOT_AVAILABLE: [words.needsAndroid],
 };
 
 /** The person closed the prompt, or the phone's app took over meanwhile: nothing to say. */
@@ -92,6 +95,8 @@ export function signInLine(reply: Reply, gaveLink = false): string | null {
       return RELINK.storageFailed;
     case 'PERMISSION':
       return PERMISSION_TEXT;
+    case 'ALL_FILES_ACCESS_OFF':
+      return allFilesAccessCopy.heldSentence;
     default:
       return failure(reply)?.text ?? null;
   }

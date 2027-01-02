@@ -52,6 +52,8 @@ pub struct Mp4Tags {
     pub lyrics: String,
     /// JPEG or PNG bytes; anything else is left out.
     pub cover: Vec<u8>,
+    /// A late picture must never replace artwork that came with the song.
+    pub only_missing_cover: bool,
     /// The release date as `YYYY-MM-DD` (`©day`).
     pub date: String,
     /// A short description (`desc`), cut to 255 bytes; a cut one ends with "…".
@@ -473,6 +475,10 @@ fn plan<R: Read + Seek>(r: &mut R, len: u64, tags: &Mp4Tags, audio_only: bool, w
     let mut moov = vec![0u8; moov_len as usize];
     r.seek(SeekFrom::Start(moov_at.start)).map_err(|_| Mp4TagError::Io)?;
     r.read_exact(&mut moov).map_err(|_| Mp4TagError::Io)?;
+    // Also decline ambiguous or non-standard metadata layouts carrying the cover atom.
+    if tags.only_missing_cover && moov.windows(4).any(|w| w == b"covr") {
+        return Err(Mp4TagError::NotPlain);
+    }
     // Positions inside the buffer from here on.
     let body = moov_at.body - moov_at.start;
     let kids = children(&moov, body, moov_len).ok_or(Mp4TagError::NotPlain)?;
@@ -1035,6 +1041,16 @@ mod tests {
         let ftyp = ftyp();
         let src = cat(&[ftyp, bx(b"moov", &full(b"mvhd", &[0u8; 96])), bx(b"mdat", MEDIA)]);
         assert_eq!(tag(&src, &tags(), true), Err(Mp4TagError::NotPlain));
+    }
+
+    #[test]
+    fn deferred_cover_only_fills_missing_artwork() {
+        let src = tag(&song(true, false, &[]), &Mp4Tags { lyrics: "words".into(), ..Default::default() }, true).unwrap();
+        let patch = Mp4Tags { cover: tags().cover, only_missing_cover: true, ..Default::default() };
+        let out = tag(&src, &patch, true).unwrap();
+        assert_eq!(item_of(&out, b"covr"), Some((13, tags().cover)));
+        assert_eq!(item_of(&out, b"\xa9lyr"), item_of(&src, b"\xa9lyr"));
+        assert!(tag(&out, &patch, true).is_err());
     }
 
     #[test]

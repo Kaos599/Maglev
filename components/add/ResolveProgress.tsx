@@ -8,6 +8,8 @@ import { useForegroundPoll } from '../../utils/useForegroundPoll';
 import { sameFields } from '../transfers/snapshots';
 import { Button, ProgressBar } from '../ui';
 import { PixelIcon } from '../PixelIcon';
+import { addCopy } from '../../constants/addCopy.ts';
+import { formatGroupedNumber } from '../../utils/i18n/locale.ts';
 
 /** The secondary action appears after this long. */
 const START_NOW_AFTER_MS = 5000;
@@ -77,13 +79,17 @@ export function ResolveProgress({ infoHash, discoveryHint, starting, onStartNow,
   let line: string | null = null;
   const hint = activity && !activity.dht && !activity.peersFound ? discoveryHint : undefined;
   if (infoHash && activity !== undefined && !hint) {
-    line = activity && activity.dht ? `Looking for people sharing it${activity.peersFound > 0 ? ` · trying ${activity.peersFound.toLocaleString('en-US')} ${activity.peersFound === 1 ? 'address' : 'addresses'}` : ''}` : 'Asking trackers…';
+    line = activity && activity.dht
+      ? activity.peersFound > 0
+        ? addCopy.tryingAddresses(activity.peersFound, { count: formatGroupedNumber(activity.peersFound) })
+        : addCopy.peopleSharing
+      : addCopy.askingTrackers;
   }
   const showStartNow = !!infoHash && elapsed >= START_NOW_AFTER_MS;
 
   return (
     <View style={styles.centered} accessibilityLiveRegion="polite">
-      <Text style={styles.heading}>Getting torrent info…</Text>
+      <Text style={styles.heading}>{addCopy.gettingTorrent}</Text>
       <View style={styles.loadingBar}>
         <ProgressBar indeterminate decorative />
       </View>
@@ -95,14 +101,14 @@ export function ResolveProgress({ infoHash, discoveryHint, starting, onStartNow,
       ) : null}
       <View style={styles.row}>
         <PixelIcon name="clock" size={16} color={colors.textMuted} />
-        <Text style={styles.timer} accessibilityLabel={`${Math.floor(elapsed / 1000)} seconds`}>{clock(elapsed)}</Text>
+        <Text style={styles.timer} accessibilityLabel={addCopy.seconds({ seconds: Math.floor(elapsed / 1000) })}>{clock(elapsed)}</Text>
       </View>
-      <Text style={styles.body}>{hint ?? 'This can take up to a minute for magnet links.'}</Text>
+      <Text style={styles.body}>{hint ?? addCopy.magnetWait}</Text>
       {sortNote ? <Text style={styles.body}>{sortNote}</Text> : null}
       {showStartNow ? (
-        <Button label="Start now, choose files later" variant="secondary" loading={starting} onPress={onStartNow} />
+        <Button label={addCopy.startLater} variant="secondary" loading={starting} onPress={onStartNow} />
       ) : null}
-      <Button label="Cancel" variant="ghost" disabled={starting} onPress={onCancel} />
+      <Button label={addCopy.cancel} variant="ghost" disabled={starting} onPress={onCancel} />
     </View>
   );
 }

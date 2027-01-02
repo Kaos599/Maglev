@@ -14,6 +14,7 @@ import {
   type OpenSubtitlesState,
   type OpenSubtitlesTokenState,
 } from './opensubtitlesMachine.ts';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 export interface KeyValueStore {
   getItem(key: string): string | null;
@@ -96,26 +97,26 @@ export function openSubtitlesStatus(
   if (!prefs.hasKey || prefs.keyState === 'none') {
     return {
       configured: false,
-      title: 'Add OpenSubtitles',
-      line: 'Needs a free API key',
+      title: discoveryCopy.search.addOpenSubtitles,
+      line: discoveryCopy.search.openSubtitlesNeedsKey,
       tone: 'normal',
     };
   }
   if (prefs.keyState === 'checking') {
-    return { configured: true, title: 'OpenSubtitles', line: 'Checking API key…', tone: 'normal' };
+    return { configured: true, title: 'OpenSubtitles', line: discoveryCopy.search.openSubtitlesCheckingKey, tone: 'normal' };
   }
   if (prefs.keyState === 'rejected') {
-    return { configured: true, title: 'OpenSubtitles', line: 'Key rejected · Tap to fix', tone: 'danger' };
+    return { configured: true, title: 'OpenSubtitles', line: discoveryCopy.search.openSubtitlesRejectedKey, tone: 'danger' };
   }
   if (!sourceEnabled) {
-    return { configured: true, title: 'OpenSubtitles', line: 'Turned off', tone: 'normal' };
+    return { configured: true, title: 'OpenSubtitles', line: discoveryCopy.search.openSubtitlesTurnedOff, tone: 'normal' };
   }
   const q = effectiveAllowance(prefs, now);
   if (q.state === 'exhausted') {
     return {
       configured: true,
       title: 'OpenSubtitles',
-      line: `Out of downloads until ${formatResetClock(q.resetAt)}`,
+      line: discoveryCopy.search.openSubtitlesOutOfDownloads({ reset: formatResetClock(q.resetAt) }),
       tone: 'warning',
     };
   }
@@ -123,11 +124,11 @@ export function openSubtitlesStatus(
     return {
       configured: true,
       title: 'OpenSubtitles',
-      line: `Connected · ${q.remaining} of ${q.limit} left today`,
+      line: discoveryCopy.search.openSubtitlesRemaining({ remaining: q.remaining, limit: q.limit }),
       tone: 'normal',
     };
   }
-  return { configured: true, title: 'OpenSubtitles', line: 'Connected', tone: 'normal' };
+  return { configured: true, title: 'OpenSubtitles', line: discoveryCopy.search.openSubtitlesConnected, tone: 'normal' };
 }
 
 export function createOpenSubtitlesPrefsStore(kv: KeyValueStore, secrets: SecretStore) {

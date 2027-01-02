@@ -1,5 +1,6 @@
 package com.maglev.engine.service
 
+import com.maglev.engine.WithEnglishTexts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -7,7 +8,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class CompletionPolicyTest {
+class CompletionPolicyTest : WithEnglishTexts() {
     @Test fun notifiesOnEdgeAfterDownloading() = assertTrue(CompletionPolicy.shouldNotify(false, true, true))
     @Test fun recheckNeverNotifies() = assertFalse(CompletionPolicy.shouldNotify(false, true, false))
     @Test fun firstSightingNeverNotifies() = assertFalse(CompletionPolicy.shouldNotify(null, true, true))
@@ -26,7 +27,7 @@ class CompletionPolicyTest {
     @Test fun summaryTitleOne() = assertEquals("1 download finished", CompletionPolicy.summaryTitle(1))
 }
 
-class DownloadNoticeTextTest {
+class DownloadNoticeTextTest : WithEnglishTexts() {
     private val sep = DownloadNoticeText.SEP
 
     @Test fun etaWords() {
@@ -91,6 +92,29 @@ class DownloadNoticeTextTest {
         val vpn = TransferSummary(pausedByRules = 2, ruleReason = "vpn_required")
         assertEquals("Paused: waiting for VPN", DownloadNoticeText.stateTitle(vpn))
         assertEquals("Turn on your VPN to go on", DownloadNoticeText.stateText(vpn))
+        val access = TransferSummary(pausedByRules = 2, ruleReason = StorageHealth.ACCESS_OFF)
+        assertEquals("Maglev needs access to all files", DownloadNoticeText.stateTitle(access))
+        assertEquals("2 downloads will go on by themselves", DownloadNoticeText.stateText(access))
+        assertEquals("Waiting for access to all files${sep}45%", DownloadNoticeText.childWaitingRule(StorageHealth.ACCESS_OFF, 45))
+    }
+
+    @Test fun theAccessIsAskedForOnceInTheOngoingNotice() {
+        assertEquals("Maglev needs access to all files", DownloadNoticeText.accessLine("3 on the way", off = true))
+        assertNull(DownloadNoticeText.accessLine(DownloadNoticeText.NEEDS_ACCESS, off = true))
+        assertNull(DownloadNoticeText.accessLine("3 on the way", off = false))
+    }
+
+    @Test fun aRowHeldForTheAccessNamesItAndIsNotStoppedForGood() {
+        fun row(by: String, code: String?) = mapOf(
+            "id" to "a", "state" to "PAUSED", "paused_by" to by, "error" to code?.let { mapOf("code" to it) },
+        )
+        fun item(by: String, code: String?) = DownloadNoticeModel.items(listOf(row(by, code)), emptyList(), emptyList()).single()
+        assertEquals(StorageHealth.ACCESS_OFF, item("storage_unavailable", StorageHealth.ACCESS_OFF).pausedBy)
+        assertEquals("storage_unavailable", item("storage_unavailable", null).pausedBy)
+        assertFalse(item("user", StorageHealth.ACCESS_OFF).errored)
+        assertTrue(item("user", "DISK_FULL").errored)
+        val link = mapOf("id" to "dl_a", "state" to "paused", "paused_by" to "storage_unavailable", "error" to mapOf("code" to StorageHealth.ACCESS_OFF))
+        assertEquals(StorageHealth.ACCESS_OFF, DownloadNoticeModel.items(emptyList(), listOf(link), emptyList()).single().pausedBy)
     }
 
     @Test fun pausedByYouAndSeedingOnlyKeepTheirWords() {
@@ -129,7 +153,7 @@ class DownloadNoticeTextTest {
     }
 }
 
-class DownloadNoticeModelTest {
+class DownloadNoticeModelTest : WithEnglishTexts() {
     private val sep = DownloadNoticeText.SEP
     private val mib = 1024L * 1024
     private val m = DownloadNoticeModel
@@ -567,7 +591,7 @@ class DownloadNoticeModelTest {
     // endregion
 }
 
-class DownloadBatchTest {
+class DownloadBatchTest : WithEnglishTexts() {
     private val m = DownloadNoticeModel
     private fun item(key: String, phase: DownloadNoticeModel.Phase = DownloadNoticeModel.Phase.DOWNLOADING, errored: Boolean = false) =
         DownloadNoticeModel.Item(key, key, DownloadNoticeModel.Kind.TORRENT, phase, errored = errored)
@@ -757,7 +781,7 @@ class DownloadBatchTest {
     }
 }
 
-class NoticeFollowTest {
+class NoticeFollowTest : WithEnglishTexts() {
     private val gib = 1024L * 1024 * 1024
 
     private fun item(

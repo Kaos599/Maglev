@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { screen, settle } = require('./lib/screen.js');
+const { readAndroidStrings } = require('./lib/android-strings.js');
 const root = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
@@ -26,6 +27,12 @@ function check(name, fn) {
   const { accountLine, chargeLine, importCount, leftOutLines, searchRows, splitNames, offerAnswer, importFacts } = await import('../utils/passwords/logic.ts');
   const { hostText } = await import('../utils/passwords/logic.ts');
   const { passwordCopy: copy } = await import('../constants/passwordCopy.ts');
+  const joinedLists = await import('../constants/joinedListCopy.ts');
+  const accountControls = await import('../constants/accountControlsCopy.ts');
+  const browser = await import('../constants/browserCopy.ts');
+  const browserBaseCopy = await import('../constants/copy.ts');
+  const settingsCopy = await import('../constants/settingsBCopy.ts');
+  const locale = await import('../utils/i18n/locale.ts');
   const ACTION_NOTICE_MS = Number(/ACTION_NOTICE_MS = (\d+)/.exec(read('utils/openFile.ts'))[1]);
   // The words of the engine's own storage error, on every page.
   const storageFailed = "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in.";
@@ -69,7 +76,8 @@ function check(name, fn) {
         AccessibilityInfo: { announceForAccessibility: (t) => spoken.push([app.currentState, t]) } },
       'expo-router': { Stack: { Screen: 'Screen' }, useLocalSearchParams: () => ({ id: 'p1' }), useRouter: () => ({ back: () => gone.push('back'), push() {}, replace() {} }), useFocusEffect: (fn) => { onFocus = fn; } },
       'expo-clipboard': {}, 'maglev-engine': { PasswordBox: 'PasswordBox', onPasswordBoxFocus: hear('box'), finishPhoneSignIn: async () => {}, maglevEngine: { onNetworkChanged: hear('network'), addBlocksListener: hear('blocks') } },
-      passwordCopy: { passwordCopy: copy }, haptics: { haptic() {} }, theme: { radius: {}, spacing: {}, touch: {}, type: { body: {}, size: {} } },
+      passwordCopy: { passwordCopy: copy }, defineCopy: require('../utils/i18n/defineCopy.ts'), decisionCopy: require('../constants/decisionCopy.ts'), joinedListCopy: joinedLists, 'settingsBCopy.ts': settingsCopy, 'locale.ts': locale,
+      haptics: { haptic() {} }, theme: { radius: {}, spacing: {}, touch: {}, type: { body: {}, size: {} } },
       ThemeContext: { useTheme: () => ({ colors: {} }) }, EngineContext: { useEngineActions: () => ({ showNotice: (n, ms) => { notices.push(n.message); stays.push(ms); } }) }, openFile: { ACTION_NOTICE_MS },
       ui: names, SettingsParts: names, PasswordField: names, PasswordPage: names, useTell: { useTell: () => (reply, actions) => failures.push(actions) },
       bridge: { passwordsApi: api, onPasswordEvent: (_name, fn) => hear('passwords')(fn) }, errors: { failure }, front: { backInFront, onLeave, watchFocus }, windowFocus: { file: 'utils/passwords/windowFocus.ts' }, logic: { hostText, accountLine, splitNames, offerAnswer },
@@ -172,6 +180,8 @@ function check(name, fn) {
     const engine = {};
     new Function('require', 'exports', compile('modules/maglev-engine/src/MaglevPasswords.ts'))((name) => {
       if (name === 'expo-modules-core') return { Platform: { OS: 'android' }, requireOptionalNativeModule: () => native };
+      if (name === '../../../constants/accountControlsCopy.ts') return accountControls;
+      if (name === '../../../constants/passwordCopy.ts') return { passwordCopy: copy };
       throw Error('unexpected engine import ' + name);
     }, engine);
     const bridge = {};
@@ -180,6 +190,7 @@ function check(name, fn) {
       if (name === 'expo-modules-core') return { requireOptionalNativeModule: () => null };
       if (name === 'expo-secure-store') return storage;
       if (name === 'maglev-engine') return engine;
+      if (name === '../../constants/settingsBCopy.ts') return settingsCopy;
       throw Error('unexpected bridge import ' + name);
     }, bridge, false);
     const hooks = {};
@@ -1163,24 +1174,29 @@ function check(name, fn) {
     assert.equal(failure({ ok: false, code: 'PW_STORE_UNREADABLE' }).action, 'retry');
   });
 
-  await later('Clear browsing data clears nothing while the passwords can\'t be read, says where to go, and clears the rest without them', async () => {
+  const clearHistory = (reply) => {
     const cleared = [];
-    const p = open('components/browser/ClearHistorySheet.tsx', { passwordsClear: async () => ({ ok: false, code: 'PW_STORE_UNREADABLE' }) }, {
+    const p = open('components/browser/ClearHistorySheet.tsx', { passwordsClear: async () => reply }, {
       name: 'ClearHistorySheet', props: { visible: true, mode: 'browsing-data', onClose() {} }, modules: {
         'maglev-engine': { clearBrowserData: async (what) => { cleared.push(what); return { ok: true }; }, clearSiteIcons: async () => {}, clearTabStates: async () => {} },
-        copy: { historyCopy: { sheet: { clear: 'Clear', retry: 'Try again', cancel: 'Cancel', ranges: {} } }, notices: { browser: { dataCleared: 'Cleared' } } },
+        'browserCopy.ts': browser, copy: browserBaseCopy,
         PixelIcon: names, history: { clearHistoryRange: async () => { cleared.push('history'); } }, search: { clearSiteChecks() {} }, siteIcons: { forgetSiteIcons() {} },
       } });
-    const box = () => p.all('PressableScale').at(-1).props;
-    box().onPress();
-    await p.tap('Clear');
+    const togglePasswords = () => p.one('PressableScale', { accessibilityLabel: `${copy.clear.title}. ${copy.clear.line}` }).onPress();
+    return { p, cleared, togglePasswords };
+  };
+
+  await later('Clear browsing data clears nothing while the passwords can\'t be read, says where to go, and clears the rest without them', async () => {
+    const { p, cleared, togglePasswords } = clearHistory({ ok: false, code: 'PW_STORE_UNREADABLE' });
+    togglePasswords();
+    await p.tap(browserBaseCopy.historyCopy.sheet.clear);
     assert.deepEqual(cleared, []);
     assert.equal(p.one('Banner').title, copy.clear.unreadable);
     assert.match(copy.clear.unreadable, /^Nothing was cleared.*can't read.*Settings → Browser → Passwords/);
-    box().onPress();
-    await p.tap('Try again');
+    togglePasswords();
+    await p.tap(browserBaseCopy.historyCopy.sheet.retry);
     assert.deepEqual(cleared, [{ cookies: true, cache: true }, 'history']);
-    assert.deepEqual(p.notices, ['Cleared']);
+    assert.deepEqual(p.notices, ['Browsing data cleared.']);
   });
 
   await later('a tap on the one that is in charge only by default stores it, and one that is stored is left alone', async () => {
@@ -1347,6 +1363,7 @@ function check(name, fn) {
   const { sessionCopy } = await import('../constants/copy.ts');
   const real = {
     copy: await import('../constants/copy.ts'), downloadCopy: await import('../utils/downloadCopy.ts'),
+    transfersCopy: await import('../constants/transfersCopy.ts'),
     sessionHandOff: await import('../utils/browser/sessionHandOff.ts'), reasons: await import('../utils/blocks/reasons.ts'),
   };
   const downloadPage = (more = {}, api = {}, does = {}) => {
@@ -1377,7 +1394,7 @@ function check(name, fn) {
       sortDestination: { friendlySavePath: String, rootFolderLeaf: String }, SettingsParts: { friendlyPath: String, formatLimit: String },
       useFollowToggle: { useFollowToggle: () => [false, none] }, StatusLine: { toneColor: none }, useStatusOpts: { useFlowClock: () => ({}) },
       useDownloadActions: { useDownloadActions: () => actions }, rowModel: { downloadRowFacts: () => ({ show: false }) }, useSubtitleEntry: { useSubtitleAvailability: none },
-      useActiveBlocks: { useLiveBlockContext: () => ({}) }, useVideoSiteRefresh: { useRefreshMarks: none }, relink: { file: 'components/transfers/relink.ts' }, ...real,
+      useActiveBlocks: { useLiveBlockContext: () => ({}) }, useVideoSiteRefresh: { useRefreshMarks: none }, relink: { file: 'components/transfers/relink.ts' }, savedTo: { file: 'utils/savedTo.ts' }, ...real,
     };
     const p = screen('app/download/[id].tsx', { modules: new Proxy(given, { has: () => true, get: (all, k) => all[k] ?? names }) });
     // What is read or heard, but for the field a link can still be pasted in.
@@ -1536,13 +1553,19 @@ function check(name, fn) {
   });
 
   console.log('what a prompt and a question say');
+  const androidStrings = await readAndroidStrings();
   check('every prompt says what it is for, in the words of the contract', () => {
     const kotlin = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/UnlockSession.kt');
-    const says = [...kotlin.matchAll(/^    [A-Z_]+\("([^"]+)"\)/gm)].map((m) => `${m[1]}.`);
+    const prompts = [...kotlin.matchAll(/^    [A-Z_]+\(R\.string\.(maglev_password_unlock_[a-z_]+)\)/gm)];
+    const says = prompts.map(([, id]) => androidStrings[id]);
+    const phoneUnlock = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/PhoneUnlock.kt');
+    assert.match(kotlin, /val text: String get\(\) = text\(reason\)/);
+    assert.match(phoneUnlock, /prompt\(a, why\.text, answer\)/);
+    assert.match(phoneUnlock, /confirm\(a, why\.text, answer\)/);
     const start = page.indexOf('| For | The text ends with |');
-    const wanted = page.slice(start).split('\n\n')[0].split('\n').slice(2).map((l) => l.match(/"([^"]+)"/)[1]);
+    const wanted = page.slice(start).split('\n\n')[0].split('\n').slice(2).map((l) => `Maglev needs this to ${l.match(/"([^"]+)"/)[1]}`);
     assert(wanted.length >= 14);
-    assert.deepEqual([...says].sort(), [...wanted].sort());
+    assert.deepEqual(says, wanted);
     assert.equal(new Set(says).size, says.length);
   });
   check('undoing an import asks first, on both pages, with what goes and what comes back', () => {
@@ -1633,7 +1656,9 @@ function check(name, fn) {
     for (const code of ['AUTH_REQUIRED', 'LINK_REFUSED']) assert.equal(signInLine({ ok: false, code, message: 'nas said no' }), copy.download.refused);
     assert(copy.download.refused.length <= 70);
     assert.equal(signInLine({ ok: false, code: 'PW_UNLOCK_CANCELLED' }), null);
-    assert.equal(signInLine({ ok: false, code: 'PW_KEY_LOST' }), copy.entry.lost);
+    const { allFilesAccessCopy } = require('../constants/copy.ts');
+    const needs = `${allFilesAccessCopy.held}.`;
+    assert.equal(signInLine({ ok: false, code: 'ALL_FILES_ACCESS_OFF' }), needs);    assert.equal(signInLine({ ok: false, code: 'PW_KEY_LOST' }), copy.entry.lost);
     for (const code of ['BLOCKED', 'FILE_CHANGED', 'NETWORK', 'INVALID_STATE']) {
       const line = signInLine({ ok: false, code, message: 'raw engine text' });
       assert(line && !/raw/.test(line), code);
@@ -1795,10 +1820,12 @@ function check(name, fn) {
     assert(/passwords: false/.test(sheet) && !/passwords: true/.test(sheet));
     assert(sheet.indexOf('passwordsClear()') > 0 && sheet.indexOf('passwordsClear()') < sheet.indexOf('clearBrowserData({'), 'the unlock comes before anything is cleared');
   });
-  check('Clear does not claim a failed password cleanup changed nothing', () => {
-    const sheet = read('components/browser/ClearHistorySheet.tsx');
-    assert(/reply\.code === 'PW_WRITE_FAILED'/.test(sheet));
-    assert(/Passwords may already have been removed/.test(sheet));
+  await later('Clear does not claim a failed password cleanup changed nothing', async () => {
+    const { p, cleared, togglePasswords } = clearHistory({ ok: false, code: 'PW_WRITE_FAILED' });
+    togglePasswords();
+    await p.tap(browserBaseCopy.historyCopy.sheet.clear);
+    assert.equal(p.one('Banner').title, "Passwords may already have been removed, but clearing wasn't finished. Try again.");
+    assert.deepEqual(cleared, []);
   });
   check('an unconfirmed deletion keeps a retry action after its row disappears', () => {
     const entry = read('app/settings/passwords-entry.tsx');

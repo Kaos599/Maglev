@@ -101,6 +101,13 @@ async function testFoundIdentity() {
   const end = view.indexOf('\n    private fun kindFromMime', start);
   const callback = view.slice(start, end);
   assert(start >= 0 && end > start);
+  const exportDone = callback.indexOf('loading = false');
+  for (const kind of ['fromBlobDownload(', 'fromDataDownload(']) {
+    assert(callback.indexOf(kind) >= 0 && callback.indexOf(kind) < exportDone, 'a slow export consumes its tap before loading clears');
+  }
+  const ordinary = callback.slice(callback.indexOf('val norm ='));
+  assert(ordinary.indexOf('DownloadRules.tapped(') >= 0 && ordinary.indexOf('DownloadRules.tapped(') < ordinary.indexOf('loading = false'),
+    'a slow download still sees its in-flight tap');
   assert.match(callback, /"url" to url\b/, 'the download event uses the original request');
   assert.match(callback, /FoundClassifier\.item\(url, c, "download"/, 'the found item receives the original request');
   assert.match(callback, /PageScan\.classifyDownload\(url, cleanMime\)/, 'the callback classifies disguised HLS without overriding known files');

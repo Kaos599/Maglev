@@ -7,6 +7,8 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
 import androidx.annotation.RequiresApi
+import com.maglev.engine.R
+import com.maglev.engine.text
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -82,6 +84,6 @@ internal class PhoneUnlock(private val activity: () -> Activity?) : Unlock {
 
     companion object {
         private const val REQUEST = 7422
-        private const val TITLE = "Confirm it's you"
+        private val TITLE get() = text(R.string.maglev_password_unlock_title)
     }
 }

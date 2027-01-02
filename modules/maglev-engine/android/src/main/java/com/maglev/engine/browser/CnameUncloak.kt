@@ -431,6 +431,14 @@ internal class CnameCache(
             // putIfAbsent, then start: a lookup that finishes at once must not remove its entry before it is added.
             val fresh = InFlight(CompletableFuture(), now)
             if (inFlight.putIfAbsent(key, fresh) == null) {
+                // A prefetch may have completed since the initial cache miss. Publishing the slot
+                // first ensures a concurrent reader either joins it or sees that cached answer.
+                val completed = cache[key]
+                if (completed != null && completed.expiresAt > now) {
+                    fresh.future.complete(completed.chain)
+                    inFlight.remove(key, fresh)
+                    return fresh
+                }
                 if (inFlight.size > maxHosts) sweepInFlight(now)
                 startLookup(key, fresh)
                 return fresh

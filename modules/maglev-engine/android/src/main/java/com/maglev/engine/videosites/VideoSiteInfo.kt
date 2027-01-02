@@ -1,6 +1,9 @@
 package com.maglev.engine.videosites
 
+import com.maglev.engine.R
 import com.maglev.engine.storage.StreamMuxer
+import com.maglev.engine.text
+import com.maglev.engine.textLocale
 import org.json.JSONObject
 import kotlin.math.ln
 import kotlin.math.pow
@@ -351,10 +354,14 @@ object VideoSiteInfo {
         return out.sortedBy { it.position }
     }
 
+    // The names of files whose site gave neither a title nor its own name. They are the same in every language.
+    const val VIDEO_NAME = "Video" // i18n-ok: a file name
+    const val PHOTO_NAME = "Photo" // i18n-ok: a file name
+
     /** "Title.jpg" for a post with one photo, "Title 3.jpg" (its place in the post) when it has more. As `photoFileName`. */
     fun photoFileName(info: Info, p: Photo): String {
         val title = cleanTitle(info.title)
-        val fallback = cleanTitle(info.site.ifEmpty { "Photo" }).ifEmpty { "Photo" }
+        val fallback = cleanTitle(info.site).ifEmpty { PHOTO_NAME }
         val base = if (title.isNotEmpty()) title else fallback
         return (if (info.photos.size > 1) "$base ${p.position}" else base) + "." + p.ext
     }
@@ -876,7 +883,7 @@ object VideoSiteInfo {
         val chosenLead = selectedLead?.let { lead -> savableAudio.firstOrNull { sameSound(it, lead) } }
         val soundName = if (trackGroups.size > 1 && chosenLead != null) {
             val first = trackGroups[trackKey(chosenLead)]?.minByOrNull { it.index }
-            first?.let { languageName(str(it.f, "language")?.trim()).ifEmpty { "Track ${it.index + 1}" } }
+            first?.let { languageName(str(it.f, "language")?.trim()).ifEmpty { text(R.string.maglev_video_sound_track, it.index + 1) } }
         } else {
             null
         }
@@ -1068,14 +1075,15 @@ object VideoSiteInfo {
     /** The file name, as `suggestedBaseName` builds it, plus the extension. */
     fun fileName(info: Info, o: Option, named: String? = null): String {
         val site = cleanTitle(info.site)
-        val fallback = cleanTitle(if (site.isNotEmpty() && info.id.isNotEmpty()) "$site ${info.id}" else site.ifEmpty { info.id }).ifEmpty { "Video" }
+        val fallback = cleanTitle(if (site.isNotEmpty() && info.id.isNotEmpty()) "$site ${info.id}" else site.ifEmpty { info.id })
+            .ifEmpty { VIDEO_NAME }
         val title = cleanTitle(named ?: info.title)
         val base = if (title.isNotEmpty() && !title.contains('/') && !title.contains('\\')) title else fallback
         return (if (o.height != null) "$base ${o.height}p" else base) + "." + o.ext
     }
 
     /** The headers the engine understands, from a part's own (as `engineHeaders`). */
-    private fun engineHeaders(p: Part): Map<String, String> {
+    internal fun engineHeaders(p: Part): Map<String, String> {
         val out = LinkedHashMap<String, String>()
         for ((k, v) in p.headers) {
             when (k.lowercase()) {
@@ -1157,39 +1165,61 @@ object VideoSiteInfo {
     /** "1080p · 240 MB" (exact), "1080p · ~240 MB" (estimate), "1080p · —" when the size is unknown, "Audio only · downloads ~4.8 MB" when taken out of a video: the Quick card's quality line. */
     fun line(o: Option): String {
         val prefix = when {
-            o.audioOnly -> "Audio only"
+            o.audioOnly -> text(R.string.maglev_video_option_audio)
             o.height != null -> "${o.height}p"
-            else -> "Video"
+            else -> text(R.string.maglev_video_option_video)
         }
         return when {
-            o.estBytes == null -> "$prefix · —"
+            o.estBytes == null -> text(R.string.maglev_video_option_size_unknown, prefix)
             // Taken out of a video: the number is what is downloaded, the m4a that comes out is smaller.
-            o.extractAudio -> "$prefix · downloads ${sizeLabel(o.estBytes, false)}"
-            else -> "$prefix · ${sizeLabel(o.estBytes, o.sizeExact)}"
+            o.extractAudio -> text(R.string.maglev_video_option_download_size, prefix, sizeLabel(o.estBytes, false))
+            else -> text(R.string.maglev_video_option_size, prefix, sizeLabel(o.estBytes, o.sizeExact))
         }
     }
 
     /** As `sizeLabel` in constants/format.ts: "82 MB" for an exact size, "~82 MB" for an estimate. */
-    fun sizeLabel(n: Long, exact: Boolean): String = (if (exact) "" else "~") + bytes(n)
+    fun sizeLabel(n: Long, exact: Boolean): String {
+        val formatted = bytes(n)
+        return if (exact) formatted else text(R.string.maglev_video_size_estimate, formatted)
+    }
+
+    private val SIZE_UNITS = intArrayOf(
+        R.string.maglev_video_size_b, R.string.maglev_video_size_kb, R.string.maglev_video_size_mb,
+        R.string.maglev_video_size_gb, R.string.maglev_video_size_tb,
+    )
 
     /** As `formatBytes` in constants/format.ts. */
     fun bytes(n: Long): String {
-        if (n < 1) return "0 B"
-        val units = arrayOf("B", "KB", "MB", "GB", "TB")
-        var i = (ln(n.toDouble()) / ln(1024.0)).toInt().coerceIn(0, units.size - 1)
+        if (n < 1) return text(R.string.maglev_video_size_b, "0")
+        var i = (ln(n.toDouble()) / ln(1024.0)).toInt().coerceIn(0, SIZE_UNITS.size - 1)
         var v = n / 1024.0.pow(i)
-        if (v >= 1023.5 && i < units.size - 1) { i += 1; v /= 1024 }
-        return "${if (i == 0 || v >= 99.95) String.format(java.util.Locale.US, "%.0f", v) else String.format(java.util.Locale.US, "%.1f", v)} ${units[i]}"
+        if (v >= 1023.5 && i < SIZE_UNITS.size - 1) { i += 1; v /= 1024 }
+        val format = if (i == 0 || v >= 99.95) "%.0f" else "%.1f"
+        return text(SIZE_UNITS[i], String.format(textLocale(), format, v))
     }
 
     /** Names for the codes sites use, as `LANGUAGE_NAMES` in utils/videoSites.ts (the app has no Intl.DisplayNames). */
     private val LANGUAGE_NAMES = mapOf(
-        "ar" to "Arabic", "bn" to "Bengali", "cs" to "Czech", "da" to "Danish", "de" to "German", "el" to "Greek", "en" to "English", "es" to "Spanish",
-        "fa" to "Persian", "fi" to "Finnish", "fil" to "Filipino", "fr" to "French", "he" to "Hebrew", "hi" to "Hindi", "hu" to "Hungarian",
-        "id" to "Indonesian", "it" to "Italian", "ja" to "Japanese", "kn" to "Kannada", "ko" to "Korean", "ml" to "Malayalam", "mr" to "Marathi",
-        "ms" to "Malay", "nl" to "Dutch", "no" to "Norwegian", "pa" to "Punjabi", "pl" to "Polish", "pt" to "Portuguese", "ro" to "Romanian",
-        "ru" to "Russian", "sv" to "Swedish", "ta" to "Tamil", "te" to "Telugu", "th" to "Thai", "tr" to "Turkish", "uk" to "Ukrainian", "ur" to "Urdu",
-        "vi" to "Vietnamese", "zh" to "Chinese",
+        "ar" to R.string.maglev_video_language_ar, "bn" to R.string.maglev_video_language_bn,
+        "cs" to R.string.maglev_video_language_cs, "da" to R.string.maglev_video_language_da,
+        "de" to R.string.maglev_video_language_de, "el" to R.string.maglev_video_language_el,
+        "en" to R.string.maglev_video_language_en, "es" to R.string.maglev_video_language_es,
+        "fa" to R.string.maglev_video_language_fa, "fi" to R.string.maglev_video_language_fi,
+        "fil" to R.string.maglev_video_language_fil, "fr" to R.string.maglev_video_language_fr,
+        "he" to R.string.maglev_video_language_he, "hi" to R.string.maglev_video_language_hi,
+        "hu" to R.string.maglev_video_language_hu, "id" to R.string.maglev_video_language_id,
+        "it" to R.string.maglev_video_language_it, "ja" to R.string.maglev_video_language_ja,
+        "kn" to R.string.maglev_video_language_kn, "ko" to R.string.maglev_video_language_ko,
+        "ml" to R.string.maglev_video_language_ml, "mr" to R.string.maglev_video_language_mr,
+        "ms" to R.string.maglev_video_language_ms, "nl" to R.string.maglev_video_language_nl,
+        "no" to R.string.maglev_video_language_no, "pa" to R.string.maglev_video_language_pa,
+        "pl" to R.string.maglev_video_language_pl, "pt" to R.string.maglev_video_language_pt,
+        "ro" to R.string.maglev_video_language_ro, "ru" to R.string.maglev_video_language_ru,
+        "sv" to R.string.maglev_video_language_sv, "ta" to R.string.maglev_video_language_ta,
+        "te" to R.string.maglev_video_language_te, "th" to R.string.maglev_video_language_th,
+        "tr" to R.string.maglev_video_language_tr, "uk" to R.string.maglev_video_language_uk,
+        "ur" to R.string.maglev_video_language_ur, "vi" to R.string.maglev_video_language_vi,
+        "zh" to R.string.maglev_video_language_zh,
     )
 
     /** As `languageName` in utils/videoSites.ts: "es-419" is "Spanish (Latin America)", an unknown code stays as it is, nothing is "". */
@@ -1199,14 +1229,14 @@ object VideoSiteInfo {
         val parts = c.lowercase().replace('_', '-').split('-')
         val rest = parts.drop(1)
         val regional = when {
-            parts[0] == "zh" && (rest.contains("hant") || rest.any { it == "tw" || it == "hk" || it == "mo" }) -> "Chinese (Traditional)"
-            parts[0] == "zh" && (rest.contains("hans") || rest.any { it == "cn" || it == "sg" }) -> "Chinese (Simplified)"
-            parts[0] == "pt" && rest.contains("br") -> "Portuguese (Brazil)"
-            parts[0] == "pt" && rest.contains("pt") -> "Portuguese (Portugal)"
-            parts[0] == "es" && rest.contains("419") -> "Spanish (Latin America)"
-            parts[0] == "es" && rest.contains("es") -> "Spanish (Spain)"
+            parts[0] == "zh" && (rest.contains("hant") || rest.any { it == "tw" || it == "hk" || it == "mo" }) -> R.string.maglev_video_language_zh_hant
+            parts[0] == "zh" && (rest.contains("hans") || rest.any { it == "cn" || it == "sg" }) -> R.string.maglev_video_language_zh_hans
+            parts[0] == "pt" && rest.contains("br") -> R.string.maglev_video_language_pt_br
+            parts[0] == "pt" && rest.contains("pt") -> R.string.maglev_video_language_pt_pt
+            parts[0] == "es" && rest.contains("419") -> R.string.maglev_video_language_es_419
+            parts[0] == "es" && rest.contains("es") -> R.string.maglev_video_language_es_es
             else -> null
         }
-        return regional ?: LANGUAGE_NAMES[c.lowercase().split('-')[0]] ?: c
+        return (regional ?: LANGUAGE_NAMES[c.lowercase().split('-')[0]])?.let { text(it) } ?: c
     }
 }

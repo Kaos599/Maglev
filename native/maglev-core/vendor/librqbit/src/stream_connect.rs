@@ -9,7 +9,6 @@ use tracing::debug;
 use crate::{
     Error, PeerConnectionOptions, Result,
     type_aliases::{BoxAsyncReadVectored, BoxAsyncWrite},
-    vectored_traits::AsyncReadVectoredIntoCompat,
 };
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -77,6 +76,15 @@ pub(crate) struct StreamConnectorArgs {
     pub maglev_mse: Arc<crate::mse::MseContext>,
 }
 
+/// MAGLEV PATCH: after negotiation all peer TCP paths can use Tokio's independent
+/// halves. Do not fail an otherwise usable peer if the platform refuses TCP_NODELAY.
+pub(crate) fn split_peer(
+    stream: tokio::net::TcpStream,
+) -> (tokio::net::tcp::OwnedReadHalf, tokio::net::tcp::OwnedWriteHalf) {
+    let _ = stream.set_nodelay(true);
+    stream.into_split()
+}
+
 impl SocksProxyConfig {
     /// socks5h:// resolves hostnames via the proxy; socks5:// resolves them locally.
     pub fn parse(url: &str) -> anyhow::Result<Self> {
@@ -85,13 +93,17 @@ impl SocksProxyConfig {
             "socks5" | "socks5h" => {}
             other => anyhow::bail!("unsupported proxy URL scheme \"{other}\""),
         }
-        let host = url.host_str().context("missing host")?;
+        // URL syntax brackets IPv6. The socket tuple passed to tokio-socks needs the bare address.
+        let host = match url.host().context("missing host")? {
+            ::url::Host::Ipv6(ip) => ip.to_string(),
+            other => other.to_string(),
+        };
         let port = url.port().context("missing port")?;
         let up = url
             .password()
             .map(|p| (url.username().to_owned(), p.to_owned()));
         Ok(Self {
-            host: host.to_owned(),
+            host,
             port,
             username_password: up,
         })
@@ -101,8 +113,8 @@ impl SocksProxyConfig {
         &self,
         addr: SocketAddr,
     ) -> tokio_socks::Result<(
-        impl tokio::io::AsyncRead + Unpin + 'static,
-        impl tokio::io::AsyncWrite + Unpin + 'static,
+        tokio::net::tcp::OwnedReadHalf,
+        tokio::net::tcp::OwnedWriteHalf,
     )> {
         let proxy_addr = (self.host.as_str(), self.port);
 
@@ -118,7 +130,7 @@ impl SocksProxyConfig {
             tokio_socks::tcp::Socks5Stream::connect(proxy_addr, addr).await?
         };
 
-        Ok(tokio::io::split(stream))
+        Ok(split_peer(stream.into_inner()))
     }
 }
 
@@ -286,7 +298,7 @@ impl StreamConnector {
                 } else {
                     ConnectionKind::Socks
                 },
-                Box::new(r.into_vectored_compat()),
+                Box::new(r),
                 Box::new(w),
             ));
         }
@@ -347,7 +359,7 @@ impl StreamConnector {
                 tcp_res = &mut tcp_connect, if tcp_err.is_none() => {
                     match tcp_res {
                         Ok(Some(stream)) => {
-                            let (r, w) = stream.into_split();
+                            let (r, w) = split_peer(stream);
                             return Ok((ConnectionKind::Tcp, Box::new(r), Box::new(w)));
                         },
                         Ok(None) => {
@@ -396,6 +408,17 @@ mod tests {
         let c = SocksProxyConfig::parse("socks5h://myhost:1234").unwrap();
         assert_eq!(c.host, "myhost");
         assert_eq!(c.port, 1234);
+    }
+
+    #[test]
+    fn test_proxy_ipv6_socket_address() {
+        use std::net::ToSocketAddrs;
+        for scheme in ["socks5", "socks5h"] {
+            let c = SocksProxyConfig::parse(&format!("{scheme}://[::1]:1080")).unwrap();
+            assert_eq!(c.host, "::1");
+            let mut addresses = (c.host.as_str(), c.port).to_socket_addrs().unwrap();
+            assert_eq!(addresses.next(), Some("[::1]:1080".parse().unwrap()));
+        }
     }
 
     #[test]

@@ -640,22 +640,6 @@ Maglev does not fetch video pages from addresses on your home network.
 
 Code: LAN_ADDRESS
 
-### Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later.
-
-Snapchat changed its site and the reader cannot read it right now.
-
-**What to do:** Wait for Maglev's automatic video-support update, then try again later.
-
-Code: SITE_SNAPCHAT_DOWN
-
-### Snapchat stories and profiles can't be saved.
-
-Snapchat stories and profiles are not supported.
-
-**What to do:** Try a direct Spotlight video link instead.
-
-Code: SITE_SNAPCHAT_STORY
-
 ### Your account can't watch this video. It may be for members only or private.
 
 Your signed-in account does not have permission to view this video.
@@ -763,6 +747,22 @@ X gives the video of a post but does not let Maglev read its photos.
 **What to do:** Open the post in Maglev's **Browser** tab to see the photos.
 
 Code: SITE_PHOTOS_REFUSED
+
+### Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later.
+
+Snapchat changed its site and the reader cannot read it right now.
+
+**What to do:** Wait for Maglev's automatic video-support update, then try again later.
+
+Code: SITE_SNAPCHAT_DOWN
+
+### Snapchat stories and profiles can't be saved.
+
+Snapchat stories and profiles are not supported.
+
+**What to do:** Try a direct Spotlight video link instead.
+
+Code: SITE_SNAPCHAT_STORY
 
 ---
 
@@ -2054,13 +2054,19 @@ Downloads go to `Download/Maglev` in internal storage. On a new install, **Sort 
 
 A folder you pick for one download is used as it is, without type folders.
 
+## When does Maglev need a second copy?
+
+Starting with Maglev 1.9, [all files access](/maglev/docs/start/permissions) lets Maglev write new downloads directly to more folders on Android 11 and newer. If Maglev can write to the folder directly, it needs space for one copy of the file. Leave existing downloads in place when you upgrade.
+
+Some folders still require a copy, even with this permission. Maglev downloads the file to your phone first, then copies it to the folder you picked. Keep enough space for both copies until the transfer finishes.
+
 ## Free up space
 
 Maglev checks free space and pauses downloads before your phone fills up. When that happens, the storage notice offers **Free up space**. The same screen opens from a torrent's page. It shows what is free now, how much Maglev keeps free for your phone, and your finished downloads largest first, so you can remove the ones you no longer need. Removing a download deletes its files, and the screen confirms the total size first.
 
 ## Why can't I save to my SD card?
 
-An SD card formatted as **FAT32** cannot hold a single file larger than **4 GB**. Maglev doesn't refuse a bigger download when it starts, so you find out late. Most cards get each file as a copy when its download finishes: that copy fails, Maglev keeps the finished file on your phone and shows **Couldn't save to your folder**, and it tries the copy again when you pick the folder again or Maglev restarts. When Maglev writes to the card directly, the download stops at 4 GB with **File is too large for this storage** instead. Save big files to internal storage (`Download/Maglev`) or use a card formatted exFAT. Also check that Android still gives Maglev access to the folder you picked on the card.
+An SD card formatted as **FAT32** cannot hold a single file larger than **4 GB**. Maglev doesn't refuse a bigger download when it starts, so you find out late. If the card needs a copy when a download finishes and the file is too large, that copy fails, Maglev keeps the finished file on your phone and shows **Couldn't save to your folder**, and it tries the copy again when you pick the folder again or Maglev restarts. When Maglev writes to the card directly, the download stops at 4 GB with **File is too large for this storage** instead. Save big files to internal storage (`Download/Maglev`) or use a card formatted exFAT. Also check that Android still gives Maglev access to the folder you picked on the card.
 
 - **The file is over 4 GB:** the limit is per file, not per card. Use internal storage or a card formatted exFAT.
 - **The card was removed or access was taken away:** Maglev pauses the download and offers **Pick folder again**.
@@ -2427,7 +2433,7 @@ URL: https://harshdayal.dev/maglev/docs/reference/permissions
 
 Every Android permission Maglev declares, the exact feature that needs it, how to turn it off later, and the sensitive permissions Maglev never asks for.
 
-Maglev asks only for permissions a downloader needs. Most are normal permissions, which Android grants at install without a prompt. You see a prompt only for notifications (Android 13 and newer), storage (Android 10 and older), and the battery exemption when you tap **Allow** during first launch.
+Maglev asks only for permissions a downloader needs. Most are normal permissions, which Android grants at install without a prompt. You are asked only for notifications (Android 13 and newer), access to all files (Android 11 and newer), storage (Android 10 and older), and the battery exemption when you tap **Allow** during first launch. The GitHub APK from version 1.9 requires all files access on Android 11 and newer when your phone has the switch. Builds that leave this permission out use the folder picker and skip this step.
 
 ## What Maglev declares
 
@@ -2444,6 +2450,7 @@ Maglev asks only for permissions a downloader needs. Most are normal permissions
 | `POST_NOTIFICATIONS` | Shows download progress, finished notices and the service notification. On Android 13 and newer, Android asks before Maglev can post them. |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Opens the battery settings screen from first launch, so you can let Maglev keep running. Android shows its own confirmation. |
 | `WRITE_EXTERNAL_STORAGE` | Saves finished files into Download/Maglev on Android 10 and older. It is limited to those versions, so newer Android does not ask for it. |
+| All files access (MANAGE_EXTERNAL_STORAGE) | Allows Maglev to read and change files across shared storage, including files outside your chosen folder. Maglev uses this to save downloads directly to more folders. You turn it on with a switch in Android's settings, and Maglev asks again when it is off. |
 
 The engine module also declares two normal permissions: `RECEIVE_BOOT_COMPLETED`, to restart unfinished downloads after a reboot or an app update, and `POST_PROMOTED_NOTIFICATIONS`, so the download notification can appear as a Live Update on Android 16 and newer.
 
@@ -3021,9 +3028,9 @@ One row lists the ways to support the app. Maglev is free and has no ads.
 
 URL: https://harshdayal.dev/maglev/docs/settings
 
-Complete index of all 41 Settings screens and 277 options in Maglev for Android, with plain-English explanations and defaults.
+Complete index of all 42 Settings screens and 279 options in Maglev for Android, with plain-English explanations and defaults.
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 277 options across 41 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 279 options across 42 screens.
 
 ## About
 
@@ -3298,6 +3305,12 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Refresh every 24 hours | General | Check the imported list once a day. Android may delay background checks. Default: On. Requires a list imported from a URL. |
 | Refresh now | General | Fetch the list again now. If the update fails, Maglev keeps the previous list. |
 
+## Language
+
+| Option | Section | Notes |
+|---|---|---|
+| Language | General | Follow your phone's language or keep Maglev in English. Default: Phone's language. English is the only language available right now. |
+
 ## Languages
 
 | Option | Section | Notes |
@@ -3389,6 +3402,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Sign in first for playlists | General | Off by default. Tap a saved site to use your account for playlists and their videos, even when public. Turn it off to sign in only when needed. |
 | Add a site | General | Adds a site whose sign-in Maglev can use for downloads; enter an address like youtube.com. |
 | Use a cookies file | General | Expands the cookies-file import: export cookies.txt on a computer, send it to your phone and import it here for sites that will not sign in in Maglev's browser. The file is kept encrypted on this phone and never backed up. |
 
@@ -3595,7 +3609,7 @@ Install Maglev on Android 7.0 or later in under a minute, pick the right APK for
 1. Open the [Maglev download page](https://harshdayal.dev/maglev#install) or the [latest release on GitHub](https://github.com/Kaos599/Maglev/releases/latest).
 2. Download the recommended APK for your phone (most phones use `arm64-v8a`; if you are unsure, pick `universal`).
 3. Open the downloaded file and tap **Install**. If Android asks, allow your browser or file manager to install apps from that source.
-4. Open **Maglev** and follow the first-launch screens to allow notifications and pick your download folder.
+4. Open **Maglev** and follow the [first-launch screens](/maglev/docs/start/permissions) to choose your download folder. From version 1.9, the GitHub APK requires **All files access** on Android 11 and newer when the switch is available.
 
 ## Only trust official sources
 
@@ -3647,21 +3661,23 @@ URL: https://harshdayal.dev/maglev/docs/start/permissions
 
 See what Maglev's first-launch permission screens ask for on Android, what happens if you allow or skip each one, and where to change them later.
 
-When you open Maglev for the first time, a few short screens set up notifications, the download folder, background running, mobile data and optional reminders. You can accept each one or move on, and every choice can be changed later.
+When you open Maglev for the first time, a few short screens set up notifications, access to all files, the download folder, background running, mobile data and optional reminders. Starting with Maglev 1.9, the GitHub APK requires **All files access** on Android 11 and newer when your phone provides the switch. This gives Maglev permission to read and change files across shared storage, including files outside your download folder.
 
 ## The steps, in order
 
-1. **Welcome.** **Get started** moves to the next step. **Skip setup** finishes setup at once and keeps the default settings.
+1. **Welcome.** **Get started** moves to the next step. **Skip setup** finishes setup at once and keeps the default settings. You still need to grant all files access where required.
 
 2. **Notifications** (Android 13 and newer only). Maglev asks to notify you when a download finishes and to show its progress. **Allow** opens Android's notification prompt. **Not now** moves on without it. On Android 12 and older this step is not shown, because those versions have no notification permission to ask for.
 
-3. **Download folder.** The screen shows where finished files go, `Download/Maglev` by default. **Use this folder** keeps it. **Choose another…** opens Android's folder picker. **Skip** keeps the current folder. On Android 10 and older, **Use this folder** also asks for storage access, because saving into a public folder needs it. If you refuse, the step shows a warning and stays open. If the folder you pick cannot be written to directly, Maglev copies each file into it when the file finishes, and the screen says so.
+3. **Allow access to all files** (Android 11 and newer only). This lets Maglev save directly to more folders without keeping a second copy on your phone. **Open settings** opens Android's page with the switch. Turn it on and go back to Maglev, and setup goes on by itself. This step has no skip. It is not shown when the access is already on, or on a phone where Android has no page for it.
 
-4. **Keep running.** Android may stop downloads to save battery. **Allow** opens Android's battery settings with a request to exempt Maglev, so downloads can keep going in the background. **Skip** leaves the setting as it is.
+4. **Download folder.** The screen shows where finished files go, `Download/Maglev` by default. **Use this folder** keeps it. **Choose another…** opens Android's folder picker. **Skip** keeps the current folder. On Android 10 and older, **Use this folder** also asks for storage access, because saving into a public folder needs it. If you refuse, the step shows a warning and stays open. If the folder you pick cannot be written to directly, Maglev copies each file into it when the file finishes, and the screen says so.
 
-5. **Mobile data.** Choose **Wi-Fi only** or **Wi-Fi and mobile data**, then tap **Continue**. **Wi-Fi and mobile data** is selected at first. **Wi-Fi only** makes downloads wait until you are on Wi-Fi. **Continue** opens the reminders screen.
+5. **Keep running.** Android may stop downloads to save battery. **Allow** opens Android's battery settings with a request to exempt Maglev, so downloads can keep going in the background. **Skip** leaves the setting as it is.
 
-6. **Want occasional reminders?** The **Occasional reminders** switch starts on unless you’ve already turned it off. Choose whether to keep it on, then tap **Continue**. If Maglev can’t save your choice, tap **Retry** or **Continue without saving**. Reminders offer tips, updates and ways to support Maglev at most once every 14 days. Download alerts stay the same. If you choose **Not now** on two reminders in a row, reminders stop for good on this installation.
+6. **Mobile data.** Choose **Wi-Fi only** or **Wi-Fi and mobile data**, then tap **Continue**. **Wi-Fi and mobile data** is selected at first. **Wi-Fi only** makes downloads wait until you are on Wi-Fi. **Continue** opens the reminders screen.
+
+7. **Want occasional reminders?** The **Occasional reminders** switch starts on unless you’ve already turned it off. Choose whether to keep it on, then tap **Continue**. If Maglev can’t save your choice, tap **Retry** or **Continue without saving**. Reminders offer tips, updates and ways to support Maglev at most once every 14 days. Download alerts stay the same. If you choose **Not now** on two reminders in a row, reminders stop for good on this installation.
 
 ## What the screens look like
 
@@ -3672,9 +3688,20 @@ When you open Maglev for the first time, a few short screens set up notification
 - Keep running: nothing changes, and Android may stop downloads while the phone is idle.
 - **Skip setup** on Welcome: all defaults apply, including downloads over mobile data.
 
+## If access to all files is off
+
+This also applies when you update from an older version of Maglev, and when you turn the access off later.
+
+- Maglev opens on **Allow access to all files** and goes on by itself once the access is on.
+- Android may close Maglev when you turn the access off. Files you already saved stay where they are.
+- Downloads that need the access wait and say **Maglev needs access to all files**. They go on from where they stopped once it is back.
+- A link you share to Maglev meanwhile waits too. It opens once the access is on.
+- You can still open an update of Maglev from its notification.
+
 ## Change a choice later
 
 - Notifications: Android Settings → Apps → Maglev → Notifications.
+- Access to all files on Android 11 and newer: Android Settings → Apps → Special app access → All files access → Maglev. The exact path depends on your phone.
 - Battery: Android Settings → Apps → Maglev → Battery, then allow unrestricted background use. The exact label depends on your Android version.
 - Download folder: in Maglev, Settings → Storage.
 - Mobile data: in Maglev, Settings → Network → Wi-Fi only.

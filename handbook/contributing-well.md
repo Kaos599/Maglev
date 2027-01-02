@@ -4,6 +4,8 @@
 
 "Anyone" means the maintainer, another contributor, or an AI agent asked to review the change. None of them can see your phone or know what you tried. A pull request has to carry its own proof: the rules it keeps, the commands that show it works, and steps someone else can repeat. If a reviewer has to guess, the review stalls.
 
+See [Adding text people see](../CONTRIBUTING.md#adding-text-people-see) for copy trees, Android resources and the generated English catalog.
+
 ## A good contribution
 
 - **It starts from an approved issue.** Features, new settings, new search sources, redesigns and refactors need an issue with the `approved` label before code. Bug fixes can go straight to a pull request. See [labels](labels.md).

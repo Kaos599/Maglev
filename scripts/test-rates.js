@@ -18,7 +18,19 @@ function check(name, cond, extra) {
 const near = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
 
 async function main() {
+  const { collectCopy, localise } = await import('../utils/i18n/defineCopy.ts');
+  let unitsSource;
+  collectCopy((namespace, source) => {
+    if (namespace === 'units') unitsSource = source;
+  });
   const { smoothRate, etaSecs, formatEta, etaLabelSecs, TAU_MS, RESET_GAP_MS } = await import('../utils/rates.ts');
+  const { formatEta: formatCompactEta } = await import('../constants/format.ts');
+  const translated = localise('units', unitsSource.tree, {
+    'units.eta.unknown': 'Unbekannt',
+    'units.eta.underMinute': '<1 Minute',
+  }, unitsSource.fixed, 'de');
+  check('the ETA dash is fixed in a translated catalog', translated.eta.unknown === '—' && translated.eta.underMinute === '<1 Minute');
+  check('coarse and compact ETAs share the unknown dash', formatEta(-1, null) === formatCompactEta(-1) && Number.isNaN(etaLabelSecs('—')));
 
   // smoothRate: exponential moving average, tau = 5 s
   check('tau is 5 s and reset gap is 15 s', TAU_MS === 5000 && RESET_GAP_MS === 15000);

@@ -85,7 +85,7 @@ stateDiagram-v2
 | `CellOpens` | The connect returning. |
 | `Reserve` | `boost.rs` `lease()`: write the new used count (`boost.json`, fsync, rename) before handing units to tasks. |
 | `CellSpends` | Each chunk read on a mobile socket takes from the lease; a task with no lease waits for one or stops at the limit. |
-| `Cell403`, `CellStops` | `http_dl/driver/segments.rs`: a mobile part answered 403, 401, 410, a changed validator or a body that does not match. The download's `boost_off` is written to its sidecar, its mobile tasks are cancelled, and each part goes back to the queue when its task ends. |
+| `Cell403`, `CellStops` | `http_dl/driver/segments.rs`: a mobile part answered 403, 401, 410, a changed validator, a body that does not match, or from another mirror than the file's (bytes are compared over Wi-Fi only). The download's `boost_off` is written to its sidecar, its mobile tasks are cancelled, and each part goes back to the queue when its task ends. |
 | `WifiStart`, `WifiFinishes`, `CellFinishes` | `segments.rs` slot scheduler. |
 | `SaveCount` | Only in the rejected `CountAfterSpend` design. |
 | `TorrentPeerStart`, `TorrentPeerOpens` | librqbit's peer adder (`vendor/librqbit/src/torrent_state/live/mod.rs`, `maglev_mobile_slot`): a downloading, non-private torrent whose Wi-Fi slots are full takes a mobile slot and dials through Boost's relay (`boost_torrent.rs` `proxy_url` gives `relay_url`), whose `connect_on` registers before it connects. |
@@ -130,6 +130,7 @@ stateDiagram-v2
 |---|---|---|
 | `PartTakeover.cfg` | Ask first. Move the tail in one step under the layout's lock once the answer is that range, never past what the slow part has claimed for the write it has under way. A tail whose connection breaks and that is not given again waits until the other parts are done. | All rules hold with a file of four blocks, three connections and one kill. |
 | `TakeoverIgnoresClaim.cfg` | Move the tail when the slow part has not *written* it yet, whatever it is writing. | `OwnerWrites` breaks in 8 steps: the slow part claims a block, the tail that starts with it changes hands, and the block lands in a range that is no longer its own. |
+| `SilentRequeuedEarly.cfg` | Queue the part of a silent connection at once, before its task has ended. | `OwnerWrites` breaks: the next connection writes bytes that a write still under way covers too. In the code the part goes back (`put_back`) only after the aborted task was joined. |
 | `TakeoverCutsFirst.cfg` | Cut the slow part first, then ask for the tail like for any waiting part. | `FailedTakeoverIsFree` breaks in 4 steps: both parts start, the tail is cut off, its request gets a web page, and a download that needed no further request stops. With a server that stopped giving ranges it loses its split and its bytes one step later. |
 | `TailEndsSplit.cfg` | A taken tail is a part like any other from then on. | `FailedTakeoverIsFree` breaks in 7 steps: both parts start, a taker asks and gets the tail, its connection breaks, the link runs out, and the refused tail ends the split and drops what the running parts have. |
 | `TailStopsRun.cfg` | A taken tail that is refused waits for the others, but any other bad answer to it stops the download like it does for any part. | `FailedTakeoverIsFree` breaks in 6 steps: both parts start, a taker asks and gets the tail, its connection breaks, and the next request for the tail gets a web page, a 404 or no answer after every try. |
@@ -138,9 +139,9 @@ stateDiagram-v2
 | Action | Code (`native/maglev-core/src/http_dl/driver/segments.rs`) |
 |---|---|
 | `PartStarts`, `PartEnds`, `ConnectionBreaks` | `run_parts` and `segment_loop`: a waiting part gets a free connection; the task ends when its position passes the end the part has *now*. A broken connection asks again in place, which is the same two steps. |
-| `PartRefused`, `TakerRefused`, `RoomAgain` | `Room`: `refused` and `one_more`. The waits between tries only delay a step the model has. |
+| `PartRefused`, `TakerRefused`, `RoomAgain` | `Room`: `refused` and `one_more`. A 401, 403, 404 or 410 to a part counts as a refusal only while another Wi-Fi connection has a part; a link that ran out refuses those too when they ask again, and then the last one is judged as `PartAnsweredOddly` or `PartStopsTheRun`. The waits between tries only delay a step the model has. |
 | `resting`, `RestEnds` | `Room::refused` says whether the server refused the download itself: no other Wi-Fi connection is open, and none brought bytes since the refused request was sent. `run_parts` then starts nothing on Wi-Fi before `resume_at`. |
-| `PartAnsweredOddly` | `SegEnd::Fallback`, then `fall_back` once every task has ended. A 401, 403, 404 or 410, or a check that a person is there (`SegEnd::Check`), goes through `refused_alone` first: with every task ended and the layout saved, one byte is asked for, and the split ends only when that is answered oddly itself, or served with no byte saved behind the first gap. For a taken tail only when no other part is left. |
+| `PartAnsweredOddly` | `SegEnd::Fallback`, then `fall_back` once every task has ended. A part that got the whole file or an odd status is first asked for again (`UNRANGED_RETRIES`), which is the same step a little later; with bytes saved behind the first gap it then goes through `refused_alone` too. A 401, 403, 404 or 410, or a check that a person is there (`SegEnd::Check`), goes through `refused_alone` first: with every task ended and the layout saved, one byte is asked for, and the split ends only when that is answered oddly itself, or served with no byte saved behind the first gap. For a taken tail only when no other part is left. |
 | `PartStopsTheRun` | `SegEnd::Page`, `SegEnd::Expired`, `SegEnd::Exhausted` and a refused redirect, and a 401, 403, 404, 410 or check that one connection alone gets as well (`refused_alone`, then one connection at a time): every task ends and the layout is kept. While `refused_alone` asks and waits, nothing runs and the layout is saved, as after `NetworkChanges`. For a taken tail only when no other part is left; there a check is asked about once more, because it may have been sent while another connection was still open, and a 401, 403, 404 or 410 a few times more. A 404 then ends in `Event::HttpFatal`, the others in `Event::Auth`, and the download stays split. |
 | `TailSetAside`, `AsideAgain` | `run_parts`, for any end that would end the split or stop the download: `PartsShared::is_taken` knows the tails, and the part goes to the `aside` list until no task runs and no part waits. |
 | `PartClaims` | `PartsShared::claim`, called by the task before every write, under the layout's lock. |
@@ -153,7 +154,7 @@ stateDiagram-v2
 | `YouPause`, `AndroidKillsMaglev`, `RunStarts` | The transfer task is dropped with its tasks, and with it what `Room` knew about the server; the next run reads the resume file (`choose_parts`). A change to another network is both steps at once (`Downloads::network_changed`). |
 | `Finishes` | `Outcome::AllDone`. |
 
-It leaves out a server that refuses only the connections beside the first with a 401, 403, 404, 410 or a check: the parts then go on one connection at a time, which is [`RefusedPart.tla`](../link-downloads/RefusedPart.tla). It also leaves out how big a tail is and which part loses it (speed, not safety), the parts on mobile data (`BoostMode.tla`; only a Wi-Fi part is cut this way), and a download that starts a new run while a write of the old one is still landing: that write puts the same bytes of the same file in the same place.
+It leaves out a server that goes on refusing parts with a 401, 403, 404, 410 or a check once nothing else runs, but serves one byte asked for alone: the parts then go on one connection at a time, which is [`RefusedPart.tla`](../link-downloads/RefusedPart.tla). It also leaves out how big a tail is and which part loses it (speed, not safety), the parts on mobile data (`BoostMode.tla`; only a Wi-Fi part is cut this way), and a download that starts a new run while a write of the old one is still landing: that write puts the same bytes of the same file in the same place.
 
 ## A stream never waits for itself
 
@@ -178,8 +179,12 @@ stateDiagram-v2
   Body --> More: bigger than the guess, and there is no room for more
   More --> Body: a segment is written, or another stream ends
   More --> Waits: the front segment needs its place
-  Asked --> Waits: refused, broken or stalled
-  Body --> Waits: broken or stalled
+  state "Failed, waits a moment" as Again
+  Asked --> Waits: refused or stalled
+  Body --> Waits: stalled
+  Asked --> Again: broken, a server error, or missing (404)
+  Body --> Again: broken
+  Again --> Waits: the moment is over
   Body --> In: the whole body is there
   In --> [*]: written
 ```
@@ -188,6 +193,7 @@ stateDiagram-v2
 |---|---|
 | `FrontGoesOn` | The segment next to write is being fetched or can be asked for now, or one of these is running in the same stream: another request at work, the server's `Retry-After`, the wait before one more request is tried. No stream waits for another one. |
 | `TracksEnd` | After any few refusals, breaks and stalls, every stream is written whole. |
+| `FailureHoldsNobody` | A segment that failed and waits for its next try never holds up the ones that could be asked for. |
 | `UnderLimits` | Never more requests than the setting, nor than the server took. |
 | `MemoryBounded` | All streams together pass the limit of the memory by one segment each at most, the front one, which never waits for memory. |
 | `StreamBounded` | One stream passes the limit only by what its front segment has more than was known of it. |
@@ -197,7 +203,8 @@ stateDiagram-v2
 | `StreamFront.cfg` | One memory for all streams. The front segment of a stream always may be read. A later one needs room in the memory and in its stream's equal share, where every earlier segment that is not written keeps its place, also one that was refused. | All rules hold with two streams of four segments, two requests each, memory for four, one segment twice as big as the guess, and one refusal, break or stall. |
 | `OneStream.cfg` | The same with one stream. When the front segment has no request and none is free, the newest one that only waits for memory gives its place up and is asked for again later. | All rules hold with five segments, four requests, memory for two, two bigger segments and three refusals, breaks or stalls. |
 | `WaitersKeepTheirPlace.cfg` | A request that waits for memory counts as one at work, so the front segment waits for it. | `FrontGoesOn` breaks in 7 steps: three segments are asked for and the second arrives. The first is refused, and the server is known to take one request. The third has that one and waits for memory, which is kept for the first. It waits for the first segment, and the first segment for its place. |
-| `RefusedIsForgotten.cfg` | A refused segment drops out of the count until it is asked for again. | `StreamBounded` breaks in 8 steps: the connections of the first segments break, and the ones behind them are each taken for the front one and read without room. |
+| `RefusedIsForgotten.cfg` | A refused segment drops out of the count until it is asked for again. | `StreamBounded` breaks in 9 steps: the connections of the first segments break, and the ones behind them are each taken for the front one and read without room. |
+| `StopsAtAFailure.cfg` | While a failed segment waits for its next try, nothing else is asked for. | `FailureHoldsNobody` breaks in 2 steps: a segment is asked for and its connection breaks, and the free requests stay unused. |
 | `BudgetPerStream.cfg` | Every stream has a memory of its own. | `MemoryBounded` breaks in 12 steps: two streams each ask for three segments and read them all. |
 
 | Action | Code (`native/maglev-core/src/http_dl/driver/stream_run.rs`) |
@@ -209,9 +216,10 @@ stateDiagram-v2
 | `BodyEnds` | `Window::arrival`, which tells `Room::served`. |
 | `FrontWritten` | The write in `run_track`, then `ByteBudget::release`, which wakes the waiting segments of every stream. |
 | `ServerRefuses`, `RestEnds`, `OneMore` | `Window::settle` and `Room` (`segments.rs`). The refused segment gives its bytes back and keeps its place (`ByteBudget::ask_again`). `TrackEnd::Status` waits out the `Retry-After`. |
-| `ConnectionBreaks`, `StallRuleEnds` | `TrackEnd::Broken` and `TrackEnd::Stalled`, then `Window::give_back`: segments that have arrived are kept. The stall clock counts the bytes of the front segment, and while it has no request, those of the requests it waits for, so it is never held still. |
+| `ConnectionBreaks`, `BackInLine` | `Window::retry_failed`: the segment waits about 1, 2 and 4 seconds (`Flight::after`, `Flight::ready`) before it is asked for again. After three tries it keeps its failure, and the track ends when it is its turn. So does one that fails while the segments that have not arrived had six tries in all: a server that lost the whole stream is asked a few times, not a few times for each segment. |
+| `StallRuleEnds` | `TrackEnd::Stalled`, then `Window::give_back`, as for a track that ended at a failure: segments that have arrived are kept. The stall clock counts the bytes of the front segment, and while it has no request, those of the requests it waits for, so it is never held still. |
 
-It leaves out segments over mobile data (they have places of their own and never take one from Wi-Fi), the guesses that only open fewer requests, a pause (what the stream held is free, and the next run asks afresh), a limit lower than the memory from the chunk setting, the decrypted copy of the one segment being written, and that a broken segment is asked for again only when it is the front one.
+It leaves out segments over mobile data (they have places of their own and never take one from Wi-Fi), the guesses that only open fewer requests, a pause (what the stream held is free, and the next run asks afresh), a limit lower than the memory from the chunk setting, the decrypted copy of the one segment being written, the numbers of tries before the track ends and the waits of the whole transfer count, and a last segment that only a rounded duration promised, which is left out after four answers in a row that it is missing.
 
 ## What the model leaves out
 

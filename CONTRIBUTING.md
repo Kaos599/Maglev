@@ -50,6 +50,19 @@ Debug builds use a mock engine until the native library is present. For the real
 - `main` holds releases only. Release tags (`v0.22`) are cut from it.
 - Commit messages follow Conventional Commits: `feat(browser): …`, `fix(search): …`, `test: …`, `docs: …`.
 
+## Adding text people see
+
+To translate existing messages or review a draft, start with [Translate Maglev](TRANSLATING.md).
+
+Write English in a named copy tree. See [the language setting](constants/languageCopy.ts) for a small example. Put the tree in a file under `constants/` or `utils/` named `copy.ts` or `*Copy.ts`. Keep its namespace and keys stable across screen moves. Use a new key when an action changes meaning. Array entries need a stable string `value`.
+
+- Import `defineCopy` from `utils/i18n/defineCopy.ts`. Read its fields directly on screen, including accessibility labels.
+- Use `msg<{ name: string }>('Added {{name}}.')` and `plural({ one: '{{count}} file', other: '{{count}} files' })` from `utils/i18n/messages.ts`. Pass values separately so people can reorder the sentence.
+- For Android text use `maglev_` names in the engine module's `res/values/strings.xml`. Use numbered format arguments and plural resources. Keep codes, filenames and brand names out of translation.
+- Run `node scripts/export-catalog.js`, then `node scripts/import-translations.js --write`, and include `locales/en.json` and `release-languages/` in the same change. After a change to the Android text, run the second command alone. A message with new English shows in English in every language until its translation changes too. A new question about deleting, permissions, privacy, payments, accounts, updates or backups joins a group in `SENSITIVE_FLOWS` in `scripts/check-translation-batch.js`, with every button it shows. Give it its own Cancel, in `constants/decisionCopy.ts`. Words it takes from elsewhere, such as why the last try failed, go through `inLanguageOf` from `utils/i18n/defineCopy.ts`, so they stay in the language of the question. Run `node scripts/test-i18n.js` and `node scripts/test-copy-voice.js`. The migration baseline has been retired. See [translation review](handbook/translation-review.md) for target languages. Never add exceptions for user-facing prose. Explain genuine fixed data with `// i18n-ok: reason`.
+
+Describe key removals and changes in meaning in the PR. Include a screenshot when context changes. [Translation review](handbook/designs/translation-base.md#maintaining-translations) explains how language reviewers can reuse prior work.
+
 ## Before you open a pull request
 
 ```bash

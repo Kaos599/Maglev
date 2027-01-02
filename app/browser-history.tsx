@@ -4,8 +4,10 @@ import { useIsFocused, useRouter } from 'expo-router';
 import { useTheme } from '../context/ThemeContext';
 import { useEngineActions } from '../context/EngineContext';
 import { ThemeColors, spacing, touch, type } from '../constants/theme';
+import { browserCopy as bc } from '../constants/browserCopy.ts';
 import { haptic } from '../constants/haptics';
-import { empty, historyCopy, notices } from '../constants/copy';
+import { formatDate, formatTime } from '../utils/i18n/locale';
+import { browserTabs, empty, historyCopy, notices } from '../constants/copy';
 import { Chip, EmptyBlock, IconButton, ListRow, PressableScale, Screen, Sheet, TextField } from '../components/ui';
 import { PixelIcon } from '../components/PixelIcon';
 import { SiteIcon } from '../components/browser/SiteIcon';
@@ -79,7 +81,7 @@ function rangeBounds(range: RangeId | null, now: number): { from?: number; to?: 
 function dateLabel(ms: number, now: number): string {
   const d = new Date(ms);
   try {
-    return d.toLocaleDateString(undefined, {
+    return formatDate(d, {
       weekday: 'short',
       day: 'numeric',
       month: 'short',
@@ -101,7 +103,7 @@ function dayLabel(day: number, now: number): string {
 
 function timeLabel(ms: number): string {
   try {
-    return new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return formatTime(new Date(ms), { hour: 'numeric', minute: '2-digit' });
   } catch {
     return new Date(ms).toTimeString().slice(0, 5);
   }
@@ -146,7 +148,7 @@ const HistoryRow = React.memo(function HistoryRow({
       <PressableScale
         onPress={() => open(item.url)}
         accessibilityRole="button"
-        accessibilityLabel={`${item.title || item.host}, ${item.host}, ${time}`}
+        accessibilityLabel={bc.history.rowLabel({ title: item.title || item.host, host: item.host, time })}
         style={styles.rowMain}
       >
         {showIcons ? <SiteIcon compact host={item.host} uri={iconUri} /> : null}
@@ -274,7 +276,7 @@ export default function BrowserHistoryScreen() {
       showNotice(
         {
           message,
-          actionLabel: 'Undo',
+          actionLabel: browserTabs.undo,
           onAction: () => {
             restorePages(removed).catch(() => showNotice({ message: notices.browser.historyRestoreFailed }, 3000));
           },
@@ -389,7 +391,7 @@ export default function BrowserHistoryScreen() {
             <PressableScale
               onPress={() => toggleDay(section.day)}
               accessibilityRole="header"
-              accessibilityLabel={`${section.title}, ${count}`}
+              accessibilityLabel={bc.history.sectionLabel({ title: section.title, count })}
               accessibilityState={{ expanded: !isCollapsed }}
               accessibilityHint={isCollapsed ? historyCopy.expandHint : historyCopy.collapseHint}
               style={styles.header}
@@ -428,7 +430,7 @@ export default function BrowserHistoryScreen() {
         <TextField
           leadingIcon="search"
           clearable
-          clearLabel="Clear search"
+          clearLabel={bc.filter.clearSearch}
           value={text}
           onChangeText={setText}
           placeholder={historyCopy.searchPlaceholder}

@@ -7,13 +7,16 @@ import android.os.ParcelFileDescriptor
 import android.print.PageRange
 import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
+import com.maglev.engine.Texts
+import com.maglev.engine.WithEnglishTexts
+import com.maglev.engine.engineTexts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class SavePageTest {
+class SavePageTest : WithEnglishTexts() {
     private fun name(title: String?, url: String? = "https://www.example.com/a/b") = SavePage.fileName(title, url)
 
     @Test fun theTitleIsTheFileName() {
@@ -39,6 +42,19 @@ class SavePageTest {
         assertEquals("example.com.pdf", name(" ... "))
         assertEquals("Web page.pdf", name("", "about:blank"))
         assertEquals("Web page.pdf", name("", null))
+    }
+
+    @Test fun theFallbackNameIsTheSameInEveryLanguage() {
+        val defaults = engineTexts
+        engineTexts = object : Texts by defaults {
+            override fun string(id: Int, args: Array<out Any>): String = "translated"
+        }
+        try {
+            assertEquals("Web page.pdf", name(null, null))
+            assertEquals("Web page", SavePage.jobName("My bank.pdf", privateMode = true))
+        } finally {
+            engineTexts = defaults
+        }
     }
 
     // WebView names a page without a title after its address, and the query can hold a sign-in code.

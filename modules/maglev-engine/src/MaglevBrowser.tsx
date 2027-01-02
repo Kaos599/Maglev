@@ -3,6 +3,7 @@ import { Platform, requireNativeViewManager, requireOptionalNativeModule } from 
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 import type { StreamKind } from './MaglevEngine.types';
+import { browserCopy } from '../../../constants/browserCopy.ts';
 import type { PasswordCharge, PasswordChargeEvent, PasswordFillEvent, PasswordReply } from './MaglevPasswords.ts';
 
 /**
@@ -408,10 +409,6 @@ export function TabThumbnail({ tabId, privateMode, documentId, address }: Omit<T
     ? <NativeThumbnail tabId={tabId} privateMode={privateMode} documentId={documentId} address={address} style={StyleSheet.absoluteFill} /> : null;
 }
 
-const NOT_AVAILABLE = "The browser isn't available in this build.";
-/** The screens show their own copy first (constants/copy.ts `noWebView`); this is the last guard. */
-const NO_WEBVIEW = "Maglev's browser needs Android System WebView or Chrome.";
-
 /**
  * False when this phone has no working WebView: Chrome and Android System WebView are both turned off or broken (seen on
  * Android 7 to 9, where Chrome provides it). Then the native view can't be made, so nothing that needs a WebView may
@@ -631,7 +628,7 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
   if (!NativeBrowser || noWebView) {
     return (
       <View style={[styles.fallback, rest.style]}>
-        <Text style={styles.fallbackText}>{noWebView ? NO_WEBVIEW : NOT_AVAILABLE}</Text>
+        <Text style={styles.fallbackText}>{noWebView ? browserCopy.fallback.noWebView : browserCopy.fallback.unavailable}</Text>
       </View>
     );
   }
@@ -725,7 +722,7 @@ export type FilterStatus = {
   reverted: string[] | null;
   revertCount: number;
   lastUpdate: FilterUpdateResult | null;
-  /** No engine was started: this phone (no working WebView, or 2 GB) loads it when the browser first opens. */
+  /** The list switches are known, but nothing has requested the filter engine yet. */
   loadsWithBrowser?: boolean;
 };
 
@@ -741,7 +738,7 @@ export type FilterConfig = {
 const unavailable = (): { ok: false; code: FilterErrorCode; message: string } => ({
   ok: false,
   code: 'ENGINE_UNAVAILABLE',
-  message: NOT_AVAILABLE,
+  message: browserCopy.fallback.unavailable,
 });
 
 async function call<T>(name: string, ...args: unknown[]): Promise<FilterResult<T>> {

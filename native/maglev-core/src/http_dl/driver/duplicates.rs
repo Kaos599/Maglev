@@ -125,6 +125,10 @@ impl Downloads {
     ) -> Result<(PathBuf, Option<String>, bool), EngineError> {
         let sub = self.duplicate_type_folder(opts, frozen);
         let expected = Self::predicted_dir(base, &sub);
+        // Nothing can be tried on a card that is out. The download takes its folder there and waits for the card.
+        if card_is_out(base) {
+            return Ok((expected, (!sub.is_empty()).then_some(sub), false));
+        }
         let resolved = crate::relocate::resolve_type_subfolder(base, &sub)
             .map_err(|_| EngineError::new(ErrorCode::DiskFull, "Free up some space and try again"))?;
         if resolved.0 != expected {
@@ -139,13 +143,36 @@ impl Downloads {
 
     fn holds_name(&self, r: &DlRecord, dir: &Path, name: &str) -> bool {
         if r.state == State::Gone || name.is_empty() || !name_of(r).eq_ignore_ascii_case(name) { return false; }
+        self.predicted_folder(r) == dir
+    }
+
+    fn predicted_folder(&self, r: &DlRecord) -> PathBuf {
         let mut folder = PathBuf::from(&r.folder);
         if r.sort_pending {
             if let Some(sub) = self.resolve_sort_folder_name(r.sort_folders.as_ref(), r.sort_category.as_deref(), Some(name_of(r)), None, false, false) {
                 folder.push(sub);
             }
         }
-        folder == dir
+        folder
+    }
+
+    /// Snapshot the work paths that a torrent must preserve during file removal.
+    pub(crate) fn reservation_paths(&self, skip: &str) -> Vec<(String, Vec<PathBuf>)> {
+        let inner = self.inner.lock();
+        inner.records.values().filter(|r| r.state != State::Gone && r.id != skip).map(|r| {
+            let mut paths = Vec::new();
+            let predicted = self.predicted_folder(r);
+            let base = Path::new(&r.folder);
+            for folder in std::iter::once(base).chain((predicted != base).then_some(predicted.as_path())) {
+                for name in [Some(name_of(r)), r.ts_fallback.as_deref()].into_iter().flatten().filter(|n| !n.is_empty()) {
+                    paths.push(folder.join(name));
+                    if r.state != State::Finished || r.mux_needed || r.ts_fallback.is_some() {
+                        paths.extend(COMPANIONS.iter().map(|suffix| folder.join(format!("{name}{suffix}"))));
+                    }
+                }
+            }
+            (r.id.clone(), paths)
+        }).collect()
     }
 
     /// Build this index under the same lock that assigns the new name. A fallback
@@ -250,6 +277,8 @@ impl Downloads {
     /// False when the row must keep the facts it has: the whole file is already there, or storage can't tell or save the
     /// record. The transfer asks again before it touches anything, and ends on the storage's own error.
     pub(super) fn before_new_facts(r: &mut DlRecord, live: &mut Live, reply: &ProbeReply) -> bool {
+        // The server has answered: what it says counts from here, also when it gives no size.
+        r.seen_size = None;
         if r.stream.is_some() || r.keep_pending || r.name.is_empty() { return true; }
         match publication::find(r) {
             Ok(Found::Part(part)) if !part.whole => {}
@@ -259,9 +288,9 @@ impl Downloads {
         if r.size == reply.info.size && r.validator == reply.info.validator {
             let link = if r.secret_link { origin_only(&reply.final_url) } else { r.url.clone() };
             if Self::follow_link(r, live, &link).is_err() { return false; }
-            if !r.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag) || same_target(r, reply.target) {
-                return true;
-            }
+            // Another target of the same link proves nothing either way. The record keeps the one its bytes belong to, and
+            // the transfer compares them before it goes on.
+            return true;
         }
         live.sidecar_changed();
         live.stopped = None;

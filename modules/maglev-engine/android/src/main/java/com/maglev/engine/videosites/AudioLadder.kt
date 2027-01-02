@@ -1,5 +1,8 @@
 package com.maglev.engine.videosites
 
+import com.maglev.engine.R
+import com.maglev.engine.text
+
 /**
  * The sound ladder for the work that runs with no screen (the Quick card, its background job and the playlist queue):
  * the sound-only files of a read as bitrate rungs, the rung a quality setting takes, and what the format setting saves.
@@ -161,17 +164,18 @@ object AudioLadder {
     /** "160 kbps · Best · ~4.1 MB", "Lossless (FLAC) · 31 MB", "Audio · 3 MB" with no bitrate, "—" for an unknown size. */
     fun rungLabel(rung: Rung, format: String, mp3: String, durationSec: Double?): String {
         val head = when {
-            rung.lossless -> "Lossless (${if (rung.sources.firstOrNull()?.codec == "wav") "WAV" else "FLAC"})"
-            rung.kbps != null -> "${rung.kbps} kbps"
-            else -> "Audio"
+            rung.lossless -> text(R.string.maglev_audio_lossless_codec, if (rung.sources.firstOrNull()?.codec == "wav") "WAV" else "FLAC")
+            rung.kbps != null -> text(R.string.maglev_audio_bitrate, rung.kbps)
+            else -> text(R.string.maglev_audio_format)
         }
         val est = estimate(rung, format, mp3, durationSec)
-        val parts = ArrayList<String>()
-        parts += head
-        if (rung.best) parts += "Best"
-        if (rung.smallest) parts += "Smallest"
-        parts += est.bytes?.let { VideoSiteInfo.sizeLabel(it, est.exact) } ?: "—"
-        return parts.joinToString(" · ")
+        val size = est.bytes?.let { VideoSiteInfo.sizeLabel(it, est.exact) } ?: text(R.string.maglev_audio_size_unknown)
+        return when {
+            rung.best && rung.smallest -> text(R.string.maglev_audio_rung_two_labels, head, text(R.string.maglev_audio_rung_best), text(R.string.maglev_audio_rung_smallest), size)
+            rung.best -> text(R.string.maglev_audio_rung_one_label, head, text(R.string.maglev_audio_rung_best), size)
+            rung.smallest -> text(R.string.maglev_audio_rung_one_label, head, text(R.string.maglev_audio_rung_smallest), size)
+            else -> text(R.string.maglev_audio_rung_no_label, head, size)
+        }
     }
 
     /** The Audio only row for a source and what it saves, as the add path and the file name expect it. */
@@ -203,19 +207,21 @@ object AudioLadder {
         val name = VideoSiteInfo.fileName(info, optionOf(source, save))
         val est = estimate(rung, format, mp3Pref, info.durationSec)
         val head = when (resolvedFormat(source, format)) {
-            "mp3" -> "MP3 audio"
-            "opus" -> "Opus audio"
-            "m4a" -> "M4A audio"
-            else -> "Original audio (${extLabel(save.ext)})"
+            "mp3" -> text(R.string.maglev_audio_format_mp3)
+            "opus" -> text(R.string.maglev_audio_format_opus)
+            "m4a" -> text(R.string.maglev_audio_format_m4a)
+            else -> text(R.string.maglev_audio_format_original, extLabel(save.ext))
         }
         val rate = when {
-            format == "mp3" -> if (mp3Kbps(mp3Pref) > 0) "${mp3Kbps(mp3Pref)} kbps" else "Variable"
-            rung.lossless -> "Lossless"
-            rung.kbps != null -> "${rung.kbps} kbps"
+            format == "mp3" -> if (mp3Kbps(mp3Pref) > 0) text(R.string.maglev_audio_bitrate, mp3Kbps(mp3Pref)) else text(R.string.maglev_audio_bitrate_variable)
+            rung.lossless -> text(R.string.maglev_audio_lossless)
+            rung.kbps != null -> text(R.string.maglev_audio_bitrate, rung.kbps)
             else -> null
         }
-        val size = est.bytes?.let { VideoSiteInfo.sizeLabel(it, est.exact) } ?: "—"
-        return Plan(source, save, format, rung, name, listOfNotNull(head, rate, size).joinToString(" · "))
+        val size = est.bytes?.let { VideoSiteInfo.sizeLabel(it, est.exact) } ?: text(R.string.maglev_audio_size_unknown)
+        val line = if (rate == null) text(R.string.maglev_audio_plan_size, head, size)
+        else text(R.string.maglev_audio_plan_rate_and_size, head, rate, size)
+        return Plan(source, save, format, rung, name, line)
     }
 
     /**

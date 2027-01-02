@@ -2,12 +2,17 @@ import React, { memo, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type, touch } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { formatBytes } from '../../constants/format';
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
 import { MEDIA_WORD, mediaKind, type MediaKind } from '../../utils/search/mediaType';
 import { IconButton, LoadingDots, PressableScale, useNarrowText } from '../ui';
 import { haptic } from '../../constants/haptics';
 import { useSearchPrefs } from '../../utils/prefs/search';
+import { formatGroupedNumber } from '../../utils/i18n/locale.ts';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
+import { joinList } from '../../constants/joinedListCopy.ts';
+import { resultsCopy } from '../../constants/resultsCopy.ts';
 import { directMediaKind } from './resultKinds';
 import { sharingBadge } from './sharing';
 
@@ -35,7 +40,7 @@ export interface ResultRowProps {
   onFollow?: () => void;
 }
 
-const count = (n: number | undefined) => (n === undefined ? '—' : n.toLocaleString('en-US'));
+const count = (n: number | undefined) => (n === undefined ? '—' : formatGroupedNumber(n));
 
 const KIND_ICON: Record<MediaKind, PixelIconName> = {
   video: 'file-video',
@@ -57,10 +62,15 @@ function ResultRowImpl({ name, fileType, hasPage, category, sizeBytes, seeders, 
   const size = sizeBytes ? formatBytes(sizeBytes) : '—';
   const direct = fileType !== null;
   const kind = direct ? directMediaKind(name, category) : mediaKind({ name, category });
-  const seedWords = seeders === undefined ? 'seeders unknown' : `${seeders.toLocaleString('en-US')} seeding`;
-  const leechWords = leechers === undefined ? 'downloaders unknown' : `${leechers.toLocaleString('en-US')} downloading`;
-  const action = fileType ?? 'Torrent';
-  const label = `${action}, ${MEDIA_WORD[kind]}, ${size}${direct ? '' : `, ${seedWords}, ${leechWords}`}${age ? `, uploaded ${age}` : ''}, via ${via}${hasPage ? ', source page available' : ''}`;
+  const seedWords = seeders === undefined ? discoveryCopy.search.seedersUnknown : discoveryCopy.search.seeders({ count: formatGroupedNumber(seeders) });
+  const leechWords = leechers === undefined ? discoveryCopy.search.downloadersUnknown : discoveryCopy.search.downloaders({ count: formatGroupedNumber(leechers) });
+  const action = fileType ?? resultsCopy.preview.torrent;
+  const details = { action, kind: MEDIA_WORD[kind], size, via };
+  const torrent = { ...details, seeders: seedWords, downloaders: leechWords };
+  const base = direct
+    ? age ? discoveryCopy.search.fileDetailsWithAge({ ...details, age }) : discoveryCopy.search.fileDetails(details)
+    : age ? discoveryCopy.search.mediaDetailsWithAge({ ...torrent, age }) : discoveryCopy.search.mediaDetails(torrent);
+  const label = hasPage ? discoveryCopy.search.detailsWithPage({ details: base }) : base;
   const badge = direct ? null : sharingBadge(seeders);
   // The whole card lights up while a finger is on it (same colour as a pressed ListRow), and stays lit while held.
   const [pressed, setPressed] = useState(false);
@@ -73,11 +83,11 @@ function ResultRowImpl({ name, fileType, hasPage, category, sizeBytes, seeders, 
           haptic('select');
           onOpen();
         }}
-        accessibilityHint="Press and hold for the same details"
+        accessibilityHint={discoveryCopy.search.pressHoldDetails}
         onPressIn={() => setPressed(true)}
         onPressOut={() => setPressed(false)}
         accessibilityRole="button"
-        accessibilityLabel={`${name}. ${label}. Show details`}
+        accessibilityLabel={discoveryCopy.search.resultDetails({ name, label })}
       >
         <View style={styles.tile} importantForAccessibility="no-hide-descendants">
           <PixelIcon name={KIND_ICON[kind]} size={20} color={colors.text} />
@@ -120,25 +130,25 @@ function ResultRowImpl({ name, fileType, hasPage, category, sizeBytes, seeders, 
             </View>
           ) : null}
           {risky ? (
-            <View style={styles.risk} accessible accessibilityLabel={`Risky source: ${risky.join(', ')}`}>
+            <View style={styles.risk} accessible accessibilityLabel={discoveryCopy.search.riskySource({ sources: joinList(risky) })}>
               <PixelIcon name="warning" size={16} color={colors.warning} />
               <Text style={styles.riskText} numberOfLines={1}>
-                Risky source: {risky.join(', ')}
+                {discoveryCopy.search.riskySource({ sources: joinList(risky) })}
               </Text>
             </View>
           ) : null}
         </View>
       </PressableScale>
-      {onFollow ? <IconButton icon="bell" color={colors.textMuted} accessibilityLabel={`Follow ${name}`} onPress={onFollow} /> : null}
+      {onFollow ? <IconButton icon="bell" color={colors.textMuted} accessibilityLabel={discoveryCopy.search.followItem({ name })} onPress={onFollow} /> : null}
       {added ? (
-        <IconButton icon="check" color={colors.accentText} accessibilityLabel={`${name}, added`} disabled />
+        <IconButton icon="check" color={colors.accentText} accessibilityLabel={discoveryCopy.search.addedResult({ name })} disabled />
       ) : busy ? (
         // The add is in flight. Same 44 dp slot as the button, so the row does not shift.
-        <View style={styles.adding} accessible accessibilityRole="progressbar" accessibilityLabel={`Adding ${name}`} accessibilityState={{ busy: true }}>
+        <View style={styles.adding} accessible accessibilityRole="progressbar" accessibilityLabel={discoveryCopy.search.addingResult({ name })} accessibilityState={{ busy: true }}>
           <LoadingDots color={colors.download} />
         </View>
       ) : (
-        <IconButton icon="download" color={colors.accentText} accessibilityLabel={`Add ${name}`} onPress={onAdd} />
+        <IconButton icon="download" color={colors.accentText} accessibilityLabel={discoveryCopy.search.addResult({ name })} onPress={onAdd} />
       )}
     </View>
   );
@@ -146,7 +156,7 @@ function ResultRowImpl({ name, fileType, hasPage, category, sizeBytes, seeders, 
 
 export const ResultRow = memo(ResultRowImpl);
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     row: {
       flexDirection: 'row',
@@ -186,4 +196,4 @@ const makeStyles = (c: ThemeColors) =>
     via: { flexShrink: 1 },
     risk: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
     riskText: { ...type.body, fontSize: type.size.sm, color: c.warning, flexShrink: 1 },
-  });
+  }));

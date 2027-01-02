@@ -3,6 +3,7 @@
  * The reducer decides every state change; this hook only runs its effects (probe, storeKey, openAuth,
  * exchangeCode, cancelAuth, removeKey, expireCards), owns the form fields and the 10-minute sign-in timer.
  */
+import { commonCopy } from '../../../constants/commonCopy.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
@@ -68,8 +69,8 @@ function initialState(p: { presetId: PresetId; baseUrl: string; keyRef: string |
   return INITIAL_PROVIDER_STATE;
 }
 
-const SIGN_IN_CODE_HINT = 'Paste the code OpenRouter shows you.';
-const LOCAL_NAME = "Use the computer's address (like 192.168.1.20), not a .local name.";
+const SIGN_IN_CODE_HINT = commonCopy.assistantUi.provider.missingCode;
+const LOCAL_NAME = commonCopy.assistantUi.provider.localName;
 
 export function useProviderSetup(opts?: { onExpireCards?: () => void }) {
   const prefs = useAssistantPrefs();

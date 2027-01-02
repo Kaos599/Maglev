@@ -97,8 +97,6 @@ import type {
 } from './MaglevEngine.types.ts';
 import { subtitleError } from './MaglevEngine.types.ts';
 import type { MaglevSettings } from './MaglevSettings.types.ts';
-import { ipFilter } from './MaglevIpFilter.ts';
-import { settingsStore } from './MaglevSettingsStore.ts';
 import { camelizeKeys, snakeizeKeys } from './snapshotMapping.ts';
 import { restartReasons, toGovernance, toNativeConfig } from './toNativeConfig.ts';
 
@@ -521,7 +519,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       this.restartPromise = (async () => {
         const res = await this.callNative<EngineResult>('init', config);
         if (!res.ok) return res; // The caller shows the reason with a "Start the downloader" action; screens stay where they are.
-        this.setState({ status: { kind: 'ready', message: 'Native engine running.', simulated: false } });
+        this.setState({ status: { kind: 'ready', message: 'Native engine running.', simulated: false } }); // i18n-ok: bridge diagnostic
         if (this.lastSettings) await this.pushGovernanceAndLimits(this.lastSettings, config);
         return res;
       })().finally(() => {
@@ -1000,8 +998,11 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>> {
     return this.signInCall('signInSites');
   }
-  public signInAddSite(siteOrUrl: string): Promise<EngineResult<{ site: string }>> {
-    return this.signInCall('signInAddSite', siteOrUrl);
+  public signInAddSite(siteOrUrl: string, playlistFirst?: boolean): Promise<EngineResult<{ site: string }>> {
+    return this.signInCall('signInAddSite', siteOrUrl, playlistFirst === true);
+  }
+  public signInPlaylistFirst(site: string, enabled: boolean): Promise<EngineResult<{ playlistFirst: boolean }>> {
+    return this.signInCall('signInPlaylistFirst', site, enabled);
   }
   public signInDeclineSite(site: string): Promise<EngineResult<{}>> {
     return this.signInCall('signInDeclineSite', site);
@@ -1313,7 +1314,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       const res = await this.callNative<any>('getPermissionStatus');
       if (res && res.ok !== false) return res;
     }
-    return { notifications: 'granted', batteryUnrestricted: true, legacyStorage: 'n/a', liveUpdates: 'n/a' };
+    return { notifications: 'granted', batteryUnrestricted: true, legacyStorage: 'n/a', allFiles: 'unavailable', liveUpdates: 'n/a' };
   }
   public requestNotifications(): Promise<EngineResult> {
     return this.permissionCall('requestNotifications');
@@ -1581,31 +1582,6 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     return () => {
       this.storageListeners.delete(listener);
     };
-  }
-
-  /**
-   * Parses a PeerGuardian/eMule .dat for the rule count and, on device, writes it to app storage so the
-   * engine can load it through `NativeConfig.ip_filter_path` (applied on the next settings push).
-   */
-  public async loadIpFilterDat(content: string): Promise<number> {
-    const count = ipFilter.parseDatContent(content);
-    let path = '';
-    if (this.usingNative && count > 0) {
-      try {
-        const { File, Paths } = require('expo-file-system');
-        const file = new File(Paths.document, 'maglev-ipfilter.dat');
-        file.create({ overwrite: true });
-        file.write(content);
-        path = String(file.uri).replace(/^file:\/\//, '');
-      } catch {
-        path = '';
-      }
-    }
-    const net = settingsStore.getSettings().network;
-    settingsStore.updateSettings({
-      network: { ...net, ipFilterEnabled: count > 0, ipFilterRulesCount: count, ipFilterPath: path },
-    });
-    return count;
   }
 
   public get simulatorAllowed(): boolean {

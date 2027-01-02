@@ -9,7 +9,9 @@ import android.service.quicksettings.TileService
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.maglev.engine.EngineHost
+import com.maglev.engine.R
 import com.maglev.engine.share.ShareHandoff
+import com.maglev.engine.text
 
 /**
  * Quick Settings tile: shows transfer state, taps to Pause all / Resume all.
@@ -65,7 +67,7 @@ class MaglevTileService : TileService() {
     private fun refresh() {
         val tile = qsTile ?: return
         val m = TileModel.from(EngineHost.tileSummary())
-        tile.label = "Maglev"
+        tile.label = text(R.string.maglev_notice_brand)
         tile.state = if (m.state == TileUiState.ACTIVE) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= 29) tile.subtitle = m.subtitle
         tile.updateTile()

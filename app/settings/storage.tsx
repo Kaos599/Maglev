@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { Stack, useRouter } from 'expo-router';
 import {
   DEFAULT_SORT_FOLDERS,
@@ -14,13 +15,13 @@ import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { Caption, Card, Section, SettingsPage, friendlyPath } from '../../components/settings/SettingsParts';
 import { RenameTypeFolderSheet } from '../../components/settings/RenameTypeFolderSheet';
 import { banners, notices, savedFoldersCopy, sortByTypeCopy } from '../../constants/copy';
-import { defaultFolderAccessFailed } from '../../utils/downloadFolder';
+import { activeDownloadFolder, defaultFolderAccessFailed } from '../../utils/downloadFolder';
 import { haptic } from '../../constants/haptics';
 
 const hideCopy = {
-  title: 'Hide from gallery',
-  subtitle: "Gallery apps won't list Maglev's downloads.",
-  caption: 'Turn it off and new files show in gallery apps at once. Older ones can take a while to appear.',
+  title: settingsBCopy.storage.hideFromGallery,
+  subtitle: settingsBCopy.storage.hideFromGalleryCaption,
+  caption: settingsBCopy.storage.hideFromGalleryHelp,
 } as const;
 
 export default function StorageSettings() {
@@ -31,10 +32,10 @@ export default function StorageSettings() {
   const [liveStorageStatus, setLiveStorageStatus] = useState<StorageStatus | null>(null);
   const [error, setError] = useState<{ kind: 'pick' | 'reset'; message: string } | null>(null);
   const [editingCategory, setEditingCategory] = useState<SortCategoryId | null>(null);
-  const folder = settings.downloadFolder;
   const sortByType = settings.storage.sortByType;
   const folders = sortByType.folders;
   const storageStatus = liveStorageStatus ?? contextStorageStatus;
+  const folder = activeDownloadFolder(settings.downloadFolder, storageStatus);
 
   const refreshStorageStatus = () => {
     maglevEngine.getStorageStatus().then(setLiveStorageStatus).catch(() => {});
@@ -107,18 +108,18 @@ export default function StorageSettings() {
       : null;
 
   const caption = !folder
-    ? 'Files are saved to the default folder.'
+    ? settingsBCopy.storage.usingDefault
     : folder.mode === 'staging'
-      ? 'Files are copied there when they finish.'
-      : 'Files are saved straight to this folder.';
+      ? settingsBCopy.storage.copyOnComplete
+      : settingsBCopy.storage.saveDirectly;
 
   return (
-    <SettingsPage title="Storage">
+    <SettingsPage title={settingsBCopy.storage.title}>
       <Stack.Screen options={{ headerShown: false }} />
       {storageStatus?.safLost ? (
-        <Banner tone="danger" title={banners.storage.folderAccessLost.title} body={banners.storage.folderAccessLost.body} actionLabel="Pick again" onAction={change} actionBeside />
+        <Banner tone="danger" title={banners.storage.folderAccessLost.title} body={banners.storage.folderAccessLost.body} actionLabel={settingsBCopy.storage.pickAgain} onAction={change} actionBeside />
       ) : storageStatus?.fallback ? (
-        <Banner tone="info" title={banners.storage.appStorageFallback.title} body={banners.storage.appStorageFallback.body} actionLabel="Choose folder" onAction={change} actionBeside />
+        <Banner tone="info" title={banners.storage.appStorageFallback.title} body={banners.storage.appStorageFallback.body} actionLabel={settingsBCopy.storage.chooseFolder} onAction={change} actionBeside />
       ) : unwritableFolder ? (
         <Banner
           tone="warning"
@@ -133,22 +134,22 @@ export default function StorageSettings() {
         <Banner
           tone="danger"
           title={error.message}
-          actionLabel="Retry"
+          actionLabel={settingsBCopy.actions.retry}
           onAction={error.kind === 'reset' ? useDefault : change}
         />
       ) : null}
       <Card>
         <ListRow
           icon="folder"
-          title="Download folder"
+          title={settingsBCopy.storage.downloadFolder}
           subtitle={rootDisplay}
           onPress={change}
         />
       </Card>
       <Caption>{caption}</Caption>
-      <Button label="Change folder" onPress={change} variant="primary" fullWidth />
+      <Button label={settingsBCopy.storage.changeFolder} onPress={change} variant="primary" fullWidth />
       {folder ? (
-        <Button label="Use default folder" onPress={useDefault} variant="ghost" fullWidth />
+        <Button label={settingsBCopy.storage.useDefaultFolder} onPress={useDefault} variant="ghost" fullWidth />
       ) : null}
       <Card>
         <ListRow
@@ -171,8 +172,8 @@ export default function StorageSettings() {
         />
       </Card>
       {/* Always shown, greyed out while Sort by type is off, so a search for these rows still has somewhere to land. */}
-      <FocusAnchor anchorKey={rowKey('Type folders')}>
-        <Section title="Type folders" caption={sortByType.enabled ? sortByTypeCopy.section.caption : sortByTypeCopy.section.captionOff}>
+      <FocusAnchor anchorKey={rowKey(settingsBCopy.storage.typeFolders)}>
+        <Section title={settingsBCopy.storage.typeFolders} caption={sortByType.enabled ? sortByTypeCopy.section.caption : sortByTypeCopy.section.captionOff}>
           {/* Literal title keeps settings search section matching aligned with the rendered heading. */}
           <Card>
             {SORT_CATEGORY_IDS.map((id) => (

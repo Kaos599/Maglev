@@ -570,6 +570,12 @@ object SafStorageManager {
         }
     }
 
+    /** The path of a document on the phone's own storage or a card, or null. */
+    internal fun documentToPosixPath(document: Uri, primary: String): String? {
+        if (document.authority != EXTERNAL_STORAGE_AUTHORITY) return null
+        return try { pathForDocumentId(DocumentsContract.getDocumentId(document), primary) } catch (_: Exception) { null }
+    }
+
     /** The Documents shortcut and primary volume both belong to the current Android user. */
     internal fun pathForDocumentId(id: String, primary: String): String? {
         val volume = id.substringBefore(':', "")
@@ -718,7 +724,15 @@ object SafStorageManager {
         }
     }
 
-    internal fun torrentPublicationResult(outcome: CopyOutcome, path: String?): FileCopy {
+    internal fun torrentPublicationResult(
+        outcome: CopyOutcome, path: String?, matchesPublished: (String) -> Boolean = { false },
+    ): FileCopy {
+        // A cloud provider can open each read on a new local file. Treat a verified
+        // final copy like a borrowed file, without ever issuing a deletion receipt.
+        if (!outcome.cancelled && outcome.error == null && outcome.torrentProof == null &&
+            outcome.unresolvedThisAttempt == null && outcome.unresolvedFallback == null &&
+            path != null && matchesPublished(path)
+        ) return FileCopy(null, path)
         val unproven = !outcome.cancelled && (
             (outcome.error == null && outcome.torrentProof == null) ||
                 (outcome.error != null && (outcome.createdThisAttempt != null ||
@@ -780,6 +794,10 @@ object SafStorageManager {
             try { findInTree(context, tree, path, cache)?.isFile == true } catch (_: Exception) { true }
         }
     }
+
+    /** Only a preflight and identity recheck. Content verification is required before promotion. */
+    internal fun metadataHolds(context: Context, proof: TorrentDocumentProof): Boolean =
+        proof.contentSha256 != null && proof.sameMetadata(torrentDocumentProof(context, Uri.parse(proof.uri)))
 
     /** True while the document is exactly the one [proof] was made for. */
     internal fun proofHolds(context: Context, proof: TorrentDocumentProof): Boolean =
@@ -956,7 +974,13 @@ object SafStorageManager {
             dirKey = dirKey,
         )
         val rel = if (out.error == null && !out.cancelled) relOf(out.name ?: targetLeaf) else null
-        return torrentPublicationResult(out, rel) to out.createFailed
+        return torrentPublicationResult(out, rel) { published ->
+            try {
+                treeToPosixPath(treeUri) == null && copyMatches(context, treeUri, published, source)
+            } catch (_: Exception) {
+                false
+            }
+        } to out.createFailed
     }
 
     /** What [copyNewFileIntoTree] did. [error] is null on success; [uri] and [name] name the document it created. */

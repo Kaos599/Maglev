@@ -31,6 +31,7 @@ import androidx.media3.ui.PlayerView
 import com.maglev.engine.EngineHost
 import com.maglev.engine.R
 import com.maglev.engine.debug.PrDebugHooks
+import com.maglev.engine.text
 import expo.modules.kotlin.Promise
 import okhttp3.Dns
 import okhttp3.OkHttpClient
@@ -50,11 +51,11 @@ class StreamPreviewActivity : Activity() {
         /** Called on Expo's async queue. Recheck the hosting screen on the UI thread before starting. */
         internal fun open(activity: Activity?, url: String, kind: String, token: Int, promise: Promise) {
             if (activity == null) {
-                promise.reject("NOT_READY", "No visible screen", null)
+                promise.reject("NOT_READY", "No visible screen", null) // i18n-ok: the app shows its own message for the code
             } else if (source(activity, url, kind) == null) {
-                promise.reject("INVALID_SOURCE", "Unsupported stream link", null)
+                promise.reject("INVALID_SOURCE", "Unsupported stream link", null) // i18n-ok: the app shows its own message for the code
             } else if (!PreviewPolicy.direct(EngineHost::pageProxy)) {
-                promise.reject("UNSUPPORTED", "Stream preview needs a direct connection", null)
+                promise.reject("UNSUPPORTED", "Stream preview needs a direct connection", null) // i18n-ok: the app shows its own message for the code
             } else {
                 activity.runOnUiThread {
                     try {
@@ -65,7 +66,7 @@ class StreamPreviewActivity : Activity() {
                             .putExtra("url", url).putExtra("kind", kind))
                         promise.resolve(null)
                     } catch (_: Exception) {
-                        promise.reject("NOT_READY", "Could not open the preview", null)
+                        promise.reject("NOT_READY", "Could not open the preview", null) // i18n-ok: the app shows its own message for the code
                     }
                 }
             }
@@ -161,7 +162,7 @@ class StreamPreviewActivity : Activity() {
     private fun showError() {
         releasePlayer()
         if (isFinishing || isDestroyed || errorDialog != null) return
-        errorDialog = AlertDialog.Builder(this).setMessage(R.string.stream_preview_error)
+        errorDialog = AlertDialog.Builder(this).setMessage(text(R.string.maglev_stream_preview_error))
             .setPositiveButton(android.R.string.ok, null)
             .setOnDismissListener {
                 errorDialog = null

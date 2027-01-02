@@ -94,6 +94,41 @@ class SafCopyTempTest {
         assertEquals(mapOf("/phone/Staging/.picked/a" to 80L, "/phone/Staging/.picked/b" to 0L), figures)
     }
 
+    @Test fun defaultTreeAloneUsesItsPersistedGrant() {
+        val tree = "content://cloud/tree/drive"
+        val settings = mapOf("tree_uri" to tree, "tree_mode" to "staging")
+        var reads = 0
+        val available = StorageManager.treeSpaceReader({ reads++; setOf(tree) }) { -1L }
+        assertTrue(StorageManager.pickedSpaces("/stage", settings, available).isEmpty())
+        assertEquals(-1L, StorageManager.stagedFree(settings, available))
+        assertEquals(1, reads)
+
+        val revoked = StorageManager.treeSpaceReader({ emptySet() }) { error("cannot measure a revoked tree") }
+        assertEquals(-2L, StorageManager.stagedFree(settings, revoked))
+    }
+
+    @Test fun defaultAndOneOffSharingATreeMeasureOncePerSnapshot() {
+        val tree = "content://local/tree/sdcard"
+        val bindings = mapOf("tree_uri" to tree, "picked:p" to tree)
+        var reads = 0
+        var measurements = 0
+        val available = StorageManager.treeSpaceReader({ reads++; setOf(tree) }) { measurements++; 37L }
+        assertEquals(0, reads)
+        assertEquals(mapOf("/stage/.picked/p" to 37L), StorageManager.pickedSpaces("/stage", bindings, available))
+        assertEquals(37L, StorageManager.stagedFree(bindings, available))
+        assertEquals(1, reads)
+        assertEquals(1, measurements)
+    }
+
+    @Test fun stagedDownloadsKeepTheRoomForTheirCopyInADirectFolder() {
+        for (mode in listOf("staging", "direct")) {
+            val prefs = mapOf("tree_uri" to "/storage/emulated/0/Torrents", "tree_mode" to mode)
+            assertEquals(7L, StorageManager.stagedFree(prefs) { 7L })
+            assertEquals(-2L, StorageManager.stagedFree(prefs) { null })
+        }
+        assertEquals(null, StorageManager.stagedFree(emptyMap<String, Any>()) { 7L })
+    }
+
     @Test fun restartMeasuresTheConfirmedLinkTreeAfterSwitchingOrClearingSettings() {
         val original = "/storage/A/original"
         val key = DownloadTree.key(original)

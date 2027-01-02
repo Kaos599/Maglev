@@ -2,6 +2,7 @@
  * Reads a backup file: validates the shape and version, then runs every part through the same
  * normalisers the app uses for its own stored data. Pure TypeScript.
  */
+import { backupMessagesCopy } from '../../constants/backupMessagesCopy.ts';
 import { DEFAULT_SETTINGS, SETTINGS_SCHEMA_VERSION, SPEED_PRESET_MAP } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
 import { migrateSettings } from '../../modules/maglev-engine/src/MaglevSettingsStore.ts';
 import { SORT_CATEGORY_IDS, cleanSortFolderName, sanitizeSortByType } from '../../modules/maglev-engine/src/sortFolders.ts';
@@ -32,17 +33,12 @@ import {
   type PublicStats,
 } from './format.ts';
 
-const MESSAGES = {
-  notBackup: "That isn't a Maglev backup.",
-  tooNew: 'This backup is from a newer Maglev. Update the app and try again.',
-} as const;
-
 export type ParseResult = { ok: true; backup: Backup } | { ok: false; reason: 'not_backup' | 'too_new'; message: string };
 
 const fail = (reason: 'not_backup' | 'too_new'): ParseResult => ({
   ok: false,
   reason,
-  message: reason === 'too_new' ? MESSAGES.tooNew : MESSAGES.notBackup,
+  message: reason === 'too_new' ? backupMessagesCopy.read.tooNew : backupMessagesCopy.read.notBackup,
 });
 
 const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
@@ -119,8 +115,10 @@ function normalizeDownload(raw: unknown): BackupDownload | null {
   const url = str(raw.url).trim();
   if (!isPortableDownloadUrl(url)) return null;
   const video = normalizeVideo(raw.video);
+  const ids = Array.isArray(raw.ids) ? raw.ids.filter((id): id is string => typeof id === 'string' && id !== '') : [];
   return {
     publicStats: publicFinish(raw),
+    ...(ids.length ? { ids } : {}),
     url,
     ...(video ? { video } : {}),
     name: scrubSecrets(str(raw.name)),

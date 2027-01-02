@@ -18,6 +18,8 @@ import com.maglev.engine.EngineHost
 import com.maglev.engine.RestartEntry
 import com.maglev.engine.RestartEntryKind
 import com.maglev.engine.browser.HistoryWipe
+import com.maglev.engine.storage.AllFilesAccess
+import com.maglev.engine.videosites.LinkRefresh
 
 /**
  * Foreground service (specialUse on API 34+, dataSync below) that keeps the process alive while torrents run.
@@ -181,16 +183,16 @@ class MaglevTorrentService : Service() {
             ACTION_NOTICE_PAUSE, ACTION_NOTICE_RESUME, ACTION_NOTICE_CANCEL ->
                 parseTransferNotice(intent.data)?.let { (verb, key, instance) -> EngineHost.noticeAction(verb, key, instance) }
             // Native calls: never on the main thread.
-            ACTION_STOP_BOOST -> Thread({ EngineHost.boostStop() }, "maglev-boost-stop").start()
+            ACTION_STOP_BOOST -> Thread({ AllFilesAccess.catchingFileFailure { EngineHost.boostStop() } }, "maglev-boost-stop").start()
             ACTION_SCHEDULE_RESUME -> EngineHost.scheduleResume()
             ACTION_DRAIN_FEED_ADDS -> EngineHost.drainFeedAdds(byUser = intent.getBooleanExtra(EXTRA_BY_USER, false))
             ACTION_STOP_QUEUE -> intent.getStringExtra(EXTRA_QUEUE_ID)?.let { id ->
                 val c = applicationContext
-                Thread({ com.maglev.engine.videosites.PlaylistQueue.stop(c, id) }, "maglev-queue-stop").start()
+                Thread({ AllFilesAccess.catchingFileFailure { com.maglev.engine.videosites.PlaylistQueue.stop(c, id) } }, "maglev-queue-stop").start()
             }
             ACTION_RETRY_JOB -> intent.getStringExtra(EXTRA_JOB_ID)?.let { id ->
                 val c = applicationContext
-                Thread({ com.maglev.engine.videosites.VideoJobs.retry(c, id) }, "maglev-job-retry").start()
+                Thread({ AllFilesAccess.catchingFileFailure { com.maglev.engine.videosites.VideoJobs.retry(c, id) } }, "maglev-job-retry").start()
             }
             else -> Unit
         }
@@ -224,10 +226,13 @@ class MaglevTorrentService : Service() {
 
     /** Called from the engine poller. Thread-safe. The notification itself goes through [NoticePoster]. */
     fun onSummary(s: TransferSummary, notice: DownloadNoticeModel.Notice) {
+        LinkRefresh.onServicePoll(applicationContext)
+        // Reading a page is no transfer, so the summary doesn't show it, and a sleeping phone would stall it.
+        val readingPage = LinkRefresh.working()
         handler.post {
             val at = SystemClock.elapsedRealtime()
             if (s.upBps > UPLOAD_LOCK_BPS) lastFastUpAt = at
-            updateLocks(wantsLocks(s, lastFastUpAt, at))
+            updateLocks(wantsLocks(s, lastFastUpAt, at) || readingPage)
             if (isForeground) NoticePoster.postSummary(notice)
         }
     }
@@ -297,6 +302,7 @@ class MaglevTorrentService : Service() {
         releaseLocks()
         isForeground = false
         instance = null
+        LinkRefresh.onServiceStopped()
         // The notices of single downloads aren't the service's, so Android keeps them: the poster removes them (on its
         // own thread, which this destroy can't take down). The batch-done notice is a finished notice and stays.
         NoticePoster.cancelBand()

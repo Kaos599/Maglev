@@ -1,3 +1,4 @@
+import { tabsCopy } from '../../constants/copy';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Animated, BackHandler, Platform, StyleSheet, ToastAndroid, View } from 'react-native';
 import { useFocusRing } from '../../components/ui/useFocusRing';
@@ -186,12 +187,12 @@ export default function TabLayout() {
   // is off, or the Assistant while Settings > Assistant is off, has href null and no button.
   const shown = visibleTabs(prefs, { assistantEnabled: assistant.enabled });
   const screens: Record<TabId, React.ReactElement> = {
-    index: tab('index', 'Transfers', 'tab-transfers', !shown.includes('index')),
-    search: tab('search', 'Search', 'tab-search', !shown.includes('search')),
-    feeds: tab('feeds', 'Feeds', 'tab-feeds', !shown.includes('feeds'), true, feedsNew),
-    settings: tab('settings', 'Settings', 'tab-settings', !shown.includes('settings'), true),
-    assistant: tab('assistant', 'Assistant', 'tab-assistant', !shown.includes('assistant'), false, 0, unseenReply),
-    browse: tab('browse', 'Browser', 'tab-browse', !shown.includes('browse')),
+    index: tab('index', tabsCopy.names.index, 'tab-transfers', !shown.includes('index')),
+    search: tab('search', tabsCopy.names.search, 'tab-search', !shown.includes('search')),
+    feeds: tab('feeds', tabsCopy.names.feeds, 'tab-feeds', !shown.includes('feeds'), true, feedsNew),
+    settings: tab('settings', tabsCopy.names.settings, 'tab-settings', !shown.includes('settings'), true),
+    assistant: tab('assistant', tabsCopy.names.assistant, 'tab-assistant', !shown.includes('assistant'), false, 0, unseenReply),
+    browse: tab('browse', tabsCopy.names.browse, 'tab-browse', !shown.includes('browse')),
   };
 
   // If the tab being shown is turned off, go to Transfers. Only a change of the bar triggers this,

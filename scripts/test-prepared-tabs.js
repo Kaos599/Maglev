@@ -69,6 +69,55 @@ const prepared = (app) => app.routes.filter(([how]) => how === 'prefetch').map((
 const sorted = (list) => [...list].sort().join();
 
 (async () => {
+  for (const [settingsFirst, loadsWithBrowser] of [[false, true], [true, true], [true, false]]) {
+    const app = createApp();
+    const browser = app.use('modules/maglev-engine/src/MaglevBrowser');
+    const calls = [];
+    let publish, resolve;
+    const configured = [];
+    const cold = { ok: true, lists: [], state: 'starting', loadsWithBrowser: true, revertCount: 0 };
+    browser.addFilterStatusListener = (fn) => { publish = fn; return () => {}; };
+    browser.filtersConfigure = () => { calls.push('configure'); return new Promise((done) => { configured.push(done); }); };
+    browser.filtersStatus = () => { calls.push('status'); return new Promise((done) => { resolve = done; }); };
+    const { startFilters, toggleFilterList, useFilterStatus } = app.use('utils/filters');
+    const Reader = () => useFilterStatus()?.state ?? null;
+    const mount = () => app.mount([1, 2].map((key) => app.React.createElement(Reader, { key })));
+    // A restored Settings screen can mount before the updater starts after the first frame.
+    if (settingsFirst) await mount();
+    const stop = startFilters();
+    if (!settingsFirst) {
+      check('startup syncs browser switches without loading the rule lists', calls.join() === 'configure', calls);
+      await mount();
+    }
+    check('the first Settings readers share one filter status request', calls.join() === 'configure,status', calls);
+    const ready = { ...cold, state: 'ready', loadsWithBrowser: false };
+    await app.run(() => publish(ready));
+    await app.run(() => resolve(cold));
+    check('a delayed status response cannot replace a newer native event', app.text === 'ready ready', app.text);
+    await app.run(() => configured[0]({ ...cold, loadsWithBrowser }));
+    check('a delayed configure reply cannot return a live engine to starting', app.text === 'ready ready', { loadsWithBrowser, text: app.text });
+    await app.run(() => publish({ ...ready, state: 'applying' }));
+    check('live engines can apply switches', app.text === 'applying applying', app.text);
+    // A quick sequence of taps can send the same switches twice with a different choice in between.
+    await app.run(() => {
+      for (const on of [false, true, false]) toggleFilterList('easylist', on);
+    });
+    await app.run(() => configured[3](ready));
+    check('the latest configure reply can report completion', app.text === 'ready ready', app.text);
+    await app.run(() => configured[1]({ ...ready, state: 'applying' }));
+    check('an older reply with matching switches cannot undo completion', app.text === 'ready ready', app.text);
+    await app.run(() => publish({ ...ready, state: 'updating' }));
+    await app.run(() => configured[2](ready));
+    check('an active update survives a late reply', app.text === 'updating updating', app.text);
+    await app.run(() => publish(ready));
+    check('a native update can finish', app.text === 'ready ready', app.text);
+    await app.run(() => toggleFilterList('easylist', true));
+    await app.run(() => publish(ready));
+    await app.run(() => configured[4]({ ...ready, state: 'applying' }));
+    check('a native completion supersedes even the most recent configure snapshot', app.text === 'ready ready', app.text);
+    await app.unmount();
+    stop();
+  }
   console.log('When the tabs are made ready');
   {
     const app = await start();

@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type, touch } from '../../constants/theme';
 import { Button, ButtonPair, IconButton, PressableScale, SelectionRow, Sheet, TextField } from '../ui';
 import { PixelIcon } from '../PixelIcon';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 import { parseTyped } from '../../utils/subtitles/parseName';
 import { looksLikeAnime } from '../../utils/subtitles/offSources';
 import { useSubtitleOffSources } from './useSubtitleEntry';
 import {
-  CHANGE_LANGUAGES,
   CHANGE_NAME_LABEL,
   MORE_SOURCES,
   PHASE_WORDS,
@@ -130,6 +130,143 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
   const summary = mode === 'status' ? statusSummary(counts) : '';
   const foot = nonVideo && nonVideo.length > 0 ? (nonVideo.length === 1 ? nonVideoOne(nonVideo[0]) : nonVideoMany(nonVideo.length)) : '';
 
+  const renderRow = (r: StatusRow) => {
+    if (r.kind === 'episode') {
+      const ep = r.ep;
+      const open = onOpenEpisode && ep.start ? () => onOpenEpisode(ep.askKey, ep.fileKey, ep.start!) : null;
+      const body = (
+        <View style={styles.main}>
+          <Text style={styles.title} numberOfLines={1}>
+            {ep.main}
+          </Text>
+          <Text style={styles.detail} numberOfLines={1}>
+            {ep.detail}
+          </Text>
+        </View>
+      );
+      return (
+        <View key={`${ep.askKey}\n${ep.fileKey}`} style={styles.row}>
+          {open ? (
+            <PressableScale onPress={open} scaleTo={0.99} accessibilityRole="button" accessibilityLabel={`${ep.main}, ${ep.detail}`} style={styles.episodeTap} testID="subtitle-episode-row">
+              {body}
+            </PressableScale>
+          ) : (
+            <View style={styles.episodeTap} accessible accessibilityLabel={`${ep.main}, ${ep.detail}`}>
+              {body}
+            </View>
+          )}
+          {ep.phase === 'failed' ? (
+            <PressableScale onPress={() => retryRequest(ep.askKey)} accessibilityRole="button" accessibilityLabel={`${ROW_BUTTONS.tryAgain} ${ep.main}`} style={styles.change}>
+              <Text style={styles.changeText}>{ROW_BUTTONS.tryAgain}</Text>
+            </PressableScale>
+          ) : open ? (
+            <PixelIcon name="chevron-right" size={20} color={colors.textMuted} />
+          ) : null}
+        </View>
+      );
+    }
+    const a = r.ask;
+    const i = r.index;
+    const phase = phases[a.key];
+    const on = !off.has(a.key);
+    const editingRow = editing === a.key;
+    const pack = isPackAsk(a, getRequests()[a.key]?.files);
+    // A pack has no pencil, and a saved row is changed through the single sheet.
+    const canEdit = !pack && phase !== 'saved';
+    const typed = pack ? undefined : names[a.key] ?? a.searchName;
+    const word = phase ? (phase === 'needs-pick' && getRequests()[a.key]?.otherLang ? foundInOtherOnly(getRequests()[a.key].otherLang!) : PHASE_WORDS[phase]) : '';
+    if (mode === 'choose' && !editingRow) {
+      const detailText = typed ? discoveryCopy.search.subtitleSearchFor({ name: typed }) : a.detail;
+      return (
+        <SelectionRow
+          key={a.key}
+          checked={on}
+          onChange={() =>
+            setOff((s) => {
+              const n = new Set(s);
+              if (n.has(a.key)) n.delete(a.key);
+              else n.add(a.key);
+              return n;
+            })
+          }
+          accessibilityLabel={detailText ? `${titles[i]}, ${detailText}` : titles[i]}
+          title={titles[i]}
+          titleLines={1}
+          titleStyle={styles.title}
+          subtitle={detailText}
+          subtitleLines={1}
+          subtitleStyle={styles.detail}
+          style={styles.chooseRow}
+          contentStyle={styles.chooseContent}
+          trailing={canEdit ? <IconButton icon="pencil" accessibilityLabel={CHANGE_NAME_LABEL} onPress={() => startEdit(a)} /> : undefined}
+        />
+      );
+    }
+    return (
+      <View key={a.key} style={styles.row}>
+        {mode === 'choose' ? (
+          <PressableScale
+            onPress={() =>
+              setOff((s) => {
+                const n = new Set(s);
+                if (n.has(a.key)) n.delete(a.key);
+                else n.add(a.key);
+                return n;
+              })
+            }
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: on }}
+            accessibilityLabel={a.title}
+            style={styles.check}
+          >
+            <PixelIcon name={on ? 'select' : 'checkbox-empty'} size={24} color={on ? colors.accentText : colors.textMuted} />
+          </PressableScale>
+        ) : null}
+        <View style={styles.main}>
+          {editingRow ? (
+            <TextField
+              onSurface
+              value={draft}
+              onChangeText={setDraft}
+              autoFocus
+              mono
+              returnKeyType="search"
+              onSubmitEditing={() => submit(a)}
+              accessibilityLabel={CHANGE_NAME_LABEL}
+              placeholder={TYPE_A_TITLE}
+              error={draftOk ? undefined : TYPE_A_TITLE}
+            />
+          ) : (
+            <>
+              <Text style={styles.title} numberOfLines={1}>
+                {titles[i]}
+              </Text>
+              <Text style={styles.detail} numberOfLines={1}>
+                {typed ? discoveryCopy.search.subtitleSearchFor({ name: typed }) : a.detail}
+              </Text>
+              {mode === 'status' && word ? <Text style={styles.phase}>{word}</Text> : null}
+            </>
+          )}
+        </View>
+        {mode === 'status' && phase === 'queued' && !editingRow ? (
+          <PressableScale onPress={() => skipSubtitles(a.key)} accessibilityRole="button" accessibilityLabel={`${SKIP_LABEL} ${a.title}`} style={styles.change}>
+            <Text style={styles.changeText}>{SKIP_LABEL}</Text>
+          </PressableScale>
+        ) : null}
+        {mode === 'status' && phase === 'failed' && !editingRow ? (
+          <PressableScale onPress={() => retryRequest(a.key)} accessibilityRole="button" accessibilityLabel={`${ROW_BUTTONS.tryAgain} ${a.title}`} style={styles.change}>
+            <Text style={styles.changeText}>{ROW_BUTTONS.tryAgain}</Text>
+          </PressableScale>
+        ) : null}
+        {editingRow ? (
+          <Button label={discoveryCopy.search.search} variant="secondary" size="md" disabled={!draftOk} onPress={() => submit(a)} />
+        ) : canEdit ? (
+          <IconButton icon="pencil" accessibilityLabel={CHANGE_NAME_LABEL} onPress={() => startEdit(a)} />
+        ) : null}
+      </View>
+    );
+  };
+
   return (
     <Sheet visible={visible} onClose={onClose} title={multiTitle(mode === 'status' ? rows.length : asks.length, allEpisodes)} testID="multi-subtitle-sheet" scroll={false}>
       <View style={styles.stack}>
@@ -141,10 +278,10 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
               router.push('/settings/subtitles' as never);
             }}
             accessibilityRole="button"
-            accessibilityLabel={`${CHANGE_LANGUAGES} subtitle languages`}
+            accessibilityLabel={discoveryCopy.search.changeSubtitleLanguages}
             style={styles.change}
           >
-            <Text style={styles.changeText}>{CHANGE_LANGUAGES}</Text>
+            <Text style={styles.changeText}>{ROW_BUTTONS.change}</Text>
           </PressableScale>
         </View>
         <View style={styles.summaryRow}>
@@ -166,151 +303,29 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
         </View>
 
 
-        <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
-          {rows.map((r) => {
-            if (r.kind === 'episode') {
-              const ep = r.ep;
-              const open = onOpenEpisode && ep.start ? () => onOpenEpisode(ep.askKey, ep.fileKey, ep.start!) : null;
-              const body = (
-                <View style={styles.main}>
-                  <Text style={styles.title} numberOfLines={1}>
-                    {ep.main}
-                  </Text>
-                  <Text style={styles.detail} numberOfLines={1}>
-                    {ep.detail}
-                  </Text>
-                </View>
-              );
-              return (
-                <View key={`${ep.askKey}\n${ep.fileKey}`} style={styles.row}>
-                  {open ? (
-                    <PressableScale onPress={open} scaleTo={0.99} accessibilityRole="button" accessibilityLabel={`${ep.main}, ${ep.detail}`} style={styles.episodeTap} testID="subtitle-episode-row">
-                      {body}
-                    </PressableScale>
-                  ) : (
-                    <View style={styles.episodeTap} accessible accessibilityLabel={`${ep.main}, ${ep.detail}`}>
-                      {body}
-                    </View>
-                  )}
-                  {ep.phase === 'failed' ? (
-                    <PressableScale onPress={() => retryRequest(ep.askKey)} accessibilityRole="button" accessibilityLabel={`${ROW_BUTTONS.tryAgain} ${ep.main}`} style={styles.change}>
-                      <Text style={styles.changeText}>{ROW_BUTTONS.tryAgain}</Text>
-                    </PressableScale>
-                  ) : open ? (
-                    <PixelIcon name="chevron-right" size={20} color={colors.textMuted} />
-                  ) : null}
-                </View>
-              );
-            }
-            const a = r.ask;
-            const i = r.index;
-            const phase = phases[a.key];
-            const on = !off.has(a.key);
-            const editingRow = editing === a.key;
-            const pack = isPackAsk(a, getRequests()[a.key]?.files);
-            // A pack has no pencil, and a saved row is changed through the single sheet.
-            const canEdit = !pack && phase !== 'saved';
-            const typed = pack ? undefined : names[a.key] ?? a.searchName;
-            const word = phase ? (phase === 'needs-pick' && getRequests()[a.key]?.otherLang ? foundInOtherOnly(getRequests()[a.key].otherLang!) : PHASE_WORDS[phase]) : '';
-            if (mode === 'choose' && !editingRow) {
-              const detailText = typed ? `Searching for ${typed}` : a.detail;
-              return (
-                <SelectionRow
-                  key={a.key}
-                  checked={on}
-                  onChange={() =>
-                    setOff((s) => {
-                      const n = new Set(s);
-                      if (n.has(a.key)) n.delete(a.key);
-                      else n.add(a.key);
-                      return n;
-                    })
-                  }
-                  accessibilityLabel={detailText ? `${titles[i]}, ${detailText}` : titles[i]}
-                  title={titles[i]}
-                  titleLines={1}
-                  titleStyle={styles.title}
-                  subtitle={detailText}
-                  subtitleLines={1}
-                  subtitleStyle={styles.detail}
-                  style={styles.chooseRow}
-                  contentStyle={styles.chooseContent}
-                  trailing={canEdit ? <IconButton icon="pencil" accessibilityLabel={CHANGE_NAME_LABEL} onPress={() => startEdit(a)} /> : undefined}
-                />
-              );
-            }
-            return (
-              <View key={a.key} style={styles.row}>
-                {mode === 'choose' ? (
-                  <PressableScale
-                    onPress={() =>
-                      setOff((s) => {
-                        const n = new Set(s);
-                        if (n.has(a.key)) n.delete(a.key);
-                        else n.add(a.key);
-                        return n;
-                      })
-                    }
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: on }}
-                    accessibilityLabel={a.title}
-                    style={styles.check}
-                  >
-                    <PixelIcon name={on ? 'select' : 'checkbox-empty'} size={24} color={on ? colors.accentText : colors.textMuted} />
-                  </PressableScale>
-                ) : null}
-                <View style={styles.main}>
-                  {editingRow ? (
-                    <TextField
-                      onSurface
-                      value={draft}
-                      onChangeText={setDraft}
-                      autoFocus
-                      mono
-                      returnKeyType="search"
-                      onSubmitEditing={() => submit(a)}
-                      accessibilityLabel={CHANGE_NAME_LABEL}
-                      placeholder={TYPE_A_TITLE}
-                      error={draftOk ? undefined : TYPE_A_TITLE}
-                    />
-                  ) : (
-                    <>
-                      <Text style={styles.title} numberOfLines={1}>
-                        {titles[i]}
-                      </Text>
-                      <Text style={styles.detail} numberOfLines={1}>
-                        {typed ? `Searching for ${typed}` : a.detail}
-                      </Text>
-                      {mode === 'status' && word ? <Text style={styles.phase}>{word}</Text> : null}
-                    </>
-                  )}
-                </View>
-                {mode === 'status' && phase === 'queued' && !editingRow ? (
-                  <PressableScale onPress={() => skipSubtitles(a.key)} accessibilityRole="button" accessibilityLabel={`${SKIP_LABEL} ${a.title}`} style={styles.change}>
-                    <Text style={styles.changeText}>{SKIP_LABEL}</Text>
-                  </PressableScale>
-                ) : null}
-                {mode === 'status' && phase === 'failed' && !editingRow ? (
-                  <PressableScale onPress={() => retryRequest(a.key)} accessibilityRole="button" accessibilityLabel={`${ROW_BUTTONS.tryAgain} ${a.title}`} style={styles.change}>
-                    <Text style={styles.changeText}>{ROW_BUTTONS.tryAgain}</Text>
-                  </PressableScale>
-                ) : null}
-                {editingRow ? (
-                  <Button label="Search" variant="secondary" size="md" disabled={!draftOk} onPress={() => submit(a)} />
-                ) : canEdit ? (
-                  <IconButton icon="pencil" accessibilityLabel={CHANGE_NAME_LABEL} onPress={() => startEdit(a)} />
-                ) : null}
-              </View>
-            );
-          })}
-        </ScrollView>
+        {/* Editable requests keep their text field mounted as the keyboard moves the list. */}
+        {allEpisodes ? (
+          <FlatList
+            data={rows}
+            keyExtractor={r => `${r.ep.askKey}\n${r.ep.fileKey}`}
+            initialNumToRender={10}
+            windowSize={5}
+            removeClippedSubviews={false}
+            style={styles.list}
+            renderItem={({ item }) => renderRow(item)}
+          />
+        ) : (
+          <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
+            {rows.map(renderRow)}
+          </ScrollView>
+        )}
 
         {foot ? <Text style={styles.hint}>{foot}</Text> : null}
         {mode === 'status' && bulkLine && !prog ? <Text style={styles.summary}>{bulkLine}</Text> : null}
         {mode === 'choose' ? (
           <ButtonPair>
             <Button label={multiButton(ticked.length)} fullWidth disabled={ticked.length === 0} onPress={() => onConfirm(ticked.map((a) => a.key))} />
-            <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+            <Button label={discoveryCopy.search.cancel} variant="secondary" fullWidth onPress={onClose} />
           </ButtonPair>
         ) : bestK >= 1 || prog ? (
           // Saves each qualifying run's stored best candidate; only on this tap.
@@ -322,10 +337,10 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
               onPress={() => void bulk.start(keys)}
               testID="subtitles-use-best-match"
             />
-            <Button label="Close" variant="secondary" fullWidth onPress={onClose} />
+            <Button label={discoveryCopy.search.close} variant="secondary" fullWidth onPress={onClose} />
           </ButtonPair>
         ) : (
-          <Button label="Close" variant="secondary" fullWidth onPress={onClose} />
+          <Button label={discoveryCopy.search.close} variant="secondary" fullWidth onPress={onClose} />
         )}
       </View>
     </Sheet>

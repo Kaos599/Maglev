@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../../constants/theme';
 import { tipsCopy, type Tip, type TipTopicId } from '../../constants/tipsCopy';
+import { commonCopy } from '../../constants/commonCopy.ts';
 import { PixelIcon } from '../PixelIcon';
 import { Button, ButtonPair, PressableScale, Sheet } from '../ui';
 import type { DeckTopic } from './tipsLogic';
@@ -81,7 +82,7 @@ export function StepsSheet({
       <View style={s.stepsActions}>
         <ButtonPair>
           {shown?.action.route ? <Button label={shown.action.routeLabel ?? shown.action.label} fullWidth onPress={onOpen} /> : null}
-          <Button label="Got it" variant={shown?.action.route ? 'secondary' : 'primary'} fullWidth onPress={onClose} />
+          <Button label={commonCopy.tips.gotIt} variant={shown?.action.route ? 'secondary' : 'primary'} fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>

@@ -492,7 +492,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     check('every screen that reads a video page uses that rule', [add, options, choose].every((s) => /privateReadMode\(/.test(s)));
     check('Add a link asks for no browser session for a private link', /heldPrivate \? \{ private: true \} : await getLinkHeaders\(input\)/.test(add) && (add.match(/private: privateLink,/g) || []).length === 2);
     check('a private playlist is saved without your account unless you asked for it', /const signIn = privateReadMode\(modeRef\.current, privateQueue\);[\s\S]*privateQueue && signIn === 'off' \? \{ signIn \}/.test(choose));
-    check('fresh links for a private download are read without your account', /const signIn = privateReadMode\(null, d\.stats\?\.noSite === true && d\.stats\.account !== true\);[\s\S]*videoSitesResolve\(readUrl, undefined, true, signIn\)/.test(read('components/transfers/useVideoSiteRefresh.ts')));
+    check('fresh links for a private download are read without your account', /const signIn = privateReadMode\(null, d\.stats\?\.noSite === true && d\.stats\.account !== true\);[\s\S]*videoSitesResolve\(readUrl, refreshReadId\(d\.id, auto\), true, signIn\)/.test(read('components/transfers/useVideoSiteRefresh.ts')));
 
     const eng = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
     const isolation = /AsyncFunction\("browserPrivateIsolation"\)[\s\S]*?\n        \}/.exec(read(eng + 'MaglevEngineModule.kt'))?.[0] ?? '';

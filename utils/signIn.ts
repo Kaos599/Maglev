@@ -1,6 +1,6 @@
 // Sign-in for video sites: what the error block offers, where the sign-in tab opens, and the words for a site's status.
-// Pure helpers (plain node can import this file). The screens draw the block; every word comes from `signInCopy`
-// and the error's code, never from an engine message.
+// Pure helpers (plain node can import this file). The screens draw the block using copy selected by error code.
+import { accountControlsCopy } from '../constants/accountControlsCopy.ts';
 import { notices, signInCopy } from '../constants/copy.ts';
 import type { SignInMode, SignInStatus, SignInStatusWord } from '../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { videoSiteErrorMessage, type VideoSiteErrorDetails } from './videoSites.ts';
@@ -102,6 +102,15 @@ export function signInTitle(code: string, details?: VideoSiteErrorDetails | null
   return (signInCopy.titles as Record<string, string | undefined>)[code] ?? signInCopy.needsTitle;
 }
 
+function postSignInTitle(code: string, details?: VideoSiteErrorDetails | null): string {
+  if (code === 'SITE_SIGN_IN_REFUSED') return accountControlsCopy.signIn.postRefused;
+  if (code === 'SIGN_IN_MISSING' && details?.source === 'file') return signInCopy.notInCookiesFile;
+  if (code === 'SITE_NEEDS_LOGIN' || code === 'SIGN_IN_MISSING' || !Object.prototype.hasOwnProperty.call(signInCopy.titles, code)) {
+    return accountControlsCopy.signIn.postNeedsAccount;
+  }
+  return signInTitle(code, details);
+}
+
 function iconFor(code: string): SignInIcon {
   if (code === 'SITE_RATE_LIMITED' || code === 'SITE_BLOCKED_WITH_SIGN_IN') return 'clock';
   if (code === 'SIGN_IN_BROWSER_UNSUPPORTED') return 'warning';
@@ -109,7 +118,7 @@ function iconFor(code: string): SignInIcon {
 }
 
 /** Buttons for a video that needs your account (steps 2, 3 and 6 of "A video needs your account"). */
-export const BROWSER_ACTION_ACCESSIBILITY_LABEL = "Open in Maglev's browser";
+export const BROWSER_ACTION_ACCESSIBILITY_LABEL = accountControlsCopy.signIn.browserAction;
 
 function needsAccountButtons(site: string, status: SignInBlockInput['status']): { line: string | null; buttons: SignInButton[] } {
   const canSignIn = status ? status.browser.available : true;
@@ -138,9 +147,8 @@ function needsAccountButtons(site: string, status: SignInBlockInput['status']): 
  */
 export function signInBlock(input: SignInBlockInput): SignInBlockModel {
   const { code, details, status, post } = input;
-  const site = details?.site?.trim() || 'this site';
-  // The titles are fixed phrases that name a video; swapping the one word keeps them in step with the body.
-  const title = post ? signInTitle(code, details).replace("can't watch this", "can't see this").replace(/\bvideo\b/, 'post') : signInTitle(code, details);
+  const site = details?.site?.trim() || accountControlsCopy.signIn.unknownSite;
+  const title = post ? postSignInTitle(code, details) : signInTitle(code, details);
   const body = videoSiteErrorMessage(code, details, post);
   let line: string | null = null;
   let buttons: SignInButton[];

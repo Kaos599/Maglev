@@ -14,6 +14,8 @@ import android.os.SystemClock
 import android.telephony.TelephonyManager
 import android.util.Log
 import com.maglev.engine.NativeCore
+import com.maglev.engine.R
+import com.maglev.engine.text
 import com.maglev.engine.util.Json
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -163,9 +165,10 @@ internal object BoostPolicy {
     fun size(bytes: Long): String {
         if (bytes >= 999_500_000L) {
             val tenths = (bytes + 50_000_000L) / 100_000_000L
-            return if (tenths % 10 == 0L) "${tenths / 10} GB" else "${tenths / 10}.${tenths % 10} GB"
+            return if (tenths % 10 == 0L) text(R.string.maglev_boost_size_gb, tenths / 10)
+            else text(R.string.maglev_boost_size_gb_decimal, tenths / 10, tenths % 10)
         }
-        return "${(bytes.coerceAtLeast(0L)) / 1_000_000L} MB"
+        return text(R.string.maglev_boost_size_mb, bytes.coerceAtLeast(0L) / 1_000_000L)
     }
 
     /** The notification's sub-text, or null when there is nothing to say. [hotTempC] is the battery's temperature when that is what paused Boost. */
@@ -173,18 +176,25 @@ internal object BoostPolicy {
         if (!downloading) return null
         return when (state) {
             BOOSTING -> {
-                val span = if (period == "month") "this month" else "today"
-                if (limitBytes > 0L) "Boost mode · ${size(usedBytes)} of ${size(limitBytes)} $span" else "Boost mode · ${size(usedBytes)} $span"
+                val monthly = period == "month"
+                val used = size(usedBytes)
+                if (limitBytes > 0L) {
+                    val id = if (monthly) R.string.maglev_boost_usage_month_with_limit else R.string.maglev_boost_usage_day_with_limit
+                    text(id, used, size(limitBytes))
+                } else {
+                    val id = if (monthly) R.string.maglev_boost_usage_month else R.string.maglev_boost_usage_day
+                    text(id, used)
+                }
             }
-            WAITING, UNAVAILABLE -> "Boost mode · waiting for mobile data"
-            MOBILE_FAILING -> "Boost mode · mobile data isn't reaching the server"
-            LIMIT -> "Boost mode paused · limit reached"
-            VPN -> "Boost mode off · VPN on"
-            ROAMING -> "Boost mode off · roaming"
-            BATTERY_SAVER -> "Boost mode paused · battery saver"
-            HOT -> if (hotTempC != null) "Boost mode paused · phone is hot (${hotTempC}°C)" else "Boost mode paused · phone is hot"
-            DATA_SAVER -> "Boost mode off · Data Saver on"
-            CHARGING -> "Boost mode paused · not charging"
+            WAITING, UNAVAILABLE -> text(R.string.maglev_boost_waiting_for_mobile)
+            MOBILE_FAILING -> text(R.string.maglev_boost_mobile_failing)
+            LIMIT -> text(R.string.maglev_boost_limit_reached)
+            VPN -> text(R.string.maglev_boost_vpn)
+            ROAMING -> text(R.string.maglev_boost_roaming)
+            BATTERY_SAVER -> text(R.string.maglev_boost_battery_saver)
+            HOT -> if (hotTempC == null) text(R.string.maglev_boost_hot) else text(R.string.maglev_boost_hot_temperature, hotTempC)
+            DATA_SAVER -> text(R.string.maglev_boost_data_saver)
+            CHARGING -> text(R.string.maglev_boost_not_charging)
             else -> null
         }
     }

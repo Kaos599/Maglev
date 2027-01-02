@@ -5,6 +5,7 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { empty, statsCopy as C } from '../../constants/copy';
+import { readoutCopy } from '../../constants/readoutCopy.ts';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { BigValue, StatCard } from './StatCard';
 import { Card, EmptyCard, Meter, SecHead, type SectionProps, useStatsStyles } from './cards';
@@ -23,23 +24,26 @@ export function SavedSection({ cards }: SectionProps) {
   const sv = cards.saved;
   const q = cards.quality;
   const dateOf = (at: number) => shortDate(dayNumber(dayKey(at * 1000)));
-  const rec = (title: string, b: BestVal | null, value: string, who: string) =>
-    b ? (
-      <View key={title} style={h.rec} accessible accessibilityLabel={`${title}: ${value}, ${who} ${dateOf(b.at)}`}>
+  const rec = (title: string, b: BestVal | null, value: string, who: string) => {
+    if (!b) return null;
+    const date = dateOf(b.at);
+    return (
+      <View key={title} style={h.rec} accessible accessibilityLabel={readoutCopy.stats.record({ title, value, place: who, date })}>
         <View style={h.recL}>
           <Text style={h.recT}>{title}</Text>
-          <Text style={s.cap}>{`${who} · ${dateOf(b.at)}`}</Text>
+          <Text style={s.cap}>{readoutCopy.stats.recordDate({ place: who, date })}</Text>
         </View>
         <Text style={h.recV}>{value}</Text>
       </View>
-    ) : null;
+    );
+  };
   const viaWord = (b: BestVal) => (b.via ? C.viaShort[b.via as keyof typeof C.viaShort] ?? sourceLabel(b.via) : '—');
   const rows = [
     rec(C.saved.biggest, cards.records.biggest, cards.records.biggest ? fmtSize(cards.records.biggest.value) : '', cards.records.biggest ? viaWord(cards.records.biggest) : ''),
     rec(C.saved.longestVideo, cards.records.longestVideo, cards.records.longestVideo ? fmtDuration(cards.records.longestVideo.value) : '', cards.records.longestVideo ? cards.records.longestVideo.host ?? viaWord(cards.records.longestVideo) : ''),
     rec(C.saved.longestWait, cards.records.longestWait, cards.records.longestWait ? fmtDuration(cards.records.longestWait.value) : '', cards.records.longestWait ? viaWord(cards.records.longestWait) : ''),
   ].filter(Boolean);
-  const group = (title: string, unit: (n: number) => string, list: { key: string; count: number; pct: number }[]) => {
+  const group = (title: string, countLabel: (n: number, shown: string) => string, list: { key: string; count: number; pct: number }[]) => {
     const total = list.reduce((a, m) => a + m.count, 0);
     if (total === 0) return null;
     const top = Math.max(...list.map((m) => m.count));
@@ -47,7 +51,7 @@ export function SavedSection({ cards }: SectionProps) {
       <View key={title} style={h.group}>
         <View style={h.qh}>
           <Text style={s.cap}>{title}</Text>
-          <Text style={s.cap}>{`${fmtCount(total)} ${unit(total)}`}</Text>
+          <Text style={s.cap}>{countLabel(total, fmtCount(total))}</Text>
         </View>
         {list.map((m) => (
           <Meter key={m.key} label={QUALITY_NAMES[m.key] ?? m.key} pct={m.pct} top={m.count === top} valueText={`${m.pct}%`} />
@@ -69,7 +73,7 @@ export function SavedSection({ cards }: SectionProps) {
           box="none"
           icon="file-video"
           iconColor={sv.videoSecs > 0 ? ink.data : ink.lineStrong}
-          accessibilityLabel={`${C.saved.video}: ${sv.videoSecs > 0 ? watchText(sv.videoSecs) : C.saved.videoOnly}`}
+          accessibilityLabel={readoutCopy.stats.itemValue({ title: C.saved.video, value: sv.videoSecs > 0 ? watchText(sv.videoSecs) : C.saved.videoOnly })}
         />
         <StatCard
           title={C.saved.songs}
@@ -78,7 +82,7 @@ export function SavedSection({ cards }: SectionProps) {
           box="none"
           icon="file-audio"
           iconColor={sv.songs ? ink.data : ink.lineStrong}
-          accessibilityLabel={`${C.saved.songs}: ${sv.songs}`}
+          accessibilityLabel={readoutCopy.stats.itemValue({ title: C.saved.songs, value: sv.songs })}
         />
         <StatCard
           title={C.saved.photos}
@@ -87,7 +91,7 @@ export function SavedSection({ cards }: SectionProps) {
           box="none"
           icon="file-image"
           iconColor={sv.photos ? ink.data : ink.lineStrong}
-          accessibilityLabel={`${C.saved.photos}: ${sv.photos}`}
+          accessibilityLabel={readoutCopy.stats.itemValue({ title: C.saved.photos, value: sv.photos })}
         />
         <StatCard
           title={C.saved.files}
@@ -96,7 +100,7 @@ export function SavedSection({ cards }: SectionProps) {
           box="none"
           icon="file"
           iconColor={sv.files ? ink.data : ink.lineStrong}
-          accessibilityLabel={`${C.saved.files}: ${sv.files}`}
+          accessibilityLabel={readoutCopy.stats.itemValue({ title: C.saved.files, value: sv.files })}
         />
       </View>
       {rows.length > 0 ? (

@@ -86,8 +86,8 @@ object StorageManager {
         return fallbackDir to true
     }
 
-    /** Creates and deletes a file in [dir]. */
-    private val probeCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Long>>()
+    /** A missing directory (null) may return before an unwritable one (false) needs another write probe. */
+    private val probeCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean?, Long>>()
     private const val PROBE_TTL_MS = 60_000L
 
     /**
@@ -97,17 +97,49 @@ object StorageManager {
     fun probeWritable(dir: File): Boolean {
         val key = dir.absolutePath
         val now = android.os.SystemClock.elapsedRealtime()
-        probeCache[key]?.let { (ok, at) -> if (now - at < PROBE_TTL_MS) return ok }
-        return probeNow(dir)
+        return keptProbe(probeCache[key], now) { existsAsDirectory(dir) } ?: probeNow(dir)
     }
+
+    /** The kept answer while it still counts. A card can be taken out at any moment, and its folder goes with it. */
+    internal fun keptProbe(kept: Pair<Boolean?, Long>?, now: Long, isThere: () -> Boolean): Boolean? {
+        val (ok, at) = kept ?: return null
+        if (now - at >= PROBE_TTL_MS) return null
+        return when (ok) {
+            true -> true.takeIf { isThere() }
+            false -> false
+            null -> false.takeUnless { isThere() }
+        }
+    }
+
+    /** Answers from before the access to files changed no longer count. */
+    internal fun forgetProbes() = probeCache.clear()
 
     /** [probeWritable] without the cached answer. */
     fun probeNow(dir: File): Boolean =
-        probeUncached(dir).also { probeCache[dir.absolutePath] = it to android.os.SystemClock.elapsedRealtime() }
+        probeUncached(dir).also { writable ->
+            val result = probeResult(writable) { existsAsDirectory(dir) }
+            probeCache[dir.absolutePath] = result to android.os.SystemClock.elapsedRealtime()
+        }
 
-    private fun probeUncached(dir: File): Boolean {
+    private fun existsAsDirectory(dir: File): Boolean = try {
+        dir.isDirectory
+    } catch (_: SecurityException) {
+        false
+    }
+
+    internal fun probeResult(writable: Boolean, isThere: () -> Boolean): Boolean? =
+        if (writable || isThere()) writable else null
+
+    private fun probeUncached(dir: File): Boolean = try {
+        (dir.isDirectory || dir.mkdirs()) && probeExisting(dir)
+    } catch (_: SecurityException) {
+        false
+    }
+
+    /** Permission changes must never recreate a folder the user moved or deleted. */
+    internal fun probeExisting(dir: File): Boolean {
         return try {
-            if (!dir.exists() && !dir.mkdirs()) return false
+            if (!dir.isDirectory) return false
             // A fresh name every time. Under scoped storage an app cannot open a file another app made in a shared folder,
             // so a fixed name left behind by a side-by-side build (or an earlier run) would fail every probe and push
             // downloads to app storage for good. A file this probe created itself is always one it may write and delete.
@@ -152,6 +184,40 @@ object StorageManager {
             .apply()
     }
 
+    /** Mount notifications are only registered while the service runs. Recheck a staged card on return. */
+    internal fun refreshOnAccessRead(before: String?, now: String, stagedCard: () -> Boolean): Boolean =
+        now == AllFilesAccess.ON && (before != now || stagedCard())
+
+    /** Only inspect the persisted tree identifier. Cloud providers and direct folders need no probe. */
+    internal fun hasStagedCard(context: Context): Boolean {
+        val p = prefs(context)
+        if (p.getString(KEY_MODE, null) != "staging") return false
+        val uri = p.getString(KEY_URI, null) ?: return false
+        return SafStorageManager.isCardTree(android.net.Uri.parse(uri))
+    }
+
+    /**
+     * With access to all files, the picked folder is written directly from now on. Only new downloads follow: one that is
+     * already staged keeps its own folder and is still copied through the tree, which stays the same. True when it changed.
+     */
+    fun adoptAllFilesAccess(context: Context): Boolean {
+        forgetProbes()
+        val p = prefs(context)
+        val uri = p.getString(KEY_URI, null) ?: return false
+        if (p.getString(KEY_MODE, null) != "staging") return false
+        val path = SafStorageManager.treeToPosixPath(android.net.Uri.parse(uri))
+        if (!AllFilesAccess.writesDirectly(path, AllFilesAccess.granted()) { probeExisting(File(it)) }) return false
+        var changed = false
+        destinationStatus.change {
+            // Another folder may have been picked while the file was tried.
+            if (p.getString(KEY_URI, null) == uri && p.getString(KEY_MODE, null) == "staging") {
+                p.edit().putString(KEY_PATH, path).putString(KEY_MODE, "direct").apply()
+                changed = true
+            }
+        }
+        return changed
+    }
+
     fun clearCustomFolder(context: Context) = destinationStatus.change {
         prefs(context).edit().remove(KEY_URI).remove(KEY_PATH).remove(KEY_MODE).remove(KEY_NAME).apply()
     }
@@ -188,6 +254,14 @@ object StorageManager {
                 put(key, bytes)
             }
         }
+
+    /** Free bytes for the copies of ordinary staged downloads. They go to the chosen folder, also when that is written directly now. */
+    internal fun stagedFree(bindings: Map<String, *>, measure: (String) -> Long?): Long? =
+        (bindings[KEY_URI] as? String)?.let { measure(it) ?: -2L }
+
+    /** [stagedFree] for a download in [folder]; null when it is not an ordinary staged one. */
+    fun stagedTargetFree(context: Context, folder: String): Long? =
+        if (isStagingPath(context, folder)) stagedFree(prefs(context).all) { pickedFree(context, it) } else null
 
     /** A tree grant identifies a folder. Only the drive identifies shared free space. */
     internal fun targetDrives(root: String, bindings: Map<String, *>, resolve: (String) -> String?): Map<String, String> =
@@ -247,25 +321,30 @@ object StorageManager {
         return free to rejected
     }
 
+    /** Load grants on the first bound tree, including a default folder with no per-download picks. */
+    internal fun treeSpaceReader(
+        readGrants: () -> Set<String>, measure: (String) -> Long?,
+    ): (String) -> Long? {
+        val granted by lazy(LazyThreadSafetyMode.NONE) {
+            try { readGrants() } catch (_: Exception) { emptySet() }
+        }
+        val measured = mutableMapOf<String, Long>()
+        return { tree -> if (tree in granted) measured.getOrPut(tree) { measure(tree) ?: -2L } else null }
+    }
+
     fun pickedSpaces(context: Context): Map<String, Any> {
         val bindings = synchronized(copiedSetLock) { prefs(context).all }
         val root = stagingDir(context).absolutePath
         val drives = targetDrives(root, bindings) { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) }
-        val hasBoundTree = hasPicks(context) ||
-            bindings.keys.any { it.startsWith(DOWNLOAD_TREE_PREFIX) || it.startsWith(DebridDestination.TREE) }
-        val granted: Set<String> = if (!hasBoundTree) emptySet() else try {
+        val measure = treeSpaceReader({
             context.contentResolver.persistedUriPermissions
                 .filter { it.isReadPermission && it.isWritePermission }.mapTo(HashSet()) { it.uri.toString() }
-        } catch (_: Exception) {
-            emptySet()
-        }
-        val measured = mutableMapOf<String, Long>()
-        val free = pickedSpaces(root, bindings) { tree ->
-            if (tree in granted) measured.getOrPut(tree) { pickedVolumeFree(android.net.Uri.parse(tree)) ?: -2L } else null
-        }
+        }) { pickedVolumeFree(android.net.Uri.parse(it)) }
+        val free = pickedSpaces(root, bindings, measure)
         val (published, reopened) = copyReceipts(bindings) { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) }
-        val (expandedFree, rejected) = copySpace(root, bindings) { pickedFree(context, it) }
-        return mapOf("free" to free, "drives" to drives, "staging" to root,
+        val (expandedFree, rejected) = copySpace(root, bindings, measure)
+        val copies = stagedFree(bindings, measure)
+        return listOfNotNull(copies?.let { "staging_free" to it }).toMap() + mapOf("free" to free, "drives" to drives, "staging" to root,
             "reopened_free" to expandedFree, "rejected" to rejected.toList(),
             "published" to published.toList(), "reopened" to reopened)
     }
@@ -384,6 +463,19 @@ object StorageManager {
 
     /** Capture both the tree and the exact names before removal clears the receipts. */
     data class CopyLocation(val tree: String?, val name: (String) -> String?)
+
+    /**
+     * The folder below the picked one that holds every file of [rels] under the torrent's own names, "" for the picked
+     * folder itself. Null when a file has another name there or none is recorded: a torrent can't be pointed at that.
+     */
+    internal fun savedFolder(rels: List<String>, written: Map<String, String>): String? {
+        val folders = HashSet<String>()
+        for (rel in rels) {
+            val path = written[rel] ?: return null
+            folders += if (path == rel) "" else if (path.endsWith("/$rel")) path.removeSuffix("/$rel") else return null
+        }
+        return folders.singleOrNull()
+    }
 
     fun copyNames(context: Context, id: String, outputFolder: String): CopyLocation {
         val tree = deliveryTree(context, id, outputFolder)
@@ -820,7 +912,8 @@ object StorageManager {
         return false
     }
 
-    private fun copiedUriKey(id: String) = "copied_uri:$id"
+    private const val COPIED_URI_PREFIX = "copied_uri:"
+    private fun copiedUriKey(id: String) = COPIED_URI_PREFIX + id
     private fun copiedPrefixKey(id: String) = "copied_prefix:$id"
 
     /** The document Maglev created in the user's tree for a link download, so Delete file removes exactly it. */
@@ -1102,6 +1195,49 @@ object StorageManager {
             val folder = try { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) } catch (_: Exception) { null }
             folder?.trimEnd('/') ?: it
         }
+
+    /**
+     * The full paths of what every other download than [id] has saved in picked folders, by the engine's id. Found there or
+     * made there counts the same: that download has no other copy. [root] is a tree's path and [document] a document's, null
+     * where files have none (a cloud folder), which the engine never writes to or deletes from.
+     */
+    internal fun savedElsewhere(
+        saved: Map<String, *>, id: String, linkPrefix: String, root: (String) -> String?, document: (String) -> String?,
+    ): Map<String, List<String>> {
+        val finished = (saved[KEY_COPIED] as? Set<*>).orEmpty().filterIsInstance<String>()
+        val out = LinkedHashMap<String, MutableList<String>>()
+        fun add(owner: String, path: String?) {
+            val other = owner.removePrefix(linkPrefix)
+            if (other != id && path != null) out.getOrPut(other) { ArrayList() }.add(path)
+        }
+        for ((key, raw) in saved) {
+            if (raw !is String) continue
+            if (key.startsWith(MOVED_PREFIX)) add(key.removePrefix(MOVED_PREFIX), raw)
+            if (key.startsWith(COPIED_URI_PREFIX)) add(key.removePrefix(COPIED_URI_PREFIX), document(raw))
+            if (!key.startsWith(KEY_COPIED_FILES)) continue
+            val owner = key.removePrefix(KEY_COPIED_FILES)
+            val files = try { org.json.JSONObject(raw) } catch (_: Exception) { continue }
+            // A record from before trees were saved can be of any folder its torrent was copied to.
+            val trees = (saved[KEY_COPIED_FILES_TREE + owner] as? String)?.let { listOf(it) }
+                ?: finished.filter { it.startsWith("$owner|") }.map { it.substringAfterLast('|') }
+            for (tree in trees) {
+                val folder = root(tree)?.trimEnd('/') ?: continue
+                for (rel in files.keys()) add(owner, "$folder/${files.optString(rel)}")
+            }
+        }
+        return out
+    }
+
+    /** [savedElsewhere] as the engine takes it. */
+    fun savedElsewhere(context: Context, id: String, linkPrefix: String): String {
+        val primary = Environment.getExternalStorageDirectory().absolutePath
+        val all = savedElsewhere(
+            prefs(context).all, id, linkPrefix,
+            root = { try { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) } catch (_: Exception) { null } },
+            document = { SafStorageManager.documentToPosixPath(android.net.Uri.parse(it), primary) },
+        )
+        return org.json.JSONObject(all.mapValues { org.json.JSONArray(it.value) }).toString()
+    }
 
     /** Drops the saved names of files the user removed from a torrent, so it no longer counts as using them. */
     fun forgetCopiedFiles(context: Context, id: String, rels: Collection<String>) {

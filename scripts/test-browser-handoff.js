@@ -442,7 +442,9 @@ function pausedEligibility() {
   recovery();
   await deferredProbe();
   await pickerActions();
-  const cancel = [...sheet.matchAll(/<Button label="Cancel"[^>]*disabled=\{([^}]+)\}[^>]*onPress=\{closeSheet\}/g)];
+  const { browserCopy } = await import('../constants/browserCopy.ts');
+  assert.equal(browserCopy.stream.cancel, 'Cancel');
+  const cancel = [...sheet.matchAll(/<Button label=\{bc\.stream\.cancel\}[^>]*disabled=\{([^}]+)\}[^>]*onPress=\{closeSheet\}/g)];
   assert.equal(cancel.length, 2);
   for (const [, disabled] of cancel) {
     for (const relinking of [true, false]) {
