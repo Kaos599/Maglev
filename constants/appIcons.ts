@@ -1,11 +1,11 @@
 /**
  * Launcher icons the user can pick (Settings > Appearance > App icon). Pure data, so node tests
- * can load it. The same ids, in the same order, live in scripts/build-app-icons.py, plugins/withAppIcons.js,
- * AppIconManager.kt and assets/app-icons/previews.ts; scripts/test-app-icons.js fails when they drift.
+ * can load it. The generator, manifest plugin and Kotlin must agree on the selectable IDs.
+ * Retired aliases stay installed for existing selections and are absent from this list.
  */
 import { readoutCopy } from './readoutCopy.ts';
 
-export type AppIconGroup = 'train' | 'm' | 'extra';
+export type AppIconGroup = 'train' | 'extra';
 
 export interface AppIconInfo {
   id: string;
@@ -24,16 +24,18 @@ export const APP_ICONS: readonly AppIconInfo[] = [
   { id: 'mono-black', name: readoutCopy.appIcons.monoBlack, group: 'train' },
   { id: 'mono-white', name: readoutCopy.appIcons.monoWhite, group: 'train' },
   { id: 'mono-gray', name: readoutCopy.appIcons.monoGray, group: 'train' },
-  { id: 'm-keycap-teal', name: readoutCopy.appIcons.keycapTeal, group: 'm' },
-  { id: 'm-keycap-lime', name: readoutCopy.appIcons.keycapLime, group: 'm' },
-  { id: 'm-keycap-light', name: readoutCopy.appIcons.keycapLight, group: 'm' },
-  { id: 'm-keycap-mono', name: readoutCopy.appIcons.keycapMono, group: 'm' },
-  { id: 'm-keycap-cyan', name: readoutCopy.appIcons.keycapCyan, group: 'm' },
-  { id: 'm-bare-lime', name: readoutCopy.appIcons.mLime, group: 'm' },
-  { id: 'm-bare-teal', name: readoutCopy.appIcons.mTeal, group: 'm' },
-  { id: 'm-bare-mono', name: readoutCopy.appIcons.mMono, group: 'm' },
-  { id: 'nose', name: readoutCopy.appIcons.nose, group: 'extra' },
-  { id: 'dash', name: readoutCopy.appIcons.dash, group: 'extra' },
   { id: 'crt', name: readoutCopy.appIcons.crt, group: 'extra' },
   { id: 'amber', name: readoutCopy.appIcons.amber, group: 'extra' },
+  { id: 'night-train', name: readoutCopy.appIcons.nightTrain, group: 'extra' },
+  { id: 'test-track', name: readoutCopy.appIcons.testTrack, group: 'extra' },
+  { id: 'blueprint', name: readoutCopy.appIcons.blueprint, group: 'extra' },
+  { id: 'amber-inverse', name: readoutCopy.appIcons.amberInverse, group: 'extra' },
+  { id: 'cyberpunk', name: readoutCopy.appIcons.cyberpunk, group: 'extra' },
+  { id: 'sakura', name: readoutCopy.appIcons.sakura, group: 'extra' },
+  { id: 'liquid-glass', name: readoutCopy.appIcons.liquidGlass, group: 'extra' },
+  { id: 'blackout', name: readoutCopy.appIcons.blackout, group: 'extra' },
+  { id: 'game-boy', name: readoutCopy.appIcons.gameBoy, group: 'extra' },
+  { id: 'vaporwave', name: readoutCopy.appIcons.vaporwave, group: 'extra' },
+  { id: 'chrome', name: readoutCopy.appIcons.chrome, group: 'extra' },
+  { id: 'interstellar', name: readoutCopy.appIcons.interstellar, group: 'extra' },
 ];

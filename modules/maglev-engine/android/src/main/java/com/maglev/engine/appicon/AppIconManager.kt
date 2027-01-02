@@ -16,7 +16,7 @@ import android.content.pm.PackageManager
  * (MaglevEngineModule: OnActivityEntersBackground and OnDestroy). The target is enabled before the others are
  * disabled, so the app never has zero launcher entries.
  *
- * Pure parts ([isValid], [aliasClass], [stateFor]) have no Android dependency beyond the constants.
+ * Pure parts ([isValid], [aliasClass], [isEnabledState]) have no Android dependency beyond the constants.
  */
 object AppIconManager {
     const val DEFAULT = "teal"
@@ -24,9 +24,16 @@ object AppIconManager {
     /** Same ids, same order as plugins/withAppIcons.js ICON_IDS and constants/appIcons.ts. */
     val IDS: List<String> = listOf(
         "teal", "all-dark", "lime", "cyan", "mono", "mono-black", "mono-white", "mono-gray",
-        "m-keycap-teal", "m-keycap-lime", "m-keycap-light", "m-keycap-mono", "m-keycap-cyan",
-        "m-bare-lime", "m-bare-teal", "m-bare-mono", "nose", "dash", "crt", "amber",
+        "crt", "amber", "night-train", "test-track", "blueprint", "amber-inverse",
+        "cyberpunk", "sakura", "liquid-glass", "blackout", "game-boy", "vaporwave", "chrome", "interstellar",
     )
+
+    /** An installed launcher can still have one of these aliases enabled after an update. */
+    private val LEGACY_IDS: List<String> = listOf(
+        "m-keycap-teal", "m-keycap-lime", "m-keycap-light", "m-keycap-mono", "m-keycap-cyan",
+        "m-bare-lime", "m-bare-teal", "m-bare-mono", "nose", "dash",
+    )
+    private val ALIAS_IDS = IDS + LEGACY_IDS
 
     private const val PACKAGE = "com.maglev"
 
@@ -49,7 +56,7 @@ object AppIconManager {
     /** The icon the launcher shows now (the enabled alias), or [DEFAULT] when none can be read. */
     fun applied(context: Context): String {
         val pm = context.packageManager
-        return IDS.firstOrNull { id ->
+        return ALIAS_IDS.firstOrNull { id ->
             try {
                 isEnabledState(id, pm.getComponentEnabledSetting(component(context, id)))
             } catch (e: IllegalArgumentException) {
@@ -89,7 +96,7 @@ object AppIconManager {
             pm.setComponentEnabledSetting(target, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
             changed = true
         }
-        for (other in IDS) {
+        for (other in ALIAS_IDS) {
             if (other == id) continue
             val c = component(context, other)
             if (pm.getComponentEnabledSetting(c) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {

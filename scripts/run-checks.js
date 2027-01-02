@@ -94,7 +94,7 @@ test-prepared-tabs|ui,search,settings|Settings and Search are built once, when t
 test-page-open|ui,settings,transfers|Opening Stats, a settings page, a download or a torrent draws that page about once and nothing around it.
 test-back-to-transfers|ui|Back on any tab goes to Transfers before it closes the app.
 test-settings-groups|settings|Settings pages sit in their titled groups, in order.
-test-app-icons|settings,build|The 20 launcher icon ids agree across constants, assets and previews.
+test-app-icons|settings,build|The 22 picker icons, ten retained launcher aliases, resources and previews agree.
 test-release-notes|build|Release notes sections are ordered, the current version has notes, the release uses them.
 test-share-mobile|downloads|Share for finished downloads, and the mobile-data note on add screens.
 test-onboarding-motion|ui|Onboarding durations come from motion tokens.

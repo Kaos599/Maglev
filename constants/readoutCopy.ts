@@ -14,9 +14,10 @@ export const readoutCopy = defineCopy('readout', {
   appIcons: {
     teal: 'Teal', allDark: 'All Dark', lime: 'Lime', cyan: 'Cyan',
     mono: 'Mono', monoBlack: 'Mono Black', monoWhite: 'Mono White', monoGray: 'Mono Gray',
-    keycapTeal: 'M Keycap Teal', keycapLime: 'M Keycap Lime', keycapLight: 'M Keycap Light',
-    keycapMono: 'M Keycap Mono', keycapCyan: 'M Keycap Cyan', mLime: 'M Lime', mTeal: 'M Teal', mMono: 'M Mono',
-    nose: 'Nose', dash: 'Dash', crt: 'CRT', amber: 'Amber',
+    crt: 'CRT', amber: 'Amber',
+    nightTrain: 'Night Train', testTrack: 'Test Track', blueprint: 'Blueprint', amberInverse: 'Amber Inverse',
+    cyberpunk: 'Cyberpunk', sakura: 'Sakura', liquidGlass: 'Liquid Glass', blackout: 'Blackout',
+    gameBoy: 'Game Boy', vaporwave: 'Vaporwave', chrome: 'Chrome', interstellar: 'Interstellar',
   },
   highlights: {
     seeEverything: 'See everything new',

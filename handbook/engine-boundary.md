@@ -396,6 +396,12 @@ and AutoRetry waiting for a fresh pass to confirm the current rules. Each native
 start work before its reply. Reasserting a hold contains that race after detection. Preventing
 all work during a network change would require enforcing the rule at the point of I/O.
 
+### Launcher icon
+
+`getAppIcon()` reads the pending choice or the launcher alias Android has enabled. It can return a retired icon ID on an upgraded installation. The picker lists only the current choices. The APK retains retired aliases and their icon resources so Android can keep that selection and open Maglev.
+
+`setAppIcon(id)` records a listed choice and rejects retired or unknown IDs with `INVALID_ARGUMENT`. On leaving the foreground, Kotlin enables the chosen alias before disabling the other current and retired aliases. Teal is the only alias enabled by default.
+
 ### Updates and lists
 
 Kotlin only: `getInstallSource`, `checkUpdate(appVersion)`, `checkUpdateUnsigned(appVersion)`, `updateMemory`, `downloadUpdate(url, sha256, size, requireVpn)`, `getUpdateNetwork`, `cancelUpdateDownload`, `installUpdate(path, silent, sha256)`, `openInstallPermissionSettings`, `cleanupUpdates`, `postUpdateNotice`, `clearUpdateNotice`, `configureUpdates(config, waitForWifi)`, `fetchReleases(appVersion)`, `takeBackgroundUpdate`, `installStatus`, `recordUpdateEvent(trigger, event, from, to, code)`, `verifyListSignature(body, sigB64)`.

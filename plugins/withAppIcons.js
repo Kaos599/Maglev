@@ -13,16 +13,23 @@
 //       https://developer.android.com/reference/android/content/pm/PackageManager#setComponentEnabledSetting(android.content.ComponentName,%20int,%20int)
 //       https://docs.expo.dev/config-plugins/plugins-and-mods/ (withAndroidManifest, withDangerousMod)
 
-/** The 20 icons, in picker order. Must match constants/appIcons.ts. */
+/** Selectable icons, in picker order. Must match constants/appIcons.ts. */
 const ICON_IDS = [
   'teal', 'all-dark', 'lime', 'cyan', 'mono', 'mono-black', 'mono-white', 'mono-gray',
-  'm-keycap-teal', 'm-keycap-lime', 'm-keycap-light', 'm-keycap-mono', 'm-keycap-cyan',
-  'm-bare-lime', 'm-bare-teal', 'm-bare-mono', 'nose', 'dash', 'crt', 'amber',
+  'crt', 'amber', 'night-train', 'test-track', 'blueprint', 'amber-inverse',
+  'cyberpunk', 'sakura', 'liquid-glass', 'blackout', 'game-boy', 'vaporwave', 'chrome', 'interstellar',
 ];
+// Android keeps the enabled component override across upgrades, so keep retired launchers addressable.
+const LEGACY_IDS = [
+  'm-keycap-teal', 'm-keycap-lime', 'm-keycap-light', 'm-keycap-mono', 'm-keycap-cyan',
+  'm-bare-lime', 'm-bare-teal', 'm-bare-mono', 'nose', 'dash',
+];
+const ALIAS_IDS = [...ICON_IDS, ...LEGACY_IDS];
 const DEFAULT_ICON = 'teal';
 const PACKAGE = 'com.maglev';
 const RES_PREFIX = 'ic_launcher_alt_';
-const RES_DIRS = ['drawable', 'mipmap-anydpi', 'mipmap-anydpi-v26', 'values'];
+const MIPMAP_DIRS = ['mipmap-anydpi', 'mipmap-anydpi-v26'];
+const RES_DIRS = ['drawable', 'drawable-nodpi', ...MIPMAP_DIRS, 'values'];
 
 const resName = (id) => RES_PREFIX + id.replace(/-/g, '_');
 /** Fully qualified, so it does not depend on how the manifest package is resolved. */
@@ -58,9 +65,9 @@ function applyManifest(manifest) {
   const main = (app.activity || []).find((a) => a.$ && a.$['android:name'] === '.MainActivity');
   if (!main) throw new Error('withAppIcons: .MainActivity not found in the manifest');
   main['intent-filter'] = (main['intent-filter'] || []).filter((f) => !isLauncherFilter(f));
-  const mine = new Set(ICON_IDS.map(aliasName));
+  const mine = new Set(ALIAS_IDS.map(aliasName));
   const others = (app['activity-alias'] || []).filter((a) => !(a.$ && mine.has(a.$['android:name'])));
-  app['activity-alias'] = [...others, ...ICON_IDS.map(buildAlias)];
+  app['activity-alias'] = [...others, ...ALIAS_IDS.map(buildAlias)];
   return manifest;
 }
 
@@ -91,17 +98,18 @@ function withAppIcons(config) {
       }
       // Every icon needs its two mipmaps, and every drawable or colour they name must have arrived.
       const have = (dir, file) => fs.existsSync(path.join(res, dir, file));
-      for (const id of ICON_IDS) {
+      const colors = fs.readFileSync(path.join(res, 'values', 'ic_launcher_alt_colors.xml'), 'utf8');
+      for (const id of ALIAS_IDS) {
         const mip = resName(id) + '.xml';
-        for (const dir of ['mipmap-anydpi', 'mipmap-anydpi-v26']) {
+        for (const dir of MIPMAP_DIRS) {
           if (!have(dir, mip)) throw new Error(`withAppIcons: ${dir}/${mip} was not copied`);
-        }
-        const adaptive = fs.readFileSync(path.join(res, 'mipmap-anydpi-v26', mip), 'utf8');
-        for (const m of adaptive.matchAll(/@(drawable|color)\/([A-Za-z0-9_]+)/g)) {
-          const ok = m[1] === 'drawable'
-            ? have('drawable', `${m[2]}.xml`)
-            : fs.readFileSync(path.join(res, 'values', 'ic_launcher_alt_colors.xml'), 'utf8').includes(`name="${m[2]}"`);
-          if (!ok) throw new Error(`withAppIcons: ${mip} uses @${m[1]}/${m[2]}, which was not copied`);
+          const xml = fs.readFileSync(path.join(res, dir, mip), 'utf8');
+          for (const [, kind, name] of xml.matchAll(/@(drawable|color)\/([A-Za-z0-9_]+)/g)) {
+            const ok = kind === 'drawable'
+              ? have('drawable', `${name}.xml`) || have('drawable-nodpi', `${name}.webp`)
+              : colors.includes(`name="${name}"`);
+            if (!ok) throw new Error(`withAppIcons: ${dir}/${mip} uses @${kind}/${name}, which was not copied`);
+          }
         }
       }
       return c;
@@ -113,6 +121,7 @@ function withAppIcons(config) {
 module.exports = withAppIcons;
 module.exports.applyManifest = applyManifest;
 module.exports.ICON_IDS = ICON_IDS;
+module.exports.LEGACY_IDS = LEGACY_IDS;
 module.exports.DEFAULT_ICON = DEFAULT_ICON;
 module.exports.aliasName = aliasName;
 module.exports.resName = resName;

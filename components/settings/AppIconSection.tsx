@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -7,6 +7,7 @@ import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { APP_ICONS, DEFAULT_APP_ICON } from '../../constants/appIcons';
 import { appIconCopy } from '../../constants/copy';
 import { APP_ICON_PREVIEWS, APP_ICON_PREVIEW_VIEWBOX } from '../../assets/app-icons/previews';
+import { APP_ICON_RASTER_PREVIEWS } from '../../assets/app-icons/raster-previews';
 import { PressableScale } from '../ui';
 import { Caption } from './SettingsParts';
 
@@ -17,6 +18,10 @@ const OUTER = PREVIEW + 2 * (RING + GAP);
 
 /** One icon, drawn the way a round launcher crops it. Its colours are the icon's own. */
 function IconPreview({ id }: { id: string }) {
+  const raster = APP_ICON_RASTER_PREVIEWS[id];
+  if (raster !== undefined) {
+    return <Image source={raster} style={{ width: PREVIEW, height: PREVIEW }} />;
+  }
   const layers = APP_ICON_PREVIEWS[id] ?? [];
   return (
     <Svg width={PREVIEW} height={PREVIEW} viewBox={APP_ICON_PREVIEW_VIEWBOX}>
