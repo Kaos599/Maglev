@@ -59,6 +59,18 @@ fn manifest_prefix(bytes: &[u8]) -> bool {
 #[derive(Clone)]
 pub(super) struct ProbePrefix(pub [bytes::Bytes; 2]);
 
+fn is_sniffable_manifest_mime(status: u16, h: &Headers) -> bool {
+    let mime = h.content_type.as_deref().unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    // mark_check already inspected full HTML responses. On a 206, body proof
+    // precedes classify_probe's page verdict, so a login page still stays a page.
+    let partial_page = status == 206 && crate::http_dl::rules::is_page(h.content_type.as_deref());
+    partial_page
+        || matches!(
+            mime.as_str(),
+            "" | "text/plain" | "text/xml" | "application/xml" | "application/octet-stream" | "binary/octet-stream"
+        )
+}
+
 /// Some servers expand the requested byte to a larger range. Only a prefix of the
 /// original document can prove a manifest, and a normal one-byte reply proves nothing.
 fn manifest_limit(status: u16, h: &Headers) -> usize {
@@ -75,17 +87,54 @@ fn manifest_limit(status: u16, h: &Headers) -> usize {
     len.min(MAX) as usize
 }
 
+/// Returns the short prefix length (1..=4) for a compliant 1-byte HTTP 206 reply
+/// carrying a sniffable MIME type whose total size could hold a manifest, else 0.
+fn short_206_sniff_limit(status: u16, h: &Headers) -> usize {
+    if h.check || status != 206 || !is_sniffable_manifest_mime(status, h) {
+        return 0;
+    }
+    let Some((Some(0), Some(end), total)) = h.content_range.as_deref().and_then(crate::http_dl::rules::parse_content_range) else {
+        return 0;
+    };
+    let Some(len) = end.checked_add(1) else { return 0 };
+    if len >= 5 || total.is_some_and(|size| size < 5) || h.content_length.is_some_and(|size| size != len) {
+        return 0;
+    }
+    len as usize
+}
+
+/// Reads the returned byte(s) of a compliant 1-byte HTTP 206 reply and requests a
+/// bounded prefix follow-up only if the leading byte can begin a manifest or page.
+pub(super) async fn wants_manifest_prefix(resp: &mut reqwest::Response, h: &Headers) -> bool {
+    let limit = short_206_sniff_limit(resp.status().as_u16(), h);
+    if limit == 0 {
+        return false;
+    }
+    let mut prefix = Vec::with_capacity(limit);
+    let _ = tokio::time::timeout(Duration::from_millis(250), async {
+        while prefix.len() < limit {
+            let Ok(Some(chunk)) = resp.chunk().await else { break };
+            let take = chunk.len().min(limit - prefix.len());
+            prefix.extend_from_slice(&chunk[..take]);
+        }
+    })
+    .await;
+    if prefix.is_empty() {
+        return false;
+    }
+    match prefix.iter().find(|b| !b.is_ascii_whitespace()) {
+        Some(&first) => matches!(first, b'#' | b'<' | 0xef),
+        None => true,
+    }
+}
+
 /// Keep the one-byte range contract. Some servers ignore it and send an entire playlist.
 pub(super) async fn probe_manifest(resp: &mut reqwest::Response, h: &Headers) -> bool {
     let status = resp.status().as_u16();
     let limit = manifest_limit(status, h);
     if h.check || limit == 0 { return false; }
     if resp.extensions().get::<ManifestPrefix>().is_some() { return true; }
-    let mime = h.content_type.as_deref().unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    // mark_check already inspected full HTML responses. On a 206, body proof
-    // precedes classify_probe's page verdict, so a login page still stays a page.
-    let partial_page = status == 206 && crate::http_dl::rules::is_page(h.content_type.as_deref());
-    if !partial_page && !matches!(mime.as_str(), "" | "text/plain" | "text/xml" | "application/xml" | "application/octet-stream" | "binary/octet-stream") {
+    if !is_sniffable_manifest_mime(status, h) {
         return false;
     }
     let mut prefix = Vec::new();
@@ -178,19 +227,188 @@ mod manifest_tests {
             assert!(!manifest_prefix(body.as_bytes()), "{body}");
         }
     }
+
+    #[test]
+    fn short_206_gate_only_accepts_compliant_sniffable_replies() {
+        let mut h = Headers { content_type: Some("text/html; charset=utf-8".into()), ..Default::default() };
+        for range in ["bytes 0-0/100", "bytes 0-0/*", "bytes 0-3/100"] {
+            h.content_range = Some(range.into());
+            assert!(short_206_sniff_limit(206, &h) > 0, "{range}");
+        }
+        for range in ["bytes 0-0/4", "bytes 0-4/100", "bytes 0-40/100", "bytes 1-1/100", "bytes */100", "bad"] {
+            h.content_range = Some(range.into());
+            assert_eq!(short_206_sniff_limit(206, &h), 0, "{range}");
+        }
+        h.content_range = Some("bytes 0-0/100".into());
+        assert_eq!(short_206_sniff_limit(200, &h), 0);
+        h.content_length = Some(2);
+        assert_eq!(short_206_sniff_limit(206, &h), 0);
+        h.content_length = Some(1);
+        assert_eq!(short_206_sniff_limit(206, &h), 1);
+        h.check = true;
+        assert_eq!(short_206_sniff_limit(206, &h), 0);
+        h.check = false;
+        for ct in [
+            None,
+            Some(""),
+            Some("text/plain"),
+            Some("text/xml"),
+            Some("application/xml"),
+            Some("application/octet-stream"),
+            Some("binary/octet-stream"),
+            Some("text/html"),
+            Some("application/xhtml+xml"),
+        ] {
+            h.content_type = ct.map(str::to_string);
+            assert_eq!(short_206_sniff_limit(206, &h), 1, "{ct:?}");
+        }
+        for ct in ["video/mp4", "application/zip", "application/vnd.apple.mpegurl", "image/png"] {
+            h.content_type = Some(ct.into());
+            assert_eq!(short_206_sniff_limit(206, &h), 0, "{ct}");
+        }
+    }
+
+    #[tokio::test]
+    async fn compliant_1byte_206_probe_sniffs_prefix_fallback_and_skips_binary() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn run_case(mime: &str, body: &'static [u8], path: &str) -> (Result<ProbeReply, ProbeFail>, usize) {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}{path}", listener.local_addr().unwrap());
+            let hits = Arc::new(AtomicUsize::new(0));
+            let server_hits = Arc::clone(&hits);
+            let mime = mime.to_string();
+            let server = tokio::spawn(async move {
+                while let Ok((mut socket, _)) = listener.accept().await {
+                    let mut buf = [0; 2048];
+                    let n = socket.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        continue;
+                    }
+                    server_hits.fetch_add(1, Ordering::SeqCst);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let end = if req.contains("range: bytes=0-0") || req.contains("Range: bytes=0-0") {
+                        0
+                    } else {
+                        (body.len() - 1).min(4095)
+                    };
+                    let slice = &body[..=end];
+                    let head = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-{end}/{}\r\nContent-Length: {}\r\nContent-Type: {mime}\r\nConnection: close\r\n\r\n",
+                        body.len(),
+                        slice.len(),
+                    );
+                    let _ = socket.write_all(head.as_bytes()).await;
+                    let _ = socket.write_all(slice).await;
+                }
+            });
+            let client = Client::new();
+            let result = probe_request(&client, &url, None, &LinkHeaders::default()).await;
+            server.abort();
+            (result, hits.load(Ordering::SeqCst))
+        }
+
+        let hls: &[u8] = b"#EXTM3U\n#EXT-X-VERSION:3\n";
+        let bom_hls: &[u8] = b"\xef\xbb\xbf#EXTM3U\r\n#EXT-X-VERSION:3\r\n";
+        let ws_hls: &[u8] = b"  #EXTM3U\n#EXT-X-VERSION:3\n";
+        let dash: &[u8] = b"<?xml version='1.0'?><MPD type='static'/>";
+        let page: &[u8] = b"<html><body>Sign in</body></html>";
+        let check: &[u8] = b"<html><script>window._cf_chl_opt = {};</script></html>";
+        let binary: &[u8] = b"PK\x03\x04\x14\x00\x00\x00binary-zip-payload";
+
+        let (res, hits) = run_case("application/octet-stream", hls, "/watch").await;
+        assert!(matches!(res, Err(ProbeFail::Playlist)));
+        assert_eq!(hits, 2);
+
+        let (res, hits) = run_case("text/plain", bom_hls, "/watch").await;
+        assert!(matches!(res, Err(ProbeFail::Playlist)));
+        assert_eq!(hits, 2);
+
+        let (res, hits) = run_case("text/plain", ws_hls, "/watch").await;
+        assert!(matches!(res, Err(ProbeFail::Playlist)));
+        assert_eq!(hits, 2);
+
+        let (res, hits) = run_case("application/octet-stream", dash, "/watch").await;
+        assert!(matches!(res, Err(ProbeFail::Playlist)));
+        assert_eq!(hits, 2);
+
+        let (res, hits) = run_case("text/html; charset=utf-8", hls, "/watch").await;
+        assert!(matches!(res, Err(ProbeFail::Playlist)));
+        assert_eq!(hits, 2);
+
+        let (res, hits) = run_case("text/html", dash, "/watch").await;
+        assert!(matches!(res, Err(ProbeFail::Playlist)));
+        assert_eq!(hits, 2);
+
+        let (res, hits) = run_case("text/html", page, "/master.m3u8").await;
+        assert!(matches!(res, Err(ProbeFail::Html)));
+        assert_eq!(hits, 2);
+
+        let (res, hits) = run_case("text/html", check, "/watch").await;
+        assert!(matches!(res, Err(ProbeFail::Check(206))));
+        assert_eq!(hits, 2);
+
+        let (res, hits) = run_case("application/octet-stream", binary, "/download").await;
+        assert!(res.is_ok());
+        assert_eq!(hits, 1, "binary file must skip the prefix follow-up request");
+    }
+
+    #[tokio::test]
+    async fn compliant_1byte_206_falls_back_cleanly_when_prefix_followup_fails() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/script", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            // First request: compliant 1-byte 206 starting with '#'.
+            let (mut s1, _) = listener.accept().await.unwrap();
+            let mut buf = [0; 1024];
+            let _ = s1.read(&mut buf).await.unwrap();
+            s1.write_all(
+                b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-0/100\r\nContent-Length: 1\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n#",
+            )
+            .await
+            .unwrap();
+            // Second request: drop connection immediately to simulate network error.
+            let (s2, _) = listener.accept().await.unwrap();
+            drop(s2);
+        });
+        let client = Client::new();
+        let result = probe_request(&client, &url, None, &LinkHeaders::default()).await;
+        server.await.unwrap();
+        assert!(result.is_ok(), "direct download must succeed when follow-up fails");
+    }
 }
 
 /// Marks an answer whose page is a known check. Only an answer that is a web page is read, and none of it is kept: a
 /// page is never the file, so nothing else wants its body.
 pub(super) async fn mark_check(resp: &mut reqwest::Response, status: u16, h: &mut Headers) {
+    mark_check_inner(resp, status, h, false).await;
+}
+
+/// Inspects a follow-up HTML prefix response (including HTTP 206) for bot-check markers,
+/// reusing any prefix bytes already read by `probe_manifest`.
+pub(super) async fn mark_check_prefix(resp: &mut reqwest::Response, status: u16, h: &mut Headers) {
+    mark_check_inner(resp, status, h, true).await;
+}
+
+async fn mark_check_inner(resp: &mut reqwest::Response, status: u16, h: &mut Headers, allow_partial: bool) {
     if let Some(Looked(check)) = resp.extensions().get::<Looked>().copied() {
         h.check = check;
         return;
     }
-    if h.check || !matches!(status, 200 | 401 | 403 | 429 | 503) || !crate::http_dl::rules::is_page(h.content_type.as_deref()) {
+    let check_status = matches!(status, 200 | 401 | 403 | 429 | 503) || (allow_partial && status == 206);
+    if h.check || !check_status || !crate::http_dl::rules::is_page(h.content_type.as_deref()) {
         return;
     }
     let mut start = Vec::new();
+    if let Some(ProbePrefix([a, b])) = resp.extensions_mut().remove::<ProbePrefix>() {
+        for slice in [&a, &b] {
+            let take = slice.len().min(MARKS_IN.saturating_sub(start.len()));
+            start.extend_from_slice(&slice[..take]);
+        }
+    }
     let _ = tokio::time::timeout(MARKS_WAIT, async {
         while start.len() < MARKS_IN {
             match resp.chunk().await {
