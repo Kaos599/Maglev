@@ -1,16 +1,17 @@
 import { resultsCopy } from '../../constants/resultsCopy.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Share, StyleSheet, Text, View } from 'react-native';
+import { Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
 import { dismissClip } from '../../utils/prefs/clipboard';
-import { Button, ButtonPair, Sheet } from '../ui';
+import { Button, ButtonPair, Sheet, useNarrowText } from '../ui';
 import { useCopied } from '../motion';
 import { copiedCopy } from '../../constants/copy';
 import { discoveryCopy } from '../../constants/discoveryCopy.ts';
+import { decisionCopy } from '../../constants/decisionCopy';
 import { sharingHint, sharingWords } from './sharing';
 
 export interface ResultPreview {
@@ -27,6 +28,7 @@ export interface ResultPreview {
 
 export interface ResultPreviewSheetProps {
   result: ResultPreview | null;
+  warning: { reason: string; accept: () => void } | null;
   onClose: () => void;
   onAdd: () => void;
   onOpenInBrowser: () => void;
@@ -39,8 +41,11 @@ export interface ResultPreviewSheetProps {
 type Action = 'share' | 'copy';
 
 /** A closer look at one result before adding it. */
-export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, linkKind, getLink }: ResultPreviewSheetProps) {
+export function ResultPreviewSheet({ result, warning, onClose, onAdd, onOpenInBrowser, linkKind, getLink }: ResultPreviewSheetProps) {
   const { colors } = useTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const narrow = useNarrowText();
+  const stackActions = narrow || width / Math.max(1, fontScale) < 360;
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [busy, setBusy] = useState<Action | null>(null);
   const [failure, setFailure] = useState<'retry' | 'unavailable' | null>(null);
@@ -123,6 +128,20 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
   const kept = useRef({ result, linkKind });
   if (result) kept.current = { result, linkKind };
   const { result: shown, linkKind: shownKind } = kept.current;
+  // Reuse this window while the preview closes; a second Android sheet would cover it.
+  const warningReason = useRef<string | null>(null);
+  if (result) warningReason.current = null;
+  if (warning) warningReason.current = warning.reason;
+  if (warningReason.current !== null) {
+    return (
+      <Sheet visible={!!warning} onClose={onClose} title={discoveryCopy.search.riskyTitle} subtitle={warningReason.current}>
+        <ButtonPair>
+          <Button label={discoveryCopy.search.addAnyway} fullWidth onPress={warning?.accept} />
+          <Button label={decisionCopy.cancel.addAnyway} variant="secondary" fullWidth onPress={onClose} />
+        </ButtonPair>
+      </Sheet>
+    );
+  }
   const wording = shownKind === 'file' ? resultsCopy.preview.link : resultsCopy.preview.magnet;
   const hint = shown && !shown.fileType ? sharingHint(shown.seeders) : null;
   const lines: [string, string][] = shown
@@ -138,27 +157,27 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
     <Sheet visible={!!result} onClose={onClose} title={shown?.name ?? ''}>
       <View style={styles.stack}>
         {lines.map(([k, v]) => (
-          <View key={k} style={styles.line}>
+          <View key={k} style={narrow ? styles.stack : styles.line}>
             <Text style={styles.key}>{k}</Text>
-            <Text style={styles.value}>{v}</Text>
+            <Text style={[styles.value, narrow && styles.left]}>{v}</Text>
           </View>
         ))}
         {hint ? <Text style={styles.warn}>{hint}</Text> : null}
         {shownKind || shown?.detailUrl ? (
-          <View style={styles.row}>
+          <View style={stackActions ? styles.stack : styles.row}>
             {shownKind ? (
               <>
-                <View style={styles.cell}>
-                  <Button label={discoveryCopy.search.share} icon="share" variant="secondary" fullWidth stacked loading={busy === 'share' && slow} disabled={!!busy && busy !== 'share'} accessibilityLabel={wording.share} onPress={() => void run('share')} />
+                <View style={stackActions ? undefined : styles.cell}>
+                  <Button label={discoveryCopy.search.share} icon="share" variant="secondary" fullWidth stacked={!stackActions} loading={busy === 'share' && slow} disabled={!!busy && busy !== 'share'} accessibilityLabel={wording.share} onPress={() => void run('share')} />
                 </View>
-                <View style={styles.cell}>
-                  <Button label={discoveryCopy.search.copy} icon={copiedNow ? 'check' : 'copy'} variant="secondary" fullWidth stacked loading={busy === 'copy' && slow} disabled={!!busy && busy !== 'copy'} accessibilityLabel={wording.copy} onPress={() => void run('copy')} />
+                <View style={stackActions ? undefined : styles.cell}>
+                  <Button label={discoveryCopy.search.copy} icon={copiedNow ? 'check' : 'copy'} variant="secondary" fullWidth stacked={!stackActions} loading={busy === 'copy' && slow} disabled={!!busy && busy !== 'copy'} accessibilityLabel={wording.copy} onPress={() => void run('copy')} />
                 </View>
               </>
             ) : null}
             {shown?.detailUrl ? (
-              <View style={styles.cell}>
-                <Button label={discoveryCopy.search.openPage} icon="network" variant="secondary" fullWidth stacked accessibilityLabel={discoveryCopy.search.openSourcePage} onPress={onOpenInBrowser} />
+              <View style={stackActions ? undefined : styles.cell}>
+                <Button label={discoveryCopy.search.openPage} icon="network" variant="secondary" fullWidth stacked={!stackActions} accessibilityLabel={discoveryCopy.search.openSourcePage} onPress={onOpenInBrowser} />
               </View>
             ) : null}
           </View>
@@ -178,6 +197,7 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     stack: { gap: spacing.sm },
     line: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },
+    left: { textAlign: 'left' },
     key: { ...type.body, fontSize: type.size.md, color: c.textMuted },
     value: { ...type.mono, fontSize: type.size.md, color: c.text, flexShrink: 1, textAlign: 'right' },
     row: { flexDirection: 'row', gap: spacing.sm },

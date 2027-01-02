@@ -485,3 +485,10 @@ export function lookupsLeft(
   return lookupPlan(items.filter((i) => !settled(i)), o).filter((i) =>
     asked.has(i.id) || ((o.sizeLimited || !i.stream || count(i) <= STREAM_LOOKUP_CAP) && room-- > 0));
 }
+
+export interface FilesAnchor { id: string; order: object; alignTop: true }
+
+/** Restore the visible file only while the page and filter order stay the same. */
+export function filesReturnTarget(anchor: FilesAnchor | null, order: object): FilesAnchor | null {
+  return anchor?.order === order ? anchor : null;
+}
