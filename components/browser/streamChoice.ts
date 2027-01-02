@@ -136,7 +136,7 @@ export function buildSelection(kind: StreamKind, probe: Pick<StreamProbe, 'audio
   return sel;
 }
 
-/** Identify a playlist by its path without a network request. */
+/** Identify a candidate from its path before probing the playlist. */
 export function streamKindOfLink(url: string): StreamKind | null {
   return playlistKind(null, url);
 }

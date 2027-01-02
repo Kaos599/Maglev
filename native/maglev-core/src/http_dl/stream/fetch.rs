@@ -12,7 +12,9 @@
 //! (docs.rs/cbc/0.1.2): `cbc::Decryptor<aes::Aes128>`, `KeyIvInit::new`, `BlockDecryptMut::decrypt_padded_mut`,
 //! `aes::cipher::block_padding::Pkcs7`.
 
+use std::collections::HashMap;
 use std::time::Duration;
+use parking_lot::Mutex;
 
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_RANGE, CONTENT_TYPE, COOKIE, ORIGIN, RANGE, REFERER, RETRY_AFTER, USER_AGENT};
@@ -66,6 +68,8 @@ pub enum FetchFail {
     TooBig,
     /// A range was asked for and the server sent the whole file.
     RangeIgnored,
+    /// A ranged resource answered with an invalid or different validator.
+    RangeChanged,
     /// The caller's sink failed (disk).
     Sink(std::io::Error),
 }
@@ -137,7 +141,7 @@ impl ReqCtx {
             }
         }
         if let Some((off, len)) = range {
-            b = b.header(RANGE, format!("bytes={}-{}", off, off + len.saturating_sub(1)));
+            b = b.header(RANGE, format!("bytes={}-{}", off, off.saturating_add(len.saturating_sub(1))));
         }
         b
     }
@@ -148,22 +152,72 @@ fn retry_after(resp: &reqwest::Response) -> Option<Duration> {
     super::super::rules::parse_retry_after(Some(v))
 }
 
-/// True when this 206 (sent for a request without `Range`) carries the whole file (issue #168).
-pub fn whole_body_206(resp: &reqwest::Response) -> bool {
-    let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
-    super::super::rules::is_whole_body_206(cr, resp.content_length())
+/// A single range must describe a possible interval and agree with the wire length, when given.
+fn interval(resp: &reqwest::Response) -> Option<(u64, u64, Option<u64>)> {
+    let mut values = resp.headers().get_all(CONTENT_RANGE).iter();
+    let value = values.next()?.to_str().ok()?;
+    if values.next().is_some() { return None; }
+    let (Some(start), Some(end), total) = super::super::rules::parse_content_range(value)? else { return None };
+    let len = end.checked_sub(start)?.checked_add(1)?;
+    if total.is_some_and(|n| end >= n) || resp.content_length().is_some_and(|n| n != len) {
+        return None;
+    }
+    Some((start, len, total))
 }
 
-/// True when this 206 starts at `offset` and ends at the last byte of `(offset, length)`, the range that was asked.
-fn range_206_matches(resp: &reqwest::Response, offset: u64, length: u64) -> bool {
-    let Some(end) = offset.checked_add(length.saturating_sub(1)) else {
-        return false;
-    };
-    let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
-    matches!(
-        cr.and_then(super::super::rules::parse_content_range),
-        Some((Some(s), Some(e), _)) if s == offset && e == end
-    )
+/// For an unsolicited 206 the complete length may be available only in Content-Range.
+pub fn whole_body_len(resp: &reqwest::Response) -> Option<u64> {
+    if resp.status().as_u16() != 206 { return resp.content_length(); }
+    let (0, len, total) = interval(resp)? else { return None };
+    (total.or_else(|| resp.content_length()) == Some(len)).then_some(len)
+}
+
+/// True when this 206 (sent for a request without Range) carries the whole file (issue #168).
+pub fn whole_body_206(resp: &reqwest::Response) -> bool {
+    resp.status().as_u16() == 206 && whole_body_len(resp).is_some()
+}
+
+#[derive(PartialEq)]
+struct RangeVersion {
+    total: Option<u64>,
+    redirect: Option<String>,
+    etag: Option<reqwest::header::HeaderValue>,
+    modified: Option<reqwest::header::HeaderValue>,
+}
+
+/// Wi-Fi, mobile and recovered segments share this table for one transfer. A server that
+/// supplies a validator must keep supplying the same one for each slice of that URL.
+#[derive(Default)]
+pub struct RangeVersions(Mutex<HashMap<String, RangeVersion>>);
+
+impl RangeVersions {
+    fn check(&self, url: &str, resp: &reqwest::Response, total: Option<u64>) -> Result<(), FetchFail> {
+        let headers = resp.headers();
+        let mut tags = headers.get_all(reqwest::header::ETAG).iter();
+        let mut dates = headers.get_all(reqwest::header::LAST_MODIFIED).iter();
+        let etag = tags.next().cloned();
+        let modified = dates.next().cloned();
+        if tags.next().is_some() || dates.next().is_some()
+            || etag.as_ref().is_some_and(|v| !v.to_str().is_ok_and(super::super::rules::strong_etag))
+        {
+            return Err(FetchFail::RangeChanged);
+        }
+        // Fragments are local to the player and never distinguish HTTP requests.
+        let url = url.split_once('#').map_or(url, |(request, _)| request);
+        let target = resp.url().as_str();
+        let target = target.split_once('#').map_or(target, |(request, _)| request);
+        let redirect = (target != url).then(|| target.to_owned());
+        let version = RangeVersion { total, redirect, etag, modified };
+        let mut pinned = self.0.lock();
+        match pinned.get(url) {
+            Some(old) if *old != version => Err(FetchFail::RangeChanged),
+            Some(_) => Ok(()),
+            None => {
+                pinned.insert(url.to_owned(), version);
+                Ok(())
+            }
+        }
+    }
 }
 
 /// True when the reply is labelled a web page. A label alone is weak: PHP puts it on keys and segments too, so
@@ -179,12 +233,15 @@ pub(crate) fn is_page_response(resp: &reqwest::Response) -> bool {
 /// Sends the request and checks the status. `Ok` means 200 for a request without `Range`, or a 206 that is the whole
 /// file (issue #168), or a 206 for exactly the range asked. Anything else that is a 200 or 206 is `RangeIgnored`.
 async fn open(ctx: &ReqCtx, url: &str, range: Option<(u64, u64)>) -> Result<reqwest::Response, FetchFail> {
+    if range.is_some_and(|(off, len)| off.checked_add(len).is_none() || len == 0) {
+        return Err(FetchFail::RangeIgnored);
+    }
     let resp = ctx.send(url, range).await.map_err(FetchFail::Send)?;
     let status = resp.status().as_u16();
     match (status, range) {
-        (200, None) => Ok(resp),
+        (200, None) if !resp.headers().contains_key(CONTENT_RANGE) => Ok(resp),
         (206, None) if whole_body_206(&resp) => Ok(resp),
-        (206, Some((offset, length))) if range_206_matches(&resp, offset, length) => Ok(resp),
+        (206, Some((offset, length))) if interval(&resp).is_some_and(|(start, len, _)| start == offset && len == length) => Ok(resp),
         (200 | 206, _) => Err(FetchFail::RangeIgnored),
         _ => Err(FetchFail::Status(status, retry_after(&resp))),
     }
@@ -192,7 +249,7 @@ async fn open(ctx: &ReqCtx, url: &str, range: Option<(u64, u64)>) -> Result<reqw
 
 /// The whole body in memory, at most `cap` bytes.
 pub async fn fetch_vec(ctx: &ReqCtx, url: &str, range: Option<(u64, u64)>, cap: u64) -> Result<Vec<u8>, FetchFail> {
-    fetch_vec_in(ctx, url, range, cap, None).await
+    fetch_vec_in(ctx, url, range, cap, None, None).await
 }
 
 /// One segment of a track, its memory counted in the track's `budget` as `seq`. The body is read only while the budget
@@ -205,8 +262,9 @@ pub async fn fetch_segment(
     cap: u64,
     budget: &super::ByteBudget,
     seq: usize,
+    versions: &RangeVersions,
 ) -> Result<Vec<u8>, FetchFail> {
-    fetch_vec_in(ctx, url, range, cap, Some((budget, seq))).await
+    fetch_vec_in(ctx, url, range, cap, Some((budget, seq)), Some(versions)).await
 }
 
 async fn fetch_vec_in(
@@ -215,14 +273,19 @@ async fn fetch_vec_in(
     range: Option<(u64, u64)>,
     cap: u64,
     budget: Option<(&super::ByteBudget, usize)>,
+    versions: Option<&RangeVersions>,
 ) -> Result<Vec<u8>, FetchFail> {
     let progress = budget.and_then(|(b, seq)| b.progress(seq));
     let mut resp = open(ctx, url, range).await?;
     let labelled_page = is_page_response(&resp);
     let too_big = || if labelled_page { FetchFail::Page } else { FetchFail::TooBig };
-    let promised = range.map(|(_, l)| l).or_else(|| resp.content_length());
+    let promised = range.map(|(_, l)| l).or_else(|| whole_body_len(&resp));
     if promised.map(|p| p > cap).unwrap_or(false) {
         return Err(too_big());
+    }
+    // reqwest reports remaining body length, so validate the range before consuming any bytes.
+    if let (Some(_), Some(versions)) = (range, versions) {
+        versions.check(url, &resp, interval(&resp).and_then(|(_, _, total)| total))?;
     }
     let size = promised.unwrap_or(cap);
     let cap = if budget.is_some() { size } else { cap };
@@ -302,6 +365,7 @@ impl WholeFile {
     /// past the one before it. A request that ends early takes the answer with it, and the next one starts a new one.
     pub async fn fetch(
         &self, ctx: &ReqCtx, url: &str, (from, len): (u64, u64), cap: u64, budget: &super::ByteBudget, seq: usize,
+        versions: &RangeVersions,
     ) -> Result<Vec<u8>, FetchFail> {
         if len > cap {
             return Err(FetchFail::TooBig);
@@ -319,6 +383,7 @@ impl WholeFile {
             Some(answer) => answer,
             None => {
                 let resp = open(ctx, url, None).await?;
+                versions.check(url, &resp, whole_body_len(&resp))?;
                 let labelled_page = is_page_response(&resp);
                 let mut ended = false;
                 let mut answer = Answer { url: url.to_string(), resp, at: 0, rest: Vec::new() };
@@ -392,7 +457,8 @@ pub async fn fetch_slice(ctx: &ReqCtx, url: &str, total: u64, from: u64, len: u6
 pub async fn fetch_text(ctx: &ReqCtx, url: &str) -> Result<(String, String), FetchFail> {
     let mut resp = open(ctx, url, None).await?;
     let final_url = resp.url().to_string();
-    let size = resp.content_length().unwrap_or(0);
+    let promised = whole_body_len(&resp);
+    let size = promised.unwrap_or(0);
     if size > MAX_PLAYLIST_BYTES {
         return Err(FetchFail::TooBig);
     }
@@ -403,6 +469,7 @@ pub async fn fetch_text(ctx: &ReqCtx, url: &str) -> Result<(String, String), Fet
         }
         out.extend_from_slice(&chunk);
     }
+    if promised.is_some_and(|size| size != out.len() as u64) { return Err(FetchFail::Short); }
     Ok((playlist_text(out)?, final_url))
 }
 
@@ -624,6 +691,52 @@ mod tests {
         }
         let named_port = ctx.request("https://CDN.test:443/a.ts", None).build().unwrap();
         assert!(named_port.headers().get(reqwest::header::AUTHORIZATION).is_some());
+    }
+
+    #[tokio::test]
+    async fn partial_replies_must_cover_exactly_the_bytes_promised() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/media", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for (range, tag, body) in [
+                ("2-3/3", "a", "ok"),
+                ("2-3/4\r\nContent-Range: bytes 0-1/4", "a", "ok"),
+                ("0-3/4", "a", "ab"),
+                ("0-1/4", "a\"\r\nETag: \"b", "ab"),
+                ("0-1/4", "weak", "ab"),
+                ("0-1/4", "a", "ab"),
+                ("2-3/4", "b", "cd"),
+                ("2-3/4", "b", "cd"),
+                ("2-3/5", "a", "cd"),
+                ("2-3/4", "a", "cd"),
+                ("2-3/4", "a", "cd"),
+            ] {
+                let (mut conn, _) = listener.accept().await.unwrap();
+                conn.read(&mut [0; 1024]).await.unwrap();
+                let length = if range == "0-3/4" { "" } else { "Content-Length: 2\r\n" };
+                let strength = if tag == "weak" { "W/" } else { "" };
+                let reply = format!("HTTP/1.1 206 Partial Content\r\n{length}Content-Range: bytes {range}\r\nETag: {strength}\"{tag}\"\r\nConnection: close\r\n\r\n{body}");
+                conn.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let ctx = ctx_with(&[]);
+        for range in [(0, 0), (u64::MAX, 2), (2, 2), (2, 2)] {
+            assert!(matches!(fetch_vec(&ctx, &url, Some(range), 16).await, Err(FetchFail::RangeIgnored)));
+        }
+        assert!(matches!(fetch_vec(&ctx, &url, None, 16).await, Err(FetchFail::Short)));
+        let versions = RangeVersions::default();
+        let read = |offset| fetch_vec_in(&ctx, &url, Some((offset, 2)), 16, None, Some(&versions));
+        assert!(matches!(read(0).await, Err(FetchFail::RangeChanged)));
+        assert!(matches!(read(0).await, Err(FetchFail::RangeChanged)));
+        assert_eq!(read(0).await.unwrap(), b"ab");
+        let fragment = format!("{url}#second");
+        assert!(matches!(fetch_vec_in(&ctx, &fragment, Some((2, 2)), 16, None, Some(&versions)).await, Err(FetchFail::RangeChanged)));
+        assert!(matches!(read(2).await, Err(FetchFail::RangeChanged)));
+        assert!(matches!(read(2).await, Err(FetchFail::RangeChanged)));
+        assert_eq!(fetch_vec_in(&ctx, &fragment, Some((2, 2)), 16, None, Some(&versions)).await.unwrap(), b"cd");
+        assert_eq!(read(2).await.unwrap(), b"cd");
+        server.await.unwrap();
     }
 
     fn ctx_with(host_cookies: &[(&str, &str)]) -> ReqCtx {

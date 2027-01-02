@@ -40,11 +40,14 @@ export function playlistKind(mime?: string | null, url?: string | null): StreamK
   if (m === 'application/vnd.ms-sstr+xml') return 'smooth';
   if (m === 'application/dash+xml') return 'dash';
   if (m === 'application/vnd.apple.mpegurl' || m === 'application/x-mpegurl' || m === 'audio/mpegurl' || m === 'audio/x-mpegurl') return 'hls';
-  const path = (url ?? '').split(/[?#]/)[0].toLowerCase();
+  const raw = (url ?? '').split(/[?#]/, 1)[0].toLowerCase();
+  const path = raw.replace(/^(?:https?:)?\/\/[^/]*/, '');
+  if (/^[a-z][a-z0-9+.-]*:/.test(path)) return null;
   if (path.endsWith('.m3u8')) return 'hls';
   if (path.endsWith('.mpd')) return 'dash';
   // An authority can itself end in .ism. Only a named asset in the path counts.
-  if (/(?:^|\/)[^/]+\.isml?\/manifest$/.test(path.replace(/^(?:https?:)?\/\/[^/]*/, ''))) return 'smooth';
+  if (/(?:^|\/)[^/]+\.isml?\/manifest$/.test(path)) return 'smooth';
+  if ((!m || m === 'text/plain' || /^(application|binary)\/octet-stream$/.test(m)) && /(?:^|\/)watch\/m3u8\/?$/.test(path)) return 'hls';
   return null;
 }
 

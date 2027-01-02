@@ -794,16 +794,14 @@ fn track_of(role: TrackRole, plan: &MediaPlan) -> TrackPlan {
 
 /// A master may still advertise an unavailable quality. Only try other advertised
 /// rows during discovery. A download always resolves the exact ID the user chose.
-async fn probe_master(ctx: &fetch::ReqCtx, mut master: hls::Master, interactive: bool) -> Result<plan::StreamProbe, ResolveFail> {
+async fn probe_master(ctx: &fetch::ReqCtx, master: hls::Master, interactive: bool) -> Result<plan::StreamProbe, ResolveFail> {
     let mut first_error = None;
+    let mut unavailable = Vec::new();
     for _ in 0..3 {
-        let Some(best) = plan::best_hls_variant(&master) else { break };
+        let Some(best) = plan::best_hls_variant(&master, &unavailable) else { break };
         match fetch_media(ctx, &best.uri, interactive).await {
             Ok(media) => {
-                if interactive {
-                    master.audio.retain(|a| master.variants.iter().any(|v| v.audio_group.as_ref() == Some(&a.group)));
-                }
-                let probe = plan::probe_hls_master(&master, media.duration_sec, interactive);
+                let probe = plan::probe_available_hls(&master, media.duration_sec, interactive, &unavailable);
                 if probe.variants.is_empty() && probe.subtitle_tracks.is_empty() {
                     return Err(StreamError::Unsupported.into());
                 }
@@ -811,10 +809,8 @@ async fn probe_master(ctx: &fetch::ReqCtx, mut master: hls::Master, interactive:
             }
             Err(error @ ResolveFail::Fetch(fetch::FetchFail::Status(403 | 404 | 410, _))) if interactive => {
                 first_error.get_or_insert(error);
-                // Keep the parser's original indices, including gaps, for the next master read.
-                // A fragment is never sent to the server. Preserve query strings, which can select a rendition.
-                let unavailable = best.uri.split('#').next().unwrap_or_default().to_owned();
-                master.variants.retain(|v| v.uri.split('#').next() != Some(unavailable.as_str()));
+                // Keep all declarations for stable ID uniqueness, even when discovery hides a row.
+                unavailable.push(best.uri.split('#').next().unwrap_or_default());
             }
             Err(error) => return Err(error),
         }
