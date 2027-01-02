@@ -44,11 +44,13 @@ export function RuleSheet({ visible, rule, isNew, onClose, onSave, onDelete }: R
   const narrow = useNarrowText();
   const [draft, setDraft] = useState<ScheduleRule>(rule);
   const [page, setPage] = useState<'editor' | 'start' | 'end' | 'delete'>('editor');
+  const [pendingTime, setPendingTime] = useState('');
 
   useEffect(() => {
     if (visible) {
       setDraft(rule);
       setPage('editor');
+      setPendingTime('');
     }
   }, [visible, rule]);
 
@@ -70,33 +72,67 @@ export function RuleSheet({ visible, rule, isNew, onClose, onSave, onDelete }: R
       ? settingsBCopy.rule.overnightExplanation({ start: draft.start, end: draft.end })
       : null;
 
-  const edit = () => setPage('editor');
+  const edit = () => {
+    setPendingTime('');
+    setPage('editor');
+  };
+  const openTime = (field: 'start' | 'end') => {
+    setPendingTime(draft[field]);
+    setPage(field);
+  };
   const deleting = page === 'delete' && !isNew && onDelete;
   const picking = page === 'start' || page === 'end';
+  const timeValue = picking ? (pendingTime || draft[page]) : '';
   const title = deleting ? settingsBCopy.rule.deleteTitle
     : picking ? (page === 'start' ? settingsBCopy.rule.startTime : settingsBCopy.rule.endTime)
       : isNew ? settingsBCopy.rule.newTitle : settingsBCopy.rule.editTitle;
+
+  const footer = deleting ? (
+    <ButtonPair>
+      <Button label={settingsBCopy.rule.delete} variant="dangerFilled" guardKey="delete-rule" fullWidth onPress={deleting} />
+      <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={edit} />
+    </ButtonPair>
+  ) : picking ? (
+    <ButtonPair>
+      <Button
+        label={settingsBCopy.timePicker.set({ time: timeValue })}
+        fullWidth
+        onPress={() => {
+          setDraft((r) => ({ ...r, [page]: timeValue }));
+          edit();
+        }}
+      />
+      <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={edit} />
+    </ButtonPair>
+  ) : (
+    <ButtonPair>
+      <Button label={settingsBCopy.actions.save} guardKey="save-rule" fullWidth onPress={() => onSave(draft)} disabled={noDays || noLimit} />
+      <Button label={settingsBCopy.actions.cancel} variant="secondary" guardKey="cancel-rule" fullWidth onPress={onClose} />
+    </ButtonPair>
+  );
 
   return (
     <Sheet
       visible={visible}
       title={title}
-      onClose={page === 'editor' ? onClose : edit}
+      tight={narrow}
+      onClose={onClose}
+      onBack={() => {
+        if (page === 'editor') return false;
+        edit();
+        return true;
+      }}
+      footer={footer}
     >
       {deleting ? (
         <RuleRemoval
           target={`${rule.start}–${rule.end} · ${joinList(rule.days.map((d) => DAY_LABELS[d]))}`}
-          onCancel={edit}
-          onConfirm={deleting}
+          showActions={false}
         />
       ) : picking ? (
         <TimePicker
-          value={draft[page]}
-          onClose={edit}
-          onSubmit={(v) => {
-            setDraft((r) => ({ ...r, [page]: v }));
-            edit();
-          }}
+          value={timeValue}
+          onChange={setPendingTime}
         />
       ) : (
         <>
@@ -109,8 +145,8 @@ export function RuleSheet({ visible, rule, isNew, onClose, onSave, onDelete }: R
 
           <Text style={styles.label}>{settingsBCopy.rule.time}</Text>
           <View style={[styles.timeRow, narrow && styles.timeStack]}>
-            <TimeButton label={settingsBCopy.rule.from} value={draft.start} onPress={() => setPage('start')} />
-            <TimeButton label={settingsBCopy.rule.until} value={draft.end} onPress={() => setPage('end')} />
+            <TimeButton label={settingsBCopy.rule.from} value={draft.start} onPress={() => openTime('start')} />
+            <TimeButton label={settingsBCopy.rule.until} value={draft.end} onPress={() => openTime('end')} />
           </View>
           {note ? <Text style={styles.note}>{note}</Text> : null}
 
@@ -144,18 +180,14 @@ export function RuleSheet({ visible, rule, isNew, onClose, onSave, onDelete }: R
           ) : null}
           {noDays ? <Banner tone="danger" title={settingsBCopy.rule.dayRequired} /> : null}
 
-          <View style={styles.actions}>
-            {onDelete && !isNew ? (
+          {onDelete && !isNew ? (
+            <View style={styles.actions}>
               <Button label={settingsBCopy.rule.delete} variant="danger" fullWidth onPress={() => {
                 haptic('warn');
                 setPage('delete');
               }} />
-            ) : null}
-            <ButtonPair>
-              <Button label={settingsBCopy.actions.save} guardKey="save-rule" fullWidth onPress={() => onSave(draft)} disabled={noDays || noLimit} />
-              <Button label={settingsBCopy.actions.cancel} variant="secondary" guardKey="cancel-rule" fullWidth onPress={onClose} />
-            </ButtonPair>
-          </View>
+            </View>
+          ) : null}
         </>
       )}
     </Sheet>

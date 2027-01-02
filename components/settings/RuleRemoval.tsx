@@ -7,21 +7,24 @@ import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 
 interface Props {
   target: string;
-  onCancel: () => void;
-  onConfirm: () => void;
+  onCancel?: () => void;
+  onConfirm?: () => void;
+  showActions?: boolean;
 }
 
 /** Keep the saved name inside the scrollable content even when it spans many lines. */
-export function RuleRemoval({ target, onCancel, onConfirm }: Props) {
+export function RuleRemoval({ target, onCancel, onConfirm, showActions = true }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <>
       <Text style={styles.target}>{target}</Text>
-      <ButtonPair>
-        <Button label={settingsBCopy.rule.delete} variant="dangerFilled" guardKey="delete-rule" fullWidth onPress={onConfirm} />
-        <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={onCancel} />
-      </ButtonPair>
+      {showActions ? (
+        <ButtonPair>
+          <Button label={settingsBCopy.rule.delete} variant="dangerFilled" guardKey="delete-rule" fullWidth onPress={onConfirm} />
+          <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={onCancel} />
+        </ButtonPair>
+      ) : null}
     </>
   );
 }
