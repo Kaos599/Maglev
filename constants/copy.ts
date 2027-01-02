@@ -2102,7 +2102,12 @@ export const updateCopy = defineCopy('update', {
     /** A tapped Download while Wi-Fi only is on and the phone is on mobile data. */
     waitingForWifiRule: 'Waiting for Wi-Fi. Wi-Fi only is on in Settings → Network.',
     installing: 'Installing',
+    confirmTitle: 'Confirm install',
     confirm: 'Confirm on the screen Android shows.',
+    downloadFailedTitle: "Couldn't download update",
+    installFailedTitle: "Couldn't install update",
+    needsPermissionTitle: 'Install permission needed',
+    installStalledTitle: "Install didn't finish",
     ready: (version: string) => updateMessages.card.ready({ version }),
   },
   /** Two-sentence status lines on the card; they name the setting and the way out, so they run past the notice length. */
