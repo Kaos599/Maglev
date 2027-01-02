@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { settingsBCopy } from '../../constants/settingsBCopy.ts';
-import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import { maglevEngine } from 'maglev-engine';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { Button, ButtonPair, Dialog, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
+import { Banner, Button, ButtonPair, Dialog, ListRow, LoadingDots, ProgressBar, RadioCard, SectionHeader, Sheet, Toggle, type BannerTone } from '../../components/ui';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { highlightCopy, listsCopy, updateCopy } from '../../constants/copy';
@@ -120,6 +120,7 @@ export default function UpdatesSettings() {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const [cardOpen, setCardOpen] = useState(false);
+  const [recheckNote, setRecheckNote] = useState<string | null>(null);
   // Back from Settings > Network with Wi-Fi only turned off: a download that waited on it starts.
   useFocusEffect(
     useCallback(() => {
@@ -135,6 +136,9 @@ export default function UpdatesSettings() {
   useEffect(() => {
     if (cardOpen && cardInfo === null) setCardOpen(false);
   }, [cardOpen, cardInfo]);
+  useEffect(() => {
+    if (!cardOpen) setRecheckNote(null);
+  }, [cardOpen]);
   const closeCard = () => {
     if ((update.kind === 'downloadFailed' || update.kind === 'installFailed') && dropsFind(update.code)) {
       dismissFailure();
@@ -359,8 +363,17 @@ export default function UpdatesSettings() {
         visible={cardOpen && cardInfo !== null}
         onClose={closeCard}
         title={cardInfo ? updateCopy.card.title(cardInfo.version) : ''}
+        footer={
+          cardInfo ? (
+            <UpdateCardActions
+              state={update}
+              onClose={() => setCardOpen(false)}
+              onRecheckNote={setRecheckNote}
+            />
+          ) : undefined
+        }
       >
-        {cardInfo ? <UpdateCard state={update} notes={cardInfo.notes} onClose={() => setCardOpen(false)} /> : null}
+        {cardInfo ? <UpdateCard state={update} notes={cardInfo.notes} recheckNote={recheckNote} /> : null}
       </Sheet>
       <Dialog
         visible={unsignedAsk}
@@ -379,13 +392,31 @@ export default function UpdatesSettings() {
   );
 }
 
-function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: string; onClose: () => void }) {
+function cardFlags(state: UpdateState) {
+  // The rule holding a download: a failure for VPN only, or the wait for Wi-Fi that Wi-Fi only put it in.
+  const blockedBy =
+    (state.kind === 'downloadFailed' && state.code === 'BLOCKED') || state.kind === 'waitingForWifi' ? getBlockedBy() : null;
+  // From the setting as it is now: turned off, the wait is no longer about the rule.
+  const waitingOnRule = state.kind === 'waitingForWifi' && blockedBy === 'wifiOnly' && wifiOnlyIsOn();
+  const failed = state.kind === 'downloadFailed' || state.kind === 'installFailed';
+  const canInstall =
+    state.kind === 'ready' || state.kind === 'readyAsk' || (state.kind === 'installFailed' && !dropsFind(state.code)) || state.kind === 'needsUser' || state.kind === 'needsPermission';
+  // While Wi-Fi only holds the wait, Download would only wait again: the way out is the setting.
+  const canDownload = (state.kind === 'available' || state.kind === 'waiting' || state.kind === 'waitingForWifi') && !waitingOnRule;
+  const info = 'info' in state ? state.info : null;
+  const signed = info ? isSigned(info) : false;
+  // Something found without a signed manifest wrote nothing that sticks, so it has no Skip.
+  const canSkip = (canDownload || canInstall) && signed;
+  // A find nothing is happening to yet can be checked again: the same check the app runs once a day while it waits.
+  const canRecheck = state.kind === 'available' || state.kind === 'waiting' || state.kind === 'waitingForWifi' || state.kind === 'readyAsk';
+  return { blockedBy, waitingOnRule, failed, canInstall, canDownload, info, signed, canSkip, canRecheck };
+}
+
+function UpdateCard({ state, notes, recheckNote }: { state: UpdateState; notes: string; recheckNote: string | null }) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const text = plainNotes(notes);
   const c = updateCopy.card;
-  const rechecking = useRechecking();
-  const [recheckNote, setRecheckNote] = useState<string | null>(null);
   // The "tap the notice" line is true only where the install notice shows and can be tapped: Android 10+ with
   // notifications allowed. Anywhere else it would promise a way back that isn't there, so it is left out.
   const [noticeTappable, setNoticeTappable] = useState(false);
@@ -400,12 +431,100 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
       alive = false;
     };
   }, []);
+
+  const failed = state.kind === 'downloadFailed' || state.kind === 'installFailed';
+  const { waitingOnRule, canInstall, info, signed, canRecheck } = cardFlags(state);
+  // Unknown reasons show nothing extra.
+  const refusalReason = failed ? state.reason : undefined;
+  const refusalLine = refusalReason ? updateCopy.refusals[refusalReason] ?? null : null;
+  const refusalDetail =
+    failed && (state.code === 'UPDATE_INVALID' || state.code === 'CANT_INSTALL_HERE') && refusalLine ? refusalLine : null;
+
+  const downloadStatus =
+    state.kind === 'downloading'
+      ? (() => {
+          const pct = state.total > 0 ? Math.min(100, Math.floor((state.bytes / state.total) * 100)) : null;
+          return pct === null ? c.downloading : settingsBCopy.updates.progress({ action: c.downloading, percent: pct });
+        })()
+      : null;
+
+  const banner: { tone: BannerTone; title: string; body?: string } | null = (() => {
+    switch (state.kind) {
+      case 'waitingForWifi': {
+        const msg = waitingOnRule ? c.waitingForWifiRule : c.waitingForWifi;
+        return { tone: 'warning', title: c.waitingForWifi, body: waitingOnRule ? msg : undefined };
+      }
+      case 'needsUser':
+        return { tone: 'info', title: c.confirmTitle, body: c.confirm };
+      case 'downloadFailed':
+      case 'installFailed': {
+        const message = failureText(state.code);
+        return {
+          tone: 'danger',
+          title: state.kind === 'installFailed' ? c.installFailedTitle : c.downloadFailedTitle,
+          body: refusalDetail ? `${message} ${refusalDetail}` : message,
+        };
+      }
+      case 'needsPermission':
+        return { tone: 'warning', title: c.needsPermissionTitle, body: updateCopy.notices.needsPermission };
+      case 'readyAsk': {
+        const stalled = getInstallStalled() ? updateCopy.notices.installDidntFinish : null;
+        return stalled ? { tone: 'warning', title: c.installStalledTitle, body: stalled } : null;
+      }
+      default:
+        return null;
+    }
+  })();
+
+  return (
+    <View style={s.cardBody}>
+      {/* The size is shown before the tap, so a download on mobile data never starts unseen. */}
+      {info && info.size > 0 ? <Caption>{formatBytes(info.size)}</Caption> : null}
+      <Text style={s.label}>{c.whatsNew}</Text>
+      <Text style={s.notesText}>{text || c.noNotes}</Text>
+      {state.kind === 'downloading' && downloadStatus ? (
+        <View style={s.progressBlock}>
+          <ProgressBar
+            progress={state.total > 0 ? Math.min(1, state.bytes / state.total) : 0}
+            indeterminate={state.total <= 0}
+            tone="download"
+            accessibilityLabel={c.downloading}
+          />
+          <Text style={s.progressText}>{downloadStatus}</Text>
+        </View>
+      ) : null}
+      {state.kind === 'installing' ? (
+        <View style={s.installingRow} accessibilityLiveRegion="polite">
+          <LoadingDots color={colors.textMuted} />
+          <Text style={s.status}>{c.installing}</Text>
+        </View>
+      ) : null}
+      {banner ? <Banner tone={banner.tone} title={banner.title} body={banner.body} /> : null}
+      {(canInstall || state.kind === 'installing') && noticeTappable ? <Caption>{updateCopy.notices.restartWarning}</Caption> : null}
+      {canInstall && firstUpdateAsks() ? <Caption>{updateCopy.hints.firstUpdate}</Caption> : null}
+      {info && !signed ? <Caption>{c.unsigned}</Caption> : null}
+      {recheckNote && canRecheck ? <Caption>{recheckNote}</Caption> : null}
+    </View>
+  );
+}
+
+function UpdateCardActions({
+  state,
+  onClose,
+  onRecheckNote,
+}: {
+  state: UpdateState;
+  onClose: () => void;
+  onRecheckNote: (note: string | null) => void;
+}) {
+  const { colors } = useTheme();
+  const s = useMemo(() => makeStyles(colors), [colors]);
+  const c = updateCopy.card;
+  const rechecking = useRechecking();
   const router = useRouter();
-  // The rule holding a download: a failure for VPN only, or the wait for Wi-Fi that Wi-Fi only put it in.
-  const blockedBy =
-    (state.kind === 'downloadFailed' && state.code === 'BLOCKED') || state.kind === 'waitingForWifi' ? getBlockedBy() : null;
-  // From the setting as it is now: turned off, the wait is no longer about the rule.
-  const waitingOnRule = state.kind === 'waitingForWifi' && blockedBy === 'wifiOnly' && wifiOnlyIsOn();
+  const failed = state.kind === 'downloadFailed' || state.kind === 'installFailed';
+  const { blockedBy, waitingOnRule, canInstall, canDownload, canSkip, canRecheck } = cardFlags(state);
+
   // Reuses the settings-search focus param so the row that holds the download is scrolled to and highlighted.
   const openNetwork = () => {
     onClose();
@@ -414,115 +533,77 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
       params: { focus: blockedBy === 'vpnOnly' ? 'network-vpn-only' : 'network-wifi-only' },
     });
   };
-
-  const status = (() => {
-    switch (state.kind) {
-      case 'downloading': {
-        const pct = state.total > 0 ? Math.min(100, Math.floor((state.bytes / state.total) * 100)) : null;
-        return pct === null ? c.downloading : settingsBCopy.updates.progress({ action: c.downloading, percent: pct });
-      }
-      case 'waitingForWifi':
-        return waitingOnRule ? c.waitingForWifiRule : c.waitingForWifi;
-      case 'installing':
-        return c.installing;
-      case 'needsUser':
-        return c.confirm;
-      case 'downloadFailed':
-      case 'installFailed':
-        return failureText(state.code);
-      case 'needsPermission':
-        return updateCopy.notices.needsPermission;
-      case 'readyAsk':
-        return getInstallStalled() ? updateCopy.notices.installDidntFinish : null;
-      default:
-        return null;
-    }
-  })();
-  const failed = state.kind === 'downloadFailed' || state.kind === 'installFailed';
-  // Unknown reasons show nothing extra.
-  const refusalReason = failed ? state.reason : undefined;
-  const refusalLine = refusalReason ? updateCopy.refusals[refusalReason] ?? null : null;
-  const canInstall =
-    state.kind === 'ready' || state.kind === 'readyAsk' || (state.kind === 'installFailed' && !dropsFind(state.code)) || state.kind === 'needsUser' || state.kind === 'needsPermission';
-  // While Wi-Fi only holds the wait, Download would only wait again: the way out is the setting.
-  const canDownload = (state.kind === 'available' || state.kind === 'waiting' || state.kind === 'waitingForWifi') && !waitingOnRule;
-  const info = 'info' in state ? state.info : null;
-  const signed = info ? isSigned(info) : false;
-  // Something found without a signed manifest wrote nothing that sticks, so it has no Skip.
-  const canSkip = (canDownload || canInstall) && signed;
-  // A find nothing is happening to yet can be checked again: the same check the app runs once a day while it waits.
-  const canRecheck = state.kind === 'available' || state.kind === 'waiting' || state.kind === 'waitingForWifi' || state.kind === 'readyAsk';
   const recheck = () => {
-    setRecheckNote(null);
+    onRecheckNote(null);
     void recheckNow().then((r) => {
-      if (r === 'same') setRecheckNote(c.stillNewest);
-      else if (r === 'failed') setRecheckNote(c.checkAgainFailed);
+      if (r === 'same') onRecheckNote(c.stillNewest);
+      else if (r === 'failed') onRecheckNote(c.checkAgainFailed);
     });
   };
+  const onLater = () => {
+    if (failed) dismissFailure();
+    onClose();
+  };
+
+  const primaryAction =
+    state.kind === 'needsPermission' ? (
+      <Button label={c.allowInstalls} fullWidth onPress={() => void openInstallPermission()} />
+    ) : canInstall ? (
+      <Button label={state.kind === 'installFailed' ? c.retry : c.install} fullWidth onPress={() => void installNow()} />
+    ) : canDownload ? (
+      <Button label={c.download} fullWidth onPress={() => void downloadNow()} />
+    ) : state.kind === 'downloadFailed' && !dropsFind(state.code) ? (
+      <Button label={c.retry} fullWidth onPress={() => void downloadNow()} />
+    ) : failed && dropsFind(state.code) ? (
+      <Button
+        label={c.checkAgain}
+        fullWidth
+        onPress={() => {
+          dismissFailure();
+          onClose();
+          void checkNow({ manual: true });
+        }}
+      />
+    ) : waitingOnRule ? (
+      <Button label={c.openNetwork} fullWidth onPress={openNetwork} />
+    ) : null;
+
   return (
-    <View style={s.cardBody}>
-      {/* The size is shown before the tap, so a download on mobile data never starts unseen. */}
-      {info && info.size > 0 ? <Caption>{formatBytes(info.size)}</Caption> : null}
-      <Text style={s.label}>{c.whatsNew}</Text>
-      <ScrollView style={s.notes} nestedScrollEnabled>
-        <Text style={s.notesText}>{text || c.noNotes}</Text>
-      </ScrollView>
-      {status ? <Text style={[s.status, failed && { color: colors.danger }]}>{status}</Text> : null}
-      {failed && (state.code === 'UPDATE_INVALID' || state.code === 'CANT_INSTALL_HERE') && refusalLine ? <Caption>{refusalLine}</Caption> : null}
-      {(canInstall || state.kind === 'installing') && noticeTappable ? <Caption>{updateCopy.notices.restartWarning}</Caption> : null}
-      {canInstall && firstUpdateAsks() ? <Caption>{updateCopy.hints.firstUpdate}</Caption> : null}
-      {info && !signed ? <Caption>{c.unsigned}</Caption> : null}
-      {recheckNote && canRecheck ? <Caption>{recheckNote}</Caption> : null}
-      <View style={s.actions}>
-        {state.kind === 'needsPermission' && canInstall ? <Button label={c.install} variant="secondary" onPress={() => void installNow()} /> : null}
-        {blockedBy && !waitingOnRule ? <Button label={c.openNetwork} variant="secondary" onPress={openNetwork} /> : null}
-        {canRecheck ? (
-          <Button label={c.checkAgain} variant="secondary" loading={rechecking} disabled={rechecking} onPress={recheck} />
-        ) : null}
-        {canSkip ? (
-          <Button
-            label={c.skip}
-            variant="secondary"
-            onPress={() => {
-              skipThisVersion();
-              onClose();
-            }}
-          />
-        ) : null}
-        {/* One main button, the one that moves this state on, with Later on its left. */}
+    <View style={s.actions}>
+      {state.kind === 'needsPermission' && canInstall ? <Button label={c.install} variant="secondary" onPress={() => void installNow()} /> : null}
+      {blockedBy && !waitingOnRule ? <Button label={c.openNetwork} variant="secondary" onPress={openNetwork} /> : null}
+      {canRecheck ? (
+        <Button label={c.checkAgain} variant="secondary" loading={rechecking} disabled={rechecking} onPress={recheck} />
+      ) : null}
+      {canSkip ? (
+        <Button
+          label={c.skip}
+          variant="secondary"
+          onPress={() => {
+            skipThisVersion();
+            onClose();
+          }}
+        />
+      ) : null}
+      {/* One main button, the one that moves this state on, with Later on its left; standalone Later when busy. */}
+      {primaryAction ? (
         <ButtonPair>
-          {state.kind === 'needsPermission' ? (
-            <Button label={c.allowInstalls} fullWidth onPress={() => void openInstallPermission()} />
-          ) : canInstall ? (
-            <Button label={state.kind === 'installFailed' ? c.retry : c.install} fullWidth onPress={() => void installNow()} />
-          ) : canDownload ? (
-            <Button label={c.download} fullWidth onPress={() => void downloadNow()} />
-          ) : state.kind === 'downloadFailed' && !dropsFind(state.code) ? (
-            <Button label={c.retry} fullWidth onPress={() => void downloadNow()} />
-          ) : failed && dropsFind(state.code) ? (
-            <Button
-              label={c.checkAgain}
-              fullWidth
-              onPress={() => {
-                dismissFailure();
-                onClose();
-                void checkNow({ manual: true });
-              }}
-            />
-          ) : waitingOnRule ? (
-            <Button label={c.openNetwork} fullWidth onPress={openNetwork} />
-          ) : null}
+          {primaryAction}
           <Button
             label={c.later}
             variant="secondary"
             fullWidth
-            onPress={() => {
-              if (failed) dismissFailure();
-              onClose();
-            }}
+            onPress={onLater}
           />
         </ButtonPair>
-      </View>
+      ) : (
+        <Button
+          label={c.later}
+          variant="secondary"
+          fullWidth
+          onPress={onLater}
+        />
+      )}
     </View>
   );
 }
@@ -538,8 +619,10 @@ const makeStyles = (c: ThemeColors) =>
     badge: { backgroundColor: c.accent, borderRadius: radius.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
     badgeText: { ...type.bodyStrong, fontSize: type.size.sm, color: c.onAccent },
     cardBody: { gap: spacing.md },
-    notes: { maxHeight: 200 },
     notesText: { ...type.body, fontSize: type.size.base, color: c.textMuted },
+    progressBlock: { gap: spacing.sm },
+    progressText: { ...type.mono, fontSize: type.size.md, color: c.text },
+    installingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     status: { ...type.body, fontSize: type.size.base, color: c.text },
     actions: { gap: spacing.sm },
     dialogBody: { ...type.body, color: c.textMuted },

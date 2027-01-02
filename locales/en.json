@@ -9342,7 +9342,12 @@
       "waitingForWifi": "Waiting for Wi-Fi",
       "waitingForWifiRule": "Waiting for Wi-Fi. Wi-Fi only is on in Settings → Network.",
       "installing": "Installing",
-      "confirm": "Confirm on the screen Android shows."
+      "confirmTitle": "Confirm install",
+      "confirm": "Confirm on the screen Android shows.",
+      "downloadFailedTitle": "Couldn't download update",
+      "installFailedTitle": "Couldn't install update",
+      "needsPermissionTitle": "Install permission needed",
+      "installStalledTitle": "Install didn't finish"
     },
     "blockedBy": {
       "wifi": "Wi-Fi only is on, so this waits for Wi-Fi. Connect to Wi-Fi, or change it in Settings → Network.",
