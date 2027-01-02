@@ -39,6 +39,7 @@ export type TrackerEditEffect =
   | { type: 'closeSheet' }
   | { type: 'show'; message: string }
   | { type: 'notice'; text: string; tone: 'info' | 'danger' }
+  | { type: 'haptic'; style: 'warn' }
   | { type: 'call'; fn: 'addTrackers'; urls: string[] }
   | { type: 'call'; fn: 'removeTracker'; url: string };
 
@@ -99,7 +100,10 @@ export function trackerEditStep(state: TrackerEditState, event: TrackerEditEvent
         };
       }
       if (event.type === 'ASK_REMOVE') {
-        return { state: { ...state, kind: 'confirmRemove', url: event.url }, effects: [{ type: 'openSheet' }] };
+        return {
+          state: { ...state, kind: 'confirmRemove', url: event.url },
+          effects: [{ type: 'openSheet' }, { type: 'haptic', style: 'warn' }],
+        };
       }
       return same;
     }

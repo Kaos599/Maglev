@@ -74,7 +74,7 @@ export function RemoveTrackerSheet({ url, last, busy, onClose, onRemove }: Remov
   const s = useMemo(() => makeStyles(colors), [colors]);
   return (
     <Sheet visible={url !== null} onClose={() => !busy && onClose()} title={transfersCopy.detail.trackers.removeTitle}>
-      <Text style={s.body}>{url ?? ''}</Text>
+      <Text style={s.url} selectable>{url ?? ''}</Text>
       <Text style={s.body}>
         {last
           ? transfersCopy.detail.trackers.last
@@ -93,6 +93,7 @@ export function RemoveTrackerSheet({ url, last, busy, onClose, onRemove }: Remov
 const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     actions: { marginTop: spacing.lg },
+    url: { ...type.mono, fontSize: type.size.md, color: c.text, marginBottom: spacing.sm },
     body: { ...type.body, fontSize: type.size.base, color: c.textMuted },
     stack: { gap: spacing.sm, marginTop: spacing.lg },
   }),

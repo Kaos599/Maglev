@@ -41,7 +41,10 @@ async function main() {
 
   // idle
   expectStep('idle + OPEN_ADD opens the add sheet', init, { type: 'OPEN_ADD' }, 'adding', [{ type: 'openSheet' }]);
-  expectStep('idle + ASK_REMOVE opens the confirm', init, { type: 'ASK_REMOVE', url: 'http://a.example.com/x' }, 'confirmRemove', [{ type: 'openSheet' }]);
+  expectStep('idle + ASK_REMOVE opens the confirm', init, { type: 'ASK_REMOVE', url: 'http://a.example.com/x' }, 'confirmRemove', [
+    { type: 'openSheet' },
+    { type: 'haptic', style: 'warn' },
+  ]);
 
   // adding
   expectStep('adding + TEXT stays adding', adding(), { type: 'TEXT', value: 'http://a.example.com/x' }, 'adding', []);

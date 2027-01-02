@@ -43,7 +43,7 @@ export type RemoveFilesEffect =
   | { type: 'closeSheet' }
   | { type: 'clearSelection' }
   | { type: 'notice'; text: string; tone: 'info' | 'danger' }
-  | { type: 'haptic'; style: 'success' | 'warning' }
+  | { type: 'haptic'; style: 'success' | 'warning' | 'warn' }
   | { type: 'call'; fn: 'removeFiles'; target: FileRemovalTarget };
 
 export interface RemoveFilesStep {
@@ -154,7 +154,7 @@ export function removeFilesStep(state: RemoveFilesState, event: RemoveFilesEvent
       // file can be ticked again later.
       return {
         state: { kind: 'confirming', target: event.target, bytes: event.bytes },
-        effects: [{ type: 'openSheet' }],
+        effects: [{ type: 'openSheet' }, { type: 'haptic', style: 'warn' }],
       };
     }
     case 'confirming': {
