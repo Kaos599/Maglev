@@ -378,6 +378,22 @@ class MaglevEngineModule : Module() {
         AsyncFunction("cancelResolve") { infoHash: String, promise: Promise ->
             io(promise) { EngineHost.cancelResolve(infoHash) }
         }
+        // Read before the first screen, which binds its text to the answer.
+        Function("appLanguage") {
+            context?.let { mapOf("phone" to AppLanguage.phone(it), "android" to AppLanguage.android(it), "agreed" to AppLanguage.agreed(it)) }
+        }
+        Function("setAppLanguage") { choice: String ->
+            context?.let {
+                AppLanguage.set(it, choice)
+                com.maglev.engine.service.Notifications.renameChannels(it)
+            }
+            Unit
+        }
+        // React Native reads the start link from the intent again on every load of the screens.
+        Function("forgetStartLink") {
+            appContext.currentActivity?.intent?.data = null
+            Unit
+        }
         Function("trackerDefaults") {
             requireContext().getSharedPreferences("trackers", Context.MODE_PRIVATE).getString("state", null)
         }

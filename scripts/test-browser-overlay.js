@@ -3,6 +3,8 @@ process.removeAllListeners('warning');
 // Static checks: the browser's controls float over the page, and the download sheets are floating cards.
 const fs = require('fs');
 const path = require('path');
+const { browserCopy } = require('../constants/browserCopy.ts');
+const { commonCopy } = require('../constants/commonCopy.ts');
 const root = path.join(__dirname, '..');
 let failed = 0;
 function check(name, cond) {
@@ -31,7 +33,11 @@ console.log('address and layers');
 {
   const idle = read('components/browser/IdleAddress.tsx');
   check('the resting address is one keyboard stop with a focus ring, and Enter starts typing', /<IdleAddress text=\{idleText\} ready=\{ready\} onEdit=\{startEditing\} \/>/.test(scr) && /focusable=\{ready\}\s+onClick=\{edit\}/.test(idle) && /useFocusRing\(\{ disabled: !ready, borderRadius: radius\.sm, offset: -2 \}\)/.test(idle) && /onFocus=\{ring\.onFocus\}/.test(idle) && /onBlur=\{ring\.onBlur\}/.test(idle));
-  check('a screen reader still hears the address and can activate it', /accessibilityLabel=\{text \? `Address, \$\{text\}`/.test(idle) && /actionName === 'activate'/.test(idle));
+  check('a screen reader still hears the address and can activate it',
+    browserCopy.idleAddress.withText({ text: 'maglev.test' }) === 'Address, maglev.test' &&
+    browserCopy.idleAddress.empty === 'Address, search or type an address' &&
+    /accessibilityLabel=\{text \? bc\.idleAddress\.withText\(\{ text \}\) : bc\.idleAddress\.empty\}/.test(idle) &&
+    /actionName === 'activate'\) edit\(\)/.test(idle));
   const at = (s) => scr.indexOf(s);
   check('a page under a blocked, failed or crashed notice is hidden from screen readers', /const pageCovered = !!data\.crashed \|\| \(hasPage && \(!!blockedPage \|\| !!loadError\)\)/.test(scr) && at('{...hiddenWhen(pageCovered)}') > 0 && at('{...hiddenWhen(pageCovered)}') < at('<TabWebView') && at('<StartPage') < at('<BlockedPage'));
   check('everything under the address suggestions is hidden while typing', at('{...hiddenWhen(editing)}') > 0 && at('{...hiddenWhen(editing)}') < at('{...hiddenWhen(pageCovered)}') && at('<FilesButton') < at('<HistorySuggestions'));
@@ -53,7 +59,7 @@ check('the spot maths the drag calls are worklets', ['otherSide', 'span', 'spotT
 check('placement is laid out left to right in every language, the side mirrored in right-to-left', /area: \{ \.\.\.StyleSheet\.absoluteFill, direction: 'ltr' \}/.test(fb) && /const RTL = I18nManager\.isRTL/.test(fb) && /RTL \? \{ side: otherSide\(to\.side\)/.test(fb));
 check('the found-files note shows with the button turned off too', /\{hint && rest && placed && !dragging \?/.test(fb) && /const placed = showButton \? ready : !!rest;/.test(fb) && /const startDrag = useCallback\(/.test(fb) && /const dropped = useCallback\(/.test(fb) && !/hint && showButton/.test(fb));
 check('screen readers can open and move it', /name: 'activate'/.test(fb) && /name: 'moveSide'/.test(fb) && /accessibilityRole="button"/.test(fb));
-check('the screen reader hint only says how to open the list; moves are actions (side, up, down) that announce the result', !/drag|long-press/i.test(read('constants/copy.ts').match(/buttonHint: '[^']*'/)[0]) && /name: 'moveUp'/.test(fb) && /name: 'moveDown'/.test(fb) && /buttonMovedVertical\(/.test(fb) && /announceForAccessibility\(foundTray\.buttonMoved\(/.test(fb));
+check('the screen reader hint only says how to open the list; moves are actions (side, up, down) that announce the result', !/drag|long-press/i.test(read('constants/copy.ts').match(/buttonHint: '[^']*'/)[0]) && /name: 'moveUp'/.test(fb) && /name: 'moveDown'/.test(fb) && /announceForAccessibility\(foundTray\.buttonMoved\[up \? 'up' : 'down'\]\)/.test(fb) && /announceForAccessibility\(foundTray\.buttonMoved\[otherSide\(place\.side\)\]\)/.test(fb));
 check('a keyboard reaches the button once, with a focus ring, and Enter opens the list', /focusable\s+onClick=\{onOpen\}/.test(fb) && /useFocusRing\(\{ borderRadius: radius\.md \}\)/.test(fb) && /onFocus=\{ring\.onFocus\}/.test(fb) && /onBlur=\{ring\.onBlur\}/.test(fb) && /styles\.holder, ring\.focusStyle/.test(fb));
 check('a screen reader gets one element: the holder has the name, the sign and the number inside are hidden', /<View\s+collapsable=\{false\}\s+pointerEvents="box-only"\s+accessible\s/.test(fb) && (fb.match(/<View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden /g) || []).length === 2);
 check('the button is a 48 dp icon with no words, no hex and no shadow', /const FACE = 48;/.test(fb) && /holder: \{ width: FACE, height: FACE/.test(fb) && !/<Button\b/.test(fb) && !HEX.test(fb) && !/shadow|elevation/.test(fb));
@@ -132,7 +138,7 @@ const sh = read('components/ui/Sheet.tsx');
 check('FloatingSheet takes the same props as Sheet', ['visible', 'onClose', 'title', 'subtitle', 'children', 'testID', 'returnFocusRef'].every((p) => new RegExp(`\\b${p}\\??:`).test(fl.split('export function FloatingSheet')[0])));
 check('FloatingSheet wraps Sheet with variant="floating" and no raw Modal', /<Sheet\b[\s\S]*?variant="floating"/.test(fl) && !/<Modal\b/.test(fl));
 check('Sheet floating variant is inset 16 px with radius.xl corners and sits above the bottom inset', /paddingHorizontal: spacing\.lg/.test(sh) && /borderRadius: radius\.xl/.test(sh) && /const bottomMargin = isFloating \? \(kb > 0 \? spacing\.lg : Math\.max\(insets\.bottom, spacing\.lg\)\) : 0/.test(sh) && /marginBottom: bottomMargin/.test(sh));
-check('Sheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(sh) && /accessibilityLabel="Close"/.test(sh) && /onRequestClose=\{\(\) => \{\s*if \(!onBack\?\.\(\)\) onClose\(\);\s*\}\}/.test(sh));
+check('Sheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(sh) && commonCopy.actions.close === 'Close' && /accessibilityLabel=\{commonCopy\.actions\.close\}/.test(sh) && /onRequestClose=\{\(\) => \{\s*if \(!onBack\?\.\(\)\) onClose\(\);\s*\}\}/.test(sh));
 check('Sheet follows its content height and moves TalkBack focus', /setAccessibilityFocus/.test(sh) && /accessibilityViewIsModal/.test(sh));
 check('Sheet honours reduce motion', /m\.disabled/.test(sh));
 {

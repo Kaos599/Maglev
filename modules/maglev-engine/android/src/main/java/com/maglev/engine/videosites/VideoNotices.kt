@@ -9,10 +9,12 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.maglev.engine.R
+import com.maglev.engine.quantity
 import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.service.NoticeGate
 import com.maglev.engine.service.Notifications
 import com.maglev.engine.share.ShareHandoff
+import com.maglev.engine.text
 import org.json.JSONObject
 
 /**
@@ -98,7 +100,7 @@ object VideoNotices {
         }
     }
 
-    fun queueRoute(queueId: String) = "choose-videos?queue=" + Uri.encode(queueId)
+    fun queueRoute(queueId: String) = "choose-videos?queue=" + Uri.encode(queueId) // i18n-ok: internal route
 
     /** "Adding 3 of 24…" with Stop adding, while the queue runs and Transfers isn't on screen (its row says it there). */
     fun queueProgress(c: Context, queueId: String, at: Int, total: Int) {
@@ -117,7 +119,7 @@ object VideoNotices {
                 .setSilent(true)
                 .setCategory(NotificationCompat.CATEGORY_PROGRESS)
                 .setContentIntent(open(c, queueRoute(queueId), idFor(queueId)))
-                .addAction(0, "Stop adding", stopQueue(c, queueId))
+                .addAction(0, text(R.string.maglev_video_notice_stop_adding), stopQueue(c, queueId))
                 .build(),
         )
     }
@@ -151,7 +153,7 @@ object VideoNotices {
             .setAutoCancel(true)
             .setCategory(if (allAdded) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_ERROR)
             .setContentIntent(open(c, queueRoute(id), nid))
-            .addAction(0, "Show details", open(c, queueRoute(id), nid + 1))
+            .addAction(0, text(R.string.maglev_video_notice_show_details), open(c, queueRoute(id), nid + 1))
         val stopped = QueueText.stoppedLine(q)
         if (stopped != null) b.setContentText(stopped)
         val long = listOfNotNull(result.takeIf { counts.omittedVideos > 0 }, stopped)
@@ -223,7 +225,7 @@ object QueueText {
      */
     data class Counts(val total: Int, val added: Int, val notAdded: Int, val already: Int = 0, val omittedVideos: Int = 0, val photos: Int = 0, val unreached: Int = 0)
 
-    fun progress(at: Int, total: Int) = "Adding $at of $total…"
+    fun progress(at: Int, total: Int) = text(R.string.maglev_video_notice_adding, at, total)
 
     fun counts(q: JSONObject): Counts {
         val arr = q.optJSONArray("entries") ?: return Counts(0, 0, 0)
@@ -254,19 +256,19 @@ object QueueText {
         val holds = (0 until (entries?.length() ?: 0)).any { i ->
             entries?.optJSONObject(i)?.let { it.optString("result") == "failed" && it.optString("code") == by } == true
         }
-        if (!holds) return "The list stopped"
+        if (!holds) return text(R.string.maglev_video_notice_list_stopped)
         val site = q.optString("listStoppedSite").ifEmpty { null }
         val why = when (by) {
-            "SIGN_IN_MISSING" -> site?.let { "Maglev isn't signed in to $site." }
+            "SIGN_IN_MISSING" -> site?.let { text(R.string.maglev_video_notice_sign_in_missing, it) }
             "SITE_RATE_LIMITED" ->
-                if (site != null && site != "youtube.com") "$site is limiting your account or connection for now."
-                else "YouTube is limiting your account for up to an hour."
-            "SIGN_IN_PRIVATE" -> "Private browsing is on."
-            "SIGN_IN_FILE_UNREADABLE" -> "Import your cookies file again."
-            "SIGN_IN_BROWSER_UNSUPPORTED" -> "Maglev's browser can't share its sign-in on this phone."
+                if (site != null && site != "youtube.com") text(R.string.maglev_video_notice_rate_limited, site)
+                else text(R.string.maglev_video_notice_youtube_rate_limited)
+            "SIGN_IN_PRIVATE" -> text(R.string.maglev_video_notice_private_browsing)
+            "SIGN_IN_FILE_UNREADABLE" -> text(R.string.maglev_video_notice_import_cookies_again)
+            "SIGN_IN_BROWSER_UNSUPPORTED" -> text(R.string.maglev_video_notice_browser_sign_in_unsupported)
             else -> null
         }
-        return if (why == null) "The list stopped" else "The list stopped. $why"
+        return if (why == null) text(R.string.maglev_video_notice_list_stopped) else text(R.string.maglev_video_notice_list_stopped_reason, why)
     }
 
     /**
@@ -274,48 +276,54 @@ object QueueText {
      * new downloads ("Added 0 of 11. 11 already in Maglev."). A batch keeps its own words, where both count as added.
      */
     fun result(state: String, n: Counts, batch: Boolean = false, songs: Boolean = false): String {
-        val alreadyLine = if (!batch && n.already > 0) " ${n.already} already in Maglev." else ""
+        val alreadyLine = if (!batch && n.already > 0) quantity(R.plurals.maglev_video_notice_already_in_maglev, n.already, n.already) else null
+        val reason = when (state) {
+            "full" -> text(R.string.maglev_video_notice_storage_full)
+            "stopped" -> text(R.string.maglev_video_notice_stopped)
+            else -> null
+        }
         if (n.omittedVideos > 0) {
-            val reason = when (state) {
-                "full" -> "Storage full. "
-                "stopped" -> "Stopped. "
-                else -> ""
-            }
-            val skipped = if (n.omittedVideos == 1) "1 video was unavailable" else "${n.omittedVideos} videos were unavailable"
-            return "${reason}$skipped. Added ${n.added} of ${n.total + n.omittedVideos}.$alreadyLine"
+            val skipped = quantity(R.plurals.maglev_video_notice_unavailable_videos, n.omittedVideos, n.omittedVideos)
+            return sentences(reason, skipped, addedOf(n.added, n.total + n.omittedVideos), alreadyLine)
         }
         return when {
-            state == "full" -> "Storage full. Added ${n.added} of ${n.total}.$alreadyLine"
-            state == "stopped" -> "Stopped. Added ${n.added} of ${n.total}.$alreadyLine"
+            reason != null -> sentences(reason, addedOf(n.added, n.total), alreadyLine)
             // A batch can't go on with the links a site stopped, so they count as not added.
-            batch -> if (n.notAdded + n.unreached == 0) {
-                if (n.total == 1) "Added 1 link." else "Added all ${n.total} links."
-            } else {
+            batch -> {
                 val left = n.notAdded + n.unreached
-                val couldnt = if (left == 1) "1 couldn't be added." else "$left couldn't be added."
-                "Added ${n.added + n.already} of ${n.total}. $couldnt"
+                if (left == 0) quantity(R.plurals.maglev_video_notice_added_links, n.total, n.total)
+                else sentences(
+                    addedOf(n.added + n.already, n.total),
+                    quantity(R.plurals.maglev_video_notice_could_not_add, left, left),
+                )
             }
             // Nothing failed, but the list stopped before the end: only how far it got.
-            n.notAdded == 0 && n.unreached > 0 -> "Added ${n.added} of ${n.total}.$alreadyLine"
-            n.already > 0 -> {
-                val couldnt = if (n.notAdded == 0) "" else " ${n.notAdded} couldn't be downloaded."
-                "Added ${n.added} of ${n.total}.$alreadyLine$couldnt"
-            }
+            n.notAdded == 0 && n.unreached > 0 -> sentences(addedOf(n.added, n.total), alreadyLine)
+            n.already > 0 -> sentences(
+                addedOf(n.added, n.total), alreadyLine, if (n.notAdded == 0) null else couldNotDownload(n.notAdded),
+            )
             else -> plainResult(n, songs)
         }
     }
 
-    private fun plainResult(n: Counts, songs: Boolean): String = if (n.notAdded == 0) {
-        val what = when {
-            n.photos > 0 && n.photos == n.total -> "photo"
-            n.photos > 0 -> "item"
-            songs -> "song"
-            else -> "video"
+    private fun plainResult(n: Counts, songs: Boolean): String {
+        if (n.notAdded != 0) return sentences(addedOf(n.added, n.total), couldNotDownload(n.notAdded))
+        val id = when {
+            n.photos > 0 && n.photos == n.total -> R.plurals.maglev_video_notice_added_photos
+            n.photos > 0 -> R.plurals.maglev_video_notice_added_items
+            songs -> R.plurals.maglev_video_notice_added_songs
+            else -> R.plurals.maglev_video_notice_added_videos
         }
-        if (n.total == 1) "Added 1 $what." else "Added all ${n.total} ${what}s."
-    } else {
-        val couldnt = if (n.notAdded == 1) "1 couldn't be downloaded." else "${n.notAdded} couldn't be downloaded."
-        "Added ${n.added} of ${n.total}. $couldnt"
+        return quantity(id, n.total, n.total)
+    }
+
+    private fun addedOf(added: Int, total: Int) = text(R.string.maglev_video_notice_added_of, added, total)
+
+    private fun couldNotDownload(count: Int) =
+        quantity(R.plurals.maglev_video_notice_could_not_download, count, count)
+
+    private fun sentences(vararg parts: String?): String = parts.filterNotNull().reduce { first, next ->
+        text(R.string.maglev_video_notice_join_sentences, first, next)
     }
 
     /**

@@ -1,3 +1,5 @@
+import { decisionCopy } from '../../constants/decisionCopy.ts';
+import { commonCopy } from '../../constants/commonCopy.ts';
 import React, { memo, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
@@ -8,6 +10,8 @@ import type { ProposalCardView } from '../../utils/assistant/runtime';
 import { Button, ButtonPair, Sheet } from '../ui';
 import { PixelIcon } from '../PixelIcon';
 import { Shimmer } from './Shimmer';
+
+const C = commonCopy.assistantUi.proposal;
 
 export interface ProposalCardProps {
   view: ProposalCardView;
@@ -31,13 +35,13 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
       return (
         <View style={styles.note}>
           <PixelIcon name="check" size={16} color={colors.success} />
-          <Text style={styles.noteText}>{state.summary ?? 'Done.'}</Text>
+          <Text style={styles.noteText}>{state.summary ?? C.done}</Text>
         </View>
       );
     case 'dismissed':
       return (
         <View style={styles.note}>
-          <Text style={styles.noteText}>Dismissed.</Text>
+          <Text style={styles.noteText}>{C.dismissed}</Text>
         </View>
       );
     case 'expired':
@@ -52,7 +56,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
   }
 
   const working = state.kind === 'confirming' || state.kind === 'executing';
-  const confirmLabel = state.kind === 'confirming' ? 'Checking…' : state.kind === 'executing' ? 'Working…' : state.kind === 'failed' ? 'Try again' : view.confirmLabel;
+  const confirmLabel = state.kind === 'confirming' ? C.checking : state.kind === 'executing' ? C.working : state.kind === 'failed' ? C.tryAgain : view.confirmLabel;
   const problem = state.kind === 'failed' ? state.error : state.reason;
 
   const onConfirmPress = () => {
@@ -64,7 +68,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
     <View style={[styles.card, view.danger && styles.cardDanger]}>
       <View style={styles.head}>
         <PixelIcon name={view.danger ? 'warning' : 'shield'} size={16} color={view.danger ? colors.danger : colors.accentText} />
-        <Text style={[styles.ask, view.danger && { color: colors.danger }]}>Needs your OK</Text>
+        <Text style={[styles.ask, view.danger && { color: colors.danger }]}>{C.needsApproval}</Text>
       </View>
       <Text style={styles.title} accessibilityRole="header">
         {view.title}
@@ -72,7 +76,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
 
       {view.sourceName ? (
         <View style={styles.sourceName}>
-          <Text style={styles.sourceLabel}>Name from the source</Text>
+          <Text style={styles.sourceLabel}>{C.sourceName}</Text>
           <Text style={styles.fact}>{view.sourceName}</Text>
         </View>
       ) : null}
@@ -104,12 +108,12 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
 
       {view.reason ? (
         <View style={styles.says}>
-          <Text style={styles.saysLabel}>Assistant says</Text>
+          <Text style={styles.saysLabel}>{C.assistantSays}</Text>
           <Text style={styles.saysText}>{view.reason}</Text>
         </View>
       ) : null}
 
-      <Text style={styles.footer}>Sizes and space are checked by Maglev. The name comes from the source.</Text>
+      <Text style={styles.footer}>{C.checks}</Text>
 
       {problem ? (
         <View style={styles.problem} accessibilityRole="alert" accessibilityLiveRegion="polite">
@@ -130,18 +134,18 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
       </ButtonPair>
 
       {/* Same copy as the risky-source confirmation in the Search tab. */}
-      <Sheet visible={riskyOpen} onClose={() => setRiskyOpen(false)} title="Add from a risky source?">
+      <Sheet visible={riskyOpen} onClose={() => setRiskyOpen(false)} title={C.riskySource}>
         <View style={styles.sheetActions}>
           <ButtonPair>
             <Button
-              label="Add anyway"
+              label={C.addAnyway}
               fullWidth
               onPress={() => {
                 setRiskyOpen(false);
                 onConfirm(view.cardId);
               }}
             />
-            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setRiskyOpen(false)} />
+            <Button label={decisionCopy.cancel.assistantChange} variant="secondary" fullWidth onPress={() => setRiskyOpen(false)} />
           </ButtonPair>
         </View>
       </Sheet>

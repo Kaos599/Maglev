@@ -1,5 +1,6 @@
 package com.maglev.engine.browser.passwords
 
+import com.maglev.engine.WithEnglishTexts
 import com.maglev.engine.browser.passwords.file.ExportLogin
 import com.maglev.engine.browser.passwords.file.FileDelete
 import com.maglev.engine.browser.passwords.file.FileProblem
@@ -14,7 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** A download that its site refuses without a sign-in: which names it is offered, and what goes where after the tap. */
-class DownloadSignInTest {
+class DownloadSignInTest : WithEnglishTexts() {
     private val nas = "https://nas.example:8443"
 
     private val crypto = FakeCrypto()

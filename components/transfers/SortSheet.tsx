@@ -4,6 +4,7 @@ import { spacing } from '../../constants/theme';
 import { SORT_KEYS, SortDir, TransferSort } from '../../utils/prefs/transfers';
 import { ListRow, SegmentedControl, Sheet } from '../ui';
 import { SORT_LABELS } from './model';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 export interface SortSheetProps {
   visible: boolean;
@@ -19,14 +20,14 @@ export interface SortSheetProps {
 
 export function SortSheet({ visible, sort, onChange, onClose, returnFocusRef, finishedCount = 0, onClearFinished }: SortSheetProps) {
   return (
-    <Sheet visible={visible} onClose={onClose} title="Sort by" returnFocusRef={returnFocusRef}>
+    <Sheet visible={visible} onClose={onClose} title={transfersCopy.sort.title} returnFocusRef={returnFocusRef}>
       <View style={styles.dir}>
         <SegmentedControl<SortDir>
           value={sort.dir}
           onChange={(dir) => onChange({ ...sort, dir })}
           options={[
-            { value: 'asc', label: 'Ascending' },
-            { value: 'desc', label: 'Descending' },
+            { value: 'asc', label: transfersCopy.sort.ascending },
+            { value: 'desc', label: transfersCopy.sort.descending },
           ]}
         />
       </View>
@@ -42,7 +43,7 @@ export function SortSheet({ visible, sort, onChange, onClose, returnFocusRef, fi
         />
       ))}
       {finishedCount > 0 && onClearFinished ? (
-        <ListRow title="Clear finished" value={`${finishedCount} done`} icon="trash" onPress={onClearFinished} />
+        <ListRow title={transfersCopy.sort.clearFinished} value={transfersCopy.sort.done({ count: finishedCount })} icon="trash" onPress={onClearFinished} />
       ) : null}
     </Sheet>
   );

@@ -7,8 +7,11 @@ import { Button, ButtonPair, ProgressBar, Sheet } from '../ui';
 import { Collapsible } from '../assistant/Collapsible';
 import { maglevEngine, type DownloadSnapshot, type ExistingAnswer } from 'maglev-engine';
 import { useEngineActions } from '../../context/EngineContext';
+import { decisionCopy } from '../../constants/decisionCopy';
 import { existingFile as C, existingFilesCopy } from '../../constants/copy';
-import { downloadSheet, type ExistingSheet, type SheetButtonId, type SheetLine } from './existingFiles';
+import { transfersCopy } from '../../constants/transfersCopy';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
+import { EXISTING_FILES_QUESTION, downloadSheet, type ExistingSheet, type SheetButtonId, type SheetLine } from './existingFiles';
 
 interface Props {
   /** What to say; null closes the sheet. Built by components/detail/existingFiles.ts. */
@@ -56,7 +59,7 @@ export function ExistingFilesSheet({ sheet, onClose, onButton, error, busy }: Pr
           key={`${i}:${row.label}`}
           style={styles.row}
           accessible={row.percent != null}
-          accessibilityLabel={row.percent != null ? `${row.label}, ${row.count ?? C.percent(Math.floor(row.percent))}` : undefined}
+          accessibilityLabel={row.percent != null ? transfersCopy.detailRows.existingFileAccessibility({ name: row.label, progress: row.count ?? C.percent(Math.floor(row.percent)) }) : undefined}
         >
           <PixelIcon
             name={row.state === 'different' ? 'close' : row.state === 'done' ? 'check' : 'clock'}
@@ -77,7 +80,7 @@ export function ExistingFilesSheet({ sheet, onClose, onButton, error, busy }: Pr
         </View>
       ))}
       {sheet?.details ? (
-        <Collapsible open={detailsOpen} onToggle={() => setDetailsOpen((o) => !o)} accessibilityLabel="Details" header={<Text style={styles.detailsHead}>Details</Text>}>
+        <Collapsible open={detailsOpen} onToggle={() => setDetailsOpen((o) => !o)} accessibilityLabel={C.details} header={<Text style={styles.detailsHead}>{C.details}</Text>}>
           <Text style={styles.details}>{sheet.details}</Text>
         </Collapsible>
       ) : null}
@@ -88,10 +91,10 @@ export function ExistingFilesSheet({ sheet, onClose, onButton, error, busy }: Pr
         {/* The main answer sits bottom right. A question with no "Not now" still gets a Cancel, which only closes. */}
         <ButtonPair>
           {main ? <Button label={main.label} fullWidth disabled={busy} onPress={() => onButton(main.id)} testID={`existing-${main.id}`} /> : null}
-          <Button label={later?.label ?? 'Cancel'} variant="secondary" fullWidth disabled={busy} onPress={later ? () => onButton(later.id) : onClose} testID={later ? `existing-${later.id}` : 'existing-cancel'} />
+          <Button label={later?.label ?? decisionCopy.cancel.existingFiles} variant="secondary" fullWidth disabled={busy} onPress={later ? () => onButton(later.id) : onClose} testID={later ? `existing-${later.id}` : 'existing-cancel'} />
         </ButtonPair>
       </View>
-      {error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
+      {error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>{inLanguageOf(EXISTING_FILES_QUESTION, error)}</Text> : null}
     </Sheet>
   );
 }

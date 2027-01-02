@@ -1,5 +1,6 @@
 package com.maglev.engine.videosites
 
+import com.maglev.engine.WithEnglishTexts
 import com.maglev.engine.videosites.signin.Cookie
 import com.maglev.engine.videosites.signin.SignInCookies
 import com.maglev.engine.videosites.signin.SignInSites
@@ -18,7 +19,7 @@ import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import org.junit.Test
 
-class VideoSitesTest {
+class VideoSitesTest : WithEnglishTexts() {
     @Test fun aReadAheadOrProbeRequiresItsOriginalRunAndEntryState() {
         val dir = workTmp.newFolder("reader-claim")
         val store = WorkStore(syncFd = {})

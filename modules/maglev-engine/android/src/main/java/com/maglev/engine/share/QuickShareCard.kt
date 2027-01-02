@@ -26,6 +26,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.maglev.engine.R
+import com.maglev.engine.text
 
 /** What a button on the card does. The activity decides how. */
 enum class CardAction {
@@ -355,7 +356,7 @@ class QuickShareCard(
         top.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
         body.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         if (s.busy) body.addView(barView(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(4)).apply { topMargin = dp(14) })
-        s.savesTo?.let { body.addView(label("${QuickShareText.SAVES_TO} $it", 13f, palette.muted).apply { setPadding(0, dp(14), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }) }
+        s.savesTo?.let { body.addView(label(text(R.string.maglev_share_card_saves_to, it), 13f, palette.muted).apply { setPadding(0, dp(14), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }) }
         // Balanced line breaks: a two-line warning splits evenly instead of leaving one word on the last line.
         s.warning?.let { body.addView(label(it, 13f, palette.warning, bold = true).apply { setPadding(0, dp(10), 0, 0); breakStrategy = Layout.BREAK_STRATEGY_BALANCED }) }
         buttons(listOfNotNull(s.queue, s.secondary), s.primary)
@@ -457,7 +458,7 @@ class QuickShareCard(
             if (v.chips.isNotEmpty()) gap(chipsView(v.chips))
         }
         v.warning?.let { gap(label(it, 13f, palette.warning, bold = true).apply { breakStrategy = Layout.BREAK_STRATEGY_BALANCED }) }
-        v.savesTo?.let { gap(label("${QuickShareText.SAVES_TO} $it", 12f, palette.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }) }
+        v.savesTo?.let { gap(label(text(R.string.maglev_share_card_saves_to, it), 12f, palette.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }) }
         v.hint?.let { h ->
             body.addView(View(context).apply { setBackgroundColor(palette.border) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { topMargin = dp(12) })
             val row = LinearLayout(context)
@@ -502,7 +503,7 @@ class QuickShareCard(
         footer.removeAllViews()
         footer.setPadding(0, 0, 0, 0)
         val row = ButtonRow(context, dp(8))
-        row.addView(button(browser, primary = false, place = 2, icon = Icon.BROWSER, accessibilityLabel = "Open in Maglev's browser"))
+        row.addView(button(browser, primary = false, place = 2, icon = Icon.BROWSER, accessibilityLabel = text(R.string.maglev_share_card_open_browser_accessibility)))
         val label = if (compactSite != null) QuickShareText.COMPACT_SIGN_IN else primary.label
         val signInLabel = if (compactSite == null) null else if (v.main.action == CardAction.TRY_ACCOUNT) QuickShareText.ANOTHER_ACCOUNT else QuickShareText.signInTo(compactSite)
         val main = button(CardButton(primary.action, label, primary.enabled), primary = true, place = 0, accessibilityLabel = signInLabel)
@@ -785,7 +786,7 @@ class QuickShareCard(
                 setCompoundDrawablesRelativeWithIntrinsicBounds(buttonIcon(icon, palette.text), null, null, null)
                 compoundDrawablePadding = dp(8)
             }
-            contentDescription = accessibilityLabel ?: if (b.action == CardAction.OPEN_BROWSER) "Open in Maglev's browser" else null
+            contentDescription = accessibilityLabel ?: if (b.action == CardAction.OPEN_BROWSER) text(R.string.maglev_share_card_open_browser_accessibility) else null
             isEnabled = b.enabled
             alpha = if (b.enabled) 1f else 0.5f
             background = StateListDrawable().apply {

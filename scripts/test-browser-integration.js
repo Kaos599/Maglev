@@ -21,7 +21,9 @@ const gradle = read('modules/maglev-engine/android/build.gradle');
 const prefs = read('utils/prefs/browser.ts');
 const settings = read('app/settings/browser-general.tsx');
 const index = read('utils/settingsIndex.ts');
-const copy = read('constants/copy.ts');
+const { browserTabs } = require('../constants/copy.ts');
+const { browserCopy } = require('../constants/browserCopy.ts');
+const { decisionCopy } = require('../constants/decisionCopy.ts');
 
 // ---- start page and bookmarks ----
 check('a blank tab mounts StartPage', /<StartPage[\s\S]{0,300}privateMode=\{prefs\.privateBrowsing\}/.test(scr) && /\{!hasPage \? \(\s*<StartPage/.test(scr));
@@ -55,7 +57,7 @@ check('Kotlin: algorithmic darkening only when the feature is supported', /WebVi
 check('gradle: androidx.webkit dependency', /androidx\.webkit:webkit:/.test(gradle));
 check('pref: darkPages defaults on and only false turns it off', /darkPages: boolean;/.test(prefs) && /darkPages: true,/.test(prefs) && /darkPages: o\.darkPages !== false,/.test(prefs));
 check('screen: darkPages is the pref and the app being dark', /darkPages=\{prefs\.darkPages && dark\}/.test(scr) && /const \{ colors, dark \} = useTheme\(\)/.test(scr));
-check('settings: a Dark pages row with a caption', /browserTabs\.settings\.darkPages\}\s+subtitle=\{browserTabs\.settings\.darkPagesSubtitle\}/.test(settings) && /darkPages: 'Dark pages'/.test(copy) && /Darken pages that only have a light look, when Maglev is dark\./.test(copy));
+check('settings: a Dark pages row with a caption', /browserTabs\.settings\.darkPages\}\s+subtitle=\{browserTabs\.settings\.darkPagesSubtitle\}/.test(settings) && browserTabs.settings.darkPages === 'Dark pages' && browserTabs.settings.darkPagesSubtitle === 'Darken pages that only have a light look, when Maglev is dark.');
 check('settings index: Dark pages with keywords', /"browser-dark-pages",\s*"Dark pages",\s*"browser-general",\s*"Browser · General",\s*\[[^\]]*"dark"[^\]]*"night"[^\]]*"pages"[^\]]*"websites"[^\]]*"theme"/.test(index));
 
 const backupBrowser = read('utils/backup/io.ts').split('case PREF_KEYS.browser: {')[1]?.split('case PREF_KEYS.update:')[0] ?? '';
@@ -69,9 +71,11 @@ check('the site clear keeps saved sign-ins and says so', !/savedSignIns/.test(sc
 check('Kotlin: clearSiteStorage clears local and session storage and is a view command', /localStorage\.clear\(\);sessionStorage\.clear\(\)/.test(kt) && /AsyncFunction\("clearSiteStorage"/.test(mod));
 check('TS: clearSiteStorage is on the ref', /clearSiteStorage\(\): Promise<void>;/.test(wrap) && /clearSiteStorage: \(\) => nativeRef\.current\?\.clearSiteStorage\(\)/.test(wrap));
 check('screen: cookies of the host and parents, minus Search hosts, then storage, then reload, then the notice, which says cleared only when it is', /clearNormalSite\(url, \{ clearCookies, keepHosts, cookiesLeft \}\)[\s\S]*?clearSiteStorage\(\)[\s\S]*?\.reload\(\)[\s\S]*?done !== 'cleared'[\s\S]*?clearSiteFailed[\s\S]*?clearSiteDone/.test(scr) && /hostsToClear\(url, keep\)/.test(read('utils/browser/privateHosts.ts')) && /export function keepHosts/.test(read('utils/browser/privateSession.ts')));
-check('screen: the row asks first, in a Dialog, with a danger Clear and Cancel', /<Dialog\s+visible=\{clearSiteOpen\}[\s\S]*?clearSiteTitle[\s\S]*?clearSiteAction\}\s+variant="dangerFilled"[\s\S]*?Cancel/.test(scr) && /clearSiteBody\(pageHost\)/.test(scr));
+check('screen: the row asks first, in a Dialog, with a danger Clear and Cancel', /<Dialog\s+visible=\{clearSiteOpen\}[\s\S]*?clearSiteTitle[\s\S]*?clearSiteAction\}\s+variant="dangerFilled"[\s\S]*?label=\{decisionCopy\.cancel\.clearSite\}[^>]*onPress=\{\(\) => setClearSiteOpen\(false\)\}/.test(scr) && decisionCopy.cancel.clearSite === 'Cancel' && /clearSiteBody\(pageHost\)/.test(scr));
 check('screen: Clear data is for http(s) pages and opens the Dialog, not the action', /isWebPage = \/\^https\?:\\\/\\\//.test(scr) && /onClear=\{\s*isWebPage[\s\S]{0,200}setClearSiteOpen\(true\)/.test(scr));
-check('copy follows the agreed copy', /clearSiteRow: "Clear this site's data"/.test(copy) && /clearSiteDone: "Cleared this site's data"/.test(copy) && /clearSiteBody: \(host: string\) => `You'll be signed out of \$\{host\}\.`/.test(copy));
+check('copy follows the agreed copy', browserTabs.thisPage.clearSiteRow === "Clear this site's data" &&
+  browserTabs.thisPage.clearSiteDone === "Cleared this site's data" &&
+  browserTabs.thisPage.clearSiteBody('maglev.test') === "You'll be signed out of maglev.test.");
 
 // ---- motion and accessibility ----
 const swipeTabs = read('components/browser/AddressSwipe.tsx');

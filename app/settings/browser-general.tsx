@@ -194,9 +194,9 @@ export default function BrowserGeneralSettings() {
         </Card>
       </Section>
 
-      <Section title="Toolbar">
-        <ChipGroup label={copy.toolbarPosition} options={[{ value: 'top', label: 'Top' }, { value: 'bottom', label: 'Bottom' }]} value={prefs.toolbarPosition} onChange={(toolbarPosition) => setPrefs({ toolbarPosition })} />
-        <ChipGroup label={copy.toolbarShortcut} options={TOOLBAR_SHORTCUTS.map((value) => ({ value, label: ({ back: 'Back', forward: 'Forward', home: 'Home', newTab: 'New tab', found: 'Found' })[value] }))} value={prefs.toolbarShortcut} onChange={(toolbarShortcut) => setPrefs({ toolbarShortcut })} />
+      <Section title={h.toolbar}>
+        <ChipGroup label={copy.toolbarPosition} options={[{ value: 'top', label: copy.toolbarTop }, { value: 'bottom', label: copy.toolbarBottom }]} value={prefs.toolbarPosition} onChange={(toolbarPosition) => setPrefs({ toolbarPosition })} />
+        <ChipGroup label={copy.toolbarShortcut} options={TOOLBAR_SHORTCUTS.map((value) => ({ value, label: copy.shortcuts[value] }))} value={prefs.toolbarShortcut} onChange={(toolbarShortcut) => setPrefs({ toolbarShortcut })} />
       </Section>
       <Section title={h.pages}>
         <Card>

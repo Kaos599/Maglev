@@ -1,3 +1,4 @@
+import { commonCopy } from '../../constants/commonCopy.ts';
 import React, { memo, useMemo } from 'react';
 import { AccessibilityActionEvent, StyleProp, StyleSheet, Text, TextStyle } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
@@ -45,7 +46,7 @@ export const JargonText = memo(function JargonText({ text, spans, style, onTerm 
     }
     return out;
   }, [segments]);
-  const actions = useMemo(() => terms.map((t) => ({ name: t.key as string, label: `${t.label}, what is this?` })), [terms]);
+  const actions = useMemo(() => terms.map((t) => ({ name: t.key as string, label: commonCopy.assistantUi.explainTerm({ term: t.label }) })), [terms]);
   const onAction = (e: AccessibilityActionEvent) => {
     const hit = terms.find((t) => t.key === e.nativeEvent.actionName);
     if (hit) onTerm(hit.key);
@@ -65,7 +66,7 @@ export const JargonText = memo(function JargonText({ text, spans, style, onTerm 
             style={s.bold ? [term, bold] : term}
             onPress={() => onTerm(s.key as TokenKey)}
             accessibilityRole="button"
-            accessibilityLabel={`${s.text}, what is this?`}
+            accessibilityLabel={commonCopy.assistantUi.explainTerm({ term: s.text })}
           >
             {s.text}
           </Text>

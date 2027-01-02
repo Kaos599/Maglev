@@ -123,7 +123,7 @@ function plainEngineError(code: string): string {
     case 'TIMEOUT': return notices.bulk.unconfirmedRemoval(1);
     case 'DISK_FULL': return 'Storage full.';
     case 'PERMISSION': return "Maglev can't write to this folder.";
-    case 'ALL_FILES_ACCESS_OFF': return `${allFilesAccessCopy.held}.`;
+    case 'ALL_FILES_ACCESS_OFF': return allFilesAccessCopy.heldSentence;
     case 'FILES_MISSING': return 'Some files are missing.';
     case 'NOT_INITIALIZED':
     case 'ENGINE_UNAVAILABLE':

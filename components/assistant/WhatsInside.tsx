@@ -6,6 +6,7 @@ import type { ResultDetailsView } from '../../utils/assistant/runtime';
 import { kindIcon, kindsSummary } from '../../utils/assistant/chatView';
 import { PixelIcon } from '../PixelIcon';
 import { Collapsible } from './Collapsible';
+import { commonCopy } from '../../constants/commonCopy.ts';
 
 /** "What's inside": one summary line, then small file rows. Collapsed by default so nobody is shown it unasked. */
 export const WhatsInside = memo(function WhatsInside({ details }: { details: ResultDetailsView }) {
@@ -17,10 +18,10 @@ export const WhatsInside = memo(function WhatsInside({ details }: { details: Res
     <Collapsible
       open={open}
       onToggle={() => setOpen((o) => !o)}
-      accessibilityLabel={`What's inside. ${summary}`}
+      accessibilityLabel={commonCopy.assistantUi.whatsInside({ summary })}
       header={
         <>
-          <Text style={styles.title}>What's inside</Text>
+          <Text style={styles.title}>{commonCopy.assistantUi.whatsInsideTitle}</Text>
           <Text style={styles.summary}>{summary}</Text>
         </>
       }

@@ -6,6 +6,7 @@ import { maglevEngine, type CookiesFileInfo, type SignInSite, type SignInStatusW
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { signInCopy } from '../../constants/copy';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { haptic } from '../../constants/haptics';
 import { Banner, Button, ButtonPair, Dialog, ListRow, PressableScale } from '../../components/ui';
 import { PixelIcon } from '../../components/PixelIcon';
@@ -16,6 +17,7 @@ import { AddSiteSheet } from '../../components/settings/AddSiteSheet';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { signInStatusLabel } from '../../utils/signIn';
 import { coveredList, importErrorLine, isSignInWarning, shortDate } from '../../utils/signInSettings';
+import { decisionCopy } from '../../constants/decisionCopy';
 
 interface ImportResult {
   sites: number;
@@ -157,7 +159,7 @@ export default function VideoSitesSignIn() {
               <PixelIcon name="chevron-down" size={16} color={colors.textFaint} />
             </View>
           }
-          accessibilityHint={expanded ? 'Collapse' : 'Expand'}
+          accessibilityHint={expanded ? settingsBCopy.videoSites.collapse : settingsBCopy.videoSites.expand}
         />
         {expanded ? (
           <View style={s.other}>
@@ -216,8 +218,8 @@ export default function VideoSitesSignIn() {
         onClose={cancelRemoval}
         actions={
           <ButtonPair>
-            <Button label={signInCopy.removeFile} variant="dangerFilled" guardKey="remove-cookies" fullWidth loading={removing} onPress={removeFile} />
-            <Button label={signInCopy.cancel} variant="secondary" fullWidth disabled={removing} onPress={cancelRemoval} />
+            <Button label={decisionCopy.confirm.cookiesFile} variant="dangerFilled" guardKey="remove-cookies" fullWidth loading={removing} onPress={removeFile} />
+            <Button label={decisionCopy.cancel.cookiesFile} variant="secondary" fullWidth disabled={removing} onPress={cancelRemoval} />
           </ButtonPair>
         }
       >

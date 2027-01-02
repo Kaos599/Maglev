@@ -4,6 +4,7 @@
 import { notices } from '../../constants/copy.ts';
 import type { DebridService } from 'maglev-engine';
 import { ERROR_ACTION_KIND, debridErrorCopy, type DebridRowActionKind } from '../../utils/debridCopy.ts';
+import { transfersCopy } from '../../constants/transfersCopy.ts';
 import { allFilesAccessCopy } from '../../constants/copy.ts';
 import { waitsForAccess } from '../../utils/blocks/reasons.ts';
 
@@ -15,13 +16,13 @@ export interface ErrorActions {
   secondary?: ErrorAction;
 }
 
-const DISK_FULL: ErrorActions = { message: 'Storage full.', primary: 'freeSpace', secondary: 'move' };
-const PERMISSION: ErrorActions = { message: "Maglev can't write to this folder.", primary: 'pickFolder' };
-const FILES_MISSING: ErrorActions = { message: 'Some files are missing.', primary: 'filesMissing' };
-const STORAGE_UNAVAILABLE: ErrorActions = { message: "The SD card isn't there.", primary: 'none', secondary: 'move' };
+const DISK_FULL: ErrorActions = { message: transfersCopy.errorActions.storageFull, primary: 'freeSpace', secondary: 'move' };
+const PERMISSION: ErrorActions = { message: transfersCopy.errorActions.permission, primary: 'pickFolder' };
+const FILES_MISSING: ErrorActions = { message: transfersCopy.errorActions.filesMissing, primary: 'filesMissing' };
+const STORAGE_UNAVAILABLE: ErrorActions = { message: transfersCopy.errorActions.storageGone, primary: 'none', secondary: 'move' };
 const ALL_FILES: ErrorActions = { message: allFilesAccessCopy.held, primary: 'allFiles' };
-const NETWORK: ErrorActions = { message: "Can't reach anyone right now.", primary: 'retry' };
-const INTERNAL: ErrorActions = { message: 'Something went wrong.', primary: 'retry', secondary: 'recheck' };
+const NETWORK: ErrorActions = { message: transfersCopy.errorActions.network, primary: 'retry' };
+const INTERNAL: ErrorActions = { message: transfersCopy.errorActions.internal, primary: 'retry', secondary: 'recheck' };
 
 /**
  * Maps an engine error code (plus the torrent's pausedBy reason) to a banner message and buttons.

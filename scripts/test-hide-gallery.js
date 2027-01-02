@@ -63,13 +63,21 @@ async function main() {
 
   console.log('UI');
   const ui = read('app/settings/storage.tsx');
-  check('row title', /Hide from gallery/.test(ui));
-  check('subtitle', /Gallery apps won't list Maglev's downloads\./.test(ui));
-  check('caption says only new files change', /new files/i.test(ui));
+  const { settingsACopy } = await import('../constants/settingsACopy.ts');
+  const { settingsBCopy } = await import('../constants/settingsBCopy.ts');
+  check('row title', settingsBCopy.storage.hideFromGallery === 'Hide from gallery' &&
+    (ui.includes('title={settingsBCopy.storage.hideFromGallery}') ||
+      (ui.includes('title={hideCopy.title}') && ui.includes('title: settingsBCopy.storage.hideFromGallery'))));
+  check('subtitle', settingsBCopy.storage.hideFromGalleryCaption === "Gallery apps won't list Maglev's downloads." &&
+    (ui.includes('subtitle={settingsBCopy.storage.hideFromGalleryCaption}') ||
+      (ui.includes('subtitle={hideCopy.subtitle}') && ui.includes('subtitle: settingsBCopy.storage.hideFromGalleryCaption'))));
+  check('caption says only new files change', /new files/i.test(settingsBCopy.storage.hideFromGalleryHelp) &&
+    ui.includes('caption: settingsBCopy.storage.hideFromGalleryHelp') && ui.includes('<Caption>{hideCopy.caption}</Caption>'));
   check('toggle writes settings.storage.hideFromGallery', /hideFromGallery: v/.test(ui));
   {
     const dl = read('app/settings/downloads.tsx');
-    check('clipboard setting under Adding downloads (Downloads page since 0.25)', /SectionHeader title="Adding downloads"/.test(dl) && /<ClipboardSetting \/>/.test(dl));
+    check('clipboard setting under Adding downloads (Downloads page since 0.25)', settingsACopy.downloads.addingDownloads === 'Adding downloads' &&
+      /<SectionHeader title=\{settingsACopy\.downloads\.addingDownloads\}[^>]*\/>[^]*?<ClipboardSetting \/>[^]*?<SectionHeader title=\{settingsACopy\.downloads\.linkDownloads\}/.test(dl));
   }
 
   if (failed) {

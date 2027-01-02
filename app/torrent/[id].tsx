@@ -4,6 +4,7 @@ import { useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { maglevEngine, type DetailFile, type FilePriority, type TorrentLimits } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
+import { engineText } from '../../utils/engineText';
 import { removalSummary, removalTarget, type RemovalTarget } from '../../utils/transferRemoval';
 import { useEngineActions, useTapView } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
@@ -35,11 +36,12 @@ import { ProgressCard } from '../../components/detail/ProgressCard';
 import { useSettings } from '../../context/SettingsContext';
 import { PeerRow, TrackerRow } from '../../components/detail/rows';
 import { DoneActions, OpenFolderButton } from '../../components/detail/DoneActions';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { FileActionsSheet, RemoveFilesSheet, SavedTorrentSheet } from '../../components/detail/sheets';
 import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { AddTrackerSheet, RemoveTrackerSheet } from '../../components/detail/TrackerSheets';
 import { prepareTorrentFileShare } from '../../components/detail/torrentFileSharing';
-import { REMOVE_FILES_INITIAL, buildRemoveRequest, captureFileSelection, removeFilesStep } from '../../components/detail/removeFilesMachine';
+import { REMOVE_FILES_INITIAL, REMOVE_FILES_QUESTION, buildRemoveRequest, captureFileSelection, removeFilesStep } from '../../components/detail/removeFilesMachine';
 import { TRACKER_EDIT_INITIAL, trackerEditStep } from '../../components/detail/trackerEditMachine';
 import {
   FILE_HEALTH_INITIAL,
@@ -77,6 +79,7 @@ import { useTorrentDetail } from '../../components/detail/useTorrentDetail';
 import { buildMagnet, clockTime, isStreamable, limitText, moveFailure } from '../../components/detail/torrentLabels';
 import { actionsFor, type ErrorAction } from '../../components/detail/errorActions';
 import { addTorrentFilterCopy, allFilesAccessCopy, banners, empty, folderViewCopy, existingFilesCopy, notices, playCopy, sortByTypeCopy, trackerListCopy } from '../../constants/copy';
+import { transfersCopy } from '../../constants/transfersCopy';
 import { FolderRow, folderDoneLine, folderSpoken } from '../../components/files/FolderRow';
 import { UpRow } from '../../components/files/UpRow';
 import { FilesBar } from '../../components/files/FilesBar';
@@ -124,10 +127,10 @@ function useMachine<S, E, F>(
 const RESUME_INVITES_CHOICE_MS = 5000;
 
 const TABS = [
-  { value: 'files', label: 'Files' },
-  { value: 'peers', label: 'Peers' },
-  { value: 'trackers', label: 'Trackers' },
-  { value: 'pieces', label: 'Pieces' },
+  { value: 'files', label: transfersCopy.torrentPage.filesTab },
+  { value: 'peers', label: transfersCopy.torrentPage.peersTab },
+  { value: 'trackers', label: transfersCopy.torrentPage.trackersTab },
+  { value: 'pieces', label: transfersCopy.pieces.title },
 ] as const;
 
 interface Notice {
@@ -282,7 +285,7 @@ export default function TorrentDetailScreen() {
                 send({ type: 'RESULT_OK', freedBytes: res.freedBytes });
                 send({ type: 'NOTICE_SHOWN' });
               } else {
-                send({ type: 'RESULT_ERR', code: res.code, message: res.debugMessage });
+                send({ type: 'RESULT_ERR', code: res.code, message: engineText(res, '', REMOVE_FILES_QUESTION) });
               }
             })
             .catch(() => send({ type: 'RESULT_ERR', code: 'UNKNOWN', message: '' }));
@@ -303,7 +306,7 @@ export default function TorrentDetailScreen() {
           break;
         case 'call':
           if (!id) {
-            send({ type: 'ERR', message: 'Torrent not found.' });
+            send({ type: 'ERR', message: transfersCopy.torrentPage.torrentNotFound });
             break;
           }
           if (e.fn === 'addTrackers') {
@@ -311,9 +314,9 @@ export default function TorrentDetailScreen() {
               .addTrackers(id, e.urls)
               .then((res) => {
                 if (res.ok) send({ type: 'OK', addedCount: res.added });
-                else send({ type: 'ERR', message: res.debugMessage || "Couldn't add the trackers." });
+                else send({ type: 'ERR', message: engineText(res, transfersCopy.torrentPage.addTrackersFailed) });
               })
-              .catch(() => send({ type: 'ERR', message: "Couldn't add the trackers. Try again." }));
+              .catch(() => send({ type: 'ERR', message: transfersCopy.torrentPage.addTrackersRetry }));
           } else {
             const url = e.url;
             maglevEngine
@@ -323,10 +326,10 @@ export default function TorrentDetailScreen() {
                   setHiddenTrackers((h) => [...h, url]);
                   send({ type: 'OK' });
                 } else {
-                  send({ type: 'ERR', message: res.debugMessage || "Couldn't remove the tracker." });
+                  send({ type: 'ERR', message: engineText(res, transfersCopy.torrentPage.removeTrackerFailed) });
                 }
               })
-              .catch(() => send({ type: 'ERR', message: "Couldn't remove the tracker." }));
+              .catch(() => send({ type: 'ERR', message: transfersCopy.torrentPage.removeTrackerFailed }));
           }
           break;
         default:
@@ -360,7 +363,7 @@ export default function TorrentDetailScreen() {
           const selection = target ? { transferInstance: target.transferInstance, files: target.files } : undefined;
           maglevEngine
             .resolveFiles(targetId, e.action, e.indices, e.dir, selection)
-            .then((res) => send(res.ok ? { type: 'RESULT_OK' } : { type: 'RESULT_ERR', code: res.code, message: res.debugMessage }))
+            .then((res) => send(res.ok ? { type: 'RESULT_OK' } : { type: 'RESULT_ERR', code: res.code, message: engineText(res, '') }))
             .catch(() => send({ type: 'RESULT_ERR', code: 'UNKNOWN', message: '' }));
           break;
         }
@@ -613,15 +616,15 @@ export default function TorrentDetailScreen() {
     fileShareInFlight.current = true;
     setFileShareBusy(true);
     setFileShareError(null);
-    const fallback = "Couldn't open Share. Try again.";
+    const fallback = transfersCopy.sharing.openFailed;
     try {
       const result = await maglevEngine.shareFiles(id, fileShare.files);
       if (result.ok) return;
       const text =
-        result.code === 'NOT_FOUND' ? 'Some files are missing. Check the selection and try again.' :
-        result.code === 'INVALID_STATE' ? 'Some files are no longer ready to share. Check the selection and try again.' :
-        result.code === 'PERMISSION' ? "Maglev can't read some files. Check their folder and try again." :
-        result.code === 'NO_APP' ? 'No app is available to receive these files.' : fallback;
+        result.code === 'NOT_FOUND' ? transfersCopy.sharing.selectionMissing :
+        result.code === 'INVALID_STATE' ? transfersCopy.sharing.selectionChanged :
+        result.code === 'PERMISSION' ? transfersCopy.sharing.selectionUnreadable :
+        result.code === 'NO_APP' ? transfersCopy.sharing.noApp : fallback;
       setFileShareError({ selection, text });
     } catch {
       setFileShareError({ selection, text: fallback });
@@ -700,7 +703,7 @@ export default function TorrentDetailScreen() {
           for (const i of indices) delete rest[i];
           return rest;
         });
-        showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.priorityFailed });
+        showNotice({ tone: 'danger', text: engineText(res, notices.detail.priorityFailed) });
       }
     },
     [files, id, prioTarget, showNotice],
@@ -753,7 +756,7 @@ export default function TorrentDetailScreen() {
       setRetryUntil(Date.now() + res.retryAfterSecs * 1000);
       showNotice({ tone: 'info', text: notices.detail.retryIn(res.retryAfterSecs) });
     } else {
-      showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.peersFailed });
+      showNotice({ tone: 'danger', text: engineText(res, notices.detail.peersFailed) });
     }
   }, [id, showNotice]);
 
@@ -790,7 +793,7 @@ export default function TorrentDetailScreen() {
       haptic('done');
       setSavedTorrent({ path: res.path, name: res.name, folder: res.folder });
     } else {
-      showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.torrentSaveFailed });
+      showNotice({ tone: 'danger', text: engineText(res, notices.detail.torrentSaveFailed) });
     }
   }, [id, showNotice, snap]);
 
@@ -803,7 +806,7 @@ export default function TorrentDetailScreen() {
       const res = await maglevEngine.setTorrentStopWhenDone(id, own);
       if (!res.ok) {
         setStopPending(undefined);
-        showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.stopWhenDoneFailed });
+        showNotice({ tone: 'danger', text: engineText(res, notices.detail.stopWhenDoneFailed) });
       }
     },
     [id, showNotice],
@@ -819,7 +822,7 @@ export default function TorrentDetailScreen() {
       const res = await maglevEngine.setTorrentLimits(id, next);
       if (!res.ok) {
         if (mine === limitSeq.current) setLimitPending(null);
-        showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.limitFailed });
+        showNotice({ tone: 'danger', text: engineText(res, notices.detail.limitFailed) });
       }
       return res.ok;
     },
@@ -837,7 +840,7 @@ export default function TorrentDetailScreen() {
           setMoveOpen(false);
           showNotice({ tone: 'info', text: notices.detail.moving });
         } else {
-          setMoveError(moveFailure(res.code, res.debugMessage));
+          setMoveError(moveFailure(res.code, engineText(res, '')));
           haptic('fail');
         }
       } finally {
@@ -863,7 +866,7 @@ export default function TorrentDetailScreen() {
     setFixOpen(false);
     if (!id) return;
     const res = await maglevEngine.recheck(id);
-    showNotice(res.ok ? { tone: 'info', text: notices.detail.checking } : { tone: 'danger', text: res.debugMessage });
+    showNotice(res.ok ? { tone: 'info', text: notices.detail.checking } : { tone: 'danger', text: engineText(res, notices.detail.stateFailed) });
   }, [id, showNotice]);
 
   // Free up space opens the list of finished downloads, largest first.
@@ -931,20 +934,20 @@ export default function TorrentDetailScreen() {
     if (!id) return;
     haptic('tap');
     const res = await maglevEngine.resumeAnyway(id);
-    if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.stateFailed });
+    if (!res.ok) showNotice({ tone: 'danger', text: engineText(res, notices.detail.stateFailed) });
     else if (res.held) resumeHeldNotice(res.forOthers);
   }, [id, showNotice, resumeHeldNotice]);
 
   const handleScanFiles = useCallback(async () => {
     const res = await maglevEngine.scanFileHealth();
-    showNotice(res.ok ? { tone: 'info', text: notices.detail.checking } : { tone: 'danger', text: res.debugMessage });
+    showNotice(res.ok ? { tone: 'info', text: notices.detail.checking } : { tone: 'danger', text: engineText(res, notices.detail.stateFailed) });
   }, [showNotice]);
 
   const handleKeepTrying = useCallback(async () => {
     if (!id) return;
     haptic('tap');
     const res = await maglevEngine.setHealth(id, '');
-    if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || notices.common.retryFailed });
+    if (!res.ok) showNotice({ tone: 'danger', text: engineText(res, notices.common.retryFailed) });
   }, [id, showNotice]);
 
   // The stuck magnet is removed and the Add screen reads the .torrent link instead, so the file list can be chosen.
@@ -1064,23 +1067,23 @@ export default function TorrentDetailScreen() {
       {snap.state === 'CHECKING' || snap.state === 'INITIALIZING' || snap.state === 'MOVING' || heldByFiles || heldByAccess || snap.allSkipped || doneForGood ? null : (
         <IconButton
           icon={btnRunning ? 'pause' : btn?.state === 'ERROR' ? 'retry' : 'play'}
-          accessibilityLabel={btnRunning ? 'Pause' : btn?.state === 'ERROR' ? 'Retry' : 'Resume'}
+          accessibilityLabel={btnRunning ? transfersCopy.torrentPage.pause : btn?.state === 'ERROR' ? transfersCopy.torrentPage.retry : transfersCopy.torrentPage.resume}
           onPress={ruleResume ? handleResumeAnyway : handlePlayPause}
         />
       )}
-      <IconButton icon="more" accessibilityLabel="More options" pressableRef={moreRef} onPress={() => setMoreOpen(true)} />
+      <IconButton icon="more" accessibilityLabel={transfersCopy.torrentPage.more} pressableRef={moreRef} onPress={() => setMoreOpen(true)} />
     </>
   ) : null;
 
   if (!id || status === 'missing') {
     return (
-      <Screen title="Torrent" onBack={goBack}>
+      <Screen title={transfersCopy.torrentPage.title} onBack={goBack}>
         <EmptyBlock
           icon="warning"
           error
           title={empty.detail.notFound.title}
           body={empty.detail.notFound.body}
-          primary={{ label: 'Back to transfers', onPress: goBack }}
+          primary={{ label: transfersCopy.torrentPage.back, onPress: goBack }}
         />
       </Screen>
     );
@@ -1088,12 +1091,12 @@ export default function TorrentDetailScreen() {
 
   if (status === 'loading' && !detail) {
     return (
-      <Screen title="Torrent" onBack={goBack}>
+      <Screen title={transfersCopy.torrentPage.title} onBack={goBack}>
         <View style={styles.centered} accessibilityLiveRegion="polite">
           <View style={styles.loadingBar}>
-            <ProgressBar indeterminate accessibilityLabel="Loading torrent" />
+            <ProgressBar indeterminate accessibilityLabel={transfersCopy.torrentPage.loading} />
           </View>
-          <Text style={styles.muted}>Loading…</Text>
+          <Text style={styles.muted}>{transfersCopy.torrentPage.loadingText}</Text>
         </View>
       </Screen>
     );
@@ -1101,14 +1104,14 @@ export default function TorrentDetailScreen() {
 
   if (status === 'error' && !detail) {
     return (
-      <Screen title="Torrent" onBack={goBack}>
+      <Screen title={transfersCopy.torrentPage.title} onBack={goBack}>
         <EmptyBlock
           icon="warning"
           error
           title={empty.detail.loadFailed.title}
           body={error ?? undefined}
-          primary={{ label: 'Retry', onPress: retry }}
-          secondary={{ label: 'Back', onPress: goBack }}
+          primary={{ label: transfersCopy.actions.retry, onPress: retry }}
+          secondary={{ label: transfersCopy.actions.back, onPress: goBack }}
         />
       </Screen>
     );
@@ -1133,13 +1136,13 @@ export default function TorrentDetailScreen() {
   const errorButtons: { action: ErrorAction; label: string; variant: 'primary' | 'secondary' }[] = [];
   if (errorMap) {
     const labels: Record<ErrorAction, string> = {
-      freeSpace: 'Free up space',
-      move: 'Move',
-      pickFolder: 'Pick folder again',
-      filesMissing: 'Recheck',
+      freeSpace: transfersCopy.fileHealth.freeSpace,
+      move: transfersCopy.fileHealth.move,
+      pickFolder: transfersCopy.actions.pickAgain,
+      filesMissing: transfersCopy.fileHealth.recheck,
       allFiles: allFilesAccessCopy.open,
-      retry: 'Retry',
-      recheck: 'Recheck',
+      retry: transfersCopy.actions.retry,
+      recheck: transfersCopy.fileHealth.recheck,
       none: '',
     };
     if (errorMap.primary !== 'none') errorButtons.push({ action: errorMap.primary, label: labels[errorMap.primary], variant: 'primary' });
@@ -1248,7 +1251,7 @@ export default function TorrentDetailScreen() {
   const openOldFolder = async () => {
     try {
       const res = await maglevEngine.openOldFolder(id);
-      if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || OPEN_FOLDER_FAILED_TEXT });
+      if (!res.ok) showNotice({ tone: 'danger', text: engineText(res, OPEN_FOLDER_FAILED_TEXT) });
     } catch {
       showNotice({ tone: 'danger', text: OPEN_FOLDER_FAILED_TEXT });
     }
@@ -1257,7 +1260,7 @@ export default function TorrentDetailScreen() {
   const openSavedFolder = async () => {
     try {
       const res = await maglevEngine.openFolder(id);
-      if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || OPEN_FOLDER_FAILED_TEXT });
+      if (!res.ok) showNotice({ tone: 'danger', text: engineText(res, OPEN_FOLDER_FAILED_TEXT) });
     } catch {
       showNotice({ tone: 'danger', text: OPEN_FOLDER_FAILED_TEXT });
     }
@@ -1267,7 +1270,7 @@ export default function TorrentDetailScreen() {
     <View>
       {/* The whole name, under back and the actions. While a magnet is still resolving it reads "Torrent", as the header did. */}
       <View style={styles.nameRow}>
-        <LongName name={snap.name || 'Torrent'} heading testID="detail-name" />
+        <LongName name={snap.name || transfersCopy.torrentPage.title} heading testID="detail-name" />
       </View>
       {snap.sortFallback && snap.sortedInto ? (
         <View style={styles.block}>
@@ -1280,12 +1283,12 @@ export default function TorrentDetailScreen() {
       ) : null}
       {error ? (
         <View style={styles.block}>
-          <Banner tone="warning" title={banners.detail.updatesPaused.title} body={error} actionLabel="Retry" onAction={retry} actionBeside />
+          <Banner tone="warning" title={banners.detail.updatesPaused.title} body={error} actionLabel={transfersCopy.torrentPage.retry} onAction={retry} actionBeside />
         </View>
       ) : null}
       {healthBanner ? (
         <View style={styles.block}>
-          <Banner tone={healthBanner.tone} title={healthBanner.title} body={fh.error ?? healthBanner.body} />
+          <Banner tone={healthBanner.tone} title={healthBanner.title} body={fh.error && healthBanner.question ? inLanguageOf(healthBanner.question, fh.error) : fh.error ?? healthBanner.body} />
           <View style={styles.errorActions}>
             {healthBanner.buttons.map((b) => (
               <Button
@@ -1321,16 +1324,16 @@ export default function TorrentDetailScreen() {
       <ProgressCard
         badge={<StateBadge state={snap.state} label={snap.allSkipped ? ALL_SKIPPED_TEXT : heldByAccess ? allFilesAccessCopy.held : undefined} pausedBy={snap.pausedBy} moveProgress={snap.moveProgress} resumesAt={resumesAt} resolving={resolving} blocks={blockCtx} finished={snap.finished} />}
         percent={formatProgressPercent(frac)}
-        percentLabel={`${(frac * 100).toFixed(1)} percent`}
+        percentLabel={transfersCopy.fileActions.percent({ value: (frac * 100).toFixed(1) })}
         progress={frac}
         tone={tone}
         flow={boosting ? 'boost' : null}
-        barLabel={moving ? 'Move progress' : 'Download progress'}
+        barLabel={moving ? transfersCopy.transferLabels.moveProgress : transfersCopy.transferLabels.downloadProgress}
       >
         {compact && snap.state === 'DOWNLOADING' ? <CompactLine down={snap.downBps} up={snap.upBps} etaSecs={snap.etaSecs > 0 ? snap.etaSecs : undefined} bolt={boosting} /> : null}
         {compact && snap.state === 'SEEDING' ? <CompactLine up={snap.upBps} /> : null}
         {limitSummary ? (
-          <View style={styles.limitRow} accessibilityLabel={`Speed limit: ${limitSummary}`}>
+          <View style={styles.limitRow} accessibilityLabel={transfersCopy.torrentPage.speedLimit({ limit: limitSummary })}>
             <PixelIcon name="speed-limit" size={16} color={colors.textMuted} />
             <Text style={styles.limitText}>{limitSummary}</Text>
           </View>
@@ -1415,8 +1418,8 @@ export default function TorrentDetailScreen() {
 
       {snap.oldFolder ? (
         <View style={[styles.block, { gap: spacing.sm }]}>
-          <Text style={styles.muted}>{`The old files are still in ${friendlyPath(snap.oldFolder)}.`}</Text>
-          <Button label="Open folder" icon="folder" variant="secondary" onPress={() => void openOldFolder()} />
+          <Text style={styles.muted}>{transfersCopy.torrentPage.oldFiles({ folder: friendlyPath(snap.oldFolder) })}</Text>
+          <Button label={transfersCopy.torrentPage.openFolder} icon="folder" variant="secondary" onPress={() => void openOldFolder()} />
         </View>
       ) : null}
 
@@ -1425,15 +1428,15 @@ export default function TorrentDetailScreen() {
         <InfoRows>
           {snap.outputFolder ? (
             <InfoRow
-              label="Saved to"
+              label={transfersCopy.torrentPage.savedTo}
               value={friendlyPath(savedToFolder(snap.outputFolder, snap.copyTargetPath))}
               onPress={() => void openSavedFolder()}
-              accessibilityLabel={`Saved to ${friendlyPath(savedToFolder(snap.outputFolder, snap.copyTargetPath))}. Opens the folder.`}
+              accessibilityLabel={transfersCopy.torrentPage.savedToA11y({ folder: friendlyPath(savedToFolder(snap.outputFolder, snap.copyTargetPath)) })}
             />
           ) : null}
           <TimeRows addedAt={snap.addedAt} finishedAt={snap.finishedAt} />
           <InfoRow
-            label="Speed"
+            label={transfersCopy.torrentPage.speed}
             valueNode={
               <Text style={[styles.speedValue, stackInfo && styles.valueLeft]}>
                 <Text style={{ color: colors.download }}>{`↓\u00A0${formatSpeed(snap.downBps)}`}</Text>
@@ -1443,8 +1446,8 @@ export default function TorrentDetailScreen() {
             }
             expanded={speedOpen}
             onPress={() => setSpeedOpen((v) => !v)}
-            accessibilityLabel={`Speed: down ${formatSpeed(snap.downBps)}, up ${formatSpeed(snap.upBps)}`}
-            accessibilityHint={speedOpen ? 'Hides the chart' : 'Shows the chart'}
+            accessibilityLabel={transfersCopy.torrentPage.speedA11y({ down: formatSpeed(snap.downBps), up: formatSpeed(snap.upBps) })}
+            accessibilityHint={speedOpen ? transfersCopy.torrentPage.hideChart : transfersCopy.torrentPage.showChart}
           />
           {/* Kept mounted while folded so the chart keeps its history. */}
           <View style={speedOpen ? styles.speedChart : styles.hidden}>
@@ -1454,7 +1457,7 @@ export default function TorrentDetailScreen() {
       </View>
 
       <View style={styles.tabs}>
-        <SegmentedControl variant="underline" options={TABS} value={tab} onChange={setTab} accessibilityLabel="Detail section" />
+        <SegmentedControl variant="underline" options={TABS} value={tab} onChange={setTab} accessibilityLabel={transfersCopy.torrentPage.detailSection} />
       </View>
       {tab === 'files' && files.length > 1 ? (
         <View style={styles.filterBlock} onLayout={(e) => { filterBlockY.current = e.nativeEvent.layout.y; }}>
@@ -1482,7 +1485,7 @@ export default function TorrentDetailScreen() {
           {trackers.length > 0 ? <Text style={styles.muted}>{trackerListCopy.count(trackers.length)}</Text> : <View />}
           {!snap.privateDiscovery && (
             <Button
-              label="Add tracker"
+              label={transfersCopy.torrentPage.addTracker}
               icon="plus"
               variant="secondary"
               disabled={moving}
@@ -1547,7 +1550,7 @@ export default function TorrentDetailScreen() {
               const pct = Math.floor(prog.fraction * 100);
               const lead = wanted.count === 0 ? undefined : prog.allDone ? folderViewCopy.done : `${pct}%`;
               const spokenExtra = [
-                wanted.count > 0 ? lead?.replace('%', ' percent') : undefined,
+                wanted.count === 0 ? undefined : prog.allDone ? folderViewCopy.done : transfersCopy.fileActions.percent({ value: String(pct) }),
                 selection ? (picked0 === node.all.length ? folderViewCopy.selection.all : picked0 === 0 ? folderViewCopy.selection.none : folderViewCopy.selection.some(picked0, node.all.length)) : undefined,
                 missingHere > 0 ? folderViewCopy.missing(missingHere) : undefined,
               ]
@@ -1653,13 +1656,13 @@ export default function TorrentDetailScreen() {
           >
             <View style={[styles.selectHead, stackSelectHead && styles.selectHeadStacked]}>
               <View style={[styles.selectHeadLead, !stackSelectHead && styles.selectHeadLeadInline]}>
-                <IconButton icon="close" accessibilityLabel="Stop selecting" onPress={() => setSelection(null)} />
+                <IconButton icon="close" accessibilityLabel={transfersCopy.torrentPage.stopSelecting} onPress={() => setSelection(null)} />
                 <Text
                   style={styles.selectCount}
                   onTextLayout={stackSelectHead ? undefined : (e) => e.nativeEvent.lines.length > 1 && onSelectHeadWrap()}
                   onLayout={stackSelectHead ? undefined : (e) => e.nativeEvent.layout.height > type.size.base * fontScale * 1.9 && onSelectHeadWrap()}
                 >
-                  {selection.size} selected
+                  {transfersCopy.torrentPage.selected({ count: selection.size })}
                 </Text>
               </View>
               <View style={[styles.selectSharePair, !stackSelectHead && styles.selectSharePairInline, stackSharePair && styles.selectSharePairStacked]}>
@@ -1685,16 +1688,16 @@ export default function TorrentDetailScreen() {
                       onTextLayout={stackSharePair ? undefined : (e) => e.nativeEvent.lines.length > 1 && onSharePairWrap()}
                       onLayout={stackSharePair ? undefined : (e) => e.nativeEvent.layout.height > type.size.base * fontScale * 1.9 && onSharePairWrap()}
                     >
-                      {allShown ? 'Select none' : 'Select all'}
+                      {allShown ? transfersCopy.torrentPage.selectNone : transfersCopy.torrentPage.selectAll}
                     </Text>
                   </PressableScale>
                 </View>
                 <View style={stackSharePair ? undefined : styles.selectShareAction} onLayout={stackSharePair ? measureStackedAction : undefined}>
                   <Button
-                    label="Share"
+                    label={transfersCopy.torrentPage.share}
                     icon="share"
                     variant="ghost"
-                    accessibilityLabel="Share selected files"
+                    accessibilityLabel={transfersCopy.torrentPage.shareSelected}
                     minHeight={stackedPairMin}
                     compact={!stackSharePair}
                     onLabelWrap={stackSharePair ? undefined : onSharePairWrap}
@@ -1746,7 +1749,7 @@ export default function TorrentDetailScreen() {
               {(choice?.buttons ?? []).filter((b) => b.variant === 'primary').map((b) => (
                 <Button key={b.id} label={b.label} fullWidth onPress={() => handleBannerButton(b.id)} />
               ))}
-              <Button label="Cancel" variant="secondary" fullWidth onPress={() => setChoiceOpen(false)} />
+              <Button label={transfersCopy.torrentPage.cancel} variant="secondary" fullWidth onPress={() => setChoiceOpen(false)} />
             </ButtonPair>
           </>
         }
@@ -1762,7 +1765,7 @@ export default function TorrentDetailScreen() {
           setPrioTarget(null);
           setPrioError(null);
         }}
-        title={prioTarget && prioTarget.length > 1 ? `${prioTarget.length} files` : 'File priority'}
+        title={prioTarget && prioTarget.length > 1 ? transfersCopy.torrentPage.files({ count: prioTarget.length }) : transfersCopy.torrentPage.filePriority}
         subtitle={
           prioTarget && prioTarget.length === 1
             ? files.find((f) => f.index === prioTarget[0])?.path.split('/').pop()
@@ -1957,21 +1960,21 @@ function SelectedFileActions({
   onRemove: () => void;
 }) {
   const actions: { label: string; icon: PixelIconName; accessibilityLabel: string; onPress: () => void; destructive?: boolean }[] = [
-    { label: 'First', icon: 'priority-first', accessibilityLabel: 'Download these first', onPress: () => onPriority('first') },
-    { label: 'Normal', icon: 'download', accessibilityLabel: 'Download these normally', onPress: () => onPriority('normal') },
-    { label: 'Skip', icon: 'checkbox-empty', accessibilityLabel: "Don't download these", onPress: () => onPriority('skip') },
-    { label: 'Remove', icon: 'trash', accessibilityLabel: 'Delete these files from your phone', onPress: onRemove, destructive: true },
+    { label: transfersCopy.detail.priority.first, icon: 'priority-first', accessibilityLabel: transfersCopy.torrentPage.filesFirst, onPress: () => onPriority('first') },
+    { label: transfersCopy.detail.priority.normal, icon: 'download', accessibilityLabel: transfersCopy.torrentPage.filesNormal, onPress: () => onPriority('normal') },
+    { label: transfersCopy.detail.priority.skip, icon: 'checkbox-empty', accessibilityLabel: transfersCopy.torrentPage.filesSkip, onPress: () => onPriority('skip') },
+    { label: transfersCopy.torrentPage.filesRemoveShort, icon: 'trash', accessibilityLabel: transfersCopy.torrentPage.filesRemove, onPress: onRemove, destructive: true },
   ];
   const rows = stacked ? [actions.slice(0, 2), actions.slice(2)] : [actions];
   return (
     <View accessibilityRole="toolbar">
       {rows.map((row) => (
-        <View key={row[0].label} style={styles.selectActionRow}>
+        <View key={row[0].icon} style={styles.selectActionRow}>
           {row.map(({ label, icon, accessibilityLabel, onPress, destructive }) => {
             const color = destructive ? colors.danger : colors.text;
             return (
               <PressableScale
-                key={label}
+                key={icon}
                 accessibilityRole="button"
                 accessibilityState={{ disabled: false }}
                 accessibilityLabel={accessibilityLabel}

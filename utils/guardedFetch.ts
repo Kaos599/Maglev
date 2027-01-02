@@ -12,10 +12,11 @@
  * cookie jar only ever sends a site its own cookies.
  */
 import { hostOf, isOwnNetworkHost } from './ownNetwork.ts';
+import { transfersCopy } from '../constants/transfersCopy.ts';
 
 /** Same words as the Kotlin side, so a refused link reads the same wherever it was fetched. */
-export const OWN_NETWORK_REFUSED = 'That link sent Maglev to a device on your own network or to this phone, so it was not followed.';
-export const UNCLEAR_LINK = 'That link is not valid.';
+export const OWN_NETWORK_REFUSED = transfersCopy.fetch.localLink;
+export const UNCLEAR_LINK = transfersCopy.fetch.invalidLink;
 
 /** A link refused by the own-network rule, or one whose host two parsers could read differently. */
 export class LinkRefused extends Error {
@@ -136,7 +137,7 @@ export async function guardedFetch(url: string, init: GuardedInit = {}): Promise
     } catch {
       // A body that cannot be canceled is left to the garbage collector.
     }
-    if (hop >= MAX_HOPS) throw new TypeError('Too many redirects');
+    if (hop >= MAX_HOPS) throw new TypeError(transfersCopy.fetch.tooManyRedirects);
     const nextOwn = isOwnNetworkLink(next);
     if (!own && nextOwn) throw new LinkRefused(OWN_NETWORK_REFUSED);
     own = nextOwn;

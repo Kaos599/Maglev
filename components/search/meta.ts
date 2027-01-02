@@ -1,21 +1,12 @@
+import { resultsCopy } from '../../constants/resultsCopy.ts';
+import { joinList } from '../../constants/joinedListCopy.ts';
 import { createWebProvider, readsWebFiles, type WebSource } from '../../utils/search/web';
 import { PROVIDERS } from '../../utils/search/aggregate';
 import type { Category, SearchProvider } from '../../utils/search/types';
 import type { SearchPrefs } from '../../utils/prefs/search';
 import { applyListOverrides, listDisabled } from '../../utils/lists/store';
 
-export const CATEGORY_LABEL: Record<Category, string> = {
-  all: 'All',
-  movies: 'Movies',
-  tv: 'TV',
-  anime: 'Anime',
-  music: 'Music',
-  apps: 'Apps',
-  games: 'Games',
-  books: 'Books',
-  other: 'Other',
-  adult: 'Adult',
-};
+export const CATEGORY_LABEL: Record<Category, string> = resultsCopy.categories;
 
 /** The part of a provider the UI needs. Built-ins and user Torznab entries both fit. */
 export type ProviderInfo = Pick<
@@ -57,27 +48,18 @@ export function providerMap(prefs: SearchPrefs, web: WebSource[] = []): Map<stri
 }
 
 export function methodLine(method: SearchProvider['method']): string {
-  switch (method) {
-    case 'json':
-      return 'JSON API';
-    case 'rss':
-      return 'RSS feed';
-    case 'html':
-      return 'Web page, read directly';
-    case 'torznab':
-      return 'Torznab indexer';
-  }
+  return resultsCopy.providers.method[method];
 }
 
 /** Short plain-English summary of what a provider covers. */
 export function coverage(p: ProviderInfo): string {
   const cats = p.categories.filter((c) => c !== 'all');
-  if (cats.length === 0) return 'Everything else';
+  if (cats.length === 0) return resultsCopy.providers.everythingElse;
   const nonAdult = cats.filter((c) => c !== 'adult');
-  if (nonAdult.length >= 8) return 'Everything';
-  if (nonAdult.length === 0) return 'Adult';
-  const shown = nonAdult.slice(0, 3).map((c) => CATEGORY_LABEL[c]);
-  return nonAdult.length > 3 ? `${shown.join(', ')} and more` : shown.join(', ');
+  if (nonAdult.length >= 8) return resultsCopy.providers.everything;
+  if (nonAdult.length === 0) return CATEGORY_LABEL.adult;
+  const shown = joinList(nonAdult.slice(0, 3).map((c) => CATEGORY_LABEL[c]));
+  return nonAdult.length > 3 ? resultsCopy.providers.moreCategories({ categories: shown }) : shown;
 }
 
 const MIN = 60_000;
@@ -87,14 +69,14 @@ const DAY = 86_400_000;
 export function formatAge(publishedAt: number | undefined, now = Date.now()): string {
   if (!publishedAt || publishedAt > now + DAY) return '';
   const diff = now - publishedAt;
-  if (diff < 60 * MIN) return `${Math.max(1, Math.round(diff / MIN))} min`;
-  if (diff < DAY) return `${Math.round(diff / (60 * MIN))} h`;
+  if (diff < 60 * MIN) return resultsCopy.compactAge.minutes({ minutes: Math.max(1, Math.round(diff / MIN)) });
+  if (diff < DAY) return resultsCopy.compactAge.hours({ hours: Math.round(diff / (60 * MIN)) });
   const days = Math.round(diff / DAY);
-  if (days < 30) return `${days} d`;
-  if (days < 365) return `${Math.round(days / 30)} mo`;
-  return `${Math.round(days / 365)} yr`;
+  if (days < 30) return resultsCopy.compactAge.days({ days });
+  if (days < 365) return resultsCopy.compactAge.months({ months: Math.round(days / 30) });
+  return resultsCopy.compactAge.years({ years: Math.round(days / 365) });
 }
 
 export function formatSeconds(ms: number): string {
-  return `${(ms / 1000).toFixed(1)} s`;
+  return resultsCopy.compactAge.seconds({ seconds: (ms / 1000).toFixed(1) });
 }

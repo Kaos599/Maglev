@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { StyleSheet, View } from 'react-native';
 import { maglevEngine } from 'maglev-engine';
 import { spacing } from '../../constants/theme';
@@ -70,7 +71,7 @@ export function AddSiteSheet({ visible, onClose, listed, onAdded, onOpenExisting
             setText(t);
             if (error) setError(undefined);
           }}
-          placeholder="youtube.com"
+          placeholder="youtube.com" /* i18n-ok: Example domain name. */
           error={error}
           mono
           onSurface

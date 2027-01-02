@@ -6,6 +6,7 @@ process.removeAllListeners('warning');
 
 const fs = require('fs');
 const path = require('path');
+const { readAndroidStrings } = require('./lib/android-strings.js');
 const root = path.join(__dirname, '..');
 
 let failed = 0;
@@ -125,8 +126,18 @@ async function main() {
     const card = fs.readFileSync(path.join(__dirname, '..', 'components', 'TransferCard.tsx'), 'utf8');
     check('row Play uses the video icon, not the Resume triangle', /<IconButton icon="file-video"[^>]*playCopy\.a11y/.test(card) && !/<IconButton icon="play"[^>]*playCopy\.a11y/.test(card));
   }
-  const kt = fs.readFileSync(path.join(root, 'modules/maglev-engine/android/src/main/java/com/maglev/engine/service/StorageGuard.kt'), 'utf8');
-  check('Kotlin notification copy equals the app copy', kt.includes(`"${copy.storageCopy.pausedTitle}"`) && kt.includes(`"${copy.storageCopy.freeUp}"`));
+  const serviceDir = path.join(root, 'modules/maglev-engine/android/src/main/java/com/maglev/engine/service');
+  const kt = fs.readFileSync(path.join(serviceDir, 'StorageGuard.kt'), 'utf8');
+  const strings = await readAndroidStrings();
+  const titleId = kt.match(/val PAUSED_TITLE\s+get\(\)\s*=\s*text\(R\.string\.(\w+)\)/)?.[1];
+  const bodyId = kt.match(/val PAUSED_TEXT\s+get\(\)\s*=\s*text\(R\.string\.(\w+)\)/)?.[1];
+  check('Kotlin notification copy equals the app copy',
+    titleId && bodyId && strings[titleId] === copy.storageCopy.pausedTitle && strings[bodyId] === copy.storageCopy.freeUp);
+  const notice = fs.readFileSync(path.join(serviceDir, 'DownloadNoticeText.kt'), 'utf8');
+  const stateTextAt = notice.indexOf('fun stateText(');
+  check('storage pause wires the title and body to the notification',
+    /rulesOnly\(s\) && s\.ruleReason == "storage_full" -> StorageGuard\.PAUSED_TITLE/.test(notice.slice(notice.indexOf('fun stateTitle('), stateTextAt)) &&
+    /rulesOnly\(s\) && s\.ruleReason == "storage_full" -> StorageGuard\.PAUSED_TEXT/.test(notice.slice(stateTextAt)));
   const noBang = Object.values({ ...copy.storageCopy, ...copy.playCopy }).filter((v) => typeof v === 'string').every((s) => !/!|please|successfully/i.test(s));
   check('copy has no banned words', noBang);
 

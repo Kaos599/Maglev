@@ -4,6 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { Button, ButtonPair, Chip, ListRow, RangeSlider, SectionHeader, Sheet, Toggle } from '../ui';
 import { customSizeCopy } from '../../constants/copy';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 import { NamedChoices } from './NamedChoices';
 import { RESULT_KINDS, RESULT_LABEL, type ResultKind } from './resultKinds';
 import { CustomSizeForm } from './CustomSizeForm';
@@ -11,14 +12,20 @@ import { SIZE_STOPS, hasSizeFilter, sizeLabel, sizeThumbLabels, stopsFor, toFilt
 
 export type SortKey = 'best' | 'seeders' | 'newest' | 'size' | 'name';
 
-export const SORT_LABEL: Record<SortKey, string> = { best: 'Best match', seeders: 'Most shared', newest: 'Newest', size: 'Largest', name: 'Name' };
+export const SORT_LABEL: Record<SortKey, string> = {
+  best: discoveryCopy.search.sortOptions.best.label,
+  seeders: discoveryCopy.search.sortOptions.seeders.label,
+  newest: discoveryCopy.search.sortOptions.newest.label,
+  size: discoveryCopy.search.sortOptions.size.label,
+  name: discoveryCopy.search.sortOptions.name.label,
+};
 export const SORT_ORDER: SortKey[] = ['best', 'seeders', 'newest', 'size', 'name'];
 const SORT_CAPTION: Record<SortKey, string> = {
-  best: 'Names with all your words first, then the most shared.',
-  seeders: 'Most people sharing first. Usually the fastest.',
-  newest: 'Most recently added first.',
-  size: 'Biggest files first.',
-  name: 'A to Z.',
+  best: discoveryCopy.search.sortOptions.best.caption,
+  seeders: discoveryCopy.search.sortOptions.seeders.caption,
+  newest: discoveryCopy.search.sortOptions.newest.caption,
+  size: discoveryCopy.search.sortOptions.size.caption,
+  name: discoveryCopy.search.sortOptions.name.caption,
 };
 
 export interface SortFilterSheetProps {
@@ -91,8 +98,8 @@ export const SortFilterSheet = React.memo(function SortFilterSheet({
 
   const sortOptions = (
     <>
-      <SectionHeader title="Sort by" />
-      <View accessibilityRole="radiogroup" accessibilityLabel="Sort by">
+      <SectionHeader title={discoveryCopy.search.sortBy} />
+      <View accessibilityRole="radiogroup" accessibilityLabel={discoveryCopy.search.sortBy}>
         {SORT_ORDER.map((s) => (
           <ListRow
             key={s}
@@ -110,7 +117,7 @@ export const SortFilterSheet = React.memo(function SortFilterSheet({
     <Sheet
       visible={visible}
       onClose={customOpen ? () => setCustomOpen(false) : onClose}
-      title={customOpen ? customSizeCopy.title : 'Sort and filter'}
+      title={customOpen ? customSizeCopy.title : discoveryCopy.search.sortAndFilter}
       subtitle={customOpen ? customSizeCopy.subtitle : undefined}
       scroll={false}
       returnFocusRef={returnFocusRef}
@@ -130,8 +137,8 @@ export const SortFilterSheet = React.memo(function SortFilterSheet({
       <ScrollView style={[styles.scroll, customOpen && styles.hidden]} keyboardShouldPersistTaps="handled">
         {sortFirst && sortOptions}
         {!sortFirst && scope}
-        <SectionHeader title="Result type" />
-        <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Result type">
+        <SectionHeader title={discoveryCopy.search.resultType} />
+        <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel={discoveryCopy.search.resultType}>
           {RESULT_KINDS.map(key => (
             <Chip key={key} role="radio" label={RESULT_LABEL[key]} count={counts?.[key]} selected={key === kind} onPress={() => onKindChange(key)} />
           ))}
@@ -139,12 +146,12 @@ export const SortFilterSheet = React.memo(function SortFilterSheet({
         {sortFirst ? scope : sortOptions}
         {!scopeChanged && (sources.length > 1 || sourceFilter !== null) ? (
           <View style={styles.section}>
-            <SectionHeader title="Source" />
-            <Text style={styles.caption}>Show results from one source.</Text>
-            <NamedChoices items={sources} placeholder="Find a source" selected={sources.find(s => s.id === sourceFilter)?.name}>
+            <SectionHeader title={discoveryCopy.search.source} />
+            <Text style={styles.caption}>{discoveryCopy.search.oneSourceResults}</Text>
+            <NamedChoices items={sources} placeholder={discoveryCopy.search.findSource} selected={sources.find(s => s.id === sourceFilter)?.name}>
               {rows => (
-                <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Source">
-                  <Chip role="radio" label="All" selected={sourceFilter === null} onPress={() => onSourceChange(null)} />
+                <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel={discoveryCopy.search.source}>
+                  <Chip role="radio" label={discoveryCopy.search.allSources} selected={sourceFilter === null} onPress={() => onSourceChange(null)} />
                   {rows.map(s => (
                     <Chip key={s.id} role="radio" label={s.name} count={s.count} selected={sourceFilter === s.id} onPress={() => onSourceChange(s.id)} />
                   ))}
@@ -155,7 +162,7 @@ export const SortFilterSheet = React.memo(function SortFilterSheet({
         ) : null}
 
         <View style={styles.section}>
-          <SectionHeader title="Size" />
+          <SectionHeader title={discoveryCopy.search.size} />
           <Text style={styles.readout} accessibilityLiveRegion="polite">{sizeLabel(sizeFilter)}</Text>
           <View style={styles.slider}>
             <RangeSlider
@@ -163,34 +170,34 @@ export const SortFilterSheet = React.memo(function SortFilterSheet({
               low={thumbs.low}
               high={thumbs.high}
               onChange={(low, high) => onSizeFilterChange(toFilter(low, high))}
-              labelLow="Smallest size"
-              labelHigh="Largest size"
+              labelLow={discoveryCopy.search.smallestSize}
+              labelHigh={discoveryCopy.search.largestSize}
               valueText={sizeThumbLabels(sizeFilter)}
             />
           </View>
           <View style={styles.customRow}>
             <Button label={customSizeCopy.button} variant="ghost" onPress={() => setCustomOpen(true)} />
           </View>
-          <Text style={styles.caption}>Files of unknown size always show.</Text>
+          <Text style={styles.caption}>{discoveryCopy.search.unknownSizeAlwaysShows}</Text>
         </View>
 
         <View style={styles.section}>
           <ListRow
-            title="Hide torrents no one is sharing"
-            subtitle="They rarely finish."
-            accessory={<Toggle value={hideNoShare} onValueChange={onHideNoShareChange} accessibilityLabel="Hide torrents no one is sharing" />}
+            title={discoveryCopy.search.hideUnshared}
+            subtitle={discoveryCopy.search.rarelyFinish}
+            accessory={<Toggle value={hideNoShare} onValueChange={onHideNoShareChange} accessibilityLabel={discoveryCopy.search.hideUnshared} />}
           />
         </View>
       </ScrollView>
 
       <View style={[styles.footer, customOpen && styles.hidden]}>
         {shownCount !== null && totalCount > 0 ? (
-          <Text style={styles.count} accessibilityLiveRegion="polite">{`Showing ${shownCount} of ${totalCount} results`}</Text>
+          <Text style={styles.count} accessibilityLiveRegion="polite">{discoveryCopy.search.showingResults({ shown: shownCount, total: totalCount })}</Text>
         ) : null}
-        {dirty ? <Button label="Reset" variant="ghost" fullWidth onPress={onReset} /> : null}
+        {dirty ? <Button label={discoveryCopy.search.reset} variant="ghost" fullWidth onPress={onReset} /> : null}
         <ButtonPair>
-          <Button label="Apply" onPress={onApply} />
-          <Button label="Cancel" variant="secondary" onPress={onClose} />
+          <Button label={discoveryCopy.search.apply} onPress={onApply} />
+          <Button label={discoveryCopy.search.cancel} variant="secondary" onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>

@@ -94,12 +94,16 @@ async function main() {
   // 2. "engine" -> "downloader" in copy
   console.log('Copy: engine -> downloader');
   const copy = read('constants/copy.ts');
-  const addErr = read('utils/addErrorNotice.ts');
+  const { START_ENGINE_LABEL } = await import('../utils/addErrorNotice.ts');
+  const { readoutCopy } = await import('../constants/readoutCopy.ts');
   check("engineError title is \"The downloader didn't start\"", /engineError: \{\s*title: "The downloader didn't start"/.test(copy));
   check("engineStopped title is 'The downloader stopped'", /title: 'The downloader stopped'/.test(copy));
-  check("button is 'Start the downloader'", /START_ENGINE_LABEL = 'Start the downloader'/.test(addErr));
   const errScreen = read('app/engine-error.tsx');
-  check('error screen messages say downloader', /The downloader took too long to start\./.test(errScreen) && /The downloader didn't say why\./.test(errScreen));
+  check("button is 'Start the downloader'", START_ENGINE_LABEL === 'Start the downloader'
+    && /label: START_ENGINE_LABEL/.test(errScreen));
+  check('error screen messages say downloader', readoutCopy.engine.startTimeout === 'The downloader took too long to start.'
+    && readoutCopy.engine.startUnknown === "The downloader didn't say why."
+    && /engineStatus\.kind === 'starting'\s*\? readoutCopy\.engine\.startTimeout\s*: engineStatus\.message \|\| readoutCopy\.engine\.startUnknown/.test(errScreen));
   check("assistant NOT_READY says downloader", /The downloader isn't ready yet\./.test(read('utils/assistant/toolRunner.ts')));
   const gone = ['Engine failed to start', 'Start engine', 'The download engine'];
   const shown = ['constants/copy.ts', 'utils/addErrorNotice.ts', 'app/engine-error.tsx', 'utils/assistant/toolRunner.ts', 'modules/maglev-engine/src/MaglevNativeBridge.ts']
@@ -166,9 +170,19 @@ async function main() {
     }
   }
   const advanced = read('app/settings/network-advanced.tsx');
-  check('Network keeps Wi-Fi only, mobile data, VPN', ['Wi-Fi only', 'Share on mobile data', 'Only download over a VPN'].every((t) => network.includes(`title="${t}"`)));
-  for (const t of ['Incoming port', 'UPnP', 'DHT', 'Local peer discovery', 'SOCKS5 proxy', 'Block bad addresses']) {
-    check(`'${t}' moved to Advanced`, advanced.includes(`title="${t}"`) && !network.includes(`title="${t}"`));
+  const { settingsACopy } = await import('../constants/settingsACopy.ts');
+  const networkLabels = { wiFiOnly: 'Wi-Fi only', shareOnMobileData: 'Share on mobile data', onlyDownloadOverAVPN: 'Only download over a VPN' };
+  check('Network keeps Wi-Fi only, mobile data, VPN', Object.entries(networkLabels).every(([key, title]) =>
+    settingsACopy.network[key] === title && network.includes(`title={settingsACopy.network.${key}}`)));
+  const advancedLabels = {
+    incomingPort: 'Incoming port', upnp: 'UPnP', dht: 'DHT', localPeerDiscovery: 'Local peer discovery',
+    socks5Proxy: 'SOCKS5 proxy', blockBadAddresses: 'Block bad addresses',
+  };
+  for (const [key, title] of Object.entries(advancedLabels)) {
+    const binding = `title={settingsACopy.networkAdvanced.${key}}`;
+    check(`'${title}' moved to Advanced`,
+      settingsACopy.networkAdvanced[key] === title && advanced.includes(binding)
+      && !network.includes(binding) && !network.includes(`title="${title}"`));
   }
   check('Network links to the Advanced page', /router\.push\('\/settings\/network-advanced'/.test(network));
   const { networkAdvancedCopy } = await import('../constants/copy.ts');

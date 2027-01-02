@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { settingsACopy } from '../../constants/settingsACopy';
 import { StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { useWebViewAvailable, type FilterListState, type FilterUpdateResult } from 'maglev-engine';
@@ -9,6 +10,7 @@ import { haptic } from '../../constants/haptics';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { filterListName, filterListsCopy } from '../../constants/filterListsCopy';
 import { notices } from '../../constants/copy';
+import { joinList } from '../../constants/joinedListCopy';
 import { Banner, Button, ButtonPair, Dialog, ListRow } from '../../components/ui';
 import { Caption, Card, InputSheet, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { FilterListRow, type FilterMetaPart } from '../../components/settings/FilterListRow';
@@ -105,7 +107,7 @@ export default function FilterListsSettings() {
   useEffect(() => {
     if (!status) return;
     if (status.revertCount > seenRevert.current && status.reverted?.length) {
-      const names = status.reverted.map((id) => filterListName(id, states.get(id)?.url)).join(', ');
+      const names = joinList(status.reverted.map((id) => filterListName(id, states.get(id)?.url)));
       showNotice({ message: c.couldntApply(names) }, 5000);
     }
     seenRevert.current = status.revertCount;
@@ -163,7 +165,7 @@ export default function FilterListsSettings() {
 
   const nameOf = (id: string) => filterListName(id, states.get(id)?.url);
   const resultLine =
-    result?.kind === 'upToDate' ? c.upToDate : result?.kind === 'refused' ? c.refused(result.lists.map(nameOf).join(', ')) : null;
+    result?.kind === 'upToDate' ? c.upToDate : result?.kind === 'refused' ? c.refused(joinList(result.lists.map(nameOf))) : null;
 
   return (
     <SettingsPage title={browserSettingsCopy.sections.blocklists}>
@@ -178,7 +180,7 @@ export default function FilterListsSettings() {
         <Banner
           tone="danger"
           title={c.failedTitle(result.lists.length)}
-          body={result.hosts.length ? c.failedBody(result.hosts.join(', ')) : c.failedBodyNoHost}
+          body={result.hosts.length ? c.failedBody(joinList(result.hosts)) : c.failedBodyNoHost}
           actionLabel={c.tryAgain}
           onAction={() => void update()}
         />
@@ -237,7 +239,7 @@ export default function FilterListsSettings() {
                 haptic('select');
                 setRegionsOpen((o) => !o);
               }}
-              accessibilityHint={regionsOpen ? undefined : 'Shows the lists for languages and countries'}
+              accessibilityHint={regionsOpen ? undefined : settingsACopy.browserBlocklists.regionsHint}
             />
             {regionsOpen ? regions.map(catalogRow) : null}
           </Card>
@@ -266,8 +268,8 @@ export default function FilterListsSettings() {
         onClose={() => setPending(null)}
         actions={
           <ButtonPair>
-            <Button label="Remove" variant="dangerFilled" guardKey={removing?.id} fullWidth onPress={confirmRemove} />
-            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setPending(null)} />
+            <Button label={c.removeAction} variant="dangerFilled" guardKey={removing?.id} fullWidth onPress={confirmRemove} />
+            <Button label={c.cancel} variant="secondary" fullWidth onPress={() => setPending(null)} />
           </ButtonPair>
         }
       >
@@ -281,8 +283,8 @@ export default function FilterListsSettings() {
         title={c.addList}
         subtitle={c.addListSubtitle}
         initial="https://"
-        placeholder="https://"
-        submitLabel="Add"
+        placeholder="https://" // i18n-ok: HTTPS URL scheme example
+        submitLabel={settingsACopy.browserBlocklists.add}
         validate={(raw) => (isHttpsUrl(raw) ? null : c.addListInvalid)}
         onClose={() => setAddOpen(false)}
         onSubmit={(raw) => {

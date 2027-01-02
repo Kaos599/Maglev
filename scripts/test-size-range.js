@@ -57,7 +57,9 @@ const sheet = read('components/search/SortFilterSheet.tsx');
 const slider = read('components/ui/RangeSlider.tsx');
 check('sheet has no size chips', !sheet.includes('Over 100 MB') && !sheet.includes('MIN_SIZES'));
 check('sheet uses RangeSlider', /<RangeSlider\b/.test(sheet));
-check('sheet unknown-size caption', sheet.includes('Files of unknown size always show.'));
+const { discoveryCopy } = require('../constants/discoveryCopy.ts');
+check('sheet unknown-size caption', discoveryCopy.search.unknownSizeAlwaysShows === 'Files of unknown size always show.' &&
+  sheet.includes('<Text style={styles.caption}>{discoveryCopy.search.unknownSizeAlwaysShows}</Text>'));
 check('slider is adjustable', slider.includes('accessibilityRole="adjustable"'));
 check('slider has increment and decrement', slider.includes("'increment'") && slider.includes("'decrement'"));
 check('slider thumb hit area uses touch.min', /touch\.min/.test(slider));

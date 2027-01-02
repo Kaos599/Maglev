@@ -6,6 +6,7 @@ import android.util.Log
 import com.maglev.engine.CodecProbe
 import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
+import com.maglev.engine.R
 import com.maglev.engine.news.News
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
@@ -18,6 +19,7 @@ import com.maglev.engine.share.VideoErrorSteps
 import com.maglev.engine.share.backgroundPostSpec
 import com.maglev.engine.share.privatePostSpec
 import com.maglev.engine.storage.AllFilesAccess
+import com.maglev.engine.text
 import com.maglev.engine.util.Json
 import com.maglev.engine.videosites.signin.SignInCodes
 import com.maglev.engine.videosites.signin.SignInGrants
@@ -972,7 +974,7 @@ object VideoJobs {
 
     private fun bodyOf(code: String, extra: String?, site: String?, source: String?, url: String?): String = when (code) {
         PLAYLIST -> QuickShareText.PLAYLIST_BODY
-        NO_SPACE -> QuickShareText.freeUp(extra ?: "some space")
+        NO_SPACE -> if (extra == null) text(R.string.maglev_video_free_up_unknown_size) else QuickShareText.freeUp(extra)
         FILE_TOO_LARGE -> QuickShareText.TOO_BIG_FOR_CARD
         DUPLICATE -> QuickShareText.ALREADY_BODY
         "ENGINE_UNAVAILABLE" -> ""
@@ -1025,12 +1027,12 @@ object VideoJobs {
             "free_space" -> QuickShareText.FREE_UP_SPACE to "free-space"
             "update" -> QuickShareText.UPDATE_NOW to "settings/updates"
             "open" -> QuickShareText.OPEN to "download-options?url=" + Uri.encode(url) + hidden
-            "try_again" -> QuickShareText.TRY_AGAIN to null
+            "try_again" -> (if (code == ACCESS_OFF) QuickShareText.ACCESS_TRY_AGAIN else QuickShareText.TRY_AGAIN) to null
             "storage" -> QuickShareText.OPEN_STORAGE to "settings/storage"
             else -> QuickShareText.SHOW to "from/notification"
         }
         val privateJob = j.optBoolean("noSession")
-        val title = if (privateJob && code == VideoSites.READ_TIMEOUT) QuickShareText.tooLong("The site") else titleOf(c, code, url, source)
+        val title = if (privateJob && code == VideoSites.READ_TIMEOUT) text(R.string.maglev_video_private_timeout) else titleOf(c, code, url, source)
         val body = bodyOf(code, extra, if (privateJob) null else site, source, url)
         VideoNotices.jobFailed(c, id, title, body.ifEmpty { if (privateJob) "" else url }, label, route, retry = step == "try_again")
     }

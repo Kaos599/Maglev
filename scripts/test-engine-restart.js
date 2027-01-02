@@ -678,6 +678,9 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     fnBody(host, 'fun <T> admitting(').includes('News.admitting(c, block)'));
   const news = fs.readFileSync(path.join(dir, 'news/News.kt'), 'utf8');
   const newsNotifications = fs.readFileSync(path.join(dir, 'news/NewsNotifications.kt'), 'utf8');
+  ok('reminder channel refreshes its localized name on existing installs',
+    /nm\.getNotificationChannel\(CHANNEL\)\?\.name != channelName/.test(newsNotifications) &&
+    /NotificationChannel\(CHANNEL, channelName,/.test(newsNotifications));
   ok('work starts and the final notify call share the handoff gate',
     /fun <T> admitting\(block: \(\) -> T\): T = track\(\{ synchronized\(handoffLock\) \{ enter\(\) \} \}, block\)/.test(news) &&
     /return synchronized\(handoffLock\) \{\s*synchronized\(activityLock\) \{\s*if \(!stillIdle\(token\)\) return false\s*notifying = true\s*\}\s*try \{\s*notify\(\)/.test(news) &&

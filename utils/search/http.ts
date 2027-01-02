@@ -4,6 +4,9 @@
 // host of the same site, as example.org and www.example.org): asked again on every redirect hop, so another
 // site gets neither.
 
+import type { SourceFailureReason } from './types.ts';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
+import { resultsCopy } from '../../constants/resultsCopy.ts';
 import { isCloudflareChallenge } from './challenge.ts';
 import { clearanceForSite, type Clearance } from './clearance.ts';
 import { decodeWindows1251, isWindows1251 } from './charset.ts';
@@ -23,13 +26,15 @@ export class ProviderError extends Error {
   page?: string;
   /** The pass of a check that page was asked with, if any. */
   cleared?: Clearance;
-  constructor(kind: ProviderErrorKind, message: string, status?: number, page?: string, cleared?: Clearance) {
+  reason?: SourceFailureReason;
+  constructor(kind: ProviderErrorKind, message: string, status?: number, page?: string, cleared?: Clearance, reason?: SourceFailureReason) {
     super(message);
     this.name = 'ProviderError';
     this.kind = kind;
     this.status = status;
     this.page = page;
     this.cleared = cleared;
+    this.reason = reason ?? (kind === 'network' ? 'network' : undefined);
     this.retryable = kind === 'network' || (kind === 'http' && (status ?? 0) >= 500);
   }
 }
@@ -52,9 +57,9 @@ export interface HttpOptions {
 }
 
 /** The plain notice for a source that answered a search with a refusal (a 401/403 that is no bot check). */
-export const REFUSED_MESSAGE = 'This source refused the search';
+export const REFUSED_MESSAGE = resultsCopy.providers.refused;
 /** A 401 from a user-added source that was sent an API key: the key is the likely cause, so the notice says so. */
-export const API_KEY_REFUSED_MESSAGE = 'This source refused the search. Check its API key.';
+export const API_KEY_REFUSED_MESSAGE = resultsCopy.providers.keyRefused;
 
 /** Words a bot-check page carries (DDoS-Guard, Cloudflare, captcha walls). A plain maintenance page has none. */
 const BOT_CHECK_MARKERS = /ddos-guard|ddos guard|cloudflare|cf-chl|challenge-platform|just a moment|checking your browser|captcha|attention required|enable javascript and cookies|sucuri|verify you are human/i;
@@ -84,38 +89,40 @@ export async function httpText(url: string, opts: HttpOptions): Promise<string> 
       },
     });
   } catch (e) {
-    if (opts.signal.aborted) throw new ProviderError('cancelled', 'Canceled');
-    throw new ProviderError('network', e instanceof Error ? e.message : 'Network error');
+    if (opts.signal.aborted) throw new ProviderError('cancelled', resultsCopy.providers.canceled);
+    throw new ProviderError('network', e instanceof Error ? e.message : resultsCopy.providers.networkError);
   }
   const type = res.headers.get('content-type') ?? '';
   let text: string;
   try {
     const bytes = await readCapped(res, MAX_TEXT_BYTES, request.stop);
-    if (!bytes) throw new ProviderError('parse', 'Unexpected response');
+    if (!bytes) throw new ProviderError('parse', resultsCopy.providers.unexpectedResponse);
     // Decoded once, from all the bytes, so a character split between two pieces stays whole. UTF-8 unless the site
     // says otherwise: some Cyrillic sites still answer in windows-1251.
     text = isWindows1251(type) ? decodeWindows1251(bytes) : new TextDecoder().decode(bytes);
   } catch (e) {
     if (e instanceof ProviderError) throw e;
-    if (opts.signal.aborted) throw new ProviderError('cancelled', 'Canceled');
-    throw new ProviderError('network', e instanceof Error ? e.message : 'Network error');
+    if (opts.signal.aborted) throw new ProviderError('cancelled', resultsCopy.providers.canceled);
+    throw new ProviderError('network', e instanceof Error ? e.message : resultsCopy.providers.networkError);
   }
   if (isCloudflareChallenge(res.status, res.headers, text)) {
     // The pass this request used stays: a site may guard this page and not its search. Only a search drops it (runProvider).
-    throw new ProviderError('challenge', 'Needs a quick check', res.status, last.url, last.cleared);
+    throw new ProviderError('challenge', discoveryCopy.search.needsQuickCheck, res.status, last.url, last.cleared);
   }
   const isHtml = /html/i.test(type) || /^\s*<(!doctype|html)/i.test(text);
   const botCheck = isHtml && BOT_CHECK_MARKERS.test(text);
   // A 401/403 is a refusal whatever its body: say so in plain words instead of "HTTP 403". Only a page that
   // shows a bot check (and is no Cloudflare check Maglev can open, caught above) reads as one.
   if (res.status === 401 || res.status === 403) {
-    const refused = res.status === 401 && opts.hasApiKey ? API_KEY_REFUSED_MESSAGE : REFUSED_MESSAGE;
-    throw new ProviderError('blocked', botCheck ? 'Blocked by a bot check' : refused, res.status, last.url, last.cleared);
+    const keyRefused = res.status === 401 && opts.hasApiKey;
+    const refused = keyRefused ? API_KEY_REFUSED_MESSAGE : REFUSED_MESSAGE;
+    throw new ProviderError('blocked', botCheck ? discoveryCopy.search.blockedByBotCheck : refused,
+      res.status, last.url, last.cleared, botCheck ? undefined : keyRefused ? 'key-refused' : 'refused');
   }
-  if (res.status === 503 && botCheck) throw new ProviderError('blocked', 'Blocked by a bot check', res.status, last.url, last.cleared);
+  if (res.status === 503 && botCheck) throw new ProviderError('blocked', discoveryCopy.search.blockedByBotCheck, res.status, last.url, last.cleared);
   // A 502/503/504 without bot-check markers is the site being down (a maintenance page), not a bot check.
   if (res.status === 502 || res.status === 503 || res.status === 504) {
-    throw new ProviderError('http', res.status === 503 ? 'Down for maintenance' : 'Not answering right now', res.status);
+    throw new ProviderError('http', res.status === 503 ? discoveryCopy.search.downForMaintenance : discoveryCopy.search.notAnswering, res.status);
   }
   if (!res.ok) throw new ProviderError('http', `HTTP ${res.status}`, res.status);
   return text;
@@ -128,9 +135,11 @@ export function parseJson(body: string): any {
     // An HTML page where JSON was asked for: a bot check, or a page that is not the search at all (a source whose
     // address now redirects to a "we moved" page). Only the first is a bot check.
     if (/^\s*<(!doctype|html)/i.test(body)) {
-      throw new ProviderError('blocked', BOT_CHECK_MARKERS.test(body) ? 'Blocked by a bot check' : REFUSED_MESSAGE);
+      const botCheck = BOT_CHECK_MARKERS.test(body);
+      throw new ProviderError('blocked', botCheck ? discoveryCopy.search.blockedByBotCheck : REFUSED_MESSAGE,
+        undefined, undefined, undefined, botCheck ? undefined : 'refused');
     }
-    throw new ProviderError('parse', 'Unexpected response');
+    throw new ProviderError('parse', resultsCopy.providers.unexpectedResponse);
   }
 }
 

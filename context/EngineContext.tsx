@@ -27,7 +27,9 @@ import {
   type TorrentTelemetry,
   type UrlProbe,
 } from 'maglev-engine';
+import { engineText } from '../utils/engineText';
 import { afterFirstFrame } from '../utils/afterFirstFrame';
+import { beforeLanguageReload } from '../utils/i18n/switchLanguage';
 import { saidLater } from '../utils/accessRules';
 import { etaSecs, smoothRate } from '../utils/rates';
 import { fromCached, readTransferCache, saveTransferCache } from '../utils/transferCache';
@@ -46,7 +48,8 @@ import {
 import { sameJob, shareRows } from '../components/transfers/snapshots';
 import { refusedRemoval } from '../components/detail/removeFilesMachine';
 import { router } from 'expo-router';
-import { notices, queueCopy, quickShareCopy, spaceCheckCopy, storageCopy } from '../constants/copy';
+import { engineActionMessages } from '../constants/coreMessagesCopy';
+import { messageBarCopy, notices, queueCopy, quickShareCopy, spaceCheckCopy, storageCopy } from '../constants/copy';
 import { OPEN_TORRENT_LABEL, resumableIds, resumeFailedOnFiles, resumeFailureNotice, type QueuedRow } from '../components/transfers/resumeRules';
 import { isAddableLink } from '../utils/addableLink';
 import { removalKey, removalOutcome, removalSummary, removalTarget, visibleTransfers, type RemovalOutcome, type RemovalTarget, type TransferKind } from '../utils/transferRemoval';
@@ -1088,7 +1091,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     console.log('[maglev-perf] engine-ready');
   }, [engineStatus.kind]);
 
-  const nameOf = useCallback((id: string) => liveRef.current.torrents.find((t) => t.id === id)?.name ?? 'torrent', []);
+  const nameOf = useCallback((id: string) => liveRef.current.torrents.find((t) => t.id === id)?.name ?? undefined, []);
 
   /** Shows the rows as `kind` now. Returns the group to confirm or fail when the engine answers. */
   const beginTap = useCallback(
@@ -1177,7 +1180,9 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const label = nameOf(id);
       const { res, last } = await sendTap(id, 'pause');
       if (!last) return true; // a later tap took over; it reports for the burst
-      if (!res.ok) showNotice({ message: notices.engine.pauseFailed(label), error: true });
+      if (!res.ok) {
+        showNotice({ message: label === undefined ? engineActionMessages.torrent.pauseUnnamed : notices.engine.pauseFailed(label), error: true });
+      }
       return res.ok;
     },
     [nameOf, sendTap, showNotice]
@@ -1378,7 +1383,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       void markLeaving(target, true);
     }
     if (!selected.length) {
-      if (targets.length) showNotice({ message: notices.bulk.allFailed(targets.length, 'remove'), error: true });
+      if (targets.length) showNotice({ message: engineActionMessages.bulk.remove.none({ failed: targets.length }), error: true });
       return false;
     }
     void flushRemoval();
@@ -1392,8 +1397,8 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const removed = selected.length === 1 ? notices.engine.removed(selected[0].name) : notices.engine.removedMany(selected.length);
     const failed = targets.length - selected.length;
     showNotice({
-      message: failed ? notices.bulk.someFailed(selected.length, failed, 'Removed') : removed,
-      actionLabel: 'Undo',
+      message: failed ? engineActionMessages.bulk.remove.partial({ done: selected.length, failed }) : removed,
+      actionLabel: messageBarCopy.undo,
       onAction: () => {
         if (pendingRemoval.current?.noticeId === noticeId) undoRemove();
       },
@@ -1411,6 +1416,9 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
     return () => sub.remove();
   }, [flushRemoval, saveCacheNow]);
+
+  // So does a reload for another language, which Android doesn't report as leaving.
+  useEffect(() => beforeLanguageReload(flushRemoval), [flushRemoval]);
 
   useEffect(() => {
     return () => {
@@ -1570,10 +1578,10 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [addAfterPendingRemoval]
   );
   const downloadCall = useCallback(
-    async (label: string, call: () => Promise<ResumeResult>) => {
+    async (action: keyof typeof engineActionMessages.download, call: () => Promise<ResumeResult>) => {
       const res = await call();
-      if (!res.ok) showNotice({ message: res.debugMessage || notices.engine.downloadActionFailed(label), error: true });
-      else if (res.held) showHeldNotice(res.forOthers, label === 'retry');
+      if (!res.ok) showNotice({ message: engineText(res, engineActionMessages.download[action]), error: true });
+      else if (res.held) showHeldNotice(res.forOthers, action === 'retry');
       return res.ok;
     },
     [showNotice, showHeldNotice]
@@ -1582,7 +1590,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const resumeDownload = useCallback((id: string) => downloadCall('resume', () => maglevEngine.resumeDownload(id)), [downloadCall]);
   const retryDownload = useCallback((id: string) => downloadCall('retry', () => maglevEngine.retryDownload(id)), [downloadCall]);
   const setDownloadLimits = useCallback(
-    (id: string, downLimitBps: number) => downloadCall('set the speed limit', () => maglevEngine.setDownloadLimits(id, { downLimitBps })),
+    (id: string, downLimitBps: number) => downloadCall('setLimits', () => maglevEngine.setDownloadLimits(id, { downLimitBps })),
     [downloadCall]
   );
   const refreshDownloadUrl = useCallback((id: string, url: string, options: DownloadOptions = {}) => maglevEngine.refreshDownloadUrl(id, url, options), []);
