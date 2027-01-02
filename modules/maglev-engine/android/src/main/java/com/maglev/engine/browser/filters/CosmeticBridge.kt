@@ -201,15 +201,14 @@ class CosmeticBridge(
         // Only a lookup is charged, to the host the address names.
         val reply = if (on) cache.lookup(serial, key) {
             lookUp(address, uri.host.orEmpty(), bucket, asker, cache, serial, key)
-        } else if (tooEarly(asker, top, own)) null else EMPTY
-        if (bucket == LookupBucket.URL) cache.given.note(serial, key, reply != null && reply != EMPTY, newPage = top)
+        } else if (tooEarly(asker, top, own)) null else CosmeticFragments.EMPTY
+        if (bucket == LookupBucket.URL) cache.given.note(serial, key, reply != null && !reply.isEmpty, newPage = top)
         return UrlAnswer(
-            reply ?: EMPTY,
+            reply ?: CosmeticFragments.EMPTY,
             stylesGiven = cache.given.has(serial, key),
             notYet = reply == null,
             scriptsRefused = cache.given.wasRefused(serial, key),
-            start = if (bucket == LookupBucket.URL && reply != null) startAnswer(reply, cache, serial, key, worldSession != null) else null,
-            worldKey = if (bucket == LookupBucket.WORLD && reply != null && reply != EMPTY) serial to key else null,
+            start = if (bucket == LookupBucket.URL && reply != null) startAnswer(reply, worldSession != null) else null,
         )
     }
 
@@ -226,7 +225,7 @@ class CosmeticBridge(
         cache: CosmeticCache,
         serial: Long,
         key: String,
-    ): String? {
+    ): CosmeticFragments? {
         if (!takeLookup(bucket, host)) return null
         val raw = FilterStore.cosmetic(url) ?: return null
         val reply = shape(raw, asker)
@@ -328,7 +327,7 @@ class CosmeticBridge(
             "init" -> {
                 // isMainFrame comes from the WebView, not from the page.
                 val a = answerUrl(m.optString("url"), isMainFrame, LookupBucket.WORLD, question.asker, question.cache)
-                val answer = worldInit(a, startScriptActive, m.optBoolean("borrowed"), question.cache)
+                val answer = worldInit(a, startScriptActive, m.optBoolean("borrowed"))
                 val exceptions = answer.exceptions
                 if (exceptions == null) answer.json
                 else {
@@ -349,73 +348,99 @@ class CosmeticBridge(
             else -> EMPTY
         }
 
-    /** The engine's answer cut to the caps, as the JSON the scripts read. */
-    internal fun shape(raw: JSONObject, asker: BridgePage): String {
-        val out = JSONObject()
-        out.put("css", capped(raw.optJSONArray("hide"), MAX_SELECTORS))
-        out.put("procedural", capped(raw.optJSONArray("procedural"), MAX_PROCEDURAL))
-        val exceptions = raw.optJSONArray("exceptions")
-        val tooMany = (exceptions?.length() ?: 0) > MAX_SELECTORS
-        out.put("exceptions", if (tooMany) JSONArray() else exceptions ?: JSONArray())
-        out.put("generichide", tooMany || raw.optBoolean("generichide"))
+    /** The engine's answer cut to the caps, stored once as pre-encoded JSON fragments. */
+    internal fun shape(raw: JSONObject, asker: BridgePage): CosmeticFragments {
+        val css = capped(raw.optJSONArray("hide"), MAX_SELECTORS).toString()
+        var procedural = capped(raw.optJSONArray("procedural"), MAX_PROCEDURAL).toString()
+        val rawExceptions = raw.optJSONArray("exceptions")
+        val tooMany = (rawExceptions?.length() ?: 0) > MAX_SELECTORS
+        var exceptions = if (tooMany || rawExceptions == null) "[]" else rawExceptions.toString()
+        var generichide = tooMany || raw.optBoolean("generichide")
         // A script over its own cap is left out; the CSS and the rest still go.
-        val script = raw.optString("script")
-        if (script.isNotEmpty()) {
-            if (script.length <= MAX_SCRIPT_CHARS) out.put("script", script)
-            else if (!asker.privatePage) onTruncated?.invoke("script", script.length, MAX_SCRIPT_CHARS)
+        val rawScript = raw.optString("script")
+        var script: String? = null
+        if (rawScript.isNotEmpty()) {
+            if (rawScript.length <= MAX_SCRIPT_CHARS) script = JSONObject.quote(rawScript)
+            else if (!asker.privatePage) onTruncated?.invoke("script", rawScript.length, MAX_SCRIPT_CHARS)
         }
-        val calls = isolatedCalls(raw.optJSONArray("script_calls"))
-        var base = out.toString()
-        if (base.length > MAX_REPLY_CHARS && out.has("script")) {
+        val (calls, nonStorageCalls) = isolatedCalls(raw.optJSONArray("script_calls"))
+        var baseLen = baseLength(css, procedural, exceptions, generichide, script)
+        if (baseLen > MAX_REPLY_CHARS && script != null) {
             // Keep the complete selector and exception sets when only the optional page script makes them too large.
-            out.remove("script")
-            val withoutScript = out.toString()
-            if (withoutScript.length <= MAX_REPLY_CHARS && !asker.privatePage) {
-                onTruncated?.invoke("script", base.length - withoutScript.length, MAX_REPLY_CHARS - withoutScript.length)
+            val withoutScriptLen = baseLength(css, procedural, exceptions, generichide, null)
+            if (withoutScriptLen <= MAX_REPLY_CHARS && !asker.privatePage) {
+                onTruncated?.invoke("script", baseLen - withoutScriptLen, MAX_REPLY_CHARS - withoutScriptLen)
             }
-            base = withoutScript
+            script = null
+            baseLen = withoutScriptLen
         }
         // Never apply generic rules with only some exceptions. Site-specific CSS is independent.
-        if (base.length > MAX_REPLY_CHARS && out.getJSONArray("exceptions").length() > 0) {
-            if (!asker.privatePage) onTruncated?.invoke("reply", base.length, MAX_REPLY_CHARS)
-            base = out.put("exceptions", JSONArray()).put("generichide", true).toString()
+        if (baseLen > MAX_REPLY_CHARS && exceptions != "[]") {
+            if (!asker.privatePage) onTruncated?.invoke("reply", baseLen, MAX_REPLY_CHARS)
+            exceptions = "[]"
+            generichide = true
+            baseLen = baseLength(css, procedural, exceptions, generichide, script)
         }
-        if (base.length > MAX_REPLY_CHARS && out.getJSONArray("procedural").length() > 0) {
-            if (!asker.privatePage) onTruncated?.invoke("reply", base.length, MAX_REPLY_CHARS)
-            base = out.put("procedural", JSONArray()).toString()
+        if (baseLen > MAX_REPLY_CHARS && procedural != "[]") {
+            if (!asker.privatePage) onTruncated?.invoke("reply", baseLen, MAX_REPLY_CHARS)
+            procedural = "[]"
+            baseLen = baseLength(css, procedural, exceptions, generichide, script)
         }
-        val s = if (calls.length() > 0) {
+        var scriptCalls: String? = null
+        var nonStorageScriptCalls: String? = null
+        if (calls.length() > 0) {
             val encoded = calls.toString()
-            if (encoded.length <= MAX_SCRIPT_CHARS && base.length + encoded.length + 20 < MAX_REPLY_CHARS) {
-                // Both values are already JSON. Replace the closing brace of the nonempty object.
-                buildString(base.length + encoded.length + 17) {
-                    append(base, 0, base.length - 1)
-                    append(",\"script_calls\":")
-                    append(encoded)
-                    append('}')
+            if (encoded.length <= MAX_SCRIPT_CHARS && baseLen + encoded.length + 20 < MAX_REPLY_CHARS) {
+                scriptCalls = encoded
+                nonStorageScriptCalls = when (nonStorageCalls.length()) {
+                    0 -> null
+                    calls.length() -> encoded
+                    else -> nonStorageCalls.toString()
                 }
             } else {
                 if (!asker.privatePage) onTruncated?.invoke("script_calls", encoded.length, MAX_SCRIPT_CHARS)
-                base
             }
-        } else base
-        // Keep socket, beacon and frame checks active even when a complete stylesheet cannot fit.
-        if (s.length > MAX_REPLY_CHARS) {
-            if (!asker.privatePage) onTruncated?.invoke("reply", s.length, MAX_REPLY_CHARS)
-            return CHECKS_ONLY
         }
-        return s
+        // Keep socket, beacon and frame checks active even when a complete stylesheet cannot fit.
+        if (baseLen > MAX_REPLY_CHARS) {
+            if (!asker.privatePage) onTruncated?.invoke("reply", baseLen, MAX_REPLY_CHARS)
+            return CosmeticFragments.CHECKS_ONLY
+        }
+        return CosmeticFragments(
+            css = css,
+            procedural = procedural,
+            exceptions = exceptions,
+            generichide = generichide,
+            script = script,
+            scriptCalls = scriptCalls,
+            nonStorageScriptCalls = nonStorageScriptCalls,
+        )
     }
 
-    /** The calls the isolated world has a copy of. A site's others would only fill the reply and the cap. */
-    private fun isolatedCalls(a: JSONArray?): JSONArray {
-        val out = JSONArray()
+    /** The calls the isolated world has a copy of, partitioned into all calls and non-storage calls. */
+    private fun isolatedCalls(a: JSONArray?): Pair<JSONArray, JSONArray> {
+        val all = JSONArray()
+        val nonStorage = JSONArray()
         for (i in 0 until (a?.length() ?: 0)) {
             val call = a?.optJSONObject(i) ?: continue
-            if (out.length() < MAX_SCRIPT_CALLS && call.optString("name") in ISOLATED_CALLS) out.put(call)
+            val name = call.optString("name")
+            if (all.length() < MAX_SCRIPT_CALLS && name in ISOLATED_CALLS) {
+                all.put(call)
+                if (name !in STORAGE_CALLS) nonStorage.put(call)
+            }
         }
-        return out
+        return all to nonStorage
     }
+
+    private fun baseLength(
+        css: String,
+        procedural: String,
+        exceptions: String,
+        generichide: Boolean,
+        script: String?,
+    ): Int = 51 + css.length + procedural.length + exceptions.length +
+        (if (generichide) 4 else 5) +
+        (if (script != null) 10 + script.length else 0)
 
     private fun capped(a: JSONArray?, max: Int): JSONArray {
         val out = JSONArray()
@@ -504,7 +529,7 @@ class CosmeticBridge(
          */
         internal fun noAddress(asker: BridgePage, top: Boolean): UrlAnswer =
             UrlAnswer(
-                if (isOn(asker, top, ownHost = null)) CHECKS_ONLY else EMPTY,
+                if (isOn(asker, top, ownHost = null)) CosmeticFragments.CHECKS_ONLY else CosmeticFragments.EMPTY,
                 stylesGiven = false,
                 notYet = !top && tooEarly(asker, top = false, ownHost = null),
             )
@@ -522,30 +547,16 @@ class CosmeticBridge(
          * was never looked up: its sockets must still be asked about there. The page's world has the scriptlets themselves, so
          * it doesn't get the calls the isolated world runs.
          */
-        internal fun startReply(a: UrlAnswer): String = if (a.notYet) CHECKS_ONLY else a.start ?: withoutCalls(a.json)
+        internal fun startReply(a: UrlAnswer): String = if (a.notYet) CHECKS_ONLY else a.start ?: startAnswer(a.fragments, isolated = false)
 
         /**
-         * [reply] as the start script gets it. Every blank frame of a page asks for the same one again, up to 256 KB of it, so
-         * it is written once and kept in [cache] beside the whole answer.
+         * [fragments] as the start script gets them, assembled directly from pre-encoded JSON fragments without re-parsing
+         * or storing extra cache entries.
          */
-        internal fun startAnswer(reply: String, cache: CosmeticCache, serial: Long, key: String, isolated: Boolean = false): String {
-            if (reply == EMPTY || (!isolated && !hasCalls(reply))) return reply
-            val own = if (isolated) "page $key" else "start $key"
-            return cache.get(serial, own) ?: run {
-                val answer = if (isolated) JSONObject(reply).apply {
-                    remove("script_calls")
-                    remove("procedural")
-                    remove("exceptions")
-                }.toString() else withoutCalls(reply)
-                cache.put(serial, own, answer)
-                answer
-            }
+        internal fun startAnswer(fragments: CosmeticFragments, isolated: Boolean = false): String {
+            if (fragments.isEmpty) return EMPTY
+            return if (isolated) fragments.pageJson() else fragments.startJson()
         }
-
-        private fun hasCalls(reply: String): Boolean = "\"script_calls\"" in reply
-
-        private fun withoutCalls(reply: String): String =
-            if (hasCalls(reply)) JSONObject(reply).apply { remove("script_calls") }.toString() else reply
 
         /**
          * What the isolated world is sent for [a]. Without the scriptlets, which only work in the page's own world. The styles
@@ -557,27 +568,20 @@ class CosmeticBridge(
          * and what is noted of the address is about its page. So it always gets the styles: twice does no harm. It never gets
          * the storage calls, because its storage is the page's.
          */
-        internal fun worldReply(a: UrlAnswer, startScript: Boolean, borrowed: Boolean = false): JSONObject {
-            val out = JSONObject(a.json)
-            val given = startScript && a.stylesGiven
-            if (borrowed || (given && out.has("script") && !a.scriptsRefused)) dropStorageCalls(out)
-            out.remove("script")
-            if (given && !borrowed) out.remove("css")
-            if (a.notYet) out.put("again", true)
-            return out.put("t", "init")
-        }
+        internal fun worldReply(a: UrlAnswer, startScript: Boolean, borrowed: Boolean = false): String =
+            a.fragments.worldJson(
+                stylesGiven = a.stylesGiven,
+                startScript = startScript,
+                borrowed = borrowed,
+                scriptsRefused = a.scriptsRefused,
+                notYet = a.notYet,
+            )
 
-        /** Cache the immutable parts only. The exception key belongs to the receiving document's generation. */
-        internal fun worldInit(a: UrlAnswer, startScript: Boolean, borrowed: Boolean, cache: CosmeticCache): CachedCosmeticReply {
-            val flags = (if (startScript && a.stylesGiven) 1 else 0) +
-                (if (borrowed) 2 else 0) + (if (a.scriptsRefused) 4 else 0)
-            val key = a.worldKey?.let { (serial, address) -> serial to "world $flags $address" }
-            if (key != null) cache.getReply(key.first, key.second)?.let { return it }
-            val out = worldReply(a, startScript, borrowed)
-            val exceptions = if (out.optBoolean("generichide", true)) null else out.optJSONArray("exceptions")?.toString() ?: "[]"
-            val reply = CachedCosmeticReply(out.toString(), exceptions)
-            if (key != null) cache.putReply(key.first, key.second, reply)
-            return reply
+        /** Assemble the isolated-world init payload and reuse the pre-encoded exceptions directly without re-parsing. */
+        internal fun worldInit(a: UrlAnswer, startScript: Boolean, borrowed: Boolean): WorldInitReply {
+            val json = worldReply(a, startScript, borrowed)
+            val exceptions = if (a.fragments.isEmpty || a.fragments.generichide) null else a.fragments.exceptions
+            return WorldInitReply(json, exceptions)
         }
 
         /** The body is already a serialized JSON object, with capped and escaped selectors. */
@@ -585,34 +589,23 @@ class CosmeticBridge(
             val prefix = "{\"t\":\"ids\",\"n\":$sequence"
             return if (body == EMPTY) "$prefix}" else "$prefix,${body.substring(1)}"
         }
-
-        private fun dropStorageCalls(answer: JSONObject) {
-            val calls = answer.optJSONArray("script_calls") ?: return
-            val left = JSONArray()
-            for (i in 0 until calls.length()) {
-                val call = calls.getJSONObject(i)
-                if (call.optString("name") !in STORAGE_CALLS) left.put(call)
-            }
-            if (left.length() > 0) answer.put("script_calls", left) else answer.remove("script_calls")
-        }
     }
 }
 
 /**
- * The answer for one address. [stylesGiven]: the start script got it too, from the same engine. [notYet]: [json] is empty
+ * The answer for one address. [stylesGiven]: the start script got it too, from the same engine. [notYet]: [fragments] is empty
  * only because nothing could be looked up at that moment: no allowance left, no engine, or no page in the view.
- * [scriptsRefused]: the page's policy let none of its scriptlets run. [start]: [json] as the start script gets it.
+ * [scriptsRefused]: the page's policy let none of its scriptlets run. [start]: [fragments] as the start script gets it.
  */
 internal class UrlAnswer(
-    val json: String,
+    val fragments: CosmeticFragments,
     val stylesGiven: Boolean,
     val notYet: Boolean,
     val scriptsRefused: Boolean = false,
     val start: String? = null,
-    val worldKey: Pair<Long, String>? = null,
 ) {
     companion object {
-        val NONE = UrlAnswer(CosmeticBridge.EMPTY, stylesGiven = false, notYet = false)
+        val NONE = UrlAnswer(CosmeticFragments.EMPTY, stylesGiven = false, notYet = false)
     }
 }
 
@@ -755,8 +748,8 @@ internal class GivenStyles(private val max: Int) {
 }
 
 /**
- * Bounded LRU cache of cosmetic replies keyed by `(engineSerial, key)`.
- * Replies from an older serial are never returned or stored once a newer serial is seen.
+ * Bounded LRU cache of structured cosmetic fragments keyed by `(engineSerial, key)`.
+ * Entries from an older serial are never returned or stored once a newer serial is seen.
  */
 internal class CosmeticCache(
     private val maxSize: Int,
@@ -765,24 +758,22 @@ internal class CosmeticCache(
     /** Kept with the answers, so what it knows of private pages goes when they do. */
     val given = GivenStyles(CosmeticBridge.MAX_GIVEN)
 
-    private val entries = LinkedHashMap<Pair<Long, String>, CachedCosmeticReply>(16, 0.75f, true)
+    private val entries = LinkedHashMap<Pair<Long, String>, CosmeticFragments>(16, 0.75f, true)
     private var totalChars = 0L
     private var currentSerial = Long.MIN_VALUE
 
     private val stripes = Array(16) { Any() }
 
     /** The start script and isolated world can ask at once. Keep unrelated lookups off the cache lock. */
-    fun lookup(serial: Long, key: String, compute: () -> String?): String? {
+    fun lookup(serial: Long, key: String, compute: () -> CosmeticFragments?): CosmeticFragments? {
         get(serial, key)?.let { return it }
         return synchronized(stripes[key.hashCode() and (stripes.size - 1)]) {
             get(serial, key) ?: compute()
         }
     }
 
-    fun get(serial: Long, key: String): String? = getReply(serial, key)?.json
-
     @Synchronized
-    fun getReply(serial: Long, key: String): CachedCosmeticReply? {
+    fun get(serial: Long, key: String): CosmeticFragments? {
         if (serial < currentSerial) return null
         if (serial > currentSerial) {
             entries.clear()
@@ -793,20 +784,18 @@ internal class CosmeticCache(
         return entries[serial to key]
     }
 
-    fun put(serial: Long, key: String, reply: String) = putReply(serial, key, CachedCosmeticReply(reply))
-
     @Synchronized
-    fun putReply(serial: Long, key: String, reply: CachedCosmeticReply) {
+    fun put(serial: Long, key: String, entry: CosmeticFragments) {
         if (serial < currentSerial) return
         if (serial > currentSerial) {
             entries.clear()
             totalChars = 0L
             currentSerial = serial
         }
-        if (reply.length > maxChars || maxSize <= 0) return
+        if (entry.length > maxChars || maxSize <= 0) return
         val cacheKey = serial to key
-        entries.put(cacheKey, reply)?.let { totalChars -= it.length }
-        totalChars += reply.length
+        entries.put(cacheKey, entry)?.let { totalChars -= it.length }
+        totalChars += entry.length
         val oldest = entries.entries.iterator()
         while ((totalChars > maxChars || entries.size > maxSize) && oldest.hasNext()) {
             val e = oldest.next()
@@ -823,9 +812,155 @@ internal class CosmeticCache(
     fun chars(): Long = totalChars
 }
 
-internal class CachedCosmeticReply(val json: String, val exceptions: String? = null) {
-    val length: Long get() = json.length.toLong() + (exceptions?.length ?: 0)
+/**
+ * Immutable pre-encoded JSON fragments for one URL. Stored once in [CosmeticCache] and assembled directly into
+ * page-world, legacy start, or isolated-world JSON payloads without re-parsing.
+ */
+internal class CosmeticFragments(
+    val css: String,
+    val procedural: String,
+    val exceptions: String,
+    val generichide: Boolean,
+    /** Already JSON-encoded via [JSONObject.quote], or null when absent/truncated. */
+    val script: String? = null,
+    val scriptCalls: String? = null,
+    val nonStorageScriptCalls: String? = null,
+    val isEmpty: Boolean = false,
+) {
+    /** Sum of unique stored fragment lengths so [exceptions] and shared call arrays are never double-counted. */
+    val length: Long = if (isEmpty) {
+        CosmeticBridge.EMPTY.length.toLong()
+    } else {
+        css.length.toLong() +
+            procedural.length +
+            exceptions.length +
+            (script?.length ?: 0) +
+            (scriptCalls?.length ?: 0) +
+            (if (nonStorageScriptCalls != null && nonStorageScriptCalls !== scriptCalls) nonStorageScriptCalls.length else 0)
+    }
+
+    fun pageJson(): String {
+        if (isEmpty) return CosmeticBridge.EMPTY
+        val cap = 26 + css.length + (if (generichide) 4 else 5) + (if (script != null) 10 + script.length else 0)
+        return buildString(cap) {
+            append("{\"css\":")
+            append(css)
+            append(",\"generichide\":")
+            append(generichide)
+            if (script != null) {
+                append(",\"script\":")
+                append(script)
+            }
+            append('}')
+        }
+    }
+
+    fun startJson(): String {
+        if (isEmpty) return CosmeticBridge.EMPTY
+        if (this === CHECKS_ONLY) return CosmeticBridge.CHECKS_ONLY
+        val cap = 51 + css.length + procedural.length + exceptions.length +
+            (if (generichide) 4 else 5) + (if (script != null) 10 + script.length else 0)
+        return buildString(cap) {
+            append("{\"css\":")
+            append(css)
+            append(",\"procedural\":")
+            append(procedural)
+            append(",\"exceptions\":")
+            append(exceptions)
+            append(",\"generichide\":")
+            append(generichide)
+            if (script != null) {
+                append(",\"script\":")
+                append(script)
+            }
+            append('}')
+        }
+    }
+
+    fun fullJson(): String {
+        if (isEmpty) return CosmeticBridge.EMPTY
+        if (this === CHECKS_ONLY) return CosmeticBridge.CHECKS_ONLY
+        val cap = 51 + css.length + procedural.length + exceptions.length +
+            (if (generichide) 4 else 5) +
+            (if (script != null) 10 + script.length else 0) +
+            (if (scriptCalls != null) 16 + scriptCalls.length else 0)
+        return buildString(cap) {
+            append("{\"css\":")
+            append(css)
+            append(",\"procedural\":")
+            append(procedural)
+            append(",\"exceptions\":")
+            append(exceptions)
+            append(",\"generichide\":")
+            append(generichide)
+            if (script != null) {
+                append(",\"script\":")
+                append(script)
+            }
+            if (scriptCalls != null) {
+                append(",\"script_calls\":")
+                append(scriptCalls)
+            }
+            append('}')
+        }
+    }
+
+    fun worldJson(
+        stylesGiven: Boolean,
+        startScript: Boolean,
+        borrowed: Boolean,
+        scriptsRefused: Boolean,
+        notYet: Boolean,
+    ): String {
+        if (isEmpty) return if (notYet) """{"t":"init","again":true}""" else """{"t":"init"}"""
+        val given = startScript && stylesGiven
+        val includeCss = !given || borrowed
+        val dropStorage = borrowed || (given && script != null && !scriptsRefused)
+        val calls = if (dropStorage) nonStorageScriptCalls else scriptCalls
+        val cap = 64 +
+            (if (includeCss) 7 + css.length else 0) +
+            procedural.length + exceptions.length +
+            (if (calls != null) 16 + calls.length else 0) +
+            (if (notYet) 13 else 0)
+        return buildString(cap) {
+            append("{\"t\":\"init\"")
+            if (includeCss) {
+                append(",\"css\":")
+                append(css)
+            }
+            append(",\"procedural\":")
+            append(procedural)
+            append(",\"exceptions\":")
+            append(exceptions)
+            append(",\"generichide\":")
+            append(generichide)
+            if (calls != null) {
+                append(",\"script_calls\":")
+                append(calls)
+            }
+            if (notYet) append(",\"again\":true")
+            append('}')
+        }
+    }
+
+    companion object {
+        val EMPTY = CosmeticFragments(
+            css = "[]",
+            procedural = "[]",
+            exceptions = "[]",
+            generichide = true,
+            isEmpty = true,
+        )
+        val CHECKS_ONLY = CosmeticFragments(
+            css = "[]",
+            procedural = "[]",
+            exceptions = "[]",
+            generichide = true,
+        )
+    }
 }
+
+internal class WorldInitReply(val json: String, val exceptions: String? = null)
 
 /** Exact selector lists for isolated hiders of one WebView. The page cannot read or supply these keys. */
 internal class WorldExceptions {
