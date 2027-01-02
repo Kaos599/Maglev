@@ -454,7 +454,9 @@ fn account_one(rec: &mut DlRecord, live: &mut Live, elapsed: Duration, metered: 
     let timed = downloading || rec.state == State::Verifying;
     rec.timing.tick(elapsed, timed);
     let got = gained(&mut live.acct, downloading, rec.held);
-    add_down_split(rec, live, got, metered);
+    if got != 0 {
+        add_down_split(rec, live, got, metered);
+    }
     timed
 }
 
