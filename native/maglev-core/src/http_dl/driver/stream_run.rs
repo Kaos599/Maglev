@@ -4922,14 +4922,16 @@ index.m3u8
             let url = format!("http://127.0.0.1:{port}/index.m3u8");
             let opts = json!({"stream":{"kind":"hls","variantId":plan::media_variant_id(&url)},"stream_chunks":2});
             m.add(&url, &opts.to_string()).unwrap();
-            let t0 = Instant::now();
+            // Both plans can exhaust the segment retry backoff before the transfer asks for a new link.
+            let retry_budget: Duration = (0..SEGMENT_RETRIES).map(|attempt| backoff_delay(attempt, None, 1.0)).sum();
+            let deadline = Instant::now() + 2 * retry_budget + Duration::from_secs(5);
             loop {
                 let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
                 if cur["state"] == "error" || cur["state"] == "needs_link" {
                     assert_eq!(cur["state"], if changed { "error" } else { "needs_link" });
                     break;
                 }
-                assert!(t0.elapsed() < Duration::from_secs(10), "unexpected transfer: {cur}");
+                assert!(Instant::now() < deadline, "unexpected transfer: {cur}");
                 tokio::time::sleep(Duration::from_millis(15)).await;
             }
             assert_eq!(stats.playlists.load(Ordering::SeqCst), 2);
