@@ -2461,6 +2461,50 @@ async fn probe_with_body(
     if session::probe_manifest(&mut resp, &headers).await {
         return Err(ProbeFail::Playlist);
     }
+    if session::wants_manifest_prefix(&mut resp, &headers).await {
+        let picker = hdrs.picker(url);
+        let mut prefix_req = client
+            .get(&final_url)
+            .header(ACCEPT_ENCODING, "identity")
+            .header(RANGE, "bytes=0-4095");
+        if let Some(ua) = hdrs.user_agent.as_deref().and_then(|v| HeaderValue::from_str(v).ok()) {
+            prefix_req = prefix_req.header(USER_AGENT, ua);
+        }
+        if let Some(r) = hdrs.referer.as_deref().and_then(|v| HeaderValue::from_str(v).ok()) {
+            prefix_req = prefix_req.header(REFERER, r);
+        }
+        if let Some(c) = picker.for_url(resp.url()) {
+            prefix_req = prefix_req.header(COOKIE, c);
+        }
+        let same_origin = reqwest::Url::parse(url).ok().is_some_and(|u| {
+            u.scheme() == resp.url().scheme()
+                && u.host_str() == resp.url().host_str()
+                && u.port_or_known_default() == resp.url().port_or_known_default()
+        });
+        if same_origin {
+            if let Some((u, p)) = auth {
+                prefix_req = prefix_req.basic_auth(u, Some(p));
+            }
+        }
+        if let Ok(Ok(mut follow_resp)) =
+            tokio::time::timeout(Duration::from_secs(5), send_following(client, prefix_req, &picker)).await
+        {
+            let follow_status = follow_resp.status().as_u16();
+            let mut follow_headers = read_headers(follow_resp.headers());
+            session::mark_check(&mut follow_resp, follow_status, &mut follow_headers).await;
+            if session::probe_manifest(&mut follow_resp, &follow_headers).await {
+                return Err(ProbeFail::Playlist);
+            }
+            if follow_status == 206 && super::rules::is_page(follow_headers.content_type.as_deref()) {
+                session::mark_check_prefix(&mut follow_resp, follow_status, &mut follow_headers).await;
+            }
+            if follow_headers.check
+                && (matches!(follow_status, 200 | 206) || super::rules::is_page(headers.content_type.as_deref()))
+            {
+                headers.check = true;
+            }
+        }
+    }
     match classify_probe(status, &headers, &final_url) {
         ProbeVerdict::Ok(info) => {
             let name = with_type_extension(

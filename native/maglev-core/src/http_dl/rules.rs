@@ -189,6 +189,9 @@ fn is_playlist(content_type: Option<&str>, url: &str) -> bool {
 }
 
 /// Reads the answer to the `Range: bytes=0-0` probe.
+/// `probe_manifest` body proof (including the 1-byte HTTP 206 prefix fallback) always runs
+/// first in `probe_with_body`, so `is_page` stays ahead of `is_playlist` here to keep real
+/// HTML login or error pages at `.m3u8` / `.mpd` paths as `ProbeVerdict::Html`.
 pub fn classify_probe(status: u16, h: &Headers, url: &str) -> ProbeVerdict {
     if h.check {
         return ProbeVerdict::Check;
@@ -1493,6 +1496,8 @@ mod tests {
         assert_eq!(classify_probe(200, &hd, "https://x.test/movie.mkv"), ProbeVerdict::Html);
         assert_eq!(classify_probe(200, &hd, "https://x.test/get"), ProbeVerdict::Html);
         assert_eq!(classify_probe(206, &hd, "https://x.test/page.html"), ProbeVerdict::Html);
+        assert_eq!(classify_probe(200, &hd, "https://x.test/hls/master.m3u8"), ProbeVerdict::Html);
+        assert_eq!(classify_probe(206, &hd, "https://x.test/dash/manifest.mpd"), ProbeVerdict::Html);
         let xh = Headers { content_type: Some("application/xhtml+xml".into()), ..h() };
         assert_eq!(classify_probe(200, &xh, "https://x.test/a"), ProbeVerdict::Html);
     }
