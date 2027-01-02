@@ -3,7 +3,7 @@ import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type, touch } from '../../constants/theme';
-import { Button, ButtonPair, IconButton, PressableScale, SelectionRow, Sheet, TextField } from '../ui';
+import { Button, ButtonPair, IconButton, PressableScale, SelectionRow, Sheet, TextField, useNarrowText } from '../ui';
 import { PixelIcon } from '../PixelIcon';
 import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 import { parseTyped } from '../../utils/subtitles/parseName';
@@ -62,6 +62,7 @@ const typingForm = (a: SubtitleAsk): string => a.searchName ?? a.title.split(' Â
 export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, nonVideo, onOpenEpisode }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const narrow = useNarrowText();
   const router = useRouter();
   const phases = useRequestPhases(asks.map((a) => a.key));
   const stateVersion = useSubtitleStateVersion();
@@ -202,40 +203,60 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
         />
       );
     }
+    const checkbox = mode === 'choose' ? (
+      <PressableScale
+        onPress={() =>
+          setOff((s) => {
+            const n = new Set(s);
+            if (n.has(a.key)) n.delete(a.key);
+            else n.add(a.key);
+            return n;
+          })
+        }
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: on }}
+        accessibilityLabel={a.title}
+        style={styles.check}
+      >
+        <PixelIcon name={on ? 'select' : 'checkbox-empty'} size={24} color={on ? colors.accentText : colors.textMuted} />
+      </PressableScale>
+    ) : null;
+    const editField = (
+      <TextField
+        onSurface
+        value={draft}
+        onChangeText={setDraft}
+        autoFocus
+        mono
+        returnKeyType="search"
+        onSubmitEditing={() => submit(a)}
+        accessibilityLabel={CHANGE_NAME_LABEL}
+        placeholder={TYPE_A_TITLE}
+        error={draftOk ? undefined : TYPE_A_TITLE}
+      />
+    );
+    if (editingRow && narrow) {
+      return (
+        <View key={a.key} style={[styles.row, styles.rowStacked]}>
+          {mode === 'choose' ? (
+            <View style={styles.editHeader}>
+              {checkbox}
+              <Text style={[styles.title, styles.editTitle]} numberOfLines={1}>
+                {titles[i]}
+              </Text>
+            </View>
+          ) : null}
+          {editField}
+          <Button label={discoveryCopy.search.search} variant="secondary" size="md" fullWidth disabled={!draftOk} onPress={() => submit(a)} />
+        </View>
+      );
+    }
     return (
       <View key={a.key} style={styles.row}>
-        {mode === 'choose' ? (
-          <PressableScale
-            onPress={() =>
-              setOff((s) => {
-                const n = new Set(s);
-                if (n.has(a.key)) n.delete(a.key);
-                else n.add(a.key);
-                return n;
-              })
-            }
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: on }}
-            accessibilityLabel={a.title}
-            style={styles.check}
-          >
-            <PixelIcon name={on ? 'select' : 'checkbox-empty'} size={24} color={on ? colors.accentText : colors.textMuted} />
-          </PressableScale>
-        ) : null}
+        {checkbox}
         <View style={styles.main}>
           {editingRow ? (
-            <TextField
-              onSurface
-              value={draft}
-              onChangeText={setDraft}
-              autoFocus
-              mono
-              returnKeyType="search"
-              onSubmitEditing={() => submit(a)}
-              accessibilityLabel={CHANGE_NAME_LABEL}
-              placeholder={TYPE_A_TITLE}
-              error={draftOk ? undefined : TYPE_A_TITLE}
-            />
+            editField
           ) : (
             <>
               <Text style={styles.title} numberOfLines={1}>
@@ -267,10 +288,16 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
     );
   };
 
+  const handleBack = () => {
+    if (!editing) return false;
+    setEditing(null);
+    return true;
+  };
+
   return (
-    <Sheet visible={visible} onClose={onClose} title={multiTitle(mode === 'status' ? rows.length : asks.length, allEpisodes)} testID="multi-subtitle-sheet" scroll={false}>
+    <Sheet visible={visible} onClose={onClose} onBack={handleBack} title={multiTitle(mode === 'status' ? rows.length : asks.length, allEpisodes)} testID="multi-subtitle-sheet" scroll={false}>
       <View style={styles.stack}>
-        <View style={styles.langLine}>
+        <View style={[styles.langLine, narrow && styles.langLineStacked]}>
           <Text style={styles.hint}>{USES_YOUR_LANGUAGES}</Text>
           <PressableScale
             onPress={() => {
@@ -279,7 +306,7 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
             }}
             accessibilityRole="button"
             accessibilityLabel={discoveryCopy.search.changeSubtitleLanguages}
-            style={styles.change}
+            style={[styles.change, narrow && styles.changeStacked]}
           >
             <Text style={styles.changeText}>{ROW_BUTTONS.change}</Text>
           </PressableScale>
@@ -349,16 +376,21 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    stack: { gap: spacing.sm },
-    langLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    stack: { gap: spacing.sm, flexShrink: 1 },
+    langLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: spacing.sm },
+    langLineStacked: { flexDirection: 'column', alignItems: 'flex-start' },
     hint: { ...type.body, fontSize: type.size.md, lineHeight: 20, color: c.textMuted, flexShrink: 1 },
     summaryRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm },
     offLine: { minHeight: touch.min, justifyContent: 'center', alignSelf: 'flex-start' },
     summary: { ...type.bodyStrong, fontSize: type.size.md, color: c.text },
     change: { minHeight: touch.min, minWidth: touch.min, justifyContent: 'center', alignItems: 'center', paddingHorizontal: spacing.sm },
+    changeStacked: { alignItems: 'flex-start', paddingHorizontal: 0 },
     changeText: { ...type.bodyStrong, fontSize: type.size.md, color: c.accentText },
-    list: { maxHeight: 360 },
+    list: { maxHeight: 360, flexShrink: 1 },
     row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 56, paddingVertical: spacing.xs, borderBottomWidth: 1, borderBottomColor: c.border },
+    rowStacked: { flexDirection: 'column', alignItems: 'stretch', paddingVertical: spacing.sm },
+    editHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    editTitle: { flex: 1 },
     chooseRow: { borderBottomWidth: 1, borderBottomColor: c.border },
     chooseContent: { paddingHorizontal: spacing.sm },
     check: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
