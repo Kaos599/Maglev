@@ -95,7 +95,7 @@ async function main() {
     if (VECTOR_IDS.includes(id)) check(`${id}: API 24-25 icon is one 48dp vector over a 72 viewport`, /<vector/.test(legacy) && /android:width="48dp"/.test(legacy) && /android:viewportWidth="72"/.test(legacy));
     else check(`${id}: API 24-25 icon references its own cropped WebP`, legacy.includes(`@drawable/ic_launcher_alt_${rid(id)}_art`));
   }
-  check('monochrome drawables share the five existing vector shapes', monoSeen.size >= 5, [...monoSeen].join(','));
+  check('monochrome drawables share the five existing vector shapes', monoSeen.size === 5, [...monoSeen].join(','));
   const rasterDir = `${res}/drawable-nodpi`;
   check('raster resources use density-independent WebP files', fs.existsSync(path.join(root, rasterDir)));
   for (const id of RASTER_IDS) for (const part of ['art', 'adaptive']) {
@@ -123,6 +123,10 @@ async function main() {
   for (const id of VECTOR_IDS) for (const l of pv.APP_ICON_PREVIEWS[id] ?? []) { layerCount++; dupShapes.add(l[1]); }
   check('previews share shapes instead of repeating them', dupShapes.size < layerCount / 2, `${dupShapes.size} shapes for ${layerCount} layers`);
   check('previews are cropped like a launcher (middle 72 of 108)', pv.APP_ICON_PREVIEW_VIEWBOX === '18 18 72 72');
+  const rasterPreviewSource = read('assets/app-icons/raster-previews.ts');
+  const rasterPreviewIds = [...rasterPreviewSource.matchAll(/^\s*'([a-z-]+)': require\('\.\/drawable-nodpi\/ic_launcher_alt_[a-z_]+_art\.webp'\),$/gm)]
+    .map((match) => match[1]);
+  check('raster picker previews exactly match the eight new image icons', same(rasterPreviewIds, RASTER_IDS), rasterPreviewIds.join(','));
 
   // ---- plugin
   const plugin = require('../plugins/withAppIcons.js');
@@ -159,6 +163,7 @@ async function main() {
   }
   check('plugin lists the same ids in order', same(plugin.ICON_IDS, OWNER_IDS));
   check('plugin keeps the retired aliases outside the picker', same(plugin.LEGACY_IDS, LEGACY_IDS));
+  check('plugin copies density-independent raster resources', plugin.RES_DIRS.includes('drawable-nodpi'));
   check('plugin default is teal', plugin.DEFAULT_ICON === 'teal');
   check('app.json registers the plugin', JSON.parse(read('app.json')).expo.plugins.includes('./plugins/withAppIcons.js'));
 
