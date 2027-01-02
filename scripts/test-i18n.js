@@ -33,11 +33,56 @@ async function main() {
   assert.equal(uiLocale(), 'en');
   assert.equal(formatLocale(), 'en-US');
   console.log('  ok   App choice, system locale, script matching and English fallback');
-  const { formatDateTime, formatDate, formatTime } = await import('../utils/i18n/locale.ts');
+  const { formatGroupedNumber, formatDateTime, formatDate, formatTime } = await import('../utils/i18n/locale.ts');
+  const expectedNumber = new Intl.NumberFormat(formatLocale());
+  for (const n of [0, 1, -42, 1234, 9876543.21]) {
+    assert.equal(formatGroupedNumber(n), expectedNumber.format(n));
+  }
   const epoch = new Date(0);
+  const sample = new Date(2026, 1, 3, 14, 5, 9);
+  const invalid = new Date(NaN);
   assert.equal(formatDateTime(epoch), epoch.toLocaleString());
   assert.equal(formatDate(epoch), epoch.toLocaleDateString());
   assert.equal(formatTime(epoch), epoch.toLocaleTimeString());
+  assert.equal(formatDateTime(sample, {}), sample.toLocaleString(undefined, {}));
+  assert.equal(formatDate(sample, {}), sample.toLocaleDateString(undefined, {}));
+  assert.equal(formatTime(sample, {}), sample.toLocaleTimeString(undefined, {}));
+  const dateOpts = { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' };
+  const dateOptsReordered = { year: 'numeric', month: 'short', day: 'numeric', weekday: 'short', hour: undefined };
+  const timeOpts = { hour: 'numeric', minute: '2-digit' };
+  const dateTimeOpts = { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' };
+  assert.equal(formatDate(sample, dateOpts), sample.toLocaleDateString(undefined, dateOpts));
+  assert.equal(formatDate(sample, dateOptsReordered), sample.toLocaleDateString(undefined, dateOpts));
+  assert.equal(formatTime(sample, timeOpts), sample.toLocaleTimeString(undefined, timeOpts));
+  assert.equal(formatDateTime(sample, dateTimeOpts), sample.toLocaleString(undefined, dateTimeOpts));
+  assert.equal(formatDateTime(sample, { timeZone: 'UTC' }), sample.toLocaleString(undefined, { timeZone: 'UTC' }));
+  assert.equal(formatDateTime(sample, { dateStyle: 'medium' }), sample.toLocaleString(undefined, { dateStyle: 'medium' }));
+  assert.equal(formatDateTime(invalid), 'Invalid Date');
+  assert.equal(formatDate(invalid), 'Invalid Date');
+  assert.equal(formatTime(invalid), 'Invalid Date');
+  const { createApp } = require('./lib/render-screen');
+  const android = { phone: 'en-US', android: 'en', agreed: 'en' };
+  const regional = createApp({
+    stubs: {
+      expo: {
+        __esModule: true,
+        requireOptionalNativeModule: () => ({
+          appLanguage: () => ({ ...android }),
+          setAppLanguage: () => {},
+          forgetStartLink: () => {},
+        }),
+      },
+    },
+  });
+  const regionalLocale = regional.use('utils/i18n/locale');
+  assert.equal(regionalLocale.formatDate(sample), sample.toLocaleDateString('en-US'));
+  assert.equal(regionalLocale.formatDateTime(sample), sample.toLocaleString('en-US'));
+  assert.equal(regionalLocale.formatTime(sample), sample.toLocaleTimeString('en-US'));
+  android.phone = 'en-GB';
+  regionalLocale.readLanguagePlaces();
+  assert.equal(regionalLocale.formatDate(sample), sample.toLocaleDateString('en-GB'));
+  assert.equal(regionalLocale.formatDateTime(sample), sample.toLocaleString('en-GB'));
+  assert.equal(regionalLocale.formatTime(sample), sample.toLocaleTimeString('en-GB'));
   const { formatPlural } = await import('../utils/i18n/format.ts');
   const items = { one: '{{count}} item', other: '{{count}} items' };
   assert.equal(formatPlural(items, 'en', 1000, { count: '1,000' }), '1,000 items');

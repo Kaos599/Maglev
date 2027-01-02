@@ -40,11 +40,17 @@ export function resolveAppLanguage(preference: unknown, phoneTag?: unknown, avai
 }
 
 let phoneTag: string | undefined;
+const UNSET = Symbol('unset');
+let cachedDateLocale: string | undefined | typeof UNSET = UNSET;
+const MAX_DATE_FORMATTERS = 64;
+const dateFormatters = new Map<string, Intl.DateTimeFormat>();
 
 /** What Android has for the phone and for Maglev. The phone's tag is kept for dates, which are too many to ask each time. */
 export function readLanguagePlaces(): NativeLanguagePlaces | null {
   const places = languagePlaces();
   phoneTag = places?.phone;
+  cachedDateLocale = UNSET;
+  dateFormatters.clear();
   return places;
 }
 
@@ -100,29 +106,98 @@ export function formatLocale(): string {
   return language === 'en' ? 'en-US' : language;
 }
 
+let numberFormatter: Intl.NumberFormat | undefined;
+
 /** Format a number with the active locale's digit grouping. */
 export function formatGroupedNumber(value: number): string {
-  return new Intl.NumberFormat(formatLocale()).format(value);
+  numberFormatter ??= new Intl.NumberFormat(formatLocale());
+  return numberFormatter.format(value);
 }
 
 /** The phone's own regional style while it speaks the app's language, else the app language's style. */
 function dateLocale(): string | undefined {
+  if (cachedDateLocale !== UNSET) return cachedDateLocale;
   const phone = phoneTag ?? phoneLanguage();
   const spoken = pickCatalogLocale(phone, selectableLanguages) === uiLocale() && normaliseLocaleTag(phone).split('-')[0].toLowerCase() === uiLocale().split('-')[0];
-  return spoken ? phone : formatLocale();
+  cachedDateLocale = spoken ? phone : formatLocale();
+  return cachedDateLocale;
+}
+
+type DateFormatMode = 'datetime' | 'date' | 'time';
+
+const DATE_OPTION_KEYS: readonly (keyof Intl.DateTimeFormatOptions)[] = ['weekday', 'year', 'month', 'day'];
+const TIME_OPTION_KEYS: readonly (keyof Intl.DateTimeFormatOptions)[] = ['dayPeriod', 'hour', 'minute', 'second', 'fractionalSecondDigits'];
+const DEFAULT_DATE_OPTIONS: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'numeric', day: 'numeric' };
+const DEFAULT_TIME_OPTIONS: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: 'numeric', second: 'numeric' };
+const DEFAULT_DATETIME_OPTIONS: Intl.DateTimeFormatOptions = { ...DEFAULT_DATE_OPTIONS, ...DEFAULT_TIME_OPTIONS };
+
+function resolveDateTimeOptions(mode: DateFormatMode, options?: Intl.DateTimeFormatOptions): Intl.DateTimeFormatOptions {
+  if (!options) {
+    return mode === 'date' ? DEFAULT_DATE_OPTIONS : mode === 'time' ? DEFAULT_TIME_OPTIONS : DEFAULT_DATETIME_OPTIONS;
+  }
+  if (mode === 'date' && options.timeStyle !== undefined) {
+    throw new TypeError('Invalid option : timeStyle');
+  }
+  if (mode === 'time' && options.dateStyle !== undefined) {
+    throw new TypeError('Invalid option : dateStyle');
+  }
+  let needDefaults = options.dateStyle === undefined && options.timeStyle === undefined;
+  if (needDefaults && (mode === 'date' || mode === 'datetime')) {
+    if (DATE_OPTION_KEYS.some((key) => options[key] !== undefined)) needDefaults = false;
+  }
+  if (needDefaults && (mode === 'time' || mode === 'datetime')) {
+    if (TIME_OPTION_KEYS.some((key) => options[key] !== undefined)) needDefaults = false;
+  }
+  if (!needDefaults) return options;
+  const defaults = mode === 'date' ? DEFAULT_DATE_OPTIONS : mode === 'time' ? DEFAULT_TIME_OPTIONS : DEFAULT_DATETIME_OPTIONS;
+  return { ...options, ...defaults };
+}
+
+function dateFormatterKey(mode: DateFormatMode, locale: string | undefined, options?: Intl.DateTimeFormatOptions): string {
+  const prefix = `${mode}\0${locale ?? ''}`;
+  if (!options) return prefix;
+  const keys = Object.keys(options) as (keyof Intl.DateTimeFormatOptions)[];
+  if (keys.length === 0) return prefix;
+  if (keys.length > 1) keys.sort();
+  let key = prefix;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const v = options[k];
+    if (v !== undefined) key += `\0${k}=${String(v)}`;
+  }
+  return key;
+}
+
+function getDateFormatter(mode: DateFormatMode, options?: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const locale = dateLocale();
+  const key = dateFormatterKey(mode, locale, options);
+  const cached = dateFormatters.get(key);
+  if (cached) return cached;
+  const formatter = new Intl.DateTimeFormat(locale, resolveDateTimeOptions(mode, options));
+  if (dateFormatters.size >= MAX_DATE_FORMATTERS) {
+    const oldest = dateFormatters.keys().next().value;
+    if (oldest !== undefined) dateFormatters.delete(oldest);
+  }
+  dateFormatters.set(key, formatter);
+  return formatter;
+}
+
+function formatWithMode(mode: DateFormatMode, date: Date, options?: Intl.DateTimeFormatOptions): string {
+  if (Number.isNaN(date.getTime())) return 'Invalid Date';
+  return getDateFormatter(mode, options).format(date);
 }
 
 /** Format a date with its time in the app's language. */
 export function formatDateTime(date: Date, options?: Intl.DateTimeFormatOptions): string {
-  return date.toLocaleString(dateLocale(), options);
+  return formatWithMode('datetime', date, options);
 }
 
 /** Format a calendar date without changing the device time zone. */
 export function formatDate(date: Date, options?: Intl.DateTimeFormatOptions): string {
-  return date.toLocaleDateString(dateLocale(), options);
+  return formatWithMode('date', date, options);
 }
 
 /** Show a time without a date. */
 export function formatTime(date: Date, options?: Intl.DateTimeFormatOptions): string {
-  return date.toLocaleTimeString(dateLocale(), options);
+  return formatWithMode('time', date, options);
 }
