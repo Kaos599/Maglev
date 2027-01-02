@@ -94,8 +94,7 @@ internal object PageAnswers {
     }
     function may(type, size, url){
       if (given >= $MAX_GIVEN || done[url]) return false;
-      if (list(type)) return true;
-      if (looks >= $MAX_LOOKS || never(type) || size > $MAX_SIZE || missed[shape(type, url)] >= 3) return false;
+      if (looks >= $MAX_LOOKS || size > $MAX_SIZE || missed[shape(type, url)] >= 3 || (!list(type) && never(type))) return false;
       looks++;
       return true;
     }
@@ -190,8 +189,10 @@ internal object PageAnswers {
           body = apply(xBody, this, []);
           if (body) lookAtBlob(body, type, url);
         } else if (kind === '' || kind === 'text') {
-          if (!may(type, 0, url)) return;
+          var length = Number(apply(answerHeader, this, ['content-length'])) || 0;
+          if (!may(type, length, url)) return;
           body = apply(xText, this, []);
+          if (body.length > $MAX_SIZE) return;
           judge(url, type, body.slice(0, $MAX_TEXT), body.length <= $MAX_TEXT);
         } else if (kind === 'arraybuffer') {
           body = apply(xBody, this, []);

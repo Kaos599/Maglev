@@ -36,6 +36,25 @@ private const val PLAYER_TITLE_JS = """
   }
 """
 
+private const val DASH_ROOT_JS = """
+  function dashRoot(text){
+    var at = 0, end;
+    while (at < text.length && /\s/.test(text.charAt(at))) at++;
+    if (text.slice(at, at + 5) === '<?xml') {
+      end = text.indexOf('?>', at + 5);
+      if (end < 0) return '';
+      at = end + 2;
+    }
+    for (;;) {
+      while (at < text.length && /\s/.test(text.charAt(at))) at++;
+      if (text.slice(at, at + 4) !== '<!--') return text.slice(at);
+      end = text.indexOf('--', at + 4);
+      if (end < 0 || text.charAt(end + 2) !== '>') return '';
+      at = end + 3;
+    }
+  }
+"""
+
 /**
  * Reads playlists that are written out as text. [names] answers what one is ([m], empty for no playlist) and the
  * playlists it names ([rows]): the qualities of an HLS main playlist, or where a DASH one says it lives. [inside] finds
@@ -60,12 +79,14 @@ internal const val PLAYLIST_TEXT_JS = """
     while (field.lastIndex < line.length && (pair = field.exec(line))) out[pair[1]] = pair[2] === undefined ? pair[3] : pair[2];
     return out;
   }
+  $DASH_ROOT_JS
   function names(text, base){
     var rows = [], m, url;
     text = text.replace(/^\s+/, '');
-    if (/^(?:<\?xml[^>]*>\s*)?<MPD[\s>]/.test(text)) {
+    var dashText = dashRoot(text);
+    if (/^<MPD[\s>]/.test(dashText)) {
       // One way to match only: two parts that both take spaces would keep the tab busy for minutes on a long run of them.
-      m = /<Location(?:\s[^>]{0,200})?>([^<]{1,2200})<\/Location>/.exec(text);
+      m = /<Location(?:\s[^>]{0,200})?>([^<]{1,2200})<\/Location>/.exec(dashText);
       url = m && address(m[1].trim().replace(/&amp;/g, '&'), base);
       return { m: DASH, rows: url ? [{ u: url, m: DASH }] : [] };
     }
@@ -1909,6 +1930,7 @@ object StreamSniff {
       }
     }
     /** What the start of a response proves it to be, or ''. */
+    $DASH_ROOT_JS
     function manifest(body){
       var text = body.text;
       // A truncated prefix can end inside a URI. Only trust a complete line or a known end of body.
@@ -1945,9 +1967,10 @@ object StreamSniff {
         }
       }
       // Consume the root's complete attributes. An unrelated data-xmlns or a quoted example isn't evidence.
-      var root = /^\s*(?:<\?xml[^>]*>\s*)?<MPD((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*>/.exec(text);
+      var dashText = dashRoot(text);
+      var root = /^<MPD((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*>/.exec(dashText);
       if (root) {
-        var content = text.slice(root[0].length).replace(/<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<\?[\s\S]*?(?:\?>|$)/g, ' ');
+        var content = dashText.slice(root[0].length).replace(/<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<\?[\s\S]*?(?:\?>|$)/g, ' ');
         // Inspect direct children only. A prefix can stop before the closing MPD tag.
         function namespace(attributes) {
           var attrs = /\s+([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, attr, ns;
@@ -2424,9 +2447,11 @@ object StreamSniff {
         if (own) rows.unshift({ i: 2, u: own, m: type });
         try { asked = web ? performance.getEntriesByName(url, 'resource') : []; } catch (e) { asked = []; }
         if (asked.length) at = asked[asked.length - 1].startTime;
+        // A URL with several loads cannot identify which one produced this answer.
+        var known = asked.length === 1 && typeof asked[0].startTime === 'number';
         if (!owner) {
-          if (waiting.length < 8) waiting.push({ at: at, rows: rows });
-        } else if (at >= since) rows.forEach(hand);
+          if (waiting.length < 8) waiting.push({ at: at, rows: rows, known: known });
+        } else if ((!visit || known) && at >= since) rows.forEach(hand);
       }
       document.addEventListener('${PageAnswers.EVENT}', function(event){
         event.stopImmediatePropagation();
@@ -2445,7 +2470,7 @@ object StreamSniff {
         if (eyes) later();
         answers = 0;
         answered = {};
-        waiting.splice(0).forEach(function(w){ if (w.at >= since) w.rows.forEach(hand); });
+        waiting.splice(0).forEach(function(w){ if ((!visit || w.known) && w.at >= since) w.rows.forEach(hand); });
       } };
     })();
   } catch (e) {}

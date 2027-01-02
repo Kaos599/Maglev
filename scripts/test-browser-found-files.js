@@ -159,8 +159,9 @@ async function main() {
     {
       const pageObject = /const val PAGE_OBJECT = "([^"]+)"/.exec(scanKt)[1];
       const playingJs = /private const val PLAYING_JS = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
-      const textJs = /internal const val PLAYLIST_TEXT_JS = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
-      const assembleSniff = (objName) => sniffJs.replace('${playing(obj)}', () => (objName === 'maglevSniff' ? playingJs : ''))
+      const dashRootJs = /private const val DASH_ROOT_JS = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
+      const textJs = (/internal const val PLAYLIST_TEXT_JS = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '').replace('$DASH_ROOT_JS', () => dashRootJs);
+      const assembleSniff = (objName) => sniffJs.replace('$DASH_ROOT_JS', () => dashRootJs).replace('${playing(obj)}', () => (objName === 'maglevSniff' ? playingJs : ''))
         .replace('$PLAYLIST_TEXT_JS', () => textJs)
         .replace(/\$MAX_PLAYING_URLS/g, '10').replace(/\$MAX_PLAYING_CHARS/g, '7168').replace(/\$PLAYING_WAIT_MS/g, '1000').replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
         .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
@@ -416,6 +417,8 @@ async function main() {
         const hook = /val SCRIPT = """([\s\S]*?)"""/.exec(answersKt)[1].replace(/\$EVENT/g, 'answer')
           .replace(/\$(M(?:AX|IN)_[A-Z]+)/g, (_, name) => num(name));
         const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360\n/low\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\n/high\n';
+        const commentedDash = '<?xml version="1.0"?>\n<!-- <MPD><Location>https://cdn.test/decoy</Location> --><!-- hi -->\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Location>https://cdn.test/actual</Location><Period/></MPD>';
+        let handedDash;
         const long = '#EXTM3U\n#EXT-X-TARGETDURATION:4\n' + '#EXTINF:4,\n/piece?token=abcdefghijklmnop\n'.repeat(4000);
         const sent = { '/json': ['application/json', master], '/long': ['text/plain', long], '/talk': ['application/json', '{"a":1}'], '/page': ['text/html', master], '/clip': ['video/mp4', master] };
         const server = require('http').createServer((q, r) => {
@@ -483,12 +486,23 @@ async function main() {
           check('an XMLHttpRequest is read after it ended, as text or bytes', JSON.stringify(await told()) === JSON.stringify(['1' + base + '/form\n' + master]));
           const tail = '<!---->'.repeat(200);
           sent['/notes'] = ['text/plain', tail + '<div>'];
-          sent['/dash'] = ['text/plain', '<?xml version="1.0"?>\n<!-- a --><!-- b -->\n<MPD type="static"></MPD>'];
+          sent['/dash'] = ['text/plain', commentedDash];
           const from = Date.now();
           const notes = (await (await fetch(base + '/notes')).text()).length;
           check('a text that starts with many comments costs nothing and is no playlist', notes === tail.length + 5 && (await told()).length === 0 && Date.now() - from < 1500);
           await (await fetch(base + '/dash')).text();
-          check('a DASH list after comments is one', (await told())[0] === '1' + base + '/dash\n' + sent['/dash'][1]);
+          handedDash = (await told())[0];
+          check('a DASH list after comments is one', handedDash === '1' + base + '/dash\n' + commentedDash);
+          const tooLarge = new Blob([master, new Uint8Array(Number(num('MAX_SIZE')))], { type: 'application/vnd.apple.mpegurl' });
+          URL.revokeObjectURL(URL.createObjectURL(tooLarge));
+          check('a playlist type does not bypass the size limit', (await told()).length === 0);
+          for (let i = 0; i < 8; i++) {
+            sent['/typed' + i] = ['application/vnd.apple.mpegurl', 'not a playlist'];
+            await (await fetch(base + '/typed' + i)).text();
+          }
+          sent['/typed9'] = ['application/vnd.apple.mpegurl', master];
+          await (await fetch(base + '/typed9')).text();
+          check('playlist types obey the repeated miss limit', (await told()).length === 0);
           const sync = new Xhr();
           sync.path = '/other/7';
           /(\d+)/.exec('a42');
@@ -529,6 +543,10 @@ async function main() {
         const got = a.lists();
         check('it is then told with its address, and its qualities with where they come from',
           brief(got) === '2 cdn.test/one 0 0,1 cdn.test/low 360 1,1 cdn.test/high 720 1' && got.every(m => m.n === 'one') && got[1].o === 'https://cdn.test/one');
+        a.give('https://cdn.test/commented', handedDash.slice(handedDash.indexOf('\n') + 1));
+        check('a commented DASH answer passes both scripts with its actual location', brief(a.lists()) === '2 cdn.test/commented 0 0,1 cdn.test/actual 0 1');
+        a.give('https://cdn.test/bad', '<!-- unclosed <MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period/></MPD>');
+        check('an unterminated comment is not a DASH answer', a.lists().length === 0);
         a.give('blob:', master);
         check('a blob has only its qualities, seen from the page', brief(a.lists()) === '1 site.test/low 360 0,1 site.test/high 720 0');
         a.give('https://cdn.test/fake', 'EXTM3U is a word');
@@ -542,8 +560,17 @@ async function main() {
         const pieces = long.slice(0, 2000);
         a.give('https://cdn.test/old', pieces);
         a.give('https://cdn.test/new', pieces, 0);
+        a.give('https://cdn.test/missing-timing', pieces);
+        a.loads.push({ name: 'https://cdn.test/reused', startTime: 5 }, { name: 'https://cdn.test/reused', startTime: 15 });
+        a.give('https://cdn.test/reused', pieces);
         a.bind('two');
         check('after an address change only what the new view asked for is told', a.lists().map(m => m.n + m.u).join() === 'twohttps://cdn.test/new');
+        const zero = hear();
+        zero.bind('one');
+        zero.go('/b');
+        zero.give('https://cdn.test/unknown-at-zero', pieces);
+        zero.bind('two');
+        check('missing timing is rejected when navigation happens at time zero', zero.lists().length === 0);
       }
       // Modern resource timing can be present and still describe a playlist as CSS or plain text.
       const masked = async (objName, beforePlay, afterPlay, response, changePage = false, legacy = false, after = null, page = 'https://site.test/a', workerCache = null) => {

@@ -185,6 +185,9 @@ Response), `send` of XMLHttpRequest, and `URL.createObjectURL`. `PageAnswers.ON`
   `blob:` or `data:` address. One document hands over 32 playlists at most and a frame reports 24 addresses.
 - The page could make a text up, so the addresses pass the same checks as the ones written out in a page: ad blocking, no
   home network from a page on the internet, and only headers of a request Maglev saw itself.
+- After a same-document address change, an answer needs exactly one resource-timing entry at or after that change. An
+  answer without one, or with several for the same address, is left out. Timing does not identify a particular response:
+  if an older request has no entry and a newer request uses the same address, the old answer can still be mistaken for it.
 - It asks the network for nothing and keeps nothing, so it also works in a private tab.
 - A page that looks for it can tell. A wrapped function prints as native code without its name, and an error has one more
   line in its trace. The script adds no object or name of its own. It runs in strict mode and uses no pattern (regular

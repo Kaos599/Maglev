@@ -148,9 +148,10 @@ async function main() {
   console.log('StreamSniff.SCRIPT playback tracking');
   const pageScan = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
   const sniffJs = /private fun script\(obj: String\) = """([\s\S]*?)"""/.exec(pageScan)?.[1] ?? '';
+  const dashRootJs = /private const val DASH_ROOT_JS = """([\s\S]*?)"""/.exec(pageScan)?.[1] ?? '';
   const playingJs = /private const val PLAYING_JS = """([\s\S]*?)"""/.exec(pageScan)?.[1] ?? '';
   const pageObject = /const val PAGE_OBJECT = "([^"]+)"/.exec(pageScan)[1];
-  const assemble = (obj) => sniffJs
+  const assemble = (obj) => sniffJs.replace('$DASH_ROOT_JS', () => dashRootJs)
     .replace('${playing(obj)}', () => (obj === 'maglevSniff' ? playingJs : ''))
     .replace('$PLAYLIST_TEXT_JS', '')
     .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, obj)

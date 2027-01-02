@@ -21,9 +21,13 @@ Init == /\ view = 1 /\ doc = 1 /\ bound = 0 /\ alive = TRUE
 Ask(u) == /\ alive /\ asked[u] = 0 /\ asked' = [asked EXCEPT ![u] = view]
           /\ UNCHANGED <<view, doc, bound, alive, done, waiting, sent, list, lost, late>>
 
-\* The page's script reads the answer, and its text is handed over.
-Hand(u) ==
-    /\ alive /\ asked[u] # 0 /\ u \notin done /\ done' = done \cup {u}
+\* After an address change, an answer without a unique request time is left out. The model assumes known identifies
+\* the request; in the implementation a missing old timing entry plus a later reuse of its URL can violate that assumption.
+\* The page's script reads the answer, and its text is handed over only when its visit is known.
+Hand(u, known) ==
+    /\ alive /\ asked[u] # 0 /\ u \notin done
+    /\ (known \/ view = 1 \/ Design = "blind")
+    /\ done' = done \cup {u}
     /\ waiting' = IF bound = 0 /\ Design # "deaf" THEN waiting \cup {u} ELSE waiting
     /\ sent' = IF bound # 0 /\ (asked[u] = view \/ Design = "blind") THEN sent \cup {<<bound, u>>} ELSE sent
     /\ UNCHANGED <<view, doc, bound, alive, asked, list, lost, late>>
@@ -64,7 +68,7 @@ Arrive(m) ==
        /\ late' = (late \/ (takes /\ ~alive))
        /\ UNCHANGED <<view, doc, bound, alive, asked, done, waiting>>
 
-Next == Move \/ Follow \/ Bind \/ Leave \/ (\E u \in Lists : Ask(u) \/ Hand(u) \/ Find(u)) \/ (\E m \in sent : Arrive(m))
+Next == Move \/ Follow \/ Bind \/ Leave \/ (\E u \in Lists : Ask(u) \/ (\E known \in BOOLEAN : Hand(u, known)) \/ Find(u)) \/ (\E m \in sent : Arrive(m))
 Spec == Init /\ [][Next]_vars
 
 \* A row was asked for in the view it is shown for.
