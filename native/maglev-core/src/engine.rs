@@ -571,6 +571,10 @@ pub struct MaglevEngine {
     session: Arc<Session>,
     api: Api,
     meta: Mutex<MetaStore>,
+    /// Serializes metadata snapshots and disk writes off `meta`. Lock order: `meta_save_lock` -> `meta`.
+    meta_save_lock: Mutex<()>,
+    #[cfg(test)]
+    before_meta_write: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     config: Mutex<NativeConfig>,
     /// The config this session was built with. `restart_pending` compares it with `config`.
     session_config: NativeConfig,
@@ -611,6 +615,10 @@ pub struct MaglevEngine {
     resolves: Arc<ResolveRegistry>,
     /// File size and time snapshots taken when a torrent finishes, `maglev-filehealth.json`.
     filehealth: Mutex<HealthStore>,
+    /// Serializes file-health snapshots and disk writes off `filehealth`. Lock order: `filehealth_save_lock` -> `filehealth`.
+    filehealth_save_lock: Mutex<()>,
+    #[cfg(test)]
+    before_filehealth_write: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// True while a file health scan runs, so scans never overlap.
     scanning: AtomicBool,
     /// Saved copies read back since the start, by torrent (see `move_on`).
@@ -1431,6 +1439,9 @@ impl MaglevEngine {
             api: Api::new(session.clone(), None),
             session,
             meta: Mutex::new(meta),
+            meta_save_lock: Mutex::new(()),
+            #[cfg(test)]
+            before_meta_write: Mutex::new(None),
             session_config: cfg.clone(),
             config: Mutex::new(cfg),
             blocked: Mutex::new(blocked),
@@ -1460,6 +1471,9 @@ impl MaglevEngine {
             moves: Mutex::new(HashMap::new()),
             resolves: Arc::new(ResolveRegistry::new()),
             filehealth: Mutex::new(filehealth),
+            filehealth_save_lock: Mutex::new(()),
+            #[cfg(test)]
+            before_filehealth_write: Mutex::new(None),
             scanning: AtomicBool::new(false),
             saved_reads: Mutex::new(HashMap::new()),
             settling: AtomicBool::new(false),
@@ -1540,18 +1554,53 @@ impl MaglevEngine {
     }
 
     fn save_meta(&self) {
-        let mut meta = self.meta.lock();
-        if self.shutting_down.load(Ordering::SeqCst) {
-            return;
-        }
-        self.flush_meta(&mut meta);
+        crate::persistence::on_disk(|| self.save_meta_ordered(false));
     }
 
-    fn flush_meta(&self, meta: &mut MetaStore) {
-        if let Err(e) = meta.save() {
+    fn save_meta_ordered(&self, allow_during_shutdown: bool) {
+        let _save = self.meta_save_lock.lock();
+        let snapshot = {
+            let meta = self.meta.lock();
+            if !allow_during_shutdown && self.shutting_down.load(Ordering::SeqCst) {
+                return;
+            }
+            meta.snapshot()
+        };
+        #[cfg(test)]
+        {
+            let hook = self.before_meta_write.lock().clone();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
+        let saved = snapshot.write();
+        if let Err(e) = &saved {
             warn!("could not save maglev meta: {e}");
         }
+        {
+            let mut meta = self.meta.lock();
+            meta.finish_save(&snapshot, saved.is_ok());
+        }
         *self.last_save.lock() = Instant::now();
+    }
+
+    /// Assigns missing identities under `meta_save_lock` -> `meta` only when needed, keeping the
+    /// common read path (`list`, `detail_from_lookup`) off `meta_save_lock`.
+    pub(super) fn ensure_instances<'a>(
+        &'a self,
+        meta: parking_lot::MutexGuard<'a, MetaStore>,
+        candidates: &[String],
+    ) -> parking_lot::MutexGuard<'a, MetaStore> {
+        if !meta.needs_instances(candidates) {
+            return meta;
+        }
+        drop(meta);
+        crate::persistence::on_disk(|| {
+            let _save = self.meta_save_lock.lock();
+            let mut meta = self.meta.lock();
+            meta.assign_instances(candidates.iter().cloned());
+            meta
+        })
     }
 
     // ---- shutdown -------------------------------------------------------------------------------
@@ -1579,9 +1628,12 @@ impl MaglevEngine {
             });
             rt.shutdown_timeout(Duration::from_secs(3));
         }
-        // A write already holding meta can finish before this checkpoint. Late callers holding an old
-        // engine Arc see the shutdown flag under the same lock and cannot replace the next session's file.
-        self.flush_meta(&mut self.meta.lock());
+        // Wait for any in-flight file-health flush to finish before shutdown returns.
+        let _fh = self.filehealth_save_lock.lock();
+        drop(_fh);
+        // A write already holding meta_save_lock finishes before this checkpoint. Late callers holding an old
+        // engine Arc see the shutdown flag under meta_save_lock -> meta and cannot replace the next session's file.
+        crate::persistence::on_disk(|| self.save_meta_ordered(true));
         Ok(())
     }
 

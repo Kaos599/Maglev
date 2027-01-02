@@ -401,7 +401,7 @@ impl MaglevEngine {
         candidates.extend(meta.data.torrents.iter().filter(|(id, m)| {
             m.pending.is_some() && m.host_ticket.is_none() && !self.admitting.lock().contains_key(id.as_str())
         }).map(|(id, _)| id.clone()));
-        meta.assign_instances(candidates);
+        meta = self.ensure_instances(meta, &candidates);
         let mut seen: HashSet<String> = HashSet::new();
         let mut out: Vec<Snapshot> = Vec::with_capacity(handles.len());
         // A paused, provisional replacement can already be in the session.
@@ -519,7 +519,7 @@ impl MaglevEngine {
                         if !meta.contains(&id) {
                             meta.insert(&id, TorrentMeta::default());
                         }
-                        meta.assign_instances([id.clone()]);
+                        meta = self.ensure_instances(meta, std::slice::from_ref(&id));
                     }
                     return Ok(Detail {
                         snapshot: self.deferred_snapshot(&id, meta.get(&id), &folder, member_denied),
@@ -532,7 +532,7 @@ impl MaglevEngine {
                     });
                 }
                 if !self.admitting.lock().contains_key(&id) {
-                    meta.assign_instances([id.clone()]);
+                    meta = self.ensure_instances(meta, std::slice::from_ref(&id));
                 }
                 let m = meta.get(&id).ok_or_else(EngineError::not_found)?;
                 let moving = self.moves.lock().get(&id).cloned();
@@ -584,7 +584,7 @@ impl MaglevEngine {
             if !meta.contains(&id) {
                 meta.insert(&id, default_meta(&h, now_secs()));
             }
-            meta.assign_instances([id.clone()]);
+            meta = self.ensure_instances(meta, std::slice::from_ref(&id));
         }
         let fallback;
         let row = match meta.get(&id) {

@@ -428,6 +428,10 @@ impl MaglevEngine {
         // A torrent downloading that Boost may help (not private): Kotlin keeps mobile data up for it.
         let mut boost_wanted = false;
 
+        // Pre-collect existing file-health keys before taking `meta` so `tick` never nests
+        // `filehealth` inside `meta`.
+        let snapshotted: HashSet<String> = self.filehealth.lock().keys().map(str::to_owned).collect();
+
         {
             let mut meta = self.meta.lock();
             for h in &handles {
@@ -522,7 +526,7 @@ impl MaglevEngine {
                 // Kept in step with the settings every pass, so librqbit refuses upload the moment it finishes.
                 h.set_maglev_no_seed(stops_when_done(m.stop_when_done, cfg.stop_when_done));
                 if matches!(rq, RqState::Live | RqState::Paused) {
-                    let has_snapshot = self.filehealth.lock().has(&id);
+                    let has_snapshot = snapshotted.contains(&id);
                     match snapshot_step(has_snapshot, stats.finished, m.health.is_none()) {
                         SnapshotStep::Take => to_snapshot.push((id.clone(), h.clone())),
                         SnapshotStep::Drop => to_unsnapshot.push(id.clone()),
@@ -711,12 +715,7 @@ impl MaglevEngine {
         for a in actions {
             self.apply_action(a, &by_id, &snap_gen).await;
         }
-        for id in &to_unsnapshot {
-            self.forget_file_snapshot(id);
-        }
-        for (id, h) in &to_snapshot {
-            self.snapshot_files(id, h);
-        }
+        self.apply_file_snapshots(&to_unsnapshot, &to_snapshot);
 
         let should_save = {
             let meta = self.meta.lock();

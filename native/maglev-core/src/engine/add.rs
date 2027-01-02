@@ -1053,23 +1053,26 @@ impl MaglevEngine {
     fn save_fresh_ticket(
         &self, id: &str, ticket: Option<&str>,
     ) -> Result<Option<String>, EngineError> {
-        let mut meta = self.meta.lock();
-        if self.shutting_down.load(Ordering::SeqCst) {
-            meta.remove(id);
-            return Err(EngineError::not_initialized());
-        }
-        let token = crate::transfer_instance::new();
-        meta.update(id, |m| m.transfer_instance = token.clone());
-        if let Err(e) = meta.save() {
-            warn!("could not save torrent add: {e}");
-            if ticket.is_some() {
+        crate::persistence::on_disk(|| {
+            let _save = self.meta_save_lock.lock();
+            let mut meta = self.meta.lock();
+            if self.shutting_down.load(Ordering::SeqCst) {
                 meta.remove(id);
-                return Err(EngineError::internal("Maglev couldn't save this torrent. Try again."));
+                return Err(EngineError::not_initialized());
             }
-            meta.update(id, |m| m.transfer_instance = None);
-            return Ok(None);
-        }
-        Ok(token)
+            let token = crate::transfer_instance::new();
+            meta.update(id, |m| m.transfer_instance = token.clone());
+            if let Err(e) = meta.save() {
+                warn!("could not save torrent add: {e}");
+                if ticket.is_some() {
+                    meta.remove(id);
+                    return Err(EngineError::internal("Maglev couldn't save this torrent. Try again."));
+                }
+                meta.update(id, |m| m.transfer_instance = None);
+                return Ok(None);
+            }
+            Ok(token)
+        })
     }
 
     fn record_torrent_add(
@@ -1104,53 +1107,56 @@ impl MaglevEngine {
     pub(super) fn finish_torrent_add_with_epoch(
         &self, ticket: &str, pause_for_all: bool, abandon: bool, read_pause_epoch: impl FnOnce() -> u64,
     ) -> TorrentTicketFinish {
-        let mut meta = self.meta.lock();
-        if self.shutting_down.load(Ordering::SeqCst) {
-            return TorrentTicketFinish::Failed;
-        }
-        let Some((id, row)) = meta.data.torrents.iter_mut().find(|(_, m)| m.host_ticket.as_deref() == Some(ticket)) else {
-            return TorrentTicketFinish::Failed;
-        };
-        if !abandon && row.host_add_result.is_none() {
-            return TorrentTicketFinish::Failed;
-        }
-        let id = id.clone();
-        let previous = row.clone();
-        if pause_for_all || abandon {
-            Self::mark_user_paused(row);
-        }
-        let pause_epoch = row.host_pause_epoch.filter(|_| {
-            !pause_for_all && !abandon
-                && !matches!(row.paused_by.as_deref(), Some(PAUSED_BY_USER | PAUSED_BY_SEED_LIMIT))
-                && !matches!(row.health.as_deref(), Some(
-                    HEALTH_FILES_CHANGED | HEALTH_FILES_MISSING | HEALTH_FILES_FOREIGN | HEALTH_FILES_MISMATCH | HEALTH_NO_PEERS
-                ))
-                && row.last_error.is_none()
-                && !row.pending.as_ref().and_then(|pending| pending.only_files.as_ref()).is_some_and(Vec::is_empty)
-                && !Id20::from_str(&id).ok().and_then(|hash| self.find(hash)).is_some_and(|h| nothing_selected(&h))
-        });
-
-        // Keep the ticket on disk through the slow write. A restart before the next checkpoint
-        // will expose it paused, including when a late tap leaves this handoff unfinished.
-        if let Err(e) = meta.save() {
-            warn!("could not finish torrent add ticket: {e}");
-            if !abandon {
-                meta.insert(&id, previous);
+        crate::persistence::on_disk(|| {
+            let _save = self.meta_save_lock.lock();
+            let mut meta = self.meta.lock();
+            if self.shutting_down.load(Ordering::SeqCst) {
                 return TorrentTicketFinish::Failed;
             }
-        }
+            let Some((id, row)) = meta.data.torrents.iter_mut().find(|(_, m)| m.host_ticket.as_deref() == Some(ticket)) else {
+                return TorrentTicketFinish::Failed;
+            };
+            if !abandon && row.host_add_result.is_none() {
+                return TorrentTicketFinish::Failed;
+            }
+            let id = id.clone();
+            let previous = row.clone();
+            if pause_for_all || abandon {
+                Self::mark_user_paused(row);
+            }
+            let pause_epoch = row.host_pause_epoch.filter(|_| {
+                !pause_for_all && !abandon
+                    && !matches!(row.paused_by.as_deref(), Some(PAUSED_BY_USER | PAUSED_BY_SEED_LIMIT))
+                    && !matches!(row.health.as_deref(), Some(
+                        HEALTH_FILES_CHANGED | HEALTH_FILES_MISSING | HEALTH_FILES_FOREIGN | HEALTH_FILES_MISMATCH | HEALTH_NO_PEERS
+                    ))
+                    && row.last_error.is_none()
+                    && !row.pending.as_ref().and_then(|pending| pending.only_files.as_ref()).is_some_and(Vec::is_empty)
+                    && !Id20::from_str(&id).ok().and_then(|hash| self.find(hash)).is_some_and(|h| nothing_selected(&h))
+            });
 
-        // This read orders publication against a Pause all tap. The metadata lock still hides
-        // the row from lists and the scheduler. There is no disk work after the decision.
-        if pause_epoch.is_some_and(|sampled| read_pause_epoch() > sampled) {
-            return TorrentTicketFinish::PauseRequired;
-        }
-        meta.update(&id, |row| {
-            row.host_ticket = None;
-            row.host_pause_epoch = None;
-            row.host_add_result = None;
-        });
-        TorrentTicketFinish::Published
+            // Keep the ticket on disk through the slow write. A restart before the next checkpoint
+            // will expose it paused, including when a late tap leaves this handoff unfinished.
+            if let Err(e) = meta.save() {
+                warn!("could not finish torrent add ticket: {e}");
+                if !abandon {
+                    meta.insert(&id, previous);
+                    return TorrentTicketFinish::Failed;
+                }
+            }
+
+            // This read orders publication against a Pause all tap. The metadata lock still hides
+            // the row from lists and the scheduler. There is no disk work after the decision.
+            if pause_epoch.is_some_and(|sampled| read_pause_epoch() > sampled) {
+                return TorrentTicketFinish::PauseRequired;
+            }
+            meta.update(&id, |row| {
+                row.host_ticket = None;
+                row.host_pause_epoch = None;
+                row.host_add_result = None;
+            });
+            TorrentTicketFinish::Published
+        })
     }
 
     fn pending_add_result(
@@ -1174,29 +1180,32 @@ impl MaglevEngine {
         if initial.backup_instance_id.is_none() {
             return Err(crate::transfer_instance::not_saved());
         }
-        let mut meta = self.meta.lock();
-        if self.shutting_down.load(Ordering::SeqCst) {
-            return Err(EngineError::not_initialized());
-        }
-        initial.transfer_instance = Some(crate::transfer_instance::new()
-            .ok_or_else(crate::transfer_instance::not_saved)?);
-        let result = Self::pending_add_result(
-            id, initial.transfer_instance.clone(), initial.backup_instance_id.clone(),
-        );
-        if initial.host_ticket.is_some() {
-            initial.host_pause_epoch = Some(pause_epoch);
-            initial.host_add_result = Some(Box::new(result.clone()));
-        }
-        let claim = self.claim_fresh_locked(&mut meta, id, initial)
-            .ok_or_else(|| EngineError::duplicate(id.to_owned()))?;
-        // A tick or the shutdown checkpoint must never save the inserted row
-        // between a failed publication and its rollback.
-        if let Err(e) = meta.save() {
-            warn!("could not save restored torrent add: {e}");
-            meta.remove(id);
-            return Err(crate::transfer_instance::not_saved());
-        }
-        Ok((claim, result))
+        crate::persistence::on_disk(|| {
+            let _save = self.meta_save_lock.lock();
+            let mut meta = self.meta.lock();
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return Err(EngineError::not_initialized());
+            }
+            initial.transfer_instance = Some(crate::transfer_instance::new()
+                .ok_or_else(crate::transfer_instance::not_saved)?);
+            let result = Self::pending_add_result(
+                id, initial.transfer_instance.clone(), initial.backup_instance_id.clone(),
+            );
+            if initial.host_ticket.is_some() {
+                initial.host_pause_epoch = Some(pause_epoch);
+                initial.host_add_result = Some(Box::new(result.clone()));
+            }
+            let claim = self.claim_fresh_locked(&mut meta, id, initial)
+                .ok_or_else(|| EngineError::duplicate(id.to_owned()))?;
+            // A tick or the shutdown checkpoint must never save the inserted row
+            // between a failed publication and its rollback.
+            if let Err(e) = meta.save() {
+                warn!("could not save restored torrent add: {e}");
+                meta.remove(id);
+                return Err(crate::transfer_instance::not_saved());
+            }
+            Ok((claim, result))
+        })
     }
 
     pub(super) fn claim_fresh(&self, id: &str, initial: TorrentMeta) -> Option<AdmissionGuard> {

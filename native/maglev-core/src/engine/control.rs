@@ -172,7 +172,8 @@ impl MaglevEngine {
         }
         self.check_deferred_copy(id)?;
         let mut new_meta = false;
-        {
+        crate::persistence::on_disk(|| -> Result<(), EngineError> {
+            let _save = ticket.map(|_| self.meta_save_lock.lock());
             let mut meta = self.meta.lock();
             if self.shutting_down.load(Ordering::SeqCst) {
                 return Err(EngineError::not_initialized());
@@ -196,7 +197,8 @@ impl MaglevEngine {
                     return Err(EngineError::internal("Maglev couldn't save this torrent. Try again."));
                 }
             }
-        }
+            Ok(())
+        })?;
         let saved_pause = self.handle.block_on(self.session.retry_restore(hash, replacement)).map_err(|err| {
             if ticket.is_some() {
                 let mut meta = self.meta.lock();

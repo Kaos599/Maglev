@@ -205,7 +205,7 @@ pub struct TorrentMeta {
     pub kept_aside: Vec<String>,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MetaFile {
     pub version: u32,
@@ -220,6 +220,22 @@ pub(crate) fn backup_instance_id() -> Option<String> {
     crate::transfer_instance::new()
 }
 
+pub struct MetaSnapshot {
+    path: PathBuf,
+    data: MetaFile,
+    generation: u64,
+    removed_len: usize,
+    revoked_len: usize,
+}
+
+impl MetaSnapshot {
+    /// Serializes and flushes the snapshotted metadata to disk off the store mutex.
+    pub fn write(&self) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec(&self.data).map_err(std::io::Error::other)?;
+        stage_atomic(&self.path, &bytes)?.commit()
+    }
+}
+
 pub struct MetaStore {
     pub(crate) news: std::sync::Arc<crate::news::Torrents>,
     path: PathBuf,
@@ -227,6 +243,8 @@ pub struct MetaStore {
     /// False when the file was there and couldn't be read: an id missing from `data` then says nothing about its torrent.
     pub(crate) was_read: bool,
     dirty: bool,
+    /// Monotonic mutation counter so an off-lock save only clears `dirty` when no newer write landed meanwhile.
+    generation: u64,
     /// The id and `added_at` of every row removed since the last save that landed.
     removed: Vec<(String, i64)>,
     revoked_instances: Vec<PathBuf>,
@@ -251,6 +269,7 @@ impl MetaStore {
             data,
             was_read,
             dirty: false,
+            generation: 0,
             removed: Vec::new(),
             revoked_instances: Vec::new(),
         };
@@ -263,12 +282,12 @@ impl MetaStore {
                 row.backup_instance_id.as_ref().map(|_| id.clone())
             }).collect();
             if !missing.is_empty() {
-                store.dirty = true;
+                store.mark_dirty();
                 if store.save().is_err() {
                     for id in missing {
                         if let Some(row) = store.data.torrents.get_mut(&id) { row.backup_instance_id = None; }
                     }
-                    store.dirty = true;
+                    store.mark_dirty();
                 }
             }
         }
@@ -294,8 +313,9 @@ impl MetaStore {
     /// A removal must hold when Android closes Maglev before the next save, also on a full phone: with the old file still
     /// there a magnet would start looking for its torrent again. So each removal the file doesn't have gets an empty file
     /// that names the row, which needs no room for bytes, and a save that lands deletes those.
-    fn settle_removed(&mut self, saved: bool) {
-        for (id, at) in &self.removed {
+    fn settle_save(&mut self, removed_len: usize, revoked_len: usize, generation: u64, saved: bool) {
+        let removed_count = removed_len.min(self.removed.len());
+        for (id, at) in &self.removed[..removed_count] {
             let note = self.path.with_file_name(format!("{id}.{at}{DROPPED_SUFFIX}"));
             let is_back = self.data.torrents.get(id).is_some_and(|m| m.added_at == *at);
             if saved || is_back {
@@ -305,8 +325,24 @@ impl MetaStore {
             }
         }
         if saved {
-            self.removed.clear();
+            self.removed.drain(..removed_count);
+            let revoked_count = revoked_len.min(self.revoked_instances.len());
+            for note in self.revoked_instances.drain(..revoked_count) {
+                let _ = std::fs::remove_file(note);
+            }
+            if self.generation == generation {
+                self.dirty = false;
+            }
         }
+    }
+
+    /// True when any visible row still lacks a transfer or backup identity.
+    pub fn needs_instances(&self, ids: &[String]) -> bool {
+        ids.iter().any(|id| {
+            self.get(id).is_some_and(|row| {
+                row.transfer_instance.is_none() || row.backup_instance_id.is_none()
+            })
+        })
     }
 
     /// Assign identities to the currently visible rows in one durable write.
@@ -345,7 +381,7 @@ impl MetaStore {
             if let Some(meta) = self.get_mut(id) {
                 if meta.transfer_instance.as_deref() == Some(token) {
                     meta.transfer_instance = None;
-                    self.dirty = true;
+                    self.mark_dirty();
                 }
             }
             self.revoked_instances.push(entry.path());
@@ -385,6 +421,7 @@ impl MetaStore {
 
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -404,7 +441,7 @@ impl MetaStore {
     pub fn update<R>(&mut self, id: &str, f: impl FnOnce(&mut TorrentMeta) -> R) -> Option<R> {
         let r = self.data.torrents.get_mut(id).map(f);
         if r.is_some() {
-            self.dirty = true;
+            self.mark_dirty();
         }
         r
     }
@@ -414,13 +451,13 @@ impl MetaStore {
         if meta.backup_actions_armed && meta.backup_instance_id.is_none() {
             meta.backup_instance_id = backup_instance_id();
         }
-        self.dirty = true;
+        self.mark_dirty();
         self.news.register(id, meta.timing.finished_at > 0);
         self.data.torrents.insert(id.to_string(), meta);
     }
 
     pub fn remove(&mut self, id: &str) -> Option<TorrentMeta> {
-        self.dirty = true;
+        self.mark_dirty();
         self.news.remove(id);
         let row = self.data.torrents.remove(id);
         if let Some(m) = &row {
@@ -433,17 +470,29 @@ impl MetaStore {
         self.data.torrents.contains_key(id)
     }
 
-/// Atomic write: temp file, flush to disk, rename over the real file.
+    /// Clones the store's current state and bookkeeping watermarks so disk I/O can run off the mutex.
+    pub fn snapshot(&self) -> MetaSnapshot {
+        MetaSnapshot {
+            path: self.path.clone(),
+            data: self.data.clone(),
+            generation: self.generation,
+            removed_len: self.removed.len(),
+            revoked_len: self.revoked_instances.len(),
+        }
+    }
+
+    /// Applies post-save bookkeeping for a previously taken snapshot. Callers must serialize saves
+    /// so no other save drains `removed` or `revoked_instances` while this snapshot is in flight.
+    pub fn finish_save(&mut self, snapshot: &MetaSnapshot, saved: bool) {
+        self.settle_save(snapshot.removed_len, snapshot.revoked_len, snapshot.generation, saved);
+    }
+
+    /// Atomic write: temp file, flush to disk, rename over the real file.
     pub fn save(&mut self) -> std::io::Result<()> {
         let bytes = serde_json::to_vec(&self.data).map_err(std::io::Error::other)?;
         let saved = write_atomic(&self.path, &bytes);
-        self.settle_removed(saved.is_ok());
-        saved?;
-        for note in self.revoked_instances.drain(..) {
-            let _ = std::fs::remove_file(note);
-        }
-        self.dirty = false;
-        Ok(())
+        self.settle_save(self.removed.len(), self.revoked_instances.len(), self.generation, saved.is_ok());
+        saved
     }
 }
 
@@ -812,5 +861,77 @@ mod tests {
         assert!(dir.join("maglev_meta.json").exists());
         assert!(dir.join("other.json.tmp").exists());
         assert!(!dir.join("maglev_meta.json.tmp").exists());
+    }
+
+    #[test]
+    fn snapshot_save_keeps_dirty_and_newer_markers_on_concurrent_mutation() {
+        let dir = temp_dir("snapshot-concurrent");
+        let mut store = MetaStore::load(&dir);
+        let tok_a = crate::transfer_instance::new().unwrap();
+        let tok_b = crate::transfer_instance::new().unwrap();
+        store.insert("a", TorrentMeta { added_at: 10, transfer_instance: Some(tok_a), ..Default::default() });
+        store.insert("b", TorrentMeta { added_at: 20, transfer_instance: Some(tok_b), ..Default::default() });
+        store.save().unwrap();
+        assert!(!store.is_dirty());
+
+        let rev_a = store.stage_revocation("a").unwrap().expect("revocation note for a");
+        store.remove_revoked("a", Some(rev_a.clone()));
+        assert!(rev_a.exists());
+
+        let snap = store.snapshot();
+
+        // Simulate concurrent mutations while `snap.write()` runs off-lock.
+        store.insert("c", TorrentMeta { added_at: 30, ..Default::default() });
+        let rev_b = store.stage_revocation("b").unwrap().expect("revocation note for b");
+        store.remove_revoked("b", Some(rev_b.clone()));
+        assert!(rev_b.exists());
+
+        snap.write().unwrap();
+        store.finish_save(&snap, true);
+
+        // Concurrent mutations keep dirty set and preserve newer removal and revocation markers.
+        assert!(store.is_dirty(), "dirty must stay true when generation advanced during save");
+        assert!(!rev_a.exists(), "snapshotted revocation marker must be retired");
+        assert!(rev_b.exists(), "newer revocation marker must stay until a later save lands");
+        assert_eq!(store.removed, vec![("b".to_string(), 20)]);
+
+        // A second save with no intervening mutations settles remaining markers and clears dirty.
+        let snap2 = store.snapshot();
+        snap2.write().unwrap();
+        store.finish_save(&snap2, true);
+        assert!(!store.is_dirty());
+        assert!(!rev_b.exists());
+        assert!(store.removed.is_empty());
+
+        let reloaded = MetaStore::load(&dir);
+        assert!(!reloaded.contains("a"));
+        assert!(!reloaded.contains("b"));
+        assert!(reloaded.contains("c"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshot_save_failure_notes_removed_and_keeps_dirty() {
+        let dir = temp_dir("snapshot-fail");
+        let mut store = MetaStore::load(&dir);
+        store.insert("a", TorrentMeta { added_at: 11, ..Default::default() });
+        store.insert("b", TorrentMeta { added_at: 22, ..Default::default() });
+        store.save().unwrap();
+
+        store.remove("a");
+        let snap = store.snapshot();
+        store.remove("b");
+
+        store.finish_save(&snap, false);
+        assert!(store.is_dirty());
+        assert!(dir.join("a.11.dropped").exists());
+        assert!(!dir.join("b.22.dropped").exists());
+
+        let snap2 = store.snapshot();
+        snap2.write().unwrap();
+        store.finish_save(&snap2, true);
+        assert!(!store.is_dirty());
+        assert!(!dir.join("a.11.dropped").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

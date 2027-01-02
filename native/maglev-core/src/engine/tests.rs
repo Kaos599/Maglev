@@ -6122,3 +6122,140 @@ fn a_closed_folder_answers_the_scan_and_every_delete() {
     drop(shared);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn off_lock_meta_save_does_not_block_list_or_meta_reads_and_shutdown_waits() {
+    let (engine, base, id, _h) = finished_torrent("off-lock-meta-save");
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let entered_tx = Mutex::new(Some(entered_tx));
+    let release_rx = Mutex::new(release_rx);
+    *engine.before_meta_write.lock() = Some(Arc::new(move || {
+        if let Some(tx) = entered_tx.lock().take() {
+            let _ = tx.send(());
+        }
+        let _ = release_rx.lock().recv();
+    }));
+
+    engine.meta.lock().mark_dirty();
+    let saver_engine = engine.clone();
+    let saver = std::thread::spawn(move || saver_engine.save_meta());
+
+    entered_rx.recv_timeout(Duration::from_secs(5)).expect("save_meta entered disk phase");
+
+    // While save_meta is stalled on simulated slow disk I/O, meta reads, list(), and mutations must not block.
+    let list_start = Instant::now();
+    let list = engine.list().unwrap();
+    let list_elapsed = list_start.elapsed();
+    eprintln!("off_lock_meta_save: list() completed in {list_elapsed:?} while save_meta was blocked on disk");
+    assert!(
+        list["torrents"].as_array().is_some_and(|arr| arr.iter().any(|r| r["id"] == id)),
+        "list() must still see the torrent while save_meta is flushing"
+    );
+    assert!(
+        list_elapsed < Duration::from_millis(200),
+        "list() should not wait on in-flight disk flush (took {list_elapsed:?})"
+    );
+    engine.meta.lock().update(&id, |m| m.queued = !m.queued);
+
+    // Shutdown must wait for the in-flight save_meta to finish before writing its final checkpoint.
+    let (shutdown_done_tx, shutdown_done_rx) = std::sync::mpsc::channel();
+    let shutdown_engine = engine.clone();
+    let shutdown_thread = std::thread::spawn(move || {
+        shutdown_engine.shutdown().unwrap();
+        let _ = shutdown_done_tx.send(());
+    });
+    assert!(
+        shutdown_done_rx.recv_timeout(Duration::from_millis(80)).is_err(),
+        "shutdown() must wait for in-flight save_meta()"
+    );
+
+    *engine.before_meta_write.lock() = None;
+    release_tx.send(()).unwrap();
+    saver.join().unwrap();
+    shutdown_done_rx.recv_timeout(Duration::from_secs(10)).expect("shutdown completed after save released");
+    shutdown_thread.join().unwrap();
+
+    // A late save_meta on the shut-down engine must not overwrite the next session's file.
+    let meta_path = base.join("session").join(crate::meta::META_FILE);
+    std::fs::write(&meta_path, b"next-session").unwrap();
+    engine.save_meta();
+    assert_eq!(std::fs::read(&meta_path).unwrap(), b"next-session");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn off_lock_filehealth_save_does_not_block_reads_or_tick() {
+    let (engine, base, id, _h) = finished_torrent("off-lock-filehealth-save");
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let entered_tx = Mutex::new(Some(entered_tx));
+    let release_rx = Mutex::new(release_rx);
+    *engine.before_filehealth_write.lock() = Some(Arc::new(move || {
+        if let Some(tx) = entered_tx.lock().take() {
+            let _ = tx.send(());
+        }
+        let _ = release_rx.lock().recv();
+    }));
+
+    let mut stamps = BTreeMap::new();
+    stamps.insert(0u32, FileStamp { size: 16_384, mtime_ms: 123_456 });
+    let saver_engine = engine.clone();
+    let saver_id = id.clone();
+    let saver_stamps = stamps.clone();
+    let saver = std::thread::spawn(move || saver_engine.save_file_snapshot(&saver_id, &saver_stamps));
+
+    entered_rx.recv_timeout(Duration::from_secs(5)).expect("save_filehealth entered disk phase");
+
+    // Reads on self.filehealth, list(), and a full tick() must proceed without waiting for the disk flush.
+    let start = Instant::now();
+    assert!(engine.filehealth.lock().has(&id));
+    let _ = engine.list().unwrap();
+    engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "filehealth read + list + tick should not block on filehealth disk flush (took {elapsed:?})"
+    );
+
+    *engine.before_filehealth_write.lock() = None;
+    release_tx.send(()).unwrap();
+    saver.join().unwrap();
+
+    let disk = HealthStore::load(&engine.session_dir);
+    assert_eq!(disk.get(&id).unwrap().by_index(), stamps);
+    engine.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn apply_file_snapshots_batches_multiple_updates_into_one_write() {
+    let (engine, base, id, h) = finished_torrent("batch-filehealth");
+    let mut old_stamps = BTreeMap::new();
+    old_stamps.insert(0u32, FileStamp { size: 1, mtime_ms: 1 });
+    {
+        let mut store = engine.filehealth.lock();
+        store.set("old-1", &old_stamps);
+        store.set("old-2", &old_stamps);
+        store.remove(&id);
+    }
+
+    let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let writes_hook = writes.clone();
+    *engine.before_filehealth_write.lock() = Some(Arc::new(move || {
+        writes_hook.fetch_add(1, Ordering::SeqCst);
+    }));
+
+    engine.apply_file_snapshots(
+        &["old-1".to_string(), "old-2".to_string()],
+        &[(id.clone(), h.clone())],
+    );
+
+    assert_eq!(writes.load(Ordering::SeqCst), 1, "batched snapshot updates should flush once");
+    let disk = HealthStore::load(&engine.session_dir);
+    assert!(!disk.has("old-1") && !disk.has("old-2") && disk.has(&id));
+
+    *engine.before_filehealth_write.lock() = None;
+    engine.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
