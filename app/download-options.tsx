@@ -146,7 +146,8 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   // Edge-to-edge Android does not resize for the keyboard, so lift the list and the Download button by what it covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
   const { height, fontScale } = useWindowDimensions();
-  const pinActions = height - kbInset >= MIN_PINNED_HEIGHT;
+  const narrow = useNarrowText();
+  const pinActions = !narrow && height - kbInset >= MIN_PINNED_HEIGHT;
   const stackExt = fontScale >= 1.295;
 
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -273,7 +274,6 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   // Photo and All save items of the post (through the queue when there are several), not one row of the list below.
   const itemMode = activeMode === 'photo' || activeMode === 'all';
   // Two tiles a row, or one when large text leaves too little room for two.
-  const narrow = useNarrowText();
   // The tiles slide in as the list arrives, like the files of a torrent.
   const itemsArriving = useArrivalClock(itemMode);
   // The preview grid's tiles, kept while nothing they show changes: typing a file name does not rebuild them.
@@ -929,7 +929,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   if (phase === 'ask') {
     const prompt = C.readPrompt(url, hostOf(url) || url);
     return (
-      <Screen title={C.title} onBack={close}>
+      <Screen title={C.title} onBack={close} scroll contentStyle={{ flexGrow: 1, justifyContent: 'center' }}>
         <EmptyBlock icon={prompt.icon} title={prompt.title} body={C.readThisBody} primary={{ label: prompt.label, onPress: () => void startRead(false, null) }} />
       </Screen>
     );
@@ -996,7 +996,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
     const toBrowser = (action.primary === 'browser' || action.secondary === 'browser') && (!privateOpen || (!!url && videoPrefs.privateBrowsing));
     const browserButton = { label: signInCopy.openInBrowser, accessibilityLabel: BROWSER_ACTION_ACCESSIBILITY_LABEL, onPress: () => openBrowser(router, { url }, 'replace') };
     return (
-      <Screen title={C.title} onBack={close}>
+      <Screen title={C.title} onBack={close} scroll contentStyle={{ flexGrow: 1, justifyContent: 'center' }}>
         <EmptyBlock
           icon="warning"
           error
@@ -1034,7 +1034,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const thumbUri = privateOpen ? null : photos.length ? (itemTiles.length === 1 ? itemTiles[0].preview : null) : info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? info.thumbnail : null;
   const headImage =
     thumbUri && failedThumb !== thumbUri ? (
-      <Image source={{ uri: thumbUri }} style={styles.thumb} resizeMode="cover" onError={() => setFailedThumb(thumbUri)} accessibilityIgnoresInvertColors />
+      <Image source={{ uri: thumbUri }} style={narrow ? styles.thumbStacked : styles.thumb} resizeMode="cover" onError={() => setFailedThumb(thumbUri)} accessibilityIgnoresInvertColors />
     ) : null;
   const destBlock = (
     <>
@@ -1107,10 +1107,10 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
     const columns = narrow ? 1 : 2;
     const listHeader = (
       <View style={styles.headerBlock}>
-        <View style={styles.head}>
+        <View style={[styles.head, narrow && styles.headStacked]}>
           {headImage}
-          <View style={styles.headText}>
-            <Text style={styles.title} numberOfLines={3}>{info.title || photoCopy.label}</Text>
+          <View style={narrow ? styles.headTextStacked : styles.headText}>
+            <Text style={styles.title} numberOfLines={narrow ? undefined : 3}>{info.title || photoCopy.label}</Text>
             {meta ? <Text style={styles.meta}>{meta}</Text> : null}
           </View>
         </View>
@@ -1166,7 +1166,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       </View>
     );
     const actions = (
-      <View style={styles.footer}>
+      <View style={[styles.footer, !pinActions && styles.footerInline]}>
         <Text style={styles.footerSize} accessibilityLiveRegion="polite">{summary}</Text>
         <ButtonPair>
           <Button
@@ -1240,7 +1240,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const meta = [siteName, info.durationSec ? clockText(info.durationSec) : null].filter(Boolean).join(' · ');
   const blocked = adding || doesntFit || nameProblem !== null || needsLanguage || save.blocked;
   const actions = (
-      <View style={styles.footer}>
+      <View style={[styles.footer, !pinActions && styles.footerInline]}>
         <Text style={styles.footerSize} accessibilityLiveRegion="polite">{!audioMode && picked.audio ? summary : `${C.youllGet} ${summary}`}</Text>
         {/* A batch of photos or a whole post goes through the playlist queue, which has its own list. A full phone still
             allows this: it downloads nothing. */}
@@ -1257,10 +1257,10 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
     <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
       <View ref={kbRef} style={[styles.fill, { paddingBottom: kbInset }]}>
       <ScrollView style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <View style={styles.head}>
+        <View style={[styles.head, narrow && styles.headStacked]}>
           {headImage}
-          <View style={styles.headText}>
-            <Text style={styles.title} numberOfLines={3}>{info.title || picked.label}</Text>
+          <View style={narrow ? styles.headTextStacked : styles.headText}>
+            <Text style={styles.title} numberOfLines={narrow ? undefined : 3}>{info.title || picked.label}</Text>
             {meta ? <Text style={styles.meta}>{meta}</Text> : null}
           </View>
         </View>
@@ -1598,8 +1598,11 @@ const makeStyles = perTheme((c: ThemeColors) =>
     heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
     loadingBar: { width: '70%' },
     head: { flexDirection: 'row', gap: spacing.md, alignItems: 'center' },
+    headStacked: { flexDirection: 'column', alignItems: 'flex-start' },
     thumb: { width: 96, height: 54, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
+    thumbStacked: { width: '100%', aspectRatio: 16 / 9, borderRadius: radius.md, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
     headText: { flex: 1, gap: spacing.xs },
+    headTextStacked: { alignSelf: 'stretch', gap: spacing.xs },
     title: { ...type.bodyStrong, fontSize: type.size.md, color: c.text },
     meta: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
     labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
@@ -1608,6 +1611,7 @@ const makeStyles = perTheme((c: ThemeColors) =>
     cards: { gap: spacing.sm },
     ext: { ...type.mono, fontSize: type.size.lg, color: c.textMuted },
     footer: { padding: spacing.lg, gap: spacing.sm, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.bg },
+    footerInline: { paddingHorizontal: 0, paddingBottom: 0, borderTopWidth: 0 },
     footerSize: { ...type.body, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
     subRow: { borderRadius: radius.md, overflow: 'hidden' },
     subRowContent: { paddingHorizontal: spacing.md },
