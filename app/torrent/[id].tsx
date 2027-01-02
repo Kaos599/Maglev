@@ -55,7 +55,7 @@ import {
   type HealthBanner,
 } from '../../components/detail/fileHealthMachine';
 import { addedFrom } from '../../utils/search/addedFrom';
-import { ExistingFilesSheet } from '../../components/detail/ExistingFilesSheet';
+import { ExistingFilesSheet, type ExistingFilesStatus } from '../../components/detail/ExistingFilesSheet';
 import { CheckingFiles } from '../../components/detail/CheckingFiles';
 import { cantUseSheet, checkingPage, differSheet, fileLeaf, filesHereSheet, type SheetButtonId } from '../../components/detail/existingFiles';
 import { FileListRow } from '../../components/detail/FileListRow';
@@ -227,6 +227,7 @@ export default function TorrentDetailScreen() {
   const [moveBusy, setMoveBusy] = useState(false);
   // Continue is on its way: the folder check, the picker, and the start of the copy.
   const [takeBusy, setTakeBusy] = useState(false);
+  const [takeStatus, setTakeStatus] = useState<ExistingFilesStatus | null>(null);
   const [moveError, setMoveError] = useState<{ text: string; pickAgain: boolean } | null>(null);
   /** Trackers removed a moment ago, hidden until the next detail read stops listing them. */
   const [hiddenTrackers, setHiddenTrackers] = useState<string[]>([]);
@@ -432,6 +433,9 @@ export default function TorrentDetailScreen() {
       setChoiceOpen(false);
     }
   }, [fh.kind]);
+  useEffect(() => {
+    if (!choiceOpen) setTakeStatus(null);
+  }, [choiceOpen]);
 
   // Tick once a second while the "Find more peers" cool-down is showing (in the menu, or on "Ask trackers again").
   useEffect(() => {
@@ -1178,6 +1182,7 @@ export default function TorrentDetailScreen() {
   // While the copy runs the page is the checking list with its own Cancel; no question may cover it.
   const choice = choiceOpen && !existingSheet && !snap.takingOver ? folderChoiceDialog(fh, snap.holdReason) : null;
   const answerSheet = (id: SheetButtonId) => {
+    setTakeStatus(null);
     if (id === 'skip') sendFh({ type: 'SKIP_MISMATCH' });
     else if (id === 'replace') sendFh({ type: 'REPLACE_MISMATCH' });
     else if (id === 'newFolder') sendFh({ type: 'PICK_FOLDER' });
@@ -1189,18 +1194,22 @@ export default function TorrentDetailScreen() {
   // person backs out; then the copy runs in the background and this page shows it as a check.
   const continueTakeOver = async () => {
     if (!id) return;
+    setTakeStatus(null);
     setTakeBusy(true);
     try {
       let res = await maglevEngine.takeOverFiles(id, null);
       while (res.ok && res.needsFolder) {
-        if (res.wrongFolder && res.folder) showNotice({ tone: 'info', text: existingFilesCopy.filesHere.pickFolder(fileLeaf(res.folder)) });
+        if (res.wrongFolder && res.folder) {
+          setTakeStatus({ tone: 'warning', message: existingFilesCopy.filesHere.pickFolder(fileLeaf(res.folder)) });
+        }
         const picked = await maglevEngine.pickFolder(res.pickAt ?? null);
         if ('cancelled' in picked || !picked.uri) return;
+        setTakeStatus(null);
         res = await maglevEngine.takeOverFiles(id, picked.uri);
       }
-      if (!res.ok) showNotice({ tone: 'danger', text: existingFilesCopy.filesHere.failed });
+      if (!res.ok) setTakeStatus({ tone: 'danger', message: existingFilesCopy.filesHere.failed });
     } catch {
-      showNotice({ tone: 'danger', text: existingFilesCopy.filesHere.failed });
+      setTakeStatus({ tone: 'danger', message: existingFilesCopy.filesHere.failed });
     } finally {
       setTakeBusy(false);
     }
@@ -1729,8 +1738,12 @@ export default function TorrentDetailScreen() {
 
       <ExistingFilesSheet
         sheet={existingSheet}
-        onClose={() => setChoiceOpen(false)}
+        onClose={() => {
+          setTakeStatus(null);
+          setChoiceOpen(false);
+        }}
         onButton={answerSheet}
+        status={takeStatus}
         error={fh.error}
         busy={fh.kind === 'working' || fh.kind === 'picking' || takeBusy}
       />
@@ -1755,7 +1768,11 @@ export default function TorrentDetailScreen() {
         }
       >
         <Text style={styles.muted}>{choice?.body}</Text>
-        {fh.error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.muted}>{fh.error}</Text> : null}
+        {fh.error ? (
+          <View style={styles.dialogError}>
+            <Banner tone="danger" title={fh.error} />
+          </View>
+        ) : null}
       </Dialog>
 
       <PrioritySheet
@@ -2044,4 +2061,5 @@ const makeStyles = (c: ThemeColors) =>
     selectActionLabel: { ...type.body, fontSize: type.size.md, textAlign: 'center' },
     selectCount: { ...type.bodyStrong, fontSize: type.size.base, color: c.text, flex: 1 },
     muted: { ...type.body, fontSize: type.size.md, color: c.textMuted },
+    dialogError: { marginTop: spacing.md },
   });
