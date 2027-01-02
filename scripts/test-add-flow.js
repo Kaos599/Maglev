@@ -62,6 +62,23 @@ check('torrent discovery singles and groups the address count',
 const blocked = addDownload.split("if (phase === 'error' && errorView?.primary === 'blocked') {")[1]?.split('</Screen>')[0];
 check('blocked link keeps Network settings available while checking or resolving a duplicate',
   /\(duplicate\.checking \|\| duplicate\.recovery \|\| duplicate\.hit\)[\s\S]*label=\{addCopy\.openSettings\}[\s\S]*router\.push\('\/settings\/network'\)/.test(blocked ?? '') && addCopy.openSettings === 'Open settings');
+
+{
+  const updatingReading = addDownload.split("if (phase === 'updating' || phase === 'reading') {")[1]?.split('</Screen>')[0] ?? '';
+  const probing = addDownload.split("if (phase === 'probing') {")[1]?.split('</Screen>')[0] ?? '';
+  const allowDevice = addDownload.split("if (phase === 'error' && errorView?.primary === 'allowDevice') {")[1]?.split('</Screen>')[0] ?? '';
+  const centeredScrollRule = addDownload.match(/centeredScroll:\s*\{[^}]+\}/)?.[0] ?? '';
+  check('updating/reading, probing, and allowDevice branches scroll with flexGrow centering and no fixed flex: 1 wrapper',
+    /<Screen\b[^>]*\bscroll\b[^>]*contentStyle=\{styles\.centeredScroll\}/.test(updatingReading) &&
+    !/styles\.centered\b/.test(updatingReading) &&
+    /<Screen\b[^>]*\bscroll\b[^>]*contentStyle=\{styles\.centeredScroll\}/.test(probing) &&
+    !/styles\.centered\b/.test(probing) &&
+    /<Screen\b[^>]*\bscroll\b[^>]*contentStyle=\{styles\.centeredScroll\}/.test(allowDevice) &&
+    /\bflexGrow:\s*1\b/.test(centeredScrollRule) &&
+    !/\bflex:\s*1\b/.test(centeredScrollRule) &&
+    /alignItems:\s*'center'/.test(centeredScrollRule) &&
+    /justifyContent:\s*'center'/.test(centeredScrollRule));
+}
 check('blocked link pushes the typed Network route so Back returns to Add a link',
   blocked?.includes("label: addCopy.openSettings, onPress: () => router.push('/settings/network')")
   && read('app', 'settings', 'network.tsx').includes('<SettingsPage title={settingsACopy.network.network}>')
