@@ -319,6 +319,7 @@ const AppScreens = React.memo(function AppScreens({ engineFirst, access }: { eng
           <Stack.Screen name="settings/default-trackers" />
           <Stack.Screen name="settings/feeds" />
           <Stack.Screen name="settings/interface" />
+          <Stack.Screen name="settings/language" />
           <Stack.Screen name="settings/licenses" />
           <Stack.Screen name="settings/network" />
           <Stack.Screen name="settings/network-advanced" />

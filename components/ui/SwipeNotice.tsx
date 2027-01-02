@@ -1,3 +1,4 @@
+import { commonCopy } from '../../constants/commonCopy.ts';
 import React, { useLayoutEffect, useRef } from 'react';
 import { useWindowDimensions, type TextProps, type StyleProp, type ViewStyle } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
@@ -37,7 +38,7 @@ export function noticeDismissAccessibility(onDismiss?: () => void): NoticeTitleA
   if (!onDismiss) return {};
   return {
     accessible: true,
-    accessibilityActions: [{ name: 'dismiss', label: 'Dismiss' }],
+    accessibilityActions: [{ name: 'dismiss', label: commonCopy.actions.dismiss }],
     onAccessibilityAction: (e) => { if (e.nativeEvent.actionName === 'dismiss') onDismiss(); },
   };
 }

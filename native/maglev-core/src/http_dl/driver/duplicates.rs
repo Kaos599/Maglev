@@ -277,6 +277,8 @@ impl Downloads {
     /// False when the row must keep the facts it has: the whole file is already there, or storage can't tell or save the
     /// record. The transfer asks again before it touches anything, and ends on the storage's own error.
     pub(super) fn before_new_facts(r: &mut DlRecord, live: &mut Live, reply: &ProbeReply) -> bool {
+        // The server has answered: what it says counts from here, also when it gives no size.
+        r.seen_size = None;
         if r.stream.is_some() || r.keep_pending || r.name.is_empty() { return true; }
         match publication::find(r) {
             Ok(Found::Part(part)) if !part.whole => {}

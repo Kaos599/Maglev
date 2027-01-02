@@ -11,8 +11,8 @@ import org.json.JSONObject
  */
 data class ScanEntry(val url: String, val type: String, val width: Int, val height: Int, val name: String? = null, val embedUrl: String? = null, val slot: Int = 0, val playerTitle: String? = null, val mime: String? = null, val download: String? = null)
 
-/** What one report from the page holds. */
-data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean, val userAgent: String? = null, val locked: Boolean = false)
+/** What one report from the page holds. [wikiPage]: the document is a wiki's page about a file, though its address ends like the file's. */
+data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean, val userAgent: String? = null, val locked: Boolean = false, val wikiPage: Boolean = false)
 
 // Use the same title rules before either scanner gives an item its first usable name.
 private const val PLAYER_TITLE_JS = """
@@ -33,6 +33,137 @@ private const val PLAYER_TITLE_JS = """
         || /^(?:https?:|about:|blob:|data:|file:|just a moment|attention required|checking your browser|one moment|please wait)/i.test(pt)
         || /\.(?:m3u8|mpd)(?:[?#]|${'$'})/i.test(pt))) pt = '';
     return pt;
+  }
+"""
+
+/**
+ * Reads playlists that are written out as text. [names] answers what one is ([m], empty for no playlist) and the
+ * playlists it names ([rows]): the qualities of an HLS main playlist, or where a DASH one says it lives. [inside] finds
+ * such playlists in a script, quoted or in base64, and in the data: addresses there.
+ *
+ * A quality whose sound is a list of its own is left out: saved by itself it would be a silent film. So is an address
+ * with a placeholder in it. The pieces a playlist names are no files, so a playlist that names only those gives no row.
+ */
+internal const val PLAYLIST_TEXT_JS = """
+  var HLS = 'application/vnd.apple.mpegurl', DASH = 'application/dash+xml', TEXT_CAP = 262144;
+  function address(raw, base){
+    if (!raw || raw.length > 2048 || /[{}<>\s"\\]/.test(raw)) return '';
+    try {
+      var url = new URL(raw, base);
+      if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > 2048) return '';
+      return /(?:^|\/)(?:ads?|advertisement|preroll|beacon|pixel)(?:[.\/]|$)/i.test(url.pathname) ? '' : url.href.split('#')[0];
+    } catch (e) { return ''; }
+  }
+  function fields(line){
+    var out = {}, field = /([A-Z0-9-]+)=(?:"([^"]*)"|([^",]*))(?:,\s*|$)/y, pair;
+    field.lastIndex = line.indexOf(':') + 1;
+    while (field.lastIndex < line.length && (pair = field.exec(line))) out[pair[1]] = pair[2] === undefined ? pair[3] : pair[2];
+    return out;
+  }
+  function names(text, base){
+    var rows = [], m, url;
+    text = text.replace(/^\s+/, '');
+    if (/^(?:<\?xml[^>]*>\s*)?<MPD[\s>]/.test(text)) {
+      // One way to match only: two parts that both take spaces would keep the tab busy for minutes on a long run of them.
+      m = /<Location(?:\s[^>]{0,200})?>([^<]{1,2200})<\/Location>/.exec(text);
+      url = m && address(m[1].trim().replace(/&amp;/g, '&'), base);
+      return { m: DASH, rows: url ? [{ u: url, m: DASH }] : [] };
+    }
+    if (!/^#EXTM3U(?:\s|$)/.test(text)) return { m: '', rows: rows };
+    // By group of sounds: whether one of them is part of the quality itself.
+    var sounds = {}, next = null, best = {}, seen = false;
+    text.split(/\r?\n|\r/).forEach(function(raw){
+      var line = raw.trim(), a, id;
+      if (/^#EXT-X-MEDIA:/.test(line)) {
+        a = fields(line);
+        id = '@' + a['GROUP-ID'];
+        if (a.TYPE === 'AUDIO') sounds[id] = sounds[id] || !a.URI;
+      } else if (/^#EXT-X-STREAM-INF:/.test(line)) next = fields(line);
+      else if (line && line.charAt(0) !== '#') {
+        if (next) rows.push({ a: next, raw: line });
+        next = null;
+      }
+    });
+    rows = rows.filter(function(row){
+      row.size = /^(\d{1,5})x(\d{1,5})$/i.exec(row.a.RESOLUTION || '');
+      row.rate = Number(row.a.BANDWIDTH) || 0;
+      row.seen = !!row.size || !row.a.CODECS || !row.a.CODECS.split(',').every(function(c){ return /^\s*(?:mp4a|ac-3|ec-3|opus|flac|mp3)/i.test(c); });
+      row.u = address(row.raw, base);
+      return row.u && (row.a.AUDIO === undefined || sounds['@' + row.a.AUDIO]);
+    });
+    rows.forEach(function(row){ seen = seen || row.seen; });
+    // One row for each height, the best of it. The sound alone counts only where there is no picture at all.
+    rows.forEach(function(row){
+      var key = row.size ? row.size[2] : row.u;
+      if ((!seen || row.seen) && (!best[key] || best[key].rate < row.rate)) best[key] = row;
+    });
+    rows = Object.keys(best).map(function(key){ return best[key]; }).sort(function(a, b){ return a.rate - b.rate; }).slice(-6);
+    return { m: HLS, rows: rows.map(function(row){
+      return { u: row.u, m: HLS, w: row.size ? Number(row.size[1]) : undefined, h: row.size ? Number(row.size[2]) : undefined };
+    }) };
+  }
+  function unbase(s){
+    try {
+      s = s.replace(/\\/g, '');
+      if (s.indexOf('%') >= 0) s = decodeURIComponent(s);
+      return atob(s.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, ''));
+    } catch (e) { return ''; }
+  }
+  // The text in the quotes around [at], with its escapes undone. A script can hold JSON as text, so quotes and escapes
+  // can be one inside the other. A page can also have a script that is nothing but the playlist.
+  function quoted(s, at){
+    var from = at - 1, deep = 0, end = at, q, n;
+    while (from >= 0 && at - from < 20 && /\s/.test(s.charAt(from))) from--;
+    if (from < 0) return s.slice(at, at + TEXT_CAP);
+    q = s.charAt(from);
+    if (q !== '"' && q !== "'" && q !== '`') return '';
+    while (s.charAt(from - 1 - deep) === '\\' && deep < 8) deep++;
+    while ((end = s.indexOf(q, end + 1)) >= 0 && end - at <= TEXT_CAP) {
+      n = 0;
+      while (s.charAt(end - 1 - n) === '\\') n++;
+      if (deep ? n === deep : n % 2 === 0) return unescaped(s.slice(at, end - deep), deep);
+    }
+    return '';
+  }
+  function unescaped(s, deep){
+    for (var i = 0; i <= deep && i < 3; i++) s = s.replace(/\\(?:u([0-9a-f]{4})|x([0-9a-f]{2})|([\s\S]))/gi, function(all, u, x, c){
+      if (u || x) return String.fromCharCode(parseInt(u || x, 16));
+      return c === 'n' ? '\n' : c === 'r' ? '\r' : c === 't' ? '\t' : c === '\n' ? '' : c;
+    });
+    return s;
+  }
+  // What a data: address holds: a playlist, or text that names the address of one.
+  function data(s, at, base){
+    var head = /data:(?:(?:application|audio|video|text)\/(?!javascript|css|wasm|(?:x-)?font)[\w.+-]*)?((?:;[\w.=-]+)*),/iy, m, body, found, one, rows = [];
+    head.lastIndex = at;
+    if (!(m = head.exec(s))) return rows;
+    body = s.slice(head.lastIndex, head.lastIndex + TEXT_CAP);
+    if (/;base64$/i.test(m[1])) body = unbase(/^(?:[\w+\/=-]|\\\/|%2[BF]|%3D)*/i.exec(body)[0]);
+    else try { body = decodeURIComponent(/^[^"'`\s<>\\]*/.exec(body)[0]); } catch (e) { return rows; }
+    found = names(body, base);
+    if (found.m) return found.rows;
+    one = /https?:\/\/[^\s"'<>\\{}]{1,2048}?\.(m3u8|mpd)(?:[?#][^\s"'<>\\{}]*)?(?=[\s"'<>\\]|$)/gi;
+    while (rows.length < 5 && (m = one.exec(body))) if ((found = address(m[0], base))) rows.push({ u: found, m: m[1].toLowerCase() === 'mpd' ? DASH : HLS });
+    return rows;
+  }
+  // Every kind of place has ten tries, so a script full of pictures in base64 costs no more than another.
+  function inside(s, base){
+    var out = [], had = {};
+    [['#EXTM3U', function(at){ return names(quoted(s, at), base).rows; }],
+     ['<MPD', function(at){
+       var end = s.indexOf('</MPD>', at);
+       return names(unescaped(s.slice(at, Math.min(end < 0 ? s.length : end, at + TEXT_CAP)), 0), base).rows;
+     }],
+     ['I0VYVE0zV', function(at){ return names(unbase(/^(?:[\w+\/=-]|\\\/)*/.exec(s.slice(at, at + TEXT_CAP))[0]), base).rows; }],
+     ['data:', function(at){ return data(s, at, base); }]].forEach(function(kind){
+      var at = -1, tries = 0;
+      while (tries++ < 10 && (at = s.indexOf(kind[0], at + 1)) >= 0) kind[1](at).forEach(function(row){
+        if (had[row.u]) return;
+        had[row.u] = true;
+        out.push(row);
+      });
+    });
+    return out;
   }
 """
 
@@ -69,14 +200,14 @@ object PageScan {
   // every change, for reports nobody takes any more.
   try { if (window.__maglevScanStop) window.__maglevScanStop(); } catch (e) {}
   window.__maglevN = N;
-  var emeSent = false, lockSent = false;
+  var emeSent = false, lockSent = false, wikiSent = false;
   // Many players ask which protection the phone has before they load anything, so only lock() warrants a warning.
   function eme(){ if (emeSent) return; emeSent = true; post({ items: [], eme: true }); }
   // Protected media really plays here: the browser met encrypted data, or a player holds keys.
   function lock(){ if (lockSent) return; lockSent = emeSent = true; post({ items: [], eme: true, locked: true }); }
   // The UA this page was served to, reported once per page load. Frames of the page share it.
   setTimeout(function(){ try { post({ items: [], ua: navigator.userAgent }); } catch (e) {} }, 0);
-${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    var blob = blobSeen && !blobSent;\n    if (blob) blobSent = true;\n    if (list.length || blob) post({ items: list, blob: blob });")}
+${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    var blob = blobSeen && !blobSent;\n    if (blob) blobSent = true;\n    if (list.length || blob) post({ items: list, blob: blob });\n    if (!wikiSent && FILE.test(document.URL) && wikiPage(new URL(document.URL))) { wikiSent = true; post({ items: [], wikiPage: true }); }")}
   try {
     var nav = navigator, orig = nav.requestMediaKeySystemAccess;
     if (orig && !orig.__mg) {
@@ -124,7 +255,26 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     var suffix = dot > 0 && name.length - dot <= 8 ? name.slice(dot) : '';
     return name.slice(0, 120 - suffix.length).replace(/[\ud800-\udbff]${'$'}/, '').trim() + suffix;
   }
-  function fileAddress(href, download){
+  // A wiki that runs MediaWiki gives every file a page of its own, "/wiki/File:Title.webm", with more pages for its
+  // subtitles and its discussion. File names can't hold a colon there, so a link that the wiki wrote with a name like
+  // that leads to a page. Three links stay: one under another page's name, since a special page can send the file
+  // itself, one the wiki marks as external, and one to another wiki with a different address scheme. The top of another
+  // site is no sign of a wiki there. What made the page is looked up once a scan: a page that is no wiki can list
+  // thousands of files with a colon in their names.
+  var isWiki = false, wikiAsked = -1;
+  function wikiPage(url, external){
+    try {
+      var path = decodeURIComponent(url.pathname), at = path.lastIndexOf('/') + 1, here = new URL(document.URL);
+      if (!/^[^:]+:[^:]/.test(path.slice(at)) || path.slice(0, at).indexOf(':') >= 0) return false;
+      var folder = url.pathname.slice(0, url.pathname.lastIndexOf('/') + 1), other = url.host !== here.host;
+      if ((external || other) && here.pathname.slice(0, here.pathname.lastIndexOf('/') + 1) !== folder || (other && folder === '/')) return false;
+      if (isWiki || wikiAsked === last) return isWiki;
+      wikiAsked = last;
+      isWiki = /^MediaWiki\b/.test(document.querySelector('meta[name="generator"]').getAttribute('content'));
+      return isWiki;
+    } catch (e) { return false; }
+  }
+  function fileAddress(href, download, external){
     if (typeof href !== 'string' || !href || href.length > 2048 || /^\s*#/.test(href)) return '';
     // Skip URL parsing for ordinary navigation links. The raw check is only a cheap rejection.
     if (download == null && !FILE.test(href) && !/^[^?#]*%/.test(href)) return '';
@@ -133,7 +283,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
       if (!/^https?:${'$'}/.test(url.protocol) || url.username || url.password) return '';
       if (download != null) return href.trim() && url.href;
       var tail = decodeURIComponent(url.pathname.substring(url.pathname.lastIndexOf('/') + 1));
-      return !/[\/\\\x00-\x1f\x7f-\x9f?#]/.test(tail) && FILE.test(tail) ? url.href : '';
+      return !/[\/\\\x00-\x1f\x7f-\x9f?#]/.test(tail) && FILE.test(tail) && !wikiPage(url, external) ? url.href : '';
     } catch (e) { return ''; }
   }
   function isSubtitleLink(href){
@@ -340,7 +490,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
       }
     }
     // A quoted address is an address; a bare "video.mp4" in code is not, and neither is a template with {braces}.
-    re = /["']([^"'\s<>{}]{1,2048}?\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)(?:[?#][^"'\s<>{}]*)?)["']/gi;
+    re = /["'`]([^"'`\s<>{}]{1,2048}?\.(?:m3u8|mpd|mp4|webm|mp3|m4a|aac|flac|ogg|opus|wav|wma|m4b)(?:[?#][^"'`\s<>{}]*)?)["'`]/gi;
     // Skip a short run of ads or pieces without spending all twenty media candidates on them.
     var inspected = 0;
     guard = 0;
@@ -453,7 +603,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) lock();", after = "    
     for (i = 0; i < els.length && i < 3000; i++) {
       var href = els[i].getAttribute('href');
       var download = els[i].getAttribute('download');
-      var url = fileAddress(href, download);
+      var url = fileAddress(href, download, /(?:^|\s)external(?:\s|${'$'})/.test(els[i].getAttribute('class')));
       if (url) push(list, url, 'link', 0, 0, null, undefined, undefined, undefined,
         downloadName(download));
     }
@@ -698,7 +848,7 @@ $after
         val address = o.opt("documentUrl") as? String ?: return null
         if (expectedUrl.isNullOrEmpty() || address.substringBefore('#') != expectedUrl.substringBefore('#')) return null
         val ua = o.optString("ua", "").trim().takeIf { it.isNotEmpty() && it.length <= MAX_UA_CHARS }
-        return ScanReport(entriesOf(o), o.optBoolean("eme", false), o.optBoolean("blob", false), ua, o.optBoolean("locked", false))
+        return ScanReport(entriesOf(o), o.optBoolean("eme", false), o.optBoolean("blob", false), ua, o.optBoolean("locked", false), o.optBoolean("wikiPage", false))
     }
 
     /** The items of one report object, each field checked and capped. Shared by the main-frame and frame reports. */
@@ -778,6 +928,8 @@ $after
  * "pdf"), what the frame's players play now ([playing]), the playlists that the one at [url] names ([names]), or a whole
  * file a script loaded for a player ([url], [mime], and in [whole] its size, 0 when nobody said or its bytes don't
  * agree; [complete] when its bytes still describe all of it), or that a look found a piece of a stream ([piece]), or with [locked] that the frame plays something protected.
+ * With [written] nothing fetched the playlist at [url]: one that is written out in the page names it, as a quality of
+ * [width] by [height] when it says so.
  */
 data class SniffMessage(
     val url: String?,
@@ -792,6 +944,9 @@ data class SniffMessage(
     /** With [blob]: no blob was seen, but pieces of a stream that only a player asks for. */
     val pieces: Boolean = false,
     val complete: Boolean = false,
+    val written: Boolean = false,
+    val width: Int? = null,
+    val height: Int? = null,
 )
 
 /**
@@ -813,6 +968,9 @@ data class SniffMessage(
 object StreamSniff {
     /** Keep a prefix check out of the player's own request history. */
     const val INSPECTION_ACCEPT = "application/vnd.apple.mpegurl, application/dash+xml, */*;q=0.1"
+
+    /** No picture is wider or higher than this. */
+    private const val MAX_SIDE = 16384
     /** The web-message object in the isolated world. */
     const val WORLD_OBJECT = "maglevSniff"
     /** The web-message object in the page's world. Not a name a page would look for; the script removes it at once. */
@@ -1072,7 +1230,7 @@ object StreamSniff {
     var TYPES = { 'application/vnd.apple.mpegurl': 1, 'application/x-mpegurl': 1, 'application/mpegurl': 1, 'application/octet-stream-m3u8': 1,
       'audio/mpegurl': 1, 'audio/x-mpegurl': 1, 'audio/vnd.apple.mpegurl': 1, 'application/dash+xml': 1 };
     // Filled in by [PLAYING_JS], which only Maglev's own world gets.
-    var playing = null;
+    var playing = null, texts = null;
     var seen = {}, n = 0, probes = 0, blobSent = false;
     // Older WebViews (before Chrome 145) leave contentType off resource timing, so there the type is read from a
     // header-only fetch of the few requests that could be playlists (a script's own data fetches, not files with a known kind).
@@ -1101,6 +1259,7 @@ object StreamSniff {
       reported[u] = true;
       n++;
       send({ t: 'm', u: u, m: t, n: generation });
+      if (t === 'application/dash+xml') trackDash(u);
     }
     var queue = [], pendingHeaders = [], inFlight = 0, active = new Set();
     // A blob player can fetch a playlist whose address and response type both look like page assets.
@@ -1124,6 +1283,8 @@ object StreamSniff {
     // Which playlists belong together is written in the main one only: the order a page asks for them in proves nothing.
     // Reads for that have eight places of their own, or a live player's many playlists would use up those of `reserved`.
     var lists = [], listed = {}, total = 0, named = {}, reading = false, nameReads = 0, mains = 0;
+    // DASH lists to read for the files they play from, two a page, and whether a script asked for a file they could name.
+    var dashes = [], dashCount = 0, single = false;
     var NOT_FILE = /\.(?:ts|m3u8|mpd|jpe?g|png|gif|webp|avif|svg)$/i;
     var MEDIA = /\.(?:mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav)$/i;
     var played = {}, loads = 0, files = 0, docs = 0;
@@ -1316,14 +1477,32 @@ object StreamSniff {
       if (!oneUse(u) && (publicUrl(u) || cachedPlayerUrl(u))) lists.push(u);
       read();
     }
+    /** A DASH list can play from whole files of one track each. Alone those are a film with no sound, or only the sound. */
+    function trackDash(u){
+      if (!playing || listed[u] || dashCount >= 2 || oneUse(u) || !(publicUrl(u) || cachedPlayerUrl(u))) return;
+      listed[u] = true;
+      dashCount++;
+      dashes.push(u);
+      read();
+    }
     /**
      * Reads the playlists in the order the page asked for them, one at a time: the main one mostly comes first, and
      * then what it names needs no request. A playlist with no other beside it has nothing to be told apart from. Eight
      * are read, and two more for each that turned out to be a main one: a feed needs one or two for every video.
      */
     function read(){
-      if (!inspect || reading || total < 2 || typeof AbortController !== 'function' || typeof fetch !== 'function' || typeof TextDecoder !== 'function') return;
-      while (lists.length && nameReads < Math.min($MAX_NAME_READS, 8 + 2 * mains) && probes < $MAX_PROBES) {
+      if (!inspect || reading || typeof AbortController !== 'function' || typeof fetch !== 'function' || typeof TextDecoder !== 'function') return;
+      // Without a file it could name, a DASH list has nothing to tell.
+      if (single && dashes.length && probes < $MAX_PROBES) {
+        var dash = dashes.shift();
+        seen[dash] = 1;
+        probes++;
+        reading = true;
+        queue.push({ url: dash, body: true, list: true });
+        pump();
+        return;
+      }
+      while (total > 1 && lists.length && nameReads < Math.min($MAX_NAME_READS, 8 + 2 * mains) && probes < $MAX_PROBES) {
         var u = lists.shift();
         if (named[plain(u)]) continue;
         seen[u] = 1;
@@ -1368,7 +1547,9 @@ object StreamSniff {
     }
     /** Tells the app which playlists the one at [u] names. A live playlist also points at its siblings, which counts for nothing. */
     function names(u, body, generation){
-      if (!playing || generation !== owner || !/^#EXTM3U[ \t]*(?:\r?\n|$)/.test(body.text)) return;
+      if (!playing || generation !== owner) return;
+      if (/^\s*</.test(body.text)) return tell(u, body.whole ? tracksOf(u, body.text) : [], generation);
+      if (!/^#EXTM3U[ \t]*(?:\r?\n|$)/.test(body.text)) return;
       var lines = body.text.split(/\r?\n/), found = [], next = false;
       if (!body.whole) lines.pop();
       function add(raw){
@@ -1389,8 +1570,97 @@ object StreamSniff {
           while (field.lastIndex < line.length && (pair = field.exec(line))) if (pair[1] === 'URI' && pair[2]) add(pair[2]);
         }
       });
-      // The app refuses a message over MAX_MESSAGE_CHARS, and one address alone can take a quarter of that.
       if (found.length) mains++;
+      tell(u, found, generation);
+    }
+    /**
+     * The files a DASH list plays its tracks from, or none when the download of the list could not stand in for them: a
+     * live or protected list, one of several periods, one with no length, one whose sound can't be joined to its picture.
+     * These are the rules of the engine's own reader (stream/dash.rs): a list it refuses would leave nothing to save.
+     * What isn't read here stays a row, so anything out of the ordinary ends the reading.
+     */
+    function tracksOf(u, text){
+      var found = [], firsts = {}, open = [], periods = 0, length = '', at = 0, films = 0, sounds = 0, joins = 0, odd = false, tag;
+      text = text.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>/g, ' ');
+      // A bare "&" is no XML. A player can forgive it, the engine does not.
+      if (/<!|<(?:[\w.-]+:)?(?:ContentProtection|SegmentTemplate|SegmentList)\b|&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);)/.test(text)) return [];
+      var tags = /\s*<(\/?)([\w.:-]+)((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>([^<]*)/y;
+      function attributes(raw){
+        var out = {}, one = /\s+([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, hit;
+        while ((hit = one.exec(raw))) out[hit[1]] = hit[2] === undefined ? hit[3] : hit[2];
+        return out;
+      }
+      // Each level can name a base, and more than one server for it. The player picks any, the engine the first.
+      function bases(){
+        return open.reduce(function(from, level){
+          var next = [];
+          level.bases.forEach(function(raw){
+            from.forEach(function(base){ try { if (next.length < 16) next.push(new URL(raw, base).href); } catch (e) {} });
+          });
+          return level.bases.length ? next : from;
+        }, [u]);
+      }
+      /** Whether the engine can join this sound to a picture. Mirrors `incompatible_join_audio` in stream/mod.rs. */
+      function joinable(codecs){
+        return /(?:^|,)\s*(?:aac|mp4a|mp4a\.40\.[^,]*)\s*(?:,|$)/i.test(codecs || '') ||
+          !/(?:^|,)\s*(?:opus|ac-3|ec-3|flac|vorbis|mp3|mp4a\.69|mp4a\.6b)\s*(?:[.,]|$)/i.test(codecs || '');
+      }
+      // The innermost open tag is a track that was read to its end. The engine looks for tracks in one place only.
+      function track(){
+        if (open.map(function(level){ return level.name; }).join('/') !== 'MPD/Period/AdaptationSet/Representation') return;
+        var set = open[2].has, has = open[3].has, type = has.mimeType === undefined ? set.mimeType : has.mimeType;
+        var film = set.contentType === 'video' || /^video\//.test(type);
+        if (!film && set.contentType !== 'audio' && !/^audio\//.test(type)) {
+          // Subtitles and pictures are no part of the film, so the download skips them.
+          if (!type && !set.contentType) odd = true;
+          return;
+        }
+        if (film) films++;
+        else {
+          sounds++;
+          if (joinable(has.codecs === undefined ? set.codecs : has.codecs)) joins++;
+        }
+        // The list's own address is what the tracks start from, so one with no base of its own is no file.
+        if (!open.some(function(level){ return level.bases.length; })) odd = true;
+        bases().forEach(function(url, server){
+          url = url.split('#')[0];
+          if (url === u || !/^https?:/.test(url) || url.length > 2048 || !MEDIA.test(url.split('?')[0])) return;
+          if (!server) firsts[url] = true;
+          if (found.length < $MAX_NAMES && found.indexOf(url) < 0) found.push(url);
+        });
+      }
+      while ((tag = tags.exec(text))) {
+        at = tags.lastIndex;
+        var name = tag[2], inside = open.length, has = attributes(tag[3]);
+        if (tag[1]) {
+          if (!inside || open[inside - 1].name !== name) return [];
+          if (name === 'Representation') track();
+          open.pop();
+          continue;
+        }
+        if (!inside && name !== 'MPD') return [];
+        if (name === 'MPD') {
+          if (has.type === 'dynamic') return [];
+          length = has.mediaPresentationDuration || '';
+        }
+        if (name === 'Period') {
+          if (++periods > 1) return [];
+          if (has.duration !== undefined) length = has.duration;
+        }
+        if (name === 'BaseURL' && inside && !tag[4] && tag[5].trim() && open[inside - 1].bases.length < 4) open[inside - 1].bases.push(tag[5].trim().replace(/&(?:amp|#38|#x26);/g, '&'));
+        open.push({ name: name, bases: [], has: has });
+        if (tag[4]) {
+          if (name === 'Representation') track();
+          open.pop();
+        }
+      }
+      if (open.length || text.slice(at).trim() || odd || (films && sounds && !joins)) return [];
+      if (!/^\s*P(?=.*[1-9])(?:\d+(?:\.\d+)?[YMWD])*(?:T(?:\d+(?:\.\d+)?[HMS])*)?\s*$/.test(length)) return [];
+      // A single file is the whole film, so it can stand beside the list, on however many servers it is.
+      return Object.keys(firsts).length > 1 ? found : [];
+    }
+    /** Sends what the list at [u] names. The app refuses a message over MAX_MESSAGE_CHARS, and one address alone can take a quarter of that. */
+    function tell(u, found, generation){
       var part = [], base = stringify.call(J, u).length + 100, size = base;
       found.forEach(function(url){
         named[plain(url)] = true;
@@ -1699,7 +1969,12 @@ object StreamSniff {
           continue;
         }
         if (/\.m3u8$/i.test(u.split(/[?#]/)[0])) track(u);
+        if (/\.mpd$/i.test(u.split(/[?#]/)[0])) trackDash(u);
         if (piece(u, t)) continue;
+        if (!single && MEDIA.test(u.split(/[?#]/)[0])) {
+          single = true;
+          read();
+        }
         if (!HAS_TYPE && !NOT_LIST.test(u.split(/[?#]/)[0])) {
           seen[u] = 1;
           probe(u);
@@ -1799,7 +2074,9 @@ object StreamSniff {
       lists = [];
       listed = {};
       named = {};
-      total = nameReads = mains = 0;
+      total = nameReads = mains = dashCount = 0;
+      dashes = [];
+      single = false;
       reading = false;
       blobSent = false;
       earlyBlob = false;
@@ -1879,6 +2156,7 @@ object StreamSniff {
       if (pendingBlob) notifyBlob();
       // A player goes on through an address change. The app forgot it, so this frame says so again.
       if (playing) playing.again();
+      if (texts) texts.again();
     };
     window.addEventListener('pagehide', function(event){
       if (!event.isTrusted || detached) return;
@@ -1910,6 +2188,81 @@ object StreamSniff {
     document.addEventListener('loadedmetadata', media, true);
     document.addEventListener('play', media, true);
     ${playing(obj)}
+    /**
+     * A page can carry a playlist as text, in a script of its own or in a data: address, and hand it to its player from
+     * there. No request names it. So each inline script is read once, when the document is complete or when it is added
+     * later, in idle time and two million characters for a document at most. Nothing is asked for and nothing is kept
+     * but the addresses. An address change in the page starts a new list, so what the page still holds is told again.
+     */
+    if ('$obj' !== '$PAGE_OBJECT') texts = (function(){
+      var reader = null, read = new WeakMap(), kept = [], said = {}, count = 0, left = 2000000, timer = 0, last = -1000, eyes = null;
+      function load(){
+        $PLAYLIST_TEXT_JS
+        return inside;
+      }
+      function tell(row){
+        if (!owner || detached || count >= 12 || said[row.u]) return;
+        said[row.u] = true;
+        count++;
+        send({ t: 'm', i: 1, u: row.u, m: row.m, w: row.w, h: row.h, n: owner });
+      }
+      function take(el, text){
+        text = text.slice(0, Math.min(1000000, left));
+        left -= text.length;
+        reader = reader || load();
+        var rows = reader(text, document.baseURI);
+        if (!rows.length || kept.length >= 12) return;
+        kept.push({ el: el, rows: rows });
+        rows.forEach(tell);
+      }
+      function pass(idle){
+        timer = 0;
+        last = performance.now();
+        if (detached) return;
+        var els = document.getElementsByTagName('script'), i, src, full = false;
+        for (i = 0; i < els.length && i < 512 && left > 0; i++) {
+          if (read.has(els[i])) continue;
+          // The rest waits for the next idle moment, so a long page never holds up typing or scrolling.
+          if (idle && !idle.didTimeout && idle.timeRemaining() < 5) { full = true; break; }
+          read.set(els[i], '');
+          if (els[i].getAttribute('src') === null) take(els[i], els[i].textContent || '');
+        }
+        ['video', 'audio', 'source'].forEach(function(tag){
+          els = document.getElementsByTagName(tag);
+          for (i = 0; i < els.length && i < 64 && left > 0; i++) {
+            src = els[i].getAttribute('src');
+            if (!src || !/^data:/i.test(src) || read.get(els[i]) === src) continue;
+            read.set(els[i], src);
+            take(els[i], src);
+          }
+        });
+        if (full) later();
+      }
+      function later(){
+        if (timer) return;
+        timer = setTimeout(function(){
+          if (typeof requestIdleCallback === 'function') requestIdleCallback(pass, { timeout: 2000 });
+          else pass(null);
+        }, Math.max(0, 1000 - (performance.now() - last)));
+      }
+      function start(){
+        if (eyes || typeof MutationObserver !== 'function') return;
+        eyes = new MutationObserver(function(records){
+          if (records.some(function(r){ return r.addedNodes.length; })) later();
+        });
+        eyes.observe(document, { childList: true, subtree: true });
+        later();
+      }
+      // Before that the parser can still be writing the script it is at.
+      if (/^(?:interactive|complete)$/.test(document.readyState)) start();
+      else document.addEventListener('DOMContentLoaded', start, { once: true });
+      return { again: function(){
+        said = {};
+        count = 0;
+        kept.forEach(function(k){ if (k.el.isConnected) k.rows.forEach(tell); });
+        if (eyes) later();
+      } };
+    })();
   } catch (e) {}
 })();
 """
@@ -1958,7 +2311,11 @@ object StreamSniff {
                 val mime = o.optString("m", "")
                 if (url.isEmpty() || url.length > PageScan.MAX_URL_CHARS || mime.isEmpty() || mime.length > 100) return null
                 if (FoundClassifier.classifyByMime(url, mime) == null) return null
-                SniffMessage(url, mime, false)
+                if (o.optInt("i") != 1) return SniffMessage(url, mime, false)
+                SniffMessage(
+                    url, mime, false, written = true,
+                    width = o.optInt("w").takeIf { it in 1..MAX_SIDE }, height = o.optInt("h").takeIf { it in 1..MAX_SIDE },
+                )
             }
             "d" -> SniffMessage(null, null, false, piece = true, locked = o.optInt("x") == 1)
             "f" -> {

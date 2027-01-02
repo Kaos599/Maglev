@@ -156,6 +156,7 @@ impl Downloads {
                 sort_folders,
                 video: opts.video.clone().filter(|v| !v.origin.is_empty()),
                 added_at: now_secs(),
+                seen_size: opts.shown_before(),
                 down_limit_bps: opts.down_limit_bps.unwrap_or(0),
                 segments: opts.segments.unwrap_or(1),
                 start_paused: opts.paused && reason.is_none(),
@@ -1279,6 +1280,11 @@ impl Downloads {
     pub fn network_changed(self: &Arc<Self>) {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
+        // A governance pause can arrive just before the handoff. Retire old-address
+        // delays for every row, but only restart tasks which are still active.
+        for live in inner.live.values_mut() {
+            live.split_deadline = None;
+        }
         for (id, rec) in inner.records.iter() {
             let resolving = match rec.state {
                 State::Downloading => false,
@@ -1322,11 +1328,17 @@ impl Downloads {
                 let live = inner.live.get(&r.id);
                 let downloading = r.state == State::Downloading;
                 let parts = live.and_then(|l| l.parts.as_ref());
-                let active = if downloading { parts.map_or(1, |p| p.active()) } else { 0 };
-                let mobile = if downloading {
+                // A replacement can be waiting on the previous split before it opens a connection.
+                let waiting = downloading && parts.is_none() && live.and_then(|l| l.split_deadline.as_ref())
+                    .is_some_and(|(source, deadline)| deadline.pending() && *source == target_key(&r.url));
+                let running = downloading && !waiting;
+                let active = if running { parts.map_or(1, |p| p.active()) } else { 0 };
+                let mobile = if running {
                     live.map_or(0, |l| parts.map_or(l.stream_mobile, |p| p.mobile_active()))
                 } else { 0 };
-                (r.clone(), live.map_or(0, |l| l.bps), downloading && live.is_some_and(|l| l.stalled),
+                let stalled = waiting || (downloading && live.is_some_and(|l| l.stalled));
+                let bps = if waiting { 0 } else { live.map_or(0, |l| l.bps) };
+                (r.clone(), bps, stalled,
                     active, mobile, live.is_some_and(boost_session))
             }).collect::<Vec<_>>()
         };
@@ -1374,7 +1386,7 @@ impl Downloads {
                     "added_queued": r.queued,
                     "sound": r.sound,
                     "stats": r.stats,
-                    "size": r.size,
+                    "size": r.size.or(r.seen_size),
                     "downloaded": r.held,
                     "down_bps": bps,
                     "stalled": stalled,

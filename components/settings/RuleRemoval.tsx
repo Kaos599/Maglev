@@ -3,6 +3,7 @@ import { StyleSheet, Text } from 'react-native';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Button, ButtonPair } from '../ui';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 
 interface Props {
   target: string;
@@ -18,8 +19,8 @@ export function RuleRemoval({ target, onCancel, onConfirm }: Props) {
     <>
       <Text style={styles.target}>{target}</Text>
       <ButtonPair>
-        <Button label="Delete rule" variant="dangerFilled" guardKey="delete-rule" fullWidth onPress={onConfirm} />
-        <Button label="Cancel" variant="secondary" fullWidth onPress={onCancel} />
+        <Button label={settingsBCopy.rule.delete} variant="dangerFilled" guardKey="delete-rule" fullWidth onPress={onConfirm} />
+        <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={onCancel} />
       </ButtonPair>
     </>
   );

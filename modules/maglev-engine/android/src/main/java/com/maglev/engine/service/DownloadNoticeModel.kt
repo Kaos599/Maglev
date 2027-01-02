@@ -463,7 +463,7 @@ object DownloadNoticeModel {
             slots = if (indeterminate) listOf(Slot(listOf(Seg(SLOT_LEN, TORRENT_DONE)))) else slots,
             indeterminate = indeterminate,
             barPct = barPct,
-            chip = if (chipPct >= 0) "$chipPct%" else null,
+            chip = if (chipPct >= 0) DownloadNoticeText.percent(chipPct) else null,
             promote = downloading.isNotEmpty(),
             publicTitle = publicTitle ?: title,
             publicText = if (publicTitle != null) DownloadNoticeText.UNLOCK_TO_SEE_MORE else "",

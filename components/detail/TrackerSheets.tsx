@@ -4,6 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { perTheme } from '../../constants/perTheme';
 import { Button, ButtonPair, Sheet, TextField } from '../ui';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 interface AddProps {
   visible: boolean;
@@ -29,8 +30,8 @@ export function AddTrackerSheet({ visible, onClose, busy, text, onTextChange, er
     <Sheet
       visible={visible}
       onClose={() => !busy && onClose()}
-      title="Add tracker"
-      subtitle="One address per line. Use http://, https:// or udp://."
+      title={transfersCopy.detail.trackers.addTitle}
+      subtitle={transfersCopy.detail.trackers.addSubtitle}
     >
       <TextField
         onSurface
@@ -43,14 +44,14 @@ export function AddTrackerSheet({ visible, onClose, busy, text, onTextChange, er
         autoFocus
         keyboardType="url"
         editable={!busy}
-        placeholder={'udp://tracker.example.org:1337/announce\nhttps://tracker.example.org/announce'}
+        placeholder={transfersCopy.detail.trackers.placeholder}
         error={error ?? undefined}
-        accessibilityLabel="Tracker addresses, one per line"
+        accessibilityLabel={transfersCopy.detail.trackers.addressesLabel}
       />
       <View style={s.actions}>
         <ButtonPair>
-          <Button label={count > 1 ? `Add ${count}` : 'Add'} fullWidth loading={busy} disabled={busy} onPress={onSubmit} />
-          <Button label="Cancel" variant="secondary" fullWidth disabled={busy} onPress={onClose} />
+          <Button label={count > 1 ? transfersCopy.detail.trackers.addCount({ count }) : transfersCopy.detail.trackers.add} fullWidth loading={busy} disabled={busy} onPress={onSubmit} />
+          <Button label={transfersCopy.detail.trackers.cancel} variant="secondary" fullWidth disabled={busy} onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>
@@ -72,17 +73,17 @@ export function RemoveTrackerSheet({ url, last, busy, onClose, onRemove }: Remov
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   return (
-    <Sheet visible={url !== null} onClose={() => !busy && onClose()} title="Remove this tracker?">
+    <Sheet visible={url !== null} onClose={() => !busy && onClose()} title={transfersCopy.detail.trackers.removeTitle}>
       <Text style={s.body}>{url ?? ''}</Text>
       <Text style={s.body}>
         {last
-          ? 'This is the last tracker. Peers can still be found without it, but it may take longer.'
-          : 'Maglev stops asking this tracker for peers. The other trackers keep working.'}
+          ? transfersCopy.detail.trackers.last
+          : transfersCopy.detail.trackers.removeBody}
       </Text>
       <View style={s.stack}>
         <ButtonPair>
-          <Button label="Remove" variant="dangerFilled" fullWidth loading={busy} onPress={onRemove} />
-          <Button label="Cancel" variant="secondary" fullWidth disabled={busy} onPress={onClose} />
+          <Button label={transfersCopy.detail.trackers.remove} variant="dangerFilled" fullWidth loading={busy} onPress={onRemove} />
+          <Button label={transfersCopy.detail.trackers.cancel} variant="secondary" fullWidth disabled={busy} onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>

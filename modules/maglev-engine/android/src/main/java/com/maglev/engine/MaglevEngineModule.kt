@@ -264,14 +264,11 @@ class MaglevEngineModule : Module() {
             // the provider can block the main thread for hundreds of ms. Whatever needs the answer sooner asks for it itself.
             // The browser screens read the answer once at mount, usually before that probe ran: tell them how it ended.
             WebViewSupport.settledListener = { ok -> sendEvent("onWebViewChanged", mapOf("available" to ok)) }
-            WebViewSupport.warmWhenIdle()
+            WebViewSupport.warmWhenIdle(context)
             FilterStore.listener = { body -> sendEvent("onFilterStatus", body) }
             Passwords.emitter = { name, body -> sendEvent(name, body) }
             Passwords.activity = { appContext.currentActivity }
             Passwords.pagesWork = { PasswordPageLink.supported() }
-            // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
-            // browser first opens.
-            context?.let { FilterStore.warmAtStart(it) }
             context?.let { VideoSites.warmWhenIdle(it) }
         }
 
@@ -380,6 +377,22 @@ class MaglevEngineModule : Module() {
         }
         AsyncFunction("cancelResolve") { infoHash: String, promise: Promise ->
             io(promise) { EngineHost.cancelResolve(infoHash) }
+        }
+        // Read before the first screen, which binds its text to the answer.
+        Function("appLanguage") {
+            context?.let { mapOf("phone" to AppLanguage.phone(it), "android" to AppLanguage.android(it), "agreed" to AppLanguage.agreed(it)) }
+        }
+        Function("setAppLanguage") { choice: String ->
+            context?.let {
+                AppLanguage.set(it, choice)
+                com.maglev.engine.service.Notifications.renameChannels(it)
+            }
+            Unit
+        }
+        // React Native reads the start link from the intent again on every load of the screens.
+        Function("forgetStartLink") {
+            appContext.currentActivity?.intent?.data = null
+            Unit
         }
         Function("trackerDefaults") {
             requireContext().getSharedPreferences("trackers", Context.MODE_PRIVATE).getString("state", null)
@@ -899,12 +912,7 @@ class MaglevEngineModule : Module() {
         AsyncFunction("recheckWebView") { promise: Promise ->
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 val ok = try {
-                    val was = WebViewSupport.loadedNow()
-                    WebViewSupport.recheck().also { now ->
-                        // The start skipped the private-profile sweep while the WebView didn't load. No browser view could
-                        // exist until now, so the profiles of earlier sessions can go before the first one is made.
-                        if (now && !was) PrivateProfiles.sweep()
-                    }
+                    WebViewSupport.recheck()
                 } catch (_: Throwable) {
                     false
                 }

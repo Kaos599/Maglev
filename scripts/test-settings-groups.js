@@ -2,6 +2,7 @@
 // Settings tab grouping (0.14): four titled groups, About alone, Speed and sharing, Notifications page.
 const fs = require('fs');
 const path = require('path');
+const { readWithTitles } = require('./test-settings-regroup');
 
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -14,7 +15,7 @@ const check = (name, ok) => {
   }
 };
 
-const index = read('app/(tabs)/settings.tsx');
+const index = readWithTitles('app/(tabs)/settings.tsx');
 const at = (s) => index.indexOf(s);
 
 // Group titles, in order (0.25: App, General, Finding things, Downloads, Network and power).
@@ -52,17 +53,19 @@ check('Transfers renders Adding and finishing, Speed and sharing, Storage, Sched
 check('App group is About, Updates, then Stats, with no sections of their own', /appRows[^=]*=\s*\[\s*\{[^}]*title: 'About'[\s\S]*?title: 'Updates'/.test(index) && /<SettingsRow key=\{r\.route\} \{\.\.\.r\} \/>\s*\)\)\}\s*<StatsRow \/>/.test(index) && !/SectionHeader title="About"/.test(index));
 check('NeedsAttention banners sit above the groups', at('<NeedsAttention />') > 0 && at('<NeedsAttention />') < tpos[0]);
 check('Interface row is titled Appearance, route kept', /title: 'Appearance'[^}]*route: 'interface'/.test(index) && !/title: 'Interface'/.test(index));
-check('merged row shows limits and queue', /`\$\{limits\} · \$\{queue\}`/.test(index) && /route: 'speed'/.test(index));
+const { settingsBCopy } = require('../constants/settingsBCopy.ts');
+check('merged row shows limits and queue', settingsBCopy.settings.summary.speedAndQueue({ limits: 'Unlimited', queue: '3 at a time' }) === 'Unlimited · 3 at a time' &&
+  index.includes('const summary = settingsBCopy.settings.summary;') && /value: summary\.speedAndQueue\(\{ limits, queue \}\), route: 'speed'/.test(index));
 check('Notifications row uses the bell icon', /icon: 'bell', title: 'Notifications'/.test(index));
 check('old Bandwidth and Torrents & queue rows are gone', !/title: 'Bandwidth'/.test(index) && !/Torrents & queue/.test(index));
 
 // Appearance page.
-const iface = read('app/settings/interface.tsx');
+const iface = readWithTitles('app/settings/interface.tsx');
 check('interface.tsx page title is Appearance', /SettingsPage title="Appearance"/.test(iface));
 check('interface.tsx no longer holds the notification rows', !/Finished-download alerts/.test(iface) && !/Live progress in status bar/.test(iface));
 
 // Notifications page.
-const notif = read('app/settings/notifications.tsx');
+const notif = readWithTitles('app/settings/notifications.tsx');
 check('notifications.tsx has both moved rows', /Finished-download alerts/.test(notif) && /Live progress in status bar/.test(notif));
 check('notifications.tsx uses SettingsPage and Card', /<SettingsPage title="Notifications"/.test(notif) && /Card/.test(notif));
 check('notifications.tsx keeps the API 36 gate', /Platform\.Version/.test(notif));
@@ -70,15 +73,15 @@ const notificationPreview = read('components/settings/NotificationPreview.tsx');
 check('preview action labels can wrap to a new line within the illustration', /actions: \{[^}]*flexWrap: 'wrap'/.test(notificationPreview) && /action: \{[^}]*flexShrink: 1/.test(notificationPreview));
 check('the preview summary title can display its entire message', /<Text style=\{s.title\}>/.test(notificationPreview));
 const listRow = read('components/ui/ListRow.tsx');
-check('big-download notification title opts out of the two-line cap', /title=\{copy.bigTitle\}\s+titleNumberOfLines=\{0\}/.test(notif) && /titleNumberOfLines = 2/.test(listRow) && /numberOfLines=\{titleNumberOfLines\}/.test(listRow));
+check('big-download notification title opts out of the two-line cap', /title=\{copy\.bigTitle\}\s+titleNumberOfLines=\{0\}/.test(read('app/settings/notifications.tsx')) && /titleNumberOfLines = 2/.test(listRow) && /numberOfLines=\{titleNumberOfLines\}/.test(listRow));
 
 
 // Speed and sharing.
-const speed = read('app/settings/speed.tsx');
+const speed = readWithTitles('app/settings/speed.tsx');
 check('speed.tsx renders SpeedSection under a Speed header', /<SectionHeader title="Speed"/.test(speed) && /<SpeedSection/.test(speed));
 check('speed.tsx renders QueueSection under a Queue header', /<SectionHeader title="Queue"/.test(speed) && /<QueueSection/.test(speed));
-check('speed section holds the limits', /Download limit/.test(read('components/settings/SpeedSection.tsx')) && /Connections per torrent/.test(read('components/settings/SpeedSection.tsx')));
-check('queue section holds the queue', /Active downloads/.test(read('components/settings/QueueSection.tsx')) && /Share for at most/.test(read('components/settings/QueueSection.tsx')));
+check('speed section holds the limits', /Download limit/.test(readWithTitles('components/settings/SpeedSection.tsx')) && /Connections per torrent/.test(readWithTitles('components/settings/SpeedSection.tsx')));
+check('queue section holds the queue', /Active downloads/.test(readWithTitles('components/settings/QueueSection.tsx')) && /Share for at most/.test(readWithTitles('components/settings/QueueSection.tsx')));
 for (const f of ['bandwidth', 'queue']) {
   check(`${f}.tsx redirect page is gone (0.25)`, !fs.existsSync(path.join(root, `app/settings/${f}.tsx`)));
 }

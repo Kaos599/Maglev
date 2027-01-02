@@ -3,6 +3,7 @@
  * __DEV__ on the web, so no release has it. Every site, name and password here is made up. Nothing is written anywhere.
  */
 import type { PasswordEvents, PasswordFailure, PasswordOffer, PasswordRow, PasswordsApi, PasswordsStatus } from './types';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 
 type Entry = PasswordRow & { password: string; previous: string[] };
 const at = 1766620800000;
@@ -153,7 +154,7 @@ export const mockPasswords: PasswordsApi & { addListener<K extends keyof Passwor
     return ok({
       importId: 'i1', new: 112, same: 9, differsCount: 4,
       differs: [{ origin: 'https://shop.example.org', username: 'anna@example.org', realm: null }, { origin: 'https://nas.example.com', username: 'admin', realm: 'Media' }],
-      leftOut: [{ line: 14, why: 'app', origin: null, title: 'Example Notes' }, { line: 20, why: 'app', origin: null, title: 'Example Mail' }, { line: 31, why: 'http', origin: 'http://router.example', title: 'Router' }],
+      leftOut: [{ line: 14, why: 'app', origin: null, title: 'Example Notes' }, { line: 20, why: 'app', origin: null, title: 'Example Mail' }, { line: 31, why: 'http', origin: 'http://router.example', title: 'Router' }], // i18n-ok: Fixed sample document titles.
       leftOutCounts: { app: 2, http: 1 }, repeated: 0, severalAccounts: 1, alsoHas: { note: 3 }, cut: false,
     });
   },

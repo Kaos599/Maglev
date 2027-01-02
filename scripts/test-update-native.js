@@ -3,6 +3,8 @@
 // Gradle is never run locally, so this reads the source and proves the safety rules are there.
 const fs = require('fs');
 const path = require('path');
+const { updateCopy } = require('../constants/copy.ts');
+const { readAndroidStrings } = require('./lib/android-strings');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 
@@ -54,7 +56,9 @@ for (const id of ['app.accrescent.client']) check(`${id} is accrescent`, src.inc
 for (const id of ['com.aurora.store', 'com.sec.android.app.samsungapps', 'com.amazon.venezia', 'com.xiaomi.market', 'com.huawei.appmarket', 'com.heytap.market', 'com.oppo.market']) check(`${id} is store`, src.includes(`"${id}"`));
 check('store installers map to "store"', /installer in STORES -> "store"/.test(src));
 check('a sideload installer (system installer, browser, shell, Maglev) stays unmanaged', !/"com\.android\.packageinstaller"|"com\.android\.shell"|"com\.maglev"/.test(src) && /else -> null/.test(src));
-check('the bridge type and the copy know accrescent and store', /'accrescent' \| 'store'/.test(read('modules/maglev-engine/src/MaglevEngine.types.ts')) && /Updates come from Accrescent\./.test(read('constants/copy.ts')) && /the app store you installed Maglev from/.test(read('constants/copy.ts')));
+check('the bridge type and the copy know accrescent and store',
+  /'accrescent' \| 'store'/.test(read('modules/maglev-engine/src/MaglevEngine.types.ts')) && updateCopy.managedBy('accrescent') === 'Updates come from Accrescent.' &&
+  updateCopy.managedBy('store') === 'Updates come from the app store you installed Maglev from.');
 
 console.log('\n[no updater code when managed]');
 check('download refuses with MANAGED first', /fun download\([^)]*\)[^{]*\{\s*managed\(context\)\?\.let \{ return it \}/.test(upd));
@@ -122,7 +126,6 @@ check('the Install action falls back to About when the install did not start', /
 check('installing_version is cleared on failure, cancel and a different installed version', (rcv.match(/AppUpdater\.clearInstalling\(app\)/g) || []).length === 5 && /AppUpdater\.clearInstalling\(app\)/.test(rep) && /installed == version/.test(rep));
 check('the module passes path and sha to the ready notice', /path: String\?, sha256: String\?, promise/.test(mod) && /UpdateNotices\.show\(c, kind, version, path, sha256\)/.test(mod));
 check('foreground flag follows the activity', /AppUpdater\.inForeground = true/.test(mod) && /AppUpdater\.inForeground = false/.test(mod));
-check('an Updates notification channel exists', /CH_UPDATES = "maglev_updates"/.test(read(dir + 'UpdateNotices.kt')) && /"Updates"/.test(read(dir + 'UpdateNotices.kt')));
 
 console.log('\n[plugin and permissions]');
 const plugin = require('../plugins/withSelfUpdate.js');
@@ -160,7 +163,9 @@ const idx = read('utils/update/index.ts');
 console.log('\n[wiring: network rules, restore, notices, player, check flag]');
 check('downloadNow checks readNet and networkAllows, and fails with BLOCKED', /async function downloadNow[\s\S]*?networkAllows\(net, rules\(\)\)[\s\S]*?code: 'BLOCKED'/.test(idx));
 check('the download carries the VPN-only rule to Kotlin', /downloadUpdate\(info\.apkUrl, info\.sha256, info\.size, rules\(\)\.vpnOnly\)/.test(idx));
-check('the card names the rule that blocked the download', /Wi-Fi only is on, so this waits for Wi-Fi\./.test(read('constants/copy.ts')) && /VPN only is on, so this waits for a VPN\./.test(read('constants/copy.ts')) && /openNetwork/.test(updates));
+check('the card names the rule that blocked the download',
+  updateCopy.blockedBy.wifi.startsWith('Wi-Fi only is on, so this waits for Wi-Fi.') &&
+  updateCopy.blockedBy.vpn.startsWith('VPN only is on, so this waits for a VPN.') && /openNetwork/.test(updates));
 check('install passes the sha of the file at that path', /pending && pending\.path === path \? pending\.info\.sha256 : stateSha/.test(idx) && /installUpdate\(path, silent, sha256\)/.test(idx));
 check('available is persisted on check, restored and re-routed at startup', /available: state\.kind === 'available' \? state\.info : null/.test(idx) && /async function restoreAvailable/.test(idx) && /await restoreAvailable\(\)/.test(idx));
 check('startup cleanup keeps the pending or available sha', /cleanupUpdates\(keep\.pending\?\.path \?\? null, \(keep\.pending\?\.info \?\? keep\.available\)\?\.sha256 \?\? null\)/.test(idx));
@@ -202,5 +207,26 @@ check('when the confirm screen cannot open in front, it waits in a notification 
 check('dropping a pulled offer clears the available and ready notices even with no session or install record', /droppedOffer = true[\s\S]*?if \(droppedOffer\) \{\s*UpdateNotices\.clear\(c, "available"\)\s*UpdateNotices\.clear\(c, "ready"\)/.test(pick));
 check('ReleaseFeed has no unused forget()', !/fun forget\(/.test(feed));
 
-console.log(`\n${passed} passed, ${failed} failed`);
-process.exit(failed ? 1 : 0);
+async function checkNotificationCopy() {
+  const strings = await readAndroidStrings();
+  check('an Updates notification channel exists', /CH_UPDATES = "maglev_updates"/.test(notices) &&
+    /NotificationChannel\(CH_UPDATES, text\(R\.string\.maglev_update_channel\),/.test(notices) &&
+    /description = text\(R\.string\.maglev_update_channel_description\)/.test(notices) &&
+    strings.maglev_update_channel === 'Updates' &&
+    strings.maglev_update_channel_description === 'New Maglev versions and update results');
+  const version = '1.2.3';
+  check('available and ready notifications use the same copy as the update card',
+    /"available" -> post\(context, ID_AVAILABLE, text\(R\.string\.maglev_update_available, version\)/.test(notices) &&
+    /post\(context, ID_READY, text\(R\.string\.maglev_update_ready_version, version\)[^\n]*text\(R\.string\.maglev_update_install\)/.test(notices) &&
+    strings.maglev_update_available?.replace('%1$s', version) === updateCopy.available(version) &&
+    strings.maglev_update_ready_version?.replace('%1$s', version) === updateCopy.card.ready(version) &&
+    strings.maglev_update_install === updateCopy.card.install);
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exitCode = failed ? 1 : 0;
+}
+
+checkNotificationCopy().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

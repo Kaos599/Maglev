@@ -9,6 +9,7 @@ import { ThemeColors, radius, spacing, type, touch } from '../../constants/theme
 import { haptic } from '../../constants/haptics';
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
 import { panelOpacity, type SwipeRight } from './swipe';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 /**
  * Width of the revealed panel, margin included (rows sit inside a spacing.lg margin). It grows with the text so
@@ -127,7 +128,7 @@ function SwipeRowImpl({ id, right, left, enabled, onRight, onLeft, children }: S
   );
   const renderLeft = useCallback(
     (_p: SharedValue<number>, translation: SharedValue<number>) => (
-      <Panel translation={translation} sign={-1} fill={colors.danger} ink={colors.onDanger} icon="trash" label="Remove" align="flex-end" />
+      <Panel translation={translation} sign={-1} fill={colors.danger} ink={colors.onDanger} icon="trash" label={transfersCopy.transferControls.remove} align="flex-end" />
     ),
     [colors],
   );

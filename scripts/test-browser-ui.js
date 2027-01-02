@@ -16,11 +16,10 @@ function check(name, cond, extra) {
 }
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-function checkHttpAuthScreens() {
+function checkHttpAuthScreens({ browserTabs, historyCopy }) {
   const assert = require('node:assert/strict');
   const dialog = read('components/browser/HttpAuthDialog.tsx');
   const tab = read('components/browser/TabWebView.tsx');
-  const copy = read('constants/copy.ts');
   check('a prompt hidden by another app stays open', /\{auth && auth\.privateMode === !!privateMode \? \(\s*<HttpAuthDialog[^>]*visible=\{active\}/.test(tab) &&
     /<Sheet\s+variant="full"\s+scroll\s+visible=\{visible && !waiting\}/.test(dialog));
   check('TalkBack hears a rejected sign-in and a failed save', /<Note alert>\{c\.box\.refused\}/.test(dialog) && /<Note alert>\{error\}/.test(dialog) &&
@@ -28,10 +27,11 @@ function checkHttpAuthScreens() {
   check('a site cannot fill the dialog with its realm', /<Note lines=\{2\}>\{c\.area\(realm\)\}<\/Note>/.test(dialog) && /numberOfLines=\{lines\}/.test(dialog));
   // WebView holds a sign-in on plain http and in a private tab too. Only an https page outside private browsing can have a saved one.
   const site = read('app/browser.tsx');
-  check('the site clear says on every page that a sign-in may last until a restart', /clearSiteLive: '[^']*until you restart Maglev\.'/.test(copy) &&
+  check('the site clear says on every page that a sign-in may last until a restart', browserTabs.thisPage.clearSiteLive.endsWith('until you restart Maglev.') &&
     /clearSiteBody\(pageHost\)\}\s*\{browserTabs\.thisPage\.clearSiteLive\}\s*\{\(!prefs\.privateBrowsing \|\| activeSignInSite\) && page\?\.url\.startsWith\('https:\/\/'\) \? browserTabs\.thisPage\.clearSiteSignIns : null\}/.test(site));
   // A WebView without DELETE_BROWSING_DATA keeps them when the cookies go.
-  check('Clear browsing data does not promise to end every sign-in', /dataSubtitle: '[^']*may stay signed in until you restart Maglev\./.test(copy));
+  check('Clear browsing data does not promise to end every sign-in', historyCopy.sheet.dataSubtitle.includes('may stay signed in until you restart Maglev.') &&
+    /subtitle=\{mode === 'range' \? copy\.rangeSubtitle : copy\.dataSubtitle\}/.test(read('components/browser/ClearHistorySheet.tsx')));
   // An ambiguous older list is never read or imported. Only a confirmed clear can remove it.
   const users = [];
   const walk = (dir) => {
@@ -49,12 +49,65 @@ function checkHttpAuthScreens() {
     /if \(state\?\.pending !== true\) return null/.test(move) &&
     /await SecureStore\.deleteItemAsync\(OLD_SIGN_INS\)/.test(move) &&
     /source\.passwordsMoveOld\(CLEAR_COMPLETE\)/.test(move));
-  check('both clears say that saved passwords stay', /dataSubtitle: '[^']*Saved passwords stay unless you tick them\.'/.test(copy) && /clearSiteSignIns: ' Saved passwords stay\.'/.test(copy));
+  check('both clears say that saved passwords stay', historyCopy.sheet.dataSubtitle.endsWith('Saved passwords stay unless you tick them.') && browserTabs.thisPage.clearSiteSignIns === ' Saved passwords stay.');
   check('a saved sign-in is answered by Kotlin, never with a password from here', /answerHttpAuthSaved\(request\.id, entryId\)/.test(dialog) && !/\.password\b/.test(dialog));
 }
 
+async function checkBrowserFallbacks(browserCopy) {
+  const ts = require('typescript');
+  const { localise } = await import('../utils/i18n/defineCopy.ts');
+  const wrapper = read('modules/maglev-engine/src/MaglevBrowser.tsx');
+  const { outputText } = ts.transpileModule(wrapper, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+  });
+  const load = new Function('require', 'exports', outputText);
+  const mount = (platform, native, copy) => {
+    const bridge = {};
+    const modules = {
+      react: {
+        createElement: (_type, _props, ...children) => ({ children }),
+        forwardRef: render => render,
+        useRef: current => ({ current }),
+        useImperativeHandle() {},
+        useState: initial => [initial()],
+        useEffect() {},
+      },
+      'expo-modules-core': {
+        Platform: { OS: platform },
+        requireNativeViewManager: () => 'NativeView',
+        requireOptionalNativeModule: () => native,
+      },
+      'react-native': { StyleSheet: { create: styles => styles }, Text: 'Text', View: 'View' },
+      '../../../constants/browserCopy.ts': { browserCopy: copy },
+    };
+    load(specifier => {
+      if (!Object.hasOwn(modules, specifier)) throw new Error(`Unexpected browser import: ${specifier}`);
+      return modules[specifier];
+    }, bridge);
+    return { label: bridge.MaglevBrowser({}).children[0].children[0], filters: bridge.filtersStatus() };
+  };
+  const englishUnavailable = mount('web', null, browserCopy);
+  const englishNoWebView = mount('android', { webViewAvailable: () => false }, browserCopy);
+  check('browser fallback labels retain their English copy', englishUnavailable.label === "The browser isn't available in this build." &&
+    englishNoWebView.label === "Maglev's browser needs Android System WebView or Chrome.");
+  const translated = localise('browser', browserCopy, {
+    'browser.fallback.unavailable': 'Browser unavailable fixture',
+    'browser.fallback.noWebView': 'WebView unavailable fixture',
+  });
+  const unavailable = mount('web', null, translated);
+  const noWebView = mount('android', { webViewAvailable: () => false }, translated);
+  check('the browser fallback labels use the active catalog', unavailable.label === 'Browser unavailable fixture' && noWebView.label === 'WebView unavailable fixture');
+  const filterFailure = await unavailable.filters;
+  check('filter availability uses the catalog message and keeps its error code',
+    filterFailure.ok === false && filterFailure.code === 'ENGINE_UNAVAILABLE' && filterFailure.message === 'Browser unavailable fixture');
+}
+
 async function main() {
-  checkHttpAuthScreens();
+  const copy = await import('../constants/copy.ts');
+  const browser = await import('../constants/browserCopy.ts');
+  const add = await import('../constants/addCopy.ts');
+  checkHttpAuthScreens(copy);
+  await checkBrowserFallbacks(browser.browserCopy);
   const u = await import('../utils/browserUrl.ts');
   const prefs = await import('../utils/prefs/browser.ts');
   const f = await import('../components/browser/foundFilter.ts');
@@ -127,6 +180,10 @@ async function main() {
         downloadConflict: async () => ({ ok: true, conflict: null, plan: 'fixture-plan' }),
       } },
       '../ui': { Banner: 'Banner', Button: 'Button', ButtonPair: 'ButtonPair', TextField: 'TextField' },
+      '../../constants/copy': copy,
+      '../../constants/browserCopy': browser,
+      '../../constants/addCopy': add,
+      '../../constants/format': await import('../constants/format.ts'),
       '../../context/ThemeContext': { useTheme: () => ({ colors: {} }) },
       '../../context/SettingsContext': { useSettings: () => ({ settings: { storage: { sortByType }, network: {} } }) },
       '../../context/EngineContext': {
@@ -136,6 +193,7 @@ async function main() {
       '../../utils/useDownloadAdmission': { useDownloadAdmission: () => ({ doesntFit: false }) },
       '../../utils/downloadCopy': await import('../utils/downloadCopy.ts'),
       '../../utils/downloadDuplicate': await import('../utils/downloadDuplicate.ts'),
+      '../../utils/i18n/defineCopy': await import('../utils/i18n/defineCopy.ts'),
       '../../utils/prefs/browser': { getBrowserPrefs: () => ({}) },
       '../../utils/prefs/linkDownloads': { partsSegments: () => ({}) },
       '../../utils/saveChoice': saveChoice,
@@ -189,7 +247,7 @@ async function main() {
       field = saveCard = null;
       const walk = (n) => {
         if (Array.isArray(n)) n.forEach(walk);
-        else if (n?.props) {
+        else if (n && typeof n === 'object' && n.props) {
           if (n.tag === 'Banner' && n.props.tone === 'warning') warned = true;
           if (n.tag === 'Button' && !(n.props.disabled || n.props.held || n.props.loading)) {
             buttons[n.props.label] = n.props.onPress;
@@ -362,6 +420,23 @@ async function main() {
       if (expectAdd) check('Files goes to Add', route?.pathname === '/add-download');
       return route?.params ?? {};
     };
+    {
+      // A player on its own page names whole files. The page itself often can't be read again.
+      const tap = (item, at) => {
+        let to = 'nothing';
+        vm.runInNewContext(pickCode, { ...shared, item: { kind: 'video', source: 'page', ext: 'mp4', url: 'https://cdn.test/film.mp4?sig=1', pageUrl: at, ...item }, page: { url: at, title: 'Film' },
+          earlyVisit: { visible: true, privateTab: false, privateMode: false, signingIn: false }, openTarget: (t) => { to = 'file ' + t.url; },
+          afterDownloadSheet: (go) => go(() => true), isInstaller: () => false, isSameUrl: () => false, getBrowserPrefs: () => ({}), openTrayStream: () => { to = 'stream'; },
+          randomUUID: require('node:crypto').randomUUID, privateParam: () => ({}), setTrayOpen() {}, router: { push: (t) => { to = 'page ' + t.params.url; } } });
+        return to;
+      };
+      const player = 'https://player.vimeo.com/video/123456?token=1', file = 'https://cdn.test/film.mp4?sig=1';
+      check('a file a player names on its own page opens as that file', tap({}, player) === 'file ' + file && tap({ ext: 'webm' }, player) === 'file ' + file, tap({}, player));
+      check('what the player only asked for, or has no ending of a video, still goes through its page',
+        tap({ source: 'network' }, player) === 'page ' + player && tap({ ext: null }, player) === 'page ' + player);
+      check('a file on any other page of a video site still goes through that page', tap({}, vimeo) === 'page ' + vimeo && tap({}, video) === 'page ' + video);
+      check('a video link and a stream on a player page open as before', tap({ url: vimeo }, player) === 'page ' + vimeo && tap({ stream: 'hls', ext: 'm3u8' }, player) === 'stream');
+    }
     const signIn = await import('../utils/signIn.ts');
     shared.privateReadMode = signIn.privateReadMode;
     const retry = /onTryWithAccount=\{([^}]+)\}/.exec(add)[1];
@@ -1157,7 +1232,9 @@ async function main() {
   }));
   check('unreported stream rates are unknown', [0, -1, NaN, Infinity].every(n => streamBitrate?.(n) === 'Bitrate unknown'));
   check('small positive stream rates never round to zero', streamBitrate?.(32000) === '32 kbps' && streamBitrate?.(512000) === '0.5 Mbps');
-  check('the stream sheet keeps Start in a pair with Cancel, under Copy link', /label="Copy link"[\s\S]*<ButtonPair>[\s\S]*label="Start"[\s\S]*label="Cancel"[\s\S]*<\/ButtonPair>/.test(read('components/browser/StreamSheet.tsx')));
+  check('the stream sheet keeps Start in a pair with Cancel, under Copy link',
+    browser.browserCopy.stream.copyLink === 'Copy link' && browser.browserCopy.stream.start === 'Start' && browser.browserCopy.stream.cancel === 'Cancel' &&
+    /label=\{bc\.stream\.copyLink\}[\s\S]*<ButtonPair>[\s\S]*label=\{bc\.stream\.start\}[\s\S]*label=\{bc\.stream\.cancel\}[\s\S]*<\/ButtonPair>/.test(read('components/browser/StreamSheet.tsx')));
   check('the stream sheet formats the advertised bitrate', read('components/browser/StreamSheet.tsx').includes('streamBitrate(v.bandwidth)'));
   check('default is the tallest', sc.defaultVariant(vs).id === 'b' && sc.defaultVariant([]) === null);
   check('default without heights is the biggest bandwidth', sc.defaultVariant([V('x', null, 1e6, null), V('y', null, 3e6, null)]).id === 'y');
@@ -1297,7 +1374,7 @@ async function main() {
   check('start and queue both require a valid selection', /if \(!selection\) return;/.test(sheetSrc) &&
     /stream: selection,/.test(sheetSrc) &&
     /<Button\s+label=\{queueCopy\.addToQueue\}[^>]*disabled=\{[^}]*!selection/.test(sheetSrc) &&
-    /<MorphButton\s+label="Start"[^>]*disabled=\{[^}]*!selection/.test(sheetSrc));
+    /<MorphButton\s+label=\{bc\.stream\.start\}[^>]*disabled=\{[^}]*!selection/.test(sheetSrc));
   check('captions select the exact subtitle id without audio and stay out of relinks',
     sheetSrc.includes('!waiting && !!probe.subtitleTracks?.length') &&
     sheetSrc.includes('{ kind: probe.kind, variantId: caption.id }') &&
@@ -1344,9 +1421,13 @@ async function main() {
   }
   check('perf measure prints null percentiles when no frames', /f\+0 == 0[\s\S]{0,120}\\"p50\\":null[\s\S]{0,200}no frames \(list empty\?\)/.test(read('scripts/perf/measure.sh')));
   // 0.15: the Browser button is a compact labelled button (globe + the word) that hides when the Browser tab is on.
-  check('search tab has a labelled Browser button', />\s*Browser\s*</.test(read('app/(tabs)/search.tsx')) && /accessibilityLabel="Open the browser"/.test(read('app/(tabs)/search.tsx')));
+  const { discoveryCopy } = await import('../constants/discoveryCopy.ts');
+  check('search tab has a labelled Browser button', discoveryCopy.search.browser === 'Browser' &&
+    discoveryCopy.search.openBrowser === 'Open the browser' &&
+    /onPress=\{\(\) => openBrowser\(router\)\}[\s\S]*?accessibilityLabel=\{discoveryCopy\.search\.openBrowser\}[\s\S]*?<Text[^>]*>\{discoveryCopy\.search\.browser\}<\/Text>/.test(read('app/(tabs)/search.tsx')));
   check('settings list has Browser row', /route: 'browser'/.test(read('app/(tabs)/settings.tsx')));
-  check('add-download offers Open in browser', /Open in browser/.test(read('app/add-download.tsx')));
+  check('add-download offers Open in browser', add.addCopy.openBrowser === 'Open in browser' &&
+    /label: addCopy\.openBrowser, onPress: \(\) => openBrowser\(router, \{ url: urlRef\.current \}, 'replace'\)/.test(read('app/add-download.tsx')));
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);

@@ -237,7 +237,7 @@ export function createStatsStore(db: StatsDb, _prefs: () => StatsPrefs) {
     if (zoneRead && zoneRead.offset === offset && wall >= zoneRead.atMs && wall - zoneRead.atMs < ZONE_READ_MS) return zoneRead.id;
     let id: string | null;
     try {
-      id = Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+      id = Intl.DateTimeFormat().resolvedOptions().timeZone || null; // i18n-ok: reads the device time zone identifier
     } catch {
       id = null;
     }

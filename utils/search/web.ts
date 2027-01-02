@@ -4,6 +4,7 @@ import { ProviderError, USER_AGENT } from './http.ts';
 import { sha256Hex } from './sha256.ts';
 import { decodeEntities } from './text.ts';
 import type { SearchProvider, SearchResult } from './types.ts';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 export interface WebSource {
   id: string;
@@ -173,20 +174,20 @@ async function webPage(url: string, signal: AbortSignal): Promise<string> {
       headers: { Accept: 'text/html, application/xhtml+xml', 'User-Agent': USER_AGENT },
       credentials: 'omit',
       beforeRequest: async hop => {
-        if (hop !== 0) throw new ProviderError('blocked', 'The site redirected. Use the final address instead.');
+        if (hop !== 0) throw new ProviderError('blocked', discoveryCopy.webSources.redirected);
       },
     });
-    if (!res.ok || res.redirected || (res.url && res.url !== url)) throw new ProviderError('http', 'Check the source address and try again.');
+    if (!res.ok || res.redirected || (res.url && res.url !== url)) throw new ProviderError('http', discoveryCopy.webSources.checkSourceAddress);
     if (!/^(?:text\/html|application\/xhtml\+xml)(?:;|$)/i.test(res.headers.get('content-type') ?? '')) {
-      throw new ProviderError('parse', 'Use a web page that lists files.');
+      throw new ProviderError('parse', discoveryCopy.webSources.notAFileList);
     }
     const bytes = await readCapped(res, 1024 * 1024, request.stop);
-    if (!bytes) throw new ProviderError('parse', 'Try a smaller page. This one is over 1 MB.');
+    if (!bytes) throw new ProviderError('parse', discoveryCopy.webSources.pageTooLarge);
     return new TextDecoder().decode(bytes);
   } catch (error) {
     request.stop();
     if (error instanceof ProviderError) throw error;
-    throw new ProviderError('network', 'Could not load the page. Check the address and try again.');
+    throw new ProviderError('network', discoveryCopy.webSources.loadFailed);
   }
 }
 
@@ -201,7 +202,7 @@ export function createWebProbe(source: WebSource): SearchProvider {
 }
 
 function webProvider(source: WebSource, matchFilename: boolean): SearchProvider {
-  if (!readsWebFiles(source) || !validWebAddress(source.kind, source.url)) throw new ProviderError('parse', 'Check the web address.');
+  if (!readsWebFiles(source) || !validWebAddress(source.kind, source.url)) throw new ProviderError('parse', discoveryCopy.webSources.checkAddress);
   const homepage = 'https://' + new URL(source.url).host;
   return {
     id: source.id, name: source.name, abbr: source.kind === 'directory' ? 'FD' : 'WS',

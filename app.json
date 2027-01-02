@@ -220,6 +220,7 @@
       "./plugins/withNewApiLint.js",
       "./plugins/withSizeReduction.js",
       "./plugins/withShareIntents.js",
+      "./plugins/withLanguageChanges.js",
       "./plugins/withAppIcons.js",
       "./plugins/withWindowBackground.js",
       "./plugins/withBackupRules.js",

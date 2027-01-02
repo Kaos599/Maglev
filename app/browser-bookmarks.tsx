@@ -4,6 +4,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useTheme } from '../context/ThemeContext';
 import { useEngineActions } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
+import { browserCopy as bc } from '../constants/browserCopy.ts';
 import { haptic } from '../constants/haptics';
 import { bookmarkCopy } from '../constants/bookmarkCopy';
 import { PixelIcon } from '../components/PixelIcon';
@@ -228,7 +229,7 @@ export default function BrowserBookmarksScreen() {
             select(b.id, true);
           }}
           accessibilityRole="button"
-          accessibilityLabel={`${b.title}, ${meta(b)}`}
+          accessibilityLabel={bc.itemWithDetails({ title: b.title, details: meta(b) })}
           accessibilityHint={S.hint}
           containerStyle={styles.rowOuter}
           style={styles.rowMain}
@@ -291,7 +292,7 @@ export default function BrowserBookmarksScreen() {
           <TextField
             leadingIcon="search"
             clearable
-            clearLabel="Clear search"
+            clearLabel={bc.filter.clearSearch}
             value={text}
             onChangeText={setText}
             placeholder={bookmarkCopy.searchPlaceholder}

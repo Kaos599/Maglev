@@ -1,5 +1,5 @@
 // Focused coverage for the May need your account presentation. Called by test-quick-share.
-module.exports = async ({ read, check }) => {
+module.exports = async ({ read, check, android }) => {
   const source = read('components/videoSites/SignInBlock.tsx');
   const begin = source.indexOf('function compactAccountButtons(');
   const end = source.indexOf('\n/**\n * The next-time question', begin);
@@ -129,8 +129,8 @@ module.exports = async ({ read, check }) => {
   check('a private link looks up no account status, and opens its page only while tabs are private', /useSignInStatus\(privateLink \? null : details\?\.site\)/.test(source) &&
     /b\.id !== 'openBrowser' \|\| !privateLink \|\| privateBrowsing/.test(source));
   check('every screen tells the account block that the link is private', ['add-download', 'download-options', 'choose-videos'].every((name) => /<SignInErrorBlock[\s\S]{0,120}privateLink=\{private(?:Page|Open)\}/.test(read(`app/${name}.tsx`))));
-  const copySource = read('constants/copy.ts');
-  check('the account screen shows and reads the approved short message', /mayNeedAccountBody: ["']This post may need a sign-in, or it may have been removed\./.test(copySource) &&
+  const { signInCopy } = await import('../constants/copy.ts');
+  check('the account screen shows and reads the approved short message', signInCopy.mayNeedAccountBody === 'This post may need a sign-in, or it may have been removed.' &&
     /code === 'SITE_MAY_NEED_LOGIN' \? signInCopy\.mayNeedAccountBody : model\.body/.test(source) && /accessibilityLabel=\{displayA11y\}/.test(source));
   const card = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareCard.kt');
   const flow = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt');
@@ -140,6 +140,11 @@ module.exports = async ({ read, check }) => {
     /setCompactHeader\(v\.showAccountClose\)/.test(card) && /!closeInHeader && main\.action != CardAction\.CLOSE/.test(card));
   check('compact native card has a labelled guarded close and preserves the three actions', /compactAccount/.test(card) && /contentDescription = QuickShareText\.CLOSE/.test(card) &&
     /changedAt\(-1, CardAction\.CLOSE\)/.test(card) && /CardAction\.OPEN_BROWSER/.test(card) && /CardAction\.SIGN_IN/.test(card) && /CardAction\.TRY_ACCOUNT/.test(card));
-  check('only the eligible may-need-account card uses the approved copy', /compactAccountActions\(/.test(flow) && /This post may need a sign-in, or it may have been removed\./.test(text));
-  check('native account fallbacks keep specific private warnings and use approved account copy otherwise', /code == VideoSites\.MAY_NEED_LOGIN && notice\.title == QuickShareText\.errorTitle\(code\)/.test(flow) && /if \(mayNeedBody\) Notice/.test(flow));
+  check('only the eligible may-need-account card uses the approved copy', /compactAccountActions\(/.test(flow) &&
+    flow.includes('val compactBody = QuickShareText.MAY_NEED_ACCOUNT_BODY') &&
+    text.includes('val MAY_NEED_ACCOUNT_BODY get() = text(R.string.maglev_quick_may_need_account_body)') &&
+    android.maglev_quick_may_need_account_body === signInCopy.mayNeedAccountBody);
+  check('native account fallbacks keep specific private warnings and use approved account copy otherwise',
+    /code == VideoSites\.MAY_NEED_LOGIN && block\?\.privateBrowsing != true/.test(flow) &&
+    /privateBrowsing = true/.test(flow) && /if \(mayNeedBody\) Notice/.test(flow));
 };

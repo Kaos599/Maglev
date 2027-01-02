@@ -96,11 +96,13 @@ export function countUpShare(step: number): number {
 /**
  * Scales every number in an already formatted total ("48.2 GB", "2 h 5 min", "1,204") by `share`, keeping each
  * number's decimals, so the unit and the layout never change while it counts.
+ * This parser handles English separators only. Other locales show the formatted total without counting up.
  */
-export function countUpText(text: string, share: number): string {
-  if (share >= 1) return text;
+export function countUpText(text: string, share: number, locale = 'en-US'): string {
+  if (share >= 1 || locale !== 'en-US') return text;
   const k = Math.max(0, share);
   return text.replace(/\d[\d,]*(?:\.(\d+))?/g, (m, frac?: string) => {
+    if (m.includes(',') && !/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(m)) return m;
     const dec = frac ? frac.length : 0;
     const v = parseFloat(m.replace(/,/g, '')) * k;
     return dec ? v.toFixed(dec) : String(Math.round(v));

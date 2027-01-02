@@ -38,6 +38,7 @@ stateDiagram-v2
 | `NoneAfterClose` | A read that ends after that session closed gives nothing. |
 | `WorksWhileOpen` | A read that ends while that session is open gives its cookies. |
 | `NothingSaved` | No cookie of a private session is written to disk with a download. |
+| `SkipOnlyEmpty` | The idle check can skip opening the profile store only if there are no private jars left to sweep. |
 | `OpenJarStays` | The cookies of the session that is open are never emptied under it. |
 | `ClosedIsEmptied` | Once a private session is over its cookies leave the disk, also when Maglev is never closed. |
 | `OnlyThatSession` (`ClearSite`) | Clearing a site takes nothing from any session but the one whose page you saw. |
@@ -72,6 +73,7 @@ stateDiagram-v2
 | `YouClosePrivateTab` | `MaglevBrowserView.releasePrivacy`: `PrivateProfiles.viewClosed` ends the session, so `jarFor` answers nothing from then on; `PrivateMarker.unmark` does the same for the one jar. |
 | `JarEmptied` | `PrivateProfiles.empty`, posted to the main thread by `viewClosed` after the WebView is destroyed. Chromium may end the page a moment later, so the cookies are removed once more after a second. Without profiles: `PrivateMarker.runCleanup`, which empties the one jar. |
 | `NextStartSweeps` | `PrivateProfiles.sweep` deletes the profiles of earlier runs. |
+| `RecordEmpty` | When the store contains no private profiles, record this install’s update time outside backups. On Android 8 and later the next idle check can then skip loading WebView. A missing, stale or unreadable record means check again. `YouOpenPrivateTab` removes the record before creating a profile, even if the process dies before the page loads. |
 | `YouTapFile` | The `session` beside `private` on `onPage`, `onFound` and `onDownloadRequest`, noted when the page started (`documentSession`). `buildDownloadHeaders` hands it on. |
 | `ReadStarts`, `ReadEnds` | `DownloadCookies.readPrivate`: `jarOf` before, `sessionOpen` after. Both ask under the lock; the cookies are read outside it. |
 | `Sent` | The headers go to the engine, which keeps them in memory (`http_dl/driver.rs`) and never in a saved record. |
@@ -105,3 +107,13 @@ With profiles, the folder of a closed private session stays until Maglev starts 
 - Clearing a site on a phone without profiles. The private tab uses the one jar, so clearing works on that jar while the private session is open, and your normal sign-in at the site goes with it.
 - What clearing leaves on purpose: a sign-in the site asked for before showing the page ([browser-http-auth](../browser-http-auth/README.md)), and in the normal jar the cookies of the sites Search uses.
 - An emptying or a delete that fails. **Clear browsing data** and the next start try again, and no later session gets the profile's name.
+
+## A provider can return after startup
+
+PendingSweep checks that a failed idle probe leaves the startup sweep pending.
+A worker can load the provider before JavaScript asks again. Only the main
+thread claims the pending sweep, after checking that the provider is still
+loaded. If it failed while the callback waited, the next load tries again.
+A confirmed empty store needs no cleanup. The model assumes that the main
+queue makes progress and the provider eventually stays loaded. A sweep is
+one attempt to inspect and retire old profiles. Android can refuse a deletion.

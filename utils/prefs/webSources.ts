@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from 'react';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 import { readsWebFiles, validWebAddress, type WebSource } from '../search/web.ts';
 import { kvGetDurable, kvSetDurable } from './kv.ts';
 
+const copy = discoveryCopy.webSources;
 const KEY = 'maglev.search.web.v1';
 const MAX_SOURCES = 12;
 const listeners = new Set<() => void>();
@@ -65,7 +67,7 @@ function save(rows: WebSource[]): void {
     if (unavailable) throw new Error();
     kvSetDurable(KEY, JSON.stringify(rows));
   } catch {
-    throw new Error('Could not save web sources. Reopen Maglev and try again.');
+    throw new Error(copy.saveFailed);
   }
   snapshot = rows;
   listeners.forEach(listener => listener());
@@ -74,11 +76,11 @@ function save(rows: WebSource[]): void {
 /** Adding a site and allowing queries are separate decisions. */
 export function addWebSource({ kind, name, url }: Pick<WebSource, 'kind' | 'name' | 'url'>): void {
   const rows = getWebSources();
-  if (rows.length >= MAX_SOURCES) throw new Error('Remove a web source before adding another.');
+  if (rows.length >= MAX_SOURCES) throw new Error(copy.removeBeforeAdding);
   const next = { kind, name: name.trim(), url: url.trim(), id: 'web:' + Date.now().toString(36), enabled: false };
-  if (!validSource(next)) throw new Error('Check the name and web address.');
+  if (!validSource(next)) throw new Error(copy.checkNameAndAddress);
   const address = new URL(next.url).href;
-  if (rows.some(s => new URL(s.url).href === address || s.id === next.id)) throw new Error('This web source is already saved.');
+  if (rows.some(s => new URL(s.url).href === address || s.id === next.id)) throw new Error(copy.alreadySaved);
   save([next, ...rows]);
 }
 
@@ -86,22 +88,22 @@ export type WebDefinition = Pick<WebSource, 'kind' | 'name' | 'url'>;
 
 function checkedDefinitions(input: unknown): WebDefinition[] {
   const existing = getWebSources();
-  if (unavailable) throw new Error('Reopen Web sources and try again.');
+  if (unavailable) throw new Error(copy.reopen);
   if (!Array.isArray(input) || !input.length || input.length > MAX_SOURCES) {
-    throw new Error('Choose a file with 1 to 12 web sources.');
+    throw new Error(copy.chooseSourcesFile);
   }
   if (input.length + existing.length > MAX_SOURCES) {
-    throw new Error('You can save up to 12 web sources. Remove a source or choose a smaller list.');
+    throw new Error(copy.tooMany);
   }
   const addresses = new Set(existing.map(row => new URL(row.url).href));
   return input.map((row, i) => {
     const { name, url, kind } = row ?? {};
     if (!row || Object.keys(row).length !== 3 ||
         !validSource({ name, url, kind, id: 'web:preview', enabled: false })) {
-      throw new Error(`Check source ${i + 1}. Use only a name, a kind and a public HTTPS address.`);
+      throw new Error(copy.checkSource({ number: i + 1 }));
     }
     const address = new URL(url).href;
-    if (addresses.has(address)) throw new Error(`Source ${i + 1} is already in the list or saved.`);
+    if (addresses.has(address)) throw new Error(copy.repeatedSource({ number: i + 1 }));
     addresses.add(address);
     return { kind, name: name.trim(), url };
   });
@@ -113,10 +115,10 @@ export function previewWebSources(text: string): WebDefinition[] {
   try {
     list = JSON.parse(text);
   } catch {
-    throw new Error('Choose a Maglev web sources JSON file.');
+    throw new Error(copy.notASourcesFile);
   }
   if (list?.version !== 1 || Object.keys(list).length !== 2) {
-    throw new Error('Choose a version 1 Maglev web sources file.');
+    throw new Error(copy.wrongVersion);
   }
   return checkedDefinitions(list.sources);
 }
@@ -128,7 +130,7 @@ export function importWebSources(definitions: WebDefinition[]): void {
   const prefix = 'web:' + Date.now().toString(36) + '-';
   const added = rows.map((row, i) => ({ ...row, id: prefix + i, enabled: false }));
   if (added.some(row => existing.some(source => source.id === row.id))) {
-    throw new Error('Could not add these sources. Try again.');
+    throw new Error(copy.importFailed);
   }
   save([...added, ...existing]);
 }

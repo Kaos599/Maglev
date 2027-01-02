@@ -22,6 +22,7 @@ A page that says where its video is lists it in Found before play: in the main p
 - Structured data, scripts and settings share one 200,000-character text budget per document, in that order. Ordinary scripts contribute up to 20,000 characters each. A longer script is searched for media addresses and only the text around them is read, over at most 2,000,000 characters per document; past that a long script gives only its first 20,000. Scan again resets both limits for the main document.
 - A known YouTube, Vimeo or Dailymotion embed (iframe, or a JSON-LD `embedUrl`) becomes a row for the video's own page, named by the iframe's title when it has one. So does one that keeps its address in `data-src` or `data-lazy-src` until a tap or a scroll. The original address still goes to the blocker's subdocument rules.
 - An element the scan cannot reach (never added to the page, or inside a closed web component) is known from the page's own list of loaded media, reported by `StreamSniff`. The page's word is only a hint: a row needs a request Maglev let through with a Range header in the same document, which a blocked file, a poster and a made-up address all lack. An address whose ending already says what it is has a row from its request; there the report tells that it is a file of its own and no piece of a stream. An address with no such ending is not taken once a playlist was seen, because it would be a piece of it. The browser lists a load when it ends, so a file of more than a few megabytes shows up once it has loaded or the player moves on. A request for the whole file (`Range: bytes=0-`) can say the same at once for other formats; it cannot establish that a transport stream is not a segment. One frame reports at most 50 of each kind for each page it shows, and nothing is read from the network.
+- A wiki run by MediaWiki (its pages say so in `<meta name="generator">`) has a page for every file at an address that ends like the file, `/wiki/File:Title.webm`, and more for its subtitles and discussion. Its file names can't hold a colon, so on such a page a link whose last part is `Name:title` is a page and adds nothing. A link the wiki marks as external counts only in the page's own folder, and so does one to another host, where the top of a site is no such folder. A link with a `download` attribute and one below another page's name stay, because those can lead to the file. The page itself loses the row its own request made, unless the page names that address as media or a player loaded it.
 - The main frame also reports the UA, DRM and blob notes. Scan again asks every committed frame to report current declarations, including previously shown items. The [delivery model](../video-sites-quick/FrameDelivery.tla) covers the reset and history races. A reset does not refill a subframe’s script or item allowance.
 
 ## A stream and its parts
@@ -94,6 +95,26 @@ A piece folds into its stream even when it was sent as a row before. What counts
 A piece no playlist claims stays a file, and one held back returns when the playlist that claimed it is withdrawn.
 Sticky never takes a sent row back, Always drops every piece and AnyPage accepts the batch of the page before.
 
+[DashTracks](DashTracks.tla) follows a DASH list that plays from whole files of one track each, one such file and another
+film of the same folder. Alone a track file is a film with no sound, or only the sound, so it is held back while the
+list that names it has a row. The proof is the list's own text again.
+
+| Action | Code |
+|---|---|
+| Ask, Recognise | The request passes `noteNetwork`, or the frame reports the list (`report` in StreamSniff) |
+| Read | `read` in StreamSniff, for two lists a page, from the browser's cache when it is there; `tracksOf` finds the files |
+| Name | The page scan, or a media element that loads the file by itself (`own` in FoundTracker) |
+| Withdraw | The last frame that declared the list goes (`FoundTracker.reconcile`), or the list makes room for a newer one (`FoundTracker.drop`) |
+| Send | `FoundTracker.drain`, which works out again what is held back |
+
+The list is read only after a script asked for a file it could name (ReadForATrack, which Eager breaks). Folder takes
+the place for the proof and loses the other film. Blind believes a list that Maglev can't save: a live or protected one,
+one of several periods, one with no length, one whose only sound can't be joined to its picture, or one the engine's
+reader refuses. `tracksOf` keeps the rules of `stream/dash.rs` for that. Then the file is all there is, and it stays, as it does when only the start
+of the list could be read. Sticky keeps it hidden after the list has gone, and Overrule hides a file that the page itself
+offers. A list that names one file only, on however many servers, holds nothing back, because that file is the whole film. FoundClassifierTest and
+`scripts/test-browser-found-files.js` check the code.
+
 ## Files a script loads, and playlists a service worker answers
 
 A script can load a whole file and hand it to a player as a blob. An address with no ending then says nothing, so a player
@@ -120,6 +141,33 @@ second time, and a refused one is left out. The app saw no headers for it, so it
 
 Not covered, by choice: a playlist with a disguised ending that a web worker fetched. No list the page keeps names it, and
 the app can't tell such a request from the page's own. Asking for it again could use up a link or upset a chat session.
+
+An address with no ending can say in its query what it is (`format=m3u8`). `classifyQuery` in FoundClassifier takes only a
+whole value of a few known names, and leaves out statistics, scripts, pieces and addresses that carry another one.
+FoundClassifierTest has the examples.
+
+## Playlists written out in the page
+
+A page can carry a whole playlist as text, in one of its own scripts or in a `data:` address, plain or in base64. No
+request names it. So a script in Maglev's isolated world reads each inline script once, when the page is complete or when
+a script is added later, in idle time: two million characters a document at most. It asks the network for nothing. It tells
+the app the addresses the playlist names, with the same message a fetched playlist gets and `i: 1`: the best quality of
+each height of an HLS main playlist, and the `Location` of a DASH one. The app treats such an address like a request of the
+page that it did not see: ad blocking decides first, a page on the internet can't name one in the home network, and a page
+gets 24 such rows. They take no other row's place, and a row that is there already stays as it is. This also works in a
+private tab, since nothing is asked for and nothing is kept.
+
+[PageText](PageText.tla) has a page that changes its scripts and its address while messages are on their way. Read maps to
+`take`, Bind to `again`, Move to resetPageState and Arrive to onWrittenPlaylist. Current rejects a message of the former view
+(Late) and a script the page no longer holds (Ghost). Told rejects an address change that loses what the page still holds
+(Forget), ReadOnce rejects reading everything on each pass (Again) and Bounded a list without a limit (Flood).
+
+Not covered, by choice: a playlist in the page that names only its pieces. It has no address of its own, and the engine
+saves from an address. The same goes for a quality whose sound is a list of its own: saved alone it would have no sound.
+
+Not covered, by choice: the look at a playlist with a misleading type, in a private tab. That tab's WebView keeps no cache
+(`LOAD_NO_CACHE`), and it then sends even a request marked `only-if-cached` to the server. So the look can't be done without
+asking a second time.
 
 Not covered, by choice: a playlist written inside a JSON reply. It has no address, so nothing could be saved from it, and
 reading the reply again repeats the page's own request, which may work only once.

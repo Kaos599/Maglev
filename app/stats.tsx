@@ -249,7 +249,7 @@ function StatsBody() {
         <View style={s.rnav}>
           {view.range ? (
             <View style={s.flip}>
-              <IconButton icon="chevron-right" size={24} accessibilityLabel={C.prev(view.kind)} disabled={!canBack} onPress={() => tap.current.step(-1)} />
+              <IconButton icon="chevron-right" size={24} accessibilityLabel={C.prev[view.range.kind]} disabled={!canBack} onPress={() => tap.current.step(-1)} />
             </View>
           ) : (
             <View style={s.navGap} />
@@ -258,7 +258,7 @@ function StatsBody() {
             {title}
           </Text>
           {view.range ? (
-            <IconButton icon="chevron-right" size={24} accessibilityLabel={C.next(view.kind)} disabled={!canForward} onPress={() => tap.current.step(1)} />
+            <IconButton icon="chevron-right" size={24} accessibilityLabel={C.next[view.range.kind]} disabled={!canForward} onPress={() => tap.current.step(1)} />
           ) : (
             <View style={s.navGap} />
           )}

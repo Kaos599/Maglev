@@ -170,6 +170,9 @@ object FoundClassifier {
         return d.take(8).joinToString("") { "%02x".format(it) }
     }
 
+    /** The id of the row a file at [url] has, or null when it is no web address. */
+    fun rowId(url: String): String? = requestAddress(fileAddress(url))?.let(::idOf)
+
     /** The lowercase extension of the last path segment ("tar.gz" gives "gz"), or null. */
     fun extensionOf(url: String): String? {
         val path = pathOf(url)
@@ -255,8 +258,67 @@ object FoundClassifier {
             if (a.startsWith("video/")) return Classified("video", ext, null, false)
             if (a.startsWith("audio/")) return Classified("audio", ext, null, false)
         }
-        return null
+        return if (playlistAccept(accept)) classifyQuery(url) else null
     }
+
+    /** A page, a picture or a style is no playlist, and a request for JSON alone gets an answer that only talks about one. */
+    private fun playlistAccept(accept: String?): Boolean {
+        val a = accept?.trim()?.lowercase() ?: return true
+        if (a.startsWith("text/html") || a.startsWith("image/") || a.startsWith("text/css")) return false
+        return !a.startsWith("application/json") || a.contains("*/*")
+    }
+
+    private val formatNames = setOf("format", "fmt", "type", "ext", "extension", "output", "container", "protocol", "manifest", "playlist", "mime")
+    private val countingWords = setOf(
+        "analytics", "telemetry", "metrics", "metric", "beacon", "beacons", "pixel", "collect", "collector", "tracking", "tracker", "track",
+        "log", "logs", "logger", "logging", "event", "events", "ping", "stat", "stats", "report", "reports", "impression", "impressions",
+    )
+    private val listWords = setOf("playlist", "manifest", "master", "stream", "hls", "dash")
+    private val pieceWords = setOf(
+        "seg", "segment", "segments", "frag", "fragment", "fragments", "chunk", "chunks", "init", "key", "keys", "license", "licence",
+        "thumb", "thumbs", "thumbnail", "thumbnails", "poster", "sprite", "subtitle", "subtitles", "caption", "captions", "config",
+    )
+    private val scriptEndings = setOf("js", "mjs", "css", "html", "htm", "map", "wasm", "woff", "woff2", "ttf", "key", "bin", "m4s")
+
+    private fun words(s: String): List<String> = s.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+
+    /**
+     * A playlist whose path has no ending and whose query says what it is, like `format=m3u8` or `type=dash`. The whole
+     * value must name a playlist. "hls" and "dash" are also what a player tells its statistics, so those two count only
+     * when the last part of the path speaks of a playlist or a stream. An address that counts views, or that
+     * carries another address along, never does.
+     */
+    private fun classifyQuery(url: String): Classified? {
+        val m = urlRe.matchEntire(url.trim()) ?: return null
+        val query = url.trim().substringBefore('#').substringAfter('?', "")
+        if (query.isEmpty() || query.length > 4096) return null
+        val ext = extensionOf(url)
+        if (ext in scriptEndings || byExtension(ext) != null) return null
+        var stream: String? = null
+        var sure = false
+        for (part in query.split('&')) {
+            val value = percentDecode(part.substringAfter('=', "")).orEmpty().trim().lowercase()
+            if ("://" in value) return null
+            if (percentDecode(part.substringBefore('=')).orEmpty().lowercase() !in formatNames) continue
+            val kind = when (value) {
+                "m3u8", "hls", in hlsMimes -> "hls"
+                "mpd", "dash", "application/dash+xml" -> "dash"
+                else -> continue
+            }
+            // Two that disagree say nothing.
+            if (stream != null && stream != kind) return null
+            stream = kind
+            if (value != "hls" && value != "dash") sure = true
+        }
+        if (stream == null) return null
+        val path = words(m.groupValues[3])
+        if (path.any { it in countingWords } || words(m.groupValues[2].substringBefore('.')).any { it in countingWords }) return null
+        if (!sure && (path.any { it in pieceWords } || words(pathOf(url).trimEnd('/').substringAfterLast('/')).none { it in listWords })) return null
+        return Classified("video", if (stream == "hls") "m3u8" else "mpd", stream, false)
+    }
+
+    /** Whether only the query of [url] says that it is the stream [c]: a guess, and no proof that the page plays HLS. */
+    fun namedByQuery(url: String, c: Classified): Boolean = c.stream != null && extensionOf(url) != c.ext
 
     /**
      * Whether a request's [range] asks for a whole file, the way a video or audio element does. A script that fetches a
@@ -326,6 +388,7 @@ object FoundClassifier {
         val ext = extensionOf(url)
         val c = byExtension(ext)
         if (c != null) return c
+        if (hint == "video" || hint == "audio") classifyQuery(url)?.let { return it }
         return if (hint == "video" || hint == "audio" || hint == "image") Classified(hint, ext, null, false) else null
     }
 
@@ -644,12 +707,13 @@ class FoundTracker(
 
     /**
      * Takes rows out to make room for newer ones. What a main playlist names goes with it, or its qualities would turn up
-     * as rows of their own. A row the page names itself stays. Answers the ids that went.
+     * as rows of their own. A row the page names itself stays, and so do the track files of a DASH list: without the list
+     * they are all there is. Answers the ids that went.
      */
     @Synchronized
     fun drop(ids: Set<String>): Set<String> {
         val rows = ids.filterTo(hashSetOf()) { it !in declared }
-        val gone = (rows + mainOf.filterValues { it in rows }.keys).filterTo(hashSetOf()) { it in items && it !in declared }
+        val gone = (rows + mainOf.filterValues { it in rows }.keys).filterTo(hashSetOf()) { it in items && it !in declared && (it in rows || !isTrack(it)) }
         for (id in rows) items[id]?.let { aside[id] = it }
         while (aside.size > MAX_ASIDE) aside.remove(aside.keys.first())
         gone.forEach(::withdraw)
@@ -727,17 +791,17 @@ class FoundTracker(
     /** A video or audio element loaded this address by itself, so it is a whole file. True when a row returns. */
     @Synchronized
     fun loadedAlone(url: String): Boolean {
-        val id = FoundClassifier.requestAddress(FoundClassifier.fileAddress(url))?.let(FoundClassifier::idOf) ?: return false
+        val id = FoundClassifier.rowId(url) ?: return false
         return id in items && own.add(id) && id in pieces
     }
 
-    /** The playlist at [main] names those at [parts]. The first main playlist to do so stands. True when a row learns of it. */
+    /** The playlist at [main] names those at [parts], other playlists or the files of its tracks. The first main playlist to do so stands. True when a row learns of it. */
     @Synchronized
     fun names(main: String, parts: Collection<String>): Boolean {
         val mainId = FoundClassifier.requestAddress(main)?.let(FoundClassifier::idOf) ?: return false
         var changed = false
         for (part in parts) {
-            val id = FoundClassifier.requestAddress(part)?.let(FoundClassifier::idOf) ?: continue
+            val id = FoundClassifier.rowId(part) ?: continue
             if (id == mainId || id in mainOf || mainOf.size >= MAX_NAMED) continue
             mainOf[id] = mainId
             val item = items[id] ?: continue
@@ -747,9 +811,16 @@ class FoundTracker(
         return changed
     }
 
-    /** Takes the pieces of the page's streams out of the next batch, and out of the list if they were sent before. */
+    /** Whether row [id] is a file that a DASH list with a row of its own names as one of its tracks. */
+    private fun isTrack(id: String): Boolean = items[id]?.stream == null && mainOf[id]?.let { items[it]?.stream } == "dash"
+
+    /**
+     * Takes the pieces of the page's streams out of the next batch, and out of the list if they were sent before. So do
+     * the files a DASH list names as its tracks, while the list has a row: one has no sound, the other no picture. One
+     * the page itself names or a player loaded stays.
+     */
     private fun sortOutPieces() {
-        val now = StreamPieces.of(items.values, own, counted)
+        val now = StreamPieces.of(items.values, own, counted) + items.keys.filter { it !in own && isTrack(it) }
         val back = pieces.filter { it !in now }
         pieces.clear()
         pieces.addAll(now)

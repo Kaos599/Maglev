@@ -1,3 +1,6 @@
+import { resultsCopy } from '../../constants/resultsCopy.ts';
+import { phoneLanguage } from '../i18n/locale.ts';
+
 /**
  * Subtitle languages: ISO 639-1 codes plus the regional tags pt-BR, zh-CN,
  * zh-TW and es-419. Pure. `normalizeLanguage` turns what providers return ("eng", "English", "pob",
@@ -6,9 +9,9 @@
 
 export interface LanguageInfo {
   code: string;
-  /** English name, for search and for messages ("No German subtitles found."). */
+  /** Display name, for search and for messages ("No German subtitles found."). */
   name: string;
-  /** The language's own name, shown next to the English one in the picker. */
+  /** The language's own name, shown next to the display name in the picker. */
   native: string;
 }
 
@@ -95,7 +98,18 @@ const ROWS: [string, string, string, ...string[]][] = [
   ['be', 'Belarusian', 'Беларуская', 'bel'],
 ];
 
-export const LANGUAGES: readonly LanguageInfo[] = ROWS.map(([code, name, native]) => ({ code, name, native }));
+export const LANGUAGES: readonly LanguageInfo[] = ROWS.map(([code, name, native]) => ({
+  code,
+  name: resultsCopy.languageNames[code] ?? name,
+  native,
+}));
+
+const ENGLISH_NAMES = new Map(ROWS.map(([code, name]) => [code, name]));
+
+/** English names remain searchable even when the picker displays translated language names. */
+export function englishLanguageName(code: string): string {
+  return ENGLISH_NAMES.get(code) ?? code;
+}
 
 const clean = (s: string) => s.trim().toLowerCase().replace(/_/g, '-').replace(/\s+/g, ' ');
 
@@ -117,7 +131,7 @@ export function languageInfo(code: string): LanguageInfo | undefined {
   return BY_CODE.get(code);
 }
 
-/** English name for messages; the code itself when unknown. */
+/** Display name for messages; the code itself when unknown. */
 export function languageName(code: string): string {
   return BY_CODE.get(code)?.name ?? code;
 }
@@ -162,14 +176,9 @@ export function baseLanguage(code: string): string {
   return code.split('-')[0];
 }
 
-/** The phone's locale tag ("en-US"), or null where Intl isn't there. */
+/** The phone's locale tag ("en-US"), or null where nothing can say. */
 export function phoneLocale(): string | null {
-  try {
-    const tag = Intl.DateTimeFormat().resolvedOptions().locale;
-    return typeof tag === 'string' && tag ? tag : null;
-  } catch {
-    return null;
-  }
+  return phoneLanguage() || null;
 }
 
 /** Default languages: the phone's language, then English if that isn't English. */

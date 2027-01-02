@@ -34,6 +34,8 @@ const EXCLUDES = [
   '<exclude domain="sharedpref" path="maglev_held_links.xml"/>',
   // ShareHandoff also queues single links in preferences and combines multiple links in LinkShare files.
   '<exclude domain="sharedpref" path="maglev_share_handoff.xml"/>',
+  // What this phone and the app agreed on. On another phone it would make the saved language look out of date.
+  '<exclude domain="sharedpref" path="maglev_app_language.xml"/>',
   '<exclude domain="file" path="link-share/"/>',
   // The sites bookmarked or opened often, and the colour of each site's icon (browser/SiteIcons.kt). The icons
   // themselves are in `no_backup`.

@@ -1,4 +1,5 @@
 import type { DownloadFolder, PickFolderResult, StorageStatus } from 'maglev-engine';
+import { addCopy } from '../constants/addCopy.ts';
 
 /** Access can change how a tree is written after it was picked. Ignore delayed updates for a previous tree. */
 export function activeDownloadFolder(folder: DownloadFolder | null, status: StorageStatus | null): DownloadFolder | null {
@@ -34,7 +35,7 @@ export async function pickFolderForThisDownload(pick: () => Promise<PickFolderRe
   const path = res.path;
   if (typeof path === 'string' && path.length > 0) return { kind: 'ok', path, label: res.displayName || path };
   if (res.mode === 'staging' && res.permissionPersisted && res.stagingPath) {
-    return { kind: 'staging', path: res.stagingPath, label: res.displayName || 'Selected folder' };
+    return { kind: 'staging', path: res.stagingPath, label: res.displayName || addCopy.selectedFolder };
   }
   return { kind: 'unsupported', label: res.displayName };
 }

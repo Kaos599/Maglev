@@ -3,6 +3,7 @@ import Storage from 'expo-sqlite/kv-store';
 import { maglevEngine } from 'maglev-engine';
 import type { FeedAutomationConfig, FeedRule } from 'maglev-engine';
 import { loadFeeds, type Feed } from '../feeds';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 
 /** Mirrors the feed automation config that Kotlin runs while the app is closed. */
 const KEY = 'maglev.feeds.automation.v1';
@@ -143,7 +144,7 @@ export function newFeedRule(): FeedRule {
 
 /** Short value for the Settings list. */
 export function feedAutomationSummary(p: FeedAutomationPrefs): string {
-  if (!p.enabled) return 'Off';
+  if (!p.enabled) return settingsBCopy.states.off;
   const n = p.rules.length;
-  return `Every ${p.intervalMins} min · ${n} ${n === 1 ? 'rule' : 'rules'}`;
+  return settingsBCopy.feedAutomation.summary(n, { interval: p.intervalMins });
 }

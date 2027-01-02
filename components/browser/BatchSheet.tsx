@@ -24,6 +24,7 @@ import { downloadHeaders } from './FoundDownload';
 import { isInstaller, warnsInstaller } from './foundFilter';
 import { returnFocusTo } from '../../utils/lastPressed';
 import { knownSizeOf } from './useFoundSize';
+import { browserCopy as bc } from '../../constants/browserCopy';
 
 /** With more files than this the sheet says that they don't all start together. */
 const BIG_BATCH = 25;
@@ -233,8 +234,8 @@ export function BatchSheet({
       {/* Its own row: three buttons side by side would not fit at large text sizes. It downloads nothing, so a full phone still allows it. */}
       <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0 || gate.held || save.blocked} onPress={() => start(true)} />
       <ButtonPair>
-        <Button label="Start" fullWidth disabled={doesntFit || list.length === 0 || gate.held || save.blocked} onPress={() => start(false)} />
-        <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+        <Button label={bc.batch.start} fullWidth disabled={doesntFit || list.length === 0 || gate.held || save.blocked} onPress={() => start(false)} />
+        <Button label={bc.batch.cancel} variant="secondary" fullWidth onPress={onClose} />
       </ButtonPair>
     </View>
   );
@@ -257,7 +258,7 @@ export function BatchSheet({
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View style={styles.head}>
-            <Text style={styles.meta}>{totals.knownCount > 0 ? foundTray.batchKnown(formatBytes(totals.knownBytes)) : 'Size unknown'}</Text>
+            <Text style={styles.meta}>{totals.knownCount > 0 ? foundTray.batchKnown(formatBytes(totals.knownBytes)) : bc.batch.sizeUnknown}</Text>
             {installers && pinned !== 'installer' ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
           </View>
         }

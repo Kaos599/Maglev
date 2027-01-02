@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
+import { settingsACopy } from '../../constants/settingsACopy';
 import { StyleSheet, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
@@ -85,7 +86,7 @@ export default function BrowserBlockedPopupsSite() {
                 style={s.item}
                 accessibilityRole="button"
                 accessibilityLabel={item.url}
-                accessibilityHint="Copies this link"
+                accessibilityHint={settingsACopy.browserBlockedPopupsSite.copyLinkHint}
                 onPress={() => void copyLink(item.url)}
                 onLongPress={() => void copyLink(item.url)}
                 delayLongPress={400}

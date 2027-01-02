@@ -1,4 +1,5 @@
 import React from 'react';
+import { transfersCopy } from '../../constants/transfersCopy.ts';
 import { StyleSheet, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { spacing } from '../../constants/theme';
@@ -33,12 +34,12 @@ export function TorrentStats(p: TorrentStatsProps) {
     <View style={styles.wrap}>
       <StatGrid
         stats={[
-          { label: 'Download', value: formatSpeed(p.downBps), tint: colors.download },
-          { label: 'Upload', value: formatSpeed(p.upBps), tint: colors.upload },
-          { label: 'ETA', value: p.etaSecs > 0 ? formatEta(p.etaSecs) : '—' },
-          { label: 'Ratio', value: p.ratio >= 0 ? p.ratio.toFixed(2) : '—' },
-          { label: 'Peers', value: peers, note: mobile > 0 ? networkCopy.boost.connectionsOnMobile(mobile) : undefined },
-          { label: 'Size', value: p.totalBytes > 0 ? formatBytes(p.totalBytes) : '—' },
+          { label: transfersCopy.torrentStats.download, value: formatSpeed(p.downBps), tint: colors.download },
+          { label: transfersCopy.torrentStats.upload, value: formatSpeed(p.upBps), tint: colors.upload },
+          { label: transfersCopy.torrentStats.eta, value: p.etaSecs > 0 ? formatEta(p.etaSecs) : '—' },
+          { label: transfersCopy.torrentStats.ratio, value: p.ratio >= 0 ? p.ratio.toFixed(2) : '—' },
+          { label: transfersCopy.torrentStats.peers, value: peers, note: mobile > 0 ? networkCopy.boost.connectionsOnMobile(mobile) : undefined },
+          { label: transfersCopy.torrentStats.size, value: p.totalBytes > 0 ? formatBytes(p.totalBytes) : '—' },
         ]}
       />
       <TimingRow timing={p.timing} />

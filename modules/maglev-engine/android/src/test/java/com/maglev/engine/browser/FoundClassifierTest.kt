@@ -73,6 +73,37 @@ class FoundClassifierTest {
         assertNull(net("https://cdn.example.com/stream/12345", accept = "*/*", range = true))
     }
 
+    @Test fun aQueryThatNamesThePlaylistIsEnoughWithoutAnEnding() {
+        for (u in listOf(
+            "https://cdn.test/get/77?format=m3u8", "https://cdn.test/get/77?id=3&Format=M3U8&sig=a%2Fb", "https://cdn.test/x.php?type=m3u8",
+            "https://cdn.test/get?mime=application%2Fx-mpegURL", "https://cdn.test/v1/manifest?type=hls", "https://cdn.test/v1/playlist/?protocol=hls",
+        )) assertEquals(u, "hls", net(u, accept = "*/*")?.stream)
+        for (u in listOf("https://cdn.test/get/77?format=mpd", "https://cdn.test/master?type=dash", "https://cdn.test/get?mime=application/dash+xml")) {
+            val c = net(u)!!
+            assertEquals(u, "dash", c.stream)
+            assertEquals(u, "mpd", c.ext)
+            assertTrue(u, FoundClassifier.namedByQuery(u, c))
+        }
+        assertEquals("hls", page("https://cdn.test/get/77?format=m3u8", "video")?.stream)
+        assertNull("a link only counts by its ending", page("https://cdn.test/get/77?format=m3u8"))
+        val named = "https://cdn.test/a.m3u8?format=mpd"
+        assertEquals("the ending comes first", "hls", net(named)?.stream)
+        assertFalse(FoundClassifier.namedByQuery(named, net(named)!!))
+    }
+
+    @Test fun aQueryThatOnlyMentionsAPlaylistIsNone() {
+        for (u in listOf(
+            "https://site.test/collect?type=m3u8", "https://stats.site.test/b?format=m3u8", "https://site.test/v1/events/stream?type=hls",
+            "https://site.test/b?type=hls", "https://site.test/api/play?type=hls", "https://site.test/player.js?format=m3u8",
+            "https://cdn.test/stream/segment/4?type=dash", "https://cdn.test/stream/key?format=hls", "https://site.test/x?format=m3u8&page=https%3A%2F%2Fsite.test%2Fa",
+            "https://site.test/x?format=m3u8&type=dash", "https://site.test/x?format=notm3u8", "https://site.test/x?name=m3u8", "https://site.test/x?m3u8",
+            "https://site.test/cover.jpg?format=m3u8",
+        )) assertNull(u, net(u, accept = "*/*"))
+        val list = "https://cdn.test/get/77?format=m3u8"
+        for (a in listOf("text/html,application/xhtml+xml", "image/avif,image/webp,*/*", "text/css,*/*;q=0.1", "application/json")) assertNull(a, net(list, accept = a))
+        assertEquals("hls", net(list, accept = "application/json, text/plain, */*")?.stream)
+    }
+
     @Test fun networkSkipsBlobDataAndOtherSchemes() {
         assertNull(net("blob:https://example.com/3f2a"))
         assertNull(net("data:video/mp4;base64,AAAA"))
@@ -871,6 +902,46 @@ class FoundClassifierTest {
         assertEquals(listOf(main.id, null), t.drain().map { x -> x.partOf })
     }
 
+    @Test fun aTrackFileFoldsIntoTheDashListThatNamesIt() {
+        val at = "https://cdn.test/film/"
+        fun file(name: String, source: String = "network") =
+            FoundClassifier.item(at + name, net(at + name)!!, source, "https://e.com/", "P")!!
+        val list = file("dash.mpd")
+        val track = file("v576.mp4")
+        val other = file("trailer.mp4")
+        fun tracker(vararg rows: FoundItem) = FoundTracker().apply { rows.forEach { add(it) } }
+
+        val t = tracker(track, list, other)
+        assertEquals(3, t.drain().size)
+        assertTrue(t.names(list.url, listOf(track.url, at + "a128.mp4")))
+        assertTrue("the rest of the folder stays", t.drain().none { it.id == track.id || it.id == other.id })
+        assertEquals(listOf(track.id), t.drainRemoved())
+        t.add(file("a128.mp4"))
+        assertTrue("one asked for later is never shown", t.drain().isEmpty())
+
+        val named = tracker(list, track, file("v576.mp4", "page"))
+        named.names(list.url, listOf(track.url))
+        assertEquals("the page offers it itself", setOf(list.id, track.id), named.drain().map { it.id }.toSet())
+
+        val frame = Any()
+        val gone = FoundTracker()
+        gone.add(file("dash.mpd", "page"), frame, 1)
+        gone.add(track)
+        gone.names(list.url, listOf(track.url))
+        assertEquals(listOf(list.id), gone.drain().map { it.id })
+        assertTrue(gone.reconcile(frame, emptySet()))
+        assertEquals("without its list it is all there is", listOf(track.id), gone.drain().map { it.id })
+
+        val crowded = tracker(list, track)
+        crowded.names(list.url, listOf(track.url))
+        assertEquals(listOf(list.id), crowded.drain().map { it.id })
+        assertEquals("a list that makes room for others takes no file along", setOf(list.id), crowded.drop(setOf(list.id)))
+        assertEquals(listOf(track.id), crowded.drain().map { it.id })
+        assertTrue(crowded.restore(list.id))
+        assertEquals("the list comes back and stands for it again", listOf(list.id), crowded.drain().map { it.id })
+        assertTrue(track.id in crowded.drainRemoved())
+    }
+
     @Test fun namesReadFromAPlaylistAreChecked() {
         val url = "https://cdn.test/v/list?id=5"
         fun parsed(list: String, n: String = "one", u: String = url) = StreamSniff.parse("""{"t":"l","n":"$n","u":"$u","l":$list}""", "one")
@@ -1207,6 +1278,23 @@ class FoundClassifierTest {
         assertTrue("the page's own file can still be saved", film("own").id in t)
         assertFalse(film("s1").id in t)
         assertFalse(t.takeBack(listOf(film("s1").id)))
+    }
+
+    @Test fun theRowAWikiPageMadeByItselfGoesUnlessThePageNamesIt() {
+        val page = "https://wiki.test/wiki/File:A_film.webm"
+        fun report(fields: String) = PageScan.parse("""{"n":"A","documentUrl":"$page","items":[]$fields}""", "A", page)!!
+        assertTrue(report(""","wikiPage":true""").wikiPage)
+        assertFalse(report("").wikiPage)
+        fun row(source: String) = FoundClassifier.item(page, net(page)!!, source, page, "")!!
+        assertEquals(row("network").id, FoundClassifier.rowId("$page#file"))
+        val t = FoundTracker()
+        t.add(row("network"))
+        t.drain()
+        assertTrue(t.takeBack(listOf(row("network").id)))
+        assertEquals(listOf(row("network").id), t.drainRemoved())
+        t.add(row("network"))
+        t.add(row("page"))
+        assertFalse(t.takeBack(listOf(row("network").id)))
     }
 
     @Test fun aRequestForEverythingIsRemembered() {

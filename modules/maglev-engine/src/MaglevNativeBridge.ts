@@ -519,7 +519,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       this.restartPromise = (async () => {
         const res = await this.callNative<EngineResult>('init', config);
         if (!res.ok) return res; // The caller shows the reason with a "Start the downloader" action; screens stay where they are.
-        this.setState({ status: { kind: 'ready', message: 'Native engine running.', simulated: false } });
+        this.setState({ status: { kind: 'ready', message: 'Native engine running.', simulated: false } }); // i18n-ok: bridge diagnostic
         if (this.lastSettings) await this.pushGovernanceAndLimits(this.lastSettings, config);
         return res;
       })().finally(() => {
