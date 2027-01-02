@@ -135,6 +135,27 @@ for (const [k, v] of [['MAGLEV_APP_VARIANT', saved.v], ['MAGLEV_DEBUG_LEVEL', sa
   if (v === undefined) delete process.env[k];
   else process.env[k] = v;
 }
+// The phone preview must neither replace an installed PR nor claim its public intent routes.
+const previewEnv = {
+  MAGLEV_APP_VARIANT: 'pr',
+  GITHUB_EVENT_NAME: 'workflow_dispatch',
+  GITHUB_REF: 'refs/heads/test/release-19-phone',
+};
+assert(withPrBuild.isReleasePreview(previewEnv));
+assert(!withPrBuild.isReleasePreview({ ...previewEnv, MAGLEV_APP_VARIANT: 'release' }));
+assert(!withPrBuild.isReleasePreview({ ...previewEnv, GITHUB_REF: 'refs/heads/dev' }));
+assert(!withPrBuild.isReleasePreview({ ...previewEnv, GITHUB_EVENT_NAME: 'pull_request' }));
+assert(withPrBuild.applyPrSuffix('android {}', '.releasepreview').includes('applicationIdSuffix ".releasepreview"'));
+const launcher = { category: [{ $: { 'android:name': 'android.intent.category.LAUNCHER' } }] };
+const browsable = { category: [{ $: { 'android:name': 'android.intent.category.BROWSABLE' } }] };
+const previewApp = {
+  activity: [{ 'intent-filter': [launcher, browsable] }, { 'intent-filter': [browsable] }],
+  'activity-alias': [{ 'intent-filter': [launcher] }],
+};
+withPrBuild.isolatePreviewIntents({ manifest: { application: [previewApp] } });
+assert.deepStrictEqual(previewApp.activity.map((activity) => activity['intent-filter']), [[launcher], []]);
+assert.deepStrictEqual(previewApp['activity-alias'][0]['intent-filter'], [launcher]);
+
 // CI: the labels reach the plugin, a label change starts a run, and the finished manifest is checked.
 const ci = require('fs').readFileSync(require('path').join(__dirname, '..', '.github/workflows/ci.yml'), 'utf8');
 assert(/types: \[opened, synchronize, reopened, labeled, unlabeled\]/.test(ci), 'a label change must start a run');

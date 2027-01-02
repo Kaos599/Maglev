@@ -29,12 +29,14 @@ const SUFFIX = '.pr';
 const NAME_SUFFIX = ' PR';
 /** The PR build's default incoming port; com.maglev keeps 6881. */
 const PR_LISTEN_PORT = 6882;
+const PREVIEW_REF = 'refs/heads/test/release-19-phone';
+const PREVIEW_LISTEN_PORT = 6889;
 
-const GRADLE_BLOCK = `
+const gradleBlock = (suffix) => `
 // ${MARKER}
 android {
     defaultConfig {
-        applicationIdSuffix "${SUFFIX}"
+        applicationIdSuffix "${suffix}"
     }
 }
 `;
@@ -56,6 +58,22 @@ function isPrBuild(env = process.env) {
   return String(env.MAGLEV_APP_VARIANT || '').trim().toLowerCase() === 'pr';
 }
 
+/** The release smoke build lives only on its dedicated manual-build ref. */
+function isReleasePreview(env = process.env) {
+  return isPrBuild(env) && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_REF === PREVIEW_REF;
+}
+
+/** Leave launcher icons available without competing for the other installs' system routes. */
+function isolatePreviewIntents(manifest) {
+  const app = manifest.manifest.application[0];
+  for (const activity of [...(app.activity || []), ...(app['activity-alias'] || [])]) {
+    if (!activity['intent-filter']) continue;
+    activity['intent-filter'] = activity['intent-filter'].filter((filter) =>
+      filter.category?.some((category) => category.$['android:name'] === 'android.intent.category.LAUNCHER'));
+  }
+  return manifest;
+}
+
 /**
  * The debug level this prebuild bakes in: 0 for anything that is not a pull request build (so a release build never has
  * hooks), else MAGLEV_DEBUG_LEVEL (0/off, 1/on, 2/trace; empty or unknown means 1, today's hooks).
@@ -69,10 +87,10 @@ function debugLevel(env = process.env) {
 }
 
 /** Pure transform: append the applicationIdSuffix block to app/build.gradle text. Idempotent. */
-function applyPrSuffix(src) {
+function applyPrSuffix(src, suffix = SUFFIX) {
   if (src.includes(MARKER)) return src;
   if (!/^android\s*\{/m.test(src)) throw new Error('withPrBuild: could not find `android {` block in app/build.gradle');
-  return (src.endsWith('\n') ? src : src + '\n') + GRADLE_BLOCK;
+  return (src.endsWith('\n') ? src : src + '\n') + gradleBlock(suffix);
 }
 
 /**
@@ -106,15 +124,18 @@ function withPrBuild(config) {
   if (!isPrBuild()) return config;
   const { withAppBuildGradle, withAndroidManifest } = require('expo/config-plugins');
   // Expo writes app_name (the launcher label, also used by the icon aliases) from config.name.
-  if (!String(config.name || '').endsWith(NAME_SUFFIX)) config.name = `${config.name || 'Maglev'}${NAME_SUFFIX}`;
-  config.extra = { ...(config.extra || {}), defaultListenPort: PR_LISTEN_PORT };
+  const preview = isReleasePreview();
+  if (preview) config.name = 'Maglev 1.9 Preview';
+  else if (!String(config.name || '').endsWith(NAME_SUFFIX)) config.name = `${config.name || 'Maglev'}${NAME_SUFFIX}`;
+  config.extra = { ...(config.extra || {}), defaultListenPort: preview ? PREVIEW_LISTEN_PORT : PR_LISTEN_PORT };
   config = withAppBuildGradle(config, (c) => {
-    c.modResults.contents = applyPrSuffix(c.modResults.contents);
+    c.modResults.contents = applyPrSuffix(c.modResults.contents, preview ? '.releasepreview' : SUFFIX);
     return c;
   });
   const level = debugLevel();
   return withAndroidManifest(config, (c) => {
     c.modResults = applyPrDebugHooks(c.modResults, level);
+    if (preview) isolatePreviewIntents(c.modResults);
     return c;
   });
 }
@@ -127,3 +148,5 @@ module.exports.debugLevel = debugLevel;
 module.exports.MARKER = MARKER;
 module.exports.SUFFIX = SUFFIX;
 module.exports.PR_LISTEN_PORT = PR_LISTEN_PORT;
+module.exports.isReleasePreview = isReleasePreview;
+module.exports.isolatePreviewIntents = isolatePreviewIntents;

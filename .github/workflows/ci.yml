@@ -851,6 +851,9 @@ jobs:
           TEST_CERT=$(keytool -exportcert -keystore "$MAGLEV_KEYSTORE_PATH" -storepass "$MAGLEV_KEYSTORE_PASSWORD" -alias "$MAGLEV_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
           WANT_PKG=com.maglev
           [ "$MAGLEV_APP_VARIANT" = pr ] && WANT_PKG=com.maglev.pr
+          if [ "$MAGLEV_APP_VARIANT" = pr ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" = refs/heads/test/release-19-phone ]; then
+            WANT_PKG=com.maglev.releasepreview
+          fi
           # Debug hooks: none in com.maglev or at level off; both receivers (state dump, actions) at on and trace; the level 2 marker only at trace.
           WANT_RECEIVER=no; WANT_TRACE=no
           if [ "$MAGLEV_APP_VARIANT" = pr ]; then
