@@ -121,7 +121,14 @@ for (const variant of [undefined, '', 'release']) {
     assert.strictEqual(debugLevel({ MAGLEV_APP_VARIANT: variant, MAGLEV_DEBUG_LEVEL: lv }), 0, 'no hooks for variant ' + variant);
   }
 }
-const saved = { v: process.env.MAGLEV_APP_VARIANT, l: process.env.MAGLEV_DEBUG_LEVEL };
+const saved = {
+  v: process.env.MAGLEV_APP_VARIANT,
+  l: process.env.MAGLEV_DEBUG_LEVEL,
+  event: process.env.GITHUB_EVENT_NAME,
+  ref: process.env.GITHUB_REF,
+};
+process.env.GITHUB_EVENT_NAME = 'pull_request';
+process.env.GITHUB_REF = 'refs/pull/1/merge';
 process.env.MAGLEV_APP_VARIANT = 'release';
 process.env.MAGLEV_DEBUG_LEVEL = 'trace';
 const releaseConfig = { name: 'Maglev' };
@@ -131,7 +138,12 @@ process.env.MAGLEV_APP_VARIANT = 'pr';
 assert(withPrBuild({ name: 'Maglev' }).name === 'Maglev PR', 'a pull request build is renamed');
 assert.strictEqual(withPrBuild({ name: 'Maglev', extra: { homepage: 'h' } }).extra.defaultListenPort, withPrBuild.PR_LISTEN_PORT, 'a pull request build gets its own default port');
 assert.notStrictEqual(withPrBuild.PR_LISTEN_PORT, 6881, 'and it is not the real app\'s 6881');
-for (const [k, v] of [['MAGLEV_APP_VARIANT', saved.v], ['MAGLEV_DEBUG_LEVEL', saved.l]]) {
+for (const [k, v] of [
+  ['MAGLEV_APP_VARIANT', saved.v],
+  ['MAGLEV_DEBUG_LEVEL', saved.l],
+  ['GITHUB_EVENT_NAME', saved.event],
+  ['GITHUB_REF', saved.ref],
+]) {
   if (v === undefined) delete process.env[k];
   else process.env[k] = v;
 }
