@@ -77,7 +77,7 @@ export function TorznabSheet({
     <Sheet visible={visible} onClose={onClose} title={settingsBCopy.indexer.title} subtitle={settingsBCopy.indexer.caption}>
       {field(settingsBCopy.indexer.name, name, setName, { returnKeyType: 'next' }, settingsBCopy.indexer.namePlaceholder)}
       {field(settingsBCopy.provider.address, url, setUrl, { keyboardType: 'url', mono: true, returnKeyType: 'next', error: url.length > 0 && !validUrl(cleanUrl) ? settingsBCopy.indexer.addressError : undefined }, 'http://192.168.1.20:9117/api/v2.0/indexers/all/results/torznab')}
-      {field(settingsBCopy.indexer.key, apiKey, setApiKey, { secureTextEntry: true, mono: true, returnKeyType: 'done', onSubmitEditing: submit }, settingsBCopy.indexer.keyPlaceholder)}
+      {field(settingsBCopy.indexer.key, apiKey, setApiKey, { secureTextEntry: true, autoCorrect: false, autoCapitalize: 'none', returnKeyType: 'done', onSubmitEditing: submit }, settingsBCopy.indexer.keyPlaceholder)}
       {error ? <Banner tone="danger" title={error} /> : null}
       <ButtonPair>
         <Button label={settingsBCopy.actions.add} fullWidth onPress={submit} disabled={!ready} loading={busy} />

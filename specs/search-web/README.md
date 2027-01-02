@@ -46,3 +46,5 @@ open. The existing WebSources model covers enabling each site later.
 
 - NoEarlyWrite keeps preview and cancellation free of writes.
 - AllReviewed requires a complete, confirmed list before publication.
+
+SearchChoices checks that Back returns from Add source or Import review to Web sources, clearing site checks requires confirmation, and a risky-result warning replaces its preview in the same sheet.

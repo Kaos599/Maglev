@@ -8,7 +8,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { PixelIcon } from '../../components/PixelIcon';
-import { Button, ButtonPair, Chip, EmptyBlock, IconButton, PressableScale, Screen, EDGES_NO_BOTTOM, SectionHeader, Sheet, TextField, type TextFieldRef } from '../../components/ui';
+import { Button, Chip, EmptyBlock, IconButton, PressableScale, Screen, EDGES_NO_BOTTOM, SectionHeader, TextField, type TextFieldRef } from '../../components/ui';
 import { useListsVersion } from '../../utils/lists/hooks';
 import { getListsVersion } from '../../utils/lists/store';
 import { afterListEdit, subscribeListEdits } from '../../components/search/listEdits';
@@ -57,7 +57,6 @@ import { addWatchToStore } from '../../utils/watch/store';
 import { Reveal } from '../../components/motion';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import { noteOrigin } from '../../utils/stats/sourceStore';
-import { decisionCopy } from '../../constants/decisionCopy';
 
 interface SearchFilters {
   kind: ResultKind;
@@ -1252,7 +1251,12 @@ function SearchScreen() {
               }
             : null
         }
-        onClose={() => openPreview(null)}
+        warning={confirm ? { reason: confirm.reason, accept: () => {
+          const result = confirm.result;
+          setConfirm(null);
+          void handleAdd(result);
+        } } : null}
+        onClose={() => { setConfirm(null); openPreview(null); }}
         linkKind={preview && canShareSearchResult(update, preview) ? (preview.directUrl && !preview.magnet ? 'file' : preview.magnet || PROVIDERS.find((p) => p.id === preview.providerId)?.resolveMagnet ? 'magnet' : null) : null}
         getLink={getShareLink}
         onAdd={() => {
@@ -1266,22 +1270,6 @@ function SearchScreen() {
           if (url) openBrowser(router, { url });
         }}
       />
-      <Sheet visible={!!confirm} onClose={() => setConfirm(null)} title={discoveryCopy.search.riskyTitle} subtitle={confirm?.reason}>
-        <View style={styles.confirmActions}>
-          <ButtonPair>
-            <Button
-              label={discoveryCopy.search.addAnyway}
-              fullWidth
-              onPress={() => {
-                const r = confirm?.result;
-                setConfirm(null);
-                if (r) void handleAdd(r);
-              }}
-            />
-            <Button label={decisionCopy.cancel.addAnyway} variant="secondary" fullWidth onPress={() => setConfirm(null)} />
-          </ButtonPair>
-        </View>
-      </Sheet>
       {openFeedsDialog}
     </Screen>
   );
@@ -1290,7 +1278,6 @@ function SearchScreen() {
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     pad: { paddingHorizontal: spacing.lg },
-    confirmActions: { gap: spacing.sm },
     filterSummary: { ...type.bodyStrong, fontSize: type.size.md, color: c.accentText, marginTop: spacing.sm, paddingHorizontal: spacing.lg },
     scopeHint: { ...type.body, fontSize: type.size.md, color: c.textMuted, paddingHorizontal: spacing.lg, marginBottom: spacing.sm },
     choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg, marginBottom: spacing.sm },
