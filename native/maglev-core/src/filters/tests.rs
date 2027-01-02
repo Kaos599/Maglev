@@ -647,6 +647,122 @@ fn procedural_and_action_filters_come_back_as_json() {
 }
 
 #[test]
+fn procedural_combinators_compound_selectors_and_leading_matches_path_serialize_expected_json() {
+    let rules = "\
+path.example##:matches-path(/article/) .ad
+pathstyle.example##:matches-path(/article/) body:style(overflow: visible !important;)
+child.example##.item:has-text(Sponsored) > .ad
+next.example##.item:has-text(Sponsored) + .ad
+later.example##.item:has-text(Sponsored) ~ .ad
+desc.example##.item:has-text(Sponsored) .ad
+upnext.example##.item:has-text(Sponsored):upward(2) + .next-ad
+comp.example##.item:has-text(Sponsored):upward(1).card
+compchild.example##.item:has-text(Sponsored):upward(1).card > .ad
+";
+    let e = compile_texts(&[("procedural-shapes", rules, "standard")]);
+    let parse_one = |url: &str| -> serde_json::Value {
+        let r = cosmetic_with(&e, url);
+        assert_eq!(r.procedural.len(), 1, "{url}: {:?}", r.procedural);
+        serde_json::from_str(&r.procedural[0]).expect("procedural json")
+    };
+
+    let path = parse_one("https://path.example/article/1");
+    assert_eq!(
+        path["selector"],
+        serde_json::json!([
+            { "type": "matches-path", "arg": "/article/" },
+            { "type": "css-selector", "arg": " .ad" }
+        ])
+    );
+
+    let path_style = parse_one("https://pathstyle.example/article/1");
+    assert_eq!(
+        path_style["selector"],
+        serde_json::json!([
+            { "type": "matches-path", "arg": "/article/" },
+            { "type": "css-selector", "arg": " body" }
+        ])
+    );
+    assert_eq!(
+        path_style["action"],
+        serde_json::json!({ "type": "style", "arg": "overflow: visible !important;" })
+    );
+
+    let child = parse_one("https://child.example/");
+    assert_eq!(
+        child["selector"],
+        serde_json::json!([
+            { "type": "css-selector", "arg": ".item" },
+            { "type": "has-text", "arg": "Sponsored" },
+            { "type": "css-selector", "arg": " > .ad" }
+        ])
+    );
+
+    let next = parse_one("https://next.example/");
+    assert_eq!(
+        next["selector"],
+        serde_json::json!([
+            { "type": "css-selector", "arg": ".item" },
+            { "type": "has-text", "arg": "Sponsored" },
+            { "type": "css-selector", "arg": " + .ad" }
+        ])
+    );
+
+    let later = parse_one("https://later.example/");
+    assert_eq!(
+        later["selector"],
+        serde_json::json!([
+            { "type": "css-selector", "arg": ".item" },
+            { "type": "has-text", "arg": "Sponsored" },
+            { "type": "css-selector", "arg": " ~ .ad" }
+        ])
+    );
+
+    let desc = parse_one("https://desc.example/");
+    assert_eq!(
+        desc["selector"],
+        serde_json::json!([
+            { "type": "css-selector", "arg": ".item" },
+            { "type": "has-text", "arg": "Sponsored" },
+            { "type": "css-selector", "arg": " .ad" }
+        ])
+    );
+
+    let up_next = parse_one("https://upnext.example/");
+    assert_eq!(
+        up_next["selector"],
+        serde_json::json!([
+            { "type": "css-selector", "arg": ".item" },
+            { "type": "has-text", "arg": "Sponsored" },
+            { "type": "upward", "arg": "2" },
+            { "type": "css-selector", "arg": " + .next-ad" }
+        ])
+    );
+
+    let comp = parse_one("https://comp.example/");
+    assert_eq!(
+        comp["selector"],
+        serde_json::json!([
+            { "type": "css-selector", "arg": ".item" },
+            { "type": "has-text", "arg": "Sponsored" },
+            { "type": "upward", "arg": "1" },
+            { "type": "css-selector", "arg": ".card" }
+        ])
+    );
+
+    let comp_child = parse_one("https://compchild.example/");
+    assert_eq!(
+        comp_child["selector"],
+        serde_json::json!([
+            { "type": "css-selector", "arg": ".item" },
+            { "type": "has-text", "arg": "Sponsored" },
+            { "type": "upward", "arg": "1" },
+            { "type": "css-selector", "arg": ".card > .ad" }
+        ])
+    );
+}
+
+#[test]
 fn generic_selectors_come_from_class_and_id_names_minus_exceptions() {
     let e = cosmetic_engine();
     let got = hidden_selectors_with(&e, &[], &["sidebar-ad".to_string()], &Default::default());

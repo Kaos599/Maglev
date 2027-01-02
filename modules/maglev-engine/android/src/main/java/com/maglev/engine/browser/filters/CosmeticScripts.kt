@@ -125,15 +125,64 @@ object CosmeticScripts {
       var pseudo = type === 'matches-css-before' ? '::before' : type === 'matches-css-after' ? '::after' : null;
       return function (el) { return !!re && re.test(getComputedStyle(el, pseudo).getPropertyValue(prop)); };
     }
-    function within(els, sel) {
-      var out = [];
-      for (var i = 0; i < els.length; i++) {
-        try {
-          var f = els[i].querySelectorAll(sel);
-          for (var j = 0; j < f.length; j++) out.push(f[j]);
-        } catch (e) {}
+    function splitHead(s) {
+      var depth = 0, quote = '';
+      for (var i = 0; i < s.length; i++) {
+        var ch = s.charAt(i);
+        if (ch === '\\') { i++; continue; }
+        if (quote) { if (ch === quote) quote = ''; continue; }
+        if (ch === '"' || ch === "'") { quote = ch; continue; }
+        if (ch === '[' || ch === '(') { depth++; continue; }
+        if (ch === ']' || ch === ')') { if (depth) depth--; continue; }
+        if (!depth && (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '>' || ch === '+' || ch === '~')) {
+          var tail = s.slice(i);
+          return [s.slice(0, i), tail.trim() ? tail : ''];
+        }
       }
-      return out;
+      return [s, ''];
+    }
+    function within(els, sel) {
+      if (!els.length || !sel || !sel.trim()) return [];
+      var out = [], seen = new Set();
+      function add(el) { if (el && !seen.has(el)) { seen.add(el); out.push(el); } }
+      var parts, head, tail;
+      if (/^\s*\+/.test(sel)) {
+        parts = splitHead(sel.replace(/^\s*\+\s*/, ''));
+        head = parts[0]; tail = parts[1];
+        if (!head) return [];
+        for (var i = 0; i < els.length; i++) {
+          var sib = els[i].nextElementSibling;
+          if (sib) { try { if (sib.matches(head)) add(sib); } catch (e) {} }
+        }
+        return tail && out.length ? within(out, tail) : out;
+      }
+      if (/^\s*~/.test(sel)) {
+        parts = splitHead(sel.replace(/^\s*~\s*/, ''));
+        head = parts[0]; tail = parts[1];
+        if (!head) return [];
+        for (var j = 0; j < els.length; j++) {
+          for (var cur = els[j].nextElementSibling; cur; cur = cur.nextElementSibling) {
+            try { if (cur.matches(head)) add(cur); } catch (e) {}
+          }
+        }
+        return tail && out.length ? within(out, tail) : out;
+      }
+      if (/^\s*>/.test(sel) || /^\s/.test(sel)) {
+        for (var k = 0; k < els.length; k++) {
+          try {
+            var f = els[k].querySelectorAll(':scope ' + sel);
+            for (var n = 0; n < f.length; n++) add(f[n]);
+          } catch (e) {}
+        }
+        return out;
+      }
+      parts = splitHead(sel);
+      head = parts[0]; tail = parts[1];
+      if (!head) return [];
+      for (var p = 0; p < els.length; p++) {
+        try { if (els[p].matches(head)) add(els[p]); } catch (e) {}
+      }
+      return tail && out.length ? within(out, tail) : out;
     }
     function find(f) {
       var els = null, ops = f.selector || [];
@@ -141,7 +190,12 @@ object CosmeticScripts {
         var t = ops[i].type, a = ops[i].arg;
         if (t === 'css-selector') {
           try {
-            els = els === null ? Array.prototype.slice.call(document.querySelectorAll(a)) : within(els, a);
+            if (els === null) {
+              a = a.trim();
+              els = a ? Array.prototype.slice.call(document.querySelectorAll(a)) : [];
+            } else {
+              els = within(els, a);
+            }
           } catch (e) { return []; }
         } else if (t === 'xpath') {
           var roots = els === null ? [document] : els, xs = [];
@@ -155,16 +209,15 @@ object CosmeticScripts {
             } catch (e) {}
           }
           els = xs;
+        } else if (t === 'matches-path') {
+          if (!ops[i].test) ops[i].test = textTest(a);
+          if (!ops[i].test(location.pathname + location.search)) return [];
         } else if (els === null) return [];
         else if (t === 'has-text' || t === 'matches-attr' || t === 'matches-css' || t === 'matches-css-before' || t === 'matches-css-after') {
           if (!els.length) return [];
           if (!ops[i].test) ops[i].test = elementTest(t, a);
           els = els.filter(ops[i].test);
         } else if (t === 'min-text-length') els = els.filter(function (e) { return (e.textContent || '').length >= +a; });
-        else if (t === 'matches-path') {
-          if (!ops[i].test) ops[i].test = textTest(a);
-          if (!ops[i].test(location.pathname + location.search)) return [];
-        }
         else if (t === 'upward') {
           var n = /^\d+$/.test(a) ? +a : 0, up = [];
           for (var k = 0; k < els.length; k++) {

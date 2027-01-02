@@ -1684,6 +1684,237 @@ check('procedural :xpath starts at the document and keeps elements only, and an 
   assert.deepStrictEqual(removed, ['el'], 'standalone :xpath removes element node and ignores non-element node; :has SyntaxError does not throw');
 });
 
+check('procedural runner handles leading matches-path, combinators, compound selectors, and deduplication', () => {
+  const hider = /private const val HIDER_BODY = """([\s\S]*?)"""/.exec(read(`${BROWSER}/filters/CosmeticScripts.kt`))[1];
+
+  function matchesCompound(el, sel) {
+    const s = sel.trim();
+    if (!s || /^[>+~]/.test(s) || /[^\w.#[\]="'\s>:-]/.test(s)) throw new SyntaxError(`bad selector: ${sel}`);
+    let rest = s;
+    const tagMatch = /^[a-zA-Z][\w-]*/.exec(rest);
+    if (tagMatch) {
+      if (el.tag !== tagMatch[0].toLowerCase()) return false;
+      rest = rest.slice(tagMatch[0].length);
+    }
+    while (rest.length) {
+      if (rest[0] === '.') {
+        const m = /^\.([\w-]+)/.exec(rest);
+        if (!m) throw new SyntaxError(`bad class: ${sel}`);
+        if (!el.classes.includes(m[1])) return false;
+        rest = rest.slice(m[0].length);
+      } else if (rest[0] === '[') {
+        const m = /^\[([\w-]+)=(?:"([^"]*)"|'([^']*)')\]/.exec(rest);
+        if (!m) throw new SyntaxError(`bad attr: ${sel}`);
+        const expected = m[2] !== undefined ? m[2] : m[3];
+        if (el.attrs[m[1]] !== expected) return false;
+        rest = rest.slice(m[0].length);
+      } else {
+        throw new SyntaxError(`unsupported token: ${rest}`);
+      }
+    }
+    return true;
+  }
+
+  function makeNode(tag, { classes = [], attrs = {}, text = '', children = [] } = {}) {
+    const node = {
+      nodeType: 1,
+      tag: tag.toLowerCase(),
+      classes,
+      attrs,
+      parentElement: null,
+      children: [],
+      style: fakeStyle(),
+      removed: 0,
+      classList: { contains: (c) => classes.includes(c), remove: (c) => { const i = classes.indexOf(c); if (i >= 0) classes.splice(i, 1); } },
+      get textContent() { return text + this.children.map((c) => c.textContent).join(''); },
+      get nextElementSibling() {
+        if (!this.parentElement) return null;
+        const idx = this.parentElement.children.indexOf(this);
+        return idx >= 0 && idx + 1 < this.parentElement.children.length ? this.parentElement.children[idx + 1] : null;
+      },
+      matches(sel) { return matchesCompound(this, sel); },
+      closest(sel) {
+        for (let cur = this; cur; cur = cur.parentElement) if (cur.matches(sel)) return cur;
+        return null;
+      },
+      remove() { this.removed++; },
+      querySelectorAll(sel) {
+        const trimmed = sel.trim();
+        if (!trimmed || /^[>+~]/.test(trimmed)) throw new SyntaxError(`invalid querySelectorAll: ${sel}`);
+        const out = [];
+        const walkDescendants = (root, pred) => {
+          for (const ch of root.children) {
+            if (pred(ch)) out.push(ch);
+            walkDescendants(ch, pred);
+          }
+        };
+        if (trimmed.startsWith(':scope')) {
+          const rest = trimmed.slice(':scope'.length).trim();
+          if (!rest) return [this];
+          if (rest.startsWith('>')) {
+            const target = rest.slice(1).trim();
+            for (const ch of this.children) if (ch.matches(target)) out.push(ch);
+            return out;
+          }
+          walkDescendants(this, (n) => n.matches(rest));
+          return out;
+        }
+        walkDescendants(this, (n) => n.matches(trimmed));
+        return out;
+      },
+    };
+    for (const ch of children) { ch.parentElement = node; node.children.push(ch); }
+    return node;
+  }
+
+  function runHider(root, filters, location = { pathname: '/', search: '' }) {
+    const document = {
+      readyState: 'complete',
+      documentElement: root,
+      createElementNS: () => ({ style: fakeStyle() }),
+      querySelectorAll(sel) {
+        const trimmed = sel.trim();
+        if (!trimmed || /^[>+~]/.test(trimmed)) throw new SyntaxError(`invalid document.querySelectorAll: ${sel}`);
+        const out = [];
+        const visit = (n) => {
+          if (n.matches(trimmed)) out.push(n);
+          for (const ch of n.children) visit(ch);
+        };
+        visit(root);
+        return out;
+      },
+      evaluate: () => ({ snapshotLength: 0 }),
+    };
+    vm.runInContext(
+      `${hider}\nHider({ hide: () => {}, ask: () => {} }, { generichide: true, procedural: ${JSON.stringify(filters.map((f) => JSON.stringify(f)))} });`,
+      vm.createContext({
+        document,
+        location,
+        MutationObserver: class { observe() {} disconnect() {} },
+        setTimeout: () => 1,
+        clearTimeout: () => {},
+        getComputedStyle: () => ({ getPropertyValue: () => '' }),
+      }),
+    );
+  }
+
+  const isHidden = (el) => el.style.getPropertyValue('display') === 'none' && el.style.getPropertyPriority('display') === 'important';
+
+  // 1. Leading :matches-path (matching URL vs non-matching URL, including :style())
+  {
+    const mkTree = () => {
+      const ad = makeNode('div', { classes: ['ad'] });
+      const body = makeNode('body', { children: [ad] });
+      return { root: makeNode('html', { children: [body] }), body, ad };
+    };
+    const pathFilters = [
+      { selector: [{ type: 'matches-path', arg: '/article/' }, { type: 'css-selector', arg: ' .ad' }] },
+      { selector: [{ type: 'matches-path', arg: '/article/' }, { type: 'css-selector', arg: ' body' }], action: { type: 'style', arg: 'overflow: visible !important;' } },
+    ];
+    const matched = mkTree();
+    runHider(matched.root, pathFilters, { pathname: '/article/42', search: '' });
+    assert(isHidden(matched.ad), 'leading :matches-path hides .ad when path matches');
+    assert.strictEqual(matched.body.style.getPropertyValue('overflow'), 'visible');
+    assert.strictEqual(matched.body.style.getPropertyPriority('overflow'), 'important');
+
+    const skipped = mkTree();
+    runHider(skipped.root, pathFilters, { pathname: '/home', search: '' });
+    assert(!isHidden(skipped.ad), 'leading :matches-path skips .ad when path does not match');
+    assert.strictEqual(skipped.body.style.getPropertyValue('overflow'), '');
+  }
+
+  // 2. Post-procedural >, +, ~, descendant, chained + ... > ..., and :upward(2) + .next-ad
+  {
+    const directAd = makeNode('div', { classes: ['ad'] });
+    const nestedAd = makeNode('div', { classes: ['ad'] });
+    const nestedWrap = makeNode('div', { classes: ['inner'], children: [nestedAd] });
+    const sponsored = makeNode('div', { classes: ['item'], text: 'Sponsored', children: [directAd, nestedWrap] });
+    const nextAd = makeNode('div', { classes: ['ad'] });
+    const mid = makeNode('div', { classes: ['mid'] });
+    const laterAd = makeNode('div', { classes: ['ad'] });
+    const wrapChildAd = makeNode('div', { classes: ['ad'] });
+    const afterLaterWrap = makeNode('div', { classes: ['wrap'], children: [wrapChildAd] });
+    const siblingItem = makeNode('div', { classes: ['item'], text: 'Organic', children: [makeNode('div', { classes: ['ad'] })] });
+    const level1 = makeNode('section', { children: [sponsored, nextAd, mid, laterAd, afterLaterWrap, siblingItem] });
+    const upwardNextAd = makeNode('div', { classes: ['next-ad'] });
+    const level2 = makeNode('main', { children: [level1] });
+    const container = makeNode('div', { children: [level2, upwardNextAd] });
+
+    // > child combinator: only direct child .ad of sponsored
+    runHider(container, [{ selector: [{ type: 'css-selector', arg: '.item' }, { type: 'has-text', arg: 'Sponsored' }, { type: 'css-selector', arg: ' > .ad' }] }]);
+    assert(isHidden(directAd), '> .ad hides direct child');
+    assert(!isHidden(nestedAd), '> .ad does not hide deeper descendant');
+    assert(!isHidden(siblingItem.children[0]), '> .ad does not hide non-matching item child');
+
+    // + next-sibling combinator: only immediate next sibling .ad
+    runHider(container, [{ selector: [{ type: 'css-selector', arg: '.item' }, { type: 'has-text', arg: 'Sponsored' }, { type: 'css-selector', arg: ' + .ad' }] }]);
+    assert(isHidden(nextAd), '+ .ad hides immediate next sibling');
+    assert(!isHidden(laterAd), '+ .ad does not hide later sibling');
+
+    // ~ later-sibling combinator: hides laterAd too
+    runHider(container, [{ selector: [{ type: 'css-selector', arg: '.item' }, { type: 'has-text', arg: 'Sponsored' }, { type: 'css-selector', arg: ' ~ .ad' }] }]);
+    assert(isHidden(laterAd), '~ .ad hides later sibling');
+
+    // Chained combinator after ~: ~ .wrap > .ad
+    runHider(container, [{ selector: [{ type: 'css-selector', arg: '.item' }, { type: 'has-text', arg: 'Sponsored' }, { type: 'css-selector', arg: ' ~ .wrap > .ad' }] }]);
+    assert(isHidden(wrapChildAd), '~ .wrap > .ad resolves trailing combinator chain');
+
+    // Descendant combinator: ' .ad' hides nestedAd as well
+    runHider(container, [{ selector: [{ type: 'css-selector', arg: '.item' }, { type: 'has-text', arg: 'Sponsored' }, { type: 'css-selector', arg: ' .ad' }] }]);
+    assert(isHidden(nestedAd), 'descendant combinator hides nested descendant');
+
+    // :upward(2) + .next-ad: sponsored -> level1 -> level2 -> next sibling upwardNextAd
+    runHider(container, [{ selector: [{ type: 'css-selector', arg: '.item' }, { type: 'has-text', arg: 'Sponsored' }, { type: 'upward', arg: '2' }, { type: 'css-selector', arg: ' + .next-ad' }] }]);
+    assert(isHidden(upwardNextAd), ':upward(2) + .next-ad hides sibling of ancestor');
+  }
+
+  // 3. Post-:upward compound selectors: :upward(1).card, :upward(1).card > .ad, and bracketed attr with >
+  {
+    const matchItem = makeNode('span', { classes: ['item'], text: 'Sponsored' });
+    const cardChildAd = makeNode('div', { classes: ['ad'] });
+    const cardParent = makeNode('div', { classes: ['card'], attrs: { 'data-tag': 'a > b' }, children: [matchItem, cardChildAd] });
+
+    const nonCardItem = makeNode('span', { classes: ['item'], text: 'Sponsored' });
+    const unrelatedDescCardAd = makeNode('div', { classes: ['ad'] });
+    const unrelatedDescCard = makeNode('div', { classes: ['card'], children: [unrelatedDescCardAd] });
+    const plainParent = makeNode('div', { classes: ['plain'], children: [nonCardItem, unrelatedDescCard] });
+    const root = makeNode('div', { children: [cardParent, plainParent] });
+
+    // :upward(1).card > .ad should hide cardChildAd only, never unrelatedDescCardAd
+    runHider(root, [{ selector: [{ type: 'css-selector', arg: '.item' }, { type: 'has-text', arg: 'Sponsored' }, { type: 'upward', arg: '1' }, { type: 'css-selector', arg: '.card > .ad' }] }]);
+    assert(isHidden(cardChildAd), ':upward(1).card > .ad hides child of matching .card parent');
+    assert(!isHidden(unrelatedDescCardAd), ':upward(1).card > .ad never matches descendant .card under non-.card parent');
+
+    // :upward(1)[data-tag="a > b"] > .ad splits outside [...] and "..."
+    cardChildAd.style = fakeStyle();
+    runHider(root, [{ selector: [{ type: 'css-selector', arg: '.item' }, { type: 'has-text', arg: 'Sponsored' }, { type: 'upward', arg: '1' }, { type: 'css-selector', arg: '[data-tag="a > b"] > .ad' }] }]);
+    assert(isHidden(cardChildAd), 'compound split ignores > inside quoted attribute selector');
+
+    // :upward(1).card hides cardParent only, never plainParent or unrelatedDescCard
+    runHider(root, [{ selector: [{ type: 'css-selector', arg: '.item' }, { type: 'has-text', arg: 'Sponsored' }, { type: 'upward', arg: '1' }, { type: 'css-selector', arg: '.card' }] }]);
+    assert(isHidden(cardParent), ':upward(1).card hides qualifying parent');
+    assert(!isHidden(plainParent), ':upward(1).card does not hide non-qualifying parent');
+    assert(!isHidden(unrelatedDescCard), ':upward(1).card never hides unrelated descendant .card');
+  }
+
+  // 4. Deduplication & invalid selector fail-closed
+  {
+    const item1 = makeNode('div', { classes: ['item'], text: 'Sponsored' });
+    const item2 = makeNode('div', { classes: ['item'], text: 'Sponsored' });
+    const sharedAd = makeNode('div', { classes: ['ad'] });
+    const fallbackAd = makeNode('div', { classes: ['fallback'] });
+    const root = makeNode('div', { children: [item1, item2, sharedAd, fallbackAd] });
+
+    runHider(root, [
+      { selector: [{ type: 'css-selector', arg: '.item' }, { type: 'has-text', arg: 'Sponsored' }, { type: 'css-selector', arg: ' ~ .ad' }], action: { type: 'remove' } },
+      { selector: [{ type: 'css-selector', arg: '.item' }, { type: 'css-selector', arg: ' + ???' }], action: { type: 'remove' } },
+      { selector: [{ type: 'css-selector', arg: '.fallback' }], action: { type: 'remove' } },
+    ]);
+    assert.strictEqual(sharedAd.removed, 1, 'overlapping ~ traversal removes shared sibling once');
+    assert.strictEqual(fallbackAd.removed, 1, 'invalid post-procedural selector fails closed without stopping later filters');
+  }
+});
+
 // What the isolated world does with `script_calls`, in a page of its own: `page.goes(state)` is the document getting on,
 // `page.changes()` is a change its observers hear about, and timers run when `page.wait(ms)` has passed them.
 function isolatedCalls(calls, { state = 'loading', local = {}, session = {}, denied = false, nodes = {} } = {}) {
