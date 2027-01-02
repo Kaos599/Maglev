@@ -1,12 +1,18 @@
 package com.maglev.engine.browser.filters
 
+import com.maglev.engine.util.OwnNetwork
 import org.json.JSONArray
+import java.io.BufferedReader
+import java.io.BufferedWriter
 import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InputStreamReader
 import java.io.OutputStream
-import com.maglev.engine.util.OwnNetwork
+import java.io.OutputStreamWriter
+import java.io.Reader
+import java.io.Writer
 import java.net.URL
 import java.security.DigestOutputStream
 import java.security.MessageDigest
@@ -25,10 +31,11 @@ class FetchException(val code: String, message: String, val host: String?) : Exc
 data class Validators(val etag: String?, val lastModified: String?)
 
 /**
- * One list's answer. [text] is null on 304. [mirror] is true when the copy came from jsDelivr at a pinned commit:
- * as a fallback for a list's own host, such a copy is never accepted over the change cap (see FilterStore.checkList).
+ * One list's answer. [sha] is null on 304; otherwise the staged destination file holds the UTF-8 list text with this
+ * SHA-256 digest. [mirror] is true when the copy came from jsDelivr at a pinned commit: as a fallback for a list's own
+ * host, such a copy is never accepted over the change cap (see FilterStore.checkList).
  */
-class Fetched(val text: String?, val validators: Validators?, val mirror: Boolean)
+class Fetched(val sha: String?, val validators: Validators?, val mirror: Boolean)
 
 /**
  * Downloads one filter list: https only, redirects that stay on https and on public host names (5 at most), 10 MB at most, 30 s time-outs, and
@@ -49,31 +56,65 @@ object FilterFetch {
         return hash.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private class StagingFailed : Exception()
+    private class StagingFailed(cause: Throwable? = null) : Exception(cause)
 
-    /** A single staged direct response. Its text is decoded only when the caller reaches its place in the update. */
+    private class CappedOutputStream(
+        private val out: OutputStream,
+        private val limit: Int,
+        private val host: String?,
+    ) : OutputStream() {
+        private var written = 0
+
+        override fun write(b: Int) {
+            if (written >= limit) throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
+            out.write(b)
+            written++
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            if (len == 0) return
+            if (len > limit - written) throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
+            out.write(b, off, len)
+            written += len
+        }
+
+        override fun flush() = out.flush()
+        override fun close() = out.close()
+    }
+
+    private class StagingInputStream(input: InputStream) : FilterInputStream(input) {
+        override fun read(): Int = try {
+            super.read()
+        } catch (e: IOException) {
+            throw StagingFailed(e)
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = try {
+            super.read(b, off, len)
+        } catch (e: IOException) {
+            throw StagingFailed(e)
+        }
+    }
+
+    /** A single staged direct response. Its raw bytes stay on disk until the caller streams them into the destination file. */
     internal class Prefetch(
         private val file: File,
         private val cancelled: AtomicBoolean,
         private val reply: Future<Result<Triple<Int, Unit?, Validators?>>>,
         val validators: Validators? = null,
     ) : AutoCloseable {
-        fun read(host: String?, allowed: () -> Boolean): Triple<Int, String?, Validators?> {
+        fun <T> read(allowed: () -> Boolean, consume: (Int, File?, Validators?) -> T): T {
             if (!allowed()) throw PolicyBlocked()
             val result = reply.get()
             if (!allowed()) throw PolicyBlocked()
             val (code, body, validators) = result.getOrThrow()
-            val text = try {
-                body?.let { file.inputStream().use { input -> readCapped(input, host, file.length(), staged = true) } }
-            } catch (_: IOException) {
-                throw StagingFailed()
-            }
-            return Triple(code, text, validators)
+            if (body != null && (!file.isFile || file.length() > MAX_BYTES)) throw StagingFailed()
+            return consume(code, if (body != null) file else null, validators)
         }
 
-        fun readOrFetch(host: String?, allowed: () -> Boolean, fetch: () -> Triple<Int, String?, Validators?>): Triple<Int, String?, Validators?> {
+        fun <T> readOrFetch(allowed: () -> Boolean, consume: (Int, File?, Validators?) -> T, fetch: () -> T): T {
             return try {
-                read(host, allowed)
+                read(allowed, consume)
             } catch (_: StagingFailed) {
                 close()
                 fetch()
@@ -101,12 +142,12 @@ object FilterFetch {
                 runCatching {
                     try {
                         output.use { out ->
-                            request(list.url, validators, host, "text/plain, */*", { !cancelled.get() && allowed() }) { input, _ ->
+                            request(list.url, validators, host, ACCEPT_TEXT, { !cancelled.get() && allowed() }) { input, _ ->
                                 copyCapped(input, out, host) { !cancelled.get() }
                             }
                         }
-                    } catch (_: IOException) {
-                        throw StagingFailed()
+                    } catch (e: IOException) {
+                        throw StagingFailed(e)
                     }
                 }
             }
@@ -119,7 +160,7 @@ object FilterFetch {
     }
 
     internal fun copyCapped(input: InputStream, out: OutputStream, host: String?, allowed: () -> Boolean) {
-        val bytes = ByteArray(8 * 1024)
+        val bytes = ByteArray(BUFFER_SIZE)
         var total = 0
         while (true) {
             if (!allowed()) throw PolicyBlocked()
@@ -131,8 +172,8 @@ object FilterFetch {
             if (count < 0) return
             try {
                 out.write(bytes, 0, count)
-            } catch (_: IOException) {
-                throw StagingFailed()
+            } catch (e: IOException) {
+                throw StagingFailed(e)
             }
             total += count
         }
@@ -142,6 +183,10 @@ object FilterFetch {
     class PolicyBlocked : Exception()
 
     const val MAX_BYTES = 10 * 1024 * 1024
+    internal const val MAX_JSON_BYTES = 256 * 1024
+    private const val BUFFER_SIZE = 8 * 1024
+    private const val INCLUDE_PREFIX = "!#include"
+    private const val ACCEPT_TEXT = "text/plain, *" + "/" + "*"
     private const val TIMEOUT_MS = 30_000
     private const val MAX_REDIRECTS = 5
     private const val DAY_MS = 24 * 60 * 60 * 1000L
@@ -164,7 +209,7 @@ object FilterFetch {
     }
 
     /**
-     * Fetches [list]. [validators] are sent only for a list without includes: a 304 for `filters.txt` says nothing
+     * Fetches [list] into [dest]. [validators] are sent only for a list without includes: a 304 for `filters.txt` says nothing
      * about the files it includes, which change every day. [haveCopy] is whether the phone holds a copy of the list,
      * [user] whether the user tapped it on (as against Maglev's own rule or an update).
      *
@@ -175,7 +220,7 @@ object FilterFetch {
      *
      * [fallback] false leaves jsDelivr's day-old copy out when the list's own host fails.
      */
-    internal fun fetch(list: FilterList, validators: Validators?, now: Long = System.currentTimeMillis(), haveCopy: Boolean = true, user: Boolean = false, fallback: Boolean = true, prefetched: Prefetch? = null, allowed: () -> Boolean): Fetched {
+    internal fun fetch(list: FilterList, validators: Validators?, dest: File, now: Long = System.currentTimeMillis(), haveCopy: Boolean = true, user: Boolean = false, fallback: Boolean = true, prefetched: Prefetch? = null, allowed: () -> Boolean): Fetched {
         val host = hostOf(list.url)
         if (list.pinnedFirst && list.github != null) {
             val sha: String? = try {
@@ -187,8 +232,8 @@ object FilterFetch {
             }
             if (sha != null) {
                 try {
-                    val pinned = fetchFrom("https://cdn.jsdelivr.net/gh/${list.github.repo}@$sha/${list.github.path}", validators, list.format, host, allowed)
-                    return Fetched(pinned.text, pinned.validators, mirror = true)
+                    val pinned = fetchFrom("https://cdn.jsdelivr.net/gh/${list.github.repo}@$sha/${list.github.path}", validators, list.format, host, dest, allowed)
+                    return Fetched(pinned.sha, pinned.validators, mirror = true)
                 } catch (e: FetchException) {
                     if (haveCopy || !user) throw e
                 }
@@ -197,7 +242,7 @@ object FilterFetch {
             }
         }
         return try {
-            fetchFrom(list.url, validators, list.format, host, allowed, prefetched)
+            fetchFrom(list.url, validators, list.format, host, dest, allowed, prefetched)
         } catch (e: FetchException) {
             if (e.code != "NETWORK" && e.code != "HTTP_STATUS") throw e
             if (list.pinnedFirst || !fallback) throw e
@@ -211,38 +256,138 @@ object FilterFetch {
             }
             val sha = pinned ?: throw e
             try {
-                val mirrored = fetchFrom("https://cdn.jsdelivr.net/gh/${gh.repo}@$sha/${gh.path}", null, list.format, host, allowed)
-                Fetched(mirrored.text, null, mirror = true)
+                val mirrored = fetchFrom("https://cdn.jsdelivr.net/gh/${gh.repo}@$sha/${gh.path}", null, list.format, host, dest, allowed)
+                Fetched(mirrored.sha, null, mirror = true)
             } catch (_: FetchException) {
                 throw e
             }
         }
     }
 
-    private fun fetchFrom(url: String, validators: Validators?, format: String, host: String?, allowed: () -> Boolean, prefetched: Prefetch? = null): Fetched {
-        val direct = { get(url, validators, host, allowed = allowed) }
-        val (code, text, v) = prefetched?.readOrFetch(host, allowed, direct) ?: direct()
-        if (code == 304) return Fetched(null, validators, mirror = false)
-        val body = text ?: ""
-        if (body.trimStart().startsWith("<")) throw FetchException("LIST_INVALID", "The list address sent a web page, not a list.", host)
-        val expanded = if (format == "standard") expandIncludes(body, url.substring(0, url.lastIndexOf('/') + 1), host, allowed) else body
-        if (byteCount(expanded) > MAX_BYTES) throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
-        return Fetched(expanded, v, mirror = false)
+    private fun fetchFrom(url: String, validators: Validators?, format: String, host: String?, dest: File, allowed: () -> Boolean, prefetched: Prefetch? = null): Fetched {
+        val direct = { fetchDirect(url, validators, format, host, dest, allowed) }
+        return prefetched?.readOrFetch(
+            allowed = allowed,
+            consume = { code, raw, v ->
+                if (code == 304) {
+                    dest.delete()
+                    Fetched(null, validators, mirror = false)
+                } else {
+                    val source = raw ?: throw StagingFailed()
+                    val sha = writeList(source, dest, url, format, host, allowed, fromStaging = true)
+                    Fetched(sha, v, mirror = false)
+                }
+            },
+            fetch = direct,
+        ) ?: direct()
     }
 
-    /** The text's size in UTF-8, counted without making a second copy of a list that can be 10 MB. */
-    private fun byteCount(s: String): Int {
-        var n = 0
-        for (c in s) {
-            n += when {
-                c.code < 0x80 -> 1
-                c.code < 0x800 -> 2
-                // Half of a pair, which is 4 bytes together.
-                c.isSurrogate() -> 2
-                else -> 3
+    private fun fetchDirect(url: String, validators: Validators?, format: String, host: String?, dest: File, allowed: () -> Boolean): Fetched {
+        dest.parentFile?.mkdirs()
+        val raw = File.createTempFile("list-raw-", ".tmp", dest.parentFile)
+        try {
+            val (code, _, v) = try {
+                raw.outputStream().use { out ->
+                    request(url, validators, host, ACCEPT_TEXT, allowed) { input, _ ->
+                        copyCapped(input, out, host, allowed)
+                    }
+                }
+            } catch (e: StagingFailed) {
+                throw (e.cause as? IOException) ?: IOException("Couldn't write list response.", e)
+            }
+            if (code == 304) {
+                dest.delete()
+                return Fetched(null, validators, mirror = false)
+            }
+            val sha = writeList(raw, dest, url, format, host, allowed, fromStaging = false)
+            return Fetched(sha, v, mirror = false)
+        } finally {
+            raw.delete()
+        }
+    }
+
+    private fun rawReader(raw: File, fromStaging: Boolean): Reader {
+        val input = try {
+            raw.inputStream()
+        } catch (e: IOException) {
+            if (fromStaging) throw StagingFailed(e) else throw e
+        }
+        val checked = if (fromStaging) StagingInputStream(input) else input
+        return InputStreamReader(checked, Charsets.UTF_8)
+    }
+
+    private fun scanRaw(raw: File, host: String?, checkIncludes: Boolean, fromStaging: Boolean): Boolean {
+        var sawNonWhitespace = false
+        var matchPos = 0
+        var foundInclude = false
+        rawReader(raw, fromStaging).use { reader ->
+            val chars = CharArray(BUFFER_SIZE)
+            while (true) {
+                val count = reader.read(chars)
+                if (count < 0) break
+                for (i in 0 until count) {
+                    val c = chars[i]
+                    if (!sawNonWhitespace && !c.isWhitespace()) {
+                        sawNonWhitespace = true
+                        if (c == '<') throw FetchException("LIST_INVALID", "The list address sent a web page, not a list.", host)
+                        if (!checkIncludes) return false
+                    }
+                    if (checkIncludes && !foundInclude) {
+                        if (c == INCLUDE_PREFIX[matchPos]) {
+                            matchPos++
+                            if (matchPos == INCLUDE_PREFIX.length) foundInclude = true
+                        } else {
+                            matchPos = if (c == INCLUDE_PREFIX[0]) 1 else 0
+                        }
+                    }
+                    if (sawNonWhitespace && (!checkIncludes || foundInclude)) return foundInclude
+                }
             }
         }
-        return n
+        return foundInclude
+    }
+
+    /**
+     * Decodes [raw] as UTF-8, rejects HTML pages, expands `!#include` directives when [format] is `standard`,
+     * enforces [MAX_BYTES] on the written UTF-8 bytes, and streams the result into [dest] while hashing it.
+     */
+    internal fun writeList(
+        raw: File, dest: File, url: String, format: String, host: String?, allowed: () -> Boolean,
+        fromStaging: Boolean = false,
+        openInclude: (String, (InputStream) -> Unit) -> Unit = { includeUrl, consume ->
+            request(includeUrl, null, host, ACCEPT_TEXT, allowed) { stream, _ ->
+                consume(limitedInput(stream, host, MAX_BYTES, allowed))
+            }
+        },
+    ): String {
+        try {
+            val hasIncludes = scanRaw(raw, host, checkIncludes = format == "standard", fromStaging = fromStaging)
+            return writeHashed(dest) { digestOut ->
+                val capped = CappedOutputStream(digestOut, MAX_BYTES, host)
+                if (!hasIncludes) {
+                    rawReader(raw, fromStaging).use { reader ->
+                        OutputStreamWriter(capped, Charsets.UTF_8).use { writer ->
+                            val chars = CharArray(BUFFER_SIZE)
+                            while (true) {
+                                val count = reader.read(chars)
+                                if (count < 0) break
+                                writer.write(chars, 0, count)
+                            }
+                        }
+                    }
+                } else {
+                    val folder = url.substring(0, url.lastIndexOf('/') + 1)
+                    BufferedReader(rawReader(raw, fromStaging), BUFFER_SIZE).use { reader ->
+                        BufferedWriter(OutputStreamWriter(capped, Charsets.UTF_8), BUFFER_SIZE).use { writer ->
+                            expandIncludes(reader, writer, folder, host, allowed, openInclude)
+                        }
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            dest.delete()
+            throw t
+        }
     }
 
     /**
@@ -251,30 +396,44 @@ object FilterFetch {
      * more than one list may be.
      */
     internal fun expandIncludes(
-        text: String, folder: String, host: String?, allowed: () -> Boolean,
-        readInclude: (String) -> String? = { url -> get(url, null, host, allowed = allowed).second },
-    ): String {
-        if (!text.contains("!#include")) return text
-        val out = StringBuilder(text.length + 1)
-        var total = byteCount(text)
+        input: Reader, output: Writer, folder: String, host: String?, allowed: () -> Boolean,
+        openInclude: (String, (InputStream) -> Unit) -> Unit = { url, consume ->
+            request(url, null, host, ACCEPT_TEXT, allowed) { stream, _ ->
+                consume(limitedInput(stream, host, MAX_BYTES, allowed))
+            }
+        },
+    ) {
+        val reader = input as? BufferedReader ?: BufferedReader(input, BUFFER_SIZE)
         var includes = 0
-        for (line in text.lineSequence()) {
-            val m = INCLUDE.find(line.trim())
+        while (true) {
+            val line = reader.readLine() ?: break
+            val trimmed = line.trim()
+            val m = if (trimmed.startsWith(INCLUDE_PREFIX)) INCLUDE.find(trimmed) else null
             if (m == null) {
-                out.append(line).append('\n')
+                output.write(line)
+                output.write('\n'.code)
                 continue
             }
             val name = m.groupValues[1]
             // Same folder only, as uBlock Origin itself allows; one level, which is all its lists use.
             if (!SAME_FOLDER.matches(name)) continue
             if (++includes > MAX_INCLUDES) throw FetchException("LIST_TOO_LARGE", "That list includes too many files.", host)
-            val sub = readInclude(folder + name)
-            total += byteCount(sub ?: "")
-            if (total > MAX_BYTES) throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
-            out.append(INCLUDE_MARK).append(name).append(" ***\n")
-            for (l in (sub ?: "").lineSequence()) if (!INCLUDE.matches(l.trim())) out.append(l).append('\n')
+            openInclude(folder + name) { subStream ->
+                output.write(INCLUDE_MARK)
+                output.write(name)
+                output.write(" ***\n")
+                BufferedReader(InputStreamReader(subStream, Charsets.UTF_8), BUFFER_SIZE).use { subReader ->
+                    while (true) {
+                        val l = subReader.readLine() ?: break
+                        val subTrimmed = l.trim()
+                        if (!subTrimmed.startsWith(INCLUDE_PREFIX) || !INCLUDE.matches(subTrimmed)) {
+                            output.write(l)
+                            output.write('\n'.code)
+                        }
+                    }
+                }
+            }
         }
-        return out.toString()
     }
 
     /**
@@ -316,11 +475,11 @@ object FilterFetch {
 
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
 
-    private fun get(start: String, validators: Validators?, host: String?, accept: String = "text/plain, */*", allowed: () -> Boolean): Triple<Int, String?, Validators?> {
-        return request(start, validators, host, accept, allowed) { input, length -> readCapped(input, host, length) }
+    private fun get(start: String, validators: Validators?, host: String?, accept: String = ACCEPT_TEXT, maxBytes: Int = MAX_JSON_BYTES, allowed: () -> Boolean): Triple<Int, String?, Validators?> {
+        return request(start, validators, host, accept, allowed, maxBytes = maxBytes) { input, length -> readCapped(input, host, length, maxBytes) }
     }
 
-    private fun <T> request(start: String, validators: Validators?, host: String?, accept: String, allowed: () -> Boolean, read: (InputStream, Long) -> T): Triple<Int, T?, Validators?> {
+    private fun <T> request(start: String, validators: Validators?, host: String?, accept: String, allowed: () -> Boolean, maxBytes: Int = MAX_BYTES, read: (InputStream, Long) -> T): Triple<Int, T?, Validators?> {
         var url = start
         var hops = 0
         while (true) {
@@ -350,9 +509,9 @@ object FilterFetch {
                 }
                 if (code == 304 && validators != null) return Triple(304, null, validators)
                 if (code != 200) throw FetchException("HTTP_STATUS", "The list server answered $code.", host)
-                if (conn.contentLengthLong > MAX_BYTES) throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
-                val text = conn.inputStream.use { read(it, conn.contentLengthLong) }
-                return Triple(200, text, Validators(conn.getHeaderField("ETag"), conn.getHeaderField("Last-Modified")))
+                if (conn.contentLengthLong > maxBytes) throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
+                val body = conn.inputStream.use { read(it, conn.contentLengthLong) }
+                return Triple(200, body, Validators(conn.getHeaderField("ETag"), conn.getHeaderField("Last-Modified")))
             } catch (e: FetchException) {
                 throw e
             } catch (_: IOException) {
@@ -363,23 +522,18 @@ object FilterFetch {
         }
     }
 
-    internal fun readCapped(input: InputStream, host: String?, contentLength: Long = -1, staged: Boolean = false): String {
-        if (staged && contentLength in 0L..MAX_BYTES.toLong()) {
-            // Disk staging already enforced the byte limit. Decode once without a second full UTF-16 buffer.
-            val bytes = ByteArray(contentLength.toInt())
-            java.io.DataInputStream(input).readFully(bytes)
-            if (input.read() != -1) throw IOException("Staged filter list changed size")
-            return String(bytes, Charsets.UTF_8)
-        }
-        val limited = object : FilterInputStream(input) {
-            private var remaining = MAX_BYTES
+    private fun limitedInput(input: InputStream, host: String?, maxBytes: Int, allowed: () -> Boolean = { true }): InputStream =
+        object : FilterInputStream(input) {
+            private var remaining = maxBytes
 
             private fun atLimit(): Int {
+                if (!allowed()) throw PolicyBlocked()
                 if (input.read() >= 0) throw FetchException("LIST_TOO_LARGE", "That list is too big (over 10 MB).", host)
                 return -1
             }
 
             override fun read(): Int {
+                if (!allowed()) throw PolicyBlocked()
                 if (remaining == 0) return atLimit()
                 val byte = input.read()
                 if (byte >= 0) remaining--
@@ -388,16 +542,20 @@ object FilterFetch {
 
             override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
                 if (length == 0) return 0
+                if (!allowed()) throw PolicyBlocked()
                 if (remaining == 0) return atLimit()
                 val count = input.read(bytes, offset, minOf(length, remaining))
                 if (count > 0) remaining -= count
                 return count
             }
         }
-        val reader = limited.reader(Charsets.UTF_8)
+
+    /** Reads small API responses (such as GitHub commit lookups) into memory with a tight byte cap. */
+    internal fun readCapped(input: InputStream, host: String?, contentLength: Long = -1, maxBytes: Int = MAX_JSON_BYTES): String {
+        val reader = limitedInput(input, host, maxBytes).reader(Charsets.UTF_8)
         // Never trust a remote Content-Length for a large allocation.
-        val text = StringBuilder(contentLength.coerceIn(0, 64 * 1024L).toInt())
-        val chars = CharArray(8 * 1024)
+        val text = StringBuilder(contentLength.coerceIn(0, minOf(maxBytes, 64 * 1024).toLong()).toInt())
+        val chars = CharArray(BUFFER_SIZE)
         while (true) {
             val count = reader.read(chars)
             if (count < 0) return text.toString()

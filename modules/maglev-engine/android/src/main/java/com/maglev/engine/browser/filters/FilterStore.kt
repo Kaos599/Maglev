@@ -1568,6 +1568,7 @@ object FilterStore {
                 try {
                     val ready = pending
                     pending = null
+                    val target = File(File(staging, "lists"), "$id.txt")
                     val f = ready?.second.use { response ->
                         val prefetch = response.takeIf { ready?.first == list }
                         val hasIncludes = prefetch == null && oldFile != null && oldFile.useLines { lines -> lines.any { it.startsWith(FilterFetch.INCLUDE_MARK) } }
@@ -1591,7 +1592,7 @@ object FilterStore {
                                 }
                             }
                         }
-                        FilterFetch.fetch(list, v, haveCopy = old != null, user = user, fallback = kind != "quickFix", prefetched = prefetch, allowed = allowed)
+                        FilterFetch.fetch(list, v, target, haveCopy = old != null, user = user, fallback = kind != "quickFix", prefetched = prefetch, allowed = allowed)
                     }
                     o.reached = true
                     val now = System.currentTimeMillis()
@@ -1604,16 +1605,13 @@ object FilterStore {
                     // It is one to two days old, so what went live since then is newer.
                     if (fallback && !ListChange.fallbackFits(now, old?.updatedAt)) {
                         // The copy in use stays, but nobody said it is current, so Update now can't say "Up to date".
+                        target.delete()
                         o.failed.add(id)
                         FilterFetch.hostOf(list.url)?.let { o.failedHosts.add(it) }
                         continue
                     }
-                    if (f.text == null) noLongerHeld(c, list, f) // 304: the copy in use is what the host serves
-                    val text = f.text ?: continue
-                    val target = File(File(staging, "lists"), "$id.txt")
-                    val sha = FilterFetch.writeHashed(target) { output ->
-                        output.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
-                    }
+                    if (f.sha == null) noLongerHeld(c, list, f) // 304: the copy in use is what the host serves
+                    val sha = f.sha ?: continue
                     if (old != null && sha == old.sha) {
                         noLongerHeld(c, list, f)
                         target.delete()

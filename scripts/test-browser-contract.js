@@ -531,7 +531,7 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/if \(jobKind != "quickFix"\) failedUpdate = failedUpdate \+ \(jobStagedIds/.test(fn('compileFailed')), 'a quick fix that fails a canary marks no row');
   // The fallback's copy is one to two days old, so it must not put back a list that went live since, nor look new.
   assert(/fallback = kind != "quickFix"/.test(fetched) && /if \(list\.pinnedFirst \|\| !fallback\) throw e/.test(read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterFetch.kt`)), 'the 8-hour check never asks for the fallback copy');
-  assert(/if \(fallback && !ListChange\.fallbackFits\(now, old\?\.updatedAt\)\) \{\s+o\.failed\.add\(id\)\s+FilterFetch\.hostOf\(list\.url\)\?\.let \{ o\.failedHosts\.add\(it\) \}\s+continue\s+\}/.test(fetched) && fetched.indexOf('fallbackFits(') < fetched.indexOf('FilterFetch.writeHashed(target)'), 'a fallback copy never replaces one that went live since it was made, and the update says the host didn\'t answer');
+  assert(/if \(fallback && !ListChange\.fallbackFits\(now, old\?\.updatedAt\)\) \{\s+target\.delete\(\)\s+o\.failed\.add\(id\)\s+FilterFetch\.hostOf\(list\.url\)\?\.let \{ o\.failedHosts\.add\(it\) \}\s+continue\s+\}/.test(fetched) && fetched.indexOf('fallbackFits(') < fetched.indexOf('checkList('), 'a fallback copy never replaces one that went live since it was made, and the update says the host didn\'t answer');
   assert(/if \(!fallback\) \{\s+noteAnswered\(c, list\)/.test(fetched) && /at = if \(fallback\) now - ListChange\.FALLBACK_AGE_MS else null/.test(fetched) && /m\.copy\(updatedAt = it\.at \?: now\)/.test(bare), 'a fallback copy is no answer of the host, and is not shown as just updated');
   // An app update with another engine format compiles the stored texts at start. When that takes over a page's wait, the
   // APK's texts take over; a list the APK doesn't carry must keep its text then and come back with no request. The
@@ -599,7 +599,7 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
   // answer now and another next week is not three days of the same answer.
   const fetchJob = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
-  assert((fetchJob.match(/noLongerHeld\(/g) || []).length === 2 && /if \(f\.text == null\) noLongerHeld\([^\n]*\n\s+val text = f\.text \?: continue/.test(fetchJob) && /sha == old\.sha\) \{\s+noLongerHeld\(/.test(fetchJob), 'a host that serves the copy in use again ends the wait of a held change');
+  assert((fetchJob.match(/noLongerHeld\(/g) || []).length === 2 && /if \(f\.sha == null\) noLongerHeld\([^\n]*\n\s+val sha = f\.sha \?: continue/.test(fetchJob) && /sha == old\.sha\) \{\s+noLongerHeld\(/.test(fetchJob), 'a host that serves the copy in use again ends the wait of a held change');
   assert(/putLong\("holdSeen\.\$id", hold\.seen\)/.test(fn('saveHold')) && /getLong\("holdSeen\.\$id"/.test(fn('readHold')), 'the last such answer is saved, so two of them a week apart are not three days in a row');
   const lists = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/ListChange.kt`);
   assert(/old\.fromApk && rules \* 4 < old\.rules \* 3/.test(lists), 'a first update of the quick fixes that drops over a quarter is held');

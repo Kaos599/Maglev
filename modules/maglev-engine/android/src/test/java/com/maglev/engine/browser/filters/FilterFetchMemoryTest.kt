@@ -3,8 +3,11 @@ package com.maglev.engine.browser.filters
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicBoolean
 
 class FilterFetchMemoryTest {
     @Test fun stagedDigestMatchesTheBytesWrittenForTextAndAssets() {
@@ -26,35 +29,53 @@ class FilterFetchMemoryTest {
     }
 
     @Test fun directResponsesStreamToDiskAndDecodeOnlyWhenAdmitted() {
+        val staged = kotlin.io.path.createTempFile().toFile()
         val dest = kotlin.io.path.createTempFile().toFile()
         val raw = "日本\r\n".toByteArray() + byteArrayOf(0xff.toByte())
-        val blocked = java.util.concurrent.atomic.AtomicBoolean()
-        val reply = java.util.concurrent.CompletableFuture<Result<Triple<Int, Unit?, Validators?>>>()
-        FilterFetch.Prefetch(dest, blocked, reply).use { response ->
-            // A cancelled consumer must not wait on an unfinished request.
-            try {
-                response.read("example.org") { false }
-                fail("blocked response was read")
-            } catch (_: FilterFetch.PolicyBlocked) {
+        val blocked = AtomicBoolean()
+        val reply = CompletableFuture<Result<Triple<Int, Unit?, Validators?>>>()
+        try {
+            FilterFetch.Prefetch(staged, blocked, reply).use { response ->
+                // A cancelled consumer must not wait on an unfinished request.
+                try {
+                    response.read<Unit>({ false }) { _, _, _ -> error("blocked response was consumed") }
+                    fail("blocked response was read")
+                } catch (_: FilterFetch.PolicyBlocked) {
+                }
+                staged.outputStream().use { FilterFetch.copyCapped(raw.inputStream(), it, "example.org") { true } }
+                assertArrayEquals(raw, staged.readBytes())
+                reply.complete(Result.success(Triple(200, Unit, Validators("tag", null))))
+                val sha = response.read({ true }) { code, file, validators ->
+                    assertEquals(200, code)
+                    assertEquals(Validators("tag", null), validators)
+                    assertEquals(staged, file)
+                    FilterFetch.writeList(file!!, dest, "https://example.org/list.txt", "standard", "example.org", { true }, fromStaging = true)
+                }
+                val expected = String(raw, Charsets.UTF_8)
+                assertEquals(expected, dest.readText(Charsets.UTF_8))
+                assertEquals(sha256(expected.toByteArray(Charsets.UTF_8)), sha)
             }
-            dest.outputStream().use { FilterFetch.copyCapped(raw.inputStream(), it, "example.org") { true } }
-            assertArrayEquals(raw, dest.readBytes())
-            reply.complete(Result.success(Triple(200, Unit, Validators("tag", null))))
-            assertEquals(String(raw, Charsets.UTF_8), response.read("example.org") { true }.second)
+            assertTrue(blocked.get())
+            assertFalse(staged.exists())
+        } finally {
+            staged.delete()
+            dest.delete()
         }
-        assertTrue(blocked.get())
-        assertFalse(dest.exists())
     }
 
     @Test fun aPolicyHoldTakesPrecedenceOverACompletedNetworkFailure() {
-        val dest = kotlin.io.path.createTempFile().toFile()
-        val reply = java.util.concurrent.CompletableFuture.completedFuture(
+        val staged = kotlin.io.path.createTempFile().toFile()
+        val reply = CompletableFuture.completedFuture(
             Result.failure<Triple<Int, Unit?, Validators?>>(FetchException("NETWORK", "request failed", "host")),
         )
-        FilterFetch.Prefetch(dest, java.util.concurrent.atomic.AtomicBoolean(), reply).use { response ->
+        FilterFetch.Prefetch(staged, AtomicBoolean(), reply).use { response ->
             var checks = 0
             try {
-                response.readOrFetch("host", { ++checks == 1 }) { error("a held request must not retry") }
+                response.readOrFetch<Unit>(
+                    allowed = { ++checks == 1 },
+                    consume = { _, _, _ -> error("a failed response must not be consumed") },
+                    fetch = { error("a held request must not retry") },
+                )
                 fail("the completed network failure masked the hold")
             } catch (_: FilterFetch.PolicyBlocked) {
                 assertEquals(2, checks)
@@ -63,7 +84,7 @@ class FilterFetchMemoryTest {
     }
 
     @Test fun aDiskWriteFailureDiscardsTheStageAndRetriesTheDirectRequest() {
-        val dest = kotlin.io.path.createTempFile().toFile()
+        val staged = kotlin.io.path.createTempFile().toFile()
         val failed = runCatching<Triple<Int, Unit?, Validators?>> {
             val unwritable = object : java.io.OutputStream() {
                 override fun write(b: Int) { throw java.io.IOException("disk full") }
@@ -71,16 +92,60 @@ class FilterFetchMemoryTest {
             FilterFetch.copyCapped("list".byteInputStream(), unwritable, "host") { true }
             error("staging unexpectedly succeeded")
         }
-        val reply = java.util.concurrent.CompletableFuture.completedFuture(failed)
-        FilterFetch.Prefetch(dest, java.util.concurrent.atomic.AtomicBoolean(), reply).use { response ->
+        val reply = CompletableFuture.completedFuture(failed)
+        FilterFetch.Prefetch(staged, AtomicBoolean(), reply).use { response ->
             var retries = 0
-            val result = response.readOrFetch("host", { true }) {
-                assertFalse(dest.exists())
-                retries++
-                Triple(200, "replacement list", null)
-            }
-            assertEquals("replacement list", result.second)
+            val result = response.readOrFetch(
+                allowed = { true },
+                consume = { _, _, _ -> error("failed stage must not be consumed") },
+                fetch = {
+                    assertFalse(staged.exists())
+                    retries++
+                    "replacement list"
+                },
+            )
+            assertEquals("replacement list", result)
             assertEquals(1, retries)
+        }
+    }
+
+    @Test fun missingPrefetchFileFallsBackToDirectFetch() {
+        val staged = kotlin.io.path.createTempFile().toFile()
+        staged.delete()
+        val reply = CompletableFuture.completedFuture(Result.success(Triple<Int, Unit?, Validators?>(200, Unit, Validators("tag", null))))
+        FilterFetch.Prefetch(staged, AtomicBoolean(), reply).use { response ->
+            var retries = 0
+            val result = response.readOrFetch(
+                allowed = { true },
+                consume = { _, _, _ -> error("missing stage must not be consumed") },
+                fetch = {
+                    retries++
+                    "retried"
+                },
+            )
+            assertEquals("retried", result)
+            assertEquals(1, retries)
+        }
+    }
+
+    @Test fun prefetch304ReturnsNullShaAndDeletesDestination() {
+        val staged = kotlin.io.path.createTempFile().toFile()
+        val dest = kotlin.io.path.createTempFile().toFile()
+        val validators = Validators("\"abc\"", null)
+        val reply = CompletableFuture.completedFuture(Result.success(Triple<Int, Unit?, Validators?>(304, null, validators)))
+        val list = FilterList("test", "https://example.org/rules.txt", "standard", false, null, 1)
+        try {
+            dest.writeText("stale")
+            FilterFetch.Prefetch(staged, AtomicBoolean(), reply, validators).use { prefetch ->
+                val fetched = FilterFetch.fetch(list, validators, dest, prefetched = prefetch) { true }
+                assertNull(fetched.sha)
+                assertEquals(validators, fetched.validators)
+                assertFalse(fetched.mirror)
+                assertFalse(dest.exists())
+            }
+        } finally {
+            staged.delete()
+            dest.delete()
         }
     }
 
@@ -101,17 +166,41 @@ class FilterFetchMemoryTest {
     private fun sha256(bytes: ByteArray) =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    @Test fun stagedDecodeRequiresTheExactLengthAndHandlesMalformedUtf8() {
-        val bytes = byteArrayOf(0x61, 0xff.toByte(), 0xe2.toByte(), 0x82.toByte())
-        fun staged(length: Long) = FilterFetch.readCapped(bytes.inputStream(), "host", length, staged = true)
-        assertEquals(String(bytes, Charsets.UTF_8), staged(4))
-        for (length in listOf(3L, 5L)) {
-            try {
-                staged(length)
-                fail("a staged response changed size")
-            } catch (_: java.io.IOException) {
-                // The prefetch caller retries this as a direct request.
+    @Test fun streamingWriteMatchesUtf8ReplacementAndPreservesLineEndings() {
+        val raw = kotlin.io.path.createTempFile().toFile()
+        val dest = kotlin.io.path.createTempFile().toFile()
+        val bytes = byteArrayOf(0x61, 0x0d, 0x0a, 0xe2.toByte(), 0x82.toByte(), 0xac.toByte(), 0xff.toByte(), 0xe2.toByte(), 0x82.toByte())
+        try {
+            raw.writeBytes(bytes)
+            for (format in listOf("standard", "hosts")) {
+                val sha = FilterFetch.writeList(raw, dest, "https://example.org/list.txt", format, "example.org", { true })
+                val expected = String(bytes, Charsets.UTF_8)
+                assertEquals(expected, dest.readText(Charsets.UTF_8))
+                assertEquals(sha256(expected.toByteArray(Charsets.UTF_8)), sha)
             }
+        } finally {
+            raw.delete()
+            dest.delete()
+        }
+    }
+
+    @Test fun htmlResponsesAreRejectedAndCleanUpDestination() {
+        val raw = kotlin.io.path.createTempFile().toFile()
+        val dest = kotlin.io.path.createTempFile().toFile()
+        try {
+            raw.writeText("  \n\t<!DOCTYPE html><html>blocked</html>")
+            dest.writeText("stale")
+            try {
+                FilterFetch.writeList(raw, dest, "https://example.org/list.txt", "standard", "example.org", { true })
+                fail("HTML response was accepted")
+            } catch (e: FetchException) {
+                assertEquals("LIST_INVALID", e.code)
+                assertEquals("example.org", e.host)
+                assertFalse(dest.exists())
+            }
+        } finally {
+            raw.delete()
+            dest.delete()
         }
     }
 
@@ -135,14 +224,14 @@ class FilterFetchMemoryTest {
         }
     }
 
-    @Test fun byteLimitAppliesBeforeDecoding() {
-        for (hint in listOf(-1L, 1L, FilterFetch.MAX_BYTES.toLong())) {
-            assertEquals(FilterFetch.MAX_BYTES, FilterFetch.readCapped(repeatedBytes(FilterFetch.MAX_BYTES), "host", hint).length)
+    @Test fun readCappedEnforcesSmallJsonByteLimit() {
+        for (hint in listOf(-1L, 1L, FilterFetch.MAX_JSON_BYTES.toLong())) {
+            assertEquals(FilterFetch.MAX_JSON_BYTES, FilterFetch.readCapped(repeatedBytes(FilterFetch.MAX_JSON_BYTES), "host", hint).length)
         }
-        assertEquals("aaa", FilterFetch.readCapped(repeatedBytes(3), "host", FilterFetch.MAX_BYTES.toLong()))
+        assertEquals("aaa", FilterFetch.readCapped(repeatedBytes(3), "host", FilterFetch.MAX_JSON_BYTES.toLong()))
         try {
-            FilterFetch.readCapped(repeatedBytes(FilterFetch.MAX_BYTES + 1), "host")
-            fail("oversized input was accepted")
+            FilterFetch.readCapped(repeatedBytes(FilterFetch.MAX_JSON_BYTES + 1), "host")
+            fail("oversized JSON input was accepted")
         } catch (e: FetchException) {
             assertEquals("LIST_TOO_LARGE", e.code)
             assertEquals("host", e.host)
@@ -150,25 +239,53 @@ class FilterFetchMemoryTest {
     }
 
     @Test fun includesKeepOrderingAndStripNestedAndUnsafePaths() {
+        val raw = kotlin.io.path.createTempFile().toFile()
+        val dest = kotlin.io.path.createTempFile().toFile()
         val urls = mutableListOf<String>()
-        val text = "first\r\n!#include one.txt\r\n!#include ../bad.txt\r\nlast"
-        val result = FilterFetch.expandIncludes(text, "https://example.org/", "example.org", { true }) { url ->
-            urls.add(url)
-            "sub\n!#include nested.txt\nend"
+        try {
+            raw.writeText("first\r\n!#include one.txt\r\n!#include ../bad.txt\r\nlast")
+            val sha = FilterFetch.writeList(raw, dest, "https://example.org/filters.txt", "standard", "example.org", { true }) { url, consume ->
+                urls.add(url)
+                consume("sub\n!#include nested.txt\nend".byteInputStream())
+            }
+            val expected = "first\n! *** one.txt ***\nsub\nend\nlast\n"
+            assertEquals(listOf("https://example.org/one.txt"), urls)
+            assertEquals(expected, dest.readText(Charsets.UTF_8))
+            assertEquals(sha256(expected.toByteArray(Charsets.UTF_8)), sha)
+        } finally {
+            raw.delete()
+            dest.delete()
         }
-        assertEquals(listOf("https://example.org/one.txt"), urls)
-        assertEquals("first\n! *** one.txt ***\nsub\nend\nlast\n", result)
     }
 
-    @Test fun includeCountAndCombinedByteCapsStayInForce() {
-        val includes = (0..FilterFetch.MAX_INCLUDES).joinToString("\n") { "!#include $it.txt" }
+    @Test fun includeCountAndCombinedByteCapsStayInForceAndCleanUpDest() {
+        val raw = kotlin.io.path.createTempFile().toFile()
+        val dest = kotlin.io.path.createTempFile().toFile()
         try {
-            FilterFetch.expandIncludes(includes, "https://example.org/", "host", { true }) { "x" }
-            fail("too many includes")
-        } catch (e: FetchException) { assertEquals("LIST_TOO_LARGE", e.code) }
-        try {
-            FilterFetch.expandIncludes("!#include a.txt", "https://example.org/", "host", { true }) { "x".repeat(FilterFetch.MAX_BYTES) }
-            fail("oversized expanded list")
-        } catch (e: FetchException) { assertEquals("LIST_TOO_LARGE", e.code) }
+            raw.writeText((0..FilterFetch.MAX_INCLUDES).joinToString("\n") { "!#include $it.txt" })
+            try {
+                FilterFetch.writeList(raw, dest, "https://example.org/filters.txt", "standard", "host", { true }) { _, consume ->
+                    consume("x".byteInputStream())
+                }
+                fail("too many includes")
+            } catch (e: FetchException) {
+                assertEquals("LIST_TOO_LARGE", e.code)
+                assertFalse(dest.exists())
+            }
+
+            raw.writeText("!#include a.txt")
+            try {
+                FilterFetch.writeList(raw, dest, "https://example.org/filters.txt", "standard", "host", { true }) { _, consume ->
+                    consume(repeatedBytes(FilterFetch.MAX_BYTES))
+                }
+                fail("oversized expanded list")
+            } catch (e: FetchException) {
+                assertEquals("LIST_TOO_LARGE", e.code)
+                assertFalse(dest.exists())
+            }
+        } finally {
+            raw.delete()
+            dest.delete()
+        }
     }
 }
