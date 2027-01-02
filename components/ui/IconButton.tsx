@@ -11,6 +11,7 @@ export interface IconButtonProps {
   icon: PixelIconName;
   onPress?: () => void;
   accessibilityLabel: string;
+  accessibilityHint?: string;
   size?: PixelIconSize;
   color?: string;
   /** Count shown in a small badge; 0 or undefined hides it. */
@@ -37,6 +38,7 @@ export function IconButton({
   icon,
   onPress,
   accessibilityLabel,
+  accessibilityHint,
   size = 20,
   color,
   badge,
@@ -70,6 +72,7 @@ export function IconButton({
       pressableRef={pressableRef}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
       accessibilityState={{ disabled, selected }}
       feedback="sink"
       onPressIn={() => animateTo(press, 1, motion.duration.press, reduce)}

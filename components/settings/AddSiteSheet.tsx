@@ -5,6 +5,7 @@ import { maglevEngine } from 'maglev-engine';
 import { spacing } from '../../constants/theme';
 import { signInCopy } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
+import { afterSheetCloses } from '../browser/FloatingSheet';
 import { Button, ButtonPair, Sheet, TextField } from '../ui';
 import type { TextFieldRef } from '../ui/TextField';
 import { PlaylistSignInChoice } from './SignInSiteSheet';
@@ -28,6 +29,9 @@ export function AddSiteSheet({ visible, onClose, listed, onAdded, onOpenExisting
   const [error, setError] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const field = useRef<TextFieldRef>(null);
+  const mounted = useRef(true);
+
+  useEffect(() => () => { mounted.current = false; }, []);
 
   useEffect(() => {
     if (visible) {
@@ -46,9 +50,10 @@ export function AddSiteSheet({ visible, onClose, listed, onAdded, onOpenExisting
       const r = await maglevEngine.signInAddSite(entry, playlistFirst);
       if (r.ok) {
         haptic('done');
-        if (listed.includes(r.site)) onOpenExisting(r.site);
-        else onAdded(r.site);
+        const existing = listed.includes(r.site);
         onClose();
+        if (existing) afterSheetCloses(() => { if (mounted.current) onOpenExisting(r.site); });
+        else onAdded(r.site);
       } else {
         haptic('fail');
         setError(r.code === 'SIGN_IN_BAD_SITE' ? signInCopy.siteBad : SIGN_IN_SETTINGS_FAILED);
