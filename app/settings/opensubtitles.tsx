@@ -1,11 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
+import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
-import { Banner, Button, ListRow, ProgressBar, SectionHeader, SegmentedControl, TextField, Toggle } from '../../components/ui';
+import { Banner, Button, ButtonPair, ListRow, ProgressBar, SectionHeader, SegmentedControl, Sheet, TextField, Toggle } from '../../components/ui';
+import { afterSheetCloses } from '../../components/browser/FloatingSheet';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { useSubtitleSettings } from '../../components/subtitles-settings/useSubtitleSettings';
 import { useListsVersion } from '../../utils/lists/hooks';
@@ -30,6 +32,7 @@ interface StatusBanner {
 
 export default function OpenSubtitlesSettings() {
   const { colors } = useTheme();
+  const { showNotice } = useEngineActions();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const [sub, patchSub] = useSubtitleSettings();
   const osPrefs = useOpenSubtitlesPrefs();
@@ -43,6 +46,8 @@ export default function OpenSubtitlesSettings() {
   const [passwordDraft, setPasswordDraft] = useState('');
   const [signingIn, setSigningIn] = useState(false);
   const [banner, setBanner] = useState<StatusBanner | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const removingRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -71,7 +76,6 @@ export default function OpenSubtitlesSettings() {
 
   const toggleSource = (next: boolean) => {
     if (!osPrefs.hasKey || osPrefs.keyState === 'rejected') return;
-    haptic('select');
     patchSub({ sourceEnabled: withSourceEnabled(sub, openSubtitlesProvider.id, next) });
   };
 
@@ -130,14 +134,26 @@ export default function OpenSubtitlesSettings() {
     patchSub({ sourceEnabled: withSourceEnabled(sub, openSubtitlesProvider.id, true) });
   };
 
-  const handleRemoveKey = async () => {
+  const openRemoveSheet = () => {
     haptic('warn');
-    await openSubtitlesPrefs.removeAll();
-    setKeyDraft('');
-    setPasswordDraft('');
-    setEditingKey(false);
-    setBanner(null);
-    patchSub({ sourceEnabled: withSourceEnabled(sub, openSubtitlesProvider.id, false) });
+    setConfirmRemove(true);
+  };
+
+  const handleRemoveKey = async () => {
+    if (removingRef.current) return;
+    removingRef.current = true;
+    try {
+      await openSubtitlesPrefs.removeAll();
+      setKeyDraft('');
+      setPasswordDraft('');
+      setEditingKey(false);
+      setBanner(null);
+      patchSub({ sourceEnabled: withSourceEnabled(sub, openSubtitlesProvider.id, false) });
+      setConfirmRemove(false);
+      afterSheetCloses(() => showNotice({ message: copy.keyRemoved }, 3000));
+    } finally {
+      removingRef.current = false;
+    }
   };
 
   const handleSignIn = async () => {
@@ -263,14 +279,10 @@ export default function OpenSubtitlesSettings() {
             />
 
             {keyReady ? (
-              <View style={s.actionsRow}>
-                <View style={s.flexBtn}>
-                  <Button label={copy.removeKey} variant="danger" fullWidth onPress={() => void handleRemoveKey()} testID="opensubtitles-remove" />
-                </View>
-                <View style={s.flexBtn}>
-                  <Button label={copy.recheck} variant="secondary" fullWidth loading={checking} onPress={() => void handleTestKey()} testID="opensubtitles-recheck" />
-                </View>
-              </View>
+              <ButtonPair keepOrder>
+                <Button label={copy.removeKey} variant="danger" fullWidth onPress={openRemoveSheet} testID="opensubtitles-remove" />
+                <Button label={copy.recheck} variant="secondary" fullWidth loading={checking} onPress={() => void handleTestKey()} testID="opensubtitles-recheck" />
+              </ButtonPair>
             ) : (
               <Button
                 label={checking ? copy.testing : copy.testAndSave}
@@ -296,7 +308,6 @@ export default function OpenSubtitlesSettings() {
               ]}
               value={accountMode}
               onChange={(next) => {
-                haptic('select');
                 setAccountMode(next);
               }}
               accessibilityLabel={copy.accountSection}
@@ -382,7 +393,6 @@ export default function OpenSubtitlesSettings() {
                 <Toggle
                   value={osPrefs.useForAuto}
                   onValueChange={(v) => {
-                    haptic('select');
                     openSubtitlesPrefs.setUseForAuto(v);
                   }}
                   accessibilityLabel={copy.useForAutoTitle}
@@ -394,6 +404,34 @@ export default function OpenSubtitlesSettings() {
       ) : null}
 
       <Caption>{copy.privacyCaption}</Caption>
+
+      <Sheet
+        visible={confirmRemove}
+        onClose={() => setConfirmRemove(false)}
+        title={copy.removeTitle}
+        testID="opensubtitles-remove-sheet"
+        footer={
+          <ButtonPair>
+            <Button
+              label={copy.removeKey}
+              variant="dangerFilled"
+              guardKey="opensubtitles-remove"
+              fullWidth
+              onPress={() => void handleRemoveKey()}
+              testID="opensubtitles-remove-confirm"
+            />
+            <Button
+              label={copy.keepKey}
+              variant="secondary"
+              fullWidth
+              onPress={() => setConfirmRemove(false)}
+              testID="opensubtitles-remove-cancel"
+            />
+          </ButtonPair>
+        }
+      >
+        <Text style={s.sheetBody}>{copy.removeBody}</Text>
+      </Sheet>
     </SettingsPage>
   );
 }
@@ -403,12 +441,11 @@ const makeStyles = (c: ThemeColors) =>
     section: { gap: spacing.sm },
     cardBody: { padding: spacing.lg, gap: spacing.md },
     formGap: { gap: spacing.md },
-    actionsRow: { flexDirection: 'row', gap: spacing.sm },
-    flexBtn: { flex: 1 },
-    actionsRight: { flexDirection: 'row', justifyContent: 'flex-end' },
+    actionsRight: { alignItems: 'flex-end' },
     signedBox: { gap: spacing.sm },
     mono: { ...type.mono, fontSize: type.size.md, color: c.text },
     meta: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
+    sheetBody: { ...type.body, fontSize: type.size.md, lineHeight: 20, color: c.textMuted },
     quotaBody: { padding: spacing.lg, gap: spacing.sm, borderBottomWidth: 1, borderBottomColor: c.border },
     quotaHeader: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.sm },
     quotaCount: { ...type.monoBold, fontSize: type.size.md, color: c.text },
