@@ -783,6 +783,7 @@ export default function DownloadScreen() {
         }}
         onDelete={() => {
           setMoreOpen(false);
+          haptic('warn');
           afterSheetCloses(() => setRemoveRow(d));
         }}
         onChangeLink={

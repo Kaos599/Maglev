@@ -37,9 +37,10 @@ async function main() {
     check(name, snap(state, event) === JSON.stringify({ kind, effects }), snap(state, event));
 
   expectStep('idle + REQUEST with no indices stays idle', idle, req([]), 'idle', []);
+  const openWarn = [{ type: 'openSheet' }, { type: 'haptic', style: 'warn' }];
   // Every included file may be removed: the torrent stays with all files skipped, so the sheet opens as usual.
-  expectStep('idle + REQUEST covering every included file opens the confirm sheet', idle, req([1, 2, 3]), 'confirming', [{ type: 'openSheet' }]);
-  expectStep('idle + REQUEST opens the confirm sheet', idle, req([1, 2]), 'confirming', [{ type: 'openSheet' }]);
+  expectStep('idle + REQUEST covering every included file opens the confirm sheet', idle, req([1, 2, 3]), 'confirming', openWarn);
+  expectStep('idle + REQUEST opens the confirm sheet', idle, req([1, 2]), 'confirming', openWarn);
 
   // A skipped file that still holds bytes on disk is removable; one with nothing on disk gets a notice.
   const files = [
@@ -50,7 +51,7 @@ async function main() {
   ];
   const skippedWithData = m.buildRemoveRequest(selection, files, [2]);
   check('skipped file with bytes on disk is requested', skippedWithData.target?.files.map((f) => f.index).join() === '2' && skippedWithData.bytes === 5535040);
-  expectStep('idle + REQUEST for a preallocated skipped file opens the sheet', idle, skippedWithData, 'confirming', [{ type: 'openSheet' }]);
+  expectStep('idle + REQUEST for a preallocated skipped file opens the sheet', idle, skippedWithData, 'confirming', openWarn);
   const skippedEmpty = m.buildRemoveRequest(selection, files, [3]);
   check('skipped file with nothing on disk is dropped', skippedEmpty.target?.files.length === 0 && skippedEmpty.requested === 1);
   expectStep('idle + REQUEST with only empty skipped files shows a notice', idle, skippedEmpty, 'idle', [
@@ -58,12 +59,8 @@ async function main() {
   ]);
   const mixed = m.buildRemoveRequest(selection, files, [0, 2, 3]);
   check('mixed pick keeps the included file and the skipped one with data', mixed.target?.files.map((f) => f.index).join() === '0,2');
-  expectStep('removing both included files and a skipped one opens the sheet', idle, m.buildRemoveRequest(selection, files, [0, 1, 2]), 'confirming', [
-    { type: 'openSheet' },
-  ]);
-  expectStep('removing a skipped file plus one of two included files is fine', idle, m.buildRemoveRequest(selection, files, [0, 2]), 'confirming', [
-    { type: 'openSheet' },
-  ]);
+  expectStep('removing both included files and a skipped one opens the sheet', idle, m.buildRemoveRequest(selection, files, [0, 1, 2]), 'confirming', openWarn);
+  expectStep('removing a skipped file plus one of two included files is fine', idle, m.buildRemoveRequest(selection, files, [0, 2]), 'confirming', openWarn);
 
   const staleNotice = { type: 'notice', text: m.STALE_FILE_SELECTION, tone: 'danger' };
   expectStep('a missing instance cannot open a destructive confirmation', idle,

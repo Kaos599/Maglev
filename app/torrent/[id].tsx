@@ -93,10 +93,10 @@ import { savedToFolder } from '../../utils/savedTo';
 
 type Tab = 'files' | 'peers' | 'trackers' | 'pieces';
 
-/** The Remove files and File health machines say success or warning; both warnings are failures. */
+/** The Remove files, Tracker edit and File health machines say success, warning (failure), or warn (destructive confirm). */
 /** Stands in for "nothing selected" where a selection may be null. */
 const NO_SELECTION: ReadonlySet<number> = new Set();
-const EFFECT_HAPTIC = { success: 'done', warning: 'fail' } as const;
+const EFFECT_HAPTIC = { success: 'done', warning: 'fail', warn: 'warn' } as const;
 
 /**
  * Runs a pure machine (remove files, tracker edit). The reducer holds the state for rendering. `send` steps the machine on a ref
@@ -303,6 +303,9 @@ export default function TorrentDetailScreen() {
       switch (e.type) {
         case 'notice':
           showNotice({ tone: e.tone, text: e.text });
+          break;
+        case 'haptic':
+          haptic(EFFECT_HAPTIC[e.style]);
           break;
         case 'call':
           if (!id) {
