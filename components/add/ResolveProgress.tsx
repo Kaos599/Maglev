@@ -6,7 +6,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { useForegroundPoll } from '../../utils/useForegroundPoll';
 import { sameFields } from '../transfers/snapshots';
-import { Button, ProgressBar } from '../ui';
+import { Button, ButtonPair, ProgressBar } from '../ui';
 import { PixelIcon } from '../PixelIcon';
 import { addCopy } from '../../constants/addCopy.ts';
 import { formatGroupedNumber } from '../../utils/i18n/locale.ts';
@@ -106,19 +106,26 @@ export function ResolveProgress({ infoHash, discoveryHint, starting, onStartNow,
       <Text style={styles.body}>{hint ?? addCopy.magnetWait}</Text>
       {sortNote ? <Text style={styles.body}>{sortNote}</Text> : null}
       {showStartNow ? (
-        <Button label={addCopy.startLater} variant="secondary" loading={starting} onPress={onStartNow} />
-      ) : null}
-      <Button label={addCopy.cancel} variant="ghost" disabled={starting} onPress={onCancel} />
+        <View style={styles.actions}>
+          <ButtonPair keepOrder>
+            <Button label={addCopy.startLater} variant="secondary" loading={starting} fullWidth onPress={onStartNow} />
+            <Button label={addCopy.cancel} variant="ghost" disabled={starting} fullWidth onPress={onCancel} />
+          </ButtonPair>
+        </View>
+      ) : (
+        <Button label={addCopy.cancel} variant="ghost" disabled={starting} onPress={onCancel} />
+      )}
     </View>
   );
 }
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl },
+    centered: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl, paddingVertical: spacing.lg },
     heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
     loadingBar: { width: '70%' },
-    row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-    body: { ...type.body, fontSize: type.size.md, color: c.textMuted, textAlign: 'center' },
+    row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, maxWidth: '100%' },
+    body: { ...type.body, fontSize: type.size.md, color: c.textMuted, textAlign: 'center', flexShrink: 1 },
     timer: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
+    actions: { alignSelf: 'stretch' },
   });

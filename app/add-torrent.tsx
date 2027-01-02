@@ -1424,7 +1424,7 @@ export default function AddTorrentScreen() {
   // ---------- Resolving ----------
   if (phase === 'resolving' || phase === 'validating') {
     return (
-      <Screen title={addCopy.torrent} onBack={close}>
+      <Screen title={addCopy.torrent} onBack={close} scroll contentStyle={styles.resolvingContent}>
         {riskyBanner ? <View style={styles.riskTop}>{riskyBanner}</View> : null}
         <ResolveProgress
           infoHash={isMagnetSource ? parseSource(sourceRef.current)?.infoHash ?? null : null}
@@ -1594,6 +1594,7 @@ const AddFolderRow = memo(function AddFolderRow({ node, line, state, spoken, onT
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     inputContent: { padding: spacing.lg, gap: spacing.md },
+    resolvingContent: { flexGrow: 1 },
     riskTop: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     found: { ...type.body, fontSize: type.size.md, color: c.textMuted },
