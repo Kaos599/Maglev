@@ -143,6 +143,47 @@ class StreamMuxerTest {
         assertTrue(StreamMuxer.timeJumps(10_000_000, 60_000_000))
     }
 
+    @Test fun jumpLimitsIncludeTheirEndpointsAndDoNotWrapNearTheClockLimits() {
+        assertFalse(StreamMuxer.timeJumps(1_000_000, 0))
+        assertTrue(StreamMuxer.timeJumps(1_000_001, 0))
+        assertFalse(StreamMuxer.timeJumps(0, 10_000_000))
+        assertTrue(StreamMuxer.timeJumps(0, 10_000_001))
+        assertFalse(StreamMuxer.timeJumps(Long.MAX_VALUE - 1, Long.MAX_VALUE))
+        assertTrue(StreamMuxer.timeJumps(Long.MAX_VALUE, -1))
+        assertTrue(StreamMuxer.timeJumps(Long.MIN_VALUE, C.TIME_UNSET))
+        assertTrue(StreamMuxer.timeJumps(0, Long.MIN_VALUE))
+    }
+
+    @Test fun onlySamplesThatTheMp4WriterCanKeepCountTowardsCompletion() {
+        assertFalse(StreamMuxer.keepSample(0, StreamMuxer.Source.AUDIO, 0, false))
+        assertFalse(StreamMuxer.keepSample(1, StreamMuxer.Source.VIDEO, 0, false))
+        assertTrue(StreamMuxer.keepSample(1, StreamMuxer.Source.AUDIO, 0, false))
+        assertTrue(StreamMuxer.keepSample(1, StreamMuxer.Source.VIDEO, 0, true))
+        assertTrue(StreamMuxer.keepSample(1, StreamMuxer.Source.VIDEO, 1, false))
+    }
+
+    @Test fun clockResetsAndUnrepresentableOffsetsCannotBecomeZeroDurationSamples() {
+        assertEquals(1400L, StreamMuxer.sampleOffset(-1400, -1400, 0))
+        assertEquals(0L, StreamMuxer.sampleOffset(0, 0, -1400))
+        assertThrows(StreamMuxer.MuxException::class.java) { StreamMuxer.sampleOffset(0, 8_000_000, 0) }
+        assertThrows(StreamMuxer.MuxException::class.java) {
+            StreamMuxer.sampleOffset(-1400, Long.MIN_VALUE, Long.MAX_VALUE)
+        }
+    }
+
+    @Test fun sparseVideoCanHoldAFrameDuringASeparateTrackJoin() {
+        assertEquals(20_000_000L, StreamMuxer.sampleOffset(0, 0, 20_000_000, rewrap = false))
+        assertThrows(StreamMuxer.MuxException::class.java) {
+            StreamMuxer.sampleOffset(0, 0, 20_000_000, rewrap = true)
+        }
+    }
+
+    @Test fun durationChecksUseTheFirstUsableSampleOnEachTracksClock() {
+        assertTrue(StreamMuxer.endsTooEarly(90_000_000, 60_000_000, firstUs = 60_000_000))
+        assertFalse(StreamMuxer.endsTooEarly(55_000_000, 60_000_000, firstUs = -5_000_000))
+        assertTrue(StreamMuxer.endsTooEarly(Long.MAX_VALUE, 60_000_000, firstUs = -5_000_000))
+    }
+
     @Test fun earlierSampleGoesFirst() {
         assertEquals(StreamMuxer.Source.VIDEO, StreamMuxer.nextSource(100, 200))
         assertEquals(StreamMuxer.Source.AUDIO, StreamMuxer.nextSource(300, 200))
@@ -169,6 +210,7 @@ class StreamMuxerTest {
     }
 
     @Test fun aPartThatStopsWellShortOfItsDeclaredLengthIsCutOff() {
+        assertTrue(StreamMuxer.endsTooEarly(Long.MIN_VALUE, 60_000_000))
         assertTrue(StreamMuxer.endsTooEarly(30_000_000, 60_000_000))
         assertFalse(StreamMuxer.endsTooEarly(59_900_000, 60_000_000))
         assertFalse(StreamMuxer.endsTooEarly(1_000_000, null))

@@ -8,6 +8,13 @@ class LegacyPlaylistsTest {
     private fun report(grant: String, vararg paths: String) =
         """{"declarations":"$grant","items":[${paths.joinToString { """{"url":"https://example.org/$it","title":"  Episode 2 "}""" }}]}"""
 
+    @Test fun watchEndpointNeedsAFullPathMatchAndAGrant() {
+        val grant = declarations.grant(1)
+        val data = report(grant, "watch/m3u8?x=2", "abc/WATCH/M3U8/", "watch/m3u8/fake", "d?next=/watch/m3u8")
+        assertNull(declarations.read(2, data))
+        assertEquals(2, declarations.read(1, data)!!.size)
+    }
+
     @Test fun acceptsOnlyExplicitPlaylistsForCurrentGrant() {
         val grant = declarations.grant(1)
         val data = report(grant, "a.m3u8?x=2", "b.MPD", "c.mp4", "d?name=.mpd")

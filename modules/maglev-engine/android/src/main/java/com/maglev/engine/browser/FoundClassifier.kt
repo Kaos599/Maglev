@@ -224,6 +224,10 @@ object FoundClassifier {
 
     internal fun classifyFilename(name: String): Classified? = byExtension(PageFileName.extOf(name))
 
+    /** An extensionless playlist candidate. Never inspect the host, query or fragment for a path hint. */
+    internal fun watchPlaylist(url: String): Boolean =
+        pathOf(url).removeSuffix("/").endsWith("/watch/m3u8", ignoreCase = true)
+
     private fun byExtension(ext: String?): Classified? {
         if (ext == null) return null
         return when (ext) {
@@ -251,6 +255,8 @@ object FoundClassifier {
             if (smoothFragment.containsMatchIn(path)) return null
         }
         val ext = extensionOf(url)
+        // Keep request headers available for response classification. The path alone cannot confirm a stream.
+        if (ext == null && watchPlaylist(url)) return null
         val c = byExtension(ext)
         if (c != null) {
             if (ext in captions) return c
@@ -417,7 +423,7 @@ object FoundClassifier {
             if (smoothFragment.containsMatchIn(path)) return null
         }
         val ext = extensionOf(url)
-        val c = byExtension(ext)
+        val c = byExtension(if (ext == null && watchPlaylist(url)) "m3u8" else ext)
         if (c != null) return c
         if (hint == "video" || hint == "audio") classifyQuery(url)?.let { return it }
         return if (hint == "video" || hint == "audio" || hint == "image") Classified(hint, ext, null, false) else null
@@ -668,8 +674,18 @@ class FoundTracker(
             // A response that proved this address is a playlist (an earlier hit took it for a file by its address)
             // turns the entry into a stream, so it lands under Video and opens the stream sheet.
             // A player can correct a declaration. Once the response confirms its type, keep that evidence.
-            val promote = item.stream != null && (frame == null || owners != null) && (prev.stream == null ||
-                prev.source == "page" && (item.source == "stream-sniff" || item.source == "page" && item.stream != prev.stream))
+            val watch = item.ext != null && FoundClassifier.watchPlaylist(item.url)
+            val verifiedFile = watch && (item.source == "network" || item.source == "download") &&
+                item.mime != null && FoundClassifier.classifyWhole(item.url, item.mime) != null
+            val promote = (frame == null || owners != null) && when {
+                watch && item.source == "page" && prev.mime != null && (item.mime == null || prev.source != "page") -> false
+                verifiedFile && prev.source == "page" -> true
+                item.stream == null -> false
+                prev.stream == null -> true
+                prev.source != "page" -> false
+                item.source == "stream-sniff" || watch && item.source == "download" && item.mime != null -> true
+                else -> item.source == "page" && item.stream != prev.stream
+            }
             // A real request or the main document supersedes provisional frame evidence, even without a Referer.
             val nextReferer = when {
                 frame != null -> if (owners == null) prev.referer else owners.values.first().referer
