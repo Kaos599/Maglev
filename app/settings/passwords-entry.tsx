@@ -41,8 +41,14 @@ export default function PasswordEntry() {
   const { secret, ask, hide } = useSecret(id);
   const [editing, setEditing] = useState<Edit | null>(null);
   const [asking, setAsking] = useState(false);
+  const [askCount, setAskCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [deletePending, setDeletePending] = useState(false);
+  const askDelete = () => {
+    haptic('warn');
+    setAskCount((n) => n + 1);
+    setAsking(true);
+  };
 
   const show = () => ask(async () => {
     const reply = await api.passwordShow(id);
@@ -90,7 +96,7 @@ export default function PasswordEntry() {
     setAsking(false);
     if (!reply.ok) {
       if (reply.code === 'PW_WRITE_FAILED') setDeletePending(true);
-      return tell(reply, { retry: () => setAsking(true) });
+      return tell(reply, { retry: askDelete });
     }
     setDeletePending(false);
     showNotice({ message: c.entry.deleted }, 3000);
@@ -103,10 +109,10 @@ export default function PasswordEntry() {
     <PasswordPage title={title} footer={row ? (
       <ButtonPair>
         <Button fullWidth label={c.entry.edit} onPress={() => void edit()} />
-        <Button fullWidth label={c.entry.delete} variant="ghostDanger" onPress={() => { haptic('warn'); setAsking(true); }} />
+        <Button fullWidth label={c.entry.delete} variant="ghostDanger" onPress={askDelete} />
       </ButtonPair>
     ) : !row && deletePending ? (
-      <Button fullWidth label={c.tryAgain} onPress={() => setAsking(true)} />
+      <Button fullWidth label={c.tryAgain} onPress={askDelete} />
     ) : null}>
       <Stack.Screen options={{ headerShown: false }} />
       {error ? <EmptyBlock error icon="warning" title={c.page.busy.title} body={failure(error)?.text} primary={{ label: c.tryAgain, onPress: () => void reload() }} /> : null}
@@ -145,7 +151,7 @@ export default function PasswordEntry() {
       ) : null}
       <Dialog visible={asking} title={c.entry.deleteTitle} onClose={() => { if (!busy) setAsking(false); }} actions={
         <ButtonPair>
-          <Button fullWidth label={decisionCopy.confirm.password} variant="dangerFilled" loading={busy} disabled={busy} onPress={() => void remove()} />
+          <Button fullWidth label={decisionCopy.confirm.password} variant="dangerFilled" guardKey={`delete-${askCount}`} loading={busy} disabled={busy} onPress={() => void remove()} />
           <Button fullWidth label={decisionCopy.cancel.password} variant="secondary" disabled={busy} onPress={() => setAsking(false)} />
         </ButtonPair>
       }>

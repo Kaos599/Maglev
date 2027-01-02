@@ -30,7 +30,13 @@ export default function PasswordsSettings() {
   const { data: s, error, reload } = usePasswordsStatus();
   const hasWebView = useWebViewAvailable();
   const [ask, setAsk] = useState<'export' | 'unreadable' | null>(null);
+  const [askCount, setAskCount] = useState(0);
   const [undo, setUndo] = useState<UndoCounts | null>(null);
+  const askUnreadable = () => {
+    haptic('warn');
+    setAskCount((n) => n + 1);
+    setAsk('unreadable');
+  };
   const [busy, setBusy] = useState(false);
   /** An export that stopped and couldn't take its half file away. It stays on the page: that file has passwords in it. */
   const [half, setHalf] = useState<string | null>(null);
@@ -90,7 +96,7 @@ export default function PasswordsSettings() {
     // They open again, so there is nothing to try again.
     if (reply.code === 'PW_CLEAR_CHANGED') return tell(reply);
     // Gone already: what is left to finish deletes no password, so it needs no second question.
-    tell(reply, { retry: () => (reply.code === 'PW_CLEAR_PARTIAL' ? void deleteUnreadable() : setAsk('unreadable')) });
+    tell(reply, { retry: () => (reply.code === 'PW_CLEAR_PARTIAL' ? void deleteUnreadable() : askUnreadable()) });
   });
 
   const phone = s ? phoneAppName(s) : c.phoneApp;
@@ -111,7 +117,7 @@ export default function PasswordsSettings() {
       {why === 'PW_OLD_WEBVIEW' && !onPhone ? <Banner tone="warning" title={c.page.oldWebView.title} body={c.page.oldWebView.body} actionLabel={c.page.oldWebView.action} onAction={() => void openWebViewSettings()} /> : null}
       {why === 'PW_BUSY' ? <Banner tone="warning" title={c.page.busy.title} body={c.page.busy.body} actionLabel={c.tryAgain} onAction={() => void reload()} /> : null}
       {broken ? <Banner tone="danger" title={c.page.unreadable.title} body={c.page.unreadable.body} actionLabel={c.tryAgain} onAction={() => void reload()}
-        extraAction={<Button label={c.page.unreadable.delete} variant="danger" onPress={() => { haptic('warn'); setAsk('unreadable'); }} />} /> : null}
+        extraAction={<Button label={c.page.unreadable.delete} variant="danger" onPress={askUnreadable} />} /> : null}
       {s && s.lost > 0 && !broken ? <Banner tone="warning" title={c.page.lost(s.lost).title} body={c.page.lost(s.lost).body} actionLabel={c.page.lost(s.lost).action} onAction={go('passwords-saved')} /> : null}
 
       {half ? <Banner tone="danger" title={c.export.half} body={half} actionLabel={c.export.halfDone} onAction={() => setHalf(null)} /> : null}
@@ -146,7 +152,7 @@ export default function PasswordsSettings() {
       <UndoImport undo={undo} onAsk={setUndo} />
       <Dialog visible={ask === 'unreadable'} title={c.page.unreadable.askTitle} icon="warning" onClose={() => { if (!busy) setAsk(null); }} actions={
         <ButtonPair>
-          <Button fullWidth label={c.page.unreadable.action} variant="dangerFilled" loading={busy} disabled={busy} onPress={() => void deleteUnreadable()} />
+          <Button fullWidth label={c.page.unreadable.action} variant="dangerFilled" guardKey={`unreadable-${askCount}`} loading={busy} disabled={busy} onPress={() => void deleteUnreadable()} />
           <Button fullWidth label={decisionCopy.cancel.password} variant="secondary" disabled={busy} onPress={() => setAsk(null)} />
         </ButtonPair>
       }>

@@ -1335,19 +1335,22 @@ function check(name, fn) {
     p.one('ListRow').onPress();
     await settle();
     assert.equal(p.one('ListRow').subtitle, copy.download.signingIn);
+    assert.equal(p.one('ListRow').accessory?.type, 'LoadingDots');
     assert.deepEqual(p.spoken, [['active', copy.download.signingIn]]);
     done(copy.download.refused);
     await settle();
-    const line = p.one('Text');
-    assert.deepEqual(line.children, [copy.download.refused]);
-    assert(p.spoken.length === 1 && !line.accessibilityLiveRegion && !line.accessibilityRole, 'the page says the refusal, once');
+    const banner = p.one('Banner');
+    assert.equal(banner.tone, 'danger');
+    assert.equal(banner.title, copy.download.refused);
+    assert.equal(p.one('ListRow').accessory, undefined);
+    assert.equal(p.spoken.length, 1, 'the page says the refusal, once');
     p.one('ListRow').onPress();
     assert.equal(p.spoken.length, 2);
   });
 
   await later('a line about the link goes once the download has another link, and stays when it has not', async () => {
     const p = await signIns([NAMES, NAMES], { onPick: async () => copy.download.wrongLink, linksTaken: 0 });
-    const line = () => p.all('Text').flatMap((t) => t.props.children).filter((t) => t === copy.download.wrongLink).length;
+    const line = () => p.all('Banner').filter((b) => b.props.title === copy.download.wrongLink).length;
     p.one('ListRow').onPress();
     await settle();
     assert.equal(line(), 1);
