@@ -35,19 +35,38 @@ function checkRule(schedule) {
   const app = screen('components/' + (schedule ? 'schedule' : 'feeds') + '/' + name + '.tsx', { modules, name, props });
   const dismiss = back => {
     const sheet = app.one('Sheet', { visible: true });
+    if (schedule) {
+      if (back) {
+        assert.equal(sheet.onBack(), true);
+        assert.equal(closed, 0);
+      } else {
+        sheet.onClose();
+        assert.equal(closed, 1);
+      }
+      assert.equal(removed, 0);
+      return;
+    }
     if (!back || !sheet.onBack?.()) sheet.onClose();
     assert.equal(closed, 0);
     assert.equal(removed, 0);
   };
   if (schedule) {
+    assert.equal(app.one('Sheet', { visible: true }).tight, true);
+    assert.ok(app.one('Sheet', { visible: true }).footer);
+    assert.equal(app.one('Sheet', { visible: true }).onBack(), false);
     app.one('Chip', { label: 'Sun' }).onPress();
     app.one('Banner', { title: 'Pick at least one day.' });
-    for (const back of [true, false]) {
-      app.one('TimeButton', { accessibilityLabel: 'From time 09:00' }).onPress();
-      app.one('Chip', { label: '10' }).onPress();
-      dismiss(back);
-      app.one('Banner', { title: 'Pick at least one day.' });
-    }
+    app.one('TimeButton', { accessibilityLabel: 'From time 09:00' }).onPress();
+    assert.ok(app.one('Sheet', { visible: true }).footer);
+    app.one('Chip', { label: '10' }).onPress();
+    dismiss(true);
+    app.one('Banner', { title: 'Pick at least one day.' });
+    app.one('TimeButton', { accessibilityLabel: 'From time 09:00' }).onPress();
+    app.one('Chip', { label: '10' }).onPress();
+    dismiss(false);
+    closed = 0;
+    app.one('Sheet', { visible: true }).onBack();
+    app.one('Banner', { title: 'Pick at least one day.' });
     app.one('TimeButton', { accessibilityLabel: 'From time 09:00' }).onPress();
     app.one('Chip', { label: '10' }).onPress();
     app.one('Button', { label: 'Set 10:00' }).onPress();
@@ -61,10 +80,15 @@ function checkRule(schedule) {
   assert.equal(removed, 0);
   assert.equal(taps.pop(), 'warn');
   assert.equal(app.one('Sheet', { visible: true }).subtitle, undefined);
+  if (schedule) assert.ok(app.one('Sheet', { visible: true }).footer);
   assert.ok(app.one('Button', { variant: 'dangerFilled' }).guardKey);
   dismiss(true);
   ask();
   dismiss(false);
+  if (schedule) {
+    closed = 0;
+    app.one('Sheet', { visible: true }).onBack();
+  }
   assert.ok(app.one('Button', { label: 'Save' }).guardKey);
   assert.ok(app.one('Button', { label: 'Cancel' }).guardKey);
   ask();
