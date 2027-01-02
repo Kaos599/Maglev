@@ -26,12 +26,34 @@ class FoundClassifierTest {
         }
     }
 
+    @Test fun smoothStreamingRequiresManifestPathOrMime() {
+        for (url in listOf("https://cdn.test/show.ism/Manifest?range=90&v=3", "https://cdn.test/LIVE.ISML/manifest")) {
+            val c = net(url)!!
+            assertEquals("smooth", c.stream)
+            assertEquals(c, page(url, "video"))
+            assertEquals(c, PageScan.classifyDownload(url, "application/xml"))
+            assertEquals(url, FoundClassifier.item(url, c, "network", "", "")?.url)
+        }
+        assertNull(net("https://cdn.test/show.ism/QualityLevels(64000)/Fragments(audio=17)", "audio/mp4", true))
+        val type = "application/vnd.ms-sstr+xml"
+        val opaque = "https://cdn.test/resource"
+        assertEquals("smooth", FoundClassifier.classifyByMime(opaque, "$type; charset=utf-8")?.stream)
+        assertEquals("smooth", PageScan.classifyDownload(opaque, type)?.stream)
+        assertEquals(type, StreamSniff.parse("""{"n":"A","t":"m","u":"$opaque","m":"$type"}""", "A")?.mime)
+        assertNull(PageScan.classifyDownload("https://cdn.test/file.apk", type)?.stream)
+        for (path in listOf("movie.ism", "Manifest", "watch?q=a.ism/Manifest", "a.ism/Manifest(format=m3u8-aapl)", "a.ism/QualityLevels(30)/Fragments(video=0)")) {
+            assertNull(path, net("https://cdn.test/$path"))
+        }
+    }
+
     @Test fun networkCaptionsAreFilesAndCannotTurnAnInstallerIntoACaption() {
         for (ext in listOf("ttml", "dfxp", "srt", "vtt")) {
             val url = "https://cdn.test/en.$ext?language=en"
             assertEquals("other", net(url)?.kind)
             assertEquals(ext, PageScan.toItem(ScanEntry(url, "caption", 0, 0), "", "")?.ext)
         }
+        val exact = "https://cdn.test/subtitle?range=4&lang=de"
+        assertEquals(exact, PageScan.toItem(ScanEntry(exact, "caption", 0, 0, mime = "text/vtt"), "", "")?.url)
         assertNull(PageScan.toItem(ScanEntry("https://cdn.test/x.apk", "caption", 0, 0), "", ""))
     }
 
@@ -1198,6 +1220,15 @@ class FoundClassifierTest {
         assertEquals("video", FoundClassifier.classifyLoaded("https://cdn.test/get.php?id=1", "video", hlsSeen = false)!!.kind)
         assertNull("its request already listed it", FoundClassifier.classifyLoaded("https://cdn.test/a.mp3", "audio", hlsSeen = false))
         assertNull(FoundClassifier.classifyLoaded("https://cdn.test/cover.jpg", "video", hlsSeen = false))
+        assertEquals("audio", FoundClassifier.classifyLoaded("https://cdn.test/listen?id=2", "audio", true, wholeGet = true)?.kind)
+        assertNull(FoundClassifier.classifyLoaded("https://cdn.test/listen", "audio", true))
+        for (part in listOf("seg/2", "init", "chunk-123", "piece.m4s", "get?segment=3", "get?part=5")) {
+            assertNull(part, FoundClassifier.classifyLoaded("https://cdn.test/$part", "video", true, wholeGet = true))
+        }
+        assertEquals("ssa", FoundClassifier.classifyNetwork("https://cdn.test/video.ssa")?.ext)
+        assertEquals("vtt", FoundClassifier.classifyCaption("https://cdn.test/captions", "text/vtt")?.ext)
+        assertNull(FoundClassifier.classifyCaption("https://cdn.test/file.apk", "text/vtt"))
+        assertNull(FoundClassifier.classifyCaption("https://cdn.test/get", "text/html"))
         assertNull("a piece of a playlist", FoundClassifier.classifyLoaded("https://cdn.test/seg/1", "video", hlsSeen = true))
         assertNull(FoundClassifier.classifyLoaded("blob:https://cdn.test/1", "video", hlsSeen = false))
     }

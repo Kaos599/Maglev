@@ -148,6 +148,9 @@ pub struct DlRecord {
     /// until a checkpoint of this transfer names the parts and the link.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verify_stream_prefix: bool,
+    /// The writer saw clear media beyond the init map on every track.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clear_stream_media: bool,
     /// Private proof of the old checkpoint accepted before a playlist URL changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) relinked_checkpoint: Option<[u8; 32]>,
@@ -349,6 +352,7 @@ impl Default for DlRecord {
             stats: None,
             stream: None,
             verify_stream_prefix: false,
+            clear_stream_media: false,
             relinked_checkpoint: None,
             verified_stream_parts: Vec::new(),
             mux_needed: false,

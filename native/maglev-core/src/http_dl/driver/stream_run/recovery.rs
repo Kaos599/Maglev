@@ -79,7 +79,7 @@ pub(super) async fn verify(
             }));
             continue;
         }
-        let ok = continuity::verify(&mut file, pos, track.items.len(), usize::from(track.fmp4), |i| {
+        let ok = continuity::verify(&mut file, pos, track.items.len(), track.init_items, |i| {
             // The previous item has been compared and dropped before the next fetch.
             if i > 0 { budget.release(i - 1); }
             let budget = &budget;
@@ -147,7 +147,7 @@ async fn as_written(
         let trim = data.len() - strip_ts_prefix(&data).len();
         data.drain(..trim);
     }
-    Ok(Some(data))
+    Ok(track.with_init(i, data))
 }
 
 /// Item `i` of a track, decrypted.

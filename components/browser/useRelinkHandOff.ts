@@ -88,7 +88,7 @@ export function useRelinkHandOff(args: {
       setHandOff(null);
       setDownload(null);
       if (used || !h.resume) return;
-      if (d && d.id === h.id && d.state === 'paused' && d.pausedBy === 'user') void resumeDownload(d.id);
+      if (d && !d.stream && d.id === h.id && d.state === 'paused' && d.pausedBy === 'user') void resumeDownload(d.id);
     },
     [resumeDownload],
   );

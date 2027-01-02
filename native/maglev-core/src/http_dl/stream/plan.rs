@@ -32,6 +32,8 @@ pub struct VariantOut {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AudioOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codecs: Option<String>,
     pub id: String,
     pub lang: Option<String>,
     pub name: Option<String>,
@@ -216,6 +218,21 @@ fn variant_choice_id(m: &Master, v: &Variant) -> String {
     format!("{}.{}", variant_identity(v), suffix.as_deref().unwrap_or("unresolved"))
 }
 
+// The master describes a group, not a specific language. Only report a
+// codec when all renditions agree and none advertises alternatives.
+fn group_codec(m: &Master, group: &str) -> Option<String> {
+    let mut value = None;
+    for v in m.variants.iter().filter(|v| v.audio_group.as_deref() == Some(group)) {
+        let mut tokens = v.codecs.as_deref()?.split(',').map(str::trim).filter(|c| hls_audio_codec(c));
+        let codec = tokens.next()?;
+        if tokens.next().is_some() || value.is_some_and(|s: &str| !s.eq_ignore_ascii_case(codec)) {
+            return None;
+        }
+        value = Some(codec);
+    }
+    value.map(str::to_owned)
+}
+
 pub fn probe_hls_master(m: &Master, duration_sec: f64, _interactive: bool) -> StreamProbe {
     let mut variants: Vec<VariantOut> = m
         .variants
@@ -240,9 +257,10 @@ pub fn probe_hls_master(m: &Master, duration_sec: f64, _interactive: bool) -> St
             }
         })
         .collect();
+    variants.retain(|v| v.audio != "separate" || !super::incompatible_join_audio(v.codecs.as_deref()));
     sort_variants(&mut variants);
     let audio_tracks = m.audio.iter().filter(|a| a.uri.is_some()).map(|a| AudioOut {
-        id: audio_identity(a), lang: a.lang.clone(), name: a.name.clone(), bandwidth: None,
+        id: audio_identity(a), codecs: group_codec(m, &a.group), lang: a.lang.clone(), name: a.name.clone(), bandwidth: None,
     }).collect();
     StreamProbe { kind: StreamKind::Hls, title: None, duration_sec, variants, audio_tracks, subtitle_tracks: m.subtitles.clone() }
 }
@@ -320,15 +338,17 @@ fn dash_audio_id(set: &super::dash::AudioSet) -> String {
 // A separate track has to pass through the AAC muxer. Prefer an advertised AAC
 // representation within the chosen language, then an unknown one over a known failure.
 // Audio-only manifests and existing download identities keep their original representation.
+fn advertised_aac(rep: &DashRep) -> bool {
+    rep.codecs.as_deref().is_some_and(|s| s.split(',').any(|token| {
+        let c = token.trim().to_ascii_lowercase();
+        c == "aac" || c == "mp4a" || c.starts_with("mp4a.40.")
+    }))
+}
+
 fn join_rep(set: &super::dash::AudioSet) -> Option<&DashRep> {
-    set.reps.iter().max_by_key(|rep| {
-        let codecs = rep.codecs.as_deref();
-        let aac = codecs.is_some_and(|s| s.split(',').any(|token| {
-            let c = token.trim().to_ascii_lowercase();
-            c == "aac" || c == "mp4a" || c.starts_with("mp4a.40.")
-        }));
-        (aac, !super::incompatible_join_audio(codecs), rep.bandwidth)
-    })
+    set.reps.iter()
+        .filter(|r| !r.webm && !super::incompatible_join_audio(r.codecs.as_deref()))
+        .max_by_key(|rep| (advertised_aac(rep), rep.bandwidth))
 }
 
 fn legacy_join_identity(set: &super::dash::AudioSet, rep: &DashRep) -> String {
@@ -350,7 +370,7 @@ fn join_identity(set: &super::dash::AudioSet, rep: &DashRep) -> String {
 fn unique_join<'a>(d: &'a Dash, id: &str) -> Option<&'a DashRep> {
     let mut matches = d.audio.iter().flat_map(|set| {
         set.reps.iter().filter(move |rep| {
-            if id.starts_with("da2") { legacy_join_identity(set, rep) == id }
+            if id.starts_with("da2") { rep.has_legacy_layout() && legacy_join_identity(set, rep) == id }
             else { join_identity(set, rep) == id }
         })
     });
@@ -365,18 +385,28 @@ fn duplicate_ids(ids: impl Iterator<Item = String>) -> std::collections::HashSet
     ids.filter(|id| !seen.insert(id.clone())).collect()
 }
 
+fn incompatible_join_video(r: &DashRep) -> bool {
+    r.codecs.as_deref().is_some_and(|codecs| codecs.split(',').any(|codec| {
+        matches!(codec.trim().split('.').next().unwrap_or("").to_ascii_lowercase().as_str(), "vp8" | "vp08" | "theora")
+    }))
+}
+
 pub fn probe_dash(d: &Dash) -> StreamProbe {
     let ambiguous_audio = duplicate_ids(d.audio.iter().flat_map(|set| {
         set.reps.iter().map(move |rep| join_identity(set, rep))
     }));
     // Record the actual representation even when AAC is already the highest bitrate.
     // A later read may rank a different, anonymous codec first in the same set.
-    let automatic = d.audio.first().and_then(|set| join_rep(set).map(|r| join_identity(set, r)))
+    let mut choices: Vec<_> = d.audio.iter().filter_map(|a| join_rep(a).map(|r| (a, r))).collect();
+    choices.sort_by_key(|(_, r)| !advertised_aac(r));
+    // An ambiguous default needs a deliberate choice, never an automatic language switch.
+    let automatic = choices.first().map(|(set, r)| join_identity(set, r))
         .filter(|id| !ambiguous_audio.contains(id));
     let has_sets = !d.audio.is_empty();
     let mut variants: Vec<VariantOut> = d
         .video
         .iter()
+        .filter(|r| !has_sets || !incompatible_join_video(r))
         .map(|r| VariantOut {
             id: match &automatic {
                 Some(a) => format!("{}:{a}", r.video_identity()),
@@ -426,16 +456,15 @@ pub fn probe_dash(d: &Dash) -> StreamProbe {
     let audio_tracks: Vec<AudioOut> = if d.video.is_empty() {
         vec![]
     } else {
-        d.audio
-            .iter()
-            .filter_map(|a| {
-                let rep = join_rep(a)?;
+        choices.into_iter()
+            .filter_map(|(a, rep)| {
                 let id = join_identity(a, rep);
                 if ambiguous_audio.contains(&id) { return None; }
                 Some(AudioOut {
                     id,
                     lang: a.lang.clone(),
                     name: a.label.clone(),
+                    codecs: rep.codecs.clone(),
                     bandwidth: Some(rep.bandwidth),
                 })
             })
@@ -482,6 +511,7 @@ pub fn select_dash<'a>(d: &'a Dash, spec: &StreamSpec) -> Result<(&'a DashRep, O
         None if stable && !d.audio.is_empty() => return Err(StreamError::Unsupported),
         None => d.audio.first().and_then(|a| a.best()),
     };
+    if audio.is_some() && incompatible_join_video(video) { return Err(StreamError::Unsupported); }
     Ok((video, audio))
 }
 
@@ -515,7 +545,7 @@ pub fn output_name(base: &str, height: Option<u32>, ext: &str) -> String {
 /// The part file of a track: `<name>.part` for a single track, `<name>.video.part` / `<name>.audio.part` otherwise.
 pub fn part_file_name(name: &str, role: TrackRole) -> String {
     match role {
-        TrackRole::Main | TrackRole::SoundOnly | TrackRole::Vtt | TrackRole::Ttml => format!("{name}.part"),
+        TrackRole::Main | TrackRole::SoundOnly | TrackRole::WebM | TrackRole::Vtt | TrackRole::Ttml => format!("{name}.part"),
         TrackRole::Video => format!("{name}.video.part"),
         TrackRole::Audio => format!("{name}.audio.part"),
     }
@@ -716,6 +746,18 @@ mod tests {
         check("unknown", "avc1.640028,zzzz", "", "", "none");
         check("substring", "avc1.640028,notmp4a", "", "", "none");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn hls_separate_audio_only_claims_an_unambiguous_codec() {
+        let m = master(MASTER);
+        assert_eq!(probe_hls_master(&m, 600.0, true).audio_tracks[0].codecs.as_deref(), Some("mp4a.40.2"));
+        let mixed = master(&MASTER.replacen("mp4a.40.2", "opus,mp4a.40.2", 1));
+        assert!(probe_hls_master(&mixed, 600.0, true).audio_tracks[0].codecs.is_none());
+        let bad = master(&MASTER.replace("mp4a.40.2", "ec-3"));
+        let remaining = probe_hls_master(&bad, 600.0, true);
+        assert_eq!(remaining.variants.len(), 1);
+        assert_eq!(remaining.variants[0].height, Some(720));
     }
 
     #[test]
@@ -1028,6 +1070,24 @@ mod tests {
 <Representation id=\"d\" bandwidth=\"96000\"/></AdaptationSet></Period>";
 
     #[test]
+    fn separate_audio_requires_a_joinable_video() {
+        let mut d = dash(DASH_BODY);
+        let choice = probe_dash(&d).variants[0].id.clone();
+        for r in &mut d.video {
+            r.codecs = Some("vp08.00".to_owned());
+            r.webm = true;
+        }
+        assert!(probe_dash(&d).variants.is_empty());
+        assert!(select_dash(&d, &spec(StreamKind::Dash, &choice, None)).is_err());
+        d.audio.clear();
+        assert_eq!(probe_dash(&d).variants.len(), 2);
+        for codec in ["ac-4", "dtsc", "alac", "ac3", "eac3", "dtsh"] {
+            assert!(super::super::incompatible_join_audio(Some(codec)), "{codec}");
+        }
+        assert!(!super::super::incompatible_join_audio(Some("unknown")));
+    }
+
+    #[test]
     fn mux_language_embedded_only_when_unique() {
         let one = audio_master(OTHER);
         assert_eq!(select_hls(&one, &automatic_spec(&one)).unwrap().audio_language.as_deref(), Some("hi"));
@@ -1047,6 +1107,35 @@ mod tests {
         assert_eq!(select_dash(&d, &auto).unwrap().1.unwrap().lang.as_deref(), Some("en"));
         d.audio.remove(0);
         assert!(select_dash(&d, &explicit).is_err());
+    }
+
+    #[test]
+    fn dash_container_change_cannot_take_over_a_saved_choice() {
+        let mut d = dash(DASH_BODY);
+        let probe = probe_dash(&d);
+        let id = &probe.variants[0].id;
+        d.video[1].webm = true;
+        // Media3 can read WebM VP9 pictures for a join with separate AAC.
+        assert_eq!(probe_dash(&d).variants.len(), 2);
+        assert!(select_dash(&d, &spec(StreamKind::Dash, id, None)).is_err());
+        d.video[1].webm = false;
+        d.audio[0].reps[0].webm = true;
+        assert!(select_dash(&d, &spec(StreamKind::Dash, id, None)).is_err());
+    }
+
+    #[test]
+    fn dash_automatic_and_picker_avoid_an_unjoinable_first_language() {
+        let mut d = dash(DASH_BODY);
+        d.audio[0].reps[0].codecs = Some("opus".into());
+        d.audio[1].reps[0].codecs = Some("mp4a.40.2".into());
+        let p = probe_dash(&d);
+        let auto = spec(StreamKind::Dash, &p.variants[0].id, None);
+        assert_eq!(select_dash(&d, &auto).unwrap().1.unwrap().lang.as_deref(), Some("de"));
+        assert_eq!(p.audio_tracks.len(), 1);
+        assert_eq!(p.audio_tracks[0].lang.as_deref(), Some("de"));
+        assert_eq!(serde_json::to_value(&p.audio_tracks[0]).unwrap()["codecs"], "mp4a.40.2");
+        d.video.clear();
+        assert_eq!(probe_dash(&d).variants.len(), 2);
     }
 
     #[test]

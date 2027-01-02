@@ -542,6 +542,7 @@ impl Downloads {
             s.segments_done = 0;
             s.segments_total = 0;
             rec.verify_stream_prefix = false;
+            rec.clear_stream_media = false;
             delete_partial(rec);
             rec.relinked_checkpoint = None;
             rec.verified_stream_parts.clear();
@@ -816,8 +817,8 @@ impl Downloads {
         if decision.is_some() && !valid(&self.inner.lock()) {
             return Err(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG));
         }
-        let (state, size, validator, is_stream, old_url, old_lan, old_pinned, other_video, unproven) = self
-            .update(id, |r, _| {
+        let (state, size, validator, is_stream, old_url, old_lan, old_pinned, other_video, unproven, epoch) = self
+            .update(id, |r, live| {
                 let other = r.held > 0 && another_video(r, &opts);
                 (
                     r.state,
@@ -829,6 +830,7 @@ impl Downloads {
                     r.lan_pinned.clone(),
                     other,
                     r.unproven_whole,
+                    live.side_epoch,
                 )
             })
             .ok_or_else(EngineError::not_found)?;
@@ -870,11 +872,12 @@ impl Downloads {
             return Err(EngineError::new(ErrorCode::Blocked, BLOCKED_MSG));
         }
         if is_stream {
-            // A stream's segment list can't be compared while paused; it takes a new link when it needs one.
-            if paused {
-                return Err(EngineError::new(ErrorCode::InvalidState, "A video stream takes a new link only when it needs one"));
+            // A background renewal or a stale add must never take over a user's pause.
+            if paused && (state != State::Paused(PauseReason::User) || !opts.paused || opts.start
+                || opts.confirmed_stream.is_none() || opts.duplicate_ticket.is_some()) {
+                return Err(EngineError::new(ErrorCode::InvalidState, "Choose the same stream and keep it paused to update its link"));
             }
-            return self.refresh_stream_url(id, clean, auth, opts, current).await;
+            return self.refresh_stream_url(id, clean, auth, opts, current, (state, &old_url, epoch)).await;
         }
         if opts.start {
             self.started_by_hand(id);
@@ -1399,6 +1402,7 @@ impl Downloads {
                     "resumable": r.resumable || r.stream.is_some(),
                     "stream": r.stream.as_ref().map(|s| json!({
                         "kind": s.kind,
+                        "can_verify_partial": r.clear_stream_media && r.held > 0 && s.has_master_choice(),
                         "segments_done": s.segments_done,
                         "segments_total": s.segments_total,
                     })),

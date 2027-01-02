@@ -119,16 +119,50 @@ async function main() {
     const from = br.indexOf('    onDownloadRequest: (id, e) => {');
     const handler = br.slice(from, br.indexOf('    onMagnet: (_id, e)', from));
     const code = ts.transpileModule('({' + handler + '}).onDownloadRequest', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-    const sheet = (event) => {
+    const sheet = (event, data = { page: null }) => {
       let target;
       vm.runInNewContext(code, {
         ...f, ...u, session: { looked() {} }, getBrowserPrefs: () => ({ privateBrowsing: false, nameFilesAfterPage: false }), signInForTab: () => null,
-        getData: () => ({ page: null }), patch() {}, opensSaveSheet: (tapped) => tapped, activeIdRef: { current: 't' },
-        showNotice() {}, playlistKind: () => null, isSameUrl: () => false, tabIsPrivate: (_id, marked) => marked === true,
+        getData: () => data, patch() {}, opensSaveSheet: (tapped) => tapped, activeIdRef: { current: 't' },
+        showNotice() {}, openStreamFor: (url, kind) => { target = { url, kind }; }, playlistKind: () => null, isSameUrl: () => false, tabIsPrivate: (_id, marked) => marked === true,
         nameFromUrl: (url) => url.split('/').pop(), openTarget: (t) => { target = t; },
       })('t', { tapped: true, referer: null, ...event });
       return target;
     };
+    const url = 'https://cdn.test/watch?k=a%2Bb&k=2';
+    const page = { url: 'https://site.test/player', documentId: 'active' };
+    const row = { id: 'seen', url, pageUrl: page.url, name: 'film', source: 'stream-sniff', stream: 'dash' };
+    const observed = { page, found: [row] };
+    const tap = (extra, data = observed) => sheet({ url, mime: 'application/octet-stream', ...extra }, data);
+    check('a tap on an exact observed playlist opens qualities', tap({})?.kind === 'dash');
+    check('a new query, a typed URL, an ordinary file or an installer cannot inherit the stream type',
+      !tap({ url: url + '0' })?.kind && !tap({ noReferer: true })?.kind && !tap({ mime: 'application/pdf' })?.kind &&
+      tap({ name: 'app.apk' })?.installer === true && !tap({ handed: true })?.kind);
+    const link = br.slice(br.indexOf('  const downloadLink = useCallback('), br.indexOf('  const notify = useCallback(', br.indexOf('  const downloadLink = useCallback(')));
+    const longPress = (data, address = url) => {
+      let target;
+      const js = ts.transpileModule(link + '\ndownloadLink(address);', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+      vm.runInNewContext(js, {
+        ...f, address, getData: () => data, useCallback: fn => fn, activeIdRef: { current: 't' },
+        nameFromUrl: () => 'file', getBrowserPrefs: () => ({}), openTarget: t => { target = t; },
+        playlistKind: () => null, openStreamFor: (url, stream) => { target = { url, stream }; },
+        setStreamItem: item => { target = item; },
+      });
+      return target;
+    };
+    check('long-press uses the confirmed playlist in this tab and leaves ordinary links alone',
+      longPress(observed, url + '#start')?.stream === 'dash' && !longPress(observed, url + '1')?.stream);
+    const privateTab = { private: true, session: 'active-private' };
+    const privateData = { page: { ...page, ...privateTab }, found: [{ ...row, ...privateTab, stream: 'hls' }] };
+    check('a confirmed private playlist stays inside its own session',
+      tap(privateTab, privateData)?.kind === 'hls' && !tap({ ...privateTab, session: 'closed' }, privateData)?.kind &&
+      longPress(privateData)?.session === privateTab.session && longPress(privateData)?.private === true);
+    const conflict = { page, found: [row, { ...row, stream: 'hls' }] };
+    check('conflicting playlist evidence leaves the save sheet in control', !tap({}, conflict)?.kind && !longPress(conflict)?.stream);
+    for (const changed of [{ provisional: true }, { private: true }, { session: 'closed' }, { pageUrl: page.url + '/old' }, { installer: true }]) {
+      const data = { page, found: [{ ...row, ...changed }] };
+      check('tap and long-press reject stale or unsafe evidence ' + Object.keys(changed)[0], !tap({}, data)?.kind && !longPress(data)?.stream);
+    }
     for (const name of ['app.apk', 'Setup.EXE']) {
       check('a tapped ' + name + ' warns', sheet({ url: 'https://a.test/get/1', name })?.installer === true);
     }
@@ -1220,6 +1254,12 @@ async function main() {
   const sc = await import('../components/browser/streamChoice.ts');
   const V = (id, height, bandwidth, estBytes, audio = 'muxed') => ({ id, height, width: null, bandwidth, codecs: null, estBytes, audio });
   const vs = [V('a', 720, 2e6, 1.5e9), V('b', 1080, 4e6, 1.2 * 1024 ** 3), V('c', 480, 1e6, null)];
+  const separate = V('x', 720, 300000, 375000, 'separate');
+  const audioProbe = { kind: 'smooth', durationSec: 10, audioTracks: [{ id: 'en', bandwidth: 64000 }, { id: 'de', bandwidth: 128000 }] };
+  check('selected separate audio counts towards admission without counting HLS twice',
+    sc.selectionBytes(separate, audioProbe, null) === 455000 &&
+    sc.selectionBytes(separate, { ...audioProbe, kind: 'dash' }, 'de') === 535000 &&
+    sc.selectionBytes(separate, { ...audioProbe, kind: 'hls' }, 'de') === 375000);
   const plain = V('single', null, 0, null);
   check('a playlist with no height or bandwidth has no invented quality tier', sc.qualityLabel(plain, [plain]) === 'Stream');
   const other = { ...plain, id: 'another' };
@@ -1250,6 +1290,17 @@ async function main() {
     const b1 = { ...vid, id: 'b1', height: null, bandwidth: 1 }, b2 = { ...vid, id: 'b2', height: null, bandwidth: 2 };
     check('audio-only does not shift the quality tiers', sc.qualityName(b1, [b1, b2, au]) === 'Low quality' && sc.qualityName(b2, [b1, b2, au]) === 'High quality');
   }
+  const { playlistKind } = await import('../components/browser/defaultName.ts');
+  for (const url of ['https://cdn.test/film.ism/Manifest?token=x', '/video.ISML/manifest#start']) {
+    check('Smooth Streaming keeps its own kind for ' + url, sc.streamKindOfLink(url) === 'smooth' && playlistKind(null, url) === 'smooth');
+  }
+  for (const url of ['https://a.ism/Manifest', '/watch?to=/a.ism/Manifest', '/film.ism', '/film.ism/Manifest/fragment', '/film.ism/Manifestation']) {
+    check('ordinary links stay ordinary ' + url, sc.streamKindOfLink(url) === null);
+  }
+  check('Smooth Streaming MIME supports an opaque link', playlistKind('Application/Vnd.Ms-Sstr+Xml; charset=utf-8', '/file') === 'smooth');
+  check('the Found tray identifies Smooth Streaming separately', f.streamTag({ stream: 'smooth' }) === 'Smooth');
+  check('Smooth Streaming picker rejects stale audio IDs', sc.buildSelection('smooth', { audioTracks: [{ id: 'en' }] },
+    { id: 'v', audio: 'separate' }, 'es') === null);
   check('stream links are told by path', sc.streamKindOfLink('https://a.test/x/v.m3u8?t=1') === 'hls' && sc.streamKindOfLink('https://a.test/v.MPD#x') === 'dash' && sc.streamKindOfLink('https://a.test/v.mp4') === null && sc.streamKindOfLink('https://a.test/m3u8/file.zip') === null);
   check('add download sends an IS_STREAM answer to the stream sheet', /'IS_STREAM'/.test(read('app/add-download.tsx')));
   check('a probe answer that lands after the save sheet closed is dropped', /const mine = \+\+token\.current;\s*if \(!url \|\| !target\) \{[^}]*setPhase\('probing'\);\s*return;\s*\}/.test(read('components/browser/FoundDownload.tsx')));
@@ -1257,9 +1308,14 @@ async function main() {
   check('add download probes streams and opens the stream sheet', /streamKindOfLink\(input\)/.test(read('app/add-download.tsx')) && /<StreamSheet item=\{streamItem\}/.test(read('app/add-download.tsx')));
   check('no height falls back to bandwidth tiers', sc.qualityName(blind[0], blind) === 'Low quality' && sc.qualityName(blind[1], blind) === 'Medium quality' && sc.qualityName(blind[2], blind) === 'High quality' && sc.qualityName(blind[0], [blind[0]]) === 'Medium quality');
   const tr = [{ id: 't1', lang: 'en', name: 'English', bandwidth: null }, { id: 't2', lang: 'fr', name: null, bandwidth: null }, { id: 't3', lang: null, name: null, bandwidth: null }];
+  check('audio label shows a known codec without printing raw codec metadata',
+    sc.audioLabel({ ...tr[0], codecs: 'mp4a.40.2' }, 0) === 'English · AAC' &&
+    sc.audioLabel({ ...tr[0], codecs: 'unknown' }, 0) === 'English');
   check('audio label: name, lang, Track N', sc.audioLabel(tr[0], 0) === 'English' && sc.audioLabel(tr[1], 1) === 'fr' && sc.audioLabel(tr[2], 2) === 'Track 3');
   check('audio picker only for separate audio with 2+ tracks', sc.needsAudioPicker(V('s', 1, 1, 1, 'separate'), tr) && !sc.needsAudioPicker(V('m', 1, 1, 1, 'muxed'), tr) && !sc.needsAudioPicker(V('s', 1, 1, 1, 'separate'), [tr[0]]));
   check('default audio is first, a valid pick is kept', sc.defaultAudio(tr) === 't1' && sc.defaultAudio(tr, 't2') === 't2' && sc.defaultAudio(tr, 'gone') === 't1' && sc.defaultAudio([]) === null);
+  check('an unavailable DASH audio choice cannot switch language silently',
+    sc.buildSelection('dash', { audioTracks: tr }, V('s', 1, 1, 1, 'separate'), 'gone') === null);
   const sel = sc.buildSelection('hls', { audioTracks: tr }, V('s', 1, 1, 1, 'separate'), 't2');
   check('selection carries audio only when separate', sel.audioId === 't2' && sel.variantId === 's' && sel.kind === 'hls' && !('audioId' in sc.buildSelection('dash', { audioTracks: tr }, V('m', 1, 1, 1, 'muxed'), 't2')));
   {
@@ -1404,6 +1460,21 @@ async function main() {
     check('browser handles back while the page can go back', /canGoBack/.test(b) && /goBack\(\)/.test(b) && /BackHandler/.test(b));
     check('downloads send the page user agent', /User-Agent/.test(read('components/browser/FoundDownload.tsx')));
     check('streams do not say "later"', !/later version/i.test(b + read('components/browser/FoundTray.tsx') + read('constants/copy.ts')));
+  }
+  {
+    const sheet = read('components/browser/StreamSheet.tsx');
+    const footer = sheet.slice(sheet.indexOf('<View style={styles.footer}>'));
+    check('playable live streams put Play live after Copy link with secondary Close',
+      /live && previewUrl \? \(\s*<ButtonPair>\s*<Button label=\{streamSheet\.playLive\}[^>]*loading=\{opening\}/.test(footer) &&
+      footer.indexOf('label={bc.stream.copyLink}') >= 0 &&
+      footer.indexOf('streamSheet.playLive') > footer.indexOf('label={bc.stream.copyLink}') &&
+      /<Button label=\{bc\.stream\.close\} variant="secondary"/.test(footer));
+    const preview = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/preview/StreamPreviewActivity.kt');
+    const show = preview.slice(preview.indexOf('private fun showError()'), preview.indexOf('private fun releasePlayer()'));
+    const stop = preview.slice(preview.indexOf('override fun onStop()'), preview.indexOf('super.onStop()'));
+    check('stream errors have a single dialog released before activity stop',
+      /errorDialog != null/.test(show) && /errorDialog = AlertDialog/.test(show) &&
+      /errorDialog\?\.dismiss\(\)/.test(stop) && /errorDialog = null/.test(stop));
   }
   check('stream sheet probes and starts with the stream selection', /probeStream/.test(read('components/browser/StreamSheet.tsx')) && /stream:/.test(read('components/browser/StreamSheet.tsx')) && /StreamSheet/.test(read('app/browser.tsx')));
   check('native intent routes maglev://browser', /browserIntentRoute/.test(read('app/+native-intent.tsx')));
