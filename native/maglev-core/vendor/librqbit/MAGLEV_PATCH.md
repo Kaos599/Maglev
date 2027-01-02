@@ -188,9 +188,22 @@ a live one has in-flight pieces and open writers, and closing a handle under the
       bytes the removed files held. Test: `chunk_tracker::tests::test_remove_files_data_clears_inside_and_boundary_pieces`.
     - `src/torrent_state/paused.rs` `TorrentStatePaused::remove_files_data`: check all selected paths against their
       storage descriptors and last known file versions before changing the chunk tracker. Recheck each path immediately
-      before unlinking it. Truncate and keep a descriptor only after the filesystem reports that it has no linked names.
+      before unlinking it. Every part of a version has to match. When only the change time of an open file moved
+      (`OpenedFileLocked::follow_change_time`), the file is `unproved`: Android can set that time without a write, and an
+      edit that puts the modification time back looks the same. It stays unproved through later writes and after the
+      descriptor closes, and is refused until `ManagedTorrent::prove_files` has checked all its pieces. Once a descriptor is
+      closed the inode number can be used again, so there a moved change time is refused at once, also when the file is
+      opened again (`OpenedFileLocked::hold`). A refusal logs the kept and the found version. Truncate and keep a
+      descriptor only after the filesystem reports that it has no linked names.
       Stop at the first unlink error. Update selection and tracker only for files already removed, flush the bitfield
       if anything was removed, then report the error.
+    - `src/torrent_state/mod.rs` `ManagedTorrent::files_to_prove` and `prove_files`: the caller runs both before a removal
+      with files. `files_to_prove` only looks at versions. `prove_files` notes each version
+      (`TorrentStorage::start_proof`), checks every piece of those files with `FileOps::check_piece` through descriptors of
+      its own (`open_for_proof`), and accepts the files only if nothing moved meanwhile (`finish_proof`). It holds no lock
+      while it reads, yields after each piece so that a caller can drop it, and stops when the session stops. Files whose
+      version moved during the read are read once more. Tests: `piece_hashes_decide_when_only_the_change_time_moved`
+      and the unit tests in `opened_file.rs`.
     - `src/torrent_state/mod.rs:690` `ManagedTorrent::remove_files_data(&HashSet<usize>) -> Result<u64>`: validates indices
       (in range, not padding), computes the new include set (it may be empty: nothing selected, stored as `Some(vec![])`,
       never `None`, which would mean every file), requires `Paused`, runs the above under
@@ -571,6 +584,19 @@ Model: `specs/torrent-removal/FullRemoval.tla`. Tests (in maglev-core, Linux onl
 `a_note_of_an_earlier_removal_never_takes_the_torrent_added_again`, `only_remove_goes_on_without_a_saved_session`,
 `a_torrent_that_couldnt_load_is_removed_on_a_full_phone_and_stays_removed` (for `forget_deferred`).
 
+## Files that are only read (hunk 35)
+
+Why: Maglev can go on sharing a torrent from files it can't prove to be its own. It must never write into them or delete
+them, whatever is asked of the torrent, so the storage itself refuses.
+
+- `src/session.rs`: `AddTorrentOptions::read_only_files`, off by default. `ManagedTorrentOptions` keeps it,
+  `SerializedTorrent` saves it in the same row as the folder (left out when off), and `ManagedTorrent::maglev_read_only`
+  gives it back.
+- `src/storage/filesystem/fs.rs`: with it on, no file or folder is made, a write or a change of length fails with
+  `READ_ONLY_FILES`, and deleting a file or a folder does nothing and is no error.
+
+Tests (in maglev-core): `engine::move_on::tests::files_taken_without_proof_*`.
+
 ### Verified download receipts
 
 `SessionOptions::maglev_verified` in `src/session.rs` optionally binds a callback
@@ -641,3 +667,58 @@ The loops in `src/peer_connection.rs` charge each incoming message and outgoing 
 This keeps buffered reads cooperative without an unconditional yield on every message.
 The writer combines up to 16 immediately available block requests in one write. It stops
 at the first other command and handles it next. Upload checks and keepalive deadlines are unchanged.
+
+## IPv6 proxy addresses
+
+In `src/stream_connect.rs`, parse SOCKS5 and SOCKS5H URL hosts before handing them to the socket resolver.
+An IPv6 literal retains brackets in a URL and loses them in the separate host and port tuple.
+
+## Pieces that are lost, and pieces that are only said to be saved (hunks 36-41)
+
+Model: `specs/torrent-pieces/`.
+
+36. `src/torrent_state/initializing.rs` `validate_fastresume`: only `Ok(true)` from `check_piece` is a good piece. Upstream
+    asked `is_err()`, so a wrong hash (`Ok(false)`) passed and the saved bitfield was trusted over damaged files.
+    Test: `peer_diag::tests::wire::a_damaged_file_is_found_at_the_next_start`.
+37. `src/piece_tracker.rs` `InflightPiece::checking`, `begin_check`; `src/torrent_state/live/mod.rs`
+    `process_received_chunk`: a piece stays in flight while its hash is checked, and can't be stolen then. Upstream took it out first, so a
+    pause or a failed read during the check left it neither queued, in flight nor had until the next start. A piece that
+    can't be read back three times stops the torrent with the error, as a failed write does (`maglev_check_unreadable`).
+    A file turned off and on again does not queue a piece that is being checked (`update_only_files`).
+    Test: `torrent_state::live::tests::a_piece_that_cannot_be_read_back_is_tried_again_then_stops_the_torrent`.
+38. Chokes and blocks already written. `src/torrent_state/live/mod.rs` `on_i_am_choked` forgets the requests the peer had
+    not answered (`LivePeerState::forget_inflight_requests`) and gives its pieces back. `src/chunk_tracker.rs`
+    `maglev_requeue` keeps the written chunks of a piece that goes back to the queue (a choke, a lost peer, a pause), and
+    the requester asks only for the rest (`chunk_wanted`), also after a steal. It stops asking when the piece is no
+    longer its own. A piece that failed a check once always starts from nothing, also after a steal
+    (`maglev_failed_check`, `maglev_change_owner`), so blocks from several peers can spoil it only once. When such a mix fails,
+    `PieceHashFailed::shared` is set and the peer that completed it stays: the bad block may be another's. `begin_check` scales the time of a part to a whole piece, so the steal thresholds mean what they did.
+    Test: `peer_diag::tests::wire::a_choke_gives_the_requests_back_and_keeps_the_blocks`.
+39. `src/session.rs` `PeerRxTorrentInfo`: trackers get `left` = 16 KiB while a magnet's size is unknown, and the whole size
+    while the files are checked. Upstream sent 0, or close to it, which says "seeder".
+    Test: `peer_diag::tests::wire::a_magnet_does_not_tell_the_tracker_it_is_a_seeder`.
+40. `src/peer_connection.rs` `PEER_IDLE_LIMIT`, `maglev_may_stay_silent`; `src/read_buf.rs` `read_message_or_wait`: the 10 s read
+    timeout now ends a peer that owes us a block or stopped inside a message. One that owes nothing may be silent for
+    150 s: keep-alives come about every two minutes, so every seed that kept us choked used to be dropped after 10 s.
+    With every peer slot taken the 10 s hold for all, as upstream: silent peers must not keep out the ones waiting for a slot.
+    Test: `peer_diag::tests::wire::a_silent_peer_that_owes_nothing_is_kept`.
+41. `src/storage/filesystem/unsynced.rs` (new), `src/storage/mod.rs` (`unsynced_files`, `note_unsynced`),
+    `src/storage/filesystem/{fs,opened_file}.rs`, `src/bitv.rs`, `src/torrent_state/initializing.rs` (`sync_checked_files`):
+    the files written since the last save are synced before the bitfield that names their pieces is written. Cost: one
+    `fdatasync` per written file and save, so at most every 16 MiB or 10 s (hunks 31 and 32), on a blocking thread and with no lock
+    held. Saves that pile up behind a slow disk become one. When a sync fails, no piece is added to the saved bitfield
+    until the torrent starts again, and the next checked piece stops it with the error (`on_piece_completed`, `UnsyncedFiles::failure`);
+    the retry checks everything, over a fresh list of files (`open_retry`). `Session::stop` still waits one second, so on a slow card the last save may be missed; those
+    pieces are then fetched again. Files that are only read (hunk 35) are left out.
+    Tests: `storage::filesystem::unsynced::tests`, `storage::filesystem::fs::pieces_are_saved_only_after_their_files_are_synced`,
+    `torrent_state::live::tests::a_failed_sync_stops_the_torrent_at_the_next_piece`.
+
+The unit tests in `src/piece_tracker.rs` cover hunks 37 and 38.
+
+## TCP peer sockets
+
+In `stream_connect.rs` and `listen.rs`, direct, incoming and SOCKS5 peers use Tokio's owned TCP halves with TCP_NODELAY for small control messages. The SOCKS5 handshake completes before the transport is unwrapped. Proxy selection, mobile restrictions and encryption stay unchanged.
+
+## Web seed count
+
+`src/webseed/mod.rs` exposes `ManagedTorrent::web_seed_count` so a transfer list poll reads the list length without copying each seed’s URL and last error. Disabled seeds still count. Peer details retain the complete statistics.

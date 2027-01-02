@@ -38,6 +38,27 @@ async function main() {
   const SIGNED = fixture.join[0].text;
   const SIGNED_OUT = fixture.join[0].out;
 
+  {
+    const access = (native, Version = 30) => {
+      const Platform = { OS: 'android', Version };
+      return load('modules/maglev-engine/src/MaglevAllFiles.ts', {
+        'expo-modules-core': { Platform, requireOptionalNativeModule: () => native },
+        'react-native': { Platform },
+      }).allFilesState;
+    };
+    let answer;
+    const readState = access({ allFilesState: () => answer });
+    check('an empty Android access reply keeps the gate closed', readState() === 'off');
+    answer = 'on';
+    check('the next successful permission read opens the gate', readState() === 'on');
+    answer = 'unavailable';
+    check('a confirmed unavailable reply lets the app proceed', readState() === 'unavailable');
+    const failure = { allFilesState: () => { throw Error('temporarily unavailable'); } };
+    check('a transient read failure holds Android 11 and later', access(failure)() === 'off');
+    check('Android 10 does not need the grant', access(failure, 29)() === 'unavailable');
+    check('missing native engine still reaches its startup error', access(null)() === 'unavailable');
+  }
+
   console.log('the rule');
   for (const v of fixture.join) {
     check(`join: ${v.label}`, lt.joinLinks(v.text) === v.out, lt.joinLinks(v.text));
@@ -97,10 +118,89 @@ async function main() {
     check(`${f} reads its link with useLinkParams`, /useLinkParams</.test(read(f)) && !/useLocalSearchParams/.test(read(f)));
   }
 
+  console.log('handed over while the access to all files is off');
+  {
+    let access = 'off';
+    let onboarded = true;
+    let room = true;
+    let stored = 'https://x.test/waiting.zip';
+    const held = [];
+    const { redirectSystemPath } = load('app/+native-intent.tsx', {
+      '../utils/shareHandoff': { isRepickHandoff: () => false, takeStartLink: () => stored, holdLink: (...args) => { held.push(args); return true; } },
+      '../modules/maglev-engine/src/MaglevAllFiles': { allFilesState: () => access },
+      '../modules/maglev-engine/src/MaglevSettingsStore': { settingsStore: { getSettings: () => ({ onboarded }) } },
+      '../components/tabs/tabPrefs': { visibleTabs: () => [] },
+      '../components/tabs/tabPrefsStore': { getTabPrefs: () => ({}) },
+    });
+    const go = (p, initial) => redirectSystemPath({ path: p, initial });
+    check('a start leaves the waiting link in the store', go('maglev://', true) !== '/add-download?url=https%3A%2F%2Fx.test%2Fwaiting.zip&from=share' && held.length === 0);
+    check('a start on a page keeps that page for later', go('maglev://torrent/dl_1a', true) === '/download/dl_1a' && held.length === 0);
+    check('a link that arrives while the question is up waits in the store', go('maglev://add-torrent?source=abc', false) === null && JSON.stringify(held.pop()) === '["maglev://add-torrent?source=abc"]');
+    const hours = (n) => Date.now() - n * 3600_000;
+    check('the link of an update notice is not followed again later', go(`maglev://settings/updates?at=${hours(1)}`, true) === '/' && go(`maglev://settings/updates?at=${Date.now()}`, true).startsWith('/settings/updates') && held.length === 0);
+    [access, stored] = ['on', null];
+    check('nor once the access is there', go(`maglev://settings/updates?at=${hours(1)}`, true) === '/' && go(`maglev://settings/updates?at=${Date.now()}`, true).startsWith('/settings/updates'));
+    [access, stored] = ['off', 'https://x.test/waiting.zip'];
+    check('the page of updates still opens', go('maglev://settings/updates', false) === '/settings/updates' && go('maglev://settings/updates', true) === '/settings/updates' && held.length === 0);
+    onboarded = false;
+    check('a link that started setup waits for its end', go('maglev://add-torrent?source=abc', true) === '/' && JSON.stringify(held.pop()) === '["maglev://add-torrent?source=abc"]');
+    check('a plain start of setup holds nothing', go('maglev://', true) !== null && go('', true) !== null && held.length === 0);
+    onboarded = true;
+    access = 'on';
+    check('with the access the waiting link opens', go('maglev://', true).startsWith('/add-download?url=https%3A%2F%2Fx.test%2Fwaiting.zip'));
+  }
+
+  console.log('everything that waited arrives, one page at a time');
+  {
+    const queue = ['maglev://from/tile', 'magnet:?xt=urn:btih:abc', 'maglev-internal-repick:queue', 'https://x.test/b.zip'];
+    const map = { 'maglev-internal-repick:queue': '/add-torrent?repick=queue' };
+    const { nextHeldRoute } = load('components/ShareHandoff.tsx', {
+      react: { useEffect() {} },
+      'react-native': {},
+      'expo-router': {},
+      '../context/EngineContext': {},
+      '../modules/maglev-engine/src/MaglevQuickShare': {},
+      '../utils/browserUrl': { appPath: (r) => r },
+      '../app/+native-intent': { redirectSystemPath: ({ path: p }) => (p.startsWith('maglev://from') ? '/' : `/page?${p}`) },
+      '../utils/shareHandoff': { isRepickHandoff: (l) => l.startsWith('/add-torrent?repick='), takeHeldLink: () => { const l = queue.shift() ?? null; return map[l] ?? l; } },
+    });
+    const got = [nextHeldRoute(), nextHeldRoute(), nextHeldRoute(), nextHeldRoute()];
+    check('each in the order it was handed over, and a tap with no page of its own is passed by', JSON.stringify(got) === JSON.stringify(['/page?magnet:?xt=urn:btih:abc', '/add-torrent?repick=queue', '/page?https://x.test/b.zip', null]), got);
+    const home = read('app/(tabs)/index.tsx');
+    check('Transfers opens the next one each time it is back in front, after the files shared together', /takeNextShared\(\);[\s\S]{0,200}return;[\s\S]{0,200}if \(!ready\) return;\s+const held = nextHeldRoute\(\);\s+if \(held\) router\.push\(held\);/.test(home));
+  }
+  {
+    let now = 'off';
+    let kept = 0;
+    const { readAllFilesAccess } = load('utils/allFilesAccess.ts', {
+      react: {},
+      'react-native': {},
+      '../modules/maglev-engine/src/MaglevAllFiles': { allFilesState: () => now },
+      '../modules/maglev-engine/src/MaglevQuickShare': { keepPendingShare: () => { kept++; } },
+    });
+    readAllFilesAccess();
+    check('finding the access off takes a link still waiting out of its time limit', kept === 1);
+    now = 'on';
+    readAllFilesAccess();
+    check('with the access the link keeps its limit', kept === 1);
+  }
+
+  {
+    const { allFilesAccessCopy } = await import('../constants/copy.ts');
+    const { relinkOutcome } = load('components/transfers/relink.ts', {
+      '../../constants/copy': { RELINK: {}, allFilesAccessCopy },
+      '../../utils/blocks/reasons': {},
+      '../../utils/downloadCopy': {},
+    });
+    const got = relinkOutcome({ ok: false, code: 'ALL_FILES_ACCESS_OFF' }, 'paused');
+    check('a new link refused for want of the access says so', got.message === `${allFilesAccessCopy.held}.`, got);
+  }
+
   console.log('handed over by another app');
   {
     const { redirectSystemPath } = load('app/+native-intent.tsx', {
       '../utils/shareHandoff': { isRepickHandoff: () => false, takeStartLink: () => null },
+      '../modules/maglev-engine/src/MaglevAllFiles': { allFilesState: () => 'on' },
       '../modules/maglev-engine/src/MaglevSettingsStore': { settingsStore: { getSettings: () => ({ onboarded: true }) } },
       '../components/tabs/tabPrefs': { visibleTabs: () => [] },
       '../components/tabs/tabPrefsStore': { getTabPrefs: () => ({}) },

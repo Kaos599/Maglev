@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Feature 5: parts per link download. The pref (Auto or powers of two up to 256, default 8) lives in utils/prefs/linkDownloads.ts,
+// Feature 5: parts per link download. The pref (Auto or powers of two up to 32, default Auto) lives in utils/prefs/linkDownloads.ts,
 // PartsSection renders it on Settings > Downloads, and add-download passes `segments` with every plain-file add.
 // Streams (HLS/DASH) go through StreamSheet and get no parts control.
 // Needs Node 22.18+ (runs the TypeScript source directly via type stripping).
@@ -24,10 +24,10 @@ function check(name, cond, extra) {
 async function main() {
   console.log('pref');
   const P = await import('../utils/prefs/linkDownloads.ts');
-  check('allowed values are 1, 2, 4, 8, 16, 32, 64, 128, 256', JSON.stringify([...P.PART_CHOICES]) === '[1,2,4,8,16,32,64,128,256]', JSON.stringify(P.PART_CHOICES));
-  check('default is 8', P.DEFAULT_DOWNLOAD_PARTS === 8);
-  check('fresh install reads 8', P.getLinkDownloadPrefs().downloadParts === 8);
-  check('normalize keeps every supported choice', [1, 2, 4, 8, 16, 32, 64, 128, 256].every((n) => P.normalizeDownloadParts(n) === n));
+  check('allowed values are 1, 2, 4, 8, 16, 32', JSON.stringify([...P.PART_CHOICES]) === '[1,2,4,8,16,32]', JSON.stringify(P.PART_CHOICES));
+  check('default is Auto', P.DEFAULT_DOWNLOAD_PARTS === 'auto');
+  check('fresh install reads Auto', P.getLinkDownloadPrefs().downloadParts === 'auto');
+  check('normalize keeps every supported choice', [1, 2, 4, 8, 16, 32].every((n) => P.normalizeDownloadParts(n) === n));
   check('normalize rejects 3 and falls back to 8', P.normalizeDownloadParts(3) === 8);
   check('normalize rejects 17 and falls back to 8', P.normalizeDownloadParts(17) === 8);
   check('normalize rejects 33 and falls back to 8', P.normalizeDownloadParts(33) === 8);
@@ -39,6 +39,14 @@ async function main() {
   check('partsSegments carries the current setting', (P.updateLinkDownloadPrefs({ downloadParts: 2 }), P.partsSegments().segments === 2));
   // A stored explicit 4 stays 4: only an absent value takes the new default.
   const kv = await import('../utils/prefs/kv.ts');
+  kv.kvRemove('maglev.linkDownloads.prefs.v1');
+  kv.kvSet('highlights.lastSeenVersion', '1.8');
+  const Legacy = await import('../utils/prefs/linkDownloads.ts?legacy');
+  check('an upgrade without a saved choice keeps eight', Legacy.getLinkDownloadPrefs().downloadParts === 8);
+  kv.kvSet('maglev.linkDownloads.prefs.v1', JSON.stringify({ downloadParts: 'auto' }));
+  const WasAuto = await import('../utils/prefs/linkDownloads.ts?legacy-auto');
+  WasAuto.updateLinkDownloadPrefs({ downloadParts: 4 });
+  check('leaving an existing Auto choice retires the offer', kv.kvGet('maglev.downloadParts.upgrade.v1') === 'done');
   kv.kvSet('maglev.linkDownloads.prefs.v1', JSON.stringify({ downloadParts: 4 }));
   const Fresh = await import('../utils/prefs/linkDownloads.ts?stored-four');
   check('a stored 4 stays 4', Fresh.getLinkDownloadPrefs().downloadParts === 4);
@@ -49,9 +57,11 @@ async function main() {
   const parts = read('components/settings/PartsSection.tsx');
   check('exports PartsSection', /export function PartsSection\(\s*\)/.test(parts));
   check('takes no props', /PartsSection\(\s*\)\s*\{/.test(parts));
-  check('uses the Parts per download label', parts.includes('label="Parts per download"'));
+  const { settingsBCopy } = await import('../constants/settingsBCopy.ts');
+  check('uses the Parts per download label', settingsBCopy.parts.fileParts === 'Parts per download' &&
+    /label=\{settingsBCopy\.parts\.fileParts\}/.test(parts));
   check('uses SliderSetting', /SliderSetting/.test(parts) && /from '\.\/SliderSetting'/.test(parts));
-  check('offers Auto and every manual count in order', /<SliderSetting\s+label="Parts per download"/.test(parts) && !/<ChipGroup/.test(parts) && /DOWNLOAD_PART_CHOICES\.map/.test(parts) && P.DOWNLOAD_PART_CHOICES.map(P.segmentCount).join() === '0,1,2,4,8,16,32,64,128,256');
+  check('offers Auto and every manual count in order', /<SliderSetting\s+label=\{settingsBCopy\.parts\.fileParts\}/.test(parts) && !/<ChipGroup/.test(parts) && /DOWNLOAD_PART_CHOICES\.map/.test(parts) && P.DOWNLOAD_PART_CHOICES.map(P.segmentCount).join() === '0,1,2,4,8,16,32');
   check('link part controls omit the speed explanations', !/More can be faster|Faster on a fast connection/.test(parts));
   check('both link part controls are caption-free', !/\bcaption\s*=/.test(parts));
   check('writes through the pref hook updater', /useLinkDownloadPrefs\(\)/.test(parts) && /update\(\{ downloadParts: DOWNLOAD_PART_CHOICES\[index\] \}\)/.test(parts));
@@ -74,7 +84,7 @@ async function main() {
   // 0.26: the engine splits downloads (#70), so Parts is shown and an add sends the chosen count (reality rule 6).
   console.log('parts reach the engine');
   check('no PARTS_ENABLED flag left', !('PARTS_ENABLED' in P) && !/PARTS_ENABLED/.test(add));
-  check('default is 8 parts', P.DEFAULT_DOWNLOAD_PARTS === 8);
+  check('auto uses the wire sentinel', P.segmentCount(P.DEFAULT_DOWNLOAD_PARTS) === 0);
   check('add-download sends the override or the pref', /const parts = segmentCount\(partsOverride \?\? linkPrefs\.downloadParts\);/.test(add) && /segments: parts/.test(add));
   check('add-download shows the Parts row', /<PartsRow defaultParts=\{linkPrefs\.downloadParts\} picked=\{partsOverride\}/.test(add));
   check('the file decides: no size, no resume, under 8 MiB', P.partsDecidedByFile({ size: null, resumable: true }) === 'sizeUnknown' && P.partsDecidedByFile({ size: 50e6, resumable: false }) === 'oneServer' && P.partsDecidedByFile({ size: 1e6, resumable: true }) === 'small' && P.partsDecidedByFile({ size: 8 * 1024 * 1024 - 1, resumable: true }) === 'small' && P.partsDecidedByFile({ size: 8 * 1024 * 1024, resumable: true }) === null);
@@ -84,7 +94,10 @@ async function main() {
   check('Parts row: no Change when the file decides, pick closes the chips', /decided \? null/.test(row) && /onPick\(n\);\s*setOpen\(false\)/.test(row));
   check('Parts row: TalkBack reads the title once (the value says Parts)', (row.match(/importantForAccessibility="no"/g) || []).length === 2);
   check('Settings > Downloads shows PartsSection', /<PartsSection \/>/.test(read('app/settings/downloads.tsx')));
-  check('main list row shows the parts count', /downloadParts === 1 \? '1 part'/.test(read('app/(tabs)/settings.tsx')));
+  const list = read('app/(tabs)/settings.tsx');
+  const { fileParts } = settingsBCopy.settings.summary;
+  check('main list row shows the parts count', fileParts(1) === '1 part' && fileParts(8) === '8 parts' &&
+    list.includes('const summary = settingsBCopy.settings.summary;') && list.includes('summary.fileParts(linkPrefs.downloadParts)') && /value: downloadsValue, route: 'downloads'/.test(list));
   // Video-site and browser downloads take the same setting as link downloads.
   const opts = read('app/download-options.tsx');
   check('download options pass segments for a single file', /partsSegments\(\)/.test(opts) && /from '\.\.\/utils\/prefs\/linkDownloads'/.test(opts));
@@ -101,12 +114,12 @@ async function main() {
   const host = addDl;
   check('addDownload body found before its native call', addDl.length > 0 && addDl.startsWith('fun addDownload('));
   check('addTorrent no longer gives the link-download defaults', addTor.length > 0 && !/QuickSharePrefs\.(downloadParts|streamChunks)/.test(addTor));
-  check('Kotlin gives every add with no count the setting (Quick card, playlists, feeds)', /!opts\.containsKey\("segments"\)[\s\S]{0,120}QuickSharePrefs\.downloadParts\(c\)/.test(host));
-  check('Kotlin reads 8 before the app has pushed one', /DEFAULT_DOWNLOAD_PARTS = 8/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')));
-  check('the mock engine accepts 256 and refuses 257', /o\.segments > 256/.test(read('modules/maglev-engine/src/MaglevMockDownloads.ts')));
+  check('Kotlin gives every add with no count the setting (Quick card, playlists, feeds)', /opts\["segments"\] == null[\s\S]{0,120}QuickSharePrefs\.downloadParts\(c\)/.test(host));
+  check('Kotlin defaults to Auto before the first push on a fresh install', /DEFAULT_DOWNLOAD_PARTS = 0/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')));
+  check('the mock accepts legacy counts but refuses values beyond 256', /o\.segments > 256/.test(read('modules/maglev-engine/src/MaglevMockDownloads.ts')));
   const idx = await import('../utils/settingsIndex.ts');
-  check('Kotlin takes Auto or 1 to 256 parts', /DOWNLOAD_PARTS_RANGE = 0\.\.256/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')));
-  check('Rust takes Auto or 1 to 256 parts', /MAX_PARTS: u32 = 256/.test(read('native/maglev-core/src/http_dl/driver/segments.rs')) && /Use 1 to 256 parts or Auto/.test(readRustModule('native/maglev-core/src/http_dl/driver.rs')));
+  check('Kotlin takes Auto or 1 to 32 parts', /DOWNLOAD_PARTS_RANGE = 0\.\.32/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')));
+  check('Rust still supports old transfer layouts through 256 parts', /MAX_PARTS: u32 = 256/.test(read('native/maglev-core/src/http_dl/driver/segments.rs')) && /Use 1 to 256 parts or Auto/.test(readRustModule('native/maglev-core/src/http_dl/driver.rs')));
 
   // Video stream chunks: the stream twin of the Parts setting.
   console.log('stream chunks');
@@ -117,15 +130,16 @@ async function main() {
   check('normalize rejects 4, 13, 0, a string and null', [4, 13, 0, '6', null].every((v) => P.normalizeStreamChunks(v) === 6));
   check('update stores an allowed chunk count', (P.updateLinkDownloadPrefs({ streamChunks: 12 }), P.getLinkDownloadPrefs().streamChunks === 12));
   check('update with a bad chunk count is coerced to 6', (P.updateLinkDownloadPrefs({ streamChunks: 5 }), P.getLinkDownloadPrefs().streamChunks === 6));
-  check('changing chunks leaves parts alone', (P.updateLinkDownloadPrefs({ downloadParts: 256, streamChunks: 9 }), P.getLinkDownloadPrefs().downloadParts === 256 && P.getLinkDownloadPrefs().streamChunks === 9));
+  check('changing chunks leaves parts alone', (P.updateLinkDownloadPrefs({ downloadParts: 32, streamChunks: 9 }), P.getLinkDownloadPrefs().downloadParts === 32 && P.getLinkDownloadPrefs().streamChunks === 9));
   P.updateLinkDownloadPrefs({ downloadParts: 8, streamChunks: 6 });
-  check('PartsSection offers the chunk choices with a plain label only', /stops=\{STREAM_CHUNK_CHOICES\}/.test(parts) && parts.includes('label="Video stream parts at once"') && /update\(\{ streamChunks: v as StreamChunks \}\)/.test(parts) && !/Uses more memory/.test(parts));
+  check('PartsSection offers the chunk choices with a plain label only', /stops=\{STREAM_CHUNK_CHOICES\}/.test(parts) && settingsBCopy.parts.videoParts === 'Video stream parts at once' &&
+    parts.includes('label={settingsBCopy.parts.videoParts}') && /update\(\{ streamChunks: v as StreamChunks \}\)/.test(parts) && !/Uses more memory/.test(parts));
   const track = read('components/ui/StepSlider.tsx');
   check('the parts slider keeps a full touch target and screen reader controls',
     /<StepSlider/.test(read('components/settings/SliderSetting.tsx')) && /const height = touch.min/.test(track) &&
     /accessibilityRole="adjustable"/.test(track) && track.includes("name: 'increment'") && track.includes("name: 'decrement'"));
   check('the chunk setting is pushed to Kotlin', /setStreamChunks\(p\.streamChunks\)/.test(read('context/SettingsContext.tsx')));
-  check('Kotlin gives streams and joined pairs the chunk setting', /containsKey\("stream"\) \|\| opts\.containsKey\("parts"\)[\s\S]{0,160}QuickSharePrefs\.streamChunks\(c\)/.test(host));
+  check('Kotlin gives streams and joined pairs the chunk setting', /else if \(c != null && opts\["stream_chunks"\] == null\)[\s\S]{0,160}QuickSharePrefs\.streamChunks\(c\)/.test(host));
   check('Kotlin reads 6 before the app has pushed one and takes 1 to 12', /DEFAULT_STREAM_CHUNKS = 6/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')) && /STREAM_CHUNKS_RANGE = 1\.\.12/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickSharePrefs.kt')));
   const sm = read('native/maglev-core/src/http_dl/stream/mod.rs');
   check('Rust: default 6 in flight, at most 12, 192 MiB hard cap', /DEFAULT_IN_FLIGHT: usize = 6/.test(sm) && /MAX_IN_FLIGHT: usize = 12/.test(sm) && /MAX_IN_FLIGHT_BYTES: u64 = 192 \* 1024 \* 1024/.test(sm));

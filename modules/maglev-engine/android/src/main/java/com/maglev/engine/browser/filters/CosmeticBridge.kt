@@ -199,14 +199,16 @@ class CosmeticBridge(
         val key = keyOf(uri.scheme, uri.encodedAuthority, uri.encodedPath)
         val serial = FilterStore.engineSerial
         // Only a lookup is charged, to the host the address names.
-        val reply = if (on) cache.get(serial, key) ?: lookUp(address, uri.host.orEmpty(), bucket, asker, cache, serial, key) else if (tooEarly(asker, top, own)) null else EMPTY
+        val reply = if (on) cache.lookup(serial, key) {
+            lookUp(address, uri.host.orEmpty(), bucket, asker, cache, serial, key)
+        } else if (tooEarly(asker, top, own)) null else EMPTY
         if (bucket == LookupBucket.URL) cache.given.note(serial, key, reply != null && reply != EMPTY, newPage = top)
         return UrlAnswer(
             reply ?: EMPTY,
             stylesGiven = cache.given.has(serial, key),
             notYet = reply == null,
             scriptsRefused = cache.given.wasRefused(serial, key),
-            start = if (bucket == LookupBucket.URL && reply != null) startAnswer(reply, cache, serial, key) else null,
+            start = if (bucket == LookupBucket.URL && reply != null) startAnswer(reply, cache, serial, key, worldSession != null) else null,
             worldKey = if (bucket == LookupBucket.WORLD && reply != null && reply != EMPTY) serial to key else null,
         )
     }
@@ -352,8 +354,10 @@ class CosmeticBridge(
         val out = JSONObject()
         out.put("css", capped(raw.optJSONArray("hide"), MAX_SELECTORS))
         out.put("procedural", capped(raw.optJSONArray("procedural"), MAX_PROCEDURAL))
-        out.put("exceptions", capped(raw.optJSONArray("exceptions"), MAX_SELECTORS))
-        out.put("generichide", raw.optBoolean("generichide"))
+        val exceptions = raw.optJSONArray("exceptions")
+        val tooMany = (exceptions?.length() ?: 0) > MAX_SELECTORS
+        out.put("exceptions", if (tooMany) JSONArray() else exceptions ?: JSONArray())
+        out.put("generichide", tooMany || raw.optBoolean("generichide"))
         // A script over its own cap is left out; the CSS and the rest still go.
         val script = raw.optString("script")
         if (script.isNotEmpty()) {
@@ -371,6 +375,15 @@ class CosmeticBridge(
             }
             base = withoutScript
         }
+        // Never apply generic rules with only some exceptions. Site-specific CSS is independent.
+        if (base.length > MAX_REPLY_CHARS && out.getJSONArray("exceptions").length() > 0) {
+            if (!asker.privatePage) onTruncated?.invoke("reply", base.length, MAX_REPLY_CHARS)
+            base = out.put("exceptions", JSONArray()).put("generichide", true).toString()
+        }
+        if (base.length > MAX_REPLY_CHARS && out.getJSONArray("procedural").length() > 0) {
+            if (!asker.privatePage) onTruncated?.invoke("reply", base.length, MAX_REPLY_CHARS)
+            base = out.put("procedural", JSONArray()).toString()
+        }
         val s = if (calls.length() > 0) {
             val encoded = calls.toString()
             if (encoded.length <= MAX_SCRIPT_CHARS && base.length + encoded.length + 20 < MAX_REPLY_CHARS) {
@@ -386,10 +399,10 @@ class CosmeticBridge(
                 base
             }
         } else base
-        // Over the size cap: send nothing rather than half a list that hides the wrong things.
+        // Keep socket, beacon and frame checks active even when a complete stylesheet cannot fit.
         if (s.length > MAX_REPLY_CHARS) {
             if (!asker.privatePage) onTruncated?.invoke("reply", s.length, MAX_REPLY_CHARS)
-            return EMPTY
+            return CHECKS_ONLY
         }
         return s
     }
@@ -515,11 +528,18 @@ class CosmeticBridge(
          * [reply] as the start script gets it. Every blank frame of a page asks for the same one again, up to 256 KB of it, so
          * it is written once and kept in [cache] beside the whole answer.
          */
-        internal fun startAnswer(reply: String, cache: CosmeticCache, serial: Long, key: String): String {
-            if (!hasCalls(reply)) return reply
-            // No address begins like this, so it is never taken for the answer itself.
-            val own = "start $key"
-            return cache.get(serial, own) ?: withoutCalls(reply).also { cache.put(serial, own, it) }
+        internal fun startAnswer(reply: String, cache: CosmeticCache, serial: Long, key: String, isolated: Boolean = false): String {
+            if (reply == EMPTY || (!isolated && !hasCalls(reply))) return reply
+            val own = if (isolated) "page $key" else "start $key"
+            return cache.get(serial, own) ?: run {
+                val answer = if (isolated) JSONObject(reply).apply {
+                    remove("script_calls")
+                    remove("procedural")
+                    remove("exceptions")
+                }.toString() else withoutCalls(reply)
+                cache.put(serial, own, answer)
+                answer
+            }
         }
 
         private fun hasCalls(reply: String): Boolean = "\"script_calls\"" in reply
@@ -749,6 +769,16 @@ internal class CosmeticCache(
     private var totalChars = 0L
     private var currentSerial = Long.MIN_VALUE
 
+    private val stripes = Array(16) { Any() }
+
+    /** The start script and isolated world can ask at once. Keep unrelated lookups off the cache lock. */
+    fun lookup(serial: Long, key: String, compute: () -> String?): String? {
+        get(serial, key)?.let { return it }
+        return synchronized(stripes[key.hashCode() and (stripes.size - 1)]) {
+            get(serial, key) ?: compute()
+        }
+    }
+
     fun get(serial: Long, key: String): String? = getReply(serial, key)?.json
 
     @Synchronized
@@ -800,6 +830,7 @@ internal class CachedCosmeticReply(val json: String, val exceptions: String? = n
 /** Exact selector lists for isolated hiders of one WebView. The page cannot read or supply these keys. */
 internal class WorldExceptions {
     private val entries = LinkedHashMap<String, String>(16, 0.75f, true)
+    private var chars = 0
 
     @Volatile var generation = 0L
         private set
@@ -808,10 +839,18 @@ internal class WorldExceptions {
     fun clear() {
         generation++
         entries.clear()
+        chars = 0
     }
 
     @Synchronized
     fun remember(expected: Long, exceptions: String): String {
+        if (expected == generation) {
+            val previous = entries.entries.firstOrNull { it.value == exceptions }?.key
+            if (previous != null) {
+                entries[previous] // Refresh its LRU position.
+                return previous
+            }
+        }
         val key = "$expected:${UUID.randomUUID()}"
         restore(expected, key, exceptions)
         return key
@@ -827,6 +866,10 @@ internal class WorldExceptions {
         if (!belongs(expected, key) || exceptions.length > CosmeticBridge.MAX_REPLY_CHARS) return
         if (entries[key] != null) return
         entries[key] = exceptions
-        if (entries.size > 8) entries.remove(entries.keys.first())
+        // Small sets can cover more distinct frames without increasing the old worst-case memory limit.
+        chars += exceptions.length
+        while (entries.size > 64 || chars > 8 * CosmeticBridge.MAX_REPLY_CHARS) {
+            chars -= entries.remove(entries.keys.first())!!.length
+        }
     }
 }

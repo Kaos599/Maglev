@@ -41,6 +41,10 @@ pub struct DlRecord {
     /// The effective request URI may include a signed query. Keep only its digest in private state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) validator_target: Option<[u8; 32]>,
+    /// The saved date is at least a minute older than the answer that named it, so it can't stand for two versions of one
+    /// second. False for records of older versions, which start over as they did.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) date_strong: bool,
     /// Empty until the probe has run.
     pub name: String,
     pub requested_name: Option<String>,
@@ -78,6 +82,11 @@ pub struct DlRecord {
     pub state: State,
     pub paused_tag: Option<String>,
     pub size: Option<u64>,
+    /// The size the app showed before the add, for the list to show until the server first answers this download. It is
+    /// kept apart from `size` because nothing has checked it: no decision about the file, its bytes or the free space may
+    /// read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_size: Option<u64>,
     pub held: u64,
     pub validator: Option<String>,
     pub resumable: bool,
@@ -134,10 +143,18 @@ pub struct DlRecord {
     pub stats: Option<StatsTag>,
     /// Set for an HLS or DASH download: ids and counts, nothing secret.
     pub stream: Option<StreamRec>,
-    /// Old HLS order numbers do not bind the bytes to a rendition. Recheck
-    /// recovered parts whenever a new playlist is resolved, even after restart.
+    /// Old HLS order numbers do not bind the bytes to a rendition. Compare the
+    /// recovered parts with the playlist at every start, also after a restart,
+    /// until a checkpoint of this transfer names the parts and the link.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verify_stream_prefix: bool,
+    /// Private proof of the old checkpoint accepted before a playlist URL changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) relinked_checkpoint: Option<[u8; 32]>,
+    /// Older sidecars have no part identities. Only a full prefix verification
+    /// can establish which files belong to that transfer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) verified_stream_parts: Vec<(String, (u64, u64))>,
     /// All bytes of a stream with separate video and audio parts (or a single file waiting for audio extraction or an
     /// MP4 rewrap) are in.
     pub mux_needed: bool,
@@ -287,6 +304,7 @@ impl Default for DlRecord {
             url: String::new(),
             final_url: None,
             validator_target: None,
+            date_strong: false,
             name: String::new(),
             requested_name: None,
             keep_pending: false,
@@ -303,6 +321,7 @@ impl Default for DlRecord {
             state: State::Resolving,
             paused_tag: None,
             size: None,
+            seen_size: None,
             held: 0,
             validator: None,
             resumable: false,
@@ -330,6 +349,8 @@ impl Default for DlRecord {
             stats: None,
             stream: None,
             verify_stream_prefix: false,
+            relinked_checkpoint: None,
+            verified_stream_parts: Vec::new(),
             mux_needed: false,
             mux_language: None,
             remux_to_mp4: false,

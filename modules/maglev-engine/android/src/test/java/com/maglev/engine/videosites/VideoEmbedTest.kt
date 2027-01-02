@@ -12,6 +12,34 @@ import java.util.concurrent.TimeUnit
 
 /** What VideoEmbed decides without a phone: track names, cut texts, and which staging folders a poll removes. */
 class VideoEmbedTest {
+    @Test fun coverReuseRequiresExplicitPublicLifetime() {
+        assertEquals(30L, CoverFetch.cacheSeconds("public, max-age=300", 0L))
+        assertEquals(2L, CoverFetch.cacheSeconds("public, max-age=10", 8L))
+        for (policy in listOf("no-cache, public, max-age=300", "private, max-age=300", "max-age=99",
+            "public, no-store, max-age=44", "public", "public, max-age=7")) {
+            assertEquals(0L, CoverFetch.cacheSeconds(policy, 8L))
+        }
+    }
+
+    @Test fun emptyStagingRescansOnCreationAndAfterIdleDeadline() {
+        val root = Files.createTempDirectory("maglev-idle").toFile()
+        try {
+            val folders = StagingFolders()
+            assertTrue(folders.ids(root, 0).isEmpty())
+            val child = File(root, "ready")
+            assertTrue(child.mkdir())
+            assertTrue(folders.ids(root, 1).isEmpty())
+            folders.changed()
+            assertEquals(listOf("ready"), folders.ids(root, 2).toList())
+            assertTrue(child.delete())
+            assertTrue(folders.ids(root, 3).isEmpty())
+            assertTrue(child.mkdir())
+            assertEquals(listOf("ready"), folders.ids(root, TimeUnit.SECONDS.toNanos(31)).toList())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun <T> inEnglish(block: () -> T): T {
         val was = Locale.getDefault()
         Locale.setDefault(Locale.ENGLISH)

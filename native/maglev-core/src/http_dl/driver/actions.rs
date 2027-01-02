@@ -156,6 +156,7 @@ impl Downloads {
                 sort_folders,
                 video: opts.video.clone().filter(|v| !v.origin.is_empty()),
                 added_at: now_secs(),
+                seen_size: opts.shown_before(),
                 down_limit_bps: opts.down_limit_bps.unwrap_or(0),
                 segments: opts.segments.unwrap_or(1),
                 start_paused: opts.paused && reason.is_none(),
@@ -412,7 +413,13 @@ impl Downloads {
         if matches!(self.state_of(id), Some(State::Paused(_))) {
             // With the card out nothing can be said about the files: it stays paused, and Resume works once the card is back.
             // Before the room is asked for: a part that is gone holds nothing.
-            self.claim_part(id).map_err(|ev| storage_error(&ev))?;
+            if let Err(ev) = self.claim_part(id) {
+                // You asked for it, so it goes on by itself once the folder opens.
+                if ev == Event::AccessOff {
+                    self.dispatch(id, Event::UserResumeBlocked(PauseReason::Storage));
+                }
+                return Err(storage_error(&ev));
+            }
             let room = self.resume_admission(id);
             if !room.held {
                 let started = self.dispatch_if(id, None, None, |r, _| {
@@ -463,6 +470,14 @@ impl Downloads {
         let State::Error(e) = s else {
             return Err(EngineError::new(ErrorCode::InvalidState, "Only a failed download can be retried"));
         };
+        // A failed transfer needs Retry's fresh link check. Turning it into an ordinary
+        // storage pause while its card is out would later resume with a stale validator.
+        if e == DlError::StorageUnavailable {
+            let folder = self.update(id, |r, _| r.folder.clone()).ok_or_else(EngineError::not_found)?;
+            if folder_closed(Path::new(&folder)) == Some(Event::StorageGone) {
+                return Err(storage_error(&Event::StorageGone));
+            }
+        }
         if !auto {
             self.started_by_hand(id);
         }
@@ -528,6 +543,8 @@ impl Downloads {
             s.segments_total = 0;
             rec.verify_stream_prefix = false;
             delete_partial(rec);
+            rec.relinked_checkpoint = None;
+            rec.verified_stream_parts.clear();
         } else if !rec.keep_pending && !rec.name.is_empty() {
             let folder = Path::new(&rec.folder);
             let (part, side) = (part_path(folder, &rec.name), sidecar_path(folder, &rec.name));
@@ -606,7 +623,7 @@ impl Downloads {
             None => Event::UserRedownload,
         };
         let (state, effects) = step(next.state, event);
-        self.set_record_state(&mut next, state, tag.as_deref());
+        self.set_record_state(&mut next, state, tag.as_deref(), false);
         self.commit_redownload(&mut inner, next)?;
         let live = inner.live.entry(id.to_string()).or_default();
         live.sidecar_changed();
@@ -641,6 +658,22 @@ impl Downloads {
         self: &Arc<Self>, inner: &mut Inner, id: &str, delete_files: bool, direct: bool,
     ) -> Result<bool, EngineError> {
         let rec = inner.records.get(id).ok_or_else(EngineError::not_found)?;
+        if delete_files && !rec.keep_pending && !rec.name.is_empty() {
+            let folder = Path::new(&rec.folder);
+            if crate::folder_access::must_wait(folder) {
+                let finished = rec.state == State::Finished;
+                let suffixes: &[&str] = if finished { &[""] } else { &[".part", ".video.part", ".audio.part", ".mux.tmp"] };
+                if suffixes.iter().any(|suffix| {
+                    !folder.join(format!("{}{suffix}", rec.name)).symlink_metadata()
+                        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                }) {
+                    return Err(EngineError::new(
+                        ErrorCode::AllFilesAccessOff,
+                        "Maglev needs access to your files to delete this one. Allow it, then try again.",
+                    ));
+                }
+            }
+        }
         let mut news = inner.news.clone();
         news.remove(id);
         let records = inner.records.values().filter(|row| row.id != id).map(persisted).collect();
@@ -825,8 +858,8 @@ impl Downloads {
         // looked at before the link is sent: one that is good for a few requests only would be used up without it.
         if opts.kept_link {
             let folder = self.update(id, |r, _| (!r.name.is_empty()).then(|| r.folder.clone())).flatten();
-            if folder.is_some_and(|folder| card_is_out(Path::new(&folder))) {
-                return Err(storage_error(&Event::StorageGone));
+            if let Some(why) = folder.and_then(|folder| folder_closed(Path::new(&folder))) {
+                return Err(storage_error(&why));
             }
         }
         if opts.restart && is_stream {
@@ -893,12 +926,6 @@ impl Downloads {
         if opts.restart {
             return self.start_over(id, &bind, &reply);
         }
-        // Rechecking the original URL must not rebind saved bytes to a different redirect.
-        let changed_target = |r: &DlRecord| {
-            clean.as_str() == r.url && r.held > 0 && r.validator == reply.info.validator
-                && r.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
-                && !same_target(r, reply.target)
-        };
         if state == State::NeedsLink && decision.is_none() {
             // As it always was: the old comparison, the record's facts untouched. After a link that may lead to another file,
             // the bytes on disk have to agree too when nothing else can tell.
@@ -910,7 +937,7 @@ impl Downloads {
                 Compared::Unknown => return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG)),
                 Compared::Same | Compared::Differs => {}
             }
-            let mut same = matches!(bytes, Compared::Same) && link_matches(size, validator.as_deref(), &reply.info);
+            let same = matches!(bytes, Compared::Same) && link_matches(size, validator.as_deref(), &reply.info);
             if opts.session && !same {
                 // You gave it no other link: the download's own answered with something else, perhaps a page of a sign-in
                 // that isn't done. It goes on waiting with its bytes.
@@ -945,11 +972,6 @@ impl Downloads {
                 // A kept link given back is checked again in the step that takes it: the wait it was kept for and the
                 // saved path, so a link pasted while it was probed is never overwritten by the stored one.
                 if opts.kept_link && !(lost_kept_link(rec) && safe_url(clean.as_str()) == rec.url) {
-                    return None;
-                }
-                if changed_target(rec) {
-                    waited = true;
-                    same = false;
                     return None;
                 }
                 if !same && rec.link_unproven {
@@ -1034,7 +1056,7 @@ impl Downloads {
             // Even without a validator or any saved bytes, contradictory sizes
             // rule out the proposed duplicate. Leave ordinary manual relinks alone.
             let different_size = rec.size.zip(reply.info.size).is_some_and(|(old, new)| old != new);
-            if changed_target(rec) || (decision.is_some() && (different_size || (rec.held > 0 && overlap != Some(true)))) {
+            if decision.is_some() && (different_size || (rec.held > 0 && overlap != Some(true))) {
                 refusal = Some(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
                 return None;
             }
@@ -1095,6 +1117,7 @@ impl Downloads {
             bind.apply(rec, live);
             // The file's facts as this link states them: the same size and ETag, and its own resume support.
             rec.size = reply.info.size;
+            rec.date_strong &= rec.validator == reply.info.validator;
             rec.validator = reply.info.validator.clone();
             // Equal bytes vouch for a link with no ETag or date: it resumes with a plain Range (no validator).
             rec.resumable = reply.info.resumable || (overlap == Some(true) && link_can_continue(&reply.info));
@@ -1203,6 +1226,7 @@ impl Downloads {
                     bind.apply(rec, live);
                     rec.size = reply.info.size;
                     rec.validator = reply.info.validator.clone();
+                    rec.date_strong = reply.date_strong;
                     rec.resumable = reply.info.resumable;
                     rec.parts_ok = reply.ranges_ok;
                 }
@@ -1256,6 +1280,11 @@ impl Downloads {
     pub fn network_changed(self: &Arc<Self>) {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
+        // A governance pause can arrive just before the handoff. Retire old-address
+        // delays for every row, but only restart tasks which are still active.
+        for live in inner.live.values_mut() {
+            live.split_deadline = None;
+        }
         for (id, rec) in inner.records.iter() {
             let resolving = match rec.state {
                 State::Downloading => false,
@@ -1302,11 +1331,17 @@ impl Downloads {
                 let live = inner.live.get(&r.id);
                 let downloading = r.state == State::Downloading;
                 let parts = live.and_then(|l| l.parts.as_ref());
-                let active = if downloading { parts.map_or(1, |p| p.active()) } else { 0 };
-                let mobile = if downloading {
+                // A replacement can be waiting on the previous split before it opens a connection.
+                let waiting = downloading && parts.is_none() && live.and_then(|l| l.split_deadline.as_ref())
+                    .is_some_and(|(source, deadline)| deadline.pending() && *source == target_key(&r.url));
+                let running = downloading && !waiting;
+                let active = if running { parts.map_or(1, |p| p.active()) } else { 0 };
+                let mobile = if running {
                     live.map_or(0, |l| parts.map_or(l.stream_mobile, |p| p.mobile_active()))
                 } else { 0 };
-                (r.clone(), live.map_or(0, |l| l.bps), downloading && live.is_some_and(|l| l.stalled),
+                let stalled = waiting || (downloading && live.is_some_and(|l| l.stalled));
+                let bps = if waiting { 0 } else { live.map_or(0, |l| l.bps) };
+                (r.clone(), bps, stalled,
                     active, mobile, live.is_some_and(boost_session))
             }).collect::<Vec<_>>()
         };
@@ -1354,7 +1389,7 @@ impl Downloads {
                     "added_queued": r.queued,
                     "sound": r.sound,
                     "stats": r.stats,
-                    "size": r.size,
+                    "size": r.size.or(r.seen_size),
                     "downloaded": r.held,
                     "down_bps": bps,
                     "stalled": stalled,
@@ -1469,10 +1504,10 @@ impl Downloads {
 
 /// What a tap says while storage keeps a cut-off finish where it is.
 pub(super) fn storage_error(ev: &Event) -> EngineError {
-    let (code, e) = if *ev == Event::StorageGone {
-        (ErrorCode::StorageUnavailable, DlError::StorageUnavailable)
-    } else {
-        (ErrorCode::Permission, DlError::Permission)
+    let (code, e) = match ev {
+        Event::StorageGone => (ErrorCode::StorageUnavailable, DlError::StorageUnavailable),
+        Event::AccessOff => (ErrorCode::AllFilesAccessOff, DlError::AllFilesAccessOff),
+        _ => (ErrorCode::Permission, DlError::Permission),
     };
     EngineError::new(code, error_message(e, None))
 }

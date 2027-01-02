@@ -16,27 +16,34 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.maglev.engine.R
+import com.maglev.engine.text
 import kotlin.concurrent.thread
 
 internal object NewsNotifications {
-    private const val CHANNEL = "maglev_news"
+    const val CHANNEL = "maglev_news"
     private const val ID = 0x4e455753
     private const val TOKEN = "news.token"
     private fun manager(c: Context) = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    /** Never create or modify transfer channels from the reminders switch. */
-    fun blocked(c: Context): Boolean {
-        if (Build.VERSION.SDK_INT < 26) return false
+    fun ensureChannel(c: Context) {
+        if (Build.VERSION.SDK_INT < 26) return
         val nm = manager(c)
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Reminders", NotificationManager.IMPORTANCE_LOW).apply {
+        val channelName = text(R.string.maglev_news_channel)
+        if (nm.getNotificationChannel(CHANNEL)?.name != channelName) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, channelName, NotificationManager.IMPORTANCE_LOW).apply {
                 setShowBadge(false)
                 setSound(null, null)
                 enableVibration(false)
                 enableLights(false)
             })
         }
-        return (nm.getNotificationChannel(CHANNEL)?.importance ?: 0) == NotificationManager.IMPORTANCE_NONE
+    }
+
+    /** Never create or modify transfer channels from the reminders switch. */
+    fun blocked(c: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return false
+        ensureChannel(c)
+        return (manager(c).getNotificationChannel(CHANNEL)?.importance ?: 0) == NotificationManager.IMPORTANCE_NONE
     }
 
     fun settings(c: Context) {
@@ -75,12 +82,12 @@ internal object NewsNotifications {
 
     fun post(c: Context, token: String, kind: String, handOff: (() -> Unit) -> Boolean): Boolean {
         val (title, body) = when (kind) {
-            "community" -> "Join the Maglev community" to "Ask a question or share a tip on r/MaglevDownloader."
-            "browser" -> "Find files as you browse" to "Open a page in Maglev’s browser to see files and videos you can save."
-            "video" -> "Save a video from a link" to "Paste a video page link to choose a quality."
-            "watches" -> "Watch for a title" to "Search for a title, then tap Watch to hear when a new copy appears."
-            "support" -> "Want to support Maglev?" to "Give the project a star or sponsor its development."
-            "notes" -> "What’s new in Maglev?" to "Read the changes in this update."
+            "community" -> text(R.string.maglev_news_community_title) to text(R.string.maglev_news_community_body)
+            "browser" -> text(R.string.maglev_news_browser_title) to text(R.string.maglev_news_browser_body)
+            "video" -> text(R.string.maglev_news_video_title) to text(R.string.maglev_news_video_body)
+            "watches" -> text(R.string.maglev_news_watches_title) to text(R.string.maglev_news_watches_body)
+            "support" -> text(R.string.maglev_news_support_title) to text(R.string.maglev_news_support_body)
+            "notes" -> text(R.string.maglev_news_notes_title) to text(R.string.maglev_news_notes_body)
             else -> return false
         }
         val b = NotificationCompat.Builder(c, CHANNEL)
@@ -93,10 +100,10 @@ internal object NewsNotifications {
             .setDeleteIntent(intent(c, token, "clear"))
         b.extras.putString(TOKEN, token)
         if (kind == "support") {
-            b.addAction(0, "Star on GitHub", intent(c, token, "star"))
-            b.addAction(0, "Sponsor", intent(c, token, "sponsor"))
+            b.addAction(0, text(R.string.maglev_news_star), intent(c, token, "star"))
+            b.addAction(0, text(R.string.maglev_news_sponsor), intent(c, token, "sponsor"))
         }
-        b.addAction(0, "Not now", intent(c, token, "later"))
+        b.addAction(0, text(R.string.maglev_news_later), intent(c, token, "later"))
         val notification = b.build()
         if (active(c) != null || !permitted(c)) return false
         val nm = manager(c)
@@ -111,7 +118,7 @@ class NewsReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         if (action != "later" && action != "clear") return
         val pending = goAsync()
-        thread(name = "ReminderAnswer") {
+        thread(name = "ReminderAnswer") { // i18n-ok: debug thread name
             try { News.respond(context.applicationContext, token, action) } finally { pending.finish() }
         }
     }
@@ -127,7 +134,7 @@ class NewsOpenActivity : Activity() {
             finish()
             return
         }
-        thread(name = "ReminderOpen") {
+        thread(name = "ReminderOpen") { // i18n-ok: debug thread name
             val kind = News.respond(applicationContext, token, action)
             runOnUiThread {
                 if (!isFinishing && !isDestroyed && kind != null) open(kind, action)
@@ -155,7 +162,7 @@ class NewsOpenActivity : Activity() {
             view(target)
         } catch (_: Exception) {
             runCatching { view("maglev://settings/about") }
-            Toast.makeText(this, "Couldn’t open the link. Try again from About.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, text(R.string.maglev_news_open_failed), Toast.LENGTH_LONG).show()
         }
     }
 }

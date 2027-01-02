@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import type { TelemetryDensity } from 'maglev-engine';
@@ -91,25 +92,25 @@ export function DensityPreview({ kind, density }: { kind: PreviewKind; density: 
           <View style={s.header}>
             <PixelIcon name="back" size={24} color={colors.text} />
             <Text style={s.name} numberOfLines={1}>
-              {link ? 'ubuntu-24.04.1.iso' : 'Sintel'}
+              {link ? 'ubuntu-24.04.1.iso' : 'Sintel' /* i18n-ok: Fixed sample filenames. */}
             </Text>
             <PixelIcon name="pause" size={24} color={colors.text} />
           </View>
           <View style={s.body}>
             {link ? (
-              <ProgressCard badge={<ProgressBadge label="Downloading" tint={colors.download} />} percent={`${Math.round(LINK_PROGRESS * 100)}%`} progress={LINK_PROGRESS} tone="download" barLabel="Download progress">
+              <ProgressCard badge={<ProgressBadge label={settingsBCopy.densityPreview.downloading} tint={colors.download} />} percent={`${Math.round(LINK_PROGRESS * 100)}%`} progress={LINK_PROGRESS} tone="download" barLabel={settingsBCopy.densityPreview.progress}>
                 {compact ? <CompactLine down={LINK_SAMPLE.downBps} etaSecs={LINK_SAMPLE.eta} /> : null}
               </ProgressCard>
             ) : (
-              <ProgressCard badge={<StateBadge state="DOWNLOADING" />} percent={formatProgressPercent(TORRENT_PROGRESS)} progress={TORRENT_PROGRESS} tone="download" barLabel="Download progress">
+              <ProgressCard badge={<StateBadge state="DOWNLOADING" />} percent={formatProgressPercent(TORRENT_PROGRESS)} progress={TORRENT_PROGRESS} tone="download" barLabel={settingsBCopy.densityPreview.progress}>
                 {compact ? <CompactLine down={TORRENT_SAMPLE.downBps} up={TORRENT_SAMPLE.upBps} etaSecs={TORRENT_SAMPLE.etaSecs} /> : null}
               </ProgressCard>
             )}
             <View style={s.block}>
-              <Button label="Open folder" icon="folder" variant="secondary" fullWidth onPress={noop} />
+              <Button label={settingsBCopy.densityPreview.openFolder} icon="folder" variant="secondary" fullWidth onPress={noop} />
             </View>
             {!compact ? <View style={s.block}>{link ? <DownloadStats download={LINK_SAMPLE} /> : <TorrentStats {...TORRENT_SAMPLE} />}</View> : null}
-            <ListRow title="Saved to" value={link ? 'Download/Maglev' : 'Download/Maglev/Sintel'} icon="folder" />
+            <ListRow title={settingsBCopy.densityPreview.savedTo} value={link ? 'Download/Maglev' : 'Download/Maglev/Sintel' /* i18n-ok: Fixed sample paths. */} icon="folder" />
           </View>
         </View>
       ) : null}

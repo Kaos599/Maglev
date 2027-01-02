@@ -1,9 +1,10 @@
 package com.maglev.engine.service
 
+import com.maglev.engine.WithEnglishTexts
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class DownloadNoticeProgressTest {
+class DownloadNoticeProgressTest : WithEnglishTexts() {
     private fun item(id: String, phase: DownloadNoticeModel.Phase, done: Long, total: Long) =
         DownloadNoticeModel.Item("d:$id", id, DownloadNoticeModel.Kind.LINK, phase, done, total)
 

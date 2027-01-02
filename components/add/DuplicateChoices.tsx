@@ -3,10 +3,14 @@ import { View } from 'react-native';
 import { maglevEngine, type DownloadConflict, type DownloadOptions } from 'maglev-engine';
 import { haptic } from '../../constants/haptics';
 import { spacing } from '../../constants/theme';
+import { commonCopy } from '../../constants/commonCopy';
+import { decisionCopy } from '../../constants/decisionCopy';
 import { addFlowCopy, empty, notices } from '../../constants/copy';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { choiceRows, choices, lookupRecovery, pendingConflict, type DuplicateChoice } from '../../utils/downloadDuplicate';
 import { Banner, Button, ButtonPair } from '../ui';
+import { addCopy } from '../../constants/addCopy';
 
 /** A check this slow says so and dims the buttons. Most answers are in sooner, and a change with every letter only distracts. */
 const SLOW_CHECK_MS = 300;
@@ -92,7 +96,7 @@ export function LookupRecovery({ recovery, reason, checking = false, slow = fals
       {onCancel ? (
         <ButtonPair>
           {retryButton}
-          <Button label="Cancel" variant="secondary" fullWidth onPress={onCancel} />
+          <Button label={commonCopy.actions.cancel} variant="secondary" fullWidth onPress={onCancel} />
         </ButtonPair>
       ) : retryButton}
     </View>
@@ -107,10 +111,9 @@ export function StoppedProbe({ error, retry, reason, onCancel }: { error: unknow
   return <LookupRecovery recovery={lookupRecovery(error, restartEngine, () => { if (live.current) retry(); })} reason={reason} onCancel={onCancel} />;
 }
 
-const labels: Record<DuplicateChoice, string> = {
-  open: 'Open file', transfer: 'Open transfer', keep: 'Keep both',
-  update: 'Update link and resume', replace: 'Replace…', cancel: 'Cancel',
-};
+const labels: Readonly<Record<DuplicateChoice, string>> = addCopy.duplicateActions;
+/** What went wrong, in the language of the question it shows in. */
+const say = <T,>(words: T): T => inLanguageOf('addFlow.replace', words);
 
 type Props = {
   hit: DownloadConflict;
@@ -161,7 +164,7 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
         if (res.ok) onCancel();
         else if (res.code === 'INVALID_STATE' || res.code === 'NOT_FOUND') onRecheck();
         else if (hit.id) onView(hit.id);
-        else setError(addFlowCopy.duplicate.openFailed);
+        else setError(addCopy.duplicateOpenFailed);
         return;
       }
       if (choice !== 'update' || !hit.id) return;
@@ -174,16 +177,16 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
       if (res.ok) onView(hit.id);
       else if (res.code === 'FILE_CHANGED') setStep('mismatch');
       else if (res.code === 'INVALID_STATE' || res.code === 'NOT_FOUND') onRecheck();
-      else setError(addFlowCopy.duplicate.resumeFailed);
+      else setError(addCopy.duplicateResumeFailed);
     } catch {
-      if (live.current) setError(addFlowCopy.duplicate.finishFailed);
+      if (live.current) setError(addCopy.duplicateActionFailed);
     } finally {
       running.current = false;
       if (live.current) setBusy(false);
     }
   };
   const finished = hit.state === 'finished' || hit.state === 'file';
-  const title = finished ? addFlowCopy.duplicate.fileExists : addFlowCopy.duplicate.inTransfers;
+  const title = finished ? addCopy.fileExists : addCopy.alreadyTransfers;
   const { above, main } = choiceRows(hit);
   const choiceButton = (c: DuplicateChoice, variant: 'primary' | 'secondary') => (
     <Button key={c} fullWidth label={labels[c]} variant={variant}
@@ -192,11 +195,11 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
   );
   return (
     <View style={{ gap: spacing.sm }}>
-      {error ? <Banner tone="danger" title={addFlowCopy.duplicate.actionFailed} body={error} /> : null}
+      {error ? <Banner tone="danger" title={say(addFlowCopy.duplicate).actionFailed} body={say(error)} /> : null}
       {step === 'ask' ? (
         <>
-          <Banner tone="info" title={title} body={unverified ? addFlowCopy.duplicate.unchecked
-            : addFlowCopy.duplicate.choose(hit.name || request.options.name)} />
+          <Banner tone="info" title={title} body={unverified ? addCopy.networkDuplicate
+            : addCopy.duplicateNameBody({ name: hit.name || request.options.name })} />
           {above.map(c => choiceButton(c, 'secondary'))}
           <ButtonPair>
             {choiceButton(main, 'primary')}
@@ -205,16 +208,16 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
         </>
       ) : (
         <>
-          <Banner tone="danger" title={step === 'mismatch' ? addFlowCopy.duplicate.verifyFailed : addFlowCopy.duplicate.replace}
-            body={step === 'mismatch' ? addFlowCopy.duplicate.progressKept
-              : addFlowCopy.duplicate.replaceBody(hit.name || request.options.name)} />
+          <Banner tone="danger" title={step === 'mismatch' ? addCopy.verifyDuplicate : addFlowCopy.duplicate.replace}
+            body={step === 'mismatch' ? addCopy.progressUnchanged
+              : addCopy.replaceBody({ name: hit.name || request.options.name })} />
           {available.includes('replace') ? (
             <ButtonPair>
-              <Button label={step === 'mismatch' ? 'Start over…' : 'Replace'} fullWidth guardKey={step}
+              <Button label={step === 'mismatch' ? addCopy.startOver : addCopy.replace} fullWidth guardKey={step}
                 variant="dangerFilled" disabled={blocked || slow} held={checking} onPress={() => void act('replace')} />
-              <Button label={step === 'mismatch' ? 'Keep old link' : 'Cancel'} fullWidth variant="secondary" onPress={() => setStep('ask')} />
+              <Button label={step === 'mismatch' ? addCopy.keepOldLink : decisionCopy.cancel.duplicate} fullWidth variant="secondary" onPress={() => setStep('ask')} />
             </ButtonPair>
-          ) : <Button label="Keep old link" fullWidth variant="secondary" onPress={() => setStep('ask')} />}
+          ) : <Button label={addCopy.keepOldLink} fullWidth variant="secondary" onPress={() => setStep('ask')} />}
         </>
       )}
     </View>
@@ -243,8 +246,8 @@ export function ExistingAfterError({ url, name, target, onView }: {
   };
   return (
     <View style={{ gap: spacing.sm }}>
-      <Banner tone="info" title={open ? addFlowCopy.duplicate.fileExists : addFlowCopy.duplicate.inTransfers} body={hit.name} />
-      {failed ? <Banner tone="danger" title={notices.inline.openFileFailed} /> : null}
+      <Banner tone="info" title={open ? addCopy.fileExists : addCopy.alreadyTransfers} body={hit.name} />
+      {failed ? <Banner tone="danger" title={say(notices.inline).openFileFailed} /> : null}
       <Button fullWidth variant="secondary" label={open ? labels.open : labels.transfer} disabled={slow} held={checking} onPress={() => void view()} />
     </View>
   );

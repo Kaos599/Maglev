@@ -100,6 +100,26 @@ async function main() {
   check('unknown code is a generic retry', kinds(err('WHATEVER')) === 'retry' && copy.downloadStatus(d({ state: 'error', error: null })).lead === 'Something went wrong');
   check('offline pause', copy.downloadStatus(d({ state: 'paused', pausedBy: 'offline' })).lead === 'No internet connection' && copy.downloadAction(d({ state: 'paused', pausedBy: 'offline' })) === null);
   check('folder gone pause offers Pick folder again', copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).lead === 'Folder not available' && copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).tone === 'danger' && /SD card/.test(copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).text) && kinds(d({ state: 'paused', pausedBy: 'storage_unavailable' })) === 'pickFolder');
+  // Android's access to all files was taken away: the engine holds the download with the pause reason of a missing card and
+  // this code beside it. The row waits, it has not failed, and the words and the button name the access.
+  const noAccess = (extra) => d({ state: 'paused', pausedBy: 'storage_unavailable', error: { code: 'ALL_FILES_ACCESS_OFF', message: 'engine text' }, ...extra });
+  const accessRow = (x) => [copy.downloadStatus(x).lead, copy.downloadStatus(x).tone, copy.downloadActions(x).map((a) => a.label).join(','), copy.downloadCaption(x)];
+  const accessWords = ['Maglev needs access to all files', 'muted', 'Open settings', null];
+  check('access off: the row names the access and offers Open settings', eq(accessRow(noAccess()), accessWords), JSON.stringify(accessRow(noAccess())));
+  check('access off: the same words when the code comes with a failed state', eq(accessRow(noAccess({ state: 'error', pausedBy: null })), accessWords));
+  check('access off: the button opens the page of Android, not a screen of Maglev', copy.downloadAction(noAccess()).kind === 'allFilesSettings' && copy.actionRoute('allFilesSettings') === null);
+  check('access off: a download that runs again never keeps the words', copy.downloadStatus(noAccess({ state: 'downloading', pausedBy: null }), '8s').lead === '8s left');
+  {
+    const model = await import('../components/transfers/model.ts');
+    const t = (o) => ({ id: 'a', name: 'x', state: 'PAUSED', health: 'storage_unavailable', pausedBy: 'storage_unavailable', error: { code: 'ALL_FILES_ACCESS_OFF', message: 'engine text' }, downloadSpeedBytes: 0, uploadSpeedBytes: 0, progressPercent: 25, downloadedBytes: 250, uploadedBytes: 0, totalSizeBytes: 1000, etaSeconds: -1, ...o });
+    const row = (x) => [model.torrentStatus(x, '—').lead, model.torrentStatus(x, '—').tone, model.torrentStatus(x, '—').pct, model.torrentCardAction(x)?.kind, model.torrentCardAction(x)?.label];
+    const want = ['Maglev needs access to all files', 'muted', '25%', 'allFiles', 'Open settings'];
+    check('access off: a torrent row says the same with the same button', eq(row(t()), want), JSON.stringify(row(t())));
+    check('access off: a pause of yours does not hide it', eq(row(t({ pausedBy: 'user' })), want));
+    check('access off: a torrent with every byte shows no percent', model.torrentStatus(t({ finished: true, downloadedBytes: 1000 }), '—').pct === undefined);
+    check('access off: a torrent that is done stays Done', /^Done/.test(model.torrentStatus(t({ state: 'COMPLETED', pausedBy: 'seed_limit', finished: true, downloadedBytes: 1000 }), '—').lead));
+    check('a card that is out keeps its own words', model.torrentStatus(t({ error: null }), '—').lead === 'SD card removed' && model.torrentCardAction(t({ error: null })) === null);
+  }
   // The same code for a folder that is gone and for storage that failed while it is there, the phone's own too: Retry goes
   // on from the last saved position, and the words fit both.
   const failedWrite = err('STORAGE_UNAVAILABLE');
@@ -118,9 +138,15 @@ async function main() {
     // The row, the notice and Kotlin's failure text say the same words for a file too big for the card.
     const kt = (p) => require('fs').readFileSync(require('path').join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine', p), 'utf8');
     const want = copy.downloadCaption(moved({ copyFailedReason: 'too_big' }));
-    const quoted = (s) => JSON.stringify(want).slice(1, -1).replace(/\\"/g, '"');
-    check('too-big copy words match SafCopyTemp.TOO_BIG and the notice', kt('storage/SafCopyTemp.kt').includes(`TOO_BIG = "${quoted()}"`) && kt('service/DownloadNoticeText.kt').includes(`COPY_TOO_BIG = "${quoted()}"`));
-    check('card-full copy words match the notice', kt('service/DownloadNoticeText.kt').includes(`COPY_CARD_FULL = "${copy.downloadCaption(moved({ copyFailedReason: 'card_full' }))}"`));
+    const strings = await require('./lib/android-strings').readAndroidStrings();
+    const notice = kt('service/DownloadNoticeText.kt');
+    check('too-big copy words match SafCopyTemp.TOO_BIG and the notice',
+      kt('storage/SafCopyTemp.kt').includes(`TOO_BIG = "${want}"`) &&
+      notice.includes('COPY_TOO_BIG get() = text(R.string.maglev_notice_copy_too_big)') &&
+      strings.maglev_notice_copy_too_big === want);
+    check('card-full copy words match the notice',
+      notice.includes('COPY_CARD_FULL get() = text(R.string.maglev_notice_copy_card_full)') &&
+      strings.maglev_notice_copy_card_full === copy.downloadCaption(moved({ copyFailedReason: 'card_full' })));
   }
   check('a move to a full card says so', copy.downloadCaption(moved({ copyFailedReason: 'card_full' })) === 'Your SD card is full. Free up space on it and Maglev tries again.');
   check('any other failed move keeps the general words', copy.downloadCaption(moved({})) === copy.COPY_FAILED_TEXT && copy.downloadStatus(moved({})).lead === copy.COPY_FAILED_LEAD);
@@ -182,7 +208,8 @@ async function main() {
   check('Auto accepts zero', (await m.add('https://x.test/auto.bin', { segments: 0 })).ok === true);
   check('negative parts are invalid', (await m.add('https://x.test/a.bin', { segments: -1 })).code === 'INVALID_ARGUMENT');
   check('segments 257 is INVALID_ARGUMENT', (await m.add('https://x.test/a.bin', { segments: 257 })).code === 'INVALID_ARGUMENT');
-  check('segments 256 is accepted', (await m.add('https://x.test/b.bin', { segments: 256 })).ok === true);
+  check('segments 32 is accepted', (await m.probeUrl('https://x.test/current.bin', { segments: 32 })).ok === true);
+  check('legacy segments 256 is accepted', (await m.add('https://x.test/b.bin', { segments: 256 })).ok === true);
   check('a checksum is UNSUPPORTED', (await m.add('https://x.test/a.bin', { expectedHash: { alg: 'sha256', hex: 'ab' } })).code === 'UNSUPPORTED');
   check('probe 404 is HTTP_STATUS with the status', eq(
     (({ code, httpStatus }) => ({ code, httpStatus }))(await m.probeUrl('https://x.test/404/a.bin', {})),

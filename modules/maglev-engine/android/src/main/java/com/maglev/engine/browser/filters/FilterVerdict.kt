@@ -15,6 +15,17 @@ internal object FilterVerdict {
     private val allowed = Match(false)
     private val blocked = Match(true)
 
+    /** One native check packs both candidates. Errors allow the request, just like a single check. */
+    fun paired(types: List<String>, value: Int): Match {
+        if (value < 0) return allowed
+        var shift = 0
+        return candidates(types) {
+            val answer = (value ushr shift) and 3
+            shift += 2
+            answer
+        }
+    }
+
     /** A typed exception wins. Only ask for a resource for types that actually had one. */
     inline fun candidates(types: List<String>, check: (String) -> Int): Match {
         var result = allowed

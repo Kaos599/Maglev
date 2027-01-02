@@ -117,12 +117,14 @@ object FeedStore {
         val seenByFeed = LinkedHashMap<String, Set<String>>()
         var error: String? = null
         var checkedCurrentFeed = false
-        for ((requested, keys, candidates) in reads) {
+        for ((requested, keys, candidates, localAddress) in reads) {
             checkActive()
             val feed = currentFeeds[requested.id]?.takeIf { it.url == requested.url } ?: continue
             checkedCurrentFeed = true
             if (keys == null) {
-                error = "Could not read ${feed.name}."
+                if (localAddress) {
+                    error = "${feed.name} points to your local network. If you trust the device, use its local IP address or .local name in the feed link."
+                } else if (error == null) error = "Could not read ${feed.name}."
                 continue
             }
             val prior = seenByFeed[feed.id] ?: seen(p, feed.id)?.toSet().orEmpty()
@@ -169,13 +171,17 @@ object FeedStore {
      * [done] is what the drain finished: added, or already present. Entries kept for retry never get here,
      * so a failed add leaves its episode free. Entries added meanwhile stay.
      */
-    fun remove(c: Context, done: Collection<PendingAdd>) {
+    fun remove(c: Context, done: Collection<PendingAdd>, localMatch: Boolean) {
         if (done.isEmpty()) return
         synchronized(lock) {
             val sources = done.map { it.ruleId + "|" + it.source }.toSet()
             val p = prefs(c)
             val left = readPending(p).filterNot { sources.contains(it.ruleId + "|" + it.source) }
-            prefs(c).edit().putString(KEY_PENDING, pendingJson(left)).apply()
+            val edit = p.edit().putString(KEY_PENDING, pendingJson(left))
+            if (localMatch) {
+                edit.putString(KEY_LAST_ERROR, "A feed linked to your local network. For a trusted device, add the torrent separately using its IP address or .local name.")
+            }
+            edit.apply()
             for ((ruleId, eps) in FeedEpisodes.byRule(done)) saveSeenEpisodes(c, ruleId, seenEpisodes(p, ruleId) + eps)
         }
     }

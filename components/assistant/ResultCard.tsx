@@ -1,3 +1,4 @@
+import { commonCopy } from '../../constants/commonCopy.ts';
 import React, { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
@@ -18,8 +19,8 @@ export interface ResultCardProps {
   onChip: (key: TokenKey) => void;
 }
 
-const LABELS = { 'best-fit': 'Best fit', smaller: 'Smaller', 'best-quality': 'Best quality' } as const;
-const FIT_TEXT = { fits: 'Fits', tight: 'Tight', too_big: 'Too big' } as const;
+const LABELS = commonCopy.assistantUi.result.badge;
+const FIT_TEXT = commonCopy.assistantUi.result.fit;
 
 /** One shortlisted result. Every value is app-computed. */
 export const ResultCard = memo(function ResultCard({ view, canChoose, onChooseFiles, onAskAbout, onChip }: ResultCardProps) {
@@ -47,7 +48,7 @@ export const ResultCard = memo(function ResultCard({ view, canChoose, onChooseFi
                 onPress={() => onChip(chip.key)}
                 hitSlop={{ top: 12, bottom: 12, left: 6, right: 6 }}
                 accessibilityRole="button"
-                accessibilityLabel={`${chip.label}, what is this?`}
+                accessibilityLabel={commonCopy.assistantUi.explainTerm({ term: chip.label })}
               >
                 <Text style={styles.chipText}>{chip.label}</Text>
               </PressableScale>
@@ -102,8 +103,8 @@ export const ResultCard = memo(function ResultCard({ view, canChoose, onChooseFi
 
       <View style={styles.actions}>
         {/* R1-8: a red result can't be added, from a card or from here. */}
-        <Button label="Choose files" variant="secondary" disabled={!canChoose || !!view.expired || view.safety?.level === 'red'} onPress={() => onChooseFiles(view.handle)} />
-        <Button label="Ask about this" variant="ghost" disabled={!!view.expired} onPress={() => onAskAbout(view.handle)} />
+        <Button label={commonCopy.assistantUi.result.chooseFiles} variant="secondary" disabled={!canChoose || !!view.expired || view.safety?.level === 'red'} onPress={() => onChooseFiles(view.handle)} />
+        <Button label={commonCopy.assistantUi.result.askAbout} variant="ghost" disabled={!!view.expired} onPress={() => onAskAbout(view.handle)} />
       </View>
     </View>
   );

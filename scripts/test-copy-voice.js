@@ -22,7 +22,17 @@ const words = (s) => s.trim().split(/\s+/).filter(Boolean);
 
 /** Collects { path, kind, text } for every string under a group, calling functions with a sample. */
 function collect(node, trail, kind, out) {
-  if (typeof node === 'function') return collect(node('3', '3', '3'), trail, kind, out);
+  if (typeof node === 'function') {
+    const name = trail.join('.');
+    if (['messageBarCopy.adding', 'messageBarCopy.addingAnnounce', 'messageBarCopy.arrived', 'messageBarCopy.notices.added'].includes(name)) {
+      for (const noun of ['link', 'photo', 'video', 'song', 'item']) {
+        const sample = name === 'messageBarCopy.adding' ? node(2, 3, noun) : node(3, noun);
+        collect(sample, [...trail, noun], kind, out);
+      }
+      return;
+    }
+    return collect(node(name === 'updateCopy.managedBy' ? 'play' : '3', '3', '3'), trail, kind, out);
+  }
   if (typeof node === 'string') {
     out.push({ path: trail.join('.'), kind, text: node });
     return;
@@ -63,7 +73,76 @@ function universalProblems(text, acronyms, proper, glossary) {
   return p;
 }
 
+async function hardcodedTextChecks() {
+  console.log('\nhardcoded text');
+  const { scanTs, scanKt, audit, compare, resources, suppressions } = require('./lib/i18n-guard');
+  const literal = 'const a = <Text>Hello there</Text>;';
+  const old = scanTs(literal, 'app/x.tsx').map((finding) => finding.id);
+  const changes = (source) => compare({'app/x.tsx': scanTs(source, 'app/x.tsx')}, {'app/x.tsx': old});
+  check('moving a literal does not create new debt', changes('\n' + literal).added.length === 0);
+  check('replacing a literal at the same count still fails', changes(literal.replace('Hello', 'Stop')).added.length === 1);
+  check('a second occurrence of a known literal fails', changes(literal + literal).added.length === 1);
+  check('removing text lowers the baseline', changes('').lower.length === 1);
+  check('an escape needs a reason', suppressions(literal + ' // i18n-ok:', []).bad.length === 1 && suppressions(literal + ' // i18n-ok: sample', scanTs(literal, 'app/x.tsx')).kept.length === 0);
+  const n = (src, f = 'app/x.tsx', copy = false) => scanTs(src, f, copy).length;
+  check('rule: <Text>Hello there</Text> is caught', n('const a = <Text>Hello there</Text>;') === 1);
+  check('rule: <Text>{n} files</Text> is caught', n('const a = <Text>{n} files</Text>;') === 1);
+  check('rule: a title wrapped over two lines counts once', n('const a = <Row\n  title=\n    "Speed limit"\n/>;') === 1);
+  check('rule: a template accessibilityLabel is caught', n('const a = <Row accessibilityLabel={`Speed limit, ${x}`} />;') === 1);
+  check('rule: { label: "mkv" } and { code: "DISK_FULL" } are not text', n("const a = { label: 'mkv', message: 'DISK_FULL' };") === 0);
+  check('rule: { message: "Storage full." } is caught', n("const a = { message: 'Storage full.' };") === 1);
+  check('a one-word action label in an object is still visible', n("const action = { label: 'Cancel' };") === 1);
+  check("notice actions are visible text", n("showNotice({ actionLabel: 'Undo' });") === 1);
+  check('errors and spoken announcements are visible', n("setError('No space left.'); AccessibilityInfo.announceForAccessibility('Done'); announce('Removed');") === 3);
+  check('state codes stay data', n("const row = { label: 'DISK_FULL' }; setError(null);") === 0);
+  check('rule: a plural ternary counts once', n("const a = n === 1 ? 'peer' : 'peers';") === 1);
+  check('rule: toLocaleString and Intl are caught', n("const a = x.toLocaleString('en-US'); const b = new Intl.NumberFormat('en');") === 2);
+  check('rule: a button label passed as submitLabel is caught', n('const a = <InputSheet submitLabel="Add" />;') === 1);
+  check('rule: generic props count only on text components', n('const a = <ListRow value="Off" />; const b = <Switch value="Off" />;') === 1);
+  check('rule: copy file sentence built with a template is caught', n('export const f = (n: number) => `${n} more sources are off.`;', 'constants/aCopy.ts', true) === 1);
+  check('rule: copy file tree needs defineCopy', n("export const fooCopy = { a: 'Hello there' };", 'constants/fooCopy.ts', true) === 1 && n("export const fooCopy = defineCopy('foo', { a: 'Hello there' });", 'constants/fooCopy.ts', true) === 0);
+  check('copy text as a bare exported constant needs a key', n("export const title = 'A heading';", 'constants/aCopy.ts', true) === 1);
+  check('copy text from msg and plural through defineCopy is accepted', n("export const fooCopy = defineCopy('foo', { a: msg('Hello {{name}}'), b: plural({one: '{{count}} file', other: '{{count}} files'}) });", 'constants/fooCopy.ts', true) === 0);
+  const copyRules = (src) => n(src, 'constants/addCopy.ts', true);
+  check('typed messages outside a registered tree fail', copyRules("export const a = msg<{n: string}>('Hello {{n}}');") === 1);
+  check('a function that makes a message later is not registered', copyRules("const tree = defineCopy('a', { say: () => msg('Word') });") === 1);
+  check('inline typed messages in a copy module pass', copyRules("const tree = defineCopy('a', { say: msg<{n: string}>('Hello {{n}}') } as const);") === 0);
+  check('a page cannot register messages outside catalog discovery', n("const tree = defineCopy('a', { say: 'Word' });") === 1);
+  check('the old formatting helper with the same name is not a translation builder', n("const x = plural(count, 'row')") === 0);
+  check('aliased imports cannot hide an unregistered message', copyRules("import { msg as m } from '../utils/i18n/messages.ts'; const y = m('Word');") > 0);
+  check('a callback returning raw copy has no catalog key', copyRules("const tree = defineCopy('a', { title: (ok) => ok ? 'Done' : 'Start' });") === 2);
+  check('a callback selecting registered words adds no copy', copyRules("const tree = defineCopy('a', { title: (ok) => ok ? labels.done : labels.start });") === 0);
+  check('a new label in a legacy tree cannot share an old exemption', copyRules("export const old = { a: 'Old', b: 'New' };") === 2);
+  check('IDs and action codes in legacy trees stay data', copyRules("export const old = [{ id: 'foo', icon: 'download', action: { route: '/settings', focus: 'tip-font' } }];") === 0);
+  check('one-argument legacy plural helpers are not translation builders', n("const x = plural(n);") === 0);
+  check('control identifiers from typed state functions are not copy', copyRules("function kind(): State | null { return 'waiting'; }") === 0);
+  const kt = (s) => scanKt(s).length;
+  check('lowercase UI literals passed straight to a text call still count', kt('b.setContentText("waiting")') === 1);
+  check('rule: Kotlin setContentTitle("Hi there") is caught', kt('fun f() { builder.setContentTitle("Hi there") }') === 1);
+  check('rule: Kotlin getString and codes are not text', kt('fun f() { builder.setContentTitle(getString(R.string.maglev_x)); Log.d("Maglev", "oops") }') === 0);
+  check('rule: Kotlin string template and String.format are caught', kt('fun f() { b.setContentText("Done $n") ; b.setContentText(String.format("%d left", n)) }') === 2);
+  check('rule: Kotlin text in a *Text object is caught, when-keys are not', kt('object FooText { const val A = "Adding…"; fun f(c: String) = when (c) { "DISK_FULL" -> x else -> y } }') === 1);
+  check('rule: Kotlin comments are not text', kt('// setContentTitle("Hi there")\nfun f() {}') === 0);
+  check('rule: a template with only variable names is not hardcoded', kt('b.setContentTitle("$name")') === 0);
+  check('private constants used by copy functions also need keys',
+    scanTs("const ERR = 'Could not open file'; export function read() { return ERR }", 'utils/fileCopy.ts', true).length === 1);
+  const xml = (one, other) => `<resources><plurals name="maglev_count"><item quantity="one">${one}</item><item quantity="other">${other}</item></plurals></resources>`;
+  const sample = await resources(xml('%1$.2f MB', '%1$.1f MB'));
+  check('Android resources allow different width and precision for the same argument', sample.problems.length === 0);
+  check('Android resource arguments preserve types', (await resources(xml('%1$d', '%1$s'))).problems.length > 0);
+  check('Android resources must be well formed', (await resources('<resources><string></resources>')).problems.length > 0);
+  check('Android formatted text must escape a literal percent', (await resources(xml('%1$d%', '%1$d%%'))).problems.length > 0);
+  for (const invalid of ['%1$0s', '%1$0d', '%1$d\\u0025', '%1$9999999999999d']) {
+    check('Android rejects invalid formatting ' + invalid, (await resources(xml(invalid, invalid))).problems.length > 0);
+  }
+  const singleForm = '<resources><plurals name="maglev_count"><item quantity="other">%1$d</item></plurals></resources>';
+  check('English Android plurals require both forms', (await resources(singleForm)).problems.length > 0);
+  check('Chinese plurals need only other', (await resources(singleForm, false)).problems.length === 0);
+  await audit(check, process.argv.includes('--write-baseline'));
+}
+
 async function main() {
+  await hardcodedTextChecks();
   const copy = await import('../constants/copy.ts');
   const { notices, banners, empty, glossary, ACRONYMS, PROPER_WORDS } = copy;
 
@@ -72,6 +151,14 @@ async function main() {
   collect(banners, ['banners'], 'banner', items);
   collect(empty, ['empty'], 'empty', items);
   // These titles and bodies reach the screen through conditional props and callbacks.
+  const options = fs.readFileSync(path.join(root, 'app/download-options.tsx'), 'utf8');
+  check('download option errors use shared confirmation and audio copy',
+    options.includes('downloadOptionsNotice.soundChanged(') && options.includes('downloadOptionsNotice.soundMissing') &&
+    !/Tap Download or Add to queue again|The sound track is now|confirm the sound track/.test(options));
+  for (const [key, text] of Object.entries(copy.downloadOptionsNotice)) {
+    collect(text, ['downloadOptionsNotice', key], key === 'title' ? 'banner.title' : 'banner.body', items);
+  }
+  collect(copy.sourceEditErrors, ['sourceEditErrors'], 'banner.body', items);
   collect(copy.quickShareCopy.repairNote, ['quickShareCopy', 'repairNote'], 'empty.body', items);
   for (const [key, value] of Object.entries(copy.addFlowCopy)) {
     if (key === 'repairQueueNote') {
@@ -152,7 +239,7 @@ async function main() {
   const optionalBody = ['timedOut', 'readFailed', 'waitingForNetwork', 'deviceOnNetwork', 'badLink', 'loadFailed', 'idle', 'crashed', 'historyFailed'];
   check('only known dynamic or action-only states omit a body', noBody.every((k) => optionalBody.includes(k)), noBody.join(', '));
   const screenSource = (file) => fs.readFileSync(path.join(root, file), 'utf8');
-  check('browser failures offer recovery without repeating the action', !empty.browser.crashed.body && !empty.browser.historyFailed.body && /label: 'Reload'/.test(screenSource('app/browser.tsx')) && /label: historyCopy.retry/.test(screenSource('app/browser-history.tsx')));
+  check('browser failures offer recovery without repeating the action', !empty.browser.crashed.body && !empty.browser.historyFailed.body && copy.pageMenuCopy.reload === 'Reload' && /label: pageMenuCopy\.reload/.test(screenSource('app/browser.tsx')) && /label: historyCopy.retry/.test(screenSource('app/browser-history.tsx')));
 
   // ---- call sites ----
   const SKIP = new Set(['node_modules', '.git']);
@@ -251,6 +338,7 @@ async function main() {
     'components/detail/DoneActions.tsx': 'Rust message of a file action',
     'components/detail/sheets.tsx': 'Rust message of a file action',
     'components/detail/playActions.ts': 'Rust message of a play action',
+    'utils/engineText.ts': 'shows it in English only; every other language gets the copy for the code',
     'components/detail/useTorrentDetail.ts': 'Rust message of a detail action',
   };
   const tsFiles = [...walk(path.join(root, 'app')), ...walk(path.join(root, 'components')), ...walk(path.join(root, 'context')), ...walk(path.join(root, 'utils'))];
@@ -272,8 +360,11 @@ async function main() {
   for (const [code, text] of Object.entries(vs.VIDEO_SITE_MESSAGES)) exported.push({ path: `VIDEO_SITE_MESSAGES.${code}`, kind: 'any', text });
   const quickText = fs.readFileSync(path.join(root, 'modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareText.kt'), 'utf8');
   const errFns = quickText.slice(quickText.indexOf('fun errorTitle'), quickText.indexOf('enum class ErrorStep'));
-  // Only the text right of `->` (the `when` keys are codes on purpose).
-  for (const m of errFns.matchAll(/->\s*(?:if\s*\([^)]*\)\s*)?"((?:[^"\\]|\\.)*)"/g)) exported.push({ path: 'QuickShareText.error*', kind: 'any', text: m[1] });
+  const strings = await require('./lib/android-strings').readAndroidStrings();
+  const used = new Set([...errFns.matchAll(/\bR\.string\.(maglev_\w+)/g)].map((m) => m[1]));
+  check('rule C: error titles and descriptions resolve to Android resources',
+    used.size > 30 && [...used].every((key) => strings[key]));
+  for (const key of used) exported.push({ path: `QuickShareText.${key}`, kind: 'any', text: strings[key] });
   check('rule C: copy was collected (copy.ts, VIDEO_SITE_MESSAGES, QuickShareText)', exported.length > 400, String(exported.length));
   const leaks = exported.filter((e) => CODE_RE.test(e.text) || LEAK_RE.test(e.text));
   check('rule C: no copy string holds an error code, "ERROR:" or an extractor tag', leaks.length === 0, '\n    ' + leaks.map((l) => `${l.path}: ${l.text}`).join('\n    '));

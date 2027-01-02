@@ -1,5 +1,9 @@
 package com.maglev.engine.service
 
+import com.maglev.engine.R
+import com.maglev.engine.quantity
+import com.maglev.engine.text
+
 /** One torrent as the health logic sees it. Built from a native snapshot map. */
 data class HealthTorrent(
     val id: String,
@@ -19,7 +23,7 @@ data class HealthTorrent(
             val err = t["error"] as? Map<*, *>
             return HealthTorrent(
                 id = id,
-                name = (t["name"] as? String)?.takeIf { it.isNotBlank() } ?: "Torrent",
+                name = (t["name"] as? String)?.takeIf { it.isNotBlank() } ?: text(R.string.maglev_storage_notice_torrent_fallback),
                 state = t["state"] as? String,
                 health = t["health"] as? String,
                 pausedBy = t["paused_by"] as? String,
@@ -39,6 +43,8 @@ data class HealthTorrent(
 object StorageHealth {
     const val FULL = "storage_full"
     const val UNAVAILABLE = "storage_unavailable"
+    /** The error code beside [UNAVAILABLE] when Android closed the folder, and no card is missing. */
+    const val ACCESS_OFF = "ALL_FILES_ACCESS_OFF"
     const val POLL_MS = 60_000L
     const val MOVING = "MOVING"
 
@@ -82,10 +88,17 @@ object StorageHealth {
     /**
      * MountRecheck: torrents tagged unavailable whose folder is readable again. MEDIA_MOUNTED reaches only a live
      * receiver, and the receiver lives only while the service runs, so a card that came back while the service was
-     * down (after Pause all, Shut down or a process kill) is found here on the next poll instead.
+     * down (after Pause all, Shut down or a process kill) is found here on the next poll instead. One that waits for
+     * access to all files goes by [accessBack]: its own folder may not be there yet.
      */
-    fun remountTargets(torrents: List<HealthTorrent>, mounted: (String) -> Boolean): List<String> =
-        torrents.filter { it.health == UNAVAILABLE && it.state != MOVING && it.folder?.let(mounted) == true }.map { it.id }
+    fun remountTargets(
+        torrents: List<HealthTorrent>,
+        accessBack: (String) -> Boolean = { false },
+        mounted: (String) -> Boolean,
+    ): List<String> = torrents.filter {
+        val back = if (it.errorCode == ACCESS_OFF) accessBack else mounted
+        it.health == UNAVAILABLE && it.state != MOVING && it.folder?.let(back) == true
+    }.map { it.id }
 
     /**
      * FreeSpacePoll: storage_full torrents whose folder now has room ([hasRoom]). [space] returns the folder's free and
@@ -120,10 +133,12 @@ object StorageHealth {
     fun countPaused(torrents: List<HealthTorrent>, tag: String): Int =
         torrents.count { it.health == tag && it.pausedBy != "user" }
 
-    private fun plural(n: Int) = if (n == 1) "1 download paused" else "$n downloads paused"
+    /** Torrents that wait for a missing card. */
+    fun countGone(torrents: List<HealthTorrent>): Int = countPaused(torrents.filter { it.errorCode != ACCESS_OFF }, UNAVAILABLE)
 
-    fun fullTitle(n: Int) = "Storage full · ${plural(n)}"
-    fun removedTitle(n: Int) = "SD card removed · ${plural(n)}"
+    fun fullTitle(n: Int) = quantity(R.plurals.maglev_storage_notice_full_title, n, n)
+
+    fun removedTitle(n: Int) = quantity(R.plurals.maglev_storage_notice_removed_title, n, n)
 }
 
 /** Background notice for a torrent that fails while the app is closed. */
@@ -134,12 +149,12 @@ object ErrorNotice {
 
     /** Plain-English message for an error code. */
     fun message(code: String?): String = when (code) {
-        "DISK_FULL" -> "Storage full."
-        "PERMISSION" -> "Maglev can't write to this folder."
-        "FILES_MISSING" -> "Some files are missing."
-        "NETWORK" -> "Can't reach anyone right now."
-        else -> "Something went wrong."
+        "DISK_FULL" -> text(R.string.maglev_storage_notice_disk_full)
+        "PERMISSION" -> text(R.string.maglev_storage_notice_permission)
+        "FILES_MISSING" -> text(R.string.maglev_storage_notice_files_missing)
+        "NETWORK" -> text(R.string.maglev_storage_notice_network)
+        else -> text(R.string.maglev_storage_notice_unknown_error)
     }
 
-    fun title(name: String, code: String?): String = "$name stopped: ${message(code)}"
+    fun title(name: String, code: String?): String = text(R.string.maglev_storage_notice_stopped_title, name, message(code))
 }

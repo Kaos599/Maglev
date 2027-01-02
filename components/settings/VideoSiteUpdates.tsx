@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { maglevEngine } from 'maglev-engine';
 import { useEngineActions } from '../../context/EngineContext';
 import { Button, ListRow, SectionHeader, Toggle } from '../ui';
@@ -51,7 +52,7 @@ async function readReport(): Promise<VideoSitesReport> {
   return { version: r.version, lastCheckAt: r.lastCheckAt, result: null, error: null, errorKind: null, builtIn: false };
 }
 
-const VIDEO_SITES_CAPTION = 'Sites change often, so Maglev gets the newest video reader from GitHub.';
+const VIDEO_SITES_CAPTION = settingsBCopy.videoUpdates.intro;
 
 /** "Video support": the reader behind video page links changes often, so the app keeps it current. */
 export function VideoSiteUpdates() {
@@ -110,32 +111,32 @@ export function VideoSiteUpdates() {
     : ' ';
   return (
     <>
-      <SectionHeader title="Video support" />
+      <SectionHeader title={settingsBCopy.videoUpdates.title} />
       <Caption>{VIDEO_SITES_CAPTION}</Caption>
       <Card>
         <ListRow
-          title="Update automatically"
-          subtitle={prefs.videoSitesMobile ? 'Once a day.' : 'Once a day on Wi-Fi.'}
+          title={settingsBCopy.videoUpdates.autoUpdate}
+          subtitle={prefs.videoSitesMobile ? settingsBCopy.videoUpdates.daily : settingsBCopy.videoUpdates.dailyOnWifi}
           accessory={
             <Toggle
               value={prefs.videoSitesAuto}
               onValueChange={(videoSitesAuto) => setPrefs({ videoSitesAuto })}
-              accessibilityLabel="Update the video reader automatically"
+              accessibilityLabel={settingsBCopy.videoUpdates.autoUpdateAccessibility}
             />
           }
         />
         <ListRow
-          title="Update on mobile data"
+          title={settingsBCopy.videoUpdates.mobileData}
           accessory={
             <Toggle
               value={prefs.videoSitesMobile}
               onValueChange={(videoSitesMobile) => setPrefs({ videoSitesMobile })}
-              accessibilityLabel="Update on mobile data"
+              accessibilityLabel={settingsBCopy.videoUpdates.mobileData}
             />
           }
         />
         <ListRow
-          title="Video reader"
+          title={settingsBCopy.videoUpdates.reader}
           subtitle={waitMessage ?? subtitle}
           accessory={
             <Button
@@ -143,7 +144,7 @@ export function VideoSiteUpdates() {
               variant="secondary"
               loading={checking}
               onPress={() => void check()}
-              accessibilityLabel="Check now: Video reader"
+              accessibilityLabel={settingsBCopy.videoUpdates.checkReaderAccessibility}
             />
           }
         />

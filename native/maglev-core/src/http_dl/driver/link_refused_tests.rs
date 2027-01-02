@@ -166,6 +166,116 @@ async fn serve_origin(needs_origin: bool) -> u16 {
     port
 }
 
+/// The first request is taken and gets its answer only after `first`, the second one gets `second` at once, a status line with
+/// headers and a body, if there is one. Gives the port and the number of requests so far.
+async fn serve_slow_first(first: Duration, second: Option<&'static str>) -> (u16, Arc<AtomicU32>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = Arc::new(AtomicU32::new(0));
+    let count = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let n = count.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                if n == 0 {
+                    tokio::time::sleep(first).await;
+                }
+                if let Some(other) = second.filter(|_| n == 1) {
+                    let mut head = [0u8; 2048];
+                    let _ = sock.read(&mut head).await;
+                    let _ = sock.write_all(format!("HTTP/1.1 {other}").as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                } else {
+                    let _ = answer(sock, false).await;
+                }
+            });
+        }
+    });
+    (port, asked)
+}
+
+const ORIGIN_FREE: &str = r#"{"segments":1,"headers":{"User-Agent":"PageUA/1","Referer":"https://page.test/v","Cookies":[{"host":"127.0.0.1","cookie":"sid=abc"}]}}"#;
+
+/// The server takes the first request and never answers it. The download asks once more and finishes, long before the silence
+/// would end it in an error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_that_never_answers_the_first_request_is_asked_again() {
+    let dir = tmpdir("silent");
+    let (port, asked) = serve_slow_first(Duration::from_secs(300), None).await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    let t0 = Instant::now();
+    d.add(&format!("http://127.0.0.1:{port}/a.bin"), ORIGIN_FREE).unwrap();
+    wait_state(&d, "finished").await;
+    assert!(t0.elapsed() < PROBE_QUIET + Duration::from_secs(10), "took {:?}", t0.elapsed());
+    assert!(asked.load(Ordering::SeqCst) <= 3, "{asked:?} requests");
+    assert_eq!(std::fs::metadata(dir.join("a.bin")).unwrap().len(), FILE_LEN as u64);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A server that is only slow and gives a second request beside the first no file: its late answer still counts.
+async fn the_slow_first_answer_wins(tag: &str, second: &'static str) {
+    let dir = tmpdir(tag);
+    let (port, asked) = serve_slow_first(PROBE_QUIET + Duration::from_secs(3), Some(second)).await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    d.add(&format!("http://127.0.0.1:{port}/a.bin"), ORIGIN_FREE).unwrap();
+    wait_state(&d, "finished").await;
+    assert!(asked.load(Ordering::SeqCst) >= 2, "no second request was sent");
+    assert_eq!(std::fs::metadata(dir.join("a.bin")).unwrap().len(), FILE_LEN as u64);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_first_answer_wins_over_a_refused_second_request() {
+    the_slow_first_answer_wins("slow-first", "403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_first_answer_wins_over_still_at_work() {
+    the_slow_first_answer_wins("slow-202", "202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_first_answer_wins_over_a_message() {
+    let busy = "200 OK\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"busy\": true }";
+    the_slow_first_answer_wins("slow-json", busy).await;
+}
+
+/// Each of three servers on the way takes a while, but each answers. An address may be good for one request, so none is asked twice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chain_that_answers_is_not_asked_again() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let log = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let log = log.clone();
+            tokio::spawn(async move {
+                let mut head = [0u8; 2048];
+                let n = sock.read(&mut head).await.unwrap_or(0);
+                let path = String::from_utf8_lossy(&head[..n]).split(' ').nth(1).unwrap_or_default().to_string();
+                let hop: u32 = path.trim_start_matches('/').parse().unwrap_or(3);
+                log.lock().push(path);
+                tokio::time::sleep(Duration::from_secs(4)).await;
+                let reply = if hop < 3 {
+                    format!("302 Found\r\nLocation: /{}\r\nContent-Length: 0", hop + 1)
+                } else {
+                    "206 Partial Content\r\nContent-Range: bytes 0-0/3000\r\nContent-Length: 1".to_string()
+                };
+                let body = if hop < 3 { "" } else { "x" };
+                let _ = sock.write_all(format!("HTTP/1.1 {reply}\r\nConnection: close\r\n\r\n{body}").as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    let client = build_client(None, LanScope::LanOrigin).unwrap();
+    let url = format!("http://127.0.0.1:{port}/1");
+    let picker = LinkHeaders::default().picker(&url);
+    let answer = first_answer(&client, client.get(url.as_str()), &picker).await;
+    assert_eq!(answer.ok().map(|r| r.status().as_u16()), Some(206));
+    assert_eq!(*asked.lock(), ["/1", "/2", "/3"]);
+}
+
 fn tmpdir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("maglev-dl-refused-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -1063,6 +1173,8 @@ async fn serve_media(mime: &'static str, partial: bool) -> u16 {
                     "/ordered-page.ts" => {
                         // The later response must be sent before this failure can reach the downloader.
                         later_sent.notified().await;
+                        // It is asked for again a few times.
+                        later_sent.notify_one();
                         (mime, b"<html>\0B".to_vec())
                     }
                     "/later.ts" => ("video/mp2t", ts_packet(3)),
@@ -1254,7 +1366,8 @@ async fn media_case(path: &str, mime: &'static str, partial: bool, reject: bool)
             assert_eq!(std::fs::read(file).unwrap(), expected);
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(10), "{cur}");
+        // A page is asked for again for about seven seconds.
+        assert!(start.elapsed() < Duration::from_secs(25), "{cur}");
         tokio::time::sleep(Duration::from_millis(15)).await;
     }
     d.shutdown();
@@ -1286,7 +1399,7 @@ async fn a_found_stream_waits_for_you_when_a_page_comes_in_place_of_a_piece() {
             assert_eq!(std::fs::read(part_path(&dir, cur["name"].as_str().unwrap())).unwrap(), b"<html>\0A");
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(10), "{cur}");
+        assert!(start.elapsed() < Duration::from_secs(25), "{cur}");
         tokio::time::sleep(Duration::from_millis(15)).await;
     }
     d.shutdown();

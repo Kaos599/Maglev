@@ -1,3 +1,4 @@
+import { commonCopy } from '../../../constants/commonCopy.ts';
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../../context/ThemeContext';
@@ -19,8 +20,8 @@ export function ProviderPicker({
   const s = useMemo(() => makeStyles(colors), [colors]);
   const current = presets.find((p) => p.id === value);
   return (
-    <View style={s.wrap} accessibilityRole="radiogroup" accessibilityLabel="Provider">
-      <Text style={s.label}>Provider</Text>
+    <View style={s.wrap} accessibilityRole="radiogroup" accessibilityLabel={commonCopy.assistantUi.provider.provider}>
+      <Text style={s.label}>{commonCopy.assistantUi.provider.provider}</Text>
       <View style={s.chips}>
         {presets.map((p) => (
           <Chip key={p.id} role="radio" label={p.label} selected={p.id === value} onPress={() => onChange(p.id)} />

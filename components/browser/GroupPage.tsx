@@ -3,6 +3,7 @@ import { AccessibilityInfo, I18nManager, ScrollView, StyleSheet, Text, useWindow
 import Animated, { useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { browserCopy as bc } from '../../constants/browserCopy';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, radius, spacing, touch, type } from '../../constants/theme';
 import { browserTabs } from '../../constants/copy';
@@ -203,7 +204,7 @@ function GroupTabRow({ tab, renderTabIcon, previewFor, rowHeight, cardWidth, col
             if (name === 'moveUp' || name === 'moveDown') {
               const to = name === 'moveUp' ? index - 1 : index + 1;
               onMove(tab.id, to);
-              AccessibilityInfo.announceForAccessibility(`${title}, ${to + 1} of ${count}`);
+              AccessibilityInfo.announceForAccessibility(bc.tabs.position({ title, position: to + 1, count }));
             } else if (name === 'remove') onRemove(tab.id);
             else if (name === 'longpress') { notePressed(mainRef); onTabMenu(tab.id, 'row'); }
           }} />
@@ -220,7 +221,7 @@ function InlineName({ name, finish }: { name: string; finish: (meta?: GroupMeta)
   const save = () => finish({ name: draft.trim() });
   return (
     <TextField
-      accessibilityLabel="Group name" value={draft} onChangeText={setDraft}
+      accessibilityLabel={bc.group.name} value={draft} onChangeText={setDraft}
       autoFocus selectTextOnFocus maxLength={GROUP_NAME_MAX} placeholder={G.namePlaceholder}
       autoCapitalize="sentences" autoComplete="off" importantForAutofill="no" returnKeyType="done"
       onSubmitEditing={save} onBlur={save}
@@ -315,7 +316,7 @@ export function GroupPage(props: GroupPageProps) {
     // iOS only: on Android the tab list under this page hides itself with importantForAccessibility.
     <View style={[s.root, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]} accessibilityViewIsModal>
       <View style={s.header} {...underPalette}>
-        <IconButton icon="back" accessibilityLabel={editing ? browserTabs.switcher.cancel : 'Back'} onPress={editing ? () => finish() : onBack} />
+        <IconButton icon="back" accessibilityLabel={editing ? browserTabs.switcher.cancel : bc.address.back} onPress={editing ? () => finish() : onBack} />
         <PressableScale pressableRef={dotRef} onPress={() => begin('colour')} accessibilityRole="button"
           accessibilityLabel={G.colourDotLabel(colour)} accessibilityState={{ expanded: palette }} style={s.dotButton}>
           <GroupDot group={group} />

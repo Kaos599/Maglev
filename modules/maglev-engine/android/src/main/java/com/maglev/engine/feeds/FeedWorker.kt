@@ -29,7 +29,7 @@ class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         private const val TIMEOUT_MS = 15_000
         private const val MAX_BYTES = 2 * 1024 * 1024
 
-        /** Downloads at most [MAX_BYTES]. Returns null on any failure or when the cap is exceeded. */
+        /** Downloads at most [MAX_BYTES]. Preserves a local address refusal and returns null on other failures. */
         fun fetch(url: String): ByteArray? {
             var conn: HttpURLConnection? = null
             return try {
@@ -47,6 +47,8 @@ class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     }
                 }
                 out.toByteArray()
+            } catch (e: OwnNetwork.LocalAddress) {
+                throw e
             } catch (e: Exception) {
                 null
             } finally {
@@ -70,13 +72,12 @@ class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         if (!cfg.enabled) return@withContext Result.success()
         val reads = ArrayList<FeedObservation>()
         readFeedPairs(cfg.feeds, { feed ->
-            fetch(feed.url)?.let(::parse)
-        }) { feed, items ->
+            readFeed { fetch(feed.url)?.let(::parse) }
+        }) { feed, read ->
             val observation = try {
-                // Resolve the feed host outside the store lock. Only literal item hosts are
-                // checked here so DNS for a download cannot reach past the user's proxy.
-                val ownFeed = items != null && !poll.isFirstRead(feed) && OwnNetwork.isOwnLink(feed.url, true)
-                poll.observe(feed, items) { ownFeed || !OwnNetwork.isOwnLink(it, false) }
+                // A public feed cannot grant itself local access by changing its DNS answer.
+                val ownFeed = read.items != null && !poll.isFirstRead(feed) && OwnNetwork.isOwnLink(feed.url, false)
+                read.observe(poll, feed) { ownFeed || !OwnNetwork.isOwnLink(it, false) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -103,8 +104,8 @@ class FeedWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 /** Only reads overlap. Matching and seen keys still follow configured feed order. */
 internal suspend fun readFeedPairs(
     feeds: List<FeedSource>,
-    read: suspend (FeedSource) -> List<FeedItem>?,
-    consume: (FeedSource, List<FeedItem>?) -> Unit,
+    read: suspend (FeedSource) -> FeedRead,
+    consume: (FeedSource, FeedRead) -> Unit,
 ) = coroutineScope {
     for (pair in feeds.chunked(2)) {
         ensureActive()

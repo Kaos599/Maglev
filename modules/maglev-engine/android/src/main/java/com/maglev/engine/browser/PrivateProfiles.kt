@@ -1,7 +1,11 @@
 package com.maglev.engine.browser
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebView
@@ -11,6 +15,7 @@ import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.maglev.engine.videosites.VideoSites
+import java.io.File
 
 /**
  * Private browsing on WebViews that support profiles (`WebViewFeature.MULTI_PROFILE`): each private WebView gets its own
@@ -213,18 +218,43 @@ object PrivateProfiles {
         Handler(Looper.getMainLooper()).post { block() }
     }
 
+    // Only this app names private profiles. A missing stamp (first launch, restore or failed write)
+    // or a different install (including a downgrade and upgrade) requires a real sweep.
+    private fun emptyFile(c: Context) = File(requireNotNull(c.noBackupFilesDir), "private-profiles-empty")
+    private fun installStamp(c: Context) = c.packageManager.getPackageInfo(c.packageName, 0).lastUpdateTime.toString()
+
+    /** Main thread, like profile creation and the sweep. A failed read leaves cleanup enabled. */
+    fun confirmedEmpty(c: Context?): Boolean = runCatching {
+        c != null && emptyFile(c).readText() == installStamp(c)
+    }.getOrDefault(false)
+
+    /** A crash in setProfile can leave a folder behind. Invalidate before Android can create it. */
+    fun invalidateEmpty(c: Context): Boolean = try {
+        Os.remove(emptyFile(c).path)
+        true
+    } catch (e: ErrnoException) {
+        e.errno == OsConstants.ENOENT
+    } catch (_: Throwable) {
+        false
+    }
+
     /**
      * `ProfileDelete`, from [WebViewSupport.warmWhenIdle] a moment after start (and only when the WebView loads:
      * with none there are no profiles to delete, and asking would break androidx.webkit): deletes every profile whose name
      * starts with [PREFIX] (the sessions of earlier processes). Runs on the main thread (posts there from another); holds
      * no lock. A throw (a living WebView uses the profile, or it was loaded) leaves that profile for the next start.
      */
-    fun sweep() {
+    fun sweep(c: Context? = null) {
         if (!supported()) return
         val run = Runnable {
             try {
                 val store = ProfileStore.getInstance()
-                for (name in store.allProfileNames) {
+                val names = store.allProfileNames
+                // Do not cache the outcome of a deletion. A later launch must see the folder gone.
+                if (c != null && !anyOpen() && names.none { isPrivateName(it) }) {
+                    emptyFile(c).writeText(installStamp(c))
+                }
+                for (name in names) {
                     if (!isPrivateName(name)) continue
                     // The sweep can run after this process's first private view opened: leave its own sessions alone.
                     if (name.startsWith(ownPrefix())) continue

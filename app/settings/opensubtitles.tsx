@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
@@ -235,7 +236,7 @@ export default function OpenSubtitlesSettings() {
       <View style={s.section}>
         <SectionHeader
           title={copy.keySection}
-          actionLabel="opensubtitles.com"
+          actionLabel="opensubtitles.com" /* i18n-ok: Domain name. */
           onAction={() => void Linking.openURL('https://www.opensubtitles.com/consumers')}
         />
         <Card>
@@ -253,10 +254,10 @@ export default function OpenSubtitlesSettings() {
               onSurface
               mono
               clearable
-              clearLabel="Clear API key"
+              clearLabel={settingsBCopy.openSubtitles.clearKey}
               secureTextEntry
               editable={!checking}
-              placeholder="Paste your key"
+              placeholder={settingsBCopy.openSubtitles.keyPlaceholder}
               help={copy.keyHelp}
               testID="opensubtitles-key"
             />
@@ -306,8 +307,10 @@ export default function OpenSubtitlesSettings() {
               <Caption>{copy.anonNote}</Caption>
             ) : tokenStatus === 'valid' && osPrefs.username ? (
               <View style={s.signedBox}>
-                <Text style={s.mono}>{`Signed in as ${osPrefs.username}${osPrefs.userLevel ? ` · ${osPrefs.userLevel}` : ''}`}</Text>
-                <Text style={s.meta}>{`Token renews at ${formatResetClock(osPrefs.tokenExpiresAt)}`}</Text>
+                <Text style={s.mono}>{osPrefs.userLevel
+                  ? settingsBCopy.openSubtitles.signedInWithLevel({ username: osPrefs.username, level: osPrefs.userLevel })
+                  : settingsBCopy.openSubtitles.signedInAs({ username: osPrefs.username })}</Text>
+                <Text style={s.meta}>{settingsBCopy.openSubtitles.tokenRenewsAt({ time: formatResetClock(osPrefs.tokenExpiresAt) })}</Text>
                 <View style={s.actionsRight}>
                   <Button label={copy.signOut} variant="secondary" onPress={() => void handleSignOut()} testID="opensubtitles-sign-out" />
                 </View>
@@ -315,7 +318,7 @@ export default function OpenSubtitlesSettings() {
             ) : (
               <View style={s.formGap}>
                 <TextField
-                  label="Username"
+                  label={settingsBCopy.openSubtitles.username}
                   value={usernameDraft}
                   onChangeText={setUsernameDraft}
                   onSurface
@@ -323,18 +326,18 @@ export default function OpenSubtitlesSettings() {
                   autoCapitalize="none"
                   autoCorrect={false}
                   editable={!signingIn}
-                  placeholder="OpenSubtitles username"
+                  placeholder={settingsBCopy.openSubtitles.usernamePlaceholder}
                   testID="opensubtitles-username"
                 />
                 <TextField
-                  label="Password"
+                  label={settingsBCopy.openSubtitles.password}
                   value={passwordDraft}
                   onChangeText={setPasswordDraft}
                   onSurface
                   mono
                   secureTextEntry
                   editable={!signingIn}
-                  placeholder="Used once for a 24 h token"
+                  placeholder={settingsBCopy.openSubtitles.passwordPlaceholder}
                   help={copy.passwordNote}
                   testID="opensubtitles-password"
                 />
@@ -361,10 +364,10 @@ export default function OpenSubtitlesSettings() {
               <View style={s.quotaHeader}>
                 <Text style={s.quotaCount}>
                   {allowance.remaining !== null || allowance.state === 'exhausted'
-                    ? `${quotaLeft} of ${quotaLimit} downloads left`
-                    : `${quotaLimit} downloads a day`}
+                    ? settingsBCopy.openSubtitles.downloadsLeft({ left: quotaLeft, limit: quotaLimit })
+                    : settingsBCopy.openSubtitles.downloadsPerDay({ limit: quotaLimit })}
                 </Text>
-                {allowance.resetAt ? <Text style={s.meta}>{`Resets ${formatResetClock(allowance.resetAt)}`}</Text> : null}
+                {allowance.resetAt ? <Text style={s.meta}>{settingsBCopy.openSubtitles.resetsAt({ time: formatResetClock(allowance.resetAt) })}</Text> : null}
               </View>
               <ProgressBar
                 progress={quotaProgress}

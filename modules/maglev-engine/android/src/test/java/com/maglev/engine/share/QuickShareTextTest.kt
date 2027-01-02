@@ -1,9 +1,10 @@
 package com.maglev.engine.share
 
+import com.maglev.engine.WithEnglishTexts
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class QuickShareTextTest {
+class QuickShareTextTest : WithEnglishTexts() {
     @Test fun separateTracksHaveOneTotal() {
         assertEquals("1080p video · 22.5 MB total", QuickShareText.youllGet("1080p video", "22.5 MB", joined = true))
         assertEquals("720p video · ~10.8 MB total", QuickShareText.youllGet("720p video", "~10.8 MB", joined = true))
@@ -27,5 +28,16 @@ class QuickShareTextTest {
         assertEquals("You're offline", QuickShareText.errorTitle("NETWORK", song = true))
         assertEquals("The site took too long", QuickShareText.errorTitle("READ_TIMEOUT", song = true))
         assertEquals("The site took too long", QuickShareText.errorTitle("READ_TIMEOUT"))
+    }
+
+    @Test fun aShareLinkWithNoFileKeepsTheEnginesWordsInEnglish() {
+        assertEquals("This is a Google Sheets file, not a download.",
+            QuickShareText.shareBody("SHARE_NOT_A_FILE", "This is a Google Sheets file, not a download."))
+        assertEquals(QuickShareText.COULD_NOT_CHECK, QuickShareText.shareBody("SHARE_GONE", ""))
+        assertEquals(QuickShareText.COULD_NOT_CHECK, QuickShareText.shareBody("SHARE_GONE", null))
+    }
+
+    @Test fun theAccessCardHasItsOwnButtonWithTheSameEnglish() {
+        assertEquals(QuickShareText.TRY_AGAIN, QuickShareText.ACCESS_TRY_AGAIN)
     }
 }

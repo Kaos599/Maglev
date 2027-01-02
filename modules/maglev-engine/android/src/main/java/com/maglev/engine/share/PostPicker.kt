@@ -36,6 +36,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.LinearSmoothScroller
 import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
+import com.maglev.engine.R
+import com.maglev.engine.text
 import kotlin.math.abs
 
 class PostChoices(
@@ -482,14 +484,14 @@ class PostPicker(
             number.text = QuickShareText.place(index + 1, post.tiles.size)
             taps.contentDescription = when {
                 shape == Shape.SMALL -> QuickShareText.showItem(name)
-                !tile.selectable -> "$name. ${QuickShareText.UNKNOWN_VIDEO}"
+                !tile.selectable -> text(R.string.maglev_share_picker_unavailable_accessibility, name)
                 else -> QuickShareText.pictureState(name, picked)
             }
             taps.isSelected = shape == Shape.SMALL && index == current
             outline.visibility = if (index == current) VISIBLE else GONE
             mark.visibility = if (picked) VISIBLE else GONE
             tick?.let {
-                it.contentDescription = if (tile.selectable) name else "$name. ${QuickShareText.UNKNOWN_VIDEO}"
+                it.contentDescription = if (tile.selectable) name else text(R.string.maglev_share_picker_unavailable_accessibility, name)
                 it.isEnabled = ready && tile.selectable
                 it.alpha = if (it.isEnabled) 1f else DISABLED
                 if (it.isChecked != picked) it.isChecked = picked
@@ -607,7 +609,7 @@ class PostPicker(
         button.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
         fun write() {
             val picked = post.selection.checked(tile)
-            image.contentDescription = if (tile.selectable) QuickShareText.pictureState(name, picked) else "$name. ${QuickShareText.UNKNOWN_VIDEO}"
+            image.contentDescription = if (tile.selectable) QuickShareText.pictureState(name, picked) else text(R.string.maglev_share_picker_unavailable_accessibility, name)
             button.text = when {
                 !tile.selectable -> QuickShareText.UNKNOWN_VIDEO
                 picked -> QuickShareText.DONT_SAVE_THIS

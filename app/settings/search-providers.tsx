@@ -1,16 +1,20 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { decisionCopy } from '../../constants/decisionCopy.ts';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
+import { AccessibilityInfo, Keyboard, StyleSheet, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Chip, EmptyBlock, ListRow, SectionHeader, SegmentedControl, TextField, Toggle } from '../../components/ui';
+import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
+import { spacing } from '../../constants/theme';
+import { haptic } from '../../constants/haptics';
+import { useEngineActions } from '../../context/EngineContext';
+import { Button, ButtonPair, Dialog, IconButton, Sheet, EmptyBlock, ListRow, SectionHeader, SegmentedControl, TextField, Toggle } from '../../components/ui';
 import { Caption, Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { ProviderRow } from '../../components/search-providers/ProviderRow';
 import { ProviderSheet, TestOutcome } from '../../components/search-providers/ProviderSheet';
 import { TorznabDraft, TorznabSheet } from '../../components/search-providers/TorznabSheet';
 import { CATEGORY_LABEL, ProviderInfo, TORZNAB_PREFIX, allProviderInfo, providerMap, coverage, formatSeconds } from '../../components/search/meta';
 import { loadExtraProviders } from '../../components/search/extra';
-import { clearCookies } from 'maglev-engine';
+import { clearCookies, cookiesLeft } from 'maglev-engine';
 import { SearchPrefs, clearSiteChecks, deleteTorznabApiKey, setTorznabApiKey, useSearchPrefs } from '../../utils/prefs/search';
 import { empty, listsCopy, refusedSourceCopy, sourceCheckCopy } from '../../constants/copy';
 import { useListsVersion } from '../../utils/lists/hooks';
@@ -27,11 +31,7 @@ import { SourceLists } from '../../components/search/SourceLists';
 import { enabledWebIds, useWebSources } from '../../utils/prefs/webSources';
 import { WebSources } from '../../components/search/WebSources';
 
-const WAITS = [
-  { value: 5, label: '5 s' },
-  { value: 8, label: '8 s' },
-  { value: 15, label: '15 s' },
-] as const;
+const WAITS = ([5, 8, 15] as const).map((value) => ({ value, label: settingsBCopy.searchProviders.testSeconds({ seconds: value }) }));
 const LIMITS = [
   { value: 25, label: '25' },
   { value: 50, label: '50' },
@@ -41,7 +41,7 @@ const RESULT_NAME_LINES = [
   { value: 1, label: '1' },
   { value: 2, label: '2' },
   { value: 3, label: '3' },
-  { value: 0, label: 'Full name' },
+  { value: 0, label: settingsBCopy.searchProviders.unlimitedNameLines },
 ] as const;
 
 /** Torznab entries default to every category except adult; the user narrows it per source. */
@@ -61,15 +61,19 @@ const keep = (map: Map<string, any>, id: string) => (node: any) => {
 };
 
 export default function SearchProvidersSettings() {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
   const [prefs, update] = useSearchPrefs();
   const [openId, setOpenId] = useState<string | null>(null);
   const [category, setCategory] = useState<Category>('all');
   const [group, setGroup] = useState<'on' | 'off' | 'risky'>('on');
   const [query, setQuery] = useState('');
   const { focus } = useLocalSearchParams<{ focus?: string }>();
-  const [showOptions, setShowOptions] = useState(!!focus);
+  const [managing, setManaging] = useState(!!focus && focus !== 'search-category');
+  const [showOptions, setShowOptions] = useState(!!focus && !['search-web', 'search-jackett', 'search-lists', 'search-options', 'search-manage', 'search-category'].includes(focus));
+  const { showNotice } = useEngineActions();
+  const [confirmClear, setConfirmClear] = useState(false);
+  const cleared = useRef<Promise<boolean> | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterRef = useRef<View>(null);
   const [torznabOpen, setTorznabOpen] = useState(false);
   const [tests, setTests] = useState<Record<string, TestOutcome>>({});
   const [testing, setTesting] = useState<string | null>(null);
@@ -155,7 +159,7 @@ export default function SearchProvidersSettings() {
         if (r.ok) update((p) => ({ needsCheck: p.needsCheck.filter((x) => x !== id) }));
         return r;
       } catch {
-        setTests((t) => ({ ...t, [id]: { ok: false, ms: 0, message: "Didn't answer" } }));
+        setTests((t) => ({ ...t, [id]: { ok: false, ms: 0, message: settingsBCopy.searchProviders.didNotAnswer } }));
         return null;
       } finally {
         setTesting(null);
@@ -253,7 +257,7 @@ export default function SearchProvidersSettings() {
   const note = (p: ProviderInfo): { text: string; tone: 'normal' | 'warning' | 'danger' } => {
     if (p.turnedOff) return { text: p.turnedOff.note ? listsCopy.providers.turnedOffWithNote(p.turnedOff.note) : listsCopy.providers.turnedOff, tone: 'warning' };
     const t = tests[p.id];
-    if (t && !t.ok) return { text: `${coverage(p)} · not responding`, tone: 'danger' };
+    if (t && !t.ok) return { text: settingsBCopy.searchProviders.notResponding({ coverage: coverage(p) }), tone: 'danger' };
     if (p.unsafeReason) return { text: p.unsafeReason, tone: 'warning' };
     return { text: t?.ok ? `${coverage(p)} · ${formatSeconds(t.ms)}` : coverage(p), tone: 'normal' };
   };
@@ -263,34 +267,128 @@ export default function SearchProvidersSettings() {
   const openPos = open ? prefs.enabled.indexOf(open.id) : -1;
 
   return (
-    <SettingsPage title="Search sources">
+    <SettingsPage title={settingsBCopy.searchProviders.title}>
       <Stack.Screen options={{ headerShown: false }} />
-      <Caption>Maglev asks every source you turn on at the same time. Open a source to set which one wins when two return the same torrent.</Caption>
-
       <View style={styles.section}>
-        <SectionHeader title="Manage sources" />
-        <WebSources title="Web sources" />
         <Card>
-          <ListRow icon="plus" title="Connect Jackett or Prowlarr" subtitle="Search any tracker your server supports, including private ones" onPress={() => setTorznabOpen(true)} />
+          <ListRow title={settingsBCopy.searchProviders.manageSources} expanded={managing} value={managing ? settingsBCopy.searchProviders.hide : undefined}
+            accessibilityHint={managing ? settingsBCopy.searchProviders.hideSettingsHint : settingsBCopy.searchProviders.manageHint}
+            onPress={() => setManaging(value => !value)} />
         </Card>
-        <SourceLists title="Source lists" providers={listProviders} enabled={[...prefs.enabled, ...enabledWebIds(web)]} adult={prefs.adult} />
-        <TextField leadingIcon="search" clearable clearLabel="Clear source search" value={query} onChangeText={setQuery} placeholder="Find a source" accessibilityLabel="Find a source" autoCapitalize="none" autoCorrect={false} />
+        {managing ? (
+          <>
+            <WebSources title={settingsBCopy.searchProviders.webSources} />
+            <Card>
+              <ListRow icon="plus" title={settingsBCopy.searchProviders.connectIndexer} subtitle={settingsBCopy.searchProviders.connectIndexerCaption} onPress={() => setTorznabOpen(true)} />
+            </Card>
+            <SourceLists title={settingsBCopy.searchProviders.sourceLists} providers={listProviders} enabled={[...prefs.enabled, ...enabledWebIds(web)]} adult={prefs.adult} />
+            <Card><ListRow title={settingsBCopy.searchProviders.searchOptions} expanded={showOptions} subtitle={showOptions ? settingsBCopy.searchProviders.hideOptions : settingsBCopy.searchProviders.optionsSummary} onPress={() => setShowOptions((v) => !v)} /></Card>
+            {showOptions ? (
+              <>
+                <View style={styles.section}>
+                  <SectionHeader title={settingsBCopy.searchProviders.visibility} />
+                  <Card>
+                    <ListRow
+                      title={settingsBCopy.searchProviders.showAdultSources}
+                      subtitle={prefs.adult ? settingsBCopy.searchProviders.adultSourcesVisible : settingsBCopy.searchProviders.adultSourcesHidden}
+                      accessory={<Toggle value={prefs.adult} accessibilityLabel={settingsBCopy.searchProviders.showAdultSources} onValueChange={(adult) => {
+                        if (!adult && category === 'adult') setCategory('all');
+                        update({ adult });
+                      }} />}
+                    />
+                    {prefs.adult ? (
+                      <ListRow
+                        title={settingsBCopy.searchProviders.includeAdultInAll}
+                        subtitle={settingsBCopy.searchProviders.includeAdultCaption}
+                        accessory={<Toggle value={prefs.adultInAll} onValueChange={(adultInAll) => update({ adultInAll })} accessibilityLabel={settingsBCopy.searchProviders.includeAdultInAll} />}
+                      />
+                    ) : null}
+                    <ListRow
+                      title={settingsBCopy.searchProviders.warnUnsafe}
+                      subtitle={settingsBCopy.searchProviders.warnUnsafeCaption}
+                      accessory={<Toggle value={prefs.warnUnsafe} onValueChange={(warnUnsafe) => update({ warnUnsafe })} accessibilityLabel={settingsBCopy.searchProviders.warnUnsafe} />}
+                    />
+                    {prefs.clearances.length > 0 || hasRefusals() ? (
+                      <ListRow
+                        icon="trash"
+                        destructive
+                        title={settingsBCopy.searchProviders.clearSiteChecks}
+                        subtitle={sourceCheckCopy.clear(prefs.clearances.length)}
+                        onPress={() => {
+                          haptic('warn');
+                          setConfirmClear(true);
+                        }}
+                      />
+                    ) : null}
+                  </Card>
+                </View>
+
+                <View style={styles.section}>
+                  <SectionHeader title={settingsBCopy.searchProviders.behavior} />
+                  <Card>
+                    <ChipGroup
+                      label={settingsBCopy.searchProviders.waitForSlowSources}
+                      options={WAITS}
+                      value={prefs.waitSeconds}
+                      onChange={(waitSeconds) => update({ waitSeconds })}
+                    />
+                    <ChipGroup label={settingsBCopy.searchProviders.resultsPerSource} options={LIMITS} value={prefs.limit} onChange={(limit) => update({ limit })} />
+                    <ListRow
+                      title={settingsBCopy.searchProviders.hideDead}
+                      subtitle={settingsBCopy.searchProviders.hideDeadCaption}
+                      accessory={<Toggle value={prefs.hideDead} onValueChange={(hideDead) => update({ hideDead })} accessibilityLabel={settingsBCopy.searchProviders.hideDead} />}
+                    />
+                    <ListRow
+                      title={settingsBCopy.searchProviders.trustedOnly}
+                      subtitle={settingsBCopy.searchProviders.trustedOnlyCaption}
+                      accessory={<Toggle value={prefs.trustedUploadersOnly} onValueChange={(trustedUploadersOnly) => update({ trustedUploadersOnly })} accessibilityLabel={settingsBCopy.searchProviders.trustedOnly} />}
+                    />
+                  </Card>
+                </View>
+
+                <View style={styles.section}>
+                  <SectionHeader title={settingsBCopy.searchProviders.results} />
+                  <Card>
+                    <ChipGroup
+                      label={settingsBCopy.searchProviders.resultNameLines}
+                      options={RESULT_NAME_LINES}
+                      value={prefs.resultNameLines}
+                      onChange={(resultNameLines) => update({ resultNameLines })}
+                    />
+                  </Card>
+                  <Caption>{settingsBCopy.searchProviders.resultNameLinesCaption}</Caption>
+                </View>
+              </>
+            ) : null}
+          </>
+        ) : null}
+        <View style={styles.searchRow}>
+          <View style={styles.field}>
+            <TextField leadingIcon="search" clearable clearLabel={settingsBCopy.searchProviders.clearSearch} value={query} onChangeText={setQuery} placeholder={settingsBCopy.searchProviders.findSource} accessibilityLabel={settingsBCopy.searchProviders.findSource} autoCapitalize="none" autoCorrect={false} />
+          </View>
+          <FocusAnchor anchorKey={rowKey(settingsBCopy.searchProviders.mediaKinds)}>
+            <IconButton icon="filter" pressableRef={filterRef} selected={category !== 'all'}
+              accessibilityLabel={settingsBCopy.searchProviders.showSourcesForCategory({ category: CATEGORY_LABEL[category] })}
+              onPress={() => { Keyboard.dismiss(); setFilterOpen(true); }} />
+          </FocusAnchor>
+        </View>
+        {category !== 'all' ? <Caption>{settingsBCopy.searchProviders.showingSourcesFor({ category: CATEGORY_LABEL[category] })}</Caption> : null}
         <SegmentedControl
           variant="underline"
-          accessibilityLabel="Source groups"
+          accessibilityLabel={settingsBCopy.searchProviders.sourceGroups}
           value={group}
           onChange={setGroup}
           options={[
-            { value: 'on', label: 'On', count: onList.length + checkList.length, pressableRef: onGroupRef },
-            { value: 'off', label: 'Off', count: offList.length },
-            { value: 'risky', label: 'Risky', count: riskyList.length },
+            { value: 'on', label: settingsBCopy.states.on, count: onList.length + checkList.length, pressableRef: onGroupRef },
+            { value: 'off', label: settingsBCopy.searchProviders.disabledSources, count: offList.length },
+            { value: 'risky', label: settingsBCopy.searchProviders.riskySources, count: riskyList.length },
           ]}
         />
       </View>
 
       {group === 'on' && shownChecks.length > 0 ? (
         <View style={styles.section}>
-          <SectionHeader title="Needs a quick check" />
+          <SectionHeader title={settingsBCopy.searchProviders.needsSiteCheck} />
           {checkPages}
           <Card>
             {shownChecks.map((p, i) => (
@@ -313,92 +411,7 @@ export default function SearchProvidersSettings() {
         </View>
       ) : null}
 
-      <Card><ListRow title="Search options" subtitle={showOptions ? "Hide options" : "Adult sources, warnings and search behaviour"} onPress={() => setShowOptions((v) => !v)} /></Card>
-      {showOptions ? <>
-      <View style={styles.section}>
-        <SectionHeader title="What sources to show" />
-        <Card>
-          <ListRow
-            title="Show adult sources"
-            subtitle={prefs.adult ? 'Adult sources are listed under Off' : 'Hidden until you turn this on'}
-            accessory={<Toggle value={prefs.adult} onValueChange={(adult) => update({ adult })} accessibilityLabel="Show adult sources" />}
-          />
-          {prefs.adult ? (
-            <ListRow
-              title="Include adult results in All"
-              subtitle="Off keeps adult results under the Adult chip only."
-              accessory={<Toggle value={prefs.adultInAll} onValueChange={(adultInAll) => update({ adultInAll })} accessibilityLabel="Include adult results in All" />}
-            />
-          ) : null}
-          <ListRow
-            title="Warn about risky sources"
-            subtitle="Mark results from sources known for fake or harmful uploads."
-            accessory={<Toggle value={prefs.warnUnsafe} onValueChange={(warnUnsafe) => update({ warnUnsafe })} accessibilityLabel="Warn about risky sources" />}
-          />
-          {prefs.clearances.length > 0 || hasRefusals() ? (
-            <ListRow
-              icon="trash"
-              title="Clear robot-check passes"
-              subtitle={sourceCheckCopy.clear(prefs.clearances.length)}
-              onPress={() => {
-                const hosts = clearSiteChecks();
-                setPassedHere(new Set());
-                void clearCookies(hosts.map((h) => `https://${h.host}/`));
-              }}
-            />
-          ) : null}
-        </Card>
-      </View>
-
-      <View style={styles.section}>
-        <SectionHeader title="How search behaves" />
-        <Card>
-          <ChipGroup
-            label="Wait for slow sources"
-            options={WAITS}
-            value={prefs.waitSeconds}
-            onChange={(waitSeconds) => update({ waitSeconds })}
-          />
-          <ChipGroup label="Results per source" options={LIMITS} value={prefs.limit} onChange={(limit) => update({ limit })} />
-          <ListRow
-            title="Hide dead torrents"
-            subtitle="Results no one is sharing"
-            accessory={<Toggle value={prefs.hideDead} onValueChange={(hideDead) => update({ hideDead })} accessibilityLabel="Hide dead torrents" />}
-          />
-          <ListRow
-            title="Trusted uploaders only"
-            subtitle="Hide Pirate Bay uploads from ordinary members"
-            accessory={<Toggle value={prefs.trustedUploadersOnly} onValueChange={(trustedUploadersOnly) => update({ trustedUploadersOnly })} accessibilityLabel="Trusted uploaders only" />}
-          />
-        </Card>
-      </View>
-
-      <View style={styles.section}>
-        <SectionHeader title="Results" />
-        <Card>
-          <ChipGroup
-            label="Result name lines"
-            options={RESULT_NAME_LINES}
-            value={prefs.resultNameLines}
-            onChange={(resultNameLines) => update({ resultNameLines })}
-          />
-        </Card>
-        <Caption>How many lines a long result name can use in Search.</Caption>
-      </View>
-
-      </> : null}
-
-      <View style={styles.section}>
-        <SectionHeader title="Show sources for" />
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow} accessibilityRole="radiogroup" accessibilityLabel="Show sources for">
-          {CATEGORY_ORDER.filter((c) => c !== 'adult' || prefs.adult).map((c) => (
-            <Chip key={c} label={CATEGORY_LABEL[c]} role="radio" selected={category === c} onPress={() => setCategory(c)} />
-          ))}
-        </ScrollView>
-      </View>
-
-      {group === 'on' ? <View style={styles.section}>
-        <SectionHeader title={`On · ${onList.length + checkList.length}`} />
+      {group === 'on' && (shownOn.length > 0 || shownChecks.length === 0) ? <View style={styles.section}>
         {onPages}
         <Card>
           {shownOn.length === 0 && shownChecks.length === 0 ? (
@@ -428,7 +441,6 @@ export default function SearchProvidersSettings() {
 
       {group === 'off' ? (
         <View style={styles.section}>
-          <SectionHeader title="Off" />
           {offPages}
           <Card>
             {shownOff.length === 0 ? <EmptyBlock icon="search" title={empty.settingsSourcesMissing.title} body={empty.settingsSourcesMissing.body} /> : null}
@@ -454,7 +466,6 @@ export default function SearchProvidersSettings() {
 
       {group === 'risky' ? (
         <View style={styles.section}>
-          <SectionHeader title="Risky" />
           {riskyPages}
           <Card>
             {shownRisky.length === 0 ? <EmptyBlock icon="search" title={empty.settingsRiskyMissing.title} body={empty.settingsRiskyMissing.body} /> : null}
@@ -466,8 +477,18 @@ export default function SearchProvidersSettings() {
         </View>
       ) : null}
 
-      <Caption>Maglev doesn't host or index anything. Sources are third-party websites; you're responsible for what you download.</Caption>
+      <Caption>{settingsBCopy.searchProviders.thirdPartyNotice}</Caption>
 
+      <Sheet title={settingsBCopy.searchProviders.mediaKinds} visible={filterOpen} onClose={() => setFilterOpen(false)} returnFocusRef={filterRef}>
+        <View accessibilityRole="radiogroup" accessibilityLabel={settingsBCopy.searchProviders.mediaKinds}>
+          <Card>
+            {CATEGORY_ORDER.filter((c) => c !== 'adult' || prefs.adult).map((c) => (
+              <ListRow key={c} title={CATEGORY_LABEL[c]} selected={category === c}
+                onPress={() => { setCategory(c); setFilterOpen(false); }} />
+            ))}
+          </Card>
+        </View>
+      </Sheet>
       <ProviderSheet
         provider={open}
         prefs={prefs}
@@ -501,13 +522,42 @@ export default function SearchProvidersSettings() {
           }}
         />
       ) : null}
+      <Dialog
+        visible={confirmClear}
+        title={sourceCheckCopy.clearTitle}
+        icon="warning"
+        onClose={() => setConfirmClear(false)}
+        onExited={() => {
+          void cleared.current?.then((remaining) => showNotice({
+            message: remaining ? sourceCheckCopy.remaining : sourceCheckCopy.cleared,
+            error: remaining,
+          }, remaining ? 5000 : 2500));
+          cleared.current = null;
+        }}
+        actions={
+          <ButtonPair>
+            <Button label={settingsBCopy.searchProviders.clearPasses} variant="dangerFilled" fullWidth guardKey="clear-passes" onPress={() => {
+              const hosts = clearSiteChecks();
+              setPassedHere(new Set());
+              const urls = hosts.map((h) => `https://${h.host}/`);
+              cleared.current = clearCookies(urls)
+                .then(() => Promise.all(urls.map((url) => cookiesLeft(url))))
+                .then((remaining) => remaining.some(Boolean));
+              setConfirmClear(false);
+            }} />
+            <Button label={decisionCopy.cancel.robotChecks} variant="secondary" fullWidth onPress={() => setConfirmClear(false)} />
+          </ButtonPair>
+        }
+      >
+        <Caption>{sourceCheckCopy.clearNote}</Caption>
+      </Dialog>
       <TorznabSheet visible={torznabOpen} onClose={() => setTorznabOpen(false)} onAdd={addTorznab} />
     </SettingsPage>
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
-  StyleSheet.create({
-    filterRow: { gap: spacing.sm, paddingVertical: spacing.xs },
-    section: { gap: spacing.sm },
-  });
+const styles = StyleSheet.create({
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  field: { flex: 1 },
+  section: { gap: spacing.sm },
+});

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { Keyboard, StyleSheet, Text } from 'react-native';
 import { useRootNavigationState, useRouter } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
@@ -13,15 +14,15 @@ export function SettingsSearchField({ query, onChangeQuery }: { query: string; o
     <TextField
       leadingIcon="search"
       clearable
-      clearLabel="Clear search"
+      clearLabel={settingsBCopy.settings.search.clear}
       size="lg"
       value={query}
       onChangeText={onChangeQuery}
-      placeholder="Search settings"
+      placeholder={settingsBCopy.settings.search.title}
       autoCapitalize="none"
       autoCorrect={false}
       returnKeyType="search"
-      accessibilityLabel="Search settings"
+      accessibilityLabel={settingsBCopy.settings.search.title}
     />
   );
 }
@@ -32,7 +33,7 @@ export function SettingsSearchResults({ query }: { query: string }) {
   const s = useMemo(() => makeStyles(colors), [colors]);
   const results = useMemo(() => searchSettings(query), [query]);
   if (results.length === 0) {
-    return <Text style={s.empty}>{`No settings match "${query.trim()}".`}</Text>;
+    return <Text style={s.empty}>{settingsBCopy.settings.search.noMatch({ query: query.trim() })}</Text>;
   }
   return (
     <Card>
@@ -48,7 +49,9 @@ function ResultRow({ entry }: { entry: SettingEntry }) {
   // On a cold start a tap can land before the root layout has mounted; pushing then throws. Wait for it.
   const ready = Boolean(useRootNavigationState()?.key);
   const [pending, setPending] = useState(false);
-  const subtitle = entry.section ? `${entry.pageTitle} · ${entry.section}` : entry.pageTitle;
+  const subtitle = entry.section
+    ? settingsBCopy.settings.search.resultLocation({ page: entry.pageTitle, section: entry.section })
+    : entry.page === 'language' ? settingsBCopy.settings.sections.general : entry.pageTitle;
   const open = () => {
     // A route may carry its own query (for example /stats?sheet=ticket). Router params replace the pathname's query,
     // so split it out and send both, or the screen never sees the query.

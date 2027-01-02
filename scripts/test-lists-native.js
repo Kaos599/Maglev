@@ -64,7 +64,7 @@ check('network facts distinguish unmetered cellular from Wi-Fi and Ethernet', ()
 });
 check('native filter policy follows every request through pinned commits, fallback, includes and redirects', () => {
   const get = fetcher.slice(fetcher.indexOf('private fun get('), fetcher.indexOf('internal fun readCapped('));
-  must(/while \(true\)[\s\S]*?if \(!allowed\(\)\) throw PolicyBlocked\(\)[\s\S]*?\.openConnection\(\)/.test(get), 'no current policy inside redirect loop');
+  must(/while \(true\)[\s\S]*?if \(!allowed\(\)\) throw PolicyBlocked\(\)\s+val conn = try \{\s+OwnNetwork\.connection\(URL\(url\), null\)/.test(get), 'no current policy inside redirect loop');
   for (const name of ['fetch', 'fetchFrom', 'expandIncludes', 'pinnedCommit', 'lookupCommit', 'get']) {
     must(new RegExp('fun ' + name + '\\(\\s*[^\\n]*allowed: \\(\\) -> Boolean[,)]').test(fetcher), 'required policy missing from ' + name);
   }

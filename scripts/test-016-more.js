@@ -18,13 +18,19 @@ const check = (name, ok) => {
   check('a general source shows under every filter', providerCovers({ categories: ['all'] }, 'games'));
 
   const sp = read('app/settings/search-providers.tsx');
-  check('settings: category chips as a radio group', /accessibilityRole="radiogroup" accessibilityLabel="Show sources for"/.test(sp) && /role="radio"/.test(sp));
+  const { settingsBCopy } = await import('../constants/settingsBCopy.ts');
+  check('settings: category sheet as a radio group', settingsBCopy.searchProviders.mediaKinds === 'Show sources for'
+    && /accessibilityRole="radiogroup" accessibilityLabel=\{settingsBCopy\.searchProviders\.mediaKinds\}/.test(sp) && sp.includes('<ListRow key={c} title={CATEGORY_LABEL[c]} selected={category === c}') && sp.includes('setCategory(c); setFilterOpen(false)'));
   check('settings: On and Off lists are filtered', /shownOn\.map/.test(sp) && /shownOff\.map/.test(sp));
   check('settings: needs-a-check list is not filtered', /checkList\.map/.test(sp) && !/checkList[^\n]*providerCovers/.test(sp));
-  check('settings: adult chip only when adult sources are shown', /c !== 'adult' \|\| prefs\.adult/.test(sp));
+  check('settings: adult filter only when adult sources are shown', /c !== 'adult' \|\| prefs\.adult/.test(sp));
 
   const st = read('app/(tabs)/settings.tsx');
-  check('App group order is About, Updates, Stats (0.26)', /appRows[^=]*=\s*\[\s*\{[^}]*title: 'About'[\s\S]*?title: 'Updates'/.test(st));
+  const { settingsACopy } = await import('../constants/settingsACopy.ts');
+  check('App group order is About, Updates, Stats (0.26)',
+    settingsACopy.about.about === 'About' && settingsBCopy.updates.title === 'Updates'
+    && /appRows[^=]*=\s*\[\s*\{[^}]*title: settingsACopy\.about\.about[\s\S]*?title: settingsBCopy\.updates\.title/.test(st)
+    && /appRows\.map[\s\S]*?<StatsRow\s*\/>/.test(st));
   check('no persistent scrollbar (0.25: removed on request)', !/persistentScrollbar/.test(st));
   const sheet = read('components/ui/Sheet.tsx');
   const radio = read('components/ui/RadioCard.tsx');
@@ -34,7 +40,9 @@ const check = (name, ok) => {
   check('pill is dismissed by reaching the end, not a nudge', /if \(end && m\.y > 0\) dismissHint\(\)/.test(st) && !/y > 4\) dismissHint/.test(st));
 
   const layout = read('app/(tabs)/_layout.tsx');
-  check('Browser tab uses its animated glyph', /tab\('browse', 'Browser', 'tab-browse'/.test(layout));
+  const { tabsCopy } = await import('../constants/copy.ts');
+  check('Browser tab uses its title and animated glyph', tabsCopy.names.browse === 'Browser'
+    && /tab\('browse', tabsCopy\.names\.browse, 'tab-browse'/.test(layout));
 
   console.log(failed ? `\n${failed} failed` : '\n0.16 more: all passed');
   process.exit(failed ? 1 : 0);

@@ -2,6 +2,17 @@
 
 use super::*;
 
+impl Inner {
+    /// A chunked restart discards the old prefix. Until the writer gets another
+    /// turn, reserve at least its refused first chunk without changing file facts.
+    pub(super) fn write_budget(&self, row: &DlRecord) -> (Option<u64>, u64) {
+        match self.live.get(&row.id).and_then(|l| l.restart_floor) {
+            Some(bytes) => (Some(row.size.unwrap_or(0).max(bytes)), 0),
+            None => (row.size, row.held),
+        }
+    }
+}
+
 impl Downloads {
     // ---- state changes ------------------------------------------------------------------------------------------
 
@@ -43,15 +54,24 @@ impl Downloads {
     /// folder's volume, the one the guard reads too. While the guard's `storage_full` tag holds, the guard's release
     /// level counts instead, so the two agree. The caller holds `admission()` until it has written the outcome.
     pub(super) fn resume_admission(&self, id: &str) -> Admitted {
-        let Some((folder, size, held, binding)) = self.inner.lock().records.get(id).map(|r| {
-            (PathBuf::from(&r.folder), r.size, r.held, r.delivery_tree.clone())
-        }) else {
-            return Admitted::GO;
+        let (folder, size, held, binding) = {
+            let inner = self.inner.lock();
+            let Some(row) = inner.records.get(id) else { return Admitted::GO };
+            let (size, held) = inner.write_budget(row);
+            (PathBuf::from(&row.folder), size, held, row.delivery_tree.clone())
         };
+        self.writer_admission(id, &folder, size, held, binding.as_deref())
+    }
+
+    /// Also used before restarting over an existing file. Only bytes the writer
+    /// will reuse count against the local need, never against the published copy.
+    pub(super) fn writer_admission(
+        &self, id: &str, folder: &Path, size: Option<u64>, held: u64, binding: Option<&str>,
+    ) -> Admitted {
         let guard = self.blocked.lock().iter().any(|t| t == crate::scheduler::TAG_STORAGE_FULL);
-        let target = self.download_target(binding.as_deref());
-        let others = self.others_need(&folder, Some(id), target.as_ref());
-        self.resume_bound(&folder, size, held, others, guard, target.as_ref())
+        let target = self.download_target(binding);
+        let others = self.others_need(folder, Some(id), target.as_ref());
+        self.resume_bound(folder, size, held, others, guard, target.as_ref())
     }
 
     /// The resume admission's lock (see the `admission` field). Never taken while holding the download list's lock.
@@ -114,6 +134,19 @@ impl Downloads {
         storage_pause_tag(tag, None)
     }
 
+    /// The tag and the reason of a storage pause. `closed`: Android refuses new files in its folder.
+    pub(super) fn note_storage_hold(&self, r: &mut DlRecord, tag: Option<&str>, closed: bool) {
+        if closed {
+            r.paused_tag = Some(crate::scheduler::HEALTH_STORAGE_UNAVAILABLE.to_string());
+            r.error = Some(access_off_info());
+            return;
+        }
+        if waits_for_access(r) {
+            r.error = None;
+        }
+        r.paused_tag = Some(self.storage_tag(r, tag));
+    }
+
     /// Picked roots override the default, including when Settings changes during a pause.
     pub(crate) fn target_bytes(&self, folder: &Path) -> Option<u64> {
         match self.target_figure(folder)? {
@@ -123,19 +156,26 @@ impl Downloads {
     }
 
     fn target_figure(&self, folder: &Path) -> Option<i64> {
-        Some(if let Some(root) = Self::picked_root(folder) {
-            self.targets.lock().free.get(root.to_string_lossy().as_ref()).copied().unwrap_or(TARGET_UNKNOWN)
-        } else if folder.starts_with(&self.default_dir) {
-            self.target_free.load(Ordering::SeqCst)
-        } else {
-            return None;
-        })
+        let targets = self.targets.lock();
+        if let Some(root) = Self::picked_root(folder) {
+            return Some(targets.free.get(root.to_string_lossy().as_ref()).copied().unwrap_or(TARGET_UNKNOWN));
+        }
+        self.staged_figure(folder, &targets)
+    }
+
+    /// The figure of the copy that ordinary staged downloads still owe. Without one of its own it is the default's.
+    fn staged_figure(&self, folder: &Path, targets: &TargetSpaces) -> Option<i64> {
+        let staged = targets.staging.as_ref().is_some_and(|root| folder.starts_with(root));
+        targets
+            .staging_free
+            .filter(|_| staged)
+            .or_else(|| folder.starts_with(&self.default_dir).then(|| self.target_free.load(Ordering::SeqCst)))
     }
 
     fn copy_drive<'a>(&self, folder: &Path, targets: &'a TargetSpaces) -> Option<&'a str> {
         let key = if let Some(root) = Self::picked_root(folder) {
             root.to_str()?
-        } else if folder.starts_with(&self.default_dir) && self.target_free.load(Ordering::SeqCst) >= 0 {
+        } else if self.staged_figure(folder, targets).is_some_and(|free| free >= 0) {
             ""
         } else {
             return None;
@@ -255,7 +295,8 @@ impl Downloads {
         let need = |r: &DlRecord| {
             let folder = PathBuf::from(&r.folder);
             let pinned = self.download_target(r.delivery_tree.as_deref());
-            let size = r.size.unwrap_or(0);
+            let (size, held) = inner.write_budget(r);
+            let size = size.unwrap_or(0);
             // Keep charging a legacy staged file to its delivery drive even when the default writes directly.
             let pending_drive = match pinned {
                 Some((drive, _)) => Some(drive),
@@ -266,7 +307,7 @@ impl Downloads {
             Writer {
                 pending_drive,
                 folder,
-                remaining: size.saturating_sub(r.held),
+                remaining: size.saturating_sub(held),
                 total,
             }
         };
@@ -428,7 +469,23 @@ impl Downloads {
         live.opening = !probe;
         let (me, id, turn) = (self.clone(), id.to_string(), live.turn.clone());
         let jh = self.handle.spawn(async move {
-            let held = turn.lock().await;
+            // A server that refused the previous split itself can leave a Retry-After on this network. A pause can
+            // cancel this wait too, so keep the deadline in Live and release the turn while asleep. Refusals of one
+            // connection too many don't wait here: they stay in Live and the next split takes them over.
+            let held = loop {
+                let held = turn.lock().await;
+                let wait = me.update(&id, |rec, live| {
+                    let (source, deadline) = live.split_deadline.as_ref()?;
+                    if deadline.spent() {
+                        live.split_deadline = None;
+                        return None;
+                    }
+                    (deadline.pending() && *source == target_key(&rec.url)).then(|| deadline.clone())
+                });
+                let Some(Some(deadline)) = wait else { break held };
+                drop(held);
+                deadline.wait().await;
+            };
             // The transfer reads its offset from the sidecar, so a stop that isn't in it yet goes there first. The run
             // before this one may have opened its part after `opening` was set above, and said so. It has ended now, and
             // this one has opened nothing yet.
@@ -517,13 +574,14 @@ impl Downloads {
     }
 
     /// Apply the machine's state to a record. Download again uses a copy until its first save succeeds.
-    pub(super) fn set_record_state(&self, rec: &mut DlRecord, next: State, tag: Option<&str>) {
+    pub(super) fn set_record_state(&self, rec: &mut DlRecord, next: State, tag: Option<&str>, access_off: bool) {
         let before = rec.state;
         rec.state = next;
         match next {
             State::Paused(PauseReason::User) => rec.paused_tag = Some("user".to_string()),
             State::Paused(PauseReason::Storage) => {
-                rec.paused_tag = Some(self.storage_tag(rec, tag));
+                let closed = access_off || crate::folder_access::must_wait_lately(Path::new(&rec.folder));
+                self.note_storage_hold(rec, tag, closed);
             }
             State::Paused(_) => {
                 if before != next || tag.is_some() {
@@ -596,6 +654,16 @@ impl Downloads {
             let rec = inner.records.get_mut(id)?;
             let live = inner.live.entry(id.to_string()).or_default();
             let ev = prepare(rec, live)?;
+            // The access can go at any moment: a refused open, rename or write then holds the download and doesn't fail it.
+            // The list is locked here, so a folder tried a moment ago is not tried again.
+            let folder = Path::new(&rec.folder);
+            let ev = match ev {
+                // With the card out the same write fails as refused, as missing or with an error of its own, by the moment.
+                Event::Eacces | Event::StorageGone | Event::MuxFailed | Event::Transient { .. } if card_is_out(folder) => Event::CardOut,
+                Event::Eacces | Event::StorageGone | Event::MuxFailed
+                    if crate::folder_access::must_wait_lately(folder) || own_part_refused(folder, &rec.name) => Event::AccessOff,
+                ev => ev,
+            };
             live.sidecar_changed();
             (rec.state, ev)
         };
@@ -607,6 +675,9 @@ impl Downloads {
         };
         let rec = inner.records.get_mut(id)?;
         let live = inner.live.entry(id.to_string()).or_default();
+        if (waits_for_access(rec) || ev == Event::CardOut) && next != before {
+            rec.error = None;
+        }
         // Audio-extraction downloads always hold in Verifying with mux_needed = true until Kotlin finishes or removes them.
         if rec.extract_audio && next == State::Verifying {
             rec.mux_needed = true;
@@ -618,9 +689,16 @@ impl Downloads {
         // Count what the stretch that is ending downloaded, before the effects touch `held`.
         account_leave(rec, live, before, self.metered.load(Ordering::Relaxed));
 
-        self.set_record_state(rec, next, tag);
+        self.set_record_state(rec, next, tag, ev == Event::AccessOff);
+        if !matches!(next, State::Paused(_) | State::Queued) {
+            live.restart_floor = None;
+        }
         if next == State::Finished {
             rec.allowed_anyway = false;
+        }
+        // The server answered without giving the file, so the size the app showed before the add no longer holds.
+        if rec.status.is_some() || rec.wait_for.is_some() || next == State::Error(DlError::NotAFile) {
+            rec.seen_size = None;
         }
         match next {
             State::Error(e) => {
@@ -704,6 +782,11 @@ impl Downloads {
                 Effect::RenamePart => {
                     if let Err(msg) = files::finish_files_reserved(rec, &reserved) {
                         warn!("could not finish the download: {msg}");
+                        if crate::folder_access::must_wait(Path::new(&rec.folder)) {
+                            rec.state = State::Paused(PauseReason::Storage);
+                            self.note_storage_hold(rec, None, true);
+                            continue;
+                        }
                         rec.state = State::Error(DlError::Permission);
                         rec.error = Some(DlErrInfo {
                             code: DlError::Permission.as_str().to_string(),
@@ -919,9 +1002,20 @@ impl Downloads {
         };
         #[cfg(test)]
         self.restart_gap();
-        let guard = self.inner.lock();
-        let current = guard.records.contains_key(id) && guard.live.get(id).map_or(0, |l| l.side_epoch) == ticket;
-        current.then(|| staged.commit())
+        let mut guard = self.inner.lock();
+        if guard.live.get(id).map_or(0, |l| l.side_epoch) != ticket { return None; }
+        let rec = guard.records.get_mut(id)?;
+        let result = staged.commit();
+        // A relink may accept exactly one old checkpoint. Only a successful
+        // replacement makes the normal current-link identity authoritative.
+        if result.is_ok() && side.stream.is_some() && rec.relinked_checkpoint.take().is_some() {
+            rec.verified_stream_parts.clear();
+            drop(guard);
+            if !self.save() {
+                return Some(Err(io::Error::other("Couldn't save the new stream checkpoint")));
+            }
+        }
+        Some(result)
     }
 }
 

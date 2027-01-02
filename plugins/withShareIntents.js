@@ -9,12 +9,15 @@ const MARKER = 'MaglevShareIntent.rewrite';
 
 const KOTLIN = `package ${PACKAGE}
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import com.maglev.engine.share.ShareHandoff
 
 /** Rewrites ACTION_SEND / ACTION_SEND_MULTIPLE into ACTION_VIEW so expo-router sees the payload as intent data. */
 object MaglevShareIntent {
+    private val UPDATE_NOTICE = Regex("maglev://settings/updates[?]at=[0-9]+")
     private val MAGNET = Regex("magnet:\\\\?[^\\\\s\\"'<>]+", RegexOption.IGNORE_CASE)
     private val TORRENT_URL = Regex("https?://[^\\\\s\\"'<>]+\\\\.torrent(?:\\\\?[^\\\\s\\"'<>]*)?", RegexOption.IGNORE_CASE)
     /** Any other web link in shared text starts a download from a link. Magnets and .torrent links win. */
@@ -35,6 +38,25 @@ object MaglevShareIntent {
         } else {
             Uri.parse("maglev://share?" + sources.joinToString("&") { "u=" + Uri.encode(it) })
         }
+    }
+
+    /**
+     * A link for an activity that was only just made. When the process of an open task is gone, Android makes the activity
+     * again with the intent it first had and hands over the new one right after, before React Native listens for links, so
+     * the link would open nothing. The one-shot store keeps it for the start-up routing instead, which prefers it to the
+     * old start link, or in the queue while the access to all files is off. False when the link goes on its usual way.
+     */
+    @JvmStatic
+    fun keepEarly(activity: Activity, intent: Intent): Boolean {
+        if (intent.action != Intent.ACTION_VIEW) return false
+        val link = intent.data?.toString() ?: return false
+        // Updates opens even while storage access is off. Replace the restored task's old launch
+        // link so the router can check the timestamp without waiting for the share queue.
+        if (UPDATE_NOTICE.matches(link)) {
+            activity.setIntent(intent)
+            return true
+        }
+        return ShareHandoff.put(activity, link)
     }
 
     private fun textSource(intent: Intent): String? {
@@ -66,7 +88,8 @@ function applyMainActivity(src) {
   if (!onCreate.test(src)) throw new Error('withShareIntents: MainActivity.onCreate not found');
   let out = src.replace(
     onCreate,
-    `override fun onNewIntent(intent: Intent) {\n    ${MARKER}(intent)\n    super.onNewIntent(intent)\n  }\n\n  $1    ${MARKER}(intent)\n`,
+    `private var shown = false\n\n  override fun onResume() {\n    super.onResume()\n    shown = true\n  }\n\n  ` +
+      `override fun onNewIntent(intent: Intent) {\n    ${MARKER}(intent)\n    if (!shown && MaglevShareIntent.keepEarly(this, intent)) return\n    super.onNewIntent(intent)\n  }\n\n  $1    ${MARKER}(intent)\n`,
   );
   if (!/^import android\.content\.Intent$/m.test(out)) {
     out = out.replace(/^(package .*\n)/m, '$1\nimport android.content.Intent\n');
@@ -81,7 +104,7 @@ const OPEN_WEB_LINK = 'com.maglev.OpenWebLink';
 const A = 'android.intent.action.';
 const C = 'android.intent.category.';
 /** Shown in the text-selection menu (per-filter label: https://developer.android.com/guide/topics/manifest/intent-filter-element#label). */
-const PROCESS_TEXT_LABEL = 'Download with Maglev';
+const PROCESS_TEXT_LABEL = '@string/maglev_process_text';
 const TORRENT_TYPES = ['application/x-bittorrent', 'application/x-torrent'];
 /**
  * Types a browser can attach to an http(s) VIEW when it hands a download to another app. A filter with a mime type

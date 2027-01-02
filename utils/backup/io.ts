@@ -23,7 +23,7 @@ import { getFeedAutomation, syncRestoredFeeds } from '../prefs/feedAutomation';
 import { getUpdatePrefs, normalizeUpdatePrefs, updateUpdatePrefs } from '../prefs/update';
 import { getListPrefs, normalizeListPrefs } from '../prefs/lists';
 import { setListsAutoCheck } from '../lists';
-import { updateLinkDownloadPrefs, normalizeDownloadParts, normalizeStreamChunks } from '../prefs/linkDownloads';
+import { legacyPartsChoice, updateLinkDownloadPrefs, normalizeDownloadParts, normalizeStreamChunks } from '../prefs/linkDownloads';
 import { cachedStatsPrefs, publishStatsPrefs, normalizeStatsPrefs } from '../stats/prefs';
 import { setCatchCopiedLinks } from '../prefs/clipboard';
 import { saveTransferSort, setFileNameLines, setTransferNameLines, normalizeNameLines, SORT_KEYS } from '../prefs/transfers';
@@ -764,6 +764,7 @@ export async function applyPref(key: PrefKey, value: unknown): Promise<RemovedSe
         throw new Error('Unknown local download setting');
       }
       for (const field of ['downloadParts', 'streamChunks'] as const) {
+        if (field === 'downloadParts' && legacyPartsChoice(data[field])) continue;
         if (field in data && data[field] !== next[field]) throw new Error('Invalid download choice');
       }
       commitPreference(key, stored, next);

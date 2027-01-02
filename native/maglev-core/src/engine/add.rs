@@ -72,26 +72,33 @@ impl reqwest::dns::Resolve for PublicOnlyResolver {
 /// redirects (each https and not local), names resolved by `PublicOnlyResolver`. With a proxy set, requests go
 /// through it like every other connection (the proxy resolves names itself). `total` is the whole-request timeout.
 pub(super) fn public_https_client(proxy: Option<&str>, total: Option<Duration>) -> Result<reqwest::Client, String> {
-    let policy = reqwest::redirect::Policy::custom(|attempt| {
-        let ok = attempt.url().scheme() == "https"
+    public_client(proxy, total, false)
+}
+
+/// Only an explicitly supplied HTTP torrent may start in cleartext. A later
+/// upgrade to HTTPS cannot be downgraded again.
+fn public_client(proxy: Option<&str>, total: Option<Duration>, allow_http: bool) -> Result<reqwest::Client, String> {
+    let policy = reqwest::redirect::Policy::custom(move |attempt| {
+        let scheme = attempt.url().scheme();
+        let ok = (scheme == "https" || (allow_http && scheme == "http"
+            && attempt.previous().last().is_some_and(|previous| previous.scheme() == "http")))
+            && attempt.url().username().is_empty() && attempt.url().password().is_none()
             && attempt.url().host_str().is_some_and(|h| !crate::http_dl::rules::is_non_public_host(h));
         if attempt.previous().len() > MAX_EXACT_SOURCE_REDIRECTS {
             attempt.error("too many redirects")
         } else if !ok {
-            attempt.error("redirect to an address that is not public https")
+            attempt.error("redirect to an unsupported address")
         } else {
             attempt.follow()
         }
     });
-    // An IP literal in a URL never reaches the resolver, so plain http is refused outright here, and web seed URLs
-    // are also checked before every worker starts (`SessionOptions::web_seed_url_ok`), which covers literals
-    // restored from an earlier run.
+    // Initial literals are checked at source admission and at web seed worker startup.
     // HTTP/1.1 only, as before reqwest's `http2` feature was on for link downloads: this client has no way back to
     // HTTP/1.1 when a host refuses an HTTP/2 client that isn't a browser (see `http_dl::client`).
     let mut builder = librqbit::maglev_tls::client_builder()
         .http1_only()
         .redirect(policy)
-        .https_only(true)
+        .https_only(!allow_http)
         .dns_resolver(Arc::new(PublicOnlyResolver))
         .connect_timeout(Duration::from_secs(10));
     if let Some(total) = total {
@@ -129,6 +136,10 @@ pub(super) async fn fetch_exact_source(url: &str, proxy: Option<&str>) -> Result
         return Err("not fetched through a proxy".into());
     }
     let client = public_https_client(proxy, Some(EXACT_SOURCE_TIMEOUT))?;
+    read_torrent(&client, url).await
+}
+
+async fn read_torrent(client: &reqwest::Client, url: &str) -> Result<Bytes, String> {
     let mut resp = client.get(url).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status().as_u16()));
@@ -144,6 +155,24 @@ pub(super) async fn fetch_exact_source(url: &str, proxy: Option<&str>) -> Result
         body.extend_from_slice(&chunk);
     }
     Ok(Bytes::from(body))
+}
+
+/// The same deadline covers both the remote read and listing the torrent.
+async fn metadata_deadline<T>(limit: Option<Duration>, task: impl std::future::Future<Output = T>) -> Result<T, EngineError> {
+    match limit {
+        Some(d) => tokio::time::timeout(d, task).await.map_err(|_| {
+            EngineError::new(ErrorCode::MetadataTimeout, "Couldn't find this torrent's info in time")
+        }),
+        None => Ok(task.await),
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn metadata_deadline_includes_waiting_for_torrent_bytes() {
+    let read = std::future::pending::<()>();
+    let error = metadata_deadline(Some(Duration::from_millis(1)), read).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::MetadataTimeout);
 }
 
 /// What an add answers while another transfer holds one of its files.
@@ -184,7 +213,25 @@ impl MaglevEngine {
             _ => Vec::new(),
         };
         let add = match src {
-            Source::Magnet(_) | Source::Url(_) => AddTorrent::from_url(raw.trim().to_string()),
+            Source::Magnet(_) => AddTorrent::from_url(raw.trim().to_string()),
+            Source::Url(url) => {
+                let proxy = self.config.lock().proxy_url.clone();
+                let load = async {
+                    let unavailable = |_| EngineError::new(
+                        ErrorCode::Network, "Could not read that link. Open the .torrent file instead.",
+                    );
+                    // Android handles user-configured SOCKS and explicit LAN requests before JNI.
+                    // Here the public resolver must see the destination, so never bypass a proxy.
+                    if proxy.is_some() {
+                        return Err(EngineError::new(ErrorCode::Unsupported, "Open the .torrent file instead."));
+                    }
+                    let http = url.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("http://"));
+                    let client = public_client(None, Some(EXACT_SOURCE_TIMEOUT), http).map_err(unavailable)?;
+                    let bytes = read_torrent(&client, url).await.map_err(unavailable)?;
+                    self.resolve_add(AddTorrent::from_bytes(bytes), None, Discovery::Normal).await
+                };
+                return metadata_deadline(limit, load).await?;
+            }
             Source::File(path) => {
                 let bytes = std::fs::read(path).map_err(|e| match e.kind() {
                     std::io::ErrorKind::PermissionDenied => EngineError::new(
@@ -246,15 +293,7 @@ impl MaglevEngine {
             ..Default::default()
         };
         let fut = self.session.add_torrent(add, Some(opts));
-        let res = match limit {
-            Some(d) => tokio::time::timeout(d, fut).await.map_err(|_| {
-                EngineError::new(
-                    ErrorCode::MetadataTimeout,
-                    "Couldn't find this torrent's info in time",
-                )
-            })?,
-            None => fut.await,
-        };
+        let res = metadata_deadline(limit, fut).await?;
         match res {
             Ok(AddTorrentResponse::ListOnly(r)) => {
                 let name = r
@@ -419,8 +458,15 @@ impl MaglevEngine {
         // Names frozen at Add win over the current config, so a rename in between changes nothing.
         let sort_folders = opts.sort_folders.clone().unwrap_or_else(|| sort_cfg.folders.clone());
         let explicit_root = opts.output_folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
+        // Nothing can be made in a closed folder, and what is in it can't be judged. So the whole add waits, the choice of
+        // the type folder and the look at the files that are there with it, and runs once the folder is open.
+        let root = explicit_root.map(PathBuf::from).unwrap_or_else(|| self.default_dir.clone());
+        if let Some(why) = shut(&root) {
+            self.own_pending(r, pending)?;
+            self.wait_for_folder(r, opts, &root, should_sort.then_some(sort_folders), why)?;
+            return Ok(AddOutcome::Waiting);
+        }
         let (base_dir, sorted_into, sort_fallback) = if should_sort {
-            let root = explicit_root.map(PathBuf::from).unwrap_or_else(|| self.default_dir.clone());
             let included_files: Vec<crate::sort::PreviewFile> = r
                 .files
                 .iter()
@@ -498,17 +544,7 @@ impl MaglevEngine {
         if let Some(hook) = self.after_inspection.lock().take() {
             hook();
         }
-        // Inspection may have outlived the row. Serialize this last ownership
-        // check and the reservation with delete, leaving all I/O outside the lock.
-        if let Some((id, publication)) = pending {
-            let meta = self.meta.lock();
-            if id != r.info_hash || !meta.contains(id) || AdmissionGuard::is_removing(self, id)
-                || !self.owns_pending_attempt(id)
-            {
-                return Err(EngineError::not_found());
-            }
-            *publication = Some(AdmissionGuard::new(self, id));
-        }
+        self.own_pending(r, pending)?;
         if let Some(reason) = hold {
             self.hold_for_choice(r, opts, &dir, sorted_into, sort_fallback, reason, existing)?;
             return Ok(AddOutcome::Held);
@@ -589,8 +625,129 @@ impl MaglevEngine {
             Ok(AddTorrentResponse::ListOnly(_)) => {
                 Err(EngineError::internal("Unexpected answer while adding the torrent"))
             }
-            Err(e) => Err(classify_add_error(&format!("{e:#}"))),
+            // The folder can close between the look at it and here.
+            Err(e) => match (classify_add_error(&format!("{e:#}")), shut(&root)) {
+                (e, Some(why)) if e.code == ErrorCode::Permission => {
+                    warn!("the folder closed during an add: {}", e.message);
+                    self.wait_for_folder(r, opts, &root, should_sort.then_some(sort_folders), why)?;
+                    Ok(AddOutcome::Waiting)
+                }
+                (e, _) => Err(e),
+            },
         }
+    }
+
+    /// Inspection may have outlived the row. Serialize this last ownership check and the reservation with delete, leaving
+    /// all I/O outside the lock.
+    fn own_pending(&self, r: &Resolved, pending: Option<(&str, &mut Option<AdmissionGuard>)>) -> Result<(), EngineError> {
+        if let Some((id, publication)) = pending {
+            let meta = self.meta.lock();
+            if id != r.info_hash || !meta.contains(id) || AdmissionGuard::is_removing(self, id)
+                || !self.owns_pending_attempt(id)
+            {
+                return Err(EngineError::not_found());
+            }
+            *publication = Some(AdmissionGuard::new(self, id));
+        }
+        Ok(())
+    }
+
+    /// Keeps a torrent out of the session while `root`, the folder it is for, is closed. Its `.torrent` is saved like that
+    /// of a torrent held for a choice, and its record keeps the choices as they were given, so the add that runs once the
+    /// folder is open (`go_on_held`) is the same one. `sort_folders`: the type folder names at this moment, when it sorts.
+    fn wait_for_folder(
+        &self, r: &Resolved, opts: &AddOptions, root: &Path, sort_folders: Option<crate::config::SortByTypeFolders>, why: Shut,
+    ) -> Result<(), EngineError> {
+        let id = r.info_hash.to_ascii_lowercase();
+        let path = held_torrent_path(&self.session_dir, &id);
+        write_atomic(&path, &r.torrent_bytes)
+            .map_err(|_| EngineError::internal("Maglev couldn't save this torrent. Try again."))?;
+        let pending = PendingAdd {
+            source: path.to_string_lossy().into_owned(),
+            name: Some(r.name.clone()),
+            only_files: opts.only_files.clone(),
+            output_folder: Some(root.to_string_lossy().into_owned()),
+            sequential: opts.sequential,
+            file_priorities: opts.file_priorities.clone(),
+            error: None,
+            sort: Some(sort_folders.is_some()),
+            category: opts.category.clone(),
+            sort_folders,
+            folder_exact: opts.folder_exact,
+            keep_missing_files: opts.keep_missing_files,
+            foreign_left: opts.foreign_left.clone(),
+            total_bytes: r.total_bytes,
+        };
+        self.meta.lock().update(&id, |m| {
+            m.private_discovery = r.private;
+            m.pending = Some(pending);
+            m.web_seeds = r.web_seeds.clone();
+            m.resolving_since_ms = None;
+            m.gate.clear();
+            hold_for_storage(m, why);
+        }).ok_or_else(EngineError::not_found)?;
+        if opts.down_limit_bps.is_some() || opts.up_limit_bps.is_some() {
+            self.remember_limits(
+                &id,
+                TorrentLimits::new(opts.down_limit_bps.unwrap_or(0), opts.up_limit_bps.unwrap_or(0)),
+            );
+        }
+        self.save_meta();
+        Ok(())
+    }
+
+    /// Lets go of a torrent that waited for its folder outside the session: a new one runs its add, and a saved one that
+    /// couldn't be loaded is loaded. One whose folder is still closed goes on waiting, and is asked about again.
+    pub(super) fn go_on_held(self: &Arc<Self>, id: &str, hash: Id20) -> Result<(), EngineError> {
+        let deferred = self.session.deferred_folders().into_iter().find(|(key, _, _)| key == id).map(|(_, folder, _)| folder);
+        let pending = self.meta.lock().get(id).and_then(|m| m.pending.clone());
+        let folder = deferred.clone()
+            .or_else(|| pending.as_ref().and_then(|p| p.output_folder.as_deref()).map(PathBuf::from))
+            .unwrap_or_else(|| self.default_dir.clone());
+        let storage_issue = || shut(&folder).or_else(|| {
+            deferred.as_ref()?;
+            let mut looks = START_CHECK_STAT_BUDGET;
+            refused_name(&self.session_dir, id, &folder, &mut looks).map(|_| Shut::Access)
+        });
+        let why = storage_issue();
+        let news = self.meta.lock().update(id, |m| match why {
+            Some(why) => {
+                let access = why == Shut::Access;
+                std::mem::replace(&mut m.access_off, access) != access
+            }
+            None => {
+                m.health = None;
+                m.access_off = false;
+                if m.paused_by.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
+                    m.paused_by = None;
+                    m.queued = true;
+                }
+                true
+            }
+        });
+        // Asked every few seconds while it waits: saved only when it is news.
+        if news == Some(true) {
+            self.save_meta();
+        }
+        if why.is_some() {
+            return Ok(());
+        }
+        if deferred.is_some() {
+            let loaded = self.retry_saved(id, hash, None);
+            // The card or access can disappear again during restore. An unrelated failure must stay actionable.
+            if loaded.is_err() && self.session.is_restore_deferred(id) {
+                if let Some(reason) = storage_issue() {
+                    self.meta.lock().update(id, |m| hold_for_storage(m, reason));
+                    self.save_meta();
+                }
+            }
+            return loaded;
+        }
+        // Also for one that you paused: it is added paused, like any other.
+        if let Some(p) = pending {
+            self.spawn_pending(id.to_string(), p);
+        }
+        Ok(())
     }
 
     /// Keeps a torrent out of the session until the user chooses a folder, because `dir` holds its files
@@ -1082,6 +1239,8 @@ impl MaglevEngine {
                 Ok(false)
             }
             Ok(AddOutcome::Held) => Ok(true),
+            // The record is written, and there is nothing to ask.
+            Ok(AddOutcome::Waiting) => Ok(false),
             Err(e) => {
                 self.meta.lock().remove(id);
                 self.save_meta();
@@ -1155,9 +1314,11 @@ impl MaglevEngine {
             };
             // Pending work uses the original discovery policy even after a restart.
             let mut resolved = self.resolve_source(&src, &pending.source, None).await?;
-            // A torrent held for a folder choice waits as a plain file, so its restriction is read from its record.
-            if matches!(src, Source::File(_)) && self.meta.lock().get(&id).is_some_and(|m| m.private_discovery) {
-                resolved.private = true;
+            // A torrent that is held waits as a plain file, so its restriction and its magnet's web seeds are read from
+            // its record.
+            if let (Source::File(_), Some(m)) = (&src, self.meta.lock().get(&id)) {
+                resolved.private |= m.private_discovery;
+                resolved.web_seeds.extend(m.web_seeds.iter().cloned());
             }
             private = Some(resolved.private);
             let opts = AddOptions {
@@ -1216,6 +1377,8 @@ impl MaglevEngine {
             match outcome {
                 // Held for the user's folder choice: `hold_for_choice` already wrote the record.
                 Ok(AddOutcome::Held) => {}
+                // Held until its folder is open: `wait_for_folder` did too.
+                Ok(AddOutcome::Waiting) => {}
                 Ok(AddOutcome::Added { sorted_into, sort_fallback }) => {
                     meta.update(&id, |m| {
                         // An unclassified result is settled by its metadata: private rules, or no restriction left.
@@ -1228,6 +1391,7 @@ impl MaglevEngine {
                         if m.health.as_deref() != Some(HEALTH_FILES_MISMATCH) {
                             m.health = None;
                         }
+                        m.web_seeds = Vec::new();
                         // A folder the user picked for a held torrent isn't sorted again; the type folder
                         // recorded when it was held stays, so the copy to a storage folder still uses it.
                         if !pending.folder_exact {
@@ -1328,6 +1492,10 @@ impl MaglevEngine {
             if held {
                 continue;
             }
+            // Waits for its folder: Kotlin lets it go once that is open (`go_on_held`).
+            if self.meta.lock().get(&id).is_some_and(waits_for_storage) {
+                continue;
+            }
             p.error = None;
             // The lookup starts over, so its clock does too. A magnet that had given up (`no_peers`)
             // stays quiet until the user or the hourly retry asks again.
@@ -1415,17 +1583,26 @@ impl MaglevEngine {
         })
     }
 
+    #[cfg(test)]
+    pub fn resolve_files(
+        self: &Arc<Self>, id: &str, action: &str, indices_json: &str, dir: &str,
+    ) -> Result<(), EngineError> {
+        self.resolve_unshared_files(id, action, indices_json, dir, &SavedElsewhere::new())
+    }
+
     /// `nativeResolveFiles`: what the user chose for files that went missing or changed, and the
     /// Needs your choice answers. `stop`, `again` (Use same folder), `folder` (Pick a folder),
     /// `recheck` (for changed files) and `skip_mismatch` / `replace_mismatch` (files that were there and don't match). A torrent held before it was added takes only `folder`.
-    pub fn resolve_files(
+    #[cfg(test)]
+    pub fn resolve_unshared_files(
         self: &Arc<Self>,
         id: &str,
         action: &str,
         indices_json: &str,
         dir: &str,
+        saved: &SavedElsewhere,
     ) -> Result<(), EngineError> {
-        self.resolve_files_checked(id, action, indices_json, dir, "null")
+        self.resolve_files_checked(id, action, indices_json, dir, "null", saved)
     }
 
     pub fn resolve_files_checked(
@@ -1435,6 +1612,7 @@ impl MaglevEngine {
         indices_json: &str,
         dir: &str,
         file_selection_json: &str,
+        saved: &SavedElsewhere,
     ) -> Result<(), EngineError> {
         if action == "stop" {
             let selection: super::control::FileRemovalSelection = serde_json::from_str(file_selection_json)
@@ -1444,7 +1622,7 @@ impl MaglevEngine {
             if selection.files.iter().map(|file| file.index).collect::<HashSet<_>>() != indices {
                 return Err(crate::transfer_instance::stale());
             }
-            return self.remove_selected_files(id, &selection, true).map(|_| ());
+            return self.remove_selected_files(id, &selection, true, saved).map(|_| ());
         }
         let (id, hash) = Self::parse_id(id)?;
         let Some(h) = self.find(hash) else {
@@ -1468,6 +1646,7 @@ impl MaglevEngine {
         match action {
             "again" => {
                 let indices = parse_indices()?;
+                super::move_on::folder_is_read_only(&h)?;
                 let set = self.valid_file_set(&h, &indices)?;
                 self.run(DELETE_TIMEOUT, self.with_paused(&id, &h, || h.forget_files_data(&set)))??;
                 // Progress went down on purpose; the snapshot of those files is stale.
@@ -1554,7 +1733,10 @@ impl MaglevEngine {
                         return Err(foreign_folder_error());
                     }
                     probe_writable(&target).map_err(|_| {
-                        EngineError::new(ErrorCode::Permission, "Maglev can't write to that folder. Pick another one.")
+                        crate::folder_access::refusal(
+                            &target,
+                            EngineError::new(ErrorCode::Permission, "Maglev can't write to that folder. Pick another one."),
+                        )
                     })?;
                     // Same as Move without copying: add the torrent back at the new folder and check it, so
                     // pieces already there are kept. The old files stay where they are.
@@ -1619,6 +1801,10 @@ impl MaglevEngine {
                         })
                     })??;
                 } else {
+                    super::move_on::folder_is_read_only(&h)?;
+                    if !self.files_to_keep(&id, &h, Some(&set), saved).is_empty() {
+                        return Err(super::move_on::old_files_stay());
+                    }
                     // The torrent forgets what it held of them and lets go of the files; the old bytes are then deleted
                     // here, so nothing of the file that matched nothing is left to be mistaken for a download.
                     let folder = h.output_folder().to_path_buf();
@@ -1726,7 +1912,10 @@ impl MaglevEngine {
             return Err(longer_folder_error());
         }
         probe_writable(&target)
-            .map_err(|_| EngineError::new(ErrorCode::Permission, "Maglev can't write to that folder. Pick another one."))?;
+            .map_err(|_| {
+                let e = EngineError::new(ErrorCode::Permission, "Maglev can't write to that folder. Pick another one.");
+                crate::folder_access::refusal(&target, e)
+            })?;
         let source = pending.source.clone();
         let mut next = pending;
         next.output_folder = Some(target.to_string_lossy().into_owned());

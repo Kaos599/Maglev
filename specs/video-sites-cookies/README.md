@@ -563,7 +563,7 @@ The site is the extractor's site (see [Sites, aliases and extractors](#sites-ali
 
 ## How a read uses your account (Kotlin)
 
-No `CookieManager` call is ever made while holding `SignInFiles.lock`, and nothing under the lock waits for the main thread. `EngineHost`'s start calls `CookieManager.getInstance()` once on the main thread (a warm-up), so that later calls from worker threads in a headless start never need the main thread to start WebView.
+No `CookieManager` call is ever made while holding `SignInFiles.lock`, and nothing under the lock waits for the main thread. The startup check can skip loading the provider on Android 8 and later after a confirmed empty profile sweep. A worker needing the cookie jar for the first time posts the probe to the main thread and waits up to five seconds.
 
 0. `SignInGrants.allows(context, site, need)`, under the lock, decides whether this read may use your account. `need` is `explicit` (`signIn: "on"`: you tapped it), `listed` (an `auto` read: the site must be in `sites.json`) or `grant(queueId)` (a queue entry: the site listed or the queue's grant). No: the read ends on `SITE_NEEDS_LOGIN`. Then `SignInSources.pick(context, site)`, holding no lock, decides the source (see [Where your account comes from](#where-your-account-comes-from)); it reads the jar and the file, never the list or the grants.
 1. `PrivateMarker.forRead(context)`, under the lock, for the browser source: reads `private.json` and returns `{epoch, dirty}`. With `dirty` the read ends at once on `SIGN_IN_PRIVATE`.
@@ -587,7 +587,7 @@ youtubedl-android throws `YoutubeDLException(err)` with yt-dlp's whole stderr as
 - `MaglevBrowserView` creates each private WebView and calls `WebViewCompat.setProfile(webView, name)` on the main thread before anything else touches it (no `loadUrl`, no `evaluateJavascript`). `name` is `private-<process id>-<n>`, a new `n` each time the number of private views goes from 0 to 1, so a later private session in the same process starts empty.
 - When the `privateMode` prop changes on a view that has already loaded a page, the view builds a new WebView (the path the renderer-crash recovery already uses) with the right profile and loads the current address in it.
 - If `setProfile` throws, that view is not used for private browsing: it falls back to the marker (below) before it loads anything.
-- `PrivateProfiles.sweep`, at `EngineHost`'s start before any WebView exists in the process: `ProfileStore.getInstance().getAllProfileNames()`, then `deleteProfile(name)` for every name starting with `private-`. A throw (a living WebView uses it, or it was loaded) leaves it for the next start.
+- `PrivateProfiles.sweep`, on the main thread after start when cleanup may be needed, skipping this process’s own profiles: `ProfileStore.getInstance().getAllProfileNames()`, then `deleteProfile(name)` for every name starting with `private-`. A throw (a living WebView uses it, or it was loaded) leaves it for the next start.
 - When the last private view is destroyed (or leaves private mode), `PrivateProfiles.viewClosed(name)` posts the emptying of that profile to the main thread, so it runs after that view's WebView is destroyed. `deleteProfile` would throw: the WebView refuses it for every profile it used since Maglev started. `sweep` deletes the folder at the next start. "Clear browsing data" deletes every `private-*` profile that no live private view uses and empties the ones that can't be deleted yet (`PrivateProfiles.deleteUnused`). What can stay on disk until then: [private-download-cookies](../private-download-cookies/README.md#what-stays-on-disk-until-the-next-start).
 - Native code owns cleanup for the actual session. A change in WebView support after restart never causes JavaScript to remove cookies from regular tabs.
 
@@ -802,7 +802,7 @@ Each has one owner and its own files; no file is in two of them. **A, B and C la
 | `browser/MaglevBrowserView.kt` | `setProfile` before the first load, the rebuild when `privateMode` changes after a load, the fallback `mark`/`unmark`; `onCreateWindow` passes the opener tab with a tapped pop-up so a sign-in tab's child skips the prompt |
 | `browser/BrowserData.kt` | the cleanup's callback calls `PrivateMarker.clear`; every cookie clear calls `SignInStore.dropAllHere` |
 | `MaglevEngineModule.kt` | `signInFunctions()` (with `signInBeginTab`, `signInRecordTab`, `signInTakeTicket`), `videoQueueRetryWithAccount`, `videoQueueStopAccount`, `browserPrivateIsolation`, the new parameters; `clearCookies` goes through `SignInCookies.expire` so it drops `here` |
-| `EngineHost.kt` | the `CookieManager` warm-up on the main thread, `PrivateProfiles.sweep`, `SignInFiles.sweep`, `SignInGrants.sweep`, the fallback cleanup when the marker is set |
+| `EngineHost.kt` | the idle provider check on the main thread, `PrivateProfiles.sweep`, `SignInFiles.sweep`, `SignInGrants.sweep`, the fallback cleanup when the marker is set |
 | `plugins/withBackupRules.js` | exclude `app_webview/` |
 
 **B. TS bridge, flows and screens** (`feature/video-sites-sign-in-ui`)

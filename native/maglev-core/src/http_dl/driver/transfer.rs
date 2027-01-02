@@ -170,11 +170,12 @@ impl Downloads {
             return Err(ProbeFail::Net);
         }
         let client = self.client_for_id(id).map_err(|_| ProbeFail::Net)?;
-        // A share link is read again on every probe: an address found earlier may have run out.
         // A complete 200 rules out splitting, regardless of the requested part count.
-        // Only immediate admission can consume this response.
+        // A deferred first probe already owns a slot. Both paths still check storage
+        // and discard the response if the transfer cannot start immediately.
         let fresh = self.update(id, |r, _| r.name.is_empty() && r.held == 0
-            && !r.start_paused && !r.keep_pending && r.state == State::Resolving) == Some(true);
+            && !r.start_paused && !r.keep_pending && matches!(r.state, State::Resolving | State::Downloading)) == Some(true);
+        // A share link is read again on every probe: an address found earlier may have run out.
         let (reply, found) = if fresh && chunk_span(&url).is_none() && !share_link::is_share_link(&url) {
             let (reply, whole) = probe_with_body(&client, &url, auth.as_ref(), &hdrs, true).await?;
             *body = whole;
@@ -220,12 +221,15 @@ impl Downloads {
             .map(|rec| self.reserved_names(inner, Path::new(&rec.folder), Some(id)))
             .unwrap_or_default();
         if let Some(rec) = inner.records.get_mut(id) {
+            let target = kept_target(rec, &reply.final_url, reply.target);
             rec.size = reply.info.size;
             rec.validator = reply.info.validator.clone();
+            // A date that is old by now says nothing about bytes that were saved while it was new.
+            rec.date_strong = reply.date_strong && (rec.held == 0 || rec.date_strong);
             rec.resumable = reply.info.resumable;
             rec.parts_ok = reply.ranges_ok;
             rec.final_url = Some(reply.final_url.clone());
-            rec.validator_target = Some(reply.target);
+            rec.validator_target = Some(target);
             if let Some(name) = kept {
                 rec.name = name;
             // Reserve exactly the name inspected above. A resumed transfer keeps its existing part.
@@ -235,6 +239,11 @@ impl Downloads {
                 // A name another transfer of this list holds is never adopted.
                 let found = if duplicates::reserved_name(&taken_by_others, &wanted) { Inspect::Fresh } else { found };
                 Downloads::apply_inspect(rec, found, &wanted, taken)?;
+                // A deferred probe already has a download slot and skips ProbeOk.
+                if publication::pending_adoption(rec) {
+                    let held = rec.held;
+                    inner.live.entry(id.to_string()).or_default().acct = Some(held);
+                }
             }
         }
         Ok(())
@@ -293,7 +302,7 @@ impl Downloads {
             // A network error waits out its backoff and probes again: going on would write a part file with no name,
             // size or validator.
             loop {
-                match self.do_probe(&id, &mut None).await {
+                match self.do_probe(&id, &mut body).await {
                     Ok(()) => break,
                     Err(ProbeFail::Auth(s)) | Err(ProbeFail::Refused(s)) => {
                         self.update(&id, |r, _| r.status = Some(s));
@@ -365,7 +374,10 @@ impl Downloads {
         // read is retried or ends on its error, and no part ever asks the share link's page for bytes. A file address
         // that is refused is read again; once bytes have moved on the new address, a later refusal reads it again too
         // (a long download outlives several signatures). A refusal straight after a read is judged as on any link.
-        let share = share_link::is_share_link(&self.update(&id, |r, _| r.url.clone()).unwrap_or_default());
+        let Some((url, mut credited)) = self.update(&id, |r, _| {
+            (r.url.clone(), publication::pending_adoption(r).then_some(r.held))
+        }) else { return };
+        let share = share_link::is_share_link(&url);
         // The share link was just read again and no byte has moved since.
         let mut read_again = false;
         // Reads of the share link that a refused part asked for in this transfer. A host that refuses one part for
@@ -391,10 +403,27 @@ impl Downloads {
                 self.dispatch(&id, Event::ValidatorChanged);
                 return;
             }
+            // A file can disappear while queued. Recheck the budget if claiming
+            // the file lost the prefix that the initial admission counted.
+            if let Some(prefix) = credited.take() {
+                let owner = tokio::task::id();
+                if self.update(&id, |r, _| r.held < prefix) == Some(true) {
+                    let _admission = self.admission();
+                    if self.resume_admission(&id).held {
+                        self.dispatch_if(&id, None, None, |r, live| owns_task(r, live, owner).then_some(Event::Enospc));
+                        return;
+                    }
+                }
+                if !self.owns_transfer(&id, owner) { return; }
+            }
             // Several connections when the file allows it (and the download has not fallen back). A fallback comes
             // back here with the sidecar already cut down to the contiguous prefix, so the single connection resumes
             // from it.
             let Parts::Split { segs, fresh } = tokio::task::block_in_place(|| self.choose_parts(&id)) else { break };
+            if fresh {
+                // A new plan has other ranges, and one of them can cover a range the server refused before a pause.
+                self.wait_for_refused_ranges(&id).await;
+            }
             let host = self.update(&id, |r, _| host_of(&r.url)).unwrap_or_default();
             let held_before = self.update(&id, |r, _| r.held).unwrap_or(0);
             let may_refresh = share && !read_again && part_reads < MAX_PART_READS;
@@ -431,6 +460,7 @@ impl Downloads {
                 }
             }
         }
+        self.wait_for_refused_ranges(&id).await;
         let (file, mut held) = match tokio::task::block_in_place(|| self.prepare_part(&id)) {
             Ok(x) => x,
             Err(ev) => {
@@ -446,6 +476,11 @@ impl Downloads {
         let mut clock = StallClock::new(Instant::now());
         // The next chunk of a chunked transfer follows its own previous one in the same breath: no new look at the file.
         let mut skip_recheck = false;
+        // An address of this link had no request left to compare its bytes. From then on every range begins with bytes that are on
+        // disk, so the answer itself proves that it goes on with the same file.
+        let mut overlaps = false;
+        // The targets whose bytes were found equal in this run, or came first.
+        let mut compared: Vec<[u8; 32]> = Vec::new();
         let mut peak = held;
         loop {
             if self.state_of(&id) != Some(State::Downloading) {
@@ -460,7 +495,9 @@ impl Downloads {
             }
             // A record with no validator is continued on trust of equal bytes, so every resume asks the link first.
             let bare = self.update(&id, |r, _| r.resumable && r.validator.is_none() && r.size.is_some()).unwrap_or(false);
-            if bare && held > 0 && !skip_recheck {
+            // So is one without a strong ETag: servers compare a date in `If-Range` loosely, so its bytes are compared instead.
+            let dated = self.update(&id, |r, _| dated_resume(r)).unwrap_or(false);
+            if (bare || dated) && held > 0 && !skip_recheck {
                 match self.recheck_bare(&id, &client, &[(0, held)]).await {
                     // A resume's look never reports a refusal (`recheck_bare`): the request that follows judges it.
                     Recheck::Same | Recheck::Refused(_) => {}
@@ -491,7 +528,10 @@ impl Downloads {
                 }
             }
             skip_recheck = false;
-            let Some((builder, picker, ranged, total, validator, chunked)) = self.build_get(&id, &client, held) else {
+            // Never the whole file: a range from 0 would be a start over.
+            let lead = if overlaps { held.saturating_sub(1).min(OVERLAP_SLICE) } else { 0 };
+            let asked_from = held - lead;
+            let Some((builder, picker, ranged, total, validator, chunked)) = self.build_get(&id, &client, asked_from) else {
                 return;
             };
             let received = match body.take() {
@@ -517,6 +557,7 @@ impl Downloads {
             };
             let status = resp.status().as_u16();
             let mut headers = read_headers(resp.headers());
+            let answered = Instant::now();
             session::mark_check(&mut resp, status, &mut headers).await;
             if headers.check && !share {
                 self.wait_for_you(&id, session::WaitFor::Check, Some(status));
@@ -560,7 +601,7 @@ impl Downloads {
             // A resume of a link with no ETag or date answered with that file sent whole again (see below).
             let mut sent_whole = false;
             if held > 0
-                && crate::http_dl::rules::resume_met_a_page(status, &headers, held, total, validator.as_deref())
+                && crate::http_dl::rules::resume_met_a_page(status, &headers, asked_from, total, validator.as_deref())
             {
                 if share && !read_again {
                     // A share link's file address answering like this has usually run out: read the share link again.
@@ -585,16 +626,78 @@ impl Downloads {
                     return;
                 }
             }
-            let changed_target = matches!(status, 200 | 206)
-                && validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
-                && self.update(&id, |r, live| response_matches(r, live, resp.url().as_str())) != Some(true);
-            let reply = if bare_changed || changed_target {
+            // A range asked for without a strong ETag: a resume, or any of the short ranges of a YouTube file.
+            let dated_range = judged_ranged && validator.as_deref().is_some_and(|v| !crate::http_dl::rules::strong_etag(v));
+            let mut reply = if bare_changed {
                 Reply::Event(Event::ValidatorChanged)
             } else if sent_whole {
                 Reply::Event(Event::Got200OnResume)
+            } else if dated_range && status == 206
+                && validator.as_deref().is_some_and(|v| crate::http_dl::rules::dated_range_holds(&headers, total, v))
+            {
+                // The date and the size are the saved ones, and the bytes before this range were compared or just came.
+                judge_get(status, &headers, held, total, None, true)
+            } else if dated_range && matches!(status, 206 | 416) && Some(held) != total
+                && !crate::http_dl::rules::is_page(headers.content_type.as_deref())
+            {
+                Reply::Event(Event::ValidatorChanged)
             } else {
-                judge_get(status, &headers, held, total, validator.as_deref(), judged_ranged)
+                judge_get(status, &headers, asked_from, total, validator.as_deref(), judged_ranged)
             };
+            // The same strong ETag and size, maybe from another target than the saved bytes came from. A target is compared once
+            // in this run, and that happens at most once for each connection, so a link with many mirrors costs little.
+            let target = resp.url().as_str().to_owned();
+            if validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag)
+                && matches!(reply, Reply::Body { .. } | Reply::Event(Event::Got200OnResume))
+            {
+                let Some((key, known)) = self.update(&id, |r, live| (response_target(r, live, &target), response_matches(r, live, &target))) else {
+                    return;
+                };
+                if held == 0 {
+                    // Nothing is on disk to compare, so the file follows this target and no earlier one is vouched for.
+                    compared.clear();
+                } else if lead > 0 {
+                    // The file sent whole replaces every saved byte with its own, so only a range has to fit on to them.
+                    if matches!(reply, Reply::Body { offset, .. } if offset == asked_from) {
+                        match self.lead_agrees(&id, &mut resp, asked_from, lead, &mut clock).await {
+                            Ok(true) => {
+                                if let Reply::Body { offset, .. } = &mut reply {
+                                    *offset = held;
+                                }
+                            }
+                            Ok(false) => {
+                                self.dispatch(&id, Event::ValidatorChanged);
+                                return;
+                            }
+                            Err(true) => continue,
+                            Err(false) => return,
+                        }
+                    }
+                } else if !known && !compared.contains(&key) {
+                    match self.compare_target(&id, &client, &[(0, held)], &target).await {
+                        Recheck::Same => {}
+                        Recheck::Differs => {
+                            self.dispatch(&id, Event::ValidatorChanged);
+                            return;
+                        }
+                        why => {
+                            // A fresh address may be good for one request only, so the next answer brings its proof along.
+                            let again = std::mem::replace(&mut overlaps, true);
+                            if share {
+                                self.update(&id, |_, l| l.direct = None);
+                            }
+                            if (again || matches!(why, Recheck::Unreachable)) && !self.transient(&id, None).await {
+                                return;
+                            }
+                            continue;
+                        }
+                    }
+                }
+                if !compared.contains(&key) {
+                    compared.push(key);
+                }
+                self.update(&id, |r, _| r.validator_target = Some(key));
+            }
             // Both open-ended and bounded ranges can be answered with the whole file.
             // Until the first chunk passes admission the only safe retry point is the old one.
             let restart = matches!(status, 200 | 206) && held > 0
@@ -735,7 +838,9 @@ impl Downloads {
                     return;
                 }
                 Reply::Retry { retry_after } => {
-                    if !self.transient(&id, retry_after).await {
+                    // Counted from the answer: looking at its page for a check can take seconds.
+                    let left = retry_after.map(|d| d.saturating_sub(answered.elapsed()));
+                    if !self.transient(&id, left).await {
                         return;
                     }
                 }
@@ -850,6 +955,45 @@ impl Downloads {
         self.state_of(id) == Some(State::Downloading)
     }
 
+    /// Reads the `lead` bytes at `from` off the front of an answer and compares them with the part file. What came behind them in
+    /// the same piece stays with the answer. `Err`: it broke off, or it was as slow as a stall. The wait for that is over, and the
+    /// value says whether to ask again. Bytes that are on disk already never forgive an earlier stall.
+    async fn lead_agrees(
+        self: &Arc<Self>, id: &str, resp: &mut reqwest::Response, from: u64, lead: u64, clock: &mut StallClock,
+    ) -> Result<bool, bool> {
+        let Some((part, limit)) = self.update(id, |r, _| (part_path(Path::new(&r.folder), &r.name), r.down_limit_bps)) else {
+            return Err(false);
+        };
+        let Ok(saved) = tokio::task::block_in_place(|| read_local(&part, from, lead)) else {
+            return Ok(false);
+        };
+        let mut left = saved.as_slice();
+        while !left.is_empty() {
+            let next = tokio::time::timeout(SPEED_QUIET, resp.chunk()).await;
+            if let Ok(Ok(Some(chunk))) = &next {
+                clock.on_bytes(Instant::now(), chunk.len() as u64);
+            }
+            if self.check_body_stall(id, limit, clock, false) {
+                return Err(self.stall_retry(id, Some(clock)).await);
+            }
+            let chunk = match next {
+                Ok(Ok(Some(chunk))) => chunk,
+                Ok(_) => return Err(self.after_break(id, clock).await),
+                Err(_) if self.state_of(id) != Some(State::Downloading) => return Err(false),
+                Err(_) => continue,
+            };
+            let n = chunk.len().min(left.len());
+            if chunk[..n] != left[..n] {
+                return Ok(false);
+            }
+            left = &left[n..];
+            if n < chunk.len() {
+                resp.extensions_mut().insert(session::ProbePrefix([chunk.slice(n..), Default::default()]));
+            }
+        }
+        Ok(true)
+    }
+
     /// A pause followed immediately by resume has the same state and a different task.
     fn owns_transfer(&self, id: &str, owner: tokio::task::Id) -> bool {
         self.update(id, |rec, live| owns_task(rec, live, owner)) == Some(true)
@@ -888,17 +1032,6 @@ impl Downloads {
         }).unwrap_or(Ok(()))
     }
 
-    /// Whether the copy to the picked folder still has room when a whole answer gives the file a new size.
-    fn copy_refuses(&self, id: &str, row: &DlRecord, size: Option<u64>) -> bool {
-        let folder = Path::new(&row.folder);
-        if size.is_none() || size == row.size || (row.delivery_tree.is_none() && self.target_bytes(folder).is_none()) {
-            return false;
-        }
-        let target = self.download_target(row.delivery_tree.as_deref());
-        let others = self.others_need(folder, Some(id), target.as_ref());
-        self.resume_bound(folder, size, row.held, others, false, target.as_ref()).held
-    }
-
     /// Publish zero before the kept prefix is overwritten: a crash after the part is sized must never turn zero-filled
     /// bytes into an apparently resumable range. Both offsets are staged outside the list lock, and published only for
     /// the task that checked the response. The list is saved between the sidecar and the resize, since a kept copy's
@@ -929,17 +1062,30 @@ impl Downloads {
                 Some(Event::ValidatorChanged)
             } else if size.is_some_and(|s| too_big_for_card(s, card_fat(&folder))) {
                 Some(Event::FileTooLarge)
-            } else if !fits(Some(size.unwrap_or(len)), reusable, self.space_of(&folder).map(|s| s.free))
-                || self.copy_refuses(id, &row, size)
-            {
+            } else if self.writer_admission(
+                id, &folder, Some(size.unwrap_or_else(|| row.size.unwrap_or(0).max(len))), reusable, row.delivery_tree.as_deref(),
+            ).held {
                 Some(Event::Enospc)
             } else {
                 None
             };
-            if let Some(event) = rejection {
-                self.dispatch_if(id, None, None, |rec, live| {
-                    (live.side_epoch == ticket && owns_task(rec, live, owner)).then_some(event)
-                });
+            // Keep a newly learned length even on a storage pause so the next poll
+            // cannot immediately release it. Never change a stale task's successor.
+            let mut admitted = false;
+            self.dispatch_if(id, None, None, |rec, live| {
+                if live.side_epoch != ticket || !owns_task(rec, live, owner) {
+                    return None;
+                }
+                if matches!(rejection, None | Some(Event::Enospc)) && rec.size.is_none() {
+                    rec.size = size;
+                }
+                if size.is_none() && matches!(rejection, Some(Event::Enospc)) {
+                    live.restart_floor = Some(len);
+                }
+                admitted = rejection.is_none();
+                rejection
+            });
+            if !admitted {
                 return Ok(false);
             }
         }
@@ -1049,14 +1195,16 @@ impl Downloads {
     /// Creates the folder, decides whether the part file can be continued and opens it.
     /// `Err` carries the event to feed the machine.
     pub(super) fn prepare_part(self: &Arc<Self>, id: &str) -> Result<(File, u64), Event> {
-        let (folder, name, total, validator, resumable, url, origin) = self
+        let (folder, name, total, validator, resumable, url, origin, credited) = self
             .update(id, |r, _| {
-                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r))
+                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r),
+                    publication::pending_adoption(r).then_some(r.held))
             })
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
-        // Making the folder would answer "no permission" where the card is what's missing.
-        if card_is_out(&folder) {
-            return Err(Event::StorageGone);
+        // Making the folder would answer "no permission" where the card is what's missing. Without access to the folder
+        // the part file can look gone, and the download would start over.
+        if let Some(why) = folder_closed(&folder) {
+            return Err(why);
         }
         // A FAT32 card can never hold a file over 4 GB: refused before the part file is made, not when the write stops
         // at 4 GB, so nothing is left on the card.
@@ -1075,6 +1223,11 @@ impl Downloads {
             && side.as_ref().map(|s| s.validator == validator && s.total == total).unwrap_or(false);
         let had_data = part_len > 0 || side_held > 0;
         let held = if usable { side_held } else { 0 };
+        // The checkpoint read here and the ownership check at open can see
+        // different records. Neither may change the offset admitted for storage.
+        if credited.is_some_and(|prefix| held != prefix) {
+            return Err(Event::ValidatorChanged);
+        }
         if !usable && had_data && !resumable {
             self.update(id, |r, _| r.notice = Some(NO_RESUME_NOTICE.to_string()));
         }
@@ -1126,19 +1279,25 @@ impl Downloads {
             if let Some((u, p)) = bytes_auth(live) {
                 b = b.basic_auth(u, Some(p));
             }
-            // A Last-Modified second can cover two different representations. Keep the old
-            // prefix until a whole response passes restart admission, never append to it.
             if rec.validator.as_deref().is_some_and(|v| !crate::http_dl::rules::strong_etag(v)) {
-                // A fresh media file can still use one bounded request. Judge the
-                // response as a whole file, so a shorter 206 cannot start a chain.
-                if held == 0 {
-                    if let (Some(span), Some(total)) = (chunk_span(rec.url.as_str()), rec.size) {
-                        if (1..=span).contains(&total) {
-                            b = b.header(RANGE, format!("bytes=0-{}", total - 1));
-                        }
+                // No `If-Range`: servers compare a date loosely. `Downloads::recheck_bare` just compared the bytes on
+                // disk, or the range before this one came a moment ago, and the answer has to repeat the date and the size.
+                let (range, ranged, chunked) = match (chunk_span(rec.url.as_str()), rec.size) {
+                    // A file that fits one range is judged as a whole, so a shorter 206 cannot start a chain.
+                    (Some(span), Some(total)) if held == 0 && (1..=span).contains(&total) => (Some(format!("bytes=0-{}", total - 1)), false, false),
+                    // Never one long request, whatever the server sends to tell versions apart.
+                    (Some(span), Some(total)) if held < total => {
+                        (Some(format!("bytes={held}-{}", held.saturating_add(span).min(total) - 1)), true, true)
                     }
+                    _ if held > 0 && dated_resume(rec) => (Some(format!("bytes={held}-")), true, false),
+                    // A Last-Modified second can cover two different representations. Keep the old
+                    // prefix until a whole response passes restart admission, never append to it.
+                    _ => (None, false, false),
+                };
+                if let Some(range) = range {
+                    b = b.header(RANGE, range);
                 }
-                return (b, hdrs.picker(url.as_str()), false, rec.size, rec.validator.clone(), false);
+                return (b, hdrs.picker(url.as_str()), ranged, rec.size, rec.validator.clone(), chunked);
             }
             let mut ranged = false;
             let mut chunked = false;
@@ -1620,8 +1779,12 @@ impl Downloads {
             // `stitched`: the bytes came from more than one answer (a resume, a reconnect, a range after a range, the
             // parts of a split). A file sent whole by one answer from byte 0 is that answer's own file, as it was before
             // bare records could resume, so it needs no look: a link that ran out by the end must not fail it.
+            // Bytes joined on a date that is too new to name one version, or on an unquoted tag, get the same look.
             let bare = self
-                .update(id, |r, _| (stitched && r.resumable && r.validator.is_none() && r.stream.is_none()).then_some(r.size).flatten())
+                .update(id, |r, _| {
+                    let weak = r.validator.is_none() || (dated_resume(r) && !r.date_strong);
+                    (stitched && r.resumable && weak && r.stream.is_none()).then_some(r.size).flatten()
+                })
                 .flatten();
             let Some(total) = bare else { break };
             if let Err(ev) = tokio::task::block_in_place(|| self.sync_bytes(id, || file.sync_all())) {

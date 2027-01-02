@@ -2,12 +2,14 @@ import React, { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { folderViewCopy as copy } from '../../constants/copy';
 import { formatBytes } from '../../constants/format';
 import type { TickState } from '../../utils/fileTree';
 import { fileNameTextProps, useFileNameLines } from '../../utils/prefs/transfers';
 import { PixelIcon } from '../PixelIcon';
 import { PressableScale, ProgressBar } from '../ui';
+import { transfersCopy } from '../../constants/transfersCopy';
 import { ArrivalSlide } from '../ui/ArrivalSlide';
 import { Checkbox } from '../detail/Checkbox';
 
@@ -99,7 +101,7 @@ function FolderRowBase({
         </View>
         {progress !== undefined && !skipped && progress < 1 ? (
           <View style={styles.bar}>
-            <ProgressBar progress={progress} tone={paused ? 'paused' : 'download'} resetKey={resetKey ?? name} accessibilityLabel={`${Math.floor(progress * 100)} percent`} />
+            <ProgressBar progress={progress} tone={paused ? 'paused' : 'download'} resetKey={resetKey ?? name} accessibilityLabel={transfersCopy.fileActions.percent({ value: String(Math.floor(progress * 100)) })} />
           </View>
         ) : null}
       </View>
@@ -112,19 +114,19 @@ export const FolderRow = memo(FolderRowBase);
 /** "42.0 GB · 18 files", "37.8 of 42.0 GB · 17 of 18 files" or "Skipped · 27.4 GB · 3 files". */
 export function folderLine(totalBytes: number, ticked: { count: number; bytes: number }, fileCount: number, sizesKnown = true, noun?: string): { line: string; skipped: boolean } {
   const total = formatBytes(totalBytes);
-  const files = (n: number) => (noun ? `${n} ${noun}` : copy.files(n));
-  const filesOf = (k: number, n: number) => (noun ? `${k} of ${n} ${noun}` : copy.filesOf(k, n));
+  const files = (n: number) => (noun ? transfersCopy.amount.units({ count: n, noun }) : copy.files(n));
+  const filesOf = (k: number, n: number) => (noun ? transfersCopy.amount.unitsOf({ count: k, total: n, noun }) : copy.filesOf(k, n));
   const size = (s: string) => (sizesKnown ? [s] : []);
   if (ticked.count === 0) return { line: [copy.skipped, ...size(total), files(fileCount)].join(' · '), skipped: true };
   if (ticked.count === fileCount) return { line: [...size(total), files(fileCount)].join(' · '), skipped: false };
-  const part = sizesKnown ? [`${formatBytes(ticked.bytes)} of ${total}`] : [];
+  const part = sizesKnown ? [transfersCopy.amount.of({ part: formatBytes(ticked.bytes), total })] : [];
   return { line: [...part, filesOf(ticked.count, fileCount)].join(' · '), skipped: false };
 }
 
 /** The torrent page's line: what is wanted of the folder ("37.8 GB · 17 of 18 files"), or "Skipped · 27.4 GB · 3 files". */
 export function folderDoneLine(totalBytes: number, ticked: { count: number; bytes: number }, fileCount: number, noun?: string): { line: string; skipped: boolean } {
-  const files = (n: number) => (noun ? `${n} ${noun}` : copy.files(n));
-  const filesOf = (k: number, n: number) => (noun ? `${k} of ${n} ${noun}` : copy.filesOf(k, n));
+  const files = (n: number) => (noun ? transfersCopy.amount.units({ count: n, noun }) : copy.files(n));
+  const filesOf = (k: number, n: number) => (noun ? transfersCopy.amount.unitsOf({ count: k, total: n, noun }) : copy.filesOf(k, n));
   if (ticked.count === 0) return { line: [copy.skipped, formatBytes(totalBytes), files(fileCount)].join(' · '), skipped: true };
   return { line: [formatBytes(ticked.bytes), ticked.count === fileCount ? files(fileCount) : filesOf(ticked.count, fileCount)].join(' · '), skipped: false };
 }
@@ -133,10 +135,10 @@ export function folderDoneLine(totalBytes: number, ticked: { count: number; byte
 export function folderSpoken(name: string, fileCount: number, ticked: number, extra?: string, noun?: string, words: 'ticked' | 'wanted' = 'ticked'): string {
   const w = words === 'wanted' ? copy.wanted : copy.ticked;
   const state = ticked === fileCount ? w.all : ticked === 0 ? w.none : w.some(ticked, fileCount);
-  return [name, copy.folderWord, noun ? `${fileCount} ${noun}` : copy.files(fileCount), state, extra].filter(Boolean).join(', ');
+  return [name, copy.folderWord, noun ? transfersCopy.amount.units({ count: fileCount, noun }) : copy.files(fileCount), state, extra].filter(Boolean).join(', ');
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: {
       backgroundColor: c.surface,
@@ -166,4 +168,4 @@ const makeStyles = (c: ThemeColors) =>
     leadDone: { color: c.success },
     missing: { color: c.danger },
     bar: { paddingHorizontal: spacing.sm, paddingBottom: spacing.sm },
-  });
+  }));

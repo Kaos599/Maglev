@@ -3,6 +3,7 @@
 // No runtime import of React Native code; plain Node is enough.
 const fs = require('fs');
 const path = require('path');
+const { browserTabs } = require('../constants/copy.ts');
 const root = path.join(__dirname, '..');
 
 let failed = 0;
@@ -78,7 +79,7 @@ check('every day is a section with a full-date sticky header, Today and Yesterda
 check('day headers are buttons that report expanded and collapse their rows', /accessibilityState=\{\{ expanded: !isCollapsed \}\}/.test(screen) && /collapsed\.has\(day\)/.test(screen) && /historyCopy\.pageCount/.test(screen));
 check('five range chips filter the list through the store window', /RANGES: RangeId\[\] = \['today', 'yesterday', 'week', 'month', 'older'\]/.test(screen) && /before: to/.test(screen) && /setRange\(\(cur\) => \(cur === r \? null : r\)\)/.test(screen));
 check('tapping a row opens /browser with url', /openBrowser\(router, \{ url \}, 'dismissTo'\)/.test(screen));
-check('row menu has Remove and Remove all from host, with a 5 s Undo through restorePages', /historyCopy\.remove\b/.test(screen) && /historyCopy\.removeHost/.test(screen) && /UNDO_MS = 5000/.test(screen) && /restorePages\(removed\)/.test(screen) && /actionLabel: 'Undo'/.test(screen));
+check('row menu has Remove and Remove all from host, with a 5 s Undo through restorePages', /historyCopy\.remove\b/.test(screen) && /historyCopy\.removeHost/.test(screen) && /UNDO_MS = 5000/.test(screen) && /restorePages\(removed\)/.test(screen) && browserTabs.undo === 'Undo' && /actionLabel: browserTabs\.undo/.test(screen));
 check('Clear opens the range sheet', /<ClearHistorySheet visible=\{clearOpen\} mode="range"/.test(screen));
 check('Empty, NoResults and Failed(Retry) states', /historyEmpty/.test(screen) && /historyNoResults/.test(screen) && /historyFailed/.test(screen) && /setAttempt/.test(screen));
 check('the screen waits for initHistory (Loading until it ends)', /await initHistory\(\)/.test(screen));

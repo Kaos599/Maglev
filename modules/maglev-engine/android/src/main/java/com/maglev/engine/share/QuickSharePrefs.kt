@@ -1,7 +1,9 @@
 package com.maglev.engine.share
 
 import android.content.Context
+import com.maglev.engine.AppLanguage
 import com.maglev.engine.debrid.DebridService
+import java.util.Locale
 
 /**
  * Settings the quick share card reads in its own activity, with no JS running.
@@ -25,8 +27,15 @@ object QuickSharePrefs {
     const val KEY_EMBED_IN_VIDEO = "embed_in_video"
 
     /** The Parts setting before the app ever pushed one. */
-    const val DEFAULT_DOWNLOAD_PARTS = 8
-    val DOWNLOAD_PARTS_RANGE = 0..256
+    const val DEFAULT_DOWNLOAD_PARTS = 0
+    val DOWNLOAD_PARTS_RANGE = 0..32
+
+    /** Auto is zero. Older versions allowed up to 256 parts on a new link. */
+    internal fun validDownloadParts(value: Any?): Int? {
+        val count = (value as? Number)?.toDouble() ?: return null
+        if (count !in 0.0..256.0 || count != count.toInt().toDouble()) return null
+        return count.toInt().coerceIn(DOWNLOAD_PARTS_RANGE)
+    }
 
     /** The Video stream chunks setting before the app ever pushed one. */
     const val DEFAULT_STREAM_CHUNKS = 6
@@ -54,7 +63,7 @@ object QuickSharePrefs {
         (rules["audioQuality"] as? String)?.let { if (it in AUDIO_QUALITIES) e.putString(KEY_AUDIO_QUALITY, it) }
         (rules["audioFormat"] as? String)?.let { if (it in AUDIO_FORMATS) e.putString(KEY_AUDIO_FORMAT, it) }
         (rules["mp3Bitrate"] as? String)?.let { if (it in MP3_BITRATES) e.putString(KEY_MP3_BITRATE, it) }
-        (rules["downloadParts"] as? Number)?.toInt()?.let { if (it in DOWNLOAD_PARTS_RANGE) e.putInt(KEY_DOWNLOAD_PARTS, it) }
+        validDownloadParts(rules["downloadParts"])?.let { e.putInt(KEY_DOWNLOAD_PARTS, it) }
         (rules["shareAction"] as? String)?.let { if (it in SHARE_ACTIONS) e.putString(KEY_SHARE_ACTION, it) }
         (rules["streamChunks"] as? Number)?.toInt()?.let { if (it in STREAM_CHUNKS_RANGE) e.putInt(KEY_STREAM_CHUNKS, it) }
         (rules["lyrics"] as? Boolean)?.let { e.putBoolean(KEY_LYRICS, it) }
@@ -62,13 +71,10 @@ object QuickSharePrefs {
         e.apply()
     }
 
-    /**
-     * The Parts setting: byte ranges for a download added with no count of its own. Before the app ever pushed one, or
-     * for a saved value outside 1 to 256: 8.
-     */
-    fun downloadParts(c: Context): Int {
-        val v = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_DOWNLOAD_PARTS, DEFAULT_DOWNLOAD_PARTS)
-        return if (v in DOWNLOAD_PARTS_RANGE) v else DEFAULT_DOWNLOAD_PARTS
+    /** A background add may run before JS pushes the current setting after an upgrade. */
+    fun downloadParts(c: Context?): Int {
+        val saved = c?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.all?.get(KEY_DOWNLOAD_PARTS)
+        return validDownloadParts(saved) ?: DEFAULT_DOWNLOAD_PARTS
     }
 
     /**
@@ -128,7 +134,8 @@ object QuickSharePrefs {
      */
     fun soundLanguage(c: Context): String? {
         val v = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SOUND_LANGUAGE, "original")
-        return if (v == "phone") java.util.Locale.getDefault().language.takeIf { it.isNotEmpty() } else null
+        // Not Locale.getDefault(): from Android 13 on that is the language picked for Maglev.
+        return if (v == "phone") Locale.forLanguageTag(AppLanguage.phone(c)).language.takeIf { it.isNotEmpty() } else null
     }
 
     /**

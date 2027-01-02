@@ -151,15 +151,24 @@ const hueGap = (a, b) => {
   const types = read('modules/maglev-engine/src/MaglevSettings.types.ts');
   const union = (types.match(/export type AccentName =([^;]+);/) || [])[1] || '';
   const store = read('modules/maglev-engine/src/MaglevSettingsStore.ts');
-  const labels = (read('app/(tabs)/settings.tsx').match(/const ACCENT_LABEL[^=]*=\s*\{([^}]+)\}/) || [])[1] || '';
+  const { settingsACopy } = await import('../constants/settingsACopy.ts');
+  const labels = settingsACopy.interface.accents;
+  const landing = read('app/(tabs)/settings.tsx');
   const iface = read('app/settings/interface.tsx');
   const swatches = (iface.match(/const ACCENTS[^=]*=\s*\[([\s\S]*?)\n\];/) || [])[1] || '';
+  check('Settings home displays the saved accent label',
+    /const ACCENT_LABEL = settingsACopy\.interface\.accents;/.test(landing) &&
+    /const interfaceValue = summary\.appearance\(\{[^}]*accent: ACCENT_LABEL\[a\.accent\]/.test(landing) &&
+    /value: interfaceValue, route: 'interface'/.test(landing));
   for (const n of NAMES) {
     check(`${n}: in AccentName type`, union.includes(`'${n}'`));
     check(`${n}: accepted by the store`, new RegExp(`'${n}'`).test(store));
-    check(`${n}: in ACCENT_LABEL`, new RegExp(`\\b${n}:`).test(labels));
-    check(`${n}: has a swatch`, swatches.includes(`name: '${n}'`));
+    check(`${n}: has its English accent label`, labels[n] === n[0].toUpperCase() + n.slice(1));
+    check(`${n}: swatch uses the same label as Settings home`, swatches.includes(`name: '${n}', label: settingsACopy.interface.accents.${n}`));
   }
+  check('swatches show each label and announce it to TalkBack',
+    /ACCENTS\.map\(\(\{ name, label \}\)/.test(iface) &&
+    /accessibilityLabel=\{label\}/.test(iface) && /<Text[^>]*swatchLabel[^>]*>\{label\}<\/Text>/.test(iface));
   check('swatch row is a radiogroup with radio items', /accessibilityRole="radiogroup"/.test(iface) && /accessibilityRole="radio"/.test(iface));
   check('swatches wrap in rows of 4 (25% items)', /flexWrap:\s*'wrap'/.test(iface) && /width:\s*'25%'/.test(iface));
   check('swatch target is 44px', /width:\s*(44|touch\.min),\s*\n\s*height:\s*(44|touch\.min)/.test(iface));
@@ -173,6 +182,8 @@ const hueGap = (a, b) => {
 
   console.log('selected chip');
   const chipSrc = read('components/ui/Chip.tsx');
+  check('idle and pressed chips use the regular outline', ['idle', 'pressed'].every(state =>
+    chipSrc.split(state + ': {').at(1)?.split('}')[0].trim().endsWith('borderColor: c.border')));
   check('selected chip keeps the tinted fill and accent border', /selected:\s*\{\s*backgroundColor:\s*alpha\(c\.accent,\s*0\.15\),\s*borderColor:\s*c\.accent\s*\}/.test(chipSrc));
   check('chip label and count use plain text, never accentText on the tint', !/accentText/.test(chipSrc) && !/countSelected/.test(chipSrc));
 

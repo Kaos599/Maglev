@@ -1,5 +1,5 @@
 # Open every Settings sub-screen, check its page title or a key control, screenshot each.
-# Settings (app/(tabs)/settings.tsx) is grouped and long: Needs attention, App (About, Updates, Stats), General (Appearance, Assistant,
+# Settings (app/(tabs)/settings.tsx) is grouped and long: Needs attention, App (About, Updates, Stats), General (Appearance, Language, Assistant,
 # Notifications, Backup and restore), Finding things (Search sources, Auto-download), Downloads (Downloads, Speed and sharing, Storage,
 # Scheduling, Watches), Network and power (Network, Power, Browser). subflows/open-settings-row.yaml scrolls to a row before tapping it.
 # Pages are left with the in-app "Go back" button (components/ui/Screen.tsx:38).
@@ -32,6 +32,14 @@ name: settings-screens
 - runFlow:
     file: subflows/open-settings-row.yaml
     env:
+      ROW: "Language.*"
+- assertVisible: "Phone's language"
+- assertVisible: "English"
+- takeScreenshot: settings-language
+- tapOn: "Go back"
+- runFlow:
+    file: subflows/open-settings-row.yaml
+    env:
       ROW: "Notifications"
 - assertVisible: "Finished-download alerts"
 - takeScreenshot: settings-notifications
@@ -54,7 +62,12 @@ name: settings-screens
     file: subflows/open-settings-row.yaml
     env:
       ROW: "Search sources"
-- tapOn: "Search options"
+- tapOn: "Manage sources"
+- scrollUntilVisible:
+    element: "Search options.*"
+    direction: DOWN
+    timeout: 20000
+- tapOn: "Search options.*"
 - scrollUntilVisible:
     element: "Show adult sources"
     direction: DOWN

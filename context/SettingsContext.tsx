@@ -1,9 +1,9 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import { AppState } from 'react-native';
+import { syncLanguage } from '../utils/i18n/switchLanguage';
 import {
-  DEFAULT_SETTINGS,
   MaglevSettings,
   SpeedPreset,
-  ThemeMode,
   maglevEngine,
   setOpenLinks,
   settingsStore,
@@ -14,12 +14,8 @@ import { getLinkDownloadPrefs, segmentCount, subscribeLinkDownloadPrefs } from '
 
 interface SettingsContextType {
   settings: MaglevSettings;
-  theme: ThemeMode;
-  isOledBlack: boolean;
   updateSettings: (updater: Partial<MaglevSettings> | ((prev: MaglevSettings) => Partial<MaglevSettings>)) => void;
-  resetSettings: () => void;
   setSpeedPreset: (type: 'download' | 'upload', preset: SpeedPreset, customBps?: number) => void;
-  loadIpFilter: (content: string) => Promise<number>;
 }
 
 const SettingsContext = createContext<SettingsContextType | null>(null);
@@ -127,10 +123,13 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
-  const resetSettings = useCallback(() => {
-    const reset = settingsStore.resetToDefaults();
-    setSettings(reset);
-  }, []);
+  // Android 13 and later can change the app's language from the phone's settings while Maglev is open behind them.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') syncLanguage((appLanguage) => updateSettings((prev) => ({ appearance: { ...prev.appearance, appLanguage } })));
+    });
+    return () => sub.remove();
+  }, [updateSettings]);
 
   const setSpeedPreset = useCallback(
     (type: 'download' | 'upload', preset: SpeedPreset, customBps?: number) => {
@@ -157,24 +156,13 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
-  const loadIpFilter = useCallback(async (content: string) => {
-    return await maglevEngine.loadIpFilterDat(content);
-  }, []);
-
-  const theme = settings.appearance.theme;
-  const isOledBlack = theme === 'PURE_OLED';
-
   const contextValue = useMemo(
     () => ({
       settings,
-      theme,
-      isOledBlack,
       updateSettings,
-      resetSettings,
       setSpeedPreset,
-      loadIpFilter,
     }),
-    [settings, theme, isOledBlack, updateSettings, resetSettings, setSpeedPreset, loadIpFilter]
+    [settings, updateSettings, setSpeedPreset]
   );
 
   return <SettingsContext.Provider value={contextValue}>{children}</SettingsContext.Provider>;

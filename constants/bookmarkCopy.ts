@@ -1,10 +1,44 @@
-/** Copy for bookmarks and the browser start page. Kept apart from copy.ts so it lands without touching shared files. */
-/** 4982 -> "4,982". Written out because Intl isn't something every phone's JS engine ships. */
-function groupDigits(n: number): string {
-  return String(Math.max(0, Math.floor(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+import { defineCopy } from '../utils/i18n/defineCopy.ts';
+import { formatGroupedNumber } from '../utils/i18n/locale.ts';
+import { msg, plural } from '../utils/i18n/messages.ts';
+
+const bookmarkMessages = defineCopy('bookmarkMessages', {
+  moreLabel: msg<{ title: string | number }>('Options for {{title}}'),
+  importResult: {
+    full: msg<{ cap: string }>('Bookmarks are full. Maglev keeps up to {{cap}}.'),
+    alreadyThere: 'That bookmark was already there.',
+    allThere: plural({ one: '{{count}} bookmark was already there.', other: 'All {{count}} bookmarks were already there.' }),
+    fileTooLong: msg<{ limit: string }>(' Only the first {{limit}} links in the file were read.'),
+    added: plural({ one: 'Added {{count}} bookmark.', other: 'Added {{count}} bookmarks.' }),
+    duplicates: plural({ one: ' {{count}} was already there.', other: ' {{count}} were already there.' }),
+    overCap: msg<{ cap: string }>(" The rest didn't fit: Maglev keeps up to {{cap}}."),
+  },
+  exportResult: {
+    saved: plural({ one: 'Saved {{count}} bookmark.', other: 'Saved {{count}} bookmarks.' }),
+  },
+  folders: {
+    pages: plural({ one: '{{count}} page', other: '{{count}} pages' }),
+    moreLabel: msg<{ name: string }>('Options for folder {{name}}'),
+    rowLabel: plural({ one: 'Folder {{name}}, {{count}} page', other: 'Folder {{name}}, {{count}} pages' }),
+    deleted: msg<{ name: string }>('Deleted folder {{name}}.'),
+  },
+  select: {
+    count: msg<{ count: string }>('{{count}} selected'),
+    movedToFolder: plural({ one: 'Moved {{count}} bookmark to {{folder}}.', other: 'Moved {{count}} bookmarks to {{folder}}.' }),
+    movedOutOfFolder: plural({ one: 'Moved {{count}} bookmark out of the folder.', other: 'Moved {{count}} bookmarks out of the folder.' }),
+    removed: plural({ one: 'Removed {{count}} bookmark.', other: 'Removed {{count}} bookmarks.' }),
+  },
+  notices: {
+    removed: msg<{ title: string }>('Removed {{title}}.'),
+  },
+} as const);
+
+function countText(count: number): string {
+  return formatGroupedNumber(Math.max(0, Math.floor(count)));
 }
 
-export const bookmarkCopy = {
+/** Copy for bookmarks and the browser start page. */
+export const bookmarkCopy = defineCopy('bookmarks', {
   section: 'Bookmarks',
   sectionLabel: 'Bookmarks',
   frequent: 'Frequent sites',
@@ -19,7 +53,7 @@ export const bookmarkCopy = {
   searchPlaceholder: 'Search bookmarks',
   searchLabel: 'Search bookmarks',
   noResults: { title: 'No matches', body: 'Try another word or part of an address.' },
-  moreLabel: (title: string | number) => `Options for ${title}`,
+  moreLabel: (title: string | number) => bookmarkMessages.moreLabel({ title }),
   empty: { title: 'No bookmarks yet', body: 'Open a page, then choose Bookmark from the page menu.' },
   savedIndicator: 'Bookmarked',
   tileHint: 'Opens the page. Long press for more.',
@@ -52,18 +86,22 @@ export const bookmarkCopy = {
     importing: 'Importing bookmarks…',
     undoGone: 'Those bookmarks were already removed.',
     pickAnother: 'Pick another file',
-    full: (cap: number) => `Bookmarks are full. Maglev keeps up to ${groupDigits(cap)}.`,
-    allThere: (n: number) => (n === 1 ? 'That bookmark was already there.' : `All ${groupDigits(n)} bookmarks were already there.`),
-    fileTooLong: (limit: number) => ` Only the first ${groupDigits(limit)} links in the file were read.`,
+    full: (cap: number) => bookmarkMessages.importResult.full({ cap: countText(cap) }),
+    allThere: (n: number) => n === 1
+      ? bookmarkMessages.importResult.alreadyThere
+      : bookmarkMessages.importResult.allThere(n, { count: countText(n) }),
+    fileTooLong: (limit: number) => bookmarkMessages.importResult.fileTooLong({ limit: countText(limit) }),
     added: (added: number, duplicates: number, overCap: number, cap: number, fileLimit: number = 0) => {
-      const head = `Added ${groupDigits(added)} ${added === 1 ? 'bookmark' : 'bookmarks'}.`;
-      const dup = duplicates > 0 ? ` ${duplicates === 1 ? '1 was' : `${groupDigits(duplicates)} were`} already there.` : '';
-      const rest = overCap > 0 ? ` The rest didn't fit: Maglev keeps up to ${groupDigits(cap)}.` : '';
-      return head + dup + rest + (fileLimit > 0 ? bookmarkCopy.importResult.fileTooLong(fileLimit) : '');
+      const words = bookmarkMessages.importResult;
+      const sentences = [words.added(added, { count: countText(added) })];
+      if (duplicates > 0) sentences.push(words.duplicates(duplicates, { count: countText(duplicates) }));
+      if (overCap > 0) sentences.push(words.overCap({ cap: countText(cap) }));
+      if (fileLimit > 0) sentences.push(words.fileTooLong({ limit: countText(fileLimit) }));
+      return sentences.join('');
     },
   },
   exportResult: {
-    saved: (count: number) => `Saved ${groupDigits(count)} ${count === 1 ? 'bookmark' : 'bookmarks'}.`,
+    saved: (count: number) => bookmarkMessages.exportResult.saved(count, { count: countText(count) }),
     folder: "Couldn't save the file. Pick the folder again.",
     downloadRoot: "Android doesn't let apps save straight into Download. Pick or create a folder inside it, like Download/Maglev.",
     picker: "Maglev couldn't open the folder picker.",
@@ -81,21 +119,23 @@ export const bookmarkCopy = {
     removeSubtitle: 'Bookmarks move to the main list.',
     exists: 'A folder with that name already exists.',
     full: "You can't add more folders. Delete one first.",
-    pages: (n: number) => (n === 1 ? '1 page' : `${groupDigits(n)} pages`),
-    moreLabel: (name: string) => `Options for folder ${name}`,
-    rowLabel: (name: string, n: number) => `Folder ${name}, ${n === 1 ? '1 page' : `${groupDigits(n)} pages`}`,
+    pages: (n: number) => bookmarkMessages.folders.pages(n, { count: countText(n) }),
+    moreLabel: (name: string) => bookmarkMessages.folders.moreLabel({ name }),
+    rowLabel: (name: string, n: number) => bookmarkMessages.folders.rowLabel(n, { name, count: countText(n) }),
     empty: { title: 'This folder is empty', body: 'Long press a bookmark, then choose Move to.' },
-    deleted: (name: string) => `Deleted folder ${name}.`,
+    deleted: (name: string) => bookmarkMessages.folders.deleted({ name }),
   },
   select: {
     row: 'Select',
     hint: 'Opens the page. Long press to select.',
-    count: (n: number) => `${groupDigits(n)} selected`,
+    count: (n: number) => bookmarkMessages.select.count({ count: countText(n) }),
     moveTo: 'Move to…',
     moveTitle: 'Move to',
     remove: 'Remove',
-    moved: (n: number, folder: string) => `Moved ${n === 1 ? '1 bookmark' : `${groupDigits(n)} bookmarks`} ${folder ? `to ${folder}` : 'out of the folder'}.`,
-    removed: (n: number) => (n === 1 ? 'Removed 1 bookmark.' : `Removed ${groupDigits(n)} bookmarks.`),
+    moved: (n: number, folder: string) => folder
+      ? bookmarkMessages.select.movedToFolder(n, { folder, count: countText(n) })
+      : bookmarkMessages.select.movedOutOfFolder(n, { count: countText(n) }),
+    removed: (n: number) => bookmarkMessages.select.removed(n, { count: countText(n) }),
   },
   notices: {
     chooseFolder: 'Choose folder',
@@ -103,7 +143,7 @@ export const bookmarkCopy = {
     exists: 'Already in your bookmarks.',
     full: 'Bookmarks are full. Remove one first.',
     invalid: "Only web pages can be bookmarked.",
-    removed: (title: string) => `Removed ${title}.`,
+    removed: (title: string) => bookmarkMessages.notices.removed({ title }),
     undo: 'Undo',
   },
-} as const;
+} as const);

@@ -15,6 +15,7 @@ import { activeJobCount, isFreeTorBox, planText } from '../../utils/debridAccoun
 import { Button, ButtonPair, Sheet, TextField } from '../ui';
 import { useCopied } from '../motion';
 import { copiedCopy } from '../../constants/copy';
+import { decisionCopy } from '../../constants/decisionCopy';
 
 type View_ = 'start' | 'code' | 'key' | 'connected';
 type SignInAttempt = { service: DebridService; id: DebridSignInId };
@@ -493,8 +494,8 @@ export function DebridAccountSheet({
           <Text style={s.text}>{copy.disconnectBody(name)}</Text>
           {confirm && confirm.jobs > 0 ? <Text style={s.text}>{copy.disconnectJobs(confirm.jobs, name)}</Text> : null}
           <ButtonPair>
-            <Button label={copy.disconnect} variant="dangerFilled" fullWidth onPress={() => void disconnect()} loading={busy} />
-            <Button label={copy.cancel} variant="secondary" fullWidth onPress={closeConfirm} disabled={busy} />
+            <Button label={decisionCopy.confirm.debridAccount} variant="dangerFilled" fullWidth onPress={() => void disconnect()} loading={busy} />
+            <Button label={decisionCopy.cancel.debridAccount} variant="secondary" fullWidth onPress={closeConfirm} disabled={busy} />
           </ButtonPair>
         </View>
       </Sheet>

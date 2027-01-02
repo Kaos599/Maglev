@@ -678,6 +678,9 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
     fnBody(host, 'fun <T> admitting(').includes('News.admitting(c, block)'));
   const news = fs.readFileSync(path.join(dir, 'news/News.kt'), 'utf8');
   const newsNotifications = fs.readFileSync(path.join(dir, 'news/NewsNotifications.kt'), 'utf8');
+  ok('reminder channel refreshes its localized name on existing installs',
+    /nm\.getNotificationChannel\(CHANNEL\)\?\.name != channelName/.test(newsNotifications) &&
+    /NotificationChannel\(CHANNEL, channelName,/.test(newsNotifications));
   ok('work starts and the final notify call share the handoff gate',
     /fun <T> admitting\(block: \(\) -> T\): T = track\(\{ synchronized\(handoffLock\) \{ enter\(\) \} \}, block\)/.test(news) &&
     /return synchronized\(handoffLock\) \{\s*synchronized\(activityLock\) \{\s*if \(!stillIdle\(token\)\) return false\s*notifying = true\s*\}\s*try \{\s*notify\(\)/.test(news) &&
@@ -790,7 +793,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
             m.index >= host.indexOf(setHealth) && m.index < host.indexOf(setHealth) + setHealth.length) continue;
         if (name === 'ResumeRestoredDownload' && firstCallIn(guardedRestored, m)) continue;
         if (name === 'ResumeDownload' && /return admitting \{\s*withDownloadStart\(id\) \{ clearedFirst\(key\) \{ call \{ NativeCore\.nativeResumeDownload\(id\) \} \} \}/.test(resumeDownload) && firstCallIn(resumeDownload, m)) continue;
-        if (name === 'MoveStorage' && /val res = admitting \{\s*copying\.startRows\(transferTargets\(id\) \+ copyTargets\(dest\)\) \{ call \{ NativeCore\.nativeMoveStorage\(id, dest\) \} \}\s*\?: cleanupBusy\(\)/.test(move) && firstCallIn(move, m)) continue;
+        if (name === 'MoveStorage' && /val res = admitting \{\s*copying\.startRows\(transferTargets\(id\) \+ copyTargets\(dest\)\) \{ call \{ NativeCore\.nativeMoveStorage\(id, dest, savedElsewhere\(id\)\) \} \}\s*\?: cleanupBusy\(\)/.test(move) && firstCallIn(move, m)) continue;
         if (name === 'Recheck' && /= admitting \{\s*withTorrentStart\(id\) \{\s*stagedImportBusy\(id, userRecheck = true\) \?: call \{ NativeCore\.nativeRecheck\(id, true\) \}/.test(recheck) && firstCallIn(recheck, m)) continue;
         if (name === 'Resume' && /return admitting \{\s*withTorrentStart\(id\) \{\s*freedAtStopRefusal\(id\) \?: clearedFirst\(key\) \{ call \{ NativeCore\.nativeResume\(id\) \} \}\s*\}\s*\}/.test(resumeTorrent) && firstCallIn(resumeTorrent, m)) continue;
         if (name === 'DownloadAgain' && firstCallIn(guardedAgain, m)) continue;

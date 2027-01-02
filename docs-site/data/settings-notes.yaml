@@ -55,6 +55,10 @@ appearance-font:
   summary: "Picks the font style for the interface: Clean, Retro or Mono."
   default: Clean
   when: It applies as soon as you pick it.
+appearance-language:
+  summary: Follow your phone's language or keep Maglev in English.
+  default: Phone's language
+  when: English is the only language available right now.
 appearance-mode:
   summary: "Sets the look of the app: OLED, Dim, Light or System."
   default: OLED
@@ -452,8 +456,8 @@ downloads-offer-links:
   when: Android shows a notice when Maglev reads the clipboard.
 downloads-parts:
   summary: Sets how many parts to split a link download into.
-  default: "8"
-  when: Choose up to 256 parts. Maglev requests up to 32 at once, plus up to four with Boost. Auto (experimental) adjusts up to 16 connections, or eight with Boost. Servers without range support use one.
+  default: Auto
+  when: Auto adjusts the number of connections. Choose up to 32 parts manually. Existing installs keep their choice up to 32, or eight if no choice was saved. Servers without range support use one.
 downloads-resume-restart:
   summary: Continues downloads after the phone restarts or Maglev updates.
   default: On
@@ -603,8 +607,7 @@ search-adult-in-all:
     them under the Adult chip only.
   default: Off
 search-category:
-  summary: Filters the On and Off lists to the sources for one kind of content,
-    such as Movies or TV.
+  summary: Tap the filter beside Find a source to narrow On, Off and Risky by category. Sources awaiting a quick check stay visible.
   default: All
 search-clear-checks:
   summary: Forgets the robot-check passes saved for each site, so you are asked
@@ -617,10 +620,12 @@ search-jackett:
     so you can search the trackers it supports, private ones included.
 search-lists:
   summary: Group sources for a search. Choose a list in Sort and filter. Only sources that are on can answer.
+search-manage:
+  summary: Opens Web sources, Connect Jackett or Prowlarr, Source lists and Search options.
 search-options:
   summary: Show or hide settings for adult sources, warnings, search and result names.
 search-web:
-  summary: Add a public file directory or a site search URL. Test the page and turn it on when you want to use it.
+  summary: Add a public directory, file search or website shortcut. Import JSON lets you review a local list before saving it. Each new source starts off.
 search-name-lines:
   summary: How many lines a long result name can use in Search; Full name shows
     all of it.
@@ -869,6 +874,9 @@ video-sites-share-action:
 video-sites-sign-in:
   summary: Opens the sites you have signed in to, so Maglev can use your account
     for videos that need it.
+video-sites-playlist-first:
+  summary: Off by default. Tap a saved site to use your account for playlists
+    and their videos, even when public. Turn it off to sign in only when needed.
 video-sites-sign-in-add:
   summary: Adds a site whose sign-in Maglev can use for downloads; enter an
     address like youtube.com.

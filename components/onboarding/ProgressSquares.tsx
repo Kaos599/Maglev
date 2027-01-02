@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, spacing } from '../../constants/theme';
+import { commonCopy } from '../../constants/commonCopy.ts';
 import { steppedRanges } from '../brand/markMotion';
 import { useReduceMotion } from '../motion/useReduceMotion';
 
@@ -41,7 +42,7 @@ export function ProgressSquares({ index, total }: ProgressSquaresProps) {
       style={styles.row}
       accessible
       accessibilityRole="progressbar"
-      accessibilityLabel={`Step ${index + 1} of ${total}`}
+      accessibilityLabel={commonCopy.onboarding.stepOf({ step: index + 1, total })}
       accessibilityValue={{ min: 1, max: total, now: index + 1 }}
     >
       {Array.from({ length: total }, (_, i) => {

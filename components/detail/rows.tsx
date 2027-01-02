@@ -3,17 +3,19 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { DetailPeer, DetailTracker } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { formatSpeed } from '../../constants/format';
 import { IconButton } from '../ui';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 
 export const PeerRow = memo(function PeerRow({ peer }: { peer: DetailPeer }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
-    <View style={styles.listItem} accessible accessibilityLabel={`${peer.addr}, ${peer.client || 'unknown client'}`}>
+    <View style={styles.listItem} accessible accessibilityLabel={transfersCopy.detailRows.peerAccessibility({ address: peer.addr, client: peer.client || transfersCopy.detailRows.unknownClientSpoken })}>
       <Text style={styles.name} numberOfLines={1}>{peer.addr}</Text>
-      <Text style={styles.meta} numberOfLines={1}>{peer.client || 'Unknown client'}</Text>
+      <Text style={styles.meta} numberOfLines={1}>{peer.client || transfersCopy.detailRows.unknownClient}</Text>
       <View style={styles.speeds}>
         <Text style={[styles.speed, { color: colors.download }]}>↓ {formatSpeed(peer.downBps)}</Text>
         <Text style={[styles.speed, { color: colors.upload }]}>↑ {formatSpeed(peer.upBps)}</Text>
@@ -32,7 +34,7 @@ export const TrackerRow = memo(function TrackerRow({ tracker, onRemove }: { trac
         <IconButton
           icon="trash"
           color={colors.danger}
-          accessibilityLabel={`Remove tracker ${tracker.url}`}
+          accessibilityLabel={transfersCopy.detailRows.removeTracker({ url: tracker.url })}
           onPress={() => onRemove(tracker)}
         />
       ) : null}
@@ -40,7 +42,7 @@ export const TrackerRow = memo(function TrackerRow({ tracker, onRemove }: { trac
   );
 });
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     row: {
       flexDirection: 'row',
@@ -83,4 +85,4 @@ const makeStyles = (c: ThemeColors) =>
     trackerUrl: { ...type.mono, fontSize: type.size.md, color: c.text, flex: 1, paddingVertical: spacing.sm },
     speeds: { flexDirection: 'row', gap: spacing.lg, marginTop: spacing.xs },
     speed: { ...type.mono, fontSize: type.size.sm },
-  });
+  }));

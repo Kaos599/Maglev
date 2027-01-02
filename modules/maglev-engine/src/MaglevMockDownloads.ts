@@ -50,6 +50,8 @@ const boostSkipped = (i: { url: string; debridJobId?: string | null }) => !!i.de
 interface Item extends Omit<DownloadSnapshot, 'downLimitBps'> {
   url: string;
   limit: number;
+  /** The size the add carried, shown until the link first answers. */
+  seenSize: number | null;
   /** Added with Add to queue and not started since. */
   queued?: boolean;
   pageUrl?: string | null;
@@ -195,7 +197,7 @@ export class MockDownloads {
         origin: i.origin ?? null,
         ...(i.fromRead ? { fromRead: true } : {}),
         ...(i.extractAudio ? { extractAudio: true } : {}),
-        size: i.size,
+        size: i.size ?? i.seenSize,
         downloaded: i.downloaded,
         downBps: i.state === 'downloading' ? i.downBps : 0,
         eta: i.state === 'downloading' && i.size != null && i.downBps > 0 ? Math.ceil((i.size - i.downloaded) / i.downBps) : -1,
@@ -238,8 +240,9 @@ export class MockDownloads {
 
   private checkOptions(options: DownloadOptions | undefined): EngineResult<any> | null {
     const o = options ?? {};
+    // Legacy callers may request up to 256. Android caps these at 32. The mock never opens range requests.
     if (o.segments !== undefined && (!Number.isInteger(o.segments) || o.segments < 0 || o.segments > 256)) {
-      return fail('INVALID_ARGUMENT', 'Use 1 to 256 parts or Auto');
+      return fail('INVALID_ARGUMENT', 'Use 1 to 32 parts or Auto');
     }
     if (o.expectedHash) return fail('UNSUPPORTED', "Checking a checksum isn't available yet");
     if (o.stream) return fail('STREAM_UNSUPPORTED', "Maglev can't save this kind of stream yet.");
@@ -351,6 +354,7 @@ export class MockDownloads {
       error: null,
       notice: null,
       limit: options?.downLimitBps ?? 0,
+      seenSize: Number.isSafeInteger(options?.seenSize) && options.seenSize! > 0 && !options.stream && !options.parts ? options.seenSize! : null,
       pageUrl: cleanPageUrl(options?.pageUrl),
       origin: options?.origin ?? null,
       ...(options?.privateTab ? { privateTab: true } : {}),
@@ -515,6 +519,7 @@ export class MockDownloads {
       if (!options?.restart && i.size != null && mockSizeFor(check.url) !== i.size) return fail('FILE_CHANGED', 'That link points to a different file');
       i.url = check.url;
       i.urlDisplay = displayUrl(check.url);
+      i.seenSize = null;
       if (options?.pageUrl !== undefined) i.pageUrl = cleanPageUrl(options.pageUrl);
       if (options?.restart) {
         i.downloaded = 0;
@@ -567,6 +572,7 @@ export class MockDownloads {
         case 'resolving': {
           if (--i.resolveTicks > 0) break;
           changed = true;
+          if (i.probeFail?.code !== 'NETWORK') i.seenSize = null;
           if (i.probeFail) {
             const f = i.probeFail;
             if (SITE_STOPS.has(f.code)) {

@@ -7,6 +7,7 @@ import { useEngineActions } from '../../context/EngineContext';
 import { Button, ButtonPair, Dialog } from '../ui';
 import { passwordsApi as api } from '../../utils/passwords/bridge';
 import { useTell } from './useTell';
+import { decisionCopy } from '../../constants/decisionCopy';
 
 export type UndoCounts = { added: number; replaced: number };
 
@@ -39,7 +40,7 @@ export function UndoImport({ undo, onAsk, onDone }: {
     <Dialog visible={undo !== null} title={c.undoImport.title} icon="warning" onClose={() => { if (!busy) onAsk(null); }} actions={
       <ButtonPair>
         <Button fullWidth label={c.undoImport.action} variant="dangerFilled" loading={busy} disabled={busy} onPress={() => void run()} />
-        <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={() => onAsk(null)} />
+        <Button fullWidth label={decisionCopy.cancel.password} variant="secondary" disabled={busy} onPress={() => onAsk(null)} />
       </ButtonPair>
     }>
       <Text style={{ ...type.body, fontSize: type.size.md, color: colors.textMuted }}>{c.undoImport.body(last.current.added, last.current.replaced)}</Text>

@@ -22,6 +22,7 @@ import com.maglev.engine.R
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.service.Notifications
+import com.maglev.engine.text
 import com.maglev.engine.util.Json
 import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
@@ -227,7 +228,7 @@ object DebridWait {
         Notifications.ensureChannels(c)
         val n = ongoing ?: NotificationCompat.Builder(c, Notifications.CH_TRANSFERS)
             .setSmallIcon(R.drawable.ic_tile_maglev)
-            .setContentTitle("Checking your debrid transfers")
+            .setContentTitle(text(R.string.maglev_debrid_checking_transfers))
             .setOngoing(true)
             .setSilent(true)
             .build()

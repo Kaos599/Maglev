@@ -377,7 +377,7 @@ fn retry_after_failed_save(label: &str, delete_files: bool, only_unfinished: boo
 
         let blocked = engine.session_dir.join("session.json.tmp");
         std::fs::create_dir(&blocked).unwrap();
-        let result = engine.delete_instance(id, delete_files, &instance, only_unfinished);
+        let result = engine.delete_instance(id, delete_files, &instance, only_unfinished, &SavedElsewhere::new());
         std::fs::remove_dir(blocked).unwrap();
 
         assert_ne!(result.unwrap_err().code, ErrorCode::NotActive);
@@ -386,7 +386,7 @@ fn retry_after_failed_save(label: &str, delete_files: bool, only_unfinished: boo
         assert!(session_row_saved(engine, id));
         assert_eq!(engine.detail(id).unwrap().snapshot.transfer_instance.as_ref(), Some(&instance));
         assert_eq!(MetaStore::load(&engine.session_dir).get(id).unwrap().transfer_instance.as_ref(), Some(&instance));
-        let retry = engine.delete_instance(id, delete_files, &instance, only_unfinished).unwrap();
+        let retry = engine.delete_instance(id, delete_files, &instance, only_unfinished, &SavedElsewhere::new()).unwrap();
         assert_eq!(retry["files_unconfirmed"], false);
         assert!(!session_row_saved(engine, id));
         assert_eq!(file.exists(), !delete_files);
@@ -406,11 +406,11 @@ fn transfer_instance_marker_sync_failure_keeps_saved_identity() {
         let note = engine.session_dir.join(format!("{id}.{instance}.instance-revoked"));
         // Linux accepts opening this device for writing but rejects fsync.
         std::os::unix::fs::symlink("/dev/null", &note).unwrap();
-        assert!(engine.delete_instance(id, false, &instance, false).is_err());
+        assert!(engine.delete_instance(id, false, &instance, false, &SavedElsewhere::new()).is_err());
         assert!(!note.is_symlink());
         assert!(session_row_saved(engine, id));
         assert_eq!(MetaStore::load(&engine.session_dir).get(id).unwrap().transfer_instance.as_ref(), Some(&instance));
-        engine.delete_instance(id, false, &instance, false).unwrap();
+        engine.delete_instance(id, false, &instance, false, &SavedElsewhere::new()).unwrap();
     });
 }
 
@@ -2614,7 +2614,7 @@ fn the_test_sha1_matches_the_known_answer() {
 }
 
 /// Three files of one piece each (16 KiB), named `a.bin`, `b.bin`, `c.bin`, in a torrent called `Show`.
-fn three_file_torrent(pieces: &[Vec<u8>; 3]) -> Vec<u8> {
+pub(super) fn three_file_torrent(pieces: &[Vec<u8>; 3]) -> Vec<u8> {
     let mut t = b"d4:infod5:filesl".to_vec();
     for name in ["a.bin", "b.bin", "c.bin"] {
         t.extend_from_slice(format!("d6:lengthi16384e4:pathl5:{name}ee").as_bytes());
@@ -2727,6 +2727,27 @@ fn replace_deletes_the_file_that_matched_nothing_so_it_downloads_fresh() {
     assert!(std::fs::read(dir.join("b.bin")).map(|b| b != theirs).unwrap_or(true), "the old bytes are gone");
     let h = engine.find(MaglevEngine::parse_id(&id).unwrap().1).unwrap();
     assert!(h.only_files().is_none_or(|o| o.contains(&1)), "it downloads again");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Kotlin knows that a second torrent took the file as its saved copy.
+#[test]
+fn replace_leaves_a_file_another_download_needs() {
+    let theirs = vec![9u8; 16_384];
+    let (engine, base, id, dir) = add_over_existing("own-mismatch-shared", &[("b.bin", theirs.clone())]);
+    let mut bytes = three_file_torrent(&std::array::from_fn(|n| vec![n as u8 + 1; 16_384]));
+    let at = bytes.windows(6).position(|w| w == b"4:Show").unwrap();
+    drop(bytes.splice(at..at + 6, *b"5:Other"));
+    let file = base.join("second.torrent");
+    std::fs::write(&file, bytes).unwrap();
+    let opts = serde_json::json!({ "output_folder": base.join("other"), "sort": false, "paused": true }).to_string();
+    let second = engine.add_torrent(&file.to_string_lossy(), &opts).unwrap().id;
+    let saved = SavedElsewhere::from([(second, vec![dir.join("b.bin")])]);
+    let err = engine.resolve_unshared_files(&id, "replace_mismatch", "[]", "", &saved).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Permission);
+    assert_eq!(std::fs::read(dir.join("b.bin")).unwrap(), theirs);
+    assert_eq!(engine.meta.lock().get(&id).unwrap().health.as_deref(), Some(HEALTH_FILES_MISMATCH), "it still waits for an answer");
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -3313,7 +3334,7 @@ fn a_torrent_with_every_file_removed_stays_empty_and_stopped_after_a_restart() {
     engine.run(Duration::from_secs(20), h.wait_until_initialized()).unwrap().unwrap();
     let snapshot = engine.detail(&id).unwrap().snapshot;
     engine.remove_files(&id, r#"[{"index":0,"path":"a.bin"},{"index":1,"path":"b.bin"},{"index":2,"path":"c.bin"}]"#,
-        snapshot.transfer_instance.as_deref().unwrap()).unwrap();
+        snapshot.transfer_instance.as_deref().unwrap(), &SavedElsewhere::new()).unwrap();
     assert_eq!(h.only_files(), Some(vec![]));
     assert!(!dir.join("a.bin").exists() && !dir.join("b.bin").exists() && !dir.join("c.bin").exists());
     let _ = engine.run(OP_TIMEOUT, engine.tick());
@@ -3535,7 +3556,7 @@ fn clearing_a_storage_full_hold_drops_the_error_it_sat_on() {
 // ---- Stop when done --------------------------------------------------------------------------------------------
 
 /// The three-file torrent with every file already on disk and matching, so it is finished once checked.
-fn finished_torrent(name: &str) -> (Arc<MaglevEngine>, std::path::PathBuf, String, Handle20) {
+pub(super) fn finished_torrent(name: &str) -> (Arc<MaglevEngine>, std::path::PathBuf, String, Handle20) {
     let files: Vec<(&str, Vec<u8>)> = vec![
         ("a.bin", vec![1u8; 16_384]),
         ("b.bin", vec![2u8; 16_384]),
@@ -3944,7 +3965,7 @@ fn the_tick_loop_runs_both_passes_through_off_workers() {
     let body = &src[start..start + src[start..].find("\n    }\n").expect("its end")];
     let flat: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat.contains("off_workers(&handle, move || async move { e.tick().await })"), "the governance pass: {flat}");
-    assert!(flat.contains("off_workers(&handle, move || async move { e.scan_file_health().await; })"), "the file health scan: {flat}");
+    assert!(flat.contains("off_workers(&handle, move || async move { e.settle_move_ons(); e.scan_file_health().await; })"), "the file health scan: {flat}");
     assert!(!flat.contains("tokio::spawn"), "a pass spawned on the workers: {flat}");
 }
 
@@ -4023,7 +4044,7 @@ fn torrent_snapshots_expose_boost_mobile_bytes_separately_from_regular_mobile() 
 fn live_expansion_checks_original_card_before_reconnecting() {
     let (engine, base, id, h) = finished_torrent("live-expansion-card");
     let snapshot = engine.detail(&id).unwrap().snapshot;
-    engine.remove_files(&id, r#"[{"index":1,"path":"b.bin"}]"#, snapshot.transfer_instance.as_deref().unwrap()).unwrap();
+    engine.remove_files(&id, r#"[{"index":1,"path":"b.bin"}]"#, snapshot.transfer_instance.as_deref().unwrap(), &SavedElsewhere::new()).unwrap();
     let before = h.only_files().unwrap();
     assert!(!before.contains(&1));
     let folder = h.output_folder();
@@ -4182,6 +4203,7 @@ fn startup_restore_denied_member_keeps_selection_and_allows_retry_or_keep() {
         let engine = MaglevEngine::new(cfg, dir.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
         assert_eq!(engine.list().unwrap()["torrents"][0]["error"]["code"], "MEMBER_ACCESS_DENIED");
         assert_eq!(engine.detail(&id).unwrap().snapshot.error.unwrap().code, ErrorCode::MemberAccessDenied);
+        assert_eq!(engine.set_health(&id, "").unwrap_err().code, ErrorCode::MemberAccessDenied);
         assert_eq!(engine.retry_saved(&id, hash, None).err().unwrap().code, ErrorCode::MemberAccessDenied);
         assert!(engine.delete(&id, true).is_err());
         assert!(engine.session.is_restore_deferred(&id));
@@ -4327,6 +4349,36 @@ fn startup_restore_wrong_sidecar_cannot_mark_unrelated_files_missing() {
     let wrong = lost_while_closed_all(&dir, &meta);
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(wrong.is_empty());
+}
+
+#[test]
+fn startup_holds_only_torrents_in_folders_that_must_wait() {
+    let dir = std::env::temp_dir().join(format!("maglev-folder-wait-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let row = |n: u8, folder: &str| serde_json::json!({"info_hash": format!("{n:040x}"), "output_folder": folder});
+    let root = "/storage/emulated/0";
+    let db = serde_json::json!({"torrents": {
+        "1": {"info_hash": format!("{:040x}", 1), "output_folder": format!("{root}/Download"), "read_only_files":true, "is_paused":false},
+        "2": row(2, &format!("{root}/Torrents")),
+        "3": row(3, &format!("{root}/Films/A")),
+        "4": row(4, &format!("{root}/Films/B")),
+        "5": row(5, &format!("{root}/Download/Maglev/C")),
+    }});
+    std::fs::write(dir.join("session.json"), db.to_string()).unwrap();
+    let asked = std::cell::Cell::new(0);
+    let mut hold = HashSet::new();
+    let mut held: Vec<String> = waiting_for_folder(&dir, &mut hold, |f| {
+        asked.set(asked.get() + 1);
+        crate::folder_access::needs_access(f).then_some(())
+    })
+    .into_iter()
+    .map(|(id, ..)| id)
+    .collect();
+    held.sort();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(hold, HashSet::from([Id20::from_str(&format!("{:040x}", 1)).unwrap()]));
+    assert_eq!(held, [2u8, 3, 4].map(|n| format!("{n:040x}")));
+    assert_eq!(asked.get(), 4, "two torrents in one folder are asked once");
 }
 
 fn deferred_fixture(label: &str) -> (Arc<MaglevEngine>, PathBuf, Id20, Vec<u8>) {
@@ -4488,7 +4540,7 @@ fn startup_restore_same_hash_move_rejects_old_handle() {
     engine.run(OP_TIMEOUT, async {
         let _tick = engine.tick_lock.lock().await;
         engine.session.delete(TorrentIdOrHash::Hash(hash), false).await.unwrap();
-        engine.readd_at(&id, bytes, Some(vec![]), folder.clone(), None).await.unwrap();
+        engine.readd_at(&id, bytes, Some(vec![]), folder.clone(), None, false).await.unwrap();
     }).unwrap();
     let new = engine.find(hash).unwrap();
     assert_eq!(old.id(), new.id());
@@ -5171,7 +5223,7 @@ fn backup_download_admission_never_refreshes_a_waiting_link() {
     let token = added.id.strip_prefix("dl_").unwrap();
     assert_eq!(token.len(), 32);
     assert!(token.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
-    engine.remove_download_instance(&added.id, false, added.transfer_instance.as_deref().unwrap(), false, false).unwrap();
+    engine.remove_download_instance(&added.id, false, added.transfer_instance.as_deref().unwrap(), false, false, &SavedElsewhere::new()).unwrap();
     let readded = engine.add_download(incoming, options).unwrap();
     assert_ne!(added.id, readded.id);
     assert_eq!(engine.resume_download(&added.id).unwrap_err().code, ErrorCode::NotFound);
@@ -5194,12 +5246,12 @@ fn transfer_instance_torrent_readd_rejects_the_original_confirmation() {
         let original = add();
         assert_eq!(engine.detail(id).unwrap().snapshot.transfer_instance.as_deref(), Some(original.as_str()));
         assert_eq!(MetaStore::load(&engine.session_dir).get(id).unwrap().transfer_instance.as_deref(), Some(original.as_str()));
-        engine.delete_instance(id, false, &original, false).unwrap();
+        engine.delete_instance(id, false, &original, false, &SavedElsewhere::new()).unwrap();
         let current = add();
         assert_ne!(original, current);
-        assert_eq!(engine.delete_instance(id, true, &original, false).unwrap_err().code, ErrorCode::StaleTransfer);
+        assert_eq!(engine.delete_instance(id, true, &original, false, &SavedElsewhere::new()).unwrap_err().code, ErrorCode::StaleTransfer);
         assert_eq!(engine.detail(id).unwrap().snapshot.transfer_instance.as_deref(), Some(current.as_str()));
-        engine.delete_instance(id, false, &current, false).unwrap();
+        engine.delete_instance(id, false, &current, false, &SavedElsewhere::new()).unwrap();
     });
 }
 
@@ -5210,7 +5262,7 @@ fn transfer_instance_notice_refuses_native_completion_before_metadata_observes_i
     assert!(real_finished(&handle, &handle.stats()));
     engine.meta.lock().get_mut(&id).unwrap().timing.finished_at = 0;
     let original = engine.detail(&id).unwrap().snapshot.transfer_instance.unwrap();
-    assert_eq!(engine.delete_instance(&id, false, &original, true).unwrap_err().code, ErrorCode::NotActive);
+    assert_eq!(engine.delete_instance(&id, false, &original, true, &SavedElsewhere::new()).unwrap_err().code, ErrorCode::NotActive);
     assert_eq!(engine.detail(&id).unwrap().snapshot.transfer_instance.as_deref(), Some(original.as_str()));
     engine.shutdown().unwrap();
     drop(handle);
@@ -5245,7 +5297,7 @@ fn transfer_instance_torrent_reports_partial_when_an_unlink_fails() {
     let folder = handle.output_folder();
     let original = std::fs::metadata(folder).unwrap().permissions();
     std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let result = engine.delete_instance(&id, true, &instance, false);
+    let result = engine.delete_instance(&id, true, &instance, false, &SavedElsewhere::new());
     std::fs::set_permissions(folder, original).unwrap();
 
     assert_eq!(result.unwrap()["files_unconfirmed"], true);
@@ -5263,7 +5315,7 @@ fn whole_delete_preserves_the_preexisting_output_folder() {
     let folder = handle.output_folder();
     assert_eq!(folder, base.join("dl").join("Show"));
 
-    let result = engine.delete_instance(&id, true, &instance, false).unwrap();
+    let result = engine.delete_instance(&id, true, &instance, false, &SavedElsewhere::new()).unwrap();
     assert_ne!(result["files_unconfirmed"], true);
     assert!(!engine.owns_handle(&handle));
     assert!(std::fs::read_dir(folder).unwrap().next().is_none());
@@ -5287,12 +5339,12 @@ fn whole_delete_refuses_directory_replacement() {
         }
         std::fs::create_dir(&payload).unwrap();
         let instance = added.transfer_instance.as_deref().unwrap();
-        let error = engine.delete_instance(id, true, instance, false).unwrap_err();
+        let error = engine.delete_instance(id, true, instance, false, &SavedElsewhere::new()).unwrap_err();
         assert_eq!(error.code, ErrorCode::StaleTransfer);
         assert!(payload.is_dir());
         assert!(engine.owns_handle(&handle));
         assert!(session_row_saved(engine, id));
-        engine.delete_instance(id, false, instance, false).unwrap();
+        engine.delete_instance(id, false, instance, false, &SavedElsewhere::new()).unwrap();
         assert!(payload.is_dir());
     });
 }
@@ -5300,7 +5352,7 @@ fn whole_delete_refuses_directory_replacement() {
 fn confirm_file_removal(
     engine: &MaglevEngine, id: &str, files: serde_json::Value, instance: &str,
 ) -> Result<serde_json::Value, EngineError> {
-    engine.remove_files(id, &files.to_string(), instance)
+    engine.remove_files(id, &files.to_string(), instance, &SavedElsewhere::new())
 }
 
 /// Only the engine creates the two descendants of user and the directory beside it.
@@ -5336,7 +5388,7 @@ fn check_nested_torrent_pruning(name: &str, whole: bool) {
 
     let instance = engine.detail(&added.id).unwrap().snapshot.transfer_instance.unwrap();
     if whole {
-        let result = engine.delete_instance(&added.id, true, &instance, false).unwrap();
+        let result = engine.delete_instance(&added.id, true, &instance, false, &SavedElsewhere::new()).unwrap();
         assert_eq!(result["files_unconfirmed"], false);
         assert!(!stay.try_exists().unwrap());
     } else {
@@ -5374,7 +5426,7 @@ fn selected_file_removal_refuses_the_replacement_before_deleting_bytes() {
         let source = local_pending(engine).source;
         let add = || engine.add_torrent(&source, r#"{"paused":true}"#).unwrap().transfer_instance.unwrap();
         let first = add();
-        engine.delete_instance(id, false, &first, false).unwrap();
+        engine.delete_instance(id, false, &first, false, &SavedElsewhere::new()).unwrap();
         let second = add();
         assert_ne!(first, second);
         let (_, hash) = MaglevEngine::parse_id(id).unwrap();
@@ -5420,16 +5472,16 @@ fn selected_file_removal_stop_requires_confirmed_absent_files() {
         "files": [{ "index": 0, "path": "a.bin" }],
     }).to_string();
     let file = h.output_folder().join("a.bin");
-    let err = engine.resolve_files_checked(&id, "stop", "[0]", "", &selected).unwrap_err();
+    let err = engine.resolve_files_checked(&id, "stop", "[0]", "", &selected, &SavedElsewhere::new()).unwrap_err();
     assert_eq!(err.code, ErrorCode::StaleTransfer);
     assert_eq!(std::fs::read(&file).unwrap(), vec![1; 16_384]);
 
     let alias = base.join("original-a.bin");
     std::fs::hard_link(&file, &alias).unwrap();
     std::fs::remove_file(&file).unwrap();
-    assert_eq!(engine.resolve_files_checked(&id, "stop", "[0]", "", "null").unwrap_err().code, ErrorCode::StaleTransfer);
-    assert_eq!(engine.resolve_files_checked(&id, "stop", "[1]", "", &selected).unwrap_err().code, ErrorCode::StaleTransfer);
-    engine.resolve_files_checked(&id, "stop", "[0]", "", &selected).unwrap();
+    assert_eq!(engine.resolve_files_checked(&id, "stop", "[0]", "", "null", &SavedElsewhere::new()).unwrap_err().code, ErrorCode::StaleTransfer);
+    assert_eq!(engine.resolve_files_checked(&id, "stop", "[1]", "", &selected, &SavedElsewhere::new()).unwrap_err().code, ErrorCode::StaleTransfer);
+    engine.resolve_files_checked(&id, "stop", "[0]", "", &selected, &SavedElsewhere::new()).unwrap();
     assert!(!h.only_files().unwrap().contains(&0));
     assert!(h.output_folder().join("b.bin").exists());
     assert_eq!(std::fs::read(alias).unwrap(), vec![1; 16_384]);
@@ -5512,7 +5564,7 @@ fn whole_delete_preserves_foreign_file_at_skipped_path() {
     std::fs::remove_file(&skipped).unwrap();
     std::fs::write(&skipped, b"unrelated contents").unwrap();
 
-    let result = engine.delete_instance(&id, true, &instance, false).unwrap();
+    let result = engine.delete_instance(&id, true, &instance, false, &SavedElsewhere::new()).unwrap();
     assert_eq!(result["files_unconfirmed"], false);
     assert_eq!(std::fs::read(&skipped).unwrap(), b"unrelated contents");
     assert!(!h.output_folder().join("a.bin").exists());
@@ -5554,13 +5606,124 @@ fn whole_delete_refuses_changed_selected_file_before_revoking_instance() {
     let path = h.output_folder().join("b.bin");
     std::fs::write(&path, vec![9; 16_384]).unwrap();
 
-    let error = engine.delete_instance(&id, true, &instance, false).unwrap_err();
+    let error = engine.delete_instance(&id, true, &instance, false, &SavedElsewhere::new()).unwrap_err();
     assert_eq!(error.code, ErrorCode::StaleTransfer);
     assert_eq!(engine.detail(&id).unwrap().snapshot.transfer_instance.as_deref(), Some(instance.as_str()));
     assert_eq!(std::fs::read(&path).unwrap(), vec![9; 16_384]);
     assert_eq!(std::fs::read(h.output_folder().join("a.bin")).unwrap(), vec![1; 16_384]);
     engine.shutdown().unwrap();
     std::fs::remove_dir_all(base).unwrap();
+}
+
+/// Android's media scanner gives every finished file in a shared folder a new change time. The bytes and their date stay.
+#[cfg(unix)]
+#[test]
+fn whole_delete_goes_on_after_the_media_scanner_touched_a_file() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let (engine, base, id, h) = finished_torrent("whole-remove-scanned");
+    let instance = engine.detail(&id).unwrap().snapshot.transfer_instance.unwrap();
+    let path = h.output_folder().join("b.bin");
+    let before = std::fs::metadata(&path).unwrap();
+    let scanned = (0..1000).any(|_| {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let now = std::fs::metadata(&path).unwrap();
+        let moved = (now.ctime(), now.ctime_nsec()) != (before.ctime(), before.ctime_nsec());
+        if !moved {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        moved
+    });
+    assert!(scanned, "the change time did not move");
+    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), before.modified().unwrap());
+
+    let result = engine.delete_instance(&id, true, &instance, false, &SavedElsewhere::new()).unwrap();
+    assert_eq!(result["files_unconfirmed"], false);
+    for name in ["a.bin", "b.bin", "c.bin"] {
+        assert!(!h.output_folder().join(name).exists(), "{name}");
+    }
+    assert!(!engine.meta.lock().contains(&id));
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+/// Moves only the change time of the first path. The second gets other bytes of the same length, and its old date back.
+#[cfg(unix)]
+fn touch_and_edit(touched: &std::path::Path, edited: Option<&std::path::Path>) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let changed = |path: &std::path::Path| std::fs::metadata(path).map(|m| (m.ctime(), m.ctime_nsec())).unwrap();
+    let before = [Some(touched), edited].map(|path| path.map(changed));
+    if let Some(path) = edited {
+        let date = std::fs::metadata(path).unwrap().modified().unwrap();
+        std::fs::write(path, vec![9; 16_384]).unwrap();
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(date).unwrap();
+    }
+    // The clock of a file system can tick slowly.
+    for (path, before) in [Some(touched), edited].into_iter().zip(before) {
+        let Some(path) = path else { continue };
+        while Some(changed(path)) == before {
+            std::thread::sleep(Duration::from_millis(2));
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_batch_goes_when_only_change_times_moved() {
+    for whole in [false, true] {
+        let (engine, base, id, h) = finished_torrent(if whole { "touched-batch-whole" } else { "touched-batch-selected" });
+        let instance = engine.detail(&id).unwrap().snapshot.transfer_instance.unwrap();
+        let [a, b, c] = ["a.bin", "b.bin", "c.bin"].map(|name| h.output_folder().join(name));
+        touch_and_edit(&a, None);
+        touch_and_edit(&b, None);
+        if whole {
+            // What Kotlin asks before it takes its locks. The removal then has nothing left to read.
+            assert_eq!(h.files_to_prove(None, &HashSet::new()).unwrap(), [0, 1]);
+            engine.prove_files(&id, "null", &instance, &SavedElsewhere::new()).unwrap();
+            assert!(h.files_to_prove(None, &HashSet::new()).unwrap().is_empty());
+            let result = engine.delete_instance(&id, true, &instance, false, &SavedElsewhere::new()).unwrap();
+            assert_eq!(result["files_unconfirmed"], false);
+        } else {
+            let selected = serde_json::json!([{ "index": 0, "path": "a.bin" }, { "index": 1, "path": "b.bin" }]);
+            confirm_file_removal(&engine, &id, selected, &instance).unwrap();
+        }
+        assert!(!a.exists() && !b.exists());
+        assert_eq!(c.exists(), !whole);
+        engine.shutdown().unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_edit_that_keeps_length_and_date_keeps_the_whole_batch() {
+    for whole in [false, true] {
+        let (engine, base, id, h) = finished_torrent(if whole { "dated-edit-whole" } else { "dated-edit-selected" });
+        let instance = engine.detail(&id).unwrap().snapshot.transfer_instance.unwrap();
+        let before = h.only_files();
+        let files = ["a.bin", "b.bin", "c.bin"].map(|name| h.output_folder().join(name));
+        // The first file alone would be proved, and has to stay all the same.
+        touch_and_edit(&files[0], Some(&files[1]));
+        let selected = serde_json::json!([{ "index": 0, "path": "a.bin" }, { "index": 1, "path": "b.bin" }]);
+        let asked = if whole { "null".to_owned() } else { selected.to_string() };
+        let early = engine.prove_files(&id, &asked, &instance, &SavedElsewhere::new()).unwrap_err();
+        assert_eq!(early.code, ErrorCode::StaleTransfer);
+        let error = if whole {
+            engine.delete_instance(&id, true, &instance, false, &SavedElsewhere::new()).unwrap_err()
+        } else {
+            confirm_file_removal(&engine, &id, selected, &instance).unwrap_err()
+        };
+        assert_eq!(error.code, ErrorCode::StaleTransfer);
+        for (path, byte) in files.iter().zip([1, 9, 3]) {
+            assert_eq!(std::fs::read(path).unwrap(), vec![byte; 16_384]);
+        }
+        assert_eq!(h.only_files(), before);
+        assert_eq!(engine.detail(&id).unwrap().snapshot.transfer_instance.as_deref(), Some(instance.as_str()));
+        engine.shutdown().unwrap();
+        std::fs::remove_dir_all(base).unwrap();
+    }
 }
 
 #[cfg(unix)]
@@ -5664,3 +5827,298 @@ fn failed_manual_pause_checkpoint_cannot_restore_torrent_authority() {
 }
 
 mod runtime;
+// The access to a torrent's folder is taken away and given back, with Maglev running and across a restart. The torrent
+// waits, names the access and goes on by itself. A card that is back with a closed folder is told apart from one that is out.
+#[test]
+fn a_torrent_waits_for_the_access_to_its_folder() {
+    let (engine, base, id, h) = finished_torrent("access-off");
+    let folder = h.output_folder().to_path_buf();
+    let shared = crate::folder_access::tests::Shared::new(&folder);
+    let row = |engine: &Arc<MaglevEngine>| {
+        let list = engine.list().unwrap();
+        list["torrents"].as_array().unwrap().iter().find(|r| r["id"] == id.as_str()).unwrap().clone()
+    };
+    if shared.close() {
+        engine.set_health(&id, HEALTH_STORAGE_UNAVAILABLE).unwrap();
+        assert!(row(&engine)["error"].is_null(), "a card that is out has no error");
+        engine.set_health(&id, "").unwrap();
+        let held = row(&engine);
+        assert_eq!(held["health"], HEALTH_STORAGE_UNAVAILABLE);
+        assert_eq!(held["error"]["code"], "ALL_FILES_ACCESS_OFF");
+        assert_ne!(held["state"], "ERROR");
+        // Resume after a pause of yours gives it back to the wait.
+        engine.pause(&id).unwrap();
+        assert_eq!(engine.resume(&id).unwrap_err().code, ErrorCode::AllFilesAccessOff);
+        assert_eq!(engine.meta.lock().get(&id).unwrap().paused_by.as_deref(), Some(HEALTH_STORAGE_UNAVAILABLE));
+        shared.open();
+        engine.set_health(&id, "").unwrap();
+        assert!(row(&engine)["health"].is_null() && row(&engine)["error"].is_null());
+
+        shared.close();
+        drop(h);
+        engine.shutdown().unwrap();
+        drop(engine);
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        let engine = MaglevEngine::new(cfg, base.join("session").to_str().unwrap(), base.join("dl").to_str().unwrap()).unwrap();
+        assert_eq!(row(&engine)["error"]["code"], "ALL_FILES_ACCESS_OFF", "held before its files are opened");
+        shared.open();
+        engine.set_health(&id, "").unwrap();
+        assert!(row(&engine)["health"].is_null() && row(&engine)["error"].is_null());
+        assert_eq!(std::fs::read(folder.join("a.bin")).unwrap(), vec![1u8; 16_384]);
+        engine.shutdown().unwrap();
+    } else {
+        engine.shutdown().unwrap();
+    }
+    drop(shared);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Runs ticks until the row says what `f` waits for.
+fn until_row(engine: &Arc<MaglevEngine>, id: &str, what: &str, f: impl Fn(&serde_json::Value) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let list = engine.list().unwrap();
+        let row = list["torrents"].as_array().unwrap().iter().find(|r| r["id"] == id).cloned().unwrap_or_default();
+        if f(&row) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what}: {row}");
+        let _ = engine.run(OP_TIMEOUT, engine.tick());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+// Sent straight to a folder that Android keeps closed, a new torrent is taken in and waits. It does not fail.
+#[test]
+fn a_new_torrent_for_a_closed_folder_waits_for_the_access() {
+    let (engine, base) = debrid_test_engine("access-new");
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    let dl = base.join("closed");
+    std::fs::create_dir_all(&dl).unwrap();
+    let shared = crate::folder_access::tests::Shared::new(&dl);
+    if shared.close() {
+        let file = base.join("s.torrent");
+        std::fs::write(&file, three_file_torrent(&std::array::from_fn(|n| vec![n as u8 + 1; 16_384]))).unwrap();
+        let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false }).to_string();
+        let id = engine.add_torrent(&file.to_string_lossy(), &opts).unwrap().id;
+        until_row(&engine, &id, "waits", |r| r["error"]["code"] == "ALL_FILES_ACCESS_OFF" && r["state"] != "ERROR");
+        assert!(std::fs::read_dir(&dl).unwrap().next().is_none());
+        shared.open();
+        engine.set_health(&id, "").unwrap();
+        // Its files are made by the first bytes, and there is no peer to send any.
+        until_row(&engine, &id, "goes on", |r| r["health"].is_null() && r["error"].is_null() && r["state"] == "DOWNLOADING");
+
+        // librqbit makes an empty file with the add itself, and still the torrent waits like the others.
+        shared.close();
+        let file = base.join("empty.torrent");
+        let mut bytes = b"d4:infod5:filesld6:lengthi0e4:pathl5:e.bineed6:lengthi16384e4:pathl5:f.bineee4:name5:Empty12:piece lengthi16384e6:pieces20:".to_vec();
+        bytes.extend_from_slice(&sha1_of(&[7; 16_384]));
+        bytes.extend_from_slice(b"ee");
+        std::fs::write(&file, bytes).unwrap();
+        let id = engine.add_torrent(&file.to_string_lossy(), &opts).unwrap().id;
+        until_row(&engine, &id, "waits too", |r| r["error"]["code"] == "ALL_FILES_ACCESS_OFF" && r["state"] == "PAUSED" && r["name"] == "Empty");
+        engine.set_health(&id, "").unwrap();
+        until_row(&engine, &id, "still waits", |r| r["health"] == HEALTH_STORAGE_UNAVAILABLE);
+        shared.open();
+        engine.set_health(&id, "").unwrap();
+        until_row(&engine, &id, "goes on too", |r| r["health"].is_null() && r["error"].is_null() && r["state"] == "DOWNLOADING");
+        assert!(dl.join("Empty/e.bin").is_file());
+    }
+    engine.shutdown().unwrap();
+    drop(shared);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The wait must not change what an add does: the type folder is chosen, and a file that is there by then is asked about.
+#[test]
+fn a_torrent_that_waited_is_sorted_and_asks_about_files_like_any_other() {
+    let (engine, base) = debrid_test_engine("access-sorted");
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    let dl = base.join("closed");
+    std::fs::create_dir_all(&dl).unwrap();
+    let shared = crate::folder_access::tests::Shared::new(&dl);
+    if shared.close() {
+        let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": true, "category": "videos" }).to_string();
+        let add = |n: u8| {
+            let file = base.join(format!("{n}.torrent"));
+            std::fs::write(&file, three_file_torrent(&std::array::from_fn(|i| vec![n + i as u8; 16_384]))).unwrap();
+            let id = engine.add_torrent(&file.to_string_lossy(), &opts).unwrap().id;
+            until_row(&engine, &id, "waits", |r| r["error"]["code"] == "ALL_FILES_ACCESS_OFF" && r["state"] == "PAUSED");
+            id
+        };
+        let (first, second) = (add(1), add(11));
+        shared.open();
+        engine.set_health(&first, "").unwrap();
+        until_row(&engine, &first, "goes on", |r| r["health"].is_null() && r["state"] == "DOWNLOADING");
+        let (_, hash) = MaglevEngine::parse_id(&first).unwrap();
+        let folder = engine.find(hash).unwrap().output_folder().to_path_buf();
+        assert!(folder.ends_with("Show") && folder.parent() != Some(dl.as_path()), "sorted: {}", folder.display());
+        engine.delete(&first, true).unwrap();
+
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("b.bin"), vec![99u8; 20_000]).unwrap();
+        engine.set_health(&second, "").unwrap();
+        until_row(&engine, &second, "asks", |r| r["health"] == HEALTH_FILES_FOREIGN || r["health"] == HEALTH_FILES_MISMATCH);
+        assert_eq!(std::fs::read(folder.join("b.bin")).unwrap(), vec![99u8; 20_000]);
+    }
+    engine.shutdown().unwrap();
+    drop(shared);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Another app can write at a torrent's names while its folder is closed for Maglev. The torrent asks before it writes there.
+#[test]
+fn a_file_changed_while_the_folder_was_closed_is_asked_about() {
+    let (engine, base) = debrid_test_engine("access-turned-up");
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    let file = base.join("s.torrent");
+    std::fs::write(&file, three_file_torrent(&std::array::from_fn(|n| vec![n as u8 + 1; 16_384]))).unwrap();
+    let id = engine.add_torrent(&file.to_string_lossy(), r#"{"sort":false}"#).unwrap().id;
+    until_row(&engine, &id, "runs", |r| r["state"] == "DOWNLOADING");
+    let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+    let theirs = engine.find(hash).unwrap().output_folder().join("b.bin");
+    engine.set_health(&id, HEALTH_STORAGE_UNAVAILABLE).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    std::fs::write(&theirs, vec![99u8; 16_384]).unwrap();
+    engine.set_health(&id, "").unwrap();
+    until_row(&engine, &id, "asks", |r| r["health"] == HEALTH_FILES_MISMATCH);
+    assert_eq!(engine.meta.lock().get(&id).unwrap().mismatch, vec![1]);
+    assert_eq!(std::fs::read(&theirs).unwrap(), vec![99u8; 16_384]);
+    engine.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// With the card out a torrent waits without an error, over a restart too, and a new one waits with it.
+#[test]
+fn a_torrent_waits_for_its_card() {
+    returned_card("card-torrent", false);
+}
+
+#[test]
+fn a_larger_member_on_a_returned_card_never_requests_all_files_access() {
+    returned_card("card-oversized", true);
+}
+
+fn returned_card(name: &str, oversized: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let (engine, base) = debrid_test_engine(name);
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    let (cards, sd) = (base.join("cards"), base.join("cards/SD"));
+    let card = crate::folder_access::tests::Card::new(&sd);
+    // Nothing can be made where a card was, as on a phone.
+    let mode = |m: u32| std::fs::set_permissions(&cards, std::fs::Permissions::from_mode(m)).unwrap();
+    std::fs::create_dir_all(sd.join("Show")).unwrap();
+    for (n, name) in ["a.bin", "b.bin", "c.bin"].iter().enumerate() {
+        std::fs::write(sd.join("Show").join(name), vec![n as u8 + 1; 16_384]).unwrap();
+    }
+    let opts = serde_json::json!({ "output_folder": sd.to_string_lossy(), "sort": false }).to_string();
+    let add = |engine: &Arc<MaglevEngine>, n: u8| {
+        let file = base.join(format!("{n}.torrent"));
+        std::fs::write(&file, three_file_torrent(&std::array::from_fn(|i| vec![n + i as u8; 16_384]))).unwrap();
+        engine.add_torrent(&file.to_string_lossy(), &opts).unwrap().id
+    };
+    let old = add(&engine, 1);
+    until_row(&engine, &old, "whole", |r| r["progress_bytes"] == 49_152 && r["state"] != "CHECKING");
+    engine.shutdown().unwrap();
+    drop(engine);
+    card.pull();
+    mode(0o555);
+    if std::fs::create_dir(&sd).is_err() {
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        let engine = MaglevEngine::new(cfg, base.join("session").to_str().unwrap(), base.join("dl").to_str().unwrap()).unwrap();
+        engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+        let new = add(&engine, 11);
+        for id in [&old, &new] {
+            engine.set_health(id, "").unwrap();
+            until_row(&engine, id, "waits for the card", |r| {
+                r["health"] == HEALTH_STORAGE_UNAVAILABLE && r["error"].is_null() && r["state"] == "PAUSED"
+            });
+        }
+        mode(0o755);
+        card.put_back();
+        if oversized {
+            let file = sd.join("Show/a.bin");
+            let other = vec![7u8; 16_385];
+            std::fs::write(&file, &other).unwrap();
+            let failure = engine.set_health(&old, "").unwrap_err();
+            assert_eq!(failure.code, ErrorCode::Permission);
+            assert!(failure.message.contains("bigger"));
+            let row = engine.detail(&old).unwrap().snapshot;
+            assert!(row.health.is_none());
+            assert_eq!(row.error.unwrap().message, failure.message);
+            assert_eq!(std::fs::read(&file).unwrap(), other);
+            std::fs::write(&file, vec![1u8; 16_384]).unwrap();
+            let (_, hash) = MaglevEngine::parse_id(&old).unwrap();
+            engine.retry_saved(&old, hash, None).unwrap();
+        } else {
+            engine.set_health(&old, "").unwrap();
+        }
+        engine.set_health(&new, "").unwrap();
+        until_row(&engine, &old, "has its files again", |r| r["health"].is_null() && r["error"].is_null() && r["progress_bytes"] == 49_152);
+        // The new one has the same names, so it asks.
+        until_row(&engine, &new, "goes on", |r| r["health"] != HEALTH_STORAGE_UNAVAILABLE && r["state"] != "ERROR");
+        engine.shutdown().unwrap();
+    }
+    mode(0o755);
+    drop(card);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Android 11 doesn't open a file again that Maglev made while it had the access, in Download either.
+#[test]
+fn a_torrent_whose_own_files_are_refused_waits_for_the_access() {
+    use std::os::unix::fs::PermissionsExt;
+    let (engine, base, id, h) = finished_torrent("access-own-files");
+    let own = h.output_folder().join("a.bin");
+    drop(h);
+    engine.shutdown().unwrap();
+    drop(engine);
+    let shared = crate::folder_access::tests::Shared::new(&base.join("dl"));
+    let mode = |m: u32| std::fs::set_permissions(&own, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o444);
+    if crate::folder_access::file_refused(&own) {
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        let engine = MaglevEngine::new(cfg, base.join("session").to_str().unwrap(), base.join("dl").to_str().unwrap()).unwrap();
+        engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+        let waits = |r: &serde_json::Value| r["error"]["code"] == "ALL_FILES_ACCESS_OFF" && r["state"] == "PAUSED" && r["name"] == "Show";
+        until_row(&engine, &id, "waits under its name", waits);
+        engine.set_health(&id, "").unwrap();
+        until_row(&engine, &id, "still waits", waits);
+        mode(0o644);
+        engine.set_health(&id, "").unwrap();
+        until_row(&engine, &id, "goes on", |r| r["health"].is_null() && r["error"].is_null() && r["progress_bytes"] == 49_152);
+        engine.shutdown().unwrap();
+    }
+    mode(0o644);
+    drop(shared);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The scan, Remove with files, Delete files and Save .torrent in a closed folder: each is an answer, and nothing is lost.
+#[test]
+fn a_closed_folder_answers_the_scan_and_every_delete() {
+    let (engine, base, id, h) = finished_torrent("access-calls");
+    let folder = h.output_folder().to_path_buf();
+    let shared = crate::folder_access::tests::Shared::new(&folder);
+    std::fs::remove_file(folder.join("b.bin")).unwrap();
+    if shared.close() {
+        let code = |r: Result<(), EngineError>| r.unwrap_err().code;
+        assert_eq!(code(engine.remove_unshared_files(&id, "[0]", &SavedElsewhere::new()).map(|_| ())), ErrorCode::AllFilesAccessOff);
+        assert!(h.only_files().is_none_or(|o| o.contains(&0)), "a file that stays keeps its tick");
+        assert_eq!(code(engine.export_torrent(&id, &folder.join("x.torrent").to_string_lossy()).map(|_| ())), ErrorCode::AllFilesAccessOff);
+        assert_eq!(code(engine.delete(&id, true)), ErrorCode::AllFilesAccessOff);
+        assert!(folder.join("a.bin").exists() && engine.meta.lock().contains(&id), "still there to be removed later");
+        engine.scan_file_health_now().unwrap();
+        until_row(&engine, &id, "waits", |r| r["health"] == HEALTH_STORAGE_UNAVAILABLE && r["error"]["code"] == "ALL_FILES_ACCESS_OFF");
+        shared.open();
+        // Only now can a file be told to be gone.
+        engine.set_health(&id, "").unwrap();
+        until_row(&engine, &id, "missing", |r| r["health"] == HEALTH_FILES_MISSING);
+        drop(h);
+        engine.delete(&id, true).unwrap();
+        assert!(!folder.join("a.bin").exists());
+    }
+    engine.shutdown().unwrap();
+    drop(shared);
+    let _ = std::fs::remove_dir_all(&base);
+}
