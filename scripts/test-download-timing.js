@@ -230,6 +230,18 @@ async function main() {
   for (const t of (await e.listTorrents()).torrents ?? []) await e.pause?.(t.id);
   check('boost: nothing running reads idle', (await e.getBoostStatus()).state === 'idle');
 
+  // ---- Timing sheet narrow-text layout ----
+  console.log('timing sheet layout');
+  const timingRowSrc = read('components/detail/TimingRow.tsx');
+  const timingDetailsBody = (timingRowSrc.match(/function TimingDetails[\s\S]*?\n\}/) || [''])[0];
+  check('TimingDetails reads useNarrowText()', /const narrow = useNarrowText\(\)/.test(timingDetailsBody));
+  check('TimingDetails passes narrow to every Row', !/<Row\b(?![^>]*narrow=\{narrow\})/.test(timingDetailsBody));
+  check('TimingDetails passes narrow to every Strip', !/<Strip\b(?![^>]*narrow=\{narrow\})/.test(timingDetailsBody));
+  check('Row stacks vertically and left-aligns values when narrow', /trowStacked:\s*\{[^}]*flexDirection:\s*'column'[^}]*alignItems:\s*'flex-start'/.test(timingRowSrc) && /tvStacked:\s*\{[^}]*textAlign:\s*'left'/.test(timingRowSrc));
+  check('Strip header stacks vertically when narrow', /hdStacked:\s*\{[^}]*flexDirection:\s*'column'[^}]*alignItems:\s*'flex-start'/.test(timingRowSrc));
+  check('Strip header and legend text styles allow shrinking', /tl:\s*\{[^}]*flexShrink:\s*1/.test(timingRowSrc) && /hv:\s*\{[^}]*flexShrink:\s*1/.test(timingRowSrc) && /kt:\s*\{[^}]*flexShrink:\s*1/.test(timingRowSrc) && /kv:\s*\{[^}]*flexShrink:\s*1/.test(timingRowSrc));
+  check('Strip legend items allow shrinking and align swatch to top when narrow', /key:\s*\{[^}]*flexShrink:\s*1[^}]*minWidth:\s*0/.test(timingRowSrc) && /keyStacked:\s*\{[^}]*alignItems:\s*'flex-start'/.test(timingRowSrc));
+
   m.clear();
   e.shutdown?.();
 
