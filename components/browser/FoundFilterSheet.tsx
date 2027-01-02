@@ -11,6 +11,8 @@ import { FILE_SIZE_STOPS, NO_FILTERS, filterCount, type FileFilters, type FileSo
 const SORTS: readonly FileSort[] = ['largest', 'newest', 'name', 'found'];
 
 export interface FoundFilterSheetProps {
+  /** Return the Files sheet when filters close. */
+  tray: React.ReactElement;
   visible: boolean;
   onClose: () => void;
   sort: FileSort;
@@ -30,7 +32,7 @@ export interface FoundFilterSheetProps {
 }
 
 /** Sort and filter for the Files list. Every change shows at once in the list under it. */
-export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFilters, formats, hideSmall, onHideSmall, allImages, onAllImages, shownCount, totalCount }: FoundFilterSheetProps) {
+export function FoundFilterSheet({ tray, visible, onClose, sort, onSort, filters, onFilters, formats, hideSmall, onHideSmall, allImages, onAllImages, shownCount, totalCount }: FoundFilterSheetProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [customOpen, setCustomOpen] = useState(false);
@@ -50,6 +52,7 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
 
   const customSize = <Button label={customSizeCopy.button} variant="ghost" onPress={() => setCustomOpen(true)} />;
 
+  if (!visible) return tray;
   return (
     <Sheet
       visible={visible}

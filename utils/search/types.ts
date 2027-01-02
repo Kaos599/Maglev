@@ -53,6 +53,8 @@ export interface SearchProvider {
   name: string;
   abbr: string;
   homepage: string;
+  /** Saved aliases can share a request address while keeping distinct source IDs. */
+  webRequestKey?: string;
   mirrors: string[];
   categories: Category[];
   nsfw: boolean;

@@ -13,9 +13,9 @@ let unavailable = false;
 function validSource(row: WebSource): boolean {
   return !!row && (row.kind === 'directory' || row.kind === 'search' || row.kind === 'website') &&
     typeof row.id === 'string' && /^web:[a-z0-9-]{1,64}$/.test(row.id) && typeof row.enabled === 'boolean' &&
-    typeof row.name === 'string' && row.name.trim().length > 0 && row.name.length <= 60 &&
-    !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(row.name) &&
-    typeof row.url === 'string' && !/[\u200b-\u200f\u2028\u2029\ufffd]/.test(row.name + row.url) &&
+    typeof row.name === 'string' && row.name.replace(/[\u200c\u200d]/g, '').trim().length > 0 && row.name.length <= 60 &&
+    !/[\x00-\x1f\x7f\u200b\u200e\u200f\u2028\u2029\ufffd\u202a-\u202e\u2066-\u2069]/.test(row.name) &&
+    typeof row.url === 'string' && !/[\u200b-\u200f\u2028\u2029\ufffd]/.test(row.url) &&
     validWebAddress(row.kind, row.url) && validHost(new URL(row.url).hostname);
 }
 
@@ -31,12 +31,8 @@ export function getWebSources(): WebSource[] {
     const rows = JSON.parse(kvGetDurable(KEY) ?? '[]');
     if (!Array.isArray(rows)) throw new Error();
     const unique: WebSource[] = [];
-    const addresses = new Set<string>();
     for (const row of rows) {
       if (!validSource(row) || unique.some(s => s.id === row.id)) continue;
-      const address = new URL(row.url).href;
-      if (addresses.has(address)) continue;
-      addresses.add(address);
       unique.push(row);
       if (unique.length === MAX_SOURCES) break;
     }

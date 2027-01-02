@@ -291,6 +291,7 @@ function effectiveCategories(p: SearchProvider, prefs: Pick<ProviderPrefs, 'useF
 export function eligibleProviders(category: Category, prefs: ProviderPrefs): SearchProvider[] {
   const out: SearchProvider[] = [];
   const seen = new Set<string>();
+  const webRequests = new Set<string>();
   for (const id of prefs.enabled) {
     if (seen.has(id)) continue;
     seen.add(id);
@@ -302,7 +303,12 @@ export function eligibleProviders(category: Category, prefs: ProviderPrefs): Sea
     if (p.nsfw && category === 'all' && !prefs.adultInAll) continue;
     if (category === 'adult' && !prefs.adult) continue;
     const eff = effectiveCategories(p, prefs);
-    if (category === 'all' ? eff.length > 0 : eff.includes(category)) out.push(p);
+    if (category === 'all' ? !eff.length : !eff.includes(category)) continue;
+    if (p.webRequestKey) {
+      if (webRequests.has(p.webRequestKey)) continue;
+      webRequests.add(p.webRequestKey);
+    }
+    out.push(p);
   }
   return out;
 }

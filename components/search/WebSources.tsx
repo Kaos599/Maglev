@@ -109,6 +109,13 @@ export function WebSources({ title }: { title: string }) {
     setAdding(false);
     setOpen(false);
   };
+  const backToList = () => {
+    if (!adding && !preview.length) return false;
+    setAdding(false);
+    setPreview([]);
+    setError('');
+    return true;
+  };
   const pick = async () => {
     if (request.current) return;
     const controller = new AbortController();
@@ -155,6 +162,7 @@ export function WebSources({ title }: { title: string }) {
     try {
       addWebSource({ kind, name, url });
       setAdding(false);
+      setError('');
     } catch (reason) {
       setError((reason as Error).message);
     }
@@ -168,7 +176,7 @@ export function WebSources({ title }: { title: string }) {
       </Card>
       <Sheet visible={open} title={adding ? discoveryCopy.webSources.addTitle : preview.length ? discoveryCopy.webSources.reviewTitle : title} returnFocusRef={trigger}
         footer={imported ? <Text style={styles.notice} accessibilityLiveRegion="polite">{imported}</Text> : null}
-        onClose={close}>
+        onBack={backToList} onClose={close}>
         <View style={styles.stack}>
           {webSourcesUnavailable() ? (
             <>
@@ -197,7 +205,7 @@ export function WebSources({ title }: { title: string }) {
               {error ? <Banner tone="danger" title={error} /> : null}
               <ButtonPair>
                 <Button label={discoveryCopy.webSources.importCount(preview.length)} onPress={confirm} />
-                <Button label={discoveryCopy.webSources.cancel} variant="secondary" onPress={() => { setPreview([]); setError(''); }} />
+                <Button label={discoveryCopy.webSources.cancel} variant="secondary" onPress={backToList} />
               </ButtonPair>
             </>
           ) : adding ? (
@@ -215,7 +223,7 @@ export function WebSources({ title }: { title: string }) {
               {error ? <Banner tone="danger" title={error} /> : null}
               <ButtonPair>
                 <Button label={discoveryCopy.webSources.addSource} disabled={!valid || !name.trim()} onPress={save} />
-                <Button label={discoveryCopy.webSources.cancel} variant="secondary" onPress={() => { setAdding(false); setError(''); }} />
+                <Button label={discoveryCopy.webSources.cancel} variant="secondary" onPress={backToList} />
               </ButtonPair>
             </>
           ) : (
