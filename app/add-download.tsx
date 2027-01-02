@@ -950,23 +950,21 @@ export default function AddDownloadScreen() {
   // ---------- Reading a video page ----------
   if (phase === 'updating' || phase === 'reading') {
     return (
-      <Screen title={addCopy.addLink} onBack={close}>
-        <View style={styles.centered}>
-          {peek ? (
-            <View style={styles.peek}>
-              {peek.thumbnail && !privatePage && failedThumb !== peek.thumbnail ? (
-                <Image source={{ uri: peek.thumbnail }} style={styles.peekThumb} resizeMode="cover" onError={() => setFailedThumb(peek.thumbnail)} accessibilityIgnoresInvertColors />
-              ) : null}
-              <Text style={styles.peekTitle} numberOfLines={2}>{peek.title}</Text>
-              {peek.channel ? <Text style={styles.peekChannel} numberOfLines={1}>{peek.channel}</Text> : null}
-            </View>
-          ) : null}
-          <Text style={peek ? styles.caption : styles.heading} accessibilityLiveRegion="polite">{phase === 'updating' ? videoSitesCopy.add.updating : readingLine(urlRef.current, pageRead)}</Text>
-          <View style={styles.loadingBar}>
-            <ProgressBar indeterminate decorative />
+      <Screen title={addCopy.addLink} onBack={close} scroll contentStyle={styles.centeredScroll}>
+        {peek ? (
+          <View style={styles.peek}>
+            {peek.thumbnail && !privatePage && failedThumb !== peek.thumbnail ? (
+              <Image source={{ uri: peek.thumbnail }} style={styles.peekThumb} resizeMode="cover" onError={() => setFailedThumb(peek.thumbnail)} accessibilityIgnoresInvertColors />
+            ) : null}
+            <Text style={styles.peekTitle} numberOfLines={2}>{peek.title}</Text>
+            {peek.channel ? <Text style={styles.peekChannel} numberOfLines={1}>{peek.channel}</Text> : null}
           </View>
-          <Button label={addCopy.cancel} variant="ghost" onPress={() => { token.current++; cancelRead(); setPhase('input'); }} />
+        ) : null}
+        <Text style={peek ? styles.caption : styles.heading} accessibilityLiveRegion="polite">{phase === 'updating' ? videoSitesCopy.add.updating : readingLine(urlRef.current, pageRead)}</Text>
+        <View style={styles.loadingBar}>
+          <ProgressBar indeterminate decorative />
         </View>
+        <Button label={addCopy.cancel} variant="ghost" onPress={() => { token.current++; cancelRead(); setPhase('input'); }} />
       </Screen>
     );
   }
@@ -974,14 +972,12 @@ export default function AddDownloadScreen() {
   // ---------- Probing ----------
   if (phase === 'probing') {
     return (
-      <Screen title={addCopy.addLink} onBack={close}>
-        <View style={styles.centered}>
-          <Text style={styles.heading} accessibilityLiveRegion="polite">{addCopy.checkingLink}</Text>
-          <View style={styles.loadingBar}>
-            <ProgressBar indeterminate decorative />
-          </View>
-          <Button label={addCopy.cancel} variant="ghost" onPress={() => { token.current++; setPhase('input'); }} />
+      <Screen title={addCopy.addLink} onBack={close} scroll contentStyle={styles.centeredScroll}>
+        <Text style={styles.heading} accessibilityLiveRegion="polite">{addCopy.checkingLink}</Text>
+        <View style={styles.loadingBar}>
+          <ProgressBar indeterminate decorative />
         </View>
+        <Button label={addCopy.cancel} variant="ghost" onPress={() => { token.current++; setPhase('input'); }} />
       </Screen>
     );
   }
@@ -1026,7 +1022,7 @@ export default function AddDownloadScreen() {
   }
   if (phase === 'error' && errorView?.primary === 'allowDevice') {
     return (
-      <Screen title={addCopy.addLink} onBack={close}>
+      <Screen title={addCopy.addLink} onBack={close} scroll contentStyle={styles.centeredScroll}>
         <EmptyBlock
           icon="warning"
           error
@@ -1369,7 +1365,7 @@ const makeStyles = (c: ThemeColors) =>
     captionRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.xs },
     caption: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
     captionLink: { ...type.bodyStrong, fontSize: type.size.sm, color: c.accentText },
-    centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl },
+    centeredScroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xl, paddingVertical: spacing.xl },
     heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
     loadingBar: { width: '70%' },
     peek: { alignSelf: 'stretch', alignItems: 'center', gap: spacing.sm },
