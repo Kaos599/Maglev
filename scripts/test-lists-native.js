@@ -68,7 +68,7 @@ check('native filter policy follows every request through pinned commits, fallba
   for (const name of ['fetch', 'fetchFrom', 'expandIncludes', 'pinnedCommit', 'lookupCommit', 'get']) {
     must(new RegExp('fun ' + name + '\\(\\s*[^\\n]*allowed: \\(\\) -> Boolean[,)]').test(fetcher), 'required policy missing from ' + name);
   }
-  must(/readInclude: [^\n]*= \{ url -> get\(url, null, host, allowed = allowed\)\.second \}/.test(fetcher), 'include requests must check the same network policy');
+  must(/openInclude: [^\n]*= \{ (?:includeUrl|url), consume ->\s*request\((?:includeUrl|url), null, host, ACCEPT_TEXT, allowed\)/.test(fetcher), 'include requests must check the same network policy');
   must(/catch \(e: PolicyBlocked\) \{\s*throw e\s*\} catch \(e: Exception\) \{\s*synchronized\(pins\)/.test(fetcher), 'blocked lookup poisoned the pin cache');
   must(/runFetch\(e, todo, "update", byHand = !background\)/.test(store), 'lost explicit manual mode');
   const run = store.slice(store.indexOf('private fun runFetch('));
@@ -85,7 +85,7 @@ check('a filter list keeps ETag and Last-Modified and sends them back', () => {
 });
 check('a 304 keeps the list in use and writes nothing', () => {
   must(/code == 304/.test(fetcher), 'no 304 handling');
-  must(/val text = f\.text \?: continue/.test(store), 'a 304 must skip the list before anything is staged');
+  must(/val sha = f\.sha \?: continue/.test(store), 'a 304 must skip the list before anything is staged');
 });
 check('a list with includes is fetched whole: a 304 for it says nothing about the files it includes', () => {
   must(/INCLUDE_MARK/.test(store) && /hasIncludes/.test(store), 'includes not detected');
@@ -95,7 +95,7 @@ check('the jsDelivr fallback is pinned to a commit at least a day old', () => {
   must(/api\.github\.com\/repos\/\$\{gh\.repo\}\/commits\?/.test(fetcher) && /until=/.test(fetcher), 'no commits lookup');
   must(/cdn\.jsdelivr\.net\/gh\/\$\{gh\.repo\}@\$sha\//.test(fetcher), 'jsDelivr copy not pinned to the sha');
   must(/USER_AGENT = "Maglev"/.test(fetcher) && /setRequestProperty\("User-Agent", USER_AGENT\)/.test(fetcher), 'no User-Agent: Maglev');
-  must(/MAX_INCLUDES = 20/.test(fetcher) && /byteCount\(/.test(fetcher), 'includes not capped');
+  must(/MAX_INCLUDES = 20/.test(fetcher) && /CappedOutputStream\(digestOut, MAX_BYTES, host\)/.test(fetcher), 'includes not capped');
   must(/isPublicHttpsAddress\(url\)/.test(fetcher), 'redirect hops not checked for a public https address');
   must(/pinnedFirst/.test(fetcher) && /haveCopy/.test(fetcher), 'catalog lists not taken pinned-first');
   must(/if \(mirror && !list\.pinnedFirst\) return Checked\.Held/.test(store), 'a fallback copy over the change cap must be refused');
