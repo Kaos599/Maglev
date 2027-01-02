@@ -1119,13 +1119,11 @@ export default function AddTorrentScreen() {
       />
     ) : null;
   const debridName = debridView ? DEBRID_NAMES[debridView.service] : '';
-  /** A failed send keeps its words on screen, with the way out every stopped job has. */
   const sendError = addError && debridView ? (
-    <>
-      <Banner tone="danger" title={banners.addTorrent.addFailed.title} body={addError} />
-      {debridView.state === 'filePreview' ? <Button label={addCopy.openTorrent} variant="secondary" onPress={() => void handlePickFile()} /> : null}
-      <Button label={debridCopy.downloadDirectly} variant="secondary" onPress={() => pickChoice('maglev')} />
-    </>
+    <Banner tone="danger" title={banners.addTorrent.addFailed.title} body={addError} />
+  ) : null;
+  const sendFallback = addError && debridView ? (
+    <Button label={debridCopy.downloadDirectly} variant="secondary" onPress={() => pickChoice('maglev')} />
   ) : null;
 
   // Writes land in the free-space path; in staging mode the SAF target must fit it too. Less the storage reserve.
@@ -1276,6 +1274,10 @@ export default function AddTorrentScreen() {
         {debridOn ? null : subs.node}
         {mobileNote ? <Banner tone="info" title={MOBILE_DATA_TITLE} body={mobileNote} /> : null}
         {sendError}
+        {addError && debridView?.state === 'filePreview' ? (
+          <Button label={addCopy.openTorrent} variant="secondary" onPress={() => void handlePickFile()} />
+        ) : null}
+        {sendFallback}
         {!debridView && addFailureBanner}
       </View>
     );
@@ -1414,6 +1416,7 @@ export default function AddTorrentScreen() {
           />
         ) : null}
         {sendError}
+        {sendFallback}
       </Screen>
     );
   }
