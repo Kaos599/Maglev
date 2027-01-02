@@ -150,8 +150,10 @@ export function reduce(s: UpdateState, e: UpdateEvent): UpdateState {
       }
       return s;
     case 'installStatus':
-      if (s.kind !== 'installing') return s;
-      if (e.status === 'needs_permission') return { kind: 'needsPermission', info: s.info, path: s.path, retried: s.retried };
+      if (s.kind !== 'installing' && s.kind !== 'readyAsk') return s;
+      if (e.status === 'needs_permission') {
+        return { kind: 'needsPermission', info: s.info, path: s.path, retried: s.kind === 'installing' ? s.retried : false };
+      }
       if (e.status === 'needs_user') return { kind: 'needsUser', info: s.info, path: s.path };
       return s;
     case 'permissionReturned':
@@ -160,9 +162,11 @@ export function reduce(s: UpdateState, e: UpdateEvent): UpdateState {
         ? { kind: 'installing', info: s.info, path: s.path, silent: false, retried: true }
         : s;
     case 'installed':
-      return s.kind === 'installing' || s.kind === 'needsUser' ? { kind: 'done', info: s.info } : s;
+      return s.kind === 'installing' || s.kind === 'needsUser' || s.kind === 'readyAsk' ? { kind: 'done', info: s.info } : s;
     case 'installFailed':
-      return s.kind === 'installing' || s.kind === 'needsUser' ? { kind: 'installFailed', info: s.info, path: s.path, code: e.code, ...(e.reason ? { reason: e.reason } : {}) } : s;
+      return s.kind === 'installing' || s.kind === 'needsUser' || s.kind === 'readyAsk'
+        ? { kind: 'installFailed', info: s.info, path: s.path, code: e.code, ...(e.reason ? { reason: e.reason } : {}) }
+        : s;
     case 'skip': {
       const info = infoOf(s);
       // Every state whose card shows "Skip this version", so none of them is a dead end.

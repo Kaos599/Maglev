@@ -2206,7 +2206,7 @@ export interface UpdateProgressEvent {
 }
 /** From the install session. `ok: true` carries `status`; `ok: false` carries a code and a plain message. */
 export type UpdateResultEvent =
-  | { ok: true; status: 'needs_user' | 'installed'; sessionId?: number; resultId?: number }
+  | { ok: true; status: 'started' | 'needs_permission' | 'needs_user' | 'installed'; sessionId?: number; resultId?: number }
   | { ok: false; code: string; message: string; retryAt?: number; sessionId?: number; resultId?: number };
 
 export type CodecSupport = 'hardware' | 'software' | 'none' | 'unknown';
