@@ -272,9 +272,9 @@ head:
 | <span id="setting-debrid-services">Debrid services</span> | General | یک سرویس دبرید پولی را وصل می‌کند که تورنت‌ها را روی سرور‌هایش دانلود می‌کند و فایل‌ها را با لینک مستقیم به شما می‌دهد. Maglev بدون آن هم همین‌طور کار می‌کند. |
 | <span id="setting-debrid-use">Use debrid</span> | General | هنگام افزودن تورنت انتخاب مستقیم یا دبرید را نشان می‌دهد. پیش‌فرض: خاموش. |
 | <span id="setting-debrid-torbox">TorBox</span> | Services | برگه TorBox را باز می‌کند تا با کد وارد شوید یا کلید API جای‌گذاری کنید، و اتصال را قطع کنید. پلن Free از برنامه‌ها استفاده نمی‌شود، پس پلن پولی لازم دارد. |
-| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | برگه AllDebrid را باز می‌کند تا با PIN وارد شوید یا کلید API جای‌گذاری کنید، و اتصال را قطع کنید. آزمایشی است و پلن پولی لازم دارد. |
-| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | برگه Real-Debrid را باز می‌کند تا با کد وارد شوید یا توکن API جای‌گذاری کنید، و اتصال را قطع کنید. آزمایشی است و پلن پولی لازم دارد. |
-| <span id="setting-debrid-offcloud">Offcloud</span> | Services | برگه Offcloud را باز می‌کند تا کلید API جای‌گذاری کنید و اتصال را قطع کنید. آزمایشی است و پلن پولی لازم دارد. |
+| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | برگه AllDebrid را باز می‌کند تا با PIN وارد شوید یا کلید API جای‌گذاری کنید، و اتصال را قطع کنید. پلن پولی لازم است. |
+| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | برگه Real-Debrid را باز می‌کند تا با کد وارد شوید یا توکن API جای‌گذاری کنید، و اتصال را قطع کنید. پلن پولی لازم است. |
+| <span id="setting-debrid-offcloud">Offcloud</span> | Services | برگه Offcloud را باز می‌کند تا کلید API جای‌گذاری کنید و اتصال را قطع کنید. پلن پولی لازم است. |
 | <span id="setting-debrid-default">Default for new torrents</span> | Adding torrents | تعیین می‌کند Add torrent با چه چیزی شروع شود، Direct یا یک سرویس متصل. پیش‌فرض: Direct. |
 | <span id="setting-debrid-not-cached">If the service doesn't have it</span> | Adding torrents | انتخاب می‌کند وقتی سرویس تورنتی را در کش ندارد چه شود: بپرس، همان‌جا بگیر، یا مستقیم دانلود کن. پیش‌فرض: بپرس. |
 | <span id="setting-debrid-remove-done">Remove from the service after download</span> | Adding torrents | پس از رسیدن فایل‌ها به گوشی، تورنت را از حساب دبرید شما حذف می‌کند و فضا آزاد می‌شود. پیش‌فرض: روشن. |

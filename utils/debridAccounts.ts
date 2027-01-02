@@ -11,8 +11,8 @@ import { debridSettingsCopy as copy } from '../constants/debridSettingsCopy';
 import { joinList } from '../constants/joinedListCopy';
 import { accountCheckCopy, DEBRID_NAMES } from './debridCopy';
 
-/** The services the UI offers, in this order. All are marked Experimental (`DEBRID_EXPERIMENTAL`). */
-export const DEBRID_SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'];
+/** The services the UI offers, in this order. */
+export const DEBRID_SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize', 'debridlink'];
 
 /**
  * True for a connected TorBox account on its Free plan: TorBox refuses every app call from it except the cache check,

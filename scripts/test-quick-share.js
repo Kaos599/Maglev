@@ -5,6 +5,7 @@ process.removeAllListeners('warning');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
+const { spawnSync } = require('node:child_process');
 const { readAndroidStrings } = require('./lib/android-strings');
 
 let failed = 0;
@@ -20,6 +21,9 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const ENGINE_KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
 
 async function main() {
+  const mockContract = spawnSync(process.execPath, ['--test', 'modules/maglev-engine/tests/debrid-link.test.mjs'], { cwd: root, encoding: 'utf8' });
+  check('Debrid-Link mock preserves remote copies after completion and cancel', mockContract.status === 0,
+    mockContract.status === 0 ? '' : (mockContract.stdout + mockContract.stderr).slice(-1200));
   const android = await readAndroidStrings();
   const cardSource = read(ENGINE_KT + 'share/QuickShareCard.kt');
   const act = read(ENGINE_KT + 'share/QuickShareActivity.kt');
@@ -189,7 +193,7 @@ async function main() {
   const KOTLIN_SERVICES = kotlinServices.map((match) => match[1]);
   check(
     'every service the app offers is one Kotlin knows, and none is hidden in Kotlin alone',
-    DEBRID_SERVICES.length === 5 &&
+    DEBRID_SERVICES.join() === 'torbox,alldebrid,realdebrid,offcloud,premiumize,debridlink' &&
       DEBRID_SERVICES.length === KOTLIN_SERVICES.length &&
       DEBRID_SERVICES.every((s) => KOTLIN_SERVICES.includes(s)) &&
       !/ALLDEBRID_SHOWN/.test(share),
@@ -197,7 +201,25 @@ async function main() {
   // A Free TorBox account is never offered: Add torrent, Search, the card and Settings' default all skip it.
   const { TIPS } = await import('../constants/tipsCopy.ts');
   const debridTip = TIPS.find((tip) => tip.id === 'debrid');
-  check('the debrid tip names every service', kotlinServices.length === 5 && kotlinServices.every((match) => debridTip?.body.includes(match[2])));
+  check('the debrid tip names every service', kotlinServices.length === 6 && kotlinServices.every((match) => debridTip?.body.includes(match[2])));
+  const accountSheet = read('components/settings/DebridAccountSheet.tsx');
+  check('Debrid-Link accepts a personal key without app registration or a device-code path',
+    /KEY_ONLY[^=]*= new Set<DebridService>\(\[[^\]]*'debridlink'/.test(accountSheet));
+  const debridCopy = read('utils/debridCopy.ts');
+  const debridSettings = read('app/settings/debrid.tsx');
+  const debridSheetCopy = read('constants/debridSettingsCopy.ts');
+  check('debrid screens have no Experimental badge or warning while language warnings remain separate',
+    !/isExperimentalService|DEBRID_EXPERIMENTAL|\bExperimental\b/.test(accountSheet + debridCopy + debridSettings + debridSheetCopy) &&
+    /Experimental/.test(read('constants/languageCopy.ts')));
+  check('Debrid-Link local torrent reads its files before a deliberate send with selected paths',
+    /service === 'debridlink'[\s\S]{0,160}resolve\(local, service\)/.test(addScreen) &&
+    /if \(fileService\) \{\s*setSizesKnown\(true\);\s*setDebridView\(\{ service: fileService, state: 'filePreview' \}\);\s*\}/.test(addScreen) &&
+    /debridView\?\.state === 'filePreview'[\s\S]*?sendDebrid\(sourceRef\.current, debridView\.service, false, onlyFilesFor\(meta, selected\), meta\.torrentFileDigest\)/.test(addScreen));
+  check('local torrent send and retry pin the exact previewed bytes',
+    /async \(source: string, service: DebridService, approved: boolean, onlyFiles\?: string\[\], expectedTorrentFileDigest\?: string\)/.test(addScreen) &&
+    /lastAdd\.current = \(\) => void sendDebrid\(source, service, approved, onlyFiles, expectedTorrentFileDigest\)/.test(addScreen) &&
+    /expectedTorrentFileDigest/.test(addScreen.split('maglevEngine.addDebridTorrent(source, {')[1]?.split('});')[0] ?? '') &&
+    /sendDebrid\(sourceRef\.current, debridView\.service, false, onlyFilesFor\(meta, selected\), meta\.torrentFileDigest\)/.test(addScreen));
   // Render the actual sheet callbacks with deferred native replies. Keep hooks across close and reopen.
   {
     const ts = require('typescript');
@@ -252,7 +274,7 @@ async function main() {
       '../../constants/debridSettingsCopy': { debridSheetCopy: copy },
       '../../constants/decisionCopy': { decisionCopy: { confirm: { debridAccount: copy.disconnect }, cancel: { debridAccount: copy.cancel } } },
       '../../constants/haptics': { haptic: kind => { if (kind === 'fail') events.push(kind); } },
-      '../../utils/debridCopy': { DEBRID_NAMES: { premiumize: 'Premiumize' }, isExperimentalService: () => true },
+      '../../utils/debridCopy': { DEBRID_NAMES: { premiumize: 'Premiumize' } },
       '../../utils/debridAccounts': { activeJobCount: async () => 0, isFreeTorBox: () => false, planText: () => null },
       '../browser/FloatingSheet': { afterSheetCloses: fn => handoffs.push(fn) },
       '../motion': { useCopied: () => [] }, '../ui': { Sheet: 'Sheet', TextField: 'Input' },

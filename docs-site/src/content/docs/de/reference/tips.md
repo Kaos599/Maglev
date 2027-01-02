@@ -362,7 +362,7 @@ Verschiebe die Dateien eines Torrents in einen anderen Ordner.
 
 ### Über einen Debrid-Dienst herunterladen
 
-Verbinde TorBox, AllDebrid, Real-Debrid oder Offcloud und wähle beim Hinzufügen eines Torrents Direct oder Debrid. Dafür braucht man ein kostenpflichtiges Abo bei diesem Dienst. Experimentell.
+Verbinde TorBox, AllDebrid, Real-Debrid oder Offcloud und wähle beim Hinzufügen eines Torrents Direct oder Debrid. Dafür braucht man ein kostenpflichtiges Abo bei diesem Dienst.
 
 **Wo:** Settings › Debrid services
 

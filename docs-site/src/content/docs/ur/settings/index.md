@@ -272,9 +272,9 @@ Maglev میں **ترتیبات** ٹیب کے اوپر والے سرچ باکس �
 | <span id="setting-debrid-services">Debrid services</span> | General | ایک ادا شدہ ڈیبرڈ سروس جوڑتا ہے جو اپنے سرورز پر ٹورنٹ ڈاؤن لوڈ کرتی ہے اور فائلیں براہ راست لنک پر بھیجتی ہے۔ Maglev اس کے بغیر بھی ویسا ہی کام کرتا ہے۔ |
 | <span id="setting-debrid-use">Use debrid</span> | General | ٹورنٹ شامل کرتے وقت Direct یا Debrid کا انتخاب دکھاتا ہے۔ ڈیفالٹ: بند۔ |
 | <span id="setting-debrid-torbox">TorBox</span> | Services | TorBox کی شیٹ کھولتا ہے تاکہ کوڈ سے سائن اِن کریں یا API کلید پیسٹ کریں، اور کنکشن توڑیں۔ Free پلان ایپس سے استعمال نہیں ہو سکتا، اس لیے ادا شدہ پلان درکار ہے۔ |
-| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | AllDebrid کی شیٹ کھولتا ہے تاکہ PIN سے سائن اِن کریں یا API کلید پیسٹ کریں، اور کنکشن توڑیں۔ یہ تجرباتی ہے اور ادا شدہ پلان مانگتا ہے۔ |
-| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | Real-Debrid کی شیٹ کھولتا ہے تاکہ کوڈ سے سائن اِن کریں یا API ٹوکن پیسٹ کریں، اور کنکشن توڑیں۔ یہ تجرباتی ہے اور ادا شدہ پلان مانگتا ہے۔ |
-| <span id="setting-debrid-offcloud">Offcloud</span> | Services | Offcloud کی شیٹ کھولتا ہے تاکہ API کلید پیسٹ کریں اور کنکشن توڑیں۔ یہ تجرباتی ہے اور ادا شدہ پلان مانگتا ہے۔ |
+| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | AllDebrid کی شیٹ کھولتا ہے تاکہ PIN سے سائن اِن کریں یا API کلید پیسٹ کریں، اور کنکشن توڑیں۔ ادا شدہ پلان درکار ہے۔ |
+| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | Real-Debrid کی شیٹ کھولتا ہے تاکہ کوڈ سے سائن اِن کریں یا API ٹوکن پیسٹ کریں، اور کنکشن توڑیں۔ ادا شدہ پلان درکار ہے۔ |
+| <span id="setting-debrid-offcloud">Offcloud</span> | Services | Offcloud کی شیٹ کھولتا ہے تاکہ API کلید پیسٹ کریں اور کنکشن توڑیں۔ ادا شدہ پلان درکار ہے۔ |
 | <span id="setting-debrid-default">Default for new torrents</span> | Adding torrents | طے کرتا ہے کہ Add torrent کس پر شروع ہو، Direct یا منسلک سروس۔ ڈیفالٹ: Direct۔ |
 | <span id="setting-debrid-not-cached">If the service doesn't have it</span> | Adding torrents | طے کرتا ہے کیا ہو جب سروس کے پاس ٹورنٹ کیش نہ ہو: پوچھیں، وہاں سے لائیں، یا براہ راست ڈاؤن لوڈ کریں۔ ڈیفالٹ: پوچھیں۔ |
 | <span id="setting-debrid-remove-done">Remove from the service after download</span> | Adding torrents | فائلیں آپ کے فون پر آ جانے کے بعد ٹورنٹ کو آپ کے ڈیبرڈ اکاؤنٹ سے ہٹاتا ہے، جس سے جگہ خالی ہوتی ہے۔ ڈیفالٹ: آن۔ |

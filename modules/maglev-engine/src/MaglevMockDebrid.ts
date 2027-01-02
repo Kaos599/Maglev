@@ -15,7 +15,7 @@ import type {
 } from './MaglevEngine.types.ts';
 import type { DebridNotCached } from './MaglevSettings.types.ts';
 import type { MockDownloads } from './MaglevMockDownloads.ts';
-import { parseMagnet } from './magnet.ts';
+import { parseMagnet, parseSource } from './magnet.ts';
 
 /**
  * Dev and web simulation of the debrid services. Same answers, error codes and states as the Rust side, with invented
@@ -29,7 +29,7 @@ import { parseMagnet } from './magnet.ts';
  * Only TorBox and Premiumize say whether they have a torrent; the others answer `unknown`, like the real ones.
  */
 
-const SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'];
+const SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize', 'debridlink'];
 const FILE_SIZE = 700_000_000;
 
 interface MockAccount {
@@ -42,6 +42,8 @@ interface MockAccount {
 
 interface MockJob {
   retainedSelection?: boolean;
+  stillOnService?: boolean;
+  addedByMaglev?: boolean;
   removed?: boolean;
   id: string;
   service: DebridService;
@@ -73,7 +75,7 @@ export interface MockDebridHooks {
 
 const fail = (code: EngineErrorCode, message: string, extra: { id?: string } = {}): EngineResult<any> => ({ ok: false, code, message, ...extra });
 
-const LABEL: Record<DebridService, string> = { torbox: 'TorBox', alldebrid: 'AllDebrid', realdebrid: 'Real-Debrid', offcloud: 'Offcloud', premiumize: 'Premiumize' };
+const LABEL: Record<DebridService, string> = { torbox: 'TorBox', alldebrid: 'AllDebrid', realdebrid: 'Real-Debrid', offcloud: 'Offcloud', premiumize: 'Premiumize', debridlink: 'Debrid-Link' };
 
 function lastDigit(hash: string): number {
   const d = parseInt(hash.slice(-1), 16);
@@ -131,7 +133,7 @@ export class MockDebrid {
 
   connectStart(service: DebridService): EngineResult<DebridConnectStart> {
     const a = this.accounts.get(service)!;
-    if (service === 'premiumize') return fail('DEBRID_SIGN_IN', 'Paste your Premiumize API key.');
+    if (service === 'premiumize' || service === 'debridlink') return fail('DEBRID_SIGN_IN', `Paste your ${LABEL[service]} API key.`);
     a.signingIn = true;
     a.polls = 0;
     return {
@@ -208,8 +210,11 @@ export class MockDebrid {
     if (!SERVICES.includes(options.service)) return fail('INVALID_ARGUMENT', 'Unknown debrid service');
     const no = this.needKey(options.service);
     if (no) return no as EngineResult<{ jobId: string }>;
-    const m = parseMagnet(source);
+    const m = parseMagnet(source) ?? (options.service === 'debridlink' && /^(?:file:\/\/|content:\/\/|\/(?!\/))/i.test(source.trim()) ? parseSource(source) : null);
     if (!m) return fail('INVALID_SOURCE', "That isn't a link, magnet link or torrent file.");
+    if (m.kind === 'torrent' && options.expectedTorrentFileDigest !== m.infoHash.padEnd(64, '0')) {
+      return fail('INVALID_SOURCE', 'That torrent file changed. Open it again to start a new transfer.');
+    }
     for (const j of this.jobs.values()) {
       if (j.hash === m.infoHash && !this.isOver(j.phase)) return fail('DUPLICATE', 'This torrent is already on its way', { id: j.id });
     }
@@ -245,6 +250,7 @@ export class MockDebrid {
       case 'fetch':
         if (j.phase !== 'ask') return stuck();
         j.approved = true;
+        j.addedByMaglev = true;
         j.phase = 'cloud';
         j.cloudProgress = 0;
         break;
@@ -277,7 +283,7 @@ export class MockDebrid {
 
   /** Mirror the native retained-copy guard in the development engine. */
   private canExtend(j: MockJob): boolean {
-    return (j.phase === 'done' || j.phase === 'downloading') && !j.removed && !this.hooks.removeDone()
+    return (j.phase === 'done' || j.phase === 'downloading') && !j.removed && (!this.hooks.removeDone() || j.service === 'debridlink')
       && !this.needKey(j.service) && this.wanted(j).length < j.files.length;
   }
 
@@ -332,6 +338,7 @@ export class MockDebrid {
   private cancelJob(j: MockJob): void {
     for (const id of j.children.values()) this.downloads.remove(id, true);
     j.children.clear();
+    if (j.service === 'debridlink' && j.addedByMaglev && !j.removed) j.stillOnService = true;
     j.phase = 'cancelled';
   }
 
@@ -371,9 +378,9 @@ export class MockDebrid {
         retryAtMs: null,
         addCheckAtMs: null,
         waitingForAnswer: false,
-        onService: !['checking', 'adding', 'ask', 'cancelled'].includes(j.phase) && j.error == null,
-        stillOnService: false,
-        addedByMaglev: true,
+        onService: !!j.addedByMaglev && !j.removed,
+        stillOnService: j.stillOnService ?? false,
+        addedByMaglev: j.addedByMaglev ?? false,
         canAddFiles: this.canExtend(j),
         retainedSelection: j.retainedSelection,
         addedAt: j.addedAt,
@@ -405,12 +412,14 @@ export class MockDebrid {
         j.files = filesFor(j.name, j.hash);
         j.cached = j.service === 'torbox' || j.service === 'premiumize' ? lastDigit(j.hash) < 8 : null;
         if (j.cached !== false || j.approved) {
+          j.addedByMaglev = true;
           j.phase = j.cached === false ? 'cloud' : 'ready';
           j.cloudProgress = j.cached === false ? 0 : null;
           return true;
         }
         const mode = this.hooks.notCached();
         if (mode === 'fetch') {
+          j.addedByMaglev = true;
           j.phase = 'cloud';
           j.cloudProgress = 0;
         } else if (mode === 'maglev') {
@@ -449,7 +458,7 @@ export class MockDebrid {
         const ids = [...j.children.values()];
         if (ids.length === 0 || ids.includes('pending')) return false;
         if (!ids.every((id) => this.downloads.stateOf(id) === 'finished')) return false;
-        j.phase = !j.retainedSelection && this.hooks.removeDone() ? 'removing' : 'done';
+        j.phase = !j.retainedSelection && this.hooks.removeDone() && j.service !== 'debridlink' ? 'removing' : 'done';
         return true;
       }
       case 'removing':

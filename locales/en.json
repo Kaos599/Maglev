@@ -2185,12 +2185,12 @@
     "notCachedFetch": "Fetch on service",
     "notCachedMaglev": "Download directly",
     "removeDoneTitle": "Remove from the service after download",
-    "removeDoneSubtitle": "Tries to remove transfers Maglev added after saving your files. This doesn't apply to Premiumize. Premiumize keeps cloud files and folders. Turn this off to pick more files later.",
+    "removeDoneSubtitle": "Tries to remove transfers Maglev added after saving your files. Turn this off to pick more files later. This doesn't apply to Premiumize or Debrid-Link. Copies stay in those accounts.",
     "seesNote": "The service sees each torrent you send it and your IP address. Peers see the service, not you.",
     "bannerTitle": "{{service}} signed you out",
     "bannerBody": "Sign in again to keep your transfers going.",
     "bannerAction": "Sign in again",
-    "experimentalNote": "Experimental. Each needs a paid plan and may not work for every account.",
+    "planNote": "Torrent downloads may require a paid plan with the service.",
     "torboxFreeNote": "TorBox requires a paid plan for apps."
   },
   "debridSheet": {
@@ -2200,7 +2200,6 @@
     "connectTitle": "Connect {{service}}",
     "connectBody": "Sign in on {{service}}'s website, or paste your API key.",
     "connectBodyKeyOnly": "Paste your {{service}} API key.",
-    "experimental": "Experimental: it needs a paid {{service}} plan and may not work for every account. Tell us how it goes on GitHub.",
     "signInButton": "Sign in",
     "pasteKeyButton": "Enter API key",
     "signedOutBody": "{{service}} signed you out. Sign in again to keep your transfers going.",
@@ -2209,7 +2208,8 @@
       "torbox": "code",
       "realdebrid": "code",
       "offcloud": "code",
-      "premiumize": "code"
+      "premiumize": "code",
+      "debridlink": "code"
     },
     "openSite": "Open site",
     "openService": "Open {{service}}",
@@ -2232,7 +2232,8 @@
       "alldebrid": "Find it at alldebrid.com/apikeys.",
       "realdebrid": "Find your private API token at real-debrid.com/apitoken.",
       "offcloud": "Find it on Offcloud under Account, API key.",
-      "premiumize": "Find it on Premiumize under Account, API key."
+      "premiumize": "Find it on Premiumize under Account, API key.",
+      "debridlink": "Find it at debrid-link.com/webapp/apikey."
     },
     "connect": "Connect",
     "keyRefused": "{{service}} didn't accept this key.",
@@ -5548,7 +5549,7 @@
           "playlistPictures": "Pictures on every video in a playlist",
           "tips": "More tips in Settings › Tips"
         },
-        "note": "Debrid is experimental and needs a paid plan with the service. TorBox Free accounts can't be used from apps. Turn it on in Settings › Debrid services."
+        "note": "Torrent downloads may require a paid plan with the service. TorBox Free accounts can't be used from apps. Turn it on in Settings › Debrid services."
       },
       "boost": {
         "title": "Boost mode: Wi-Fi and mobile data together",
@@ -6795,13 +6796,14 @@
       "boost": "Boost"
     },
     "keywords": {
-      "debrid-services": "debrid | torbox | alldebrid | all debrid | real-debrid | realdebrid | real debrid | offcloud | off cloud | premiumize | premium | cloud | cached | cache | debrid account | experimental | check debrid copies | private copies | copies left on service",
-      "debrid-use": "use debrid | debrid | turn on | turn off | enable | disable | switch | torbox | alldebrid | real-debrid | offcloud | premiumize | cloud | premium",
+      "debrid-services": "debrid | torbox | alldebrid | all debrid | real-debrid | realdebrid | real debrid | offcloud | off cloud | premiumize | debrid-link | debridlink | debrid link | premium | cloud | cached | cache | debrid account | check debrid copies | private copies | copies left on service",
+      "debrid-use": "use debrid | debrid | turn on | turn off | enable | disable | switch | torbox | alldebrid | real-debrid | offcloud | premiumize | debrid-link | cloud | premium",
       "debrid-torbox": "torbox | debrid | connect | sign in | api key | account | disconnect | code",
-      "debrid-alldebrid": "alldebrid | all debrid | debrid | pin | connect | sign in | api key | account | disconnect | experimental",
-      "debrid-realdebrid": "real-debrid | realdebrid | real debrid | rd | debrid | code | connect | sign in | api token | api key | account | disconnect | experimental",
-      "debrid-offcloud": "offcloud | off cloud | debrid | connect | api key | account | disconnect | experimental",
-      "debrid-premiumize": "premiumize | premiumize.me | debrid | connect | api key | account | disconnect | experimental",
+      "debrid-alldebrid": "alldebrid | all debrid | debrid | pin | connect | sign in | api key | account | disconnect",
+      "debrid-realdebrid": "real-debrid | realdebrid | real debrid | rd | debrid | code | connect | sign in | api token | api key | account | disconnect",
+      "debrid-offcloud": "offcloud | off cloud | debrid | connect | api key | account | disconnect",
+      "debrid-premiumize": "premiumize | premiumize.me | debrid | connect | api key | account | disconnect",
+      "debrid-debridlink": "debrid-link | debridlink | debrid link | debrid-link.com | debrid | connect | api key | account | disconnect",
       "debrid-default": "default | download torrents with | download with | direct | debrid | torbox | service | peers | send to",
       "debrid-not-cached": "not cached | uncached | cache | cached | fetch | slot | wait | fallback | torbox | alldebrid | debrid | real-debrid",
       "debrid-remove-done": "download more files | keep files | select files | delete | clean up | remove | space | slot | cloud | cache | torbox | alldebrid | debrid | real-debrid",
@@ -7077,6 +7079,7 @@
     },
     "lead": {
       "debrid-premiumize": "premiumize paste api key | premiumize api key",
+      "debrid-debridlink": "debrid-link paste api key | debrid-link api key",
       "about-support-maglev": "donate | donation | donations",
       "updates-check": "update | updates | app update",
       "updates-ad-list": "update filters | check filter lists now",
@@ -8400,7 +8403,7 @@
       },
       "debrid": {
         "title": "Download through a debrid service",
-        "body": "Connect TorBox, AllDebrid, Real-Debrid, Offcloud or Premiumize, then pick Direct or Debrid when you add a torrent. It needs a paid plan with that service. Experimental.",
+        "body": "Connect TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize or Debrid-Link, then pick Direct or Debrid when you add a torrent. Torrent downloads may require a paid plan with the service.",
         "where": "Settings › Debrid services"
       },
       "stream-mp4": {

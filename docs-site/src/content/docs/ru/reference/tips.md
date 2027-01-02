@@ -362,7 +362,7 @@ Firefox и браузеры на его основе могут передать
 
 ### Загрузка через debrid-сервис
 
-Подключите TorBox, AllDebrid, Real-Debrid или Offcloud, затем выберите Direct или Debrid при добавлении торрента. Нужен платный тариф этого сервиса. Экспериментально.
+Подключите TorBox, AllDebrid, Real-Debrid или Offcloud, затем выберите Direct или Debrid при добавлении торрента. Нужен платный тариф этого сервиса.
 
 **Где:** Settings › Debrid services
 

@@ -1,4 +1,4 @@
-# Debrid services: TorBox, AllDebrid, Real-Debrid, Offcloud and Premiumize
+# Debrid services
 
 Status: design, not built. Issue [#286](https://github.com/Kaos599/Maglev/issues/286). The state model is [specs/debrid/](../../specs/debrid/README.md) (9 of 9 designs give their expected result). This page is the spec an implementer builds from and a reviewer checks against. It replaces the design in the first draft of PR #299; [What changed from the first draft](#what-changed-from-the-first-draft) lists the differences and why.
 
@@ -103,9 +103,9 @@ What we can honestly say in release notes: "Connect your TorBox or AllDebrid acc
 
 Device sign-in for open-source apps with the shared client id `X245A4XAIBGVM`, a refresh token that lasts until revoked **[V]** [API](https://api.real-debrid.com/), used by [DMM](https://github.com/debridmediamanager/debrid-media-manager) and [ResolveURL](https://github.com/Gujal00/ResolveURL) **[C]**. No cache check since November 2024 **[C]**. Files must be chosen on the service (`selectFiles`) before it fetches **[V]**. Error 35 ("infringing file") exists **[V]**; since May 2026 it refuses many torrents by name, and a November 2026 test found most fresh torrents refused at add time **[C]** [corelab](https://corelab.tech/real-debrid-infringing-file-test-results). Personal use only; connections are recorded to catch sharing; servers and VPSes are not allowed **[V]** [terms](https://real-debrid.com/terms). No free plan; €3 for 15 days **[C]**.
 
-### Experimental services
+### Available services
 
-All five services are marked **Experimental** in Settings → Debrid services, in the account sheet and in the service list of Add torrent, and each is meant for a paid plan with that service (Premiumize also has Free accounts, with fair-use points). TorBox is on the list because a real Free account showed that its API refuses apps (below). AllDebrid, Real-Debrid, Offcloud and Premiumize are built from their public docs. "Use debrid" stays off by default, so nobody sees any service until they turn it on. Each one keeps the same job model, error codes, backoff and lock rules as TorBox.
+The connected services appear in Settings → Debrid services and in Add torrent. App access depends on the service and account plan. TorBox is on the list because a real Free account showed that its API refuses apps (below). AllDebrid, Real-Debrid, Offcloud, Premiumize and Debrid-Link use their public APIs. "Use debrid" stays off by default, so nobody sees any service until they turn it on. Each one keeps the same job model, error codes, backoff and lock rules as TorBox.
 
 ### TorBox Free: the plan gate
 
@@ -159,7 +159,7 @@ Since March 2025 a TorBox Free account can't use the API from apps (pricing page
 | Sign in | API key pasted (premiumize.me → Account) for now. OAuth 2.0 is offered, device code included, but it needs a client id from premiumize.me/registerclient, which Maglev does not have. A follow-up, noted in `premiumize.rs` |
 | Auth header | `Authorization: Bearer <key>` for an API key and an OAuth access token alike **[V]** |
 | Cache check | `POST /cache/check items[]=`: parallel arrays `{response:[bool], filename, filesize}` in request order **[V]**. Takes links (Maglev sends the magnet of the info-hash). Gives no file list |
-| Add | `POST /transfer/create src=` (a link, or a .torrent as a multipart file part) gives `{id, name}` **[V]**. Maglev sends only approved misses here. The app currently accepts magnets for debrid |
+| Add | `POST /transfer/create src=` (a link, or a .torrent as a multipart file part) gives `{id, name}` **[V]**. Maglev sends only approved misses here. Maglev sends magnets to Premiumize |
 | Status | `GET /transfer/list`: `transfers[{id, name, status, progress, message, folder_id, file_id, created_at}]` **[V]**. `status` is `queued`, `running`, `finished`, `seeding` (files already in the cloud) or `error`; `progress` is 0 to 1. `folder_id` is set once finished (a multi-file source), `file_id` for one file |
 | Files | `GET /folder/list?id=` walks the folder (`content[]` with `id`, `name`, `type`, `size` for files) or `GET /item/details?id=` for the one file **[V]** |
 | Link | `GET /item/details?id=` gives the file's `link` **[V]**; `POST /transfer/directdl src=` gives `content[{path, size, link}]` without storing the source, and is used for cache hits and their renewals **[V]** |
@@ -168,6 +168,18 @@ Since March 2025 a TorBox Free account can't use the API from apps (pricing page
 | Limits | No number published; `rate_limit_reached` is answered when calls come too fast. Maglev keeps to 10 calls a second and 60 a minute |
 | Errors | `authentication_failed`, `permission_denied`, `account_limit_reached`, `service_limit_reached`, `rate_limit_reached`, `service_down`, `not_found`, `service_unsupported`, `invalid_request`, `transient_error`, `semi_permanent_error`, `permanent_error`, `link_generation_failed`, `unknown_error` **[V]** |
 | Plans | Free accounts exist, with fair-use points (`limit_used`, `booster_points`) **[V]** |
+
+### Debrid-Link
+
+| | |
+|---|---|
+| API | [Debrid-Link API v2](https://debrid-link.com/api/v2/api_doc/infos), authenticated with an API key as a Bearer token |
+| Account | `GET /account/infos`, identity from the authenticated username and plan from the account type |
+| Cache check | Unknown without a request |
+| Add | `POST /seedbox/add`, with a magnet in the `url` field or the .torrent bytes in the multipart `file` field |
+| List and poll | `GET /seedbox/list`; account-wide lookup matches an exact info-hash, and by-ID polling reads the file tree with `structureType=tree` |
+| Link | The selected completed file supplies a direct download link. Read the same transfer and file again to renew it. |
+| Remove | Maglev always keeps Debrid-Link transfers on the account. |
 
 ## How it fits Maglev
 
@@ -269,7 +281,7 @@ The page opens with a **Use debrid** switch (`ListRow` + `Toggle`, off by defaul
 |---|---|---|---|
 | Default for new torrents | `ChipGroup` holding the one-line Direct / Debrid · service control (the same control as Add torrent; the chevron opens a sheet of connected services) | Direct (default), or a connected service. Caption: "Add torrent starts on this choice. You can change it each time." | The Add torrent screen (UI only); Kotlin as `debridDefault` |
 | If the service doesn't have it | `ChipGroup` | Ask (default), Fetch it there, Download directly. Caption: "Fetching uses one of your account's active downloads." | Rust, `toNativeConfig` → `debrid_not_cached: ask, fetch, maglev`, proved by `nativeGetEffectiveConfig` |
-| Remove from the service after download | `ListRow` + `Toggle`, on by default. Subtitle: "Tries to remove transfers Maglev added after saving your files. This doesn't apply to Premiumize. Premiumize keeps cloud files and folders. Turn this off to pick more files later." | | Rust, `debrid_remove_done` |
+| Remove from the service after download | `ListRow` + `Toggle`, on by default. Subtitle: "Tries to remove transfers Maglev added after saving your files. Premiumize keeps cloud files and folders. Debrid-Link keeps its transfers. Turn this off to pick more files later." | | Rust, `debrid_remove_done` |
 
 **What the service sees** (body text):
 "The service sees each torrent you send it and your IP address. Peers see the service, not you."

@@ -1328,6 +1328,16 @@ async function main() {
   const rd2 = await I.restoreBackup(M.parseBackup(dText).backup, new Set(['settings']), mk({ connectedDebrid: async () => ['torbox'] }));
   check('debrid: a service already connected here is not listed', rd2.debridSignIn.length === 0);
   check('debrid: no service, no field', !('debridServices' in b));
+  const withDebridLink = await E.buildBackup({ ...deps, debridServices: ['torbox', 'debridlink'] });
+  const linkText = E.serializeBackup(withDebridLink);
+  const parsedLink = M.parseBackup(linkText);
+  check('Debrid-Link: backup saves its provider name and never a key', parsedLink.ok &&
+    parsedLink.backup.debridServices.join() === 'torbox,debridlink' &&
+    !/debrid.?key|debrid.?token|api.?key/i.test(linkText));
+  const linkRestore = await I.restoreBackup(parsedLink.backup, new Set(['settings']),
+    mk({ connectedDebrid: async () => ['torbox'] }));
+  check('Debrid-Link: restore requests sign-in only for the missing account',
+    linkRestore.debridSignIn.join() === 'debridlink');
 
   // ---- The settings 1.3 and 1.4 added -------------------------------------------------------
   const extra = {

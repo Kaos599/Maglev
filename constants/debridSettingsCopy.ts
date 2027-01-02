@@ -44,13 +44,12 @@ const debridSettingsMessages = defineCopy('debridSettings', {
   notCachedFetch: 'Fetch on service',
   notCachedMaglev: 'Download directly',
   removeDoneTitle: 'Remove from the service after download',
-  removeDoneSubtitle: "Tries to remove transfers Maglev added after saving your files. This doesn't apply to Premiumize. Premiumize keeps cloud files and folders. Turn this off to pick more files later.",
+  removeDoneSubtitle: "Tries to remove transfers Maglev added after saving your files. Turn this off to pick more files later. This doesn't apply to Premiumize or Debrid-Link. Copies stay in those accounts.",
   seesNote: 'The service sees each torrent you send it and your IP address. Peers see the service, not you.',
   bannerTitle: msg<{ service: string }>('{{service}} signed you out'),
   bannerBody: 'Sign in again to keep your transfers going.',
   bannerAction: 'Sign in again',
-  /** Under the Services card. Every service is Experimental. */
-  experimentalNote: 'Experimental. Each needs a paid plan and may not work for every account.',
+  planNote: 'Torrent downloads may require a paid plan with the service.',
   /** Under a TorBox row on its Free plan. The account stays connected. */
   torboxFreeNote: 'TorBox requires a paid plan for apps.',
 } as const);
@@ -69,21 +68,20 @@ export const debridSettingsCopy = {
   bannerTitle: (service: string) => debridSettingsMessages.bannerTitle({ service }),
 };
 
-/** One account sheet. `code` is "code" for TorBox and Real-Debrid, "PIN" for AllDebrid; Offcloud and Premiumize use pasted keys. */
+/** One account sheet. `code` is "code" for TorBox and Real-Debrid, "PIN" for AllDebrid; Offcloud, Premiumize and Debrid-Link use pasted keys. */
 const debridSheetMessages = defineCopy('debridSheet', {
   fairUse: msg<{ percent: number }>('Fair use {{percent}}% used'),
   boosterPoints: plural({ one: '{{count}} booster point', other: '{{count}} booster points' }),
   connectTitle: msg<{ service: string }>('Connect {{service}}'),
   connectBody: msg<{ service: string }>("Sign in on {{service}}'s website, or paste your API key."),
-  /** For a service with no sign-in on its website (Offcloud). */
+  /** For services that use only a pasted API key here. */
   connectBodyKeyOnly: msg<{ service: string }>('Paste your {{service}} API key.'),
-  experimental: msg<{ service: string }>('Experimental: it needs a paid {{service}} plan and may not work for every account. Tell us how it goes on GitHub.'),
   /** The sheet's title already names the service. */
   signInButton: 'Sign in',
   pasteKeyButton: 'Enter API key',
   signedOutBody: msg<{ service: string }>('{{service}} signed you out. Sign in again to keep your transfers going.'),
   openBody: msg<{ service: string; word: string }>('Open {{service}} and enter this {{word}}.'),
-  codeWord: { torbox: 'code', alldebrid: 'PIN', realdebrid: 'code', offcloud: 'code', premiumize: 'code' },
+  codeWord: { torbox: 'code', alldebrid: 'PIN', realdebrid: 'code', offcloud: 'code', premiumize: 'code', debridlink: 'code' },
   /** A long name doesn't fit beside Back. */
   openSite: 'Open site',
   openService: msg<{ service: string }>('Open {{service}}'),
@@ -107,6 +105,7 @@ const debridSheetMessages = defineCopy('debridSheet', {
     realdebrid: 'Find your private API token at real-debrid.com/apitoken.',
     offcloud: 'Find it on Offcloud under Account, API key.',
     premiumize: 'Find it on Premiumize under Account, API key.',
+    debridlink: 'Find it at debrid-link.com/webapp/apikey.',
   },
   connect: 'Connect',
   keyRefused: msg<{ service: string }>("{{service}} didn't accept this key."),
@@ -140,7 +139,6 @@ export const debridSheetCopy = {
   connectTitle: (service: string) => debridSheetMessages.connectTitle({ service }),
   connectBody: (service: string) => debridSheetMessages.connectBody({ service }),
   connectBodyKeyOnly: (service: string) => debridSheetMessages.connectBodyKeyOnly({ service }),
-  experimental: (service: string) => debridSheetMessages.experimental({ service }),
   signInButton: (_service: string) => debridSheetMessages.signInButton,
   signedOutBody: (service: string) => debridSheetMessages.signedOutBody({ service }),
   openBody: (service: string, word: string) => debridSheetMessages.openBody({ service, word }),

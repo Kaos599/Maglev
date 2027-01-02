@@ -354,7 +354,7 @@ Cookie 提示和“在应用中打开”横幅默认会被隐藏。如果某个�
 
 ### 通过 Debrid 服务下载
 
-连接 TorBox、AllDebrid、Real-Debrid 或 Offcloud，然后在添加种子时选择 Direct 或 Debrid。这需要该服务的付费套餐。属于实验功能。
+连接 TorBox、AllDebrid、Real-Debrid 或 Offcloud，然后在添加种子时选择 Direct 或 Debrid。这需要该服务的付费套餐。
 
 **位置：** Settings › Debrid services
 

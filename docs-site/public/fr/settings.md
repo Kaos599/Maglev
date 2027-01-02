@@ -233,9 +233,9 @@ Utilisez la zone de recherche en haut de l’onglet **Réglages** dans Maglev po
 | Debrid services | General | Connecte un service debrid payant qui télécharge des torrents sur ses serveurs et vous envoie les fichiers par un lien direct. Maglev fonctionne de la même façon sans. |
 | Use debrid | General | Affiche un choix Direct ou Debrid quand vous ajoutez un torrent. Par défaut : Désactivé. |
 | TorBox | Services | Ouvre la fiche de TorBox pour se connecter avec un code ou coller une clé API, et pour se déconnecter. Un forfait Free ne peut pas être utilisé depuis les apps, il faut donc un forfait payant. |
-| AllDebrid | Services | Ouvre la fiche d’AllDebrid pour se connecter avec un PIN ou coller une clé API, et pour se déconnecter. C’est expérimental et cela demande un forfait payant. |
-| Real-Debrid | Services | Ouvre la fiche de Real-Debrid pour se connecter avec un code ou coller un jeton API, et pour se déconnecter. C’est expérimental et cela demande un forfait payant. |
-| Offcloud | Services | Ouvre la fiche d’Offcloud pour coller une clé API et pour se déconnecter. C’est expérimental et cela demande un forfait payant. |
+| AllDebrid | Services | Ouvre la fiche d’AllDebrid pour se connecter avec un PIN ou coller une clé API, et pour se déconnecter. Un forfait payant est nécessaire. |
+| Real-Debrid | Services | Ouvre la fiche de Real-Debrid pour se connecter avec un code ou coller un jeton API, et pour se déconnecter. Un forfait payant est nécessaire. |
+| Offcloud | Services | Ouvre la fiche d’Offcloud pour coller une clé API et pour se déconnecter. Un forfait payant est nécessaire. |
 | Default for new torrents | Adding torrents | Définit ce sur quoi démarre Ajouter un torrent, Direct ou un service connecté. Par défaut : Direct. |
 | If the service doesn't have it | Adding torrents | Choisit ce qui se passe quand le service n’a pas de torrent en cache : demander, le récupérer là-bas ou télécharger directement. Par défaut : Demander. |
 | Remove from the service after download | Adding torrents | Retire le torrent de votre compte debrid une fois les fichiers sur votre téléphone, ce qui libère de l’espace. Par défaut : Activé. |

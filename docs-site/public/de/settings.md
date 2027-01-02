@@ -233,9 +233,9 @@ Nutze das Suchfeld oben im Tab **Settings** in Maglev, um direkt zu einer Option
 | Debrid services | General | Verbindet einen kostenpflichtigen Debrid-Dienst, der Torrents auf seinen Servern herunterlädt und dir die Dateien über einen Direktlink schickt. Maglev funktioniert ohne ihn genauso. |
 | Use debrid | General | Zeigt eine Auswahl Direct oder Debrid, wenn du einen Torrent hinzufügst. Standard: Off. |
 | TorBox | Services | Öffnet TorBoxs Blatt, um sich mit einem Code anzumelden oder einen API-Schlüssel einzufügen und zu trennen. Ein Free-Tarif kann nicht aus Apps genutzt werden, daher braucht es einen kostenpflichtigen Tarif. |
-| AllDebrid | Services | Öffnet AllDebrids Blatt, um sich mit einer PIN anzumelden oder einen API-Schlüssel einzufügen und zu trennen. Es ist experimentell und braucht einen kostenpflichtigen Tarif. |
-| Real-Debrid | Services | Öffnet Real-Debrids Blatt, um sich mit einem Code anzumelden oder ein API-Token einzufügen und zu trennen. Es ist experimentell und braucht einen kostenpflichtigen Tarif. |
-| Offcloud | Services | Öffnet Offclouds Blatt, um einen API-Schlüssel einzufügen und zu trennen. Es ist experimentell und braucht einen kostenpflichtigen Tarif. |
+| AllDebrid | Services | Öffnet AllDebrids Blatt, um sich mit einer PIN anzumelden oder einen API-Schlüssel einzufügen und zu trennen. Ein kostenpflichtiger Tarif ist nötig. |
+| Real-Debrid | Services | Öffnet Real-Debrids Blatt, um sich mit einem Code anzumelden oder ein API-Token einzufügen und zu trennen. Ein kostenpflichtiger Tarif ist nötig. |
+| Offcloud | Services | Öffnet Offclouds Blatt, um einen API-Schlüssel einzufügen und zu trennen. Ein kostenpflichtiger Tarif ist nötig. |
 | Default for new torrents | Adding torrents | Legt fest, womit Add torrent beginnt, Direct oder ein verbundener Dienst. Standard: Direct. |
 | If the service doesn't have it | Adding torrents | Wählt, was passiert, wenn der Dienst einen Torrent nicht zwischengespeichert hat: fragen, dort holen oder direkt herunterladen. Standard: Ask. |
 | Remove from the service after download | Adding torrents | Entfernt den Torrent aus deinem Debrid-Konto, sobald die Dateien auf deinem Handy sind, was Speicherplatz freigibt. Standard: On. |

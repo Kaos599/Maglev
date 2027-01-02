@@ -362,7 +362,7 @@ Save subtitles را در Download options روشن کنید و زبان‌ها �
 
 ### دانلود از طریق سرویس دبرید
 
-TorBox، AllDebrid، Real-Debrid یا Offcloud را وصل کنید، سپس هنگام افزودن تورنت، Direct یا Debrid را انتخاب کنید. برای این کار به اشتراک پولی همان سرویس نیاز است. آزمایشی.
+TorBox، AllDebrid، Real-Debrid یا Offcloud را وصل کنید، سپس هنگام افزودن تورنت، Direct یا Debrid را انتخاب کنید. برای این کار به اشتراک پولی همان سرویس نیاز است.
 
 **کجا:** تنظیمات › Debrid services
 

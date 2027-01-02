@@ -402,7 +402,7 @@ browser-update-list:
 debrid-alldebrid:
   summary: Opens AllDebrid's sheet to sign in with a PIN or paste an API key, and
     to disconnect.
-  when: It is experimental and needs a paid plan.
+  when: It needs a paid plan.
 debrid-default:
   summary: Sets what Add torrent starts on, Direct or a connected service.
   default: Direct
@@ -412,16 +412,18 @@ debrid-not-cached:
   default: Ask
 debrid-offcloud:
   summary: Opens Offcloud's sheet to paste an API key and to disconnect.
-  when: It is experimental and needs a paid plan.
+  when: It needs a paid plan.
 debrid-premiumize:
   summary: Connect Premiumize with an API key or disconnect it. The account sheet shows available fair use details.
-  when: This experimental service needs a paid plan.
+  when: It needs a paid plan.
+debrid-debridlink:
+  summary: Connect Debrid-Link with an API key or disconnect it. Transfers stay on Debrid-Link after Maglev finishes or removes a download.
 debrid-realdebrid:
   summary: Opens Real-Debrid's sheet to sign in with a code or paste an API token,
     and to disconnect.
-  when: It is experimental and needs a paid plan.
+  when: It needs a paid plan.
 debrid-remove-done:
-  summary: Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage.
+  summary: Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Debrid-Link keeps its transfers.
   default: On
 debrid-services:
   summary: Connects a paid debrid service that downloads torrents on its servers

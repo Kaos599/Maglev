@@ -20,14 +20,14 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * The debrid services Maglev can sign in to. [wire] is the name Rust and the bridge use; [label] is the name people see.
- * Only TorBox has been tried on a real account; the app marks the others Experimental.
  */
 enum class DebridService(val wire: String, val label: String) {
     TORBOX("torbox", "TorBox"),
     ALLDEBRID("alldebrid", "AllDebrid"),
     REALDEBRID("realdebrid", "Real-Debrid"),
     OFFCLOUD("offcloud", "Offcloud"),
-    PREMIUMIZE("premiumize", "Premiumize");
+    PREMIUMIZE("premiumize", "Premiumize"),
+    DEBRIDLINK("debridlink", "Debrid-Link");
 
     companion object {
         fun fromWire(s: String): DebridService? = values().firstOrNull { it.wire == s }

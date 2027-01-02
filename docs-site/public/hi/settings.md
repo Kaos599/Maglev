@@ -233,9 +233,9 @@ Maglev के **Settings** टैब में ऊपर दिए खोज ब
 | Debrid services | General | एक पेड debrid सेवा जोड़ता है जो अपने सर्वर पर टोरेंट डाउनलोड करती है और फ़ाइलें सीधे लिंक से भेजती है। Maglev इसके बिना भी वैसे ही काम करता है। |
 | Use debrid | General | टोरेंट जोड़ते समय Direct या Debrid का विकल्प दिखाता है। डिफ़ॉल्ट: Off। |
 | TorBox | Services | TorBox की शीट खोलता है ताकि कोड से साइन इन करें या API key पेस्ट करें, और डिस्कनेक्ट करें। Free प्लान ऐप से इस्तेमाल नहीं हो सकता, इसलिए पेड प्लान चाहिए। |
-| AllDebrid | Services | AllDebrid की शीट खोलता है ताकि PIN से साइन इन करें या API key पेस्ट करें, और डिस्कनेक्ट करें। यह प्रयोगात्मक है और पेड प्लान माँगता है। |
-| Real-Debrid | Services | Real-Debrid की शीट खोलता है ताकि कोड से साइन इन करें या API टोकन पेस्ट करें, और डिस्कनेक्ट करें। यह प्रयोगात्मक है और पेड प्लान माँगता है। |
-| Offcloud | Services | Offcloud की शीट खोलता है ताकि API key पेस्ट करें और डिस्कनेक्ट करें। यह प्रयोगात्मक है और पेड प्लान माँगता है। |
+| AllDebrid | Services | AllDebrid की शीट खोलता है ताकि PIN से साइन इन करें या API key पेस्ट करें, और डिस्कनेक्ट करें। पेड प्लान चाहिए। |
+| Real-Debrid | Services | Real-Debrid की शीट खोलता है ताकि कोड से साइन इन करें या API टोकन पेस्ट करें, और डिस्कनेक्ट करें। पेड प्लान चाहिए। |
+| Offcloud | Services | Offcloud की शीट खोलता है ताकि API key पेस्ट करें और डिस्कनेक्ट करें। पेड प्लान चाहिए। |
 | Default for new torrents | Adding torrents | तय करता है कि Add torrent किस पर शुरू हो, Direct या जुड़ी सेवा। डिफ़ॉल्ट: Direct। |
 | If the service doesn't have it | Adding torrents | चुनता है कि जब सेवा के पास टोरेंट कैश न हो तब क्या हो: पूछें, वहीं लाएँ, या सीधे डाउनलोड करें। डिफ़ॉल्ट: Ask। |
 | Remove from the service after download | Adding torrents | फ़ाइलें फ़ोन पर आने के बाद टोरेंट को आपके debrid अकाउंट से हटाता है, जिससे जगह खाली होती है। डिफ़ॉल्ट: On। |

@@ -11,13 +11,14 @@
       "boost": "ブースト"
     },
     "keywords": {
-      "debrid-services": "デブリッド | キャッシュ | クラウド | 実験版 | アカウント | 連携 | デブリッドのコピーを確認 | 非公開のコピー | サービスに残ったコピー | debrid | torbox | alldebrid | all debrid | real-debrid | realdebrid | real debrid | offcloud | off cloud | premiumize",
-      "debrid-use": "デブリッドを使う | デブリッド | オンにする | オフにする | 有効 | 無効 | 切り替え | クラウド | プレミアム | use debrid | debrid | turn on | turn off | enable",
+      "debrid-services": "デブリッド | キャッシュ | クラウド | アカウント | 連携 | デブリッドのコピーを確認 | 非公開のコピー | サービスに残ったコピー | debrid | torbox | alldebrid | all debrid | real-debrid | realdebrid | real debrid | offcloud | off cloud | premiumize | debrid-link | debridlink | debrid link",
+      "debrid-use": "デブリッドを使う | デブリッド | オンにする | オフにする | 有効 | 無効 | 切り替え | クラウド | プレミアム | use debrid | debrid | turn on | turn off | enable | debrid-link | debridlink | debrid link",
       "debrid-torbox": "デブリッド | 連携 | ログイン | APIキー | アカウント | 連携を解除 | コード | torbox",
-      "debrid-alldebrid": "デブリッド | 連携 | ログイン | PIN | APIキー | アカウント | 連携を解除 | 実験版 | alldebrid | all debrid",
-      "debrid-realdebrid": "デブリッド | コード | 連携 | ログイン | APIトークン | APIキー | アカウント | 連携を解除 | 実験版 | real-debrid | realdebrid | real debrid | rd",
-      "debrid-offcloud": "デブリッド | 連携 | APIキー | アカウント | 連携を解除 | 実験版 | offcloud | off cloud",
-      "debrid-premiumize": "デブリッド | 連携 | APIキー | アカウント | 連携を解除 | 実験版 | premiumize | premiumize.me",
+      "debrid-alldebrid": "デブリッド | 連携 | ログイン | PIN | APIキー | アカウント | 連携を解除 | alldebrid | all debrid",
+      "debrid-realdebrid": "デブリッド | コード | 連携 | ログイン | APIトークン | APIキー | アカウント | 連携を解除 | real-debrid | realdebrid | real debrid | rd",
+      "debrid-offcloud": "デブリッド | 連携 | APIキー | アカウント | 連携を解除 | offcloud | off cloud",
+      "debrid-premiumize": "デブリッド | 連携 | APIキー | アカウント | 連携を解除 | premiumize | premiumize.me",
+      "debrid-debridlink": "debrid-link | debridlink | debrid link | debrid-link.com | デブリッド | 連携 | APIキー | アカウント | 連携を解除",
       "debrid-default": "標準 | デフォルト | トレントをダウンロードする方法 | ダウンロード方法 | デブリッド | 直接 | 送る | ピア | default",
       "debrid-not-cached": "キャッシュなし | 未キャッシュ | キャッシュ | 取得 | 枠 | 待つ | 代わりに使う | デブリッド | not cached | uncached | cache | cached",
       "debrid-remove-done": "ほかのファイルをダウンロード | ファイルを残す | ファイルを選ぶ | 削除 | 整理 | 一覧から外す | 空き容量 | 枠 | キャッシュ | デブリッド | download more files | keep files | select files | delete",
@@ -293,6 +294,7 @@
     },
     "lead": {
       "debrid-premiumize": "Premiumize APIキーを貼り付け | Premiumize APIキー",
+      "debrid-debridlink": "Debrid-Link APIキーを貼り付け | Debrid-Link APIキー",
       "about-support-maglev": "寄付 | 寄付金 | 支援",
       "updates-check": "アップデート | 更新 | アプリのアップデート",
       "updates-ad-list": "フィルターを更新 | フィルターリストを今すぐ確認",
@@ -854,7 +856,7 @@
       },
       "debrid": {
         "title": "Debridサービス経由でダウンロード",
-        "body": "TorBox、AllDebrid、Real-Debrid、Offcloud、Premiumizeのいずれかを連携し、トレントを追加するときに「直接」か「Debrid」を選びます。そのサービスの有料プランが必要です。試験運用です。",
+        "body": "TorBox、AllDebrid、Real-Debrid、Offcloud、Premiumize、Debrid-Linkのいずれかを連携し、トレントを追加するときに直接ダウンロードかデブリッドを選びます。トレントのダウンロードには、サービスの有料プランが必要な場合があります。",
         "where": "設定 › Debridサービス"
       },
       "stream-mp4": {
@@ -3873,7 +3875,6 @@
     "connectTitle": "{{service}}と連携",
     "connectBody": "{{service}}のウェブサイトでログインするか、APIキーを貼り付けてください。",
     "connectBodyKeyOnly": "{{service}}のAPIキーを貼り付けてください。",
-    "experimental": "試験運用：有料の{{service}}プランが必要で、すべてのアカウントで動くとは限りません。うまくいったかどうか、GitHubで教えてください。",
     "signInButton": "ログイン",
     "pasteKeyButton": "APIキーを入力",
     "signedOutBody": "{{service}}からログアウトされました。転送を続けるには、もう一度ログインしてください。",
@@ -3882,7 +3883,8 @@
       "torbox": "コード",
       "realdebrid": "コード",
       "offcloud": "コード",
-      "premiumize": "コード"
+      "premiumize": "コード",
+      "debridlink": "コード"
     },
     "openSite": "サイトを開く",
     "openService": "{{service}}を開く",
@@ -3905,7 +3907,8 @@
       "alldebrid": "alldebrid.com/apikeysで見つけられます。",
       "realdebrid": "real-debrid.com/apitokenでプライベートなAPIトークンを見つけられます。",
       "offcloud": "Offcloudの「アカウント」、「APIキー」で見つけられます。",
-      "premiumize": "Premiumizeの「アカウント」、「APIキー」で見つけられます。"
+      "premiumize": "Premiumizeの「アカウント」、「APIキー」で見つけられます。",
+      "debridlink": "APIキーはdebrid-link.com/webapp/apikeyで確認できます。"
     },
     "connect": "連携する",
     "keyRefused": "{{service}}はこのキーを受け付けませんでした。",
@@ -5167,12 +5170,12 @@
     "notCachedFetch": "サービスで取得",
     "notCachedMaglev": "直接ダウンロード",
     "removeDoneTitle": "ダウンロード後にサービスから外す",
-    "removeDoneSubtitle": "ファイルを保存したあと、Maglevが追加した転送をサービスから外そうとします。Premiumizeには適用されません。Premiumizeはクラウドのファイルとフォルダを残します。後でファイルを選び直すには、これをオフにしてください。",
+    "removeDoneSubtitle": "ファイルを保存したあと、Maglevが追加した転送をサービスから外そうとします。後でファイルを選び直すには、これをオフにしてください。この設定はPremiumizeとDebrid-Linkには適用されません。コピーは各アカウントに残ります。",
     "seesNote": "送ったトレントとIPアドレスは、サービスに知られます。ピアに見えるのはサービスで、自分ではありません。",
     "bannerTitle": "{{service}}からログアウトされました",
     "bannerBody": "転送を続けるには、もう一度ログインしてください。",
     "bannerAction": "もう一度ログイン",
-    "experimentalNote": "試験運用です。それぞれ有料プランが必要で、すべてのアカウントで動くとは限りません。",
+    "planNote": "トレントのダウンロードには、サービスの有料プランが必要な場合があります。",
     "torboxFreeNote": "TorBoxは、アプリで使うには有料プランが必要です。"
   },
   "playlistMessages": {
@@ -5734,7 +5737,7 @@
           "playlistPictures": "プレイリストのすべての動画に画像を表示",
           "tips": "「設定」›「ヒント」で、さらにヒントを確認"
         },
-        "note": "Debridは試験運用中で、サービスの有料プランが必要です。TorBoxの無料アカウントは、アプリからは使えません。「設定」›「Debridサービス」でオンにしてください。"
+        "note": "トレントのダウンロードには、サービスの有料プランが必要な場合があります。TorBoxの無料アカウントは、アプリからは使えません。「設定」›「Debridサービス」でオンにしてください。"
       },
       "boost": {
         "title": "ブーストモード：Wi-Fiとモバイルデータを同時に使う",
