@@ -852,7 +852,6 @@
       }
     },
     "history": {
-      "clearIncomplete": "密碼可能已經移除，但清除作業尚未完成。請重試。",
       "sectionLabel": "{{title}}，{{count}}",
       "rowLabel": "{{title}}，{{host}}，{{time}}"
     },
@@ -867,7 +866,6 @@
       "name": "名稱",
       "fileName": "檔案名稱",
       "checkingFile": "正在檢查檔案",
-      "checkingTransfers": "正在檢查傳輸…",
       "transfersChanged": "傳輸內容已變更。請重新檢查檔案。",
       "sizeUnknown": "大小不明",
       "tryAgain": "重試",

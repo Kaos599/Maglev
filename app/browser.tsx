@@ -2695,6 +2695,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         onClear={
           isWebPage
             ? () => {
+                haptic('warn');
                 closeSiteSettings(false);
                 afterSheetCloses(() => setClearSiteOpen(true));
               }

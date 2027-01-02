@@ -14,18 +14,16 @@ import type { FillName, Reply } from '../../utils/passwords/types';
 import { useChargeLine, usePasswordsStatus } from '../../utils/passwords/usePasswords';
 import { NameField, PasswordField } from '../passwords/PasswordField';
 import { useTell } from '../passwords/useTell';
-import { Button, ButtonPair, Sheet, ListRow, Toggle } from '../ui';
+import { Banner, Button, ButtonPair, Sheet, ListRow, Toggle } from '../ui';
 
 type Challenge = Exclude<BrowserHttpAuthEvent, { cancelled: true }>;
 
-/** `alert` is spoken when it appears. `lines` caps text the site wrote. */
-function Note({ children, alert = false, lines }: { children: React.ReactNode; alert?: boolean; lines?: number }) {
+/** `lines` caps text the site wrote. */
+function Note({ children, lines }: { children: React.ReactNode; lines?: number }) {
   const { colors } = useTheme();
   return (
     <Text
       numberOfLines={lines}
-      accessibilityRole={alert ? 'alert' : undefined}
-      accessibilityLiveRegion={alert ? 'assertive' : 'none'}
       style={{ ...type.body, fontSize: type.size.md, color: colors.textMuted }}
     >
       {children}
@@ -143,8 +141,8 @@ export function HttpAuthDialog({ visible, request, browser, close }: {
     >
       <PasswordBox secure={readable} site={phoneFills ? origin : undefined} style={{ gap: spacing.sm }}>
         {realm ? <Note lines={2}>{c.area(realm)}</Note> : null}
-        {!secure ? <Note>{c.box.notSecure}</Note> : null}
-        {!request.reuse ? <Note alert>{c.box.refused}</Note> : null}
+        {!secure ? <Banner tone="warning" title={c.box.notSecure} /> : null}
+        {!request.reuse ? <Banner tone="danger" title={c.box.refused} /> : null}
         {line ? (
           <View style={{ gap: spacing.xs }}>
             <Note>{line}</Note>
@@ -159,7 +157,7 @@ export function HttpAuthDialog({ visible, request, browser, close }: {
         {!phoneFills && canSave && !request.privateMode ? (
           <ListRow title={c.box.save} subtitle={names.length ? c.box.saveLine : undefined} accessory={<Toggle value={keep} onValueChange={setKeep} accessibilityLabel={c.box.save} />} />
         ) : null}
-        {error ? <Note alert>{error}</Note> : null}
+        {error ? <Banner tone="danger" title={error} /> : null}
       </PasswordBox>
     </Sheet>
   );

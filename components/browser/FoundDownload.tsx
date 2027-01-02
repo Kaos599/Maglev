@@ -17,7 +17,7 @@ import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { hostOf } from '../../utils/browserUrl';
 import { buildDownloadHeaders } from './downloadHeaders';
 import { privateRefusal } from './privateRefusal';
-import { Banner, Button, ButtonPair, TextField } from '../ui';
+import { Banner, Button, ButtonPair, LoadingDots, TextField } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
 import { SaveToCard } from '../add/SaveToCard';
@@ -390,7 +390,10 @@ export function FoundDownloadSheet({
           editable={phase === 'ready'}
           accessibilityLabel={bc.download.fileName}
         />
-        <Text style={styles.meta} accessibilityLiveRegion={duplicate.slow ? 'polite' : 'none'}>{phase === 'probing' ? bc.download.checkingFile : duplicate.slow ? bc.download.checkingTransfers : size != null ? formatBytes(size) : bc.download.sizeUnknown}</Text>
+        <View style={styles.metaRow} accessibilityLiveRegion={duplicate.slow ? 'polite' : 'none'}>
+          {phase === 'probing' || duplicate.slow ? <LoadingDots color={colors.textMuted} /> : null}
+          <Text style={styles.meta}>{phase === 'probing' ? bc.download.checkingFile : duplicate.slow ? bc.download.checkingTransfers : size != null ? formatBytes(size) : bc.download.sizeUnknown}</Text>
+        </View>
         <SaveToCard save={save} disabled={adding} />
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
         {installer ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
@@ -452,6 +455,7 @@ export function FoundDownloadSheet({
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     body: { gap: spacing.sm },
+    metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     actions: { marginTop: spacing.md, gap: spacing.sm },
   });

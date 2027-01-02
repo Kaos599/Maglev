@@ -852,7 +852,6 @@
       }
     },
     "history": {
-      "clearIncomplete": "密码可能已删除，但清理尚未完成。请重试。",
       "sectionLabel": "{{title}}，{{count}} 项",
       "rowLabel": "{{title}}，{{host}}，{{time}}"
     },
@@ -867,7 +866,6 @@
       "name": "名称",
       "fileName": "文件名",
       "checkingFile": "正在检查文件",
-      "checkingTransfers": "正在检查“传输”…",
       "transfersChanged": "“传输”已更改。请再次检查文件。",
       "sizeUnknown": "大小未知",
       "tryAgain": "重试",
