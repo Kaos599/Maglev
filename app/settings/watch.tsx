@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
@@ -77,7 +78,7 @@ export default function WatchSettings() {
                 <Toggle
                   value={w.mobileData}
                   onValueChange={(mobileData) => updateWatchInStore(w.id, { mobileData })}
-                  accessibilityLabel={`${watchCopy.mobileData} for ${w.query}`}
+                  accessibilityLabel={settingsBCopy.watch.forQuery({ setting: watchCopy.mobileData, query: w.query })}
                 />
               }
             />
@@ -120,7 +121,7 @@ export default function WatchSettings() {
                 closeDelete();
               }}
             />
-            <Button label="Cancel" variant="secondary" fullWidth onPress={closeDelete} />
+            <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={closeDelete} />
           </ButtonPair>
         }
       >

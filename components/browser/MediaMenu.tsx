@@ -1,5 +1,7 @@
 import React, { useMemo, useRef } from 'react';
+import type { StreamKind } from 'maglev-engine';
 import { haptic } from '../../constants/haptics';
+import { browserCopy } from '../../constants/browserCopy.ts';
 import { ListRow } from '../ui';
 import { FloatingSheet, NoteRow } from './FloatingSheet';
 import { middleTruncate } from './LinkMenu';
@@ -11,8 +13,8 @@ export interface MediaMenuProps {
   onClose: () => void;
   /** Save image, Download video, Save preview image: a normal found download (name and folder sheet). `url` is the address to save. */
   onSave: (hit: MediaHit, url: string) => void;
-  /** A stream manifest (HLS or DASH). Falls back to `onSave` when not given. */
-  onStream?: (hit: MediaHit, url: string, kind: 'hls' | 'dash') => void;
+  /** A stream manifest. Falls back to `onSave` when not given. */
+  onStream?: (hit: MediaHit, url: string, kind: StreamKind) => void;
   onOpenNewTab: (url: string) => void;
   onCopy: (url: string) => void;
   onShare: (url: string) => void;
@@ -71,7 +73,7 @@ export function MediaMenu({ hit, onClose, onSave, onStream, onOpenNewTab, onCopy
 
   const items = menu.items.filter((i) => (i.id !== 'link-options' || onLinkOptions) && (i.id !== 'download-page-video' || onDownloadPage));
   return (
-    <FloatingSheet visible={hit != null} onClose={onClose} title={middleTruncate(h.url ?? h.poster ?? (h.alt || (h.kind === 'video' ? 'Video' : h.kind === 'audio' ? 'Audio' : 'Image')))}>
+    <FloatingSheet visible={hit != null} onClose={onClose} title={middleTruncate(h.url ?? h.poster ?? (h.alt || (h.kind === 'video' ? browserCopy.mediaMenuTitle.video : h.kind === 'audio' ? browserCopy.mediaMenuTitle.audio : browserCopy.mediaMenuTitle.image)))}>
       {menu.note ? <NoteRow text={menu.note} /> : null}
       {items.map((item) => (
         <ListRow

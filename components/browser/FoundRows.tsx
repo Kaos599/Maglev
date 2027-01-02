@@ -47,7 +47,8 @@ export interface FoundRowsProps extends RowHandlers {
   tinted: ReadonlySet<string> | null;
   tint: SharedValue<number>;
   /** The row to bring to the middle of the list. A new object scrolls again. */
-  goTo: { id: string } | null;
+  goTo: { id: string; alignTop?: boolean } | null;
+  firstVisible: React.RefObject<string | undefined>;
   /** A new value sends the list back to the top. */
   sorted: unknown;
   /** Scrolls away with the rows. */
@@ -58,7 +59,7 @@ export interface FoundRowsProps extends RowHandlers {
 }
 
 /** Drawn again only when the rows, or something a row shows, changed: not with each batch of sizes. */
-export const FoundRows = memo(function FoundRows({ shown, nameOf, transfers, playingIds, refused, picked, userAgent, smallIds, outsideIds, newIds, tinted, tint, goTo, sorted, header, footer, onTouch, onPress, onLongPress, onRemove, onTest, onNode }: FoundRowsProps) {
+export const FoundRows = memo(function FoundRows({ shown, nameOf, transfers, playingIds, refused, picked, userAgent, smallIds, outsideIds, newIds, tinted, tint, goTo, firstVisible, sorted, header, footer, onTouch, onPress, onLongPress, onRemove, onTest, onNode }: FoundRowsProps) {
   // Rows are drawn a few screens ahead. Only the ones that can be seen may animate.
   const [moving, setMoving] = useState(NONE_PLAYING);
   const onScreen = useRef(NONE_PLAYING);
@@ -69,9 +70,10 @@ export const FoundRows = memo(function FoundRows({ shown, nameOf, transfers, pla
     sync();
   }, [playingIds, sync]);
   const onViewable = useCallback(({ viewableItems }: { viewableItems: { key: string }[] }) => {
+    firstVisible.current = viewableItems[0]?.key;
     onScreen.current = new Set(viewableItems.map((v) => v.key));
     sync();
-  }, [sync]);
+  }, [sync, firstVisible]);
   const list = useRef<FlatList<FoundItem>>(null);
   useEffect(() => {
     list.current?.scrollToOffset({ offset: 0, animated: false });
@@ -83,8 +85,8 @@ export const FoundRows = memo(function FoundRows({ shown, nameOf, transfers, pla
   const listed = !!goTo && shown.some((i) => i.id === goTo.id);
   const scrollTo = useCallback((id: string) => {
     const index = rows.current.findIndex((i) => i.id === id);
-    if (index >= 0) list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
-  }, []);
+    if (index >= 0) list.current?.scrollToIndex({ index, viewPosition: goTo?.alignTop ? 0 : 0.5, animated: false });
+  }, [goTo]);
   useEffect(() => {
     if (!goTo || !listed || went.current === goTo) return;
     went.current = goTo;

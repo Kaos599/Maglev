@@ -49,6 +49,22 @@ class DebridTokenStoreTest {
         assertEquals(DebridTokenStore.RestorePair(expected.getValue("key_torbox") as String, account), DebridTokenStore.restorePair(prefs, service))
     }
 
+    @Test fun eachServicePersistsAndRestoresItsOwnProvenAccount() {
+        assertEquals(
+            listOf("torbox", "alldebrid", "realdebrid", "offcloud", "premiumize", "debridlink"),
+            DebridService.values().map { it.wire },
+        )
+        val disk = DebridPreferenceDisk(emptyMap())
+        for (s in DebridService.values()) {
+            assertEquals(s, DebridService.fromWire(s.wire))
+            assertTrue(DebridTokenStore.saveSealed(disk.open(), s, "sealed-${s.wire}", """{"account_id":"${s.wire}"}"""))
+        }
+        val restored = disk.open()
+        for (s in DebridService.values()) {
+            assertEquals(DebridTokenStore.RestorePair("sealed-${s.wire}", s.wire), DebridTokenStore.restorePair(restored, s))
+        }
+    }
+
     @Test fun aLegacyKeyAndNonemptyAccountIdNeverAuthorizeRestore() {
         val legacy = beforeReset + ("key_torbox" to "sealed-A")
         val disk = DebridPreferenceDisk(legacy)

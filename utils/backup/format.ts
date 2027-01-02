@@ -2,6 +2,7 @@
  * Backup file format: one JSON file with a `format` tag and a version. Pure TypeScript, no React or expo imports,
  * so node tests run it directly.
  */
+import { backupMessagesCopy } from '../../constants/backupMessagesCopy.ts';
 import { isSoundCloudSecret } from '../videoSites.ts';
 import type { FeedRule, ScheduleConfig, ScheduleRule } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
 import type { MaglevSettings } from '../../modules/maglev-engine/src/MaglevSettings.types.ts';
@@ -707,24 +708,27 @@ export function previewCounts(b: Backup): BackupPreview {
 
 /** "This backup has 12 torrents, 3 downloads, your settings and 28 search sources." */
 export function previewSentence(p: BackupPreview): string {
+  const copy = backupMessagesCopy.preview;
   const parts: string[] = [];
-  const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-  if (p.torrents) parts.push(n(p.torrents, 'torrent', 'torrents'));
-  if (p.downloads) parts.push(n(p.downloads, 'download', 'downloads'));
-  if (p.hasSettings) parts.push('your settings');
-  if (p.searchSources) parts.push(n(p.searchSources, 'search source', 'search sources'));
-  if (p.feeds) parts.push(n(p.feeds, 'feed', 'feeds'));
-  if (p.bookmarks) parts.push(n(p.bookmarks, 'bookmark', 'bookmarks'));
-  if (p.history) parts.push(n(p.history, 'visited page', 'visited pages'));
+  if (p.torrents) parts.push(copy.torrents(p.torrents));
+  if (p.downloads) parts.push(copy.downloads(p.downloads));
+  if (p.hasSettings) parts.push(copy.settings);
+  if (p.searchSources) parts.push(copy.searchSources(p.searchSources));
+  if (p.feeds) parts.push(copy.feeds(p.feeds));
+  if (p.bookmarks) parts.push(copy.bookmarks(p.bookmarks));
+  if (p.history) parts.push(copy.history(p.history));
   if (!p.hasSettings) {
-    if (p.hasBrowser) parts.push('browser preferences');
-    if (p.hasSchedule) parts.push('your schedule');
-    if (p.hasAssistant) parts.push('Assistant preferences');
+    if (p.hasBrowser) parts.push(copy.browser);
+    if (p.hasSchedule) parts.push(copy.schedule);
+    if (p.hasAssistant) parts.push(copy.assistant);
   }
-  if (p.hasStats) parts.push('stats');
-  if (parts.length === 0) return p.otherParts ? 'This backup has saved preferences.' : 'This backup is empty.';
-  const last = parts.pop() as string;
-  return `This backup has ${parts.length ? `${parts.join(', ')} and ${last}` : last}.`;
+  if (p.hasStats) parts.push(copy.stats);
+
+  const [first, ...remaining] = parts;
+  if (first === undefined) return p.otherParts ? copy.preferencesOnly : copy.empty;
+  const last = remaining.pop();
+  const earlierItems = remaining.reduce((items, item) => copy.appendItem({ items, item }), first);
+  return copy.summary({ items: last === undefined ? earlierItems : copy.appendLast({ items: earlierItems, last }) });
 }
 
 

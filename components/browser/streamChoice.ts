@@ -3,7 +3,9 @@
  * the preselected quality and audio track, and the selection sent to startDownload.
  */
 import type { StreamAudioTrack, StreamKind, StreamProbe, StreamSelection, StreamVariant } from '../../modules/maglev-engine/src/MaglevEngine.types';
+import { playlistKind } from './defaultName.ts';
 import { sizeLabel } from '../../constants/format.ts';
+import { browserCopy as bc } from '../../constants/browserCopy.ts';
 import type { StreamQuality } from '../../utils/prefs/browser.ts';
 
 /** Some playlists advertise 0x0 when the video dimensions are unknown. */
@@ -53,29 +55,30 @@ export function isAudioOnly(v: StreamVariant): boolean {
 
 /** "1080p", "Audio only", or Low / Medium / High quality by bandwidth when the stream gives no height. */
 export function qualityName(v: StreamVariant, all: readonly StreamVariant[]): string {
-  if (hasHeight(v)) return `${v.height}p`;
-  if (isAudioOnly(v)) return 'Audio only';
+  if (hasHeight(v)) return bc.stream.height({ pixels: v.height });
+  if (isAudioOnly(v)) return bc.stream.audioOnly;
   if (!Number.isFinite(v.bandwidth) || v.bandwidth <= 0) {
     const index = all.findIndex(x => x.id === v.id);
-    return all.length > 1 && index >= 0 ? `Stream ${index + 1}` : 'Stream';
+    return all.length > 1 && index >= 0 ? bc.stream.numbered({ position: index + 1 }) : bc.stream.title;
   }
   const blind = all.filter((x) => !hasHeight(x) && !isAudioOnly(x) && x.bandwidth > 0 && Number.isFinite(x.bandwidth)).sort((a, b) => a.bandwidth - b.bandwidth);
-  if (blind.length <= 1) return 'Medium quality';
+  if (blind.length <= 1) return bc.stream.mediumQuality;
   const i = blind.findIndex((x) => x.id === v.id);
-  if (i <= 0) return 'Low quality';
-  if (i === blind.length - 1) return 'High quality';
-  return 'Medium quality';
+  if (i <= 0) return bc.stream.lowQuality;
+  if (i === blind.length - 1) return bc.stream.highQuality;
+  return bc.stream.mediumQuality;
 }
 
 /** "1080p · ~1.2 GB" (a stream's size is always an estimate). The size is left out when it is unknown. */
-export function qualityLabel(v: StreamVariant, all: readonly StreamVariant[]): string {
+export function qualityLabel(v: StreamVariant, all: readonly StreamVariant[], size = v.estBytes): string {
   const name = qualityName(v, all);
-  return v.estBytes != null && v.estBytes > 0 ? `${name} · ${sizeLabel(v.estBytes, false)}` : name;
+  return size != null && size > 0 ? bc.stream.withSize({ name, size: sizeLabel(size, false) }) : name;
 }
 
 /** The track name, else its language, else "Track N" (N counts from 1). */
 export function audioLabel(t: StreamAudioTrack, index: number): string {
-  return t.name?.trim() || t.lang?.trim() || `Track ${index + 1}`;
+  const name = t.name?.trim() || t.lang?.trim() || bc.stream.track({ position: index + 1 });
+  return /^(?:mp4a(?:\.40\.\d+)?|aac)$/i.test(t.codecs?.trim() ?? '') ? `${name} · AAC` : name;
 }
 
 /** Keep probe order and original IDs. An empty HLS group shares no tracks. */
@@ -86,6 +89,18 @@ export function audioTracksFor(v: StreamVariant | null | undefined, tracks: read
   if (!v.audioTrackIds) return tracks;
   const ids = new Set(v.audioTrackIds);
   return tracks.filter((t) => ids.has(t.id));
+}
+
+/** HLS variant rates already include sound. Other manifests advertise the streams separately. */
+export function selectionBytes(v: StreamVariant | undefined | null, probe: StreamProbe | null, picked: string | null): number | null {
+  if (!v || v.estBytes == null) return null;
+  if (!probe || probe.kind === 'hls' || v.audio !== 'separate') return v.estBytes;
+  const tracks = audioTracksFor(v, probe.audioTracks);
+  const id = displayedAudio(v, tracks, picked);
+  const rate = tracks.find(track => track.id === id)?.bandwidth;
+  if (!rate || rate < 0 || rate > 400_000_000 || !(probe.durationSec > 0)) return null;
+  const total = v.estBytes + Math.floor(rate / 8 * probe.durationSec);
+  return Number.isSafeInteger(total) ? total : null;
 }
 
 /** True when the sheet should ask for an audio language. */
@@ -117,12 +132,11 @@ export function buildSelection(kind: StreamKind, probe: Pick<StreamProbe, 'audio
     if (v.audioTrackIds && sel.audioId == null) return null;
   }
   // Only a visible quality change may replace a pick. Never submit a different track or drop one.
-  if (v.audioTrackIds && pickedAudio != null && sel.audioId !== pickedAudio) return null;
+  if ((v.audioTrackIds || (kind !== 'hls' && v.audio === 'separate')) && pickedAudio != null && sel.audioId !== pickedAudio) return null;
   return sel;
 }
 
-/** "hls" for a `.m3u8` address, "dash" for `.mpd`, else null. Looks at the path only (no network). */
+/** Identify a candidate from its path before probing the playlist. */
 export function streamKindOfLink(url: string): StreamKind | null {
-  const path = (url ?? '').split(/[?#]/)[0].toLowerCase();
-  return path.endsWith('.m3u8') ? 'hls' : path.endsWith('.mpd') ? 'dash' : null;
+  return playlistKind(null, url);
 }

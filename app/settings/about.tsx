@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { settingsACopy } from '../../constants/settingsACopy';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import { Stack, useRouter, type Href } from 'expo-router';
 import Constants from 'expo-constants';
@@ -41,9 +42,9 @@ export default function AboutSettings() {
       .version()
       .then((v) => {
         if (!alive) return;
-        setEngine(v.engine === 'unavailable' || !v.version ? 'Unavailable' : `${v.engine} ${v.version}`);
+        setEngine(v.engine === 'unavailable' || !v.version ? settingsACopy.about.engineUnavailable : `${v.engine} ${v.version}`);
       })
-      .catch(() => alive && setEngine('Unavailable'));
+      .catch(() => alive && setEngine(settingsACopy.about.engineUnavailable));
     return () => {
       alive = false;
     };
@@ -80,7 +81,7 @@ export default function AboutSettings() {
   const external = <PixelIcon name="external" size={16} color={colors.textFaint} />;
 
   return (
-    <SettingsPage title="About">
+    <SettingsPage title={settingsACopy.about.about}>
       <Stack.Screen options={{ headerShown: false }} />
       <View style={s.brand}>
         <MaglevMark height={64} cruising tappable />
@@ -183,11 +184,11 @@ export default function AboutSettings() {
             accessibilityHint={aboutExtrasCopy.reddit.hint}
           />
           <ListRow
-            title="Built by Kaos"
-            subtitle="Source code on GitHub"
+            title={settingsACopy.about.builtByKaos}
+            subtitle={settingsACopy.about.sourceCodeOnGitHub}
             icon="code"
             onPress={() => openLink(REPO_URL)}
-            accessibilityHint="Opens the Maglev source code on GitHub"
+            accessibilityHint={settingsACopy.about.sourceCodeHint}
           />
         </Card>
       </Section>
@@ -215,9 +216,9 @@ export default function AboutSettings() {
         onPress={openUpdates}
         style={s.footer}
         accessibilityRole="button"
-        accessibilityLabel={`Version ${appVersion}. Opens Updates`}
+        accessibilityLabel={settingsACopy.about.versionAnnouncement({ version: appVersion })}
       >
-        <Text style={s.footerText}>{`Version ${appVersion} · ${engine}`}</Text>
+        <Text style={s.footerText}>{settingsACopy.about.versionSummary({ version: appVersion, engine })}</Text>
       </PressableScale>
       <SupportSheet visible={supportOpen} onClose={() => setSupportOpen(false)} />
       <Dialog

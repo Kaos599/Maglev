@@ -159,8 +159,27 @@ object StreamMuxer {
      * is spliced in. An mp4 track has one clock, so a stream written like that would play out of order or freeze. MPEG-TS
      * goes through [StreamClock], which puts such a stream back in line; any other single stream stays as it came.
      */
-    internal fun timeJumps(maxUs: Long, t: Long): Boolean =
-        maxUs != Long.MIN_VALUE && (t < maxUs - MAX_STEP_BACK_US || t > maxUs + MAX_STEP_AHEAD_US)
+    internal fun timeJumps(maxUs: Long, t: Long, rewrap: Boolean = true): Boolean {
+        if (t == C.TIME_UNSET || t == Long.MIN_VALUE) return true
+        if (maxUs == Long.MIN_VALUE) return false
+        // A negative distance means the two extremes of the clock overflowed on subtraction.
+        if (t < maxUs) return maxUs - t !in 0L..MAX_STEP_BACK_US
+        val step = t - maxUs
+        return step < 0 || (rewrap && step > MAX_STEP_AHEAD_US)
+    }
+
+    /** Reject clock resets on every route and large forward jumps during rewrap. */
+    internal fun sampleOffset(base: Long, maxUs: Long, t: Long, failure: String = CANT_JOIN, rewrap: Boolean = false): Long {
+        if (timeJumps(maxUs, t, rewrap) || base == C.TIME_UNSET || base == Long.MIN_VALUE) throw MuxException(failure)
+        if (t <= base) return 0L
+        val offset = t - base
+        if (offset < 0) throw MuxException(failure)
+        return offset
+    }
+
+    /** Mp4FileWriter skips empty samples and video before its first key frame. Neither can prove a track was saved. */
+    internal fun keepSample(size: Int, source: Source, videoSamples: Long, key: Boolean): Boolean =
+        size > 0 && (source == Source.AUDIO || videoSamples > 0 || key)
 
     /**
      * True for a piece of sound at [atUs] that overlaps what was written up to the piece at [endUs] (`Long.MIN_VALUE` before the
@@ -283,10 +302,12 @@ object StreamMuxer {
      * of the file, so a part cut off by a dropped download would otherwise join into a short video and count as done.
      * [durationUs] is null when the header doesn't say, which can't be checked.
      */
-    internal fun endsTooEarly(lastSampleUs: Long, durationUs: Long?): Boolean {
+    internal fun endsTooEarly(lastSampleUs: Long, durationUs: Long?, firstUs: Long = 0): Boolean {
         if (durationUs == null || durationUs <= 0) return false
         val allowed = maxOf(TRUNCATION_SLACK_US, durationUs / 20)
-        return durationUs - lastSampleUs > allowed
+        // Header duration is a length. A positive starting timestamp must not mask a missing tail.
+        val span = lastSampleUs - firstUs
+        return lastSampleUs < firstUs || span < 0 || span < durationUs - allowed
     }
 
     private fun durationOf(media: MediaFormat): Long? =
@@ -1029,8 +1050,8 @@ object StreamMuxer {
                     var buf = ByteBuffer.allocate(sampleBufferSize(*listOfNotNull(vMedia, aMedia).toTypedArray()))
                     var videoSamples = 0L
                     var audioSamples = 0L
-                    var lastVideoUs = Long.MIN_VALUE
-                    var lastAudioUs = Long.MIN_VALUE
+                    var firstWrittenVideoUs = 0L
+                    var firstWrittenAudioUs = 0L
                     var maxVideoUs = Long.MIN_VALUE
                     var maxAudioUs = Long.MIN_VALUE
                     var soundEndUs = Long.MIN_VALUE
@@ -1056,21 +1077,20 @@ object StreamMuxer {
                             ex.unselectTrack(if (source == Source.VIDEO) vIdx else aIdx)
                             continue
                         }
-                        val sample = if (source == Source.VIDEO && avc != null) avc.take(buf) else buf
-                        if (sample == null) {
+                        val sample = if (source == Source.VIDEO && avc != null && size > 0) avc.take(buf) else buf
+                        val key = ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+                        if (sample == null || !keepSample(size, source, videoSamples, key)) {
                             ex.advance()
                             continue
                         }
-                        val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                        val flags = if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                         val t = ex.sampleTime
-                        if (clock == null && rewrap && timeJumps(if (source == Source.VIDEO) maxVideoUs else maxAudioUs, t)) {
-                            throw MuxException(CANT_JOIN)
-                        }
                         if (clock != null && source == Source.VIDEO && picturesChecked < clock.breaks) {
                             picturesChecked = clock.breaks
                             if (!samePictures(vFormat, sample)) throw MuxException(CANT_JOIN)
                         }
-                        val at = maxOf(0L, clock?.place(source, t) ?: (t - base))
+                        val at = if (clock != null) maxOf(0L, clock.place(source, t))
+                            else sampleOffset(base, if (source == Source.VIDEO) maxVideoUs else maxAudioUs, t, rewrap = rewrap)
                         if ((source == Source.AUDIO && playedAlready(soundEndUs, at)) || clock?.leaveOut(source, t) == true) {
                             ex.advance()
                             continue
@@ -1078,12 +1098,12 @@ object StreamMuxer {
                         muxer.writeSampleData(track, sample, BufferInfo(at, sample.remaining(), flags))
                         clock?.wrote(source, t)
                         if (source == Source.VIDEO) {
+                            if (videoSamples == 0L) firstWrittenVideoUs = t
                             videoSamples++
-                            lastVideoUs = t
                             maxVideoUs = maxOf(maxVideoUs, t)
                         } else {
+                            if (audioSamples == 0L) firstWrittenAudioUs = t
                             audioSamples++
-                            lastAudioUs = t
                             maxAudioUs = maxOf(maxAudioUs, t)
                             soundEndUs = at
                         }
@@ -1098,7 +1118,8 @@ object StreamMuxer {
                         clock.endsTooEarly(Source.VIDEO, durationOf(vMedia), rewrap, vp.startUs) ||
                             (aMedia != null && clock.endsTooEarly(Source.AUDIO, durationOf(aMedia), rewrap, ap.startUs))
                     } else {
-                        endsTooEarly(lastVideoUs, durationOf(vMedia)) || (aMedia != null && endsTooEarly(lastAudioUs, durationOf(aMedia)))
+                        endsTooEarly(maxVideoUs, durationOf(vMedia), firstWrittenVideoUs) ||
+                            (aMedia != null && endsTooEarly(maxAudioUs, durationOf(aMedia), firstWrittenAudioUs))
                     }
                     if (short) throw MuxException(JOIN_FAILED)
                     muxer.finish()
@@ -1132,23 +1153,28 @@ object StreamMuxer {
             newMuxer(FileOutputStream(dest)).use { muxer ->
                 var wroteSample = false
                 val aTrack = muxer.addTrack(aFormat, audioLanguage)
-                val base = timeBase(null, nextTime(ex))
+                var base = 0L
                 var buf = ByteBuffer.allocate(sampleBufferSize(aMedia))
                 var lastUs = Long.MIN_VALUE
                 while (ex.sampleTrackIndex >= 0) {
                     val (b, size) = readSample(ex, buf)
                     buf = b
                     if (size < 0) break
+                    if (size == 0) {
+                        ex.advance()
+                        continue
+                    }
                     val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                     val t = ex.sampleTime
-                    muxer.writeSampleData(aTrack, buf, BufferInfo(maxOf(0L, t - base), size, flags))
+                    if (!wroteSample) base = t
+                    muxer.writeSampleData(aTrack, buf, BufferInfo(sampleOffset(base, lastUs, t, EXTRACT_FAILED), size, flags))
                     wroteSample = true
-                    lastUs = t
+                    lastUs = maxOf(lastUs, t)
                     ex.advance()
                 }
                 part.checkReadToTheEnd(EXTRACT_FAILED)
                 if (!wroteSample) throw MuxException(NO_SOUND)
-                if (endsTooEarly(lastUs, durationOf(aMedia))) throw MuxException(EXTRACT_FAILED)
+                if (endsTooEarly(lastUs, durationOf(aMedia), base)) throw MuxException(EXTRACT_FAILED)
                 muxer.finish()
             }
             if (durable) syncFile(dest)

@@ -78,6 +78,7 @@ const MAP = {
   ratio: 'percent',
   // settings and status
   interface: 'layout',
+  language: 'languages',
   network: 'globe',
   browser: 'compass',
   wifi: 'wifi',

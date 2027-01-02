@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { Sheet, ListRow } from '../ui';
 import { spacing } from '../../constants/theme';
 import { addMenu } from '../../constants/copy';
+import { addCopy } from '../../constants/addCopy.ts';
 
 export interface AddMenuSheetProps {
   visible: boolean;
@@ -50,12 +51,12 @@ export function AddMenuSheet({ visible, onClose, clipboard, onPaste, onType, onA
   return (
     <Sheet visible={visible} onClose={onClose} title={addMenu.title} testID="add-menu-sheet" returnFocusRef={returnFocusRef}>
       <View style={styles.stack}>
-        <ListRow icon="clipboard" title="Paste link" subtitle={hint ?? addMenu.pasteHint} onPress={pick(onPaste)} />
-        <ListRow icon="link" title="Type a link" subtitle={addMenu.typeHint} onPress={pick(onType)} />
+        <ListRow icon="clipboard" title={addCopy.pasteLinkMenu} subtitle={hint ?? addMenu.pasteHint} onPress={pick(onPaste)} />
+        <ListRow icon="link" title={addCopy.typeLink} subtitle={addMenu.typeHint} onPress={pick(onType)} />
         <ListRow icon="queue" title={addMenu.multipleTitle} subtitle={addMenu.multipleHint} onPress={pick(onAddMultiple)} />
-        <ListRow icon="file" title="Open a .torrent file" subtitle={addMenu.fileHint} onPress={pick(onOpenFile)} />
-        <ListRow icon="search" title="Find on Search" subtitle={addMenu.searchHint} onPress={pick(onSearch)} />
-        <ListRow icon="network" title="Open the browser" subtitle={addMenu.browseHint} onPress={pick(onBrowse)} />
+        <ListRow icon="file" title={addCopy.openTorrentMenu} subtitle={addMenu.fileHint} onPress={pick(onOpenFile)} />
+        <ListRow icon="search" title={addCopy.findSearch} subtitle={addMenu.searchHint} onPress={pick(onSearch)} />
+        <ListRow icon="network" title={addCopy.openBrowserMenu} subtitle={addMenu.browseHint} onPress={pick(onBrowse)} />
       </View>
     </Sheet>
   );

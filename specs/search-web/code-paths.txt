@@ -4,3 +4,4 @@ components/search/extra.ts
 utils/prefs/webSources.ts
 utils/search/web.ts
 utils/search/webFile.ts
+app/settings/search-providers.tsx

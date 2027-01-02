@@ -45,7 +45,10 @@ function check(name, cond) {
   check('non-boolean becomes on', mig({ showFileIcons: 'no' }) === true);
   check('UI only: toNativeConfig never reads it', !/showFileIcons/.test(read('modules/maglev-engine/src/toNativeConfig.ts')));
   const ui = read('app/settings/interface.tsx');
-  check('Interface has the switch with the agreed copy', /Show file type icons in Transfers/.test(ui) && /showFileIcons/.test(ui));
+  const { settingsACopy } = await import('../constants/settingsACopy.ts');
+  check('Interface has the switch with the agreed copy',
+    settingsACopy.interface.showFileTypeIconsInTransfers === 'Show file type icons in Transfers' &&
+    /title=\{settingsACopy\.interface\.showFileTypeIconsInTransfers\}[^]*?<Toggle\s+value=\{a\.showFileIcons\}/.test(ui));
 
   console.log('[wiring]');
   const card = read('components/TransferCard.tsx');

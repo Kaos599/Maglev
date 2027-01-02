@@ -56,6 +56,7 @@ import {
 import { startVideoSiteStream } from '../utils/videoSiteStream';
 import { loadPlaybackSupport, usePlaybackSupport } from '../utils/playbackSupport';
 import { partsSegments } from '../utils/prefs/linkDownloads';
+import { addCopy } from '../constants/addCopy.ts';
 
 /** `ask`: a link nothing vouched for waits for a tap. `reading`: a read is running. `open`: the choices. `error`: the read failed. */
 type Phase = 'ask' | 'updating' | 'reading' | 'open' | 'error';
@@ -680,7 +681,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const nameProblem = baseNameProblem(baseName);
   // Save subtitles is on but no language is picked: nothing would be saved, so Download waits and says why.
   const needsLanguage = activeMode === 'video' && subsOn && (info?.subtitles.length ?? 0) > 0 && subLangs.length === 0;
-  const nameError = nameProblem === 'empty' ? 'Enter a file name.' : nameProblem === 'slash' ? "A file name can't contain a slash." : null;
+  const nameError = nameProblem === 'empty' ? addCopy.nameRequired : nameProblem === 'slash' ? addCopy.nameNoSlash : null;
 
   /** Another link has taken the screen, or the person has left it: only the app's notice can still say the add failed. */
   const sayIfUnseen = (res: Parameters<typeof startFailedNotice>[0]) => {
@@ -697,7 +698,8 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
    */
   const downloadItems = async (): Promise<boolean> => {
     if (!info || itemCount === 0) return false;
-    const base = sanitizeFileName(baseName.trim()) || photoCopy.label;
+    const typedName = sanitizeFileName(baseName.trim());
+    const base = typedName || 'Photo'; // i18n-ok: a file name, the same in every language
     const all = activeMode === 'all';
     if (!all && photos.length === 1) {
       const p = photoPicks[0];
@@ -725,7 +727,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
     // A private card's explicit retry can grant the queue access while page reads stay off.
     const privateQueueGrant = privateOpen && accountOn && accountSite && postGeneration;
     const res = await maglevEngine.videoQueueStart({
-      title: info.title || base,
+      title: info.title || typedName || photoCopy.label,
       pageUrl: postLink(url),
       quality: all ? allQueueQuality(videoPrefs.streamQuality) : 'photo',
       // A queue can only say a folder, so the card offers only choices that can be said as one.
@@ -763,7 +765,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       prior.quality !== optionSoundIdentity(picked, qualityPick)?.quality ||
       (prior.bytes && picked.estBytes && picked.estBytes > prior.bytes * 1.2)
     )) {
-      setAddError(`${C.qualityChanged} ${downloadOptionsNotice.confirmAgain}`);
+      setAddError(C.qualityChangedConfirm);
       return;
     }
     if (!answerIsFresh(readAt, Date.now()) || refreshingRef.current) {
@@ -781,7 +783,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
     if (activeMode === 'video' && tier && !selectedTier) {
       setTier(null);
       setAddStopped(false);
-      setAddError(`${C.qualityChanged} ${downloadOptionsNotice.confirmAgain}`);
+      setAddError(C.qualityChangedConfirm);
       return;
     }
     addingRef.current = true;
@@ -905,10 +907,9 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       setStartAfterRead(false);
       setAddStopped(false);
       if (asked?.rate && !sound?.rate) setTier(null);
-      const notice = rateChanged || (qualityChanged && asked?.key === sound?.key) || (sound && asked && !sound.label && !asked.label)
-        ? C.qualityChanged
-        : sound?.label ? downloadOptionsNotice.soundChanged(sound.label) : downloadOptionsNotice.soundMissing;
-      setAddError(`${notice} ${downloadOptionsNotice.confirmAgain}`);
+      setAddError(rateChanged || (qualityChanged && asked?.key === sound?.key) || (sound && asked && !sound.label && !asked.label)
+        ? C.qualityChangedConfirm
+        : sound?.label ? downloadOptionsNotice.soundChanged(sound.label) : downloadOptionsNotice.soundMissing);
       return;
     }
     if (!picked && !itemMode) return;
@@ -947,7 +948,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>
-          <Button label="Cancel" variant="ghost" onPress={close} />
+          <Button label={addCopy.cancel} variant="ghost" onPress={close} />
         </View>
       </Screen>
     );
@@ -1097,11 +1098,11 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
     const summary = single
       ? photoCopy.youllGetOne(photos[0].width, photos[0].height)
       : all ? photoCopy.youllGetItems(photoPicks.length, videoPicks.length) : photoCopy.youllGetSome(photoPicks.length);
-    const counted = [
-      `${photos.length} ${photos.length === 1 ? 'photo' : 'photos'}`,
-      videoItems.length > 0 ? `${videoItems.length} ${videoItems.length === 1 ? 'video' : 'videos'}` : null,
-    ];
-    const meta = [siteName, single ? null : counted.filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+    const photoCount = addCopy.photoCount(photos.length);
+    const counted = videoItems.length > 0
+      ? addCopy.photoAndVideoCounts({ photos: photoCount, videos: addCopy.videoCount(videoItems.length) })
+      : photoCount;
+    const meta = [siteName, single ? null : counted].filter(Boolean).join(' · ');
     // Two tiles a row, one when large text leaves no room for two. A change of columns needs a new list.
     const columns = narrow ? 1 : 2;
     const listHeader = (
@@ -1142,7 +1143,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
       <View style={styles.footerBlock}>
         {single || itemCount > 0 ? null : <Text style={styles.meta} accessibilityLiveRegion="polite">{all ? photoCopy.pickOneItem : photoCopy.pickOne}</Text>}
         <TextField
-          label="File name"
+          label={addCopy.fileName}
           value={baseName}
           onChangeText={(t) => {
             setNameTouched(true);
@@ -1155,9 +1156,9 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
           // Only the extension: the numbered names are explained under the field, and a longer suffix got cut off beside a wrapped name.
           trailing={stackExt ? undefined : <Text style={styles.ext}>{dotExt(firstExt)}</Text>}
           error={nameError ?? undefined}
-          accessibilityLabel="File name"
+          accessibilityLabel={addCopy.fileName}
         />
-        {stackExt ? <Text style={styles.meta}>{`File extension: ${dotExt(firstExt)}`}</Text> : null}
+        {stackExt ? <Text style={styles.meta}>{addCopy.extension({ ext: dotExt(firstExt) })}</Text> : null}
         {single ? null : <Text style={styles.meta}>{all ? photoCopy.itemNamesHint : photoCopy.namesHint(firstExt)}</Text>}
         {all ? <Text style={styles.meta}>{photoCopy.allOneByOne(allQueueQuality(videoPrefs.streamQuality))}</Text> : null}
         {destBlock}
@@ -1176,7 +1177,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
             disabled={adding || nameProblem !== null || itemCount === 0 || save.blocked}
             onPress={() => void download()}
           />
-          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+          <Button label={addCopy.cancel} variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
         </ButtonPair>
       </View>
     );
@@ -1225,7 +1226,9 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, shownPicked.estBytes, shownPicked.sizeExact);
   // Best quality is shown as the file it turns out to be ("Opus audio", "M4A audio", "Original audio (FLAC)").
   const shownFormat: AudioFormatPref = audioSource ? resolvedFormat(audioSource, audioFormat) : audioFormat;
-  const audioRate = mp3Mode ? (mp3Rate === 'variable' ? 'Variable' : `${mp3Rate} kbps`) : rung?.lossless ? 'Lossless' : audioSource?.kbps ? `${audioSource.kbps} kbps` : null;
+  const audioRate = mp3Mode
+    ? mp3Rate === 'variable' ? addCopy.mp3Variable : addCopy.bitrate({ rate: mp3Rate })
+    : rung?.lossless ? addCopy.lossless : audioSource?.kbps ? addCopy.bitrate({ rate: audioSource.kbps }) : null;
   const summary = youllGet({
     mode: activeMode,
     picked: shownPicked,
@@ -1246,7 +1249,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
         )}
         <ButtonPair>
           <MorphButton label={C.download} morphed={(adding || startAfterRead) && !queuedAdd} disabled={blocked || ((adding || startAfterRead) && queuedAdd)} onPress={() => void download()} />
-          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+          <Button label={addCopy.cancel} variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
         </ButtonPair>
       </View>
   );
@@ -1356,7 +1359,7 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
         ) : null}
 
         <TextField
-          label="File name"
+          label={addCopy.fileName}
           value={baseName}
           onChangeText={(t) => {
             setNameTouched(true);
@@ -1368,9 +1371,9 @@ function DownloadOptions({ url, holder, since, file, handoff, ticketSite, accoun
           minLines={1}
           trailing={stackExt ? undefined : <Text style={styles.ext}>{dotExt(outExtShown)}</Text>}
           error={nameError ?? undefined}
-          accessibilityLabel="File name"
+          accessibilityLabel={addCopy.fileName}
         />
-        {stackExt ? <Text style={styles.meta}>{`File extension: ${dotExt(outExtShown)}`}</Text> : null}
+        {stackExt ? <Text style={styles.meta}>{addCopy.extension({ ext: dotExt(outExtShown) })}</Text> : null}
         {destBlock}
 
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}

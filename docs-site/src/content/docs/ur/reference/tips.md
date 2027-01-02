@@ -362,7 +362,7 @@ Files ٹیب پر نام سے فلٹر کریں اور Select these دبائیں
 
 ### debrid سروس سے ڈاؤن لوڈ
 
-TorBox، AllDebrid، Real-Debrid یا Offcloud جوڑیں، پھر ٹورنٹ شامل کرتے وقت Direct یا Debrid چنیں۔ اس کے لیے اس سروس کا ادا شدہ پلان درکار ہے۔ تجرباتی ہے۔
+TorBox، AllDebrid، Real-Debrid یا Offcloud جوڑیں، پھر ٹورنٹ شامل کرتے وقت Direct یا Debrid چنیں۔ اس کے لیے اس سروس کا ادا شدہ پلان درکار ہے۔
 
 **کہاں:** Settings › Debrid services
 

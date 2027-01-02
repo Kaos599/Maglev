@@ -15,6 +15,8 @@ import { looksAdult } from './adultName.ts';
 import { missingTokens, titleTokens } from './match.ts';
 import { applyListOverrides, listDisabled } from '../lists/store.ts';
 import { validateTrackerUrl } from '../../modules/maglev-engine/src/trackerUrl.ts';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
+import { resultsCopy } from '../../constants/resultsCopy.ts';
 import type { Category, MergedResult, SearchProvider, SearchResult, SearchUpdate, SortKey, SourceStatus } from './types.ts';
 
 export { PROVIDERS, createTorznabProvider };
@@ -71,7 +73,7 @@ function isPublicProvider(provider: SearchProvider, mirrorOverride?: string): bo
   return provider.mirrors.every((mirror) => shipped.has(mirror.replace(/\/+$/, '')));
 }
 
-const NO_PRIVATE_SOURCE = "The indexer didn't supply a private tracker or a .torrent link. Try another result.";
+const NO_PRIVATE_SOURCE = resultsCopy.providers.privateLinkMissing;
 
 function knownResult<T extends SearchResult>(row: T): T {
   if (row.trackerPolicy === 'private') {
@@ -123,11 +125,11 @@ export function selectResolvedResult<T extends SearchResult>(
 function currentSource<T extends SearchResult>(ready: T, current: T | undefined, requested: T): T {
   if (current && restrictedTrackerPolicy(current)) return restrictedResult(current);
   if (restrictedTrackerPolicy(requested)) {
-    throw new ProviderError('cancelled', 'The search result changed. Try again.');
+    throw new ProviderError('cancelled', resultsCopy.providers.resultChanged);
   }
   if (current && sameResultSource(current, requested)) return ready;
   if (current?.magnet || current?.directUrl) return knownResult(current);
-  throw new ProviderError('cancelled', 'The search result changed. Try again.');
+  throw new ProviderError('cancelled', resultsCopy.providers.resultChanged);
 }
 
 function restrictedTrackerPolicy(row: Pick<SearchResult, 'trackerPolicy'>): boolean {
@@ -166,7 +168,7 @@ function verifiedMagnetHash(magnet: string): string | null {
 function matchingHash(row: SearchResult): string {
   const hash = verifiedMagnetHash(row.magnet);
   if (!hash || hash !== normalizeInfoHash(row.infoHash)) {
-    throw new ProviderError('parse', 'The indexer supplied a mismatched magnet. Try another result.');
+    throw new ProviderError('parse', resultsCopy.providers.mismatchedMagnet);
   }
   return hash;
 }
@@ -251,7 +253,7 @@ export async function resolveResult<T extends SearchResult>(r: T, signal: AbortS
   if (r.trackerPolicy === 'private' || r.magnet) return knownResult(r);
   if (r.directUrl) return r; // a direct file has nothing to resolve
   const p = lookup(r.providerId, extra);
-  if (!p?.resolveMagnet) throw new ProviderError('parse', 'No magnet link for this result');
+  if (!p?.resolveMagnet) throw new ProviderError('parse', resultsCopy.providers.noMagnet);
   const { magnet, infoHash } = await p.resolveMagnet(r, signal, mirrorOverride?.[r.providerId] || undefined);
   return { ...r, magnet, infoHash };
 }
@@ -289,6 +291,7 @@ function effectiveCategories(p: SearchProvider, prefs: Pick<ProviderPrefs, 'useF
 export function eligibleProviders(category: Category, prefs: ProviderPrefs): SearchProvider[] {
   const out: SearchProvider[] = [];
   const seen = new Set<string>();
+  const webRequests = new Set<string>();
   for (const id of prefs.enabled) {
     if (seen.has(id)) continue;
     seen.add(id);
@@ -300,7 +303,12 @@ export function eligibleProviders(category: Category, prefs: ProviderPrefs): Sea
     if (p.nsfw && category === 'all' && !prefs.adultInAll) continue;
     if (category === 'adult' && !prefs.adult) continue;
     const eff = effectiveCategories(p, prefs);
-    if (category === 'all' ? eff.length > 0 : eff.includes(category)) out.push(p);
+    if (category === 'all' ? !eff.length : !eff.includes(category)) continue;
+    if (p.webRequestKey) {
+      if (webRequests.has(p.webRequestKey)) continue;
+      webRequests.add(p.webRequestKey);
+    }
+    out.push(p);
   }
   return out;
 }
@@ -508,20 +516,30 @@ async function runProvider(a: RunArgs): Promise<RunOutcome> {
   const publicSource = isPublicProvider(p, a.mirrorOverride);
   const address = searchAddress(p, a.mirrorOverride);
   const pass = newPass(p.id);
-  const finish = (state: SourceStatus['state'], results: SearchResult[], message?: string, refusal?: ProviderError): RunOutcome => {
+  const finish = (state: SourceStatus['state'], results: SearchResult[], message?: string, error?: ProviderError): RunOutcome => {
+    const refusal = state === 'blocked' || state === 'challenge' ? error : undefined;
     const page = refusal?.page;
+    const failureReason = error?.reason;
     if (page) noteCheckPage(p.id, address, page);
     // Settled here and not by a screen, so the answer counts even when a newer search no longer waits for it.
     settleCheck(p.id, address, pass, state, refusal?.cleared, page);
     return {
-      status: { providerId: p.id, state, count: results.length, ms: Date.now() - started, message, ...(page ? { checkPage: page } : {}) },
+      status: {
+        providerId: p.id,
+        state,
+        count: results.length,
+        ms: Date.now() - started,
+        message,
+        ...(failureReason ? { failureReason } : {}),
+        ...(page ? { checkPage: page } : {}),
+      },
       results,
       publicSource,
     };
   };
 
   const left = pausedFor(p.id);
-  if (left > 0) return finish('error', [], `Paused after repeated failures. Retrying in ${Math.ceil(left / 60000)} min.`);
+  if (left > 0) return finish('error', [], resultsCopy.providers.tryAgainIn({ minutes: Math.ceil(left / 60000) }));
 
   const controller = new AbortController();
   let timedOut = false;
@@ -539,7 +557,7 @@ async function runProvider(a: RunArgs): Promise<RunOutcome> {
   let gateListener: (() => void) | undefined;
   const gate = new Promise<never>((_, reject) => {
     const fire = () =>
-      reject(timedOut ? new ProviderError('timeout', `No answer in ${Math.round((a.waitMs / 1000) * 10) / 10}s`) : new ProviderError('cancelled', 'Canceled'));
+      reject(timedOut ? new ProviderError('timeout', resultsCopy.providers.answerTimeout({ seconds: Math.round((a.waitMs / 1000) * 10) / 10 })) : new ProviderError('cancelled', resultsCopy.providers.canceled));
     if (controller.signal.aborted) fire();
     else {
       gateListener = fire;
@@ -584,23 +602,23 @@ async function runProvider(a: RunArgs): Promise<RunOutcome> {
     return finish(rows.length ? 'done' : 'empty', rows);
   } catch (e) {
     if (e instanceof ProviderError) {
-      if (e.kind === 'cancelled') return finish('error', [], 'Canceled');
+      if (e.kind === 'cancelled') return finish('error', [], resultsCopy.providers.canceled);
       // A check page is not a failure of the source: no health penalty. Without a solver URL it stays 'blocked'.
       if (e.kind === 'challenge') {
         // The site no longer takes the pass this search used, so the check is needed again. Never a newer pass: the user
         // may have got one while this was out.
         if (e.cleared) dropClearance(e.cleared);
-        return p.cloudflare ? finish('challenge', [], 'Needs a quick check', e) : finish('blocked', [], 'Blocked by a bot check', e);
+        return p.cloudflare ? finish('challenge', [], discoveryCopy.search.needsQuickCheck, e) : finish('blocked', [], discoveryCopy.search.blockedByBotCheck, e);
       }
       const out =
-        e.kind === 'timeout' ? finish('timeout', [], e.message) : e.kind === 'blocked' ? finish('blocked', [], e.message, e) : finish('error', [], e.message);
+        finish(e.kind === 'timeout' ? 'timeout' : e.kind === 'blocked' ? 'blocked' : 'error', [], e.message, e);
       // A source known to refuse Maglev is not paused as well: the pause would hide the reason. Asked after finish,
       // which is what learns of this refusal.
       if (e.kind !== 'blocked' || !refusesAfterCheck(p.id, address)) recordFailure(p.id);
       return out;
     }
     recordFailure(p.id);
-    return finish('error', [], e instanceof Error ? e.message : 'Unexpected error');
+    return finish('error', [], e instanceof Error ? e.message : resultsCopy.providers.unexpectedError);
   } finally {
     clearTimeout(timer);
     a.cancel?.removeEventListener('abort', onCancel);
@@ -736,7 +754,7 @@ export async function testProvider(
   opts: TestOptions = {},
 ): Promise<{ ok: boolean; state: SourceStatus['state']; ms: number; count: number; message: string }> {
   const p = lookup(id, opts.extraProviders);
-  if (!p) return { ok: false, state: 'error', ms: 0, count: 0, message: 'Unknown source' };
+  if (!p) return { ok: false, state: 'error', ms: 0, count: 0, message: discoveryCopy.search.unknownSource };
   const category: Category = p.categories.every((c) => c === 'adult') ? 'adult' : 'all';
   const out = await runProvider({
     provider: p,
@@ -755,10 +773,10 @@ export async function testProvider(
     const matches = out.results.filter(row => row.name.toLowerCase().includes('ubuntu')).length;
     return {
       ok: true, state: matches ? 'done' : 'empty', ms, count: matches,
-      message: matches ? `Found ${matches} filename${matches === 1 ? '' : 's'} containing “ubuntu”.` : 'Page reached. No filenames contained “ubuntu”.',
+      message: matches ? discoveryCopy.search.webProbeFound(matches) : discoveryCopy.search.webProbeEmpty,
     };
   }
-  if (state === 'done') return { ok: true, state, ms, count, message: `Working. ${count} result${count === 1 ? '' : 's'}.` };
-  if (state === 'empty') return { ok: true, state, ms, count: 0, message: 'Reachable. No results for the test search.' };
-  return { ok: false, state, ms, count: 0, message: message ?? 'Failed' };
+  if (state === 'done') return { ok: true, state, ms, count, message: discoveryCopy.search.probeWorking(count) };
+  if (state === 'empty') return { ok: true, state, ms, count: 0, message: discoveryCopy.search.probeEmpty };
+  return { ok: false, state, ms, count: 0, message: message ?? resultsCopy.providers.failed };
 }

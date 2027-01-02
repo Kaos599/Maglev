@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class RestartEntryTest {
+class RestartEntryTest : WithEnglishTexts() {
     private fun input(shutdown: Boolean = false, pausedAll: Boolean = false, held: Boolean = false, active: Int = 2) =
         RestartInput(shutdown, pausedAll, held, active)
 

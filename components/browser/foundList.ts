@@ -5,6 +5,7 @@
 import { SUBTITLE_EXT, ARCHIVE_EXT } from '../../constants/fileRegistry.ts';
 import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { foundTray } from '../../constants/copy.ts';
+import { joinList, joinOr } from '../../constants/joinedListCopy.ts';
 import { hasSizeFilter, sizeLabel, type SizeFilter } from '../search/sizeRange.ts';
 import { stableOrder } from '../search/stableOrder.ts';
 import { formatBytes } from '../../constants/format.ts';
@@ -227,7 +228,7 @@ export function noMatchText(f: FileFilters, hiddenNamed = 0): string {
   if (f.query.trim()) return hiddenNamed > 0 ? foundTray.hiddenName(hiddenNamed, f.query.trim()) : foundTray.noName(f.query.trim());
   const types = TYPE_ORDER.filter((t) => f.types.has(t)).map((t) => foundTray.typePlural[t]);
   const size = hasSizeFilter(f.size) ? sizeLabel(f.size).replace(/^[OU]/, (c) => c.toLowerCase()) : '';
-  return foundTray.noneOf(types.join(' or '), size, [...f.formats].join(' or '));
+  return foundTray.noneOf(joinOr(types), size, joinOr([...f.formats]));
 }
 
 /** The line under "Select files": how many are ticked, how many of them the filters hide, and their size. */
@@ -235,7 +236,7 @@ export function selectedText(picked: readonly FoundItem[], hidden: number, sizeO
   const n = picked.length;
   if (n === 0) return foundTray.tapToSelect;
   const t = batchTotals(picked, sizeOf);
-  const count = [foundTray.selectedLabel(n), hidden > 0 ? foundTray.selectedHidden(hidden) : ''].filter(Boolean).join(', ');
+  const count = joinList([foundTray.selectedLabel(n), ...(hidden > 0 ? [foundTray.selectedHidden(hidden)] : [])]);
   if (t.knownCount === 0) return `${count} · ${foundTray.sizeUnknown}`;
   const size = formatBytes(t.knownBytes);
   return `${count} · ${t.unknownCount > 0 ? foundTray.overSize(size) : size}`;
@@ -244,7 +245,7 @@ export function selectedText(picked: readonly FoundItem[], hidden: number, sizeO
 /** The line under the chips while no other message needs it: the order, then the filters. */
 export function orderText(sort: FileSort, f: FileFilters): string {
   const size = hasSizeFilter(f.size) ? sizeLabel(f.size).replace(/^[OU]/, (c) => c.toLowerCase()) : '';
-  return [foundTray.sortLines[sort], size, [...f.formats].join(', '), f.hideInTransfers ? foundTray.notInTransfers : ''].filter(Boolean).join(' · ');
+  return [foundTray.sortLines[sort], size, joinList([...f.formats]), f.hideInTransfers ? foundTray.notInTransfers : ''].filter(Boolean).join(' · ');
 }
 
 export type LeftOut = 'stream' | 'app' | 'transfers' | 'unknown' | 'outside' | 'small';
@@ -483,4 +484,11 @@ export function lookupsLeft(
   if (asked.size) for (const i of items) if (i.stream && asked.has(i.id)) count(i);
   return lookupPlan(items.filter((i) => !settled(i)), o).filter((i) =>
     asked.has(i.id) || ((o.sizeLimited || !i.stream || count(i) <= STREAM_LOOKUP_CAP) && room-- > 0));
+}
+
+export interface FilesAnchor { id: string; order: object; alignTop: true }
+
+/** Restore the visible file only while the page and filter order stay the same. */
+export function filesReturnTarget(anchor: FilesAnchor | null, order: object): FilesAnchor | null {
+  return anchor?.order === order ? anchor : null;
 }

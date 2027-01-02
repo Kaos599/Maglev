@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -27,22 +28,22 @@ export function TimePicker({ value, onClose, onSubmit }: TimePickerProps) {
 
   return (
     <>
-      <Text style={styles.label}>Hour</Text>
-      <View style={styles.grid} accessibilityRole="radiogroup" accessibilityLabel="Hour">
+      <Text style={styles.label}>{settingsBCopy.timePicker.hour}</Text>
+      <View style={styles.grid} accessibilityRole="radiogroup" accessibilityLabel={settingsBCopy.timePicker.hour}>
         {HOURS.map((h) => (
           <Chip key={h} label={h} role="radio" selected={h === hour} onPress={() => setHour(h)} />
         ))}
       </View>
-      <Text style={styles.label}>Minute</Text>
-      <View style={styles.grid} accessibilityRole="radiogroup" accessibilityLabel="Minute">
+      <Text style={styles.label}>{settingsBCopy.timePicker.minute}</Text>
+      <View style={styles.grid} accessibilityRole="radiogroup" accessibilityLabel={settingsBCopy.timePicker.minute}>
         {minutes.map((m) => (
           <Chip key={m} label={m} role="radio" selected={m === minute} onPress={() => setMinute(m)} />
         ))}
       </View>
       <View style={styles.actions}>
         <ButtonPair>
-          <Button label={`Set ${hour}:${minute}`} fullWidth onPress={() => onSubmit(`${hour}:${minute}`)} />
-          <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+          <Button label={settingsBCopy.timePicker.set({ time: `${hour}:${minute}` })} fullWidth onPress={() => onSubmit(`${hour}:${minute}`)} />
+          <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
     </>

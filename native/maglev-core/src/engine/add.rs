@@ -395,8 +395,11 @@ impl MaglevEngine {
             && self.session.is_restore_deferred(&r.info_hash)
             && self.find(Self::parse_id(&r.info_hash)?.1).is_none()
             && !self.debrid.has_hash(&r.info_hash);
+        let torrent_file_digest = (matches!(src, Source::File(_)) && !r.private)
+            .then(|| crate::debrid::jobs::torrent_file_digest(&r.torrent_bytes));
         Ok(Metadata {
             can_repair,
+            torrent_file_digest,
             info_hash: r.info_hash,
             name: r.name,
             total_bytes: r.total_bytes,

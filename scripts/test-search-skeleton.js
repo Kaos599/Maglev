@@ -329,7 +329,8 @@ async function main() {
   check('search: skeleton rows before the first result', /ListEmptyComponent=\{\s*searching \?\s*\(\s*<SkeletonRows count=\{SKELETON_FIRST_COUNT\}/.test(search));
   check('search: stable order applied to the shown rows', /stableOrder\(shownKeys\.current/.test(search));
   // 0.15: the scoreboard is gone; one line says how many sources have answered while results stream in.
-  check('search: progress line while sources answer', /Searching… \$\{answered\} of \$\{/.test(search));
+  check('search: progress line while sources answer', /discoveryCopy\.search\.searching\(\{ answered, total: total \|\| eligible\.length \}\)/.test(search) &&
+    (await import('../constants/discoveryCopy.ts')).discoveryCopy.search.searching({ answered: 2, total: 4 }) === 'Searching… 2 of 4 sources');
   check('search: the read waits for the top row to hold its place', /PREFETCH_STABLE_MS = 1500/.test(search) && /metadataPrefetch\.start\(/.test(search));
   check('search: exact-source cleanup runs when the selected magnet changes',
     /metadataPrefetch\.cancelIf\(topKey, topMagnet\)[\s\S]{0,45}\[topKey, topMagnet,/.test(search));

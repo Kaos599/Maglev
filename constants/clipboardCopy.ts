@@ -1,5 +1,7 @@
+import { defineCopy } from '../utils/i18n/defineCopy.ts';
+
 /** Copy and pure helpers for the "Download the copied link?" prompt on Transfers. */
-export const clipboardCopy = {
+export const clipboardCopy = defineCopy('clipboard', {
   title: 'Download the copied link?',
   download: 'Download',
   downloadSpoken: 'Download the copied link',
@@ -7,10 +9,12 @@ export const clipboardCopy = {
   torrentFallback: 'Torrent from your clipboard',
   settingTitle: 'Ask about copied links',
   settingSubtitle: 'Maglev reads the clipboard when you open it. Android 12+ shows a notice.',
-} as const;
+} as const);
 
 const MAGNET = /^magnet:/i;
 const TORRENT_LINK = /\.torrent(\?|#|$)/i;
+const TORRENT_ROUTE = '/add-torrent'; // i18n-ok: Expo route
+const DOWNLOAD_ROUTE = '/add-download'; // i18n-ok: Expo route
 
 /** What to show under the title: a magnet's name, a link's file name, or its host. Never an info-hash. */
 export function clipboardLabel(link: string): string {
@@ -44,14 +48,14 @@ export function clipboardLabel(link: string): string {
 }
 
 export type ClipboardRoute =
-  | { pathname: '/add-torrent'; params: { source: string } }
-  | { pathname: '/add-download'; params: { url: string } };
+  | { pathname: typeof TORRENT_ROUTE; params: { source: string } }
+  | { pathname: typeof DOWNLOAD_ROUTE; params: { url: string } };
 
 /** Magnets and .torrent links go to the torrent flow, any other web link to the link download flow. */
 export function clipboardRoute(link: string): ClipboardRoute {
   const t = link.trim();
-  if (MAGNET.test(t) || TORRENT_LINK.test(t)) return { pathname: '/add-torrent', params: { source: t } };
-  return { pathname: '/add-download', params: { url: t } };
+  if (MAGNET.test(t) || TORRENT_LINK.test(t)) return { pathname: TORRENT_ROUTE, params: { source: t } };
+  return { pathname: DOWNLOAD_ROUTE, params: { url: t } };
 }
 
 /** Plain web file links open the quick share card. Magnets and .torrent links keep going to Add torrent. */

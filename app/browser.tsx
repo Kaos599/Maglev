@@ -26,6 +26,7 @@ import {
   type BrowserPageEvent,
   type BrowserRefusalReason,
   type FoundItem,
+  type StreamKind,
   maglevEngine,
   type MaglevBrowserRef,
   useWebViewAvailable,
@@ -35,6 +36,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useEngineActions } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
+import { decisionCopy } from '../constants/decisionCopy.ts';
 import { bookmarkCopy } from '../constants/bookmarkCopy';
 import { addressCopy, banners, browserTabs, empty, findCopy, foundTray, historyCopy, notices, pageMenuCopy, RELINK, siteSheetCopy, torrentLinkCopy } from '../constants/copy';
 import { PixelIcon } from '../components/PixelIcon';
@@ -82,7 +84,7 @@ import { fetchTorrentToCache, removeCachedTorrent } from '../components/browser/
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
 import { RelinkDownloadsWatcher, useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
-import { ALLOW_DEVICE_LABEL, allowDeviceText, probeErrorView } from '../utils/downloadCopy';
+import { ALLOW_DEVICE_LABEL, ALLOW_DEVICE_QUESTION, allowDeviceText, probeErrorView } from '../utils/downloadCopy';
 import { namesToSend, needsBatchSheet, noteRefused, runAllowingDevice, savedBatchName } from '../components/browser/foundBatch';
 import { startBatchFile, type BatchPlan } from '../components/browser/startBatch';
 import { useTrayNotes, type TrayNote } from '../components/browser/useTrayNotes';
@@ -91,7 +93,7 @@ import { batchJournal } from '../utils/browser/batchStore';
 import { saveOptions } from '../utils/saveChoice';
 import { noteBlockedTotal } from '../utils/stats/blocker';
 import { browserTag, statsOption } from '../utils/stats/tag';
-import { fillPageTitle, isInstaller, followStreamPage, isNewDocument, mergeFound, navigationAddress, pruneToPage, selectStream, withPlayerTitle, type SelectedStream } from '../components/browser/foundFilter';
+import { fillPageTitle, foundPlaylist, isInstaller, followStreamPage, isNewDocument, mergeFound, navigationAddress, pruneToPage, selectStream, withPlayerTitle, type SelectedStream } from '../components/browser/foundFilter';
 import { clearFoundSizes, forgetUnknownSizes, useListedCount } from '../components/browser/useFoundSize';
 import { undoWindowMs } from '../utils/undoWindow';
 import { afterBatch, newFilesView } from '../components/browser/foundList';
@@ -137,6 +139,8 @@ import { useLinkParams } from '../utils/useLinkParams';
 import { recordPopupBlockStored } from '../utils/browser/popupLog';
 import { browserSettingsCopy } from '../constants/browserSettingsCopy';
 import { passwordCopy } from '../constants/passwordCopy';
+import { browserCopy as bc } from '../constants/browserCopy';
+import { commonCopy } from '../constants/commonCopy.ts';
 /**
  * A gesture-handler press that a screen reader can make too: its double tap sends no touch, and inside the bar's own
  * gestures the press then never fires. The activate action runs the same onPress.
@@ -465,7 +469,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     if (!onVideoPage || list.some((f) => f.kind === 'video')) return list;
     const id = `page-video:${scanUrl}`;
     if (dismissed.has(id)) return list;
-    const own: FoundItem = { id, url: scanUrl, kind: 'video', mime: null, ext: null, name: scanTitle || (isPostLink(scanUrl) ? 'Media in this post' : 'Video on this page'), size: null, width: null, height: null, source: 'page', stream: null, pageUrl: scanUrl, pageTitle: scanTitle };
+    const own: FoundItem = { id, url: scanUrl, kind: 'video', mime: null, ext: null, name: scanTitle || (isPostLink(scanUrl) ? bc.page.mediaInPost : bc.page.videoOnPage), size: null, width: null, height: null, source: 'page', stream: null, pageUrl: scanUrl, pageTitle: scanTitle };
     return [own, ...list];
   }, [foundAll, allImages, dismissed, scanUrl, scanTitle]);
   // The one count of found files: what the Found list shows by default (Hide small files applied with what the rows
@@ -1342,12 +1346,17 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         return;
       }
       // A playlist is a video, not a text file: it goes to the stream sheet.
-      const streamKind = e.handed ? null : playlistKind(e.mime, e.url);
+      const name = e.name || nameFromUrl(e.url);
+      const generic = !e.mime || /^(?:(?:application|binary)\/octet-stream|text\/plain)(?:;|$)/i.test(e.mime);
+      const streamKind = e.handed ? null : playlistKind(e.mime, e.url) ?? (
+        generic && !e.noReferer && d.page && !!e.private === !!d.page.private &&
+        (e.session ?? null) === (d.page.session ?? null) && !isInstaller({ ext: null, name })
+          ? foundPlaylist(d.found, d.page, e.url)?.stream : null
+      );
       if (streamKind) {
         openStreamFor(e.url, streamKind, { pageUrl: e.referer || d.page?.url || '', pageTitle: d.page?.title ?? '', referer: e.referer, noReferer: e.noReferer, userAgent: e.userAgent || d.page?.userAgent || '', isPrivate: tabIsPrivate(id, e.private), session: e.session }, id);
         return;
       }
-      const name = e.name || nameFromUrl(e.url);
       openTarget({
         url: e.url,
         name,
@@ -1510,6 +1519,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const downloadLink = useCallback(
     (url: string, current?: () => boolean) => {
       const d = getData(activeIdRef.current);
+      const playlist = foundPlaylist(d.found, d.page, url);
+      if (playlist) {
+        setStreamItem(selectStream(playlist, activeIdRef.current, d.page));
+        return;
+      }
       openTarget({
         url,
         name: nameFromUrl(url),
@@ -1526,7 +1540,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const notify = useCallback((message: string) => showNotice({ message }, 2500), [showNotice]);
   // A video manifest from the media menu goes through the same stream sheet as a found one.
   // The request's referer (an iframe player) and user agent go with it: the host may check them, as the first probe did.
-  const openStreamFor = useCallback((url: string, kind: 'hls' | 'dash' | null, from: { pageUrl: string; pageTitle: string; referer?: string | null; noReferer?: boolean; userAgent?: string; allowLan?: boolean; isPrivate?: boolean; session?: string | null }, tab = activeIdRef.current) => {
+  const openStreamFor = useCallback((url: string, kind: StreamKind | null, from: { pageUrl: string; pageTitle: string; referer?: string | null; noReferer?: boolean; userAgent?: string; allowLan?: boolean; isPrivate?: boolean; session?: string | null }, tab = activeIdRef.current) => {
     setStreamItem({ ...selectStream({
       id: `media:${url}`, url, kind: 'video', mime: null, ext: kind === 'hls' ? 'm3u8' : kind === 'dash' ? 'mpd' : null, name: nameFromUrl(url), size: null,
       width: null, height: null, source: 'page', stream: kind, pageUrl: from.pageUrl, pageTitle: from.pageTitle,
@@ -1534,7 +1548,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     }, tab, getData(tab).page), allowLan: from.allowLan });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const streamFromHit = useCallback((hit: MediaHit, url: string, kind: 'hls' | 'dash') => {
+  const streamFromHit = useCallback((hit: MediaHit, url: string, kind: StreamKind) => {
     const d = getData(activeIdRef.current);
     setStreamItem(selectStream({
       id: `media:${url}`,
@@ -1619,7 +1633,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       endNote(adding);
       if (result.added > 0 && !result.folderRefused) accepted?.();
       haptic(result.failed.length === 0 ? 'commit' : 'fail');
-      const done = notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued);
+      const done = notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued, result.deviceToAllow ? ALLOW_DEVICE_QUESTION : undefined);
       // The notice goes away by itself: the Found list keeps saying why these files were not added.
       if (tabData.has(activeId)) patch(activeId, (d) => {
         // Not once the tab shows another page: these files belong to the one that was left.
@@ -1653,7 +1667,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             }
           : {
               message: done,
-              ...(result.failed.length > 0 ? { keep: true, actionLabel: 'Retry', onAction: retry } : result.added > 0 ? { actionLabel: foundTray.view, onAction: () => { setTrayOpen(false); openTransfers(); } } : {}),
+              ...(result.failed.length > 0 ? { keep: true, actionLabel: commonCopy.actions.retry, onAction: retry } : result.added > 0 ? { actionLabel: foundTray.view, onAction: () => { setTrayOpen(false); openTransfers(); } } : {}),
             },
         ask ? 12000 : result.failed.length > 0 ? 8000 : 5000,
       );
@@ -1957,7 +1971,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const blockedHereTotal = blocked + popupsBlockedHere;
   const siteSummary = [
     prefs.adBlock ? (allowedHere || visitExempt ? pageMenuCopy.adsAllowed : pageMenuCopy.adsBlocked) : null,
-    pageMenuCopy.popupsSummary(effectivePopupMode === 'allow' ? 'Allow' : effectivePopupMode === 'block' ? 'Block' : 'Ask'),
+    pageMenuCopy.popupsSummary(bc.page.popupMode[effectivePopupMode]),
     blockedHereTotal > 0 ? pageMenuCopy.blockedHere(blockedHereTotal) : null,
   ]
     .filter(Boolean)
@@ -2035,10 +2049,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               autoCapitalize="none"
               autoCorrect={false}
               spellCheck={false}
-              placeholder="Search or type an address"
+              placeholder={bc.address.search}
               style={styles.input}
               numberOfLines={1}
-              accessibilityLabel="Address"
+              accessibilityLabel={bc.address.label}
             />
           </View>
           {draft !== '' ? (
@@ -2080,7 +2094,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               }
             }}
             accessibilityRole="button"
-            accessibilityLabel={prefs.toolbarShortcut === 'newTab' ? 'New tab' : prefs.toolbarShortcut === 'found' ? `Found ${foundCount}` : prefs.toolbarShortcut[0].toUpperCase() + prefs.toolbarShortcut.slice(1)}
+            accessibilityLabel={prefs.toolbarShortcut === 'found' ? bc.toolbar.found({ count: foundCount }) : bc.toolbar[prefs.toolbarShortcut]}
             accessibilityState={{ disabled: !ready || (prefs.toolbarShortcut === 'back' && !page?.canGoBack) || (prefs.toolbarShortcut === 'forward' && !page?.canGoForward) }}
             disabled={!ready || (prefs.toolbarShortcut === 'back' && !page?.canGoBack) || (prefs.toolbarShortcut === 'forward' && !page?.canGoForward)}
             style={styles.tabButton}
@@ -2101,7 +2115,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               buttonRef={tabButtonRef}
               onLongPress={newTab}
               accessibilityRole="button"
-              accessibilityLabel={`${prefs.privateBrowsing ? 'Private, ' : ''}${browserTabs.tabButtonLabel(tabCount)}`}
+              accessibilityLabel={prefs.privateBrowsing ? bc.toolbar.privateTabs({ label: browserTabs.tabButtonLabel(tabCount) }) : browserTabs.tabButtonLabel(tabCount)}
               disabled={!ready}
               style={styles.tabButton}
             >
@@ -2115,7 +2129,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             <Pressable
               onPress={() => { setMenuSection('root'); setMenuOpen(true); }}
               accessibilityRole="button"
-              accessibilityLabel="More"
+              accessibilityLabel={bc.address.more}
               disabled={!ready}
               style={styles.tabButton}
             >
@@ -2194,7 +2208,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             tone="info"
             title={RELINK.waitingTitle}
             body={RELINK.waitingBody(relink.target.download.name)}
-            actionLabel="Cancel"
+            actionLabel={bc.address.cancel}
             onAction={() => relink.end(false)}
             actionBeside
             testID="relink-banner"
@@ -2300,7 +2314,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               error
               title={empty.browser.crashed.title}
               primary={{
-                label: 'Reload',
+                label: pageMenuCopy.reload,
                 onPress: () => {
                   haptic('tap');
                   patch(activeId, (d) => void (d.crashed = false));
@@ -2447,12 +2461,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       />
       <PopupCard prompt={prompt} onAllowOnce={popupOpen} onBlock={popupBlock} onAlwaysAllow={popupAlways} onDismiss={popupDismiss} />
 
-      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={menuSection === 'root' ? (hasPage ? historyCopy.menuTitlePage : historyCopy.menuTitleBlank) : ({ tools: 'Page tools', site: 'Site controls', library: 'Library' } as const)[menuSection]} hideTitle={menuSection === 'root'} onBack={() => {
+      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={menuSection === 'root' ? (hasPage ? historyCopy.menuTitlePage : historyCopy.menuTitleBlank) : bc.menu[menuSection]} hideTitle={menuSection === 'root'} onBack={() => {
         if (menuSection === 'root') return false;
         setMenuSection('root');
         return true;
       }}>
-        {menuSection !== 'root' ? <ListRow icon="back" title="Back" onPress={() => setMenuSection('root')} /> : null}
+        {menuSection !== 'root' ? <ListRow icon="back" title={bc.address.back} onPress={() => setMenuSection('root')} /> : null}
         {menuSection === 'root' ? (<>
         <IconActionRow
           actions={[
@@ -2540,16 +2554,16 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             />
           </>
         ) : null}
-        {page?.canGoBack ? <ListRow icon="back" title="Back" onPress={() => {
+        {page?.canGoBack ? <ListRow icon="back" title={bc.address.back} onPress={() => {
           setMenuOpen(false);
           patch(activeId, (d) => { d.blockedRedirects = undefined; });
           view()?.goBack();
         }} /> : null}
-        <ListRow icon="browser" title="Home" onPress={() => { setMenuOpen(false); blankTab(activeId); }} />
-        <ListRow icon="plus" title="New tab" onPress={() => { setMenuOpen(false); newTab(); }} />
-        {hasPage ? <ListRow icon="file-doc" title="Page tools" onPress={() => setMenuSection('tools')} /> : null}
-        {hasPage ? <ListRow icon="shield" title="Site controls" onPress={() => setMenuSection('site')} /> : null}
-        <ListRow icon="bookmark" title="Library" onPress={() => setMenuSection('library')} />
+        <ListRow icon="browser" title={bc.toolbar.home} onPress={() => { setMenuOpen(false); blankTab(activeId); }} />
+        <ListRow icon="plus" title={bc.toolbar.newTab} onPress={() => { setMenuOpen(false); newTab(); }} />
+        {hasPage ? <ListRow icon="file-doc" title={bc.menu.tools} onPress={() => setMenuSection('tools')} /> : null}
+        {hasPage ? <ListRow icon="shield" title={bc.menu.site} onPress={() => setMenuSection('site')} /> : null}
+        <ListRow icon="bookmark" title={bc.menu.library} onPress={() => setMenuSection('library')} />
         </>) : null}
         {menuSection === 'tools' && hasPage ? (<>
             <ListRow
@@ -2561,8 +2575,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             {earlyProvider ? (
               <ListRow
                 icon="file-video"
-                title={earlyAllowed ? 'Stop checking qualities early' : 'Check qualities early'}
-                subtitle={`Contact ${earlyProvider} after two seconds on each video in this browser session, without your account. Uses data.`}
+                title={earlyAllowed ? bc.earlyQuality.stop : bc.earlyQuality.start}
+                subtitle={bc.earlyQuality.detail({ provider: earlyProvider })}
                 onPress={() => {
                   setEarlySites(previous => {
                     const next = new Set(previous);
@@ -2695,7 +2709,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         actions={
           <ButtonPair>
             <Button label={browserTabs.thisPage.clearSiteAction} variant="dangerFilled" fullWidth onPress={() => void clearSiteData()} />
-            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setClearSiteOpen(false)} />
+            <Button label={decisionCopy.cancel.clearSite} variant="secondary" fullWidth onPress={() => setClearSiteOpen(false)} />
           </ButtonPair>
         }
       >

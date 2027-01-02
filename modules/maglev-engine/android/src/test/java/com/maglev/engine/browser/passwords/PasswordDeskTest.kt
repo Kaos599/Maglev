@@ -1,5 +1,6 @@
 package com.maglev.engine.browser.passwords
 
+import com.maglev.engine.WithEnglishTexts
 import com.maglev.engine.browser.passwords.file.ExportLogin
 import com.maglev.engine.browser.passwords.file.FileDelete
 import com.maglev.engine.browser.passwords.file.FileExport
@@ -22,7 +23,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.IOException
 
 /** What the unlock guards, what a page may cause, and that no reply carries a password that wasn't asked for. */
-class PasswordDeskTest {
+class PasswordDeskTest : WithEnglishTexts() {
     private class Files : PasswordFiles {
         var file: PasswordFile = PasswordFile.Refused(FileProblem.BOOKMARKS)
         var written: List<ExportLogin> = emptyList()

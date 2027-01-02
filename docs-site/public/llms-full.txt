@@ -640,22 +640,6 @@ Maglev does not fetch video pages from addresses on your home network.
 
 Code: LAN_ADDRESS
 
-### Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later.
-
-Snapchat changed its site and the reader cannot read it right now.
-
-**What to do:** Wait for Maglev's automatic video-support update, then try again later.
-
-Code: SITE_SNAPCHAT_DOWN
-
-### Snapchat stories and profiles can't be saved.
-
-Snapchat stories and profiles are not supported.
-
-**What to do:** Try a direct Spotlight video link instead.
-
-Code: SITE_SNAPCHAT_STORY
-
 ### Your account can't watch this video. It may be for members only or private.
 
 Your signed-in account does not have permission to view this video.
@@ -763,6 +747,22 @@ X gives the video of a post but does not let Maglev read its photos.
 **What to do:** Open the post in Maglev's **Browser** tab to see the photos.
 
 Code: SITE_PHOTOS_REFUSED
+
+### Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later.
+
+Snapchat changed its site and the reader cannot read it right now.
+
+**What to do:** Wait for Maglev's automatic video-support update, then try again later.
+
+Code: SITE_SNAPCHAT_DOWN
+
+### Snapchat stories and profiles can't be saved.
+
+Snapchat stories and profiles are not supported.
+
+**What to do:** Try a direct Spotlight video link instead.
+
+Code: SITE_SNAPCHAT_STORY
 
 ---
 
@@ -1316,7 +1316,7 @@ Whenever a transfer is held by one of these rules, its card explains why and off
 
 URL: https://harshdayal.dev/maglev/docs/guides/debrid
 
-Connect your own TorBox, AllDebrid, Real-Debrid, Offcloud, or Premiumize account to turn torrents into direct downloads inside Maglev without peer sharing.
+Connect your own TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize, or Debrid-Link account to turn torrents into direct downloads inside Maglev without peer sharing.
 
 **Quick answer:** Connect your account in **Settings → Debrid services**, then pick **Debrid** when you add a torrent.
 
@@ -1326,20 +1326,20 @@ A **debrid** service downloads a torrent on its own servers, then gives you the 
 
 1. Open **Settings → Debrid services**.
 2. Turn on **Use debrid**.
-3. Tap a service under **Services**: **TorBox**, **AllDebrid**, **Real-Debrid**, **Offcloud** or **Premiumize**.
-4. Sign in on the service's website with the code or PIN Maglev shows, or paste an API key. Offcloud and Premiumize use an API key only.
+3. Tap a service under **Services**: **TorBox**, **AllDebrid**, **Real-Debrid**, **Offcloud**, **Premiumize** or **Debrid-Link**.
+4. Sign in on the service's website with the code or PIN Maglev shows, or paste an API key. Offcloud, Premiumize and Debrid-Link use an API key.
 
-Every debrid service in Maglev is marked Experimental. Each needs a paid plan with that service that allows app access, and may not work for every account. TorBox Free accounts work on TorBox's website; a paid TorBox plan lets Maglev use them.
+Your account needs a plan that allows app access. TorBox Free accounts work on TorBox's website; a paid TorBox plan lets Maglev use them.
 
 ## Add a torrent with debrid
 
-When **Use debrid** is on, Add torrent shows a choice between **Direct** and **Debrid · \<service\>**. **Direct** downloads from people sharing the torrent; **Debrid** asks the service to fetch it and then saves the files to your phone.
+When **Use debrid** is on, Add torrent shows a choice between **Direct** and **Debrid · \<service\>**. **Direct** downloads from people sharing the torrent; **Debrid** asks the service to fetch it and then saves the files to your phone. Debrid-Link accepts magnets and .torrent files.
 
 Under **Settings → Debrid services → Adding torrents**:
 
 - **Default for new torrents** is the choice Add torrent starts on. You can change it for each torrent.
 - **If the service doesn't have it** chooses what happens when the service has not cached the torrent yet: **Ask**, **Fetch it there** (uses one of your account's active downloads), or **Download directly**.
-- **Remove from the service after download** tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage.
+- **Remove from the service after download** tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Debrid-Link keeps its transfers when you finish or remove a download in Maglev.
 
 ## Download more files
 
@@ -1513,7 +1513,7 @@ Every guide, grouped by what you want to do. Use search if you know the words.
 - [Saved search watches in Maglev](/maglev/docs/guides/watches): Save a search query as a Watch in Maglev and get an Android notification whenever a matching new copy or release appears across your enabled sources.
 - [Feeds and auto-download](/maglev/docs/guides/feeds): Subscribe to RSS feeds in Maglev on Android, filter items with title rules, and automatically queue matching episodes or releases as they appear.
 - [Speed, queue and sharing](/maglev/docs/guides/speed-and-seeding): Set download and upload speed limits, connections per torrent, active transfer counts, and automatic rules for when torrents stop sharing in Maglev.
-- [Debrid services with Maglev](/maglev/docs/guides/debrid): Connect your own TorBox, AllDebrid, Real-Debrid, Offcloud, or Premiumize account to turn torrents into direct downloads inside Maglev without peer sharing.
+- [Debrid services with Maglev](/maglev/docs/guides/debrid): Connect your own TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize, or Debrid-Link account to turn torrents into direct downloads inside Maglev without peer sharing.
 - [Files already on your phone](/maglev/docs/guides/continue-existing-files): What Maglev checks when files for a torrent, link or video are already in the download folder, and what each choice does.
 
 ## Manage
@@ -2882,7 +2882,7 @@ Open the download and tap Change beside Link. Paste a new link, or use Find it o
 
 ### Download through a debrid service
 
-Connect TorBox, AllDebrid, Real-Debrid, Offcloud or Premiumize, then pick Direct or Debrid when you add a torrent. It needs a paid plan with that service. Experimental.
+Connect TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize or Debrid-Link, then pick Direct or Debrid when you add a torrent. Torrent downloads may require a paid plan with the service.
 
 **Where:** Settings › Debrid services
 
@@ -3028,9 +3028,9 @@ One row lists the ways to support the app. Maglev is free and has no ads.
 
 URL: https://harshdayal.dev/maglev/docs/settings
 
-Complete index of all 41 Settings screens and 278 options in Maglev for Android, with plain-English explanations and defaults.
+Complete index of all 42 Settings screens and 280 options in Maglev for Android, with plain-English explanations and defaults.
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 278 options across 41 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 280 options across 42 screens.
 
 ## About
 
@@ -3287,13 +3287,14 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Debrid services | General | Connects a paid debrid service that downloads torrents on its servers and sends you the files over a direct link. Maglev works the same without one. |
 | Use debrid | General | Shows a Direct or Debrid choice when you add a torrent. Default: Off. |
 | TorBox | Services | Opens TorBox's sheet to sign in with a code or paste an API key, and to disconnect. A Free plan cannot be used from apps, so it needs a paid plan. |
-| AllDebrid | Services | Opens AllDebrid's sheet to sign in with a PIN or paste an API key, and to disconnect. It is experimental and needs a paid plan. |
-| Real-Debrid | Services | Opens Real-Debrid's sheet to sign in with a code or paste an API token, and to disconnect. It is experimental and needs a paid plan. |
-| Offcloud | Services | Opens Offcloud's sheet to paste an API key and to disconnect. It is experimental and needs a paid plan. |
-| Premiumize | Services | Connect Premiumize with an API key or disconnect it. The account sheet shows available fair use details. This experimental service needs a paid plan. |
+| AllDebrid | Services | Opens AllDebrid's sheet to sign in with a PIN or paste an API key, and to disconnect. It needs a paid plan. |
+| Real-Debrid | Services | Opens Real-Debrid's sheet to sign in with a code or paste an API token, and to disconnect. It needs a paid plan. |
+| Offcloud | Services | Opens Offcloud's sheet to paste an API key and to disconnect. It needs a paid plan. |
+| Premiumize | Services | Connect Premiumize with an API key or disconnect it. The account sheet shows available fair use details. It needs a paid plan. |
+| Debrid-Link | Services | Connect Debrid-Link with an API key or disconnect it. Transfers stay on Debrid-Link after Maglev finishes or removes a download. |
 | Default for new torrents | Adding torrents | Sets what Add torrent starts on, Direct or a connected service. Default: Direct. |
 | If the service doesn't have it | Adding torrents | Chooses what happens when the service doesn't have a torrent cached: ask, fetch it there, or download directly. Default: Ask. |
-| Remove from the service after download | Adding torrents | Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Default: On. |
+| Remove from the service after download | Adding torrents | Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Debrid-Link keeps its transfers. Default: On. |
 
 ## Default trackers
 
@@ -3304,6 +3305,12 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Import from URL | General | Enter an HTTPS address for a list with one tracker per line. Clear the address to forget the imported list. |
 | Refresh every 24 hours | General | Check the imported list once a day. Android may delay background checks. Default: On. Requires a list imported from a URL. |
 | Refresh now | General | Fetch the list again now. If the update fails, Maglev keeps the previous list. |
+
+## Language
+
+| Option | Section | Notes |
+|---|---|---|
+| Language | General | Follow your phone's language or keep Maglev in English. Default: Phone's language. English is the only language available right now. |
 
 ## Languages
 

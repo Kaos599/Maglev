@@ -7,6 +7,7 @@ import { ThemeColors, spacing, type } from '../../constants/theme';
 import { useMinuteTick } from '../../utils/blocks/useMinuteTick';
 import { reasonsForItem, type HeldItem } from '../../utils/blocks/reasons';
 import { Button } from '../ui';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 export interface WhyHeldProps {
   item: HeldItem;
@@ -27,7 +28,7 @@ export function WhyHeld({ item, blocks, queueLimit, onNavigate }: WhyHeldProps) 
   return (
     <View style={styles.wrap} testID="why-held">
       <Text style={styles.heading} accessibilityRole="header">
-        Why it's paused
+        {transfersCopy.whyHeld.title}
       </Text>
       {reasons.map((r) => (
         <View key={r.key} style={styles.item}>

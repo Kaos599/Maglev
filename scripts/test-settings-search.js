@@ -81,6 +81,7 @@ async function main() {
   // Changed since v1.7: each query lands on the actual row that opens or contains the action.
   const { pickAnchor, rowKey, sectionKey } = await import(pathToFileURL(path.join(root, 'components/settings/settingsFocusMatch.ts')).href);
   const changed = [
+    ['App language', 'appearance-language', 'language', 'Language'],
     ['clear passwords', 'browser-clear-data', 'browser-privacy', 'Clear browsing data'],
     ['donation reminders', 'notifications-reminders', 'notifications', 'Reminders'],
     ['open reminder settings', 'notifications-reminders', 'notifications', 'Reminders'],
@@ -100,6 +101,7 @@ async function main() {
     ['restore previous password', 'passwords-saved', 'passwords', 'Saved passwords'],
     ['undo the last import', 'passwords-undo', 'passwords', 'Undo the last import'],
     ['premiumize paste api key', 'debrid-premiumize', 'debrid', 'Premiumize'],
+    ['debrid-link paste api key', 'debrid-debridlink', 'debrid', 'Debrid-Link'],
     ['check debrid copies', 'debrid-services', 'debrid', 'Debrid services'],
     ['found button corner', 'browser-files-button-place', 'browser-more', 'Found button place'],
     ['file directory', 'search-web', 'search-providers', 'Web sources'],
@@ -192,7 +194,18 @@ async function main() {
   check('stop using my data finds the Wi-Fi only switch', searchSettings('stop using my data').slice(0, 3).some((e) => e.id === 'network-wifi-only'));
   check('manual tracker update outranks automatic checks', searchSettings('update trackers')[0]?.id === 'updates-sources');
   check('password undo falls back to its section when the conditional row is absent', pickAnchor(SETTINGS_INDEX.find((e) => e.id === 'passwords-undo') ?? { title: '' }, [sectionKey('Saved in Maglev')]) === sectionKey('Saved in Maglev'));
-  check('nested password and reminder targets exist on their actual pages', read('app/settings/browser-privacy.tsx').includes('title="Clear browsing data"') && read('components/browser/ClearHistorySheet.tsx').includes('data.passwords') && read('app/settings/notifications.tsx').includes('title={remindersCopy.settingsTitle}') && read('constants/copy.ts').includes("settingsTitle: 'Reminders'"));
+  const { historyCopy } = await import(pathToFileURL(path.join(root, "constants/copy.ts")).href);
+  const { settingsACopy } = await import(pathToFileURL(path.join(root, "constants/settingsACopy.ts")).href);
+  const { settingsBCopy } = await import(pathToFileURL(path.join(root, "constants/settingsBCopy.ts")).href);
+  const { browserSettingsCopy } = await import(pathToFileURL(path.join(root, "constants/browserSettingsCopy.ts")).href);
+  check(
+    'nested password and reminder targets exist on their actual pages',
+    read('app/settings/browser-privacy.tsx').includes('title={historyCopy.sheet.dataTitle}') &&
+      historyCopy.sheet.dataTitle === 'Clear browsing data' &&
+      read('components/browser/ClearHistorySheet.tsx').includes('data.passwords') &&
+      read('app/settings/notifications.tsx').includes('title={settingsACopy.notifications.reminders}') &&
+      settingsACopy.notifications.reminders === 'Reminders',
+  );
 
   for (const q of ['reminders', 'news', 'reddit', 'star', 'sponsor', 'tips', 'release notes']) {
     check(q + ' finds the Reminders switch', searchSettings(q).some(e => e.page === 'notifications' && e.title === 'Reminders'));
@@ -520,8 +533,9 @@ async function main() {
     !settingsTab.includes("persistentScrollbar"),
   );
   check(
-    "settings.tsx contains 'Search sources'",
-    settingsTab.includes("Search sources"),
+    "Settings home shows 'Search sources'",
+    /title: settingsBCopy\.searchProviders\.title,[^\n]*route: 'search-providers'/.test(settingsTab) &&
+      settingsBCopy.searchProviders.title === "Search sources",
   );
   check(
     "settings.tsx routes to 'updates'",
@@ -650,7 +664,20 @@ async function main() {
     ["background", "notifications-progress"],
     ["stop seeding", "speed-stop-when-done"],
     ["stop uploading", "speed-share-for"],
-    ["language app", "subtitles-languages"],
+    ["language app", "appearance-language"],
+    ["app language", "appearance-language"],
+    ["Phone's language", "appearance-language"],
+    ["Phone’s language", "appearance-language"],
+    ["UI language", "appearance-language"],
+    ["language", "appearance-language"],
+    ["General Language", "appearance-language"],
+    ["Language General", "appearance-language"],
+    ["Appearance", "appearance-mode"],
+    ["Appearance language", "appearance-language"],
+    ["Languages", "subtitles-languages"],
+    ["subtitle languages", "subtitles-languages"],
+    ["English", "subtitles-languages"],
+    ["phone language", "subtitles-languages"],
     ["sound quality", "video-sites-audio-quality"],
     ["audio quality", "video-sites-audio-quality"],
     ["mp3", "video-sites-audio-format"],
@@ -726,7 +753,13 @@ async function main() {
     /historyCopy\.settings\.private\}[\s\S]{0,400}historyCopy\.settings\.keepSiteChoices\}[\s\S]{0,300}disabled=\{!prefs\.privateBrowsing\}/.test(read("app/settings/browser-privacy.tsx")),
   );
   const home = read("app/(tabs)/settings.tsx");
-  check("Settings home: Browser has its own icon and sits outside Network and power", /icon: 'browser', title: 'Browser'/.test(home) && !/networkRows[\s\S]{0,400}title: 'Browser'/.test(home));
+  const generalRows = home.match(/const generalRows[^;]+;/)?.[0] ?? '';
+  const networkRows = home.match(/const networkRows[^;]+;/)?.[0] ?? '';
+  check(
+    "Settings home: Browser has its own icon and sits outside Network and power",
+    /icon: 'browser', title: browserSettingsCopy\.hubTitle,[^\n]*route: 'browser'/.test(generalRows) &&
+      !networkRows.includes("route: 'browser'") && browserSettingsCopy.hubTitle === 'Browser',
+  );
 
   if (failed > 0) {
     console.error(`\n${failed} check(s) failed`);

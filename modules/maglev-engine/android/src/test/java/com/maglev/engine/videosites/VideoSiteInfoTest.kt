@@ -1,5 +1,8 @@
 package com.maglev.engine.videosites
 
+import com.maglev.engine.Texts
+import com.maglev.engine.WithEnglishTexts
+import com.maglev.engine.engineTexts
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,7 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The Kotlin pick gives the rows scripts/test-video-sites.js expects from the TypeScript pick, on the same saved reads. */
-class VideoSiteInfoTest {
+class VideoSiteInfoTest : WithEnglishTexts() {
     @Test fun joinedSizeUsesBothRatesWhenLengthsAreMissing() {
         val read = JSONObject("""{"duration":80,"formats":[
           {"format_id":"v","url":"https://media.test/v.mp4","protocol":"https","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"none","tbr":1000},
@@ -23,6 +26,23 @@ class VideoSiteInfoTest {
     }
 
     private fun fixture(name: String) = JSONObject(java.io.File("../../../scripts/fixtures/video-sites/$name.json").readText())
+
+    @Test fun fallbackFileNamesAreTheSameInEveryLanguage() {
+        val defaults = engineTexts
+        engineTexts = object : Texts by defaults {
+            override fun string(id: Int, args: Array<out Any>): String = "translated"
+        }
+        try {
+            val video = VideoSiteInfo.build(fixture("youtube")).copy(title = "", site = "", id = "")
+            val row = video.options.first { it.height == 720 }
+            val photo = VideoSiteInfo.Photo("https://media.test/cover.jpg", null, null, "jpg", 1, null)
+            val carousel = video.copy(photos = listOf(photo, photo.copy(position = 2)))
+            assertEquals("Video 720p.${row.ext}", VideoSiteInfo.fileName(video, row))
+            assertEquals("Photo 1.jpg", VideoSiteInfo.photoFileName(carousel, photo))
+        } finally {
+            engineTexts = defaults
+        }
+    }
 
     @Test fun formatSafetyMatchesTheApp() {
         val cases = fixture("format-safety")

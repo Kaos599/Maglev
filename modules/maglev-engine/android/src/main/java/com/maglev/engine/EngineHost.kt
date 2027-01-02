@@ -3533,6 +3533,15 @@ object EngineHost {
         var savedNames: StorageManager.CopyLocation? = null
         var cleanup: CopyOwners.Cleanup? = null
         var rowRetired = false
+        // Before any lock: when a file's change time moved, Rust reads the whole file first.
+        if (deleteFiles && request?.canAttempt(id) != false) {
+            val prove = { call { NativeCore.nativeProveFiles(id, "null", transferInstance, savedElsewhere(id)) } }
+            val proved = request?.proving(prove) ?: prove()
+            if (!isOk(proved)) {
+                pollNow()
+                return proved
+            }
+        }
         val res = try {
             copying.changeRows {
                 if (request != null && !request.canAttempt(id)) return@changeRows cleanupBusy()
@@ -4025,6 +4034,9 @@ object EngineHost {
      */
     fun removeFiles(id: String, files: List<Map<String, Any?>>, transferInstance: String): Map<String, Any?> {
         if (transferInstance.isBlank()) return staleTransfer()
+        // Before the folder and the poll are held: when a file's change time moved, Rust reads the whole file first.
+        val proved = call { NativeCore.nativeProveFiles(id, Json.toJson(files), transferInstance, savedElsewhere(id)) }
+        if (!isOk(proved)) return proved
         val cleanup = copying.reserveCleanup(null, transferTargets(id)) ?: return cleanupBusy()
         return try {
             removeFilesOwned(id, files, transferInstance)
@@ -4754,7 +4766,7 @@ object EngineHost {
         return try {
             // Needs the <queries> entry in the module manifest to see other apps on API 30+.
             if (c.packageManager.queryIntentActivities(view, 0).isEmpty()) return noPlayer
-            c.startActivity(Intent.createChooser(view, "Play with").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            c.startActivity(Intent.createChooser(view, text(R.string.maglev_player_chooser_title)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             linkedMapOf("ok" to true)
         } catch (e: android.content.ActivityNotFoundException) {
             noPlayer

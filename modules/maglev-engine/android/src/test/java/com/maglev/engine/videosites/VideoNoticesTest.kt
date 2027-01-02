@@ -1,5 +1,6 @@
 package com.maglev.engine.videosites
 
+import com.maglev.engine.WithEnglishTexts
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -9,7 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The queue result's words and its notification id, kept pure so a plain result never needs a hand to clear it. */
-class VideoNoticesTest {
+class VideoNoticesTest : WithEnglishTexts() {
     private fun counts(total: Int, added: Int) = QueueText.Counts(total, added, total - added)
 
     @Test fun completedQueueNamesTheSelectedMedia() {

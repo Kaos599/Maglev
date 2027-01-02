@@ -1,9 +1,10 @@
 package com.maglev.engine.service
 
+import com.maglev.engine.WithEnglishTexts
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class TileModelTest {
+class TileModelTest : WithEnglishTexts() {
     private fun m(s: TransferSummary?) = TileModel.from(s)
 
     @Test fun engineNotRunning() =

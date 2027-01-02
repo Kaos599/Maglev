@@ -136,11 +136,26 @@ async function main() {
     { url: 'https://-bad.example/' }, { url: 'https://files.example/\u200f' }]) {
     assert.throws(() => store().addWebSource({ ...site, ...fields }), /Check/);
   }
+  for (const url of ['https://files.example/%E2%80%8B', 'https://files.example/test\u200d']) {
+    assert.equal(web.validWebAddress('directory', url), false, url);
+  }
+  assert.throws(() => store().addWebSource({ ...site, name: ' \u200d\u200c ' }), /Check/);
+  for (const name of ['Family 👩‍👩‍👧', 'کتاب‌ها']) {
+    saved = JSON.stringify([{ ...site, name }]);
+    assert.deepEqual(store().getWebSources(), [{ ...site, name }], 'keep meaningful joining characters in names');
+  }
+  saved = null;
   const root = { ...site, url: 'https://FILES.example' };
   const alias = { ...site, id: 'web:other', enabled: false, url: 'https://files.example/' };
   saved = JSON.stringify([alias, root, { ...search, name: 'zero\u200bwidth' }]);
   const existing = store();
-  assert.deepEqual(existing.getWebSources(), [alias], 'loading keeps the first identity and consent');
+  assert.deepEqual(existing.getWebSources(), [alias, root], 'loading keeps saved aliases and their consent');
+  const aliases = extra.buildExtraProviders([], [{ ...alias, enabled: true }, root]);
+  const eligible = enabled => agg.eligibleProviders('all', { enabled, extraProviders: aliases }).map(p => p.id);
+  assert.deepEqual(eligible([alias.id, root.id]), [alias.id], 'one address is requested once');
+  assert.deepEqual(eligible([root.id]), [root.id], 'an enabled alias remains usable');
+  existing.toggleWebSource(alias.id, true);
+  assert.deepEqual(existing.getWebSources().map(row => row.id), [alias.id, root.id], 'turning on one alias keeps both identities');
   assert.throws(() => existing.addWebSource(root), /already/);
   saved = null;
   const prefs = store();
@@ -176,6 +191,18 @@ async function main() {
   bytes = new Uint8Array(32769);
   await assert.rejects(reader.readWebFile(uri));
   assert.equal(closed, 2);
+  const sourceSheet = fs.readFileSync(path.join(__dirname, '../components/search/WebSources.tsx'), 'utf8');
+  assert.match(sourceSheet, /onBack=\{backToList\}/, 'Back unwinds the source editor before closing Web sources');
+  const searchScreen = fs.readFileSync(path.join(__dirname, '../app/(tabs)/search.tsx'), 'utf8');
+  const previewSheet = fs.readFileSync(path.join(__dirname, '../components/search/ResultPreviewSheet.tsx'), 'utf8');
+  assert.doesNotMatch(searchScreen, /<Sheet visible=\{!!confirm\}/, 'risky warning shares the result preview window');
+  assert.match(searchScreen, /warning=\{confirm \?/, 'risky warning is passed to the preview');
+  assert.match(previewSheet, /if \(warningReason\.current !== null\)/, 'warning keeps its content while the preview closes');
+  const providerRow = fs.readFileSync(path.join(__dirname, '../components/search-providers/ProviderRow.tsx'), 'utf8');
+  assert.match(providerRow, /useNarrowText\(\)/, 'source notes adapt to large text');
+  assert.match(previewSheet, /useNarrowText\(\)/, 'preview actions adapt to large text');
+  const torznabSheet = fs.readFileSync(path.join(__dirname, '../components/search-providers/TorznabSheet.tsx'), 'utf8');
+  assert.match(torznabSheet, /autoCorrect: false, autoCapitalize: 'none'/, 'API keys do not use keyboard corrections');
   const original = saved;
   const prior = calls.length;
   for (const host of ['.', 'a..example', '-a.example', 'a-.example', '.example.org', 'test.example.',

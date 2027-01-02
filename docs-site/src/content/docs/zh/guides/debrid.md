@@ -18,7 +18,7 @@ sidebar:
 3. 在**服务**下点按一个服务：**TorBox**、**AllDebrid**、**Real-Debrid** 或 **Offcloud**。
 4. 使用 Maglev 显示的代码或 PIN 在服务网站上登录，或粘贴 API 密钥。
 
-Maglev 中的每项 Debrid 服务都标记为实验性。每项都需要该服务支持应用访问的付费套餐，而且可能并非适用于所有账号。TorBox 免费账号可在 TorBox 网站上使用；付费 TorBox 套餐才能让 Maglev 使用它们。
+每项都需要该服务支持应用访问的付费套餐，而且可能并非适用于所有账号。TorBox 免费账号可在 TorBox 网站上使用；付费 TorBox 套餐才能让 Maglev 使用它们。
 
 ## 使用 Debrid 添加种子
 

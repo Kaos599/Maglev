@@ -649,7 +649,9 @@ async function main() {
   check('small and outside marks are shown and read aloud', ['smallTag', 'outsideSize'].every((k) => (rowSrc.match(new RegExp('foundTray\\.' + k, 'g')) ?? []).length === 2) && /accessibilityLabel=\{spoken\}/.test(rowSrc));
   check('a touch on the chips, the line or a row, a scroll, focus, Sort and filter and Clear all each end the wait for the timed sort',
     /<View style=\{styles\.body\} onTouchStart=\{list\.noteTouch\} /.test(tray) && ['onScrollBeginDrag', 'onFocus'].every((k) => rows.includes(k + '={onTouch}')) &&
-    /const openFilters = \(\) => \{\s*list\.noteTouch\(\);\s*setFilterOpen\(true\);/.test(tray) && (tray.match(/setFilterOpen\(true\)/g) ?? []).length === 1 && /const clearAll = \(\) => \{\s*list\.noteTouch\(\);/.test(tray));
+    (() => { const start = tray.indexOf('const openFilters ='); const body = tray.slice(start, tray.indexOf('\n  };', start));
+      return body.includes('list.noteTouch();') && body.includes('setFilterOpen(true);'); })() &&
+    (tray.match(/setFilterOpen\(true\)/g) ?? []).length === 1 && /const clearAll = \(\) => \{\s*list\.noteTouch\(\);/.test(tray));
   check('closing Sort and filter sorts nothing by itself', /onClose=\{\(\) => setFilterOpen\(false\)\}/.test(tray) && !/if \(list\.stale\)/.test(tray));
   check('the sort knows a size that is still being asked for from one nobody would tell', /lookup: lookupOf/.test(hook) && /sizeSettled\(i\) \? 'done' : planned\.has\(i\.id\) \? 'asking' : 'later'/.test(hook));
   {

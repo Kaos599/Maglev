@@ -1328,6 +1328,16 @@ async function main() {
   const rd2 = await I.restoreBackup(M.parseBackup(dText).backup, new Set(['settings']), mk({ connectedDebrid: async () => ['torbox'] }));
   check('debrid: a service already connected here is not listed', rd2.debridSignIn.length === 0);
   check('debrid: no service, no field', !('debridServices' in b));
+  const withDebridLink = await E.buildBackup({ ...deps, debridServices: ['torbox', 'debridlink'] });
+  const linkText = E.serializeBackup(withDebridLink);
+  const parsedLink = M.parseBackup(linkText);
+  check('Debrid-Link: backup saves its provider name and never a key', parsedLink.ok &&
+    parsedLink.backup.debridServices.join() === 'torbox,debridlink' &&
+    !/debrid.?key|debrid.?token|api.?key/i.test(linkText));
+  const linkRestore = await I.restoreBackup(parsedLink.backup, new Set(['settings']),
+    mk({ connectedDebrid: async () => ['torbox'] }));
+  check('Debrid-Link: restore requests sign-in only for the missing account',
+    linkRestore.debridSignIn.join() === 'debridlink');
 
   // ---- The settings 1.3 and 1.4 added -------------------------------------------------------
   const extra = {
@@ -1582,8 +1592,10 @@ async function main() {
 
   // ---- Wiring -------------------------------------------------------------------------------
   const screen = read('app/settings/backup.tsx');
+  const { settingsACopy } = await import('../constants/settingsACopy.ts');
   check('screen reads copy from constants/copy.ts', /backupCopy/.test(screen));
-  check('the restore confirm is Cancel then a filled red button that ignores a tap in its first half second', /<ButtonPair>\s*<Button\s+label=\{step\.confirming[\s\S]*?variant=\{step\.confirming \? 'dangerFilled' : 'primary'\}\s+guardKey=\{step\.confirming \? 'confirm' : undefined\}[\s\S]*?label="Cancel" variant="secondary"/.test(screen));
+  check('the restore confirm is Cancel then a filled red button that ignores a tap in its first half second',
+    settingsACopy.backup.cancel === 'Cancel' && /<ButtonPair>\s*<Button\s+label=\{step\.confirming \? copy\.settingsConfirm\.action : copy\.restoreAction\}\s+variant=\{step\.confirming \? 'dangerFilled' : 'primary'\}\s+guardKey=\{step\.confirming \? 'confirm' : undefined\}[^>]*=> onRestore\(step\)[^>]*\/>\s*<Button label=\{step\.confirming \? decisionCopy\.cancel\.backup : settingsACopy\.backup\.cancel\} variant="secondary"/.test(screen));
   check('screen has no raw colours', !/#[0-9a-fA-F]{3,8}\b/.test(screen));
   const { backupCopy: words } = await import('../constants/copy.ts');
   check('copy distinguishes saved passwords from credentials embedded in links',

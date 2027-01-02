@@ -35,8 +35,18 @@ assert(applyKeepRules('').includes('com.maglev.engine'));
   const ext = dataExtractionXml();
   const cloud = /<cloud-backup>([\s\S]*?)<\/cloud-backup>/.exec(ext)[1];
   const transfer = /<device-transfer>([\s\S]*?)<\/device-transfer>/.exec(ext)[1];
+  const read = (file) => require('fs').readFileSync(require('path').join(__dirname, '..', file), 'utf8');
+  assert(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/StorageManager.kt')
+    .includes('File(context.filesDir, "session")'), 'Android roots the engine session under filesDir');
+  assert(read('native/maglev-core/src/engine.rs').includes('DebridJobs::load(\n            &session_dir,'),
+    'Rust loads Debrid jobs under the engine session');
+  assert(read('native/maglev-core/src/debrid/jobs.rs').includes('self.dir.join("debrid-sources")'),
+    'local Debrid-Link torrent source spool remains under that session');
   for (const part of [cloud, transfer]) assert(part.includes('path="session/"'), 'data extraction excludes session/ in both sections');
   for (const [rules, part] of Object.entries({ full, cloud, transfer })) {
+    const fileExcludes = [...part.matchAll(/<exclude domain="file" path="([^"]+)"\/>/g)].map((match) => match[1]);
+    assert(fileExcludes.some((excluded) => 'session/debrid-sources/'.startsWith(excluded)),
+      `${rules} backup excludes the session's Debrid-Link torrent source spool`);
     assert(part.includes('<exclude domain="sharedpref" path="SecureStore.xml"/>'), 'keep SecureStore on this device');
     assert(part.includes('<exclude domain="sharedpref" path="maglev_held_links.xml"/>'), 'links that wait for the access stay on this device');
     assert(part.includes('<exclude domain="sharedpref" path="maglev_share_handoff.xml"/>'), `${rules} backup excludes pending shares`);
@@ -78,6 +88,22 @@ let gwpAsanCheck; // runs the real manifest step, which is async, so the last li
       assert.strictEqual($['android:fullBackupContent'], '@xml/maglev_backup_rules', 'backup rules still applied');
     }
   })();
+}
+
+// --- language changes ---
+{
+  const { applyLanguageChanges, trackLanguageInputs } = require('../plugins/withLanguageChanges');
+  const inputs = trackLanguageInputs('android {}');
+  assert.strictEqual(trackLanguageInputs(inputs), inputs);
+  assert.match(inputs, /release-languages/);
+  assert.match(inputs, /locales/);
+  const main = { $: { 'android:name': '.MainActivity', 'android:configChanges': 'keyboard|orientation|uiMode' } };
+  const appManifest = { manifest: { application: [{ activity: [main] }] } };
+  applyLanguageChanges(applyLanguageChanges(appManifest));
+  assert.strictEqual(appManifest.manifest.application[0].$?.['android:localeConfig'], '@xml/maglev_locales');
+  assert.strictEqual(main.$['android:configChanges'], 'keyboard|orientation|uiMode|locale|layoutDirection', 'a language change must not rebuild the main screen');
+  assert.throws(() => applyLanguageChanges({ manifest: { application: [{}] } }), /MainActivity not found/);
+  assert.ok(require('../app.json').expo.plugins.includes('./plugins/withLanguageChanges.js'));
 }
 
 // --- share intents (ACTION_SEND / SEND_MULTIPLE) ---

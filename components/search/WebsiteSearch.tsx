@@ -6,6 +6,7 @@ import { websiteSearchAction, websiteSearchTargets } from '../../utils/search/we
 import type { WebSource } from '../../utils/search/web';
 import { Caption, Card } from '../settings/SettingsParts';
 import { Button, ListRow, Sheet } from '../ui';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 /** Pick the recipient before sending a query to an external site. */
 export function WebsiteSearch({ query, sources, router }: { query: string; sources: WebSource[]; router: BrowserRouter }) {
@@ -29,13 +30,13 @@ export function WebsiteSearch({ query, sources, router }: { query: string; sourc
 
   return (
     <>
-      <Button label="Search a website" icon="network" variant="ghost" buttonRef={trigger}
+      <Button label={discoveryCopy.websiteSearch.button} icon="network" variant="ghost" buttonRef={trigger}
         onPress={() => setSubmitted(query)} />
-      <Sheet title="Search a website" visible={!!submitted} onClose={() => setSubmitted('')} returnFocusRef={trigger}>
-        <Caption>Choose where to send “{submitted}”. Add more websites in Sources.</Caption>
+      <Sheet title={discoveryCopy.websiteSearch.button} visible={!!submitted} onClose={() => setSubmitted('')} returnFocusRef={trigger}>
+        <Caption>{discoveryCopy.websiteSearch.choose({ query: submitted })}</Caption>
         <Card>
           {targets.map(target => (
-            <ListRow key={target.id} icon="network" title={`Search on ${target.name}`} subtitle={target.host}
+            <ListRow key={target.id} icon="network" title={discoveryCopy.websiteSearch.searchOn({ name: target.name })} subtitle={target.host}
               onPress={() => open(target.id)} />
           ))}
         </Card>

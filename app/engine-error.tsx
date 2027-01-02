@@ -1,3 +1,4 @@
+import { readoutCopy } from '../constants/readoutCopy.ts';
 import React, { useCallback, useMemo } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -6,6 +7,7 @@ import { useEngineActions, useEngineStatus } from '../context/EngineContext';
 import { useTheme } from '../context/ThemeContext';
 import { ThemeColors } from '../constants/theme';
 import { empty } from '../constants/copy';
+import { commonCopy } from '../constants/commonCopy.ts';
 import { maglevEngine } from 'maglev-engine';
 import { START_ENGINE_LABEL, engineFailureAction } from '../utils/addErrorNotice';
 
@@ -16,14 +18,14 @@ export default function EngineErrorScreen() {
   const { retryEngine } = useEngineActions();
   const failure = engineFailureAction(engineStatus.kind === 'unavailable' ? engineStatus.code : undefined);
   const message = engineStatus.kind === 'starting'
-    ? 'The downloader took too long to start.'
-    : engineStatus.message || "The downloader didn't say why.";
+    ? readoutCopy.engine.startTimeout
+    : engineStatus.message || readoutCopy.engine.startUnknown;
 
   const copyDetails = useCallback(async () => {
     const details = [
       empty.engineError.title,
       message,
-      `Platform: ${Platform.OS} ${String(Platform.Version)}`,
+      readoutCopy.engine.platform({ os: Platform.OS, version: String(Platform.Version) }),
     ].join('\n');
     try {
       await Clipboard.setStringAsync(details);
@@ -56,7 +58,7 @@ export default function EngineErrorScreen() {
           secondary={
             failure.action === 'pickFolder'
               ? { label: START_ENGINE_LABEL, onPress: () => void retryEngine() }
-              : { label: 'Copy details', onPress: copyDetails }
+              : { label: commonCopy.actions.copyDetails, onPress: copyDetails }
           }
         />
       </View>

@@ -14,7 +14,7 @@ import {
   AUTO_CONFIRM_TURN_ON,
   NOTICE_CONTINUE,
   NOTICE_NOT_NOW,
-  SHEET_TITLE,
+  NOTICE_TITLE,
   autoConfirmBody,
   privacyNotice,
 } from '../../utils/subtitles/copy';
@@ -75,7 +75,7 @@ export function useSubtitleConsent(): {
   };
 
   const node = (
-    <Sheet visible={open} onClose={close} title={confirm ? AUTO_CONFIRM_TITLE : SHEET_TITLE} testID="subtitle-consent-sheet">
+    <Sheet visible={open} onClose={close} title={confirm ? AUTO_CONFIRM_TITLE : NOTICE_TITLE} testID="subtitle-consent-sheet">
       <View style={styles.stack}>
         <Text style={styles.body}>{confirm ? autoConfirmBody(needsOk, names) : privacyNotice(names)}</Text>
         <ButtonPair>

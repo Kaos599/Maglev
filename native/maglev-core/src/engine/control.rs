@@ -1022,6 +1022,7 @@ impl MaglevEngine {
             unlink = !h.maglev_read_only();
             if unlink {
                 keep = self.files_to_keep(&id, &h, None, saved);
+                self.prove_removal(&h, None, &keep)?;
             }
         }
         let removal = if deferred {
@@ -1233,6 +1234,85 @@ impl MaglevEngine {
 
     // ---- remove a file's data -----------------------------------------------------------------------
 
+    /// Files of a removal whose change time moved, and nothing else, are read and checked against the torrent's own piece
+    /// hashes. `STALE_TRANSFER` when that doesn't prove them or when a file changed in another way: then the whole removal
+    /// stops before it took anything. Changes nothing itself, and answers at once when no change time moved.
+    ///
+    /// The read can take minutes for a large file, so it has its own time limit and holds neither the tick lock nor the
+    /// session. Running out of time is its own error, never a verdict about the files.
+    fn prove_removal(
+        &self, h: &Handle20, only: Option<&HashSet<usize>>, keep: &HashSet<usize>,
+    ) -> Result<(), EngineError> {
+        let refused = |stale: bool| {
+            if stale {
+                crate::transfer_instance::stale()
+            } else {
+                EngineError::internal("Try again in a moment.")
+            }
+        };
+        let files = h.files_to_prove(only, keep)
+            .map_err(|e| refused(e.is::<librqbit::storage::StaleSelectedFile>()))?;
+        if files.is_empty() {
+            return Ok(());
+        }
+        // Whole pieces are read: a small file can need two large ones, neighbours included.
+        let bytes = h
+            .with_metadata(|md| {
+                let pieces: HashSet<u32> = files.iter().flat_map(|index| md.file_infos[*index].piece_range.clone()).collect();
+                pieces.len() as u64 * u64::from(md.lengths().default_piece_length())
+            })
+            .map_err(|_| EngineError::not_found())?;
+        let limit = DELETE_TIMEOUT + Duration::from_secs(bytes / PROOF_BYTES_PER_SEC);
+        self.handle.block_on(async {
+            let _one_at_a_time = self.proof_lock.lock().await;
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return Err(EngineError::not_initialized());
+            }
+            tokio::time::timeout(limit, h.prove_files(&files)).await
+                .map_err(|_| EngineError::internal("That took too long. Try again."))?
+                .map_err(|e| refused(e.is::<librqbit::storage::StaleSelectedFile>()))
+        })
+    }
+
+    /// `nativeProveFiles`: what `prove_removal` does inside both removals, for Kotlin to ask before it takes its own locks.
+    /// The removal finds the files proved then and answers at once. `files_json`: as for `remove_files`, or `null` for the
+    /// whole torrent. Not for a removal that keeps the files.
+    pub fn prove_files(
+        &self, id: &str, files_json: &str, transfer_instance: &str, saved: &SavedElsewhere,
+    ) -> Result<serde_json::Value, EngineError> {
+        let (id, hash) = Self::parse_id(id)?;
+        let files: Option<Vec<SelectedFile>> = serde_json::from_str(files_json)
+            .map_err(|_| EngineError::new(ErrorCode::InvalidSource, "The file choices couldn't be read"))?;
+        self.prove_chosen(&id, hash, files.as_deref(), transfer_instance, saved)?;
+        Ok(serde_json::json!({}))
+    }
+
+    /// Anything but the files themselves is left for the removal to refuse, with its own error.
+    fn prove_chosen(
+        &self, id: &str, hash: Id20, files: Option<&[SelectedFile]>, transfer_instance: &str, saved: &SavedElsewhere,
+    ) -> Result<(), EngineError> {
+        if self.session.is_restore_deferred(id) || self.reject_if_moving(id).is_err() {
+            return Ok(());
+        }
+        let Some(h) = self.find(hash).filter(|h| !h.maglev_read_only() && require_delete_access(h).is_ok()) else {
+            return Ok(());
+        };
+        let instance = self.meta.lock().get(id).and_then(|row| row.transfer_instance.clone());
+        if crate::transfer_instance::require(instance.as_deref(), transfer_instance).is_err() {
+            return Ok(());
+        }
+        let Some(files) = files else {
+            return self.prove_removal(&h, None, &self.files_to_keep(id, &h, None, saved));
+        };
+        let ready = matches!(h.stats().state, TorrentStatsState::Live | TorrentStatsState::Paused);
+        if !ready || super::move_on::has_note(&self.session_dir, id) {
+            return Ok(());
+        }
+        let count = h.with_metadata(|md| md.file_infos.len()).map_err(|_| EngineError::not_found())?;
+        let chosen: HashSet<usize> = files.iter().map(|file| file.index as usize).filter(|index| *index < count).collect();
+        self.prove_removal(&h, Some(&chosen), &self.files_to_keep(id, &h, Some(&chosen), saved))
+    }
+
     #[cfg(test)]
     pub fn remove_unshared_files(
         &self, id: &str, indices_json: &str, saved: &SavedElsewhere,
@@ -1269,6 +1349,10 @@ impl MaglevEngine {
             ErrorCode::Unsupported,
             "Wait until the torrent has been checked, then remove files",
         );
+        // Before the tick lock, which every torrent waits for.
+        if !settle_missing {
+            self.prove_chosen(&id, hash, Some(selection.files.as_slice()), &selection.transfer_instance, saved)?;
+        }
         let freed = self.run(DELETE_TIMEOUT, async {
             let _tick = self.tick_lock.lock().await;
             self.reject_if_moving(&id)?;

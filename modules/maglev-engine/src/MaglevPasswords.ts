@@ -1,4 +1,6 @@
 import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
+import { accountControlsCopy } from '../../../constants/accountControlsCopy.ts';
+import { passwordCopy as passwordWords } from '../../../constants/passwordCopy.ts';
 import type { DownloadOptions } from './MaglevEngine.types';
 
 // Maglev's own saved passwords (handbook/engine-boundary.md, "Saved passwords"). Native side: PasswordModulePart.kt.
@@ -17,8 +19,8 @@ try {
   Native = null;
 }
 
-const UNAVAILABLE: PasswordFailure = { ok: false, code: 'PW_NOT_AVAILABLE', message: 'Saved passwords need the Android app.' };
-const BUSY: PasswordFailure = { ok: false, code: 'PW_BUSY', message: "Your phone didn't open the passwords. Try again." };
+const UNAVAILABLE: PasswordFailure = { ok: false, code: 'PW_NOT_AVAILABLE', message: accountControlsCopy.passwordFailure.needsAndroid };
+const BUSY: PasswordFailure = { ok: false, code: 'PW_BUSY', message: passwordWords.page.busy.body };
 
 async function callNative<T = object>(name: string, ...args: unknown[]): Promise<PasswordReply<T>> {
   if (typeof Native?.[name] !== 'function') return UNAVAILABLE;

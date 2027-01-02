@@ -354,7 +354,7 @@ Filesタブで名前を絞り込み、「Select these」をタップします。
 
 ### debridサービス経由でダウンロードする
 
-TorBox、AllDebrid、Real-Debrid、Offcloudのいずれかを接続し、トレントを追加するときにDirectかDebridを選びます。そのサービスの有料プランが必要です。試験的な機能です。
+TorBox、AllDebrid、Real-Debrid、Offcloudのいずれかを接続し、トレントを追加するときにDirectかDebridを選びます。そのサービスの有料プランが必要です。
 
 **場所：** Settings › Debrid services
 

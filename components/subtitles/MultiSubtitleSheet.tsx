@@ -5,11 +5,11 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type, touch } from '../../constants/theme';
 import { Button, ButtonPair, IconButton, PressableScale, SelectionRow, Sheet, TextField } from '../ui';
 import { PixelIcon } from '../PixelIcon';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 import { parseTyped } from '../../utils/subtitles/parseName';
 import { looksLikeAnime } from '../../utils/subtitles/offSources';
 import { useSubtitleOffSources } from './useSubtitleEntry';
 import {
-  CHANGE_LANGUAGES,
   CHANGE_NAME_LABEL,
   MORE_SOURCES,
   PHASE_WORDS,
@@ -176,7 +176,7 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
     const typed = pack ? undefined : names[a.key] ?? a.searchName;
     const word = phase ? (phase === 'needs-pick' && getRequests()[a.key]?.otherLang ? foundInOtherOnly(getRequests()[a.key].otherLang!) : PHASE_WORDS[phase]) : '';
     if (mode === 'choose' && !editingRow) {
-      const detailText = typed ? `Searching for ${typed}` : a.detail;
+      const detailText = typed ? discoveryCopy.search.subtitleSearchFor({ name: typed }) : a.detail;
       return (
         <SelectionRow
           key={a.key}
@@ -242,7 +242,7 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
                 {titles[i]}
               </Text>
               <Text style={styles.detail} numberOfLines={1}>
-                {typed ? `Searching for ${typed}` : a.detail}
+                {typed ? discoveryCopy.search.subtitleSearchFor({ name: typed }) : a.detail}
               </Text>
               {mode === 'status' && word ? <Text style={styles.phase}>{word}</Text> : null}
             </>
@@ -259,7 +259,7 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
           </PressableScale>
         ) : null}
         {editingRow ? (
-          <Button label="Search" variant="secondary" size="md" disabled={!draftOk} onPress={() => submit(a)} />
+          <Button label={discoveryCopy.search.search} variant="secondary" size="md" disabled={!draftOk} onPress={() => submit(a)} />
         ) : canEdit ? (
           <IconButton icon="pencil" accessibilityLabel={CHANGE_NAME_LABEL} onPress={() => startEdit(a)} />
         ) : null}
@@ -278,10 +278,10 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
               router.push('/settings/subtitles' as never);
             }}
             accessibilityRole="button"
-            accessibilityLabel={`${CHANGE_LANGUAGES} subtitle languages`}
+            accessibilityLabel={discoveryCopy.search.changeSubtitleLanguages}
             style={styles.change}
           >
-            <Text style={styles.changeText}>{CHANGE_LANGUAGES}</Text>
+            <Text style={styles.changeText}>{ROW_BUTTONS.change}</Text>
           </PressableScale>
         </View>
         <View style={styles.summaryRow}>
@@ -325,7 +325,7 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
         {mode === 'choose' ? (
           <ButtonPair>
             <Button label={multiButton(ticked.length)} fullWidth disabled={ticked.length === 0} onPress={() => onConfirm(ticked.map((a) => a.key))} />
-            <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+            <Button label={discoveryCopy.search.cancel} variant="secondary" fullWidth onPress={onClose} />
           </ButtonPair>
         ) : bestK >= 1 || prog ? (
           // Saves each qualifying run's stored best candidate; only on this tap.
@@ -337,10 +337,10 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
               onPress={() => void bulk.start(keys)}
               testID="subtitles-use-best-match"
             />
-            <Button label="Close" variant="secondary" fullWidth onPress={onClose} />
+            <Button label={discoveryCopy.search.close} variant="secondary" fullWidth onPress={onClose} />
           </ButtonPair>
         ) : (
-          <Button label="Close" variant="secondary" fullWidth onPress={onClose} />
+          <Button label={discoveryCopy.search.close} variant="secondary" fullWidth onPress={onClose} />
         )}
       </View>
     </Sheet>

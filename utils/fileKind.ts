@@ -1,4 +1,5 @@
 import { canInstallApks } from './installFlag.ts';
+import { transfersCopy } from '../constants/transfersCopy.ts';
 import type { PixelIconName } from '../components/PixelIcon';
 import { FILE_RULES, type FileKind } from '../constants/fileRegistry.ts';
 export type { FileKind } from '../constants/fileRegistry.ts';
@@ -17,9 +18,14 @@ export function isApk(path: string): boolean {
   return /\.apk$/i.test(path);
 }
 
+/** The system installer can take this APK in a build that allows installs. */
+export function opensInstaller(path: string): boolean {
+  return isApk(path) && canInstallApks();
+}
+
 /** The Open button's word: Install for an APK when this build may install, Open for everything else. */
 export function openLabel(path: string): 'Install' | 'Open' {
-  return isApk(path) && canInstallApks() ? 'Install' : 'Open';
+  return opensInstaller(path) ? transfersCopy.actions.install : transfersCopy.actions.open;
 }
 
 const GLYPH: Record<FileKind, PixelIconName> = {

@@ -31,7 +31,21 @@ async function main() {
   await require('./test-browser-found-identity.js')();
   const f = await import('../components/browser/foundFilter.ts');
   const s = await import('../utils/foundSize.ts');
+  const { streamKindOfLink } = await import('../components/browser/streamChoice.ts');
   const d = await import('../components/browser/defaultName.ts');
+  for (const path of ['https://a.test/watch/m3u8?x=1', '/api/WATCH/M3U8/#x', 'watch/m3u8']) {
+    check('watch path is a playlist candidate ' + path, streamKindOfLink(path) === 'hls' && d.playlistKind('application/octet-stream', path) === 'hls');
+    check('specific response type overrides a watch path ' + path, d.playlistKind('text/html', path) === null && d.playlistKind('video/mp4', path) === null && d.playlistKind('application/dash+xml', path) === 'dash');
+  }
+  for (const path of ['https://watch/m3u8', '/x?next=/watch/m3u8', '/watch/m3u8/no', '/notwatch/m3u8', 'ftp://x/watch/m3u8']) {
+    check('watch decoy ignored ' + path, streamKindOfLink(path) === null && d.playlistKind(null, path) === null);
+  }
+  check('Smooth MIME overrides the HLS watch path',
+    d.playlistKind('application/vnd.ms-sstr+xml', 'https://cdn.test/watch/m3u8') === 'smooth');
+  check('Smooth and watch candidates require a real manifest path',
+    streamKindOfLink('https://movie.test/movie.ism/Manifest') === 'smooth' &&
+    streamKindOfLink('https://movie.ism/Manifest') === null &&
+    streamKindOfLink('ftp://movie.test/movie.ism/Manifest') === null);
   const { formatBytes } = await import('../constants/format.ts');
 
   console.log('size label');
@@ -188,6 +202,11 @@ async function main() {
           check('legacy DOM ignores top and isolated grants without rebinding', !blocked.watching() && !blocked.reads() && blocked.bindings() === 1);
         }
         {
+          const watch = frame();
+          watch.players.push(player('VIDEO', { src: '/watch/m3u8?film=1' }, ['/watch/m3u8/end', '/page?next=/watch/m3u8']));
+          watch.bind(declare);
+          const rows = watch.reports().at(-1)?.items;
+          check('legacy child accepts an exact watch endpoint', rows?.length === 1 && rows[0].url.endsWith('/watch/m3u8?film=1'));
           const late = frame();
           const attrs = { src: '/reel.m3u8', title: 'Video Player' };
           late.players.push(player('VIDEO', attrs));
@@ -527,7 +546,7 @@ async function main() {
         check('after an address change only what the new view asked for is told', a.lists().map(m => m.n + m.u).join() === 'twohttps://cdn.test/new');
       }
       // Modern resource timing can be present and still describe a playlist as CSS or plain text.
-      const masked = async (objName, beforePlay, afterPlay, response, changePage = false, legacy = false, after = null, page = 'https://site.test/a') => {
+      const masked = async (objName, beforePlay, afterPlay, response, changePage = false, legacy = false, after = null, page = 'https://site.test/a', workerCache = null) => {
         const sent = [], calls = [], events = {};
         let observe;
         class Observer { constructor(cb) { observe = cb; } observe() {} disconnect() {} }
@@ -542,6 +561,10 @@ async function main() {
         const win = { navigation: { addEventListener(k, fn) { events[k] = fn; } }, [objName]: channel, addEventListener(k, fn) { events[k] = fn; } };
         win.top = ['child', 'lateChild'].includes(changePage) ? {} : win;
         win.location = { href: page };
+        if (workerCache) {
+          win.navigator = { serviceWorker: { controller: {} } };
+          win.caches = { match: workerCache };
+        }
         const buffered = [];
         win.performance = { getEntriesByType: () => buffered };
         const doc = { addEventListener(k, fn) { events[k] = fn; } };
@@ -631,7 +654,7 @@ async function main() {
         if (changePage === true) channel.onmessage({ data: 'two' });
         await new Promise(r => setTimeout(r, 25));
         if (after) {
-          await after({ feed, fire: name => events[name]?.({ target: {} }) });
+          await after({ feed, suspend: () => channel.onmessage({ data: 'suspend:one' }), fire: name => events[name]?.({ target: {} }) });
           await new Promise(r => setTimeout(r, 25));
         }
         return { calls, sent, hits: sent.filter(m => m.t === 'm') };
@@ -655,6 +678,31 @@ async function main() {
             hit.hits.length === 1 && hit.calls.length === 1 && init.mode === 'same-origin' &&
             init.cache === 'only-if-cached' && init.credentials === 'same-origin');
         }
+        const smoothType = 'application/vnd.ms-sstr+xml';
+        const smooth = await masked(world, [], [
+          ['https://cdn.test/movie.ism/Manifest?id=1', 'application/xml', 'fetch'],
+          ['https://cdn.test/live.ISML/manifest', 'text/plain', 'xmlhttprequest'],
+          ['https://cdn.test/live.ISML/QualityLevels(64000)/Fragments(audio=17)', 'audio/mp4', 'fetch'],
+          ['https://cdn.test/opaque', smoothType, 'fetch'],
+          ['https://cdn.test/denied.ism/Manifest', 'text/plain', 'fetch', 0, { responseStatus: 403 }],
+          ['https://cdn.test/login.ism/Manifest', 'text/html', 'fetch'],
+        ], checkBody);
+        check(world + ' recognizes Smooth Streaming without HLS grouping probes or error pages',
+          smooth.hits.length === 3 && smooth.hits.every(m => m.m === smoothType) && !smooth.calls.length);
+        const watch = 'https://cdn.test/watch/m3u8';
+        const watched = await masked(world, [
+          [watch + '?a', 'application/octet-stream', 'fetch'],
+          [watch + '?b', 'text/plain', 'xmlhttprequest'],
+          [watch + '?c', 'text/html', 'video'],
+          [watch + '?d', '', 'video', undefined, { responseStatus: 404 }],
+          [watch + '?e', 'application/dash+xml', 'video'],
+        ], [], checkBody);
+        check(world + ' watch hints need a successful generic response or playlist MIME',
+          watched.hits.map(row => row.u.slice(-1)).join() === 'a,b,e' && watched.hits[2].m === 'application/dash+xml');
+        const oldWatch = await masked(world, [[watch, '', 'xmlhttprequest']], [],
+          () => new Response('<MPD/>', { headers: { 'content-type': 'application/dash+xml' } }), false, true);
+        check(world + ' old WebViews inspect headers before assuming a watch endpoint is HLS',
+          oldWatch.hits.length === 1 && oldWatch.hits[0].m === 'application/dash+xml');
         const timingStreams = [
           ['https://cdn.test/player.m3u8', 'application/octet-stream', 'video'],
           ['https://cdn.test/player.mpd', '', 'video'],
@@ -670,6 +718,64 @@ async function main() {
         check(world + ' successful media requests identify explicit playlist URLs without replaying them',
           playbackTiming.hits.map(m => m.u).join() === timingStreams.slice(0, 3).map(r => r[0]).join() && !playbackTiming.calls.length);
         const local = 'http://192.168.1.4:8080';
+        const fetched = await masked(world, [], [
+          ['https://cdn.test/a.m3u8?sig=abc', 'text/plain', 'fetch'],
+          ['https://cdn.test/b.mpd', 'application/xml', 'xmlhttprequest'],
+          [local + '/c.m3u8', '', 'video'],
+          [local + '/d.mpd', 'application/octet-stream', 'fetch'],
+          [local + '/bad.mpd', 'text/html', 'fetch', 0, { workerStart: 2 }],
+          [local + '/empty.m3u8', '', 'fetch', 0, { responseStatus: 204 }],
+          ['http://192.168.1.5:8080/e.mpd', 'text/plain', 'fetch'],
+          ['https://cdn.test/a.m3u8?sig=abc', 'text/plain', 'fetch'],
+        ], checkBody, false, false, null, local + '/watch');
+        check(world + ' reports only successful, compatible player playlists without a network replay',
+          !fetched.calls.length && fetched.hits.map(m => m.u).join() ===
+          ['https://cdn.test/a.m3u8?sig=abc', 'https://cdn.test/b.mpd', local + '/c.m3u8', local + '/d.mpd'].join());
+        const cacheReads = [];
+        const worker = await masked(world, [], [
+          ['https://cdn.test/opaque?q=1', 'text/plain', 'fetch'],
+          ['https://cdn.test/opaque?q=2', 'text/plain', 'fetch'],
+          ['https://cdn.test/error', 'text/plain', 'fetch'],
+          ['https://cdn.test/missing', 'text/plain', 'fetch'],
+        ], checkBody, false, false, null, 'https://site.test/watch', async url => {
+          cacheReads.push(url);
+          if (url.endsWith('error')) throw new Error('Storage unavailable');
+          if (url.endsWith('missing')) return undefined;
+          return Object.defineProperty(new Response(url.endsWith('1') ? master : '<html>login</html>'), 'url', { value: url });
+        });
+        check(world + ' controlled pages use exact cached bodies and never replay misses through a worker',
+          !worker.calls.length && cacheReads.length === 4 && worker.hits.length === 1 &&
+          worker.hits[0].u === 'https://cdn.test/opaque?q=1');
+        const received = url => ['https://cdn.test/' + url, 'text/plain', 'fetch', 0, { workerStart: 1 }];
+        const unrelated = await masked(world, [], ['other', 'synthetic', 'redirect'].map(received),
+          checkBody, false, false, null, 'https://site.test/watch', async url => Object.defineProperties(new Response(master), {
+            url: { value: url.endsWith('other') ? 'https://cdn.test/else' : url.endsWith('synthetic') ? '' : url },
+            redirected: { value: url.endsWith('redirect') },
+          }));
+        check(world + ' ignores unrelated, synthetic and redirected worker cache entries', !unrelated.hits.length && !unrelated.calls.length);
+        const staleEntry = await masked(world, [], [
+          ['https://cdn.test/stale', 'text/plain', 'fetch', 0, { decodedBodySize: 27 }],
+        ], checkBody, false, false, null, 'https://site.test/watch', async url => Object.defineProperty(
+          new Response(master, { headers: { 'Content-Length': String(master.length) } }), 'url', { value: url }));
+        check(world + ' rejects a stale worker response with a different body length', !staleEntry.hits.length && !staleEntry.calls.length);
+        let cancelled = false;
+        const stalled = await masked(world, [], [received('stalled')], checkBody, false, false,
+          ({ suspend }) => suspend(), 'https://site.test/watch', async url => Object.defineProperty(
+            new Response(new ReadableStream({ cancel() { cancelled = true; } })), 'url', { value: url }));
+        check(world + ' suspending a tab cancels an outstanding cache reader', cancelled && !stalled.hits.length);
+        const older = await masked(world, [], [
+          ...Array.from({ length: 40 }, (_, i) => ['https://cdn.test/l' + i, 'text/plain', 'fetch', 0, { decodedBodySize: 999999 }]),
+          received('legacy'),
+        ], checkBody, false, true, null, 'https://site.test/watch', async url =>
+          Object.defineProperty(new Response(master), 'url', { value: url }));
+        check(world + ' legacy worker header checks leave budget for a cached playlist',
+          !older.calls.length && older.hits.length === 1 && older.hits[0].u.endsWith('/legacy'));
+        const legacyWorker = await masked(world, [], [
+          ['https://cdn.test/live.mpd', '', 'fetch', 0, { workerStart: 1, responseStatus: undefined }],
+          ['https://cdn.test/no.mpd', '', 'fetch', 0, { workerStart: 1, responseStatus: 0 }],
+        ], checkBody);
+        check(world + ' preserves older worker playlist timing without admitting failed loads',
+          legacyWorker.hits.length === 1 && legacyWorker.hits[0].u.endsWith('/live.mpd'));
         const missed = await masked(world, [[local + '/list', 'text/plain']], [], () => new Response('', {status: 504}), false, false, null, local + '/watch');
         check(world + ' no network fallback on LAN cache miss', missed.calls.length === 1 && !missed.hits.length);
         const scripts = Array.from({length: 8}, (_, i) => ['https://cdn.test/s' + i + '.js', 'application/javascript']);
@@ -767,6 +873,17 @@ async function main() {
           const result = await masked(world, [txt], [], () => prefix);
           check(world + ' counts only real tags and attributes regardless of order', Boolean(result.hits.length) === expected, prefix);
         }
+        const fromRange = await masked(world, [['https://static.test/unknown', 'text/plain', 'fetch', 0, { responseStatus: 206 }]], [],
+          () => new Response(master, { status: 206, headers: { 'Content-Range': 'bytes 0-' + (master.length - 1) + '/9000' } }));
+        check(world + ' an extensionless partial player load can prove HLS at byte zero', fromRange.hits.length === 1);
+        const offset = await masked(world, [txt], [], () => new Response(master, {
+          status: 206, headers: { 'Content-Range': 'bytes 1-' + master.length + '/9000' },
+        }));
+        check(world + ' an interior slice cannot identify a playlist', !offset.hits.length);
+        const shortRange = await masked(world, [txt], [], () => new Response(master, {
+          status: 206, headers: { 'Content-Range': 'bytes 0-0/9000' },
+        }));
+        check(world + ' an overlong range cannot prove a playlist', !shortRange.hits.length);
         const complete = await masked(world, [txt], [], () => new Response(master.trim(), {
           status: 206, headers: { 'Content-Range': 'bytes 0-' + (master.trim().length - 1) + '/' + master.trim().length },
         }));
@@ -822,6 +939,14 @@ async function main() {
           const body = url => (url === at + 'list?id=5' ? text : piece);
           const said = r => r.sent.filter(m => m.t === 'l');
           const named = [at + 'snd.m3u8', at + 'hi.m3u8?t=1', 'https://other.test/lo.m3u8', at + 'i/f.m3u8'];
+          const hiddenPair = await masked(world, [], ['master.m3u8', 'hi.m3u8'].map(name =>
+            [at + name, '', 'fetch', 0, { responseStatus: undefined }]), () => text);
+          check(world + ' keeps HLS grouping when timing status is unavailable', !own ||
+            said(hiddenPair).some(m => m.u === at + 'master.m3u8' && m.l.includes(at + 'hi.m3u8?t=1')));
+          const plainPair = await masked(world, [], ['master.m3u8', 'hi.m3u8'].map(name =>
+            [at + name, 'text/plain', 'fetch']), () => text);
+          check(world + ' generic fetch playlists retain master and child grouping', !own ||
+            said(plainPair).some(m => m.u === at + 'master.m3u8' && m.l.includes(at + 'hi.m3u8?t=1')));
           for (const [when, before, after] of [['before play', typed('list?id=5', 'hi.m3u8?t=1', 'snd.m3u8'), []], ['after play', [], typed('list?id=5', 'hi.m3u8?t=1', 'snd.m3u8')]]) {
             const r = await masked(world, before, after, body);
             check(world + ' reads the first playlist once and says what it names, ' + when, own
@@ -920,6 +1045,10 @@ async function main() {
           const big = { decodedBodySize: 900000 };
           const load = (name, type = 'video/mp4', more = big) => ['https://cdn.test/' + name, type, 'fetch', undefined, more];
           const files = r => r.sent.filter(m => m.t === 'f');
+          const localFilm = await masked(world, [], [[local + '/play', 'video/mp4', 'fetch', undefined, big]],
+            answer(film), false, false, null, local + '/watch');
+          check(world + ' a local whole file stays cache-only', files(localFilm).length === 1 &&
+            localFilm.calls.length === 1 && localFilm.calls[0].init.cache === 'only-if-cached');
           const both = await masked(world, [], [load('rawn/9v'), load('rawn/9a', 'audio/mp4')], u => answer(u.endsWith('9a') ? song : film)());
           check(world + ' finds the picture and the sound a script loads for the player', files(both).map(m => m.u + ' ' + m.m + ' ' + m.z + ' ' + m.n).join() ===
             'https://cdn.test/rawn/9v video/mp4 900000 one,https://cdn.test/rawn/9a audio/mp4 900000 one', JSON.stringify(files(both)));
@@ -1277,7 +1406,7 @@ async function main() {
           .replace('$scanExtra', extra).replace('$after', after.replaceAll('\\n', '\n'));
         const script = template.replace('$nonce', nonce).replace(/^\$\{sources\(.*\)\}$/m, () => sources);
         const reports = [];
-        const win = kept?.win ?? { addEventListener() {} };
+        const win = kept?.win ?? { ...kept, addEventListener() {} };
         win.MaglevScan = { report: m => reports.push(JSON.parse(m)) };
         const doc = { URL: page, baseURI: page, images: [], addEventListener() {}, ...kept?.doc, querySelectorAll: s => selectors[s] ?? [] };
         new Function('window', 'document', 'setTimeout', script)(win, doc, () => {});
@@ -1295,16 +1424,57 @@ async function main() {
         for (let i = 1; i <= 30; i++) mainScan('https://blog.test/' + i, {}, 'n' + i, kept);
         check('thirty address changes leave one scan listening, not thirty', one > 4 && live.length === one, one + ' then ' + live.length);
       }
+      const opaqueUrl = 'https://cdn.test/p/8?x=a%2Fb&x=2';
+      const playingBlob = video({ currentSrc: 'blob:https://blog.test/id' });
+      Object.assign(playingBlob, { paused: false, readyState: 3 });
+      const activeSource = (status = 200, url = opaqueUrl, extra = {}) =>
+        mainScan('https://blog.test/post', { 'video,audio': [playingBlob] }, 'player', {
+          win: { addEventListener() {}, performance: { getEntriesByName: name => name === url ? [{ name, initiatorType: 'fetch', responseStatus: status }] : [] }, ...extra },
+        });
+      const shaka = {
+        getMediaElement: () => playingBlob, getAssetUri: () => opaqueUrl,
+        getManifestType: () => 'DASH', drmInfo: () => null,
+      };
+      playingBlob.ui = { getControls: () => ({ getPlayer: () => ({}), getLocalPlayer: () => shaka }) };
+      check('Shaka identifies a no-store DASH source on the active element',
+        activeSource()[0]?.m === 'application/dash+xml' && activeSource()[0]?.u === opaqueUrl);
+      check('a failed or different request cannot confirm a player URL',
+        !activeSource(403).length && !activeSource(0).length && !activeSource(200, opaqueUrl + '1').length);
+      playingBlob.mediaKeys = {};
+      check('encrypted player metadata is ignored', !activeSource().length);
+      playingBlob.mediaKeys = null;
+      shaka.getMediaElement = () => video({});
+      check('another element cannot supply a manifest', !activeSource().length);
+      delete playingBlob.ui;
+      const container = { id: 'watch', querySelector: () => playingBlob };
+      playingBlob.closest = selector => selector === '.video-js' ? container : null;
+      const vjs = { getPlayer: id => id === 'watch' && ({
+        el: () => container, currentSource: () => ({ src: opaqueUrl, type: 'application/x-mpegURL; label=dash' }),
+      }) };
+      check('Video.js identifies the exact observed extensionless HLS request',
+        activeSource(206, opaqueUrl, { videojs: vjs })[0]?.m === 'application/vnd.apple.mpegurl');
+      container.querySelector = () => video({});
+      check('a nested preview cannot use the main player source', !activeSource(200, opaqueUrl, { videojs: vjs }).length);
+      check('a throwing player is ignored', !activeSource(200, opaqueUrl, { videojs: { getPlayer() { throw Error(); } } }).length);
       const trackPlayer = video({});
-      const tracks = [el('track', { src: '/en.vtt', kind: 'captions' }), el('track', { src: '/fr.ttml' }),
+      const tracks = [el('track', { src: '/en.vtt', kind: 'captions' }), el('track', { src: '/fr.ttml' }), el('track', { src: '/ar.ssa' }),
         el('track', { src: '/de.dfxp', kind: 'subtitles' }), el('track', { src: '/chapters.vtt', kind: 'chapters' }),
         el('track', { src: 'data:text/vtt,WEBVTT', kind: 'captions' }),
         el('track', { src: '/installer.apk?name=caption.vtt' }), el('track', { src: '/opaque?file=caption.ttml' })];
       trackPlayer.querySelectorAll = selector => selector === 'track[src]' ? tracks : [];
+      const observedTracks = mainScan('https://blog.test/post', { 'video track[src],audio track[src]': [
+        el('track', { src: '/sub?id=1' }), el('track', { src: '/sub?id=2' }), el('track', { src: '/sub?id=3' }),
+        el('track', { src: '/setup.apk' }), el('track', { src: '/sub?id=4', kind: 'metadata' }),
+      ] }, 'subtitles', { performance: { getEntriesByName: name => [{
+        contentType: name.endsWith('2') ? 'text/html' : 'text/vtt', responseStatus: name.endsWith('3') ? 403 : 200,
+      }] } });
+      check('an extensionless caption needs a successful subtitle response for that exact address',
+        observedTracks.length === 1 && observedTracks[0].u === 'https://blog.test/sub?id=1' &&
+        observedTracks[0].m === 'text/vtt' && observedTracks[0].t === 'caption');
       const trackRows = mainScan('https://blog.test/post', { 'video,audio': [trackPlayer] }, 'tracks');
       check('explicit caption tracks use the ordinary file path',
-        trackRows.length === 3 && trackRows.every(row => row.t === 'link') &&
-        trackRows.map(row => row.u).join(',') === 'https://blog.test/en.vtt,https://blog.test/fr.ttml,https://blog.test/de.dfxp');
+        trackRows.length === 4 && trackRows.every(row => row.t === 'link') &&
+        trackRows.map(row => row.u).join(',') === 'https://blog.test/en.vtt,https://blog.test/fr.ttml,https://blog.test/ar.ssa,https://blog.test/de.dfxp');
       check('subtitle extensions are excluded from manifest probes',
         /NOT_LIST = .*vtt\|srt\|ttml\|dfxp/.test(scanKt));
       const root = 'http://127.0.0.1:8765/', history = root + 'history/';
@@ -1438,7 +1608,7 @@ async function main() {
     check('the tray processes withdrawal even without additions',
       f.mergeFound([mk('a'), mk('b')], [], ['a']).map(i => i.id).join() === 'b');
     check('the view forwards frame ownership and removal ids to the tray',
-      viewKt.includes('tracker.add(item, frame, e.slot)') && viewKt.includes('tracker.reconcile(frame, it)') &&
+      viewKt.includes('tracker.add(declaration, frame, e.slot)') && viewKt.includes('tracker.reconcile(frame, it)') &&
       viewKt.includes('"removedIds" to removed') && read('app/browser.tsx').includes('mergeFound(d.found, e.items, e.removedIds, d.lastUrl, d.page?.documentId, e.documentId)'));
     const changes = [video({ src: '/a.mp4' })];
     const returning = run('maglevFrameScan', { selectors: { 'video,audio': changes } });
@@ -1627,6 +1797,31 @@ async function main() {
       byUrl.get('https://cdn.test/player/episode')?.t === 'audio' &&
       byUrl.get('https://blog.test/podcast/bonus')?.t === 'audio' &&
       !audio.some(row => row.u.startsWith('javascript:')));
+    const mediaGraph = items(run('maglevFrameScan', { selectors: {
+      script: [el('script', { type: 'application/ld+json' }, JSON.stringify({ '@graph': [
+        { '@type': ['CreativeWork', 'https://schema.org/MediaObject'], contentUrl: '/watch?a=1', encodingFormat: 'video/mp4', name: 'Short film' },
+        { '@type': 'PodcastEpisode', name: 'Part one', url: '/show', associatedMedia: [
+          { '@type': 'MediaObject', contentUrl: { url: '/play' }, encodingFormat: 'audio/mpeg; codecs=mp3' },
+          { '@type': 'MediaObject', contentUrl: '/cover.jpg', encodingFormat: 'image/jpeg' },
+        ] },
+        { '@type': 'PodcastEpisode', contentUrl: '/two.mp3?key=2', name: 'Part two' },
+        { '@type': 'PodcastEpisode', contentUrl: '/three.webm', name: 'On camera' },
+        { '@type': 'MediaObject', contentUrl: '/article.html', encodingFormat: 'audio/mpeg' },
+        { '@type': 'MediaObject', contentUrl: '/art.jpg?src=/sound.mp3', encodingFormat: 'audio/mpeg' },
+        { '@type': 'MediaObject', contentUrl: '/cover', encodingFormat: 'image/png' },
+        { '@type': 'MediaObject', contentUrl: '/player', encodingFormat: 'audio/mpegurl' },
+        { '@type': 'MediaObject', contentUrl: '/fake.m3u8', encodingFormat: 'audio/mpeg' },
+        { '@type': 'MediaObject', contentUrl: 'https://user@cdn.test/file.mp3' },
+        { '@type': 'MediaObject', contentUrl: '/art%2Ejpg', encodingFormat: 'audio/mpeg' },
+        { '@type': 'PodcastEpisode', contentUrl: '/article', url: '/other.mp3' },
+        { '@type': 'Article', contentUrl: '/page.mp4' },
+      ] }))],
+    } }));
+    check('generic media and podcast files require a direct media path or an explicit encoding on an opaque file',
+      mediaGraph.map(row => [row.t, row.u, row.pt].join(' ')).join('|') === [
+        'video https://blog.test/watch?a=1 Short film', 'audio https://blog.test/play Part one',
+        'audio https://blog.test/two.mp3?key=2 Part two', 'video https://blog.test/three.webm On camera',
+      ].join('|'), JSON.stringify(mediaGraph));
     check('direct audio is found alongside an HLS manifest without accepting a query-only extension or a bare filename',
       byUrl.get('https://blog.test/clip.mp3?token=1')?.t === 'audio' &&
       byUrl.get('https://blog.test/live.m3u8')?.t === 'video' &&
@@ -1647,6 +1842,11 @@ async function main() {
         urls(inScript(String.raw`{"u":"https:\u002F\u002Fcdn.test\u002Fa.m3u8?x=1\u0026y=2"}`)) === 'https://cdn.test/a.m3u8?x=1&y=2'
         && urls(inScript(String.raw`u='https:\x2F\x2Fcdn.test\x2Fb.mp4'`)) === 'https://cdn.test/b.mp4'
         && urls(inScript(String.raw`push([1,"{\"hls\":\"https:\\/\\/cdn.test\\/c.m3u8\"}"])`)) === 'https://cdn.test/c.m3u8');
+      check('script Smooth sources require a manifest path or explicit format',
+        urls(inScript('u="/movie.ism/Manifest?token=a",v="/movie.ism/QualityLevels(1)/Fragments(video=0)"')) === 'https://blog.test/movie.ism/Manifest?token=a' &&
+        inScript('{type:"application/vnd.ms-sstr+xml",src:"/play/3"}')[0]?.m === 'application/vnd.ms-sstr+xml');
+      check('inline sources resolve watch endpoints and ignore nested path decoys',
+        urls(inScript(String.raw`["watch/m3u8","https:\/\/cdn.test\/watch\/m3u8?t=1","/a?next=/watch/m3u8","/watch/m3u8/x"]`)) === 'https://blog.test/watch/m3u8,https://cdn.test/watch/m3u8?t=1');
       check('a WebM address in a script is a video', urls(inScript('u="https://cdn.test/a.webm"')) === 'https://cdn.test/a.webm');
       check('a template is not an address', inScript('u="{base}/x.mp4",v="/a/{id}.mp4",w="/a/b.mp4?t={token}"').length === 0);
       for (const [text, mime] of [['{file:"https://cdn.test/9921",type:"hls"}', HLS], ['{"type":"application/x-mpegURL","src":"/9921"}', HLS], ["{src:'/9921',type:'application/dash+xml'}", DASH]]) {
@@ -2013,14 +2213,18 @@ async function main() {
         && /addWebMessageListener\(w, FrameScan\.WORLD_OBJECT, rules, world\)/.test(viewKt)
         && !/FrameScan\.PAGE_OBJECT/.test(viewKt)
         && !/FrameScan\.PAGE_SCRIPT/.test(viewKt));
-    check('frame reports reject private and blocked origins and blocked embeds',
+    check('private frame declarations require a matching live profile and stay provisional',
+      /session == profileName && session == privateSession && DownloadCookies.sessionOpen\(session\)/.test(viewKt) &&
+      /if \(privateMode\) item.copy\(provisional = true\)/.test(viewKt) &&
+      /if \(destroyed \|\| pageForgotten \|\| !frameSessionAllowed\(\)/.test(viewKt));
+    check('frame reports reject blocked origins and blocked embeds',
       /privateMode/.test(viewKt.split('private fun onFrameScanMessage')[1]?.split('private fun onSniffMessage')[0] ?? '') &&
       /FilterStore.check\(referer, curUrl, "subdocument"/.test(viewKt) && /e.embedUrl/.test(viewKt));
     {
       const body = (name) => new RegExp('\\n( +)private fun ' + name + '\\([\\s\\S]*?\\n\\1\\}\\n').exec(viewKt)?.[0] ?? '';
       check('only a locked player triggers the protection warning',
         /if \(report\.locked\) \{\s+lockedSeen = true\s+takeBack\(scripted\.keys\.toSet\(\)\)\s+onPageNote\(mapOf\("note" to "drm"\)\)\s+\}/.test(body('onScanReport')));
-      check('a protected page and a request that sent something list no file', /if \(streamFound \|\| lockedSeen\) return/.test(body('onWholeFile')) && /if \(!seen\.byGet/.test(body('onWholeFile')) && /if \(report\.locked\) \{\s+lockedSeen = true\s+takeBack\(scripted\.keys\.toSet\(\)\)/.test(viewKt) && (viewKt.match(/lockedSeen = true/g) ?? []).length === 1);
+      check('a protected page and a request that sent something list no file', /if \(lockedSeen\) return/.test(body('onWholeFile')) && /if \(!seen\.byGet/.test(body('onWholeFile')) && /if \(report\.locked\) \{\s+lockedSeen = true\s+takeBack\(scripted\.keys\.toSet\(\)\)/.test(viewKt) && (viewKt.match(/lockedSeen = true/g) ?? []).length === 1);
       const branches = [...(scanKt.split('fun parse(data: String?, documentId: String)')[1]?.split('private fun addresses')[0] ?? '').matchAll(/^ +((?:"\w", )*"\w") -> /gm)].flatMap((m) => m[1].match(/\w/g));
       const letters = [...new Set([...scanKt.matchAll(/send\(\{ t: ([^,]+),/g)].flatMap((m) => m[1].match(/'\w'/g)).map((l) => l[1]))];
       check('every message of a frame has a letter of its own that the app reads', letters.length >= 7 && new Set(branches).size === branches.length && letters.every((l) => branches.includes(l)), letters.join() + ' read as ' + branches.join());
@@ -2034,7 +2238,10 @@ async function main() {
       check('and the script\'s own look at it is refused before it is sent', /if \(repeatsPost\(url, request\.requestHeaders\)\) return refusedLook\(\)\s+if \(accepted\) posted\.note/.test(viewKt) && /INSPECTION_ACCEPT \} &&\s+url in posted && recentHeaders\.get\(url\)\?\.byGet != true/.test(viewKt));
       check('a sign-in tab gets no script in the page, and every other tab gets it before its first page', /if \(!PageAnswers\.ON \|\| !sniffInWorld \|\| answersIn \|\| !\(mediaInspection \|\| privateMode\)\) return/.test(body('installPageAnswers')) && /fun applyProps\(\) \{[^}]*\}[^}]*installPageAnswers\(webView\)\s+requestThumbnail\(\)\s+val u = pendingUrl/.test(viewKt));
       check('the app keeps which requests were a GET', /byGet = method == "GET"\)/.test(body('noteNetwork')) && /noteNetwork\(url, request\.requestHeaders, mainFrame = request\.isForMainFrame, method = request\.method\)/.test(viewKt));
-      check('a whole file needs a request of this page and no playlist', /return\s+val seen = recentHeaders\.get\(url\) \?: return\s+if \(!seen\.byGet \|\| \(size == 0L && !seen\.whole && !complete\)\) return/.test(body('onWholeFile')));
+      check('mixed pages require whole-file evidence beyond a playlist',
+        /if \(streamFound && \(!seen\.whole \|\| size == 0L \|\| !StreamPieces\.independent\(url\)\)\) return/.test(body('onWholeFile')) &&
+        /classifyLoaded\(url, media, streamFound, seen\.whole && seen\.byGet\)/.test(body('onMediaLoaded')));
+      check('a whole file needs a request of this page', /return\s+val seen = recentHeaders\.get\(url\) \?: return\s+if \(!seen\.byGet \|\| \(size == 0L && !seen\.whole && !complete\)\) return/.test(body('onWholeFile')));
     }
     check('a frame\'s items carry that frame\'s origin as Referer',
       /val referer = origin\?\.toString\(\)/.test(viewKt) && /PageScan\.toItem\(e, curUrl, curTitle, referer\)/.test(viewKt));

@@ -8,6 +8,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { commonCopy } from '../../constants/commonCopy.ts';
 import { perTheme } from '../../constants/perTheme';
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
 import { PressableScale, useNarrowText } from '../ui';
@@ -30,13 +31,17 @@ export function BigValue({ parts, text, tone = 'normal' }: { parts?: Parts[] | n
     <Text style={[s.big, { color }]} numberOfLines={1}>
       {text != null
         ? counted
-        : parts!.map((p, i) => (
-            <Text key={i}>
-              {i > 0 ? ' ' : ''}
-              {countedParts[i] ?? p.n}
-              <Text style={[s.unit, { color: unitColor }]}>{` ${p.unit}`}</Text>
-            </Text>
-          ))}
+        : parts!.map((p, i) => {
+            const after = p.after.trimEnd();
+            return (
+              <Text key={i}>
+                {p.before ? <Text style={[s.unit, { color: unitColor }]}>{p.before}</Text> : null}
+                {countedParts[i] ?? p.n}
+                {after ? <Text style={[s.unit, { color: unitColor }]}>{after}</Text> : null}
+                {p.after.slice(after.length)}
+              </Text>
+            );
+          })}
     </Text>
   );
 }
@@ -115,7 +120,7 @@ export function StatCard({ title, onPress, value, pre, sub, picture, box = 'half
       style={[s.card, full ? s.stretchFull : s.stretch]}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      accessibilityHint="Opens details"
+      accessibilityHint={commonCopy.stats.opensDetails}
     >
       {body}
     </PressableScale>

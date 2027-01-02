@@ -3,6 +3,7 @@ import { Animated, StyleSheet, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, radius, spacing, touch } from '../../constants/theme';
 import { useReduceMotion } from '../motion/useReduceMotion';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 /** Rows shown before the first result arrives. ResultRow's minimum height, so nothing shifts when results replace them. */
 export const SKELETON_FIRST_COUNT = 5;
@@ -31,7 +32,7 @@ export function SkeletonRows({ count = SKELETON_FIRST_COUNT }: { count?: number 
   }, [opacity, reduceMotion]);
 
   return (
-    <Animated.View style={{ opacity }} accessibilityLabel="Loading" accessibilityLiveRegion="polite" importantForAccessibility="yes">
+    <Animated.View style={{ opacity }} accessibilityLabel={discoveryCopy.search.loading} accessibilityLiveRegion="polite" importantForAccessibility="yes">
       {Array.from({ length: count }, (_, i) => (
         <View key={i} style={styles.row} importantForAccessibility="no-hide-descendants">
           <View style={styles.lines}>

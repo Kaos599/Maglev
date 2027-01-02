@@ -44,7 +44,7 @@ pub(super) type Failure = continuity::Failure<FetchFail>;
 /// An old position is usable only after comparing all saved bytes in writer
 /// order, including the init map. A verified transfer never falls back to zero.
 pub(super) async fn verify(
-    ctx: &ReqCtx, memory: &Arc<stream::SegmentMemory>, folder: &Path, name: &str, held: u64, done: usize,
+    ctx: &ReqCtx, versions: &fetch::RangeVersions, memory: &Arc<stream::SegmentMemory>, folder: &Path, name: &str, held: u64, done: usize,
     tracks: &[TrackPlan], current: impl Fn() -> bool + Sync,
 ) -> Result<Recovered, Failure> {
     let mismatch = || Failure::Mismatch;
@@ -64,31 +64,7 @@ pub(super) async fn verify(
         let mut file = OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(path).map_err(|_| mismatch())?;
         let before = file.metadata().ok().and_then(stamp).filter(|m| m.2 == old.bytes).ok_or_else(mismatch)?;
-        let pos = continuity::Checkpoint { done: old.done, total: old.total, bytes: old.bytes, last_len: old.last_len };
-        if track.items.iter().take(old.done).any(|s| s.whole_file || s.key.is_some()) {
-            return Err(mismatch());
-        }
-        // An fMP4 track may start with an initialization map. A map alone
-        // doesn't identify any of the media which would follow.
-        let budget = memory.budget(MAX_SEGMENT_BYTES);
-        if track.role == TrackRole::Vtt {
-            verify_captions(ctx, &budget, track, pos, &file, &current).await?;
-            runs.push((track.role, before, TrackRun {
-                needs_sync: true,
-                file: Arc::new(file), done: old.done, bytes: old.bytes, last_len: old.last_len.unwrap_or(0),
-            }));
-            continue;
-        }
-        let ok = continuity::verify(&mut file, pos, track.items.len(), usize::from(track.fmp4), |i| {
-            // The previous item has been compared and dropped before the next fetch.
-            if i > 0 { budget.release(i - 1); }
-            let budget = &budget;
-            let active = current();
-            async move {
-                if !active { return Err(FetchFail::Short); }
-                as_written(ctx, budget, track, i).await?.ok_or(FetchFail::Short)
-            }
-        }).await?;
+        let ok = check_prefix(ctx, versions, memory, &mut file, &old, track, true, &current).await?;
         runs.push((track.role, before, TrackRun {
             needs_sync: true,
             file: Arc::new(file), done: ok.done, bytes: ok.bytes, last_len: ok.last_len,
@@ -99,6 +75,40 @@ pub(super) async fn verify(
         return Err(mismatch());
     }
     Ok(recovered)
+}
+
+/// Re-read precisely the committed bytes. An ordinary restart may have an unsynced
+/// tail, while a legacy relink separately requires the exact original file length.
+pub(super) async fn check_prefix(
+    ctx: &ReqCtx, versions: &fetch::RangeVersions, memory: &Arc<stream::SegmentMemory>,
+    file: &mut File, old: &TrackSide, track: &TrackPlan, legacy: bool, current: &(impl Fn() -> bool + Sync),
+) -> Result<continuity::VerifiedPosition, Failure> {
+    let mismatch = || Failure::Mismatch;
+    let pos = continuity::Checkpoint { done: old.done, total: old.total, bytes: old.bytes, last_len: old.last_len };
+    if track.items.iter().take(old.done).any(|s| s.whole_file || (legacy && s.key.is_some())) {
+        return Err(mismatch());
+    }
+    // An fMP4 track may start with an initialization map. A map alone
+    // doesn't identify any of the media which would follow.
+    let budget = memory.budget(MAX_SEGMENT_BYTES);
+    let whole = fetch::WholeFile::default();
+    if track.role == TrackRole::Vtt {
+        verify_captions(ctx, versions, &budget, track, pos, file, current).await?;
+        return Ok(continuity::VerifiedPosition { done: old.done, bytes: old.bytes, last_len: old.last_len.unwrap_or(0) });
+    }
+    std::io::Seek::rewind(file).map_err(|_| mismatch())?;
+    let mut prefix = std::io::Read::take(file, old.bytes);
+    continuity::verify(&mut prefix, pos, track.items.len(), if legacy { track.init_items } else { 0 }, |i| {
+        // The previous item has been compared and dropped before the next fetch.
+        if i > 0 { budget.release(i - 1); }
+        let budget = &budget;
+        let active = current();
+        let whole = &whole;
+        async move {
+            if !active { return Err(FetchFail::Short); }
+            as_written(ctx, versions, budget, track, i, Some(whole)).await?.ok_or(FetchFail::Short)
+        }
+    }).await
 }
 
 /// How long part `i` of a WebVTT track is in the file at `from`, when it is there. What a part is saved as depends on the
@@ -114,7 +124,7 @@ fn caption_at(file: &File, from: u64, i: usize, raw: &[u8]) -> Option<u64> {
 
 /// The same check for captions as `continuity::verify`: every saved part is where it should be, and nothing else is.
 async fn verify_captions(
-    ctx: &ReqCtx, budget: &stream::ByteBudget, track: &TrackPlan, held: continuity::Checkpoint, file: &File,
+    ctx: &ReqCtx, versions: &fetch::RangeVersions, budget: &stream::ByteBudget, track: &TrackPlan, held: continuity::Checkpoint, file: &File,
     current: &(impl Fn() -> bool + Sync),
 ) -> Result<(), Failure> {
     if held.done == 0 || held.done > held.total || held.total != track.items.len() {
@@ -123,7 +133,7 @@ async fn verify_captions(
     let (mut at, mut last_len) = (0, 0);
     for i in 0..held.done {
         if !current() { return Err(Failure::Fetch(FetchFail::Short)); }
-        let raw = fetched(ctx, budget, track, i).await.map_err(Failure::Fetch)?.ok_or(Failure::Mismatch)?;
+        let raw = fetched(ctx, versions, budget, track, i, None).await.map_err(Failure::Fetch)?.ok_or(Failure::Mismatch)?;
         budget.release(i);
         last_len = if raw.is_empty() && i + 1 == held.total { 0 } else { caption_at(file, at, i, &raw).ok_or(Failure::Mismatch)? };
         at += last_len;
@@ -137,9 +147,10 @@ async fn verify_captions(
 /// Item `i` of a track as the writer appends it: decrypted, and without the image header some sites put before a
 /// segment. None when what came can't be read. Not for WebVTT (`caption_at`).
 async fn as_written(
-    ctx: &ReqCtx, budget: &stream::ByteBudget, track: &TrackPlan, i: usize,
+    ctx: &ReqCtx, versions: &fetch::RangeVersions, budget: &stream::ByteBudget, track: &TrackPlan, i: usize,
+    whole: Option<&fetch::WholeFile>,
 ) -> Result<Option<Vec<u8>>, FetchFail> {
-    let Some(mut data) = fetched(ctx, budget, track, i).await? else { return Ok(None) };
+    let Some(mut data) = fetched(ctx, versions, budget, track, i, whole).await? else { return Ok(None) };
     if track.role == TrackRole::Ttml {
         return Ok(stream::captions::text(track.role, i, &data));
     }
@@ -147,17 +158,21 @@ async fn as_written(
         let trim = data.len() - strip_ts_prefix(&data).len();
         data.drain(..trim);
     }
-    Ok(Some(data))
+    Ok(track.with_init(i, data))
 }
 
 /// Item `i` of a track, decrypted.
 async fn fetched(
-    ctx: &ReqCtx, budget: &stream::ByteBudget, track: &TrackPlan, i: usize,
+    ctx: &ReqCtx, versions: &fetch::RangeVersions, budget: &stream::ByteBudget, track: &TrackPlan, i: usize,
+    whole: Option<&fetch::WholeFile>,
 ) -> Result<Option<Vec<u8>>, FetchFail> {
     let item = &track.items[i];
     budget.open(i, item.range.map(|(_, len)| len));
-    let mut data = match fetch::fetch_segment(ctx, &item.url, item.range, MAX_SEGMENT_BYTES, budget, i).await {
+    let mut data = match fetch::fetch_segment(ctx, &item.url, item.range, MAX_SEGMENT_BYTES, budget, i, versions).await {
         Err(FetchFail::Empty) => return Ok(Some(Vec::new())),
+        Err(FetchFail::RangeIgnored) if whole.is_some() && item.range.is_some() => {
+            whole.unwrap().fetch(ctx, &item.url, item.range.unwrap(), MAX_SEGMENT_BYTES, budget, i, versions).await?
+        }
         other => other?,
     };
     if let Some(k) = &item.key {
@@ -205,7 +220,7 @@ pub(super) fn ends<'a>(parts: impl Iterator<Item = (&'a File, u64)>) -> Option<S
 ///
 /// None when they are not, and nothing was changed.
 pub(super) async fn claim(
-    ctx: &ReqCtx, memory: &Arc<stream::SegmentMemory>, folder: &Path, name: &str, side: Sidecar,
+    ctx: &ReqCtx, versions: &fetch::RangeVersions, memory: &Arc<stream::SegmentMemory>, folder: &Path, name: &str, side: Sidecar,
     tracks: &[TrackPlan], current: impl Fn() -> bool + Sync,
 ) -> Result<Option<Claimed>, ClaimFail> {
     let Some(saved) = side.stream.as_ref().map(|s| &s.tracks).filter(|s| s.len() == tracks.len()) else { return Ok(None) };
@@ -251,7 +266,7 @@ pub(super) async fn claim(
             if len != 0 && !numbered { return Ok(None); }
             continue;
         }
-        match holds(ctx, &budget, track, old, file, len, &current).await {
+        match holds(ctx, versions, &budget, track, old, file, len, &current).await {
             Ok(true) => compared = true,
             // An answer that can't be compared proves nothing either.
             Ok(false) | Err(FetchFail::TooBig | FetchFail::RangeIgnored) => return Ok(None),
@@ -271,14 +286,14 @@ pub(super) async fn claim(
 /// writer put it. The same check as `last_segment_holds`, except that a request that failed is no answer: taken for other
 /// bytes, one bad connection would leave the part behind and start the download over.
 pub(super) async fn holds(
-    ctx: &ReqCtx, budget: &stream::ByteBudget, track: &TrackPlan, old: &TrackSide, file: &File, len: u64,
+    ctx: &ReqCtx, versions: &fetch::RangeVersions, budget: &stream::ByteBudget, track: &TrackPlan, old: &TrackSide, file: &File, len: u64,
     current: &(impl Fn() -> bool + Sync),
 ) -> Result<bool, FetchFail> {
     if old.done == 0 || old.total != track.items.len() || old.done > old.total || old.bytes == 0 || old.bytes > len {
         return Ok(false);
     }
     // Many qualities share one initialization map. With nothing else saved, no byte behind it may be cut off.
-    if old.done <= usize::from(track.fmp4) && old.bytes != len {
+    if old.done <= track.init_items && old.bytes != len {
         return Ok(false);
     }
     let on_disk = |from: u64, n: usize| {
@@ -301,13 +316,13 @@ pub(super) async fn holds(
     }
     if !current() { return Err(FetchFail::Short); }
     if track.role == TrackRole::Vtt {
-        let Some(raw) = fetched(ctx, budget, track, last).await? else { return Ok(false) };
+        let Some(raw) = fetched(ctx, versions, budget, track, last, None).await? else { return Ok(false) };
         budget.release(last);
         // Without a saved length it is a part of an older version, which wrote every part in one way.
         let n = old.last_len.or_else(|| stream::captions::text(track.role, last, &raw).map(|t| t.len() as u64)).unwrap_or(0);
         return Ok(n > 0 && n <= old.bytes && (last > 0 || n == old.bytes) && caption_at(file, old.bytes - n, last, &raw) == Some(n));
     }
-    let Some(mut item) = as_written(ctx, budget, track, last).await? else { return Ok(false) };
+    let Some(mut item) = as_written(ctx, versions, budget, track, last, None).await? else { return Ok(false) };
     budget.release(last);
     if item.is_empty() {
         // Bytes of it were saved, so this is the server's trouble of the moment.
@@ -315,7 +330,7 @@ pub(super) async fn holds(
         // The stream ends with a segment that holds nothing, so the one before it ends the part.
         if old.done != old.total || last == 0 { return Ok(false); }
         last -= 1;
-        let Some(before) = as_written(ctx, budget, track, last).await? else { return Ok(false) };
+        let Some(before) = as_written(ctx, versions, budget, track, last, None).await? else { return Ok(false) };
         budget.release(last);
         item = before;
     }

@@ -16,11 +16,10 @@ function check(name, cond, extra) {
 }
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-function checkHttpAuthScreens() {
+function checkHttpAuthScreens({ browserTabs, historyCopy }) {
   const assert = require('node:assert/strict');
   const dialog = read('components/browser/HttpAuthDialog.tsx');
   const tab = read('components/browser/TabWebView.tsx');
-  const copy = read('constants/copy.ts');
   check('a prompt hidden by another app stays open', /\{auth && auth\.privateMode === !!privateMode \? \(\s*<HttpAuthDialog[^>]*visible=\{active\}/.test(tab) &&
     /<Sheet\s+variant="full"\s+scroll\s+visible=\{visible && !waiting\}/.test(dialog));
   check('TalkBack hears a rejected sign-in and a failed save', /<Note alert>\{c\.box\.refused\}/.test(dialog) && /<Note alert>\{error\}/.test(dialog) &&
@@ -28,10 +27,11 @@ function checkHttpAuthScreens() {
   check('a site cannot fill the dialog with its realm', /<Note lines=\{2\}>\{c\.area\(realm\)\}<\/Note>/.test(dialog) && /numberOfLines=\{lines\}/.test(dialog));
   // WebView holds a sign-in on plain http and in a private tab too. Only an https page outside private browsing can have a saved one.
   const site = read('app/browser.tsx');
-  check('the site clear says on every page that a sign-in may last until a restart', /clearSiteLive: '[^']*until you restart Maglev\.'/.test(copy) &&
+  check('the site clear says on every page that a sign-in may last until a restart', browserTabs.thisPage.clearSiteLive.endsWith('until you restart Maglev.') &&
     /clearSiteBody\(pageHost\)\}\s*\{browserTabs\.thisPage\.clearSiteLive\}\s*\{\(!prefs\.privateBrowsing \|\| activeSignInSite\) && page\?\.url\.startsWith\('https:\/\/'\) \? browserTabs\.thisPage\.clearSiteSignIns : null\}/.test(site));
   // A WebView without DELETE_BROWSING_DATA keeps them when the cookies go.
-  check('Clear browsing data does not promise to end every sign-in', /dataSubtitle: '[^']*may stay signed in until you restart Maglev\./.test(copy));
+  check('Clear browsing data does not promise to end every sign-in', historyCopy.sheet.dataSubtitle.includes('may stay signed in until you restart Maglev.') &&
+    /subtitle=\{mode === 'range' \? copy\.rangeSubtitle : copy\.dataSubtitle\}/.test(read('components/browser/ClearHistorySheet.tsx')));
   // An ambiguous older list is never read or imported. Only a confirmed clear can remove it.
   const users = [];
   const walk = (dir) => {
@@ -49,12 +49,65 @@ function checkHttpAuthScreens() {
     /if \(state\?\.pending !== true\) return null/.test(move) &&
     /await SecureStore\.deleteItemAsync\(OLD_SIGN_INS\)/.test(move) &&
     /source\.passwordsMoveOld\(CLEAR_COMPLETE\)/.test(move));
-  check('both clears say that saved passwords stay', /dataSubtitle: '[^']*Saved passwords stay unless you tick them\.'/.test(copy) && /clearSiteSignIns: ' Saved passwords stay\.'/.test(copy));
+  check('both clears say that saved passwords stay', historyCopy.sheet.dataSubtitle.endsWith('Saved passwords stay unless you tick them.') && browserTabs.thisPage.clearSiteSignIns === ' Saved passwords stay.');
   check('a saved sign-in is answered by Kotlin, never with a password from here', /answerHttpAuthSaved\(request\.id, entryId\)/.test(dialog) && !/\.password\b/.test(dialog));
 }
 
+async function checkBrowserFallbacks(browserCopy) {
+  const ts = require('typescript');
+  const { localise } = await import('../utils/i18n/defineCopy.ts');
+  const wrapper = read('modules/maglev-engine/src/MaglevBrowser.tsx');
+  const { outputText } = ts.transpileModule(wrapper, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+  });
+  const load = new Function('require', 'exports', outputText);
+  const mount = (platform, native, copy) => {
+    const bridge = {};
+    const modules = {
+      react: {
+        createElement: (_type, _props, ...children) => ({ children }),
+        forwardRef: render => render,
+        useRef: current => ({ current }),
+        useImperativeHandle() {},
+        useState: initial => [initial()],
+        useEffect() {},
+      },
+      'expo-modules-core': {
+        Platform: { OS: platform },
+        requireNativeViewManager: () => 'NativeView',
+        requireOptionalNativeModule: () => native,
+      },
+      'react-native': { StyleSheet: { create: styles => styles }, Text: 'Text', View: 'View' },
+      '../../../constants/browserCopy.ts': { browserCopy: copy },
+    };
+    load(specifier => {
+      if (!Object.hasOwn(modules, specifier)) throw new Error(`Unexpected browser import: ${specifier}`);
+      return modules[specifier];
+    }, bridge);
+    return { label: bridge.MaglevBrowser({}).children[0].children[0], filters: bridge.filtersStatus() };
+  };
+  const englishUnavailable = mount('web', null, browserCopy);
+  const englishNoWebView = mount('android', { webViewAvailable: () => false }, browserCopy);
+  check('browser fallback labels retain their English copy', englishUnavailable.label === "The browser isn't available in this build." &&
+    englishNoWebView.label === "Maglev's browser needs Android System WebView or Chrome.");
+  const translated = localise('browser', browserCopy, {
+    'browser.fallback.unavailable': 'Browser unavailable fixture',
+    'browser.fallback.noWebView': 'WebView unavailable fixture',
+  });
+  const unavailable = mount('web', null, translated);
+  const noWebView = mount('android', { webViewAvailable: () => false }, translated);
+  check('the browser fallback labels use the active catalog', unavailable.label === 'Browser unavailable fixture' && noWebView.label === 'WebView unavailable fixture');
+  const filterFailure = await unavailable.filters;
+  check('filter availability uses the catalog message and keeps its error code',
+    filterFailure.ok === false && filterFailure.code === 'ENGINE_UNAVAILABLE' && filterFailure.message === 'Browser unavailable fixture');
+}
+
 async function main() {
-  checkHttpAuthScreens();
+  const copy = await import('../constants/copy.ts');
+  const browser = await import('../constants/browserCopy.ts');
+  const add = await import('../constants/addCopy.ts');
+  checkHttpAuthScreens(copy);
+  await checkBrowserFallbacks(browser.browserCopy);
   const u = await import('../utils/browserUrl.ts');
   const prefs = await import('../utils/prefs/browser.ts');
   const f = await import('../components/browser/foundFilter.ts');
@@ -66,16 +119,50 @@ async function main() {
     const from = br.indexOf('    onDownloadRequest: (id, e) => {');
     const handler = br.slice(from, br.indexOf('    onMagnet: (_id, e)', from));
     const code = ts.transpileModule('({' + handler + '}).onDownloadRequest', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-    const sheet = (event) => {
+    const sheet = (event, data = { page: null }) => {
       let target;
       vm.runInNewContext(code, {
         ...f, ...u, session: { looked() {} }, getBrowserPrefs: () => ({ privateBrowsing: false, nameFilesAfterPage: false }), signInForTab: () => null,
-        getData: () => ({ page: null }), patch() {}, opensSaveSheet: (tapped) => tapped, activeIdRef: { current: 't' },
-        showNotice() {}, playlistKind: () => null, isSameUrl: () => false, tabIsPrivate: (_id, marked) => marked === true,
+        getData: () => data, patch() {}, opensSaveSheet: (tapped) => tapped, activeIdRef: { current: 't' },
+        showNotice() {}, openStreamFor: (url, kind) => { target = { url, kind }; }, playlistKind: () => null, isSameUrl: () => false, tabIsPrivate: (_id, marked) => marked === true,
         nameFromUrl: (url) => url.split('/').pop(), openTarget: (t) => { target = t; },
       })('t', { tapped: true, referer: null, ...event });
       return target;
     };
+    const url = 'https://cdn.test/watch?k=a%2Bb&k=2';
+    const page = { url: 'https://site.test/player', documentId: 'active' };
+    const row = { id: 'seen', url, pageUrl: page.url, name: 'film', source: 'stream-sniff', stream: 'dash' };
+    const observed = { page, found: [row] };
+    const tap = (extra, data = observed) => sheet({ url, mime: 'application/octet-stream', ...extra }, data);
+    check('a tap on an exact observed playlist opens qualities', tap({})?.kind === 'dash');
+    check('a new query, a typed URL, an ordinary file or an installer cannot inherit the stream type',
+      !tap({ url: url + '0' })?.kind && !tap({ noReferer: true })?.kind && !tap({ mime: 'application/pdf' })?.kind &&
+      tap({ name: 'app.apk' })?.installer === true && !tap({ handed: true })?.kind);
+    const link = br.slice(br.indexOf('  const downloadLink = useCallback('), br.indexOf('  const notify = useCallback(', br.indexOf('  const downloadLink = useCallback(')));
+    const longPress = (data, address = url) => {
+      let target;
+      const js = ts.transpileModule(link + '\ndownloadLink(address);', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+      vm.runInNewContext(js, {
+        ...f, address, getData: () => data, useCallback: fn => fn, activeIdRef: { current: 't' },
+        nameFromUrl: () => 'file', getBrowserPrefs: () => ({}), openTarget: t => { target = t; },
+        playlistKind: () => null, openStreamFor: (url, stream) => { target = { url, stream }; },
+        setStreamItem: item => { target = item; },
+      });
+      return target;
+    };
+    check('long-press uses the confirmed playlist in this tab and leaves ordinary links alone',
+      longPress(observed, url + '#start')?.stream === 'dash' && !longPress(observed, url + '1')?.stream);
+    const privateTab = { private: true, session: 'active-private' };
+    const privateData = { page: { ...page, ...privateTab }, found: [{ ...row, ...privateTab, stream: 'hls' }] };
+    check('a confirmed private playlist stays inside its own session',
+      tap(privateTab, privateData)?.kind === 'hls' && !tap({ ...privateTab, session: 'closed' }, privateData)?.kind &&
+      longPress(privateData)?.session === privateTab.session && longPress(privateData)?.private === true);
+    const conflict = { page, found: [row, { ...row, stream: 'hls' }] };
+    check('conflicting playlist evidence leaves the save sheet in control', !tap({}, conflict)?.kind && !longPress(conflict)?.stream);
+    for (const changed of [{ provisional: true }, { private: true }, { session: 'closed' }, { pageUrl: page.url + '/old' }, { installer: true }]) {
+      const data = { page, found: [{ ...row, ...changed }] };
+      check('tap and long-press reject stale or unsafe evidence ' + Object.keys(changed)[0], !tap({}, data)?.kind && !longPress(data)?.stream);
+    }
     for (const name of ['app.apk', 'Setup.EXE']) {
       check('a tapped ' + name + ' warns', sheet({ url: 'https://a.test/get/1', name })?.installer === true);
     }
@@ -127,6 +214,10 @@ async function main() {
         downloadConflict: async () => ({ ok: true, conflict: null, plan: 'fixture-plan' }),
       } },
       '../ui': { Banner: 'Banner', Button: 'Button', ButtonPair: 'ButtonPair', TextField: 'TextField' },
+      '../../constants/copy': copy,
+      '../../constants/browserCopy': browser,
+      '../../constants/addCopy': add,
+      '../../constants/format': await import('../constants/format.ts'),
       '../../context/ThemeContext': { useTheme: () => ({ colors: {} }) },
       '../../context/SettingsContext': { useSettings: () => ({ settings: { storage: { sortByType }, network: {} } }) },
       '../../context/EngineContext': {
@@ -136,6 +227,7 @@ async function main() {
       '../../utils/useDownloadAdmission': { useDownloadAdmission: () => ({ doesntFit: false }) },
       '../../utils/downloadCopy': await import('../utils/downloadCopy.ts'),
       '../../utils/downloadDuplicate': await import('../utils/downloadDuplicate.ts'),
+      '../../utils/i18n/defineCopy': await import('../utils/i18n/defineCopy.ts'),
       '../../utils/prefs/browser': { getBrowserPrefs: () => ({}) },
       '../../utils/prefs/linkDownloads': { partsSegments: () => ({}) },
       '../../utils/saveChoice': saveChoice,
@@ -189,7 +281,7 @@ async function main() {
       field = saveCard = null;
       const walk = (n) => {
         if (Array.isArray(n)) n.forEach(walk);
-        else if (n?.props) {
+        else if (n && typeof n === 'object' && n.props) {
           if (n.tag === 'Banner' && n.props.tone === 'warning') warned = true;
           if (n.tag === 'Button' && !(n.props.disabled || n.props.held || n.props.loading)) {
             buttons[n.props.label] = n.props.onPress;
@@ -1162,6 +1254,12 @@ async function main() {
   const sc = await import('../components/browser/streamChoice.ts');
   const V = (id, height, bandwidth, estBytes, audio = 'muxed') => ({ id, height, width: null, bandwidth, codecs: null, estBytes, audio });
   const vs = [V('a', 720, 2e6, 1.5e9), V('b', 1080, 4e6, 1.2 * 1024 ** 3), V('c', 480, 1e6, null)];
+  const separate = V('x', 720, 300000, 375000, 'separate');
+  const audioProbe = { kind: 'smooth', durationSec: 10, audioTracks: [{ id: 'en', bandwidth: 64000 }, { id: 'de', bandwidth: 128000 }] };
+  check('selected separate audio counts towards admission without counting HLS twice',
+    sc.selectionBytes(separate, audioProbe, null) === 455000 &&
+    sc.selectionBytes(separate, { ...audioProbe, kind: 'dash' }, 'de') === 535000 &&
+    sc.selectionBytes(separate, { ...audioProbe, kind: 'hls' }, 'de') === 375000);
   const plain = V('single', null, 0, null);
   check('a playlist with no height or bandwidth has no invented quality tier', sc.qualityLabel(plain, [plain]) === 'Stream');
   const other = { ...plain, id: 'another' };
@@ -1174,7 +1272,9 @@ async function main() {
   }));
   check('unreported stream rates are unknown', [0, -1, NaN, Infinity].every(n => streamBitrate?.(n) === 'Bitrate unknown'));
   check('small positive stream rates never round to zero', streamBitrate?.(32000) === '32 kbps' && streamBitrate?.(512000) === '0.5 Mbps');
-  check('the stream sheet keeps Start in a pair with Cancel, under Copy link', /label="Copy link"[\s\S]*<ButtonPair>[\s\S]*label="Start"[\s\S]*label="Cancel"[\s\S]*<\/ButtonPair>/.test(read('components/browser/StreamSheet.tsx')));
+  check('the stream sheet keeps Start in a pair with Cancel, under Copy link',
+    browser.browserCopy.stream.copyLink === 'Copy link' && browser.browserCopy.stream.start === 'Start' && browser.browserCopy.stream.cancel === 'Cancel' &&
+    /label=\{bc\.stream\.copyLink\}[\s\S]*<ButtonPair>[\s\S]*label=\{bc\.stream\.start\}[\s\S]*label=\{bc\.stream\.cancel\}[\s\S]*<\/ButtonPair>/.test(read('components/browser/StreamSheet.tsx')));
   check('the stream sheet formats the advertised bitrate', read('components/browser/StreamSheet.tsx').includes('streamBitrate(v.bandwidth)'));
   check('default is the tallest', sc.defaultVariant(vs).id === 'b' && sc.defaultVariant([]) === null);
   check('default without heights is the biggest bandwidth', sc.defaultVariant([V('x', null, 1e6, null), V('y', null, 3e6, null)]).id === 'y');
@@ -1190,6 +1290,17 @@ async function main() {
     const b1 = { ...vid, id: 'b1', height: null, bandwidth: 1 }, b2 = { ...vid, id: 'b2', height: null, bandwidth: 2 };
     check('audio-only does not shift the quality tiers', sc.qualityName(b1, [b1, b2, au]) === 'Low quality' && sc.qualityName(b2, [b1, b2, au]) === 'High quality');
   }
+  const { playlistKind } = await import('../components/browser/defaultName.ts');
+  for (const url of ['https://cdn.test/film.ism/Manifest?token=x', '/video.ISML/manifest#start']) {
+    check('Smooth Streaming keeps its own kind for ' + url, sc.streamKindOfLink(url) === 'smooth' && playlistKind(null, url) === 'smooth');
+  }
+  for (const url of ['https://a.ism/Manifest', '/watch?to=/a.ism/Manifest', '/film.ism', '/film.ism/Manifest/fragment', '/film.ism/Manifestation']) {
+    check('ordinary links stay ordinary ' + url, sc.streamKindOfLink(url) === null);
+  }
+  check('Smooth Streaming MIME supports an opaque link', playlistKind('Application/Vnd.Ms-Sstr+Xml; charset=utf-8', '/file') === 'smooth');
+  check('the Found tray identifies Smooth Streaming separately', f.streamTag({ stream: 'smooth' }) === 'Smooth');
+  check('Smooth Streaming picker rejects stale audio IDs', sc.buildSelection('smooth', { audioTracks: [{ id: 'en' }] },
+    { id: 'v', audio: 'separate' }, 'es') === null);
   check('stream links are told by path', sc.streamKindOfLink('https://a.test/x/v.m3u8?t=1') === 'hls' && sc.streamKindOfLink('https://a.test/v.MPD#x') === 'dash' && sc.streamKindOfLink('https://a.test/v.mp4') === null && sc.streamKindOfLink('https://a.test/m3u8/file.zip') === null);
   check('add download sends an IS_STREAM answer to the stream sheet', /'IS_STREAM'/.test(read('app/add-download.tsx')));
   check('a probe answer that lands after the save sheet closed is dropped', /const mine = \+\+token\.current;\s*if \(!url \|\| !target\) \{[^}]*setPhase\('probing'\);\s*return;\s*\}/.test(read('components/browser/FoundDownload.tsx')));
@@ -1197,9 +1308,14 @@ async function main() {
   check('add download probes streams and opens the stream sheet', /streamKindOfLink\(input\)/.test(read('app/add-download.tsx')) && /<StreamSheet item=\{streamItem\}/.test(read('app/add-download.tsx')));
   check('no height falls back to bandwidth tiers', sc.qualityName(blind[0], blind) === 'Low quality' && sc.qualityName(blind[1], blind) === 'Medium quality' && sc.qualityName(blind[2], blind) === 'High quality' && sc.qualityName(blind[0], [blind[0]]) === 'Medium quality');
   const tr = [{ id: 't1', lang: 'en', name: 'English', bandwidth: null }, { id: 't2', lang: 'fr', name: null, bandwidth: null }, { id: 't3', lang: null, name: null, bandwidth: null }];
+  check('audio label shows a known codec without printing raw codec metadata',
+    sc.audioLabel({ ...tr[0], codecs: 'mp4a.40.2' }, 0) === 'English · AAC' &&
+    sc.audioLabel({ ...tr[0], codecs: 'unknown' }, 0) === 'English');
   check('audio label: name, lang, Track N', sc.audioLabel(tr[0], 0) === 'English' && sc.audioLabel(tr[1], 1) === 'fr' && sc.audioLabel(tr[2], 2) === 'Track 3');
   check('audio picker only for separate audio with 2+ tracks', sc.needsAudioPicker(V('s', 1, 1, 1, 'separate'), tr) && !sc.needsAudioPicker(V('m', 1, 1, 1, 'muxed'), tr) && !sc.needsAudioPicker(V('s', 1, 1, 1, 'separate'), [tr[0]]));
   check('default audio is first, a valid pick is kept', sc.defaultAudio(tr) === 't1' && sc.defaultAudio(tr, 't2') === 't2' && sc.defaultAudio(tr, 'gone') === 't1' && sc.defaultAudio([]) === null);
+  check('an unavailable DASH audio choice cannot switch language silently',
+    sc.buildSelection('dash', { audioTracks: tr }, V('s', 1, 1, 1, 'separate'), 'gone') === null);
   const sel = sc.buildSelection('hls', { audioTracks: tr }, V('s', 1, 1, 1, 'separate'), 't2');
   check('selection carries audio only when separate', sel.audioId === 't2' && sel.variantId === 's' && sel.kind === 'hls' && !('audioId' in sc.buildSelection('dash', { audioTracks: tr }, V('m', 1, 1, 1, 'muxed'), 't2')));
   {
@@ -1314,7 +1430,7 @@ async function main() {
   check('start and queue both require a valid selection', /if \(!selection\) return;/.test(sheetSrc) &&
     /stream: selection,/.test(sheetSrc) &&
     /<Button\s+label=\{queueCopy\.addToQueue\}[^>]*disabled=\{[^}]*!selection/.test(sheetSrc) &&
-    /<MorphButton\s+label="Start"[^>]*disabled=\{[^}]*!selection/.test(sheetSrc));
+    /<MorphButton\s+label=\{bc\.stream\.start\}[^>]*disabled=\{[^}]*!selection/.test(sheetSrc));
   check('captions select the exact subtitle id without audio and stay out of relinks',
     sheetSrc.includes('!waiting && !!probe.subtitleTracks?.length') &&
     sheetSrc.includes('{ kind: probe.kind, variantId: caption.id }') &&
@@ -1345,6 +1461,21 @@ async function main() {
     check('downloads send the page user agent', /User-Agent/.test(read('components/browser/FoundDownload.tsx')));
     check('streams do not say "later"', !/later version/i.test(b + read('components/browser/FoundTray.tsx') + read('constants/copy.ts')));
   }
+  {
+    const sheet = read('components/browser/StreamSheet.tsx');
+    const footer = sheet.slice(sheet.indexOf('<View style={styles.footer}>'));
+    check('playable live streams put Play live after Copy link with secondary Close',
+      /live && previewUrl \? \(\s*<ButtonPair>\s*<Button label=\{streamSheet\.playLive\}[^>]*loading=\{opening\}/.test(footer) &&
+      footer.indexOf('label={bc.stream.copyLink}') >= 0 &&
+      footer.indexOf('streamSheet.playLive') > footer.indexOf('label={bc.stream.copyLink}') &&
+      /<Button label=\{bc\.stream\.close\} variant="secondary"/.test(footer));
+    const preview = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/preview/StreamPreviewActivity.kt');
+    const show = preview.slice(preview.indexOf('private fun showError()'), preview.indexOf('private fun releasePlayer()'));
+    const stop = preview.slice(preview.indexOf('override fun onStop()'), preview.indexOf('super.onStop()'));
+    check('stream errors have a single dialog released before activity stop',
+      /errorDialog != null/.test(show) && /errorDialog = AlertDialog/.test(show) &&
+      /errorDialog\?\.dismiss\(\)/.test(stop) && /errorDialog = null/.test(stop));
+  }
   check('stream sheet probes and starts with the stream selection', /probeStream/.test(read('components/browser/StreamSheet.tsx')) && /stream:/.test(read('components/browser/StreamSheet.tsx')) && /StreamSheet/.test(read('app/browser.tsx')));
   check('native intent routes maglev://browser', /browserIntentRoute/.test(read('app/+native-intent.tsx')));
   {
@@ -1361,9 +1492,13 @@ async function main() {
   }
   check('perf measure prints null percentiles when no frames', /f\+0 == 0[\s\S]{0,120}\\"p50\\":null[\s\S]{0,200}no frames \(list empty\?\)/.test(read('scripts/perf/measure.sh')));
   // 0.15: the Browser button is a compact labelled button (globe + the word) that hides when the Browser tab is on.
-  check('search tab has a labelled Browser button', />\s*Browser\s*</.test(read('app/(tabs)/search.tsx')) && /accessibilityLabel="Open the browser"/.test(read('app/(tabs)/search.tsx')));
+  const { discoveryCopy } = await import('../constants/discoveryCopy.ts');
+  check('search tab has a labelled Browser button', discoveryCopy.search.browser === 'Browser' &&
+    discoveryCopy.search.openBrowser === 'Open the browser' &&
+    /onPress=\{\(\) => openBrowser\(router\)\}[\s\S]*?accessibilityLabel=\{discoveryCopy\.search\.openBrowser\}[\s\S]*?<Text[^>]*>\{discoveryCopy\.search\.browser\}<\/Text>/.test(read('app/(tabs)/search.tsx')));
   check('settings list has Browser row', /route: 'browser'/.test(read('app/(tabs)/settings.tsx')));
-  check('add-download offers Open in browser', /Open in browser/.test(read('app/add-download.tsx')));
+  check('add-download offers Open in browser', add.addCopy.openBrowser === 'Open in browser' &&
+    /label: addCopy\.openBrowser, onPress: \(\) => openBrowser\(router, \{ url: urlRef\.current \}, 'replace'\)/.test(read('app/add-download.tsx')));
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);

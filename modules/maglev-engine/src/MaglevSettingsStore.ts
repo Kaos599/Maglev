@@ -1,4 +1,5 @@
 import {
+  APP_LANGUAGES,
   isAutoRetryDelay,
   isValidBoostLimitMb,
   DEFAULT_BOOST,
@@ -139,7 +140,8 @@ function sanitizeDebrid(v: unknown): MaglevSettings['debrid'] {
       o.downloadWith === 'alldebrid' ||
       o.downloadWith === 'realdebrid' ||
       o.downloadWith === 'offcloud' ||
-      o.downloadWith === 'premiumize'
+      o.downloadWith === 'premiumize' ||
+      o.downloadWith === 'debridlink'
         ? o.downloadWith
         : d.downloadWith,
     notCached: o.notCached === 'fetch' || o.notCached === 'maglev' || o.notCached === 'ask' ? o.notCached : d.notCached,
@@ -187,6 +189,7 @@ export function migrateSettings(raw: unknown, listenPort: number = DEFAULT_LISTE
   if (typeof proxy.password === 'string' && proxy.password) merged.network.proxy.password = proxy.password;
   if (!ACCENT_NAMES.includes(merged.appearance.accent)) merged.appearance.accent = 'lime';
   if (!['clean', 'retro', 'mono'].includes(merged.appearance.fontStyle)) merged.appearance.fontStyle = 'clean';
+  if (!(APP_LANGUAGES as readonly string[]).includes(merged.appearance.appLanguage)) merged.appearance.appLanguage = 'system';
   if (merged.appearance.showSpeedTotals !== true) merged.appearance.showSpeedTotals = false;
   if (merged.appearance.swipeActions !== false) merged.appearance.swipeActions = true;
   if (merged.appearance.showFileIcons !== false) merged.appearance.showFileIcons = true;

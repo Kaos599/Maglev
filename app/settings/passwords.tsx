@@ -19,6 +19,7 @@ import { phoneAppName } from '../../utils/passwords/logic';
 import { moveOldSignIns, usePasswordsStatus } from '../../utils/passwords/usePasswords';
 import { pickerCancelled } from '../../utils/passwords/picker';
 import type { Charge } from '../../utils/passwords/types';
+import { decisionCopy } from '../../constants/decisionCopy';
 
 /** Settings › Browser › Passwords: which app keeps them, and what Maglev has saved. */
 export default function PasswordsSettings() {
@@ -146,7 +147,7 @@ export default function PasswordsSettings() {
       <Dialog visible={ask === 'unreadable'} title={c.page.unreadable.askTitle} icon="warning" onClose={() => { if (!busy) setAsk(null); }} actions={
         <ButtonPair>
           <Button fullWidth label={c.page.unreadable.action} variant="dangerFilled" loading={busy} disabled={busy} onPress={() => void deleteUnreadable()} />
-          <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={() => setAsk(null)} />
+          <Button fullWidth label={decisionCopy.cancel.password} variant="secondary" disabled={busy} onPress={() => setAsk(null)} />
         </ButtonPair>
       }>
         <Text style={body}>{c.page.unreadable.askBody}</Text>
@@ -154,7 +155,7 @@ export default function PasswordsSettings() {
       <Dialog visible={ask === 'export'} title={c.export.title} icon="warning" onClose={() => { if (!busy) setAsk(null); }} actions={
         <ButtonPair>
           <Button fullWidth label={c.export.action} loading={busy} disabled={busy} onPress={() => void exportAll()} />
-          <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={() => setAsk(null)} />
+          <Button fullWidth label={decisionCopy.cancel.password} variant="secondary" disabled={busy} onPress={() => setAsk(null)} />
         </ButtonPair>
       }>
         <View style={{ gap: spacing.sm }}>

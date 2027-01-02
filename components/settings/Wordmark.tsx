@@ -1,4 +1,5 @@
 import React from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { useWindowDimensions } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useTheme } from '../../context/ThemeContext';
@@ -20,7 +21,7 @@ export function Wordmark({ width }: { width?: number }) {
       viewBox="0 0 280 56"
       accessible
       accessibilityRole="image"
-      accessibilityLabel="Maglev"
+      accessibilityLabel="Maglev" /* i18n-ok: Product name. */
       {...crisp}
     >
       <Path fill={dark ? colors.accent : colors.text} d={PATH} {...crisp} />

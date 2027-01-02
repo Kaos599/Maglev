@@ -10,6 +10,7 @@ import { PixelIcon } from '../PixelIcon';
 import { formatBytes, formatEta, formatSpeed } from '../../constants/format';
 import { StatGrid } from '../detail/StatGrid';
 import { TimingRow } from '../detail/TimingRow';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 /**
  * What the download page shows about a link download's numbers. Its own component so a later
@@ -48,11 +49,11 @@ export function DownloadStats({ download: d }: { download: DownloadStatsInput })
       <StatGrid
         columns={2}
         stats={[
-          { label: 'Speed', value: running ? formatSpeed(d.downBps) : '—', tint: colors.download },
+          { label: transfersCopy.speed.title, value: running ? formatSpeed(d.downBps) : '—', tint: colors.download },
           // Finished: "Done" here; the average speed is already on the timing row below, so Speed stays "—".
-          { label: 'Time left', value: d.state === 'finished' ? 'Done' : running && d.eta >= 0 ? formatEta(d.eta) : '—' },
-          { label: 'Downloaded', value: d.size ? `${formatBytes(d.downloaded)} of ${formatBytes(d.size)}` : formatBytes(d.downloaded) },
-          { label: 'Connections', value: connections, note: running && mobile > 0 ? networkCopy.boost.connectionsOnMobile(mobile) : undefined },
+          { label: transfersCopy.transferStats.timeLeft, value: d.state === 'finished' ? transfersCopy.status.done : running && d.eta >= 0 ? formatEta(d.eta) : '—' },
+          { label: transfersCopy.torrentStats.downloaded, value: d.size ? transfersCopy.amount.of({ part: formatBytes(d.downloaded), total: formatBytes(d.size) }) : formatBytes(d.downloaded) },
+          { label: transfersCopy.torrentStats.connections, value: connections, note: running && mobile > 0 ? networkCopy.boost.connectionsOnMobile(mobile) : undefined },
         ]}
       />
       <OneConnectionNote boostOff={d.boostOff} />

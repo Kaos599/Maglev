@@ -1,3 +1,4 @@
+import { commonCopy } from '../../constants/commonCopy.ts';
 import { useEffect, useRef } from 'react';
 import { AccessibilityInfo } from 'react-native';
 import type { ChatItem } from '../../utils/assistant/runtime';
@@ -7,11 +8,11 @@ function cardLine(item: Extract<ChatItem, { kind: 'card' }>): string | null {
   const s = item.state;
   switch (s.kind) {
     case 'done':
-      return s.summary ?? 'Done.';
+      return s.summary ?? commonCopy.assistantUi.proposal.done;
     case 'dismissed':
-      return 'Dismissed.';
+      return commonCopy.assistantUi.proposal.dismissed;
     case 'expired':
-      return s.caption ?? 'Expired.';
+      return s.caption ?? commonCopy.assistantUi.proposal.expired;
     case 'failed':
       return s.error ?? null;
     default:

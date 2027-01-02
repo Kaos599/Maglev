@@ -17,6 +17,7 @@ import {
 import { getBrowserPrefs, subscribeBrowserPrefs, updateBrowserPrefs } from '../prefs/browser.ts';
 import { filterConfigOf } from './catalog.ts';
 import { catalogAllowed } from '../lists/network.ts';
+import { phoneLanguage } from '../i18n/locale.ts';
 import { cappedTextFetch } from '../guardedFetch.ts';
 import { getUboLists, refreshUboCatalog, subscribeUboLists } from './catalogStore.ts';
 import { FEED_MAX_BYTES, autoSwitchOn, limitedFeed, markApplied, parseLocale, withToggle, type FeedFetch, type PhoneLocale } from './uboCatalog.ts';
@@ -115,11 +116,7 @@ function syncConfig() {
 
 /** The phone's language and country, from its locale. Nothing when the runtime can't say. */
 function phoneLocale(): PhoneLocale {
-  try {
-    return parseLocale(Intl.DateTimeFormat().resolvedOptions().locale);
-  } catch {
-    return { language: null, country: null };
-  }
+  return parseLocale(phoneLanguage());
 }
 
 /**
