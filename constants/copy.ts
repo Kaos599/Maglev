@@ -343,6 +343,7 @@ export const banners = defineCopy('banners', {
   },
   feeds: {
     loadFailed: (name: string | number) => ({ title: bannersMessages.feeds.loadFailed.title({ name }) }),
+    loadFailedFallback: { body: "Couldn't load this feed." },
   },
   transfers: {
     magnetInClipboard: { title: 'Add the magnet you copied?' },

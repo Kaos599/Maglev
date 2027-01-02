@@ -727,6 +727,11 @@
       "unsafe": {
         "title": "不安全的來源"
       }
+    },
+    "feeds": {
+      "loadFailedFallback": {
+        "body": "無法載入這個動態消息。"
+      }
     }
   },
   "bannersMessages": {
@@ -2452,7 +2457,6 @@
       "all": "全部",
       "invalidAddress": "請輸入以 http:// 或 https:// 開頭的網址。",
       "alreadyFollowing": "你已追蹤這個動態消息。",
-      "cannotLoad": "無法載入這個動態消息。",
       "view": "查看",
       "rowNew": "新增",
       "noTorrentLink": "{{meta}} · 沒有種子連結",

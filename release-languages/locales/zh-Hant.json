@@ -624,6 +624,11 @@
         "title": "無法新增這個種子"
       }
     },
+    "feeds": {
+      "loadFailedFallback": {
+        "body": "無法載入這個動態消息。"
+      }
+    },
     "transfers": {
       "magnetInClipboard": {
         "title": "要新增你複製的磁力連結嗎？"
@@ -2402,7 +2407,6 @@
       "all": "全部",
       "invalidAddress": "請輸入以 http:// 或 https:// 開頭的網址。",
       "alreadyFollowing": "你已追蹤這個動態消息。",
-      "cannotLoad": "無法載入這個動態消息。",
       "view": "查看",
       "rowNew": "新增",
       "noTorrentLink": "{{meta}} · 沒有種子連結",

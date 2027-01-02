@@ -759,6 +759,11 @@
       "unsafe": {
         "title": "Fuente no segura"
       }
+    },
+    "feeds": {
+      "loadFailedFallback": {
+        "body": "No se pudo cargar este feed."
+      }
     }
   },
   "bannersMessages": {
@@ -2570,7 +2575,6 @@
       "all": "Todos",
       "invalidAddress": "Introduce una dirección web que empiece con http:// o https://.",
       "alreadyFollowing": "Ya sigues este feed.",
-      "cannotLoad": "No se pudo cargar este feed.",
       "view": "Ver",
       "rowNew": "Nuevo",
       "noTorrentLink": "{{meta}} · Sin enlace de torrent",

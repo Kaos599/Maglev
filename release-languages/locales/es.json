@@ -656,6 +656,11 @@
         "title": "No se pudo añadir este torrent"
       }
     },
+    "feeds": {
+      "loadFailedFallback": {
+        "body": "No se pudo cargar este feed."
+      }
+    },
     "transfers": {
       "magnetInClipboard": {
         "title": "¿Añadir el enlace magnet que copiaste?"
@@ -2522,7 +2527,6 @@
       "all": "Todos",
       "invalidAddress": "Introduce una dirección web que empiece con http:// o https://.",
       "alreadyFollowing": "Ya sigues este feed.",
-      "cannotLoad": "No se pudo cargar este feed.",
       "view": "Ver",
       "rowNew": "Nuevo",
       "noTorrentLink": "{{meta}} · Sin enlace de torrent",
