@@ -107,9 +107,13 @@ impl Downloads {
                             .map(|l| l.task.as_ref().map(|t| t.is_finished()).unwrap_or(true))
                             .unwrap_or(true),
                     added_at: r.added_at,
-                    folder: r.folder.clone(),
-                    name: r.name.clone(),
-                    delivery_tree: r.delivery_tree.clone(),
+                    // Admission reads paused destinations, and storage errors check whether the card was removed.
+                    folder: match r.state {
+                        State::Paused(_) | State::Error(DlError::StorageUnavailable | DlError::Permission) => r.folder.clone(),
+                        _ => String::new(),
+                    },
+                    name: if r.state == State::Paused(PauseReason::Storage) { r.name.clone() } else { String::new() },
+                    delivery_tree: if matches!(r.state, State::Paused(_)) { r.delivery_tree.clone() } else { None },
                     size,
                     held,
                     allowed: r.allowed_anyway,
@@ -244,10 +248,10 @@ impl Downloads {
         // Queued downloads start in `added_at` order while slots are free and nothing blocks.
         {
             let mut queued: Vec<(i64, String)> = facts
-                .iter()
+                .into_iter()
                 .filter(|f| matches!(f.state, State::Queued) || self.state_of(&f.id) == Some(State::Queued))
                 .filter(|f| self.gov_allows_for(&f.id))
-                .map(|f| (f.added_at, f.id.clone()))
+                .map(|f| (f.added_at, f.id))
                 .collect();
             queued.sort();
             queued.dedup();
