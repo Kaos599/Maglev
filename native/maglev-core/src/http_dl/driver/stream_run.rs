@@ -5568,9 +5568,7 @@ index.m3u8
                 &ctx, &fetch::RangeVersions::default(), &manager.segment_memory, &mut file, &saved, &track, false, &|| true,
             ));
             assert_eq!(result.is_ok(), value == 5, "{result:?}");
-            let mut kept = [0; 6];
-            file.read_exact_at(&mut kept, 0).unwrap();
-            assert_eq!(kept, [value; 6]);
+            assert_eq!(std::fs::read(part_path(&folder, "a.bin")).unwrap(), [value; 6]);
             assert_eq!(file.metadata().unwrap().len(), 6);
         }
         let _ = std::fs::remove_dir_all(folder);
