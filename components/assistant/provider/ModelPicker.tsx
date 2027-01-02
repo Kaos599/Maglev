@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../../constants/theme';
-import { ListRow, SegmentedControl, Sheet } from '../../ui';
+import { ListRow, LoadingDots, SegmentedControl, Sheet } from '../../ui';
 import { kvGet, kvSet } from '../../../utils/prefs/kv';
 import {
   AUTO_MODEL,
@@ -118,7 +118,16 @@ export function ModelPicker({
             data={rows}
             keyExtractor={(r) => r.id}
             keyboardShouldPersistTaps="handled"
-            ListEmptyComponent={<Text style={s.empty}>{list ? C.noModels : C.loadingModels}</Text>}
+            ListEmptyComponent={
+              list ? (
+                <Text style={s.empty}>{C.noModels}</Text>
+              ) : (
+                <View style={s.loadingRow} accessible accessibilityRole="progressbar" accessibilityLabel={C.loadingModels} accessibilityState={{ busy: true }}>
+                  <LoadingDots color={colors.textMuted} />
+                  <Text style={s.loadingText}>{C.loadingModels}</Text>
+                </View>
+              )
+            }
             renderItem={({ item }) => (
               <ListRow
                 title={item.name}
@@ -140,4 +149,6 @@ const makeStyles = (c: ThemeColors) =>
     wrap: { gap: spacing.sm },
     sheetBody: { gap: spacing.md, flexShrink: 1 },
     empty: { ...type.body, fontSize: type.size.md, color: c.textMuted, paddingVertical: spacing.lg },
+    loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.lg },
+    loadingText: { ...type.body, fontSize: type.size.md, color: c.textMuted },
   });

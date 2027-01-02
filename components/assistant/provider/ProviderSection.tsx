@@ -9,11 +9,12 @@
  *   exchanging    "Getting your key", Cancel
  */
 import { commonCopy } from '../../../constants/commonCopy.ts';
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../../constants/theme';
-import { Banner, Button } from '../../ui';
+import { haptic } from '../../../constants/haptics';
+import { Banner, Button, ButtonPair, Sheet } from '../../ui';
 import { Card, Caption } from '../../settings/SettingsParts';
 import { providerName } from '../../../utils/assistant/providerMachine';
 import { presetById } from '../../../utils/prefs/assistant';
@@ -33,6 +34,7 @@ export function ProviderSection({ onExpireCards }: { onExpireCards?: () => void 
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const p = useProviderSetup({ onExpireCards });
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const { state, form } = p;
   const preset = presetById(form.preset);
   const custom = preset.local;
@@ -53,20 +55,60 @@ export function ProviderSection({ onExpireCards }: { onExpireCards?: () => void 
   if (state.kind === 'ready') {
     const saved = presetById(p.saved.preset);
     return (
-      <Card>
-        <View style={s.body}>
-          <Text style={s.title}>{saved.local ? C.yourServer : saved.label}</Text>
-          <Text style={s.mono} numberOfLines={1}>
-            {modelDisplayName({ presetId: p.saved.preset, model: p.saved.model, modelName: p.saved.modelName })}
-          </Text>
-          <Caption>{sentLine(p.saved.preset)}</Caption>
-          {p.error ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={s.error}>{p.error}</Text> : null}
-          <View style={s.actions}>
-            <Button label={C.removeKey} variant="danger" onPress={p.removeKey} testID="assistant-remove-key" />
-            <Button label={C.change} variant="secondary" onPress={p.startEdit} testID="assistant-change" />
+      <>
+        <Card>
+          <View style={s.body}>
+            <Text style={s.title}>{saved.local ? C.yourServer : saved.label}</Text>
+            <Text style={s.mono} numberOfLines={1}>
+              {modelDisplayName({ presetId: p.saved.preset, model: p.saved.model, modelName: p.saved.modelName })}
+            </Text>
+            <Caption>{sentLine(p.saved.preset)}</Caption>
+            {p.error ? <Banner tone="danger" title={p.error} /> : null}
+            <ButtonPair keepOrder>
+              <Button
+                label={C.removeKey}
+                variant="danger"
+                fullWidth
+                onPress={() => {
+                  haptic('warn');
+                  setConfirmRemove(true);
+                }}
+                testID="assistant-remove-key"
+              />
+              <Button label={C.change} variant="secondary" fullWidth onPress={p.startEdit} testID="assistant-change" />
+            </ButtonPair>
           </View>
-        </View>
-      </Card>
+        </Card>
+        <Sheet
+          visible={confirmRemove}
+          onClose={() => setConfirmRemove(false)}
+          title={C.removeKeyTitle}
+          subtitle={C.removeKeyBody}
+          testID="assistant-remove-key-sheet"
+        >
+          <ButtonPair>
+            <Button
+              label={C.removeKey}
+              variant="dangerFilled"
+              guardKey="remove-api-key"
+              fullWidth
+              onPress={() => {
+                if (!confirmRemove) return;
+                setConfirmRemove(false);
+                p.removeKey();
+              }}
+              testID="assistant-remove-key-confirm"
+            />
+            <Button
+              label={commonCopy.actions.cancel}
+              variant="secondary"
+              fullWidth
+              onPress={() => setConfirmRemove(false)}
+              testID="assistant-remove-key-cancel"
+            />
+          </ButtonPair>
+        </Sheet>
+      </>
     );
   }
 
@@ -88,7 +130,7 @@ export function ProviderSection({ onExpireCards }: { onExpireCards?: () => void 
     <Card>
       <View style={s.body}>
         {state.kind === 'invalid' ? <Banner tone="danger" title={state.reason} /> : null}
-        <OpenRouterSignInButton onPress={p.signIn} primary={state.kind === 'invalid' || form.preset === 'openrouter'} />
+        <OpenRouterSignInButton onPress={p.signIn} primary={state.kind === 'invalid' && state.key === undefined} />
         {state.kind === 'invalid' && state.key === undefined ? (
           <Button label={C.fixSettings} variant="ghost" onPress={p.startEdit} fullWidth testID="assistant-fix" />
         ) : (
@@ -115,11 +157,7 @@ export function ProviderSection({ onExpireCards }: { onExpireCards?: () => void 
               editable={!testing}
             />
             <Caption>{sentLine(form.preset)}</Caption>
-            {p.error ? (
-              <Text style={s.error} accessibilityLiveRegion="polite">
-                {p.error}
-              </Text>
-            ) : null}
+            {p.error ? <Banner tone="danger" title={p.error} /> : null}
             <TestModelRow testing={testing} onTest={p.save} />
           </>
         )}
@@ -133,6 +171,4 @@ const makeStyles = (c: ThemeColors) =>
     body: { padding: spacing.lg, gap: spacing.lg },
     title: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text },
     mono: { ...type.mono, fontSize: type.size.md, color: c.textMuted },
-    error: { ...type.body, fontSize: type.size.sm, color: c.danger },
-    actions: { flexDirection: 'row', gap: spacing.sm, justifyContent: 'flex-end' },
   });

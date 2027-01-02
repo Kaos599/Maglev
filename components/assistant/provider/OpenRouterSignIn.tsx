@@ -5,7 +5,7 @@ import * as Clipboard from 'expo-clipboard';
 import { parseAuthCode } from '../../../utils/assistantApp/openrouterAuth';
 import { useTheme } from '../../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../../constants/theme';
-import { Button, ButtonPair } from '../../ui';
+import { Banner, Button, ButtonPair, LoadingDots } from '../../ui';
 import { Field } from './Field';
 
 const C = commonCopy.assistantUi.provider;
@@ -68,25 +68,32 @@ export function OpenRouterCodeEntry({
   };
   return (
     <View style={s.wrap}>
-      <Text style={s.title}>{exchanging ? C.gettingKey : C.finishSignIn}</Text>
-      {exchanging ? null : (
+      {exchanging ? (
+        <View style={s.loadingRow} accessible accessibilityRole="progressbar" accessibilityLabel={C.gettingKey} accessibilityState={{ busy: true }}>
+          <LoadingDots color={colors.textMuted} />
+          <Text style={s.title}>{C.gettingKey}</Text>
+        </View>
+      ) : (
         <>
+          <Text style={s.title}>{C.finishSignIn}</Text>
           <Text style={s.caption}>{C.codeHint}</Text>
           <Text style={s.caption}>{C.terminalNote}</Text>
           <Field label={C.codeLabel} value={code} onChangeText={setCode} placeholder={C.pasteCode} onSubmitEditing={() => onSubmit(code)} testID="assistant-code" />
-          {error ? (
-            <Text style={s.error} accessibilityLiveRegion="polite">
-              {error}
-            </Text>
-          ) : null}
+          {error ? <Banner tone="danger" title={error} /> : null}
         </>
       )}
       <View style={s.actions}>
-        {exchanging ? null : <Button label={C.pasteAndSubmit} variant="secondary" onPress={paste} testID="assistant-code-paste" />}
-        <ButtonPair>
-          {exchanging ? null : <Button label={C.submitCode} fullWidth onPress={() => onSubmit(code)} disabled={!code.trim()} testID="assistant-code-continue" />}
+        {exchanging ? (
           <Button label={commonCopy.actions.cancel} variant="secondary" fullWidth onPress={onCancel} testID="assistant-sign-in-cancel" />
-        </ButtonPair>
+        ) : (
+          <>
+            <Button label={C.pasteAndSubmit} variant="secondary" onPress={paste} testID="assistant-code-paste" />
+            <ButtonPair>
+              <Button label={C.submitCode} fullWidth onPress={() => onSubmit(code)} disabled={!code.trim()} testID="assistant-code-continue" />
+              <Button label={commonCopy.actions.cancel} variant="secondary" fullWidth onPress={onCancel} testID="assistant-sign-in-cancel" />
+            </ButtonPair>
+          </>
+        )}
       </View>
     </View>
   );
@@ -95,8 +102,8 @@ export function OpenRouterCodeEntry({
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     wrap: { gap: spacing.sm },
+    loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     title: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text },
     caption: { ...type.body, fontSize: type.size.sm, lineHeight: 17, color: c.textMuted },
-    error: { ...type.body, fontSize: type.size.sm, color: c.danger },
     actions: { gap: spacing.sm },
   });
