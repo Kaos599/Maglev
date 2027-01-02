@@ -373,7 +373,7 @@ check('app links pass the redirect rule before app navigation can start',
   /isAppScheme\(scheme\)[\s\S]+?NavRules\.blocksAppRedirect[\s\S]+?stopSiteRedirect\([^\n]+"app"[\s\S]+?handleAppNavigation/.test(mainOverride));
 check('both app-link entry points check a web fallback before loading it',
   /fun openApp\([\s\S]+?blockAppFallback\(fallback, source\)[\s\S]+?"fallbackBlocked"/.test(view) &&
-  /fun handleAppNavigation\([\s\S]+?!blockAppFallback\(fb, source\)[\s\S]+?loadMain\(fb\)/.test(view) &&
+  /fun handleAppNavigation\([\s\S]+?!blockAppFallback\(fb, source\)[\s\S]+?cancelUpgrade\(\)[\s\S]+?withoutTracking\(fb\)[\s\S]+?httpsTryFor\(clean\)[\s\S]+?loadMain\(target, typed = false\)/.test(view) &&
   /fun blockAppFallback\([\s\S]+?NavRules\.blocksRedirect[\s\S]+?stopSiteRedirect\(url, "redirect", source, canOpenOnce = true/.test(view));
 check('a saved pair matches with or without a leading www on either side, but not other subdomains',
   sameRedirectPair(['example.com', 'idp.test'], ['www.example.com', 'www.idp.test']) &&

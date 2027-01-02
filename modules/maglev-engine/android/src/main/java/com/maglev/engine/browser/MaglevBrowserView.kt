@@ -3320,8 +3320,19 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 // Same as the card's Open: an app that isn't there falls back to the page the link offers.
                 val fb = r.second
                 if (!r.first && fb != null && mainFrameRefusal(Uri.parse(fb), asked = gesture) == null && !blockAppFallback(fb, source)) {
-                    followAllowUrl = fb
-                    loadMain(fb)
+                    cancelUpgrade()
+                    val clean = withoutTracking(fb)
+                    val https = httpsTryFor(clean)
+                    val host = HttpsFirst.hostOf(https)
+                    val target = if (https != null && host != null) {
+                        upgrade = HttpsTry(host, https, clean)
+                        armUpgradeTimeout()
+                        https
+                    } else {
+                        clean
+                    }
+                    followAllowUrl = target
+                    loadMain(target, typed = false)
                 }
             }
             PopupRules.ASK -> emitRequest(url, "app")
@@ -3831,17 +3842,18 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 !RegistrableHost.same(uri.host, currentHost()) && !trustedTap
             if (held) {
                 when (decide(false, "redirect")) {
-                    PopupRules.OPEN -> {
-                        // The page goes elsewhere, so a pending https try is replaced and its timer must not fire.
-                        cancelUpgrade()
-                        expectMain(uri.toString())
-                        return false
+                    PopupRules.OPEN -> Unit // Allowed redirects still go through parameter stripping and HTTPS-First below.
+                    PopupRules.ASK -> {
+                        emitRequest(uri.toString(), "redirect")
+                        redirectInFlight = false
+                        return true
                     }
-                    PopupRules.ASK -> emitRequest(uri.toString(), "redirect")
-                    else -> emitBlocked(uri.toString(), "redirect")
+                    else -> {
+                        emitBlocked(uri.toString(), "redirect")
+                        redirectInFlight = false
+                        return true
+                    }
                 }
-                redirectInFlight = false
-                return true
             }
             // Like Chrome's HTTPS-Upgrades: a redirect hop stays inside the pending try; any other new navigation replaces it.
             val pending = upgrade

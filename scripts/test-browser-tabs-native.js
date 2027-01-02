@@ -41,7 +41,7 @@ check('held redirect: !request.isRedirect', /!request\.isRedirect/.test(sou));
 check('held redirect: loadedOnce', /&&\s*loadedOnce/.test(sou));
 check('held redirect: registrable part differs', /!RegistrableHost\.same\(uri\.host, currentHost\(\)\)/.test(sou));
 check('held redirect: kind "redirect" for ask and block', /emitRequest\(uri\.toString\(\), "redirect"\)/.test(sou) && /emitBlocked\(uri\.toString\(\), "redirect"\)/.test(sou));
-check('allowed or allow lets the redirect load (return false)', /PopupRules\.OPEN -> \{[\s\S]*?return false/.test(sou));
+check('allowed or allow lets the redirect fall through to rewrite and https-first', /PopupRules\.OPEN -> Unit[\s\S]*?FilterStore\.rewriteUrl[\s\S]*?httpsTryFor\(url, request\.method/.test(sou));
 check('loadedOnce is set in onPageFinished', /onPageFinished[\s\S]*?loadedOnce = true/.test(view));
 check('loadedOnce resets in onPageStarted only for a non-redirect load', /if \(!redirectInFlight\) loadedOnce = false/.test(view));
 check('followRedirect uses mainFrameRefusal and a one-shot allowance', /fun followRedirect[\s\S]*?mainFrameRefusal[\s\S]*?followAllowUrl = clean/.test(view) && /followAllowUrl == uri\.toString\(\)/.test(sou));
