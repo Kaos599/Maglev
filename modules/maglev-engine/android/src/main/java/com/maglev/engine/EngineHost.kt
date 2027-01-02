@@ -5052,20 +5052,27 @@ object EngineHost {
         if (isImporting && !foreignChoice) stagedImportBusy(id, recoverUntracked = false)?.let { return it }
         // Replace for another app's files a take-over left: the engine can't delete them by path, so they go through
         // the folder the person allowed first.
+        val saved = savedElsewhere(id)
         if (action == "replace_mismatch") {
             val c = ctx ?: return Json.failure("NOT_READY", "Maglev isn't ready yet.")
             val detail = call { NativeCore.nativeGetDetail(id) }
             val snap = detail["snapshot"] as? Map<*, *>
-            val folder = snap?.get("output_folder") as? String
-            val wanted = (snap?.get("mismatch_files") as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty().toSet()
-            val paths = (detail["files"] as? List<*>).orEmpty().mapNotNull { f ->
-                val m = f as? Map<*, *> ?: return@mapNotNull null
-                val index = (m["index"] as? Number)?.toInt() ?: return@mapNotNull null
-                val rel = m["path"] as? String ?: return@mapNotNull null
-                if (folder != null && index in wanted) java.io.File(folder, rel).path else null
-            }
-            if (!com.maglev.engine.storage.Takeover.deleteForeign(c, paths)) {
-                return Json.failure("PERMISSION", "No access to this folder")
+            if (isOk(detail) && snap?.get("health") == "files_mismatch" && detail["keeps_files"] != true) {
+                val folder = snap["output_folder"] as? String
+                val wanted = (snap["mismatch_files"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty().toSet()
+                val paths = (detail["files"] as? List<*>).orEmpty().mapNotNull { f ->
+                    val m = f as? Map<*, *> ?: return@mapNotNull null
+                    val index = (m["index"] as? Number)?.toInt() ?: return@mapNotNull null
+                    val rel = m["path"] as? String ?: return@mapNotNull null
+                    if (folder != null && index in wanted) java.io.File(folder, rel).path else null
+                }
+                val inUse = filesInUse(id, paths, saved)
+                if (inUse == null || inUse.isNotEmpty()) {
+                    return Json.failure("PERMISSION", "That folder holds the old files. Pick a different folder.")
+                }
+                if (!com.maglev.engine.storage.Takeover.deleteForeign(c, paths)) {
+                    return Json.failure("PERMISSION", "No access to this folder")
+                }
             }
         }
         // "Pick folder" hands over a SAF tree URI; Rust needs the POSIX path behind it, as Move does.
@@ -5085,7 +5092,7 @@ object EngineHost {
         }
         resolvesInFlight.incrementAndGet()
         val res = try {
-            call { NativeCore.nativeResolveFiles(id, action, Json.toJson(indices), target, selectionJson, savedElsewhere(id)) }
+            call { NativeCore.nativeResolveFiles(id, action, Json.toJson(indices), target, selectionJson, saved) }
         } finally {
             resolvesInFlight.decrementAndGet()
         }

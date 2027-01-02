@@ -78,10 +78,14 @@ object Takeover {
      * the engine can't delete them by path. Maglev's own files are left for the engine. False when one couldn't go.
      */
     fun deleteForeign(context: Context, paths: List<String>): Boolean {
+        val targets = ArrayList<Pair<String, Uri>>(paths.size)
         for (p in paths) {
             val f = File(p)
             if (!f.exists() || canWrite(f)) continue
             val tree = grantFor(context, p) ?: return false
+            targets.add(p to tree)
+        }
+        for ((p, tree) in targets) {
             if (!Io(context, tree).delete(p)) return false
         }
         return true
