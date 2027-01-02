@@ -229,7 +229,7 @@ async function main() {
     const { debridSheetCopy: copy } = await import('../constants/debridSettingsCopy.ts');
     const theme = await import('../constants/theme.ts');
     const colors = {};
-    const slots = [], events = [], submissions = [], cancellations = [], disconnects = [], handoffs = [], replies = new Map(), screen = {};
+    const slots = [], events = [], notices = [], submissions = [], cancellations = [], disconnects = [], handoffs = [], replies = new Map(), screen = {};
     let cursor, nodes, writes = 0, uuid = 0, closeRequests = 0;
     const hooks = {
       useMemo(fn, deps) {
@@ -255,9 +255,12 @@ async function main() {
     const jsx = (type, props) => nodes.push({ type, ...props });
     const modules = {
       react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx },
-      'react-native': { StyleSheet: { create: styles => styles } },
+      'react-native': { StyleSheet: { create: styles => styles }, Linking: { openURL: () => Promise.reject(new Error('no browser')) } },
+      'expo-clipboard': { setStringAsync: async () => { throw new Error('clipboard denied'); } },
       'expo-crypto': { randomUUID: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, '0')}` },
       'maglev-engine': { maglevEngine: {
+        debridConnectStart: async () => ({ ok: true, userCode: 'ABCD-1234', verifyUrl: 'https://example.test/verify', intervalSec: 5, expiresInSec: 600 }),
+        debridConnectPoll: async () => ({ ok: true, state: 'waiting' }),
         debridSaveKey: (service, key, attemptId) => {
           submissions.push({ service, key, attemptId });
           return new Promise(resolve => replies.set(key, resolve));
@@ -269,22 +272,22 @@ async function main() {
         debridDisconnect: service => new Promise(resolve => disconnects.push({ service, resolve })),
       } },
       '../../context/ThemeContext': { useTheme: () => ({ colors }) },
-      '../../context/EngineContext': { useEngineActions: () => ({ showNotice: () => events.push('notice') }) },
+      '../../context/EngineContext': { useEngineActions: () => ({ showNotice: notice => { events.push('notice'); notices.push(notice); } }) },
       '../../constants/theme': theme,
       '../../constants/debridSettingsCopy': { debridSheetCopy: copy },
       '../../constants/decisionCopy': { decisionCopy: { confirm: { debridAccount: copy.disconnect }, cancel: { debridAccount: copy.cancel } } },
       '../../constants/haptics': { haptic: kind => { if (kind === 'fail') events.push(kind); } },
-      '../../utils/debridCopy': { DEBRID_NAMES: { premiumize: 'Premiumize' } },
+      '../../utils/debridCopy': { DEBRID_NAMES: { premiumize: 'Premiumize', torbox: 'TorBox' } },
       '../../utils/debridAccounts': { activeJobCount: async () => 0, isFreeTorBox: () => false, planText: () => null },
       '../browser/FloatingSheet': { afterSheetCloses: fn => handoffs.push(fn) },
-      '../motion': { useCopied: () => [] }, '../ui': { Sheet: 'Sheet', TextField: 'Input' },
+      '../motion': { useCopied: () => [] }, '../ui': { Banner: 'Banner', Button: 'Button', ButtonPair: 'ButtonPair', Sheet: 'Sheet', TextField: 'Input' },
     };
-    require('node:vm').runInNewContext(js, { exports: screen, require: id => modules[id] ?? {} });
-    const render = (visible, account = null) => {
+    require('node:vm').runInNewContext(js, { exports: screen, require: id => modules[id] ?? {}, setTimeout: () => 0, clearTimeout() {} });
+    const render = (visible, account = null, service = 'premiumize') => {
       cursor = 0;
       nodes = [];
       screen.DebridAccountSheet({
-        visible, account, service: 'premiumize',
+        visible, account, service,
         onClose: () => { closeRequests++; },
         onChanged: () => events.push('changed'),
       });
@@ -336,7 +339,7 @@ async function main() {
     const published = writes;
     await answer('A', true);
     check('B then A publishes only B and leaves the reopened sheet alone',
-      events.join() === 'notice,changed' && writes === published);
+      events.join() === 'changed' && writes === published);
     close();
     submit('C');
     close();
@@ -498,8 +501,12 @@ async function main() {
     await settle();
 
     const confirmation = await openDisconnect();
+    const confirmDisconnectButton = nodes.find(n => n.label === copy.disconnect && n.variant === 'dangerFilled');
+    check('the Disconnect confirmation button carries guardKey and fullWidth',
+      confirmDisconnectButton?.guardKey === 'premiumize:0' && confirmDisconnectButton?.fullWidth === true);
     const closeBeforeDisconnect = closeRequests;
     events.length = 0;
+    notices.length = 0;
     confirmation.press();
     confirmation.press();
     render(true, connectedAccount);
@@ -515,13 +522,18 @@ async function main() {
     await settle();
     firstDisconnects.slice(1).forEach(call => call.resolve({ ok: false, code: 'CANCELLED' }));
     await settle();
-    check('the winning Disconnect publishes success and closes once',
-      events.join() === 'notice,changed' && closeRequests === closeBeforeDisconnect + 1);
+    check('the winning Disconnect closes once and defers the notice until afterSheetCloses',
+      events.join() === 'changed' && closeRequests === closeBeforeDisconnect + 1 && handoffs.length === 1);
     confirmation.press();
     check('the completed confirmation rejects a queued Disconnect before the next render', disconnects.length === 0);
     render(false);
+    handoffs.shift()();
+    check('the deferred Disconnect notice fires after the sheet closes',
+      events.join() === 'changed,notice' && notices.at(-1)?.message === copy.disconnected('Premiumize'));
 
     const failedConfirmation = await openDisconnect();
+    events.length = 0;
+    notices.length = 0;
     failedConfirmation.press();
     disconnects.shift().resolve({ ok: false, code: 'INTERNAL' });
     await settle();
@@ -530,10 +542,22 @@ async function main() {
     disconnects.splice(0).forEach(call => call.resolve({ ok: false, code: 'CANCELLED' }));
     await settle();
     render(true, connectedAccount);
-    nodes.find(n => n.label === copy.disconnect && n.variant === 'dangerFilled').onPress();
-    check('a fresh confirmation callback can retry a failed Disconnect', disconnects.length === 1);
+    const disconnectBanner = nodes.find(n => n.type === 'Banner' && n.tone === 'danger');
+    const retryDisconnectButton = nodes.find(n => n.label === copy.disconnect && n.variant === 'dangerFilled');
+    check('a failed Disconnect shows an inline danger Banner without raising a root notice',
+      !events.includes('notice') && disconnectBanner?.title === copy.disconnectFailed && retryDisconnectButton?.guardKey === 'premiumize:0');
+    retryDisconnectButton.onPress();
+    render(true, connectedAccount);
+    check('a fresh confirmation callback can retry a failed Disconnect and clears the danger Banner',
+      disconnects.length === 1 && !nodes.some(n => n.type === 'Banner' && n.tone === 'danger'));
+    events.length = 0;
     disconnects.splice(0).forEach(call => call.resolve({ ok: true }));
     await settle();
+    render(false);
+    render(true, connectedAccount);
+    handoffs.shift()();
+    check('reopening a sheet before afterSheetCloses suppresses the stale Disconnect notice',
+      !events.includes('notice'));
     render(false);
 
     // The service may have answered without settling whose key it is, and may never settle it by itself.
@@ -585,11 +609,37 @@ async function main() {
     if (replies.has('second key')) await answer('second key', true);
     render(true, connectedAccount);
     render(true, connectedAccount);
-    check('the sheet shows the account once the new key works', !button(copy.pasteKeyButton) && !!button(copy.disconnect) && !button(copy.checkAgain));
+    check('the sheet shows the account and inline success Banner once the new key works',
+      !button(copy.pasteKeyButton) && !!button(copy.disconnect) && !button(copy.checkAgain) &&
+      nodes.some(n => n.type === 'Banner' && n.tone === 'success' && n.title === copy.connected('Premiumize')));
     render(false);
     openStuck();
-    check('a sheet opened again starts on the check, not on the last sign-in', !!button(copy.checkAgain));
+    check('a sheet opened again starts on the check, not on the last sign-in',
+      !!button(copy.checkAgain) && !nodes.some(n => n.type === 'Banner'));
     render(false);
+
+    // Code-view clipboard/open failures stay inline inside the open sheet and every ButtonPair child passes fullWidth.
+    events.length = 0;
+    render(true, null, 'torbox');
+    render(true, null, 'torbox');
+    check('start ButtonPair children pass fullWidth',
+      button(copy.signInButton('TorBox'))?.fullWidth === true && button(copy.cancel)?.fullWidth === true);
+    button(copy.signInButton('TorBox')).onPress();
+    await settle();
+    render(true, null, 'torbox');
+    check('code ButtonPair children pass fullWidth',
+      button(copy.openButton('TorBox'))?.fullWidth === true && button(copy.back)?.fullWidth === true);
+    button(copy.copyButton(copy.codeWord.torbox)).onPress();
+    await settle();
+    render(true, null, 'torbox');
+    check('copy failure shows an inline danger Banner instead of a root notice',
+      !events.includes('notice') && nodes.some(n => n.type === 'Banner' && n.tone === 'danger' && n.title === copy.copyFailed));
+    button(copy.openButton('TorBox')).onPress();
+    await settle();
+    render(true, null, 'torbox');
+    check('open failure shows an inline danger Banner instead of a root notice',
+      !events.includes('notice') && nodes.some(n => n.type === 'Banner' && n.tone === 'danger' && n.title === copy.openFailed('TorBox')));
+    render(false, null, 'torbox');
 
     // An earlier list request may also be queued behind a completed disconnect.
     const reads = [], accountHooks = {};
