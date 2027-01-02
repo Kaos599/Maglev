@@ -354,7 +354,7 @@ Clean أو Retro أو Mono. يمنح Retro مظهر البكسل لـ Maglev.
 
 ### نزّل عبر خدمة debrid
 
-اربط TorBox أو AllDebrid أو Real-Debrid أو Offcloud، ثم اختر Direct أو Debrid عند إضافة تورنت. تحتاج إلى خطة مدفوعة لدى تلك الخدمة. تجريبية.
+اربط TorBox أو AllDebrid أو Real-Debrid أو Offcloud، ثم اختر Direct أو Debrid عند إضافة تورنت. تحتاج إلى خطة مدفوعة لدى تلك الخدمة.
 
 **المكان:** Settings › Debrid services
 

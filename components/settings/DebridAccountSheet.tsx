@@ -10,7 +10,7 @@ import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
 import { debridSettingsCopy as settingsCopy, debridSheetCopy as copy } from '../../constants/debridSettingsCopy';
-import { accountCheckCopy, DEBRID_NAMES, debridErrorCopy, isExperimentalService } from '../../utils/debridCopy';
+import { accountCheckCopy, DEBRID_NAMES, debridErrorCopy } from '../../utils/debridCopy';
 import { activeJobCount, isFreeTorBox, planText } from '../../utils/debridAccounts';
 import { Button, ButtonPair, Sheet, TextField } from '../ui';
 import { useCopied } from '../motion';
@@ -26,9 +26,9 @@ const DEFAULT_POLL_SEC = 5;
 
 /**
  * Services with no sign-in to offer from here, only a pasted API key: Offcloud has none on its website for apps, and
- * Premiumize's OAuth device code needs a registered client id Maglev doesn't have yet.
+ * Premiumize's OAuth device code needs a registered client id, and Debrid-Link uses a personal API key.
  */
-const KEY_ONLY: ReadonlySet<DebridService> = new Set<DebridService>(['offcloud', 'premiumize']);
+const KEY_ONLY: ReadonlySet<DebridService> = new Set<DebridService>(['offcloud', 'premiumize', 'debridlink']);
 
 /**
  * One debrid account: connect (sign in on the service's site with a short code or PIN, or paste a key), see the account,
@@ -382,7 +382,6 @@ export function DebridAccountSheet({
               <Text style={s.text}>
                 {signedOut ? copy.signedOutBody(name) : KEY_ONLY.has(service) ? copy.connectBodyKeyOnly(name) : copy.connectBody(name)}
               </Text>
-              {isExperimentalService(service) ? <Text style={s.muted}>{copy.experimental(name)}</Text> : null}
               {problemLine ? <Text style={s.problem} accessibilityLiveRegion="polite">{problemLine}</Text> : null}
               {signedOut ? <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} /> : null}
               {KEY_ONLY.has(service) ? (
@@ -473,7 +472,6 @@ export function DebridAccountSheet({
                 {planText(account) ? <Text style={s.text}>{planText(account)}</Text> : null}
               </View>
               {isFreeTorBox(account) ? <Text style={s.text}>{settingsCopy.torboxFreeNote}</Text> : null}
-              {isExperimentalService(service) ? <Text style={s.muted}>{copy.experimental(name)}</Text> : null}
               <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} />
               {checking ? (
                 <>

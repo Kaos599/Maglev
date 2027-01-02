@@ -272,9 +272,9 @@ head:
 | <span id="setting-debrid-services">Debrid services</span> | General | Подключает платный debrid-сервис, который скачивает торренты на своих серверах и присылает вам файлы по прямой ссылке. Без него Maglev работает так же. |
 | <span id="setting-debrid-use">Use debrid</span> | General | Показывает выбор Direct или Debrid при добавлении торрента. По умолчанию: выкл. |
 | <span id="setting-debrid-torbox">TorBox</span> | Services | Открывает окно TorBox для входа по коду или вставки API-ключа и отключения. Бесплатный тариф нельзя использовать из приложений, поэтому нужен платный. |
-| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | Открывает окно AllDebrid для входа по PIN или вставки API-ключа и отключения. Это экспериментально, и нужен платный тариф. |
-| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | Открывает окно Real-Debrid для входа по коду или вставки API-токена и отключения. Это экспериментально, и нужен платный тариф. |
-| <span id="setting-debrid-offcloud">Offcloud</span> | Services | Открывает окно Offcloud для вставки API-ключа и отключения. Это экспериментально, и нужен платный тариф. |
+| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | Открывает окно AllDebrid для входа по PIN или вставки API-ключа и отключения. Нужен платный тариф. |
+| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | Открывает окно Real-Debrid для входа по коду или вставки API-токена и отключения. Нужен платный тариф. |
+| <span id="setting-debrid-offcloud">Offcloud</span> | Services | Открывает окно Offcloud для вставки API-ключа и отключения. Нужен платный тариф. |
 | <span id="setting-debrid-default">Default for new torrents</span> | Adding torrents | Задаёт, с чего начинается добавление торрента: Direct или подключённый сервис. По умолчанию: Direct. |
 | <span id="setting-debrid-not-cached">If the service doesn't have it</span> | Adding torrents | Выбирает, что происходит, когда у сервиса ещё нет закешированного торрента: спросить, загрузить там или скачать напрямую. По умолчанию: спросить. |
 | <span id="setting-debrid-remove-done">Remove from the service after download</span> | Adding torrents | Удаляет торрент из вашего debrid-аккаунта, когда файлы уже на телефоне, освобождая место. По умолчанию: вкл. |

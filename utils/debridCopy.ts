@@ -167,15 +167,8 @@ export const DEBRID_NAMES: Record<DebridService, string> = defineCopy('debridSer
   realdebrid: 'Real-Debrid',
   offcloud: 'Offcloud',
   premiumize: 'Premiumize',
-}, ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize']);
-
-/**
- * Every service is marked Experimental: each needs a paid plan with that service, and none has been proven across
- * account types. TorBox's Free plan is refused every app call, which only a real account showed.
- */
-export const DEBRID_EXPERIMENTAL: ReadonlySet<DebridService> = new Set<DebridService>(['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize']);
-
-export const isExperimentalService = (service: DebridService): boolean => DEBRID_EXPERIMENTAL.has(service);
+  debridlink: 'Debrid-Link',
+}, ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize', 'debridlink']);
 
 const CODES: ReadonlySet<string> = new Set<DebridCode>([
   'DEBRID_SIGN_IN', 'DEBRID_CONFIRM', 'DEBRID_ACCOUNT_CLOSED', 'DEBRID_PLAN', 'DEBRID_PLAN_NO_APPS', 'DEBRID_TOO_LARGE', 'DEBRID_LIMIT', 'DEBRID_QUOTA', 'DEBRID_UNAVAILABLE',
@@ -445,11 +438,21 @@ export const debridDetailCopy = {
 };
 
 /**
- * The line on the Remove sheet about the service's copy: a torrent Maglev put there comes off again (until the job is
- * over); one that was already there stays. Null when an older engine did not say, or nothing is left to say.
+ * The Remove sheet describes what happens to the remote copy, including providers that keep the transfer.
+ * An older engine may leave its ownership unknown.
  */
-export function debridRemoveNote(job: { service: DebridService; phase: string; addedByMaglev?: boolean; retainedSelection?: boolean; onService?: boolean }): string | null {
+export function debridRemoveNote(job: {
+  service: DebridService;
+  phase: string;
+  addedByMaglev?: boolean;
+  retainedSelection?: boolean;
+  onService?: boolean;
+  stillOnService?: boolean;
+}): string | null {
   if (job.retainedSelection) return debridDetail.copyStays({ service: DEBRID_NAMES[job.service] });
+  if (job.service === 'debridlink') {
+    return job.onService || job.stillOnService ? debridDetailCopy.stillOnService(job.service) : null;
+  }
   if (job.service === 'premiumize') {
     if (job.phase === 'done') return null;
     if (job.addedByMaglev) {
@@ -476,6 +479,7 @@ export const DEBRID_SITES: Record<DebridService, string> = {
   realdebrid: 'https://real-debrid.com',
   offcloud: 'https://offcloud.com',
   premiumize: 'https://www.premiumize.me',
+  debridlink: 'https://debrid-link.com',
 };
 
 /** What a failed call says: the error table's title for a debrid code, else the plain "couldn't do that". Never the engine's own text. */

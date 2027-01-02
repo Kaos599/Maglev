@@ -362,7 +362,7 @@ Files 탭에서 이름으로 거른 뒤 Select these를 누르세요. 먼저 Nor
 
 ### 디브리드 서비스로 받기
 
-TorBox, AllDebrid, Real-Debrid 또는 Offcloud를 연결한 뒤 토렌트를 추가할 때 Direct나 Debrid를 고르세요. 해당 서비스의 유료 요금제가 필요합니다. 실험 기능입니다.
+TorBox, AllDebrid, Real-Debrid 또는 Offcloud를 연결한 뒤 토렌트를 추가할 때 Direct나 Debrid를 고르세요. 해당 서비스의 유료 요금제가 필요합니다.
 
 **위치:** Settings › Debrid services
 

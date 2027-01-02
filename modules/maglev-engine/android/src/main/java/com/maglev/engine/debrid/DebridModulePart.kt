@@ -53,7 +53,7 @@ internal fun ModuleDefinitionBuilder.debridFunctions(context: () -> Context?) {
         ordered(promise, service, { Unit }) { c, s, _ -> block(c, s) }
     }
 
-    // Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize). Accounts, keys and sign-in run in Kotlin; checks, jobs and file choices go to
+    // Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize, Debrid-Link). Accounts, keys and sign-in run in Kotlin; checks, jobs and file choices go to
     // Rust. No answer holds a key. All of it is off the serialized engine thread: the calls reach a service over the net.
     AsyncFunction("debridAccounts") { promise: Promise ->
         debrid(promise) { c -> linkedMapOf("ok" to true, "accounts" to DebridAccounts.accounts(c)) }
@@ -105,7 +105,21 @@ internal fun ModuleDefinitionBuilder.debridFunctions(context: () -> Context?) {
             }
             opts["folder"] = StorageManager.debridFolder(c, opts["folder"] as? String)
                 ?: return@debrid Json.failure("STORAGE_UNAVAILABLE", "Pick the download folder again")
-            EngineHost.admit { NativeCore.nativeAddDebridTorrent(source, Json.toJson(opts)) }.also { EngineHost.pollNow() }
+            val isLocal = source.startsWith("file://", true) || source.startsWith("content://", true) || source.startsWith("/")
+            val result = if (opts["service"] == DebridService.DEBRIDLINK.wire && isLocal) {
+                val (path, failure) = EngineHost.fetchTorrentOnce(source)
+                if (failure != null) return@debrid failure
+                try {
+                    TorrentStage.withCopy(c.cacheDir, java.io.File(path).inputStream()) { staged ->
+                        EngineHost.admit { NativeCore.nativeAddDebridTorrent(staged.absolutePath, Json.toJson(opts)) }
+                    }
+                } catch (_: Exception) {
+                    Json.failure("FILE_UNREADABLE", "Could not open the torrent file")
+                } finally {
+                    if (path != source && EngineHost.isTempCopy(source)) java.io.File(path).delete()
+                }
+            } else EngineHost.admit { NativeCore.nativeAddDebridTorrent(source, Json.toJson(opts)) }
+            result.also { EngineHost.pollNow() }
         }
     }
     AsyncFunction("debridJobAction") { id: String, action: String, childInstancesJson: String, promise: Promise ->

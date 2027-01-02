@@ -13,7 +13,7 @@ Um serviço de **debrid** baixa um torrent nos próprios servidores e entrega os
 3. Toque em um serviço em **Services**: **TorBox**, **AllDebrid**, **Real-Debrid** ou **Offcloud**.
 4. Entre no site do serviço com o código ou PIN que o Maglev mostra, ou cole uma chave de API.
 
-Todo serviço de debrid no Maglev é marcado como Experimental. Cada um precisa de um plano pago nesse serviço que permita acesso por apps, e pode não funcionar em todas as contas. Contas TorBox Free funcionam no site do TorBox; um plano pago do TorBox permite que o Maglev as use.
+Cada um precisa de um plano pago nesse serviço que permita acesso por apps, e pode não funcionar em todas as contas. Contas TorBox Free funcionam no site do TorBox; um plano pago do TorBox permite que o Maglev as use.
 
 ## Adicionar um torrent com debrid
 

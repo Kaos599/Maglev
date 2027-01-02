@@ -11,7 +11,7 @@ import { Banner, ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { FocusAnchor, rowKey, sectionKey } from '../../components/settings/settingsFocus';
 import { DebridAccountSheet } from '../../components/settings/DebridAccountSheet';
-import { DEBRID_NAMES, DEBRID_SITES, debridDetailCopy, debridFailText, isExperimentalService } from '../../utils/debridCopy';
+import { DEBRID_NAMES, DEBRID_SITES, debridDetailCopy, debridFailText } from '../../utils/debridCopy';
 import { DEBRID_SERVICES, isFreeTorBox, serviceSubtitle, sheetSubtitle, useDebridAccounts } from '../../utils/debridAccounts';
 import { DebridChoiceLine } from '../../components/add/DebridChoice';
 import { debridOn } from '../../utils/debridAdd';
@@ -146,7 +146,6 @@ export default function DebridSettings() {
                   key={service}
                   icon="cloud"
                   title={DEBRID_NAMES[service]}
-                  experimental={isExperimentalService(service)}
                   subtitle={sub.text}
                   subtitleTone={sub.danger ? 'danger' : undefined}
                   onPress={() => setOpen(service)}
@@ -155,7 +154,7 @@ export default function DebridSettings() {
             })}
           </Card>
           {torboxFree ? <Text style={s.muted}>{copy.torboxFreeNote}</Text> : null}
-          {DEBRID_SERVICES.some(isExperimentalService) ? <Text style={s.muted}>{copy.experimentalNote}</Text> : null}
+          <Text style={s.muted}>{copy.planNote}</Text>
         </>
       ) : null}
 

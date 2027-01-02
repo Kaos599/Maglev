@@ -4,7 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { commonCopy } from '../../constants/commonCopy.ts';
 
-/** Small text badge for a feature that is experimental (the Assistant, a debrid service). Plain, no icon. */
+/** Small text badge for a feature that is experimental (for example, the Assistant). Plain, no icon. */
 export function ExperimentalTag() {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);

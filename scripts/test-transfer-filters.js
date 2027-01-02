@@ -240,7 +240,9 @@ async function main() {
     /try/.test(dc.debridRemoveNote({ service: 'premiumize', phase: 'cloud', addedByMaglev: true })) &&
     /may/.test(dc.debridDetailCopy.stillOnService('premiumize')) &&
     /check/i.test(dc.debridRemoveNote({ service: 'premiumize', phase: 'failed', addedByMaglev: false })));
-  check('Settings explains that Premiumize retains files and folders', /Premiumize keeps cloud files and folders/.test(debridSettingsCopy.removeDoneSubtitle));
+  check('Settings explains that Premiumize and Debrid-Link retain remote copies',
+    /doesn't apply to Premiumize or Debrid-Link/.test(debridSettingsCopy.removeDoneSubtitle) &&
+    /Copies stay in those accounts/.test(debridSettingsCopy.removeDoneSubtitle));
   check('Settings describes best-effort cleanup of owned transfers', /tries.*Maglev added/i.test(debridSettingsCopy.removeDoneSubtitle));
   check('Premiumize shows known limits including zero and omits missing values',
     debridSheetCopy.limits?.(0.42, 0) === 'Fair use 42% used · 0 booster points' &&
@@ -258,7 +260,7 @@ async function main() {
       check('the VPN only words for an account do not offer a download', vpn.every((b) => b && !/download it|directly/i.test(b)));
     }
     // The words for a torrent ("remove it here and add it again") make no sense for an account.
-    check('any other answer about a saved key offers another check and a new sign-in', ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'].every((s) =>
+    check('any other answer about a saved key offers another check and a new sign-in', ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize', 'debridlink'].every((s) =>
       ['DEBRID_UNKNOWN', 'DEBRID_PLAN', 'SOMETHING_NEW'].every((code) => /account/.test(say(code, s).title) && /check again/i.test(say(code, s).body) && /sign in again/i.test(say(code, s).body) && !/torrent/i.test(say(code, s).body))));
   }
   check('Premiumize limits do not assume a full download queue', /fair-use/.test(dc.debridErrorCopy('DEBRID_LIMIT', 'premiumize').body));
@@ -268,13 +270,19 @@ async function main() {
   check('the warning includes possible copies from earlier accounts', dc.debridDetailCopy.stillOnService('torbox') === 'A copy may still be on TorBox. Check the account you used.');
   check('a retained Premiumize selection never offers remote cleanup',
     dc.debridRemoveNote({ service: 'premiumize', phase: 'downloading', addedByMaglev: true, retainedSelection: true }) === 'The copy stays on Premiumize.');
+  check('Debrid-Link Remove note depends on evidence of a remote copy',
+    dc.debridRemoveNote({ service: 'debridlink', phase: 'checking', addedByMaglev: true, onService: false }) === null &&
+    dc.debridRemoveNote({ service: 'debridlink', phase: 'downloading', addedByMaglev: true, onService: true }) === 'A copy may still be on Debrid-Link. Check the account you used.' &&
+    dc.debridRemoveNote({ service: 'debridlink', phase: 'done', retainedSelection: true }) === 'The copy stays on Debrid-Link.');
   const uncertain = dc.debridErrorCopy('DEBRID_UNKNOWN', 'premiumize', { allowDirect: false });
   check('an uncertain Premiumize selection cannot resubmit or start a second download',
     uncertain.actions.length === 1 && uncertain.actions[0] === 'remove' && /account/.test(uncertain.body));
   check('no debrid word says Maglev for the phone path', !/Download with Maglev|Use Maglev|This phone/.test(JSON.stringify([dc.debridErrorCopy('DEBRID_PLAN', 'torbox'), dc.debridActionLabel('maglev', 'torbox'), dc.debridDetailCopy.askBody('torbox')])));
   check('the 10 GB cap is named only for a Free plan', /10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox', { freePlan: true }).body) && !/10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox').body) && !/10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox', { freePlan: false }).body));
   check('the no-apps body says what to do', /directly/.test(dc.debridErrorCopy('DEBRID_PLAN_NO_APPS', 'torbox').body) && /paid/.test(dc.debridErrorCopy('DEBRID_PLAN_NO_APPS', 'torbox').body));
-  check('every debrid service is marked Experimental', ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'].every((s) => dc.isExperimentalService(s)));
+  check('debrid service names do not carry Experimental tags',
+    ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize', 'debridlink'].every((s) =>
+      !!dc.DEBRID_NAMES[s] && !/Experimental/.test(dc.DEBRID_NAMES[s])));
   for (const [svc, name] of [['alldebrid', 'AllDebrid'], ['offcloud', 'Offcloud']]) {
     const sent = job('x', 'ask', { service: svc, onService: true, addedByMaglev: false });
     const body = dc.debridDetailCopy.askBody(svc, true, true);

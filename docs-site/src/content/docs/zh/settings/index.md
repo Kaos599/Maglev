@@ -272,9 +272,9 @@ head:
 | <span id="setting-debrid-services">Debrid services</span> | General | 连接付费 Debrid 服务，让它在自己的服务器上下载种子，再通过直接链接把文件发送给你。没有它，Maglev 也能照常工作。 |
 | <span id="setting-debrid-use">Use debrid</span> | General | 添加种子时显示“直接”或“Debrid”选择。默认：关闭。 |
 | <span id="setting-debrid-torbox">TorBox</span> | Services | 打开 TorBox 面板，可用代码登录或粘贴 API 密钥，也可以断开连接。免费套餐无法在应用中使用，因此需要付费套餐。 |
-| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | 打开 AllDebrid 面板，可用 PIN 登录或粘贴 API 密钥，也可以断开连接。它是实验性功能，需要付费套餐。 |
-| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | 打开 Real-Debrid 面板，可用代码登录或粘贴 API 令牌，也可以断开连接。它是实验性功能，需要付费套餐。 |
-| <span id="setting-debrid-offcloud">Offcloud</span> | Services | 打开 Offcloud 面板，可粘贴 API 密钥并断开连接。它是实验性功能，需要付费套餐。 |
+| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | 打开 AllDebrid 面板，可用 PIN 登录或粘贴 API 密钥，也可以断开连接。需要付费套餐。 |
+| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | 打开 Real-Debrid 面板，可用代码登录或粘贴 API 令牌，也可以断开连接。需要付费套餐。 |
+| <span id="setting-debrid-offcloud">Offcloud</span> | Services | 打开 Offcloud 面板，可粘贴 API 密钥并断开连接。需要付费套餐。 |
 | <span id="setting-debrid-default">Default for new torrents</span> | Adding torrents | 设置添加种子时初始选中的方式：直接或某个已连接的服务。默认：直接。 |
 | <span id="setting-debrid-not-cached">If the service doesn't have it</span> | Adding torrents | 选择服务尚未缓存种子时的行为：询问、在那里获取，或直接下载。默认：询问。 |
 | <span id="setting-debrid-remove-done">Remove from the service after download</span> | Adding torrents | 文件到达手机后从你的 Debrid 账号中移除种子，从而释放空间。默认：开启。 |
