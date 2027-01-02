@@ -25,7 +25,7 @@ export interface StreamProbeDeps {
     foundUrl: string,
     userAgent: string,
     options?: { cookie?: string | null; referer?: string | null },
-  ) => Promise<EngineResult<{ url: string; userAgent: string }>>;
+  ) => Promise<EngineResult<{ url: string; userAgent: string; referer?: string }>>;
   /** The cookie for one page. `session`: from the jar of that private session, never the normal one. */
   cookieFor: (url: string, session?: string) => Promise<string | null | undefined>;
 }
@@ -35,6 +35,7 @@ export interface StreamProbeOutcome {
   res: StreamProbeResult;
   url: string;
   userAgent: string;
+  referer?: string | null;
 }
 
 /** The item's candidates, best first, then the WebView's own UA; deduped and capped. */
@@ -85,6 +86,19 @@ function sameSelection(original: string, fresh: string): boolean {
   return !!a && !!b && a.key === b.key && b.expires > a.expires && b.token !== a.token;
 }
 
+// A resolved iframe may correct the request context, but cannot add another
+// origin to the header builder or send a frame path to a different site.
+function resolvedReferer(hint: string | undefined, url: string, frame: string): string | undefined {
+  if (!hint || hint.length > 2048 || /[\\\s#]/.test(hint)) return;
+  try {
+    const source = new URL(hint);
+    const target = new URL(url);
+    if (source.protocol !== 'https:' || source.username || source.password) return;
+    if (source.origin === target.origin) return source.href !== target.href.split('#')[0] ? source.href : undefined;
+    if (target.protocol === 'https:' && source.origin === new URL(frame).origin) return source.origin + '/';
+  } catch { return; }
+}
+
 export async function probeStreamWithAgents(
   deps: StreamProbeDeps,
   t: { url: string; pageUrl: string; referer?: string | null; noReferer?: boolean; isPrivate: boolean; session?: string | null; userAgents: string[]; settingsUa: string; allowLan?: boolean },
@@ -94,14 +108,14 @@ export async function probeStreamWithAgents(
   pageLeft: () => boolean = () => false,
 ): Promise<StreamProbeOutcome | null> {
   const agents = t.userAgents.slice(0, t.isPrivate ? 1 : MAX_STREAM_UAS);
-  const base = { pageUrl: t.pageUrl, referer: t.referer, isPrivate: t.isPrivate, ...(t.session ? { session: t.session } : {}), ...(t.noReferer ? { noReferer: true } : {}) };
+  const base = { pageUrl: t.pageUrl, isPrivate: t.isPrivate, ...(t.session ? { session: t.session } : {}), ...(t.noReferer ? { noReferer: true } : {}) };
   const stopped = () => isStale() || pageLeft();
-  const probeWith = async (url: string, userAgent: string, stop: () => boolean): Promise<StreamProbeOutcome | null> => {
+  const probeWith = async (url: string, userAgent: string, stop: () => boolean, referer = t.referer): Promise<StreamProbeOutcome | null> => {
     if (stop()) return null;
-    const headers = await deps.headersFor({ url, userAgent, ...base }, stop);
+    const headers = await deps.headersFor({ url, userAgent, ...base, referer }, stop);
     if (!headers || stop()) return null;
     // A local-network link the user already approved must be approved again for every probe, or the engine refuses it.
-    return { res: await deps.probeStream(url, { headers, ...(t.allowLan ? { allowLan: true } : {}) }), url, userAgent };
+    return { res: await deps.probeStream(url, { headers, ...(t.allowLan ? { allowLan: true } : {}) }), url, userAgent, referer };
   };
   let last: StreamProbeOutcome | null = null;
   for (const ua of agents.length ? agents : [t.settingsUa]) {
@@ -127,7 +141,7 @@ export async function probeStreamWithAgents(
   const fresh = await deps.resolveFreshStreamLink(frameUrl, t.url, ua, { cookie: cookie || null, referer: frameUrl === t.pageUrl ? null : t.pageUrl });
   if (isStale()) return null;
   if (!fresh.ok || !sameSelection(t.url, fresh.url)) return failed;
-  const second = await probeWith(fresh.url, fresh.userAgent || ua, stopped);
+  const second = await probeWith(fresh.url, fresh.userAgent || ua, stopped, resolvedReferer(fresh.referer, fresh.url, frameUrl));
   if (isStale()) return null;
   if (!second) return failed;
   // The new result belongs to the same selection, even if the playlist now fails during parsing.

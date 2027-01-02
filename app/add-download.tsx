@@ -478,16 +478,15 @@ export default function AddDownloadScreen() {
         await readSite(input, mine, false, fresh, signIn, privateLink);
         return;
       }
-      // An .m3u8 or .mpd link is a stream: offer the same quality sheet the browser uses.
-      // Extensionless endpoints may serve an ordinary file or DASH. Let probeUrl inspect their content first.
+      // Probe known manifest paths directly. A watch endpoint can serve a file or a different playlist format.
       const streamKind = streamKindOfLink(input);
-      if (streamKind && /\.(?:m3u8|mpd)$/i.test(input.split(/[?#]/, 1)[0])) {
+      if (streamKind && (streamKind === 'smooth' || /\.(?:m3u8|mpd)$/i.test(input.split(/[?#]/, 1)[0]))) {
         const sp = await probeStream(input, { listStreamQualities: true, passiveProbe: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
         if (mine !== token.current) return;
         if (!sp.ok && isEngineStopped(sp)) { setStoppedProbe(sp); setPhase('error'); return; }
         if (sp.ok || (sp.code ?? '').toUpperCase().startsWith('STREAM_')) {
           setStreamItem(selectStream({
-            id: input, url: input, kind: 'video', mime: null, ext: streamKind === 'hls' ? 'm3u8' : 'mpd',
+            id: input, url: input, kind: 'video', mime: null, ext: streamKind === 'hls' ? 'm3u8' : streamKind === 'dash' ? 'mpd' : null,
             name: '', size: null, width: null, height: null, source: 'page', stream: streamKind, pageUrl: '', pageTitle: '',
             private: privateLink,
           }, '', null));

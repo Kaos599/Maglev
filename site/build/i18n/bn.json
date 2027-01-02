@@ -43,6 +43,8 @@
     "home.hero.noteDesktop": "ডাউনলোডে ট্যাপ করুন, তারপর Android ফোন দিয়ে কোড স্ক্যান করুন।",
     "home.hero.updated": "আপডেট হয়েছে",
     "home.hero.by": "তৈরি করেছেন",
+    "home.hero.topApps": "সেরা ১৫টি Android অ্যাপ",
+    "home.hero.featured": "নির্বাচিত অ্যাপ",
     "home.hero.factsLabel": "এক নজরে",
     "home.hero.facts.0": "ফ্রি",
     "home.hero.facts.1": "বিজ্ঞাপন নেই",
@@ -99,6 +101,9 @@
     "home.install.allReleases": "GitHub-এর সব রিলিজ",
     "home.install.addObtainium": "Obtainium-এ যোগ করুন",
     "home.install.obtainiumAria": "Obtainium-এ যোগ করুন, একটি ফ্রি অ্যাপ যা GitHub থেকে Maglev-এর নতুন ভার্সন এলে ইনস্টল করে",
+    "home.cli.title": "টার্মিনালে Maglev চালান",
+    "home.cli.platforms": "Windows, macOS ও Linux-এর জন্য উপলব্ধ।",
+    "home.cli.action": "CLI নিন",
     "home.install.apk.arm64-v8a": "গত ছয় বছরের বেশিরভাগ ফোন",
     "home.install.apk.armeabi-v7a": "পুরনো 32-বিট ফোন",
     "home.install.apk.x86_64": "Chromebook ও এমুলেটর",
@@ -405,6 +410,6 @@
     "home.gallery.13.title": "ডেটা ব্যবহার দেখুন",
     "home.gallery.13.text": "প্রতিদিনের মোট ডাউনলোড দেখুন।",
     "home.gallery.13.alt": "সপ্তাহের প্রতিটি দিনের ডাউনলোডের চার্ট।",
-    "home.hero.apks": "{{COUNT}}টি APK ডাউনলোড"
+    "home.hero.milestone": "{{COUNT}}+ ডাউনলোড"
   }
 }

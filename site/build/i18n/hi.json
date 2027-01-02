@@ -43,6 +43,8 @@
     "home.hero.noteDesktop": "डाउनलोड पर टैप करें, फिर Android फ़ोन से कोड स्कैन करें।",
     "home.hero.updated": "अपडेट",
     "home.hero.by": "द्वारा",
+    "home.hero.topApps": "Android के 15 बेहतरीन ऐप",
+    "home.hero.featured": "चुनिंदा ऐप",
     "home.hero.factsLabel": "एक नज़र में",
     "home.hero.facts.0": "फ्री",
     "home.hero.facts.1": "बिना विज्ञापन",
@@ -99,6 +101,9 @@
     "home.install.allReleases": "GitHub पर सभी रिलीज़",
     "home.install.addObtainium": "Obtainium में जोड़ें",
     "home.install.obtainiumAria": "Obtainium में जोड़ें, एक फ्री ऐप जो GitHub से Maglev के नए वर्ज़न आते ही इंस्टॉल कर देता है",
+    "home.cli.title": "टर्मिनल में Maglev चलाएँ",
+    "home.cli.platforms": "Windows, macOS और Linux के लिए उपलब्ध है।",
+    "home.cli.action": "CLI पाएँ",
     "home.install.apk.arm64-v8a": "पिछले छह साल के ज़्यादातर फ़ोन",
     "home.install.apk.armeabi-v7a": "पुराने 32-बिट फ़ोन",
     "home.install.apk.x86_64": "Chromebook और एमुलेटर",
@@ -405,6 +410,6 @@
     "home.gallery.13.title": "डेटा इस्तेमाल देखें",
     "home.gallery.13.text": "हर दिन के कुल डाउनलोड देखें।",
     "home.gallery.13.alt": "हफ़्ते के हर दिन के डाउनलोड का चार्ट।",
-    "home.hero.apks": "{{COUNT}} APK डाउनलोड"
+    "home.hero.milestone": "{{COUNT}}+ डाउनलोड"
   }
 }

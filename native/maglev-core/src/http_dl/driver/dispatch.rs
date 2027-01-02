@@ -823,7 +823,10 @@ impl Downloads {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
         let rec = inner.records.get_mut(id)?;
-        let live = inner.live.entry(id.to_string()).or_default();
+        let live = match inner.live.get_mut(id) {
+            Some(live) => live,
+            None => inner.live.entry(id.to_string()).or_default(),
+        };
         Some(f(rec, live))
     }
 

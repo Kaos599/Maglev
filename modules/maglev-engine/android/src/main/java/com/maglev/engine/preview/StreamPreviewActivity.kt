@@ -27,6 +27,8 @@ import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParserFactory
+import androidx.media3.exoplayer.smoothstreaming.SsMediaSource
+import androidx.media3.exoplayer.smoothstreaming.manifest.SsManifestParser
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.upstream.ParsingLoadable
 import androidx.media3.ui.PlayerView
@@ -77,6 +79,7 @@ class StreamPreviewActivity : Activity() {
 
     private var player: ExoPlayer? = null
     private var view: PlayerView? = null
+    private var errorDialog: AlertDialog? = null
     private var firstResume = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,6 +107,11 @@ class StreamPreviewActivity : Activity() {
                 // Dynamic MPDs can start a separate SNTP client outside the checked HTTP transport.
                 "dash" -> DashMediaSource.Factory(data).setManifestParser { uri, input ->
                     DashManifestParser().parse(uri, input).also { PreviewPolicy.requireStaticDash(it.dynamic) }
+                }.createMediaSource(item)
+                "smooth" -> SsMediaSource.Factory(data).setManifestParser { uri, input ->
+                    SsManifestParser().parse(uri, input).also {
+                        PreviewPolicy.requireSmoothVod(it.isLive, it.protectionElement != null, it.durationUs)
+                    }
                 }.createMediaSource(item)
                 else -> HlsMediaSource.Factory(data).setPlaylistParserFactory(PreviewPlaylists()).createMediaSource(item)
             }
@@ -157,10 +165,13 @@ class StreamPreviewActivity : Activity() {
 
     private fun showError() {
         releasePlayer()
-        if (!isFinishing && !isDestroyed) {
-            AlertDialog.Builder(this).setMessage(text(R.string.maglev_stream_preview_error))
-                .setPositiveButton(android.R.string.ok, null).setOnDismissListener { finish() }.show()
-        }
+        if (isFinishing || isDestroyed || errorDialog != null) return
+        errorDialog = AlertDialog.Builder(this).setMessage(text(R.string.maglev_stream_preview_error))
+            .setPositiveButton(android.R.string.ok, null)
+            .setOnDismissListener {
+                errorDialog = null
+                finish()
+            }.show()
     }
 
     private fun releasePlayer() {
@@ -187,6 +198,9 @@ class StreamPreviewActivity : Activity() {
     }
 
     override fun onStop() {
+        errorDialog?.setOnDismissListener(null)
+        errorDialog?.dismiss()
+        errorDialog = null
         releasePlayer()
         finish()
         super.onStop()

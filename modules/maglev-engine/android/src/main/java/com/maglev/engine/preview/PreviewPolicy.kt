@@ -31,11 +31,16 @@ internal class PreviewPolicy private constructor(val source: HttpUrl, val kind: 
             if (dynamic) throw IOException("Dynamic DASH preview unavailable")
         }
 
+        /** Smooth Streaming preview is limited to clear, on-demand presentations. */
+        fun requireSmoothVod(live: Boolean, hasProtection: Boolean, durationUs: Long) {
+            if (live || hasProtection || durationUs <= 0L) throw IOException("Unsupported Smooth Streaming preview")
+        }
+
         fun directRoute(routes: List<Proxy>?): Boolean =
             !routes.isNullOrEmpty() && routes.all { it.type() == Proxy.Type.DIRECT }
 
         fun create(url: String, kind: String, debug: Boolean): PreviewPolicy? {
-            if (kind != "dash" && kind != "hls") return null
+            if (kind != "dash" && kind != "hls" && kind != "smooth") return null
             val source = url.toHttpUrlOrNull() ?: return null
             val fixture = debug && source.host == "127.0.0.1" && source.scheme == "http"
             return PreviewPolicy(source, kind, fixture).takeIf { it.allows(source) }

@@ -43,6 +43,8 @@
     "home.hero.noteDesktop": "روی «دانلود» بزنید، سپس کد را با گوشی Android اسکن کنید.",
     "home.hero.updated": "به‌روزشده",
     "home.hero.by": "توسط",
+    "home.hero.topApps": "۱۵ برنامهٔ برتر اندروید",
+    "home.hero.featured": "برنامهٔ منتخب",
     "home.hero.factsLabel": "در یک نگاه",
     "home.hero.facts.0": "رایگان",
     "home.hero.facts.1": "بدون تبلیغات",
@@ -99,6 +101,9 @@
     "home.install.allReleases": "همه نسخه‌ها در GitHub",
     "home.install.addObtainium": "افزودن به Obtainium",
     "home.install.obtainiumAria": "افزودن به Obtainium، یک برنامه رایگان که نسخه‌های جدید Maglev را از GitHub در وقت انتشار نصب می‌کند",
+    "home.cli.title": "Maglev را در ترمینال اجرا کنید",
+    "home.cli.platforms": "برای Windows، macOS و Linux در دسترس است.",
+    "home.cli.action": "دریافت ابزار خط فرمان",
     "home.install.apk.arm64-v8a": "بیشتر گوشی‌های شش سال اخیر",
     "home.install.apk.armeabi-v7a": "گوشی‌های ۳۲ بیتی قدیمی‌تر",
     "home.install.apk.x86_64": "کروم‌بوک‌ها و شبیه‌ساز‌ها",
@@ -405,6 +410,6 @@
     "home.faq.torrent.a": "هیچ برنامهٔ تورنتی در همهٔ شبکه‌ها سریع‌ترین نیست. سرعت به اتصال شما و تعداد افرادی بستگی دارد که فایل‌ها را به اشتراک می‌گذارند.",
     "home.faq.links.q": "چطور بهترین برنامهٔ دانلود فایل‌های بزرگ را برای اندروید انتخاب کنم؟",
     "home.faq.links.a": "دانلودمنیجری را انتخاب کنید که بتواند انتقال‌های قطع‌شده را ادامه دهد. اگر سرور پشتیبانی کند، Maglev دانلود مستقیم را از سر می‌گیرد. تورنت‌کلاینت داخلی آن هم اجازه می‌دهد فایل‌های دلخواه را از لینک مگنت یا فایل .torrent انتخاب کنید.",
-    "home.hero.apks": "{{COUNT}} دانلود APK"
+    "home.hero.milestone": "{{COUNT}}+ دانلود"
   }
 }

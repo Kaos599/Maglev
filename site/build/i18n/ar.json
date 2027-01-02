@@ -43,6 +43,8 @@
     "home.hero.noteDesktop": "اضغط «تنزيل»، ثم امسح الرمز بهاتف Android.",
     "home.hero.updated": "محدّث",
     "home.hero.by": "بواسطة",
+    "home.hero.topApps": "أفضل 15 تطبيقًا لأندرويد",
+    "home.hero.featured": "تطبيق مميز",
     "home.hero.factsLabel": "لمحة سريعة",
     "home.hero.facts.0": "مجاني",
     "home.hero.facts.1": "بلا إعلانات",
@@ -99,6 +101,9 @@
     "home.install.allReleases": "كل الإصدارات على GitHub",
     "home.install.addObtainium": "أضف إلى Obtainium",
     "home.install.obtainiumAria": "أضف إلى Obtainium، تطبيق مجاني يثبّت إصدارات Maglev الجديدة من GitHub فور صدورها",
+    "home.cli.title": "شغّل Maglev في الطرفية",
+    "home.cli.platforms": "متاح لأنظمة Windows وmacOS و⁦Linux⁩.",
+    "home.cli.action": "احصل على أداة سطر الأوامر",
     "home.install.apk.arm64-v8a": "معظم الهواتف من السنوات الست الأخيرة",
     "home.install.apk.armeabi-v7a": "الهواتف القديمة بدعم 32 بت",
     "home.install.apk.x86_64": "أجهزة Chromebook والمحاكيات",
@@ -405,6 +410,6 @@
     "home.faq.torrent.a": "لا يوجد تطبيق تورنت هو الأسرع دائمًا. تعتمد السرعة على اتصالك وعدد الأشخاص الذين يشاركون الملفات.",
     "home.faq.links.q": "كيف أختار أفضل تطبيق لتنزيل الملفات الكبيرة على Android؟",
     "home.faq.links.a": "اختر مدير تنزيلات يستأنف النقل بعد انقطاعه. يستأنف Maglev التنزيلات المباشرة عندما يدعم الخادم ذلك. ويتيح لك عميل التورنت المدمج اختيار ملفات بعينها من رابط مغناطيسي أو ملف .torrent.",
-    "home.hero.apks": "تنزيل {{COUNT}} ملف APK"
+    "home.hero.milestone": "{{COUNT}}+ تنزيل"
   }
 }
