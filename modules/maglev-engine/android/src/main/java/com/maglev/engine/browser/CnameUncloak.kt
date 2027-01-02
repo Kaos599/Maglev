@@ -11,9 +11,10 @@ import androidx.annotation.RequiresApi
 import java.util.PriorityQueue
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** What a DNS answer says about one name: the CNAME names it points through, in order, and how long that holds. */
@@ -23,13 +24,12 @@ class CnameAnswer(val chain: List<String>, val ttlSeconds: Long, val directAddre
  * A tracker can hide behind a site's own subdomain (`metrics.example.com` is a CNAME for `example.com.tracker.net`);
  * the lists block the target but the page only names the subdomain. This finds the targets so the lists can be asked
  * about them too. The lookup goes through the phone's own resolver (so Private DNS applies). [targetsForRequest] serves an
- * expired entry at once while it refreshes in the background; on a name with no answer yet it waits up to [WAIT_MS] off
- * the main thread (never on it), so a cloaked tracker is still blocked after a restart. Any failure means "no targets"
- * (the request loads as before).
+ * expired entry at once while it refreshes in the background, and on a cold miss starts an async lookup and returns
+ * immediately without blocking WebView request threads. Any failure means "no targets" (the request loads as before).
  */
 object CnameUncloak {
-    // How long a request off the main thread waits for a name that has no answer yet (the WebView request threads).
-    const val WAIT_MS = 150L
+    // Non-blocking on cache misses: lookups resolve asynchronously in the background without stalling WebView IO threads.
+    const val WAIT_MS = 0L
     const val MAX_CHAIN = 8
     const val MAX_HOSTS = 2000
     const val MIN_TTL_S = 5 * 60L
@@ -41,11 +41,17 @@ object CnameUncloak {
     const val MAX_SITES = 200
     const val MAX_HOSTS_PER_SITE = 20
 
-    private val dnsExecutor = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, "maglev-cname-dns").apply { isDaemon = true }
+    private val dnsThreadId = AtomicInteger(0)
+
+    internal val dnsExecutor = ScheduledThreadPoolExecutor(4) { r ->
+        Thread(r, "maglev-cname-dns-${dnsThreadId.incrementAndGet()}").apply { isDaemon = true }
+    }.apply {
+        setKeepAliveTime(30L, TimeUnit.SECONDS)
+        allowCoreThreadTimeOut(true)
     }
 
     @Volatile private var connectivity: ConnectivityManager? = null
+    @Volatile private var lastPageSite: Pair<String, String>? = null
 
     private val cache = CnameCache(
         maxHosts = MAX_HOSTS,
@@ -78,15 +84,20 @@ object CnameUncloak {
         if (host.isNullOrEmpty() || page.isNullOrEmpty()) return null
         val h = normalizeHost(host)
         if (h.isEmpty() || h == "localhost" || h.endsWith(".localhost") || h.contains(':') || h.all { it.isDigit() || it == '.' }) return null
-        val site = RegistrableHost.of(page)
+        val cached = lastPageSite
+        val site = if (cached != null && cached.first == page) {
+            cached.second
+        } else {
+            RegistrableHost.of(page).also { lastPageSite = page to it }
+        }
         return (h to site).takeIf { site.isNotEmpty() && site == RegistrableHost.of(h) }
     }
 
     fun eligible(host: String?, page: String?): Boolean = requestName(host, page) != null
 
     /**
-     * Remembers an eligible name for the site's next visit and returns its cross-site CNAME targets. On a miss
-     * this waits up to [WAIT_MS] off the main thread. Always empty on Android before 10.
+     * Remembers an eligible name for the site's next visit and returns its cached cross-site CNAME targets. On a miss
+     * this starts a background lookup and returns empty immediately. Always empty on Android before 10.
      */
     fun targetsForRequest(host: String, page: String?): List<String> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
@@ -274,8 +285,16 @@ internal class CnameCache(
         const val PREFETCH_NAMES = 4
     }
 
-    private class Entry(val chain: List<String>, val expiresAt: Long, @Volatile var lastUsed: Long)
-    private class SiteEntry(val hosts: LinkedHashSet<String> = LinkedHashSet(), @Volatile var lastUsed: Long = 0L)
+    private class Entry(
+        val chain: List<String>,
+        val foreignTargets: List<String>,
+        val expiresAt: Long,
+        @Volatile var lastUsed: Long,
+    )
+    private class SiteEntry(
+        val hosts: ConcurrentHashMap<String, Long> = ConcurrentHashMap(),
+        @Volatile var lastUsed: Long = 0L,
+    )
     private class InFlight(val future: CompletableFuture<List<String>?>, val startedAtMs: Long) {
         @Volatile var pending: Pending? = null
     }
@@ -304,7 +323,7 @@ internal class CnameCache(
         if (hit != null) {
             hit.lastUsed = clock.incrementAndGet()
             if (hit.expiresAt <= now) lookup(key)
-            return CnameUncloak.foreignTargets(key, hit.chain)
+            return hit.foreignTargets
         }
         val pending = lookup(key)
         if (missWaitMs <= 0L || !canWaitOnMiss()) return emptyList()
@@ -328,31 +347,38 @@ internal class CnameCache(
     }
 
     private fun noteName(name: String, site: String) {
-        var stored = false
-        while (!stored) {
+        while (true) {
             val seq = clock.incrementAndGet()
             val entry = seen[site] ?: run {
                 val fresh = SiteEntry(lastUsed = seq)
                 seen.putIfAbsent(site, fresh) ?: fresh
             }
-            synchronized(entry) {
-                // Re-check after locking so a concurrent eviction never strands a write in a removed entry.
-                if (seen[site] === entry) {
-                    entry.lastUsed = seq
-                    entry.hosts.remove(name)
-                    entry.hosts.add(name)
-                    if (entry.hosts.size > maxHostsPerSite) {
-                        val it = entry.hosts.iterator()
-                        if (it.hasNext()) {
-                            it.next()
-                            it.remove()
-                        }
-                    }
-                    stored = true
-                }
-            }
+            entry.lastUsed = seq
+            entry.hosts[name] = seq
+            if (entry.hosts.size > maxHostsPerSite) trimSiteHosts(entry)
+            // Re-check so a concurrent site eviction never strands a write in a removed entry.
+            if (seen[site] === entry) break
         }
         if (seen.size > maxSites) evictSeen()
+    }
+
+    private fun trimSiteHosts(entry: SiteEntry) {
+        val maxPasses = maxHostsPerSite + MAX_EVICT_PASSES
+        var passes = 0
+        while (entry.hosts.size > maxHostsPerSite && passes < maxPasses) {
+            passes++
+            var oldestKey: String? = null
+            var oldestSeq = Long.MAX_VALUE
+            for (e in entry.hosts.entries) {
+                val seq = e.value
+                if (seq < oldestSeq) {
+                    oldestSeq = seq
+                    oldestKey = e.key
+                }
+            }
+            val key = oldestKey ?: return
+            entry.hosts.remove(key, oldestSeq)
+        }
     }
 
     fun prefetch(page: String?) {
@@ -364,10 +390,8 @@ internal class CnameCache(
             if (pageHit == null || pageHit.expiresAt <= now) lookup(pageKey)
         }
         val entry = seen[RegistrableHost.of(pageKey)] ?: return
-        val names = synchronized(entry) {
-            entry.lastUsed = clock.incrementAndGet()
-            entry.hosts.toList()
-        }
+        entry.lastUsed = clock.incrementAndGet()
+        val names = entry.hosts.entries.map { it.key to it.value }.sortedBy { it.second }.map { it.first }
         // Always refresh known chains. Limit guesses about which other names the next page will use.
         // A name outside this budget still goes through the normal targetsFor check on first request.
         var remaining = PREFETCH_NAMES
@@ -392,7 +416,8 @@ internal class CnameCache(
             while (true) {
                 val existing = cache[key]
                 val kept = if (existing != null && existing.chain.isNotEmpty()) existing.chain else emptyList()
-                val updated = Entry(kept, retryAt, seq)
+                val keptForeign = if (existing != null && existing.chain.isNotEmpty()) existing.foreignTargets else emptyList()
+                val updated = Entry(kept, keptForeign, retryAt, seq)
                 if (existing == null) {
                     if (cache.putIfAbsent(key, updated) == null) break
                 } else if (cache.replace(key, existing, updated)) {
@@ -401,7 +426,8 @@ internal class CnameCache(
             }
         } else {
             val ttl = ttlSeconds.coerceIn(CnameUncloak.MIN_TTL_S, CnameUncloak.MAX_TTL_S)
-            cache[key] = Entry(chain, now + ttl * 1000, seq)
+            val foreign = if (chain.isEmpty()) emptyList() else CnameUncloak.foreignTargets(key, chain)
+            cache[key] = Entry(chain, foreign, now + ttl * 1000, seq)
         }
         if (cache.size > maxHosts) evictCache()
     }
@@ -413,7 +439,7 @@ internal class CnameCache(
     internal fun hasSite(site: String): Boolean = seen.containsKey(site)
     internal fun hostsForSite(site: String): List<String> {
         val entry = seen[site] ?: return emptyList()
-        return synchronized(entry) { entry.hosts.toList() }
+        return entry.hosts.entries.map { it.key to it.value }.sortedBy { it.second }.map { it.first }
     }
 
     private fun lookup(key: String): InFlight {

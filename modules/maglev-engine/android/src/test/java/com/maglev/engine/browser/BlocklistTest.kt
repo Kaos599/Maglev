@@ -2,6 +2,7 @@ package com.maglev.engine.browser
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -812,5 +813,149 @@ class BlocklistTest {
         cache.noteHost("www.example.com", "www.example.com")
         cache.prefetch("WWW.Example.COM.")
         assertEquals(listOf("metrics.example.com"), started)
+    }
+
+    @Test fun cnameWaitMsIsZeroSoColdMissesNeverBlockRequestThreads() {
+        assertEquals(0L, CnameUncloak.WAIT_MS)
+        val executor = Executors.newSingleThreadScheduledExecutor()
+        try {
+            val resolved = CountDownLatch(1)
+            val cache = CnameCache(missWaitMs = CnameUncloak.WAIT_MS, canWaitOnMiss = { true }) { _, pending ->
+                executor.schedule({
+                    pending.answer(true, CnameAnswer(listOf("edge.example.com", "a.tracker.net"), 600))
+                    resolved.countDown()
+                }, 150L, TimeUnit.MILLISECONDS)
+            }
+            val t0 = System.nanoTime()
+            assertEquals(emptyList<String>(), cache.targetsForRequest("metrics.example.com", "www.example.com"))
+            val elapsedMs = (System.nanoTime() - t0) / 1_000_000
+            assertTrue("expected non-blocking miss, took ${elapsedMs}ms", elapsedMs < 50L)
+            assertTrue("expected background lookup to finish", resolved.await(5, TimeUnit.SECONDS))
+            assertEquals(listOf("a.tracker.net"), cache.targetsForRequest("metrics.example.com", "www.example.com"))
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test fun cnameDnsExecutorRunsCallbacksInParallelWithBoundedDaemonPool() {
+        val pool = CnameUncloak.dnsExecutor
+        assertEquals(4, pool.corePoolSize)
+        assertTrue(pool.allowsCoreThreadTimeOut())
+
+        val arrived = CountDownLatch(2)
+        val release = CountDownLatch(1)
+        val daemonCount = AtomicInteger(0)
+        val futures = (0 until 2).map {
+            pool.submit {
+                if (Thread.currentThread().isDaemon) daemonCount.incrementAndGet()
+                arrived.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+        }
+        try {
+            assertTrue("expected two DNS callbacks to run concurrently", arrived.await(5, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+        }
+        futures.forEach { it.get(5, TimeUnit.SECONDS) }
+        assertEquals(2, daemonCount.get())
+    }
+
+    @Test fun cnameLockFreeNoteNameKeepsLruOrderAndBoundsUnderConcurrency() {
+        val maxPerSite = 5
+        val cache = CnameCache(maxHosts = 100, maxSites = 10, maxHostsPerSite = maxPerSite) { _, _ -> }
+
+        // Sequential LRU: touching h1 promotes it ahead of h2..h5, so h2 is evicted next.
+        for (i in 1..maxPerSite) cache.noteHost("h$i.example.com", "www.example.com")
+        cache.noteHost("h1.example.com", "www.example.com")
+        cache.noteHost("h6.example.com", "www.example.com")
+        assertEquals(
+            listOf("h3.example.com", "h4.example.com", "h5.example.com", "h1.example.com", "h6.example.com"),
+            cache.hostsForSite("example.com"),
+        )
+
+        // Concurrent writers on the same site must keep hosts bounded without locking.
+        val workers = Executors.newFixedThreadPool(4)
+        try {
+            val tasks = (0 until 4).map { worker ->
+                workers.submit {
+                    repeat(200) { i ->
+                        cache.noteHost("sub-$worker-$i.concurrent.test", "www.concurrent.test")
+                    }
+                }
+            }
+            tasks.forEach { it.get(5, TimeUnit.SECONDS) }
+        } finally {
+            workers.shutdownNow()
+        }
+        val hosts = cache.hostsForSite("concurrent.test")
+        assertTrue("expected hosts bounded at <= $maxPerSite, got ${hosts.size}", hosts.size in 1..maxPerSite)
+    }
+
+    @Test fun cnameCachePrecomputesForeignTargetsOnRememberAndReusesOnHits() {
+        var now = 1_000_000L
+        val pendingList = ArrayList<Pending>()
+        val cache = CnameCache(nowMs = { now }) { _, pending -> pendingList.add(pending) }
+
+        cache.remember("metrics.example.com", listOf("edge.example.com", "t1.tracker.net", "t2.tracker.org"), 300)
+        val firstHit = cache.targetsFor("metrics.example.com")
+        val secondHit = cache.targetsFor("metrics.example.com")
+        assertEquals(listOf("t1.tracker.net", "t2.tracker.org"), firstHit)
+        assertSame("expected cached hit to return precomputed foreignTargets instance", firstHit, secondHit)
+
+        // Transient refresh failure preserves the precomputed foreignTargets list.
+        now += 300_000L
+        assertSame(firstHit, cache.targetsFor("metrics.example.com"))
+        assertEquals(1, pendingList.size)
+        pendingList[0].answer(true, null)
+        pendingList[0].answer(false, null)
+        assertSame(firstHit, cache.targetsFor("metrics.example.com"))
+    }
+
+    @Test fun cnameRequestNameCachesPageSiteAcrossSubresourcesAndPageChanges() {
+        assertEquals("a.example.com" to "example.com", CnameUncloak.requestName("a.example.com", "www.example.com"))
+        assertEquals("b.example.com" to "example.com", CnameUncloak.requestName("b.example.com", "www.example.com"))
+        assertEquals(null, CnameUncloak.requestName("ads.other.net", "www.example.com"))
+        assertEquals("m.bbc.co.uk" to "bbc.co.uk", CnameUncloak.requestName("M.BBC.CO.UK.", "www.bbc.co.uk"))
+        assertEquals(null, CnameUncloak.requestName("a.example.com", "www.bbc.co.uk"))
+    }
+
+    @Test fun registrableHostZeroSplitMatchesExpectedParity() {
+        val cases = listOf(
+            null to "",
+            "" to "",
+            "   " to "",
+            "..." to "",
+            "localhost" to "localhost",
+            ".localhost" to "localhost",
+            "example.com" to "example.com",
+            ".example.com" to "example.com",
+            "  WWW.Example.COM..  " to "example.com",
+            "a.b.example.com" to "example.com",
+            "a..b.com" to "b.com",
+            "a.b..com" to "b.com",
+            "a..b" to "a.b",
+            "..example..com.." to "example.com",
+            "www.ard.de" to "ard.de",
+            "ard.de" to "ard.de",
+            "www.bbc.co.uk" to "bbc.co.uk",
+            "a.b.site.com.au" to "site.com.au",
+            "a.bbc..co..uk" to "bbc.co.uk",
+            "a..co.uk" to "a.co.uk",
+            "co.uk" to "co.uk",
+            ".co.uk" to "co.uk",
+            "a.co.12" to "co.12",
+            "192.168.1.5" to "192.168.1.5",
+            "127.0.0.1" to "127.0.0.1",
+            "2001:db8::1" to "2001:db8::1",
+            "[::1]" to "[::1]",
+        )
+        for ((input, expected) in cases) {
+            assertEquals("RegistrableHost.of($input)", expected, RegistrableHost.of(input))
+        }
+        // Verify every SECOND_LEVEL label with a 2-letter ccTLD takes 3 labels.
+        for (sl in RegistrableHost.SECOND_LEVEL) {
+            assertEquals("site.$sl.uk", RegistrableHost.of("sub.site.$sl.uk"))
+        }
     }
 }
