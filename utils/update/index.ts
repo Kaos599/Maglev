@@ -597,29 +597,34 @@ function handleInstallResult(e: UpdateResultEvent): void {
     failure = { code: e.code, retryAt: e.retryAt ?? null };
     dispatch({ type: 'installFailed', code: e.code });
     afterInstallFailed(e.code);
-  } else if (e.status === 'needs_user') {
-    dispatch({ type: 'installStatus', status: 'needs_user' });
-  } else {
+  } else if (e.status === 'started') {
+    stalledSha = null;
+    dispatch({ type: 'install' });
+    if (typeof e.sessionId === 'number' && e.sessionId >= 0 && state.kind === 'installing') installSession = e.sessionId;
+  } else if (e.status === 'needs_permission' || e.status === 'needs_user') {
+    dispatch({ type: 'installStatus', status: e.status });
+  } else if (e.status === 'installed') {
     dispatch({ type: 'installed' });
   }
 }
 
 /**
- * On resume while Installing (and every two minutes in front): replay a result that arrived while Maglev wasn't
- * listening; else, if Android holds no session for it, or thirty minutes passed with no answer while the session stays
- * live (two when the session can't be read), the install didn't finish. Back to Ready with Install, never a
- * silent retry and never a dead end.
+ * On resume while Installing or ReadyAsk (and every two minutes in front while Installing): replay a result that
+ * arrived while Maglev wasn't listening; else, while Installing, if Android holds no session for it, or
+ * thirty minutes passed with no answer while the session stays live (two when the session can't be read), the install
+ * didn't finish. Back to Ready with Install, never a silent retry and never a dead end.
  */
 async function reconcileInstall(): Promise<void> {
-  if (state.kind !== 'installing' || installCalling) return;
+  if ((state.kind !== 'installing' && state.kind !== 'readyAsk') || installCalling) return;
   const res = await maglevEngine.installStatus(null).catch(() => null);
-  if (state.kind !== 'installing' || installCalling) return;
+  if ((state.kind !== 'installing' && state.kind !== 'readyAsk') || installCalling) return;
   if (res && res.ok && res.result) {
     handleInstallResult(res.result);
     // Only now, with it applied, is it forgotten natively.
     if (typeof res.result.resultId === 'number') void maglevEngine.installStatus(res.result.resultId).catch(() => {});
     return;
   }
+  if (state.kind !== 'installing') return;
   const live = res && res.ok ? res.live : null;
   if (!installStalled({ live, since: installingSince, now: Date.now() })) return;
   stalledSha = state.info.sha256;

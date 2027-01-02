@@ -106,11 +106,16 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                     val res = AppUpdater.install(app, path, false, sha)
                     UpdateAudit.record(app, "notification", "install", "readyAsk", (res["status"] as? String) ?: "failed", res["code"] as? String)
                     if (res["ok"] != true) {
-                        emit(app, (res["sessionId"] as? Number)?.toInt() ?: -1, res)
+                        val session = (res["sessionId"] as? Number)?.toInt() ?: -1
+                        emit(app, session, res, recordCleared = session < 0)
                         // After these the file is gone and the release is no longer offered: no notice to tap again.
                         if (res["code"] in DROPS_FILE) UpdateNotices.clear(app, "ready") else UpdateNotices.show(app, "ready", version)
                     } else if (res["status"] == "needs_permission") {
+                        emit(app, -1, res, recordCleared = true)
                         UpdateNotices.show(app, "ready", version)
+                    } else if (res["status"] == "started") {
+                        UpdateNotices.clear(app, "ready")
+                        emit(app, (res["sessionId"] as? Number)?.toInt() ?: -1, res)
                     }
                 }
             } finally {
