@@ -326,6 +326,30 @@ fn parse_master(lines: &[&str], base: &str) -> Result<Master, StreamError> {
     Ok(Master { presentation_url: base.to_owned(), variants, audio, subtitles })
 }
 
+/// Keep every byte affecting track configuration and offsets. Only equal-sized
+/// top-level ISO BMFF free space between ftyp and moov can vary. Other layouts
+/// (including extended sizes) still qualify when the full sections match.
+pub(super) fn same_init(mut a: &[u8], mut b: &[u8]) -> bool {
+    if a == b { return !a.is_empty(); }
+    if a.len() != b.len() || a.get(4..8) != Some(b"ftyp") { return false; }
+    let mut first = true;
+    while a.len() >= 8 {
+        if a[..8] != b[..8] { return false; }
+        let len = u32::from_be_bytes(a[..4].try_into().unwrap()) as usize;
+        if len < 8 || len > a.len() { return false; }
+        match &a[4..8] {
+            b"ftyp" if first && len >= 16 && a[..len] == b[..len] => {}
+            b"free" => {}
+            b"moov" => return len >= 16 && len == a.len() && a == b,
+            _ => return false,
+        }
+        first = false;
+        a = &a[len..];
+        b = &b[len..];
+    }
+    false
+}
+
 fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
     let mut media_seq: u64 = 0;
     let mut key: Option<KeyState> = None;
@@ -346,8 +370,8 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
     let mut gap = false;
     let mut gaps = Vec::new();
     let mut later_maps = Vec::new();
-    let mut discontinuity = false;
-    let mut map_key_seq: Option<u64> = None;
+    // Each distinct address/range adds a bounded network read during verification.
+    const MAX_LATER_MAPS: usize = 64;
 
     for l in lines {
         if let Some(rest) = l.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
@@ -373,17 +397,19 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
             };
             let next = (uri, range, key.clone());
             if !segments.is_empty() && map.as_ref() != Some(&next) {
-                if !discontinuity || key.is_some() || !matches!(&map, Some((_, _, None))) || later_maps.len() >= 16 {
+                if key.is_some() || !matches!(&map, Some((_, _, None))) {
                     return Err(StreamError::ChangedInit);
                 }
                 let check = Segment { url: next.0, range, key: None, whole_file: false };
-                if !later_maps.contains(&check) { later_maps.push(check); }
+                // A new URI can serve the same init with or without a discontinuity.
+                // Keep the first map as the output and verify every alternative.
+                if !later_maps.contains(&check) {
+                    if later_maps.len() >= MAX_LATER_MAPS { return Err(StreamError::ChangedInit); }
+                    later_maps.push(check);
+                }
                 continue;
             }
-            if map.as_ref() != Some(&next) {
-                map = Some(next);
-                map_key_seq = Some(media_seq.checked_add(listed as u64).ok_or(StreamError::Unsupported)?);
-            }
+            map = Some(next);
         } else if let Some(rest) = l.strip_prefix("#EXTINF:") {
             let d = rest.split(',').next().unwrap_or("").trim();
             let seconds: f64 = d.parse().map_err(|_| StreamError::Unsupported)?;
@@ -404,7 +430,6 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
         } else if l.starts_with("#EXT-X-PART:") {
             pending_parts = true;
         } else if *l == "#EXT-X-DISCONTINUITY" {
-            discontinuity = true;
             last_range_end = None;
         } else if *l == "#EXT-X-ENDLIST" && !endlist {
             endlist = true;
@@ -444,7 +469,6 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
                 pending_parts = false;
                 continue;
             }
-            discontinuity = false;
             let seg_key = key.as_ref().map(|k| SegKey { uri: k.uri.clone(), iv: k.iv.unwrap_or_else(|| iv_from_sequence(seq)) });
             segments.push(Segment { url, range, key: seg_key, whole_file: false });
             duration += pending_dur.take().unwrap_or_default();
@@ -467,10 +491,12 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
     }
     let init = match map {
         Some((url, range, k)) => {
-            // The init segment uses the key in effect where the map tag stood; with no IV, the sequence number of
-            // the segment that follows it.
-            let seq = map_key_seq.unwrap_or(media_seq);
-            let seg_key = k.map(|k| SegKey { uri: k.uri, iv: k.iv.unwrap_or_else(|| iv_from_sequence(seq)) });
+            // RFC 8216 §4.3.2.5 requires an explicit IV for encrypted EXT-X-MAP.
+            // Only media segments may fall back to the playlist sequence number.
+            let seg_key = match k {
+                Some(key) => Some(SegKey { uri: key.uri, iv: key.iv.ok_or(StreamError::Unsupported)? }),
+                None => None,
+            };
             Some(Segment { url, range, key: seg_key, whole_file: false })
         }
         None => None,
@@ -553,16 +579,62 @@ https://other.test/360.m3u8\n";
     }
 
     #[test]
-    fn a_changed_init_map_requires_a_discontinuity_and_byte_verification() {
+    fn changed_map_addresses_always_need_byte_verification() {
         let text = "#EXTM3U\n#EXT-X-MAP:URI=\"a.mp4\"\n#EXTINF:2,\na.m4s\n#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"b.mp4\"\n#EXTINF:2,\nb.m4s\n#EXT-X-ENDLIST";
         let checked = media(text).unwrap();
         assert_eq!(checked.later_maps.len(), 1);
         assert!(checked.later_maps[0].url.ends_with("b.mp4"));
-        assert_eq!(parse(&text.replace("#EXT-X-DISCONTINUITY", ""), BASE), Err(StreamError::ChangedInit));
+        assert_eq!(media(&text.replace("#EXT-X-DISCONTINUITY", "")).unwrap(), checked);
         let same = text.replace("b.mp4", "a.mp4");
         let Doc::Media(plan) = parse(&same, BASE).unwrap() else { panic!("not media") };
         assert!(plan.init.unwrap().url.ends_with("a.mp4"));
         assert_eq!(plan.segments.len(), 2);
+    }
+
+    #[test]
+    fn map_budget_counts_distinct_initializations_only() {
+        let mut text = String::from("#EXTM3U\n#EXT-X-MAP:URI=\"first\"\nfirst.m4s\n");
+        for i in 0..64 {
+            text.push_str(&format!("#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"same\",BYTERANGE=\"16@{}\"\n{i}.m4s\n", i * 16));
+        }
+        text.push_str("#EXT-X-MAP:URI=\"same\",BYTERANGE=\"16@0\"\nrepeat.m4s\n");
+        let plan = media(&format!("{text}#EXT-X-ENDLIST")).unwrap();
+        assert_eq!(plan.later_maps.len(), 64);
+        assert_eq!(plan.segments.len(), 66);
+        assert_eq!(plan.items().len(), 67);
+        assert_eq!(media(&format!("{text}#EXT-X-MAP:URI=\"extra\"\nextra.m4s\n#EXT-X-ENDLIST")), Err(StreamError::ChangedInit));
+    }
+
+    #[test]
+    fn changing_to_a_keyed_map_or_starting_without_an_init_is_refused() {
+        let text = "#EXTM3U\n#EXT-X-MAP:URI=\"first\"\nfirst.m4s\n#EXT-X-DISCONTINUITY\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXT-X-MAP:URI=\"next\"\nnext.m4s\n#EXT-X-ENDLIST";
+        assert_eq!(media(text), Err(StreamError::ChangedInit));
+        assert_eq!(media("#EXTM3U\na.ts\n#EXT-X-MAP:URI=\"x\"\nb.m4s\n#EXT-X-ENDLIST"), Err(StreamError::ChangedInit));
+    }
+
+    #[test]
+    fn map_equivalence_only_ignores_padding_in_an_intact_init() {
+        let init = b"\0\0\0\x10ftypiso6abcd\0\0\0\x0cfreeaaaa\0\0\0\x10moov\0\0\0\x08mvhd";
+        let mut alternate = *init;
+        alternate[24..28].copy_from_slice(b"bbbb");
+        assert!(same_init(init, &alternate));
+        assert!(same_init(init, init));
+        assert!(!same_init(&init[..28], &alternate[..28]));
+        for i in 0..init.len() {
+            if !(24..28).contains(&i) {
+                let mut changed = *init;
+                changed[i] ^= 1;
+                assert!(!same_init(init, &changed), "byte {i}");
+            }
+            assert!(!same_init(init, &alternate[..i]));
+        }
+        for n in [0_u32, 1, 7, 13, u32::MAX] {
+            let mut a = *init;
+            let mut b = alternate;
+            a[16..20].copy_from_slice(&n.to_be_bytes());
+            b[16..20].copy_from_slice(&n.to_be_bytes());
+            assert!(!same_init(&a, &b));
+        }
     }
 
     #[test]
@@ -753,13 +825,24 @@ https://other.test/360.m3u8\n";
     }
 
     #[test]
-    fn the_map_segment_is_decrypted_with_the_key_in_effect() {
-        let text = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:3\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXT-X-MAP:URI=\"i.mp4\"\n\
-#EXTINF:2,\na.m4s\n#EXT-X-ENDLIST";
+    fn encrypted_maps_require_an_explicit_iv_regardless_of_sequence_order() {
+        let seq = "#EXT-X-MEDIA-SEQUENCE:19";
+        let map = "#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXT-X-MAP:URI=\"i.mp4\"";
+        for header in [format!("{seq}\n{map}"), format!("{map}\n{seq}")] {
+            let text = format!("#EXTM3U\n{header}\n#EXTINF:2,\na.m4s\n#EXT-X-ENDLIST");
+            assert_eq!(media(&text), Err(StreamError::Unsupported));
+        }
+    }
+
+    #[test]
+    fn encrypted_maps_keep_their_explicit_iv_and_key_across_a_later_sequence_and_key_change() {
+        let text = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\",IV=0xff\n#EXT-X-MAP:URI=\"i.mp4\"\n\
+#EXT-X-MEDIA-SEQUENCE:19\n#EXT-X-KEY:METHOD=AES-128,URI=\"next\"\n#EXTINF:2,\na.m4s\n#EXT-X-ENDLIST";
         let m = media(text).unwrap();
         let ik = m.init.as_ref().unwrap().key.as_ref().unwrap();
         assert_eq!(ik.uri, "https://cdn.test/v/k");
-        assert_eq!(ik.iv, iv_from_sequence(3));
+        assert_eq!(ik.iv, iv_from_sequence(255));
+        assert_eq!(m.segments[0].key.as_ref().unwrap().iv, iv_from_sequence(19));
     }
 
     #[test]

@@ -35,6 +35,7 @@ const RELEASES = `${REPO}/releases/latest`;
 const ALL_RELEASES = `${REPO}/releases`;
 const ISSUES = `${REPO}/issues`;
 const LICENSE_URL = `${REPO}/blob/main/LICENSE`;
+const CLI_INSTALL = 'https://github.com/Kaos599/mgl-engine#install-maglev';
 const OBTAINIUM = 'https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev';
 const OBTAINIUM_REPO = 'https://github.com/ImranR98/Obtainium';
 const MAKER = { name: 'Harsh Dayal', url: 'https://harshdayal.dev', github: 'https://github.com/Kaos599' };
@@ -628,8 +629,12 @@ function makerSection(strings) {
 function landingMain({ strings, content, cmp, home, lang = 'en-GB', compareHref = COMPARE }) {
   const s = (k, vars) => t(strings, k, vars);
   const formatCount = new Intl.NumberFormat(lang);
-  const count = new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 0 });
-  const date = humanIn(downloads.date, lang);
+  const count = new Intl.NumberFormat(lang, {
+    notation: 'compact', compactDisplay: 'long', maximumFractionDigits: 1, roundingMode: 'floor',
+  });
+  const month = new Intl.DateTimeFormat(lang, {
+    month: 'long', year: 'numeric', calendar: 'gregory', timeZone: 'UTC',
+  }).format(new Date('2026-12-01'));
   return `<main id="main">
 <section class="hero" aria-labelledby="hero-title">
   <div class="grid-bg" aria-hidden="true"></div>
@@ -652,10 +657,19 @@ function landingMain({ strings, content, cmp, home, lang = 'en-GB', compareHref 
       <ul class="facts" aria-label="${esc(s('home.hero.factsLabel'))}">
         ${['heart', 'shield', 'code', 'smartphone'].map((name, i) => `<li>${icon(name)}${esc(s(`home.hero.facts.${i}`))}</li>`).join('')}
       </ul>
-      <details class="download-total">
-        <summary>${esc(s('home.hero.downloads', { COUNT: count.format(downloads.total) }))}</summary>
-        <p><a href="${REPO}/releases">${esc(s('home.hero.downloads', { COUNT: formatCount.format(downloads.total) }))}</a> · ${esc(s('home.hero.apks', { COUNT: formatCount.format(downloads.apk) }))} · <time datetime="${downloads.date}">${esc(date)}</time></p>
-      </details>
+      <span class="download-total" title="${esc(s('home.hero.downloads', { COUNT: formatCount.format(downloads.total) }))}">${icon('download')}${esc(s('home.hero.milestone', { COUNT: count.format(downloads.total) }))}</span>
+      </div>
+      <div class="press">
+        <a href="https://www.youtube.com/watch?v=fGkEOOmwYto&amp;t=607s" rel="noreferrer">
+          <strong lang="en">HowToMen</strong>
+          <span>${esc(s('home.hero.topApps'))}</span>
+          <time datetime="2026-12">${esc(month)}</time>
+        </a>
+        <a href="https://www.androidpolice.com/maglev-downloader-open-source/" rel="noreferrer">
+          <strong lang="en">Android Police</strong>
+          <span>${esc(s('home.hero.featured'))}</span>
+          <time datetime="2026-12">${esc(month)}</time>
+        </a>
       </div>
     </div>
     <div class="hero-phones" aria-hidden="true">
@@ -764,6 +778,16 @@ ${cmp.alternatives.map((x) => `        <a href="${BASE_PATH}/${esc(x.slug)}">Mag
       <noscript><p class="nojs">${esc(s('home.install.otherFiles'))} ${APK_FILES.map((f) => `<a href="${apkUrl(f.kind)}" rel="noopener" title="${esc(s(`home.install.apk.${f.kind}`))}">${f.kind}</a>`).join(', ')}. <a href="${ALL_RELEASES}" rel="noopener">${esc(s('home.install.allReleases'))}</a></p></noscript>
       <a class="btn small" href="${OBTAINIUM}" rel="noopener" aria-label="${esc(s('home.install.obtainiumAria'))}">${icon('retry')}<span>${esc(s('home.install.addObtainium'))}</span></a>
     </div>
+    <a class="cli" href="${CLI_INSTALL}" rel="noopener">
+      <svg class="px shell" viewBox="0 0 24 24" width="32" height="32" aria-hidden="true" focusable="false">
+        <path fill="currentColor" fill-rule="evenodd" d="M1 3h22v18H1zM3 5v14h18V5zM5 7h2v2H5zm2 2h2v2H7zm2 2h2v2H9zm-2 2h2v2H7zm-2 2h2v2H5zm7 0h6v2h-6z"/>
+      </svg>
+      <span>
+        <span class="cli-title">${esc(s('home.cli.title'))} <span lang="en">BETA</span></span>
+        <span class="cli-platforms">${esc(s('home.cli.platforms'))}</span>
+      </span>
+      <span class="cli-action"><span>${esc(s('home.cli.action'))}</span>${icon('external')}</span>
+    </a>
   </div>
 </section>
 

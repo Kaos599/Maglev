@@ -70,14 +70,15 @@ export function qualityName(v: StreamVariant, all: readonly StreamVariant[]): st
 }
 
 /** "1080p · ~1.2 GB" (a stream's size is always an estimate). The size is left out when it is unknown. */
-export function qualityLabel(v: StreamVariant, all: readonly StreamVariant[]): string {
+export function qualityLabel(v: StreamVariant, all: readonly StreamVariant[], size = v.estBytes): string {
   const name = qualityName(v, all);
-  return v.estBytes != null && v.estBytes > 0 ? bc.stream.withSize({ name, size: sizeLabel(v.estBytes, false) }) : name;
+  return size != null && size > 0 ? bc.stream.withSize({ name, size: sizeLabel(size, false) }) : name;
 }
 
 /** The track name, else its language, else "Track N" (N counts from 1). */
 export function audioLabel(t: StreamAudioTrack, index: number): string {
-  return t.name?.trim() || t.lang?.trim() || bc.stream.track({ position: index + 1 });
+  const name = t.name?.trim() || t.lang?.trim() || bc.stream.track({ position: index + 1 });
+  return /^(?:mp4a(?:\.40\.\d+)?|aac)$/i.test(t.codecs?.trim() ?? '') ? `${name} · AAC` : name;
 }
 
 /** Keep probe order and original IDs. An empty HLS group shares no tracks. */
@@ -88,6 +89,18 @@ export function audioTracksFor(v: StreamVariant | null | undefined, tracks: read
   if (!v.audioTrackIds) return tracks;
   const ids = new Set(v.audioTrackIds);
   return tracks.filter((t) => ids.has(t.id));
+}
+
+/** HLS variant rates already include sound. Other manifests advertise the streams separately. */
+export function selectionBytes(v: StreamVariant | undefined | null, probe: StreamProbe | null, picked: string | null): number | null {
+  if (!v || v.estBytes == null) return null;
+  if (!probe || probe.kind === 'hls' || v.audio !== 'separate') return v.estBytes;
+  const tracks = audioTracksFor(v, probe.audioTracks);
+  const id = displayedAudio(v, tracks, picked);
+  const rate = tracks.find(track => track.id === id)?.bandwidth;
+  if (!rate || rate < 0 || rate > 400_000_000 || !(probe.durationSec > 0)) return null;
+  const total = v.estBytes + Math.floor(rate / 8 * probe.durationSec);
+  return Number.isSafeInteger(total) ? total : null;
 }
 
 /** True when the sheet should ask for an audio language. */
@@ -119,7 +132,7 @@ export function buildSelection(kind: StreamKind, probe: Pick<StreamProbe, 'audio
     if (v.audioTrackIds && sel.audioId == null) return null;
   }
   // Only a visible quality change may replace a pick. Never submit a different track or drop one.
-  if (v.audioTrackIds && pickedAudio != null && sel.audioId !== pickedAudio) return null;
+  if ((v.audioTrackIds || (kind !== 'hls' && v.audio === 'separate')) && pickedAudio != null && sel.audioId !== pickedAudio) return null;
   return sel;
 }
 

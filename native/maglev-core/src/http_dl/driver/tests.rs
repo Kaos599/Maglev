@@ -4195,6 +4195,67 @@ fn late_storage_budget_gives_the_oldest_queued_writer_first_claim() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[test]
+fn finished_history_leaves_queued_work_and_rule_holds_intact() {
+    let (rt, dir) = (rt(), tmp("finished_pump"));
+    let d = manager(&rt, &dir, &[]);
+    d.set_target_free(TARGET_NOT_STAGING);
+    for i in 0..128 {
+        put(&d, &format!("dl_done_{i}"), State::Finished, |_| {});
+    }
+    d.pump();
+    let release = hold_worker(&rt);
+    put(&d, "dl_wait", State::Queued, |_| {});
+    put(&d, "dl_user", State::Paused(PauseReason::User), |_| {});
+    d.set_blocked(&tags(&["battery"]));
+    assert_eq!(d.state_of("dl_wait"), Some(State::Paused(PauseReason::Battery)));
+    d.set_blocked(&[]);
+    assert_eq!(d.state_of("dl_wait"), Some(State::Downloading));
+    assert_eq!(d.state_of("dl_user"), Some(State::Paused(PauseReason::User)));
+    assert_eq!(d.inner.lock().records.values().filter(|r| r.state == State::Finished).count(), 128);
+    d.shutdown();
+    drop(release);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn finished_history_rechecks_restarted_jobs_during_a_rule_lift() {
+    for held in [false, true] {
+        let (rt, dir) = (rt(), tmp(if held { "late_hold" } else { "late_queue" }));
+        let d = manager(&rt, &dir, &["wifi_only"]);
+        let release = hold_worker(&rt);
+        d.set_target_free(TARGET_NOT_STAGING);
+        d.max_active.store(1, Ordering::Relaxed);
+        *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+        put(&d, "dl_old", State::Finished, |r| r.added_at = 1);
+        put(&d, "dl_new", State::Paused(PauseReason::Network), |r| {
+            r.paused_tag = Some("wifi_only".into());
+            r.added_at = 2;
+        });
+        // The writer read falls between the initial snapshot and the second rule check.
+        let weak = Arc::downgrade(&d);
+        d.set_torrent_writers(Box::new(move || {
+            let d = weak.upgrade().unwrap();
+            let mut inner = d.inner.lock();
+            let old = inner.records.get_mut("dl_old").unwrap();
+            if old.state == State::Finished {
+                old.state = if held { State::Resolving } else { State::Queued };
+            }
+            Vec::new()
+        }));
+        d.set_blocked(&if held { tags(&["battery"]) } else { Vec::new() });
+        if held {
+            assert_eq!(d.state_of("dl_old"), Some(State::Paused(PauseReason::Battery)));
+        } else {
+            assert_eq!(d.state_of("dl_old"), Some(State::Downloading));
+            assert_eq!(d.state_of("dl_new"), Some(State::Queued));
+        }
+        d.shutdown();
+        drop(release);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 // A row that is gone can't be asked to delete its file again, so it stays, with its file, while Android refuses.
 #[test]
 fn a_link_stays_in_the_list_while_android_refuses_to_delete_its_file() {

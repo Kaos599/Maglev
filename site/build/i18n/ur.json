@@ -43,6 +43,8 @@
     "home.hero.noteDesktop": "ڈاؤن لوڈ پر ٹیپ کریں، پھر اپنے Android فون سے کوڈ اسکین کریں۔",
     "home.hero.updated": "آخری اپ ڈیٹ",
     "home.hero.by": "از",
+    "home.hero.topApps": "Android کی ۱۵ بہترین ایپس",
+    "home.hero.featured": "نمایاں ایپ",
     "home.hero.factsLabel": "ایک نظر میں",
     "home.hero.facts.0": "مفت",
     "home.hero.facts.1": "بغیر اشتہارات",
@@ -99,6 +101,9 @@
     "home.install.allReleases": "GitHub پر تمام ریلیزز",
     "home.install.addObtainium": "Obtainium میں شامل کریں",
     "home.install.obtainiumAria": "Obtainium میں شامل کریں، ایک مفت ایپ جو GitHub سے Maglev کے نئے ورژن آتے ہی انسٹال کرتی ہے",
+    "home.cli.title": "ٹرمینل میں Maglev چلائیں",
+    "home.cli.platforms": "Windows، macOS اور Linux کے لیے دستیاب ہے۔",
+    "home.cli.action": "CLI حاصل کریں",
     "home.install.apk.arm64-v8a": "پچھلے چھ سال کے زیادہ تر فونز",
     "home.install.apk.armeabi-v7a": "پرانے 32-bit فونز",
     "home.install.apk.x86_64": "کروم بکس اور ایمولیٹرز",
@@ -405,6 +410,6 @@
     "home.faq.torrent.a": "کوئی بھی ٹورنٹ ایپ ہر نیٹ ورک پر سب سے تیز نہیں ہوتی۔ رفتار آپ کے کنکشن اور فائلیں شیئر کرنے والوں کی تعداد پر منحصر ہے۔",
     "home.faq.links.q": "بڑی فائلوں کے لیے بہترین اینڈرائیڈ ڈاؤن لوڈر کیسے چنوں؟",
     "home.faq.links.a": "ایسا ڈاؤن لوڈ مینیجر چنیں جو رکا ہوا ڈاؤن لوڈ دوبارہ شروع کر سکے۔ سرور کی معاونت ہو تو Maglev براہِ راست ڈاؤن لوڈ دوبارہ شروع کرتا ہے۔ اس کا بلٹ اِن ٹورنٹ کلائنٹ میگنیٹ لنک یا .torrent فائل سے انفرادی فائلیں چننے دیتا ہے۔",
-    "home.hero.apks": "{{COUNT}} APK ڈاؤن لوڈ"
+    "home.hero.milestone": "{{COUNT}}+ ڈاؤن لوڈز"
   }
 }
