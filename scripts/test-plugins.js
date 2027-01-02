@@ -35,8 +35,18 @@ assert(applyKeepRules('').includes('com.maglev.engine'));
   const ext = dataExtractionXml();
   const cloud = /<cloud-backup>([\s\S]*?)<\/cloud-backup>/.exec(ext)[1];
   const transfer = /<device-transfer>([\s\S]*?)<\/device-transfer>/.exec(ext)[1];
+  const read = (file) => require('fs').readFileSync(require('path').join(__dirname, '..', file), 'utf8');
+  assert(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/StorageManager.kt')
+    .includes('File(context.filesDir, "session")'), 'Android roots the engine session under filesDir');
+  assert(read('native/maglev-core/src/engine.rs').includes('DebridJobs::load(\n            &session_dir,'),
+    'Rust loads Debrid jobs under the engine session');
+  assert(read('native/maglev-core/src/debrid/jobs.rs').includes('self.dir.join("debrid-sources")'),
+    'local Debrid-Link torrent source spool remains under that session');
   for (const part of [cloud, transfer]) assert(part.includes('path="session/"'), 'data extraction excludes session/ in both sections');
   for (const [rules, part] of Object.entries({ full, cloud, transfer })) {
+    const fileExcludes = [...part.matchAll(/<exclude domain="file" path="([^"]+)"\/>/g)].map((match) => match[1]);
+    assert(fileExcludes.some((excluded) => 'session/debrid-sources/'.startsWith(excluded)),
+      `${rules} backup excludes the session's Debrid-Link torrent source spool`);
     assert(part.includes('<exclude domain="sharedpref" path="SecureStore.xml"/>'), 'keep SecureStore on this device');
     assert(part.includes('<exclude domain="sharedpref" path="maglev_held_links.xml"/>'), 'links that wait for the access stay on this device');
     assert(part.includes('<exclude domain="sharedpref" path="maglev_share_handoff.xml"/>'), `${rules} backup excludes pending shares`);

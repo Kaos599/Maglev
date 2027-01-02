@@ -272,9 +272,9 @@ Use a caixa de busca no topo da aba **Settings** do Maglev para ir direto a qual
 | <span id="setting-debrid-services">Debrid services</span> | General | Conecta um serviço de debrid pago que baixa torrents nos servidores dele e envia os arquivos por um link direto. O Maglev funciona igual sem um. |
 | <span id="setting-debrid-use">Use debrid</span> | General | Mostra uma escolha Direct ou Debrid quando você adiciona um torrent. Padrão: Off. |
 | <span id="setting-debrid-torbox">TorBox</span> | Services | Abre a janela do TorBox para entrar com um código ou colar uma chave de API, e para desconectar. Um plano Free não pode ser usado por apps, então precisa de um plano pago. |
-| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | Abre a janela do AllDebrid para entrar com um PIN ou colar uma chave de API, e para desconectar. É experimental e precisa de um plano pago. |
-| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | Abre a janela do Real-Debrid para entrar com um código ou colar um token de API, e para desconectar. É experimental e precisa de um plano pago. |
-| <span id="setting-debrid-offcloud">Offcloud</span> | Services | Abre a janela do Offcloud para colar uma chave de API e desconectar. É experimental e precisa de um plano pago. |
+| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | Abre a janela do AllDebrid para entrar com um PIN ou colar uma chave de API, e para desconectar. Precisa de um plano pago. |
+| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | Abre a janela do Real-Debrid para entrar com um código ou colar um token de API, e para desconectar. Precisa de um plano pago. |
+| <span id="setting-debrid-offcloud">Offcloud</span> | Services | Abre a janela do Offcloud para colar uma chave de API e desconectar. Precisa de um plano pago. |
 | <span id="setting-debrid-default">Default for new torrents</span> | Adding torrents | Define com o que Add torrent começa, Direct ou um serviço conectado. Padrão: Direct. |
 | <span id="setting-debrid-not-cached">If the service doesn't have it</span> | Adding torrents | Escolhe o que acontece quando o serviço não tem um torrent em cache: perguntar, buscar lá ou baixar diretamente. Padrão: Ask. |
 | <span id="setting-debrid-remove-done">Remove from the service after download</span> | Adding torrents | Remove o torrent da sua conta de debrid quando os arquivos estão no celular, o que libera espaço. Padrão: On. |

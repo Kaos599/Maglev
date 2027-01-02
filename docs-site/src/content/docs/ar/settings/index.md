@@ -272,9 +272,9 @@ head:
 | <span id="setting-debrid-services">Debrid services</span> | General | يربط خدمة debrid مدفوعة تنزّل التورنتات على خوادمها وترسل إليك الملفات عبر رابط مباشر. ويعمل Maglev بالطريقة نفسها من دونها. |
 | <span id="setting-debrid-use">Use debrid</span> | General | يعرض خيار Direct أو Debrid عند إضافة تورنت. الافتراضي: Off. |
 | <span id="setting-debrid-torbox">TorBox</span> | Services | يفتح نافذة TorBox لتسجيل الدخول برمز أو لصق مفتاح API، ولقطع الاتصال. الخطة المجانية لا يمكن استخدامها من التطبيقات، لذا تحتاج خطة مدفوعة. |
-| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | يفتح نافذة AllDebrid لتسجيل الدخول بـPIN أو لصق مفتاح API، ولقطع الاتصال. وهو تجريبي ويحتاج خطة مدفوعة. |
-| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | يفتح نافذة Real-Debrid لتسجيل الدخول برمز أو لصق رمز API، ولقطع الاتصال. وهو تجريبي ويحتاج خطة مدفوعة. |
-| <span id="setting-debrid-offcloud">Offcloud</span> | Services | يفتح نافذة Offcloud للصق مفتاح API ولقطع الاتصال. وهو تجريبي ويحتاج خطة مدفوعة. |
+| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | يفتح نافذة AllDebrid لتسجيل الدخول بـPIN أو لصق مفتاح API، ولقطع الاتصال. تحتاج إلى خطة مدفوعة. |
+| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | يفتح نافذة Real-Debrid لتسجيل الدخول برمز أو لصق رمز API، ولقطع الاتصال. تحتاج إلى خطة مدفوعة. |
+| <span id="setting-debrid-offcloud">Offcloud</span> | Services | يفتح نافذة Offcloud للصق مفتاح API ولقطع الاتصال. تحتاج إلى خطة مدفوعة. |
 | <span id="setting-debrid-default">Default for new torrents</span> | Adding torrents | يضبط ما يبدأ عليه Add torrent: Direct أو خدمة متصلة. الافتراضي: Direct. |
 | <span id="setting-debrid-not-cached">If the service doesn't have it</span> | Adding torrents | يختار ما يحدث عندما لا تكون الخدمة قد خزّنت تورنتًا: اسأل، أو اجلبه هناك، أو نزّل مباشرةً. الافتراضي: Ask. |
 | <span id="setting-debrid-remove-done">Remove from the service after download</span> | Adding torrents | يزيل التورنت من حساب debrid بمجرد وصول الملفات إلى هاتفك، فيحرّر مساحة. الافتراضي: On. |

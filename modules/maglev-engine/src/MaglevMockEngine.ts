@@ -1048,6 +1048,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return {
       ok: true,
       infoHash: parsed.infoHash,
+      ...(parsed.kind === 'torrent' ? { torrentFileDigest: parsed.infoHash.padEnd(64, '0') } : {}),
       name,
       totalBytes: total,
       files: [

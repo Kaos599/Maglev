@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 42 Settings screens and 279 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 42 Settings screens and 280 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 279 options across 42 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 280 options across 42 screens.
 
 ## About
 
@@ -259,13 +259,14 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Debrid services | General | Connects a paid debrid service that downloads torrents on its servers and sends you the files over a direct link. Maglev works the same without one. |
 | Use debrid | General | Shows a Direct or Debrid choice when you add a torrent. Default: Off. |
 | TorBox | Services | Opens TorBox's sheet to sign in with a code or paste an API key, and to disconnect. A Free plan cannot be used from apps, so it needs a paid plan. |
-| AllDebrid | Services | Opens AllDebrid's sheet to sign in with a PIN or paste an API key, and to disconnect. It is experimental and needs a paid plan. |
-| Real-Debrid | Services | Opens Real-Debrid's sheet to sign in with a code or paste an API token, and to disconnect. It is experimental and needs a paid plan. |
-| Offcloud | Services | Opens Offcloud's sheet to paste an API key and to disconnect. It is experimental and needs a paid plan. |
-| Premiumize | Services | Connect Premiumize with an API key or disconnect it. The account sheet shows available fair use details. This experimental service needs a paid plan. |
+| AllDebrid | Services | Opens AllDebrid's sheet to sign in with a PIN or paste an API key, and to disconnect. It needs a paid plan. |
+| Real-Debrid | Services | Opens Real-Debrid's sheet to sign in with a code or paste an API token, and to disconnect. It needs a paid plan. |
+| Offcloud | Services | Opens Offcloud's sheet to paste an API key and to disconnect. It needs a paid plan. |
+| Premiumize | Services | Connect Premiumize with an API key or disconnect it. The account sheet shows available fair use details. It needs a paid plan. |
+| Debrid-Link | Services | Connect Debrid-Link with an API key or disconnect it. Transfers stay on Debrid-Link after Maglev finishes or removes a download. |
 | Default for new torrents | Adding torrents | Sets what Add torrent starts on, Direct or a connected service. Default: Direct. |
 | If the service doesn't have it | Adding torrents | Chooses what happens when the service doesn't have a torrent cached: ask, fetch it there, or download directly. Default: Ask. |
-| Remove from the service after download | Adding torrents | Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Default: On. |
+| Remove from the service after download | Adding torrents | Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Debrid-Link keeps its transfers. Default: On. |
 
 ## Default trackers
 

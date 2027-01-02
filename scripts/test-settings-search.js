@@ -101,6 +101,7 @@ async function main() {
     ['restore previous password', 'passwords-saved', 'passwords', 'Saved passwords'],
     ['undo the last import', 'passwords-undo', 'passwords', 'Undo the last import'],
     ['premiumize paste api key', 'debrid-premiumize', 'debrid', 'Premiumize'],
+    ['debrid-link paste api key', 'debrid-debridlink', 'debrid', 'Debrid-Link'],
     ['check debrid copies', 'debrid-services', 'debrid', 'Debrid services'],
     ['found button corner', 'browser-files-button-place', 'browser-more', 'Found button place'],
     ['file directory', 'search-web', 'search-providers', 'Web sources'],

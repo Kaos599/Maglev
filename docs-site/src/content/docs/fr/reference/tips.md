@@ -362,7 +362,7 @@ Ouvrez le téléchargement et touchez Change à côté de Link. Collez un nouvea
 
 ### Télécharger via un service debrid
 
-Connectez TorBox, AllDebrid, Real-Debrid ou Offcloud, puis choisissez Direct ou Debrid quand vous ajoutez un torrent. Cela nécessite un abonnement payant auprès de ce service. Fonctionnalité expérimentale.
+Connectez TorBox, AllDebrid, Real-Debrid ou Offcloud, puis choisissez Direct ou Debrid quand vous ajoutez un torrent. Cela nécessite un abonnement payant auprès de ce service.
 
 **Où :** Settings › Debrid services
 

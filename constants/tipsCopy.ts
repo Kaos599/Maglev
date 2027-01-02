@@ -365,7 +365,7 @@ const tipMessages = defineCopy('tips', {
     debrid: {
       title: 'Download through a debrid service',
       body:
-        'Connect TorBox, AllDebrid, Real-Debrid, Offcloud or Premiumize, then pick Direct or Debrid when you add a torrent. It needs a paid plan with that service. Experimental.',
+        'Connect TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize or Debrid-Link, then pick Direct or Debrid when you add a torrent. Torrent downloads may require a paid plan with the service.',
       where: 'Settings › Debrid services',
     },
     'stream-mp4': {

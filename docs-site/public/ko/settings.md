@@ -233,9 +233,9 @@ Maglev의 **Settings** 탭 맨 위 검색 상자를 이용하면 원하는 옵�
 | Debrid services | General | 자체 서버에서 토렌트를 다운로드하고 직접 링크로 파일을 보내 주는 유료 debrid 서비스를 연결합니다. Maglev는 debrid 없이도 똑같이 작동합니다. |
 | Use debrid | General | 토렌트를 추가할 때 Direct 또는 Debrid 선택을 보여 줍니다. 기본값: Off. |
 | TorBox | Services | TorBox 시트를 열어 코드로 로그인하거나 API 키를 붙여넣고 연결을 해제합니다. Free 요금제는 앱에서 사용할 수 없으므로 유료 요금제가 필요합니다. |
-| AllDebrid | Services | AllDebrid 시트를 열어 PIN으로 로그인하거나 API 키를 붙여넣고 연결을 해제합니다. 실험적 기능이며 유료 요금제가 필요합니다. |
-| Real-Debrid | Services | Real-Debrid 시트를 열어 코드로 로그인하거나 API 토큰을 붙여넣고 연결을 해제합니다. 실험적 기능이며 유료 요금제가 필요합니다. |
-| Offcloud | Services | Offcloud 시트를 열어 API 키를 붙여넣고 연결을 해제합니다. 실험적 기능이며 유료 요금제가 필요합니다. |
+| AllDebrid | Services | AllDebrid 시트를 열어 PIN으로 로그인하거나 API 키를 붙여넣고 연결을 해제합니다. 유료 요금제가 필요합니다. |
+| Real-Debrid | Services | Real-Debrid 시트를 열어 코드로 로그인하거나 API 토큰을 붙여넣고 연결을 해제합니다. 유료 요금제가 필요합니다. |
+| Offcloud | Services | Offcloud 시트를 열어 API 키를 붙여넣고 연결을 해제합니다. 유료 요금제가 필요합니다. |
 | Default for new torrents | Adding torrents | Add torrent가 처음에 고르는 값을 Direct 또는 연결된 서비스로 정합니다. 기본값: Direct. |
 | If the service doesn't have it | Adding torrents | 서비스가 토렌트를 캐시하지 않았을 때 할 일을 고릅니다: 묻기, 서비스에서 가져오기, 직접 다운로드. 기본값: Ask. |
 | Remove from the service after download | Adding torrents | 파일이 휴대폰에 도착하면 debrid 계정에서 토렌트를 제거해 공간을 비웁니다. 기본값: On. |

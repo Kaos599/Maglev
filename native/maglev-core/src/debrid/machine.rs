@@ -153,6 +153,8 @@ pub struct Job {
     pub service: Service,
     /// Magnet text, or the path of a copied .torrent file in the session folder.
     pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub torrent_file_digest: Option<String>,
     pub infohash: String,
     pub name: String,
     pub phase: Phase,
@@ -230,6 +232,7 @@ impl Default for Job {
             id: String::new(),
             service: Service::TorBox,
             source: String::new(),
+            torrent_file_digest: None,
             infohash: String::new(),
             name: String::new(),
             phase: Phase::Checking,
@@ -353,6 +356,11 @@ impl Job {
         }
     }
 
+    /// Debrid-Link retains the seedbox copy regardless of local cleanup preferences.
+    pub(super) fn can_extend_under(&self, policy: &Policy) -> bool {
+        !policy.remove_done || self.service == Service::DebridLink
+    }
+
     /// A Premiumize cache reference renews a link without creating a cloud transfer.
     pub(super) fn may_have_copy(&self) -> bool {
         self.sent || self.there_answers > 0 || self.service_id.as_deref().is_some_and(|id| {
@@ -404,7 +412,7 @@ impl Job {
         use Phase::*;
         let p = self.phase;
         match ev {
-            Event::MoreFiles(keys) if !pol.remove_done && self.has_remaining() => {
+            Event::MoreFiles(keys) if self.can_extend_under(pol) && self.has_remaining() => {
                 let mut chosen = self.chosen.clone().unwrap_or_default();
                 let mut available: std::collections::HashSet<_> = self.files.iter().map(|f| &f.key).collect();
                 for key in &chosen {
@@ -516,9 +524,11 @@ impl Job {
                 self.error = Some(e);
                 true
             }
-            // A TorBox add made with `add_only_if_cached` for a torrent it does not have: nothing was added.
+            // No copy was added. Debrid-Link does not make a cache claim when it holds a create for approval.
             Event::AddNotCached if p == Adding && self.service_id.is_none() && !self.sent => {
-                self.cached = Seen::No;
+                if self.service != Service::DebridLink {
+                    self.cached = Seen::No;
+                }
                 self.phase = if self.approved || pol.always_wait { Adding } else { Ask };
                 true
             }
@@ -608,7 +618,10 @@ impl Job {
                 true
             }
             Event::ChildrenFinished if p == Downloading => {
-                self.phase = if !self.retained_selection && pol.remove_done && self.added_by_maglev { Cleaning } else { Done };
+                self.phase = if !self.retained_selection && !self.can_extend_under(pol) && self.added_by_maglev { Cleaning } else { Done };
+                if self.service == Service::DebridLink {
+                    self.still_on_service = self.may_have_copy();
+                }
                 true
             }
             Event::LinkStopped if p == Downloading => {

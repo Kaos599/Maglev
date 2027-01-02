@@ -1997,7 +1997,7 @@
     "bannerTitle": "{{service}} 已將你登出",
     "bannerBody": "請重新登入，讓傳輸繼續進行。",
     "bannerAction": "重新登入",
-    "experimentalNote": "實驗性功能。每項都需要付費方案，而且不一定適用所有帳戶。",
+    "planNote": "下載種子可能需要開通該服務的付費方案。",
     "torboxFreeNote": "TorBox 需要付費方案才能使用應用程式。"
   },
   "debridSheet": {
@@ -2006,7 +2006,6 @@
     "connectTitle": "連線至 {{service}}",
     "connectBody": "請在 {{service}} 網站登入，或貼上 API 金鑰。",
     "connectBodyKeyOnly": "請貼上你的 {{service}} API 金鑰。",
-    "experimental": "實驗性功能：需要 {{service}} 付費方案，而且不一定適用所有帳戶。歡迎在 GitHub 告訴我們使用情況。",
     "signInButton": "登入",
     "pasteKeyButton": "輸入 API 金鑰",
     "signedOutBody": "{{service}} 已將你登出。請重新登入，讓傳輸繼續進行。",
@@ -2015,7 +2014,8 @@
       "torbox": "代碼",
       "realdebrid": "代碼",
       "offcloud": "代碼",
-      "premiumize": "代碼"
+      "premiumize": "代碼",
+      "debridlink": "代碼"
     },
     "openSite": "開啟網站",
     "openService": "開啟 {{service}}",
@@ -2038,7 +2038,8 @@
       "alldebrid": "可在 alldebrid.com/apikeys 找到。",
       "realdebrid": "到 real-debrid.com/apitoken 找到你的私人 API token。",
       "offcloud": "在 Offcloud 的「帳戶」→「API 金鑰」中尋找。",
-      "premiumize": "在 Premiumize 的「帳戶」→「API 金鑰」中尋找。"
+      "premiumize": "在 Premiumize 的「帳戶」→「API 金鑰」中尋找。",
+      "debridlink": "在 debrid-link.com/webapp/apikey 查找 API 金鑰。"
     },
     "connect": "連線",
     "keyRefused": "{{service}} 不接受這個金鑰。",
@@ -5036,7 +5037,7 @@
           "playlistPictures": "播放清單中的每部影片都會顯示圖片",
           "tips": "前往「設定 › 提示」查看更多提示"
         },
-        "note": "Debrid 功能仍在實驗階段，且需要該服務的付費方案。TorBox 免費帳戶無法在應用程式中使用。請前往「設定 › Debrid 服務」開啟。"
+        "note": "下載種子可能需要開通該服務的付費方案。TorBox 免費帳戶無法在應用程式中使用。請前往「設定 › Debrid 服務」開啟。"
       },
       "boost": {
         "title": "加速模式：同時使用 Wi-Fi 和行動數據",
@@ -6260,13 +6261,14 @@
       "boost": "加速"
     },
     "keywords": {
-      "debrid-services": "debrid | torbox | alldebrid | all debrid | real-debrid | realdebrid | real debrid | offcloud | off cloud | premiumize | premium | 雲端 | 已快取 | 快取 | debrid 帳戶 | 實驗功能 | 檢查 debrid 副本 | 私人副本 | 服務上剩餘的副本",
-      "debrid-use": "使用 debrid | debrid | 開啟 | 關閉 | 啟用 | 停用 | 切換 | torbox | alldebrid | real-debrid | offcloud | premiumize | 雲端 | 高級方案",
+      "debrid-services": "debrid | torbox | alldebrid | all debrid | real-debrid | realdebrid | real debrid | offcloud | off cloud | premiumize | premium | 雲端 | 已快取 | 快取 | debrid 帳戶 | 檢查 debrid 副本 | 私人副本 | 服務上剩餘的副本 | debrid-link | debridlink | debrid link",
+      "debrid-use": "使用 debrid | debrid | 開啟 | 關閉 | 啟用 | 停用 | 切換 | torbox | alldebrid | real-debrid | offcloud | premiumize | 雲端 | 高級方案 | debrid-link | debridlink | debrid link",
       "debrid-torbox": "torbox | debrid | 連線 | 登入 | api 金鑰 | 帳戶 | 中斷連線 | 代碼",
-      "debrid-alldebrid": "alldebrid | all debrid | debrid | pin 碼 | 連線 | 登入 | api 金鑰 | 帳戶 | 中斷連線 | 實驗功能",
-      "debrid-realdebrid": "real-debrid | realdebrid | real debrid | rd | debrid | 代碼 | 連線 | 登入 | api 權杖 | api 金鑰 | 帳戶 | 中斷連線 | 實驗功能",
-      "debrid-offcloud": "offcloud | off cloud | debrid | 連線 | api 金鑰 | 帳戶 | 中斷連線 | 實驗功能",
-      "debrid-premiumize": "premiumize | premiumize.me | debrid | 連線 | api 金鑰 | 帳戶 | 中斷連線 | 實驗功能",
+      "debrid-alldebrid": "alldebrid | all debrid | debrid | pin 碼 | 連線 | 登入 | api 金鑰 | 帳戶 | 中斷連線",
+      "debrid-realdebrid": "real-debrid | realdebrid | real debrid | rd | debrid | 代碼 | 連線 | 登入 | api 權杖 | api 金鑰 | 帳戶 | 中斷連線",
+      "debrid-offcloud": "offcloud | off cloud | debrid | 連線 | api 金鑰 | 帳戶 | 中斷連線",
+      "debrid-premiumize": "premiumize | premiumize.me | debrid | 連線 | api 金鑰 | 帳戶 | 中斷連線",
+      "debrid-debridlink": "debrid-link | debridlink | debrid link | debrid-link.com | debrid | 連線 | api 金鑰 | 帳戶 | 中斷連線",
       "debrid-default": "預設 | 用於下載 Torrent | 使用方式 | 直接 | debrid | torbox | 服務 | 節點 | 傳送至",
       "debrid-not-cached": "未快取 | 未快取 | 快取 | 已快取 | 擷取 | 名額 | 等待 | 備援 | torbox | alldebrid | debrid | real-debrid",
       "debrid-remove-done": "下載更多檔案 | 保留檔案 | 選擇檔案 | 刪除 | 清理 | 移除 | 空間 | 名額 | 雲端 | 快取 | torbox | alldebrid | debrid | real-debrid",
@@ -6542,6 +6544,7 @@
     },
     "lead": {
       "debrid-premiumize": "Premiumize 貼上 API 金鑰 | Premiumize API 金鑰",
+      "debrid-debridlink": "Debrid-Link 貼上 API 金鑰 | Debrid-Link API 金鑰",
       "about-support-maglev": "捐款 | 捐款 | 捐款",
       "updates-check": "更新 | 更新 | 應用程式更新",
       "updates-ad-list": "更新篩選器 | 立即檢查篩選清單",
@@ -7789,7 +7792,7 @@
       },
       "debrid": {
         "title": "透過 Debrid 服務下載",
-        "body": "連結 TorBox、AllDebrid、Real-Debrid、Offcloud 或 Premiumize，新增種子時再選擇「直接下載」或「Debrid」。你必須訂閱該服務的付費方案。這是實驗功能。",
+        "body": "連接 TorBox、AllDebrid、Real-Debrid、Offcloud、Premiumize 或 Debrid-Link，然後在新增種子時選擇直接下載或 Debrid。下載種子可能需要開通該服務的付費方案。",
         "where": "設定 › Debrid 服務"
       },
       "stream-mp4": {

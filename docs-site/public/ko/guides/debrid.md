@@ -13,7 +13,7 @@ _직접 준비한 TorBox, AllDebrid, Real-Debrid, Offcloud 계정을 연결해 M
 3. **Services** 아래에서 서비스를 누릅니다: **TorBox**, **AllDebrid**, **Real-Debrid**, **Offcloud**.
 4. Maglev가 보여 주는 코드나 PIN으로 서비스 웹사이트에 로그인하거나 API 키를 붙여넣습니다.
 
-Maglev의 모든 debrid 서비스는 실험적으로 표시됩니다. 각 서비스에서 앱 접근이 허용된 유료 요금제가 필요하며, 모든 계정에서 작동하지 않을 수 있습니다. TorBox Free 계정은 TorBox 웹사이트에서 작동합니다. 유료 TorBox 요금제에서는 Maglev가 이를 사용할 수 있습니다.
+각 서비스에서 앱 접근이 허용된 유료 요금제가 필요하며, 모든 계정에서 작동하지 않을 수 있습니다. TorBox Free 계정은 TorBox 웹사이트에서 작동합니다. 유료 TorBox 요금제에서는 Maglev가 이를 사용할 수 있습니다.
 
 ## debrid로 토렌트 추가하기
 

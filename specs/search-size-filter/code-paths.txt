@@ -5,3 +5,5 @@ components/search/SizeFilterChip.tsx
 components/search/SortFilterSheet.tsx
 components/search/sharing.ts
 components/search/sizeRange.ts
+components/browser/FoundFilterSheet.tsx
+components/browser/FoundTray.tsx

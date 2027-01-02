@@ -54,6 +54,21 @@ check('no max keeps big files', s.passesResultFilter({ sizeBytes: 1e15 }, base) 
 check('min unchanged', s.passesResultFilter({ sizeBytes: 4 }, { hideDead: false, minBytes: 5 }) === false);
 
 const sheet = read('components/search/SortFilterSheet.tsx');
+const found = read('components/browser/FoundFilterSheet.tsx');
+const tray = read('components/browser/FoundTray.tsx');
+const rows = read('components/browser/FoundRows.tsx');
+const { filesReturnTarget } = require(path.join(root, 'components/browser/foundList.ts'));
+const order = {};
+const anchor = { id: 'file-50', order, alignTop: true };
+check('Files filters replace the tray in one sheet', /tray=\{tray\}/.test(tray) && /if \(!visible\) return tray;/.test(found));
+check('Files restores the first visible row only when order is unchanged',
+  filesReturnTarget(anchor, order)?.id === 'file-50' && filesReturnTarget(anchor, {}) === null);
+check('Files records and restores the first visible row at the top',
+  rows.includes('firstVisible.current = viewableItems[0]?.key') &&
+  tray.includes('filesReturnTarget(filterAnchor, list.settled)') && rows.includes('viewPosition: goTo?.alignTop ? 0 : 0.5'));
+check('Show focus does not override the filter return position',
+  /const openFilters = \(\) => \{[\s\S]*?setNewRow\(null\);[\s\S]*?setFilterOpen\(true\)/.test(tray) &&
+  /const showNew = \(\) => \{[\s\S]*?setFilterAnchor\(null\);[\s\S]*?setNewRow\(/.test(tray));
 const slider = read('components/ui/RangeSlider.tsx');
 check('sheet has no size chips', !sheet.includes('Over 100 MB') && !sheet.includes('MIN_SIZES'));
 check('sheet uses RangeSlider', /<RangeSlider\b/.test(sheet));

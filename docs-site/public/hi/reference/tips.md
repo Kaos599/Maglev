@@ -354,7 +354,7 @@ Files टैब पर नाम से छाँटें और Select these �
 
 ### debrid सेवा से डाउनलोड
 
-TorBox, AllDebrid, Real-Debrid या Offcloud जोड़ें, फिर टोरेंट जोड़ते समय Direct या Debrid चुनें। इसके लिए उस सेवा का पेड प्लान चाहिए। प्रयोगात्मक।
+TorBox, AllDebrid, Real-Debrid या Offcloud जोड़ें, फिर टोरेंट जोड़ते समय Direct या Debrid चुनें। इसके लिए उस सेवा का पेड प्लान चाहिए।
 
 **कहाँ:** Settings › Debrid services
 

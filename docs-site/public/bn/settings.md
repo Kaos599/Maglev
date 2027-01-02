@@ -233,9 +233,9 @@ Maglev-এর **Settings** ট্যাবের উপরের সার্চ
 | Debrid services | General | একটি পেইড debrid সেবা যুক্ত করে, যা তার সার্ভারে টরেন্ট ডাউনলোড করে আপনাকে সরাসরি লিঙ্কে ফাইল দেয়। এটি ছাড়া Maglev একইভাবে কাজ করে। |
 | Use debrid | General | টরেন্ট যোগ করলে Direct বা Debrid বাছাই দেখায়। ডিফল্ট: Off। |
 | TorBox | Services | TorBox-এর শিট খোলে: কোড দিয়ে সাইন ইন বা API key পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। Free প্ল্যান অ্যাপ থেকে ব্যবহার করা যায় না, তাই পেইড প্ল্যান লাগে। |
-| AllDebrid | Services | AllDebrid-এর শিট খোলে: PIN দিয়ে সাইন ইন বা API key পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। এটি পরীক্ষামূলক আর পেইড প্ল্যান লাগে। |
-| Real-Debrid | Services | Real-Debrid-এর শিট খোলে: কোড দিয়ে সাইন ইন বা API টোকেন পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। এটি পরীক্ষামূলক আর পেইড প্ল্যান লাগে। |
-| Offcloud | Services | Offcloud-এর শিট খোলে: API key পেস্ট করুন আর সংযোগ বিচ্ছিন্ন করুন। এটি পরীক্ষামূলক আর পেইড প্ল্যান লাগে। |
+| AllDebrid | Services | AllDebrid-এর শিট খোলে: PIN দিয়ে সাইন ইন বা API key পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। একটি পেইড প্ল্যান লাগে। |
+| Real-Debrid | Services | Real-Debrid-এর শিট খোলে: কোড দিয়ে সাইন ইন বা API টোকেন পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। একটি পেইড প্ল্যান লাগে। |
+| Offcloud | Services | Offcloud-এর শিট খোলে: API key পেস্ট করুন আর সংযোগ বিচ্ছিন্ন করুন। একটি পেইড প্ল্যান লাগে। |
 | Default for new torrents | Adding torrents | Add torrent যে বাছাই দিয়ে শুরু করবে তা ঠিক করে: Direct বা যুক্ত কোনো সেবা। ডিফল্ট: Direct। |
 | If the service doesn't have it | Adding torrents | সেবার কাছে টরেন্ট ক্যাশে না থাকলে কী হবে তা বাছে: জিজ্ঞেস করা, সেখানে আনানো, বা সরাসরি ডাউনলোড। ডিফল্ট: Ask। |
 | Remove from the service after download | Adding torrents | ফাইলগুলো আপনার ফোনে এলে আপনার debrid অ্যাকাউন্ট থেকে টরেন্টটি সরায়, যা জায়গা খালি করে। ডিফল্ট: On। |
