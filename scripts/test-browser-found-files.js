@@ -159,8 +159,9 @@ async function main() {
     {
       const pageObject = /const val PAGE_OBJECT = "([^"]+)"/.exec(scanKt)[1];
       const playingJs = /private const val PLAYING_JS = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
-      const textJs = /internal const val PLAYLIST_TEXT_JS = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
-      const assembleSniff = (objName) => sniffJs.replace('${playing(obj)}', () => (objName === 'maglevSniff' ? playingJs : ''))
+      const dashRootJs = /private const val DASH_ROOT_JS = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
+      const textJs = (/internal const val PLAYLIST_TEXT_JS = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '').replace('$DASH_ROOT_JS', () => dashRootJs);
+      const assembleSniff = (objName) => sniffJs.replace('$DASH_ROOT_JS', () => dashRootJs).replace('${playing(obj)}', () => (objName === 'maglevSniff' ? playingJs : ''))
         .replace('$PLAYLIST_TEXT_JS', () => textJs)
         .replace(/\$MAX_PLAYING_URLS/g, '10').replace(/\$MAX_PLAYING_CHARS/g, '7168').replace(/\$PLAYING_WAIT_MS/g, '1000').replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
         .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
@@ -408,6 +409,168 @@ async function main() {
         old.bind('one');
         old.run();
         check("the page's own world never reads it", old.lists().length === 0 && old.eyes.length === 0);
+      }
+      {
+        // What the page's own scripts read: the real script, against Node's own Response and a small server.
+        const answersKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageAnswers.kt');
+        const num = (name) => new RegExp('const val ' + name + ' = (\\d+)').exec(answersKt)[1];
+        const hook = /val SCRIPT = """([\s\S]*?)"""/.exec(answersKt)[1].replace(/\$EVENT/g, 'answer')
+          .replace(/\$(M(?:AX|IN)_[A-Z]+)/g, (_, name) => num(name));
+        const master = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360\n/low\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\n/high\n';
+        const commentedDash = '<?xml version="1.0"?>\n<!-- <MPD><Location>https://cdn.test/decoy</Location> --><!-- hi -->\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Location>https://cdn.test/actual</Location><Period/></MPD>';
+        let handedDash;
+        const long = '#EXTM3U\n#EXT-X-TARGETDURATION:4\n' + '#EXTINF:4,\n/piece?token=abcdefghijklmnop\n'.repeat(4000);
+        const sent = { '/json': ['application/json', master], '/long': ['text/plain', long], '/talk': ['application/json', '{"a":1}'], '/page': ['text/html', master], '/clip': ['video/mp4', master] };
+        const server = require('http').createServer((q, r) => {
+          const [type, body] = sent[q.url.split('?')[0]] ?? ['text/plain', 'x'];
+          r.writeHead(q.url === '/gone' ? 404 : 200, { 'content-type': type });
+          r.end(body);
+        });
+        await new Promise((done) => server.listen(0, '127.0.0.1', done));
+        const base = 'http://127.0.0.1:' + server.address().port;
+        const ways = [Response.prototype, URL].flatMap((of) => ['text', 'json', 'arrayBuffer', 'blob', 'bytes', 'body', 'createObjectURL']
+          .map((key) => [of, key, Object.getOwnPropertyDescriptor(of, key)]).filter((w) => w[2]));
+        class Xhr extends EventTarget {
+          get responseURL() { return base + (this.path ?? '/form'); } get status() { return 200; } get responseType() { return this.kind ?? ''; }
+          get responseText() { return master; } get response() { return this.kind ? new TextEncoder().encode(master).buffer : master; }
+          getResponseHeader(k) { return k === 'content-type' ? 'application/json' : null; }
+          send() { this.dispatchEvent(new Event('load')); }
+        }
+        const doc = new EventTarget();
+        const heard = [];
+        doc.addEventListener('answer', (e) => heard.push(e.detail));
+        const told = async () => { await new Promise((done) => setTimeout(done, 60)); return heard.splice(0); };
+        try {
+          const named = () => ways.filter((w) => w[1] !== 'body').map(([of, key]) => [of[key].name, of[key].length]).join();
+          const names = named();
+          const put = (win = {}, status = 200, gone = null) => {
+            const view = { innerWidth: 360, innerHeight: 640, ...win };
+            view.top = win.top ?? view;
+            const clock = { getEntriesByType: () => [{ responseStatus: status }] };
+            new Function('document', 'XMLHttpRequest', 'window', 'innerWidth', 'innerHeight', 'performance', ...(gone ? [gone] : []), hook)(
+              doc, Xhr, view, view.innerWidth, view.innerHeight, clock);
+          };
+          const touched = () => Response.prototype.text !== ways[0][2].value || Response.prototype.json !== ways[1][2].value;
+          for (const status of [403, 429, 503]) put({}, status);
+          check('a page that was refused is left alone', !touched());
+          for (const [w, h] of [[304, 78], [300, 65], [150, 140], [1, 1]]) put({ top: {}, innerWidth: w, innerHeight: h });
+          check('a frame too small for a picture is left alone', !touched());
+          for (const gone of ['ReadableStreamDefaultReader', 'Proxy', 'Reflect', 'WeakSet', 'TextDecoder', 'Headers']) put({}, 200, gone);
+          check('a browser that lacks a part of it gets nothing, and no error', !touched());
+          put();
+          check('the wrapped functions keep their name and length', named() === names && Response.prototype.text !== ways[0][2].value);
+          const json = await fetch(base + '/json');
+          check('an answer nobody read is not read', (await told()).length === 0 && !json.bodyUsed);
+          check('the page gets its own answer', await json.text() === master && json.bodyUsed);
+          check('a playlist the page reads is handed over with its address, whatever its type', JSON.stringify(await told()) === JSON.stringify(['1' + base + '/json\n' + master]));
+          await (await fetch(base + '/json')).text();
+          check('the same address is handed over once', (await told()).length === 0);
+          await (await fetch(base + '/long')).arrayBuffer();
+          const cut = await told();
+          check('a long one is cut and says so', cut.length === 1 && cut[0][0] === '0' && cut[0].length < 70000 && cut[0].length > 60000);
+          const other = [];
+          for (const u of ['/talk', '/page', '/clip', '/gone']) other.push((await (await fetch(base + u)).text()).length);
+          check('other data, pages, videos and errors are not handed over', (await told()).length === 0 && other.join() === [7, master.length, master.length, 1].join());
+          const slow = await fetch(base + '/json?slow=1');
+          const reader = slow.body.getReader();
+          check('an answer of unknown size that is read piece by piece is left alone', (await reader.read()).value.length > 0 && (await told()).length === 0);
+          await reader.cancel();
+          URL.revokeObjectURL(URL.createObjectURL(new Blob([master])));
+          const blob = await told();
+          check('a blob: address made from a playlist is handed over by its scheme alone', blob.length === 1 && blob[0] === '1blob:\n' + master);
+          for (const kind of ['', 'arraybuffer', 'json']) {
+            const x = new Xhr();
+            x.kind = kind;
+            x.send();
+          }
+          check('an XMLHttpRequest is read after it ended, as text or bytes', JSON.stringify(await told()) === JSON.stringify(['1' + base + '/form\n' + master]));
+          const tail = '<!---->'.repeat(200);
+          sent['/notes'] = ['text/plain', tail + '<div>'];
+          sent['/dash'] = ['text/plain', commentedDash];
+          const from = Date.now();
+          const notes = (await (await fetch(base + '/notes')).text()).length;
+          check('a text that starts with many comments costs nothing and is no playlist', notes === tail.length + 5 && (await told()).length === 0 && Date.now() - from < 1500);
+          await (await fetch(base + '/dash')).text();
+          handedDash = (await told())[0];
+          check('a DASH list after comments is one', handedDash === '1' + base + '/dash\n' + commentedDash);
+          const tooLarge = new Blob([master, new Uint8Array(Number(num('MAX_SIZE')))], { type: 'application/vnd.apple.mpegurl' });
+          URL.revokeObjectURL(URL.createObjectURL(tooLarge));
+          check('a playlist type does not bypass the size limit', (await told()).length === 0);
+          for (let i = 0; i < 8; i++) {
+            sent['/typed' + i] = ['application/vnd.apple.mpegurl', 'not a playlist'];
+            await (await fetch(base + '/typed' + i)).text();
+          }
+          sent['/typed9'] = ['application/vnd.apple.mpegurl', master];
+          await (await fetch(base + '/typed9')).text();
+          check('playlist types obey the repeated miss limit', (await told()).length === 0);
+          const sync = new Xhr();
+          sync.path = '/other/7';
+          /(\d+)/.exec('a42');
+          sync.send();
+          check("the page's own last match stays", RegExp.$1 === '42' && (await told()).length === 1);
+          const real = String.prototype.slice, callers = [];
+          // eslint-disable-next-line no-extend-native
+          String.prototype.slice = new Function('real', 'callers', 'return function spy(){ callers.push(spy.caller); return real.apply(this, arguments); }')(real, callers);
+          try { await (await fetch(base + '/json?spy')).text(); await told(); } finally { String.prototype.slice = real; }
+          check("the page can't get at the script through a function of its own that it calls", callers.length > 0 && !callers.some(f => f && /answer/.test(String(f))));
+          check('a wrong receiver fails as before', await Response.prototype.text.call({}).then(() => false, (e) => e instanceof TypeError));
+        } finally {
+          for (const [of, key, way] of ways) Object.defineProperty(of, key, way);
+          server.close();
+          server.closeAllConnections?.();
+        }
+
+        const hear = () => {
+          const out = [], events = {}, timers = [], loads = [], hooks = {};
+          const channel = { postMessage: m => { if (m.startsWith('confirm:')) channel.onmessage({ data: m }); else out.push(JSON.parse(m)); } };
+          const win = { maglevSniff: channel, addEventListener() {}, location: { href: 'https://site.test/a' }, navigation: { addEventListener(k, fn) { hooks[k] = fn; } } };
+          win.top = win;
+          const clock = { t: 0, now: () => clock.t, getEntriesByName: u => loads.filter(l => l.name === u), getEntriesByType: () => [] };
+          win.performance = clock;
+          const page = { baseURI: 'https://site.test/a', readyState: 'loading', addEventListener(k, fn) { events[k] = fn; } };
+          new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'performance', 'MutationObserver', 'setTimeout', 'clearTimeout',
+            assembleSniff('maglevSniff').split('$' + '{PageAnswers.EVENT}').join('answer'))(
+            win, page, class { observe() {} disconnect() {} }, class {}, clock, class { observe() {} }, fn => timers.push(fn), () => {});
+          return { clock, loads, lists: () => out.splice(0).filter(m => m.i), bind: d => channel.onmessage({ data: 'bind:' + d + ':' + new URL(win.location.href).pathname }),
+            go: path => { const from = { url: win.location.href }; win.location.href = 'https://site.test' + path; hooks.currententrychange({ from }); },
+            give: (url, text, whole = 1) => { events.answer({ detail: whole + url + '\n' + text, stopImmediatePropagation() {} }); timers.splice(0).forEach(fn => fn()); } };
+        };
+        const brief = (l) => l.map(m => [m.i, m.u.replace('https://', ''), m.h ?? 0, m.o ? 1 : 0].join(' ')).join();
+        const a = hear();
+        a.give('https://cdn.test/one', master);
+        check('an answer waits until the app said which page it is', a.lists().length === 0);
+        a.bind('one');
+        const got = a.lists();
+        check('it is then told with its address, and its qualities with where they come from',
+          brief(got) === '2 cdn.test/one 0 0,1 cdn.test/low 360 1,1 cdn.test/high 720 1' && got.every(m => m.n === 'one') && got[1].o === 'https://cdn.test/one');
+        a.give('https://cdn.test/commented', handedDash.slice(handedDash.indexOf('\n') + 1));
+        check('a commented DASH answer passes both scripts with its actual location', brief(a.lists()) === '2 cdn.test/commented 0 0,1 cdn.test/actual 0 1');
+        a.give('https://cdn.test/bad', '<!-- unclosed <MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period/></MPD>');
+        check('an unterminated comment is not a DASH answer', a.lists().length === 0);
+        a.give('blob:', master);
+        check('a blob has only its qualities, seen from the page', brief(a.lists()) === '1 site.test/low 360 0,1 site.test/high 720 0');
+        a.give('https://cdn.test/fake', 'EXTM3U is a word');
+        a.give('https://cdn.test/fake', '#EXTM3U\nno playlist');
+        a.give('ftp://cdn.test/fake', 'x');
+        check('a text that is no playlist says nothing', a.lists().length === 0);
+        a.clock.t = 10;
+        a.go('/b');
+        a.clock.t = 20;
+        a.loads.push({ name: 'https://cdn.test/old', startTime: 5 }, { name: 'https://cdn.test/new', startTime: 15 });
+        const pieces = long.slice(0, 2000);
+        a.give('https://cdn.test/old', pieces);
+        a.give('https://cdn.test/new', pieces, 0);
+        a.give('https://cdn.test/missing-timing', pieces);
+        a.loads.push({ name: 'https://cdn.test/reused', startTime: 5 }, { name: 'https://cdn.test/reused', startTime: 15 });
+        a.give('https://cdn.test/reused', pieces);
+        a.bind('two');
+        check('after an address change only what the new view asked for is told', a.lists().map(m => m.n + m.u).join() === 'twohttps://cdn.test/new');
+        const zero = hear();
+        zero.bind('one');
+        zero.go('/b');
+        zero.give('https://cdn.test/unknown-at-zero', pieces);
+        zero.bind('two');
+        check('missing timing is rejected when navigation happens at time zero', zero.lists().length === 0);
       }
       // Modern resource timing can be present and still describe a playlist as CSS or plain text.
       const masked = async (objName, beforePlay, afterPlay, response, changePage = false, legacy = false, after = null, page = 'https://site.test/a', workerCache = null) => {
@@ -2100,6 +2263,7 @@ async function main() {
       check('a file taken back that stays listed still holds the note back', /if \(tracker\.takeBack\(ids\)\) scheduleFlush\(\)[\s\S]*?scripted\.keys\.removeAll \{ it in ids && it !in tracker \}/.test(body('takeBack')) && !/scripted\.keys\.removeAll\(/.test(viewKt));
       check('a playlist the page had to send something for is no row, by address or by type', /if \(c\.stream == "hls" && !guessed\) hlsSeen = true[\s\S]*?if \(c\.stream != null && !method\.equals\("GET", ignoreCase = true\)\) return[\s\S]*?addStream\(item\)/.test(body('noteNetwork')) && /if \(url in posted && seen\?\.byGet != true\) return[\s\S]*?addStream\(item\)/.test(body('onSniffMessage')));
       check('and the script\'s own look at it is refused before it is sent', /if \(repeatsPost\(url, request\.requestHeaders\)\) return refusedLook\(\)\s+if \(accepted\) posted\.note/.test(viewKt) && /INSPECTION_ACCEPT \} &&\s+url in posted && recentHeaders\.get\(url\)\?\.byGet != true/.test(viewKt));
+      check('a sign-in tab gets no script in the page, and every other tab gets it before its first page', /if \(!PageAnswers\.ON \|\| !sniffInWorld \|\| answersIn \|\| !\(mediaInspection \|\| privateMode\)\) return/.test(body('installPageAnswers')) && /fun applyProps\(\) \{[^}]*\}[^}]*installPageAnswers\(webView\)\s+requestThumbnail\(\)\s+val u = pendingUrl/.test(viewKt));
       check('the app keeps which requests were a GET', /byGet = method == "GET"\)/.test(body('noteNetwork')) && /noteNetwork\(url, request\.requestHeaders, mainFrame = request\.isForMainFrame, method = request\.method\)/.test(viewKt));
       check('mixed pages require whole-file evidence beyond a playlist',
         /if \(streamFound && \(!seen\.whole \|\| size == 0L \|\| !StreamPieces\.independent\(url\)\)\) return/.test(body('onWholeFile')) &&

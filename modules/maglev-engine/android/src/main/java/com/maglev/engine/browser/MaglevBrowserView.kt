@@ -139,6 +139,12 @@ internal class ManifestAdmissions(private val gate: StreamSniffGate = StreamSnif
         return true
     }
 
+    /** Whether the playlist at [url] could have a row without another making room. It takes no place. */
+    @Synchronized fun hasRoom(url: String): Boolean {
+        val id = FoundClassifier.requestAddress(url)?.let(FoundClassifier::idOf) ?: return false
+        return id !in dropped && (id in gate || id in parts || gate.hasRoom(url))
+    }
+
     /**
      * The main playlist at row [main] names [urls]: those give their places back, and rows that made room take them. The
      * main one goes first, or its qualities would stand as rows of their own. [back] hears of each row that returns.
@@ -247,6 +253,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var lockedSeen = false
     /** Rows of this page that only a playlist written out in it names, over all its frames. */
     private var writtenLists = 0
+    /** Playlists only the page's own scripts told of. They are counted apart, so they never cost another row its place. */
+    private val answered = StreamSniffGate()
     // Per page load: files a script loaded, the frame that told of each, and whether its player asked for all of it.
     private class ScriptedFile(val frame: JavaScriptReplyProxy, val whole: Boolean)
     private val scripted = HashMap<String, ScriptedFile>()
@@ -493,6 +501,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var documentId = java.util.UUID.randomUUID().toString()
     private val declarations = LegacyPlaylists<JavaScriptReplyProxy>()
     private var legacySniff = false
+    // Of the WebView that is there now: the isolated script is in, and the one that hands it the page's answers.
+    private var sniffInWorld = false
+    private var answersIn = false
     // A WebView without profiles can retain its private document when the setting changes.
     private val privateDocument: Boolean get() = pageState.privatePage
     // The private session this view is in now (its profile's name or the marker's), and the one its page was loaded in. A
@@ -1380,6 +1391,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         enableSiteIconsIfAllowed()
+        installPageAnswers(webView)
         requestThumbnail()
         val u = pendingUrl ?: return
         pendingUrl = null
@@ -2341,6 +2353,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             blobOwed = false
             lockedSeen = false
             writtenLists = 0
+            answered.clear()
             scripted.clear()
             hlsSeen = false
             carriedHls = streams.any { it.stream == "hls" }
@@ -2429,6 +2442,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * the current page, never to another tab, since the listener belongs to this WebView.
      */
     private fun installStreamSniff(w: WebView) {
+        sniffInWorld = false
+        answersIn = false
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
         if (WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) {
             installSniffInWorld(w)
@@ -2463,9 +2478,26 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             }
             listener = true
             WebViewCompat.addJavaScriptOnEvent(w, StreamSniff.SCRIPT, WebViewCompat.INJECTION_EVENT_DOCUMENT_START, rules, world)
+            sniffInWorld = true
+            installPageAnswers(w)
         } catch (t: Throwable) {
             Log.w("MaglevBrowserView", "stream sniff not registered: ${t.message}")
             if (listener) try { WebViewCompat.removeWebMessageListener(w, StreamSniff.WORLD_OBJECT) } catch (_: Throwable) {}
+        }
+    }
+
+    /**
+     * Only beside the isolated script, which is the one that listens. Without it, or when this fails, nothing else changes.
+     * A sign-in tab never gets it: nobody looks for videos there, and its site checks the browser most closely. What kind
+     * of tab this is comes with the first props, so [applyProps] asks again before the first page loads.
+     */
+    private fun installPageAnswers(w: WebView) {
+        if (!PageAnswers.ON || !sniffInWorld || answersIn || !(mediaInspection || privateMode)) return
+        answersIn = true
+        try {
+            WebViewCompat.addDocumentStartJavaScript(w, PageAnswers.SCRIPT, setOf("*"))
+        } catch (t: Throwable) {
+            Log.w("MaglevBrowserView", "page answers not registered: ${t.message}")
         }
     }
 
@@ -2791,8 +2823,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             onWholeFile(reply, url, m.mime ?: return, m.whole, m.complete)
             return
         }
-        if (m.written) {
-            onWrittenPlaylist(url, m, origin, isMainFrame)
+        if (m.written || m.answered) {
+            onNamedPlaylist(url, m, origin, isMainFrame)
             return
         }
         val c = FoundClassifier.classifyByMime(url, m.mime) ?: return
@@ -2816,13 +2848,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     /**
-     * A playlist that is only written out in the page names [url]. Nothing asked for it, so it has to pass what a request
-     * of this page would have met: ad blocking, and a page on the internet names nothing in the home network. It adds a
-     * row and never takes the place of another.
+     * A playlist that is only written out in the page names [url], or the page's own scripts read one from there. The page
+     * could make both up, so the address has to pass what a request of this page would have met: ad blocking, and a page
+     * on the internet names nothing in the home network. Its headers are only those of a request Maglev saw itself. It
+     * adds a row and never takes the place of another, and one the page read leaves a row that is there as it is.
      */
-    private fun onWrittenPlaylist(url: String, m: SniffMessage, origin: Uri?, isMainFrame: Boolean) {
+    private fun onNamedPlaylist(url: String, m: SniffMessage, origin: Uri?, isMainFrame: Boolean) {
         // In the page's own world the page could send this itself.
-        if (legacySniff || writtenLists >= MAX_WRITTEN_LISTS) return
+        if (legacySniff || (m.written && writtenLists >= MAX_WRITTEN_LISTS)) return
+        // The qualities of a playlist that has an address of its own are listed with it, unless nobody can ask for it again.
+        if (m.of != null && (m.of !in posted || recentHeaders.get(m.of)?.byGet == true)) return
         val c = FoundClassifier.classifyByMime(url, m.mime) ?: return
         if (LocalHost.isLanHost(Uri.parse(url).host) && !LocalHost.isLanHost(pageHost)) return
         if (blockingOn(pageHost) && FilterStore.check(url, curUrl, "xmlhttprequest", "GET") == 1) return
@@ -2831,14 +2866,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // The main page is its own Referer, like for everything else it names. A frame only tells its origin.
         val referer = if (seen == null && isMainFrame) null else StreamSniff.refererFor(seen, origin?.toString(), curUrl)
         val ua = seen?.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
-        val item = FoundClassifier.item(url, c, "page", curUrl, curTitle, mime = m.mime, width = m.width, height = m.height, referer = referer, userAgent = ua, noReferer = seen != null && referer == null, asked = seen?.asked) ?: return
+        val source = if (m.answered) "stream-sniff" else "page"
+        val item = FoundClassifier.item(url, c, source, curUrl, curTitle, mime = m.mime, width = m.width, height = m.height, referer = referer, userAgent = ua, noReferer = seen != null && referer == null, asked = seen?.asked) ?: return
         val added = synchronized(tracker) {
             // A full list would push its oldest file out for this one.
             if (item.id !in tracker && tracker.size() >= FoundClassifier.MAX_ITEMS) return
+            if (m.answered && (item.id in tracker || !manifestAdmissions.hasRoom(url) || !answered.admit(url))) return
             tracker.setPageUserAgents(null, currentUserAgent)
-            if (item.id !in tracker) writtenLists++
+            if (m.written && item.id !in tracker) writtenLists++
             val changed = tracker.add(item)
-            if (item.id in tracker) streamFound = true
+            if (m.written && item.id in tracker) streamFound = true
             changed
         }
         // The page is read once, so Scan again needs its own copy.
@@ -2924,6 +2961,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /** Says that the player can't be saved, unless something of the page can. */
     private fun noteBlob() {
+        if (!answered.isEmpty()) return
         if (!blobOwed || streamFound || scripted.isNotEmpty() || !carried.isEmpty()) return
         blobOwed = false
         onPageNote(mapOf("note" to "blob"))

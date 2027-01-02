@@ -36,6 +36,25 @@ private const val PLAYER_TITLE_JS = """
   }
 """
 
+private const val DASH_ROOT_JS = """
+  function dashRoot(text){
+    var at = 0, end;
+    while (at < text.length && /\s/.test(text.charAt(at))) at++;
+    if (text.slice(at, at + 5) === '<?xml') {
+      end = text.indexOf('?>', at + 5);
+      if (end < 0) return '';
+      at = end + 2;
+    }
+    for (;;) {
+      while (at < text.length && /\s/.test(text.charAt(at))) at++;
+      if (text.slice(at, at + 4) !== '<!--') return text.slice(at);
+      end = text.indexOf('--', at + 4);
+      if (end < 0 || text.charAt(end + 2) !== '>') return '';
+      at = end + 3;
+    }
+  }
+"""
+
 /**
  * Reads playlists that are written out as text. [names] answers what one is ([m], empty for no playlist) and the
  * playlists it names ([rows]): the qualities of an HLS main playlist, or where a DASH one says it lives. [inside] finds
@@ -60,12 +79,14 @@ internal const val PLAYLIST_TEXT_JS = """
     while (field.lastIndex < line.length && (pair = field.exec(line))) out[pair[1]] = pair[2] === undefined ? pair[3] : pair[2];
     return out;
   }
+  $DASH_ROOT_JS
   function names(text, base){
     var rows = [], m, url;
     text = text.replace(/^\s+/, '');
-    if (/^(?:<\?xml[^>]*>\s*)?<MPD[\s>]/.test(text)) {
+    var dashText = dashRoot(text);
+    if (/^<MPD[\s>]/.test(dashText)) {
       // One way to match only: two parts that both take spaces would keep the tab busy for minutes on a long run of them.
-      m = /<Location(?:\s[^>]{0,200})?>([^<]{1,2200})<\/Location>/.exec(text);
+      m = /<Location(?:\s[^>]{0,200})?>([^<]{1,2200})<\/Location>/.exec(dashText);
       url = m && address(m[1].trim().replace(/&amp;/g, '&'), base);
       return { m: DASH, rows: url ? [{ u: url, m: DASH }] : [] };
     }
@@ -1018,7 +1039,8 @@ $after
  * file a script loaded for a player ([url], [mime], and in [whole] its size, 0 when nobody said or its bytes don't
  * agree; [complete] when its bytes still describe all of it), or that a look found a piece of a stream ([piece]), or with [locked] that the frame plays something protected.
  * With [written] nothing fetched the playlist at [url]: one that is written out in the page names it, as a quality of
- * [width] by [height] when it says so.
+ * [width] by [height] when it says so. That one can also be the answer from [of], and then [url] counts only if the page
+ * sent something to get it. With [answered] the page's own scripts read a playlist from [url] ([PageAnswers]).
  */
 data class SniffMessage(
     val url: String?,
@@ -1036,6 +1058,8 @@ data class SniffMessage(
     val written: Boolean = false,
     val width: Int? = null,
     val height: Int? = null,
+    val of: String? = null,
+    val answered: Boolean = false,
 )
 
 /**
@@ -1047,7 +1071,8 @@ data class SniffMessage(
  * a whole film or song a script loaded for the player.
  * The same entries name what a video or audio element loaded, wherever the element is. An entry appears only once its
  * load ends: a long file can play for minutes before it is listed, or until the player moves on.
- * The script leaves the player's fetch and XMLHttpRequest functions intact.
+ * The script leaves the player's fetch and XMLHttpRequest functions intact. What those bring that no list names comes from
+ * [PageAnswers], which runs in the page's own world.
  *
  * It runs at document start in every frame. In Maglev's isolated world the page can neither see [WORLD_OBJECT] nor
  * send through it. A WebView without isolated worlds runs the same code in the page's world as [PAGE_SCRIPT]: the
@@ -1905,6 +1930,7 @@ object StreamSniff {
       }
     }
     /** What the start of a response proves it to be, or ''. */
+    $DASH_ROOT_JS
     function manifest(body){
       var text = body.text;
       // A truncated prefix can end inside a URI. Only trust a complete line or a known end of body.
@@ -1941,9 +1967,10 @@ object StreamSniff {
         }
       }
       // Consume the root's complete attributes. An unrelated data-xmlns or a quoted example isn't evidence.
-      var root = /^\s*(?:<\?xml[^>]*>\s*)?<MPD((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*>/.exec(text);
+      var dashText = dashRoot(text);
+      var root = /^<MPD((?:\s+[\w.:-]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*>/.exec(dashText);
       if (root) {
-        var content = text.slice(root[0].length).replace(/<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<\?[\s\S]*?(?:\?>|$)/g, ' ');
+        var content = dashText.slice(root[0].length).replace(/<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<\?[\s\S]*?(?:\?>|$)/g, ' ');
         // Inspect direct children only. A prefix can stop before the closing MPD tag.
         function namespace(attributes) {
           var attrs = /\s+([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, attr, ns;
@@ -2340,7 +2367,7 @@ object StreamSniff {
       var reader = null, read = new WeakMap(), kept = [], said = {}, count = 0, left = 2000000, timer = 0, last = -1000, eyes = null;
       function load(){
         $PLAYLIST_TEXT_JS
-        return inside;
+        return { inside: inside, names: names, address: address };
       }
       function tell(row){
         if (!owner || detached || count >= 12 || said[row.u]) return;
@@ -2352,7 +2379,7 @@ object StreamSniff {
         text = text.slice(0, Math.min(1000000, left));
         left -= text.length;
         reader = reader || load();
-        var rows = reader(text, document.baseURI);
+        var rows = reader.inside(text, document.baseURI);
         if (!rows.length || kept.length >= 12) return;
         kept.push({ el: el, rows: rows });
         rows.forEach(tell);
@@ -2395,6 +2422,44 @@ object StreamSniff {
         eyes.observe(document, { childList: true, subtree: true });
         later();
       }
+      /**
+       * A playlist the page's own scripts read, handed over by [PageAnswers]. The page could hand over any text, so this
+       * judges it by content, and the app checks each address. One with a web address is reported by that (`i: 2`). Its
+       * qualities count only if the page sent something to get it, which the app knows (`o`), and always for a blob:
+       * or data: address, which nobody else can open. An answer belongs to the view that asked for it.
+       */
+      var waiting = [], answers = 0, answered = {};
+      function hand(row){
+        var key = row.i + row.u;
+        if (answers >= 24 || answered[key]) return;
+        answered[key] = true;
+        answers++;
+        send({ t: 'm', i: row.i, u: row.u, m: row.m, w: row.w, h: row.h, o: row.o, n: owner });
+      }
+      function judge(url, text, whole, at){
+        var type = manifest({ text: text, whole: whole }), web = /^https?:/i.test(url), asked, rows, own;
+        if (!type || detached) return;
+        reader = reader || load();
+        rows = reader.names(whole ? text : text.slice(0, text.lastIndexOf('\n')), web ? url : document.baseURI).rows;
+        own = web ? reader.address(url, url) : '';
+        if (web && !own) return;
+        rows = rows.map(function(row){ return { i: 1, u: row.u, m: row.m, w: row.w, h: row.h, o: own || undefined }; });
+        if (own) rows.unshift({ i: 2, u: own, m: type });
+        try { asked = web ? performance.getEntriesByName(url, 'resource') : []; } catch (e) { asked = []; }
+        if (asked.length) at = asked[asked.length - 1].startTime;
+        // A URL with several loads cannot identify which one produced this answer.
+        var known = asked.length === 1 && typeof asked[0].startTime === 'number';
+        if (!owner) {
+          if (waiting.length < 8) waiting.push({ at: at, rows: rows, known: known });
+        } else if ((!visit || known) && at >= since) rows.forEach(hand);
+      }
+      document.addEventListener('${PageAnswers.EVENT}', function(event){
+        event.stopImmediatePropagation();
+        var text = event.detail, end, at = performance.now();
+        if (typeof text !== 'string' || text.length > 70000 || (end = text.indexOf('\n')) < 1) return;
+        // The browser lists the load a moment after the page has its answer.
+        setTimeout(function(){ judge(text.slice(1, end), text.slice(end + 1), text.charAt(0) === '1', at); }, 200);
+      }, true);
       // Before that the parser can still be writing the script it is at.
       if (/^(?:interactive|complete)$/.test(document.readyState)) start();
       else document.addEventListener('DOMContentLoaded', start, { once: true });
@@ -2403,6 +2468,9 @@ object StreamSniff {
         count = 0;
         kept.forEach(function(k){ if (k.el.isConnected) k.rows.forEach(tell); });
         if (eyes) later();
+        answers = 0;
+        answered = {};
+        waiting.splice(0).forEach(function(w){ if ((!visit || w.known) && w.at >= since) w.rows.forEach(hand); });
       } };
     })();
   } catch (e) {}
@@ -2453,9 +2521,12 @@ object StreamSniff {
                 val mime = o.optString("m", "")
                 if (url.isEmpty() || url.length > PageScan.MAX_URL_CHARS || mime.isEmpty() || mime.length > 100) return null
                 if (FoundClassifier.classifyByMime(url, mime) == null) return null
+                if (o.optInt("i") == 2) return SniffMessage(url, mime, false, answered = true)
                 if (o.optInt("i") != 1) return SniffMessage(url, mime, false)
+                val of = o.optString("o", "").takeIf { it.isNotEmpty() }
+                if (of != null && (of.length > PageScan.MAX_URL_CHARS || FoundClassifier.normalize(of) == null)) return null
                 SniffMessage(
-                    url, mime, false, written = true,
+                    url, mime, false, written = true, of = of,
                     width = o.optInt("w").takeIf { it in 1..MAX_SIDE }, height = o.optInt("h").takeIf { it in 1..MAX_SIDE },
                 )
             }
