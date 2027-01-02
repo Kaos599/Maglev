@@ -260,6 +260,20 @@ const landingFaqCount = readJson(path.join(HERE, 'content.json')).faq.length + f
 function checkLanding(name, html, locale) {
   const source = readLocale(locale);
   const strings = source.strings || source;
+  if (!/<span class="download-total" title="[^"]+"><svg [^>]*aria-hidden="true"/.test(html))
+    fail(`${name}: missing decorative download icon beside the milestone`);
+  const press = html.match(/<div class="press">([\s\S]*?)<\/div>/)?.[1] || '';
+  const badges = [...press.matchAll(/<a href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+  if (badges.length !== 2) fail(`${name}: expected two press links`);
+  for (const [link, publisher, caption] of [
+    ['https://www.youtube.com/watch?v=fGkEOOmwYto&t=607s', 'HowToMen', 'home.hero.topApps'],
+    ['https://www.androidpolice.com/maglev-downloader-open-source/', 'Android Police', 'home.hero.featured'],
+  ]) {
+    const badge = badges.find(([, href]) => decode(href) === link)?.[2];
+    if (!badge?.includes(publisher) || !badge.includes(strings[caption]) ||
+        !badge.includes('<time datetime="2026-12">'))
+      fail(`${name}: missing dated, localized ${publisher} coverage`);
+  }
   const faq = html.match(/<section id="faq"[^>]*>([\s\S]*?)<\/section>/)?.[1] || '';
   const more = decode(faq.match(/<details class="faq-more">\s*<summary><span class="q">([^<]+)<\/span>/)?.[1] || '');
   if (!more || more === strings['home.faq.title'] || more !== strings['home.faq.more'])
@@ -665,6 +679,11 @@ async function checkHeadlineCurrent(page, tag, expected) {
 }
 
 async function checkHeroProof(page, tag, strings, downloads) {
+  const press = page.locator('.hero .press a:visible');
+  if (await press.count() !== 2 || !await press.evaluateAll(links => links.every(link =>
+    link.offsetHeight >= 44 && link.offsetWidth >= 44 && link.scrollWidth <= link.clientWidth)))
+    fail(tag + ': press links must fit and be easy to tap');
+
   const facts = page.locator('.hero .facts');
   const labels = Array.from({ length: 4 }, (_, i) => strings[`home.hero.facts.${i}`]);
   if (await facts.getAttribute('aria-label') !== strings['home.hero.factsLabel'] ||
@@ -673,21 +692,13 @@ async function checkHeroProof(page, tag, strings, downloads) {
 
   const lang = await page.locator('html').getAttribute('lang');
   const full = new Intl.NumberFormat(lang);
-  const compact = new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 0 });
-  const label = (key, count) => strings[`home.hero.${key}`].replace('{{COUNT}}', count);
-  const total = page.locator('.hero details.download-total');
-  const summary = total.locator('summary');
-  const breakdown = total.locator('p');
-  if (await summary.textContent() !== label('downloads', compact.format(downloads.total)) ||
-      await breakdown.isVisible())
-    fail(tag + ': expected localized aggregate and a closed breakdown');
-  await summary.press('Enter');
-  const releases = breakdown.locator('a[href$="/releases"]');
-  if (!await breakdown.isVisible() || await releases.textContent() !== label('downloads', full.format(downloads.total)) ||
-      !(await breakdown.textContent()).includes(label('apks', full.format(downloads.apk))) ||
-      await breakdown.locator('time').getAttribute('datetime') !== downloads.date)
-    fail(tag + ': expected exact totals, APK breakdown and snapshot date after opening');
-  await summary.press('Enter');
+  const total = page.locator('.hero .download-total');
+  const exact = strings['home.hero.downloads'].replace('{{COUNT}}', full.format(downloads.total));
+  if (await total.getAttribute('title') !== exact ||
+      await total.textContent() !== strings['home.hero.milestone'].replace('{{COUNT}}', new Intl.NumberFormat(lang, {
+        notation: 'compact', compactDisplay: 'long', maximumFractionDigits: 1, roundingMode: 'floor',
+      }).format(downloads.total)))
+    fail(tag + ': expected a localized download milestone with the exact release-asset count');
 }
 
 async function checkTrainRide(page, tag, strings) {
