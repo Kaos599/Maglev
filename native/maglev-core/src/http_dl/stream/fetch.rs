@@ -285,7 +285,7 @@ async fn fetch_vec_in(
     }
     // reqwest reports remaining body length, so validate the range before consuming any bytes.
     if let (Some(_), Some(versions)) = (range, versions) {
-        versions.check(url, &resp, interval(&resp).map(|(_, _, total)| total))?;
+        versions.check(url, &resp, interval(&resp).and_then(|(_, _, total)| total))?;
     }
     let size = promised.unwrap_or(cap);
     let cap = if budget.is_some() { size } else { cap };
