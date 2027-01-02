@@ -65,4 +65,12 @@ for (const lang of locales) {
   }
 }
 console.log(`check-app-links: checked the language picker on ${locales.length} translated pages`);
+// Error templates have no Markdown source to link to.
+for (const file of ['404.html', ...locales.map(lang => `${lang}/404.html`)]) {
+  const html = fs.readFileSync(path.join(distDir, file), 'utf8');
+  if (/<link\b[^>]*type="text\/markdown"/i.test(html) || !/<meta name="robots" content="noindex"/i.test(html)) {
+    console.error(`check-app-links: ${file} must be noindex and omit Markdown alternates`);
+    failed = true;
+  }
+}
 if (failed) process.exit(1);

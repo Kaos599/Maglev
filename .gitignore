@@ -80,3 +80,5 @@ store/render/out/
 site/build/i18n/_template.json
 site/build/i18n/_previous.json
 site/build/i18n/pages/_template.json
+
+/.wrangler/
