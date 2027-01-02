@@ -70,11 +70,8 @@ impl MaglevEngine {
         // modified time (media scanner, file manager, player) gets its stamp refreshed in this pass.
         if let Some(snap) = snapshot.as_ref() {
             if let Some(next) = refresh_mtimes(&probes, stats.finished, snap) {
-                let mut store = self.filehealth.lock();
-                store.set(id, &next);
-                if let Err(e) = store.save() {
-                    warn!("could not save the file snapshot: {e}");
-                }
+                self.filehealth.lock().set(id, &next);
+                self.save_filehealth();
                 snapshot = Some(next);
             }
         }
@@ -159,13 +156,59 @@ impl MaglevEngine {
             .collect()
     }
 
+    pub(super) fn save_filehealth(&self) {
+        crate::persistence::on_disk(|| {
+            let _save = self.filehealth_save_lock.lock();
+            let snapshot = {
+                let store = self.filehealth.lock();
+                if self.shutting_down.load(Ordering::SeqCst) {
+                    return;
+                }
+                store.snapshot()
+            };
+            #[cfg(test)]
+            {
+                let hook = self.before_filehealth_write.lock().clone();
+                if let Some(hook) = hook {
+                    hook();
+                }
+            }
+            if let Err(e) = snapshot.write() {
+                warn!("could not save the file snapshot: {e}");
+            }
+        });
+    }
+
+    /// Batches per-tick file-health snapshot removals and additions into one lock acquisition and one flush.
+    pub(super) fn apply_file_snapshots(&self, to_unsnapshot: &[String], to_snapshot: &[(String, Handle20)]) {
+        if to_unsnapshot.is_empty() && to_snapshot.is_empty() {
+            return;
+        }
+        let collected: Vec<(&str, BTreeMap<u32, FileStamp>)> = to_snapshot
+            .iter()
+            .map(|(id, h)| (id.as_str(), self.collect_file_stamps(h)))
+            .collect();
+        let changed = {
+            let mut store = self.filehealth.lock();
+            let mut changed = false;
+            for id in to_unsnapshot {
+                changed |= store.remove(id);
+            }
+            for (id, stamps) in &collected {
+                store.set(id, stamps);
+                changed = true;
+            }
+            changed
+        };
+        if changed {
+            self.save_filehealth();
+        }
+    }
+
     /// Recheck must still own the handle when it publishes these stamps.
     pub(super) fn save_file_snapshot(&self, id: &str, stamps: &BTreeMap<u32, FileStamp>) {
-        let mut store = self.filehealth.lock();
-        store.set(id, stamps);
-        if let Err(e) = store.save() {
-            warn!("could not save the file snapshot: {e}");
-        }
+        self.filehealth.lock().set(id, stamps);
+        self.save_filehealth();
     }
 
     /// Brings the snapshot in line after Maglev changed files itself (Remove file or Move), but only for
@@ -187,11 +230,8 @@ impl MaglevEngine {
     }
 
     pub(super) fn forget_file_snapshot(&self, id: &str) {
-        let mut store = self.filehealth.lock();
-        if store.remove(id) {
-            if let Err(e) = store.save() {
-                warn!("could not save the file snapshot: {e}");
-            }
+        if self.filehealth.lock().remove(id) {
+            self.save_filehealth();
         }
     }
 

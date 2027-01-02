@@ -356,6 +356,19 @@ impl TorrentSnapshot {
     }
 }
 
+/// Cloned file-health sidecar state ready to serialize and flush off-lock.
+pub struct HealthSnapshot {
+    path: PathBuf,
+    map: BTreeMap<String, TorrentSnapshot>,
+}
+
+impl HealthSnapshot {
+    pub fn write(&self) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec(&self.map).map_err(std::io::Error::other)?;
+        crate::meta::stage_atomic(&self.path, &bytes)?.commit()
+    }
+}
+
 /// The sidecar file `maglev-filehealth.json`. A missing or unreadable file is an empty store.
 pub struct HealthStore {
     path: PathBuf,
@@ -376,6 +389,10 @@ impl HealthStore {
         self.map.contains_key(id)
     }
 
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.map.keys().map(String::as_str)
+    }
+
     pub fn get(&self, id: &str) -> Option<&TorrentSnapshot> {
         self.map.get(id)
     }
@@ -388,6 +405,13 @@ impl HealthStore {
 
     pub fn remove(&mut self, id: &str) -> bool {
         self.map.remove(id).is_some()
+    }
+
+    pub fn snapshot(&self) -> HealthSnapshot {
+        HealthSnapshot {
+            path: self.path.clone(),
+            map: self.map.clone(),
+        }
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -867,6 +891,36 @@ mod tests {
         let dir = temp_dir("scan");
         assert!(folder_scannable(&dir));
         assert!(folder_scannable(&dir.join("deleted").join("deeper")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshot_writes_off_lock_and_keys_lists_entries() {
+        let dir = temp_dir("snapshot");
+        let mut s = HealthStore::load(&dir);
+        let mut stamps_a = BTreeMap::new();
+        stamps_a.insert(0u32, stamp(10, 100));
+        let mut stamps_b = BTreeMap::new();
+        stamps_b.insert(1u32, stamp(20, 200));
+        s.set("a", &stamps_a);
+        s.set("b", &stamps_b);
+        let keys: Vec<&str> = s.keys().collect();
+        assert_eq!(keys, vec!["a", "b"]);
+
+        let snap = s.snapshot();
+        // Mutate the store after taking the snapshot to verify the snapshot is independent.
+        s.remove("a");
+        let mut stamps_c = BTreeMap::new();
+        stamps_c.insert(2u32, stamp(30, 300));
+        s.set("c", &stamps_c);
+
+        snap.write().unwrap();
+        let disk = HealthStore::load(&dir);
+        assert!(disk.has("a") && disk.has("b") && !disk.has("c"));
+
+        s.snapshot().write().unwrap();
+        let disk2 = HealthStore::load(&dir);
+        assert!(!disk2.has("a") && disk2.has("b") && disk2.has("c"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
