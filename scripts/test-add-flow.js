@@ -58,6 +58,16 @@ check('torrent discovery singles and groups the address count',
   resolveProgress.includes('addCopy.tryingAddresses(activity.peersFound, { count: formatGroupedNumber(activity.peersFound) })') &&
   addCopy.tryingAddresses(1, { count: formatGroupedNumber(1) }) === 'Looking for people sharing it · trying 1 address' &&
   addCopy.tryingAddresses(1234, { count: formatGroupedNumber(1234) }) === 'Looking for people sharing it · trying 1,234 addresses');
+const resolvingBlock = addTorrent.slice(addTorrent.indexOf('// ---------- Resolving ----------'), addTorrent.indexOf('// ---------- Terminal states'));
+check('resolving screen scrolls and centers content with flexGrow',
+  /<Screen\b[^>]*\bscroll\b[^>]*contentStyle=\{styles\.resolvingContent\}/.test(resolvingBlock) &&
+  /resolvingContent:\s*\{\s*flexGrow:\s*1\s*\}/.test(addTorrent));
+check('resolving progress wraps peer activity text and pads vertical edges',
+  /centered:\s*\{[^}]*\bpaddingVertical:\s*spacing\.lg\b/.test(resolveProgress) &&
+  /row:\s*\{[^}]*\bmaxWidth:\s*'100%'/.test(resolveProgress) &&
+  /body:\s*\{[^}]*\bflexShrink:\s*1\b/.test(resolveProgress));
+check('resolving progress groups Start now and Cancel in ButtonPair only when both show',
+  /\{showStartNow \? \(\s*<View style=\{styles\.actions\}>\s*<ButtonPair\b[^>]*>\s*<Button\b[^>]*label=\{addCopy\.startLater\}[^>]*\bfullWidth\b[^>]*\/>\s*<Button\b[^>]*label=\{addCopy\.cancel\}[^>]*\bfullWidth\b[^>]*\/>\s*<\/ButtonPair>\s*<\/View>\s*\) : \(\s*<Button\b[^>]*label=\{addCopy\.cancel\}[^>]*\/>\s*\)\}/.test(resolveProgress));
 
 const blocked = addDownload.split("if (phase === 'error' && errorView?.primary === 'blocked') {")[1]?.split('</Screen>')[0];
 check('blocked link keeps Network settings available while checking or resolving a duplicate',
