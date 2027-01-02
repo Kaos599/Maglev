@@ -2431,7 +2431,7 @@ impl Downloads {
                 }
                 &data[from..]
             };
-            if slice.is_empty() && !matches!(role, stream::TrackRole::Vtt | stream::TrackRole::Ttml) {
+            if !data.is_empty() && slice.is_empty() {
                 return TrackEnd::Broken;
             }
             let len = slice.len() as u64;
@@ -3823,9 +3823,10 @@ mod tests {
         crate::boost::set_enabled(false);
         let (saved, last, seen) = links_that_run_out("links-renewed", false).await;
         assert!(saved.as_deref() == Some(&(0..6).flat_map(piece).collect::<Vec<u8>>()[..]), "{last}");
-        // The last saved one is compared with the new link, the first is not fetched again.
-        assert_eq!(seen.iter().filter(|p| p.starts_with("/0.ts")).count(), 1, "{seen:?}");
-        assert_eq!(seen.iter().filter(|p| p.starts_with("/2.ts")).count(), 2, "{seen:?}");
+        // The whole committed prefix is compared before the replacement playlist can supply more bytes.
+        let renewed: Vec<_> = seen.iter().filter(|p| p.ends_with("?t=2")).map(String::as_str).collect();
+        assert_eq!(&renewed[..3], ["/0.ts?t=2", "/1.ts?t=2", "/2.ts?t=2"], "{seen:?}");
+        assert_eq!(renewed.len(), 6, "{seen:?}");
 
         let (saved, last, seen) = links_that_run_out("links-moved", true).await;
         assert!(saved.is_none() && last["state"] != "finished", "{last}");
@@ -5552,9 +5553,9 @@ index.m3u8
     fn ranged_resume_compares_the_committed_prefix_before_overwriting_a_partial_tail() {
         use super::super::tests::gap_download;
         let (rt, folder, manager, file) = gap_download("range-resume-prefix");
-        let ctx = manager.req_ctx("dl_a").unwrap();
         let (port, _) = rt.block_on(serve_file(8, 5, true));
         let mut first = stream::Segment::plain(format!("http://127.0.0.1:{port}/movie.mp4"));
+        let ctx = local_track_context(&manager, &first.url);
         first.range = Some((0, 4));
         let second = stream::Segment { range: Some((4, 4)), ..first.clone() };
         let track = TrackPlan { role: stream::TrackRole::Main, items: vec![first, second], fmp4: true, last_optional: false, gaps: vec![] };
@@ -5566,7 +5567,10 @@ index.m3u8
             let result = rt.block_on(recovery::check_prefix(
                 &ctx, &fetch::RangeVersions::default(), &manager.segment_memory, &mut file, &saved, &track, false, &|| true,
             ));
-            assert_eq!(result.is_ok(), value == 5);
+            assert_eq!(result.is_ok(), value == 5, "{result:?}");
+            let mut kept = [0; 6];
+            file.read_exact_at(&mut kept, 0).unwrap();
+            assert_eq!(kept, [value; 6]);
             assert_eq!(file.metadata().unwrap().len(), 6);
         }
         let _ = std::fs::remove_dir_all(folder);
@@ -5758,7 +5762,7 @@ index.m3u8
         std::fs::write(&part, &body).unwrap();
         let file = File::open(&part).unwrap();
         let mut sc = Sidecar::new(&url, name, None, None);
-        sc.stream = Some(StreamSide { ranged: None, tracks: vec![TrackSide { done: 3, bytes, total: PIECES, last_len: Some(PIECE_LEN as u64) }] });
+        sc.stream = Some(StreamSide { ranged: Some(false), tracks: vec![TrackSide { done: 3, bytes, total: PIECES, last_len: Some(PIECE_LEN as u64) }] });
         sc.stream_files.push((format!("{name}.part"), publication::identity(&file).unwrap()));
         sc.tail = recovery::ends([(&file, bytes)].into_iter());
         change(&mut sc);
@@ -5818,7 +5822,7 @@ index.m3u8
             let m = paused_part(&d, port, &piece(0), TrackSide { done: 1, bytes: n, total: 5, last_len: Some(n) }, numbered);
             assert!(gone_on(&m, &d).await == [0, 2, 3, 4].into_iter().flat_map(piece).collect::<Vec<u8>>());
             let asked = |p: &str| seen.lock().iter().filter(|(path, _)| path == p).count();
-            assert_eq!((asked("/0.ts"), asked("/1.ts"), asked("/2.ts")), (usize::from(!numbered), 0, 1));
+            assert_eq!((asked("/0.ts"), asked("/1.ts"), asked("/2.ts")), (1 + usize::from(!numbered), 0, 1));
             let _ = std::fs::remove_dir_all(&d);
         }
     }
@@ -5848,7 +5852,7 @@ index.m3u8
             let m = paused_part(&d, port, &body, TrackSide { done: 2, bytes: 2 * n, total: 4, last_len: Some(n) }, false);
             assert!(gone_on(&m, &d).await == [body, packets(2, rest[0]), packets(3, rest[1])].concat(), "{tag}");
             let asked = |p: &str| seen.lock().iter().filter(|(path, _)| path == p).count();
-            assert_eq!((asked("/0.ts"), asked("/1.ts")), (0, 1), "{tag}");
+            assert_eq!((asked("/0.ts"), asked("/1.ts")), (1, 2), "{tag}");
             let _ = std::fs::remove_dir_all(&d);
         }
     }
@@ -5907,8 +5911,8 @@ index.m3u8
         stats.nets.lock().iter().map(|(p, _)| p.clone()).collect()
     }
 
-    // Versions up to 1.8 saved no file numbers. Their part goes on in place once its last saved segment matches, and a
-    // server that is busy just then says nothing about the part.
+    // Versions up to 1.8 saved no file numbers or range flags. The tail identifies the part and the full prefix
+    // verifies continuity with the playlist. A busy server must not cause the part to be discarded.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_part_saved_without_file_numbers_goes_on_in_place() {
         let _g = crate::boost::test_lock();
@@ -5917,6 +5921,7 @@ index.m3u8
             let (m, part, stats, _) = three_segments_saved(&d, |sc| {
                 sc.stream_files.clear();
                 sc.tail = None;
+                sc.stream.as_mut().unwrap().ranged = None;
             }).await;
             stats.keyed.store(keyed, Ordering::SeqCst);
             stats.refuse_third.store(1, Ordering::SeqCst);
@@ -5924,7 +5929,7 @@ index.m3u8
             m.clone().transfer_stream("dl_s".into()).await;
             assert_eq!(m.update("dl_s", |r, _| r.name.clone()).as_deref(), Some("Film 1080p.mp4"));
             assert!(std::fs::read(&part).unwrap() == (0..3).flat_map(piece).collect::<Vec<u8>>(), "only the uncounted bytes go");
-            assert_eq!(asked_for(&stats), ["/seg2.ts", "/seg2.ts"]);
+            assert_eq!(asked_for(&stats), ["/seg2.ts", "/seg2.ts", "/seg0.ts", "/seg1.ts", "/seg2.ts"]);
             let now = Sidecar::load(&sidecar_path(&d, "Film 1080p.mp4")).unwrap();
             assert_eq!(now.stream_files, [("Film 1080p.mp4.part".to_string(), publication::identity(&File::open(&part).unwrap()).unwrap())]);
             let _ = std::fs::remove_dir_all(&d);
@@ -5966,7 +5971,7 @@ index.m3u8
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // Video and sound to be joined: one segment of each is asked for.
+    // The one saved segment of each track proves file ownership and then playlist continuity.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_pair_saved_without_file_numbers_goes_on_in_place() {
         let _g = crate::boost::test_lock();
@@ -5983,7 +5988,8 @@ index.m3u8
         m.clone().transfer_stream("dl_s".into()).await;
         assert_eq!(m.update("dl_s", |r, _| r.name.clone()), name);
         for (file, data) in &parts[..2] { assert!(std::fs::read(file).unwrap() == *data); }
-        assert_eq!(asked_for(&stats), ["/seg0.ts".to_string(), format!("/seg{}.ts", 2 * PIECES)]);
+        let pair = ["/seg0.ts".to_string(), format!("/seg{}.ts", 2 * PIECES)];
+        assert_eq!(asked_for(&stats), [pair.clone(), pair].concat());
         assert_eq!(Sidecar::load(&parts[2].0).unwrap().stream_files.len(), 2);
         let _ = std::fs::remove_dir_all(&d);
     }
