@@ -122,7 +122,7 @@ function applyPrDebugHooks(manifest, level = 1) {
 
 function withPrBuild(config) {
   if (!isPrBuild()) return config;
-  const { withAppBuildGradle, withAndroidManifest } = require('expo/config-plugins');
+  const { AndroidConfig, withAppBuildGradle, withAndroidManifest, withFinalizedMod } = require('expo/config-plugins');
   // Expo writes app_name (the launcher label, also used by the icon aliases) from config.name.
   const preview = isReleasePreview();
   if (preview) config.name = 'Maglev 1.9 Preview';
@@ -133,11 +133,17 @@ function withPrBuild(config) {
     return c;
   });
   const level = debugLevel();
-  return withAndroidManifest(config, (c) => {
+  config = withAndroidManifest(config, (c) => {
     c.modResults = applyPrDebugHooks(c.modResults, level);
-    if (preview) isolatePreviewIntents(c.modResults);
     return c;
   });
+  if (!preview) return config;
+  return withFinalizedMod(config, ['android', async (c) => {
+    const { readAndroidManifestAsync, writeAndroidManifestAsync } = AndroidConfig.Manifest;
+    const path = require('node:path').join(c.modRequest.platformProjectRoot, 'app/src/main/AndroidManifest.xml');
+    await writeAndroidManifestAsync(path, isolatePreviewIntents(await readAndroidManifestAsync(path)));
+    return c;
+  }]);
 }
 
 module.exports = withPrBuild;
