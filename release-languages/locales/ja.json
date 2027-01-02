@@ -852,7 +852,6 @@
       }
     },
     "history": {
-      "clearIncomplete": "パスワードは削除されているかもしれませんが、消去が完了しませんでした。もう一度お試しください。",
       "sectionLabel": "{{title}}、{{count}}",
       "rowLabel": "{{title}}、{{host}}、{{time}}"
     },
@@ -867,7 +866,6 @@
       "name": "名前",
       "fileName": "ファイル名",
       "checkingFile": "ファイルを確認中",
-      "checkingTransfers": "転送を確認中…",
       "transfersChanged": "転送が変わりました。ファイルをもう一度確認してください。",
       "sizeUnknown": "サイズ不明",
       "tryAgain": "再試行",

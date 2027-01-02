@@ -14,7 +14,6 @@ export const browserCopy = defineCopy('browser', {
     popupMode: { allow: 'Allow', block: 'Block', ask: 'Ask' },
   },
   history: {
-    clearIncomplete: "Passwords may already have been removed, but clearing wasn't finished. Try again.",
     sectionLabel: msg<{ title: string; count: string }>('{{title}}, {{count}}'),
     rowLabel: msg<{ title: string; host: string; time: string }>('{{title}}, {{host}}, {{time}}'),
   },
@@ -24,7 +23,7 @@ export const browserCopy = defineCopy('browser', {
     detail: msg<{ provider: string }>('Contact {{provider}} after two seconds on each video in this browser session, without your account. Uses data.'),
   },
   download: {
-    title: 'Download', name: 'Name', fileName: 'File name', checkingFile: 'Checking the file', checkingTransfers: 'Checking Transfers…',
+    title: 'Download', name: 'Name', fileName: 'File name', checkingFile: 'Checking the file', checkingTransfers: 'Checking Transfers',
     transfersChanged: 'Transfers changed. Check the file again.',
     sizeUnknown: 'Size unknown', allowDevice: 'Allow this device', tryAgain: 'Try again', start: 'Start', cancel: 'Cancel',
   },

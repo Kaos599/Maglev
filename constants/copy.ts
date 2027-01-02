@@ -334,6 +334,10 @@ export const banners = defineCopy('banners', {
     streamLive: { title: 'This is a live stream' },
     streamUnsupported: { title: "Maglev can't save this kind of stream" },
     streamFailed: { title: "Couldn't read this stream" },
+    clearIncomplete: {
+      title: "Clearing wasn't finished",
+      body: 'Passwords may already have been removed. Try again.',
+    },
   },
   addDownload: {
     notEnoughSpace: { title: 'Not enough space', body: 'Free up some storage, then try again.' },

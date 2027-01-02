@@ -22,8 +22,9 @@ function checkHttpAuthScreens({ browserTabs, historyCopy }) {
   const tab = read('components/browser/TabWebView.tsx');
   check('a prompt hidden by another app stays open', /\{auth && auth\.privateMode === !!privateMode \? \(\s*<HttpAuthDialog[^>]*visible=\{active\}/.test(tab) &&
     /<Sheet\s+variant="full"\s+scroll\s+visible=\{visible && !waiting\}/.test(dialog));
-  check('TalkBack hears a rejected sign-in and a failed save', /<Note alert>\{c\.box\.refused\}/.test(dialog) && /<Note alert>\{error\}/.test(dialog) &&
-    /accessibilityRole=\{alert \? 'alert' : undefined\}[\s\S]*accessibilityLiveRegion=\{alert \? 'assertive' : 'none'\}/.test(dialog));
+  const banner = read('components/ui/Banner.tsx');
+  check('TalkBack hears a rejected sign-in and a failed save', /<Banner tone="danger" title=\{c\.box\.refused\} \/>/.test(dialog) && /<Banner tone="danger" title=\{error\} \/>/.test(dialog) &&
+    /accessibilityRole=\{tone === 'danger' \|\| tone === 'warning' \? 'alert' : undefined\}[\s\S]*accessibilityLiveRegion=\{tone === 'danger' \? 'assertive' : 'polite'\}/.test(banner));
   check('a site cannot fill the dialog with its realm', /<Note lines=\{2\}>\{c\.area\(realm\)\}<\/Note>/.test(dialog) && /numberOfLines=\{lines\}/.test(dialog));
   // WebView holds a sign-in on plain http and in a private tab too. Only an https page outside private browsing can have a saved one.
   const site = read('app/browser.tsx');

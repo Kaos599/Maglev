@@ -4,9 +4,8 @@ import { clearBrowserData, clearSiteIcons, clearTabStates } from 'maglev-engine'
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { browserCopy as bc } from '../../constants/browserCopy.ts';
 import { haptic } from '../../constants/haptics';
-import { historyCopy, notices } from '../../constants/copy';
+import { banners, historyCopy, notices } from '../../constants/copy';
 import { passwordCopy } from '../../constants/passwordCopy';
 import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { passwordsApi } from '../../utils/passwords/bridge';
@@ -43,7 +42,7 @@ export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean
   const [phase, setPhase] = useState<Phase>('choosing');
   const [range, setRange] = useState<ClearRange | null>(null);
   const [data, setData] = useState<Data>({ history: true, cookies: true, cache: true, passwords: false });
-  const [why, setWhy] = useState<string | null>(null);
+  const [why, setWhy] = useState<{ title: string; body?: string } | null>(null);
 
   // Every opening starts at Choosing.
   useEffect(() => {
@@ -59,7 +58,6 @@ export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean
 
   const run = async () => {
     if (!chosen || busy) return;
-    haptic('tap');
     setPhase('clearing');
     setWhy(null);
     // First, because it asks for the fingerprint or screen lock: a prompt that is closed must leave everything as it was.
@@ -69,9 +67,15 @@ export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean
         const f = failure(reply);
         if (f) haptic('fail');
         // A cleanup failure can follow a successful native clear, so the generic write error is not truthful here.
-        setWhy(reply.code === 'PW_STORE_UNREADABLE' ? passwordCopy.clear.unreadable : reply.code === 'PW_WRITE_FAILED' && !reply.message
-          ? bc.history.clearIncomplete
-          : f?.text ?? null);
+        setWhy(
+          reply.code === 'PW_STORE_UNREADABLE'
+            ? { title: passwordCopy.clear.unreadable }
+            : reply.code === 'PW_WRITE_FAILED' && !reply.message
+              ? banners.browser.clearIncomplete
+              : f?.text
+                ? { title: f.text }
+                : null,
+        );
         setPhase(f ? 'failed' : 'choosing');
         return;
       }
@@ -165,7 +169,11 @@ export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean
               </PressableScale>
             ))}
         {phase === 'failed' ? (
-          <Banner tone="danger" title={inLanguageOf('history.sheet.clear', why ?? (mode === 'range' ? notices.browser.historyClearFailed : notices.browser.dataClearFailed))} />
+          <Banner
+            tone="danger"
+            title={inLanguageOf('history.sheet.clear', why?.title ?? (mode === 'range' ? notices.browser.historyClearFailed : notices.browser.dataClearFailed))}
+            body={why?.body ? inLanguageOf('history.sheet.clear', why.body) : undefined}
+          />
         ) : null}
         <View style={styles.actions}>
           <ButtonPair>

@@ -902,7 +902,6 @@
       }
     },
     "history": {
-      "clearIncomplete": "Es posible que las contraseñas ya se hayan eliminado, pero el borrado no terminó. Inténtalo de nuevo.",
       "sectionLabel": "{{title}}, {{count}}",
       "rowLabel": "{{title}}, {{host}}, {{time}}"
     },
@@ -917,7 +916,6 @@
       "name": "Nombre",
       "fileName": "Nombre del archivo",
       "checkingFile": "Comprobando el archivo",
-      "checkingTransfers": "Comprobando Transferencias…",
       "transfersChanged": "Transferencias cambiaron. Revisa el archivo de nuevo.",
       "sizeUnknown": "Tamaño desconocido",
       "tryAgain": "Intentar de nuevo",

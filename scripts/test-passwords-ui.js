@@ -1824,7 +1824,8 @@ function check(name, fn) {
     const { p, cleared, togglePasswords } = clearHistory({ ok: false, code: 'PW_WRITE_FAILED' });
     togglePasswords();
     await p.tap(browserBaseCopy.historyCopy.sheet.clear);
-    assert.equal(p.one('Banner').title, "Passwords may already have been removed, but clearing wasn't finished. Try again.");
+    assert.equal(p.one('Banner').title, browserBaseCopy.banners.browser.clearIncomplete.title);
+    assert.equal(p.one('Banner').body, browserBaseCopy.banners.browser.clearIncomplete.body);
     assert.deepEqual(cleared, []);
   });
   check('an unconfirmed deletion keeps a retry action after its row disappears', () => {

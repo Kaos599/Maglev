@@ -699,6 +699,10 @@
       },
       "streamFailed": {
         "title": "Couldn't read this stream"
+      },
+      "clearIncomplete": {
+        "title": "Clearing wasn't finished",
+        "body": "Passwords may already have been removed. Try again."
       }
     },
     "addDownload": {
@@ -949,7 +953,6 @@
       }
     },
     "history": {
-      "clearIncomplete": "Passwords may already have been removed, but clearing wasn't finished. Try again.",
       "sectionLabel": "{{title}}, {{count}}",
       "rowLabel": "{{title}}, {{host}}, {{time}}"
     },
@@ -964,7 +967,7 @@
       "name": "Name",
       "fileName": "File name",
       "checkingFile": "Checking the file",
-      "checkingTransfers": "Checking Transfers…",
+      "checkingTransfers": "Checking Transfers",
       "transfersChanged": "Transfers changed. Check the file again.",
       "sizeUnknown": "Size unknown",
       "allowDevice": "Allow this device",

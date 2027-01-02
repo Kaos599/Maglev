@@ -6,7 +6,7 @@ import { ThemeColors, spacing, type } from '../../constants/theme';
 import { browserCopy as bc } from '../../constants/browserCopy.ts';
 import { bookmarkCopy } from '../../constants/bookmarkCopy';
 import { useBookmarks, useFolders, findBookmark, folderOf, moveToFolder, renameBookmark } from '../../utils/browser/bookmarks';
-import { Button, ButtonPair, ListRow, Sheet, TextField } from '../ui';
+import { Button, ButtonPair, Sheet, TextField } from '../ui';
 import { addWithNotice, removeWithUndo } from './bookmarkActions';
 import { FolderPicker } from './FolderPicker';
 
@@ -80,21 +80,22 @@ export function BookmarkSheet({ visible, onClose, url, title }: BookmarkSheetPro
             {url}
           </Text>
         </View>
-        <ButtonPair>
-          <Button label={c.save} fullWidth onPress={save} />
-          <Button label={c.cancel} variant="secondary" fullWidth onPress={onClose} />
-        </ButtonPair>
         {existing ? (
-          <ListRow
+          <Button
             icon="trash"
-            title={bookmarkCopy.menu.remove}
-            destructive
+            label={bookmarkCopy.menu.remove}
+            variant="ghostDanger"
+            fullWidth
             onPress={() => {
               onClose();
               removeWithUndo(existing.id, showNotice);
             }}
           />
         ) : null}
+        <ButtonPair>
+          <Button label={c.save} fullWidth onPress={save} />
+          <Button label={c.cancel} variant="secondary" fullWidth onPress={onClose} />
+        </ButtonPair>
       </View>
     </Sheet>
   );
