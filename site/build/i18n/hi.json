@@ -43,6 +43,8 @@
     "home.hero.noteDesktop": "डाउनलोड पर टैप करें, फिर Android फ़ोन से कोड स्कैन करें।",
     "home.hero.updated": "अपडेट",
     "home.hero.by": "द्वारा",
+    "home.hero.topApps": "Android के 15 बेहतरीन ऐप",
+    "home.hero.featured": "चुनिंदा ऐप",
     "home.hero.factsLabel": "एक नज़र में",
     "home.hero.facts.0": "फ्री",
     "home.hero.facts.1": "बिना विज्ञापन",
@@ -408,6 +410,6 @@
     "home.gallery.13.title": "डेटा इस्तेमाल देखें",
     "home.gallery.13.text": "हर दिन के कुल डाउनलोड देखें।",
     "home.gallery.13.alt": "हफ़्ते के हर दिन के डाउनलोड का चार्ट।",
-    "home.hero.apks": "{{COUNT}} APK डाउनलोड"
+    "home.hero.milestone": "{{COUNT}}+ डाउनलोड"
   }
 }

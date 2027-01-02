@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { browserCopy as bc } from '../../constants/browserCopy.ts';
 import { haptic } from '../../constants/haptics';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { Button, EmptyBlock, IconButton, PressableScale, TextField } from '../ui';
@@ -52,7 +53,7 @@ export function HostList({ hosts, empty, removeLabel, onRemove, action, subtitle
       <TextField
         leadingIcon="search"
         clearable
-        clearLabel="Clear search"
+        clearLabel={bc.filter.clearSearch}
         size="lg"
         value={query}
         onChangeText={setQuery}
@@ -86,7 +87,7 @@ export function HostList({ hosts, empty, removeLabel, onRemove, action, subtitle
                   <PressableScale
                     style={s.main}
                     accessibilityRole="button"
-                    accessibilityLabel={sub ? `${h}, ${sub}` : h}
+                    accessibilityLabel={sub ? bc.itemWithDetails({ title: h, details: sub }) : h}
                     onPress={() => onOpen(h)}
                   >
                     {body}

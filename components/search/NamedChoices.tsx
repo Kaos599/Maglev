@@ -4,6 +4,7 @@ import { spacing, type, type ThemeColors } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { IconButton, TextField } from '../ui';
 import { namedPage } from './namedPage';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 const PAGE_SIZE = 8;
 
@@ -20,9 +21,9 @@ function PageControls({ page, pages, go }: { page: number; pages: number; go: (p
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.pager}>
-      <IconButton icon="back" accessibilityLabel="Previous page" disabled={!page} onPress={() => go(page - 1)} />
-      <Text accessibilityLiveRegion="polite" style={styles.hint}>{`Page ${page + 1} of ${pages}`}</Text>
-      <IconButton icon="forward" accessibilityLabel="Next page" disabled={page + 1 >= pages} onPress={() => go(page + 1)} />
+      <IconButton icon="back" accessibilityLabel={discoveryCopy.choices.previousPage} disabled={!page} onPress={() => go(page - 1)} />
+      <Text accessibilityLiveRegion="polite" style={styles.hint}>{discoveryCopy.choices.page({ page: page + 1, pages })}</Text>
+      <IconButton icon="forward" accessibilityLabel={discoveryCopy.choices.nextPage} disabled={page + 1 >= pages} onPress={() => go(page + 1)} />
     </View>
   );
 }
@@ -41,11 +42,11 @@ export function NamedChoices<T extends { name: string }>({ items, placeholder, c
   if (items.length <= PAGE_SIZE && !query) return <>{children(items)}</>;
   return (
     <View style={styles.stack}>
-      {selected ? <Text style={styles.hint}>{`Selected: ${selected}`}</Text> : null}
+      {selected ? <Text style={styles.hint}>{discoveryCopy.choices.selected({ name: selected })}</Text> : null}
       <TextField onSurface clearable leadingIcon="search" placeholder={placeholder} value={query} onChangeText={setQuery} />
       {controls}
       {children(rows)}
-      {!rows.length ? <Text style={styles.hint}>No matches</Text> : null}
+      {!rows.length ? <Text style={styles.hint}>{discoveryCopy.choices.noMatches}</Text> : null}
     </View>
   );
 }

@@ -1,4 +1,5 @@
 import React from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { Stack } from 'expo-router';
 import { SectionHeader } from '../../components/ui';
 import { SettingsPage } from '../../components/settings/SettingsParts';
@@ -16,14 +17,14 @@ function Restart() {
 
 export default function SpeedSettings() {
   return (
-    <SettingsPage title="Speed and sharing">
+    <SettingsPage title={settingsBCopy.speed.title}>
       <Stack.Screen options={{ headerShown: false }} />
       <Restart />
-      <SectionHeader title="Speed" />
+      <SectionHeader title={settingsBCopy.speed.limitsSection} />
       <SpeedSection />
       <SectionHeader title={networkCopy.boost.header} />
       <BoostCard />
-      <SectionHeader title="Queue" />
+      <SectionHeader title={settingsBCopy.speed.queueSection} />
       <QueueSection />
     </SettingsPage>
   );

@@ -1,3 +1,4 @@
+import { resultsCopy } from '../../constants/resultsCopy.ts';
 /** Size range for Search results. Pure, no React Native, so tests run it directly. */
 
 const KB = 1024;
@@ -78,33 +79,43 @@ function amount(bytes: number, unit: SizeUnit): string {
 
 function sizePart(bytes: number): string {
   const unit = unitFor(bytes);
-  return `${amount(bytes, unit)} ${unit}`;
+  return resultsCopy.size.amount({ amount: amount(bytes, unit), unit });
 }
 
 /** Custom bounds may share a slider stop. Use the same actual sizes for the readout and both thumbs. */
 export function sizeThumbLabels({ minBytes, maxBytes }: SizeFilter) {
   const min = minBytes && minBytes > 0 ? minBytes : undefined;
   if (min === undefined || maxBytes === undefined) {
-    const low = min === undefined ? 'Any' : sizePart(min);
-    const high = maxBytes === undefined ? 'Any' : sizePart(maxBytes);
-    return { low, high, readout: min !== undefined ? `Over ${low}` : maxBytes !== undefined ? `Under ${high}` : 'Any size' };
+    const low = min === undefined ? resultsCopy.size.any : sizePart(min);
+    const high = maxBytes === undefined ? resultsCopy.size.any : sizePart(maxBytes);
+    return { low, high, readout: min !== undefined ? resultsCopy.size.over({ size: low }) : maxBytes !== undefined ? resultsCopy.size.under({ size: high }) : resultsCopy.size.anySize };
   }
   const unit = unitFor(min);
   if (unit !== unitFor(maxBytes)) {
     const low = sizePart(min);
     const high = sizePart(maxBytes);
-    return { low, high, readout: `${low}–${high}` };
+    return { low, high, readout: resultsCopy.size.range({ low, high }) };
   }
   // 1024 and 1025 MB both round to 1 GB. Prefer a smaller unit before adding digits.
   for (let i = SIZE_UNITS.indexOf(unit); i >= 0; i--) {
     const u = SIZE_UNITS[i];
     const a = amount(min, u);
     const b = amount(maxBytes, u);
-    if (a !== b) return { low: `${a} ${u}`, high: `${b} ${u}`, readout: `${a}–${b} ${u}` };
+    if (a !== b) {
+      return {
+        low: resultsCopy.size.amount({ amount: a, unit: u }),
+        high: resultsCopy.size.amount({ amount: b, unit: u }),
+        readout: resultsCopy.size.rangeSingleUnit({ low: a, high: b, unit: u }),
+      };
+    }
   }
   const a = trimmed(min / KB, 4);
   const b = trimmed(maxBytes / KB, 4);
-  return { low: `${a} KB`, high: `${b} KB`, readout: `${a}–${b} KB` };
+  return {
+    low: resultsCopy.size.amount({ amount: a, unit: 'KB' }),
+    high: resultsCopy.size.amount({ amount: b, unit: 'KB' }),
+    readout: resultsCopy.size.rangeSingleUnit({ low: a, high: b, unit: 'KB' }),
+  };
 }
 
 /** "Any size", "Over 700 MB", "Under 2 GB", "1.5–4 GB" or "700 MB–1.5 TB". */

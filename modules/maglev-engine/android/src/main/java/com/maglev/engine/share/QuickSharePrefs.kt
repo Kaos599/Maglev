@@ -1,7 +1,9 @@
 package com.maglev.engine.share
 
 import android.content.Context
+import com.maglev.engine.AppLanguage
 import com.maglev.engine.debrid.DebridService
+import java.util.Locale
 
 /**
  * Settings the quick share card reads in its own activity, with no JS running.
@@ -132,7 +134,8 @@ object QuickSharePrefs {
      */
     fun soundLanguage(c: Context): String? {
         val v = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SOUND_LANGUAGE, "original")
-        return if (v == "phone") java.util.Locale.getDefault().language.takeIf { it.isNotEmpty() } else null
+        // Not Locale.getDefault(): from Android 13 on that is the language picked for Maglev.
+        return if (v == "phone") Locale.forLanguageTag(AppLanguage.phone(c)).language.takeIf { it.isNotEmpty() } else null
     }
 
     /**

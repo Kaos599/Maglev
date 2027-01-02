@@ -29,6 +29,21 @@ class NetworkRulesTest {
         }
     }
 
+    @Test fun theSeedingRuleDoesNotHoldBackALinksRetry() {
+        val answers = mutableMapOf<String, Boolean?>()
+        NetworkRules(meteredVpn, wifiOnly = false, vpnOnly = false, seedOnMobileData = false).applyTo(scheduleBlocked = false) { tag, allowed ->
+            answers[tag] = allowed
+            true
+        }
+        assertEquals(false, answers["seed_metered"])
+        assertEquals(false, NetworkRules.holdsLinks(answers))
+        assertEquals(false, NetworkRules.holdsLinks(answers + ("seed_metered" to null)))
+        for (tag in answers.keys - "seed_metered") {
+            assertTrue(tag, NetworkRules.holdsLinks(answers + (tag to false)))
+            assertTrue("$tag unconfirmed", NetworkRules.holdsLinks(answers + (tag to null)))
+        }
+    }
+
     /** Each callback represents a possible Rust tick, including forced replays. */
     private fun transition(old: Set<String>, rules: NetworkRules, expected: Set<String>) {
         val held = old.toMutableSet()

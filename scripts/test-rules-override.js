@@ -74,7 +74,7 @@ check('seed_metered reuses the Wi-Fi only link check (unmeteredLink)',
   networkRules.includes('val wifiBlocked = wifiOnly && metered'));
 check('summarize treats seed_metered as rule-paused', /"seed_metered" -> \{ byRules\+\+/.test(host));
 check('rule reason can be seed_metered', /"seed_metered"/.test((/val reason = when \{[\s\S]*?\n        \}/.exec(host) || [''])[0]));
-check('notification copy: seeding waits for Wi-Fi', /Paused: seeding waits for Wi-Fi/.test(notif + host));
+
 
 check('planner skips exempt items for the exemptable tags', /pub const EXEMPTABLE_TAGS/.test(sched) && /exempt/.test(sched));
 check('exemptable set is exactly the five rule tags', /EXEMPTABLE_TAGS: \[&str; 5\] = \["wifi_only", "battery", "charging_only", "schedule", "seed_metered"\]/.test(sched));
@@ -84,8 +84,15 @@ check('engine has resume_anyway and clears on user pause', /pub fn resume_anyway
 check('downloads persist allowed_anyway and skip exempt tags', /pub allowed_anyway: bool/.test(dl) && /EXEMPTABLE_TAGS|fn effective_blocked/.test(dl));
 check('Kotlin resumeAnyway wakes the service', /fun resumeAnyway[\s\S]{0,600}(setWanted|requestResumeIfAllowed)/.test(host));
 
-if (failed) {
-  console.log(`\n${failed} check(s) failed`);
-  process.exit(1);
-}
-console.log('\nAll rule-override checks passed');
+require('./lib/android-strings').readAndroidStrings().then((strings) => {
+  check('notification copy: seeding waits for Wi-Fi',
+    notif.includes('s.ruleReason == "seed_metered" -> text(R.string.maglev_notice_state_seeding_wifi)') &&
+    strings.maglev_notice_state_seeding_wifi === 'Paused: seeding waits for Wi-Fi');
+  if (failed) {
+    console.log(`\n${failed} check(s) failed`);
+    process.exitCode = 1;
+  } else console.log('\nAll rule-override checks passed');
+}).catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

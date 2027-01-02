@@ -81,7 +81,7 @@ export function relinkOutcome(res: { ok: boolean; code?: string }, state: Downlo
   if (res.code === 'ADD_AGAIN') return { kind: 'error', message: RELINK.addAgain };
   if (res.code === 'STORAGE_UNAVAILABLE') return { kind: 'error', message: RELINK.storageFailed };
   if (res.code === 'PERMISSION') return { kind: 'error', message: PERMISSION_TEXT };
-  if (res.code === 'ALL_FILES_ACCESS_OFF') return { kind: 'error', message: `${allFilesAccessCopy.held}.` };
+  if (res.code === 'ALL_FILES_ACCESS_OFF') return { kind: 'error', message: allFilesAccessCopy.heldSentence };
   return { kind: 'error', message: RELINK.failed };
 }
 

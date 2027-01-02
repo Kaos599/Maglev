@@ -1,10 +1,11 @@
 package com.maglev.engine.service
 
+import com.maglev.engine.WithEnglishTexts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class BatchPostTest {
+class BatchPostTest : WithEnglishTexts() {
     @Test fun removalAfterCollectionBlocksBothKindsUntilTheNextPoll() {
         for (removed in listOf("d:x", "t:x")) {
             val gate = CompletionWindow()

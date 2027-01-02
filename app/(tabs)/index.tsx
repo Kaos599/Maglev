@@ -9,6 +9,7 @@ import { CARD_GAP, TransferCard } from '../../components/TransferCard';
 import { DownloadCard } from '../../components/transfers/DownloadCard';
 import { DebridCard } from '../../components/transfers/DebridCard';
 import { useDebridActions } from '../../components/debrid/useDebridActions';
+import { engineText } from '../../utils/engineText';
 import { debridRemoveNote, type DebridRowActionKind } from '../../utils/debridCopy';
 import { closeOpenSwipe } from '../../components/transfers/SwipeRow';
 import { useDownloadActions } from '../../components/transfers/useDownloadActions';
@@ -56,13 +57,14 @@ import { useEngineActions, useEngineState, useEngineStatus, useEngineTelemetryWh
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { transfersCopy } from '../../constants/transfersCopy';
 import { pickMainFile } from '../../utils/mainFile';
 import { openWithHelp } from '../../utils/openFile';
 import { takeNextShared } from '../../utils/shareQueue';
 import { nextHeldRoute } from '../../components/ShareHandoff';
 import type { DownloadAction } from '../../utils/downloadCopy';
 import { removalSummary, removalTarget, type RemovalTarget } from '../../utils/transferRemoval';
-import { BulkVerb, bulkSummary, splitSelection, transferSelectionKey } from '../../utils/bulkSummary';
+import { type BulkAction, bulkSummary, splitSelection, transferSelectionKey } from '../../utils/bulkSummary';
 import { useSearchPrefs } from '../../utils/prefs/search';
 import { saveTransferSort, useTransferNameLines, useTransferSort } from '../../utils/prefs/transfers';
 import { PLAYLIST_COPY, empty, messageBarCopy, notices, playCopy, transfersMenuCopy } from '../../constants/copy';
@@ -353,7 +355,7 @@ export default function TransfersScreen() {
     setAccountStopBusy((old) => ({ ...old, [id]: true }));
     try {
       const result = await maglevEngine.videoQueueStopAccount(id);
-      if (!result.ok) throw new Error('Account stop failed');
+      if (!result.ok) throw new Error(transfersCopy.list.accountStopFailed);
     } catch {
       showNotice({ message: PLAYLIST_COPY.accountStopFailed, error: true,
         actionLabel: messageBarCopy.tryAgain, onAction: () => void stopAccount(id) });
@@ -368,7 +370,7 @@ export default function TransfersScreen() {
     setAccountStopBusy((old) => ({ ...old, [id]: true }));
     try {
       const result = await maglevEngine.videoQueueStop(id);
-      if (!result.ok) throw new Error('Queue stop failed');
+      if (!result.ok) throw new Error(transfersCopy.list.queueStopFailed);
     } catch {
       showNotice({ message: PLAYLIST_COPY.stopFailed, error: true,
         actionLabel: messageBarCopy.tryAgain, onAction: () => void stopQueue(id) });
@@ -394,15 +396,15 @@ export default function TransfersScreen() {
   const headerActions = useMemo(
     () => (
       <>
-        <IconButton icon="sort" accessibilityLabel="Sort transfers" pressableRef={sortRef} onPress={() => setSortOpen(true)} />
+        <IconButton icon="sort" accessibilityLabel={transfersCopy.list.sort} pressableRef={sortRef} onPress={() => setSortOpen(true)} />
         <IconButton
           icon="search"
-          accessibilityLabel={searchOpen ? 'Close filter' : 'Filter transfers by name'}
+          accessibilityLabel={searchOpen ? transfersCopy.list.closeFilter : transfersCopy.list.filterByName}
           selected={searchOpen}
           color={searchOpen ? colors.accentText : undefined}
           onPress={toggleSearch}
         />
-        <IconButton icon="more" accessibilityLabel="More options" pressableRef={moreRef} onPress={() => setMoreOpen(true)} />
+        <IconButton icon="more" accessibilityLabel={transfersCopy.list.moreOptions} pressableRef={moreRef} onPress={() => setMoreOpen(true)} />
       </>
     ),
     [searchOpen, colors, toggleSearch],
@@ -596,7 +598,7 @@ export default function TransfersScreen() {
   const onResumeAnyway = useCallback(
     (id: string) => {
       void maglevEngine.resumeAnyway(id).then((res) => {
-        if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
+        if (!res.ok) showNotice({ message: engineText(res, notices.common.retryFailed) });
         else if (res.held) resumeHeldNotice(res.forOthers);
       });
     },
@@ -647,7 +649,7 @@ export default function TransfersScreen() {
   const onKeepTrying = useCallback(
     (id: string) => {
       void maglevEngine.setHealth(id, '').then((res) => {
-        if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
+        if (!res.ok) showNotice({ message: engineText(res, notices.common.retryFailed) });
       });
     },
     [showNotice],
@@ -655,7 +657,7 @@ export default function TransfersScreen() {
 
   const bulk = useCallback(
     async (
-      verb: Exclude<BulkVerb, 'Deleted'>,
+      action: Exclude<BulkAction, 'delete'>,
       torrentFn: (id: string) => Promise<boolean>,
       downloadFn: (id: string) => Promise<boolean>,
       skipTorrent?: (id: string) => boolean,
@@ -675,7 +677,7 @@ export default function TransfersScreen() {
         ...bRows.map((r) => debridFn!(r).catch(() => false)),
       ]);
       // One notice for the whole action. It replaces the per-row "Couldn't pause X" notices.
-      const summary = bulkSummary(verb, results);
+      const summary = bulkSummary(action, results);
       if (summary) showNotice({ message: summary });
     },
     [selectedIds, exitSelection, showNotice, debridRows],
@@ -684,7 +686,7 @@ export default function TransfersScreen() {
     const { torrents, downloads, debrid } = splitSelection(selectedIds);
     if (!downloads.length) return { shareFiles: null, shareHint: null };
     if (torrents.length || debrid.length) {
-      return { shareFiles: null, shareHint: 'Select only individual downloads to share.' };
+      return { shareFiles: null, shareHint: transfersCopy.sharing.onlyFiles };
     }
 
     const byId = new Map(plainDownloads.map((download) => [download.id, download]));
@@ -692,13 +694,13 @@ export default function TransfersScreen() {
     for (const id of downloads) {
       const download = byId.get(id);
       if (!download || download.fileMissing) {
-        return { shareFiles: null, shareHint: 'Deselect missing files to share the rest.' };
+        return { shareFiles: null, shareHint: transfersCopy.sharing.missing };
       }
       if (download.copyPending) {
-        return { shareFiles: null, shareHint: 'Wait for the files to finish moving.' };
+        return { shareFiles: null, shareHint: transfersCopy.sharing.moving };
       }
       if (download.state !== 'finished') {
-        return { shareFiles: null, shareHint: 'Deselect unfinished files to share the rest.' };
+        return { shareFiles: null, shareHint: transfersCopy.sharing.unfinished };
       }
       files.push({ id, name: download.name });
     }
@@ -1006,15 +1008,15 @@ export default function TransfersScreen() {
           <TextField
             leadingIcon="search"
             clearable
-            clearLabel="Clear filter text"
+            clearLabel={transfersCopy.list.clearFilterText}
             size="lg"
             mono
-            placeholder="Filter by name"
+            placeholder={transfersCopy.list.filterPlaceholder}
             value={query}
             onChangeText={setQuery}
             autoFocus
             returnKeyType="search"
-            accessibilityLabel="Filter transfers by name"
+            accessibilityLabel={transfersCopy.list.filterByName}
           />
         </View>
       ) : null}
@@ -1041,7 +1043,7 @@ export default function TransfersScreen() {
           {filter === 'done' && finishedCount > 0 && !selectionMode ? (
             <View style={[styles.clearRow, stackClearRow && styles.clearRowStacked]}>
               <Text style={styles.clearCount}>{transfersMenuCopy.finishedCount(finishedCount)}</Text>
-              <Button label="Clear finished" icon="trash" variant="secondary" fullWidth={stackClearRow} onPress={openClearFinished} />
+              <Button label={transfersCopy.sort.clearFinished} icon="trash" variant="secondary" fullWidth={stackClearRow} onPress={openClearFinished} />
             </View>
           ) : null}
           {visible.length === 0 && shownDownloads.length === 0 && shownDebrid.length === 0 && workRows.length === 0 ? (
@@ -1053,7 +1055,7 @@ export default function TransfersScreen() {
                 primary={
                   filtering
                     ? {
-                        label: 'Clear filters',
+                        label: transfersCopy.list.clearFilters,
                         onPress: () => {
                           setFilter('all');
                           setQuery('');
@@ -1112,10 +1114,10 @@ export default function TransfersScreen() {
         shareDisabled={!shareFiles || sharing}
         shareHint={shareHint}
         onHeight={setBulkBarHeight}
-        onPause={() => void bulk('Paused', pauseTorrent, pauseDownload, undefined, (r) => debrid.setPaused(r, true))}
+        onPause={() => void bulk('pause', pauseTorrent, pauseDownload, undefined, (r) => debrid.setPaused(r, true))}
         onResume={() =>
           // A torrent held by a file health tag needs Recheck, so Resume skips it.
-          void bulk('Resumed', resumeTorrent, resumeDownload, (id) => {
+          void bulk('resume', resumeTorrent, resumeDownload, (id) => {
             const t = all.find((x) => x.id === id);
             return !!t && isHeldByFiles(t);
           }, (r) => debrid.setPaused(r, false))

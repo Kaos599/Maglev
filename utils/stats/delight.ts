@@ -2,7 +2,8 @@
  * The 0.27 delight pass, as pure rules: the one-sentence summary, "vs last week", thin-data mode, today's live figures, the
  * streak card's flag and the fire it draws. No React. Every figure comes from stats rows; unknown stays unknown.
  */
-import { fmtSize, periodPhrase } from './format.ts';
+import { fmtSize, fullMonthName, periodPhrase } from './format.ts';
+import { commonCopy } from '../../constants/commonCopy.ts';
 import { rangeHolds, stepRange, type RangeStats, type StatsRange } from './insights.ts';
 import { dayNumber, partsOf as partsOfDay } from './time.ts';
 import type { DailyRow } from './types.ts';
@@ -37,9 +38,10 @@ export interface Summary {
 /** One plain sentence about the selected range, or null when nothing was downloaded. */
 export function summarySentence(stats: RangeStats, range: StatsRange, today: number): Summary | null {
   if (stats.empty) return null;
-  let rest = ` ${periodPhrase(range, today)}.`;
-  if (stats.includesToday && stats.busiestDay?.day === today && stats.knownDays.length >= 2) rest += ' Today is the busiest day so far.';
-  else if (stats.finished > 0) rest += ` ${stats.finished} ${stats.finished === 1 ? 'download' : 'downloads'} finished.`;
+  const period = periodPhrase(range, today);
+  let rest = commonCopy.stats.summary({ period });
+  if (stats.includesToday && stats.busiestDay?.day === today && stats.knownDays.length >= 2) rest = commonCopy.stats.todayBusiest({ period });
+  else if (stats.finished > 0) rest = commonCopy.stats.finishedDownloads(stats.finished, { period });
   return { lead: fmtSize(stats.downloaded), rest };
 }
 
@@ -71,14 +73,15 @@ export function vsLastWeek(daily: readonly DailyRow[], range: StatsRange, today:
   const span = open ? today - range.start : 6;
   const now = sumDays(daily, range.start, range.start + span);
   const before = sumDays(daily, prevStart, prevStart + span);
-  const tail = open ? 'last week so far' : 'the week before';
+  const tail = open ? comparison.weekSoFar : comparison.previousWeek;
   const diff = now - before;
-  if (diff === 0) return { dir: 'same', bytes: 0, text: `Same as ${tail}` };
+  if (diff === 0) return { dir: 'same', bytes: 0, text: comparison.same({ period: tail }) };
   const bytes = Math.abs(diff);
-  return { dir: diff > 0 ? 'up' : 'down', bytes, text: `${fmtSize(bytes)} ${diff > 0 ? 'more' : 'less'} than ${tail}` };
+  const compare = diff > 0 ? comparison.more : comparison.less;
+  return { dir: diff > 0 ? 'up' : 'down', bytes, text: compare({ size: fmtSize(bytes), period: tail }) };
 }
 
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const comparison = commonCopy.stats.comparison;
 
 /**
  * Month and year ranges against the one before, the same rule as the week. While the range is open it compares the same number of
@@ -93,11 +96,13 @@ export function vsPrevious(daily: readonly DailyRow[], range: StatsRange, today:
   const now = sumDays(daily, range.start, range.start + span);
   const before = sumDays(daily, prev.start, Math.min(prev.end, prev.start + span));
   const p = partsOfDay(prev.start);
-  const what = range.kind === 'month' ? MONTH_NAMES[p.m] : String(p.y);
+  const what = range.kind === 'month' ? fullMonthName(p.m) : comparison.year({ year: p.y });
+  const period = open ? comparison.periodSoFar({ period: what }) : what;
   const diff = now - before;
-  if (diff === 0) return { dir: 'same', bytes: 0, text: `Same as ${what}${open ? ' so far' : ''}` };
+  if (diff === 0) return { dir: 'same', bytes: 0, text: comparison.same({ period }) };
   const bytes = Math.abs(diff);
-  return { dir: diff > 0 ? 'up' : 'down', bytes, text: `${fmtSize(bytes)} ${diff > 0 ? 'more' : 'less'} than ${what}${open ? ' so far' : ''}` };
+  const compare = diff > 0 ? comparison.more : comparison.less;
+  return { dir: diff > 0 ? 'up' : 'down', bytes, text: compare({ size: fmtSize(bytes), period }) };
 }
 
 /** Adds what the recorder has counted but not written yet to the stored rows, so today moves while a download runs. */

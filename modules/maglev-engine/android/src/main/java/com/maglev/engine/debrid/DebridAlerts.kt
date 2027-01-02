@@ -1,5 +1,8 @@
 package com.maglev.engine.debrid
 
+import com.maglev.engine.R
+import com.maglev.engine.text
+
 /**
  * The notification for a debrid job that stops and needs you, decided from the snapshot alone (no JS runs while Maglev is
  * closed). Pure, so it can be read and tested apart from Android. The words match the Transfers row's status line
@@ -12,7 +15,7 @@ object DebridAlerts {
     data class Alert(val jobId: String, val title: String, val text: String)
 
     fun serviceName(wire: String?): String =
-        wire?.let { DebridService.fromWire(it) }?.label ?: "Your debrid service"
+        wire?.let { DebridService.fromWire(it) }?.label ?: text(R.string.maglev_debrid_alert_service_fallback)
 
     /**
      * The status line of a phase that needs the user, or null when nothing is asked of them. [onService]: the torrent
@@ -21,16 +24,16 @@ object DebridAlerts {
     fun line(service: String?, phase: String?, onService: Boolean = false, code: String? = null): String? {
         val n = serviceName(service)
         return when (phase) {
-            "choose" -> "Ready on $n · Choose files"
-            "limit" -> if (code == "DEBRID_QUOTA") "You've used today's $n download allowance" else "Your $n account is full"
-            "sign_in" -> "Sign in to $n again"
+            "choose" -> text(R.string.maglev_debrid_alert_choose, n)
+            "limit" -> if (code == "DEBRID_QUOTA") text(R.string.maglev_debrid_alert_quota, n) else text(R.string.maglev_debrid_alert_limit, n)
+            "sign_in" -> text(R.string.maglev_debrid_alert_sign_in, n)
             // The service did nothing wrong here: the copy belongs to an account this one can't be matched with.
             "failed" -> when (code) {
-                "DEBRID_ACCOUNT_UNKNOWN" -> "Maglev can't tell which $n account this was sent with"
-                "DEBRID_OTHER_ACCOUNT" -> "This was sent with another $n account"
-                else -> "$n couldn't fetch this"
+                "DEBRID_ACCOUNT_UNKNOWN" -> text(R.string.maglev_debrid_alert_account_unknown, n)
+                "DEBRID_OTHER_ACCOUNT" -> text(R.string.maglev_debrid_alert_other_account, n)
+                else -> text(R.string.maglev_debrid_alert_fetch_failed, n)
             }
-            "ask" -> if (onService) "$n has this, but it isn't ready yet" else "$n doesn't have this yet"
+            "ask" -> if (onService) text(R.string.maglev_debrid_alert_not_ready, n) else text(R.string.maglev_debrid_alert_not_found, n)
             else -> null
         }
     }
@@ -48,11 +51,11 @@ object DebridAlerts {
             val id = j["id"] as? String ?: continue
             val phase = j["phase"] as? String ?: continue
             val code = (j["error"] as? Map<*, *>)?.get("code") as? String
-            val text = line(j["service"] as? String, phase, j["on_service"] == true, code) ?: continue
+            val body = line(j["service"] as? String, phase, j["on_service"] == true, code) ?: continue
             next[id] = phase
             if (announce && alerted[id] != phase) {
-                val name = (j["name"] as? String)?.takeIf { it.isNotBlank() } ?: "Torrent"
-                post.add(Alert(id, "${serviceName(j["service"] as? String)}: $name", text))
+                val name = (j["name"] as? String)?.takeIf { it.isNotBlank() } ?: text(R.string.maglev_debrid_alert_torrent_fallback)
+                post.add(Alert(id, text(R.string.maglev_debrid_alert_title, serviceName(j["service"] as? String), name), body))
             }
         }
         val clear = alerted.keys.filter { it !in next }

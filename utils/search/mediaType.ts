@@ -1,3 +1,4 @@
+import { resultsCopy } from '../../constants/resultsCopy.ts';
 // Which kind of file a search result is, for the row's icon tile. Pure: no React, no IO.
 
 export type MediaKind = 'video' | 'audio' | 'book' | 'app' | 'game' | 'archive' | 'image' | 'unknown';
@@ -35,13 +36,4 @@ export function mediaKind(result: { category?: string; name: string }): MediaKin
 }
 
 /** Plain-English word for the row's accessibility label. */
-export const MEDIA_WORD: Record<MediaKind, string> = {
-  video: 'Video',
-  audio: 'Audio',
-  book: 'Book',
-  app: 'App',
-  game: 'Game',
-  archive: 'Archive',
-  image: 'Image',
-  unknown: 'File',
-};
+export const MEDIA_WORD: Record<MediaKind, string> = resultsCopy.media;

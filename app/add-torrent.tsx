@@ -1,4 +1,5 @@
 import React, { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { engineText } from '../utils/engineText';
 import { privateFileHash, privateMagnet } from '../utils/search/magnet';
 import { noteMagnetSource } from '../utils/search/addedFrom';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
@@ -33,7 +34,7 @@ import { takePrefetchedMetadata, waitForPrefetchCancellation } from '../componen
 import { buildDownloadHeaders } from '../components/browser/downloadHeaders';
 import { pageUrlOption } from '../components/browser/pageUrlOption';
 import { cachedTorrentSource, removeCachedTorrent } from '../components/browser/torrentFile';
-import { addFlowCopy, quickShareCopy, queueCopy, torrentLinkCopy, addMenu, addTorrentFilterCopy, banners, folderViewCopy, linkBatchCopy, empty, mobileDataLine, notices, recognisedCopy, watchCopy } from '../constants/copy';
+import { MOBILE_DATA_TITLE, quickShareCopy, queueCopy, torrentLinkCopy, addMenu, addTorrentFilterCopy, banners, folderViewCopy, linkBatchCopy, empty, mobileDataLine, notices, recognisedCopy, watchCopy } from '../constants/copy';
 import { recognisedLink } from '../utils/linkRecognised';
 import { providerMap } from '../components/search/meta';
 import { getSearchPrefs } from '../utils/prefs/search';
@@ -59,6 +60,8 @@ import { debridAddCopy as debridCopy } from '../constants/debridAddCopy';
 import { DEBRID_NAMES, debridErrorCopy, isDebridCode } from '../utils/debridCopy';
 import { accountCheckProblem, DEBRID_SERVICES, isFreeTorBox, sheetSubtitle, useDebridAccounts, usableServices } from '../utils/debridAccounts';
 import { checkOutcome, debridOn as debridSwitchOn, effectiveDefault, magnetName, magnetWaitsOn, metadataFromCheck, onlyFilesFor, startingChoice, unusableDefault, type DownloadChoice } from '../utils/debridAdd';
+import { addCopy } from '../constants/addCopy.ts';
+import { joinList } from '../constants/joinedListCopy.ts';
 
 const fileFilterCopy = addTorrentFilterCopy;
 const NO_FILES: readonly MetadataFile[] = [];
@@ -77,7 +80,7 @@ interface DebridView {
 const inTransfers = (infoHash: string | null) => newestEngineRows().telemetry.torrents.some((t) => t.id === infoHash);
 
 const RESOLVE_TIMEOUT_MS = 60_000;
-const INVALID_TEXT = "That isn't a link, magnet link or torrent file.";
+const INVALID_TEXT = addCopy.invalidTorrentLink;
 /** Android hands VIEW intents over as file:// or content:// URIs; Kotlin reads both. */
 const LOCAL_SOURCE = /^(file|content):\/\//i;
 /** The same file with its scheme stripped on the way in: an absolute path ending in .torrent. */
@@ -490,7 +493,7 @@ export default function AddTorrentScreen() {
             setPhase('error');
             break;
           }
-          setMessage(res.debugMessage || notices.addTorrent.addFailed);
+          setMessage(engineText(res, notices.addTorrent.addFailed));
           setPhase('error');
           break;
         default:
@@ -503,7 +506,7 @@ export default function AddTorrentScreen() {
             }
           }
           setAddStopped(isEngineStopped(res));
-          setMessage(isEngineStopped(res) ? engineStoppedBody(res) : res.debugMessage || notices.addTorrent.addFailed);
+          setMessage(isEngineStopped(res) ? engineStoppedBody(res) : engineText(res, notices.addTorrent.addFailed));
           setPhase('error');
       }
     },
@@ -838,7 +841,7 @@ export default function AddTorrentScreen() {
   const failAdd = (res: { code?: string; debugMessage?: string }): string | undefined => {
     const stopped = isEngineStopped(res);
     setAddStopped(stopped);
-    return stopped ? engineStoppedBody(res) : res.debugMessage;
+    return stopped ? engineStoppedBody(res) : engineText(res, '') || undefined;
   };
 
   const startEngineAndRetry = async () => {
@@ -1038,7 +1041,7 @@ export default function AddTorrentScreen() {
   // Search shows reaches this screen too. It stays with that link only: a different link typed here has no banner.
   const riskyHere = risky && sourceRef.current === (params.source ?? '').trim() ? risky : null;
   const riskyBanner = riskyHere ? (
-    <Banner tone="warning" title={watchCopy.riskyBanner(riskyHere.names.join(', '))} body={riskyHere.reason} />
+    <Banner tone="warning" title={watchCopy.riskyBanner(joinList(riskyHere.names))} body={riskyHere.reason} />
   ) : null;
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;
@@ -1207,11 +1210,11 @@ export default function AddTorrentScreen() {
           <EmptyBlock
             icon="file"
             title={meta.name}
-            body={repickQueue ? addFlowCopy.repairQueueNote : quickShareCopy.repairNote}
+            body={repickQueue ? addCopy.restoreBody : quickShareCopy.repairNote}
           />
           {addFailureBanner}
           <Button
-            label={repickQueue ? 'Restore and allow resume' : quickShareCopy.repair}
+            label={repickQueue ? addCopy.restoreResume : quickShareCopy.repair}
             loading={adding}
             disabled={adding}
             onPress={() => doAdd(true, false, meta.infoHash)}
@@ -1232,7 +1235,7 @@ export default function AddTorrentScreen() {
         {choiceNode}
         <Text style={styles.name} numberOfLines={3}>{meta.name}</Text>
         <Text style={styles.meta}>
-          {formatBytes(meta.totalBytes)} · {meta.files.length} {meta.files.length === 1 ? 'file' : 'files'}
+          {formatBytes(meta.totalBytes)} · {addCopy.fileCount(meta.files.length)}
         </Text>
         {riskyBanner}
         <SelectionCard
@@ -1264,14 +1267,14 @@ export default function AddTorrentScreen() {
         {canSaveRaw ? <Button label={torrentLinkCopy.saveFile} icon="download" variant="secondary" fullWidth loading={savingRaw} disabled={adding} onPress={() => void saveRawTorrent()} /> : null}
         {subs.show && !debridOn ? <SubtitlesAutoRow on={subs.on} onChange={subs.setOn} disabled={adding} /> : null}
         {debridOn ? null : subs.node}
-        {mobileNote ? <Banner tone="info" title={addFlowCopy.mobileData} body={mobileNote} /> : null}
+        {mobileNote ? <Banner tone="info" title={MOBILE_DATA_TITLE} body={mobileNote} /> : null}
         {sendError}
         {!debridView && addFailureBanner}
       </View>
     );
 
     return (
-      <Screen title="Add torrent" onBack={close} edges={EDGES_NO_BOTTOM}>
+      <Screen title={addCopy.torrent} onBack={close} edges={EDGES_NO_BOTTOM}>
         <View ref={kbRef} style={{ flex: 1, paddingBottom: kbInset }}>
         <FlatList
           ref={listRef}
@@ -1300,7 +1303,7 @@ export default function AddTorrentScreen() {
         <View style={[styles.bar, { paddingBottom: kbInset > 0 ? spacing.md : barPadding }]}>
           {kbInset > 0 && selected.size > 0 ? null : (
             <Text style={styles.picked} accessibilityLiveRegion="polite">
-              {selected.size === 0 ? addFlowCopy.selectFile : [`${selected.size} ${selected.size === 1 ? 'file' : 'files'}`, sizesKnown ? formatBytes(selectedBytes) : null].filter(Boolean).join(' · ')}
+              {selected.size === 0 ? addCopy.selectFile : [addCopy.fileCount(selected.size), sizesKnown ? formatBytes(selectedBytes) : null].filter(Boolean).join(' · ')}
             </Text>
           )}
           {/* Not for a debrid send. It downloads nothing, so it stays allowed when the files do not fit. */}
@@ -1310,7 +1313,7 @@ export default function AddTorrentScreen() {
           <ButtonPair>
             <MorphButton
               morphed={adding && (repickQueue ? queuedAdd && phase === 'adding' : !(queuedAdd && phase === 'adding'))}
-              label={debridOn ? debridCopy.download : repickQueue ? queueCopy.addToQueue : 'Start'}
+              label={debridOn ? debridCopy.download : repickQueue ? queueCopy.addToQueue : addCopy.start}
               disabled={selected.size === 0 || (doesntFit && !debridOn && !repickQueue) || save.blocked || (queuedAdd && phase === 'adding' && !repickQueue) || (repickQueue && debridOn)}
               onPress={() => {
                 if (repickQueue) {
@@ -1321,14 +1324,14 @@ export default function AddTorrentScreen() {
                 else void doAdd(false);
               }}
             />
-            <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+            <Button label={addCopy.cancel} variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
           </ButtonPair>
         </View>
         </View>
         <PrioritySheet
           visible={!!prioFile}
           onClose={() => setPrioIndex(null)}
-          title="File priority"
+          title={addCopy.filePriority}
           subtitle={prioFile?.path.split('/').pop()}
           current={prioFile ? (!selected.has(prioFile.index) ? 'skip' : firsts.has(prioFile.index) ? 'first' : 'normal') : null}
           skipBytes={prioFile?.length}
@@ -1348,10 +1351,10 @@ export default function AddTorrentScreen() {
     const checkProblem = !accountsFailed && !freePlan ? accountCheckProblem(waitingAccount, settings.network.vpnOnly) : null;
     const checkingAccount = !accountsFailed && !freePlan && !checkProblem && waitingAccount?.state === 'checking';
     return (
-      <Screen title="Add torrent" onBack={close} scroll contentStyle={styles.inputContent}>
+      <Screen title={addCopy.torrent} onBack={close} scroll contentStyle={styles.inputContent}>
         {riskyBanner}
         <Text style={styles.name} numberOfLines={3}>
-          {view.state === 'fileOnly' ? text || 'Torrent file' : magnetName(sourceRef.current)}
+          {view.state === 'fileOnly' ? text || addCopy.torrentFile : magnetName(sourceRef.current)}
         </Text>
         {choiceNode}
         {view.state === 'fileOnly' ? (
@@ -1408,7 +1411,7 @@ export default function AddTorrentScreen() {
   // ---------- Resolving ----------
   if (phase === 'resolving' || phase === 'validating') {
     return (
-      <Screen title="Add torrent" onBack={close}>
+      <Screen title={addCopy.torrent} onBack={close}>
         {riskyBanner ? <View style={styles.riskTop}>{riskyBanner}</View> : null}
         <ResolveProgress
           infoHash={isMagnetSource ? parseSource(sourceRef.current)?.infoHash ?? null : null}
@@ -1429,20 +1432,20 @@ export default function AddTorrentScreen() {
   // ---------- Terminal states with their own block ----------
   if (phase === 'duplicate') {
     return (
-      <Screen title="Add torrent" onBack={close}>
+      <Screen title={addCopy.torrent} onBack={close}>
         <EmptyBlock
           icon="check"
           title={empty.addTorrent.duplicate.title}
           body={empty.addTorrent.duplicate.body}
           primary={{
-            label: 'Open it',
+            label: addCopy.openIt,
             // A copy already sent to a service is not a torrent here: its row is in Transfers.
             onPress: () =>
               dupId && !dupIsJob
                 ? router.replace({ pathname: '/torrent/[id]', params: { id: dupId } })
                 : router.replace('/'),
           }}
-          secondary={{ label: 'Back', onPress: () => setPhase('input') }}
+          secondary={{ label: addCopy.back, onPress: () => setPhase('input') }}
         />
       </Screen>
     );
@@ -1450,7 +1453,7 @@ export default function AddTorrentScreen() {
 
   if (phase === 'timeout') {
     return (
-      <Screen title="Add torrent" onBack={close}>
+      <Screen title={addCopy.torrent} onBack={close}>
         {riskyBanner ? <View style={styles.riskTop}>{riskyBanner}</View> : null}
         <EmptyBlock
           icon="clock"
@@ -1464,9 +1467,9 @@ export default function AddTorrentScreen() {
           primary={
             addStopped
               ? { label: START_ENGINE_LABEL, onPress: () => void startEngineAndRetry() }
-              : { label: 'Retry', onPress: () => resolve(sourceRef.current) }
+              : { label: addCopy.retry, onPress: () => resolve(sourceRef.current) }
           }
-          secondary={isMagnetSource ? { label: 'Add anyway', onPress: () => doAdd(true) } : { label: 'Back', onPress: () => setPhase('input') }}
+          secondary={isMagnetSource ? { label: addCopy.addAnyway, onPress: () => doAdd(true) } : { label: addCopy.back, onPress: () => setPhase('input') }}
         />
       </Screen>
     );
@@ -1476,7 +1479,7 @@ export default function AddTorrentScreen() {
     // Only a failed read of the file earns this: a file that read fine but is not a torrent keeps its normal error.
     const handedFile = !addStopped && fileUnreadable;
     return (
-      <Screen title="Add torrent" onBack={close}>
+      <Screen title={addCopy.torrent} onBack={close}>
         <EmptyBlock
           icon="warning"
           error
@@ -1486,10 +1489,10 @@ export default function AddTorrentScreen() {
             addStopped
               ? { label: START_ENGINE_LABEL, onPress: async () => { if (await restartEngine()) { setAddStopped(false); resolve(sourceRef.current); } } }
               : handedFile
-                ? { label: 'Pick the file', onPress: () => void handlePickFile() }
-                : { label: 'Retry', onPress: () => resolve(sourceRef.current) }
+                ? { label: addCopy.pickFile, onPress: () => void handlePickFile() }
+                : { label: addCopy.retry, onPress: () => resolve(sourceRef.current) }
           }
-          secondary={{ label: 'Back', onPress: () => setPhase('input') }}
+          secondary={{ label: addCopy.back, onPress: () => setPhase('input') }}
         />
       </Screen>
     );
@@ -1499,26 +1502,26 @@ export default function AddTorrentScreen() {
   const canSubmit = text.trim().length > 0 && phase !== 'added';
   const recognised = recognisedLink(text);
   return (
-    <Screen title={params.multiple ? addMenu.multipleTitle : 'Add a link'} onBack={close} scroll contentStyle={styles.inputContent}>
+    <Screen title={params.multiple ? addMenu.multipleTitle : addCopy.addLink} onBack={close} scroll contentStyle={styles.inputContent}>
       <TextField
         ref={linkRef}
-        label="Link"
+        label={addCopy.link}
         value={text}
         onChangeText={onChangeText}
-        placeholder="Paste a link"
+        placeholder={addCopy.pasteLink}
         mono
         multiline
         minLines={3}
         returnKeyType="go"
         onSubmitEditing={() => canSubmit && !manyLinks && submit(text)}
-        help={params.multiple ? 'One link on each line, or a block of text with links in it' : recognised ? recognisedCopy.line(recognised) : 'A video, web page, file, magnet or .torrent link'}
+        help={params.multiple ? addCopy.multipleLinksHelp : recognised ? recognisedCopy.line(recognised) : addCopy.torrentLinkHelp}
         error={phase === 'invalid' && message ? message : undefined}
-        accessibilityLabel="Link"
+        accessibilityLabel={addCopy.link}
       />
 
       <View style={styles.actions}>
-        <Button label="Paste" icon="clipboard" variant="secondary" onPress={handlePaste} />
-        <Button label="Open .torrent file" icon="file" variant="secondary" onPress={handlePickFile} />
+        <Button label={addCopy.paste} icon="clipboard" variant="secondary" onPress={handlePaste} />
+        <Button label={addCopy.openTorrent} icon="file" variant="secondary" onPress={handlePickFile} />
         <Button label={linkBatchCopy.importTxt} icon="file" variant="secondary" onPress={() => void handleImportTxt()} />
       </View>
       {manyLinks || fileNote ? (
@@ -1533,7 +1536,7 @@ export default function AddTorrentScreen() {
         {manyLinks ? (
           <Button label={linkBatchCopy.review(found.length)} size="lg" fullWidth onPress={() => review()} />
         ) : (
-          <Button label="Get info" size="lg" fullWidth disabled={!canSubmit} onPress={() => submit(text)} />
+          <Button label={addCopy.getInfo} size="lg" fullWidth disabled={!canSubmit} onPress={() => submit(text)} />
         )}
       </View>
     </Screen>

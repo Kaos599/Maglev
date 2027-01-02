@@ -170,9 +170,12 @@ impl Downloads {
             return Err(ProbeFail::Net);
         }
         let client = self.client_for_id(id).map_err(|_| ProbeFail::Net)?;
+        // A complete 200 rules out splitting, regardless of the requested part count.
+        // A deferred first probe already owns a slot. Both paths still check storage
+        // and discard the response if the transfer cannot start immediately.
+        let fresh = self.update(id, |r, _| r.name.is_empty() && r.held == 0
+            && !r.start_paused && !r.keep_pending && matches!(r.state, State::Resolving | State::Downloading)) == Some(true);
         // A share link is read again on every probe: an address found earlier may have run out.
-        let fresh = self.update(id, |r, _| r.segments == 0 && r.name.is_empty() && r.held == 0
-            && !r.start_paused && !r.keep_pending && r.state == State::Resolving) == Some(true);
         let (reply, found) = if fresh && chunk_span(&url).is_none() && !share_link::is_share_link(&url) {
             let (reply, whole) = probe_with_body(&client, &url, auth.as_ref(), &hdrs, true).await?;
             *body = whole;
@@ -299,7 +302,7 @@ impl Downloads {
             // A network error waits out its backoff and probes again: going on would write a part file with no name,
             // size or validator.
             loop {
-                match self.do_probe(&id, &mut None).await {
+                match self.do_probe(&id, &mut body).await {
                     Ok(()) => break,
                     Err(ProbeFail::Auth(s)) | Err(ProbeFail::Refused(s)) => {
                         self.update(&id, |r, _| r.status = Some(s));
@@ -417,6 +420,10 @@ impl Downloads {
             // back here with the sidecar already cut down to the contiguous prefix, so the single connection resumes
             // from it.
             let Parts::Split { segs, fresh } = tokio::task::block_in_place(|| self.choose_parts(&id)) else { break };
+            if fresh {
+                // A new plan has other ranges, and one of them can cover a range the server refused before a pause.
+                self.wait_for_refused_ranges(&id).await;
+            }
             let host = self.update(&id, |r, _| host_of(&r.url)).unwrap_or_default();
             let held_before = self.update(&id, |r, _| r.held).unwrap_or(0);
             let may_refresh = share && !read_again && part_reads < MAX_PART_READS;
@@ -453,6 +460,7 @@ impl Downloads {
                 }
             }
         }
+        self.wait_for_refused_ranges(&id).await;
         let (file, mut held) = match tokio::task::block_in_place(|| self.prepare_part(&id)) {
             Ok(x) => x,
             Err(ev) => {
@@ -549,6 +557,7 @@ impl Downloads {
             };
             let status = resp.status().as_u16();
             let mut headers = read_headers(resp.headers());
+            let answered = Instant::now();
             session::mark_check(&mut resp, status, &mut headers).await;
             if headers.check && !share {
                 self.wait_for_you(&id, session::WaitFor::Check, Some(status));
@@ -829,7 +838,9 @@ impl Downloads {
                     return;
                 }
                 Reply::Retry { retry_after } => {
-                    if !self.transient(&id, retry_after).await {
+                    // Counted from the answer: looking at its page for a check can take seconds.
+                    let left = retry_after.map(|d| d.saturating_sub(answered.elapsed()));
+                    if !self.transient(&id, left).await {
                         return;
                     }
                 }

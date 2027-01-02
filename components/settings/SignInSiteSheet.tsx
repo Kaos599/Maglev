@@ -12,6 +12,7 @@ import { Button, ButtonPair, Dialog, ListRow, Sheet, Toggle } from '../ui';
 import { SiteStatusLine } from './SiteStatusLine';
 import { openSignInTab, signInStatusLabel } from '../../utils/signIn';
 import { SIGN_IN_SETTINGS_FAILED, isSignInWarning } from '../../utils/signInSettings';
+import { decisionCopy } from '../../constants/decisionCopy';
 
 /** Identical disclosure when adding a site and when editing its permission. */
 export function PlaylistSignInChoice({ value, disabled, onChange }: {
@@ -198,7 +199,7 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
                 loading={pending === 'signOut'}
                 onPress={() => stop(true)}
               />
-              <Button label={signInCopy.cancel} variant="secondary" fullWidth disabled={busy} onPress={close} />
+              <Button label={decisionCopy.cancel.siteAccount} variant="secondary" fullWidth disabled={busy} onPress={close} />
             </ButtonPair>
           </>
         }

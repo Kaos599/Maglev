@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { Easing, cancelAnimation, useAnimatedReaction, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { COUNT_UP_MS, COUNT_UP_STEPS, countUpShare, countUpText, stepped } from '../../constants/touches';
+import { formatLocale } from '../../utils/i18n/locale';
 import { useMotion } from '../ui/useMotion';
 
 /** 1 means "show the real totals": the value everywhere outside a Stats screen that is counting. */
@@ -46,7 +47,7 @@ export function CountUpProvider({ children }: { children: React.ReactNode }) {
 
 /** The text with its numbers at the current count-up share ("48.2 GB" shows "0.0 GB", "12.7 GB", ... "48.2 GB"). */
 export function useCountUp(text: string): string {
-  return countUpText(text, useContext(ShareContext));
+  return countUpText(text, useContext(ShareContext), formatLocale());
 }
 
 /** Call with true once the totals are in; the count-up begins then. Safe to leave true: it starts once. */

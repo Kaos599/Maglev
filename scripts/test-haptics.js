@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Haptics are a small vocabulary (constants/haptics.ts). Every call site uses a verb, nothing
 // else touches expo-haptics, and nothing buzzes from an effect without a user action behind it.
-// Grep-level checks over the TypeScript source. Needs no TS loader.
+// Wiring checks and executable checks of the TypeScript sources.
 
 const fs = require('fs');
 const path = require('path');
@@ -83,7 +83,10 @@ check('PressableScale is silent by default', /haptic\?: HapticVerb \| false/.tes
 const types = fs.readFileSync(path.join(root, 'modules/maglev-engine/src/MaglevSettings.types.ts'), 'utf8');
 check('Vibration defaults to on', /appearance: \{[^}]*vibration: true/.test(types.slice(types.indexOf('DEFAULT_SETTINGS'))));
 check('SettingsProvider feeds setHapticsEnabled', /setHapticsEnabled\(vibration\)/.test(fs.readFileSync(path.join(root, 'context/SettingsContext.tsx'), 'utf8')));
-check('Interface has the Vibration switch', /title="Vibration"/.test(fs.readFileSync(path.join(root, 'app/settings/interface.tsx'), 'utf8')));
+const { settingsACopy } = require('../constants/settingsACopy.ts');
+const appearance = fs.readFileSync(path.join(root, 'app/settings/interface.tsx'), 'utf8');
+check('Interface has the Vibration switch', settingsACopy.interface.vibration === 'Vibration'
+  && /<ListRow\s+title=\{settingsACopy\.interface\.vibration\}[\s\S]*?<Toggle\s+value=\{a\.vibration\}[\s\S]*?accessibilityLabel=\{settingsACopy\.interface\.vibration\}/.test(appearance));
 check('toNativeConfig never reads vibration', !/vibration/.test(fs.readFileSync(path.join(root, 'modules/maglev-engine/src/toNativeConfig.ts'), 'utf8')));
 {
   // Run the real haptic() with expo-haptics stubbed, off and then on.

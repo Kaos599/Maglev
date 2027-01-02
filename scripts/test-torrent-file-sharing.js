@@ -5,13 +5,8 @@ const path = require('node:path');
 const ts = require('typescript');
 
 const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-const mod = { exports: {} };
-const { outputText } = ts.transpileModule(read('components/detail/torrentFileSharing.ts'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-});
-new Function('module', 'exports', outputText)(mod, mod.exports);
-
-const { prepareTorrentFileShare } = mod.exports;
+const { prepareTorrentFileShare } = require('../components/detail/torrentFileSharing.ts');
+const { transfersCopy } = require('../constants/transfersCopy.ts');
 const selected = new Set([0, 1]);
 const files = new Map([
   [0, { index: 0, path: 'first/sample.txt', length: 8, progressBytes: 8, priority: 'normal', included: true }],
@@ -60,11 +55,11 @@ async function verifyHandoff() {
     },
   };
   const makeHandler = new Function(
-    'id', 'fileShare', 'fileShareInFlight', 'setFileShareBusy', 'setFileShareError', 'maglevEngine', 'selection',
+    'id', 'fileShare', 'fileShareInFlight', 'setFileShareBusy', 'setFileShareError', 'maglevEngine', 'selection', 'transfersCopy',
     `return ${handler}`,
   );
   const onShare = makeHandler('torrent-id', ready, { current: false },
-    (value) => busy.push(value), (error) => errors.push(error), maglevEngine, selected);
+    (value) => busy.push(value), (error) => errors.push(error), maglevEngine, selected, transfersCopy);
   const first = onShare();
   await onShare();
   assert.deepEqual(calls, [{ id: 'torrent-id', files: ready.files }]);

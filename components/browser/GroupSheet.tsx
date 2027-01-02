@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { browserCopy as bc } from '../../constants/browserCopy';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { browserTabs } from '../../constants/copy';
@@ -90,7 +91,7 @@ export function GroupSheet({ visible, mode, initial, focus, onSubmit, onClose, r
         </View>
         <ButtonPair>
           <Button label={mode === 'create' ? G.create : G.done} onPress={submit} fullWidth />
-          <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+          <Button label={bc.address.cancel} variant="secondary" fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>

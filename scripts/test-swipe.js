@@ -82,7 +82,11 @@ function check(name, cond, extra) {
   check('UI only: toNativeConfig never reads it', !/swipeActions/.test(nativeCfg));
 
   const ui = read('app/settings/interface.tsx');
-  check('Interface has the switch with the agreed copy', /Swipe to pause or remove/.test(ui) && /In Transfers\. Files are kept\./.test(ui) && /swipeActions/.test(ui));
+  const { settingsACopy } = await import('../constants/settingsACopy.ts');
+  check('Interface has the switch with the agreed copy',
+    settingsACopy.interface.swipeToPauseOrRemove === 'Swipe to pause or remove' &&
+    settingsACopy.interface.swipeActionsHint === 'In Transfers. Files are kept.' &&
+    /title=\{settingsACopy\.interface\.swipeToPauseOrRemove\}\s+subtitle=\{settingsACopy\.interface\.swipeActionsHint\}[^]*?<Toggle\s+value=\{a\.swipeActions\}/.test(ui));
 
   console.log('[wiring]');
   const row = read('components/transfers/SwipeRow.tsx');

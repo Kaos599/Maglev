@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { settingsACopy } from '../../constants/settingsACopy';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
 import { AccentName, AppearanceMode } from 'maglev-engine';
@@ -20,25 +21,25 @@ import { AppIconSection } from '../../components/settings/AppIconSection';
 import type { PixelIconName } from '../../components/PixelIcon';
 
 const MODES = [
-  { value: 'oled', label: 'OLED' },
-  { value: 'dim', label: 'Dim' },
-  { value: 'light', label: 'Light' },
-  { value: 'system', label: 'System' },
+  { value: 'oled', label: settingsACopy.interface.modes.oled },
+  { value: 'dim', label: settingsACopy.interface.modes.dim },
+  { value: 'light', label: settingsACopy.interface.modes.light },
+  { value: 'system', label: settingsACopy.interface.modes.system },
 ] as const;
 // The row's second line and its spoken label, one pair per layout.
 const DENSITY_ROW: Record<TelemetryDensity, { line: string; spoken: string }> = {
-  COMPACT: { line: 'Compact: speed and time left', spoken: 'Download page look, Compact, speed and time left' },
-  VERBOSE: { line: 'Detailed: adds amounts, connections and timing', spoken: 'Download page look, Detailed, adds amounts, connections and timing' },
+  COMPACT: settingsACopy.interface.downloadPageLayouts.compact,
+  VERBOSE: settingsACopy.interface.downloadPageLayouts.detailed,
 };
 const ACCENTS: { name: AccentName; label: string }[] = [
-  { name: 'lime', label: 'Lime' },
-  { name: 'cyan', label: 'Cyan' },
-  { name: 'pink', label: 'Pink' },
-  { name: 'orange', label: 'Orange' },
-  { name: 'violet', label: 'Violet' },
-  { name: 'blue', label: 'Blue' },
-  { name: 'amber', label: 'Amber' },
-  { name: 'mint', label: 'Mint' },
+  { name: 'lime', label: settingsACopy.interface.accents.lime },
+  { name: 'cyan', label: settingsACopy.interface.accents.cyan },
+  { name: 'pink', label: settingsACopy.interface.accents.pink },
+  { name: 'orange', label: settingsACopy.interface.accents.orange },
+  { name: 'violet', label: settingsACopy.interface.accents.violet },
+  { name: 'blue', label: settingsACopy.interface.accents.blue },
+  { name: 'amber', label: settingsACopy.interface.accents.amber },
+  { name: 'mint', label: settingsACopy.interface.accents.mint },
 ];
 
 // UI only: the cards read it directly and it never reaches the engine.
@@ -46,7 +47,7 @@ const TRANSFER_LINE_CHOICES: readonly { value: NameLines; label: string }[] = [
   { value: 1, label: '1' },
   { value: 2, label: '2' },
   { value: 3, label: '3' },
-  { value: 0, label: 'Full name' },
+  { value: 0, label: settingsACopy.interface.fullName },
 ];
 
 const FONT_ICONS: Record<FontStyle, PixelIconName> = { clean: 'interface', retro: 'grid', mono: 'file' };
@@ -63,22 +64,22 @@ export default function InterfaceSettings() {
   const set = (patch: Partial<typeof a>) => updateSettings((prev) => ({ appearance: { ...prev.appearance, ...patch } }));
 
   return (
-    <SettingsPage title="Appearance">
+    <SettingsPage title={settingsACopy.interface.appearance}>
       <Stack.Screen options={{ headerShown: false }} />
       <Card>
         <View style={s.block}>
-          <Text style={s.label}>Mode</Text>
+          <Text style={s.label}>{settingsACopy.interface.mode}</Text>
           <SegmentedControl<AppearanceMode>
             options={MODES}
             value={a.mode}
             onChange={(mode) => set({ mode })}
-            accessibilityLabel="Mode"
+            accessibilityLabel={settingsACopy.interface.mode}
           />
-          <Caption>System follows your phone.</Caption>
+          <Caption>{settingsACopy.interface.systemModeHint}</Caption>
         </View>
         <View style={s.block}>
-          <Text style={s.label}>Accent</Text>
-          <View style={s.swatches} accessibilityRole="radiogroup" accessibilityLabel="Accent">
+          <Text style={s.label}>{settingsACopy.interface.accent}</Text>
+          <View style={s.swatches} accessibilityRole="radiogroup" accessibilityLabel={settingsACopy.interface.accent}>
             {ACCENTS.map(({ name, label }) => {
               const selected = a.accent === name;
               const fill = dark ? accents[name].bright : accents[name].deep;
@@ -113,7 +114,7 @@ export default function InterfaceSettings() {
                 icon={FONT_ICONS[o.value]}
                 selected={fontStyle === o.value}
                 onPress={() => fontStyle !== o.value && set({ fontStyle: o.value })}
-                accessibilityLabel={`${o.title}. ${o.description}`}
+                accessibilityLabel={settingsACopy.interface.fontChoiceAnnouncement({ title: o.title, description: o.description })}
                 description={
                   <>
                     {o.description}
@@ -129,10 +130,9 @@ export default function InterfaceSettings() {
         </View>
         {/* The "Transfers" heading, then the Download page look row (the old Transfer details control is gone). */}
         <Text style={s.sectionLabel} accessibilityRole="header">
-          Transfers
-        </Text>
+          {settingsACopy.interface.transfers}</Text>
         <ListRow
-          title="Download page look"
+          title={settingsACopy.interface.downloadPageLook}
           subtitle={DENSITY_ROW[a.telemetryDensity].line}
           accessory={
             <View style={s.thumbWrap}>
@@ -142,49 +142,49 @@ export default function InterfaceSettings() {
           }
           onPress={() => setDensityOpen(true)}
           accessibilityLabel={DENSITY_ROW[a.telemetryDensity].spoken}
-          accessibilityHint="Opens the choice with previews"
+          accessibilityHint={settingsACopy.interface.downloadPageLookHint}
           testID="download-page-row"
         />
         <ChipGroup
-          label="Transfer name lines"
-          caption="For long names in Transfers."
+          label={settingsACopy.interface.transferNameLines}
+          caption={settingsACopy.interface.transferNameLinesHint}
           options={TRANSFER_LINE_CHOICES}
           value={transferNameLines}
           onChange={setTransferNameLines}
           minChipWidth={touch.min}
         />
         <ChipGroup
-          label="File name lines"
-          caption="For long names in a torrent's file list."
+          label={settingsACopy.interface.fileNameLines}
+          caption={settingsACopy.interface.fileNameLinesHint}
           options={TRANSFER_LINE_CHOICES}
           value={fileNameLines}
           onChange={setFileNameLines}
           minChipWidth={touch.min}
         />
         <ListRow
-          title="Speed totals"
-          subtitle="Total speed and Pause all, above Transfers."
+          title={settingsACopy.interface.speedTotals}
+          subtitle={settingsACopy.interface.speedTotalsHint}
           accessory={
             <Toggle
               value={a.showSpeedTotals}
               onValueChange={(showSpeedTotals) => set({ showSpeedTotals })}
-              accessibilityLabel="Speed totals"
+              accessibilityLabel={settingsACopy.interface.speedTotals}
             />
           }
         />
         <ListRow
-          title="Swipe to pause or remove"
-          subtitle="In Transfers. Files are kept."
+          title={settingsACopy.interface.swipeToPauseOrRemove}
+          subtitle={settingsACopy.interface.swipeActionsHint}
           accessory={
             <Toggle
               value={a.swipeActions}
               onValueChange={(swipeActions) => set({ swipeActions })}
-              accessibilityLabel="Swipe to pause or remove"
+              accessibilityLabel={settingsACopy.interface.swipeToPauseOrRemove}
             />
           }
         />
         <ListRow
-          title="Vibration"
+          title={settingsACopy.interface.vibration}
           accessory={
             <Toggle
               value={a.vibration}
@@ -195,17 +195,17 @@ export default function InterfaceSettings() {
                 setHapticsEnabled(vibration);
                 if (vibration) haptic('select');
               }}
-              accessibilityLabel="Vibration"
+              accessibilityLabel={settingsACopy.interface.vibration}
             />
           }
         />
         <ListRow
-          title="Show file type icons in Transfers"
+          title={settingsACopy.interface.showFileTypeIconsInTransfers}
           accessory={
             <Toggle
               value={a.showFileIcons}
               onValueChange={(showFileIcons) => set({ showFileIcons })}
-              accessibilityLabel="Show file type icons in Transfers"
+              accessibilityLabel={settingsACopy.interface.showFileTypeIconsInTransfers}
             />
           }
         />

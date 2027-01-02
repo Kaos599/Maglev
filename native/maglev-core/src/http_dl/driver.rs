@@ -287,6 +287,8 @@ struct Live {
     opening: bool,
     /// The positions of a download that runs over several connections right now.
     parts: Option<Arc<PartsShared>>,
+    /// A primary Retry-After can outlive the task that received it. Keep only the source digest and monotonic time.
+    split_deadline: Option<([u8; 32], segments::SplitDeadline)>,
     /// The last `held` the timing pass saw; bytes between two readings are what was downloaded.
     acct: Option<u64>,
     /// Bytes written that came over mobile data and are not yet counted by the timing pass (Boost).
@@ -419,6 +421,9 @@ fn bytes_auth(live: &Live) -> Option<&(String, String)> {
 
 #[derive(Default)]
 struct Inner {
+    /// Pause a worker after it accepts a delay and before it publishes it.
+    #[cfg(test)]
+    before_refusal: Option<Box<dyn FnOnce(Instant) + Send>>,
     news: crate::news::Book,
     news_dirty: bool,
     news_cache: Option<Arc<crate::news::Outbox>>,
@@ -1349,6 +1354,8 @@ impl NewLinkBind<'_> {
         rec.validator_target = Some(if same_link || unproven_from(rec).is_some() { kept_target(rec, self.final_url, self.target) } else { self.target });
         rec.url = self.clean.to_string();
         rec.final_url = Some(self.final_url.to_string());
+        // That size belonged to the link the download was added with.
+        rec.seen_size = None;
         rec.status = None;
         rec.needs_login = self.auth.is_some()
             || h.cookie.is_some()

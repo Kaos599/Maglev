@@ -4,6 +4,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { commonCopy } from '../../constants/commonCopy.ts';
 import { empty, statsCopy as C } from '../../constants/copy';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { PressableScale } from '../ui/PressableScale';
@@ -19,7 +20,6 @@ import { dayKey, dayNumber } from '../../utils/stats/time';
 import { useMotion } from '../ui/useMotion';
 
 const GB = 1024 ** 3;
-const TITLES: Record<string, string> = { gb100: '100 GB', dl1000: '1,000', first4k: '4K', firstDebrid: 'Debrid', night50: 'Night train', tb1: '1 TB', dl5000: '5,000' };
 const ORDER = ['gb100', 'dl1000', 'first4k', 'streak', 'firstDebrid', 'night50', 'tb1', 'dl5000'] as const;
 
 export function RecordsSection({ slice, cards, today, kind, off, now, onTicket }: SectionProps & { off: boolean; now: number; onTicket: () => void }) {
@@ -37,14 +37,14 @@ export function RecordsSection({ slice, cards, today, kind, off, now, onTicket }
     const t = view(key);
     if (!t) continue;
     if (key === 'streak') {
-      if (t.reached && t.from != null && t.to != null) tickets.push({ key, title: `${t.days} days`, sub: C.streak.milestones.streak, date: spanLabel(t.from, t.to), state: 'earned' });
+      if (t.reached && t.days != null && t.from != null && t.to != null) tickets.push({ key, title: fmtDays(t.days), sub: C.streak.milestones.streak, date: spanLabel(t.from, t.to), state: 'earned' });
       continue;
     }
     if (t.reached) {
-      tickets.push({ key, title: TITLES[key], sub: C.streak.milestones[key as 'gb100'] as string, date: t.at != null ? dateOf(t.at) : undefined, state: t.fresh ? 'new' : 'earned', chip: t.fresh ? C.streak.fresh : undefined });
+      tickets.push({ key, title: commonCopy.stats.milestone[key], sub: C.streak.milestones[key as 'gb100'] as string, date: t.at != null ? dateOf(t.at) : undefined, state: t.fresh ? 'new' : 'earned', chip: t.fresh ? C.streak.fresh : undefined });
     } else if (t.progress) {
       const sub = key === 'tb1' ? C.streak.milestones.tb1(fmtCount(Math.floor(t.progress.have / GB))) : C.streak.milestones.dl5000(fmtCount(t.progress.have));
-      tickets.push({ key, title: TITLES[key], sub, state: 'locked', chip: C.streak.notYet });
+      tickets.push({ key, title: commonCopy.stats.milestone[key], sub, state: 'locked', chip: C.streak.notYet });
     }
   }
 
@@ -133,7 +133,7 @@ export function RecordsSection({ slice, cards, today, kind, off, now, onTicket }
             ])}
             {rows(bd.p3, [[bd.firstTry, fmtCount(b.firstTry)], [bd.retried, fmtCount(b.retried)], [bd.failed, fmtCount(b.failed)], [bd.cancelled, fmtCount(b.cancelled)]])}
             {rows(bd.p4, [
-              [bd.downloading, b.downloadingSecs > 0 ? fmtDuration(b.downloadingSecs) : '0 min'],
+              [bd.downloading, fmtDuration(b.downloadingSecs)],
               [bd.avgWait, b.avgWaitSecs == null ? '—' : fmtDuration(Math.max(1, Math.round(b.avgWaitSecs)))],
               [bd.kept, fmtCount(b.recordsKept)],
             ])}

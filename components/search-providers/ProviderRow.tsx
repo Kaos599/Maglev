@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type, touch } from '../../constants/theme';
@@ -51,6 +52,10 @@ export function ProviderRow({ provider, enabled, position, note, noteTone = 'nor
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const noteColor = noteTone === 'accent' ? colors.accentText : noteTone === 'danger' ? colors.danger : noteTone === 'warning' ? colors.warning : colors.textMuted;
   const unsafe = !!provider.unsafeReason;
+  const { name } = provider;
+  const accessibilityLabel = position === undefined
+    ? (unsafe ? settingsBCopy.provider.rowUnsafe : settingsBCopy.provider.row)({ name, note })
+    : (unsafe ? settingsBCopy.provider.rowRankedUnsafe : settingsBCopy.provider.rowRanked)({ name, position, note });
   return (
     <View style={[styles.row, !first && styles.divider]}>
       {position !== undefined ? (
@@ -64,8 +69,8 @@ export function ProviderRow({ provider, enabled, position, note, noteTone = 'nor
         containerStyle={styles.main}
         style={styles.mainInner}
         accessibilityRole="button"
-        accessibilityLabel={`${provider.name}${unsafe ? ', unsafe' : ''}${position !== undefined ? `, priority ${position}` : ''}, ${note}`}
-        accessibilityHint="Opens details"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityHint={settingsBCopy.provider.opensDetails}
       >
         <Monogram abbr={provider.abbr} dashed={!enabled} tint={enabled} />
         <View style={styles.texts}>
@@ -75,7 +80,7 @@ export function ProviderRow({ provider, enabled, position, note, noteTone = 'nor
             </Text>
             {unsafe ? (
               <View style={styles.badge}>
-                <Text style={styles.badgeText}>Unsafe</Text>
+                <Text style={styles.badgeText}>{settingsBCopy.provider.unsafe}</Text>
               </View>
             ) : null}
           </View>
@@ -90,7 +95,7 @@ export function ProviderRow({ provider, enabled, position, note, noteTone = 'nor
           onPress={onCheck}
           style={styles.check}
           accessibilityRole="button"
-          accessibilityLabel={`Open ${provider.name} once to pass its check`}
+          accessibilityLabel={settingsBCopy.provider.siteCheckHint({ name: provider.name })}
         >
           <Text style={styles.checkText}>?</Text>
         </PressableScale>
@@ -106,7 +111,7 @@ export function ProviderRow({ provider, enabled, position, note, noteTone = 'nor
           <PixelIcon name="network" size={20} color={colors.text} />
         </PressableScale>
       ) : null}
-      <Toggle value={enabled} onValueChange={onToggle} disabled={locked} accessibilityLabel={toggleLabel ?? `Use ${provider.name} for search`} />
+      <Toggle value={enabled} onValueChange={onToggle} disabled={locked} accessibilityLabel={toggleLabel ?? settingsBCopy.provider.enableAccessibility({ name: provider.name })} />
     </View>
   );
 }

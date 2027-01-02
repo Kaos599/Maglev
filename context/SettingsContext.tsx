@@ -1,4 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import { AppState } from 'react-native';
+import { syncLanguage } from '../utils/i18n/switchLanguage';
 import {
   MaglevSettings,
   SpeedPreset,
@@ -120,6 +122,14 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     },
     []
   );
+
+  // Android 13 and later can change the app's language from the phone's settings while Maglev is open behind them.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') syncLanguage((appLanguage) => updateSettings((prev) => ({ appearance: { ...prev.appearance, appLanguage } })));
+    });
+    return () => sub.remove();
+  }, [updateSettings]);
 
   const setSpeedPreset = useCallback(
     (type: 'download' | 'upload', preset: SpeedPreset, customBps?: number) => {

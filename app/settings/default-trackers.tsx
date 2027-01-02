@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { settingsACopy } from '../../constants/settingsACopy';
+import { formatDateTime } from '../../utils/i18n/locale.ts';
 import { Stack } from 'expo-router';
 import { haptic } from '../../constants/haptics';
 import { Banner, ListRow, SectionHeader, Toggle } from '../../components/ui';
@@ -38,36 +40,36 @@ export default function DefaultTrackersSettings() {
   const editAddress = !retryUrl || retryUrl !== defaults.source;
 
   return (
-    <SettingsPage title="Default trackers">
+    <SettingsPage title={settingsACopy.defaultTrackers.defaultTrackers}>
       <Stack.Screen options={{ headerShown: false }} />
-      <Caption>These trackers apply only to new public torrents.</Caption>
+      <Caption>{settingsACopy.defaultTrackers.publicTorrentsHint}</Caption>
       <SectionHeader title={trackerListCopy.sources} />
       <Card>
-        <ListRow title="Use built-in trackers"
-          accessory={<Toggle silent accessibilityLabel="Use built-in trackers" value={defaults.builtIn} onValueChange={builtIn => saveDefaults({ builtIn })} />} />
-        <ListRow title="Custom trackers" subtitle="Paste addresses separated by spaces. Clear to remove."
+        <ListRow title={settingsACopy.defaultTrackers.useBuiltInTrackers}
+          accessory={<Toggle silent accessibilityLabel={settingsACopy.defaultTrackers.useBuiltInTrackers} value={defaults.builtIn} onValueChange={builtIn => saveDefaults({ builtIn })} />} />
+        <ListRow title={settingsACopy.defaultTrackers.customTrackers} subtitle={settingsACopy.defaultTrackers.customTrackersHint}
           onPress={() => setField('manual')} />
-        <ListRow title="Import from URL" subtitle={defaults.source ? 'Edit or clear the list address.' : 'One tracker per line.'}
+        <ListRow title={settingsACopy.defaultTrackers.importFromURL} subtitle={defaults.source ? settingsACopy.defaultTrackers.editSourceHint : settingsACopy.defaultTrackers.oneTrackerPerLine}
           disabled={refreshing} onPress={() => setField('source')} />
-        <ListRow title="Refresh every 24 hours"
-          accessory={<Toggle silent accessibilityLabel="Refresh every 24 hours" value={defaults.auto} onValueChange={auto => saveDefaults({ auto })} />} />
-        <ListRow title="Refresh now" disabled={refreshing || !defaults.source}
-          onPress={() => refresh(defaults.source)} value={refreshing ? 'Updating…' : undefined} />
+        <ListRow title={settingsACopy.defaultTrackers.refreshEvery24Hours}
+          accessory={<Toggle silent accessibilityLabel={settingsACopy.defaultTrackers.refreshEvery24Hours} value={defaults.auto} onValueChange={auto => saveDefaults({ auto })} />} />
+        <ListRow title={settingsACopy.defaultTrackers.refreshNow} disabled={refreshing || !defaults.source}
+          onPress={() => refresh(defaults.source)} value={refreshing ? settingsACopy.defaultTrackers.updating : undefined} />
       </Card>
-      <Caption>{trackerListCopy.count(trackerUrls(defaults).length)} · {defaults.updated ? 'Updated ' + new Date(defaults.updated).toLocaleString() : 'No list imported yet'}</Caption>
+      <Caption>{trackerListCopy.count(trackerUrls(defaults).length)} · {defaults.updated ? settingsACopy.defaultTrackers.updatedAt({ date: formatDateTime(new Date(defaults.updated)) }) : settingsACopy.defaultTrackers.noListImportedYet}</Caption>
       {failedSave ? (
         <Banner tone="danger" title={trackerListCopy.saveFailed} actionLabel={trackerListCopy.retry}
           onAction={() => saveDefaults(failedSave)} />
       ) : defaults.scheduleFailed ? (
-        <Banner tone="danger" title={trackerListCopy.scheduleFailed} actionLabel={trackerListCopy.retry}
+        <Banner tone="danger" title={settingsACopy.defaultTrackers.refreshScheduleFailed} actionLabel={trackerListCopy.retry}
           onAction={() => saveDefaults({})} />
       ) : null}
       {!refreshing && (failedImport || defaults.failed) ? (
-        <Banner tone="danger" title={editAddress ? trackerListCopy.importFailed : trackerListCopy.refreshFailed}
+        <Banner tone="danger" title={editAddress ? settingsACopy.defaultTrackers.importFailed : settingsACopy.defaultTrackers.refreshFailed}
           actionLabel={editAddress ? trackerListCopy.edit : trackerListCopy.retry}
           onAction={() => editAddress ? setField('retry') : refresh(retryUrl)} />
       ) : null}
-      <InputSheet inputKind="host" visible={field === 'manual'} title="Custom trackers" initial={defaults.manual}
+      <InputSheet inputKind="host" visible={field === 'manual'} title={settingsACopy.defaultTrackers.customTrackers} initial={defaults.manual}
         validate={text => {
           const checked = checkTrackerText(text);
           return !text.trim() || checked.ok ? null : checked.message;
@@ -77,8 +79,8 @@ export default function DefaultTrackersSettings() {
           saveDefaults({ manual: checked.ok ? checked.urls.join(' ') : '' });
           setField(null);
         }} />
-      <InputSheet inputKind="url" visible={field === 'source' || field === 'retry'} title="Import from URL" initial={field === 'retry' ? retryUrl : defaults.source}
-        validate={text => (!text && field !== 'retry') || /^https:\/\/[^\s/@]+(?:\/\S*)?$/.test(text) ? null : trackerListCopy.invalidSource}
+      <InputSheet inputKind="url" visible={field === 'source' || field === 'retry'} title={settingsACopy.defaultTrackers.importFromURL} initial={field === 'retry' ? retryUrl : defaults.source}
+        validate={text => (!text && field !== 'retry') || /^https:\/\/[^\s/@]+(?:\/\S*)?$/.test(text) ? null : settingsACopy.defaultTrackers.invalidSource}
         onClose={() => setField(null)} onSubmit={text => {
           if (text) refresh(text);
           else {

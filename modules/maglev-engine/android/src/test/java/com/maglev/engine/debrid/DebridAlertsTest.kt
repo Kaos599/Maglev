@@ -1,9 +1,10 @@
 package com.maglev.engine.debrid
 
+import com.maglev.engine.WithEnglishTexts
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class DebridAlertsTest {
+class DebridAlertsTest : WithEnglishTexts() {
     private fun textOf(vararg fields: Pair<String, Any?>): String =
         DebridAlerts.plan(emptyMap(), listOf(mapOf("id" to "j", "name" to "n", *fields)), announce = true).post.single().text
 

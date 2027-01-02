@@ -7,6 +7,7 @@ import { stepDetail, stepIcon, stepLabel, stepsRunning, stepsSummary, traceOpen 
 import { PixelIcon } from '../PixelIcon';
 import { Collapsible } from './Collapsible';
 import { Shimmer } from './Shimmer';
+import { commonCopy } from '../../constants/commonCopy.ts';
 
 /**
  * "Steps" for one turn, after AI Elements' Chain of Thought: a collapsed summary line that opens into the
@@ -27,10 +28,10 @@ export const Trace = memo(function Trace({ steps }: { steps: ProgressStep[] }) {
       <Collapsible
         open={open}
         onToggle={() => setChoice(!open)}
-        accessibilityLabel={`Steps. ${summary}`}
+        accessibilityLabel={commonCopy.assistantUi.steps({ summary })}
         header={
           <>
-            <Text style={styles.title}>Steps</Text>
+            <Text style={styles.title}>{commonCopy.assistantUi.stepsTitle}</Text>
             {running ? (
               <Shimmer text={summary} style={styles.summary} />
             ) : (

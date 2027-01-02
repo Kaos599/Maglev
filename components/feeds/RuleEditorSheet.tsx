@@ -8,6 +8,7 @@ import { haptic } from '../../constants/haptics';
 import { Button, ButtonPair, Chip, ListRow, LoadingDots, Sheet, TextField, Toggle } from '../ui';
 import type { Feed, FeedItem } from '../../utils/feeds';
 import { isInvalidPattern, matchItem } from '../../utils/feedRules';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 const PREVIEW_MAX = 8;
 
@@ -62,7 +63,7 @@ export function RuleEditorSheet({ visible, rule, isNew, feeds, itemsByFeed, onCl
   return (
     <Sheet
       visible={visible}
-      title={deleting ? 'Delete rule?' : isNew ? 'New rule' : 'Edit rule'}
+      title={deleting ? discoveryCopy.feeds.ruleDeleteTitle : isNew ? discoveryCopy.feeds.ruleNew : discoveryCopy.feeds.ruleEdit}
       onClose={page === 'editor' ? onClose : edit}
     >
       {deleting ? (
@@ -76,18 +77,18 @@ export function RuleEditorSheet({ visible, rule, isNew, feeds, itemsByFeed, onCl
           <View style={styles.field}>
             <TextField
               onSurface
-              label="Name"
+              label={discoveryCopy.feeds.ruleName}
               value={draft.name}
               onChangeText={(name) => set({ name })}
-              placeholder="For example, My show in 1080p"
+              placeholder={discoveryCopy.feeds.ruleNameExample({ name: 'My show in 1080p' /* i18n-ok: fixed example rule name */ })}
               size="lg"
-              accessibilityLabel="Rule name"
+              accessibilityLabel={discoveryCopy.feeds.ruleNameLabel}
             />
           </View>
 
-          <Text style={styles.label}>Feeds to watch</Text>
+          <Text style={styles.label}>{discoveryCopy.feeds.feedsToWatch}</Text>
           <View style={styles.wrap}>
-            <Chip label="All feeds" role="checkbox" selected={allFeeds} onPress={() => set({ feedIds: [] })} />
+            <Chip label={discoveryCopy.feeds.allFeeds} role="checkbox" selected={allFeeds} onPress={() => set({ feedIds: [] })} />
             {feeds.map((f) => (
               <Chip key={f.id} label={f.name} role="checkbox" selected={draft.feedIds.includes(f.id)} onPress={() => toggleFeed(f.id)} />
             ))}
@@ -96,97 +97,97 @@ export function RuleEditorSheet({ visible, rule, isNew, feeds, itemsByFeed, onCl
           <View style={styles.field}>
             <TextField
               onSurface
-              label="Title must include"
+              label={discoveryCopy.feeds.includeLabel}
               value={draft.include}
               onChangeText={(include) => set({ include })}
-              placeholder="show name 1080p"
+              placeholder={"show name 1080p" /* i18n-ok: example title terms */}
               mono
               size="lg"
-              help="Every word must appear. Advanced: use /pattern/ for a pattern."
-              error={badInclude ? 'That pattern isn\'t valid, so it matches nothing.' : noInclude && draft.include !== '' ? 'Enter at least one word.' : undefined}
-              accessibilityLabel="Words the title must include"
+              help={discoveryCopy.feeds.includeHelp}
+              error={badInclude ? discoveryCopy.feeds.invalidInclude : noInclude && draft.include !== '' ? discoveryCopy.feeds.enterWord : undefined}
+              accessibilityLabel={discoveryCopy.feeds.includeAccessibility}
             />
           </View>
 
           <View style={styles.field}>
             <TextField
               onSurface
-              label="Skip titles with"
+              label={discoveryCopy.feeds.skipLabel}
               value={draft.exclude}
               onChangeText={(exclude) => set({ exclude })}
-              placeholder="cam hdts"
+              placeholder={"cam hdts" /* i18n-ok: example title terms */}
               mono
               size="lg"
-              help="Any one word is enough to skip."
-              error={badExclude ? 'That pattern isn\'t valid, so it skips nothing.' : undefined}
-              accessibilityLabel="Skip titles with"
+              help={discoveryCopy.feeds.excludeHelp}
+              error={badExclude ? discoveryCopy.feeds.invalidExclude : undefined}
+              accessibilityLabel={discoveryCopy.feeds.skipLabel}
             />
           </View>
 
           <View style={styles.toggles}>
             <ListRow
-              title="Skip episodes I already have"
-              subtitle="Get each episode once, even when other qualities appear."
+              title={discoveryCopy.feeds.skipExistingTitle}
+              subtitle={discoveryCopy.feeds.skipExistingSubtitle}
               accessory={
                 <Toggle
                   value={draft.episodes === 'new_only'}
                   onValueChange={(on) => set({ episodes: on ? 'new_only' : 'all' })}
-                  accessibilityLabel="Skip episodes I already have"
+                  accessibilityLabel={discoveryCopy.feeds.skipExistingTitle}
                 />
               }
             />
             <ListRow
-              title="Start paused"
-              subtitle="Added torrents wait until you resume them."
-              accessory={<Toggle value={draft.startPaused} onValueChange={(startPaused) => set({ startPaused })} accessibilityLabel="Start paused" />}
+              title={discoveryCopy.feeds.startPaused}
+              subtitle={discoveryCopy.feeds.startPausedSubtitle}
+              accessory={<Toggle value={draft.startPaused} onValueChange={(startPaused) => set({ startPaused })} accessibilityLabel={discoveryCopy.feeds.startPaused} />}
             />
             <ListRow
-              title="Rule is on"
-              accessory={<Toggle value={draft.enabled} onValueChange={(enabled) => set({ enabled })} accessibilityLabel="Rule is on" />}
+              title={discoveryCopy.feeds.ruleEnabled}
+              accessory={<Toggle value={draft.enabled} onValueChange={(enabled) => set({ enabled })} accessibilityLabel={discoveryCopy.feeds.ruleEnabled} />}
             />
           </View>
 
-          <Text style={styles.label}>Preview</Text>
+          <Text style={styles.label}>{discoveryCopy.feeds.preview}</Text>
           {watched.length === 0 ? (
-            <Text style={styles.hint}>Add a feed in the Feeds tab to see what this rule would catch.</Text>
+            <Text style={styles.hint}>{discoveryCopy.feeds.addFeedForPreview}</Text>
           ) : !loaded ? (
-            <View style={styles.loading} accessible accessibilityRole="progressbar" accessibilityLabel="Loading feeds" accessibilityState={{ busy: true }}>
+            <View style={styles.loading} accessible accessibilityRole="progressbar" accessibilityLabel={discoveryCopy.feeds.loadingFeeds} accessibilityState={{ busy: true }}>
               <LoadingDots color={colors.textMuted} />
-              <Text style={styles.loadingText}>Loading feeds</Text>
+              <Text style={styles.loadingText}>{discoveryCopy.feeds.loadingFeeds}</Text>
             </View>
           ) : noInclude ? (
-            <Text style={styles.hint}>Add at least one word to see matches.</Text>
+            <Text style={styles.hint}>{discoveryCopy.feeds.addWordForPreview}</Text>
           ) : matches.length === 0 ? (
-            <Text style={styles.hint}>Nothing in your feeds right now matches.</Text>
+            <Text style={styles.hint}>{discoveryCopy.feeds.noPreviewMatches}</Text>
           ) : (
             <View style={styles.preview} accessibilityLiveRegion="polite">
-              <Text style={styles.previewCount}>{`${matches.length} ${matches.length === 1 ? 'item matches' : 'items match'} right now`}</Text>
+              <Text style={styles.previewCount}>{discoveryCopy.feeds.previewCount(matches.length)}</Text>
               {matches.slice(0, PREVIEW_MAX).map((m) => (
                 <Text key={`${m.feedId}:${m.id}`} style={styles.previewItem} numberOfLines={2}>
                   {m.title}
                 </Text>
               ))}
-              {matches.length > PREVIEW_MAX ? <Text style={styles.hint}>{`and ${matches.length - PREVIEW_MAX} more`}</Text> : null}
+              {matches.length > PREVIEW_MAX ? <Text style={styles.hint}>{discoveryCopy.feeds.moreMatches({ count: matches.length - PREVIEW_MAX })}</Text> : null}
             </View>
           )}
-          <Text style={styles.hint}>New items are added when feeds are checked. Items already in the feed aren't downloaded.</Text>
+          <Text style={styles.hint}>{discoveryCopy.feeds.ruleHelp}</Text>
 
           <View style={styles.actions}>
             {onDelete && !isNew ? (
-              <Button label="Delete rule" variant="danger" fullWidth onPress={() => {
+              <Button label={discoveryCopy.feeds.deleteRule} variant="danger" fullWidth onPress={() => {
                 haptic('warn');
                 setPage('delete');
               }} />
             ) : null}
             <ButtonPair>
               <Button
-                label="Save"
+                label={discoveryCopy.feeds.save}
                 guardKey="save-rule"
                 fullWidth
                 disabled={!canSave}
                 onPress={() => onSave({ ...draft, name: draft.name.trim() || draft.include.trim().slice(0, 40) })}
               />
-              <Button label="Cancel" variant="secondary" guardKey="cancel-rule" fullWidth onPress={onClose} />
+              <Button label={discoveryCopy.feeds.cancel} variant="secondary" guardKey="cancel-rule" fullWidth onPress={onClose} />
             </ButtonPair>
           </View>
         </>

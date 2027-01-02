@@ -3,6 +3,7 @@
  * means, and how its file list becomes the screen's own. No React and no engine calls, so the rules read in one place.
  */
 import type { DebridAccount, DebridCheck, DebridDownloadWith, DebridService, Metadata } from 'maglev-engine';
+import { quickShareCopy } from '../constants/copy.ts';
 import { DEBRID_NAMES } from './debridCopy.ts';
 
 /** The "Use debrid" switch. Off (or not decided yet) means no debrid choice shows anywhere and every add is direct. */
@@ -100,11 +101,11 @@ export function checkOutcome(service: DebridService, res: { ok: boolean } & Part
 /** The name in a magnet's `dn=`, or a plain word when it has none. */
 export function magnetName(magnet: string): string {
   const m = /[?&]dn=([^&]+)/i.exec(magnet);
-  if (!m) return 'Magnet link';
+  if (!m) return quickShareCopy.magnetName;
   try {
-    return decodeURIComponent(m[1].replace(/\+/g, ' ')) || 'Magnet link';
+    return decodeURIComponent(m[1].replace(/\+/g, ' ')) || quickShareCopy.magnetName;
   } catch {
-    return 'Magnet link';
+    return quickShareCopy.magnetName;
   }
 }
 

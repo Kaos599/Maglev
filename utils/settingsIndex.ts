@@ -1,8 +1,25 @@
+import { settingsIndexCopy } from '../constants/settingsIndexCopy.ts';
+import { aboutExtrasCopy } from '../constants/aboutCopy.ts';
+import { bookmarkCopy } from '../constants/bookmarkCopy.ts';
+import { browserSettingsCopy, searchEngineNames } from '../constants/browserSettingsCopy.ts';
+import { clipboardCopy } from '../constants/clipboardCopy.ts';
+import { commonCopy } from '../constants/commonCopy.ts';
+import { appIconCopy, audioCopy, backupCopy, browserTabs, errorScreenCopy, fontStyleCopy, highlightCopy, historyCopy, listsCopy, networkAdvancedCopy, networkCopy, notificationsCopy, pageMenuCopy, quickShareCopy, savedFoldersCopy, signInCopy, siteSheetCopy, sortByTypeCopy, statsCopy, subtitleSettingsCopy, tabsCopy, textSizeCopy, updateCopy, videoSitesCopy, watchCopy } from '../constants/copy.ts';
+import { debridSettingsCopy } from '../constants/debridSettingsCopy.ts';
+import { discoveryCopy } from '../constants/discoveryCopy.ts';
+import { filterListsCopy } from '../constants/filterListsCopy.ts';
+import { languageCopy } from '../constants/languageCopy.ts';
+import { passwordCopy } from '../constants/passwordCopy.ts';
+import { settingsACopy } from '../constants/settingsACopy.ts';
+import { settingsBCopy } from '../constants/settingsBCopy.ts';
+import { tipsCopy } from '../constants/tipsCopy.ts';
+import { DEBRID_NAMES } from './debridCopy.ts';
+import { SETTINGS_TITLE } from './subtitles/copy.ts';
+
 /**
  * Searchable index of the settings rows and controls on every page in app/settings.
  * Used by the search box on the Settings tab. Titles are the visible labels.
  */
-
 
 export interface SettingEntry {
   id: string;
@@ -22,25 +39,551 @@ export interface SettingEntry {
   lead?: string[];
   /** A screen outside app/settings that holds the row, for example '/stats'. Replaces the /settings/<page> route. */
   route?: string;
+  /** English section and page names also match when a translation is active. */
+  englishPlace?: string;
 }
 
+/** Visible labels point to the same copy as their rows. Keys are the persistent Settings search IDs. */
+const titles = {
+  "debrid-services": debridSettingsCopy.pageTitle,
+  "debrid-use": debridSettingsCopy.useDebridTitle,
+  "debrid-torbox": DEBRID_NAMES.torbox,
+  "debrid-alldebrid": DEBRID_NAMES.alldebrid,
+  "debrid-realdebrid": DEBRID_NAMES.realdebrid,
+  "debrid-offcloud": DEBRID_NAMES.offcloud,
+  "debrid-premiumize": DEBRID_NAMES.premiumize,
+  "debrid-default": debridSettingsCopy.defaultTitle,
+  "debrid-not-cached": debridSettingsCopy.notCachedTitle,
+  "debrid-remove-done": debridSettingsCopy.removeDoneTitle,
+  "updates-version": settingsBCopy.updates.appVersion,
+  "about-help": aboutExtrasCopy.help.title,
+  "about-report-bug": updateCopy.report.title,
+  "about-export-debug-log": aboutExtrasCopy.debugLog.title,
+  "about-built-by": settingsACopy.about.builtByKaos,
+  "about-reddit": aboutExtrasCopy.reddit.title,
+  "about-support-maglev": aboutExtrasCopy.support.row.title,
+  "about-crash-log": errorScreenCopy.about.clear,
+  "tips-open": tipsCopy.title,
+  "updates-check": updateCopy.check.title,
+  "updates-mode": settingsBCopy.updates.whenFound,
+  "updates-unsigned": updateCopy.unsigned.title,
+  "updates-auto-check": updateCopy.updatesRow.autoCheck,
+  "updates-lists-auto": listsCopy.autoUpdate,
+  "updates-ad-list": listsCopy.adList.title,
+  "updates-sources": listsCopy.sources.title,
+  "updates-highlights": highlightCopy.settingTitle,
+  "subtitles-enabled": SETTINGS_TITLE,
+  "subtitles-auto-new-videos": settingsBCopy.subtitles.autoDownload,
+  "subtitles-languages": subtitleSettingsCopy.languages.title,
+  "subtitles-hearing": subtitleSettingsCopy.hearing.title,
+  "subtitles-sources": subtitleSettingsCopy.sources.title,
+  "subtitles-opensubtitles-account": subtitleSettingsCopy.opensubtitles.title,
+  "opensubtitles-enabled": subtitleSettingsCopy.opensubtitles.enableTitle,
+  "opensubtitles-auto": subtitleSettingsCopy.opensubtitles.useForAutoTitle,
+  "subtitles-privacy": settingsBCopy.subtitles.privacyTitle,
+  "subtitle-languages-yours": subtitleSettingsCopy.languages.yours,
+  "subtitle-languages-all": subtitleSettingsCopy.languages.all,
+  "subtitle-sources-list": subtitleSettingsCopy.sources.pageTitle,
+  "appearance-mode": settingsACopy.interface.mode,
+  "appearance-accent": settingsACopy.interface.accent,
+  "appearance-language": languageCopy.label,
+  "appearance-font": fontStyleCopy.label,
+  "appearance-transfer-details": settingsACopy.interface.downloadPageLook,
+  "appearance-transfer-name-lines": settingsACopy.interface.transferNameLines,
+  "appearance-file-name-lines": settingsACopy.interface.fileNameLines,
+  "appearance-speed-totals": settingsACopy.interface.speedTotals,
+  "appearance-tabs": tabsCopy.label,
+  "appearance-reorder-tabs": tabsCopy.reorder.title,
+  "appearance-tab-names": tabsCopy.showNames.title,
+  "appearance-app-icon": appIconCopy.label,
+  "assistant-enable": settingsACopy.assistant.assistant,
+  "assistant-tokens": settingsACopy.assistant.tokensUsed,
+  "assistant-notice": settingsACopy.assistant.showTheUsageNoticeAgain,
+  "assistant-provider-address": commonCopy.assistantUi.provider.address,
+  "assistant-provider-paste-key": commonCopy.assistantUi.provider.anotherProvider,
+  "backup-backup-folder-and-contents": settingsACopy.backup.backupFolderAndContents,
+  "backup-hourly-backups": settingsACopy.backup.hourlyBackups,
+  "backup-export": backupCopy.export.title,
+  "backup-restore": backupCopy.restore.title,
+  "backup-part-settings": backupCopy.parts.settings,
+  "backup-part-browser": backupCopy.parts.browser,
+  "backup-part-bookmarks": backupCopy.parts.bookmarks,
+  "backup-part-history": backupCopy.parts.history,
+  "backup-part-search": backupCopy.parts.search,
+  "backup-part-feeds": backupCopy.parts.feeds,
+  "backup-part-schedule": backupCopy.parts.schedule,
+  "backup-part-assistant": backupCopy.parts.assistant,
+  "backup-part-torrents": backupCopy.parts.torrents,
+  "backup-part-downloads": backupCopy.parts.downloads,
+  "browser-ad-blocking": browserSettingsCopy.blocking.adBlock,
+  "browser-list-easylist": filterListsCopy.lists["easylist"].name,
+  "browser-list-ubo-filters": filterListsCopy.lists["ubo-filters"].name,
+  "browser-list-easyprivacy": filterListsCopy.lists["easyprivacy"].name,
+  "browser-list-ubo-privacy": filterListsCopy.lists["ubo-privacy"].name,
+  "browser-list-ubo-badware": filterListsCopy.lists["ubo-badware"].name,
+  "browser-list-ubo-unbreak": filterListsCopy.lists["ubo-unbreak"].name,
+  "browser-list-ubo-quick-fixes": filterListsCopy.lists["ubo-quick-fixes"].name,
+  "browser-list-anti-adblock": filterListsCopy.lists["anti-adblock"].name,
+  "browser-list-maglev-fixes": filterListsCopy.lists["maglev-fixes"].name,
+  "browser-list-hagezi-pro": filterListsCopy.lists["hagezi-pro"].name,
+  "browser-list-stevenblack": filterListsCopy.lists["stevenblack"].name,
+  "browser-group-malware": filterListsCopy.groups.malware,
+  "browser-group-multipurpose": filterListsCopy.groups.multipurpose,
+  "browser-group-annoyances": filterListsCopy.groups.annoyances,
+  "browser-list-regions": filterListsCopy.groups.regions,
+  "browser-add-list": filterListsCopy.addList,
+  "browser-update-list": filterListsCopy.updateNow,
+  "browser-allowed-ads": browserSettingsCopy.blocking.adSites,
+  "browser-engine-duckduckgo": searchEngineNames.duckduckgo,
+  "browser-add-search-engine": browserSettingsCopy.general.addEngine,
+  "browser-engine-google": searchEngineNames.google,
+  "browser-engine-bing": searchEngineNames.bing,
+  "browser-engine-brave": searchEngineNames.brave,
+  "browser-open-links": browserSettingsCopy.general.openLinks,
+  "browser-desktop-site": browserSettingsCopy.general.desktopSite,
+  "browser-text-size": textSizeCopy.settingsLabel,
+  "browser-popups-ask": browserTabs.settings.ask,
+  "browser-popups-block": browserTabs.settings.block,
+  "browser-popups-allow": browserTabs.settings.allow,
+  "browser-site-list": browserSettingsCopy.blocking.siteRules,
+  "browser-redirect-toggle": siteSheetCopy.redirectToggle,
+  "browser-site-redirect-destination": browserSettingsCopy.siteRules.addDestination,
+  "browser-site-popup-control": browserSettingsCopy.siteRules.popups,
+  "browser-site-cookies": pageMenuCopy.siteCookies,
+  "browser-redirect-add-site": browserSettingsCopy.siteRules.add,
+  "browser-clear-data": historyCopy.sheet.dataTitle,
+  "browser-private-browsing": historyCopy.settings.private,
+  "browser-keep-private-site-choices": historyCopy.settings.keepSiteChoices,
+  "browser-save-history": historyCopy.settings.save,
+  "browser-suggest-history": historyCopy.settings.suggest,
+  "browser-clear-on-close": historyCopy.settings.clearOnClose,
+  "browser-open-bookmarks": bookmarkCopy.screenTitle,
+  "browser-import-bookmarks": bookmarkCopy.transfer.importRow,
+  "browser-export-bookmarks": bookmarkCopy.transfer.exportRow,
+  "browser-open-history": historyCopy.settings.open,
+  "browser-clear-history": historyCopy.settings.clear,
+  "feeds-auto": settingsACopy.feeds.downloadNewItemsAutomatically,
+  "feeds-interval": settingsACopy.feeds.checkEvery,
+  "feeds-add-rule": settingsACopy.feeds.addRule,
+  "feeds-check-now": settingsACopy.feeds.checkNow,
+  "feeds-open": settingsACopy.feeds.openFeeds,
+  "network-wifi-only": settingsACopy.network.wiFiOnly,
+  "network-share-mobile": settingsACopy.network.shareOnMobileData,
+  "network-vpn-only": settingsACopy.network.onlyDownloadOverAVPN,
+  "speed-boost": networkCopy.boost.title,
+  "speed-boost-limit": networkCopy.boost.limitLabel,
+  "speed-boost-period": networkCopy.boost.periodLabel,
+  "speed-boost-month-start": networkCopy.boost.monthStartTitle,
+  "speed-boost-charging": networkCopy.boost.chargingTitle,
+  "network-advanced": networkAdvancedCopy.rowTitle,
+  "network-port": settingsACopy.networkAdvanced.incomingPort,
+  "network-upnp": settingsACopy.networkAdvanced.upnp,
+  "network-dht": settingsACopy.networkAdvanced.dht,
+  "network-lsd": settingsACopy.networkAdvanced.localPeerDiscovery,
+  "network-proxy-enable": settingsACopy.networkAdvanced.socks5Proxy,
+  "network-proxy-host": settingsACopy.networkAdvanced.host,
+  "network-proxy-port": settingsACopy.networkAdvanced.port,
+  "network-proxy-user": settingsACopy.networkAdvanced.username,
+  "network-proxy-pass": settingsACopy.networkAdvanced.password,
+  "network-encryption": networkAdvancedCopy.encryptionTitle,
+  "network-ip-blocklist": settingsACopy.networkAdvanced.blockBadAddresses,
+  "notifications-reminders": settingsACopy.notifications.reminders,
+  "notifications-finished": settingsACopy.notifications.finishedDownloadAlerts,
+  "notifications-progress": settingsACopy.notifications.liveProgressInStatusBar,
+  "notifications-downloads": notificationsCopy.downloadsTitle,
+  "notifications-big-own": notificationsCopy.bigTitle,
+  "power-charging-only": settingsBCopy.power.chargingOnly,
+  "video-sites-keep-working": settingsBCopy.videoUpdates.autoUpdate,
+  "video-sites-update-mobile": settingsBCopy.videoUpdates.mobileData,
+  "video-sites-helper": settingsBCopy.videoUpdates.reader,
+  "downloads-close-when-done": settingsACopy.downloads.closeWhenDone,
+  "downloads-resume-restart": settingsACopy.downloads.resumeAfterRestart,
+  "power-pause-below": settingsBCopy.power.batteryCutoff,
+  "scheduling-use": settingsBCopy.scheduling.enable,
+  "scheduling-night": settingsBCopy.scheduling.nightPresetTitle,
+  "scheduling-add-rule": settingsBCopy.scheduling.addRule,
+  "search-adult": settingsBCopy.searchProviders.showAdultSources,
+  "search-adult-in-all": settingsBCopy.searchProviders.includeAdultInAll,
+  "search-warn-unsafe": settingsBCopy.searchProviders.warnUnsafe,
+  "search-clear-checks": settingsBCopy.searchProviders.clearSiteChecks,
+  "search-wait-slow": settingsBCopy.searchProviders.waitForSlowSources,
+  "search-results-per-source": settingsBCopy.searchProviders.resultsPerSource,
+  "search-trusted-uploaders": settingsBCopy.searchProviders.trustedOnly,
+  "search-hide-dead": settingsBCopy.searchProviders.hideDead,
+  "search-category": settingsBCopy.searchProviders.mediaKinds,
+  "search-name-lines": settingsBCopy.searchProviders.resultNameLines,
+  "search-jackett": settingsBCopy.searchProviders.connectIndexer,
+  "search-manage": settingsBCopy.searchProviders.manageSources,
+  "search-lists": settingsBCopy.searchProviders.sourceLists,
+  "search-web": settingsBCopy.searchProviders.webSources,
+  "search-options": settingsBCopy.searchProviders.searchOptions,
+  "browser-toolbar-position": browserSettingsCopy.general.toolbarPosition,
+  "browser-toolbar-shortcut": browserSettingsCopy.general.toolbarShortcut,
+  "video-sites-playlist-first": signInCopy.playlistFirst,
+  "speed-download-limit": settingsBCopy.speed.downloadLimit,
+  "speed-upload-limit": settingsBCopy.speed.uploadLimit,
+  "speed-connections": settingsBCopy.speed.connectionsPerTorrent,
+  "speed-active-downloads": settingsBCopy.queue.activeDownloads,
+  "speed-peer-timeout": settingsBCopy.queue.stopStalled,
+  "speed-sharing-at-once": settingsBCopy.queue.activeUploads,
+  "speed-stop-when-done": settingsBCopy.queue.stopWhenDone,
+  "speed-upload-until-shared": settingsBCopy.queue.shareRatio,
+  "speed-share-for": settingsBCopy.queue.shareDuration,
+  "storage-folder": settingsBCopy.storage.downloadFolder,
+  "storage-change": settingsBCopy.storage.changeFolder,
+  "storage-default": settingsBCopy.storage.useDefaultFolder,
+  "storage-sort-by-type": sortByTypeCopy.toggle.title,
+  "storage-type-folders": settingsBCopy.storage.typeFolders,
+  "downloads-add-without-asking": quickShareCopy.setting.title,
+  "watch-risky-sources": watchCopy.riskyRow,
+  "watch-mobile-data": watchCopy.mobileData,
+  "watch-interval": watchCopy.every,
+  "watch-list": watchCopy.title,
+  "storage-saved-folders": savedFoldersCopy.title,
+  "saved-folders-clear": savedFoldersCopy.clearAll,
+  "storage-hide-gallery": settingsBCopy.storage.hideFromGallery,
+  "downloads-offer-links": clipboardCopy.settingTitle,
+  "downloads-default-trackers": settingsACopy.defaultTrackers.defaultTrackers,
+  "trackers-built-in": settingsACopy.defaultTrackers.useBuiltInTrackers,
+  "trackers-custom": settingsACopy.defaultTrackers.customTrackers,
+  "trackers-import": settingsACopy.defaultTrackers.importFromURL,
+  "trackers-daily": settingsACopy.defaultTrackers.refreshEvery24Hours,
+  "trackers-refresh": settingsACopy.defaultTrackers.refreshNow,
+  "downloads-parts": settingsBCopy.parts.fileParts,
+  "downloads-stream-chunks": settingsBCopy.parts.videoParts,
+  "downloads-retry": settingsBCopy.retry.title,
+  "downloads-keep-trying": settingsBCopy.retry.unlimitedTitle,
+  "licenses-read": aboutExtrasCopy.licences.read,
+  "licenses-built-with": aboutExtrasCopy.licences.builtWith,
+  "about-website": aboutExtrasCopy.website.title,
+  "about-privacy": aboutExtrasCopy.privacy.title,
+  "about-open-source-licence": aboutExtrasCopy.licence.title,
+  "about-source-code": settingsACopy.about.sourceCodeOnGitHub,
+  "whats-new-latest": aboutExtrasCopy.releaseNotes,
+  "appearance-swipe-actions": settingsACopy.interface.swipeToPauseOrRemove,
+  "appearance-vibration": settingsACopy.interface.vibration,
+  "appearance-file-icons": settingsACopy.interface.showFileTypeIconsInTransfers,
+  "browser-group-tab-icons": browserTabs.groups.stripSetting,
+  "browser-hide-tab-previews": browserTabs.groups.hidePreviews,
+  "browser-links-in-group": browserTabs.groups.setting,
+  "browser-dark-pages": browserTabs.settings.darkPages,
+  "browser-start-frequent": browserSettingsCopy.startPage.showFrequent,
+  "browser-start-bookmarks": browserSettingsCopy.startPage.showBookmarks,
+  "browser-block-lists": browserSettingsCopy.blocking.blocklists,
+  "browser-hide-small": browserSettingsCopy.media.hideSmall,
+  "browser-say-files-found": browserSettingsCopy.media.sayFound,
+  "browser-name-after-page": browserSettingsCopy.media.namePage,
+  "browser-files-button": browserSettingsCopy.media.filesButton,
+  "browser-files-button-place": browserSettingsCopy.media.filesButtonPlace,
+  "video-sites-share-action": videoSitesCopy.shareAction.label,
+  "video-sites-type": settingsBCopy.videoSites.saveAs,
+  "video-sites-audio-quality": audioCopy.qualityLabel,
+  "video-sites-audio-format": audioCopy.formatLabel,
+  "video-sites-mp3-bitrate": audioCopy.mp3Label,
+  "video-sites-lyrics": audioCopy.lyricsLabel,
+  "video-sites-quality": settingsBCopy.videoSites.videoQuality,
+  "video-sites-sound-language": settingsBCopy.videoSites.soundLanguage,
+  "video-sites-embed": videoSitesCopy.embedInVideo.title,
+  "video-sites-playlist-folders": videoSitesCopy.playlist.folders,
+  "video-sites-playlist-numbering": videoSitesCopy.playlist.numbering,
+  "video-sites-sign-in": signInCopy.settingsRow,
+  "video-sites-sign-in-add": signInCopy.addSite,
+  "video-sites-sign-in-other": signInCopy.otherWays,
+  "browser-block-cookies": browserSettingsCopy.privacy.blockCookies,
+  "browser-passwords": passwordCopy.title,
+  "passwords-charge": passwordCopy.charge.section,
+  "passwords-asking": passwordCopy.page.asking,
+  "passwords-saved": passwordCopy.page.saved,
+  "passwords-undo": passwordCopy.page.undoImport,
+  "passwords-import": passwordCopy.page.import,
+  "passwords-export": passwordCopy.page.export,
+  "passwords-never": passwordCopy.page.never,
+  "browser-gpc": browserSettingsCopy.privacy.gpc,
+  "browser-https-first": browserSettingsCopy.advanced.httpsFirst,
+  "browser-hub-general": browserSettingsCopy.sections.general,
+  "browser-hub-start": browserSettingsCopy.sections.startPage,
+  "browser-hub-privacy": browserSettingsCopy.sections.privacy,
+  "browser-hub-blocking": browserSettingsCopy.sections.blocking,
+  "browser-hub-more": browserSettingsCopy.sections.extras,
+  "browser-ad-sites-search": browserSettingsCopy.sites.search,
+  "browser-blocking-this-site": siteSheetCopy.adsToggle,
+  "browser-site-rules-search": browserSettingsCopy.sites.search,
+  "browser-blocked-popups-search": browserSettingsCopy.sites.search,
+  "browser-popups-blocked": browserSettingsCopy.blockedPopups.row,
+  "backup-include-stats": backupCopy.includeStats.restore,
+  "about-copy-crash-report": errorScreenCopy.copy,
+  "about-clear-slow-start-notes": errorScreenCopy.about.clearSlowStart,
+  "about-copy-slow-start-report": errorScreenCopy.about.copySlowStart,
+  "feeds-rule-skip-episodes": discoveryCopy.feeds.skipExistingTitle,
+  "feeds-rule-start-paused": discoveryCopy.feeds.startPaused,
+  "feeds-rule-enabled": discoveryCopy.feeds.ruleEnabled,
+  "stats-open": statsCopy.title,
+  "stats-forget": settingsIndexCopy.title.statsForget,
+  "stats-year-ticket": statsCopy.year.title,
+  "stats-share-card": statsCopy.menu.shareCard,
+  "stats-keep": statsCopy.privacy.keep,
+  "settings-stop-maglev": notificationsCopy.stopTitle,
+  "video-sites-page": settingsBCopy.videoSites.title,
+} as const;
+
+const pageTitles: Record<string, string> = {
+  "debrid": debridSettingsCopy.pageTitle,
+  "updates": settingsBCopy.updates.title,
+  "about": settingsACopy.about.about,
+  "tips": tipsCopy.title,
+  "subtitles": SETTINGS_TITLE,
+  "opensubtitles": subtitleSettingsCopy.opensubtitles.pageTitle,
+  "subtitle-languages": subtitleSettingsCopy.languages.title,
+  "subtitle-sources": subtitleSettingsCopy.sources.pageTitle,
+  "interface": settingsACopy.interface.appearance,
+  "language": languageCopy.label,
+  "assistant": settingsACopy.assistant.assistant,
+  "backup": backupCopy.title,
+  "browser-blocking": settingsIndexCopy.subpage({ page: browserSettingsCopy.hubTitle, section: browserSettingsCopy.sections.blocking }),
+  "browser-blocklists": settingsIndexCopy.subpage({ page: browserSettingsCopy.hubTitle, section: browserSettingsCopy.sections.blocklists }),
+  "browser-general": settingsIndexCopy.subpage({ page: browserSettingsCopy.hubTitle, section: browserSettingsCopy.sections.general }),
+  "browser-site-list": settingsIndexCopy.subpage({ page: browserSettingsCopy.hubTitle, section: browserSettingsCopy.blocking.siteRules }),
+  "browser-privacy": settingsIndexCopy.subpage({ page: browserSettingsCopy.hubTitle, section: browserSettingsCopy.sections.privacy }),
+  "browser": browserSettingsCopy.hubTitle,
+  "feeds": settingsACopy.feeds.autoDownload,
+  "network": settingsACopy.network.network,
+  "speed": settingsBCopy.speed.title,
+  "network-advanced": networkAdvancedCopy.pageTitle,
+  "notifications": settingsACopy.notifications.notifications,
+  "power": settingsBCopy.power.title,
+  "video-sites": settingsBCopy.videoSites.title,
+  "downloads": settingsACopy.downloads.addingAndFinishing,
+  "scheduling": settingsBCopy.scheduling.title,
+  "search-providers": settingsBCopy.searchProviders.title,
+  "storage": settingsBCopy.storage.title,
+  "watch": watchCopy.title,
+  "saved-folders": settingsIndexCopy.subpage({ page: settingsBCopy.storage.title, section: savedFoldersCopy.title }),
+  "default-trackers": settingsACopy.defaultTrackers.defaultTrackers,
+  "licenses": aboutExtrasCopy.licences.title,
+  "whats-new": aboutExtrasCopy.releaseNotes,
+  "browser-start": settingsIndexCopy.subpage({ page: browserSettingsCopy.hubTitle, section: browserSettingsCopy.sections.startPage }),
+  "browser-more": settingsIndexCopy.subpage({ page: browserSettingsCopy.hubTitle, section: browserSettingsCopy.sections.extras }),
+  "video-sites-sign-in": signInCopy.settingsRow,
+  "passwords": settingsIndexCopy.subpage({ page: browserSettingsCopy.hubTitle, section: passwordCopy.title }),
+  "browser-ad-sites": settingsIndexCopy.subpage({ page: browserSettingsCopy.hubTitle, section: browserSettingsCopy.blocking.adSites }),
+  "browser-blocked-popups": settingsIndexCopy.subpage({ page: browserSettingsCopy.hubTitle, section: browserSettingsCopy.blockedPopups.title }),
+  "stats": statsCopy.title,
+  "settings": settingsIndexCopy.page["settings"],
+};
+
+const sectionTitles: Readonly<Record<string, string>> = {
+  "debrid-torbox": debridSettingsCopy.servicesHeader,
+  "debrid-alldebrid": debridSettingsCopy.servicesHeader,
+  "debrid-realdebrid": debridSettingsCopy.servicesHeader,
+  "debrid-offcloud": debridSettingsCopy.servicesHeader,
+  "debrid-premiumize": debridSettingsCopy.servicesHeader,
+  "debrid-default": debridSettingsCopy.addingHeader,
+  "debrid-not-cached": debridSettingsCopy.addingHeader,
+  "debrid-remove-done": debridSettingsCopy.addingHeader,
+  "updates-version": settingsBCopy.updates.appSection,
+  "tips-open": settingsBCopy.settings.sections.app,
+  "updates-check": settingsBCopy.updates.appSection,
+  "updates-mode": settingsBCopy.updates.appSection,
+  "updates-unsigned": settingsBCopy.updates.appSection,
+  "updates-auto-check": settingsBCopy.updates.appSection,
+  "updates-lists-auto": settingsBCopy.updates.listsSection,
+  "updates-ad-list": settingsBCopy.updates.listsSection,
+  "updates-sources": settingsBCopy.updates.listsSection,
+  "updates-highlights": settingsBCopy.updates.appSection,
+  "subtitles-languages": settingsBCopy.subtitles.matchingSection,
+  "subtitles-hearing": settingsBCopy.subtitles.matchingSection,
+  "subtitles-sources": settingsBCopy.subtitles.sourcesSection,
+  "subtitles-opensubtitles-account": settingsBCopy.subtitles.sourcesSection,
+  "opensubtitles-auto": subtitleSettingsCopy.opensubtitles.quotaSection,
+  "subtitle-languages-yours": subtitleSettingsCopy.languages.yours,
+  "subtitle-languages-all": subtitleSettingsCopy.languages.all,
+  "assistant-provider-address": settingsACopy.assistant.provider,
+  "assistant-provider-paste-key": settingsACopy.assistant.provider,
+  "backup-part-settings": backupCopy.exportPartsHeader,
+  "backup-part-browser": backupCopy.exportPartsHeader,
+  "backup-part-bookmarks": backupCopy.exportPartsHeader,
+  "backup-part-history": backupCopy.exportPartsHeader,
+  "backup-part-search": backupCopy.exportPartsHeader,
+  "backup-part-feeds": backupCopy.exportPartsHeader,
+  "backup-part-schedule": backupCopy.exportPartsHeader,
+  "backup-part-assistant": backupCopy.exportPartsHeader,
+  "backup-part-torrents": backupCopy.exportPartsHeader,
+  "backup-part-downloads": backupCopy.exportPartsHeader,
+  "browser-ad-blocking": browserSettingsCopy.headers.ads,
+  "browser-list-easylist": filterListsCopy.groups.builtIn,
+  "browser-list-ubo-filters": filterListsCopy.groups.builtIn,
+  "browser-list-easyprivacy": filterListsCopy.groups.builtIn,
+  "browser-list-ubo-privacy": filterListsCopy.groups.builtIn,
+  "browser-list-ubo-badware": filterListsCopy.groups.builtIn,
+  "browser-list-ubo-unbreak": filterListsCopy.groups.builtIn,
+  "browser-list-ubo-quick-fixes": filterListsCopy.groups.builtIn,
+  "browser-list-anti-adblock": filterListsCopy.groups.builtIn,
+  "browser-list-maglev-fixes": filterListsCopy.groups.builtIn,
+  "browser-list-hagezi-pro": filterListsCopy.groups.builtIn,
+  "browser-list-stevenblack": filterListsCopy.groups.builtIn,
+  "browser-group-malware": filterListsCopy.groups.malware,
+  "browser-group-multipurpose": filterListsCopy.groups.multipurpose,
+  "browser-group-annoyances": filterListsCopy.groups.annoyances,
+  "browser-list-regions": filterListsCopy.groups.regions,
+  "browser-add-list": filterListsCopy.groups.builtIn,
+  "browser-allowed-ads": browserSettingsCopy.headers.ads,
+  "browser-engine-duckduckgo": browserSettingsCopy.headers.searchEngine,
+  "browser-add-search-engine": browserSettingsCopy.headers.searchEngine,
+  "browser-engine-google": browserSettingsCopy.headers.searchEngine,
+  "browser-engine-bing": browserSettingsCopy.headers.searchEngine,
+  "browser-engine-brave": browserSettingsCopy.headers.searchEngine,
+  "browser-open-links": browserSettingsCopy.headers.otherApps,
+  "browser-desktop-site": browserSettingsCopy.headers.pages,
+  "browser-text-size": browserSettingsCopy.headers.textSize,
+  "browser-popups-ask": browserSettingsCopy.headers.popups,
+  "browser-popups-block": browserSettingsCopy.headers.popups,
+  "browser-popups-allow": browserSettingsCopy.headers.popups,
+  "browser-site-list": browserSettingsCopy.headers.popups,
+  "browser-clear-data": browserSettingsCopy.headers.cookies,
+  "browser-private-browsing": browserSettingsCopy.headers.history,
+  "browser-keep-private-site-choices": browserSettingsCopy.headers.history,
+  "browser-save-history": browserSettingsCopy.headers.history,
+  "browser-suggest-history": browserSettingsCopy.headers.history,
+  "browser-clear-on-close": browserSettingsCopy.headers.history,
+  "browser-open-bookmarks": browserSettingsCopy.groups.pages,
+  "browser-import-bookmarks": browserSettingsCopy.groups.pages,
+  "browser-export-bookmarks": browserSettingsCopy.groups.pages,
+  "browser-open-history": browserSettingsCopy.groups.pages,
+  "browser-clear-history": browserSettingsCopy.headers.history,
+  "feeds-add-rule": settingsACopy.feeds.rules,
+  "feeds-check-now": settingsACopy.feeds.status,
+  "feeds-open": settingsACopy.feeds.rules,
+  "speed-boost": settingsIndexCopy.section.boost,
+  "speed-boost-limit": networkCopy.boost.header,
+  "speed-boost-period": networkCopy.boost.header,
+  "speed-boost-month-start": networkCopy.boost.header,
+  "speed-boost-charging": networkCopy.boost.header,
+  "network-port": settingsACopy.networkAdvanced.connection,
+  "network-upnp": settingsACopy.networkAdvanced.connection,
+  "network-dht": settingsACopy.networkAdvanced.connection,
+  "network-lsd": settingsACopy.networkAdvanced.connection,
+  "network-proxy-enable": settingsACopy.networkAdvanced.proxy,
+  "network-proxy-host": settingsACopy.networkAdvanced.proxy,
+  "network-proxy-port": settingsACopy.networkAdvanced.proxy,
+  "network-proxy-user": settingsACopy.networkAdvanced.proxy,
+  "network-proxy-pass": settingsACopy.networkAdvanced.proxy,
+  "network-encryption": settingsACopy.networkAdvanced.encryption,
+  "network-ip-blocklist": settingsACopy.networkAdvanced.ipBlocklist,
+  "video-sites-keep-working": settingsBCopy.videoUpdates.title,
+  "video-sites-update-mobile": settingsBCopy.videoUpdates.title,
+  "video-sites-helper": settingsBCopy.videoUpdates.title,
+  "downloads-close-when-done": settingsACopy.downloads.whenDownloadsFinish,
+  "downloads-resume-restart": settingsACopy.downloads.whenDownloadsFinish,
+  "scheduling-add-rule": settingsBCopy.scheduling.rules,
+  "search-adult": settingsBCopy.searchProviders.visibility,
+  "search-adult-in-all": settingsBCopy.searchProviders.visibility,
+  "search-warn-unsafe": settingsBCopy.searchProviders.visibility,
+  "search-clear-checks": settingsBCopy.searchProviders.visibility,
+  "search-wait-slow": settingsBCopy.searchProviders.behavior,
+  "search-results-per-source": settingsBCopy.searchProviders.behavior,
+  "search-trusted-uploaders": settingsBCopy.searchProviders.behavior,
+  "search-hide-dead": settingsBCopy.searchProviders.behavior,
+  "search-category": settingsBCopy.searchProviders.mediaKinds,
+  "search-name-lines": settingsBCopy.searchProviders.results,
+  "search-jackett": settingsBCopy.searchProviders.manageSources,
+  "browser-toolbar-position": browserSettingsCopy.headers.toolbar,
+  "browser-toolbar-shortcut": browserSettingsCopy.headers.toolbar,
+  "speed-download-limit": settingsBCopy.speed.limitsSection,
+  "speed-upload-limit": settingsBCopy.speed.limitsSection,
+  "speed-connections": settingsBCopy.speed.limitsSection,
+  "speed-active-downloads": settingsBCopy.speed.queueSection,
+  "speed-peer-timeout": settingsBCopy.speed.queueSection,
+  "speed-sharing-at-once": settingsBCopy.speed.queueSection,
+  "speed-stop-when-done": settingsBCopy.speed.queueSection,
+  "speed-upload-until-shared": settingsBCopy.speed.queueSection,
+  "speed-share-for": settingsBCopy.speed.queueSection,
+  "storage-type-folders": settingsBCopy.storage.typeFolders,
+  "downloads-add-without-asking": settingsACopy.downloads.addingDownloads,
+  "downloads-offer-links": settingsACopy.downloads.addingDownloads,
+  "downloads-default-trackers": settingsACopy.downloads.torrents,
+  "video-sites-playlist-first": signInCopy.settingsRow,
+  "downloads-parts": settingsACopy.downloads.linkDownloads,
+  "downloads-stream-chunks": settingsACopy.downloads.linkDownloads,
+  "downloads-retry": settingsACopy.downloads.linkDownloads,
+  "downloads-keep-trying": settingsACopy.downloads.linkDownloads,
+  "browser-group-tab-icons": browserTabs.groups.settingsSection,
+  "browser-hide-tab-previews": browserTabs.groups.settingsSection,
+  "browser-links-in-group": browserTabs.groups.settingsSection,
+  "browser-dark-pages": browserSettingsCopy.headers.pages,
+  "browser-start-frequent": browserSettingsCopy.headers.blankTab,
+  "browser-start-bookmarks": browserSettingsCopy.headers.blankTab,
+  "browser-block-lists": browserSettingsCopy.headers.ads,
+  "browser-hide-small": browserSettingsCopy.headers.foundFiles,
+  "browser-say-files-found": browserSettingsCopy.headers.foundFiles,
+  "browser-name-after-page": browserSettingsCopy.headers.foundFiles,
+  "browser-files-button": browserSettingsCopy.headers.foundFiles,
+  "browser-files-button-place": browserSettingsCopy.headers.foundFiles,
+  "browser-block-cookies": browserSettingsCopy.headers.cookies,
+  "browser-passwords": browserSettingsCopy.groups.privacySafety,
+  "passwords-asking": passwordCopy.page.section,
+  "passwords-saved": passwordCopy.page.section,
+  "passwords-undo": passwordCopy.page.section,
+  "passwords-import": passwordCopy.page.section,
+  "passwords-export": passwordCopy.page.section,
+  "passwords-never": passwordCopy.page.section,
+  "browser-gpc": browserSettingsCopy.headers.cookies,
+  "browser-https-first": browserSettingsCopy.headers.security,
+  "browser-hub-general": browserSettingsCopy.groups.browsing,
+  "browser-hub-start": browserSettingsCopy.groups.browsing,
+  "browser-hub-privacy": browserSettingsCopy.groups.privacySafety,
+  "browser-hub-blocking": browserSettingsCopy.groups.privacySafety,
+  "browser-hub-more": browserSettingsCopy.groups.more,
+  "browser-popups-blocked": browserSettingsCopy.headers.popups,
+  "backup-include-stats": backupCopy.exportPartsHeader,
+  "feeds-rule-skip-episodes": settingsACopy.feeds.rules,
+  "feeds-rule-start-paused": settingsACopy.feeds.rules,
+  "feeds-rule-enabled": settingsACopy.feeds.rules,
+  "stats-open": settingsBCopy.settings.sections.app,
+  "stats-forget": settingsBCopy.settings.sections.app,
+  "stats-year-ticket": settingsBCopy.settings.sections.app,
+  "stats-share-card": settingsBCopy.settings.sections.app,
+  "stats-keep": settingsBCopy.settings.sections.app,
+};
+
+const translatedKeywords: Readonly<Record<string, string>> = settingsIndexCopy.keywords;
+const translatedLeads: Readonly<Record<string, string>> = settingsIndexCopy.lead;
+
+/** A translated list uses a pipe between search phrases; spaces within a phrase are significant. */
+const phrases = (source?: string) => source?.split('|').map((word) => word.trim()).filter(Boolean) ?? [];
+
 const e = (
-  id: string,
-  title: string,
+  id: keyof typeof titles,
+  englishTitle: string,
   page: string,
-  pageTitle: string,
+  englishPage: string,
   keywords: string[],
-  section?: string,
+  englishSection?: string,
   extra?: { lead?: string[]; route?: string },
-): SettingEntry => ({
-  id,
-  title,
-  page,
-  pageTitle,
-  section,
-  keywords,
-  ...extra,
-});
+): SettingEntry => {
+  const localizedTitle = titles[id];
+  const localizedPage = pageTitles[page] ?? englishPage;
+  const localizedSection = englishSection && (sectionTitles[id] ?? englishSection);
+  const localizedKeywords = phrases(translatedKeywords[id]).filter((word) => !keywords.includes(word));
+  // In some languages the app and subtitle labels are identical. Keep the
+  // picker first for its own title and the option that follows the phone.
+  const lead = [...new Set([...(extra?.lead ?? []), ...phrases(translatedLeads[id])])];
+  const englishTitleAlias = localizedTitle === englishTitle ? [] : [englishTitle];
+  return {
+    ...extra,
+    id,
+    title: localizedTitle,
+    page,
+    pageTitle: localizedPage,
+    section: localizedSection,
+    englishPlace: localizedPage === englishPage && localizedSection === englishSection
+      ? undefined
+      : [englishSection, englishPage].filter(Boolean).join(' '),
+    keywords: [...keywords, ...localizedKeywords, ...englishTitleAlias],
+    lead: id === "subtitles-languages"
+      ? lead.filter((phrase) => ![languageCopy.label, languageCopy.options[0].label].some((label) => norm(phrase) === norm(label)))
+      : lead.length ? lead : undefined,
+  };
+};
 
 const ALL_SETTINGS: SettingEntry[] = [
   // Debrid services
@@ -377,6 +920,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Subtitles",
     ["subtitles", "captions", "language", "languages", "phone language", "order", "english", "foreign"],
     "Looking for",
+    { lead: ["languages", "english", "phone language"] },
   ),
   e(
     "subtitles-hearing",
@@ -491,6 +1035,20 @@ const ALL_SETTINGS: SettingEntry[] = [
     "yellow",
     "green",
   ],
+  ),
+  e(
+    "appearance-language",
+    "Language",
+    "language",
+    "Language",
+    ["language", "app language", "phone language", "system language", "english", "locale", "translation", "change language",
+      "general", "experimental", settingsBCopy.settings.sections.general,
+      ...languageCopy.options.map((option) => option.label)],
+    undefined,
+    { lead: [
+      languageCopy.label, languageCopy.options[0].label, "language", "language app", "app language", "phone's language", "ui language",
+      "appearance language", `${settingsACopy.interface.appearance} ${languageCopy.label}`,
+    ] },
   ),
   e(
     "appearance-font",
@@ -3680,10 +4238,16 @@ const WEAK_WORDS = new Set([
   "app", "always", "best", "download", "downloads", "each", "file", "files", "option", "options", "setting", "settings", "time",
 ]);
 
-/** Lowercase and drop every character that is not a letter or digit, so "Wi-Fi", "wi fi" and "wifi" match alike. */
+/** Match punctuation variants and optional Latin accents while keeping marks in other scripts. */
 function norm(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9À-￿]/g, "");
+  return text.toLowerCase()
+    .normalize('NFD')
+    .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{N}\p{M}]/gu, "");
 }
+
+const WORDS_WITHOUT_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
 /** Consonant pair left by a suffix ("plugg" -> "plug"). l, s, f and z keep their pair ("call", "pass"). */
 function collapseDouble(s: string): string {
@@ -3743,6 +4307,7 @@ interface Fields {
   keywords: Part[];
   /** Section and page name. Never fuzzy-matched. */
   place: Part;
+  englishPlace?: Part;
   /** Title and keyword words of 3+ letters, the only words a typo can match. */
   tokens: string[];
   /** Title words of 3+ letters. A typo that hits one ranks above a typo that only hits a keyword. */
@@ -3760,17 +4325,18 @@ function fieldsOf(entry: SettingEntry): Fields {
     const tokens = [title, ...keywords]
       .flatMap((p) => p.words)
       .filter((t) => t.length >= 3);
-    f = { title, keywords, place, tokens, titleTokens: title.words.filter((t) => t.length >= 3) };
+    const englishPlace = entry.englishPlace ? partOf(entry.englishPlace) : undefined;
+    f = { title, keywords, place, englishPlace, tokens, titleTokens: title.words.filter((t) => t.length >= 3) };
     fieldCache.set(entry, f);
   }
   return f;
 }
 
-/** True when a stemmed query word occurs in a field. Words over 3 letters match anywhere; shorter ones match a word start. */
+/** Short queries match a word start where words are spaced, and substrings in scripts used without spaces. */
 function partMatch(part: Part, q: string): boolean {
   // Duration and vibration both contain “ratio” but describe different controls.
   if (q === 'ratio') return part.words.includes(q);
-  if (q.length > 3) return part.flat.includes(q);
+  if (q.length > 3 || WORDS_WITHOUT_SPACES.test(q)) return part.flat.includes(q);
   return part.words.some((w) => w.startsWith(q));
 }
 
@@ -3814,7 +4380,7 @@ function directTier(f: Fields, q: string): number {
   if (f.title.flat.startsWith(q)) return 0;
   if (partMatch(f.title, q)) return 1;
   if (f.keywords.some((k) => partMatch(k, q))) return 2;
-  if (partMatch(f.place, q)) return 3;
+  if (partMatch(f.place, q) || (f.englishPlace && partMatch(f.englishPlace, q))) return 3;
   return -1;
 }
 
@@ -3826,7 +4392,7 @@ function directTier(f: Fields, q: string): number {
 function memberTier(f: Fields, m: string): number {
   if (m.length <= 3) {
     if (f.title.words.includes(m) || f.keywords.some((k) => k.words.includes(m))) return 2.5;
-    if (f.place.words.includes(m)) return 3.5;
+    if (f.place.words.includes(m) || f.englishPlace?.words.includes(m)) return 3.5;
     return -1;
   }
   const t = directTier(f, m);
@@ -3904,7 +4470,7 @@ export function searchSettings(
   const matchable =
     content.length === 1
       ? content
-      : content.filter((w) => w.length >= 3 || /\d/.test(w));
+      : content.filter((w) => w.length >= 3 || /\d/.test(w) || WORDS_WITHOUT_SPACES.test(w));
   const strong = matchable.filter((w) => !WEAK_WORDS.has(w));
   const relaxed = matchable.length === 2 && strong.length === 1;
   const need =

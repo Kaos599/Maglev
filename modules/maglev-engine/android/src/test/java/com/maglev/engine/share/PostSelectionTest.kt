@@ -1,5 +1,6 @@
 package com.maglev.engine.share
 
+import com.maglev.engine.WithEnglishTexts
 import com.maglev.engine.videosites.BatchRules
 import com.maglev.engine.videosites.PhotoReader
 import com.maglev.engine.videosites.PlaylistQueue
@@ -16,7 +17,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-class PostSelectionTest {
+class PostSelectionTest : WithEnglishTexts() {
     private val six = (1..6).map { PostTile(it, true, "https://example.test/small$it") }
 
     @Test fun twoOfSixKeepTheirPositionsEvenIfTheCardChanges() {

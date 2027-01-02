@@ -22,11 +22,12 @@ VARIABLES
   dl,         \* each tapped file: where it is, whose session its page belonged to, whose cookies it holds
   saved,      \* files whose cookies were written to disk
   jars,       \* sessions whose cookies are still in their profile's folder on disk
+  emptyStamp, \* last sweep found no private profiles and none have opened since
   old         \* those of them that an earlier run of Maglev left behind
 
-vars == <<views, epoch, session, dl, saved, jars, old>>
+vars == <<views, epoch, session, dl, saved, jars, old, emptyStamp>>
 
-disk == <<jars, old>>
+disk == <<jars, old, emptyStamp>>
 Sessions == 1..MaxOpens
 IsOpen(s) == views > 0 /\ session = s
 
@@ -44,6 +45,7 @@ TypeOK ==
   /\ saved \subseteq Downloads
   /\ jars \subseteq Sessions
   /\ old \subseteq jars
+  /\ emptyStamp \in BOOLEAN
 
 Init ==
   /\ views = 0
@@ -53,6 +55,7 @@ Init ==
   /\ saved = {}
   /\ jars = {}
   /\ old = {}
+  /\ emptyStamp = FALSE
 
 \* What the page tells the app about its session. The rejected design takes the number of the newest tab.
 IdNow == IF DESIGN = "epochPerView" THEN epoch ELSE session
@@ -64,6 +67,7 @@ YouOpenPrivateTab ==
   /\ views < Views
   /\ epoch < MaxOpens
   /\ views' = views + 1
+  /\ emptyStamp' = FALSE
   /\ epoch' = epoch + 1
   /\ session' = IF views = 0 THEN epoch + 1 ELSE session
   /\ jars' = IF views = 0 THEN jars \cup {epoch + 1} ELSE jars
@@ -82,14 +86,21 @@ JarEmptied(s) ==
   /\ s \in jars \ old
   /\ ~IsOpen(s)
   /\ jars' = jars \ {s}
-  /\ UNCHANGED <<views, epoch, session, dl, saved, old>>
+  /\ UNCHANGED <<views, epoch, session, dl, saved, old, emptyStamp>>
+
+\* The store returned no private profiles. Losing this stamp just makes the next start ask again.
+RecordEmpty ==
+  /\ jars = {}
+  /\ emptyStamp' = TRUE
+  /\ UNCHANGED <<views, epoch, session, dl, saved, jars, old>>
 
 \* Maglev starts again and deletes the profiles earlier runs left.
 NextStartSweeps(s) ==
+  /\ ~emptyStamp
   /\ s \in old
   /\ jars' = jars \ {s}
   /\ old' = old \ {s}
-  /\ UNCHANGED <<views, epoch, session, dl, saved>>
+  /\ UNCHANGED <<views, epoch, session, dl, saved, emptyStamp>>
 
 YouTapFile(d) ==
   /\ views > 0
@@ -130,9 +141,10 @@ AndroidClosesMaglev ==
   /\ views' = 0
   /\ dl' = [d \in Downloads |-> IF dl[d].st = "new" THEN New ELSE [New EXCEPT !.st = "lost"]]
   /\ old' = jars
-  /\ UNCHANGED <<epoch, session, saved, jars>>
+  /\ UNCHANGED <<epoch, session, saved, jars, emptyStamp>>
 
 Next ==
+  \/ RecordEmpty
   \/ YouOpenPrivateTab
   \/ YouClosePrivateTab
   \/ \E d \in Downloads : YouTapFile(d) \/ ReadStarts(d) \/ ReadEnds(d) \/ Sent(d)
@@ -145,6 +157,8 @@ Spec == Init /\ [][Next]_vars
 FairSpec == Spec /\ \A s \in Sessions : WF_vars(JarEmptied(s)) /\ WF_vars(NextStartSweeps(s))
 
 \* Rules.
+
+SkipOnlyEmpty == emptyStamp => jars = {}
 
 \* A download holds the cookies of the session its page belonged to, or none.
 OwnJarOnly == \A d \in Downloads : dl[d].got \in {None, dl[d].session}

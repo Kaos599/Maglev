@@ -7,6 +7,7 @@ import { Caption, InputSheet } from '../settings/SettingsParts';
 import { SliderSetting } from '../settings/SliderSetting';
 import { SPEED_STOPS, bpsToMb, formatLimitMb, mbToBps, parseMb } from '../../utils/speedLimits';
 import { Sheet } from '../ui';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 type Dir = 'down' | 'up';
 
@@ -121,42 +122,42 @@ export function SpeedLimitSheet({ visible, onClose, limits, onChange, mode = 'bo
 
   return (
     <>
-      <Sheet visible={visible && !moving && custom === null} onClose={onClose} title="Speed limit" subtitle={mode === 'download' ? 'Only for this download' : 'Only for this torrent'}>
+      <Sheet visible={visible && !moving && custom === null} onClose={onClose} title={transfersCopy.detail.speedLimit.title} subtitle={mode === 'download' ? transfersCopy.detail.speedLimit.onlyDownload : transfersCopy.detail.speedLimit.onlyTorrent}>
         <SliderSetting
-          label="Download limit"
+          label={transfersCopy.detail.speedLimit.download}
           stops={SPEED_STOPS}
           value={bpsToMb(shown.downBps)}
           format={formatLimitMb}
           exactPosition
           onChange={(mb) => set('down', mbToBps(mb))}
-          customLabel="Custom"
+          customLabel={transfersCopy.actions.custom}
           onCustom={() => moveTo('down')}
         />
         {mode !== 'download' ? (
           <SliderSetting
-            label="Upload limit"
+            label={transfersCopy.detail.speedLimit.upload}
             stops={SPEED_STOPS}
             value={bpsToMb(shown.upBps)}
             format={formatLimitMb}
             exactPosition
             onChange={(mb) => set('up', mbToBps(mb))}
-            customLabel="Custom"
+            customLabel={transfersCopy.actions.custom}
             onCustom={() => moveTo('up')}
           />
         ) : null}
         {(mode === 'download' ? globalDown > 0 : globalDown > 0 || globalUp > 0) ? (
-          <Caption>The overall limit in Settings still applies. The lower of the two wins.</Caption>
+          <Caption>{transfersCopy.detail.speedLimit.overallNote}</Caption>
         ) : null}
       </Sheet>
       <InputSheet
         visible={visible && !moving && custom !== null}
-        title={custom === 'up' ? 'Custom upload limit' : 'Custom download limit'}
-        subtitle="Enter a speed from 0.1 to 1000 MB/s. Drag the slider to the right end for No limit."
+        title={custom === 'up' ? transfersCopy.detail.speedLimit.customUpload : transfersCopy.detail.speedLimit.customDownload}
+        subtitle={transfersCopy.detail.speedLimit.customSubtitle}
         initial={custom && bps(custom) > 0 ? String(parseFloat(bpsToMb(bps(custom)).toFixed(2))) : ''}
         unit="MB/s"
         numeric
         decimal
-        validate={(raw) => (parseMb(raw) === null ? 'Enter a number from 0.1 to 1000.' : null)}
+        validate={(raw) => (parseMb(raw) === null ? transfersCopy.limits.invalid : null)}
         onClose={() => moveTo(null)}
         onSubmit={(raw) => {
           if (handoff.current) return;

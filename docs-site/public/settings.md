@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 41 Settings screens and 278 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 42 Settings screens and 279 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 278 options across 41 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 279 options across 42 screens.
 
 ## About
 
@@ -276,6 +276,12 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Import from URL | General | Enter an HTTPS address for a list with one tracker per line. Clear the address to forget the imported list. |
 | Refresh every 24 hours | General | Check the imported list once a day. Android may delay background checks. Default: On. Requires a list imported from a URL. |
 | Refresh now | General | Fetch the list again now. If the update fails, Maglev keeps the previous list. |
+
+## Language
+
+| Option | Section | Notes |
+|---|---|---|
+| Language | General | Follow your phone's language or keep Maglev in English. Default: Phone's language. English is the only language available right now. |
 
 ## Languages
 

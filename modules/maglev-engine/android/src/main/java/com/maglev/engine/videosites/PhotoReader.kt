@@ -1,5 +1,7 @@
 package com.maglev.engine.videosites
 
+import com.maglev.engine.R
+import com.maglev.engine.text
 import com.maglev.engine.util.OwnNetwork
 import org.json.JSONArray
 import org.json.JSONObject
@@ -157,7 +159,7 @@ object PhotoReader {
         }
         if (images.length() == 0) return null
         val out = JSONObject()
-            .put("title", title.trim().ifEmpty { "Post on $site" })
+            .put("title", title.trim().ifEmpty { text(R.string.maglev_photo_reader_post_site, site) })
             .put("extractor_key", site)
             .put("webpage_url", page)
             .put("formats", JSONArray())
@@ -509,7 +511,7 @@ object PhotoReader {
             }
         }
         val user = t.optJSONObject("user")?.optString("screen_name", "") ?: ""
-        val title = titleOf(t.optString("text", ""), if (user.isNotEmpty()) "Post by @$user" else "Post on X")
+        val title = titleOf(t.optString("text", ""), if (user.isNotEmpty()) text(R.string.maglev_photo_reader_post_by_handle, user) else text(R.string.maglev_photo_reader_post_site, "X"))
         return answer("X", title, url, items)
     }
 
@@ -539,7 +541,7 @@ object PhotoReader {
         val items = blueskyItems(did, images, post.optJSONObject("record")?.optJSONObject("embed"), pds, ::reachable)
         val handle = post.optJSONObject("author")?.optString("handle", "") ?: ""
         val text = post.optJSONObject("record")?.optString("text", "")
-        return answer("Bluesky", titleOf(text, if (handle.isNotEmpty()) "Post by @$handle" else "Post on Bluesky"), url, items)
+        return answer("Bluesky", titleOf(text, if (handle.isNotEmpty()) text(R.string.maglev_photo_reader_post_by_handle, handle) else text(R.string.maglev_photo_reader_post_site, "Bluesky")), url, items)
     }
 
     /** Resolve each image independently, keeping its place in the post. */
@@ -644,7 +646,7 @@ object PhotoReader {
         if (isVideoPage(html)) return null
         // A post's pictures are its photos; the blog's avatar never is.
         val photos = ogImages(html).filter { !it.contains("avatar", ignoreCase = true) }.map { biggestTumblr(it) }
-        return answer("Tumblr", ogTitle(html).ifEmpty { "Post by $blog" }, url, photos.map { Item(listOf(Size(it, 0, 0))) })
+        return answer("Tumblr", ogTitle(html).ifEmpty { text(R.string.maglev_photo_reader_post_by_blog, blog) }, url, photos.map { Item(listOf(Size(it, 0, 0))) })
     }
 
     /** True when the page says the post is a video (`og:type` of video, or an `og:video` tag). */
@@ -665,7 +667,7 @@ object PhotoReader {
         val o = JSONObject(body)
         if (o.optString("type") != "photo") return null
         val link = o.optString("url")
-        return answer("Flickr", o.optString("title").ifEmpty { "Photo on Flickr" }, url, listOf(Item(listOf(Size(link, o.optInt("width"), o.optInt("height"))))))
+        return answer("Flickr", o.optString("title").ifEmpty { text(R.string.maglev_photo_reader_photo_site, "Flickr") }, url, listOf(Item(listOf(Size(link, o.optInt("width"), o.optInt("height"))))))
     }
 
     // endregion

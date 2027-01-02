@@ -48,7 +48,8 @@ function rig(H, over = {}) {
 async function main() {
   const H = await import('../utils/browser/sessionHandOff.ts');
   const copy = await import('../utils/downloadCopy.ts');
-  const { sessionCopy } = await import('../constants/copy.ts');
+  const { sessionCopy, queueCopy } = await import('../constants/copy.ts');
+  const { browserCopy } = await import('../constants/browserCopy.ts');
   const { MockDownloads } = await import('../modules/maglev-engine/src/MaglevMockDownloads.ts');
   const REFUSED = { ok: false, code: 'SITE_CHECK' };
 
@@ -469,12 +470,16 @@ async function main() {
   const screen = read('app/download/[id].tsx');
   check('after the last no the page can still be opened for one more', /const at = sessionOver\(d\) \? findPage\(d\) : null;[\s\S]{0,200}relinkResume: resumeAfter, \.\.\.\(at \? \{ session: at\.why \} : \{\}\)/.test(screen));
   check('the page draws Paste new link above the one main button', /PASTE_NEW_LINK_LABEL[\s\S]{0,400}variant="primary"[\s\S]{0,300}testID="download-open-site"/.test(screen));
-  for (const f of ['components/browser/FoundDownload.tsx', 'components/browser/StreamSheet.tsx']) {
+  for (const [f, startLabel, startButton] of [
+    ['components/browser/FoundDownload.tsx', browserCopy.download.start, /<Button\s+label=\{bc\.download\.start\}[^>]*disabled=\{[^}]*\|\| relinking\b/],
+    ['components/browser/StreamSheet.tsx', browserCopy.stream.start, /<MorphButton\s+label=\{bc\.stream\.start\}[^>]*disabled=\{[^}]*\|\| relinking\b/],
+  ]) {
     const src = read(f);
     check(`${f} marks a private tab's download`, /privateTab: true/.test(src));
     // Tapped before the answer, they would start a second download of what the first one just got.
-    const greyed = (re) => re.test(src);
-    check(`${f}: Start and Add to queue are grey while the link is on its way`, greyed(/label=\{queueCopy\.addToQueue\}[\s\S]{0,200}?\sdisabled=\{[^}]*\|\| relinking\b/) && greyed(/label="Start"[\s\S]{0,120}?\sdisabled=\{[^}]*\|\| relinking\b/));
+    check(`${f}: Start and Add to queue are grey while the link is on its way`,
+      startLabel === 'Start' && queueCopy.addToQueue === 'Add to queue' && startButton.test(src) &&
+      /label=\{queueCopy\.addToQueue\}[\s\S]{0,200}?\sdisabled=\{[^}]*\|\| relinking\b/.test(src));
     check(`${f} gives a waiting download the found link`, /relinkOutcome\(/.test(src) && /RELINK\.useForThis/.test(src));
   }
   check('another stream that takes over the open sheet starts with its buttons usable', /const mine = \+\+token\.current;[\s\S]{0,200}?setRelinking\(false\);/.test(read('components/browser/StreamSheet.tsx')));

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { ScrollView, StyleSheet, Text, View, StyleProp, ViewStyle } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -183,7 +184,7 @@ export function InputSheet({
   validate,
   onClose,
   onSubmit,
-  submitLabel = 'Save',
+  submitLabel = settingsBCopy.actions.save,
 }: InputSheetProps) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
@@ -234,7 +235,7 @@ export function InputSheet({
       <View style={s.sheetActions}>
         <ButtonPair>
           <Button label={submitLabel} fullWidth onPress={submit} disabled={!!error} />
-          <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+          <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>

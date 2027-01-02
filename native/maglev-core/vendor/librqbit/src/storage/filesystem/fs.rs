@@ -15,6 +15,8 @@ use crate::{
 use crate::storage::{StorageFactory, TorrentStorage, UnsyncedFiles};
 
 use super::{directories::Directories, opened_file::OpenedFile};
+#[cfg(unix)]
+use super::opened_file::FileProof;
 
 /// The OS denied access to a selected payload, independently of session metadata.
 #[derive(Debug)]
@@ -179,6 +181,37 @@ impl TorrentStorage for FilesystemStorage {
             .get(file_id)
             .context("no such file")?
             .check_selected(&self.output_folder.join(filename))
+    }
+
+    #[cfg(unix)]
+    fn start_proof(&self, file_id: usize, filename: &Path, len: u64) -> anyhow::Result<Option<FileProof>> {
+        self.opened_files
+            .get(file_id)
+            .context("no such file")?
+            .start_proof(&self.output_folder.join(filename), len)
+    }
+
+    #[cfg(unix)]
+    fn open_for_proof(&self, file_ids: &[usize]) -> anyhow::Result<Box<dyn TorrentStorage>> {
+        let mut opened_files: Vec<OpenedFile> = self.opened_files.iter().map(|_| OpenedFile::new_dummy()).collect();
+        for &file_id in file_ids {
+            opened_files[file_id] = self.opened_files.get(file_id).context("no such file")?.open_for_proof()?;
+        }
+        Ok(Box::new(Self {
+            opened_files,
+            output_folder: self.output_folder.clone(),
+            directories: self.directories.clone(),
+            read_only: true,
+            unsynced: Default::default(),
+        }))
+    }
+
+    #[cfg(unix)]
+    fn finish_proof(&self, file_id: usize, filename: &Path, proof: &FileProof) -> anyhow::Result<()> {
+        self.opened_files
+            .get(file_id)
+            .context("no such file")?
+            .finish_proof(&self.output_folder.join(filename), proof)
     }
 
     fn remove_selected_file(&self, file_id: usize, filename: &Path) -> anyhow::Result<()> {
