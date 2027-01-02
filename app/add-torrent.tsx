@@ -1362,19 +1362,62 @@ export default function AddTorrentScreen() {
     const freePlan = view.state === 'blocked' && waitingAccount && isFreeTorBox(waitingAccount) ? debridErrorCopy('DEBRID_PLAN_NO_APPS', view.service) : null;
     const checkProblem = !accountsFailed && !freePlan ? accountCheckProblem(waitingAccount, settings.network.vpnOnly) : null;
     const checkingAccount = !accountsFailed && !freePlan && !checkProblem && waitingAccount?.state === 'checking';
+    const blockedPrimary = checkProblem ? (
+      <Button label={debridCopy.openAccount(name)} size="lg" fullWidth onPress={() => router.push('/settings/debrid')} />
+    ) : checkingAccount ? null : <Button label={debridCopy.signIn} size="lg" fullWidth onPress={() => router.push('/settings/debrid')} />;
+    const sendAction = (
+      <MorphButton
+        label={view.state === 'ready' ? debridCopy.download : debridCopy.sendTo(name)}
+        morphed={sending}
+        onPress={() =>
+          void sendDebrid(sourceRef.current, view.service, view.state === 'failed' ? settings.debrid.notCached === 'fetch' : false)
+        }
+      />
+    );
+    const debridFooter =
+      view.state === 'fileOnly' ? (
+        <ButtonPair>
+          <Button label={debridCopy.sendTo(name)} size="lg" fullWidth disabled />
+          <Button label={debridCopy.downloadDirectly} variant="secondary" size="lg" fullWidth onPress={() => pickChoice('maglev')} />
+        </ButtonPair>
+      ) : view.state === 'blocked' ? (
+        blockedPrimary ? (
+          <ButtonPair>
+            {blockedPrimary}
+            <Button label={debridCopy.downloadDirectly} variant="secondary" size="lg" fullWidth onPress={() => pickChoice('maglev')} />
+          </ButtonPair>
+        ) : (
+          <Button label={debridCopy.downloadDirectly} variant="secondary" size="lg" fullWidth onPress={() => pickChoice('maglev')} />
+        )
+      ) : view.state === 'notThere' ? (
+        <ButtonPair>
+          <Button
+            label={debridCopy.fetchIt(name)}
+            size="lg"
+            fullWidth
+            loading={sending}
+            disabled={sending}
+            onPress={() => void sendDebrid(sourceRef.current, view.service, true)}
+          />
+          <Button label={debridCopy.downloadDirectly} variant="secondary" size="lg" fullWidth disabled={sending} onPress={() => pickChoice('maglev')} />
+        </ButtonPair>
+      ) : view.state === 'failed' || view.state === 'willCheck' || view.state === 'ready' ? (
+        addError ? (
+          <ButtonPair>
+            {sendAction}
+            <Button label={debridCopy.downloadDirectly} variant="secondary" size="lg" fullWidth disabled={sending} onPress={() => pickChoice('maglev')} />
+          </ButtonPair>
+        ) : (
+          sendAction
+        )
+      ) : null;
     return (
-      <Screen title={addCopy.torrent} onBack={close} scroll contentStyle={styles.inputContent}>
+      <Screen title={addCopy.torrent} onBack={close} scroll contentStyle={styles.inputContent} footer={debridFooter}>
         {riskyBanner}
         <Text style={styles.name} numberOfLines={3}>
           {fromFileRef.current ? text || addCopy.torrentFile : magnetName(sourceRef.current)}
         </Text>
         {choiceNode}
-        {view.state === 'fileOnly' ? (
-          <>
-            <Button label={debridCopy.sendTo(name)} size="lg" fullWidth disabled />
-            <Button label={debridCopy.downloadDirectly} variant="secondary" onPress={() => pickChoice('maglev')} />
-          </>
-        ) : null}
         {view.state === 'blocked' ? (
           <Card>
             <View style={styles.askCard}>
@@ -1382,10 +1425,6 @@ export default function AddTorrentScreen() {
                 {accountsFailed ? debridCopy.unreadableTitle(name) : freePlan ? freePlan.title : checkProblem ? checkProblem.title : checkingAccount ? debridCopy.checkingAccountTitle(name) : debridCopy.signInAgainTitle(name)}
               </Text>
               <Text style={styles.meta}>{freePlan ? freePlan.body : checkProblem ? checkProblem.body : checkingAccount ? debridCopy.checkingAccountBody(name) : debridCopy.blockedBody(name)}</Text>
-              <View style={styles.actions}>
-                {checkProblem ? <Button label={debridCopy.openAccount(name)} onPress={() => router.push('/settings/debrid')} /> : checkingAccount ? null : <Button label={debridCopy.signIn} onPress={() => router.push('/settings/debrid')} />}
-                <Button label={debridCopy.downloadDirectly} variant="secondary" onPress={() => pickChoice('maglev')} />
-              </View>
             </View>
           </Card>
         ) : null}
@@ -1394,29 +1433,10 @@ export default function AddTorrentScreen() {
             <View style={styles.askCard}>
               <Text style={styles.askTitle}>{debridCopy.notThereTitle(name)}</Text>
               <Text style={styles.meta}>{debridCopy.notThereBody(name)}</Text>
-              <View style={styles.actions}>
-                <Button
-                  label={debridCopy.fetchIt(name)}
-                  loading={sending}
-                  disabled={sending}
-                  onPress={() => void sendDebrid(sourceRef.current, view.service, true)}
-                />
-                <Button label={debridCopy.downloadDirectly} variant="secondary" disabled={sending} onPress={() => pickChoice('maglev')} />
-              </View>
             </View>
           </Card>
         ) : null}
-        {view.state === 'failed' || view.state === 'willCheck' || view.state === 'ready' ? (
-          <MorphButton
-            label={view.state === 'ready' ? debridCopy.download : debridCopy.sendTo(name)}
-            morphed={sending}
-            onPress={() =>
-              void sendDebrid(sourceRef.current, view.service, view.state === 'failed' ? settings.debrid.notCached === 'fetch' : false)
-            }
-          />
-        ) : null}
         {sendError}
-        {sendFallback}
       </Screen>
     );
   }
