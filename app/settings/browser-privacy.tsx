@@ -1,44 +1,20 @@
 import React, { useRef, useState } from 'react';
-import { Text } from 'react-native';
 import { Stack } from 'expo-router';
 import { historyCopy } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
-import { maglevEngine } from 'maglev-engine';
-import { signInCopy } from '../../constants/copy';
-import { Button, ButtonPair, Dialog, ListRow, Toggle } from '../../components/ui';
+import { modeChange, PrivateModeDialog } from '../../components/browser/PrivateModeDialog';
+import { ListRow, Toggle } from '../../components/ui';
 import { Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { ClearHistorySheet, type ClearMode } from '../../components/browser/ClearHistorySheet';
-import { useTheme } from '../../context/ThemeContext';
-import { type } from '../../constants/theme';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 
 export default function BrowserPrivacySettings() {
   const [prefs, setPrefs] = useBrowserPrefs();
   const [clearMode, setClearMode] = useState<ClearMode | null>(null);
-  const [askTurnOff, setAskTurnOff] = useState(false);
-  const { colors } = useTheme();
   // The sheet keeps its last mode while it slides out.
   const lastMode = useRef<ClearMode>('browsing-data');
   if (clearMode) lastMode.current = clearMode;
-
-  // On phones without separate private profiles, private tabs share the normal cookie jar, so turning the switch off
-  // wipes every site's sign-in. Those phones ask first; phones with profiles turn it off with no dialog.
-  const onPrivateChange = async (privateBrowsing: boolean) => {
-    if (!privateBrowsing && prefs.privateBrowsing) {
-      try {
-        const r = await maglevEngine.browserPrivateIsolation();
-        if (r.ok && !r.profiles) {
-          haptic('warn');
-          setAskTurnOff(true);
-          return;
-        }
-      } catch {
-        // No answer: treat it like a phone with profiles.
-      }
-    }
-    setPrefs({ privateBrowsing });
-  };
 
   return (
     <SettingsPage title={browserSettingsCopy.sections.privacy}>
@@ -49,7 +25,7 @@ export default function BrowserPrivacySettings() {
           <ListRow
             title={historyCopy.settings.private}
             subtitle={historyCopy.settings.privateSubtitle}
-            accessory={<Toggle value={prefs.privateBrowsing} onValueChange={onPrivateChange} accessibilityLabel={historyCopy.settings.private} />}
+            accessory={<Toggle value={prefs.privateBrowsing} onValueChange={modeChange.ask} accessibilityLabel={historyCopy.settings.private} />}
           />
           <ListRow
             title={historyCopy.settings.keepSiteChoices}
@@ -108,7 +84,7 @@ export default function BrowserPrivacySettings() {
           />
           <ListRow
             icon="trash"
-            title="Clear browsing data"
+            title={historyCopy.sheet.dataTitle}
             destructive
             onPress={() => {
               haptic('warn');
@@ -118,27 +94,7 @@ export default function BrowserPrivacySettings() {
         </Card>
       </Section>
 
-      <Dialog
-        visible={askTurnOff}
-        onClose={() => setAskTurnOff(false)}
-        title={signInCopy.privateOffTitle}
-        actions={
-          <ButtonPair>
-            <Button
-              label={signInCopy.privateOffYes}
-              variant="dangerFilled"
-              fullWidth
-              onPress={() => {
-                setAskTurnOff(false);
-                setPrefs({ privateBrowsing: false });
-              }}
-            />
-            <Button label={signInCopy.privateOffNo} variant="secondary" fullWidth onPress={() => setAskTurnOff(false)} />
-          </ButtonPair>
-        }
-      >
-        <Text style={{ ...type.body, fontSize: type.size.md, color: colors.textMuted }}>{signInCopy.privateOffBody}</Text>
-      </Dialog>
+      <PrivateModeDialog />
 
       <ClearHistorySheet visible={clearMode != null} mode={lastMode.current} onClose={() => setClearMode(null)} />
     </SettingsPage>

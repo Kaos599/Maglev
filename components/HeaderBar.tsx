@@ -6,6 +6,7 @@ import { IconButton } from './ui';
 import { MaglevMark } from './brand/MaglevMark';
 import { MARK_FX_COMPACT } from './brand/markPaths';
 import { useReduceMotion } from './motion/useReduceMotion';
+import { commonCopy } from '../constants/commonCopy.ts';
 
 /** The brand mark dashes this many loops, then rests. A loop that never ends keeps the screen from going idle. */
 export const CRUISE_LOOPS = 3;
@@ -71,13 +72,13 @@ export const HeaderBar = memo(function HeaderBar({ actions, selection, cruising 
   if (selection) {
     return (
       <View style={styles.bar}>
-        <IconButton icon="close" accessibilityLabel="Exit selection" onPress={selection.onClose} />
+        <IconButton icon="close" accessibilityLabel={commonCopy.actions.exitSelection} onPress={selection.onClose} />
         <Text style={styles.selectedText} accessibilityLiveRegion="polite">
-          {`${selection.count} selected`}
+          {commonCopy.actions.selected(selection.count)}
         </Text>
         <IconButton
           icon="select"
-          accessibilityLabel={selection.allSelected ? 'All selected' : 'Select all'}
+          accessibilityLabel={selection.allSelected ? commonCopy.actions.allSelected : commonCopy.actions.selectAll}
           selected={selection.allSelected}
           color={selection.allSelected ? colors.accentText : colors.text}
           onPress={selection.onSelectAll}
@@ -92,7 +93,7 @@ export const HeaderBar = memo(function HeaderBar({ actions, selection, cruising 
         <MaglevMark height={22} cruising={dash} tappable arrive />
         {/* A logo, not reading text: past this size it would run into the buttons on a narrow phone. */}
         <Text style={styles.brandTitle} numberOfLines={1} maxFontSizeMultiplier={1.35} accessibilityRole="header">
-          MAGLEV
+          {'MAGLEV' /* i18n-ok: product name */}
         </Text>
       </View>
       <View style={styles.actions}>{actions}</View>

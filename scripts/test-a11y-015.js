@@ -3,6 +3,9 @@
 process.removeAllListeners('warning');
 const fs = require('fs');
 const path = require('path');
+const { discoveryCopy } = require('../constants/discoveryCopy.ts');
+const { browserCopy } = require('../constants/browserCopy.ts');
+const { transfersCopy } = require('../constants/transfersCopy.ts');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
@@ -98,20 +101,32 @@ check('IconButton can hand its pressable back for focus return', /pressableRef\?
 check('Transfers More sheet returns focus to its button', /returnFocusRef=\{moreRef\}/.test(transfers) && /pressableRef=\{moreRef\}/.test(transfers));
 
 console.log('Search announcements');
-check('announces Removed', /`Removed \$\{text\}`/.test(search));
-check('announces Recent searches cleared', /Recent searches cleared/.test(search));
-check('announces Searching N sources', /Searching \$\{plural\(eligible\.length/.test(search));
-check('announces results and No results', /'No results'/.test(search) && /plural\(shown\.length, 'result', 'results'\)/.test(search));
-check('announces Hidden for a day', /Hidden for a day/.test(search));
-check('recents card is labelled', /accessibilityLabel="Recent searches"/.test(search));
+check('announces Removed', discoveryCopy.search.recentRemoved({ query: 'Example' }) === 'Removed Example'
+  && /announce\(discoveryCopy\.search\.recentRemoved\(\{ query: text \}\)\)/.test(search));
+check('the remove button names its recent search', discoveryCopy.search.removeRecent({ query: 'Example' }) === 'Remove Example from recent searches'
+  && /onPress=\{\(\) => removeRecent\(r\)\} accessibilityLabel=\{discoveryCopy\.search\.removeRecent\(\{ query: r \}\)\}/.test(search));
+check('announces Recent searches cleared', discoveryCopy.search.recentSearchesCleared === 'Recent searches cleared'
+  && /announce\(discoveryCopy\.search\.recentSearchesCleared\)/.test(search));
+check('announces Searching N sources', discoveryCopy.search.searchingCount(1) === 'Searching 1 source'
+  && discoveryCopy.search.searchingCount(2) === 'Searching 2 sources'
+  && /announce\(discoveryCopy\.search\.searchingCount\(eligible\.length\)\)/.test(search));
+check('announces results and No results', discoveryCopy.search.noResults === 'No results'
+  && discoveryCopy.search.results(1) === '1 result' && discoveryCopy.search.results(2) === '2 results'
+  && /announce\(shown\.length === 0 \? discoveryCopy\.search\.noResults : discoveryCopy\.search\.results\(shown\.length\)\)/.test(search));
+check('announces Hidden for a day', discoveryCopy.search.hiddenForDay === 'Hidden for a day'
+  && /announce\(discoveryCopy\.search\.hiddenForDay\)/.test(search));
+check('recents card is labelled', discoveryCopy.search.recentSearches === 'Recent searches'
+  && /<View style=\{styles\.recentsCard\} accessibilityLabel=\{discoveryCopy\.search\.recentSearches\}/.test(search));
 check('fix line is one element', /accessible accessibilityLabel=\{fixLine\}/.test(search));
 check('no live region left in search', !/accessibilityLiveRegion/.test(search));
-check('category group is a radiogroup', /accessibilityRole="radiogroup" accessibilityLabel="Category"/.test(search));
+check('category group is a radiogroup', discoveryCopy.search.category === 'Category'
+  && /accessibilityRole="radiogroup" accessibilityLabel=\{discoveryCopy\.search\.category\}/.test(search));
 check('category chips are radios', /role="radio" label=\{CATEGORY_LABEL/.test(search));
 check('recents and fix banner use Reveal', /<Reveal visible=\{showRecents\}>/.test(search) && /<Reveal visible animate=/.test(search));
 
 console.log('Tabs, detail, ticket, chip');
-check('TabsSection announces "moved to position"', /moved to position/.test(tabs));
+check('TabsSection announces "moved to position"', browserCopy.tabs.moved({ name: 'Search', position: 2, count: 6 }) === 'Search moved to position 2 of 6'
+  && /AccessibilityInfo\.announceForAccessibility\(bc\.tabs\.moved\(\{ name: tabsCopy\.names\[id\], position: to \+ 1, count \}\)\)/.test(tabs));
 check('peer and tracker keys do not use the render index', !/keyExtractor=\{\(item, i\)/.test(detail) && !/\}-\$\{i\}`/.test(detail));
 check('StarTicket burst hidden from a11y', /s\.burst\}[^>]*accessibilityElementsHidden[^>]*no-hide-descendants/.test(ticket));
 check('StarTicket text is full strength on light', /dark \? 0\.7 : 1/.test(shell) && /dark \? 0\.8 : 1/.test(shell));
@@ -131,6 +146,7 @@ check('PressableScale, Toggle and SectionHeader draw the focus ring', ['componen
   const src = strip(read(f));
   return /useFocusRing\(/.test(src) && /onFocus=\{/.test(src) && /onBlur=\{/.test(src) && /focusStyle/.test(src);
 }));
+check('torrent detail retains a labelled underline tab list', /<SegmentedControl variant="underline" options=\{TABS\} value=\{tab\} onChange=\{setTab\} accessibilityLabel=\{transfersCopy\.torrentPage\.detailSection\}/.test(detail) && transfersCopy.torrentPage.detailSection === 'Detail section');
 check('SegmentedControl keeps the ring inside its clipped segment', /focusRingOffset=\{-2\}/.test(strip(read('components/ui/SegmentedControl.tsx'))));
 {
   // Focus goes back to the opener after every kind of overlay, and a late hand-back never takes focus from a newer one.
@@ -148,15 +164,53 @@ check('SegmentedControl keeps the ring inside its clipped segment', /focusRingOf
   check('Show Feeds tab gives no focus back to the screen it leaves', /returnFocusRef=\{leaving \? null : undefined\}/.test(read('components/tabs/useOpenFeeds.tsx')));
   check('Sheet uses the shared hand-back with its overlay number', /returnFocusTo\(focusTarget\(returnRef\.current, openerRef\.current\), overlayRef\.current\)/.test(sheet) && !/function returnFocusTo/.test(sheet));
   const cf = read('components/search/CloudflareSolverSheet.tsx');
-  check('the Cloudflare check delegates to Sheet for title focus (including next source) and focus hand-back', /<Sheet\b[\s\S]*?variant="full"/.test(cf) && /title=\{`Check \$\{providerName\}`\}/.test(cf) && /returnFocusRef=\{returnFocusRef\}/.test(cf) && /focusNode\(titleRef\.current, m\.disabled \? 100 : m\.base \+ 100\)/.test(sheet) && /if \(visible && !pendingOpen\.current\) \{\s*focusNode\(titleRef\.current, 100\);\s*\}\s*\}, \[title, visible, focusNode\]\)/.test(sheet));
+  check('the Cloudflare check delegates to Sheet for title focus (including next source) and focus hand-back',
+    discoveryCopy.search.cloudflareTitle({ provider: 'Source' }) === 'Check Source'
+    && /<Sheet\b[\s\S]*?variant="full"/.test(cf)
+    && /title=\{discoveryCopy\.search\.cloudflareTitle\(\{ provider: providerName \}\)\}/.test(cf)
+    && /returnFocusRef=\{returnFocusRef\}/.test(cf)
+    && /focusNode\(titleRef\.current, m\.disabled \? 100 : m\.base \+ 100\)/.test(sheet)
+    && /if \(visible && !pendingOpen\.current\) \{\s*focusNode\(titleRef\.current, 100\);\s*\}\s*\}, \[title, visible, focusNode\]\)/.test(sheet));
   const srch = read('app/(tabs)/search.tsx');
   const srcs = read('app/settings/search-providers.tsx');
-  check('the Cloudflare check hands focus back itself: Fix, then the sources line, in Search; the "?" or the row in Settings', /returnFocusRef=\{fixReturnRef\}/.test(srch) && /return fixBtnRef\.current \?\? noteBtnRef\.current \?\? inputRef\.current;/.test(srch) && !/focusView\(fixBtnRef\.current\)/.test(srch) && /returnFocusRef=\{checkReturnRef\}/.test(srcs) && /return checkBtns\.current\.get\(id\) \?\? onRows\.current\.get\(id\) \?\? null;/.test(srcs));
+  check('the Cloudflare check hands focus back itself: Fix, then the sources line, in Search; the "?", row or On tab in Settings', /returnFocusRef=\{fixReturnRef\}/.test(srch) && /return fixBtnRef\.current \?\? noteBtnRef\.current \?\? inputRef\.current;/.test(srch) && !/focusView\(fixBtnRef\.current\)/.test(srch) && /returnFocusRef=\{checkReturnRef\}/.test(srcs) && /return checkBtns\.current\.get\(id\) \?\? onRows\.current\.get\(id\) \?\? onGroupRef\.current;/.test(srcs) && /value: 'on'[^}]*pressableRef: onGroupRef/.test(srcs));
   const bar = read('components/transfers/MessageBar.tsx');
   check('an open message that a swipe hides also has a Hide button', /\{canHide \? <Button label=\{copy\.hide\} variant="ghost" accessibilityLabel=\{copy\.hideOne\} onPress=\{hideByButton\} \/> : null\}/.test(bar));
 }
 check('progress and count text use tabular-nums', /summary: \{[^}]*tabular-nums/.test(search) && /age: \{[^}]*tabular-nums/.test(row));
 
+const groupStrip = read('components/browser/GroupStrip.tsx');
+for (const name of ['tile', 'chip']) {
+  check(name + ' uses a high-contrast idle edge', new RegExp(name + ': [{][^}]*borderColor: c[.]borderStrong').test(groupStrip));
+}
+check('warning captions announce changes', read('components/settings/SettingsParts.tsx').includes("accessibilityLiveRegion={tone === 'warning' ? 'polite' : 'none'}"));
+const languages = read('components/subtitles/SubtitleSheet.tsx');
+check('subtitle tabs name the list and select languages as tabs', discoveryCopy.search.subtitleTabsLabel === 'Subtitle languages' && /accessibilityRole="tablist" accessibilityLabel=\{discoveryCopy\.search\.subtitleTabsLabel\}/.test(languages) &&
+  /label=\{languageName\(code\)\} role="tab"/.test(languages) && /label=\{OTHER_LANGUAGE_TAB\} role="tab"/.test(languages));
+const listRow = read('components/ui/ListRow.tsx');
+check('settings/VideoSiteUpdates keeps the visible label in the accessible name', read('components/settings/VideoSiteUpdates.tsx').includes('accessibilityLabel={settingsBCopy.videoUpdates.autoUpdateAccessibility}')
+  && /autoUpdate: "Update automatically",\s*autoUpdateAccessibility: "Update automatically"/.test(read('constants/settingsBCopy.ts')));
+check('disclosures speak and display their expanded state', /accessibilityState=\{[^\n]*expanded/.test(listRow)
+  && /expanded \? 'chevron-down' : 'chevron-right'/.test(listRow));
+for (const file of ['app/settings/browser-blocklists', 'app/settings/video-sites-sign-in', 'app/settings/search-providers']) {
+  const count = file.endsWith('search-providers') ? 2 : 1;
+  check(file + ' passes disclosure state', (read(file + '.tsx').match(/expanded=\{/g) ?? []).length >= count);
+}
+for (const file of ['app/add-download', 'app/download-options', 'app/settings/browser-general', 'app/settings/browser-blocking',
+  'components/add/SaveToCard', 'components/detail/PrioritySheet', 'components/browser/StreamSheet']) {
+  const groups = read(file + '.tsx').match(/<View[^>]*accessibilityRole="radiogroup"[^>]*>/g) ?? [];
+  check(file + ' labels every radio group', groups.length && groups.every(view => view.includes('accessibilityLabel=')));
+}
+// The accessible name starts with (or is) the words on screen.
+for (const [file, label, name, visible, spoken] of [
+  ['search/ResultPreviewSheet', 'openPage', 'openSourcePage', discoveryCopy.search.openPage, discoveryCopy.search.openSourcePage],
+  ['feeds/RuleEditorSheet', 'skipLabel', 'skipLabel', discoveryCopy.feeds.skipLabel, discoveryCopy.feeds.skipLabel],
+]) {
+  const group = file.startsWith('search') ? 'search' : 'feeds';
+  check(file + ' keeps the visible label in the accessible name', spoken.startsWith(visible)
+    && visible === (group === 'search' ? 'Open page' : 'Skip titles with')
+    && new RegExp('label=\\{discoveryCopy\\.' + group + '\\.' + label + '\\}[^\\n]*?(\\n[^<]*?)?accessibilityLabel=\\{discoveryCopy\\.' + group + '\\.' + name + '\\}').test(read('components/' + file + '.tsx')));
+}
 if (failed) {
   console.error(`\n${failed} failed`);
   process.exit(1);

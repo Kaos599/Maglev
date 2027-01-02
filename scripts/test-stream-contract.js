@@ -31,6 +31,17 @@ const jni = read('native/maglev-core/src/jni.rs');
 const errorRs = read('native/maglev-core/src/error.rs');
 const machine = read('native/maglev-core/src/http_dl/machine.rs');
 const nativeCore = stripKotlinComments(read(`${KT}/NativeCore.kt`));
+const queue = stripKotlinComments(read(`${KT}/videosites/PlaylistQueue.kt`));
+check('batch stream probe and add preserve eligible playback context and private options', () => {
+  const stream = queue.match(/private fun runStream\([\s\S]*?(?=\n    private fun )/)[0];
+  assert.match(stream, /q\.optBoolean\("batch"\) && !q\.optBoolean\("noSession"\) && !q\.optBoolean\("noSite"\) && LinkSignIn\.isHttps\(url\)/);
+  assert.match(stream, /"User-Agent" to WebViewSupport\.userAgent\(c\)/);
+  assert.match(stream, /EngineHost.probeStream\(url, playback, PROBE_MS\)/);
+  assert.match(stream, /opts.putAll\(playback\)/);
+  assert.match(stream, /if \(q.optBoolean\("noSite"\)\) opts\["stats"\] = mapOf\("noSite" to true\)/);
+  assert.match(stream, /opts.putAll\(playlistExtra\(q, e\)\)/);
+  assert.doesNotMatch(stream, /LinkSignIn.headersFor|Cookie|Authorization/);
+});
 const mod = stripKotlinComments(read(`${KT}/MaglevEngineModule.kt`));
 const host = stripKotlinComments(read(`${KT}/EngineHost.kt`));
 const muxJobs = stripKotlinComments(read(`${KT}/MuxJobs.kt`));
@@ -167,7 +178,12 @@ check('a file Media3 stopped reading early never counts as whole', () => {
   assert(before(from('writeExtractAudio'), 'part.checkReadToTheEnd(', 'muxer.finish()'), 'the sound of a video');
   assert(before(opus, 'part.checkReadToTheEnd(', 'nativeOpusFinish('), 'an Opus file');
   // What fails after memory ran out is put down to memory, or a rewrap would be kept as .ts for a passing lack of it.
-  assert(from('writeJoin').includes('Part(video).reading { vp ->') && from('writeJoin').includes('Part(audio).reading { ap ->'), 'a join that fails names memory');
+  // Both parts are read inside `reading`, which does that, whichever clock they are read with.
+  assert(/Part\(video, keepClock\)\.reading \{ vp ->\s+Part\(audio, keepClock\)\.reading both@\{ ap ->/.test(from('writeJoin')), 'a join that fails names memory');
+  assert((muxer.match(/\bPart\(/g) || []).length === 4, 'no part is opened outside of `reading`');
+  // What stands between the watch and Media3's reader passes every failure on.
+  const steady = stripKotlinComments(read(`${KT}/storage/SteadyTimes.kt`));
+  assert(/catch \(e: IOException\) \{[^}]*throw e\s*\}/.test(steady) && steady.match(/catch \(/g).length === 1, 'the mended times hide no failure');
   assert(from('writeExtractAudio').includes('Part(source).reading { part ->') && /throw part\.reasonFor\(t\)/.test(opus), 'so do a sound copy and an Opus file');
   // Part is the one place that opens a file with Media3, so every reader is watched and has its index looked at first.
   assert(/Mp4IndexMemory\.whenItFits\(input\.channel\) \{ ex\.setDataSource\(input\.fd\) \}/.test(muxer), 'the index is looked at before the file is opened');
@@ -222,9 +238,14 @@ check('AES-128: pinned crates, keys in memory only, 16 byte keys, PKCS#7 CBC', (
 
 check('segments go through the shared download rules', () => {
   const run = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
-  for (const needle of ['stall_step', 'stall_retry', 'after_break', 'transient(', 'pacer.reserve', 'prepare_for_download', 'estimate_volume_total', 'client_for_id', 'pin_lan_host']) {
+  for (const needle of ['stall_step', 'stall_retry', 'after_break', 'transient(', 'estimate_volume_total', 'client_for_id', 'pin_lan_host']) {
     assert(run.includes(needle), `${needle} must be used by the stream transfer`);
   }
+  // Both speed limits hold while a segment comes in, not once it is written.
+  const pace = read('native/maglev-core/src/http_dl/stream/pace.rs').split('#[cfg(test)]')[0];
+  assert(/ratelimits\.prepare_for_download\(/.test(pace) && /pacer\.lock\(\)\.reserve\(/.test(pace), 'a segment waits for the app limit and the download limit');
+  const body = read('native/maglev-core/src/http_dl/stream/fetch.rs').split('#[cfg(test)]')[0];
+  assert(/\.pay\(chunk\.len\(\)\)\.await/.test(body), 'every piece of a segment waits for its turn');
   assert(/404 \| 410 =>/.test(run) && /Event::Auth/.test(run), '404/410 on a segment asks for a new link');
 });
 
@@ -243,14 +264,16 @@ check('a single MPEG-TS stream is rewrapped into MP4 and kept as .ts when that f
   // Saved with the download; records from before the field load as false and keep their .ts name.
   assert(/#\[serde\(default\)\]\s*pub remux_to_mp4: bool/.test(driver), 'DlRecord.remux_to_mp4 with a serde default');
   // Set once, from the plan, never for an audio save.
-  assert(/let rewrap = !extract && resolved\.remuxable_ts\(st\.kind\)/.test(run), 'the flag follows the plan, not a switch');
+  assert(/let rewrap = !extract && \(resolved\.remuxable_ts\(st\.kind\) \|\| fragmented\)/.test(run), 'the flag follows the plan, not a switch');
   assert(/rec\.remux_to_mp4 = rewrap/.test(run), 'the flag is set when the name is picked');
   // The rewrap waits like a join, and a failed one finishes as .ts instead of MUX_FAILED.
   assert(/resolved\.mux_needed\(\) \|\| extract \|\| rewrap/.test(run), 'a rewrap waits in verifying');
-  assert(/fn keep_as_ts/.test(run) && /if self\.keep_as_ts\(id, message\)/.test(run), 'finish_mux keeps the .ts on a failed rewrap');
+  assert(/fn keep_as_ts/.test(run) && /if !closed && self\.keep_as_ts\(id, message\)/.test(run), 'finish_mux keeps the .ts on a failed rewrap');
+  // A folder without the access refuses the .ts as well, so there the rewrap waits instead.
+  assert(/let closed = [^;]*folder_access::must_wait\(/.test(run), 'a rewrap in a folder without access waits for the access');
   assert(/rec\.ts_fallback\.clone\(\)\.unwrap_or_else\(\|\| ts_name\(&old\)\)/.test(driver), 'the kept stream is renamed to .ts');
   // The .ts name is saved before the rename, so a restart between the two finds the renamed file.
-  assert(/pub ts_fallback: Option<String>/.test(driver) && /self\.save\(\);\s*self\.dispatch_if/.test(run), 'the .ts name is saved before the rename');
+  assert(/pub ts_fallback: Option<String>/.test(driver) && /r\.ts_fallback = Some\(name\);[\s\S]*?if !self\.save\(\) \{\s*return false;\s*\}\s*self\.dispatch_if/.test(run), 'the .ts name is saved before the rename');
   // Kotlin rewraps through the existing join with the one file as both inputs; no platform muxer, no ADTS unpacker.
   assert(/writeJoin\(source, source, dest, durable, rewrap = true, audioLanguage = audioLanguage\)/.test(muxer), 'StreamMuxer.remux reuses writeJoin');
   assert(/fun canRewrap\(/.test(muxer) && /timeJumps\(/.test(muxer), 'codec and timestamp checks before and during the rewrap');

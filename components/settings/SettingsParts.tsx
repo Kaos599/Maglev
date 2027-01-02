@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { ScrollView, StyleSheet, Text, View, StyleProp, ViewStyle } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -87,7 +88,7 @@ export function Card({ children }: { children: React.ReactNode }) {
 export function Caption({ children, tone }: { children: React.ReactNode; tone?: 'warning' }) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
-  return <Text style={[s.caption, tone === 'warning' && { color: colors.warning }]}>{children}</Text>;
+  return <Text accessibilityLiveRegion={tone === 'warning' ? 'polite' : 'none'} style={[s.caption, tone === 'warning' && { color: colors.warning }]}>{children}</Text>;
 }
 
 /** SectionHeader, then one or more cards, then an optional caption directly under them. Same spacing as the Settings root. */
@@ -157,6 +158,7 @@ export interface InputSheetProps {
   initial: string;
   unit?: string;
   numeric?: boolean;
+  inputKind?: 'host' | 'url';
   decimal?: boolean;
   secure?: boolean;
   placeholder?: string;
@@ -175,13 +177,14 @@ export function InputSheet({
   initial,
   unit,
   numeric,
+  inputKind,
   decimal,
   secure,
   placeholder,
   validate,
   onClose,
   onSubmit,
-  submitLabel = 'Save',
+  submitLabel = settingsBCopy.actions.save,
 }: InputSheetProps) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
@@ -217,8 +220,8 @@ export function InputSheet({
           setText(t);
           setTouched(true);
         }}
-        mono={numeric}
-        keyboardType={numeric ? (decimal ? 'decimal-pad' : 'number-pad') : 'default'}
+        mono={numeric || !!inputKind}
+        keyboardType={numeric ? (decimal ? 'decimal-pad' : 'number-pad') : inputKind === 'url' ? 'url' : 'default'}
         secureTextEntry={secure}
         autoCapitalize="none"
         autoCorrect={false}
@@ -232,7 +235,7 @@ export function InputSheet({
       <View style={s.sheetActions}>
         <ButtonPair>
           <Button label={submitLabel} fullWidth onPress={submit} disabled={!!error} />
-          <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+          <Button label={settingsBCopy.actions.cancel} variant="secondary" fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>

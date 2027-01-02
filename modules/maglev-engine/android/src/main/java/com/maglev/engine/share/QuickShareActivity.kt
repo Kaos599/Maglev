@@ -21,15 +21,22 @@ import android.widget.Toast
 import androidx.core.view.WindowCompat
 import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
+import com.maglev.engine.R
 import com.maglev.engine.debrid.DebridService
+import com.maglev.engine.permissions.PermissionHelper
+import com.maglev.engine.storage.AllFilesAccess
+import com.maglev.engine.quantity
 import com.maglev.engine.storage.StorageManager
+import com.maglev.engine.text
 import com.maglev.engine.videosites.VideoHosts
 import com.maglev.engine.videosites.VideoJobs
 import com.maglev.engine.videosites.VideoNotices
+import com.maglev.engine.videosites.VideoSiteInfo
 import com.maglev.engine.videosites.ReaderSites
-import java.util.concurrent.Executors
-import kotlin.math.ln
-import kotlin.math.pow
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * The quick share card. A translucent activity that floats over the app the user
@@ -40,7 +47,12 @@ import kotlin.math.pow
  */
 class QuickShareActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
-    private val worker = Executors.newCachedThreadPool() // inspect() can wait 10 s; Download must not queue behind it
+    // As many threads as it takes: inspect() can wait 10 s, and Download must not queue behind it.
+    private val worker: ExecutorService = object : ThreadPoolExecutor(0, Int.MAX_VALUE, 60L, TimeUnit.SECONDS, SynchronousQueue()) {
+        override fun execute(command: Runnable) = super.execute(Runnable {
+            AllFilesAccess.catchingFileFailure({ ui.post { workFailed() } }) { command.run() }
+        })
+    }
 
     private lateinit var original: Intent
     private lateinit var cls: ShareClass
@@ -173,7 +185,7 @@ class QuickShareActivity : Activity() {
             val found = if (id == null) classifyHandOff() else null
             ui.post {
                 if (isDestroyed || isFinishing) return@post
-                if (found == null) launchApp("maglev://add-links?file=" + Uri.encode(id)) else showCard(shapeAsSent, found)
+                if (found == null) launchApp("maglev://add-links?file=" + Uri.encode(id)) else showCard(shapeAsSent, found) // i18n-ok: internal route
             }
         }
     }
@@ -210,6 +222,17 @@ class QuickShareActivity : Activity() {
         // A web page can start a BROWSABLE VIEW, and so can any app through the alias, so those always show the card and
         // never earn the trusted mark below. An Open with from a chat app usually carries no BROWSABLE, so the alias counts too.
         val fromBrowser = viaAlias || (original.action == Intent.ACTION_VIEW && original.hasCategory(Intent.CATEGORY_BROWSABLE))
+        // Without Android's access to all files Maglev asks for it first. The link waits in the store and opens in the app
+        // once the access is there. One from a web page keeps its rules: it is filled in, and nothing is read before a tap.
+        if (cls.kind != ShareKind.NONE && PermissionHelper.allFilesOff(applicationContext)) {
+            when {
+                aliasLink != null && cls.kind == ShareKind.WEB_PAGE -> launchApp("maglev://browser?url=" + Uri.encode(aliasLink)) // i18n-ok: internal route
+                fromBrowser && (cls.kind == ShareKind.WEB_PAGE || cls.kind == ShareKind.FILE_LINK) ->
+                    launchApp("maglev://add-download?url=" + Uri.encode(cls.source ?: "")) // i18n-ok: internal route
+                else -> openMaglev(null)
+            }
+            return
+        }
         // Video sites: one video's page on a known site (constants/videoHosts.json, shared with the app) gets the Quick
         // card at once, reading in the background. A channel or a feed on the same site doesn't match its path rule and
         // takes the server check below. A link from a web page is not read until you tap.
@@ -231,14 +254,14 @@ class QuickShareActivity : Activity() {
         // it takes the server check below, which asks the same host the browser would have opened.
         val aliasShare = aliasLink != null && QuickShareAdd.isCloudShareLink(aliasLink)
         if (aliasLink != null && cls.kind == ShareKind.WEB_PAGE && !aliasShare) {
-            launchApp("maglev://browser?url=" + Uri.encode(aliasLink))
+            launchApp("maglev://browser?url=" + Uri.encode(aliasLink)) // i18n-ok: internal route
             return
         }
         // With a debrid service connected, a magnet is not read from peers before the user chose where it downloads: it goes
         // straight to the default service, or opens Add torrent where the choice is made. The card reads nothing.
         if (cls.kind == ShareKind.MAGNET) {
             val restricted = cls.source?.trim()?.substringAfter('?', "")?.split('&')?.any {
-                it == "x.maglev.private=1" || it == "x.maglev.private=unknown"
+                it == "x.maglev.private=1" || it == "x.maglev.private=unknown" // i18n-ok: privacy query flags
             } == true
             if (restricted) {
                 openMaglev(null)
@@ -370,7 +393,7 @@ class QuickShareActivity : Activity() {
         val clip = i.clipData
         val items = if (clip == null) emptyList() else (0 until clip.itemCount).map { n ->
             val item = clip.getItemAt(n)
-            listOfNotNull(item.uri?.scheme?.let { s -> "uri $s" }, item.text?.let { t -> "text ${t.javaClass.simpleName}" }, item.intent?.let { "intent" })
+            listOfNotNull(item.uri?.scheme?.let { s -> "uri $s" }, item.text?.let { t -> "text ${t.javaClass.simpleName}" }, item.intent?.let { "intent" }) // i18n-ok: clip item types in the diagnostic report and log
                 .joinToString(" + ").ifEmpty { "empty" }
         }
         return ShareClassify.describeHandOff(i.action, i.type, i.data?.scheme, extras, items)
@@ -413,6 +436,16 @@ class QuickShareActivity : Activity() {
         if (launcher == null || main == null) { finish(); return }
         // A link carried as the start intent would come back whenever Android rebuilt the task. Kept in the store, it is
         // read once and gone, so a later start from the launcher icon is never mistaken for this share.
+        // An update must install without the access to all files too, so its page is the one that never waits in the store.
+        if (link == UPDATES && PermissionHelper.allFilesOff(applicationContext)) {
+            try {
+                startActivity(Intent(launcher).setComponent(main).setAction(Intent.ACTION_VIEW).setData(Uri.parse(UPDATES + "?at=" + System.currentTimeMillis())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) // i18n-ok: internal route
+            } catch (e: Exception) {
+                // The notice stays, and Maglev's own page asks for the access.
+            }
+            finish()
+            return
+        }
         if (link != null && !ShareHandoff.put(applicationContext, link, trustedUrl)) {
             showHandoffFailure { launchApp(link, trustedUrl, grantRead) }
             return
@@ -457,7 +490,7 @@ class QuickShareActivity : Activity() {
                     !packed && kept.size == 1 -> launchApp(kept[0])
                     else -> {
                         if (kept.size < sources.size) toast(QuickShareText.someKept(kept.size, sources.size))
-                        launchApp("maglev://share?" + kept.joinToString("&") { "u=" + Uri.encode(it) })
+                        launchApp("maglev://share?" + kept.joinToString("&") { "u=" + Uri.encode(it) }) // i18n-ok: internal route
                     }
                 }
             }
@@ -484,7 +517,7 @@ class QuickShareActivity : Activity() {
     // region state
 
     private fun host(url: String?): String? = url?.let {
-        val h = Regex("^https?://([^/?#]+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.substringAfterLast('@')
+        val h = Regex("^https?://([^/?#]+)", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.substringAfterLast('@') // i18n-ok: URL authority pattern
             ?: return@let null
         when {
             h.startsWith('[') -> h.indexOf(']').takeIf { i -> i > 0 }?.let { i -> h.substring(0, i + 1) } ?: h
@@ -527,15 +560,6 @@ class QuickShareActivity : Activity() {
         // A song is sorted into its own folder under the root (a picked folder too), so the line names that, not the root.
         val music = if (audio) musicFolderName() else null
         return if (music != null) "$root/$music" else root
-    }
-
-    private fun size(bytes: Long): String {
-        if (bytes < 1) return "0 B"
-        val units = arrayOf("B", "KB", "MB", "GB", "TB")
-        var i = (ln(bytes.toDouble()) / ln(1024.0)).toInt().coerceIn(0, units.size - 1)
-        var v = bytes / 1024.0.pow(i)
-        if (v >= 1023.5 && i < units.size - 1) { i += 1; v /= 1024 }
-        return "${if (i == 0 || v >= 99.95) String.format(java.util.Locale.US, "%.0f", v) else String.format(java.util.Locale.US, "%.1f", v)} ${units[i]}"
     }
 
     private fun render() {
@@ -700,8 +724,8 @@ class QuickShareActivity : Activity() {
         val open = CardButton(CardAction.OPEN_IN_MAGLEV, QuickShareText.OPEN_IN_MAGLEV)
         val close = CardButton(CardAction.CLOSE, QuickShareText.CLOSE)
         if (handoffRetry != null) return CardState(
-            Glyph.WARNING, "Couldn't open Maglev", null, null, "Try again to open Maglev.",
-            CardButton(CardAction.TRY_AGAIN, "Try again"),
+            Glyph.WARNING, text(R.string.maglev_share_card_open_failed), null, null, text(R.string.maglev_share_card_open_retry),
+            CardButton(CardAction.TRY_AGAIN, QuickShareText.TRY_AGAIN),
         )
         return when (cls.kind) {
             ShareKind.NONE -> CardState(
@@ -747,15 +771,28 @@ class QuickShareActivity : Activity() {
                     else -> host(cls.source) ?: ""
                 }
                 val sizeText = when {
-                    info.sizeBytes != null -> size(info.sizeBytes!!) + (info.fileCount?.takeIf { it > 1 }?.let { " · $it files" } ?: "")
+                    info.sizeBytes != null -> VideoSiteInfo.bytes(info.sizeBytes!!).let { size ->
+                        val count = info.fileCount
+                        if (count != null && count > 1) {
+                            text(R.string.maglev_share_card_size_and_files, size, quantity(R.plurals.maglev_share_card_files, count, count))
+                        } else size
+                    }
                     !loaded -> QuickShareText.GETTING_DETAILS
                     else -> QuickShareText.SIZE_UNKNOWN
                 }
-                val detail = listOf(sizeText, source).filter { it.isNotEmpty() }.joinToString(" · ")
+                val detail = when {
+                    sizeText.isEmpty() -> source
+                    source.isEmpty() -> sizeText
+                    else -> text(R.string.maglev_share_card_size_and_source, sizeText, source)
+                }
                 val e = existing
                 val low = lowSpace
                 when {
                     engineFailed -> CardState(Glyph.WARNING, title, detail, null, QuickShareText.ENGINE_FAILED, open)
+                    info.localTorrentAddress -> CardState(
+                        Glyph.WARNING, QuickShareText.TORRENT_NAME, source, null, QuickShareText.LOCAL_TORRENT,
+                        CardButton(CardAction.PASTE_ANOTHER, QuickShareText.PASTE_ANOTHER),
+                    )
                     cls.kind == ShareKind.FILE_LINK && !loaded -> CardState(glyph, title, QuickShareText.GETTING_DETAILS, null, null, close)
                     // Before the name and folder check: a refused link has neither, and only a fresh link helps.
                     info.expired && e == null -> CardState(
@@ -763,16 +800,16 @@ class QuickShareActivity : Activity() {
                         CardButton(CardAction.PASTE_ANOTHER, QuickShareText.PASTE_ANOTHER),
                     )
                     cls.kind == ShareKind.FILE_LINK && (checkLink || info.plan == null) ->
-                        CardState(glyph, title, "Check the file name and folder in Maglev.", null, null, open)
+                        CardState(glyph, title, text(R.string.maglev_share_card_review_file), null, null, open)
                     cls.kind == ShareKind.FILE_LINK && e != null -> CardState(
-                        glyph, title, "A matching file or transfer was found.", null, null,
-                        CardButton(CardAction.OPEN_IN_MAGLEV, "Review choices"),
+                        glyph, title, text(R.string.maglev_share_card_matching_transfer), null, null,
+                        CardButton(CardAction.OPEN_IN_MAGLEV, text(R.string.maglev_share_card_review_choices)),
                     )
                     info.queueOnly -> CardState(
-                        glyph, title, detail, folderName(), if (addError) QuickShareText.COULD_NOT_ADD else "The link will be checked when you start it.",
+                        glyph, title, detail, folderName(), if (addError) QuickShareText.COULD_NOT_ADD else text(R.string.maglev_share_card_link_checked_on_start),
                         addButton(CardAction.ADD_TO_QUEUE, QuickShareText.ADD_TO_QUEUE, queued = true),
                     )
-                    e != null -> CardState(glyph, title, "${QuickShareText.ALREADY_IN} · ${e.percent}% done", null, null, open)
+                    e != null -> CardState(glyph, title, text(R.string.maglev_share_card_already_in_progress, e.percent), null, null, open)
                     info.canRepair -> CardState(
                         glyph, title, QuickShareText.REPAIR_NOTE, null, if (addError) QuickShareText.COULD_NOT_ADD else null,
                         addButton(CardAction.RESTORE, QuickShareText.REPAIR, queued = false),
@@ -783,7 +820,7 @@ class QuickShareActivity : Activity() {
                         val free = CardButton(CardAction.FREE_UP_SPACE, QuickShareText.FREE_UP_SPACE)
                         CardState(
                             Glyph.WARNING, title, detail, folderName(),
-                            if (low.tooBigForCard) QuickShareText.TOO_BIG_FOR_CARD else QuickShareText.notEnoughSpace(size(low.shortfallBytes), low.othersPending),
+                            if (low.tooBigForCard) QuickShareText.TOO_BIG_FOR_CARD else QuickShareText.notEnoughSpace(VideoSiteInfo.bytes(low.shortfallBytes), low.othersPending),
                             // Freeing space is the safe answer, so it gets the main place. It can't help a file the card's format refuses.
                             primary = if (low.tooBigForCard) anyway else free,
                             secondary = if (low.tooBigForCard) free else anyway,
@@ -1032,8 +1069,10 @@ class QuickShareActivity : Activity() {
             CardAction.OPEN_IN_MAGLEV -> openMaglev(null)
             CardAction.FREE_UP_SPACE -> openMaglev(Uri.parse("maglev://free-space"))
             CardAction.TRY_AGAIN -> retryAsk()
-            CardAction.PASTE_ANOTHER -> openMaglev(Uri.parse("maglev://add-download"))
-            CardAction.FIND_VIDEOS -> openMaglev(Uri.parse("maglev://browser?url=" + Uri.encode(cls.source ?: "")))
+            CardAction.PASTE_ANOTHER -> openMaglev(Uri.parse(
+                if (info.localTorrentAddress) "maglev://add-torrent" else "maglev://add-download",
+            ))
+            CardAction.FIND_VIDEOS -> openMaglev(Uri.parse("maglev://browser?url=" + Uri.encode(cls.source ?: ""))) // i18n-ok: internal route
             CardAction.DOWNLOAD, CardAction.DOWNLOAD_ANYWAY -> download()
             CardAction.ADD_TO_QUEUE -> download(queued = true)
             CardAction.RESTORE -> download(restore = true)
@@ -1048,7 +1087,7 @@ class QuickShareActivity : Activity() {
     private fun copyDetails() {
         try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("Maglev share details", shape))
+            cm.setPrimaryClip(ClipData.newPlainText(text(R.string.maglev_share_card_details_clipboard_label), shape))
             Toast.makeText(this, QuickShareText.DETAILS_COPIED, Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             // Nothing else to do: the card stays.
@@ -1146,6 +1185,11 @@ class QuickShareActivity : Activity() {
         if (recoveryInvalidated || isFinishing || isDestroyed) return
         adding = false
         when {
+            out.code == "LAN_ADDRESS" && cls.kind == ShareKind.TORRENT_FILE -> {
+                if (card == null) attachCard()
+                info = info.copy(localTorrentAddress = true)
+                render()
+            }
             out.code == "FILE_UNREADABLE" -> {
                 tryRepick(addedQueued)
             }
@@ -1187,6 +1231,14 @@ class QuickShareActivity : Activity() {
         }
     }
 
+    /** A file call failed under the card's work. The card would wait for an answer that never comes, so it says so and closes. */
+    private fun workFailed() {
+        // The bar shows only what is already saved.
+        if (recoveryInvalidated || isFinishing || isDestroyed || bar != null) return
+        toast(QuickShareText.COULD_NOT_ADD)
+        finish()
+    }
+
     private fun toast(text: String) {
         Toast.makeText(applicationContext, text, Toast.LENGTH_SHORT).show()
     }
@@ -1213,12 +1265,13 @@ class QuickShareActivity : Activity() {
 
     private companion object {
         const val TAG = "MaglevShare"
+        const val UPDATES = "maglev://settings/updates"
 
         /** The manifest alias that makes Maglev a browser (plugins/withShareIntents.js), fully qualified like the app icon aliases. */
         const val OPEN_WEB_LINK = "com.maglev.OpenWebLink"
 
         /** An http(s) address and nothing else, the only data the alias filter lets in. */
-        val WEB_LINK = Regex("^https?://\\S+$", RegexOption.IGNORE_CASE)
+        val WEB_LINK = Regex("^https?://\\S+$", RegexOption.IGNORE_CASE) // i18n-ok: URL validation pattern
 
         /** How long the card asks a server what a link is before it gives up and says it could not check. */
         const val ASK_MS = 5_000L

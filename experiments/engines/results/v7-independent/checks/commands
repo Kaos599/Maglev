@@ -1,0 +1,11 @@
+rust cargo test --locked --manifest-path native/maglev-core/Cargo.toml --no-default-features --lib -j 4
+python python3 -m unittest -v
+adaptive npm run models -- specs/adaptive-connections
+wake npm run models -- specs/torrent-admission/CheckWake.cfg
+ts npx --no-install tsc --noEmit
+search node scripts/test-search.js
+parts node scripts/test-download-parts.js
+app npm run check
+adaptive npm run models -- specs/adaptive-connections
+wake npm run models -- specs/torrent-admission/CheckWake.cfg
+Stopping optional global TLC pass (2507 models); requested suites already run

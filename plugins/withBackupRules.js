@@ -29,6 +29,14 @@ const EXCLUDES = [
   '<exclude domain="sharedpref" path="maglev_debrid.xml"/>',
   // Whole links of downloads whose only secret is their query (links/KeptLinkStore.kt): encrypted the same way.
   '<exclude domain="sharedpref" path="maglev_links.xml"/>',
+  // Links that wait for the access to all files (share/ShareHandoff.kt): whole ones, a private tracker's magnet among
+  // them. On another phone they would open by themselves, without the .torrent copies some of them name.
+  '<exclude domain="sharedpref" path="maglev_held_links.xml"/>',
+  // ShareHandoff also queues single links in preferences and combines multiple links in LinkShare files.
+  '<exclude domain="sharedpref" path="maglev_share_handoff.xml"/>',
+  // What this phone and the app agreed on. On another phone it would make the saved language look out of date.
+  '<exclude domain="sharedpref" path="maglev_app_language.xml"/>',
+  '<exclude domain="file" path="link-share/"/>',
   // The sites bookmarked or opened often, and the colour of each site's icon (browser/SiteIcons.kt). The icons
   // themselves are in `no_backup`.
   '<exclude domain="sharedpref" path="maglev.siteicons.xml"/>',

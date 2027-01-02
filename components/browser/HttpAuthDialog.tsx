@@ -14,7 +14,7 @@ import type { FillName, Reply } from '../../utils/passwords/types';
 import { useChargeLine, usePasswordsStatus } from '../../utils/passwords/usePasswords';
 import { NameField, PasswordField } from '../passwords/PasswordField';
 import { useTell } from '../passwords/useTell';
-import { Button, ButtonPair, Dialog, ListRow, Toggle } from '../ui';
+import { Button, ButtonPair, Sheet, ListRow, Toggle } from '../ui';
 
 type Challenge = Exclude<BrowserHttpAuthEvent, { cancelled: true }>;
 
@@ -126,13 +126,15 @@ export function HttpAuthDialog({ visible, request, browser, close }: {
   };
 
   return (
-    <Dialog
+    <Sheet
+      variant="full"
+      scroll
       visible={visible && !waiting}
       // The box opens by itself, so there is no control to go back to.
       returnFocusRef={null}
       title={c.box.title(hostText(origin))}
       onClose={cancel}
-      actions={
+      footer={
         <ButtonPair>
           <Button fullWidth label={c.box.signIn} disabled={waiting || !username || invalid} onPress={() => void signIn()} />
           <Button fullWidth label={c.cancel} variant="secondary" disabled={waiting} onPress={cancel} />
@@ -159,6 +161,6 @@ export function HttpAuthDialog({ visible, request, browser, close }: {
         ) : null}
         {error ? <Note alert>{error}</Note> : null}
       </PasswordBox>
-    </Dialog>
+    </Sheet>
   );
 }

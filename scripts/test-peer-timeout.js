@@ -71,10 +71,21 @@ async function main() {
 
   console.log('settings row and search');
   const q = read('components/settings/QueueSection.tsx');
-  check('row label', /label="Stop a stuck torrent after"/.test(q));
-  check('timeout uses the shared slider and persisted stops', /<SliderSetting\s+label="Stop a stuck torrent after"[^>]*stops=\{PEER_TIMEOUT_OPTIONS\}/.test(q));
+  const { settingsBCopy } = await import('../constants/settingsBCopy.ts');
+  check('row label', settingsBCopy.queue.stopStalled === 'Stop a stuck torrent after' &&
+    q.includes('label={settingsBCopy.queue.stopStalled}'));
+  check('timeout uses the shared slider and persisted stops', /<SliderSetting\s+label=\{settingsBCopy\.queue\.stopStalled\}[^>]*stops=\{PEER_TIMEOUT_OPTIONS\}/.test(q));
   check('ratio and duration keep their buttons', ['RATIOS', 'DURATIONS'].every(name => q.split('<ChipGroup').slice(1).some(part => part.split('/>')[0].includes('options={' + name + '}'))));
-  check('labels are available for every minute value', ['5 min', '10 min', '30 min', '1 hour', '3 hours', '6 hours', '12 hours', 'Never'].every((l, i) => q.includes(PEER_TIMEOUT_OPTIONS[i] + ": '" + l + "'")));
+  const { timeoutMinutes, timeoutHours, timeoutNever } = settingsBCopy.queue;
+  const labels = [timeoutMinutes({ minutes: 5 }), timeoutMinutes({ minutes: 10 }), timeoutMinutes({ minutes: 30 }),
+    timeoutHours(1), timeoutHours(3), timeoutHours(6), timeoutHours(12), timeoutNever];
+  check('labels are available for every minute value',
+    JSON.stringify(labels) === JSON.stringify(['5 min', '10 min', '30 min', '1 hour', '3 hours', '6 hours', '12 hours', 'Never']) &&
+    PEER_TIMEOUT_OPTIONS.every((minutes) => {
+      const ref = minutes === 0 ? 'timeoutNever' : minutes < 60
+        ? `timeoutMinutes({ minutes: ${minutes} })` : `timeoutHours(${minutes / 60})`;
+      return q.includes(`${minutes}: settingsBCopy.queue.${ref}`);
+    }) && q.includes('format={(v) => TIMEOUT_LABELS[v as PeerTimeoutMins]}'));
   check('row writes peerTimeoutMins', /peerTimeoutMins: v/.test(q));
   const entry = SETTINGS_INDEX.find((x) => x.title === 'Stop a stuck torrent after');
   check('search entry exists on the speed page', !!entry && entry.page === 'speed');

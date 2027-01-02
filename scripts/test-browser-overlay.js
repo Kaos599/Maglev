@@ -3,6 +3,8 @@ process.removeAllListeners('warning');
 // Static checks: the browser's controls float over the page, and the download sheets are floating cards.
 const fs = require('fs');
 const path = require('path');
+const { browserCopy } = require('../constants/browserCopy.ts');
+const { commonCopy } = require('../constants/commonCopy.ts');
 const root = path.join(__dirname, '..');
 let failed = 0;
 function check(name, cond) {
@@ -31,7 +33,11 @@ console.log('address and layers');
 {
   const idle = read('components/browser/IdleAddress.tsx');
   check('the resting address is one keyboard stop with a focus ring, and Enter starts typing', /<IdleAddress text=\{idleText\} ready=\{ready\} onEdit=\{startEditing\} \/>/.test(scr) && /focusable=\{ready\}\s+onClick=\{edit\}/.test(idle) && /useFocusRing\(\{ disabled: !ready, borderRadius: radius\.sm, offset: -2 \}\)/.test(idle) && /onFocus=\{ring\.onFocus\}/.test(idle) && /onBlur=\{ring\.onBlur\}/.test(idle));
-  check('a screen reader still hears the address and can activate it', /accessibilityLabel=\{text \? `Address, \$\{text\}`/.test(idle) && /actionName === 'activate'/.test(idle));
+  check('a screen reader still hears the address and can activate it',
+    browserCopy.idleAddress.withText({ text: 'maglev.test' }) === 'Address, maglev.test' &&
+    browserCopy.idleAddress.empty === 'Address, search or type an address' &&
+    /accessibilityLabel=\{text \? bc\.idleAddress\.withText\(\{ text \}\) : bc\.idleAddress\.empty\}/.test(idle) &&
+    /actionName === 'activate'\) edit\(\)/.test(idle));
   const at = (s) => scr.indexOf(s);
   check('a page under a blocked, failed or crashed notice is hidden from screen readers', /const pageCovered = !!data\.crashed \|\| \(hasPage && \(!!blockedPage \|\| !!loadError\)\)/.test(scr) && at('{...hiddenWhen(pageCovered)}') > 0 && at('{...hiddenWhen(pageCovered)}') < at('<TabWebView') && at('<StartPage') < at('<BlockedPage'));
   check('everything under the address suggestions is hidden while typing', at('{...hiddenWhen(editing)}') > 0 && at('{...hiddenWhen(editing)}') < at('{...hiddenWhen(pageCovered)}') && at('<FilesButton') < at('<HistorySuggestions'));
@@ -40,7 +46,7 @@ console.log('address and layers');
 
 console.log('files button');
 const fb = read('components/browser/FilesButton.tsx');
-check('the overlay draws the Found button with the remembered spot and the setting', /<FilesButton\b/.test(scr) && /showButton=\{prefs\.showFilesButton\}/.test(scr) && /spot=\{prefs\.filesButtonSpot\}/.test(scr) && /updateBrowserPrefs\(\{ filesButtonSpot \}\)/.test(scr));
+check('the overlay draws the Found button with its remembered spot unless Found is pinned', /<FilesButton\b/.test(scr) && /showButton=\{prefs\.showFilesButton && prefs\.toolbarShortcut !== 'found'\}/.test(scr) && /spot=\{prefs\.filesButtonSpot\}/.test(scr) && /updateBrowserPrefs\(\{ filesButtonSpot \}\)/.test(scr));
 check('the button is dragged with a pan and opened with a tap', /usePanGesture\(/.test(fb) && /useTapGesture\(/.test(fb) && /useExclusiveGestures\(pan, tap\)/.test(fb));
 check('a hold of 400 ms picks it up; a swipe before that never moves it, also one that covers exactly the touch slop', /activateAfterLongPress: HOLD_MS,\s*minDistance: NEVER_DP,/.test(fb) && /HOLD_MS = 400/.test(fb) && !/activeOffset/.test(fb));
 check('held: a tint', /styles\.lifted/.test(fb));
@@ -53,7 +59,7 @@ check('the spot maths the drag calls are worklets', ['otherSide', 'span', 'spotT
 check('placement is laid out left to right in every language, the side mirrored in right-to-left', /area: \{ \.\.\.StyleSheet\.absoluteFill, direction: 'ltr' \}/.test(fb) && /const RTL = I18nManager\.isRTL/.test(fb) && /RTL \? \{ side: otherSide\(to\.side\)/.test(fb));
 check('the found-files note shows with the button turned off too', /\{hint && rest && placed && !dragging \?/.test(fb) && /const placed = showButton \? ready : !!rest;/.test(fb) && /const startDrag = useCallback\(/.test(fb) && /const dropped = useCallback\(/.test(fb) && !/hint && showButton/.test(fb));
 check('screen readers can open and move it', /name: 'activate'/.test(fb) && /name: 'moveSide'/.test(fb) && /accessibilityRole="button"/.test(fb));
-check('the screen reader hint only says how to open the list; moves are actions (side, up, down) that announce the result', !/drag|long-press/i.test(read('constants/copy.ts').match(/buttonHint: '[^']*'/)[0]) && /name: 'moveUp'/.test(fb) && /name: 'moveDown'/.test(fb) && /buttonMovedVertical\(/.test(fb) && /announceForAccessibility\(foundTray\.buttonMoved\(/.test(fb));
+check('the screen reader hint only says how to open the list; moves are actions (side, up, down) that announce the result', !/drag|long-press/i.test(read('constants/copy.ts').match(/buttonHint: '[^']*'/)[0]) && /name: 'moveUp'/.test(fb) && /name: 'moveDown'/.test(fb) && /announceForAccessibility\(foundTray\.buttonMoved\[up \? 'up' : 'down'\]\)/.test(fb) && /announceForAccessibility\(foundTray\.buttonMoved\[otherSide\(place\.side\)\]\)/.test(fb));
 check('a keyboard reaches the button once, with a focus ring, and Enter opens the list', /focusable\s+onClick=\{onOpen\}/.test(fb) && /useFocusRing\(\{ borderRadius: radius\.md \}\)/.test(fb) && /onFocus=\{ring\.onFocus\}/.test(fb) && /onBlur=\{ring\.onBlur\}/.test(fb) && /styles\.holder, ring\.focusStyle/.test(fb));
 check('a screen reader gets one element: the holder has the name, the sign and the number inside are hidden', /<View\s+collapsable=\{false\}\s+pointerEvents="box-only"\s+accessible\s/.test(fb) && (fb.match(/<View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden /g) || []).length === 2);
 check('the button is a 48 dp icon with no words, no hex and no shadow', /const FACE = 48;/.test(fb) && /holder: \{ width: FACE, height: FACE/.test(fb) && !/<Button\b/.test(fb) && !HEX.test(fb) && !/shadow|elevation/.test(fb));
@@ -102,8 +108,8 @@ const menuStart = scr.indexOf('<IconActionRow');
 const menuRow = scr.slice(menuStart, scr.indexOf('/>', scr.indexOf(']}', menuStart)));
 check('menu icon row: Bookmark, Reload, Share, Block ads, Found in that order; no Back or Forward', ['bookmark', 'reload', 'share', 'ads', 'files'].every((k, n, a) => menuRow.includes(`key: '${k}'`) && (n === 0 || menuRow.indexOf(`key: '${a[n - 1]}'`) < menuRow.indexOf(`key: '${k}'`))) && !/key: 'back'|key: 'forward'/.test(menuRow));
 const cookieRow = /<ListRow\s+icon="browser"\s+title=\{pageMenuCopy\.siteCookies\}[\s\S]*?\/>\s*\) : null\}/.exec(scr)?.[0] ?? '';
-check('Allow cookies from other sites sits right after Desktop site and says which site it is for',
-  /title=\{pageMenuCopy\.desktopSite\}[\s\S]{0,260}\{cookieSwitch \? \(\s*<ListRow\s+icon="browser"\s+title=\{pageMenuCopy\.siteCookies\}/.test(scr) && /siteCookiesOn\(cookieSite\)/.test(cookieRow) && /siteCookiesOff/.test(cookieRow));
+check('Allow cookies from other sites is in Site controls and says which site it is for',
+  /menuSection === 'site' && hasPage[\s\S]*?title=\{pageMenuCopy\.siteCookies\}/.test(scr) && /siteCookiesOn\(cookieSite\)/.test(cookieRow) && /siteCookiesOff/.test(cookieRow));
 check('that switch is hidden where it would do nothing: every site allowed, or a tab opened for a sign-in or a check',
   /const cookieSwitch = [^;]*isWebPage[^;]*prefs\.blockThirdPartyCookies && !isOpenedUp\(activeId\)/.test(scr));
 {
@@ -132,7 +138,7 @@ const sh = read('components/ui/Sheet.tsx');
 check('FloatingSheet takes the same props as Sheet', ['visible', 'onClose', 'title', 'subtitle', 'children', 'testID', 'returnFocusRef'].every((p) => new RegExp(`\\b${p}\\??:`).test(fl.split('export function FloatingSheet')[0])));
 check('FloatingSheet wraps Sheet with variant="floating" and no raw Modal', /<Sheet\b[\s\S]*?variant="floating"/.test(fl) && !/<Modal\b/.test(fl));
 check('Sheet floating variant is inset 16 px with radius.xl corners and sits above the bottom inset', /paddingHorizontal: spacing\.lg/.test(sh) && /borderRadius: radius\.xl/.test(sh) && /const bottomMargin = isFloating \? \(kb > 0 \? spacing\.lg : Math\.max\(insets\.bottom, spacing\.lg\)\) : 0/.test(sh) && /marginBottom: bottomMargin/.test(sh));
-check('Sheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(sh) && /accessibilityLabel="Close"/.test(sh) && /onRequestClose=\{\(\) => \{\s*if \(!onBack\?\.\(\)\) onClose\(\);\s*\}\}/.test(sh));
+check('Sheet closes from the scrim and from Back', /onPress=\{onClose\}/.test(sh) && commonCopy.actions.close === 'Close' && /accessibilityLabel=\{commonCopy\.actions\.close\}/.test(sh) && /onRequestClose=\{\(\) => \{\s*if \(!onBack\?\.\(\)\) onClose\(\);\s*\}\}/.test(sh));
 check('Sheet follows its content height and moves TalkBack focus', /setAccessibilityFocus/.test(sh) && /accessibilityViewIsModal/.test(sh));
 check('Sheet honours reduce motion', /m\.disabled/.test(sh));
 {

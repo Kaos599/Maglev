@@ -13,3 +13,6 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJo
 native/maglev-core/src/storage_guard.rs
 utils/admission.ts
 utils/useDownloadAdmission.ts
+native/maglev-core/src/http_dl/driver/transfer.rs
+native/maglev-core/src/http_dl/driver/dispatch.rs
+native/maglev-core/src/http_dl/driver/govern.rs

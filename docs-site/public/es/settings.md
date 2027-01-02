@@ -31,7 +31,7 @@ Usa el cuadro de búsqueda de la parte superior de la pestaña **Ajustes** de Ma
 | Resume after restart | When downloads finish | Continúa las descargas después de que el teléfono se reinicie o Maglev se actualice. Predeterminado: Activado. |
 | Start shared links right away | Adding downloads | Inicia al instante los enlaces magnet, archivos torrent y enlaces de archivo compartidos con todos sus archivos, sin tarjeta. Predeterminado: Desactivado. Un archivo torrent desde un gestor de archivos todavía pregunta qué archivos, y las páginas web siguen mostrando la tarjeta. |
 | Ask about copied links | Adding downloads | Pregunta si quieres descargar un enlace del portapapeles al abrir Maglev. Predeterminado: Activado. Android muestra un aviso cuando Maglev lee el portapapeles. |
-| Parts per download | Link downloads | Define cuántas conexiones usa una descarga de enlace. Predeterminado: 8. Más partes pueden ser más rápidas; algunos servidores rechazan muchas a la vez y entonces Maglev usa una. |
+| Parts per download | Link downloads | En instalaciones nuevas, Auto ajusta las conexiones. Puedes elegir hasta 32 partes. Tras actualizar se conserva tu elección hasta un máximo de 32, o se mantienen 8 si no habías elegido. |
 | Video stream parts at once | Link downloads | Define cuántos fragmentos de una transmisión de video se obtienen a la vez. Predeterminado: 6. Más pueden ser más rápidos en una conexión veloz y usan más memoria. |
 | Retry failed downloads | Link downloads | Define la espera antes de que una descarga de enlace fallida lo intente otra vez por sí sola, de 1 a 1440 minutos, o Desactivado. Predeterminado: 5 min. Solo lo intentan de nuevo las descargas que fallaron por una mala conexión o un servidor ocupado. |
 | Retry with no limit | Link downloads | Sigue reintentando una descarga fallida con la misma espera en lugar de detenerse tras tres intentos. Predeterminado: Desactivado. Solo se muestra cuando Retry failed downloads no está desactivado. |
@@ -233,9 +233,9 @@ Usa el cuadro de búsqueda de la parte superior de la pestaña **Ajustes** de Ma
 | Debrid services | General | Conecta un servicio debrid de pago que descarga torrents en sus servidores y te envía los archivos por un enlace directo. Maglev funciona igual sin uno. |
 | Use debrid | General | Muestra una elección Direct o Debrid cuando añades un torrent. Predeterminado: Desactivado. |
 | TorBox | Services | Abre la hoja de TorBox para iniciar sesión con un código o pegar una clave de API, y para desconectar. Un plan Free no se puede usar desde apps, así que necesita un plan de pago. |
-| AllDebrid | Services | Abre la hoja de AllDebrid para iniciar sesión con un PIN o pegar una clave de API, y para desconectar. Es experimental y necesita un plan de pago. |
-| Real-Debrid | Services | Abre la hoja de Real-Debrid para iniciar sesión con un código o pegar un token de API, y para desconectar. Es experimental y necesita un plan de pago. |
-| Offcloud | Services | Abre la hoja de Offcloud para pegar una clave de API y desconectar. Es experimental y necesita un plan de pago. |
+| AllDebrid | Services | Abre la hoja de AllDebrid para iniciar sesión con un PIN o pegar una clave de API, y para desconectar. Necesita un plan de pago. |
+| Real-Debrid | Services | Abre la hoja de Real-Debrid para iniciar sesión con un código o pegar un token de API, y para desconectar. Necesita un plan de pago. |
+| Offcloud | Services | Abre la hoja de Offcloud para pegar una clave de API y desconectar. Necesita un plan de pago. |
 | Default for new torrents | Adding torrents | Define con qué empieza Add torrent, Direct o un servicio conectado. Predeterminado: Direct. |
 | If the service doesn't have it | Adding torrents | Elige qué pasa cuando el servicio no tiene un torrent en caché: preguntar, obtenerlo allí o descargar directamente. Predeterminado: Preguntar. |
 | Remove from the service after download | Adding torrents | Quita el torrent de tu cuenta debrid una vez que los archivos están en tu teléfono, lo que libera espacio. Predeterminado: Activado. |

@@ -31,7 +31,7 @@ Utilisez la zone de recherche en haut de l’onglet **Réglages** dans Maglev po
 | Resume after restart | When downloads finish | Reprend les téléchargements après le redémarrage du téléphone ou une mise à jour de Maglev. Par défaut : Activé. |
 | Start shared links right away | Adding downloads | Démarre tout de suite les magnets, fichiers torrent et liens de fichiers partagés avec tous leurs fichiers, sans fiche. Par défaut : Désactivé. Un fichier torrent venant d’un gestionnaire de fichiers demande quand même quels fichiers, et les pages web montrent encore la fiche. |
 | Ask about copied links | Adding downloads | Demande s’il faut télécharger un lien présent dans votre presse-papiers à l’ouverture de Maglev. Par défaut : Activé. Android affiche un avis quand Maglev lit le presse-papiers. |
-| Parts per download | Link downloads | Définit combien de connexions un téléchargement de lien utilise. Par défaut : 8. Plus de parties peut être plus rapide ; certains serveurs refusent trop de connexions à la fois et Maglev en utilise alors une. |
+| Parts per download | Link downloads | À la première installation, Auto ajuste le nombre de connexions. Vous pouvez choisir jusqu’à 32 parties. Après une mise à jour, votre choix est conservé dans la limite de 32, ou 8 si vous n’aviez rien choisi. |
 | Video stream parts at once | Link downloads | Définit combien de morceaux d’un flux vidéo sont récupérés à la fois. Par défaut : 6. Plus peut être plus rapide sur une connexion rapide et consomme plus de mémoire. |
 | Retry failed downloads | Link downloads | Définit l’attente avant qu’un téléchargement de lien échoué se relance seul, de 1 à 1440 minutes, ou Désactivé. Par défaut : 5 min. Seuls les téléchargements échoués à cause d’une mauvaise connexion ou d’un serveur surchargé se relancent. |
 | Retry with no limit | Link downloads | Continue de relancer un téléchargement échoué au même intervalle au lieu de s’arrêter après trois essais. Par défaut : Désactivé. Affiché seulement quand Relancer les téléchargements échoués n’est pas Désactivé. |
@@ -233,9 +233,9 @@ Utilisez la zone de recherche en haut de l’onglet **Réglages** dans Maglev po
 | Debrid services | General | Connecte un service debrid payant qui télécharge des torrents sur ses serveurs et vous envoie les fichiers par un lien direct. Maglev fonctionne de la même façon sans. |
 | Use debrid | General | Affiche un choix Direct ou Debrid quand vous ajoutez un torrent. Par défaut : Désactivé. |
 | TorBox | Services | Ouvre la fiche de TorBox pour se connecter avec un code ou coller une clé API, et pour se déconnecter. Un forfait Free ne peut pas être utilisé depuis les apps, il faut donc un forfait payant. |
-| AllDebrid | Services | Ouvre la fiche d’AllDebrid pour se connecter avec un PIN ou coller une clé API, et pour se déconnecter. C’est expérimental et cela demande un forfait payant. |
-| Real-Debrid | Services | Ouvre la fiche de Real-Debrid pour se connecter avec un code ou coller un jeton API, et pour se déconnecter. C’est expérimental et cela demande un forfait payant. |
-| Offcloud | Services | Ouvre la fiche d’Offcloud pour coller une clé API et pour se déconnecter. C’est expérimental et cela demande un forfait payant. |
+| AllDebrid | Services | Ouvre la fiche d’AllDebrid pour se connecter avec un PIN ou coller une clé API, et pour se déconnecter. Un forfait payant est nécessaire. |
+| Real-Debrid | Services | Ouvre la fiche de Real-Debrid pour se connecter avec un code ou coller un jeton API, et pour se déconnecter. Un forfait payant est nécessaire. |
+| Offcloud | Services | Ouvre la fiche d’Offcloud pour coller une clé API et pour se déconnecter. Un forfait payant est nécessaire. |
 | Default for new torrents | Adding torrents | Définit ce sur quoi démarre Ajouter un torrent, Direct ou un service connecté. Par défaut : Direct. |
 | If the service doesn't have it | Adding torrents | Choisit ce qui se passe quand le service n’a pas de torrent en cache : demander, le récupérer là-bas ou télécharger directement. Par défaut : Demander. |
 | Remove from the service after download | Adding torrents | Retire le torrent de votre compte debrid une fois les fichiers sur votre téléphone, ce qui libère de l’espace. Par défaut : Activé. |

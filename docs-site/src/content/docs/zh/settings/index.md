@@ -44,7 +44,7 @@ head:
 | <span id="setting-downloads-resume-restart">Resume after restart</span> | When downloads finish | 手机重启或 Maglev 更新后继续下载。默认：开启。 |
 | <span id="setting-downloads-add-without-asking">Start shared links right away</span> | Adding downloads | 立即开始分享的磁力链接、种子文件和文件链接中的所有文件，不显示卡片。默认：关闭。从文件管理器打开的种子文件仍会询问要哪些文件，网页仍会显示卡片。 |
 | <span id="setting-downloads-offer-links">Ask about copied links</span> | Adding downloads | 打开 Maglev 时询问是否下载剪贴板中的链接。默认：开启。Maglev 读取剪贴板时，Android 会显示提示。 |
-| <span id="setting-downloads-parts">Parts per download</span> | Link downloads | 设置链接下载使用多少个连接。默认：8。更多分段可能更快；有些服务器会拒绝过多连接，此时 Maglev 会只使用一个。 |
+| <span id="setting-downloads-parts">Parts per download</span> | Link downloads | 全新安装时，Auto 会自动调整连接数。手动最多可选 32 个分段。更新后保留原设置，上限为 32。之前未设置则仍为 8。 |
 | <span id="setting-downloads-stream-chunks">Video stream parts at once</span> | Link downloads | 设置同时获取多少个视频流分块。默认：6。在快速连接下更多分块可能更快，但会占用更多内存。 |
 | <span id="setting-downloads-retry">Retry failed downloads</span> | Link downloads | 设置失败的链接下载在自动重试前等待多久，范围为 1 到 1440 分钟，或关闭。默认：5 分钟。只有因连接不良或服务器繁忙而失败的下载会重试。 |
 | <span id="setting-downloads-keep-trying">Retry with no limit</span> | Link downloads | 失败下载在通常的三次尝试后继续以相同间隔重试，而不是停止。默认：关闭。仅在 Retry failed downloads 不为关闭时显示。 |
@@ -272,9 +272,9 @@ head:
 | <span id="setting-debrid-services">Debrid services</span> | General | 连接付费 Debrid 服务，让它在自己的服务器上下载种子，再通过直接链接把文件发送给你。没有它，Maglev 也能照常工作。 |
 | <span id="setting-debrid-use">Use debrid</span> | General | 添加种子时显示“直接”或“Debrid”选择。默认：关闭。 |
 | <span id="setting-debrid-torbox">TorBox</span> | Services | 打开 TorBox 面板，可用代码登录或粘贴 API 密钥，也可以断开连接。免费套餐无法在应用中使用，因此需要付费套餐。 |
-| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | 打开 AllDebrid 面板，可用 PIN 登录或粘贴 API 密钥，也可以断开连接。它是实验性功能，需要付费套餐。 |
-| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | 打开 Real-Debrid 面板，可用代码登录或粘贴 API 令牌，也可以断开连接。它是实验性功能，需要付费套餐。 |
-| <span id="setting-debrid-offcloud">Offcloud</span> | Services | 打开 Offcloud 面板，可粘贴 API 密钥并断开连接。它是实验性功能，需要付费套餐。 |
+| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | 打开 AllDebrid 面板，可用 PIN 登录或粘贴 API 密钥，也可以断开连接。需要付费套餐。 |
+| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | 打开 Real-Debrid 面板，可用代码登录或粘贴 API 令牌，也可以断开连接。需要付费套餐。 |
+| <span id="setting-debrid-offcloud">Offcloud</span> | Services | 打开 Offcloud 面板，可粘贴 API 密钥并断开连接。需要付费套餐。 |
 | <span id="setting-debrid-default">Default for new torrents</span> | Adding torrents | 设置添加种子时初始选中的方式：直接或某个已连接的服务。默认：直接。 |
 | <span id="setting-debrid-not-cached">If the service doesn't have it</span> | Adding torrents | 选择服务尚未缓存种子时的行为：询问、在那里获取，或直接下载。默认：询问。 |
 | <span id="setting-debrid-remove-done">Remove from the service after download</span> | Adding torrents | 文件到达手机后从你的 Debrid 账号中移除种子，从而释放空间。默认：开启。 |

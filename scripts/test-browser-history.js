@@ -214,6 +214,84 @@ async function main() {
     check('nothing when suggestFromHistory is off', (await store.suggest('example')).length === 0);
   }
 
+  {
+    const { db, store } = await fresh();
+    const insert = db.raw.prepare('INSERT INTO pages VALUES (?, ?, ?, ?, ?, ?)');
+    for (let i = 0; i < 200; i++) insert.run('https://a.example/' + i, '', 'a.example', T0, T0 + i, i + 20);
+    insert.run('https://hello.example/', '', 'hello.example', T0, T0, 1);
+    insert.run('https://halt.example/', '', 'halt.example', T0, T0 + 1, 2);
+    insert.run('https://plain.example/', 'Hello', 'plain.example', T0, T0 + 2, 9);
+    insert.run('https://gamma.example/', 'Kite', 'gamma.example', T0, T0 + 2, 3);
+    let fetched = 0;
+    const all = db.all;
+    db.all = async (sql, params) => {
+      const rows = await all(sql, params);
+      fetched += rows.length;
+      return rows;
+    };
+    const hits = await store.suggest('h', 3);
+    check('common scheme letters return a bounded set in history rank order',
+      hits.map((e) => e.host).join(',') === 'halt.example,hello.example,plain.example' && fetched <= 24, fetched);
+    insert.run('https://k.example/', 'K', 'k.example', T0, T0, 4);
+    check('Unicode lowercasing still follows the address bar when a raw SQL match occurs',
+      (await store.suggest('k')).map((e) => e.host).join(',') === 'k.example');
+    db.raw.prepare('UPDATE pages SET url = ? WHERE host = ?').run('https://gamma.example/#k', 'gamma.example');
+    check('Unicode title matching survives when the SQL address match is only in the fragment',
+      (await store.suggest('k')).map((e) => e.host).join(',') === 'k.example,gamma.example');
+  }
+
+  {
+    const { db, store } = await fresh();
+    const insert = db.raw.prepare('INSERT INTO pages VALUES (?, ?, ?, ?, ?, ?)');
+    db.raw.exec('BEGIN');
+    for (let i = 0; i < 10_000; i++) {
+      insert.run('https://example.org/' + i, '日本', 'example.org', T0, T0 + i, 1);
+    }
+    db.raw.exec('COMMIT');
+    let queries = 0;
+    let fetched = 0;
+    const all = db.all;
+    db.all = async (sql, params) => {
+      queries++;
+      const rows = await all(sql, params);
+      fetched += rows.length;
+      return rows;
+    };
+    const hits = await store.suggest('https');
+    check('scheme-only Unicode history candidates use a bounded number of scans',
+      hits.length === 0 && queries === 1 && fetched === 0, { queries, fetched });
+    db.raw.prepare('UPDATE pages SET title = ? WHERE url = ?').run('HTTPS help', 'https://example.org/0');
+    queries = 0;
+    const [last] = await store.suggest('https');
+    check('the last scan still finds a matching title after higher-ranked misses',
+      last?.url === 'https://example.org/0' && queries === 1 && fetched === 1, { queries, fetched });
+  }
+
+  {
+    const { db, store, p } = await fresh();
+    const insert = db.raw.prepare('INSERT INTO pages VALUES (?, ?, ?, ?, ?, ?)');
+    for (let i = 0; i < 100; i++) insert.run('https://a.example/' + i + '#key', 'Kite', 'a.example', T0, T0 + i, i + 10);
+    insert.run('https://b.example/#key', 'Key', 'b.example', T0, T0, 1);
+    let largest = 0;
+    const all = db.all;
+    db.all = async (sql, params) => {
+      const rows = await all(sql, params);
+      largest = Math.max(largest, rows.length);
+      return rows;
+    };
+    const [hit] = await store.suggest('key');
+    const temp = db.raw.prepare("SELECT name FROM sqlite_temp_master WHERE name = 'history_suggest_candidates'");
+    check('Unicode fallback returns the later match in bounded ranked batches and drops its temporary table',
+      hit?.host === 'b.example' && largest <= 24 && temp.all().length === 0);
+    db.all = async (sql, params) => {
+      const rows = await all(sql, params);
+      if (sql.startsWith('SELECT c.rowid, p.* FROM temp.history_suggest_candidates')) p.privateBrowsing = true;
+      return rows;
+    };
+    check('switching to private browsing during the fallback discards results and drops its temporary table',
+      (await store.suggest('key')).length === 0 && temp.all().length === 0);
+  }
+
   console.log('removing and restoring');
   {
     const { db, store } = await fresh();

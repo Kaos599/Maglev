@@ -18,6 +18,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 async function main() {
   const m = await import('../components/transfers/model.ts');
   const copy = await import('../utils/downloadCopy.ts');
+  const { transfersCopy } = await import('../constants/transfersCopy.ts');
   const base = { downloadSpeedBytes: 0, uploadSpeedBytes: 2048, downloadedBytes: 1000, totalSizeBytes: 1000, includedBytes: 1000, progressPercent: 100, etaSeconds: -1 };
   const t = (id, state, pausedBy = null, extra = {}) => ({ id, name: id, state, pausedBy, ratio: 0, ...base, ...extra });
   const d = (id, state, extra = {}) => ({ id, name: id, state, pausedBy: null, size: 1000, downloaded: 0, downBps: 0, eta: -1, addedAt: 0, ...extra });
@@ -79,8 +80,9 @@ async function main() {
   check('link page no longer hides Pause and Resume', !/a\.kind !== 'resume'/.test(dsheet));
   const empty = read('components/transfers/TeachingEmptyState.tsx');
   // 0.15: one primary "Add a link" (the add screen has Paste); the separate Paste link button is gone.
-  check('empty state primary is Add a link', /label="Add a link"/.test(empty) && /onAdd/.test(empty));
-  check('empty state has no separate Paste link button', !/Paste link/.test(empty));
+  check('empty state primary is Add a link',
+    transfersCopy.empty.addLink === 'Add a link' && /<Button label=\{transfersCopy\.empty\.addLink\}[^>]*onPress=\{onAdd\}/.test(empty));
+  check('empty state has no separate Paste link button', !/Paste link/.test(empty) && !/label=\{[^}]*\b(?:paste|pasteLink|pasteUrl)\}/i.test(empty));
   const pills = read('components/FilterPills.tsx');
   check('filter pills have a fade edge', /fade/i.test(pills));
   check('seeding is no longer plain "Seeding" on the card', !/line\('Seeding'/.test(read('components/transfers/model.ts')));

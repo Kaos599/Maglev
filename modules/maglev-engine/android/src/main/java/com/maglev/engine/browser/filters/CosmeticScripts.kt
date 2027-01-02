@@ -225,9 +225,18 @@ object CosmeticScripts {
       pTimer = 0;
       pIdle = 0;
       var t0 = Date.now();
-      for (var i = 0; i < procs.length; i++) {
-        try { apply(procs[i], find(procs[i])); } catch (e) {}
+      // Keep outstanding page records. Our own class and element removals must not start another pass.
+      if (watcher && watcher.takeRecords) {
+        var pending = watcher.takeRecords();
+        if (pending.length) changed(pending);
       }
+      if (watcher) watcher.disconnect();
+      try {
+        // A later selector can depend on what the previous one removed.
+        for (var i = 0; i < procs.length; i++) {
+          try { apply(procs[i], find(procs[i])); } catch (e) {}
+        }
+      } finally { if (watcher) observe(); }
       var spent = Date.now() - t0;
       if (spent > 40) gap = Math.min(gap * 2, 4000);
     }
@@ -241,20 +250,44 @@ object CosmeticScripts {
     }
 
     if (r.generichide && !procs.length) return;
-    function observe() {
-      var root = document.documentElement;
-      if (!root) return false;
-      new MutationObserver(function (list) {
+    var watcher;
+    function changed(list) {
         if (!r.generichide) {
+          var roots;
           for (var i = 0; i < list.length; i++) {
             var m = list[i];
             if (m.type === 'attributes') { note(m.target); }
-            else for (var j = 0; j < m.addedNodes.length; j++) scan(m.addedNodes[j]);
+            else for (var j = 0; j < m.addedNodes.length; j++) {
+              var added = m.addedNodes[j];
+              if (added.nodeType !== 1) continue;
+              if (!roots) roots = new Set();
+              roots.add(added);
+            }
           }
+          // A parent and its new children can arrive in either order. Use the final tree so moved nodes
+          // still get scanned. Very deep nesting falls back to an extra scan instead of an unbounded walk.
+          if (roots) roots.forEach(function (el) {
+            var parent = el.parentNode;
+            for (var depth = 0; parent && depth < 32; depth++, parent = parent.parentNode) {
+              if (roots.has(parent)) return;
+            }
+            scan(el);
+          });
           later();
         }
-        laterProcs();
-      }).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'id'] });
+        for (var k = 0; procs.length && k < list.length; k++) {
+          var change = list[k];
+          if (change.type !== 'attributes' || change.oldValue !== change.target.getAttribute(change.attributeName)) {
+            laterProcs();
+            break;
+          }
+        }
+    }
+    function observe() {
+      var root = document.documentElement;
+      if (!root) return false;
+      if (!watcher) watcher = new MutationObserver(changed);
+      watcher.observe(root, { childList: true, subtree: true, attributes: true, attributeOldValue: procs.length > 0, attributeFilter: ['class', 'id'] });
       return true;
     }
     // At once only when the page is parsed: before that there is little to find, and a phone has the most to do.
@@ -458,7 +491,8 @@ object CosmeticScripts {
         var sweepFrames = function (root) {
           if (root.nodeType !== 1) return;
           if (root.localName === 'iframe' || root.localName === 'frame') collapseFrame(root);
-          var inner = root.querySelectorAll ? root.querySelectorAll('iframe[src],frame[src]') : [];
+          if (!root.firstElementChild) return;
+          var inner = root.querySelectorAll('iframe[src],frame[src]');
           for (var i = 0; i < inner.length; i++) collapseFrame(inner[i]);
         };
         new MutationObserver(function (list) {
@@ -554,12 +588,15 @@ object CosmeticScripts {
       watched.add(doc);
       function sweep(node) {
         if (node.nodeType !== 1) return;
-        var all = node.querySelectorAll ? Array.prototype.slice.call(node.querySelectorAll('iframe')) : [];
-        if (node.localName === 'iframe') all.push(node);
-        for (var i = 0; i < all.length; i++) {
-          var src = all[i].getAttribute('src');
-          if (!src || /^(about|javascript):/i.test(src)) look(all[i], mute);
+        if (node.firstElementChild) {
+          var inner = node.querySelectorAll('iframe');
+          for (var i = 0; i < inner.length; i++) checkFrame(inner[i]);
         }
+        if (node.localName === 'iframe') checkFrame(node);
+      }
+      function checkFrame(frame) {
+        var src = frame.getAttribute('src');
+        if (!src || /^(about|javascript):/i.test(src)) look(frame, mute);
       }
       new MutationObserver(function (list) {
         // document.open() takes the listeners off as well. Adding one that is still there does nothing.

@@ -1,3 +1,5 @@
+import { decisionCopy } from '../../constants/decisionCopy.ts';
+import { commonCopy } from '../../constants/commonCopy.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -24,6 +26,8 @@ import { ResultCard } from './ResultCard';
 import { useChatAnnouncements } from './useChatAnnouncements';
 import { useKeyboardInset } from './useKeyboardInset';
 
+const C = commonCopy.assistantUi;
+
 export interface AssistantChatViewProps {
   chat: AssistantChat;
   onOpenSettings(): void;
@@ -33,11 +37,7 @@ export interface AssistantChatViewProps {
   onOpenTarget?(target: ScreenTarget): void;
 }
 
-const GATE_LINE: Record<Exclude<ChatGate, 'ready'>, string> = {
-  noKey: 'Add an API key in Settings → Assistant.',
-  disabled: 'The Assistant is turned off. Turn it on in Settings → Assistant.',
-  notAccepted: 'Read and accept the Assistant notice in Settings → Assistant to start.',
-};
+const GATE_LINE: Record<Exclude<ChatGate, 'ready'>, string> = C.gate;
 
 /** The chat screen. Renders an AssistantChat and calls its methods; never talks to the model, the engine or search. */
 export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenTarget }: AssistantChatViewProps) {
@@ -67,6 +67,8 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
 
   // Newest first, because the list is inverted: it stays pinned to the latest message while text streams in.
   const data = useMemo(() => [...items].reverse(), [items]);
+
+  const latestItemId = items.at(-1)?.id;
 
   const chooseFiles = useCallback(
     (handle: string) => {
@@ -128,10 +130,10 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
             </View>
           );
         default:
-          return <Message item={item} onTerm={setTerm} onOpenSettings={onOpenSettings} onRetry={retry} />;
+          return <Message item={item} onTerm={setTerm} onOpenSettings={onOpenSettings} onRetry={item.id === latestItemId ? retry : undefined} />;
       }
     },
-    [answer, askAbout, chooseFiles, confirm, dismiss, onOpenSettings, onOpenTarget, retry, router, sourceFor, styles.stack, styles.link],
+    [answer, askAbout, chooseFiles, confirm, dismiss, latestItemId, onOpenSettings, onOpenTarget, retry, router, sourceFor, styles.stack, styles.link],
   );
 
   const clearAction = (
@@ -141,7 +143,7 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
         feedback="sink"
         style={styles.iconBtn}
         accessibilityRole="button"
-        accessibilityLabel="What the Assistant can do"
+        accessibilityLabel={C.capabilities}
       >
         <PixelIcon name="about" size={20} color={colors.textMuted} />
       </PressableScale>
@@ -153,9 +155,9 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
           }}
           style={styles.clear}
           accessibilityRole="button"
-          accessibilityLabel="Clear chat"
+          accessibilityLabel={C.clearChat}
         >
-          <Text style={styles.clearText}>Clear</Text>
+          <Text style={styles.clearText}>{C.clear}</Text>
         </PressableScale>
       ) : null}
     </View>
@@ -171,17 +173,17 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
       <EmptyBlock
         icon="assistant"
         title={gateLine}
-        primary={{ label: 'Open settings', onPress: onOpenSettings }}
+        primary={{ label: commonCopy.actions.openSettings, onPress: onOpenSettings }}
       />
     );
   } else if (items.length === 0) {
     body = (
       <ScrollView contentContainerStyle={styles.empty} keyboardShouldPersistTaps="handled">
         <Suggestions onPick={send} />
-        <Text style={styles.privacy}>Your messages and the names of your downloads go to {chat.providerName}.</Text>
-        <Text style={styles.privacy}>This chat is saved on your phone until you tap Clear.</Text>
+        <Text style={styles.privacy}>{C.sentToProvider({ provider: chat.providerName })}</Text>
+        <Text style={styles.privacy}>{C.savedOnPhone}</Text>
         <View style={styles.link}>
-          <Button label="What can it do?" variant="ghost" onPress={() => setCapsOpen(true)} />
+          <Button label={C.capabilitiesQuestion} variant="ghost" onPress={() => setCapsOpen(true)} />
         </View>
       </ScrollView>
     );
@@ -204,7 +206,7 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
   }
 
   return (
-    <Screen title="ASSISTANT" edges={EDGES_NO_BOTTOM} actions={clearAction}>
+    <Screen title={C.title} edges={EDGES_NO_BOTTOM} actions={clearAction}>
       <View ref={kb.ref} style={[styles.fill, { paddingBottom: kb.inset }]} collapsable={false}>
         {body}
         {ready ? (
@@ -219,15 +221,15 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
         ) : items.length > 0 ? (
           <View style={styles.gate}>
             <Text style={styles.gateText}>{gateLine}</Text>
-            <Button label="Open settings" variant="secondary" onPress={onOpenSettings} />
+            <Button label={commonCopy.actions.openSettings} variant="secondary" onPress={onOpenSettings} />
           </View>
         ) : null}
       </View>
-      <Sheet visible={confirmClear} onClose={() => setConfirmClear(false)} title="Clear this chat?" subtitle="Messages and cards go. Downloads stay.">
+      <Sheet visible={confirmClear} onClose={() => setConfirmClear(false)} title={C.confirmClear} subtitle={C.clearEffect}>
         <View style={styles.sheetActions}>
           <ButtonPair>
             <Button
-              label="Clear"
+              label={C.clearChat}
               variant="dangerFilled"
               fullWidth
               onPress={() => {
@@ -235,7 +237,7 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
                 chat.clear();
               }}
             />
-            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setConfirmClear(false)} />
+            <Button label={decisionCopy.cancel.assistantChat} variant="secondary" fullWidth onPress={() => setConfirmClear(false)} />
           </ButtonPair>
         </View>
       </Sheet>

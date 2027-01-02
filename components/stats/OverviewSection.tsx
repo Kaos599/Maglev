@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { commonCopy } from '../../constants/commonCopy.ts';
 import { empty, statsCopy as C } from '../../constants/copy';
 import { IconButton } from '../ui';
 import { PixelCity } from './PixelCity';
@@ -18,6 +19,8 @@ import { hourReady, mergeLive, vsPrevious } from '../../utils/stats/delight';
 import { bucketsFor, busiestBucket, firstBucketIndex, mostInOneRange, rangeHolds, type StatsRange } from '../../utils/stats/insights';
 import { bucketReadout, durationParts, fmtCount, fmtDuration, fmtSize, periodPhrase, rangeCaption, rangeTitle, shortDate } from '../../utils/stats/format';
 import type { LiveCounts } from '../../utils/stats/recorder';
+
+const stats = commonCopy.stats;
 
 export interface OverviewProps extends SectionProps {
   /** The week, month or year on screen. Null on All. */
@@ -32,11 +35,12 @@ export function OverviewSection({ slice, cards, today, kind, range, live, off, o
   const h = useMemo(() => makeStyles(colors), [colors]);
   const [info, setInfo] = useState(false);
   const daily = useMemo(() => mergeLive(slice.dailyAll, live), [slice.dailyAll, live]);
-  const buckets = useMemo(() => (range ? bucketsFor(range, daily, today) : allBuckets(slice, today)), [range, daily, slice, today]);
+  const buckets = useMemo(() => (range ? bucketsFor(range, daily, today) : allBuckets(slice, today, live)), [range, daily, slice, today, live]);
   const busiest = useMemo(() => busiestBucket(buckets), [buckets]);
   const minIndex = useMemo(() => firstBucketIndex(buckets, slice.firstDay), [buckets, slice.firstDay]);
   const inert = off || cards.empty;
-  const unit = kind === 'year' ? 'week' : kind === 'all' ? 'month' : 'day';
+  const period = kind === 'year' ? 'week' : kind === 'all' ? 'month' : 'day';
+  const unit = stats.periodUnit[period];
 
   const [sel, setSel] = useState(-1);
   // Live counts refresh the buckets about twice a second while something downloads, so the pick is only redone when the range
@@ -72,10 +76,15 @@ export function OverviewSection({ slice, cards, today, kind, range, live, off, o
     r1 = range ? C.emptyRange.title(periodPhrase(range, today)) : empty.statsAll.title;
     r2 = range ? C.emptyRange.body : empty.statsAll.body;
   } else if (b) {
-    r1 = `${b.label}${b.current ? ' · so far' : ''}${sel === busiest ? ` · busiest ${b.noun}` : ''}`;
+    const bucket = { label: b.label, unit: stats.periodUnit[b.noun] };
+    if (sel === busiest) {
+      r1 = b.current ? stats.bucketCurrentBusiest(bucket) : stats.bucketBusiest(bucket);
+    } else {
+      r1 = b.current ? stats.bucketCurrent({ label: b.label }) : b.label;
+    }
     r2 = bucketReadout(b);
   }
-  const hint = !inert && b ? `Drag the train to read each ${unit}` : '';
+  const hint = !inert && b ? stats.dragTrain({ unit }) : '';
 
   const vs = useMemo(() => {
     if (off || !range) return null;
@@ -99,11 +108,11 @@ export function OverviewSection({ slice, cards, today, kind, range, live, off, o
           </Text>
           <View style={h.lblRow}>
             <Text style={h.lbl}>{caption}</Text>
-            <IconButton icon="about" size={16} color={colors.textMuted} accessibilityLabel="What is this?" onPress={() => setInfo((v) => !v)} />
+            <IconButton icon="about" size={16} color={colors.textMuted} accessibilityLabel={stats.about} onPress={() => setInfo((v) => !v)} />
           </View>
           {vs ? <Text style={h.vs}>{vs}</Text> : null}
           {kind === 'all' && slice.firstDay != null ? <Text style={h.vs}>{C.hero.since(shortDate(slice.firstDay))}</Text> : null}
-          {info ? <Text style={h.cap}>{`Each building is one ${unit}. Taller means more downloaded. The train shows the ${unit}: drag it along the rail.`}</Text> : null}
+          {info ? <Text style={h.cap}>{stats.cityHelpFor[period]}</Text> : null}
         </View>
         <PixelCity
           kind={kind === 'all' ? 'year' : kind}
@@ -116,14 +125,14 @@ export function OverviewSection({ slice, cards, today, kind, range, live, off, o
           live={live.running && (range ? rangeHolds(range, today) : true)}
           inert={inert}
           onPick={setSel}
-          busiestLabel={`Busiest ${unit}`}
-          accessibilityLabel={`Pixel city for ${title}. Each building is one ${unit}.`}
+          busiestLabel={stats.busiestUnit({ unit })}
+          accessibilityLabel={stats.cityLabel({ title, unit })}
           valueText={[r1, r2].filter(Boolean).join(', ')}
         />
         <View style={h.readRow}>
           {inert ? null : (
             <View style={h.flip}>
-              <IconButton icon="chevron-right" size={24} accessibilityLabel={`Previous ${unit}`} disabled={sel <= minIndex} onPress={() => nudge(-1)} />
+              <IconButton icon="chevron-right" size={24} accessibilityLabel={stats.previousUnit({ unit })} disabled={sel <= minIndex} onPress={() => nudge(-1)} />
             </View>
           )}
           <View style={h.readout} accessibilityLiveRegion="polite">
@@ -132,7 +141,7 @@ export function OverviewSection({ slice, cards, today, kind, range, live, off, o
             {hint ? <Text style={h.hint}>{hint}</Text> : null}
           </View>
           {inert ? null : (
-            <IconButton icon="chevron-right" size={24} accessibilityLabel={`Next ${unit}`} disabled={sel >= buckets.length - 1} onPress={() => nudge(1)} />
+            <IconButton icon="chevron-right" size={24} accessibilityLabel={stats.nextUnit({ unit })} disabled={sel >= buckets.length - 1} onPress={() => nudge(1)} />
           )}
         </View>
       </View>
@@ -144,15 +153,17 @@ export function OverviewSection({ slice, cards, today, kind, range, live, off, o
             sub={cards.finished > 0 ? (cards.failed > 0 ? C.tiles.failed(fmtCount(cards.failed)) : C.tiles.noneFailed) : ''}
             picture={<Crates finished={cards.finished} ink={ink} />}
             onPress={() => onGo('saved')}
-            accessibilityLabel={`Finished: ${cards.finished}${cards.failed ? `, ${cards.failed} failed` : ''}`}
+            accessibilityLabel={cards.failed
+              ? stats.finishedAndFailedLabel({ finished: cards.finished, failed: cards.failed })
+              : stats.finishedLabel({ finished: cards.finished })}
           />
           <StatCard
             title={C.tiles.time}
-            value={cards.activeSecs > 0 ? <BigValue parts={durationParts(cards.activeSecs)} /> : <BigValue text="0 min" tone="dim" />}
+            value={cards.activeSecs > 0 ? <BigValue parts={durationParts(cards.activeSecs)} /> : <BigValue text={fmtDuration(0)} tone="dim" />}
             sub={C.tiles.timeSub}
             picture={<Hourglass fraction={mostSecs > 0 ? Math.min(1, cards.activeSecs / mostSecs) : 0} ink={ink} />}
             onPress={() => onGo('speed')}
-            accessibilityLabel={`Time spent downloading: ${cards.activeSecs > 0 ? fmtDuration(cards.activeSecs) : '0 min'}`}
+            accessibilityLabel={stats.timeSpentLabel({ time: fmtDuration(cards.activeSecs) })}
           />
           <StatCard
             title={C.tiles.topSource}
@@ -162,7 +173,9 @@ export function OverviewSection({ slice, cards, today, kind, range, live, off, o
             icon="download"
             iconColor={places ? ink.data : ink.lineStrong}
             onPress={() => onGo('cargo')}
-            accessibilityLabel={places ? `Top place: ${C.viaShort[places.via as keyof typeof C.viaShort]}, ${C.tiles.ofBytes(places.pct)}` : `Top place: ${C.tiles.notEnough}`}
+            accessibilityLabel={places
+              ? stats.topPlaceWithShareLabel({ place: C.viaShort[places.via as keyof typeof C.viaShort], share: C.tiles.ofBytes(places.pct) })
+              : stats.topPlaceLabel({ place: C.tiles.notEnough })}
           />
           <StatCard
             title={C.tiles.blocked}
@@ -172,7 +185,7 @@ export function OverviewSection({ slice, cards, today, kind, range, live, off, o
             icon="shield"
             iconColor={cards.blocker.blocked ? ink.data : ink.lineStrong}
             onPress={() => onGo('blocker')}
-            accessibilityLabel={`Blocked: ${cards.blocker.blocked}, ${C.tiles.blockedSub}`}
+            accessibilityLabel={stats.blockedLabel({ blocked: cards.blocker.blocked, details: C.tiles.blockedSub })}
           />
       </View>
     </View>

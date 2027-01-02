@@ -118,15 +118,15 @@ async function pickerActions() {
     const accepted = { current: null }, token = { current: 1 }, actionAttempt = { current: null };
     const relinkNow = { current: null }, explicitPick = { current: null };
     const reads = [], adds = [], refreshes = [], finishes = [], addReplies = [], feedback = [];
-    function render(name, isPrivate = false, holdAdd = false) {
+    function render(name, isPrivate = false, holdAdd = false, state = 'needs_link') {
       const it = { url: `https://sample.test/${name}`, session: name, private: isPrivate, stream: 'hls' };
       const done = Object.assign(() => done.isCurrent(), { isCurrent: () => relinkNow.current.done === done });
       relinkNow.current = { id: 'waiting', done };
-      accepted.current = { url: `${it.url}?probe`, userAgent: name };
+      accepted.current = { url: `${it.url}?probe`, userAgent: name, referer: `${it.url}/frame` };
       const ctx = {
-        exports: {}, token, accepted, actionAttempt, relinkNow, explicitPick,
-        it, phase: 'ready', probe: {}, variant: {}, selection: { variantId: name }, name, pageUrl: '',
-        relink: { download: { id: 'waiting' } }, onRelinkDone: done, relinking: false,
+        exports: {}, token, accepted, actionAttempt, relinkNow, explicitPick, pendingPreview: { current: null },
+        it, phase: 'ready', probe: { kind: 'hls' }, variant: {}, selection: { variantId: name }, name, pageUrl: '',
+        relink: { download: { id: 'waiting', state } }, onRelinkDone: done, relinking: false,
         takesStream: () => true, looksLikeSameStream: () => false,
         streamHeaders: async (target, cancelled) => {
           reads.push(target);
@@ -159,12 +159,12 @@ async function pickerActions() {
     ['hls', 0, 0, true], ['dash', 1024, 1, true],
   ]) {
     const waiting = { downloaded, stream: { kind: stream, segmentsDone } };
-    assert.equal(vm.runInNewContext(compact, { waiting, it: { stream }, name: 'movie.mp4', looksLikeSameStream: () => true }),
+    assert.equal(vm.runInNewContext(compact, { waiting, it: { stream: null }, probe: { kind: stream }, name: 'movie.mp4', looksLikeSameStream: () => true }),
       expected, 'a same-name HLS partial needs a reachable picker');
   }
   for (const selection of [null, { variantId: 'video', audioId: 'en' }]) {
     const variant = { mixedAudio: { defaultId: null } };
-    assert.equal(vm.runInNewContext(disabled, { it: { stream: 'hls' }, variant, selection, relinking: false }),
+    assert.equal(vm.runInNewContext(disabled, { waiting: { state: 'needs_link' }, it: { stream: null }, probe: { kind: 'hls' }, variant, selection, relinking: false }),
       !selection, 'Use must wait for a required sound choice');
   }
   {
@@ -175,6 +175,22 @@ async function pickerActions() {
     assert.deepEqual([p.reads.length, p.refreshes.length], [0, 0]);
   }
   const chosen = { kind: 'hls', variantId: 'saved-video', audioId: 'saved-audio' };
+  {
+    const p = picker();
+    const act = p.render('held', false, false, 'paused');
+    const unconfirmed = act.giveLink();
+    await flush();
+    assert.equal(p.reads.length, 0, 'a paused stream requires a manual choice before headers are read');
+    await unconfirmed;
+    act.choose(chosen);
+    const request = act.giveLink();
+    await flush();
+    assert.deepEqual(p.refreshes[0].options.confirmedStream, chosen);
+    assert.equal(p.refreshes[0].options.paused, true);
+    assert.equal(p.refreshes[0].options.start, undefined);
+    p.finishes[0]({ ok: true });
+    await request;
+  }
   for (const when of ['headers', 'submitted', 'failed']) {
     const p = picker();
     const act = p.render('restored');
@@ -243,6 +259,7 @@ async function pickerActions() {
     const p = picker();
     const act = p.render('ready');
     await Promise.all([act.start(), act.start(true)]);
+    assert.equal(p.reads[0].referer, p.reads[0].url.split('?')[0] + '/frame', 'Start uses the accepted frame');
     assert.deepEqual([p.reads.length, p.adds.length], [1, 1], 'Start and Add to queue share a claim');
   }
   for (const queued of [false, true]) {
@@ -317,9 +334,10 @@ async function deferredProbe() {
   cleanup();
   mount('same-document', 'same-session', {});
   assert.equal(pending.length, 2);
-  pending[1]({ res: { ok: true, variants: [], audioTracks: [] }, url: 'https://sample.test/new', userAgent: 'new' });
+  pending[1]({ res: { ok: true, variants: [], audioTracks: [] }, url: 'https://sample.test/new', userAgent: 'new', referer: 'https://sample.test/embed' });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(accepted.current?.url, 'https://sample.test/new');
+  assert.equal(accepted.current?.referer, 'https://sample.test/embed');
   pending[0]({ res: { ok: true, variants: [], audioTracks: [] }, url: 'https://sample.test/old', userAgent: 'old' });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(accepted.current?.url, 'https://sample.test/new', 'late prior probe must not replace the current accepted request');
@@ -379,7 +397,31 @@ function hookCases() {
   render('fifth', 'same');
   assert.equal(fourth.end(true), false, 'telemetry retirement cannot let old success end a new open');
 }
+function pausedEligibility() {
+  const code = ts.transpileModule(fs.readFileSync('components/transfers/relink.ts', 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const r = {};
+  vm.runInNewContext(code, { exports: r, require: () => ({}) });
+  const partial = { state: 'paused', pausedBy: 'user', stream: { kind: 'hls', segmentsDone: 1, canVerifyPartial: true }, pageUrl: 'https://sample.test/page' };
+  assert.equal(r.canUpdateLink(partial), false, 'a stream cannot take a pasted file address');
+  assert.equal(r.canOpenPageForLink(partial), true, 'a paused HLS partial can return to its player');
+  assert.equal(r.waitsForLink(partial), true);
+  assert.equal(r.takesStream(partial, 'hls'), true);
+  assert.equal(r.takesStream(partial, 'dash'), false);
+  for (const change of [{ pausedBy: 'wifi_only' }, { state: 'downloading' }, { privateTab: true }, { pageUrl: null },
+      { secretLink: true }, { debridJobId: 'private' }, { stream: { kind: 'hls', segmentsDone: 0, canVerifyPartial: true } },
+      { stream: { kind: 'hls', segmentsDone: 1 } }, { stream: { ...partial.stream, canVerifyPartial: false } },
+      { stream: { kind: 'dash', segmentsDone: 1 } }]) {
+    const d = { ...partial, ...change };
+    assert.equal(r.canOpenPageForLink(d), false);
+    assert.equal(r.waitsForLink(d), false);
+    assert.equal(r.takesStream(d, 'hls'), false);
+  }
+  assert.equal(r.takesStream({ ...partial, state: 'needs_link', stream: { kind: 'dash' } }, 'dash'), true);
+}
 (async () => {
+  pausedEligibility();
   assert.match(sheet, /onPress=\{\(\) => void giveLink\(\)\}/);
   await queuedPresses('first');
   await queuedPresses(null, true);
@@ -400,7 +442,9 @@ function hookCases() {
   recovery();
   await deferredProbe();
   await pickerActions();
-  const cancel = [...sheet.matchAll(/<Button label="Cancel"[^>]*disabled=\{([^}]+)\}[^>]*onPress=\{closeSheet\}/g)];
+  const { browserCopy } = await import('../constants/browserCopy.ts');
+  assert.equal(browserCopy.stream.cancel, 'Cancel');
+  const cancel = [...sheet.matchAll(/<Button label=\{bc\.stream\.cancel\}[^>]*disabled=\{([^}]+)\}[^>]*onPress=\{closeSheet\}/g)];
   assert.equal(cancel.length, 2);
   for (const [, disabled] of cancel) {
     for (const relinking of [true, false]) {

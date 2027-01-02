@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Linking, StyleSheet, Text } from 'react-native';
 import { Stack, useFocusEffect } from 'expo-router';
 import { maglevEngine, type DebridAccount, type DebridService } from 'maglev-engine';
-import { useEngineActions, useEngineTelemetry } from '../../context/EngineContext';
+import { useEngineActions, useEngineFact, type EngineTelemetryValue } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -11,7 +11,7 @@ import { Banner, ListRow, SectionHeader, Toggle } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { FocusAnchor, rowKey, sectionKey } from '../../components/settings/settingsFocus';
 import { DebridAccountSheet } from '../../components/settings/DebridAccountSheet';
-import { DEBRID_NAMES, DEBRID_SITES, debridDetailCopy, debridFailText, isExperimentalService } from '../../utils/debridCopy';
+import { DEBRID_NAMES, DEBRID_SITES, debridDetailCopy, debridFailText } from '../../utils/debridCopy';
 import { DEBRID_SERVICES, isFreeTorBox, serviceSubtitle, sheetSubtitle, useDebridAccounts } from '../../utils/debridAccounts';
 import { DebridChoiceLine } from '../../components/add/DebridChoice';
 import { debridOn } from '../../utils/debridAdd';
@@ -22,8 +22,22 @@ const NOT_CACHED = [
   { value: 'maglev', label: copy.notCachedMaglev },
 ] as const;
 
+type PendingCopies = Partial<Record<DebridService, string[]>>;
+
+// Changes in download progress do not change which remote copies the settings screen can dismiss.
+function pendingCopiesKey({ debridJobs }: EngineTelemetryValue): string {
+  const byService: PendingCopies = {};
+  for (const job of debridJobs) {
+    if (job.phase === 'cancelled' && job.privateDiscovery && job.stillOnService) {
+      (byService[job.service] ??= []).push(job.id);
+    }
+  }
+  return JSON.stringify(DEBRID_SERVICES.map((service) => byService[service] ?? []));
+}
+
 export default function DebridSettings() {
-  const { debridJobs } = useEngineTelemetry();
+  const copiesKey = useEngineFact(pendingCopiesKey);
+  const pendingCopies = useMemo(() => JSON.parse(copiesKey) as string[][], [copiesKey]);
   const { showNotice } = useEngineActions();
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
@@ -64,14 +78,12 @@ export default function DebridSettings() {
     if (a) sheetSubs[service] = sheetSubtitle(a);
   }
 
-  const warnings = DEBRID_SERVICES.map((service) => {
-    const pending = debridJobs.filter(
-      (job) => job.service === service && job.phase === 'cancelled' && job.privateDiscovery && job.stillOnService,
-    );
+  const warnings = DEBRID_SERVICES.map((service, index) => {
+    const pending = pendingCopies[index];
     if (!pending.length) return null;
     const dismiss = async () => {
-      for (const job of pending) {
-        const result = await maglevEngine.debridJobAction(job.id, 'forget');
+      for (const id of pending) {
+        const result = await maglevEngine.debridJobAction(id, 'forget');
         if (!result.ok) {
           showNotice({ message: debridFailText(result.code, service) });
           return;
@@ -134,7 +146,6 @@ export default function DebridSettings() {
                   key={service}
                   icon="cloud"
                   title={DEBRID_NAMES[service]}
-                  experimental={isExperimentalService(service)}
                   subtitle={sub.text}
                   subtitleTone={sub.danger ? 'danger' : undefined}
                   onPress={() => setOpen(service)}
@@ -143,7 +154,7 @@ export default function DebridSettings() {
             })}
           </Card>
           {torboxFree ? <Text style={s.muted}>{copy.torboxFreeNote}</Text> : null}
-          {DEBRID_SERVICES.some(isExperimentalService) ? <Text style={s.muted}>{copy.experimentalNote}</Text> : null}
+          <Text style={s.muted}>{copy.planNote}</Text>
         </>
       ) : null}
 

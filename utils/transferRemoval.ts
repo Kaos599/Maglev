@@ -1,4 +1,5 @@
 import { notices } from '../constants/copy.ts';
+import { engineActionMessages } from '../constants/coreMessagesCopy.ts';
 
 export type TransferKind = 'torrent' | 'download';
 export interface RemovalTarget {
@@ -40,8 +41,9 @@ export function removalSummary(results: readonly RemovalOutcome[]): string | nul
   const partial = results.filter((result) => result === 'partial').length;
   const unconfirmed = results.filter((result) => result === 'unconfirmed').length;
   const retired = results.length - failed - unconfirmed;
+  const copy = engineActionMessages.bulk.remove;
   const outcome = failed
-    ? retired ? notices.bulk.someFailed(retired, failed, 'Removed') : notices.bulk.allFailed(failed, 'remove')
+    ? retired ? copy.partial({ done: retired, failed }) : copy.none({ failed })
     : partial || (retired && unconfirmed) ? notices.bulk.removed(retired) : null;
   return [
     outcome,

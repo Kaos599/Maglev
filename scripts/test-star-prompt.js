@@ -35,6 +35,9 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   });
   const s = await import('../utils/star.ts');
   const prefs = await import('../utils/prefs/star.ts');
+  const { commonCopy } = await import('../constants/commonCopy.ts');
+  const { settingsACopy } = await import('../constants/settingsACopy.ts');
+  const notifications = settingsACopy.notifications;
 
   const old = { ...s.defaultStarState(), firstSeenAt: 1234, completedCount: 3, lastDismissedAt: 4567, dismissCount: 1 };
   check('voluntary star preserves the legacy answers', JSON.stringify(s.afterStarred(old)) === JSON.stringify({...old, starred: true}) && !old.starred);
@@ -80,8 +83,8 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
     }));
   }
   const screen = read('app/settings/notifications.tsx');
-  check('reminders use a searchable row with a single full-size switch', /<ListRow[\s\S]*?title="Reminders"/.test(screen) && /accessibilityRole="switch"/.test(screen) && /importantForAccessibility="no-hide-descendants"/.test(screen) && /pointerEvents="none"/.test(screen));
-  check('blocked channel has a separate action', screen.includes("openNotificationSettings('news')") && screen.includes('Open reminder settings'));
+  check('reminders use a searchable row with a single full-size switch', /<ListRow\s+title=\{settingsACopy\.notifications\.reminders\}/.test(screen) && notifications.reminders === 'Reminders' && /accessibilityRole="switch"/.test(screen) && /importantForAccessibility="no-hide-descendants"/.test(screen) && /pointerEvents="none"/.test(screen));
+  check('blocked channel has a separate action', screen.includes("openNotificationSettings('news')") && screen.includes('settingsACopy.notifications.openReminderSettings') && notifications.openReminderSettings === 'Open reminder settings');
   check('setup keeps the reminder switch separate from permission', read('app/onboarding.tsx').includes("step === 'news'") && read('app/onboarding.tsx').includes('setNewsEnabled(enabled)') && read('app/onboarding.tsx').includes('saveReminders(remind)') && read('app/onboarding.tsx').includes('[remind, setRemind] = useState(true)') && read('app/onboarding.tsx').includes('maglevEngine.newsState()'));
   for (const file of ['MaglevEngine.types', 'MaglevNativeBridge', 'MaglevMockEngine']) {
     const api = read('modules/maglev-engine/src/' + file + '.ts');
@@ -96,6 +99,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 
   console.log('[copy]');
   const copy = await import('../constants/copy.ts');
+  const downloadFolder = await import('../utils/downloadFolder.ts');
   const c = copy.remindersCopy;
   check('setup copy', c?.title === 'Want occasional reminders?' && c.choose === 'Occasional reminders');
   // Render setup with the actual saved reminder state, including an interrupted setup.
@@ -103,9 +107,9 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   const js = ts.transpileModule(read('app/onboarding.tsx') + '\nexport { STEPS };', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
   }).outputText;
-  async function setup(initial, label = 'Continue', choose) {
+  async function setup(initial, label = commonCopy.onboarding.finishSetup, choose) {
     const buttons = new Map(), state = [], writes = [], effects = [];
-    let toggle, at = 0, finished = false, first = true;
+    let toggle, at = 0, finished = false, first = true, markedFresh = false;
     const react = {
       createElement: (_, props) => {
         if (props?.label) buttons.set(props.label, props);
@@ -114,19 +118,26 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
       useCallback: fn => fn, useEffect: fn => { if (first) effects.push(fn); }, useMemo: () => ({}), useRef: current => ({ current }),
       useState: initial => {
         const i = at++;
-        if (!(i in state)) state[i] = initial === 0 && label !== 'Skip setup' ? exports.STEPS.indexOf('news') : initial;
+        if (!(i in state)) state[i] = initial === 0 && label !== commonCopy.onboarding.skipSetup ? exports.STEPS.indexOf('news') : initial;
         return [state[i], next => { state[i] = next; }];
       },
     };
     const deps = {
+      '../utils/downloadFolder': downloadFolder,
       react: { ...react, default: react }, 'react-native': { Platform: { OS: 'android', Version: 36 } },
       'maglev-engine': { maglevEngine: {
         newsState: async () => { if (initial.error) throw Error("unavailable"); return initial; },
         setNewsEnabled: async enabled => { writes.push(enabled); if (initial.writeError) throw Error("save failed"); return { enabled: enabled && !initial.locked, locked: initial.locked }; },
       } },
-      '../context/SettingsContext': { useSettings: () => ({ settings: {}, updateSettings: () => { finished = true; } }) },
+      '../utils/prefs/autoPartsUpgrade': { markFreshPartsInstall() { markedFresh = true; } },
+      '../context/SettingsContext': { useSettings: () => ({ settings: {}, updateSettings: () => {
+        check('fresh installation marked before completing ' + label, markedFresh);
+        finished = true;
+      } }) },
       '../context/EngineContext': { useEngineState: () => ({}), useEngineActions: () => ({}) },
       '../context/ThemeContext': { useTheme: () => ({}) }, '../constants/copy': copy,
+      '../constants/commonCopy.ts': { commonCopy },
+      '../utils/allFilesAccess': { useAllFilesAccess: () => 'off' },
       '../constants/haptics': { haptic() {} }, 'expo-constants': { default: {} },
     };
     const exports = {};
@@ -149,14 +160,14 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   check('interrupted setup preserves an explicit opt-out', !off.checked && off.finished && off.writes.join() === 'false');
   const lock = await setup({enabled:false, locked:true});
   check('permanent lock stays off and disabled', !lock.checked && lock.disabled && lock.finished && lock.writes.length === 0);
-  const changed = await setup({enabled:true, locked:false}, 'Continue', false);
+  const changed = await setup({enabled:true, locked:false}, commonCopy.onboarding.finishSetup, false);
   check('onboarding can opt out', changed.finished && changed.writes.join() === 'false');
-  const failedOptOut = await setup({ enabled: true, writeError: true }, 'Continue', false);
+  const failedOptOut = await setup({ enabled: true, writeError: true }, commonCopy.onboarding.finishSetup, false);
   check('a failed opt-out offers retry and an explicit way out', !failedOptOut.finished &&
     failedOptOut.buttons.has('Retry') && failedOptOut.buttons.has('Continue without saving'));
   const unavailable = await setup({error:true});
   check('an unavailable store lets setup finish without changing the choice', unavailable.finished && unavailable.disabled && unavailable.writes.length === 0);
-  const skipped = await setup({enabled:false, locked:false}, 'Skip setup');
+  const skipped = await setup({enabled:false, locked:false}, commonCopy.onboarding.skipSetup);
   check('skipping setup does not overwrite a saved choice', skipped.finished && skipped.writes.length === 0);
   const { newsHistory, reminderRow } = await import('../utils/news.ts');
   const sample = (star, watches = null, browser = false, video = false) =>
@@ -190,20 +201,12 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   function reminderScreen(initial) {
     const values = []; let index = 0; let focus; let listener;
     let current = initial; let readFails = false; let writeFails = false; let refuseWrite = false; let settingsFail = false; let opened = []; let writes = [];
-    const useFocusRing = ({ disabled, offset }) => {
-      const slot = index++;
-      return {
-        focusStyle: values[slot] && !disabled ? { outlineOffset: offset } : undefined,
-        onFocus: () => { values[slot] = !disabled; },
-        onBlur: () => { values[slot] = false; },
-      };
-    };
     const renderComponent = require('vm').runInNewContext(component, {
-      React, Pressable: 'Pressable', Card: 'Card', ListRow: 'ListRow', Toggle: 'Toggle', Button: 'Button', View: 'View', Text: 'Text',
-      useTheme: () => ({ colors: { danger: 'danger' } }), spacing: { lg: 16, md: 12 }, type: { body: {} }, remindersCopy: c, reminderRow,
+      React, PressableScale: 'PressableScale', Banner: 'Banner', Card: 'Card', ListRow: 'ListRow', Toggle: 'Toggle', Button: 'Button', View: 'View', Text: 'Text',
+      s: {}, haptic() {}, remindersCopy: c, reminderRow, settingsACopy,
       useState: (value) => { const i = index++; if (!(i in values)) values[i] = value; return [values[i], (next) => { values[i] = next; }]; },
       useRef: (value) => { const i = index++; if (!(i in values)) values[i] = { current: value }; return values[i]; },
-      useFocusRing, useCallback: (fn) => fn, useFocusEffect: (fn) => { focus = fn; },
+      useCallback: (fn) => fn, useFocusEffect: (fn) => { focus = fn; },
       AppState: { addEventListener: (_, fn) => { listener = fn; return { remove() {} }; } }, Platform: { Version: 36 },
       maglevEngine: {
         newsState: async () => { if (readFails) throw Error('read'); return current; },
@@ -236,38 +239,33 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   check('the Reminder accessory has no competing switch role or press handler', visual.type === 'View' && !visual.props.accessibilityRole && !visual.props.onPress);
   const ordinary = drawToggle({ ...switches[0].props, decorative: false });
   check('standalone toggles still expose their own switch and handler', ordinary.type === 'Pressable' && ordinary.props.accessibilityRole === 'switch' && typeof ordinary.props.onPress === 'function');
-  const target = live.collect(view, 'Pressable')[0];
-  check('the whole row toggles and announces the current state', target?.props.accessibilityRole === 'switch' && [target.props.style].flat()[0].minHeight >= 48 && target.props.accessibilityState.checked === false && target.props.accessibilityLabel.includes(c.settingsBody));
-  const hasInsetFocus = () => [live.collect(live.render(), 'Pressable')[0].props.style].flat().some((style) => style?.outlineOffset === -2);
-  target.props.onFocus?.();
-  check('the Reminder row can receive keyboard focus and shows the inset outline', target.props.focusable === true && hasInsetFocus());
-  target.props.onBlur?.();
-  check('blurring the Reminder row removes the outline', typeof target.props.onBlur === 'function' && !hasInsetFocus());
-  live.collect(live.render(), 'Pressable')[0].props.onFocus();
-  const pending = live.collect(live.render(), 'Pressable')[0].props.onPress();
-  const saving = live.collect(live.render(), 'Pressable')[0];
-  check('saving keeps the Reminder switch focusable and its focus outline visible',
-    saving.props.focusable === true && !saving.props.disabled && saving.props.accessibilityState.busy && hasInsetFocus());
+  const target = live.collect(view, 'PressableScale')[0];
+  check('the whole row uses shared focus and announces the current state',
+    target?.props.accessibilityRole === 'switch' && target.props.focusRingOffset === -2 &&
+    target.props.focusable && target.props.accessibilityState.checked === false && target.props.accessibilityLabel.includes(c.settingsBody));
+  const pending = target.props.onPress();
+  const saving = live.collect(live.render(), 'PressableScale')[0];
+  check('saving keeps the Reminder switch focusable',
+    saving.props.focusable && !saving.props.disabled && saving.props.accessibilityState.busy);
   await saving.props.onPress();
   check('another activation during the save does not write twice', live.writes().join() === 'true');
   await pending;
-  check('completing the save keeps the Reminder focus outline visible', hasInsetFocus());
   view = live.render(); rowView = live.collect(view, 'ListRow')[0]; switches = live.collect(view, 'Toggle');
   check('turning reminders on saves consent and keeps the same description', live.writes().join() === 'true' && switches[0].props.value && rowView.props.subtitle === c.settingsBody);
-  await live.collect(view, 'Pressable')[0].props.onPress();
+  await live.collect(view, 'PressableScale')[0].props.onPress();
   check('turning reminders off saves the explicit choice', live.writes().join() === 'true,false' && !live.collect(live.render(), 'Toggle')[0].props.value);
-  live.setWriteFails(true); await live.collect(live.render(), 'Pressable')[0].props.onPress();
+  live.setWriteFails(true); await live.collect(live.render(), 'PressableScale')[0].props.onPress();
   view = live.render();
-  check('a failed change shows an error and retry', live.collect(view, 'Text').some((n) => n.props.children === c.failed) && live.collect(view, 'Button').some((n) => n.props.label === 'Retry'));
+  check('a failed change shows an error and retry', live.collect(view, 'Banner').some((n) => n.props.tone === 'warning' && n.props.body === c.failed) && live.collect(view, 'Button').some((n) => n.props.label === 'Retry'));
   live.setWriteFails(false); await live.collect(view, 'Button').find((n) => n.props.label === 'Retry').props.onPress();
   check('retry restores the saved setting', !live.collect(live.render(), 'Toggle')[0].props.value);
-  live.setRefuseWrite(true); await live.collect(live.render(), 'Pressable')[0].props.onPress();
-  check('an unchanged native choice is reported instead of pretending opt-in succeeded', live.collect(live.render(), 'Text').some((n) => n.props.children === c.failed) && !live.collect(live.render(), 'Toggle')[0].props.value);
+  live.setRefuseWrite(true); await live.collect(live.render(), 'PressableScale')[0].props.onPress();
+  check('an unchanged native choice is reported instead of pretending opt-in succeeded', live.collect(live.render(), 'Banner').some((n) => n.props.body === c.failed) && !live.collect(live.render(), 'Toggle')[0].props.value);
   const lockedView = reminderScreen({ enabled: true, locked: true, channelBlocked: false });
   lockedView.render(); lockedView.focus(); await lockedView.flush(); view = lockedView.render();
   switches = lockedView.collect(view, 'Toggle');
   check('a twice-refused reminder remains off and disabled', switches.length === 1 && !switches[0].props.value && switches[0].props.disabled && lockedView.collect(view, 'ListRow')[0].props.subtitle === c.locked);
-  const lockedTarget = lockedView.collect(view, 'Pressable')[0].props;
+  const lockedTarget = lockedView.collect(view, 'PressableScale')[0].props;
   check('the locked row exposes its disabled status and reason without keyboard focus',
     lockedTarget.focusable === false && lockedTarget.accessibilityRole === 'switch'
     && lockedTarget.accessibilityState.disabled && !lockedTarget.accessibilityState.checked
@@ -276,7 +274,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   blockedView.render(); blockedView.focus(); await blockedView.flush(); view = blockedView.render();
   check('blocked reminders retain consent and offer Android settings', blockedView.collect(view, 'Toggle')[0].props.value && blockedView.collect(view, 'ListRow')[0].props.subtitle.includes(c.blocked) && blockedView.collect(view, 'Button').some((n) => n.props.label === 'Open reminder settings'));
   blockedView.setSettingsFail(true); blockedView.collect(view, 'Button').find((n) => n.props.label === 'Open reminder settings').props.onPress(); await blockedView.flush();
-  check('a failed Android settings action reports an error and keeps consent', blockedView.opened().join() === 'news' && blockedView.collect(blockedView.render(), 'Text').some((n) => n.props.children === 'Couldn’t open Android settings. Try again.') && blockedView.collect(blockedView.render(), 'Toggle')[0].props.value);
+  check('a failed Android settings action reports an error and keeps consent', blockedView.opened().join() === 'news' && blockedView.collect(blockedView.render(), 'Banner').some((n) => n.props.body === settingsACopy.notifications.openReminderSettingsFailed) && blockedView.collect(blockedView.render(), 'Toggle')[0].props.value);
   const failedView = reminderScreen({ enabled: false, locked: false, channelBlocked: false });
   failedView.setReadFails(true); failedView.render(); failedView.focus(); await failedView.flush(); view = failedView.render();
   check('unavailable state offers Retry without a misleading toggle', !failedView.collect(view, 'Toggle').length && failedView.collect(view, 'Button').some((n) => n.props.label === 'Retry'));

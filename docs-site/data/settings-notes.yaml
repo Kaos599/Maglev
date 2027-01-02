@@ -55,6 +55,10 @@ appearance-font:
   summary: "Picks the font style for the interface: Clean, Retro or Mono."
   default: Clean
   when: It applies as soon as you pick it.
+appearance-language:
+  summary: Follow your phone's language or keep Maglev in English.
+  default: Phone's language
+  when: English is the only language available right now.
 appearance-mode:
   summary: "Sets the look of the app: OLED, Dim, Light or System."
   default: OLED
@@ -398,7 +402,7 @@ browser-update-list:
 debrid-alldebrid:
   summary: Opens AllDebrid's sheet to sign in with a PIN or paste an API key, and
     to disconnect.
-  when: It is experimental and needs a paid plan.
+  when: It needs a paid plan.
 debrid-default:
   summary: Sets what Add torrent starts on, Direct or a connected service.
   default: Direct
@@ -408,16 +412,18 @@ debrid-not-cached:
   default: Ask
 debrid-offcloud:
   summary: Opens Offcloud's sheet to paste an API key and to disconnect.
-  when: It is experimental and needs a paid plan.
+  when: It needs a paid plan.
 debrid-premiumize:
   summary: Connect Premiumize with an API key or disconnect it. The account sheet shows available fair use details.
-  when: This experimental service needs a paid plan.
+  when: It needs a paid plan.
+debrid-debridlink:
+  summary: Connect Debrid-Link with an API key or disconnect it. Transfers stay on Debrid-Link after Maglev finishes or removes a download.
 debrid-realdebrid:
   summary: Opens Real-Debrid's sheet to sign in with a code or paste an API token,
     and to disconnect.
-  when: It is experimental and needs a paid plan.
+  when: It needs a paid plan.
 debrid-remove-done:
-  summary: Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage.
+  summary: Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Debrid-Link keeps its transfers.
   default: On
 debrid-services:
   summary: Connects a paid debrid service that downloads torrents on its servers
@@ -444,15 +450,16 @@ downloads-keep-trying:
     after three tries.
   default: Off
   when: Only shown when Retry failed downloads is not Off.
+downloads-default-trackers:
+  summary: Choose the trackers Maglev adds to new public torrents. Private, duplicate and restored torrents keep their own trackers.
 downloads-offer-links:
   summary: Asks whether to download a link on your clipboard when you open Maglev.
   default: On
   when: Android shows a notice when Maglev reads the clipboard.
 downloads-parts:
-  summary: Sets how many connections a link download uses.
-  default: "8"
-  when: More parts can be faster; some servers refuse many at once and Maglev then
-    uses one.
+  summary: Sets how many parts to split a link download into.
+  default: Auto
+  when: Auto adjusts the number of connections. Choose up to 32 parts manually. Existing installs keep their choice up to 32, or eight if no choice was saved. Servers without range support use one.
 downloads-resume-restart:
   summary: Continues downloads after the phone restarts or Maglev updates.
   default: On
@@ -497,8 +504,8 @@ licenses-read:
   summary: Opens the full GNU General Public License v3.0 text, the license Maglev
     uses, on GitHub.
 network-advanced:
-  summary: Opens the advanced network settings for port, peer finding, proxy,
-    encryption and the IP blocklist.
+  summary: Opens settings for the SOCKS5 proxy, port, encryption, peer discovery
+    and blocked addresses.
 network-dht:
   summary: Finds peers without a tracker through the distributed hash table.
   default: On
@@ -516,7 +523,8 @@ network-port:
   summary: The port Maglev listens on for incoming peer connections, from 1024 to 65535.
   default: "6881"
 network-proxy-enable:
-  summary: Sends peer and web traffic through a SOCKS5 proxy.
+  summary: Sets the SOCKS5 proxy for downloads and browsing. Maglev's browser
+    needs a proxy without a login.
   default: Off
 network-proxy-host:
   summary: The address of the SOCKS5 proxy.
@@ -601,8 +609,7 @@ search-adult-in-all:
     them under the Adult chip only.
   default: Off
 search-category:
-  summary: Filters the On and Off lists to the sources for one kind of content,
-    such as Movies or TV.
+  summary: Tap the filter beside Find a source to narrow On, Off and Risky by category. Sources awaiting a quick check stay visible.
   default: All
 search-clear-checks:
   summary: Forgets the robot-check passes saved for each site, so you are asked
@@ -613,6 +620,14 @@ search-hide-dead:
 search-jackett:
   summary: Adds a Jackett or Prowlarr server you already run as a Torznab source,
     so you can search the trackers it supports, private ones included.
+search-lists:
+  summary: Group sources for a search. Choose a list in Sort and filter. Only sources that are on can answer.
+search-manage:
+  summary: Opens Web sources, Connect Jackett or Prowlarr, Source lists and Search options.
+search-options:
+  summary: Show or hide settings for adult sources, warnings, search and result names.
+search-web:
+  summary: Add a public directory, file search or website shortcut. Import JSON lets you review a local list before saving it. Each new source starts off.
 search-name-lines:
   summary: How many lines a long result name can use in Search; Full name shows
     all of it.
@@ -766,6 +781,19 @@ subtitles-sources:
 tips-open:
   summary: "Opens the Tips deck: short how-to cards by topic, one at a time, and
     it remembers where you stopped."
+trackers-built-in:
+  summary: Include Maglev's built-in trackers on new public torrents.
+  default: On
+trackers-custom:
+  summary: Paste tracker addresses separated by spaces. Clear the field to remove them.
+trackers-daily:
+  summary: Check the imported list once a day. Android may delay background checks.
+  default: On
+  when: Requires a list imported from a URL.
+trackers-import:
+  summary: Enter an HTTPS address for a list with one tracker per line. Clear the address to forget the imported list.
+trackers-refresh:
+  summary: Fetch the list again now. If the update fails, Maglev keeps the previous list.
 updates-ad-list:
   summary: Shows when the ad and tracker filter list last updated, with a Check
     now button.
@@ -848,6 +876,9 @@ video-sites-share-action:
 video-sites-sign-in:
   summary: Opens the sites you have signed in to, so Maglev can use your account
     for videos that need it.
+video-sites-playlist-first:
+  summary: Off by default. Tap a saved site to use your account for playlists
+    and their videos, even when public. Turn it off to sign in only when needed.
 video-sites-sign-in-add:
   summary: Adds a site whose sign-in Maglev can use for downloads; enter an
     address like youtube.com.
@@ -886,3 +917,10 @@ watch-risky-sources:
 whats-new-latest:
   summary: The release notes for the version you have installed, one card per
     heading. Open it after an update to see what changed.
+
+browser-toolbar-position:
+  summary: Put the address bar at the top or bottom. Editing an address and finding text use the top of the screen.
+  default: Top
+browser-toolbar-shortcut:
+  summary: Pin Back, Forward, Home, New tab or Found beside the address. Pinning Found hides its floating button.
+  default: New tab

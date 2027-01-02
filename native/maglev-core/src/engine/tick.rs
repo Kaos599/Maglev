@@ -38,26 +38,34 @@ impl MaglevEngine {
     /// Both passes read folders, stat every file of every torrent and write files with a flush to the disk. On a big
     /// library that can block for long stretches. Run each pass on the blocking pool to leave the shared
     /// workers available for transfers and the stream server.
-    pub(super) fn start_tick_loop(self: &Arc<Self>) {
+    pub(super) fn start_tick_loop(self: &Arc<Self>, first_delay: Duration) {
         let me = self.clone();
         let handle = self.handle.clone();
         let jh = self.handle.spawn(async move {
-            let mut iv = tokio::time::interval(Duration::from_secs(1));
+            let first = tokio::time::Instant::now() + first_delay;
+            let mut iv = tokio::time::interval_at(first, Duration::from_secs(1));
             iv.set_missed_tick_behavior(MissedTickBehavior::Skip);
             let mut passes: u64 = 0;
             loop {
-                iv.tick().await;
-                passes += 1;
+                let periodic = tokio::select! {
+                    _ = iv.tick() => true,
+                    _ = me.check_wake.notified() => false,
+                };
                 let e = me.clone();
                 // Awaited, so a slow pass delays the next one (missed seconds are skipped) and passes never pile up.
                 // A panic in one tick must not stop the loop.
                 let _ = off_workers(&handle, move || async move { e.tick().await }).await;
+                if !periodic {
+                    continue;
+                }
+                passes += 1;
                 // The file health scan runs on its own thread, outside the tick lock, because fixing a torrent can
                 // mean a recheck. Not awaited; while one still runs, the next is skipped before it takes a thread
                 // (`scan_file_health` also refuses to overlap itself).
                 if passes % FILE_SCAN_EVERY_PASSES == 0 && !me.scanning.load(Ordering::SeqCst) {
                     let e = me.clone();
                     drop(off_workers(&handle, move || async move {
+                        e.settle_move_ons();
                         e.scan_file_health().await;
                     }));
                 }
@@ -184,7 +192,7 @@ impl MaglevEngine {
                     || m.health.as_deref() == Some(HEALTH_STORAGE_FULL)
             })
             .unwrap_or(false);
-        if held {
+        if held || self.unsettled.lock().contains(id) {
             self.ensure_paused(h).await;
         }
     }
@@ -210,10 +218,25 @@ impl MaglevEngine {
                         // A full disk is a health state, not an error.
                         m.health = Some(HEALTH_STORAGE_FULL.to_string());
                         m.paused_by = Some(HEALTH_STORAGE_FULL.to_string());
+                    } else if let Some(why) = shut(h.output_folder()).filter(|w| *w == Shut::Card || code == ErrorCode::Permission) {
+                        hold_for_storage(m, why);
                     } else {
                         m.last_error = Some(ErrorInfo { code, message });
                     }
                     m.queued = false;
+                });
+            } else if matches!(rq, RqState::Initializing { .. }) {
+                // A check already in flight keeps its original start-paused mode. Wake
+                // the planner when it lands paused, never replay an old resume decision.
+                // A stopped check must not keep the handle alive indefinitely.
+                let wake = self.check_wake.clone();
+                let h = h.clone();
+                self.handle.spawn(async move {
+                    if let Ok(Ok(())) = tokio::time::timeout(Duration::from_secs(1), h.wait_until_initialized()).await {
+                        if rq_state(&h.stats()) == RqState::Paused {
+                            wake.notify_one();
+                        }
+                    }
                 });
             }
         }
@@ -427,12 +450,19 @@ impl MaglevEngine {
                 // is not running and start it (it would then sit "downloading" nothing), and librqbit's own
                 // "finished" would make it a seed. So it is kept paused and out of the plan, and the plan sees
                 // it again once a file is ticked.
-                if nothing_selected(h) {
+                // Nor does a torrent run whose saved copy is still to be read again (`unsettled`).
+                if nothing_selected(h) || self.unsettled.lock().contains(&id) {
                     parked.push(h.clone());
                     by_id.insert(id, h.clone());
                     continue;
                 }
                 let mut stats = h.stats();
+                // A startup rule lift may otherwise unpause a read-only handle
+                // before the initial check can report that its files changed.
+                if h.maglev_read_only() && matches!(rq_state(&stats), RqState::Initializing { .. }) {
+                    by_id.insert(id, h.clone());
+                    continue;
+                }
                 stats.finished = real_finished(h, &stats);
                 let rq = rq_state(&stats);
                 let running = is_running(rq);
@@ -471,8 +501,24 @@ impl MaglevEngine {
                     m.paused_by = Some(HEALTH_STORAGE_FULL.to_string());
                     m.queued = false;
                 }
+                // The same for a folder that Android closed while the torrent ran.
+                if m.health.is_none() && is_access_stop(&stats, h.output_folder()) {
+                    hold_for_access(m);
+                }
+                // And for a card that was pulled out, whatever the write that failed said.
+                if m.health.is_none() && rq == RqState::Error && crate::http_dl::rules::card_is_out(h.output_folder()) {
+                    hold_for_storage(m, Shut::Card);
+                }
+                let asks = super::move_on::waits_for_answer(h, &stats);
+                if asks && m.health.is_none() {
+                    m.health = Some(HEALTH_FILES_CHANGED.to_string());
+                    m.queued = false;
+                }
                 let errored = m.last_error.is_some()
-                    || (rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL));
+                    || (rq == RqState::Error
+                        && m.health.as_deref() != Some(HEALTH_STORAGE_FULL)
+                        && !waits_for_storage(m)
+                        && !asks);
                 // Kept in step with the settings every pass, so librqbit refuses upload the moment it finishes.
                 h.set_maglev_no_seed(stops_when_done(m.stop_when_done, cfg.stop_when_done));
                 if matches!(rq, RqState::Live | RqState::Paused) {

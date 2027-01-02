@@ -125,6 +125,45 @@ async function main() {
     check('a Cloudflare check is a challenge', cf.result && cf.result.kind === 'challenge');
   }
 
+  {
+    const { deepEqual: eq, rejects } = require('node:assert/strict');
+    const { searchPages } = await import('../utils/subtitles/providers/searchPages.ts');
+    const hold = new Map();
+    const calls = [];
+    const signal = new AbortController();
+    const get = (id) => {
+      calls.push(id);
+      return new Promise((resolve) => hold.set(id, resolve));
+    };
+    const pending = searchPages([1, 2, 3], signal.signal, get);
+    eq(calls, [1, 2], 'starts exactly two independent pages');
+    hold.get(2)('second');
+    await Promise.resolve();
+    eq(calls, [1, 2], 'does not start a third page while a pair is still running');
+    hold.get(1)('first');
+    await new Promise(setImmediate);
+    eq(calls, [1, 2, 3], 'starts the next page after the first pair settles');
+    hold.get(3)('third');
+    eq(await pending, ['first', 'second', 'third'], 'preserves input order after out-of-order replies');
+
+    const canceled = new AbortController();
+    const canceledCalls = [];
+    await rejects(searchPages([1, 2, 3], canceled.signal, async (id) => {
+      canceledCalls.push(id);
+      canceled.abort();
+      throw Error('interrupted');
+    }), /interrupted/);
+    eq(canceledCalls, [1], 'does not start queued requests once canceled');
+
+    const rateCalls = [];
+    await rejects(searchPages([1, 2, 3], signal.signal, async (id) => {
+      rateCalls.push(id);
+      if (id === 2) throw Error('HTTP 429');
+    }), /HTTP 429/);
+    eq(rateCalls, [1, 2], 'a rate-limit response prevents the next pair');
+    check('parallel subtitle requests stay bounded and ordered', true);
+  }
+
   console.log('\n[3] Titrari.ro');
   {
     const rows = tr.parseRows(text('titrari/movie_search_ro.html'));

@@ -4,11 +4,11 @@ package com.maglev.engine.browser
 internal object ConsoleText {
     // Up to the next space: brackets and quotes are allowed in an address, so an address must not end at one, or the
     // query behind it stays in the message.
-    private val ADDRESS = Regex("""(?:https?|wss?)://\S+""", RegexOption.IGNORE_CASE)
+    private val ADDRESS = Regex("""(?:https?|wss?)://\S+""", RegexOption.IGNORE_CASE) // i18n-ok: pattern for redacting network addresses in debug logs
     private val SIGN_IN = Regex("""^([a-z]+://)[^/@]*@""", RegexOption.IGNORE_CASE)
 
     fun isPolicy(message: String): Boolean =
-        message.contains("Content Security Policy", ignoreCase = true) ||
+        message.contains("Content Security Policy", ignoreCase = true) || // i18n-ok: matches WebView's console message
             message.contains("Content-Security-Policy", ignoreCase = true)
 
     /**

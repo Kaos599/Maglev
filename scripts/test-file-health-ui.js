@@ -115,6 +115,8 @@ async function main() {
   check('storage_full copy and actions', full.title === 'Storage full.' && full.buttons.map((b) => b.label).join('|') === 'Free up space|Move');
   const gone = m.healthBannerFor('storage_unavailable');
   check('storage_unavailable copy and actions', gone.title === "The SD card isn't there." && gone.buttons.map((b) => b.label).join('|') === 'Move');
+  const detail = require('node:fs').readFileSync('app/torrent/[id].tsx', 'utf8');
+  check('no-peers Remove opens the removal confirmation', /case 'remove':\s*askDelete\(\)/.test(detail) && /onDelete=\{\(\) => \{[\s\S]*?askDelete\(\)/.test(detail));
   const np = m.healthBannerFor('no_peers');
   check('no_peers copy and actions', np.title === 'No one is sharing this yet' && np.buttons.map((b) => b.label).join('|') === 'Keep trying|Remove');
   check('no banner for the file tags or null here', m.healthBannerFor('files_missing') === null && m.healthBannerFor(null) === null);
@@ -141,6 +143,7 @@ async function main() {
   check('foreign dialog says not to pick the folder with the old files', /Pick a different folder, not the one that holds the old files/.test(fd.body), fd.body);
   check('a second folder answer says the torrent already has one', m.resolveErrorCopy('INVALID_STATE', m.ALREADY_HAS_FOLDER) === 'This torrent already has a folder.' && m.resolveErrorCopy('INVALID_STATE', 'busy') === 'Wait until the move or check finishes.');
   const md = m.folderChoiceDialog(missing);
+  check('missing dialog has the general title, the banner counts', md.title === 'Some files were deleted outside Maglev.', md.title);
   check('missing dialog keeps Use same folder and Pick a folder', md.buttons.map((b) => b.label).join('|') === 'Use same folder|Pick a folder', JSON.stringify(md.buttons));
   const lb = m.fileHealthBanner(foreign, 'longer');
   check('longer-file hold: its own title, Pick a folder only', lb.title === 'A file with the same name is already here and is bigger than this one.' && lb.buttons.map((b) => b.label).join('|') === 'Pick a folder', JSON.stringify(lb));

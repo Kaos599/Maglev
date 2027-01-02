@@ -11,6 +11,9 @@ import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { fmtSize, timingView, type TimingInput } from '../../utils/stats/format';
 import { PixelIcon } from '../PixelIcon';
 import { PressableScale, Sheet } from '../ui';
+import { timeRowsCopy } from '../../constants/copy';
+import { joinList } from '../../constants/joinedListCopy';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 /**
  * `onOpen`: open the Timing sheet somewhere else (a host that is itself a sheet shows it as its own step, with
@@ -34,7 +37,7 @@ export function TimingRow({ timing, onOpen }: { timing: TimingInput; onOpen?: ()
         </Text>
       </View>
       <View style={stack ? s.cellBoxStacked : s.cellBox}>
-        <Text style={s.k}>Avg download</Text>
+        <Text style={s.k}>{transfersCopy.detailRows.avgDownload}</Text>
         <Text style={s.v} numberOfLines={stack ? undefined : 1}>
           {v.avg ?? '—'}
         </Text>
@@ -42,7 +45,11 @@ export function TimingRow({ timing, onOpen }: { timing: TimingInput; onOpen?: ()
     </>
   );
   const cells = stack ? <View style={s.cellsStacked}>{cellItems}</View> : cellItems;
-  const label = `Timing: ${v.tookLabel.toLowerCase()} ${v.took ?? 'unknown'}, average download ${v.avg ?? 'unknown'}`;
+  const label = transfersCopy.timing.summary({
+    durationLabel: v.tookLabel.toLowerCase(),
+    duration: v.took ?? transfersCopy.timing.unknown,
+    speed: v.avg ?? transfersCopy.timing.unknown,
+  });
   if (!v.known) {
     return (
       <View style={[s.row, s.box]} accessible accessibilityLabel={label}>
@@ -59,7 +66,7 @@ export function TimingRow({ timing, onOpen }: { timing: TimingInput; onOpen?: ()
         style={[s.row, s.box]}
         accessibilityRole="button"
         accessibilityLabel={label}
-        accessibilityHint="Opens details"
+        accessibilityHint={transfersCopy.detailRows.opensDetails}
       >
         {cells}
         <View style={s.chev}>
@@ -67,7 +74,7 @@ export function TimingRow({ timing, onOpen }: { timing: TimingInput; onOpen?: ()
         </View>
       </PressableScale>
       {onOpen ? null : (
-        <Sheet visible={open} onClose={() => setOpen(false)} title="Timing" returnFocusRef={ref}>
+        <Sheet visible={open} onClose={() => setOpen(false)} title={transfersCopy.detailRows.timing} returnFocusRef={ref}>
           <TimingDetails timing={timing} />
         </Sheet>
       )}
@@ -82,32 +89,32 @@ function TimingDetails({ timing }: { timing: TimingInput }) {
   const v = timingView(timing, Date.now());
   return (
     <>
-      {v.added ? <Row k="Added" v={v.added} s={s} first /> : null}
-      {v.finished ? <Row k="Finished" v={v.finished} s={s} /> : null}
+      {v.added ? <Row k={transfersCopy.timing.added} v={v.added} s={s} first /> : null}
+      {v.finished ? <Row k={timeRowsCopy.finished} v={v.finished} s={s} /> : null}
       {v.span ? (
         <Strip
           s={s}
-          title="From added to finished"
+          title={transfersCopy.detailRows.fromTo}
           total={v.span.totalLabel}
           parts={[
-            { label: 'Downloading', value: v.span.downloadingLabel, n: v.span.total === 0 ? 1 : v.span.downloading, color: colors.download },
-            { label: 'Queued, paused or waiting', value: v.span.waitingLabel, n: v.span.waiting, color: colors.borderStrong },
+            { id: 'downloading', label: transfersCopy.status.downloading, value: v.span.downloadingLabel, n: v.span.total === 0 ? 1 : v.span.downloading, color: colors.download },
+            { id: 'waiting', label: transfersCopy.detailRows.waiting, value: v.span.waitingLabel, n: v.span.waiting, color: colors.borderStrong },
           ]}
         />
       ) : null}
       {v.network ? (
         <Strip
           s={s}
-          title="Network"
+          title={transfersCopy.fileActions.network}
           total={fmtSize(v.network.wifi + v.network.mobile)}
           parts={[
-            { label: 'Wi-Fi', value: fmtSize(v.network.wifi), n: v.network.wifi, color: colors.download },
-            { label: 'Mobile', value: fmtSize(v.network.mobile), n: v.network.mobile, color: colors.borderStrong },
+            { id: 'wifi', label: transfersCopy.timing.wifi, value: fmtSize(v.network.wifi), n: v.network.wifi, color: colors.download },
+            { id: 'mobile', label: transfersCopy.timing.mobile, value: fmtSize(v.network.mobile), n: v.network.mobile, color: colors.borderStrong },
           ]}
         />
       ) : null}
-      {v.seeding ? <Row k="Seeding for" v={v.seeding} s={s} /> : null}
-      {v.uploaded ? <Row k="Uploaded" v={v.uploaded} s={s} /> : null}
+      {v.seeding ? <Row k={transfersCopy.timing.seeding} v={v.seeding} s={s} /> : null}
+      {v.uploaded ? <Row k={transfersCopy.timing.uploaded} v={v.uploaded} s={s} /> : null}
     </>
   );
 }
@@ -116,26 +123,26 @@ type S = ReturnType<typeof makeStyles>;
 
 function Row({ k, v, s, first }: { k: string; v: string; s: S; first?: boolean }) {
   return (
-    <View style={[s.trow, first && s.first]} accessible accessibilityLabel={`${k} ${v}`}>
+    <View style={[s.trow, first && s.first]} accessible accessibilityLabel={transfersCopy.timing.row({ label: k, value: v })}>
       <Text style={s.tl}>{k}</Text>
       <Text style={s.tv}>{v}</Text>
     </View>
   );
 }
 
-function Strip({ s, title, total, parts }: { s: S; title: string; total: string; parts: { label: string; value: string; n: number; color: string }[] }) {
+function Strip({ s, title, total, parts }: { s: S; title: string; total: string; parts: { id: string; label: string; value: string; n: number; color: string }[] }) {
   return (
-    <View style={s.strip} accessible accessibilityLabel={`${title} ${total}: ${parts.map((p) => `${p.label} ${p.value}`).join(', ')}`}>
+    <View style={s.strip} accessible accessibilityLabel={transfersCopy.timing.breakdown({ title, total, parts: joinList(parts.map(({ label, value }) => transfersCopy.timing.row({ label, value }))) })}>
       <View style={s.hd}>
         <Text style={s.tl}>{title}</Text>
         <Text style={s.hv}>{total}</Text>
       </View>
       <View style={s.lane}>
-        {parts.map((p) => (p.n > 0 ? <View key={p.label} style={[s.seg, { flex: p.n, backgroundColor: p.color }]} /> : null))}
+        {parts.map((p) => (p.n > 0 ? <View key={p.id} style={[s.seg, { flex: p.n, backgroundColor: p.color }]} /> : null))}
       </View>
       <View style={s.keys}>
         {parts.map((p) => (
-          <View key={p.label} style={s.key}>
+          <View key={p.id} style={s.key}>
             <View style={[s.sw, { backgroundColor: p.color }]} />
             <Text style={s.kt}>{p.label}</Text>
             <Text style={s.kv}>{p.value}</Text>

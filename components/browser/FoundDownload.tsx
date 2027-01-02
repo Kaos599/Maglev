@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { getCookies, getDownloadCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type SortPreviewRequest, type UrlProbe } from 'maglev-engine';
+import { getCookies, getDownloadCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type StreamKind, type SortPreviewRequest, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
+import { engineText } from '../../utils/engineText';
 import { isEngineStopped } from '../../utils/addErrorNotice';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
 import { banners, foundTray, mobileDataLine, notices, queueCopy } from '../../constants/copy';
-import { probeErrorView } from '../../utils/downloadCopy';
+import { ALLOW_DEVICE_QUESTION, probeErrorView } from '../../utils/downloadCopy';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { DuplicateChoices, ExistingAfterError, LookupRecovery, StoppedProbe, useDownloadConflict } from '../add/DuplicateChoices';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
@@ -30,6 +32,7 @@ import { warnsInstaller } from './foundFilter';
 import { RELINK, looksLikeSameFile, relinkOutcome } from '../transfers/relink';
 import { RelinkChoice } from '../transfers/RelinkChoice';
 import { partsSegments } from '../../utils/prefs/linkDownloads';
+import { browserCopy as bc } from '../../constants/browserCopy';
 
 /** A file the browser found, or one a page offered as a download. */
 export interface DownloadTarget {
@@ -106,7 +109,7 @@ export function FoundDownloadSheet({
   target: DownloadTarget | null;
   onClose: () => void;
   /** The link turned out to be a video playlist: the caller opens the stream sheet for it. `allowLan`: the user allowed its device here. */
-  onStream?: (target: DownloadTarget, kind: 'hls' | 'dash', allowLan: boolean) => void;
+  onStream?: (target: DownloadTarget, kind: StreamKind | null, allowLan: boolean) => void;
   /** Opens the new download in Transfers (the View action on the notice). */
   onView?: (id: string) => void;
   relink?: RelinkTarget | null;
@@ -195,7 +198,7 @@ export function FoundDownloadSheet({
         return;
       }
       if ((res.code ?? '').toUpperCase() === 'IS_STREAM' && onStream) {
-        onStream(target, playlistKind(target.mime, url) ?? 'hls', allowedUrl.current === url);
+        onStream(target, playlistKind(target.mime, url), allowedUrl.current === url);
         return;
       }
       const secret = await privateRefusalText(target, res);
@@ -252,10 +255,10 @@ export function FoundDownloadSheet({
   // Every hook runs before the early return: the sheet renders with no target first, and a hook that only ran once a
   // file was tapped changed the hook count between renders, which React treats as a crash.
   if (!t) return null;
-  const offerRelink = relink != null && phase === 'ready' && looksLikeSameFile(relink.download, { name: probe?.name ?? t.name, size });
+  const offerRelink = relink != null && !relink.download.stream && phase === 'ready' && looksLikeSameFile(relink.download, { name: probe?.name ?? t.name, size });
 
   const applyFoundLink = async (restart: boolean) => {
-    if (!relink) return;
+    if (!relink || relink.download.stream) return;
     const d = relink.download;
     setRelinking(true);
     setMessage(null);
@@ -312,7 +315,7 @@ export function FoundDownloadSheet({
         ...partsSegments(),
         ...(t.isPrivate ? {} : pageUrlOption(t.pageUrl)),
         ...statsOption(browserTag(t.isPrivate || getBrowserPrefs().privateBrowsing)),
-        name: cleanName, duplicateAction: 'check', duplicatePlan: duplicate.plan, duplicateMime: contentType, ...decision,
+        name: cleanName, duplicateAction: 'check', duplicatePlan: duplicate.plan, duplicateMime: contentType, seenSize: probe?.size, ...decision,
         ...saveOptions(save.target),
         ...(queued ? { paused: true, queued: true } : {}),
       });
@@ -330,13 +333,13 @@ export function FoundDownloadSheet({
       if (res.code === 'DUPLICATE') {
         startedRef.current = false;
         duplicate.recheck();
-        setMessage('Transfers changed. Check the file again.');
+        setMessage(bc.download.transfersChanged);
         setPhase('ready');
         return;
       }
       haptic('fail');
       save.noteAddFailure(res.code);
-      setMessage(res.debugMessage || notices.inline.startDownloadFailed);
+      setMessage(engineText(res, notices.inline.startDownloadFailed));
       startedRef.current = false;
       setPhase('ready');
     } catch {
@@ -361,7 +364,7 @@ export function FoundDownloadSheet({
           ) : (
             <ButtonPair>
               <Button label={RELINK.useForThis} accessibilityLabel={RELINK.useForThisLabel} icon="link" fullWidth loading={relinking} onPress={() => void applyFoundLink(false)} />
-              <Button label="Cancel" variant="secondary" fullWidth disabled={relinking} onPress={dismiss} />
+              <Button label={bc.download.cancel} variant="secondary" fullWidth disabled={relinking} onPress={dismiss} />
             </ButtonPair>
           )}
         </View>
@@ -370,11 +373,11 @@ export function FoundDownloadSheet({
   }
 
   return (
-    <FloatingSheet visible={target != null} onClose={dismiss} returnFocusRef={null} title="Download" subtitle={hostOf(t.fromPage ? t.pageUrl || t.url : t.url)}>
+    <FloatingSheet visible={target != null} onClose={dismiss} returnFocusRef={null} title={bc.download.title} subtitle={hostOf(t.fromPage ? t.pageUrl || t.url : t.url)}>
       <View style={styles.body}>
         <TextField
           onSurface
-          label="Name"
+          label={bc.download.name}
           value={name}
           onChangeText={(text) => {
             editedRef.current = true;
@@ -385,9 +388,9 @@ export function FoundDownloadSheet({
           minLines={1}
           size="lg"
           editable={phase === 'ready'}
-          accessibilityLabel="File name"
+          accessibilityLabel={bc.download.fileName}
         />
-        <Text style={styles.meta} accessibilityLiveRegion={duplicate.slow ? 'polite' : 'none'}>{phase === 'probing' ? 'Checking the file' : duplicate.slow ? 'Checking Transfers…' : size != null ? formatBytes(size) : 'Size unknown'}</Text>
+        <Text style={styles.meta} accessibilityLiveRegion={duplicate.slow ? 'polite' : 'none'}>{phase === 'probing' ? bc.download.checkingFile : duplicate.slow ? bc.download.checkingTransfers : size != null ? formatBytes(size) : bc.download.sizeUnknown}</Text>
         <SaveToCard save={save} disabled={adding} />
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
         {installer ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
@@ -400,7 +403,7 @@ export function FoundDownloadSheet({
         {phase === 'error' && stoppedProbe ? (
           <View style={styles.actions}>
             <StoppedProbe key={url} error={stoppedProbe} retry={() => setTries(n => n + 1)} />
-            <Button label="Cancel" variant="ghost" onPress={dismiss} />
+            <Button label={bc.download.cancel} variant="ghost" onPress={dismiss} />
           </View>
         ) : duplicate.recovery ? (
           <LookupRecovery recovery={duplicate.recovery} checking={duplicate.checking} slow={duplicate.slow} onCancel={dismiss} />
@@ -425,19 +428,19 @@ export function FoundDownloadSheet({
           )}
           <ButtonPair>
             {phase === 'error' && needsAllow ? (
-              <Button label="Allow this device" fullWidth onPress={() => { allowedUrl.current = t.url; setTries((n) => n + 1); }} />
+              <Button label={bc.download.allowDevice} fullWidth onPress={() => { allowedUrl.current = t.url; setTries((n) => n + 1); }} />
             ) : phase === 'error' ? (
-              <Button label="Try again" fullWidth onPress={() => setTries((n) => n + 1)} />
+              <Button label={bc.download.tryAgain} fullWidth onPress={() => setTries((n) => n + 1)} />
             ) : (
               <Button
-                label="Start"
+                label={bc.download.start}
                 fullWidth
                 loading={adding && !queuedAdd}
                 disabled={(phase !== 'ready' && !(adding && !queuedAdd)) || doesntFit || save.blocked || relinking || duplicate.slow} held={duplicate.checking}
                 onPress={() => void start()}
               />
             )}
-            <Button label="Cancel" variant="secondary" fullWidth onPress={dismiss} disabled={adding || relinking} />
+            <Button label={(needsAllow ? inLanguageOf(ALLOW_DEVICE_QUESTION, bc.download) : bc.download).cancel} variant="secondary" fullWidth onPress={dismiss} disabled={adding || relinking} />
           </ButtonPair>
         </View>
         )}

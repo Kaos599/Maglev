@@ -10,7 +10,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, motion, spacing, touch, type } from '../constants/theme';
 import { empty, statsCopy as C } from '../constants/copy';
-import { Chip, EmptyBlock, IconButton, Screen, SegmentedControl } from '../components/ui';
+import { EmptyBlock, IconButton, Screen, SegmentedControl } from '../components/ui';
 import { useMotion } from '../components/ui/useMotion';
 import { CountUpProvider, useStartCountUp } from '../components/stats/CountUp';
 import { SECTION_KEYS, type SectionKey, type StatsKind } from '../components/stats/cards';
@@ -25,10 +25,12 @@ import { TicketSheet, useTicketOffer } from '../components/stats/YearTicket';
 import { getLiveCounts, getStatsStore, subscribeLive } from '../utils/stats';
 import type { LiveCounts } from '../utils/stats/recorder';
 import { setStatsPrefs, useStatsPrefs } from '../utils/stats/prefs';
-import { allRange, asSliceRange, cardsOf, type Slice, type SliceRange } from '../utils/stats/slice';
+import { allRange, asSliceRange, prepareCards, type Slice, type SliceRange } from '../utils/stats/slice';
 import { canStepRange, rangeOf, stepRange, switchRangeKind, type StatsRange } from '../utils/stats/insights';
 import { rangeTitle } from '../utils/stats/format';
 import { dayKey, dayNumber } from '../utils/stats/time';
+
+const SECTIONS = SECTION_KEYS.map((value) => ({ value, label: C.sections[value] }));
 
 const KINDS = [
   { value: 'week', label: C.ranges.week },
@@ -51,20 +53,20 @@ interface View_ {
 function useStatsSlice(sr: SliceRange): { slice: Slice | null; failed: boolean; live: LiveCounts; now: number } {
   const [slice, setSlice] = useState<Slice | null>(null);
   // Today's bytes and seconds the recorder has counted but not written yet, so today moves while a download runs.
-  const [live, setLive] = useState<LiveCounts>(getLiveCounts);
+  const [live, setLive] = useState<LiveCounts>(() => liveThrough(sr, getLiveCounts()));
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     let alive = true;
     let unsub: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    setLive(keepLive(getLiveCounts()));
+    setLive(keepLive(liveThrough(sr, getLiveCounts())));
     let liveTimer: ReturnType<typeof setTimeout> | undefined;
     const unsubLive = subscribeLive(() => {
       if (liveTimer) return;
       liveTimer = setTimeout(() => {
         liveTimer = undefined;
-        if (alive) setLive(keepLive(getLiveCounts()));
+        if (alive) setLive(keepLive(liveThrough(sr, getLiveCounts())));
       }, 500);
     });
     getStatsStore()
@@ -101,7 +103,19 @@ function useStatsSlice(sr: SliceRange): { slice: Slice | null; failed: boolean; 
 }
 
 /** The same counts keep their object, so a second with nothing new to show draws nothing. */
-const keepLive = (next: LiveCounts) => (prev: LiveCounts) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+const keepLive = (next: LiveCounts) => (prev: LiveCounts) => {
+  if (JSON.stringify(prev.days) !== JSON.stringify(next.days)) return next;
+  return prev.running === next.running ? prev : { days: prev.days, running: next.running };
+};
+
+/** A past range and its comparison only need pending counts through the range's last day. */
+function liveThrough(range: SliceRange, live: LiveCounts): LiveCounts {
+  if (range.kind === 'all' || range.end >= dayNumber(dayKey(Date.now()))) return live;
+  return {
+    days: Object.fromEntries(Object.entries(live.days).filter(([day]) => dayNumber(day) <= range.end)),
+    running: false,
+  };
+}
 
 const isSection = (v: unknown): v is SectionKey => typeof v === 'string' && (SECTION_KEYS as readonly string[]).includes(v);
 
@@ -146,12 +160,14 @@ function StatsBody() {
     router.setParams({ sheet: undefined });
   }, [params.sheet, router]);
 
-  const sr: SliceRange = shown.range ? asSliceRange(shown.range) : allRange(today0);
+  const sr = useMemo(() => shown.range ? asSliceRange(shown.range) : allRange(today0), [shown.range, today0]);
   const { slice: loaded, failed, live, now } = useStatsSlice(sr);
   useStartCountUp(loaded != null || failed);
   const today = useMemo(() => dayNumber(dayKey(now)), [now]);
-  const slice = loaded ?? emptySlice(sr);
-  const cards = useMemo(() => cardsOf(slice, { today, live }), [slice, today, live]);
+  const slice = useMemo(() => loaded ?? emptySlice(sr), [loaded, sr]);
+  const liveDays = live.days;
+  const cardsOf = useMemo(() => prepareCards(slice), [slice]);
+  const cards = useMemo(() => cardsOf({ today, live: { days: liveDays, running: false } }), [cardsOf, today, liveDays]);
   const firstDay = slice.firstDay;
   const offer = useTicketOffer(slice.dailyAll, now);
   // A deep link may ask for the sheet before the year's days are in. Once they are and there is nothing to share, drop the
@@ -233,7 +249,7 @@ function StatsBody() {
         <View style={s.rnav}>
           {view.range ? (
             <View style={s.flip}>
-              <IconButton icon="chevron-right" size={24} accessibilityLabel={C.prev(view.kind)} disabled={!canBack} onPress={() => tap.current.step(-1)} />
+              <IconButton icon="chevron-right" size={24} accessibilityLabel={C.prev[view.range.kind]} disabled={!canBack} onPress={() => tap.current.step(-1)} />
             </View>
           ) : (
             <View style={s.navGap} />
@@ -242,7 +258,7 @@ function StatsBody() {
             {title}
           </Text>
           {view.range ? (
-            <IconButton icon="chevron-right" size={24} accessibilityLabel={C.next(view.kind)} disabled={!canForward} onPress={() => tap.current.step(1)} />
+            <IconButton icon="chevron-right" size={24} accessibilityLabel={C.next[view.range.kind]} disabled={!canForward} onPress={() => tap.current.step(1)} />
           ) : (
             <View style={s.navGap} />
           )}
@@ -253,13 +269,9 @@ function StatsBody() {
   );
   const sectionBar = useMemo(
     () => (
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips} accessibilityLabel={C.sectionBarLabel}>
-        {SECTION_KEYS.map((k) => (
-          <Chip key={k} label={C.sections[k]} role="tab" selected={section === k} onPress={() => pickSection(k)} />
-        ))}
-      </ScrollView>
+      <SegmentedControl variant="underline" options={SECTIONS} value={section} onChange={pickSection} accessibilityLabel={C.sectionBarLabel} />
     ),
-    [s, section, pickSection],
+    [section, pickSection],
   );
   const canShare = offer.ready && !off;
   const sheets = useMemo(
@@ -356,8 +368,7 @@ const makeStyles = (c: ThemeColors) =>
     flip: { transform: [{ scaleX: -1 }] },
     navGap: { width: touch.min, height: touch.min },
     rl: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text, fontVariant: ['tabular-nums'] },
-    bar: { backgroundColor: c.bg, marginHorizontal: -spacing.lg, paddingVertical: spacing.xs },
-    chips: { gap: spacing.sm, paddingHorizontal: spacing.lg },
+    bar: { backgroundColor: c.bg, marginHorizontal: -spacing.lg, paddingHorizontal: spacing.lg, paddingVertical: spacing.xs },
     foot: { ...type.body, fontSize: type.size.sm, color: c.textMuted, paddingTop: spacing.lg, paddingHorizontal: spacing.xs },
   });
 

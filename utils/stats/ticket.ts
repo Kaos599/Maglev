@@ -9,7 +9,9 @@ import { statsCopy as C } from '../../constants/copy.ts';
 import { dayKey, dayNumber, dayOfDate, partsOf } from './time.ts';
 import { longestStreakIn, rangeOf } from './insights.ts';
 import { heatOf, topSites, type Slice } from './slice.ts';
-import { fmtCount, fmtHour, sizeParts, speedParts, type Parts } from './format.ts';
+import { fmtCount, fmtHour, numberParts, sizeParts, speedParts, type Parts } from './format.ts';
+import { commonCopy } from '../../constants/commonCopy.ts';
+import { readoutCopy } from '../../constants/readoutCopy.ts';
 
 export interface TicketOptions {
   /** Hours of video and music (videos and songs together). */
@@ -105,12 +107,8 @@ export const isAddress = (host: string): boolean => {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.includes(':') || !h.includes('.') || /\.(local|lan)$/.test(h) || h.endsWith('.home.arpa');
 };
 
-export interface CardFigure {
+export interface CardFigure extends Parts {
   key: FigureKey;
-  /** The number, or a site name. */
-  n: string;
-  /** The unit after it, or '' (a count or a site name has none). */
-  unit: string;
   label: string;
 }
 
@@ -132,8 +130,8 @@ export const isNightHour = (h: number): boolean => h >= 21 || h <= 4;
 /** Video and music time: "312 h" from an hour up, "45 min" below it, null under a minute. */
 function mediaParts(secs: number): Parts | null {
   if (!(secs >= 60)) return null;
-  if (secs >= 3600) return { n: fmtCount(Math.floor(secs / 3600)), unit: 'h' };
-  return { n: String(Math.floor(secs / 60)), unit: 'min' };
+  if (secs >= 3600) return numberParts(fmtCount(Math.floor(secs / 3600)), (hours) => readoutCopy.stats.hour({ hours }));
+  return numberParts(fmtCount(Math.floor(secs / 60)), (minutes) => readoutCopy.stats.minute({ minutes }));
 }
 
 /** What the card shows for one year slice. The options decide which figures appear; one with no data hides itself. */
@@ -148,28 +146,28 @@ export function ticketLines(s: Slice, win: TicketWindow, opts: TicketOptions, no
   const L = C.year.labels;
   const figures: CardFigure[] = [];
   const add = (key: FigureKey, p: Parts | null) => {
-    if (opts[key] && p) figures.push({ key, n: p.n, unit: p.unit, label: L[key] });
+    if (opts[key] && p) figures.push({ key, ...p, label: L[key] });
   };
   const media = s.parts.media ?? {};
   add('media', mediaParts((media.video?.secs ?? 0) + (media.audio?.secs ?? 0)));
   const up = sum('uploaded');
   add('shared', up > 0 ? sizeParts(up) : null);
   const run = longestStreakIn(s.dailyAll, yearRange(win.year), dayNumber(dayKey(nowMs, tz)));
-  add('run', run.days >= 2 ? { n: fmtCount(run.days), unit: 'days' } : null);
+  add('run', run.days >= 2 ? numberParts(fmtCount(run.days), (count) => commonCopy.stats.days(run.days, { count })) : null);
   // Under 1 KB/s the figure would read "0 KB/s", so it is left off.
   add('speed', s.best.fastest && Math.round(s.best.fastest.value / 1024) >= 1 ? speedParts(s.best.fastest.value) : null);
   add('biggest', s.best.biggest ? sizeParts(s.best.biggest.value) : null);
   const site = topSites(s, 'count', 50).find((x) => !isAddress(x.host));
-  add('site', site ? { n: site.host, unit: '' } : null);
+  add('site', site ? { n: site.host, before: '', after: '' } : null);
   const blocked = sum('blocked');
-  add('ads', blocked > 0 ? { n: fmtCount(blocked), unit: '' } : null);
+  add('ads', blocked > 0 ? { n: fmtCount(blocked), before: '', after: '' } : null);
   // With no bytes to show ("0 B" would read as nothing happened) the finish count is the big number and the story drops it.
   const bytes = sum('downloaded');
   const bytesKnown = bytes > 0;
   return {
     year: String(win.year),
     kicker: C.year.kicker(String(win.year)),
-    big: bytesKnown ? sizeParts(bytes) : { n: fmtCount(finished), unit: C.year.downloadsUnit(finished) },
+    big: bytesKnown ? sizeParts(bytes) : numberParts(fmtCount(finished), (n) => commonCopy.stats.numberWithUnit({ n, unit: C.year.downloadsUnit(finished) })),
     story: C.year.story(fmtCount(finished), finished, night, bytesKnown),
     hour: hourKnown ? fmtHour(heat.peakHour as number) : null,
     figures,

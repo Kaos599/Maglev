@@ -25,7 +25,7 @@ export interface StreamProbeDeps {
     foundUrl: string,
     userAgent: string,
     options?: { cookie?: string | null; referer?: string | null },
-  ) => Promise<EngineResult<{ url: string; userAgent: string }>>;
+  ) => Promise<EngineResult<{ url: string; userAgent: string; referer?: string }>>;
   /** The cookie for one page. `session`: from the jar of that private session, never the normal one. */
   cookieFor: (url: string, session?: string) => Promise<string | null | undefined>;
 }
@@ -35,6 +35,7 @@ export interface StreamProbeOutcome {
   res: StreamProbeResult;
   url: string;
   userAgent: string;
+  referer?: string | null;
 }
 
 /** The item's candidates, best first, then the WebView's own UA; deduped and capped. */
@@ -53,6 +54,51 @@ export function isRefused(res: StreamProbeResult): boolean {
   return res.httpStatus === 401 || res.httpStatus === 403 || res.code === 'LINK_REFUSED' || res.code === 'AUTH_REQUIRED';
 }
 
+// The native resolver checks uniqueness across the page and its frames. Recheck the selected
+// asset here before rebuilding headers for the new URL. Keep raw parameter order and values.
+function signedManifest(raw: string) {
+  if (raw.length > 2048 || !/^https:\/\/[a-z0-9.-]+(?::\d+)?\/(?:[a-z0-9_-]+\/)+[a-z0-9_.-]+\.(?:m3u8|mpd)\?[^<>\s]+$/i.test(raw)) return null;
+  const at = raw.indexOf('?');
+  let token = '', expires = 0;
+  const path = raw.slice(0, at).replace(/\/(token|signature)\/([a-z0-9_~-]{16,512})(?=\/[^/]+\/)/i,
+    (_, label, value) => { token = value; return '/' + label + '/<signature>'; });
+  const fields: string[] = [];
+  for (const field of raw.slice(at + 1).split('&')) {
+    const exp = /^(exp|expires)=(\d{10})$/i.exec(field);
+    const sig = /^(signature|sig|token)=([a-z0-9_~-]{16,512}={0,2})$/i.exec(field);
+    if (exp) {
+      if (expires) return null;
+      expires = Number(exp[2]);
+      fields.push(exp[1] + '=<value>');
+    } else if (sig) {
+      if (token) return null;
+      token = sig[2];
+      fields.push(sig[1] + '=<value>');
+    } else fields.push(field);
+  }
+  return token && expires ? { key: path + '?' + fields.join('&'), expires, token } : null;
+}
+
+function sameSelection(original: string, fresh: string): boolean {
+  const before = original.split('#', 1)[0], after = fresh.split('#', 1)[0];
+  if (before === after) return true;
+  const a = signedManifest(before), b = signedManifest(after);
+  return !!a && !!b && a.key === b.key && b.expires > a.expires && b.token !== a.token;
+}
+
+// A resolved iframe may correct the request context, but cannot add another
+// origin to the header builder or send a frame path to a different site.
+function resolvedReferer(hint: string | undefined, url: string, frame: string): string | undefined {
+  if (!hint || hint.length > 2048 || /[\\\s#]/.test(hint)) return;
+  try {
+    const source = new URL(hint);
+    const target = new URL(url);
+    if (source.protocol !== 'https:' || source.username || source.password) return;
+    if (source.origin === target.origin) return source.href !== target.href.split('#')[0] ? source.href : undefined;
+    if (target.protocol === 'https:' && source.origin === new URL(frame).origin) return source.origin + '/';
+  } catch { return; }
+}
+
 export async function probeStreamWithAgents(
   deps: StreamProbeDeps,
   t: { url: string; pageUrl: string; referer?: string | null; noReferer?: boolean; isPrivate: boolean; session?: string | null; userAgents: string[]; settingsUa: string; allowLan?: boolean },
@@ -62,14 +108,14 @@ export async function probeStreamWithAgents(
   pageLeft: () => boolean = () => false,
 ): Promise<StreamProbeOutcome | null> {
   const agents = t.userAgents.slice(0, t.isPrivate ? 1 : MAX_STREAM_UAS);
-  const base = { pageUrl: t.pageUrl, referer: t.referer, isPrivate: t.isPrivate, ...(t.session ? { session: t.session } : {}), ...(t.noReferer ? { noReferer: true } : {}) };
+  const base = { pageUrl: t.pageUrl, isPrivate: t.isPrivate, ...(t.session ? { session: t.session } : {}), ...(t.noReferer ? { noReferer: true } : {}) };
   const stopped = () => isStale() || pageLeft();
-  const probeWith = async (url: string, userAgent: string, stop: () => boolean): Promise<StreamProbeOutcome | null> => {
+  const probeWith = async (url: string, userAgent: string, stop: () => boolean, referer = t.referer): Promise<StreamProbeOutcome | null> => {
     if (stop()) return null;
-    const headers = await deps.headersFor({ url, userAgent, ...base }, stop);
+    const headers = await deps.headersFor({ url, userAgent, ...base, referer }, stop);
     if (!headers || stop()) return null;
     // A local-network link the user already approved must be approved again for every probe, or the engine refuses it.
-    return { res: await deps.probeStream(url, { headers, ...(t.allowLan ? { allowLan: true } : {}) }), url, userAgent };
+    return { res: await deps.probeStream(url, { headers, ...(t.allowLan ? { allowLan: true } : {}) }), url, userAgent, referer };
   };
   let last: StreamProbeOutcome | null = null;
   for (const ua of agents.length ? agents : [t.settingsUa]) {
@@ -94,9 +140,10 @@ export async function probeStreamWithAgents(
   if (pageLeft()) return failed;
   const fresh = await deps.resolveFreshStreamLink(frameUrl, t.url, ua, { cookie: cookie || null, referer: frameUrl === t.pageUrl ? null : t.pageUrl });
   if (isStale()) return null;
-  if (!fresh.ok || fresh.url.split('#', 1)[0] !== t.url.split('#', 1)[0]) return failed;
-  const second = await probeWith(fresh.url, fresh.userAgent || ua, stopped);
+  if (!fresh.ok || !sameSelection(t.url, fresh.url)) return failed;
+  const second = await probeWith(fresh.url, fresh.userAgent || ua, stopped, resolvedReferer(fresh.referer, fresh.url, frameUrl));
   if (isStale()) return null;
   if (!second) return failed;
-  return second.res.ok || isRefused(second.res) ? second : failed;
+  // The new result belongs to the same selection, even if the playlist now fails during parsing.
+  return second;
 }

@@ -79,19 +79,52 @@ pub fn check_destination(
             "Pick a folder to move this torrent to",
         ));
     }
+    let old_folder = comparable_path(old_folder);
+    let new_folder = comparable_path(new_folder);
     if new_folder == old_folder {
         return Err(EngineError::new(
             ErrorCode::Unsupported,
             "This torrent is already in that folder",
         ));
     }
-    if own_folder && new_folder.starts_with(old_folder) {
+    if own_folder && (new_folder.starts_with(&old_folder) || comparable_path(dest_dir).starts_with(&old_folder)) {
         return Err(EngineError::new(
             ErrorCode::Unsupported,
             "Pick a folder outside this torrent's own folder",
         ));
     }
     Ok(())
+}
+
+/// Resolve existing ancestors, including Android's storage aliases, before comparing components.
+fn comparable_path(path: &Path) -> PathBuf {
+    let mut ancestor = path;
+    let mut suffix = Vec::new();
+    let mut resolved = loop {
+        if let Ok(real) = ancestor.canonicalize() {
+            break real;
+        }
+        let Some(parent) = ancestor.parent() else { break ancestor.to_owned() };
+        if let Some(component) = ancestor.components().next_back() {
+            suffix.push(component);
+        }
+        ancestor = parent;
+    };
+    for component in suffix.into_iter().rev() {
+        match component {
+            Component::ParentDir => { resolved.pop(); }
+            Component::CurDir => {}
+            _ => {
+                resolved.push(component.as_os_str());
+                // A parent step past a missing component can expose another existing alias.
+                if let Ok(real) = resolved.canonicalize() {
+                    resolved = real;
+                }
+            }
+        }
+    }
+    // Shared and removable storage can treat paths that differ only by case as the same path.
+    PathBuf::from(resolved.to_string_lossy().to_lowercase())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +151,12 @@ pub fn plan_moves(old_folder: &Path, new_folder: &Path, rels: &[PathBuf]) -> Vec
 
 /// Maps a file system error to the code shown on the torrent. Uses Linux errno values, which Android shares.
 pub fn move_error(e: &std::io::Error) -> (ErrorCode, String) {
+    if e.kind() == std::io::ErrorKind::AlreadyExists {
+        return (
+            ErrorCode::Unsupported,
+            "That folder already has files with the same names. Pick another folder.".to_string(),
+        );
+    }
     match e.raw_os_error() {
         // ENOSPC, EDQUOT
         Some(28) | Some(122) => {
@@ -155,7 +194,7 @@ pub fn probe_writable(dir: &Path) -> std::io::Result<()> {
     let seq = PROBE_SEQ.fetch_add(1, Ordering::Relaxed);
     let probe = dir.join(format!(".maglev-write-test-{}-{seq}", std::process::id()));
     {
-        let mut f = std::fs::File::create(&probe)?;
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&probe)?;
         f.write_all(b"x")?;
     }
     match std::fs::remove_file(&probe) {
@@ -209,11 +248,51 @@ pub fn resolve_type_subfolder_in(
     }
 }
 
-/// Copies `from` to `to` in `COPY_CHUNK` pieces, then fsyncs. A failed copy removes the partial target.
-pub fn copy_file_chunked(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<()> {
+/// Capture from the exclusively created handle. Looking up the name to establish ownership
+/// would accept any file that replaced it while this or a subsequent member was copying.
+#[derive(Debug)]
+pub(crate) struct CopyReceipt {
+    path: PathBuf,
+    created: std::fs::Metadata,
+}
+
+impl CopyReceipt {
+    pub(crate) fn verify(&self) -> std::io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let named = self.path.symlink_metadata()?;
+        let version = |m: &std::fs::Metadata| {
+            (m.dev(), m.ino(), m.len(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec())
+        };
+        if !named.is_file() || version(&named) != version(&self.created) {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn remove(&self) -> std::io::Result<()> {
+        self.verify()?;
+        std::fs::remove_file(&self.path)
+    }
+}
+
+fn finish_copy(file: &std::fs::File, path: &Path, result: std::io::Result<()>) -> std::io::Result<CopyReceipt> {
+    let receipt = file.metadata().map(|created| CopyReceipt { path: path.to_owned(), created });
+    if let Err(error) = result {
+        if let Ok(own) = receipt {
+            let _ = own.remove();
+        }
+        return Err(error);
+    }
+    let receipt = receipt?;
+    receipt.verify()?;
+    Ok(receipt)
+}
+
+/// Copies `from` to `to` in `COPY_CHUNK` pieces, then fsyncs. A failed copy removes only its own partial target.
+pub(crate) fn copy_file_chunked(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<CopyReceipt> {
+    let mut src = std::fs::File::open(from)?;
+    let mut dst = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
     let result = (|| {
-        let mut src = std::fs::File::open(from)?;
-        let mut dst = std::fs::File::create(to)?;
         let mut buf = vec![0u8; COPY_CHUNK];
         loop {
             let n = src.read(&mut buf)?;
@@ -225,10 +304,7 @@ pub fn copy_file_chunked(from: &Path, to: &Path, progress: &MoveProgress) -> std
         }
         dst.sync_all()
     })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(to);
-    }
-    result
+    finish_copy(&dst, to, result)
 }
 
 /// Renames `from` to `to`. If the rename fails (for example across volumes, EXDEV), the file is
@@ -248,11 +324,11 @@ pub fn move_file_with(
             progress.add(len);
             Ok(())
         }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
         Err(_) => {
-            copy_file_chunked(from, to, progress)?;
+            let copy = copy_file_chunked(from, to, progress)?;
             if let Err(e) = std::fs::remove_file(from) {
-                // Leave exactly one copy: the original.
-                let _ = std::fs::remove_file(to);
+                let _ = copy.remove();
                 return Err(e);
             }
             Ok(())
@@ -261,7 +337,7 @@ pub fn move_file_with(
 }
 
 pub fn move_file(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<()> {
-    move_file_with(from, to, progress, |a, b| std::fs::rename(a, b))
+    move_file_with(from, to, progress, crate::moves::rename_no_replace)
 }
 
 #[derive(Debug)]
@@ -271,7 +347,8 @@ pub struct MoveFailure {
     pub done: Vec<FileMove>,
 }
 
-/// Moves every file whose source exists. A missing source is skipped (the file was never downloaded).
+/// Moves every file whose source exists. A missing source is skipped only when its destination
+/// is free, so the torrent cannot be re-added over another person's file.
 /// Stops at the first error and reports what was already moved.
 pub fn execute_moves(
     moves: &[FileMove],
@@ -280,7 +357,12 @@ pub fn execute_moves(
     let mut done: Vec<FileMove> = Vec::with_capacity(moves.len());
     for m in moves {
         if !m.from.is_file() {
-            continue;
+            let error = match m.to.symlink_metadata() {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => e,
+                Ok(_) => std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+            };
+            return Err(MoveFailure { error, done });
         }
         match move_file(&m.from, &m.to, progress) {
             Ok(()) => done.push(m.clone()),
@@ -393,6 +475,29 @@ mod tests {
     }
 
     #[test]
+    fn destination_rejects_aliases_into_a_torrents_own_folder() {
+        let dir = temp_dir("aliases");
+        let old = dir.join("Show");
+        std::fs::create_dir_all(old.join("season")).unwrap();
+        let alias = dir.join("alias");
+        std::os::unix::fs::symlink(&old, &alias).unwrap();
+        for dest in [
+            alias,
+            dir.join("show/Season"),
+            old.join("season/../new"),
+            dir.join("missing/../alias/new"),
+        ] {
+            let new = dest.join("Show");
+            assert_eq!(
+                check_destination(&dest, &old, &new, true).unwrap_err().code,
+                ErrorCode::Unsupported,
+                "{dest:?}",
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn plan_moves_maps_paths_and_drops_unsafe_ones() {
         let rels = vec![
             PathBuf::from("a.mkv"),
@@ -457,7 +562,49 @@ mod tests {
     }
 
     #[test]
-    fn move_uses_rename_when_it_works() {
+    fn failed_copy_cleanup_preserves_a_replacement_at_the_target() {
+        let dir = temp_dir("failed-copy-replaced");
+        let target = dir.join("out.bin");
+        let mut handle = std::fs::File::create_new(&target).unwrap();
+        handle.write_all(b"partial").unwrap();
+        std::fs::rename(&target, dir.join("moved.bin")).unwrap();
+        write(&target, b"foreign");
+        let error = std::io::Error::from_raw_os_error(28);
+        assert_eq!(finish_copy(&handle, &target, Err(error)).unwrap_err().raw_os_error(), Some(28));
+        assert_eq!(std::fs::read(&target).unwrap(), b"foreign");
+        let own = dir.join("own.bin");
+        let partial = std::fs::File::create_new(&own).unwrap();
+        assert!(finish_copy(&partial, &own, Err(std::io::Error::from_raw_os_error(28))).is_err());
+        assert!(!own.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn moving_never_replaces_a_destination_with_or_without_rename() {
+        let dir = temp_dir("occupied");
+        let src = dir.join("src.bin");
+        let dst = dir.join("dst.bin");
+        write(&src, b"downloaded");
+        write(&dst, b"unrelated");
+        let p = MoveProgress::new(10);
+
+        let errors = [
+            move_file(&src, &dst, &p).unwrap_err(),
+            move_file_with(&src, &dst, &p, |_, _| {
+                Err(std::io::Error::from_raw_os_error(18))
+            }).unwrap_err(),
+            copy_file_chunked(&dir.join("missing"), &dst, &p).unwrap_err(),
+        ];
+        assert_eq!(errors[0].kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(errors[1].kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&src).unwrap(), b"downloaded");
+        assert_eq!(std::fs::read(&dst).unwrap(), b"unrelated");
+        assert_eq!(p.fraction(), 0.0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn move_uses_a_no_replace_rename_when_it_works() {
         let dir = temp_dir("rename");
         let from = dir.join("a/f.bin");
         write(&from, b"hello");

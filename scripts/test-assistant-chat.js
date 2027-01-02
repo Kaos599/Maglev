@@ -53,7 +53,11 @@ function makeFetch() {
         body: {
           getReader: () => ({
             read: () => {
-              if (chunks.length > 0) return Promise.resolve({ done: false, value: enc.encode(chunks.shift()) });
+              if (chunks.length > 0) {
+                const next = chunks.shift();
+                return Promise.resolve(typeof next === 'function' ? next() : next)
+                  .then((chunk) => ({ done: false, value: enc.encode(chunk) }));
+              }
               if (!script.hang) return Promise.resolve({ done: true });
               return new Promise((_, reject) => {
                 const abort = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
@@ -595,6 +599,132 @@ async function main() {
     check('idle: the timer is re-armed from now, not from the start', s3.timers.list.length > 0 && s3.fetch.requests.length === 1);
   }
 
+  {
+    const s = setup();
+    s.fetch.queue.push({ chunks: ['data: {"error":{"code":401}}\n\n'], hang: true });
+    s.chat().send('hi');
+    await settle();
+    const tail = s.chat().items.at(-1);
+    check('a provider error releases the chat before the connection closes', !s.chat().busy && tail.kind === 'error' && tail.action === 'settings', tail);
+  }
+  {
+    const s = setup();
+    s.fetch.queue.push({ chunks: [chunk({ content: 'Yes.' }, 'stop'), usageChunk(8, 2), 'data: [DO', 'NE]\n\n'], hang: true });
+    s.chat().send('hi');
+    await settle();
+    await s.timers.advance(60);
+    check('[DONE] aborts the underlying HTTP request after cancelling the reader', s.fetch.requests[0].signal.aborted);
+    check('[DONE] releases the chat and keeps usage after finish_reason', !s.chat().busy && s.chat().items.at(-1).text === 'Yes.' && s.chat().tokensUsed.input === 8, s.chat().items);
+  }
+
+  {
+    const s = setup();
+    let heartbeat;
+    s.fetch.queue.push({ chunks: [': keepalive\n\n', () => new Promise(resolve => { heartbeat = resolve; })], hang: true });
+    s.fetch.queue.push({ chunks: sseText(['Connected again.']) });
+    s.chat().send('hi');
+    await settle();
+    await s.timers.advance(30_000);
+    heartbeat(': keepalive\n\n');
+    await settle();
+    await s.timers.advance(15_000);
+    check('a heartbeat does not reset the idle timer', s.fetch.requests[0].signal.aborted);
+    await s.timers.advance(1_500);
+    await s.timers.advance(60);
+    check('a heartbeat-only attempt follows the existing one-retry rule',
+      s.fetch.requests.length === 2 && !s.chat().busy && s.chat().items.at(-1).text === 'Connected again.');
+  }
+  {
+    const s = setup();
+    s.fetch.queue.push({ chunks: [chunk({ content: 'Complete' }, 'length'), ': keepalive\n\n'], hang: true });
+    s.chat().send('hi');
+    await settle();
+    await s.timers.advance(46_000);
+    check('a length-terminated stream completes without retry even when the connection stalls',
+      !s.chat().busy && s.fetch.requests.length === 1 && s.chat().items.some(i => i.text === 'Complete'), s.chat().items);
+  }
+  {
+    const s = setup();
+    s.fetch.queue.push({ chunks: [chunk({ content: 'EOF answer.' }, 'stop').trimEnd()] });
+    s.chat().send('hi');
+    await settle();
+    await s.timers.advance(60);
+    check('EOF delivers final text without a blank line', !s.chat().busy && s.chat().items.at(-1).text === 'EOF answer.', s.chat().items);
+  }
+  {
+    const s = setup();
+    s.fetch.queue.push({ status: 429 }, { status: 429 }, { chunks: sseText(['Wrong.']) });
+    s.chat().send('First question');
+    await settle();
+    const firstError = s.chat().items.at(-1).id;
+    s.chat().send('Second question');
+    await settle();
+    s.chat().retry(firstError);
+    await settle();
+    check('a stale Retry can never send a different question', s.fetch.requests.length === 2);
+  }
+
+  {
+    const s = setup();
+    s.fetch.queue.push({ chunks: [chunk({ content: 'Complete.' }, 'stop'), 'data: {"usage":\n\n'] });
+    s.chat().send('hi');
+    await settle();
+    await s.timers.advance(60);
+    check('malformed trailing usage preserves a completed reply', s.chat().items.at(-1).text === 'Complete.');
+  }
+  {
+    const s = setup();
+    s.fetch.queue.push({ chunks: [chunk({ content: 'Complete.' }, 'stop'), () => Promise.reject(new Error('reader closed'))] });
+    s.chat().send('hi');
+    await settle();
+    await s.timers.advance(60);
+    check('a reader failure after finish_reason preserves the reply', s.chat().items.at(-1).text === 'Complete.');
+  }
+  {
+    const s = setup();
+    let progress;
+    s.fetch.queue.push({ chunks: [': keepalive\n\n', () => new Promise(resolve => { progress = resolve; })], hang: true });
+    s.chat().send('hi');
+    await settle();
+    await s.timers.advance(30_000);
+    progress(chunk({ reasoning_content: 'Thinking about the question.' }));
+    await settle();
+    await s.timers.advance(15_000);
+    check('nonempty reasoning advances the reply', !s.fetch.requests[0].signal.aborted);
+  }
+  {
+    const s = setup();
+    let progress;
+    s.fetch.queue.push({ chunks: [': keepalive\n\n', () => new Promise(resolve => { progress = resolve; })], hang: true });
+    s.chat().send('hi');
+    await settle();
+    await s.timers.advance(30_000);
+    progress(chunk({ tool_calls: [{ index: 0, function: { arguments: '' } }] }));
+    await settle();
+    await s.timers.advance(15_000);
+    check('an empty tool fragment does not extend the reply timeout', s.fetch.requests[0].signal.aborted);
+  }
+  {
+    const s = setup();
+    let resolveOld;
+    s.runner.handlers.run = () => new Promise(resolve => { resolveOld = resolve; });
+    const search = { chunks: sseTools([{ id: 'same', name: 'search_torrents', args: { query: 'film' } }]) };
+    s.fetch.queue.push(search);
+    s.chat().send('first');
+    await settle();
+    s.chat().stop();
+    s.runner.handlers.run = () => new Promise(() => {});
+    s.fetch.queue.push(search, { chunks: sseText(['Search timed out.']) });
+    s.chat().send('second');
+    await settle();
+    resolveOld({ content: '{}' });
+    await settle();
+    await s.timers.advance(TOOL_TIMEOUT_MS);
+    await s.timers.advance(60);
+    check('a stopped tool completion cannot clear a new tool timeout for the same call ID',
+      s.calls.run[1].ctx.signal.aborted && s.chat().items.at(-1).text === 'Search timed out.');
+  }
+
   // ---- usage counted once -----------------------------------------------------------------------------
   {
     const s = setup();
@@ -977,7 +1107,7 @@ async function main() {
     await s.timers.advance(5000);
     check('setup: a provider error with Retry is shown', s.chat().items.at(-1).kind === 'error' && s.chat().items.at(-1).action === 'retry', s.chat().items.at(-1));
     s.fetch.queue.push({ chunks: sseText(['Here you go.'], [10, 2]) });
-    s.chat().retry();
+    s.chat().retry(s.chat().items.at(-1).id);
     await settle();
     await s.timers.advance(60);
     const c = s.chat();
@@ -985,7 +1115,7 @@ async function main() {
     const msgs = lastReqMsgs(s.fetch);
     check('retry: the request has the user message exactly once', msgs.filter((m) => m.role === 'user').length === 1 && msgs.at(-1).content === 'find a film', msgs);
     check('retry: usage of the failed attempts is not double counted', s.env.usage.length === 1 && s.env.usage[0].input === 10, s.env.usage);
-    s.chat().retry();
+    s.chat().retry(s.chat().items.at(-1).id);
     await settle();
     check('retry with nothing failed does nothing', s.fetch.requests.length === 3 && kinds(s.chat()).join() === 'user,assistant', s.fetch.requests.length);
   }
@@ -1074,10 +1204,30 @@ async function main() {
     check('client: a thrown fetch becomes NetErr', events.length === 1 && events[0].type === 'NetErr', events);
     const hang = createStreamFn(() => new Promise(() => {}), { timers: s.timers, firstByteMs: 20000 });
     const ev2 = [];
-    const p = hang({ request: turnStep(turnInitial({ system: 'S', registry: new HandleRegistry() }), { type: 'Send', text: 'hi', enabled: true, warningAccepted: true, hasKey: true }).effects[1], presetId: 'openai', baseUrl: 'https://x.test/v1', model: 'm', apiKey: 'k' }, (e) => ev2.push(e), new AbortController().signal);
-    // The hung fetch ignores its signal here, so only check the timer was armed.
-    check('client: a 20 s first-byte timer is armed', s.timers.list.some((t) => t.at - s.timers.now === 20000));
-    void p;
+    const params = { request: turnStep(turnInitial({ system: 'S', registry: new HandleRegistry() }), { type: 'Send', text: 'hi', enabled: true, warningAccepted: true, hasKey: true }).effects[1], presetId: 'openai', baseUrl: 'https://x.test/v1', model: 'm', apiKey: 'k' };
+    const p = hang(params, (e) => ev2.push(e), new AbortController().signal);
+    await s.timers.advance(20000);
+    await p;
+    check('client: a stalled connection times out', ev2[0]?.type === 'NetErr');
+    const stuck = () => new Promise(() => {});
+    for (const [mime, status, body, expected] of [
+      ['text/event-stream', 200, null, 'NetErr'],
+      ['text/event-stream', 200, { getReader: () => ({ read: stuck, cancel: stuck }) }, 'NetErr'],
+      ['text/html', 200, { getReader: () => ({ cancel: stuck }) }, 'PortalErr'],
+      ['application/json', 429, null, 'HttpErr'],
+      ['application/json', 429, { getReader: () => ({ read: stuck, cancel: stuck }) }, 'HttpErr'],
+    ]) {
+      const stream = createStreamFn(async () => ({
+        ok: status === 200, status, body, text: stuck, headers: { get: key => key === 'content-type' ? mime : null },
+      }), { timers: s.timers, firstByteMs: 20000 });
+      const seen = [];
+      let finished = false;
+      void stream(params, e => seen.push(e.type), new AbortController().signal).then(() => { finished = true; });
+      await settle();
+      await s.timers.advance(20000);
+      await settle();
+      check('client releases stalled ' + mime + (body ? ' reader' : ' text'), finished && seen.length === 1 && seen[0] === expected, seen);
+    }
   }
   {
     // Review fix: a card's transfer that was listed before and is gone now expires the card.
@@ -1161,6 +1311,7 @@ async function main() {
     let probed = null;
     const setup = hook('components/assistant/provider/useProviderSetup.tsx', {
       react, '../../../utils/prefs/assistant': A, '../../../utils/prefs/assistantApp': app,
+      '../../../constants/commonCopy.ts': await import('../constants/commonCopy.ts'),
       '../../../utils/assistant/providerMachine': await import('../utils/assistant/providerMachine.ts'),
       '../../../utils/assistantApp/openrouterAuth': { createOpenRouterAuth: () => ({}) },
       '../../../utils/assistantApp/probe': { probeModel: async (input) => { probed = input; return null; } },

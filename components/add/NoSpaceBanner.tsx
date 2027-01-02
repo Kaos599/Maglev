@@ -4,6 +4,7 @@ import { banners, spaceCheckCopy } from '../../constants/copy';
 import type { DownloadAdmission } from '../../utils/useDownloadAdmission';
 import { Banner, Button } from '../ui';
 import { CARD_TOO_BIG_TITLE } from '../../utils/downloadCopy';
+import { addCopy } from '../../constants/addCopy.ts';
 
 interface Props {
   admission: Pick<DownloadAdmission, 'doesntFit' | 'noSpace' | 'holder' | 'recheck' | 'tooBigForCard'>;
@@ -61,7 +62,7 @@ export function NoSpaceBanner({ admission, leave, stay = false }: Props) {
             <Button
               label={spaceCheckCopy.openHolder}
               variant="ghost"
-              accessibilityLabel={`Open ${holder.name}`}
+              accessibilityLabel={addCopy.openItem({ name: holder.name })}
               onPress={() =>
                 go(() =>
                   holder.kind === 'torrent'

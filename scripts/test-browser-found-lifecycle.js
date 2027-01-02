@@ -62,6 +62,26 @@ async function probeOwnership() {
       check('active probe keeps the accepted refreshed pair', result.res === success && result.url === fresh && result.userAgent === 'new');
     }
   }
+  for (const [hint, expected] of [
+    ['https://cdn.test/embed/episode', 'https://cdn.test/embed/episode'],
+    ['https://frame.test/private?personal=1', target.referer],
+    ['https://other.test/', target.referer],
+    ['https://cdn.test:8443/player', target.referer],
+    ['https://user@cdn.test/player', target.referer],
+    ['https://cdn.test/a.m3u8', target.referer],
+    ['http://cdn.test/player', target.referer],
+  ]) {
+    const refs = [];
+    const result = await probeStreamWithAgents({
+      headersFor: async t => { refs.push(t.referer); return {}; },
+      cookieFor: async () => null,
+      probeStream: async url => url === fresh ? success : refused,
+      resolveFreshStreamLink: async () => ({ ok: true, url: fresh, userAgent: 'new', referer: hint }),
+    }, target);
+    check('refresh keeps the proven frame context for probe and download ' + hint,
+      refs.join() === [target.referer, target.referer, expected].join() && result?.referer === expected);
+  }
+
   // Exercise the sheet's real wrapper and builder, deferring only the WebView cookie calls.
   const { buildDownloadHeaders } = await import('../components/browser/downloadHeaders.ts');
   const ts = require('typescript');
@@ -246,7 +266,7 @@ check('compares with the document comparison helper', /sameDocument\(/.test(dh))
 check('a changed route invalidates buffered discoveries even before the first visible commit',
   dh.indexOf('historyChanged = true') > dh.indexOf('!sameDocument(prev, url)') &&
   dh.indexOf('historyChanged = true') < dh.indexOf('if (loading && !pageCommitted'));
-check('a new document calls resetPageState', /resetPageState\(\)/.test(dh));
+check('a new document calls resetPageState', /resetPageState\(movedTo = url\)/.test(dh));
 check('a new document emits onPage', /emitPage\(\)/.test(dh));
 check('the scan is scheduled 600 ms later on the main thread', /mainHandler\.postDelayed\(\s*scanRunnable\s*,\s*600L?\s*\)/.test(dh));
 check('a pending scan from an earlier navigation is cancelled', /mainHandler\.removeCallbacks\(\s*scanRunnable\s*\)/.test(dh));
@@ -321,6 +341,18 @@ console.log('a failed load (view)');
     /synchronized\(tracker\)[\s\S]*pageNonce = nonce[\s\S]*navigation = mainRequests.current[\s\S]*if \(request.isForMainFrame\)[\s\S]*FilterStore.awaitPage/.test(intercept) &&
     (intercept.match(/noteNetwork\(/g) ?? []).length === 1 &&
     /} else \{\s*val page = pageHost[\s\S]*blockedAnswer[\s\S]*}\s*}\s*synchronized\(tracker\)\s*\{\s*if \(!currentView\(view\)\) return null[\s\S]*if \(request.isForMainFrame\)[\s\S]*mainRequests.filtered\(navigation, url, request.requestHeaders, pageNonce == nonce, loadFailed\)[\s\S]*else pageNonce == nonce && !loadFailed[\s\S]*if \(accepted\) \{\s*if \(navigation != null && request.isForMainFrame && request.method == "GET"\) \{[\s\S]*archiveHandoff.allowed\(navigation, url,[\s\S]*\n\s*\}\s*noteNetwork\(url, request.requestHeaders, mainFrame = request.isForMainFrame, method = request.method\)\s*\}\s*\}/.test(intercept));
+  const sniff = block(view, /private fun onSniffMessage\(/);
+  check('a request made before the page start is told waits for its document',
+    /synchronized\(tracker\)[\s\S]*if \(request\.isForMainFrame\) earlyRequests\.asked\(url, at\)[\s\S]*blockedAnswer[\s\S]*synchronized\(tracker\)[\s\S]*!request\.isForMainFrame && \(!accepted \|\| earlyRequests\.pending\)[\s\S]*earlyRequests\.hold\(hit\)/.test(intercept) &&
+    /resetPageState\(url, freshLoad\)[\s\S]*emitPage\(\)[\s\S]*synchronized\(tracker\)[\s\S]*earlyRequests\.started\(url, nonce\)[\s\S]*noteEarly\(own\)/.test(started) &&
+    /if \(movedTo != null\) earlyRequests\.moved\(\) else if \(startingUrl == null\) earlyRequests\.clear\(\)/.test(reset) && critical.includes('earlyRequests.clear()'));
+  check('a page given up for another one, or stopped, is not taken for the one on its way',
+    /earlyRequests\.began\(word\.began, System\.currentTimeMillis\(\), nonce, word\.address\)/.test(view) &&
+    /mainRequests\.expect\(null\)[\s\S]*earlyRequests\.asked\(null, /.test(block(view, /fun stop\(\)/)));
+  check('a document that speaks before its start is told keeps its frames, and is bound only after it',
+    /if \(!ahead\) \{\s*frameScanners\.clear\(\)\s*sniffers\.clear\(\)\s*\}/.test(started) &&
+    /if \(isMainFrame\) documentBegan\(began\)[\s\S]*if \(loadFailed && !ahead\) return[\s\S]*if \(!ahead && canScan\(sender\)\) bindSniffer[\s\S]*if \(loadFailed\) return/.test(sniff) &&
+    /earlyRequests\.began\([\s\S]*if \(ahead\) \{\s*frameScanners\.clear\(\)\s*sniffers\.clear\(\)/.test(block(view, /private fun documentBegan\(/)));
   check('callbacks from a replaced view cannot invalidate or authorize the current document',
     [started, committed, finished, dh, block(view, /override fun onReceivedError\(/)].every(body =>
       /if \(!currentView\(view\)\) return/.test(body)) &&
@@ -399,6 +431,7 @@ async function provisionalRows(mk) {
   let lookup;
   let previous;
   const imports = {
+    '../../utils/prefs/browser': { getBrowserPrefs: () => ({ streamQuality: '1080' }), subscribeBrowserPrefs() {} },
     react: {
       useState: init => [init(), () => {}],
       useRef: current => ({ current }),
@@ -450,9 +483,16 @@ async function provisionalRows(mk) {
     check(stream + ' cached quality and size stay hidden until confirmation',
       result.height === null && result.size === null && hook.knownSizeOf(idle) === null);
     calls.length = 0;
-    hook.useFoundSize(confirmed, 'ua', probe);
+    const row = hook.useFoundSize(confirmed, 'ua', probe);
     await lookup;
-    check(stream + ' confirmation alone enables the normal stream probe', calls.join() === 'queue,headers,stream');
+    if (stream === 'dash') {
+      check('DASH waits for a tap without a pending size or a cached estimate', calls.length === 0 &&
+        !row.pending && row.size === null && hook.knownSizeOf(confirmed) === null && hook.sizeSettled(confirmed));
+      await hook.lookUpSize(confirmed, 'ua', probe, () => true);
+      check('background list lookups never read a DASH manifest', calls.length === 0);
+    } else {
+      check('HLS confirmation still enables the normal stream probe', calls.join() === 'queue,headers,stream');
+    }
     calls.length = 0;
     previous = undefined;
     hook.useFoundSize(mk('embed', { url: 'https://www.dailymotion.com/video/x8', ext: null }), 'ua', probe);
@@ -498,6 +538,9 @@ async function screen() {
 
   console.log('screen wiring (app/browser.tsx, FoundTray)');
   const scr = read('app/browser.tsx');
+  check('closed tray ignores global keyboard events, open tray reads current visibility',
+    read('components/browser/FoundTray.tsx').includes('visible ? subscribeKeyboard : skipKeyboard') &&
+    read('components/browser/FoundTray.tsx').includes('Keyboard.isVisible()'));
   const tray = ['FoundTray.tsx', 'FoundRows.tsx', 'FoundRow.tsx', 'FoundChips.tsx', 'FoundFilterSheet.tsx', 'useFoundList.ts'].map((n) => read('components/browser/' + n)).join('\n');
   {
     const { navigationAddress } = await import('../components/browser/foundFilter.ts');

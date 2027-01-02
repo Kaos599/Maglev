@@ -5,6 +5,8 @@ process.removeAllListeners('warning');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
+const { spawnSync } = require('node:child_process');
+const { readAndroidStrings } = require('./lib/android-strings');
 
 let failed = 0;
 function check(name, cond, extra) {
@@ -19,7 +21,12 @@ const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const ENGINE_KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
 
 async function main() {
+  const mockContract = spawnSync(process.execPath, ['--test', 'modules/maglev-engine/tests/debrid-link.test.mjs'], { cwd: root, encoding: 'utf8' });
+  check('Debrid-Link mock preserves remote copies after completion and cancel', mockContract.status === 0,
+    mockContract.status === 0 ? '' : (mockContract.stdout + mockContract.stderr).slice(-1200));
+  const android = await readAndroidStrings();
   const cardSource = read(ENGINE_KT + 'share/QuickShareCard.kt');
+  const act = read(ENGINE_KT + 'share/QuickShareActivity.kt');
   check('every Browser action has a descriptive accessible name', /accessibilityLabel\s*\?:\s*if\s*\(b\.action\s*==\s*CardAction\.OPEN_BROWSER\)/.test(cardSource));
   const localFile = read(ENGINE_KT + 'share/QuickShareAdd.kt');
   check('file handoff checks the actual path before returning it to the parser',
@@ -119,6 +126,12 @@ async function main() {
   const module_ = read(ENGINE_KT + 'MaglevEngineModule.kt');
   check('setGovernance saves quick share prefs', /QuickSharePrefs\.save\(/.test(module_));
   const prefs = read(ENGINE_KT + 'share/QuickSharePrefs.kt');
+  check('Quick Share caps both a pushed and a saved legacy Parts setting before starting links',
+    prefs.includes('validDownloadParts(rules["downloadParts"])') && prefs.includes('validDownloadParts(saved) ?: DEFAULT_DOWNLOAD_PARTS'));
+  check('null playlist and pair options do not bypass plain link limits',
+    read(ENGINE_KT + 'EngineHost.kt').includes('if (opts["stream"] == null && opts["parts"] == null)'));
+  check('a new direct link with its own old range count goes through the same cap',
+    read(ENGINE_KT + 'EngineHost.kt').includes('QuickSharePrefs.validDownloadParts(opts["segments"])'));
   check('Kotlin reads add_without_asking, default false', /add_without_asking/.test(prefs) && /getBoolean\(KEY_ADD_WITHOUT_ASKING, false\)/.test(prefs));
   check('prefs read the keys JS sends', /"quickAdd"/.test(prefs) && /"appearanceMode"/.test(prefs));
   // --- debrid: where a shared magnet goes (no peers before the user chose) ---
@@ -176,16 +189,37 @@ async function main() {
   // utils/debridAccounts.ts imports React, so its list is read as text.
   const DEBRID_SERVICES = [...(/DEBRID_SERVICES[^=]*=\s*\[([^\]]*)\]/.exec(read('utils/debridAccounts.ts'))?.[1] ?? '').matchAll(/'(\w+)'/g)].map((x) => x[1]);
   // The Kotlin enum is the wire-name source of truth: the TS list must match it exactly, both ways.
-  const KOTLIN_SERVICES = [...(/enum class DebridService[\s\S]*?\n\}/.exec(tokenStore)?.[0].matchAll(/\("(\w+)",\s*"/g) ?? [])].map((x) => x[1]);
+  const kotlinServices = [...(/enum class DebridService[\s\S]*?\n\}/.exec(tokenStore)?.[0].matchAll(/\("(\w+)",\s*"([^"\n]+)"\)/g) ?? [])];
+  const KOTLIN_SERVICES = kotlinServices.map((match) => match[1]);
   check(
     'every service the app offers is one Kotlin knows, and none is hidden in Kotlin alone',
-    DEBRID_SERVICES.length === 5 &&
+    DEBRID_SERVICES.join() === 'torbox,alldebrid,realdebrid,offcloud,premiumize,debridlink' &&
       DEBRID_SERVICES.length === KOTLIN_SERVICES.length &&
       DEBRID_SERVICES.every((s) => KOTLIN_SERVICES.includes(s)) &&
       !/ALLDEBRID_SHOWN/.test(share),
   );
   // A Free TorBox account is never offered: Add torrent, Search, the card and Settings' default all skip it.
-  check('the debrid tip names every service', /id: 'debrid'.*Premiumize/.test(read('constants/tipsCopy.ts')));
+  const { TIPS } = await import('../constants/tipsCopy.ts');
+  const debridTip = TIPS.find((tip) => tip.id === 'debrid');
+  check('the debrid tip names every service', kotlinServices.length === 6 && kotlinServices.every((match) => debridTip?.body.includes(match[2])));
+  const accountSheet = read('components/settings/DebridAccountSheet.tsx');
+  check('Debrid-Link accepts a personal key without app registration or a device-code path',
+    /KEY_ONLY[^=]*= new Set<DebridService>\(\[[^\]]*'debridlink'/.test(accountSheet));
+  const debridCopy = read('utils/debridCopy.ts');
+  const debridSettings = read('app/settings/debrid.tsx');
+  const debridSheetCopy = read('constants/debridSettingsCopy.ts');
+  check('debrid screens have no Experimental badge or warning while language warnings remain separate',
+    !/isExperimentalService|DEBRID_EXPERIMENTAL|\bExperimental\b/.test(accountSheet + debridCopy + debridSettings + debridSheetCopy) &&
+    /Experimental/.test(read('constants/languageCopy.ts')));
+  check('Debrid-Link local torrent reads its files before a deliberate send with selected paths',
+    /service === 'debridlink'[\s\S]{0,160}resolve\(local, service\)/.test(addScreen) &&
+    /if \(fileService\) \{\s*setSizesKnown\(true\);\s*setDebridView\(\{ service: fileService, state: 'filePreview' \}\);\s*\}/.test(addScreen) &&
+    /debridView\?\.state === 'filePreview'[\s\S]*?sendDebrid\(sourceRef\.current, debridView\.service, false, onlyFilesFor\(meta, selected\), meta\.torrentFileDigest\)/.test(addScreen));
+  check('local torrent send and retry pin the exact previewed bytes',
+    /async \(source: string, service: DebridService, approved: boolean, onlyFiles\?: string\[\], expectedTorrentFileDigest\?: string\)/.test(addScreen) &&
+    /lastAdd\.current = \(\) => void sendDebrid\(source, service, approved, onlyFiles, expectedTorrentFileDigest\)/.test(addScreen) &&
+    /expectedTorrentFileDigest/.test(addScreen.split('maglevEngine.addDebridTorrent(source, {')[1]?.split('});')[0] ?? '') &&
+    /sendDebrid\(sourceRef\.current, debridView\.service, false, onlyFilesFor\(meta, selected\), meta\.torrentFileDigest\)/.test(addScreen));
   // Render the actual sheet callbacks with deferred native replies. Keep hooks across close and reopen.
   {
     const ts = require('typescript');
@@ -195,7 +229,7 @@ async function main() {
     const { debridSheetCopy: copy } = await import('../constants/debridSettingsCopy.ts');
     const theme = await import('../constants/theme.ts');
     const colors = {};
-    const slots = [], events = [], submissions = [], cancellations = [], disconnects = [], replies = new Map(), screen = {};
+    const slots = [], events = [], submissions = [], cancellations = [], disconnects = [], handoffs = [], replies = new Map(), screen = {};
     let cursor, nodes, writes = 0, uuid = 0, closeRequests = 0;
     const hooks = {
       useMemo(fn, deps) {
@@ -238,9 +272,11 @@ async function main() {
       '../../context/EngineContext': { useEngineActions: () => ({ showNotice: () => events.push('notice') }) },
       '../../constants/theme': theme,
       '../../constants/debridSettingsCopy': { debridSheetCopy: copy },
+      '../../constants/decisionCopy': { decisionCopy: { confirm: { debridAccount: copy.disconnect }, cancel: { debridAccount: copy.cancel } } },
       '../../constants/haptics': { haptic: kind => { if (kind === 'fail') events.push(kind); } },
-      '../../utils/debridCopy': { DEBRID_NAMES: { premiumize: 'Premiumize' }, isExperimentalService: () => true },
+      '../../utils/debridCopy': { DEBRID_NAMES: { premiumize: 'Premiumize' } },
       '../../utils/debridAccounts': { activeJobCount: async () => 0, isFreeTorBox: () => false, planText: () => null },
+      '../browser/FloatingSheet': { afterSheetCloses: fn => handoffs.push(fn) },
       '../motion': { useCopied: () => [] }, '../ui': { Sheet: 'Sheet', TextField: 'Input' },
     };
     require('node:vm').runInNewContext(js, { exports: screen, require: id => modules[id] ?? {} });
@@ -444,6 +480,9 @@ async function main() {
       nodes.find(n => n.label === copy.disconnect && n.variant === 'danger').onPress();
       await settle();
       render(true, connectedAccount);
+      assert.equal(nodes.filter(n => n.type === 'Sheet' && n.visible).length, 0, 'both windows stay closed during the handoff');
+      handoffs.shift()();
+      render(true, connectedAccount);
       assert.ok(disconnectSheet().visible, 'the disconnect confirmation must be visible');
       return {
         press: nodes.find(n => n.label === copy.disconnect && n.variant === 'dangerFilled').onPress,
@@ -454,6 +493,7 @@ async function main() {
     dismissedConfirmation.dismiss();
     dismissedConfirmation.press();
     check('dismissal prevents a queued Disconnect before the next render', disconnects.length === 0);
+    handoffs.shift()();
     disconnects.splice(0).forEach(call => call.resolve({ ok: false, code: 'CANCELLED' }));
     await settle();
 
@@ -684,10 +724,28 @@ async function main() {
   check('copy block is marked', !!m);
   check('copy has the card strings', m && /No link in what you shared/.test(m[0]) && /This is a web page, not a file/.test(m[0]) && /Added to Maglev/.test(m[0]));
   const text = read(ENGINE_KT + 'share/QuickShareText.kt');
-  const plain = m ? m[0].slice(m[0].indexOf('gettingDetails')) : '';
-  const strings = [...plain.matchAll(/'([^'\n]{6,})'|"([^"\n]{6,})"/g)].map((x) => x[1] || x[2]).filter((s) => /^[A-Z]/.test(s));
-  const missing = strings.filter((s) => !text.includes(s));
+  const { setting: _setting, savesTo, alreadyIn, ...quickCopy } = (await import('../constants/copy.ts')).quickShareCopy;
+  function plainText(value) {
+    if (typeof value === 'string') return [value];
+    if (value && typeof value === 'object') return Object.values(value).flatMap(plainText);
+    return [];
+  }
+  const strings = plainText(quickCopy);
+  const nativeCopy = new Set([...text.matchAll(/R\.string\.(maglev_quick_\w+)/g)].map((match) => android[match[1]]));
+  const missing = strings.filter((value) => !nativeCopy.has(value));
   check('every plain copy string is mirrored in Kotlin', strings.length > 8 && missing.length === 0, missing.join(' | '));
+  const folder = 'Downloads 100%';
+  check('file and video cards use the shared Saves to wording with the folder',
+    [...cardSource.matchAll(/\b[sv]\.savesTo\?\.let \{[^\n]*text\(R\.string\.maglev_share_card_saves_to, it\)/g)].length === 2 &&
+    android.maglev_share_card_saves_to?.replace('%1$s', () => folder) === `${savesTo} ${folder}`);
+  check('duplicate toasts use the standalone wording without progress',
+    act.includes('toast(QuickShareText.ALREADY_IN)') &&
+    text.includes('ALREADY_IN get() = text(R.string.maglev_quick_already_in)') &&
+    android.maglev_quick_already_in === alreadyIn);
+  const progress = 42;
+  check('the existing-transfer card uses the shared Already in Maglev wording with progress',
+    /e != null -> CardState\(glyph, title, text\(R\.string\.maglev_share_card_already_in_progress, e\.percent\)/.test(act) &&
+    android.maglev_share_card_already_in_progress?.replace('%1$d', String(progress)).replaceAll('%%', '%') === `${alreadyIn} · ${progress}% done`);
 
   // --- plugin output ---
   console.log('plugin manifest');
@@ -843,10 +901,17 @@ async function main() {
   }
   const styles = read('modules/maglev-engine/android/src/main/res/values/quick_share.xml');
   check('theme resource', /name="MaglevQuickShare"/.test(styles) && /windowIsTranslucent/.test(styles));
-  const act = read(ENGINE_KT + 'share/QuickShareActivity.kt');
   check('activity finishes without starting MainActivity for the card', !/startActivity[\s\S]{0,40}MainActivity\.class/.test(act));
   check('activity adds through EngineHost add paths', /EngineHost\.addTorrent|QuickShareAdd\.add/.test(act + read(ENGINE_KT + 'share/QuickShareAdd.kt')));
   const add = read(ENGINE_KT + 'share/QuickShareAdd.kt');
+  check('a blocked torrent name gives the same local address guidance before and after Add',
+    add.includes('localTorrentAddress = meta["code"] == "LAN_ADDRESS"') &&
+    add.includes('!localTorrentAddress && loaded && restore == canRepair') &&
+    /out.code == "LAN_ADDRESS" && cls.kind == ShareKind.TORRENT_FILE -> \{\s*if \(card == null\) attachCard\(\)\s*info = info.copy\(localTorrentAddress = true\)\s*render\(\)/.test(act) &&
+    /info.localTorrentAddress -> CardState\([\s\S]{0,150}QuickShareText.LOCAL_TORRENT,[\s\S]{0,70}CardAction.PASTE_ANOTHER/.test(act) &&
+    /LOCAL_TORRENT get\(\) = text\(R\.string\.maglev_quick_local_torrent\)/.test(text) &&
+    /name="maglev_quick_local_torrent">[^<]*IP address or \.local name/.test(read('modules/maglev-engine/android/src/main/res/values/strings.xml')) &&
+    act.includes('if (info.localTorrentAddress) "maglev://add-torrent" else "maglev://add-download"'));
   check('only matching file metadata can offer repair instead of Open',
     add.includes('cls.kind == ShareKind.TORRENT_FILE && meta["can_repair"] == true') &&
     add.includes('if (info.canRepair) return null') && act.includes('info.canRepair -> CardState'));
@@ -885,7 +950,8 @@ async function main() {
   check('add path starts the engine and the service', /EngineHost\.ensureStarted\(\)/.test(add) && /BackgroundStart\.start\(/.test(add));
   check('EngineHost exposes ensureStarted', /fun ensureStarted\(/.test(read(ENGINE_KT + 'EngineHost.kt')));
   check('routes: browser url and free space', /maglev:\/\/browser\?url=/.test(act) && /maglev:\/\/free-space/.test(act));
-  check('Toast text', /Added to Maglev/.test(text));
+  check('successful add uses the Added to Maglev toast', /toast\([^\n]*else QuickShareText\.ADDED\)/.test(finishAdd) &&
+    text.includes('val ADDED get() = text(R.string.maglev_quick_added)') && android.maglev_quick_added === 'Added to Maglev');
   check('no Compose in the share code', !/androidx\.compose/.test(act + read(ENGINE_KT + 'share/QuickShareCard.kt')));
   // Issue #162: Soul Browser's hand-off reached the card with "No link in what you shared" while the same link pasted worked.
   check('#162 text extras are read as CharSequence (styled text kept the link from getStringExtra)',
@@ -894,7 +960,7 @@ async function main() {
     ['EXTRA_STREAM', 'EXTRA_TEXT', 'clipData', 'EXTRA_SUBJECT', 'EXTRA_ORIGINATING_URI', 'LINK_EXTRAS'].every((k) => act.includes(k)));
   check('#162 the first candidate with a link wins (a shared file no longer hides the URL text)', /ShareClassify\.classifyFirst\(/.test(act));
   check('#162 the No-link card offers Copy details with the hand-off shape, never values',
-    /CardAction\.COPY_DETAILS, QuickShareText\.COPY_DETAILS/.test(act) && /describeHandOff\(/.test(act) && /COPY_DETAILS = "Copy details"/.test(text));
+    /CardAction\.COPY_DETAILS, QuickShareText\.COPY_DETAILS/.test(act) && /describeHandOff\(/.test(act) && text.includes('val COPY_DETAILS get() = text(R.string.maglev_quick_copy_details)') && android.maglev_quick_copy_details === 'Copy details');
   // Download right away: one video starts at once with a bar; anything needing a choice still gets the card.
   {
     const gate = /if \(!fromBrowser && !VideoHosts\.isPlaylist\(applicationContext, link\) && QuickSharePrefs\.shareDownloads\(applicationContext\)\) \{\s*shareDirect\(link\)/;
@@ -929,7 +995,7 @@ async function main() {
     /if \(original\.action == null && original\.data != null\) original\.action = Intent\.ACTION_VIEW/.test(act));
   check('no system monospace', !/Typeface\.MONOSPACE|"monospace"/.test(read(ENGINE_KT + 'share/QuickShareCard.kt')));
 
-  // The video card: an audio-only page saves as audio, the switch needs both kinds, and Download anyway reaches the job.
+  // The video card: an audio-only page saves as audio, the switch needs both kinds, and Add anyway reaches the job.
   const flow = read(ENGINE_KT + 'share/QuickVideoFlow.kt');
   const jobs = read(ENGINE_KT + 'videosites/VideoJobs.kt');
   const sites = read(ENGINE_KT + 'videosites/VideoSites.kt');
@@ -970,17 +1036,18 @@ async function main() {
   check('video card: audio rows are not chips beside the switch', /filter \{ !hasSwitch\(\) \|\| !it\.value\.audioOnly \}/.test(flow));
   check('video card: a height the phone can\'t play is not a chip while another plays, and the card says when one was skipped',
     /\.filter \{ !\(plays && it\.value\.wontPlay\) \}/.test(flow) && /QuickShareText\.WONT_PLAY else if \(skipped\) lines \+= QuickShareText\.TALLER_WONT_PLAY/.test(flow) && /\(want == null \|\| it\.height <= want\)/.test(flow));
+  check('video choices share one admission snapshot', (flow.match(/EngineHost\.admissionSnapshot\(\)/g) || []).length === 1 && flow.includes('QuickShareAdd.lowSpace(space, it, output)'));
+  check('Ask quality uses the worker-computed admission result for its selected chip', /if \(!asks\) return if \(audio\) v\.lowAudio else v\.lowVideo/.test(flow) && /v\.askSpace\.getOrNull\(picked/.test(flow) && /info\.options\.map[\s\S]*?low\(.*?estBytes, .*?outputBytes\)/.test(flow));
   check('a known card size limit offers More options without a free-space or queue override',
     /val main = if \(tooBig\) more else if \(low != null\) VButton\(CardAction\.FREE_UP_SPACE/.test(flow) &&
     /val above: List<VButton> = if \(tooBig\) emptyList\(\) else if \(low != null\)/.test(flow));
   check('a stale card tap cannot bypass the selected audio or video file limit',
     /if \(phase == Phase.VIDEO && selectedSpace\(\)\?\.tooBigForCard == true\) return false/.test(flow) &&
     /if \(!asks\) return if \(audio\) v.lowAudio else v.lowVideo/.test(flow) &&
-    /picked == null[\s\S]{0,100}VideoSiteInfo.pick\(v.info, jobQuality\(\)\)[\s\S]{0,100}Admission.tooBigForCard\(row.outputBytes, v.askFat\)/.test(flow) &&
-    flow.includes('EngineHost.freeSpace()["fatCard"] == true') &&
-    flow.includes('low(row?.estBytes, row?.outputBytes)') && flow.includes('low(audioChoice?.needBytes, audioChoice?.outputBytes)') &&
+    /picked == null[\s\S]{0,100}v\.askSpace\.getOrNull\(picked/.test(flow) &&
+    flow.includes('low(choice?.estBytes, choice?.outputBytes)') && flow.includes('low(audioChoice?.needBytes, audioChoice?.outputBytes)') &&
     /fun download\(anyway: Boolean = false, queued: Boolean = false\) \{\s*if \(!downloadEnabled\(\)\) return/.test(flow));
-  check('video card: Download anyway passes anyway to the job, which saves it and skips only the temporary shortage, as a queued job does',
+  check('video card: Add anyway passes anyway to the job, which saves it and skips only the temporary shortage, as a queued job does',
     /CardAction\.DOWNLOAD_ANYWAY -> v\.download\(anyway = true\)/.test(act)
       && /if \(anyway\) j\.put\("anyway", true\)/.test(jobs) && /val checkRoom = !j\.optBoolean\("anyway"\) && !j\.optBoolean\("queued"\)/.test(jobs)
       && /val low = QuickShareAdd.lowSpace\(need, output\)\s*if \(low != null && \(low.tooBigForCard \|\| checkRoom\)\)/.test(jobs));
@@ -1006,7 +1073,7 @@ async function main() {
     /setOnClickListener \{ if \(it\.isEnabled\) onAction\(b\.action\) \}/.test(cardKt));
   check('card: targets are 48 dp and the sides follow the reading direction',
     !/minHeight = dp\(44\)|dp\(44\), 1f/.test(cardKt) && !/leftMargin|rightMargin|setPadding\(dp\(8\), 0, 0, 0\)/.test(cardKt));
-  check('card: on a nearly full phone Free up space is the main button and Download anyway is above it',
+  check('card: on a nearly full phone Free up space is the main button and Add anyway is above it',
     /val free = CardButton\(CardAction\.FREE_UP_SPACE[\s\S]*?primary = if \(low\.tooBigForCard\) anyway else free,\s*secondary = if \(low\.tooBigForCard\) free else anyway/.test(act) &&
     /queueButton\(\) \+ more \+ VButton\(CardAction\.DOWNLOAD_ANYWAY/.test(flow));
   check('video card: Change, Add to queue, then More options sit above Close and Download',
@@ -1029,16 +1096,18 @@ async function main() {
   check('Settings: Stop using my account still removes the site and every permission for it in one step',
     /removeAll \{ it\.site == site \}[\s\S]*SignInGrants\.revokeLocked\(c, site\)/.test(stopUsing) &&
     /AsyncFunction\("signInRemoveSite"\)[\s\S]{0,300}SignInStore\.removeSite\(c, s\)/.test(read(ENGINE_KT + 'MaglevEngineModule.kt')));
-  const qtext = read(ENGINE_KT + 'share/QuickShareText.kt');
   check('video card: Snapchat errors have their own title and body and end on Close',
-    /"SITE_SNAPCHAT_DOWN" -> "Try Snapchat again later"/.test(qtext) && /"SITE_SNAPCHAT_STORY" -> "Snapchat stories and profiles can't be saved\."/.test(qtext)
-      && /"SITE_SNAPCHAT_DOWN", "SITE_SNAPCHAT_STORY"[^\n]*-> ErrorStep\.CLOSE to null/.test(qtext));
+    text.includes('"SITE_SNAPCHAT_DOWN" -> text(R.string.maglev_quick_error_title_site_snapchat_down)') &&
+    android.maglev_quick_error_title_site_snapchat_down === 'Try Snapchat again later' &&
+    text.includes('"SITE_SNAPCHAT_STORY" -> text(R.string.maglev_quick_error_body_site_snapchat_story)') &&
+    android.maglev_quick_error_body_site_snapchat_story === "Snapchat stories and profiles can't be saved." &&
+    /"SITE_SNAPCHAT_DOWN", "SITE_SNAPCHAT_STORY"[^\n]*-> ErrorStep\.CLOSE to null/.test(text));
   check('a job joins the live read its holder already has instead of starting a second one',
     /readsByHolder\[holder\]\?\.let \{ !it\.finished && !it\.killing \} == true/.test(sites));
   check('a cookies file domain with a leading dot or #HttpOnly_ is a site',
     /removePrefix\("#httponly_"\)\.trimStart\('\.'\)/.test(read(ENGINE_KT + 'videosites/signin/SignInSites.kt')));
 
-  await require('./test-account-compact')({ read, check });
+  await require('./test-account-compact')({ read, check, android });
   await require('./test-media-gaps')({ read, check });
   await require('./test-queue-ui-review')();
   await require('./test-video-read-failed-layout')({ read, check });

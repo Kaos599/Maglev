@@ -1,20 +1,11 @@
 import { canInstallApks } from './installFlag.ts';
+import { transfersCopy } from '../constants/transfersCopy.ts';
 import type { PixelIconName } from '../components/PixelIcon';
-
-export type FileKind = 'video' | 'audio' | 'image' | 'archive' | 'doc' | 'app' | 'disc' | 'other';
-
-const KINDS: Record<Exclude<FileKind, 'other'>, readonly string[]> = {
-  video: ['mp4', 'mkv', 'avi', 'mov', 'webm', 'm4v', 'wmv', 'flv', 'ts', 'mpg', 'mpeg'],
-  audio: ['mp3', 'flac', 'ogg', 'opus', 'wav', 'm4a', 'aac', 'wma'],
-  image: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'heic', 'svg'],
-  archive: ['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz'],
-  doc: ['pdf', 'txt', 'nfo', 'md', 'doc', 'docx', 'epub', 'mobi', 'azw3', 'cbz', 'cbr', 'srt', 'sub'],
-  app: ['apk', 'xapk', 'aab'],
-  disc: ['iso', 'img', 'bin', 'cue'],
-};
+import { FILE_RULES, type FileKind } from '../constants/fileRegistry.ts';
+export type { FileKind } from '../constants/fileRegistry.ts';
 
 const BY_EXT = new Map<string, FileKind>();
-for (const [kind, exts] of Object.entries(KINDS)) for (const e of exts) BY_EXT.set(e, kind as FileKind);
+for (const { extensions, saved } of FILE_RULES) for (const ext of extensions) BY_EXT.set(ext, saved);
 
 /** Maps a file path to a coarse kind by its extension. Unknown extensions are 'other'. */
 export function fileKind(path: string): FileKind {
@@ -27,9 +18,14 @@ export function isApk(path: string): boolean {
   return /\.apk$/i.test(path);
 }
 
+/** The system installer can take this APK in a build that allows installs. */
+export function opensInstaller(path: string): boolean {
+  return isApk(path) && canInstallApks();
+}
+
 /** The Open button's word: Install for an APK when this build may install, Open for everything else. */
 export function openLabel(path: string): 'Install' | 'Open' {
-  return isApk(path) && canInstallApks() ? 'Install' : 'Open';
+  return opensInstaller(path) ? transfersCopy.actions.install : transfersCopy.actions.open;
 }
 
 const GLYPH: Record<FileKind, PixelIconName> = {

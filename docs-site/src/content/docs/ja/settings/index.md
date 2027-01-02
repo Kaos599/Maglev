@@ -44,7 +44,7 @@ Maglevの**Settings**タブ上部にある検索ボックスを使うと、任�
 | <span id="setting-downloads-resume-restart">Resume after restart</span> | When downloads finish | スマホの再起動やMaglevの更新後にダウンロードを続けます。デフォルト：オン。 |
 | <span id="setting-downloads-add-without-asking">Start shared links right away</span> | Adding downloads | 共有されたマグネット、 torrentファイル、ファイルリンクを、カードなしですべてのファイルごとすぐに開始します。デフォルト：オフ。ファイルマネージャーからのtorrentファイルは引き続きファイル選択を尋ね、Webページは引き続きカードを表示します。 |
 | <span id="setting-downloads-offer-links">Ask about copied links</span> | Adding downloads | Maglevを開いたとき、クリップボードのリンクをダウンロードするか尋ねます。デフォルト：オン。Maglevがクリップボードを読むとAndroidが通知を表示します。 |
-| <span id="setting-downloads-parts">Parts per download</span> | Link downloads | リンクのダウンロードで使う接続数を設定します。デフォルト：8。パーツが多いと速くなることがありますが、同時接続数を制限するサーバーではMaglevは1接続を使います。 |
+| <span id="setting-downloads-parts">Parts per download</span> | Link downloads | 新規インストール時は Auto が接続数を調整します。手動では最大32分割まで選べます。更新後は以前の設定を上限32で引き継ぎ、未設定の場合は8のままです。 |
 | <span id="setting-downloads-stream-chunks">Video stream parts at once</span> | Link downloads | 動画ストリームの断片を同時に取得する数を設定します。デフォルト：6。高速回線では多くすると速くなり、メモリをより使います。 |
 | <span id="setting-downloads-retry">Retry failed downloads</span> | Link downloads | 失敗したリンクのダウンロードが自動で再試行するまでの待ち時間を1〜1440分またはオフで設定します。デフォルト：5分。接続不良やサーバー混雑で失敗したダウンロードだけが再試行します。 |
 | <span id="setting-downloads-keep-trying">Retry with no limit</span> | Link downloads | 失敗したダウンロードを3回で止めず、同じ待ち時間で再試行し続けます。デフォルト：オフ。Retry failed downloadsがオフでないときだけ表示されます。 |
@@ -272,9 +272,9 @@ Maglevの**Settings**タブ上部にある検索ボックスを使うと、任�
 | <span id="setting-debrid-services">Debrid services</span> | General | サーバー上でトレントをダウンロードし、直接リンクでファイルを送ってくれる有料Debridサービスを接続します。MaglevはDebridなしでも同じように動作します。 |
 | <span id="setting-debrid-use">Use debrid</span> | General | トレントを追加するときにDirectかDebridの選択を表示します。デフォルト：オフ。 |
 | <span id="setting-debrid-torbox">TorBox</span> | Services | TorBoxのシートを開き、コードでサインインするかAPIキーを貼り付け、切断できます。無料プランはアプリから使えないため、有料プランが必要です。 |
-| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | AllDebridのシートを開き、PINでサインインするかAPIキーを貼り付け、切断できます。試験的で、有料プランが必要です。 |
-| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | Real-Debridのシートを開き、コードでサインインするかAPIトークンを貼り付け、切断できます。試験的で、有料プランが必要です。 |
-| <span id="setting-debrid-offcloud">Offcloud</span> | Services | Offcloudのシートを開き、APIキーを貼り付け、切断できます。試験的で、有料プランが必要です。 |
+| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | AllDebridのシートを開き、PINでサインインするかAPIキーを貼り付け、切断できます。有料プランが必要です。 |
+| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | Real-Debridのシートを開き、コードでサインインするかAPIトークンを貼り付け、切断できます。有料プランが必要です。 |
+| <span id="setting-debrid-offcloud">Offcloud</span> | Services | Offcloudのシートを開き、APIキーを貼り付け、切断できます。有料プランが必要です。 |
 | <span id="setting-debrid-default">Default for new torrents</span> | Adding torrents | Add torrentが最初に選ぶもの（Directまたは接続済みサービス）を設定します。デフォルト：Direct。 |
 | <span id="setting-debrid-not-cached">If the service doesn't have it</span> | Adding torrents | サービスがトレントをキャッシュしていない場合の動作を選びます：尋ねる、サービス側で取得する、直接ダウンロードする。デフォルト：尋ねる。 |
 | <span id="setting-debrid-remove-done">Remove from the service after download</span> | Adding torrents | ファイルがスマホに届いたらDebridアカウントからトレントを削除し、容量を空けます。デフォルト：オン。 |

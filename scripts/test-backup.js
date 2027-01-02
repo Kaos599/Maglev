@@ -1174,16 +1174,20 @@ async function main() {
   check('video site: audio choices (MP3 bitrate, Opus, M4A) are kept', mp3.kind === 'audio' && mp3.audio.format === 'mp3' && mp3.audio.mp3Bitrate === 320 && opus.audio.format === 'opus' && m4a.audio.format === 'm4a');
   check('video site: an unfinished video whose file link expired is still saved by its page link', E.downloadToBackup(vid({ state: 'needs_link' })).video.page === 'https://video.example/watch?v=abc123');
   check('plain file link has no video part', E.downloadToBackup(dl('https://host.example/a.zip')).video === undefined);
-  for (const suffix of ['.mp4', '.jpg']) {
-    const downloads = [
-      vid({ name: 'a' + suffix, pageUrl: 'https://VIDEO.example/post/' }),
-      vid({ name: 'b' + suffix, pageUrl: 'https://video.example/post', urlDisplay: 'https://cdn.example/second' }),
-    ];
-    let rejected = false;
-    try {
-      await E.buildBackup({ ...deps, requireWholeDownloadLinks: true, downloads }, {parts: ['downloads']});
-    } catch (error) { rejected = error instanceof E.TransferReadError; }
-    check('backup refuses two files with one restore identity ' + suffix, rejected);
+  {
+    const post = 'https://video.example/post';
+    const second = { urlDisplay: 'https://cdn.example/second' };
+    for (const [label, first, next, saved, omitted] of [
+      ['the same video listed twice is saved once', { name: 'a.mp4', pageUrl: 'https://VIDEO.example/post/' }, { name: 'b.mp4', pageUrl: post, ...second }, 1, undefined],
+      ['the same photo of a post is saved once', { name: 'a.jpg', pageUrl: post + '?img_index=2' }, { name: 'b.jpg', pageUrl: post + '?img_index=2', ...second }, 1, undefined],
+      ['two photos that a post link cannot tell apart are not merged: the second counts as left out', { name: 'a.jpg', pageUrl: 'https://VIDEO.example/post/' }, { name: 'b.jpg', pageUrl: post, ...second }, 1, 1],
+      ['two photos of one post are both saved', { name: 'a.jpg', pageUrl: post + '?img_index=1' }, { name: 'b.jpg', pageUrl: post + '?img_index=2', ...second }, 2, undefined],
+      ['two videos are both saved', { name: 'a.mp4', pageUrl: post + '?v=1' }, { name: 'a.mp4', pageUrl: post + '?v=2', ...second }, 2, undefined],
+      ['a video and a photo of one page are both saved', { name: 'a.mp4', pageUrl: post }, { name: 'a.jpg', pageUrl: post, ...second }, 2, undefined],
+    ]) {
+      const b = await E.buildBackup({ ...deps, requireWholeDownloadLinks: true, downloads: [vid(first), vid(next)] }, {parts: ['downloads']});
+      check('manual export: ' + label, b.downloads.length === saved && b.omittedDownloadLinks === omitted && !/"ids"/.test(E.serializeBackup(b)));
+    }
   }
   const legacyDuplicates = M.parseBackup(JSON.stringify({
     format: F.BACKUP_FORMAT, v: 2, downloads: ['a', 'b'].map(name => ({
@@ -1324,6 +1328,16 @@ async function main() {
   const rd2 = await I.restoreBackup(M.parseBackup(dText).backup, new Set(['settings']), mk({ connectedDebrid: async () => ['torbox'] }));
   check('debrid: a service already connected here is not listed', rd2.debridSignIn.length === 0);
   check('debrid: no service, no field', !('debridServices' in b));
+  const withDebridLink = await E.buildBackup({ ...deps, debridServices: ['torbox', 'debridlink'] });
+  const linkText = E.serializeBackup(withDebridLink);
+  const parsedLink = M.parseBackup(linkText);
+  check('Debrid-Link: backup saves its provider name and never a key', parsedLink.ok &&
+    parsedLink.backup.debridServices.join() === 'torbox,debridlink' &&
+    !/debrid.?key|debrid.?token|api.?key/i.test(linkText));
+  const linkRestore = await I.restoreBackup(parsedLink.backup, new Set(['settings']),
+    mk({ connectedDebrid: async () => ['torbox'] }));
+  check('Debrid-Link: restore requests sign-in only for the missing account',
+    linkRestore.debridSignIn.join() === 'debridlink');
 
   // ---- The settings 1.3 and 1.4 added -------------------------------------------------------
   const extra = {
@@ -1578,8 +1592,10 @@ async function main() {
 
   // ---- Wiring -------------------------------------------------------------------------------
   const screen = read('app/settings/backup.tsx');
+  const { settingsACopy } = await import('../constants/settingsACopy.ts');
   check('screen reads copy from constants/copy.ts', /backupCopy/.test(screen));
-  check('the restore confirm is Cancel then a filled red button that ignores a tap in its first half second', /<ButtonPair>\s*<Button\s+label=\{step\.confirming[\s\S]*?variant=\{step\.confirming \? 'dangerFilled' : 'primary'\}\s+guardKey=\{step\.confirming \? 'confirm' : undefined\}[\s\S]*?label="Cancel" variant="secondary"/.test(screen));
+  check('the restore confirm is Cancel then a filled red button that ignores a tap in its first half second',
+    settingsACopy.backup.cancel === 'Cancel' && /<ButtonPair>\s*<Button\s+label=\{step\.confirming \? copy\.settingsConfirm\.action : copy\.restoreAction\}\s+variant=\{step\.confirming \? 'dangerFilled' : 'primary'\}\s+guardKey=\{step\.confirming \? 'confirm' : undefined\}[^>]*=> onRestore\(step\)[^>]*\/>\s*<Button label=\{step\.confirming \? decisionCopy\.cancel\.backup : settingsACopy\.backup\.cancel\} variant="secondary"/.test(screen));
   check('screen has no raw colours', !/#[0-9a-fA-F]{3,8}\b/.test(screen));
   const { backupCopy: words } = await import('../constants/copy.ts');
   check('copy distinguishes saved passwords from credentials embedded in links',

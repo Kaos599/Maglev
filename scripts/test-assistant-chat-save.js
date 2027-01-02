@@ -113,7 +113,7 @@ async function main() {
     const env = { key: 'sk-test', usage: [], resets: 0, prefs };
     if (opts.key !== undefined) env.key = opts.key;
     const registry = new HandleRegistry();
-    registry.issue('result', 'real-result-1'); // r1
+    if (!opts.freshResults) registry.issue('result', 'real-result-1'); // r1
     registry.issue('transfer', 7); // t1
     const calls = { run: [], prepare: [], revalidate: [], execute: [] };
     const runner = {
@@ -259,7 +259,7 @@ async function main() {
     check('a second restart adds no second row', c.chat().items.filter((i) => i.kind === 'error').length === 1);
 
     b.fetch.queue.push({ chunks: sseText(['Found it.']) });
-    b.chat().retry();
+    b.chat().retry(b.chat().items.at(-1).id);
     await settle();
     const users = b.fetch.requests[0].body.messages.filter((m) => m.role === 'user').map((m) => m.content);
     check('retry resends the last user message', users.length === 1 && users[0] === 'find The Last Harbor', users);
@@ -311,11 +311,108 @@ async function main() {
     check('Ask about an expired result is a no-op', b.fetch.requests.length === 0);
   }
 
+  {
+    const { createToolRunner } = await import('../utils/assistant/toolRunner.ts');
+    const paused = [];
+    const torrents = ['first', 'second'].map(id => ({
+      id, name: id, state: 'DOWNLOADING', finished: false, progressBytes: 0, totalBytes: 1024,
+    }));
+    const runner = createToolRunner({
+      engine: {
+        listTorrents: async () => ({ ok: true, torrents, downloads: [] }),
+        getFreeSpace: async () => ({ ok: false }),
+        pause: async id => { paused.push(id); return { ok: true }; },
+      },
+      now: Date.now,
+    });
+    const st = fakeStorage();
+    const a = first(st, { deps: { runner } });
+    const pause = transfer => ({ chunks: sseTools([{
+      name: 'propose_change', args: { action: 'pause', transfer_id: runner.registry.issue('transfer', transfer) },
+    }]) });
+    a.fetch.queue.push(pause('first'), { status: 429 }, pause('second'), { chunks: sseText(['OK.']) });
+    a.chat().send('pause');
+    await settle();
+    check('the follow-up failed and offers Retry', a.chat().items.at(-1).action === 'retry');
+    a.chat().retry(a.chat().items.at(-1).id);
+    await settle();
+    const cards = a.chat().items.filter(i => i.kind === 'card');
+    check('idless proposals across Retry have separate identities', cards.length === 2 && cards[0].id !== cards[1].id, cards);
+    a.chat().confirm(cards[0].id);
+    await settle();
+    check('confirming the first card pauses only its original transfer', paused.join() === 'first', paused);
+    a.chat().confirm(cards[1].id);
+    await settle();
+    check('the second card acts independently', paused.join() === 'first,second', paused);
+  }
+
+  {
+    const st = fakeStorage();
+    storeOf(st).save([
+      { kind: 'results', id: 's1', results: [resultView('r1')] },
+      { kind: 'card', id: 'c1', view: cardView('c1'), state: { kind: 'proposed', cardId: 'c1' } },
+    ], false);
+    const b = reboot(st, { freshResults: true });
+    const handle = b.runner.registry.issue('result', 'new-result');
+    b.runner.handlers.run = async () => ({ content: '{}', results: [resultView(handle)] });
+    b.fetch.queue.push(
+      { chunks: sseTools([{ name: 'search_torrents', args: { query: 'Harbor' } }]) },
+      { chunks: sseTools([{ name: 'propose_change', args: { transfer_id: 't1', action: 'pause' } }]) },
+      { chunks: sseText(['OK.']) },
+    );
+    b.chat().send('search and pause');
+    await settle();
+    const cards = b.chat().items.filter(i => i.kind === 'card');
+    check('a live proposal cannot reuse an expired card id', cards.length === 2 && cards[1].id !== 'c1', cards);
+    b.chat().confirm(cards[1].id);
+    await settle();
+    check('the new card can be confirmed after restore', b.calls.execute.join() === cards[1].id, b.calls.execute);
+    check('the old result handle stays unbound', b.runner.registry.resolve('r1') === null, handle);
+    b.fetch.queue.push({ chunks: sseText(['Yes.']) });
+    const count = b.fetch.requests.length;
+    b.chat().askAbout(handle);
+    await settle();
+    check('a new result can be asked about after restore', b.fetch.requests.length === count + 1, handle);
+  }
+
+  {
+    const st = fakeStorage();
+    const old = { kind: 'card', id: 'c1', view: cardView('c1'), state: { kind: 'proposed', cardId: 'c1' } };
+    storeOf(st).save([old, old], false);
+    const rows = reboot(st).chat().items;
+    check('duplicate legacy cards restore with separate row keys and no live actions',
+      rows.length === 2 && rows[0].id !== rows[1].id &&
+      rows.every(i => i.state.kind === 'expired' && i.id === i.view.cardId && i.id === i.state.cardId), rows);
+  }
+
   // ---- 7. junk and no key --------------------------------------------------------------------------------
   {
     const st = fakeStorage();
     st.m.set(CHAT_STORE_KEY, '{not json');
     check('a corrupt save restores empty', reboot(st).chat().items.length === 0);
+    const broken = fakeStorage();
+    storeOf(broken).save([
+      { kind: 'user', id: 'u1', text: 'hi' },
+      { kind: 'card', id: 'c1' },
+      { kind: 'progress', id: 'p2', steps: [null] },
+      { kind: 'results', id: 'r3', results: [{}] },
+      { kind: 'link', id: 'l4', label: 'Open transfer', target: null },
+    ], false);
+    check('malformed saved rows are skipped without losing valid history', reboot(broken).chat().items.length === 1);
+    for (const busy of [false, true]) {
+      const orphan = fakeStorage();
+      storeOf(orphan).save([
+        { kind: 'user', id: 'u1', text: 'Old question' },
+        { kind: 'assistant', id: 'a2', text: 'Old answer', streaming: false },
+        { kind: 'user', id: 'u3', text: null },
+        { kind: 'error', id: 'e4', message: 'Failed.', action: 'retry' },
+      ], busy);
+      const restored = reboot(orphan);
+      restored.chat().retry(restored.chat().items.at(-1).id);
+      await settle();
+      check('dropping a malformed user row cannot retry an older question (busy=' + busy + ')',
+        restored.fetch.requests.length === 0 && !restored.chat().items.at(-1).action);
+    }
     const st2 = fakeStorage();
     createChatStore(st2).save([{ kind: 'user', id: 'u1', text: 'hi' }], false);
     const nk = reboot(st2, { key: null });
@@ -326,6 +423,20 @@ async function main() {
     const cold = reboot(st4, { key: null, prefs: { keyRef: 'assistant.key.openrouter' } });
     check('cold start, key still loading: the chat is restored', cold.chat().items.length === 2, cold.chat().items);
     check('cold start, key still loading: the save is kept', createChatStore(st4).load() !== null);
+    const pending = fakeStorage();
+    storeOf(pending).save([{ kind: 'user', id: 'u1', text: 'Pending question' }], true);
+    const loading = reboot(pending, { key: null, prefs: { keyRef: 'assistant.key.openrouter' } });
+    const retryId = loading.chat().items.at(-1).id;
+    loading.chat().retry(retryId);
+    await settle();
+    check('Retry while the key loads leaves the pending retry intact',
+      loading.fetch.requests.length === 0 && loading.chat().items.at(-1).id === retryId);
+    loading.env.key = 'sk-test';
+    loading.fetch.queue.push({ chunks: sseText(['Answer.']) });
+    loading.chat().retry(retryId);
+    await settle();
+    check('the same Retry works when the saved key finishes loading',
+      loading.fetch.requests.length === 1 && loading.chat().items.at(-1).text === 'Answer.');
     const st3 = fakeStorage();
     const a = first(st3);
     a.fetch.queue.push({ chunks: sseText(['Hi.']) });

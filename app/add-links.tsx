@@ -25,6 +25,7 @@ import { takeLinkBatch } from '../utils/linkBatchHandoff';
 import { useLeaveScreen } from '../utils/useLeaveScreen';
 import { startFailedNotice } from '../utils/startFailedNotice';
 import { useDebugControls } from '../utils/debug/debugControls';
+import { addCopy } from '../constants/addCopy.ts';
 
 type Filter = 'all' | 'ticked' | 'notTicked';
 
@@ -244,7 +245,7 @@ export default function AddLinksScreen() {
   // Quality only matters when a ticked row is read by a video tool; the default follows Settings, as Choose videos does.
   const hasVideo = pickedRows.some((r) => r.link.kind === 'video' || r.link.kind === 'stream');
   const chosen: PlaylistQuality = quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType);
-  const optionsLine = C.options.row(save.destination, hasVideo ? `Videos ${PLAYLIST_COPY.qualities[chosen]}` : null, paused);
+  const optionsLine = C.options.row(save.destination, hasVideo ? addCopy.videoChoice({ quality: PLAYLIST_COPY.qualities[chosen] }) : null, paused);
   const mobileNote = mobileDataCountLine(onMeteredNetwork, settings.network.wifiOnly, n);
 
   const add = useCallback(async () => {
@@ -388,7 +389,7 @@ export default function AddLinksScreen() {
         </PressableScale>
         <ButtonPair>
           <MorphButton label={n ? C.add(n) : C.addNone} morphed={adding} disabled={!n || save.blocked} onPress={() => void add()} />
-          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+          <Button label={addCopy.cancel} variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
         </ButtonPair>
       </View>
       <Sheet visible={optionsOpen} onClose={() => setOptionsOpen(false)} title={C.options.title} returnFocusRef={optionsRowRef}>

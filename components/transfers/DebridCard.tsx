@@ -1,5 +1,6 @@
 import React, { memo, useMemo, useRef } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { perTheme } from '../../constants/perTheme';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, touch, type } from '../../constants/theme';
 import { formatEta } from '../../utils/rates';
@@ -16,6 +17,7 @@ import { useBlockContext } from '../../utils/blocks/useActiveBlocks';
 import { SwipeRow } from './SwipeRow';
 import { swipePlan, SELECT_HOLD_MS } from './swipe';
 import { debridActions, debridBar, debridRowButton, debridProgress, debridStatus, debridTotals, type DebridRow } from './model';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 export interface DebridCardProps {
   row: DebridRow;
@@ -36,7 +38,7 @@ export interface DebridCardProps {
 /** Same card as a link download: name, one bar, one status line, one button. A job never seeds, so there is no upload. */
 function DebridCardImpl({ row, onPress, onAction, selectionMode = false, selected = false, onLongPress, onRemove, swipeEnabled = false, showFileIcon = true, nameLines = DEFAULT_NAME_LINES }: DebridCardProps) {
   const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const styles = makeStyles(colors);
   const heights = useMemo(() => cardMinHeights(nameLines), [nameLines]);
   const { job } = row;
   const totals = debridTotals(job, row.children);
@@ -58,6 +60,9 @@ function DebridCardImpl({ row, onPress, onAction, selectionMode = false, selecte
 
   // The card's own button only counts for swipe when it is Pause or Resume; Remove is the left swipe.
   const swipe = swipePlan({ action, busy: false, selectionMode, enabled: swipeEnabled });
+  const words = transfersCopy.transferLabels;
+  const spokenStatus = words.withStatus({ name: job.name, status: status.text });
+  const summary = words.withProgress({ summary: spokenStatus, progress: transfersCopy.fileActions.percent({ value: String(pct) }) });
   const card = (
     <View style={[styles.card, { minHeight: heights.card }, selected && styles.cardSelected]}>
       <PressableScale
@@ -66,9 +71,9 @@ function DebridCardImpl({ row, onPress, onAction, selectionMode = false, selecte
         delayLongPress={SELECT_HOLD_MS}
         scaleTo={0.99}
         accessibilityRole="button"
-        accessibilityLabel={`${job.name}, ${status.text}, ${pct} percent${selectionMode && selected ? ', selected' : ''}`}
+        accessibilityLabel={selectionMode && selected ? words.selected({ summary }) : summary}
         accessibilityActions={[
-          { name: 'activate', label: selectionMode ? (selected ? 'Deselect' : 'Select') : 'Open' },
+          { name: 'activate', label: selectionMode ? (selected ? transfersCopy.actions.deselect : transfersCopy.actions.select) : transfersCopy.actions.open },
           ...(action && !selectionMode ? [{ name: action.kind, label: action.label }] : []),
           ...(onRemove && !selectionMode ? [{ name: 'remove', label: debridActionLabel('remove', job.service) }] : []),
         ]}
@@ -92,7 +97,7 @@ function DebridCardImpl({ row, onPress, onAction, selectionMode = false, selecte
         ) : null}
         <View style={styles.body}>
           <Text style={[styles.name, { minHeight: heights.name }]} numberOfLines={nameLines === 0 ? undefined : nameLines} ellipsizeMode="tail">
-            {job.name || 'Torrent'}
+            {job.name || transfersCopy.debridCard.torrent}
           </Text>
           <ProgressBar progress={bar.progress} tone={bar.tone} indeterminate={bar.indeterminate} decorative resetKey={job.id} flow={serving ? 'debrid' : null} />
           <StatusLine status={status} />
@@ -100,7 +105,7 @@ function DebridCardImpl({ row, onPress, onAction, selectionMode = false, selecte
       </PressableScale>
       {(action || finishing) && !selectionMode ? (
         <View style={styles.actionAnchor}>
-          {action ? <IconButton icon={action.icon} accessibilityLabel={`${action.label} ${job.name}`} onPress={() => run(action.kind)} /> : null}
+          {action ? <IconButton icon={action.icon} accessibilityLabel={transfersCopy.transferLabels.namedAction({ action: action.label, name: job.name })} onPress={() => run(action.kind)} /> : null}
           {finishing ? <FinishFlip key={job.id} color={colors.accentText} cover={colors.surface} onDone={endFinish} /> : null}
         </View>
       ) : null}
@@ -171,7 +176,7 @@ function same(a: DebridCardProps, b: DebridCardProps): boolean {
 
 export const DebridCard = memo(DebridCardImpl, same);
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: {
       minHeight: CARD_HEIGHT,
@@ -195,4 +200,4 @@ const makeStyles = (c: ThemeColors) =>
     actionAnchor: { position: 'absolute', right: spacing.sm, top: '50%', marginTop: -touch.min / 2, width: touch.min, height: touch.min },
     cardSelected: { borderColor: c.accent, backgroundColor: alpha(c.accent, 0.08) },
     name: { ...type.mono, fontSize: type.size.md, lineHeight: NAME_LINE, color: c.text, flex: 1 },
-  });
+  }));

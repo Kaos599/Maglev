@@ -33,10 +33,11 @@ export function SaveBar({ offer, onEnd, onTyping }: { offer: PasswordOffer; onEn
   const [busy, setBusy] = useState(false);
   const { secret, ask, hide } = useSecret(offer.offerId);
   const w = c.offer;
+  const own = c.saveWords;
   const host = hostText(offer.origin);
   const title = w[offer.kind];
   const choosing = offer.accounts.length > 0;
-  const line = choosing ? host : w.forSite(host, name || c.noName);
+  const line = choosing ? host : w.forSite(host, name || own.noName);
 
   useEffect(() => {
     void api.passwordOfferSeen(offer.offerId);
@@ -93,22 +94,22 @@ export function SaveBar({ offer, onEnd, onTyping }: { offer: PasswordOffer; onEn
         {choosing ? (
           <View accessibilityRole="radiogroup" accessibilityLabel={w.pick}>
             <Text style={styles.line}>{w.pick}</Text>
-            {offer.accounts.map((a) => <ListRow key={a.id} title={a.username || c.noName} selected={picked === a.id} onPress={() => { haptic('select'); setPicked(a.id); setName(''); }} />)}
+            {offer.accounts.map((a) => <ListRow key={a.id} title={a.username || own.noName} selected={picked === a.id} onPress={() => { haptic('select'); setPicked(a.id); setName(''); }} />)}
           </View>
         ) : null}
         {open ? (
           <PasswordBox secure={secret !== null} style={styles.details}>
-            <NameField onSurface label={choosing ? w.otherHint : c.username} placeholder={c.noName} value={name}
+            <NameField onSurface label={choosing ? w.otherHint : own.username} placeholder={own.noName} value={name}
               onChangeText={(t) => { setName(t); if (t) setPicked(null); }} onFocus={() => onTyping(true)} onBlur={() => onTyping(false)} />
             <View style={styles.top}>
               <View style={styles.text}>
-                <Text style={styles.line}>{c.password}</Text>
-                <Text style={styles.value} accessibilityLabel={secret === null ? c.hidden : undefined}>{secret ?? c.dots}</Text>
+                <Text style={styles.line}>{own.password}</Text>
+                <Text style={styles.value} accessibilityLabel={secret === null ? own.hidden : undefined}>{secret ?? c.dots}</Text>
               </View>
-              <IconButton icon={secret === null ? 'eye' : 'eye-off'} selected={secret !== null} accessibilityLabel={secret === null ? c.showLabel : c.hideLabel} onPress={() => (secret === null ? void show() : hide())} />
+              <IconButton icon={secret === null ? 'eye' : 'eye-off'} selected={secret !== null} accessibilityLabel={secret === null ? own.showLabel : own.hideLabel} onPress={() => (secret === null ? void show() : hide())} />
             </View>
             <Button fullWidth label={w.never} variant="ghost" disabled={busy} onPress={() => void send({ answer: 'never' })} />
-            <Button fullWidth label={c.title} variant="ghost" onPress={manage} />
+            <Button fullWidth label={own.title} variant="ghost" onPress={manage} />
           </PasswordBox>
         ) : null}
       </ScrollView>

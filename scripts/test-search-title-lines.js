@@ -37,6 +37,7 @@ function check(name, cond, extra) {
 
   console.log('[setting]');
   const prefs = await import('../utils/prefs/search.ts');
+  const { settingsBCopy: { searchProviders: sourceCopy } } = await import('../constants/settingsBCopy.ts');
   const norm = (raw) => prefs.normalizeSearchPrefs(raw, []).resultNameLines;
   check('default is 2 lines', norm({}) === 2 && norm(null) === 2);
   check('1, 2 and 3 are kept', norm({ resultNameLines: 1 }) === 1 && norm({ resultNameLines: 2 }) === 2 && norm({ resultNameLines: 3 }) === 3);
@@ -54,8 +55,10 @@ function check(name, cond, extra) {
   console.log('\n[settings screen]');
   const sp = read('app/settings/search-providers.tsx');
   const itf = read('app/settings/interface.tsx');
-  check('Search sources offers "Result name lines" in a Results section', /SectionHeader title="Results"/.test(sp) && /Result name lines/.test(sp) && /resultNameLines/.test(sp));
-  check('options 1, 2, 3 and Full name', /value: 1, label: '1'/.test(sp) && /value: 2, label: '2'/.test(sp) && /value: 3, label: '3'/.test(sp) && /value: 0, label: 'Full name'/.test(sp));
+  check('Search sources offers "Result name lines" in a Results section', sourceCopy.results === 'Results' && sourceCopy.resultNameLines === 'Result name lines' &&
+    /<SectionHeader title=\{settingsBCopy\.searchProviders\.results\}/.test(sp) &&
+    /label=\{settingsBCopy\.searchProviders\.resultNameLines\}/.test(sp) && /value=\{prefs\.resultNameLines\}/.test(sp));
+  check('options 1, 2, 3 and Full name', /value: 1, label: '1'/.test(sp) && /value: 2, label: '2'/.test(sp) && /value: 3, label: '3'/.test(sp) && sourceCopy.unlimitedNameLines === 'Full name' && /value: 0, label: settingsBCopy\.searchProviders\.unlimitedNameLines/.test(sp) && /options=\{RESULT_NAME_LINES\}/.test(sp));
   check('Appearance no longer has it', !/Result name lines|resultNameLines/.test(itf));
 
   console.log('\n[full name]');

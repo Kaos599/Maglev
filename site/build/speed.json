@@ -1,0 +1,10 @@
+{
+  "slug": "download-speed-benchmarks",
+  "published": "2026-12-30",
+  "short": "fast",
+  "title": "Maglev Android download speed tests vs 1DM, ADM and MDM",
+  "description": "At default settings, Maglev was 23% faster than 1DM and 7% faster than ADM in a 32 MiB Android emulator test. Compare speed, transfer time and memory use.",
+  "h1": "What makes Maglev so blazingly fast?",
+  "answer": "Maglev downloads several parts of a file at once. That can speed up transfers when a server limits each connection.",
+  "updated": "2027-01-01"
+}

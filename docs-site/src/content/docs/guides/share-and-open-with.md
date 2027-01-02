@@ -36,6 +36,6 @@ Copy a link anywhere, then open Maglev. Transfers shows it in a bar so you can d
 
 ## What the card means
 
-The card names what it found, or says what it could not read. **This is a web page, not a file** means Maglev will open it as a page instead of downloading it. **Download anyway** is offered when Maglev can still save something from the address.
+The card names what it found, or says what it could not read. **This is a web page, not a file** means Maglev will open it as a page instead of downloading it. **Add anyway** accepts a link even when space is low. The download can wait until enough space is free.
 
 Maglev never closes silently on what another app sends. If a link cannot be read, the card explains why and offers the details so you can copy them into a bug report.

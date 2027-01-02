@@ -6,6 +6,7 @@
 process.removeAllListeners('warning');
 const fs = require('fs');
 const path = require('path');
+const { createRequire } = require('node:module');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 
@@ -199,7 +200,7 @@ async function main() {
   check('size small GB has a decimal', F.fmtSize(1.8 * GB) === '1.8 GB');
   check('size big GB is whole', F.fmtSize(412.4 * GB) === '412 GB');
   check('size TB has two decimals', F.fmtSize(1.77 * 1024 * GB) === '1.77 TB');
-  check('size parts split number and unit', eq(F.sizeParts(1.8 * GB), { n: '1.8', unit: 'GB' }));
+  check('size parts split number and unit', eq(F.sizeParts(1.8 * GB), { n: '1.8', before: '', after: ' GB' }));
   check('size KB', F.fmtSize(4096) === '4 KB');
   check('size bytes', F.fmtSize(12) === '12 B');
   check('size of junk is 0 B', F.fmtSize(NaN) === '0 B' && F.fmtSize(-5) === '0 B');
@@ -208,15 +209,48 @@ async function main() {
   check('duration hours and minutes', F.fmtDuration(2 * 3600 + 5 * 60) === '2 h 5 min');
   check('duration whole hours', F.fmtDuration(3600) === '1 h');
   check('duration over 10 h is hours only', F.fmtDuration(37 * 3600 + 1200) === '37 h');
-  check('duration parts', eq(F.durationParts(2 * 3600 + 5 * 60), [{ n: '2', unit: 'h' }, { n: '5', unit: 'min' }]));
-  check('duration parts of 0 is 0 min', eq(F.durationParts(0), [{ n: '0', unit: 'min' }]));
+  check('duration parts', eq(F.durationParts(2 * 3600 + 5 * 60), [{ n: '2', before: '', after: ' h ' }, { n: '5', before: '', after: ' min' }]));
+  check('duration parts of 0 is 0 min', eq(F.durationParts(0), [{ n: '0', before: '', after: ' min' }]));
   check('took: minutes and seconds', F.fmtTook(161) === '2 min 41 s');
   check('took: whole minutes', F.fmtTook(120) === '2 min');
   check('took: seconds', F.fmtTook(9) === '9 s');
   check('took: hours and minutes', F.fmtTook(3 * 3600 + 7 * 60 + 5) === '3 h 7 min');
   check('speed MB/s', F.fmtSpeed(13.9 * MBy) === '13.9 MB/s');
   check('speed KB/s below 1 MB/s', F.fmtSpeed(412 * 1024) === '412 KB/s');
-  check('speed parts', eq(F.speedParts(3.2 * MBy), { n: '3.2', unit: 'MB/s' }));
+  check('speed parts', eq(F.speedParts(3.2 * MBy), { n: '3.2', before: '', after: ' MB/s' }));
+  {
+    const ts = require('typescript');
+    const input = path.join(root, 'utils/stats/format.ts');
+    const load = createRequire(input);
+    const { localise } = load('../i18n/defineCopy.ts');
+    const { unitsCopy } = load('../../constants/unitsCopy.ts');
+    const { readoutCopy } = load('../../constants/readoutCopy.ts');
+    const modules = {
+      '../i18n/locale.ts': { ...load('../i18n/locale.ts'), formatLocale: () => 'fr-CA' },
+      '../../constants/unitsCopy.ts': {
+        unitsCopy: localise('units', unitsCopy, { 'units.bytes.gigabytes': 'Go\u00a0{{n}}', 'units.speed.megabytes': 'Mo/s\u00a0{{n}}' }, [], 'fr-CA'),
+      },
+      '../../constants/readoutCopy.ts': {
+        readoutCopy: localise('readout', readoutCopy, {
+          'readout.stats.hourMinute': 'min {{minute}} · h {{hour}}',
+          'readout.stats.minuteSecond': 's {{second}} · min {{minute}}',
+        }, [], 'fr-CA'),
+      },
+    };
+    const { outputText } = ts.transpileModule(read('utils/stats/format.ts'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    });
+    const localized = {};
+    new Function('require', 'exports', outputText)((name) => modules[name] ?? load(name), localized);
+    check('localized size and speed keep Stats precision, use locale decimals and follow unit order',
+      localized.fmtSize(1.8 * GB) === 'Go\u00a01,8' && localized.fmtSpeed(3.2 * MBy) === 'Mo/s\u00a03,2');
+    check('localized split size preserves the numeric span and its unit placement',
+      eq(localized.sizeParts(1.8 * GB), { n: '1,8', before: 'Go\u00a0', after: '' }));
+    check('localized duration keeps whole and split renderings in the translated order',
+      localized.fmtDuration(2 * 3600 + 5 * 60) === 'min 5 · h 2'
+      && eq(localized.durationParts(2 * 3600 + 5 * 60).map((part) => part.n), ['5', '2'])
+      && localized.fmtTook(161) === 's 41 · min 2');
+  }
   check('hour: the top of the hour in the same clock style as the history times', F.fmtHour(7) === new Date(2000, 0, 1, 7, 0).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) && /22|10/.test(F.fmtHour(22)) && F.fmtHour(24) === F.fmtHour(0));
   check('days', F.fmtDays(1) === '1 day' && F.fmtDays(4) === '4 days');
   check('day label', F.dayLabel(N('2026-11-16')) === 'Mon, Nov 16');
@@ -294,8 +328,13 @@ async function main() {
   const screen = read('app/stats.tsx');
   const layout = read('app/_layout.tsx');
   const settings = read('app/(tabs)/settings.tsx');
+  const { statsCopy } = await import('../constants/copy.ts');
   check('stats route is declared inside a guard', /Stack\.Screen name="stats"/.test(layout));
-  check('Settings has a Stats row', /title: 'Stats'|title="Stats"/.test(settings) && /\/stats/.test(settings));
+  const statsRow = settings.match(/function StatsRow\(\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
+  check('Settings has a Stats row',
+    statsCopy.title === 'Stats' && /<StatsRow\s*\/>/.test(settings)
+    && /const onPress = useCallback\(\(\) => router\.push\('\/stats'/.test(statsRow)
+    && /<ListRow[^>]+title=\{statsCopy\.title\}[^>]+onPress=\{onPress\}/.test(statsRow));
   check('the screen reads one slice of the stats store', /getStatsStore/.test(screen) && /store\s*\.slice\(sr\)/.test(screen) && /cardsOf/.test(screen));
   check('the screen respects Keep stats', /keepStats/.test(screen) && /setStatsPrefs/.test(screen));
   const all = ['app/stats.tsx', ...fs.readdirSync(path.join(root, 'components/stats')).map((f) => `components/stats/${f}`)].map(read).join('\n');
@@ -340,14 +379,16 @@ async function main() {
     const CP = await import('../constants/copy.ts');
     const dir = fs.readdirSync(path.join(root, 'components/stats'));
     for (const f of ['Overview', 'Cargo', 'Saved', 'Speed', 'Blocker', 'Records']) check(`${f}Section is its own file`, dir.includes(`${f}Section.tsx`));
-    // The words stay plain (no train words for where downloads came from), and the section pills sit on no line.
+    // The words stay plain (no train words for where downloads came from), and the section bar has no full-width divider.
     const copyTxt = fs.readFileSync(path.join(__dirname, '../constants/copy.ts'), 'utf8');
     check('stats words are plain: Where from and Top sites, no cargo or stations', /cargo: 'Where from'/.test(copyTxt) && /title: 'Top sites'/.test(copyTxt) && !/Top stations|main station|your cargo/.test(copyTxt));
-    check('the section pills have no line under them', !/bar: \{[^}]*borderBottom/.test(fs.readFileSync(path.join(__dirname, '../app/stats.tsx'), 'utf8')));
+    check('the section bar has no full-width divider', !/bar: \{[^}]*borderBottom/.test(fs.readFileSync(path.join(__dirname, '../app/stats.tsx'), 'utf8')));
     check('the dropped StatsKit is gone and nothing imports it', !dir.includes('StatsKit.tsx') && !all.includes('StatsKit'));
     const scr2 = read('app/stats.tsx');
     check('the range control has All and the screen opens on Week and Overview', /value: 'all'/.test(scr2) && /kind: 'week'/.test(scr2) && /'overview'/.test(scr2));
-    check('the section bar sticks and every section is one chip', /stickyHeaderIndices=\{\[1\]\}/.test(scr2) && /SECTION_KEYS\.map/.test(scr2));
+    check('sticky sections use underline tabs and leave range controls alone', /stickyHeaderIndices=\{\[1\]\}/.test(scr2) && /SECTION_KEYS\.map/.test(scr2) &&
+      /<SegmentedControl variant="underline" options=\{SECTIONS\} value=\{section\} onChange=\{pickSection\}/.test(scr2) &&
+      /<SegmentedControl options=\{KINDS\} value=\{view.kind\}/.test(scr2));
     check('route params open a section or the Privacy sheet', /params\.section/.test(scr2) && /params\.sheet === 'privacy'/.test(scr2));
     check('Forget history calls the store through forgetHistory', /forgetHistory/.test(read('components/stats/PrivacySheets.tsx')));
     check('sections switch with no slide under Remove animations', /m\.disabled/.test(scr2) && /slide\.value/.test(scr2));
@@ -373,8 +414,8 @@ async function main() {
     const allOn = { media: true, shared: true, run: true, speed: true, biggest: true, site: true, ads: true, hour: true };
     const full = TK.ticketLines(slice, win, allOn, now, 0);
     const fig = (k) => full.figures.find((f) => f.key === k);
-    check('card: total and the story line with the night words at a night hour', full.big.n === '4.0' && full.big.unit === 'GB' && full.story === '6 downloads, mostly after dark.' && full.hour === F.fmtHour(22) && full.kicker === 'My 2026 on Maglev', JSON.stringify([full.big, full.story, full.hour]));
-    check('card: amounts, not counts (video and music together, shared back, run, speed, biggest)', fig('media').n === '2' && fig('media').unit === 'h' && fig('shared').n === '2.0' && fig('shared').unit === 'GB' && fig('run').n === '2' && fig('speed').n === '13.0' && fig('speed').unit === 'MB/s' && fig('biggest').n === '5.0', JSON.stringify(full.figures));
+    check('card: total and the story line with the night words at a night hour', full.big.n === '4.0' && F.partsText(full.big) === '4.0 GB' && full.story === '6 downloads, mostly after dark.' && full.hour === F.fmtHour(22) && full.kicker === 'My 2026 on Maglev', JSON.stringify([full.big, full.story, full.hour]));
+    check('card: amounts, not counts (video and music together, shared back, run, speed, biggest)', F.partsText(fig('media')) === '2 h' && F.partsText(fig('shared')) === '2.0 GB' && F.partsText(fig('run')) === '2 days' && F.partsText(fig('speed')) === '13.0 MB/s' && fig('biggest').n === '5.0', JSON.stringify(full.figures));
     check('card: the top site is never an IP address, and ads blocked is a count', fig('site').n === 'youtube.com' && fig('ads').n === '120', JSON.stringify(full.figures));
     const day1 = { ...slice, parts: { wkhr: { [String(2 * 24 + 14)]: { count: 6, bytes: 0, secs: 0 } } }, best: {}, dailyAll: [day('2026-03-02', { downloaded: GB, finished: 1 })] };
     day1.daily = day1.dailyAll;

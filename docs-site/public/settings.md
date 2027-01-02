@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 40 Settings screens and 263 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 42 Settings screens and 280 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 263 options across 40 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 280 options across 42 screens.
 
 ## About
 
@@ -31,7 +31,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Resume after restart | When downloads finish | Continues downloads after the phone restarts or Maglev updates. Default: On. |
 | Start shared links right away | Adding downloads | Starts shared magnets, torrent files and file links at once with all their files, with no card. Default: Off. A torrent file from a file manager still asks which files, and web pages still show the card. |
 | Ask about copied links | Adding downloads | Asks whether to download a link on your clipboard when you open Maglev. Default: On. Android shows a notice when Maglev reads the clipboard. |
-| Parts per download | Link downloads | Sets how many connections a link download uses. Default: 8. More parts can be faster; some servers refuse many at once and Maglev then uses one. |
+| Default trackers | Torrents | Choose the trackers Maglev adds to new public torrents. Private, duplicate and restored torrents keep their own trackers. |
+| Parts per download | Link downloads | Sets how many parts to split a link download into. Default: Auto. Auto adjusts the number of connections. Choose up to 32 parts manually. Existing installs keep their choice up to 32, or eight if no choice was saved. Servers without range support use one. |
 | Video stream parts at once | Link downloads | Sets how many pieces of a video stream are fetched at once. Default: 6. More can be faster on a fast connection and uses more memory. |
 | Retry failed downloads | Link downloads | Sets the wait before a failed link download tries again by itself, from 1 to 1440 minutes, or Off. Default: 5 min. Only downloads that failed on a bad connection or a busy server try again. |
 | Retry with no limit | Link downloads | Keeps retrying a failed download at the same wait instead of stopping after three tries. Default: Off. Only shown when Retry failed downloads is not Off. |
@@ -44,7 +45,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | UPnP | Connection | Asks your router to open the incoming port automatically. Default: On. |
 | DHT | Connection | Finds peers without a tracker through the distributed hash table. Default: On. |
 | Local peer discovery | Connection | Finds peers for the same torrent on your local network. Default: On. |
-| SOCKS5 proxy | Proxy | Sends peer and web traffic through a SOCKS5 proxy. Default: Off. |
+| SOCKS5 proxy | Proxy | Sets the SOCKS5 proxy for downloads and browsing. Maglev's browser needs a proxy without a login. Default: Off. |
 | Host | Proxy | The address of the SOCKS5 proxy. Default: 127.0.0.1. |
 | Port | Proxy | The port the SOCKS5 proxy listens on. Default: 1080. |
 | Username | Proxy | The user name for a proxy that needs a login. Default: None. |
@@ -98,6 +99,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Backup folder and contents | General | No note yet. |
+| Hourly backups | General | No note yet. |
 | Export backup | General | Saves the parts you select to one unencrypted file. Anyone with the file can read it. Keep it somewhere private. |
 | Restore from backup | General | Opens a backup so you can review its contents and choose what to restore. |
 | Settings | What to back up | Saves app settings, including update and list preferences. Confirm before replacing settings on this phone. Browser preferences and bookmarks have separate switches. |
@@ -118,7 +121,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 |---|---|---|
 | Bookmarks | Your pages | Opens your saved pages, where you can search, rename or remove them. |
 | Import bookmarks | Your pages | Adds bookmarks from an HTML file or a Safari ZIP. |
-| Export bookmarks | Your pages | Saves your bookmarks as an HTML file that other browsers can import. |
+| Export all bookmarks | Your pages | Saves your bookmarks as an HTML file that other browsers can import. |
 | History | Your pages | Opens the pages you visited, grouped by day. |
 | Passwords | Privacy and safety | Opens the Passwords page, where you choose which app keeps your passwords and manage the ones Maglev saved. |
 | General | Browsing | Opens the browser's general settings: search engine, text size, pages, links and tabs. |
@@ -190,6 +193,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Address bar position | Toolbar | Put the address bar at the top or bottom. Editing an address and finding text use the top of the screen. Default: Top. |
+| Toolbar shortcut | Toolbar | Pin Back, Forward, Home, New tab or Found beside the address. Pinning Found hides its floating button. Default: New tab. |
 | DuckDuckGo | Search engine | The default engine: searches with DuckDuckGo when you type words instead of an address. |
 | Add search engine | Search engine | Adds your own search engine, up to eight, with %s where the search words go. Use it for an engine such as SearXNG or Kagi that isn't in the list. |
 | Google | Search engine | Searches with Google when you type words instead of an address. |
@@ -254,13 +259,30 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Debrid services | General | Connects a paid debrid service that downloads torrents on its servers and sends you the files over a direct link. Maglev works the same without one. |
 | Use debrid | General | Shows a Direct or Debrid choice when you add a torrent. Default: Off. |
 | TorBox | Services | Opens TorBox's sheet to sign in with a code or paste an API key, and to disconnect. A Free plan cannot be used from apps, so it needs a paid plan. |
-| AllDebrid | Services | Opens AllDebrid's sheet to sign in with a PIN or paste an API key, and to disconnect. It is experimental and needs a paid plan. |
-| Real-Debrid | Services | Opens Real-Debrid's sheet to sign in with a code or paste an API token, and to disconnect. It is experimental and needs a paid plan. |
-| Offcloud | Services | Opens Offcloud's sheet to paste an API key and to disconnect. It is experimental and needs a paid plan. |
-| Premiumize | Services | Connect Premiumize with an API key or disconnect it. The account sheet shows available fair use details. This experimental service needs a paid plan. |
+| AllDebrid | Services | Opens AllDebrid's sheet to sign in with a PIN or paste an API key, and to disconnect. It needs a paid plan. |
+| Real-Debrid | Services | Opens Real-Debrid's sheet to sign in with a code or paste an API token, and to disconnect. It needs a paid plan. |
+| Offcloud | Services | Opens Offcloud's sheet to paste an API key and to disconnect. It needs a paid plan. |
+| Premiumize | Services | Connect Premiumize with an API key or disconnect it. The account sheet shows available fair use details. It needs a paid plan. |
+| Debrid-Link | Services | Connect Debrid-Link with an API key or disconnect it. Transfers stay on Debrid-Link after Maglev finishes or removes a download. |
 | Default for new torrents | Adding torrents | Sets what Add torrent starts on, Direct or a connected service. Default: Direct. |
 | If the service doesn't have it | Adding torrents | Chooses what happens when the service doesn't have a torrent cached: ask, fetch it there, or download directly. Default: Ask. |
-| Remove from the service after download | Adding torrents | Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Default: On. |
+| Remove from the service after download | Adding torrents | Tries to remove transfers Maglev added after saving the files. Turn this off to pick more files later. Premiumize keeps files and folders in your cloud storage. Debrid-Link keeps its transfers. Default: On. |
+
+## Default trackers
+
+| Option | Section | Notes |
+|---|---|---|
+| Use built-in trackers | General | Include Maglev's built-in trackers on new public torrents. Default: On. |
+| Custom trackers | General | Paste tracker addresses separated by spaces. Clear the field to remove them. |
+| Import from URL | General | Enter an HTTPS address for a list with one tracker per line. Clear the address to forget the imported list. |
+| Refresh every 24 hours | General | Check the imported list once a day. Android may delay background checks. Default: On. Requires a list imported from a URL. |
+| Refresh now | General | Fetch the list again now. If the update fails, Maglev keeps the previous list. |
+
+## Language
+
+| Option | Section | Notes |
+|---|---|---|
+| Language | General | Follow your phone's language or keep Maglev in English. Default: Phone's language. English is the only language available right now. |
 
 ## Languages
 
@@ -283,7 +305,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Wi-Fi only | General | Pauses downloads while you are on mobile data. Default: Off. |
 | Share on mobile data | General | Lets finished torrents keep uploading on mobile data; with it off, sharing waits for Wi-Fi. Default: Off. |
 | Only download over a VPN | General | Pauses downloads while no VPN is connected. Default: Off. |
-| Advanced | General | Opens the advanced network settings for port, peer finding, proxy, encryption and the IP blocklist. |
+| Advanced | General | Opens settings for the SOCKS5 proxy, port, encryption, peer discovery and blocked addresses. |
 
 ## Notifications
 
@@ -335,9 +357,13 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Results per source | How search behaves | The most results taken from each source in one search. Default: 50. |
 | Trusted uploaders only | How search behaves | Hides Pirate Bay uploads from ordinary members. Default: On. |
 | Hide dead torrents | How search behaves | Leaves out results no one is sharing. Default: On. |
-| Show sources for | Show sources for | Filters the On and Off lists to the sources for one kind of content, such as Movies or TV. Default: All. |
+| Show sources for | Show sources for | Tap the filter beside Find a source to narrow On, Off and Risky by category. Sources awaiting a quick check stay visible. Default: All. |
 | Result name lines | Results | How many lines a long result name can use in Search; Full name shows all of it. Default: 2 lines. |
-| Connect Jackett or Prowlarr | Your own indexer | Adds a Jackett or Prowlarr server you already run as a Torznab source, so you can search the trackers it supports, private ones included. |
+| Manage sources | General | Opens Web sources, Connect Jackett or Prowlarr, Source lists and Search options. |
+| Source lists | General | Group sources for a search. Choose a list in Sort and filter. Only sources that are on can answer. |
+| Web sources | General | Add a public directory, file search or website shortcut. Import JSON lets you review a local list before saving it. Each new source starts off. |
+| Search options | General | Show or hide settings for adult sources, warnings, search and result names. |
+| Connect Jackett or Prowlarr | Manage sources | Adds a Jackett or Prowlarr server you already run as a Torznab source, so you can search the trackers it supports, private ones included. |
 
 ## Settings
 
@@ -349,6 +375,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Sign in first for playlists | General | Off by default. Tap a saved site to use your account for playlists and their videos, even when public. Turn it off to sign in only when needed. |
 | Add a site | General | Adds a site whose sign-in Maglev can use for downloads; enter an address like youtube.com. |
 | Use a cookies file | General | Expands the cookies-file import: export cookies.txt on a computer, send it to your phone and import it here for sites that will not sign in in Maglev's browser. The file is kept encrypted on this phone and never backed up. |
 

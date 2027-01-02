@@ -18,6 +18,7 @@
 //! Engine → `Host` → engine locks and engine → `inner` therefore never nest the other way round.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -262,6 +263,37 @@ pub(crate) fn check_debrid_source(source: &str) -> Result<(), EngineError> {
     Ok(())
 }
 
+/// Bind Debrid-Link admission to the exact bytes that supplied the local preview.
+pub(crate) fn torrent_file_digest(bytes: &[u8]) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
+    digest.as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn changed_torrent_file() -> EngineError {
+    EngineError::new(ErrorCode::InvalidSource, "That torrent file changed. Open it again to start a new transfer.")
+}
+
+/// Validate local metainfo before its hash or bytes can reach Debrid-Link.
+fn debridlink_file(path: &str) -> Result<(String, Vec<u8>), EngineError> {
+    const MAX_BYTES: u64 = 10 * 1024 * 1024;
+    let bad = || EngineError::new(ErrorCode::InvalidSource, "Open a valid .torrent file and try again.");
+    let file = std::fs::File::open(path).map_err(|_| bad())?;
+    if !file.metadata().map_err(|_| bad())?.is_file() {
+        return Err(bad());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|_| bad())?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(bad());
+    }
+    let torrent = librqbit::torrent_from_bytes(&bytes).map_err(|_| bad())?;
+    if torrent.info.data.private {
+        return Err(EngineError::new(ErrorCode::InvalidSource, "This torrent can only be downloaded directly."));
+    }
+    torrent.info.data.validate().map_err(|_| bad())?;
+    Ok((torrent.info_hash.as_string(), bytes))
+}
+
 /// One folder or file name that any file system takes: no separators, no control characters, none of the characters
 /// Android's shared storage refuses, and at most 255 bytes.
 fn clean_segment(s: &str) -> String {
@@ -491,9 +523,31 @@ impl DebridJobs {
             counter: AtomicU64::new(0),
         });
         let inner = me.inner.lock();
-        me.save_locked(&inner);
+        if me.try_save(&inner).is_ok() {
+            me.sweep_source_files(&inner);
+        }
         drop(inner);
         me
+    }
+
+    fn source_dir(&self) -> PathBuf {
+        self.dir.join("debrid-sources")
+    }
+
+    /// Only our spool is swept. Skip recovery cases in which unreadable rows may still reference a file.
+    fn sweep_source_files(&self, inner: &Inner) {
+        if inner.history_unknown || !inner.kept.is_empty() {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(self.source_dir()) else { return };
+        let keep: HashSet<&Path> = inner.jobs.values().filter(|j| j.torrent_file_digest.is_some())
+            .map(|j| Path::new(&j.source)).collect();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !keep.contains(path.as_path()) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
     }
 
     pub fn set_settings(&self, s: Settings) {
@@ -505,8 +559,10 @@ impl DebridJobs {
     }
 
     fn try_save(&self, inner: &Inner) -> std::io::Result<()> {
-        let jobs: Vec<&Job> = inner.jobs.values().collect();
-        store::save(&self.dir, &jobs, &inner.kept, &inner.lost_adds)
+        crate::persistence::on_disk(|| {
+            let jobs: Vec<&Job> = inner.jobs.values().collect();
+            store::save(&self.dir, &jobs, &inner.kept, &inner.lost_adds)
+        })
     }
 
     fn save_locked(&self, inner: &Inner) {
@@ -710,24 +766,59 @@ impl DebridJobs {
     // ---- YouAddViaDebrid ------------------------------------------------------------------------------------
 
     /// Offered only while a key is held. One torrent is one job: the same hash twice answers `DUPLICATE`.
+    #[cfg(test)]
     pub fn add(&self, source: &str, svc: Service, opts: AddOptions, now_secs: i64) -> Result<String, EngineError> {
+        self.add_checked(source, svc, opts, now_secs, None, |_| false)
+    }
+
+    pub(super) fn add_checked(
+        &self, source: &str, svc: Service, opts: AddOptions, now_secs: i64,
+        expected_torrent_file_digest: Option<&str>, in_maglev: impl FnOnce(&str) -> bool,
+    ) -> Result<String, EngineError> {
         check_debrid_source(source)?;
+        let source = source.trim();
+        let (hash, upload) = match parse_source(source)? {
+            Parsed::Magnet(m) => (m.info_hash, None),
+            Parsed::File(path) if svc == Service::DebridLink => {
+                let (hash, bytes) = debridlink_file(&path)?;
+                let digest = torrent_file_digest(&bytes);
+                if Some(digest.as_str()) != expected_torrent_file_digest {
+                    return Err(changed_torrent_file());
+                }
+                (hash, Some((bytes, digest)))
+            }
+            _ => {
+                let message = if svc == Service::DebridLink {
+                    "Open a magnet or a .torrent file for Debrid-Link.".to_string()
+                } else {
+                    format!("{} only takes magnet links for now", svc.display())
+                };
+                return Err(EngineError::new(ErrorCode::Unsupported, message));
+            }
+        };
+        if in_maglev(&hash) {
+            return Err(EngineError::duplicate_in_maglev(hash));
+        }
         let mut inner = self.inner.lock();
         let account = self.account(svc).ok_or_else(|| self.no_key_error(svc))?;
         if self.no_apps(svc) {
             return Err(engine_error(&DebridError::new(svc, DebridCode::PlanNoApps, None, None)));
         }
-        let hash = match parse_source(source)? {
-            Parsed::Magnet(m) => m.info_hash,
-            // A web address or a .torrent file's hash needs the torrent engine; a later part reads it. Until then
-            // only magnets go through a service.
-            _ => return Err(EngineError::new(ErrorCode::Unsupported, format!("{} only takes magnet links for now", svc.display()))),
-        };
         if let Some(existing) = inner.jobs.values().find(|j| j.infohash == hash && !j.phase.is_over()) {
             return Err(EngineError::duplicate(existing.id.clone()));
         }
         let id = self.new_id();
-        let mut job = Job::new(id.clone(), svc, source.trim().to_string(), hash, now_secs);
+        let mut job = Job::new(id.clone(), svc, source.to_string(), hash, now_secs);
+        let staged_path = if let Some((bytes, digest)) = upload {
+            let path = self.source_dir().join(format!("{id}.torrent"));
+            crate::meta::write_atomic(&path, &bytes)
+                .map_err(|_| EngineError::internal("Couldn't save the torrent file"))?;
+            job.source = path.to_string_lossy().into_owned();
+            job.torrent_file_digest = Some(digest);
+            Some(path)
+        } else {
+            None
+        };
         job.approved = opts.approved;
         // The same torrent may have been sent a moment ago by a job that ended before the answer came.
         job.settle_at_ms = inner.jobs.values()
@@ -744,7 +835,15 @@ impl DebridJobs {
             .filter(|f| !f.trim().is_empty())
             .unwrap_or_else(|| self.default_folder.to_string_lossy().into_owned());
         inner.jobs.insert(id.clone(), job);
-        self.save_locked(&inner);
+        if let Some(path) = staged_path {
+            if self.try_save(&inner).is_err() {
+                inner.jobs.remove(&id);
+                let _ = std::fs::remove_file(path);
+                return Err(EngineError::internal("Couldn't save the transfer"));
+            }
+        } else {
+            self.save_locked(&inner);
+        }
         Ok(id)
     }
 
@@ -907,9 +1006,17 @@ impl DebridJobs {
                         infohash: j.infohash.clone(),
                         until_ms,
                     });
+                    let lost_count = inner.lost_adds.len();
                     inner.lost_adds.extend(lost);
-                    inner.jobs.remove(id);
-                    self.save_locked(&inner);
+                    let removed = inner.jobs.remove(id).unwrap();
+                    if self.try_save(&inner).is_err() {
+                        inner.lost_adds.truncate(lost_count);
+                        inner.jobs.insert(id.into(), removed);
+                        return Err(EngineError::internal("Couldn't remove the transfer"));
+                    }
+                    if removed.torrent_file_digest.is_some() {
+                        self.sweep_source_files(&inner);
+                    }
                 }
             }
         }
@@ -977,7 +1084,9 @@ impl DebridJobs {
                 }
                 // A create that may still land on this account keeps its minute.
                 let settles = j.settle_at_ms.filter(|_| j.sent && Self::job_owner(j).is_none_or(|owner| owner == account.id));
+                let digest = j.torrent_file_digest.take();
                 *j = Job::new(id, service, source, hash, at);
+                j.torrent_file_digest = digest;
                 j.settle_at_ms = settles;
                 j.retained_copies = retained;
                 j.folder = folder;
@@ -1051,7 +1160,7 @@ impl DebridJobs {
 
     /// Recheck the live setting and account when a picker opened on an older snapshot submits.
     fn can_extend(&self, job: &Job, pol: &Policy) -> bool {
-        !pol.remove_done && job.has_remaining() && self.tokens.has(job.service) && !self.no_apps(job.service)
+        job.can_extend_under(pol) && job.has_remaining() && self.tokens.has(job.service) && !self.no_apps(job.service)
             && self.same_account(job) && distinct_paths(job) && check_debrid_source(&job.source).is_ok()
     }
 
@@ -1427,7 +1536,9 @@ impl DebridJobs {
             }
         }
         if changed {
-            self.save_locked(&inner);
+            if self.try_save(&inner).is_ok() {
+                self.sweep_source_files(&inner);
+            }
             let ids: HashSet<String> = inner.jobs.keys().cloned().collect();
             drop(inner);
             self.host.release_children(&|j| ids.contains(j));
@@ -1688,7 +1799,8 @@ impl DebridJobs {
             Err(e) => return self.on_add_error(&job.id, e, now, &tok),
         };
         let may_fetch = || job.approved || self.policy().always_wait;
-        let only_if_cached = starts_with_lookup(svc) && !may_fetch();
+        let fetch_needs_approval = starts_with_lookup(svc) || svc == Service::DebridLink;
+        let only_if_cached = fetch_needs_approval && !may_fetch();
         if svc == Service::Premiumize {
             let Some(customer) = self.premiumize_customer(job, &tok, now).await else { return };
             creator = Some(customer);
@@ -1730,7 +1842,7 @@ impl DebridJobs {
         };
         let reserve = || {
             // The user may have switched "Fetch it there" off since this request was built.
-            if !only_if_cached && starts_with_lookup(svc) && !may_fetch() {
+            if !only_if_cached && fetch_needs_approval && !may_fetch() {
                 vetoed.store(true, Ordering::SeqCst);
                 return false;
             }
@@ -1753,8 +1865,9 @@ impl DebridJobs {
             }
             Ok(AddOutcome::Added(c)) => {
                 self.ok_call(&job.id, &tok);
-                // Premiumize's answer never says whether the transfer is new, so Maglev doesn't take it off again.
-                self.on_added(&job.id, c, svc != Service::Premiumize, creator, &tok);
+                // Keep every Debrid-Link copy. A Premiumize receipt cannot prove that its transfer is new.
+                let ours = !matches!(svc, Service::Premiumize | Service::DebridLink);
+                self.on_added(&job.id, c, ours, creator, &tok);
             }
             Ok(AddOutcome::Existing(c)) => {
                 self.ok_call(&job.id, &tok);
@@ -1835,7 +1948,22 @@ impl DebridJobs {
         if j.source.to_ascii_lowercase().starts_with("magnet:") || !j.source.starts_with('/') {
             return Ok(Source::Magnet(j.source.clone()));
         }
-        let bytes = std::fs::read(&j.source).map_err(|_| DebridError::new(j.service, DebridCode::InvalidSource, None, None))?;
+        let invalid = || DebridError::new(j.service, DebridCode::InvalidSource, None, None);
+        let bytes = if j.service == Service::DebridLink {
+            let (hash, bytes) = debridlink_file(&j.source).map_err(|e| {
+                let mut error = invalid();
+                error.message = e.message;
+                error
+            })?;
+            if hash != j.infohash || j.torrent_file_digest.as_deref() != Some(torrent_file_digest(&bytes).as_str()) {
+                let mut error = invalid();
+                error.message = changed_torrent_file().message;
+                return Err(error);
+            }
+            bytes
+        } else {
+            std::fs::read(&j.source).map_err(|_| invalid())?
+        };
         let name = Path::new(&j.source).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "a.torrent".into());
         Ok(Source::File { name, bytes })
     }
@@ -1954,7 +2082,7 @@ impl DebridJobs {
             return false;
         }
         let svc = job.service;
-        let ours = job.added_by_maglev;
+        let ours = job.added_by_maglev && svc != Service::DebridLink;
         let current = || self.removal_token(job).is_some_and(|current| current.same_session(tok));
         let removed = ours && current() && self.client.remove(
             svc, tok, copy_id, job.premiumize_account.as_deref(), self.tokens, &current, || true,
@@ -2357,7 +2485,7 @@ impl DebridJobs {
 
     /// A fresh account check cannot establish who created a pre-existing copy.
     fn has_removal_proof(job: &Job) -> bool {
-        job.added_by_maglev && !job.sent && !job.retained_selection
+        job.service != Service::DebridLink && job.added_by_maglev && !job.sent && !job.retained_selection
             && job.service_id.as_deref().is_some_and(|s| !s.trim().is_empty())
             && Self::job_owner(job).is_some_and(|s| !s.trim().is_empty())
     }
@@ -2393,8 +2521,9 @@ impl DebridJobs {
                 let _ = self.host.cancel_unfinished_child(&job.id, c);
             }
         }
-        // A lookup by hash would disclose the restricted source even during cleanup.
-        if check_debrid_source(&job.source).is_err() {
+        // Leave the seedbox alone even if stale job data asks for remote cleanup.
+        // A lookup by hash would disclose a restricted source even during cleanup.
+        if job.service == Service::DebridLink || check_debrid_source(&job.source).is_err() {
             self.apply(&job.id, Event::RemoveSkipped);
             return;
         }
@@ -2567,15 +2696,18 @@ impl DebridJobs {
                 let queued = j.retry_at_ms.filter(|_| j.there_answers > 0);
                 let check_at = j.settle_at_ms.max(queued)
                     .filter(|at| j.phase == Phase::Adding && !in_flight && j.service != Service::Premiumize && *at > now_ms);
+                let selected = j.chosen.as_ref().map(|keys| keys.iter().collect::<HashSet<_>>());
+                let implicit_single = j.implicit_single();
+                let mut children = HashMap::new();
+                for child in &j.children {
+                    children.entry(&child.file_key).or_insert(&child.download_id);
+                }
                 let files: Vec<Value> = j
                     .files
                     .iter()
                     .map(|f| {
-                        let chosen = match &j.chosen {
-                            Some(k) => k.contains(&f.key),
-                            None => j.implicit_single(),
-                        };
-                        let download_id = j.children.iter().find(|c| c.file_key == f.key).map(|c| c.download_id.clone());
+                        let chosen = selected.as_ref().map_or(implicit_single, |keys| keys.contains(&f.key));
+                        let download_id = children.get(&f.key);
                         json!({ "key": f.key, "path": f.path, "size": f.size, "chosen": chosen, "download_id": download_id })
                     })
                     .collect();
@@ -3781,6 +3913,7 @@ mod tests {
                     Service::Offcloud => "offcloud.remove",
                     Service::RealDebrid => "realdebrid.delete",
                     Service::Premiumize => "premiumize.transfer_delete",
+                    Service::DebridLink => unreachable!("Debrid-Link seedbox copies are retained"),
                 };
                 if svc == Service::RealDebrid { rd_reply(&r, endpoint, 204, ""); }
                 else {
@@ -4920,6 +5053,98 @@ mod tests {
     const TB_CREATED: &str = r#"{"success":true,"detail":"Added","data":{"hash":"x","torrent_id":42,"name":"n"}}"#;
     const TB_READY_ONE: &str = r#"{"success":true,"detail":"x","data":{"id":42,"hash":"0123456789abcdef0123456789abcdef01234567","name":"movie","size":10,"progress":1,"download_state":"cached","download_present":true,"files":[{"id":0,"name":"movie/a.mkv","size":10}]}}"#;
     const TB_LINK: &str = r#"{"success":true,"detail":"x","data":"https://cdn.example.test/dl/secret-link-123"}"#;
+    const DL_EMPTY: &str = r#"{"success":true,"value":[],"pagination":{"page":0,"pages":0,"next":-1,"previous":-1}}"#;
+    const DL_ADDED: &str = r#"{"success":true,"value":{"id":"2115ca3cf4356d24510"}}"#;
+    const DL_PUBLIC: &[u8] = b"d4:infod6:lengthi16384e4:name5:h.bin12:piece lengthi16384e6:pieces20:llllllllllllllllllllee";
+    const DL_PRIVATE: &[u8] = b"d4:infod6:lengthi16384e4:name5:h.bin12:piece lengthi16384e6:pieces20:llllllllllllllllllll7:privatei1eee";
+
+    #[tokio::test]
+    async fn debridlink_asks_before_post_and_retains_the_seedbox_copy_on_cancel() {
+        let r = rig("debridlink-approval");
+        let svc = Service::DebridLink;
+        r.jobs.restore_account(svc, KEY, "owner").unwrap();
+        let id = r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+        r.net.on("debridlink.list", DL_EMPTY);
+        r.net.on("debridlink.add", DL_ADDED);
+        r.jobs.advance(&id, 1_000_000).await;
+        r.jobs.advance(&id, 1_100_000).await;
+        let waiting = only_job(&r);
+        assert_eq!((waiting.phase, waiting.cached), (Phase::Ask, super::super::machine::Seen::Unknown));
+        assert_eq!(r.net.count("debridlink.add"), 0);
+        r.jobs.approve(&id).unwrap();
+        r.jobs.advance(&id, 1_200_000).await;
+        let copy = only_job(&r);
+        assert_eq!(copy.phase, Phase::Cloud);
+        assert!(!copy.added_by_maglev);
+        r.jobs.cancel(&id).unwrap();
+        r.jobs.advance(&id, 1_300_000).await;
+        let stopped = only_job(&r);
+        assert_eq!(stopped.phase, Phase::Cancelled);
+        assert!(stopped.still_on_service);
+        assert_eq!(*r.net.log.lock(), ["debridlink.list", "debridlink.add"]);
+    }
+
+    #[test]
+    fn debridlink_completion_keeps_the_remote_reference_with_cleanup_enabled() {
+        let r = rig("debridlink-finished");
+        let svc = Service::DebridLink;
+        r.jobs.restore_account(svc, KEY, "owner").unwrap();
+        let id = r.jobs.add(MAGNET, svc, AddOptions::default(), 100).unwrap();
+        r.jobs.with(&id, |job, _| {
+            job.phase = Phase::Downloading;
+            job.service_id = Some("2115ca3cf4356d24510".into());
+            // Even a stale ownership flag from a different version must not trigger remote cleanup.
+            job.added_by_maglev = true;
+        });
+        assert!(r.jobs.apply(&id, Event::ChildrenFinished));
+        let done = only_job(&r);
+        assert_eq!(done.phase, Phase::Done);
+        assert!(done.still_on_service);
+        assert!(done.can_extend_under(&Settings::default().policy()));
+        assert!(r.net.log.lock().is_empty());
+    }
+
+    #[test]
+    fn debridlink_file_admission_binds_exact_public_preview_and_cleans_up_after_forget() {
+        let r = rig("debridlink-spool");
+        let svc = Service::DebridLink;
+        r.jobs.restore_account(svc, KEY, "owner").unwrap();
+        let file = r.dir.join("fixture.torrent");
+        let file = file.to_str().unwrap();
+        let opts = AddOptions::default;
+        let add = |digest| r.jobs.add_checked(file, svc, opts(), 100, digest, |_| false);
+        std::fs::write(file, DL_PRIVATE).unwrap();
+        let private_digest = super::torrent_file_digest(DL_PRIVATE);
+        let error = add(Some(&private_digest)).unwrap_err();
+        assert!(error.message.contains("only be downloaded directly"));
+        assert_eq!(error.code, ErrorCode::InvalidSource);
+
+        std::fs::write(file, DL_PUBLIC).unwrap();
+        let digest = super::torrent_file_digest(DL_PUBLIC);
+        assert_eq!(add(None).unwrap_err().code, ErrorCode::InvalidSource);
+        assert_eq!(add(Some(&private_digest)).unwrap_err().code, ErrorCode::InvalidSource);
+        // A change outside the info dictionary has the same infohash, but it is a different upload.
+        let changed = [b"d8:announce25:https://tracker.invalid/a".as_slice(), &DL_PUBLIC[1..]].concat();
+        std::fs::write(file, &changed).unwrap();
+        let old_hash = librqbit::torrent_from_bytes(DL_PUBLIC).unwrap().info_hash;
+        assert_eq!(librqbit::torrent_from_bytes(&changed).unwrap().info_hash, old_hash);
+        assert!(add(Some(&digest)).unwrap_err().message.contains("file changed"));
+        std::fs::write(file, DL_PUBLIC).unwrap();
+        let id = add(Some(&digest)).unwrap();
+        let job = only_job(&r);
+        assert_ne!(job.source, file);
+        assert_eq!(std::fs::read(&job.source).unwrap(), DL_PUBLIC);
+        std::fs::remove_file(file).unwrap();
+
+        let resumed = rig_in(r.dir.clone(), Settings::default());
+        assert!(matches!(resumed.jobs.read_source(&only_job(&resumed)).unwrap(), Source::File { bytes, .. } if bytes == DL_PUBLIC));
+        resumed.jobs.with(&id, |j, _| j.phase = Phase::Cancelled);
+        resumed.jobs.forget(&id).unwrap();
+        assert!(!Path::new(&job.source).exists());
+        assert!(r.net.log.lock().is_empty());
+        assert!(resumed.net.log.lock().is_empty());
+    }
+
     const TB_OK: &str = r#"{"success":true,"detail":"x","data":null}"#;
     const BAD_TOKEN: &str = r#"{"success":false,"error":"BAD_TOKEN","detail":"x","data":null}"#;
     const AD_EMPTY: &str = r#"{"status":"success","data":{"magnets":[]}}"#;
@@ -5028,6 +5253,27 @@ mod tests {
         let j = only_job(&r);
         assert_eq!((j.phase, j.still_on_service, j.error.is_none()), (Phase::Done, true, true));
         assert!(r.net.log.lock().is_empty());
+    }
+
+    #[test]
+    fn snapshots_keep_file_order_and_the_first_child_for_each_key() {
+        let r = rig("snapshot-file-order");
+        let mut job = Job::new("saved".into(), Service::TorBox, MAGNET.into(), HASH.into(), 100);
+        job.files = ["c", "b", "a"].into_iter()
+            .map(|key| JobFile { key: key.into(), path: key.into(), size: 1, service_id: key.into() })
+            .collect();
+        job.chosen = Some(vec!["a".into(), "c".into(), "a".into()]);
+        job.children = [("a", "first"), ("c", "second"), ("a", "later")].into_iter()
+            .map(|(key, id)| Child { file_key: key.into(), download_id: id.into(), transfer_instance: None })
+            .collect();
+        assert_eq!(job.wanted_files().iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), ["c", "a"]);
+        r.jobs.insert_for_test(job);
+
+        assert_eq!(r.jobs.snapshots(1)[0]["files"], json!([
+            { "key": "c", "path": "c", "size": 1, "chosen": true, "download_id": "second" },
+            { "key": "b", "path": "b", "size": 1, "chosen": false, "download_id": null },
+            { "key": "a", "path": "a", "size": 1, "chosen": true, "download_id": "first" }
+        ]));
     }
 
     /// Mark a saved job as an older version may have left it: sent to a service although its source is restricted.

@@ -58,8 +58,8 @@ export function matchTransfers(
     if (!have || d.addedAt >= have.addedAt) byKey.set(key, { id: d.id, addedAt: d.addedAt });
   }
   for (const item of items) {
-    // Transfer snapshots omit the query, which can select a different HLS stream.
-    if (item.stream === 'hls') continue;
+    // Transfer snapshots omit the query, which can select a different stream. The picker handles duplicates.
+    if (item.stream) continue;
     const p = partsOf(item);
     if (!p || p.hasQuery) continue;
     const hit = byKey.get(p.key);

@@ -1,7 +1,9 @@
 # The code this model stands for (from README.md, "Actions and the code they stand for").
 # A pull request that changes one of these gets a warning naming this model: check the action table still holds.
-components/search/CustomSizeSheet.tsx
+components/search/CustomSizeForm.tsx
 components/search/SizeFilterChip.tsx
 components/search/SortFilterSheet.tsx
 components/search/sharing.ts
 components/search/sizeRange.ts
+components/browser/FoundFilterSheet.tsx
+components/browser/FoundTray.tsx

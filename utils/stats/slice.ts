@@ -8,7 +8,7 @@ import { dayKey, dayNumber, dayOfDate } from './time.ts';
 import type { DailyRow, MilestoneRow, MonthlyRow, StatsRecord } from './types.ts';
 import { toBest, toDaily, toMilestone, toMonthly, toPart, toRecord, type DayRow, type MonRow, type RecRow } from './rows.ts';
 import { BEST_KINDS, bestOfRows, isTimed, partsOfRows, type BestKind, type BestVal } from './parts.ts';
-import { activeSecsOf, largestRemainder, longestStreakIn, monthSpanLabelOf, rangeHolds, type Bucket, type StatsRange } from './insights.ts';
+import { prepareActiveSecs, firstStatsDay, largestRemainder, longestStreakIn, monthSpanLabelOf, rangeHolds, type Bucket, type StatsRange } from './insights.ts';
 import { MILESTONE_BYTES, MILESTONE_COUNTS, MILESTONE_KEYS, type MilestoneKey } from './milestones.ts';
 import { mergeLive } from './delight.ts';
 import type { LiveCounts } from './recorder.ts';
@@ -33,7 +33,7 @@ export type PartTable = Record<string, Record<string, PartVal>>;
 
 export interface Slice {
   range: SliceRange;
-  /** First day with anything in stats_daily (over all days, not just the range). Null with no stats. */
+  /** First day with recorded activity or the start of the oldest folded month. Null with no stats. */
   firstDay: number | null;
   /** Every daily row. Streaks, vs lines and milestones read it. */
   dailyAll: DailyRow[];
@@ -94,12 +94,9 @@ export async function loadSlice(t: StatsDb, range: SliceRange, tz?: number): Pro
   }
   const milestones = (await t.all<{ key: string; at: number; seen: number }>('SELECT * FROM stats_milestones')).map(toMilestone);
   const bs = await t.all<{ value: string }>("SELECT value FROM stats_meta WHERE key = 'blocked_since'");
-  let firstDay: number | null = null;
-  for (const d of dailyAll) {
-    if (!(d.downloaded > 0 || d.uploaded > 0 || d.finished > 0 || d.failed > 0 || d.cancelled > 0)) continue;
-    const n = dayNumber(d.day);
-    if (firstDay === null || n < firstDay) firstDay = n;
-  }
+  const dailyFirst = firstStatsDay(dailyAll);
+  const monthlyFirst = monthlyAll.length > 0 ? monthBounds(monthlyAll[0].month).first : null;
+  const firstDay = dailyFirst === null ? monthlyFirst : Math.min(dailyFirst, monthlyFirst ?? dailyFirst);
   return {
     range, firstDay, dailyAll, daily: dailyAll.filter((d) => rangeHolds(range as StatsRange, dayNumber(d.day))), rows, monthly,
     parts, best, milestones, blockedSince: bs[0] ? String(bs[0].value) : null,
@@ -321,19 +318,22 @@ export function blockerOf(s: Slice, daily: readonly DailyRow[] = s.daily) {
 }
 
 /** The reliability, network and time rows of the Departure board. */
-export function boardOf(s: Slice, daily: readonly DailyRow[] = s.daily, tz?: number) {
-  const d = (k: keyof DailyRow) => sum(daily.map((x) => Number(x[k] ?? 0)));
+function prepareBoard(s: Slice, tz?: number) {
+  const activeFor = prepareActiveSecs(s.rows, s.range as StatsRange, s.monthly, tz);
   const finishedFolded = sum(s.monthly.map((m) => m.finished));
   const retried = s.rows.filter((r) => r.retries > 0).length + sum(s.monthly.map((m) => m.retried));
   const wait = part(s, 'wait', '');
-  const torrentDown = d('torrentDownloaded');
-  const upBytes = d('uploaded');
-  return {
-    torrentDownloaded: torrentDown, torrentUploaded: upBytes, shareRatio: torrentDown > 0 ? Math.round((upBytes / torrentDown) * 100) / 100 : null,
-    wifi: d('wifi'), mobile: d('mobile'), boostMobile: part(s, 'boost', '').bytes, throughDebrid: part(s, 'via', 'debrid').bytes,
-    firstTry: s.rows.length + finishedFolded - retried, retried, failed: d('failed'), cancelled: d('cancelled'),
-    downloadingSecs: activeSecsOf(daily, s.rows, s.range as StatsRange, s.monthly, tz), avgWaitSecs: wait.count > 0 ? wait.secs / wait.count : null,
-    recordsKept: s.rows.length,
+  return (daily: readonly DailyRow[]) => {
+    const d = (k: keyof DailyRow) => sum(daily.map((x) => Number(x[k] ?? 0)));
+    const torrentDown = d('torrentDownloaded');
+    const upBytes = d('uploaded');
+    return {
+      torrentDownloaded: torrentDown, torrentUploaded: upBytes, shareRatio: torrentDown > 0 ? Math.round((upBytes / torrentDown) * 100) / 100 : null,
+      wifi: d('wifi'), mobile: d('mobile'), boostMobile: part(s, 'boost', '').bytes, throughDebrid: part(s, 'via', 'debrid').bytes,
+      firstTry: s.rows.length + finishedFolded - retried, retried, failed: d('failed'), cancelled: d('cancelled'),
+      downloadingSecs: activeFor(daily), avgWaitSecs: wait.count > 0 ? wait.secs / wait.count : null,
+      recordsKept: s.rows.length,
+    };
   };
 }
 
@@ -371,20 +371,53 @@ export function recordsOf(s: Slice, today: number) {
   return { current, longest, strip, tickets, streak };
 }
 
+type MonthCounts = Pick<Bucket, 'downloaded' | 'finished' | 'failed' | 'cancelled'>;
+const emptyMonth = (): MonthCounts => ({ downloaded: 0, finished: 0, failed: 0, cancelled: 0 });
+
+/** Shared totals for the All overview. Folding leaves daily totals intact. */
+function allMonthCounts(s: Slice, today: number, liveDays: readonly DailyRow[]): Map<string, MonthCounts> {
+  const months = new Map<string, MonthCounts>();
+  const getMonth = (key: string) => {
+    let month = months.get(key);
+    if (!month) {
+      month = emptyMonth();
+      months.set(key, month);
+    }
+    return month;
+  };
+  const addDays = (days: readonly DailyRow[]) => {
+    for (const day of days) {
+      if (dayNumber(day.day) > today) continue;
+      const month = getMonth(day.day.slice(0, 7));
+      month.downloaded += day.downloaded;
+      month.finished += day.finished;
+      month.failed += day.failed;
+      month.cancelled += day.cancelled;
+    }
+  };
+  addDays(s.dailyAll);
+  for (const folded of s.monthly) {
+    const month = getMonth(folded.month);
+    month.downloaded = Math.max(month.downloaded, folded.downloaded);
+    month.finished = Math.max(month.finished, folded.finished);
+  }
+  addDays(liveDays);
+  return months;
+}
+
 /** City buckets for the All range: one per month from the first stats month, or per quarter past 60 months. */
-export function allBuckets(s: Slice, today: number): Bucket[] {
-  if (s.firstDay === null) return [];
-  const fm = s.firstDay;
-  const byMonth = new Map<string, DailyRow[]>();
-  for (const d of s.dailyAll) (byMonth.get(d.day.slice(0, 7)) ?? byMonth.set(d.day.slice(0, 7), []).get(d.day.slice(0, 7))!).push(d);
-  // Months before the first daily row (data from before 0.26) come from the folded totals.
+export function allBuckets(s: Slice, today: number, live?: LiveCounts): Bucket[] {
+  const liveDays = live ? mergeLive([], live) : [];
+  const liveFirst = firstStatsDay(liveDays);
+  const fm = s.firstDay === null ? liveFirst : Math.min(s.firstDay, liveFirst ?? s.firstDay);
+  if (fm === null) return [];
+  const counts = allMonthCounts(s, today, liveDays);
   const out: Bucket[] = [];
-  const monthsList: { month: string; downloaded: number; finished: number; failed: number; cancelled: number }[] = [];
+  const monthsList: (MonthCounts & { month: string })[] = [];
   const first = dayKey(fm * 86_400_000, 0).slice(0, 7);
   const nowMonth = dayKey(today * 86_400_000, 0).slice(0, 7);
   for (let m = first; m <= nowMonth; m = nextMonth(m)) {
-    const ds = byMonth.get(m) ?? [];
-    monthsList.push({ month: m, downloaded: sum(ds.map((d) => d.downloaded)), finished: sum(ds.map((d) => d.finished)), failed: sum(ds.map((d) => d.failed)), cancelled: sum(ds.map((d) => d.cancelled)) });
+    monthsList.push({ month: m, ...(counts.get(m) ?? emptyMonth()) });
   }
   const group = monthsList.length > 60 ? 3 : 1;
   for (let i = 0; i < monthsList.length; i += group) {
@@ -406,18 +439,32 @@ const nextMonth = (m: string): string => {
 
 /** Everything the screen draws from one slice, with the recorder's live counts merged into the days. */
 export function cardsOf(s: Slice, opts: { today: number; live?: LiveCounts; tz?: number }) {
-  const merged = opts.live ? mergeLive(s.dailyAll, opts.live) : s.dailyAll;
-  const daily = merged.filter((d) => rangeHolds(s.range as StatsRange, dayNumber(d.day)));
-  const t = (k: keyof DailyRow) => sum(daily.map((d) => Number(d[k] ?? 0)));
-  const place = topPlace(s);
-  const heat = heatOf(s);
-  return {
-    downloaded: t('downloaded'), finished: t('finished'), failed: t('failed'), cancelled: t('cancelled'), uploaded: t('uploaded'),
-    activeSecs: activeSecsOf(daily, s.rows, s.range as StatsRange, s.monthly, opts.tz),
-    topPlace: place, blocker: blockerOf(s, daily), board: boardOf(s, daily, opts.tz), heat, hist: histogramOf(s), quality: qualityOf(s), saved: savedOf(s),
+  return prepareCards(s, opts.tz)(opts);
+}
+
+/** Only counters that depend on the recorder change between slice refreshes. */
+export function prepareCards(s: Slice, tz?: number) {
+  const boardFor = prepareBoard(s, tz);
+  const fixed = {
+    topPlace: topPlace(s), heat: heatOf(s), hist: histogramOf(s), quality: qualityOf(s), saved: savedOf(s),
     fastest: s.best.fastest ?? null, records: { biggest: s.best.biggest ?? null, longestVideo: s.best.longestVideo ?? null, longestWait: s.best.longestWait ?? null },
     speedByVia: avgSpeedByVia(s), debridFaster: debridFaster(s), boost: boostOf(s), boostFaster: boostFaster(s),
     cargoSize: cargoByVia(s, 'size'), cargoCount: cargoByVia(s, 'count'), sitesByCount: topSites(s, 'count'), sitesBySize: topSites(s, 'size'),
-    empty: t('downloaded') <= 0 && t('finished') <= 0 && s.rows.length === 0 && s.monthly.length === 0,
+  };
+  return (opts: { today: number; live?: LiveCounts }) => {
+    const merged = opts.live ? mergeLive(s.dailyAll, opts.live) : s.dailyAll;
+    const daily = merged.filter((d) => rangeHolds(s.range as StatsRange, dayNumber(d.day)));
+    const t = (k: keyof DailyRow) => sum(daily.map((d) => Number(d[k] ?? 0)));
+    const allCounts = s.range.kind === 'all'
+      ? [...allMonthCounts(s, opts.today, opts.live ? mergeLive([], opts.live) : []).values()]
+      : null;
+    const downloaded = allCounts ? sum(allCounts.map(m => m.downloaded)) : t('downloaded');
+    const finished = allCounts ? sum(allCounts.map(m => m.finished)) : t('finished');
+    const board = boardFor(daily);
+    return {
+      ...fixed, board, activeSecs: board.downloadingSecs, blocker: blockerOf(s, daily),
+      downloaded, finished, failed: t('failed'), cancelled: t('cancelled'), uploaded: t('uploaded'),
+      empty: downloaded <= 0 && finished <= 0 && s.rows.length === 0 && s.monthly.length === 0,
+    };
   };
 }

@@ -70,4 +70,46 @@ Only Remove does this. A move takes the torrent out of the session and puts it b
 | Start | `session_persistence/json.rs` `JsonSessionPersistenceStore::new` |
 | (not in the model) | `meta.rs` `settle_removed`, `drop_removed` |
 
+## Is it still Maglev's file? (`FileProof.tla`)
+
+Delete files takes only a file that looks as Maglev left it: same device and inode, size, modification time and change time. A file someone edited or put there stays, and Remove answers `STALE_TRANSFER`.
+
+The change time alone can't decide. Android can set it on a finished file without touching the bytes, and on shared storage the new time can show up only with a later read, such as the first upload of a seeding torrent. But an edit that puts the modification time back leaves the same trace. So when nothing but the change time moved, Maglev reads the file and checks it against the torrent's own piece hashes. It notes what the file looks like before the first byte is read, and the result counts only if the file still looks like that after the last one. Maglev's own writes give the file new times too, so it remembers that a proof is owed.
+
+Everything else that differs is refused without a read. A torrent that stopped with an error has closed its files. Then the inode number can be used again, and a copy someone put there can even have the right bytes, so there a moved change time is refused as well. That also holds when the file is opened again.
+
+| Rule | In plain words |
+| --- | --- |
+| `ForeignStays` | A file someone else changed or put there is never deleted. |
+| `OursGoes` | Maglev's own complete file is never refused while it has been open all along. |
+
+| Design | What it did | Result |
+| --- | --- | --- |
+| `FileProof-Safe.cfg` | The design above. | Both rules hold. |
+| `FileProof-Contents.cfg` | While the file is open the change time is left out. | `ForeignStays` breaks: an edit put the modification time back. |
+| `FileProof-LateLook.cfg` | The hashes decide, and what the file looks like is noted after the read. | `ForeignStays` breaks: the file changed after its bytes were read. |
+| `FileProof-WriteForgets.cfg` | Maglev's next write forgets that the change time had moved. | `ForeignStays` breaks: the edit came before that write. |
+| `FileProof-ReopenBlind.cfg` | A file opened again counts as held all along. | `ForeignStays` breaks: while it was closed, a copy with the same bytes, date and inode number took its place. |
+| `FileProof-EveryStamp.cfg` | The change time must always match. | `OursGoes` breaks: the system set the change time. |
+| `FileProof-NoStamp.cfg` | The change time never counts. | `ForeignStays` breaks: an edit put the modification time back. |
+| `FileProof-InodeOnly.cfg` | Only the inode counts. | `ForeignStays` breaks: another app edited the file. |
+
+| Model action | Engine path |
+| --- | --- |
+| OurWrite | `opened_file.rs` `modify_with_progress` |
+| LetGo | `opened_file.rs` `detach_after_failure` |
+| Reopen | `opened_file.rs` `OpenedFileLocked::hold` |
+| StartProof | `opened_file.rs` `start_proof`, called from `torrent_state/mod.rs` `prove_files` |
+| ReadBytes | `torrent_state/mod.rs` `check_piece_for_removal`, with `file_ops.rs` `check_piece` |
+| FinishProof | `opened_file.rs` `finish_proof` |
+| Matches, MayDelete, Remove | `opened_file.rs` `check_selected`, `remove_selected` |
+| SystemStamps | Android, for example its media scanner |
+| Edit, Replace | another app |
+
+The model has one file. That a batch is proved and checked as a whole before the first file goes is the order in `control.rs` `prove_removal`, `torrent_state/mod.rs` `freeze_file_removal` and `paused.rs` `remove_files_data`, and the engine tests cover it. Three more things differ from the code:
+
+- The model reads a file again for as long as it keeps moving. Maglev reads it twice, then refuses, and the next Remove starts over.
+- `complete` stands for every reason the hashes can't prove a file: a piece not downloaded yet, or one that reaches into a neighbour that is missing or changed. Such a file is refused.
+- Between the last look at the name and the unlink there is a moment no check covers.
+
 Run the model with `node scripts/check-models.js specs/torrent-removal`.

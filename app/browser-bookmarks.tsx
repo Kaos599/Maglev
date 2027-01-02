@@ -4,6 +4,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useTheme } from '../context/ThemeContext';
 import { useEngineActions } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
+import { browserCopy as bc } from '../constants/browserCopy.ts';
 import { haptic } from '../constants/haptics';
 import { bookmarkCopy } from '../constants/bookmarkCopy';
 import { PixelIcon } from '../components/PixelIcon';
@@ -16,13 +17,11 @@ import { SiteIcon } from '../components/browser/SiteIcon';
 import { afterSheetCloses } from '../components/browser/FloatingSheet';
 import { BOOKMARK_UNDO_MS, removeWithUndo } from '../components/browser/bookmarkActions';
 import {
-  bookmarksIn,
   deleteFolder,
   type BookmarkSearch,
   filterBookmarks,
-  findFolder,
   folderCounts,
-  folderOf,
+  folderLookup,
   moveBookmark,
   moveToFolder,
   removeBookmarks,
@@ -72,20 +71,22 @@ export default function BrowserBookmarksScreen() {
   const [moving, setMoving] = useState(false);
 
   // A folder deleted meanwhile leaves the screen at the top level.
-  const current = findFolder(folders, openName);
+  const lookup = useMemo(() => folderLookup(folders), [folders]);
+  const current = lookup(openName);
   const searching = text.trim() !== '';
   const selected = useMemo(() => bookmarks.filter((b) => picked.has(b.id)), [bookmarks, picked]);
   const selecting = selected.length > 0;
   const search = useMemo<BookmarkSearch>(() => ({}), [searching, bookmarks]);
   const shown = useMemo(
-    () => (searching ? filterBookmarks(bookmarks, text, Infinity, search) : bookmarksIn(bookmarks, folders, current)),
-    [bookmarks, folders, current, searching, text, search],
+    () => (searching ? filterBookmarks(bookmarks, text, Infinity, search) : bookmarks.filter((b) => lookup(b.folder) === current)),
+    [bookmarks, lookup, current, searching, text, search],
   );
-  const rows = useMemo<Row[]>(() => {
+  const top = useMemo<Row[]>(() => {
+    if (searching || current) return [];
     const counts = folderCounts(bookmarks, folders);
-    const top: Row[] = searching || current ? [] : folders.map((f) => ({ folder: f, count: counts.get(f) ?? 0 }));
-    return [...top, ...shown.map((bookmark) => ({ bookmark }))];
-  }, [bookmarks, folders, current, searching, shown]);
+    return folders.map((f) => ({ folder: f, count: counts.get(f) ?? 0 }));
+  }, [bookmarks, folders, current, searching]);
+  const rows = useMemo<Row[]>(() => [...top, ...shown.map((bookmark) => ({ bookmark }))], [top, shown]);
   const nothingSaved = bookmarks.length === 0 && folders.length === 0;
   /** The bar with New folder. The menu offers it wherever the bar doesn't. */
   const folderBar = !selecting && !nothingSaved && !current && !searching;
@@ -162,11 +163,11 @@ export default function BrowserBookmarksScreen() {
   };
 
   // The folder every selected bookmark is in, or null when they differ.
-  const homes = new Set(selected.map((b) => folderOf(b, folders)));
+  const homes = new Set(selected.map((b) => lookup(b.folder)));
   const selectedFolder = homes.size === 1 ? [...homes][0] : null;
 
   const meta = (b: Bookmark) => {
-    const folder = searching ? folderOf(b, folders) : '';
+    const folder = searching ? lookup(b.folder) : '';
     return folder ? `${b.host} · ${folder}` : b.host;
   };
 
@@ -228,7 +229,7 @@ export default function BrowserBookmarksScreen() {
             select(b.id, true);
           }}
           accessibilityRole="button"
-          accessibilityLabel={`${b.title}, ${meta(b)}`}
+          accessibilityLabel={bc.itemWithDetails({ title: b.title, details: meta(b) })}
           accessibilityHint={S.hint}
           containerStyle={styles.rowOuter}
           style={styles.rowMain}
@@ -291,7 +292,7 @@ export default function BrowserBookmarksScreen() {
           <TextField
             leadingIcon="search"
             clearable
-            clearLabel="Clear search"
+            clearLabel={bc.filter.clearSearch}
             value={text}
             onChangeText={setText}
             placeholder={bookmarkCopy.searchPlaceholder}

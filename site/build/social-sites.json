@@ -1,0 +1,143 @@
+{
+  "guides": [
+    {
+      "slug": "social-media-downloader-android",
+      "published": "2026-12-30",
+      "short": "social media",
+      "title": "Social media downloader for Android | Maglev",
+      "description": "Find the right link to save a video, clip or photo gallery on Android. See what Maglev recognizes on YouTube, Instagram, X, Pinterest, TikTok and more.",
+      "h1": "Social media downloader for Android",
+      "answer": "Maglev reads links to individual videos, clips and photo posts on Android. Share a post with Maglev to see which files the site makes available. You can choose a video quality, keep audio where offered, or select pictures from supported galleries. Access varies by post and by site.",
+      "stepsTitle": "How to save a post from a social app",
+      "steps": [
+        [
+          "Open the post",
+          "Choose the individual video, clip or picture. A profile or a feed can contain many different posts and may have no downloadable file of its own."
+        ],
+        [
+          "Share its link",
+          "Tap Share and choose Maglev. If the app only offers Copy link, copy it, open Transfers in Maglev and tap + to paste it."
+        ],
+        [
+          "Review the choices",
+          "Check the title, format, item count and destination. Select the files you have permission to save, then start the download. You can follow its progress in Transfers."
+        ]
+      ],
+      "extra": {
+        "heading": "Which link should I share?",
+        "body": [
+          "These are links Maglev recognizes. A recognized link can still lead to a deleted post, a sign-in screen or a video the site does not make available.",
+          "The links in the table lead to step-by-step guides. For other sites, start with the [video and audio guide](docs/guides/video-and-audio) or the [photo guide](docs/guides/photos)."
+        ],
+        "table": {
+          "jump": "Find your site",
+          "caption": "Link types and limitations by site",
+          "columns": [
+            "Site",
+            "Link to use"
+          ],
+          "rows": [
+            [
+              "YouTube",
+              "Share a [video](youtube-downloader-android) or an individual [Short](youtube-shorts-downloader-android)."
+            ],
+            [
+              "Instagram",
+              "Choose the [Reel](instagram-reels-downloader) for video or the [post](instagram-photo-downloader-android) for a photo carousel."
+            ],
+            [
+              "X / Twitter",
+              "Share the [status containing the video](twitter-video-downloader). Photo-only posts can be unavailable."
+            ],
+            [
+              "Pinterest",
+              "Use a [Pin](pinterest-downloader-android). A mixed Pin can return just the video."
+            ],
+            [
+              "TikTok",
+              "Open a [creator’s video](tiktok-downloader-android) and share its link."
+            ],
+            [
+              "Reddit",
+              "Share the [post with the video](reddit-video-downloader-android). Reddit may ask you to sign in."
+            ],
+            [
+              "Facebook",
+              "Open the public video or Reel first. A group link may lead to a membership screen."
+            ],
+            [
+              "Bluesky",
+              "Share the individual post containing the photos. Select Photo if offered."
+            ],
+            [
+              "Flickr",
+              "Copy a public photo page. The largest size Flickr lists may differ from the original."
+            ],
+            [
+              "Tumblr",
+              "Use a specific photo or video post. Some blogs require sign-in."
+            ],
+            [
+              "Snapchat",
+              "Use a public Spotlight clip. Profiles and private messages are outside this workflow."
+            ],
+            [
+              "Twitch",
+              "Copy the clip link. A live channel cannot be saved as a finished video."
+            ],
+            [
+              "Vimeo",
+              "Share the video page. The owner’s access settings still apply."
+            ],
+            [
+              "LinkedIn",
+              "Share the individual video post. A profile or company page may not identify a video."
+            ],
+            [
+              "Streamable",
+              "Use a clip page while it is still available."
+            ],
+            [
+              "Rumble",
+              "Open the video itself before copying its address."
+            ],
+            [
+              "Bilibili",
+              "Use a video page or a b23.tv share link. Available formats can depend on your region."
+            ],
+            [
+              "VK",
+              "Use the individual video or clip. Maglev may ask you to sign in."
+            ]
+          ]
+        },
+        "after": [
+          "The project checks saved examples for YouTube, Instagram, X and TikTok in its [video tests](https://github.com/Kaos599/Maglev/tree/v1.8/scripts/fixtures/video-sites). These checks exercise the way Maglev reads video details. They cannot confirm that every post downloads today."
+        ]
+      },
+      "limits": [
+        "A private post may require an account that already has access. Follow the [sign-in guide](docs/guides/sign-in) if Maglev offers that option.",
+        "Some sites block automated reads or change how their pages work. A link that opens in a browser can still fail to download.",
+        "Maglev cannot save DRM-protected video or record an ongoing broadcast."
+      ],
+      "faq": [
+        [
+          "Can I save a whole profile?",
+          "This guide covers individual post links. For supported playlists, see the [playlist guide](docs/guides/playlists)."
+        ],
+        [
+          "Why is there no Photo option?",
+          "Maglev only shows the formats it finds. A video poster can look like a photo on the page without being a separate picture in the post."
+        ],
+        [
+          "What if I copied an expired media link?",
+          "Share the original post again so Maglev can look for a current file address. A temporary link to a file can expire even while the post is public."
+        ],
+        [
+          "Where can I see the full list of websites?",
+          "Check the [video site directory](docs/reference/supported-sites) for other supported pages and known limitations."
+        ]
+      ]
+    }
+  ]
+}

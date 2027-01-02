@@ -128,22 +128,6 @@ Maglev does not fetch video pages from addresses on your home network.
 
 Code: LAN_ADDRESS
 
-### Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later.
-
-Snapchat changed its site and the reader cannot read it right now.
-
-**What to do:** Wait for Maglev's automatic video-support update, then try again later.
-
-Code: SITE_SNAPCHAT_DOWN
-
-### Snapchat stories and profiles can't be saved.
-
-Snapchat stories and profiles are not supported.
-
-**What to do:** Try a direct Spotlight video link instead.
-
-Code: SITE_SNAPCHAT_STORY
-
 ### Your account can't watch this video. It may be for members only or private.
 
 Your signed-in account does not have permission to view this video.
@@ -251,3 +235,19 @@ X gives the video of a post but does not let Maglev read its photos.
 **What to do:** Open the post in Maglev's **Browser** tab to see the photos.
 
 Code: SITE_PHOTOS_REFUSED
+
+### Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later.
+
+Snapchat changed its site and the reader cannot read it right now.
+
+**What to do:** Wait for Maglev's automatic video-support update, then try again later.
+
+Code: SITE_SNAPCHAT_DOWN
+
+### Snapchat stories and profiles can't be saved.
+
+Snapchat stories and profiles are not supported.
+
+**What to do:** Try a direct Spotlight video link instead.
+
+Code: SITE_SNAPCHAT_STORY

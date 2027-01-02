@@ -4,20 +4,180 @@
  */
 import type { DownloadSnapshot } from 'maglev-engine';
 import { formatBytes, formatCompactAmount, formatSpeed } from '../constants/format.ts';
+import { engineText } from './engineText.ts';
 import { formatEta, smoothRate } from './rates.ts';
 import { doneLead } from './stats/format.ts';
-import { displayHold, reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
+import { displayHold, reasonFor, waitsForAccess, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink, refreshFailed } from './videoSiteRefresh.ts';
 import { isVideoSiteUrl } from './videoSites.ts';
 import { scrubUrl } from './backup/format.ts';
 import { isApk } from './fileKind.ts';
 import { canInstallApks } from './installFlag.ts';
-import { BROWSER_FILE_REFUSED, BROWSER_LINK_REFUSED, RELINK, audioCopy, existingFile, keptLinkCopy, queueCopy, quickShareCopy, sessionCopy, sortByTypeCopy } from '../constants/copy.ts';
+import { BROWSER_FILE_REFUSED, BROWSER_LINK_REFUSED, RELINK, allFilesAccessCopy, audioCopy, existingFile, keptLinkCopy, queueCopy, quickShareCopy, sessionCopy, sortByTypeCopy } from '../constants/copy.ts';
 import { isExpiredLink } from '../modules/maglev-engine/src/linkText.ts';
 import { sessionOpen, sessionOver, sessionWhy } from './browser/sessionHandOff.ts';
 import { debridRowCopy } from './debridCopy.ts';
 import type { DebridService } from 'maglev-engine';
+import { defineCopy, inLanguageOf } from './i18n/defineCopy.ts';
+import { msg, plural } from './i18n/messages.ts';
+import { formatGroupedNumber } from './i18n/locale.ts';
+
+const downloadCopy = defineCopy('download', {
+  folderGone: 'Folder not available',
+  folderGoneText: 'The folder isn\'t available. Is the SD card in?',
+  storageFailed: 'Couldn\'t save the file',
+  tooBig: 'This file is bigger than the card\'s format allows (4 GB). Use phone storage.',
+  localBlocked: 'A redirect tried to send Maglev to a device on your network, so it stopped.',
+  lanAddress: 'This address points to a device on your network.',
+  lanBody: 'If it\'s your own server, allow this device. Only do this for devices you trust.',
+  policyBlocked: 'Blocked by your Wi-Fi-only or VPN setting.',
+  permission: 'Maglev can\'t write to that folder.',
+  permissionCard: 'Can\'t write to folder',
+  wifiAnyway: 'Just this one. Wi-Fi only stays on.',
+  notFileBody: 'This is a web page, not a file. On the page, long-press the download button, tap Copy link address, then paste it here.',
+  stalled: 'Waiting for the server',
+  connecting: 'Connecting to the server',
+  stalledError: 'The server stopped sending data.',
+  authRequired: 'This link needs you to sign in again. Paste the link again.',
+  noApp: 'No app on this phone can open this file.',
+  folderUnreadable: 'Maglev can\'t open that folder any more.',
+  noAppHelp: 'No app can open this file.',
+  folderLost: 'Maglev lost access to the folder this file is in.',
+  fileMissingLead: 'File deleted outside Maglev',
+  fileMissingBody: 'The file was deleted or moved outside Maglev. Download it again, or remove it from the list.',
+  probeBlocked: 'Your network settings block downloads right now. Open settings to change that, or add it anyway and it starts when downloads are allowed.',
+  authBody: 'This site wants you to sign in. Sign in on the site in your browser, copy the download link again, and paste it here.',
+  linkRefusedBody: 'The site refused this link. Open its page again, then retry.',
+  linkRefusedProbe: "The site refused this link. Open the page in Maglev's browser and start the download from there, or paste a fresh link.",
+  noConnection: 'No connection',
+  connectionRetry: 'Check your connection, then try again.',
+  allowDeviceFailed: "Couldn't allow that device.",
+  unexpectedStatus: 'Something went wrong',
+  unexpectedProblem: 'Something went wrong.',
+  gettingInfo: 'Getting info',
+  finishing: 'Finishing',
+  paused: 'Paused',
+  signInPaste: 'Needs sign-in · Paste new link',
+  actions: {
+    pause: 'Pause',
+    resume: 'Resume',
+    resumeAnyway: 'Resume anyway',
+    resumeMobile: 'Download now on mobile data',
+    retry: 'Retry',
+    restart: 'Start over',
+    downloadAgain: 'Download again',
+    open: 'Open',
+    install: 'Install',
+    pasteAnother: 'Paste another link',
+    freshLink: 'Update',
+    debridFresh: 'Get a fresh link',
+    remove: 'Remove',
+    pickFolder: 'Pick folder again',
+    openSettings: 'Open settings',
+    changeSettings: 'Change in Settings',
+    freeSpace: 'Free up space',
+    moveToPhone: 'Move to phone storage',
+  },
+  copyFailedLead: 'Couldn\'t save to your folder',
+  copyFailed: 'Maglev couldn\'t move this file into your download folder. It is kept safe in the app. Pick the folder again in Storage settings and Maglev tries again.',
+  cardFull: 'Your SD card is full. Free up space on it and Maglev tries again.',
+  copyTooBig: 'This file is bigger than the card\'s format allows (4 GB), so it\'s kept on the phone in Maglev. Move it to phone storage to put it in Download/Maglev.',
+  cardTooBigTitle: 'Too big for the SD card',
+  moving: 'Moving to phone storage…',
+  moveFailed: 'Couldn\'t move the file. It\'s still in Maglev.',
+  copyTooBigLead: 'Too big for the SD card',
+  cardFullLead: 'SD card is full',
+  moved: msg<{ folder: string }>('Moved to {{folder}} on your phone.'),
+  safeInMaglev: 'Your file is safe in Maglev. In Save to, pick the same folder again to restore access. Maglev will retry the copy.',
+  freshLinkFailed: 'Couldn\'t update. Check your connection, or paste a new link.',
+  videoUpdateLead: 'Video sites need an update',
+  videoUpdateBody: 'Video sites need an update. Tap Update to get the newest reader and try again.',
+  allowDevice: 'Allow this device',
+  pasteNew: 'Paste new link',
+  folderOpenFailed: 'Couldn\'t open the folder.',
+  shareFailed: 'Couldn\'t share this file.',
+  linkCopied: 'Link copied',
+  privateLink: 'This link is private to your account',
+  noResume: 'This server can\'t resume. Pausing starts over.',
+  otherFile: 'That link points to a different file · Start over',
+  changedFile: 'The file changed on the server while downloading · Download again',
+  pageNotFile: 'This link opens a web page, not a file',
+  checksum: 'File doesn\'t match the checksum',
+  copying: 'copying',
+  copyingPercent: msg<{ percent: number }>('copying, {{percent}} percent'),
+  done: 'done',
+  doneBytes: msg<{ bytes: string }>('done, {{bytes}}'),
+  sizeUnknown: 'size unknown',
+  downloadedSoFar: msg<{ bytes: string }>('{{bytes}} so far'),
+  percent: msg<{ percent: number }>('{{percent}} percent'),
+  amountOf: msg<{ downloaded: string; size: string }>('{{downloaded}} of {{size}}'),
+  detailPair: msg<{ first: string; second: string }>('{{first}}. {{second}}'),
+  etaLeft: msg<{ eta: string }>('{{eta}} left'),
+  downloading: 'Downloading',
+  deviceBlocked: msg<{ device: string; body: string }>('{{device}} is a device on your network. {{body}}'),
+  notFoundDevice: 'Couldn\'t find that device. Check the address and your connection.',
+  noLongerNeeds: 'This download doesn\'t need that anymore.',
+  fileNotThere: 'That file isn\'t there any more.',
+  cannotOpenFile: 'Couldn\'t open that file.',
+  webPageNotFile: 'This is a web page, not a file. Open the page and use its own download button.',
+  signInOnSite: 'This site wants you to sign in. Sign in on the site, then use its download button again.',
+  removeFromList: 'Remove from list',
+  fileGone: 'The file is already gone from your device.',
+  removeKeepFile: 'Remove (keep file)',
+  removeDeleteFile: 'Remove and delete file',
+  fileMayStay: 'The file can stay on your device or be deleted too.',
+  removeKeepPartial: 'Remove (keep partial file)',
+  removeDeletePartial: 'Remove and delete partial file',
+  partMayStay: 'The part that was downloaded can stay on your device or be deleted too.',
+  needsSignin: 'Needs sign-in',
+  siteRefused: 'Site refused',
+  linkExpired: 'Link expired',
+  serverNoLongerAccepts: 'The server no longer accepts this link.',
+  whyConnecting: 'Why it hasn\'t started',
+  whyStopped: 'Why it stopped',
+  torrentConnecting: 'Maglev knows who has this and is connecting to them. Popular torrents usually start within a minute.',
+  torrentNoPeers: 'No one sharing this has been found yet. Maglev keeps asking trackers and other peers.',
+  torrentNoPeersPrivate: 'No one sharing this has been found yet. Maglev keeps asking its tracker.',
+  resolvingSentence: 'Maglev needs this torrent\'s file list from someone who has it.',
+  resolvingNoPeers: ' No one sharing it has been found yet.',
+  askTrackers: 'Ask trackers again',
+  none: ', none sending',
+  peersFound: 'Peers found',
+  addressesFound: 'Addresses found',
+  connected: 'Connected',
+  trackersReplied: 'Trackers replied',
+  tryingFor: 'Trying for',
+  lastData: 'Last data',
+  server: 'Server',
+  torrentNoneReached: plural({
+    one: "Maglev found {{count}} peer but none has answered yet. Many are behind home or mobile networks that can't take a connection. Maglev keeps trying the rest.",
+    other: "Maglev found {{count}} peers but none has answered yet. Many are behind home or mobile networks that can't take a connection. Maglev keeps trying the rest.",
+  }),
+  torrentConnectedNoData: plural({
+    one: 'Connected to {{count}} peer, waiting for one to send data. Peers often make a newcomer wait a little.',
+    other: 'Connected to {{count}} peers, waiting for one to send data. Peers often make a newcomer wait a little.',
+  }),
+  torrentWaiting: msg<{ quiet: string }>('No data for {{quiet}}. The peers it had stopped sending. Maglev keeps looking.'),
+  stopsWaiting: msg<{ limit: string }>(' After {{limit}} with no one sharing, it stops waiting.'),
+  resolvingAsking: plural({
+    one: ' Trying {{count}} address the network returned.',
+    other: ' Trying {{count}} addresses the network returned.',
+  }),
+  askedWait: msg<{ secs: number }>('Asked · try again in {{secs}} s'),
+  linkConnecting: msg<{ host: string }>('Waiting for {{host}} to send the file.'),
+  linkWaiting: msg<{ host: string }>('{{host}} stopped sending. Maglev retries by itself.'),
+  spanSeconds: msg<{ seconds: number }>('{{seconds}} s'),
+  spanMinutes: msg<{ minutes: number }>('{{minutes}} min'),
+  spanHours: msg<{ hours: number; rest: string }>('{{hours}} h {{rest}}'),
+  onlyHours: msg<{ hours: number }>('{{hours}} h'),
+  hourCount: plural({ one: '{{count}} hour', other: '{{count}} hours' }),
+  trackerCount: msg<{ working: number; total: number }>('{{working}} of {{total}}'),
+  dataAgo: msg<{ span: string }>('{{span}} ago'),
+  expiredUpdate: 'Link expired · Update',
+  refusedPaste: 'Site refused · Paste new link',
+  expiredPaste: 'Link expired · Paste new link',
+});
 
 export type DownloadTone = 'muted' | 'accent' | 'warning' | 'danger' | 'download';
 export type DownloadActionKind =
@@ -37,6 +197,8 @@ export type DownloadActionKind =
   | 'open'
   | 'pickFolder'
   | 'openNetworkSettings'
+  /** Android's page with the switch for access to all files. */
+  | 'allFilesSettings'
   | 'freeSpace'
   | 'chooseExisting'
   | 'moveToPhone';
@@ -51,60 +213,59 @@ export interface DownloadAction {
 }
 
 /** The card line: short, so the percent and amount stay readable. */
-const FOLDER_GONE_CARD = 'Folder not available';
-const FOLDER_GONE_TEXT = "The folder isn't available. Is the SD card in?";
+const FOLDER_GONE_CARD = downloadCopy.folderGone;
+const FOLDER_GONE_TEXT = downloadCopy.folderGoneText;
 /** A download that stopped because its folder is gone or the storage failed to keep a write, the phone's own too: the engine sends one code for both. */
-const STORAGE_FAILED_CARD = "Couldn't save the file";
+const STORAGE_FAILED_CARD = downloadCopy.storageFailed;
 const STORAGE_FAILED_TEXT = RELINK.storageFailed;
-const TOO_BIG_TEXT = "This file is bigger than the card's format allows (4 GB). Use phone storage.";
-const LOCAL_BLOCKED_TEXT = 'A redirect tried to send Maglev to a device on your network, so it stopped.';
-const LAN_ADDRESS_TEXT = 'This address points to a device on your network.';
-const LAN_ADDRESS_BODY = "If it's your own server, allow this device. Only do this for devices you trust.";
-const POLICY_BLOCKED_TEXT = 'Blocked by your Wi-Fi-only or VPN setting.';
-export const PERMISSION_TEXT = "Maglev can't write to that folder.";
+const TOO_BIG_TEXT = downloadCopy.tooBig;
+const LOCAL_BLOCKED_TEXT = downloadCopy.localBlocked;
+const LAN_ADDRESS_TEXT = downloadCopy.lanAddress;
+const LAN_ADDRESS_BODY = downloadCopy.lanBody;
+const POLICY_BLOCKED_TEXT = downloadCopy.policyBlocked;
+export const PERMISSION_TEXT = downloadCopy.permission;
 /** The card line for it: the full sentence is wider than the row once the amount sits beside it. */
-const PERMISSION_CARD = "Can't write to folder";
-export const WIFI_ANYWAY_NOTE = 'Just this one. Wi-Fi only stays on.';
-const NOT_A_FILE_BODY =
-  'This is a web page, not a file. On the page, long-press the download button, tap Copy link address, then paste it here.';
-const STALLED_TEXT = 'Waiting for the server';
-const CONNECTING_SERVER_TEXT = 'Connecting to the server';
-const STALLED_ERROR_TEXT = 'The server stopped sending data.';
-const AUTH_REQUIRED_TEXT = 'This link needs you to sign in again. Paste the link again.';
-const NO_APP_TEXT = 'No app on this phone can open this file.';
+const PERMISSION_CARD = downloadCopy.permissionCard;
+export const WIFI_ANYWAY_NOTE = downloadCopy.wifiAnyway;
+const NOT_A_FILE_BODY = downloadCopy.notFileBody;
+const STALLED_TEXT = downloadCopy.stalled;
+const CONNECTING_SERVER_TEXT = downloadCopy.connecting;
+const STALLED_ERROR_TEXT = downloadCopy.stalledError;
+const AUTH_REQUIRED_TEXT = downloadCopy.authRequired;
+const NO_APP_TEXT = downloadCopy.noApp;
 /** Open on a file in a folder Maglev can't read any more (the grant was withdrawn or the folder moved). */
-export const FOLDER_UNREADABLE_TEXT = "Maglev can't open that folder any more.";
-export const NO_APP_HELP_TEXT = 'No app can open this file.';
+export const FOLDER_UNREADABLE_TEXT = downloadCopy.folderUnreadable;
+export const NO_APP_HELP_TEXT = downloadCopy.noAppHelp;
 /** Open on a file whose folder lost its grant, when picking the download folder again would not bring it back. */
-export const FOLDER_ACCESS_LOST_TEXT = "Maglev lost access to the folder this file is in.";
+export const FOLDER_ACCESS_LOST_TEXT = downloadCopy.folderLost;
 /** A finished download whose file a check found gone. Same words as the torrent banner ("1 file was deleted outside Maglev."). */
-export const FILE_MISSING_LEAD = 'File deleted outside Maglev';
+export const FILE_MISSING_LEAD = downloadCopy.fileMissingLead;
 /** A finished download whose move into the chosen folder failed. The file is safe in app storage and the move is tried again. */
-export const COPY_FAILED_LEAD = "Couldn't save to your folder";
-export const COPY_FAILED_TEXT = "Maglev couldn't move this file into your download folder. It is kept safe in the app. Pick the folder again in Storage settings and Maglev tries again.";
+export const COPY_FAILED_LEAD = downloadCopy.copyFailedLead;
+export const COPY_FAILED_TEXT = downloadCopy.copyFailed;
 /** The move failed because the SD card is full (Kotlin's `copy_failed_reason: card_full`). It is tried again. */
-const CARD_FULL_TEXT = 'Your SD card is full. Free up space on it and Maglev tries again.';
+const CARD_FULL_TEXT = downloadCopy.cardFull;
 /**
  * The move failed because the file is over 4 GB and the card's format (FAT32) can't hold it (`too_big`). It is never
  * tried again in that folder; the file stays in app storage, where Open and Share still work, until Move to phone
  * storage (the row's button; Move to… on a torrent's page) puts it in Download/Maglev. Picking another folder copies it
  * there instead. The saved mark survives a restart (Kotlin `StorageManager.markCopyTooBig`).
  */
-const COPY_TOO_BIG_TEXT = "This file is bigger than the card's format allows (4 GB), so it's kept on the phone in Maglev. Move it to phone storage to put it in Download/Maglev.";
+const COPY_TOO_BIG_TEXT = downloadCopy.copyTooBig;
 /**
  * A selection with a file over 4 GB for a folder on a FAT32 SD card, refused before it starts. The same words as the
  * engine's FILE_TOO_LARGE (`TOO_BIG_TEXT`) and the share card (QuickShareText.kt TOO_BIG_FOR_CARD).
  */
-export const CARD_TOO_BIG_TITLE = 'Too big for the SD card';
+export const CARD_TOO_BIG_TITLE = downloadCopy.cardTooBigTitle;
 export const CARD_TOO_BIG_TEXT = TOO_BIG_TEXT;
 /** While Move to phone storage runs: a big file can take a minute when Android copies it. */
-export const MOVING_TO_PHONE_TEXT = 'Moving to phone storage…';
+export const MOVING_TO_PHONE_TEXT = downloadCopy.moving;
 /** After Move to phone storage: where the file is now. */
-export const MOVED_TO_PHONE_TEXT = (folder: string) => `Moved to ${folder} on your phone.`;
-export const MOVE_TO_PHONE_FAILED_TEXT = "Couldn't move the file. It's still in Maglev.";
+export const MOVED_TO_PHONE_TEXT = (folder: string) => downloadCopy.moved({ folder });
+export const MOVE_TO_PHONE_FAILED_TEXT = downloadCopy.moveFailed;
 /** Short leads for a torrent row whose move failed because of the card. */
-export const COPY_TOO_BIG_LEAD = 'Too big for the SD card';
-export const CARD_FULL_LEAD = 'SD card is full';
+export const COPY_TOO_BIG_LEAD = downloadCopy.copyTooBigLead;
+export const CARD_FULL_LEAD = downloadCopy.cardFullLead;
 
 /**
  * What a failed move says. The card's own limits get their own words: a file over 4 GB on a FAT32 card (not tried
@@ -115,26 +276,23 @@ export function copyFailedText(d: Pick<DownloadSnapshot, 'copyFailedReason' | 'f
   if (d.copyFailedReason === 'card_full') return CARD_FULL_TEXT;
   // A debrid download keeps the folder it was added with, so a new pick in Settings wouldn't reach it either.
   if (d.folder?.includes('/Staging/.picked/') || d.folder?.includes('/Staging/.debrid/')) {
-    return 'Your file is safe in Maglev. In Save to, pick the same folder again to restore access. Maglev will retry the copy.';
+    return downloadCopy.safeInMaglev;
   }
   return COPY_FAILED_TEXT;
 }
-const FILE_MISSING_TEXT = 'The file was deleted or moved outside Maglev. Download it again, or remove it from the list.';
-const PROBE_BLOCKED_BODY =
-  'Your network settings block downloads right now. Open settings to change that, or add it anyway and it starts when downloads are allowed.';
-const AUTH_BODY =
-  'This site wants you to sign in. Sign in on the site in your browser, copy the download link again, and paste it here.';
+const FILE_MISSING_TEXT = downloadCopy.fileMissingBody;
+const PROBE_BLOCKED_BODY = downloadCopy.probeBlocked;
+const AUTH_BODY = downloadCopy.authBody;
 /** The fresh-link button could not get a new link (the site is still refusing, or there is no connection). */
-export const FRESH_LINK_FAILED_TEXT = "Couldn't update. Check your connection, or paste a new link.";
+export const FRESH_LINK_FAILED_TEXT = downloadCopy.freshLinkFailed;
 
 /** A video-site download refused again after the one automatic re-read of its page. */
-export const VIDEO_SITES_UPDATE_LEAD = 'Video sites need an update';
-const VIDEO_SITES_UPDATE_TEXT = 'Video sites need an update. Tap Update to get the newest reader and try again.';
+export const VIDEO_SITES_UPDATE_LEAD = downloadCopy.videoUpdateLead;
+const VIDEO_SITES_UPDATE_TEXT = downloadCopy.videoUpdateBody;
 
 /** A 403 with no sign-in details (LINK_REFUSED): the site refused the link itself. */
-const LINK_REFUSED_TEXT = 'The site refused this link. Open its page again, then retry.';
-const LINK_REFUSED_PROBE_BODY =
-  "The site refused this link. Open the page in Maglev's browser and start the download from there, or paste a fresh link.";
+const LINK_REFUSED_TEXT = downloadCopy.linkRefusedBody;
+const LINK_REFUSED_PROBE_BODY = downloadCopy.linkRefusedProbe;
 
 /** The phone has no usable network (Kotlin's `offline` block). A card that is not flowing says so instead of "Waiting for the server". */
 function isOffline(ctx: BlockContext): boolean {
@@ -240,12 +398,12 @@ export function downloadProgressLabel(d: DownloadSnapshot): string {
   if (d.state === 'finished') {
     if (d.copyFailed) return COPY_FAILED_LEAD;
     // Still being copied into the chosen folder: the download is done, the move isn't.
-    if (d.copyPending) return typeof d.copyProgress === 'number' ? `copying, ${Math.round(d.copyProgress * 100)} percent` : 'copying';
+    if (d.copyPending) return typeof d.copyProgress === 'number' ? downloadCopy.copyingPercent({ percent: Math.round(d.copyProgress * 100) }) : downloadCopy.copying;
     const known = d.size && d.size > 0 ? d.size : d.downloaded;
-    return known > 0 ? `done, ${formatBytes(known)}` : 'done';
+    return known > 0 ? downloadCopy.doneBytes({ bytes: formatBytes(known) }) : downloadCopy.done;
   }
-  if (audioConvertFraction(d) === null && isSizeUnknown(d)) return d.downloaded > 0 ? `${formatBytes(d.downloaded)} so far` : 'size unknown';
-  return `${Math.round(downloadProgress(d) * 100)} percent`;
+  if (audioConvertFraction(d) === null && isSizeUnknown(d)) return d.downloaded > 0 ? downloadCopy.downloadedSoFar({ bytes: formatBytes(d.downloaded) }) : downloadCopy.sizeUnknown;
+  return downloadCopy.percent({ percent: Math.round(downloadProgress(d) * 100) });
 }
 
 /** 0 to 1. Unknown size reads as 0; check `isSizeUnknown` and show an indeterminate bar instead. */
@@ -313,23 +471,29 @@ function startedPct(d: DownloadSnapshot): number | null {
 }
 
 /** "412 MB of 1.2 GB" once something has arrived (just "412 MB" with no known size), else the size, else "—". */
+// i18n-ok: The strings "amount" and "size" below are DownloadSlot discriminants, not copy.
 function amountOrSize(d: DownloadSnapshot, shortOpt: boolean | ((fullChars: number) => boolean) = false, extraChars = 0, compact = false): { value: string; slot: DownloadSlot; full?: string } {
   if (d.size && d.size > 0) {
     const size = `${d.stream ? '~' : ''}${formatBytes(d.size)}`;
-    if (d.downloaded <= 0) return { value: size, slot: 'size' };
-    const full = `${formatBytes(d.downloaded)} of ${size}`;
+    if (d.downloaded <= 0) return { value: size, slot: 'size' }; // i18n-ok: "size" is a DownloadSlot discriminant.
+    const full = downloadCopy.amountOf({ downloaded: formatBytes(d.downloaded), size });
     // `extraChars` is what sits beside the amount on the right (" · 8.4 MB/s"), so the narrow-card test sees the whole text.
     const short = typeof shortOpt === 'function' ? shortOpt(full.length + extraChars) : shortOpt;
-    if (!short) return { value: full, slot: 'amount' };
+    if (!short) return { value: full, slot: 'amount' }; // i18n-ok: "amount" is a DownloadSlot discriminant.
     // While data flows, "134/587 MB" first; the amount alone only when that does not fit either.
     if (compact) {
       const text = formatCompactAmount(d.downloaded, d.size, d.stream ? '~' : '');
-      if (typeof shortOpt === 'function' && !shortOpt(text.length + extraChars)) return { value: text, slot: 'amount', full };
+      if (typeof shortOpt === 'function' && !shortOpt(text.length + extraChars)) return { value: text, slot: 'amount', full }; // i18n-ok: "amount" is a DownloadSlot discriminant.
     }
-    return { value: formatBytes(d.downloaded), slot: 'amount', full };
+    return { value: formatBytes(d.downloaded), slot: 'amount', full }; // i18n-ok: "amount" is a DownloadSlot discriminant.
   }
   // Unknown total: only what has arrived.
-  return d.downloaded > 0 ? { value: formatBytes(d.downloaded), slot: 'amount' } : { value: '—', slot: 'size' };
+  return d.downloaded > 0 ? { value: formatBytes(d.downloaded), slot: 'amount' } : { value: '—', slot: 'size' }; // i18n-ok: "amount" and "size" are DownloadSlot discriminants.
+}
+
+/** Waits for Android's access to all files, whichever stopped state the code comes with. */
+function heldForAccess(d: DownloadSnapshot): boolean {
+  return waitsForAccess(d) && (d.state === 'paused' || d.state === 'error');
 }
 
 /** The status under the bar. `etaLabel` is the stable label from `formatEta`. */
@@ -349,10 +513,14 @@ export function downloadStatus(
   } = {},
 ): DownloadStatus {
   const right = amountOrSize(d, opts.shortAmount);
-  const held = (lead: string, tone: DownloadTone, note?: string) => mk(lead, tone, startedPct(d), right.value, right.slot, [right.full, note].filter(Boolean).join('. ') || null);
+  const held = (lead: string, tone: DownloadTone, note?: string) => {
+    const extra = right.full && note ? downloadCopy.detailPair({ first: right.full, second: note }) : right.full || note || null;
+    return mk(lead, tone, startedPct(d), right.value, right.slot, extra);
+  };
+  if (heldForAccess(d)) return held(allFilesAccessCopy.held, 'muted');
   switch (d.state) {
     case 'resolving':
-      return mk('Getting info', 'muted', null, '—', 'size');
+      return mk(downloadCopy.gettingInfo, 'muted', null, '—', 'size');
     case 'queued':
       return held(reasonFor('queued', ctx)!.short, 'muted');
     case 'downloading': {
@@ -364,7 +532,7 @@ export function downloadStatus(
       const flowing = situation === 'flowing';
       const eta = etaLabel ?? formatEta(d.eta, null);
       const hasEta = !isSizeUnknown(d) && d.eta >= 0 && eta !== '—';
-      const lead = hasEta ? `${eta} left` : 'Downloading';
+      const lead = hasEta ? downloadCopy.etaLeft({ eta }) : downloadCopy.downloading;
       const pct = hasEta || flowing ? wholePercent(d) : startedPct(d);
       if (flowing) {
         // Right side: the amount in the telemetry colour, then the speed.
@@ -383,7 +551,7 @@ export function downloadStatus(
       if (d.pausedBy === 'storage_unavailable') return held(FOLDER_GONE_CARD, 'danger', FOLDER_GONE_TEXT);
       // Added with Add to queue and never started: the row says what the header above it says.
       if (d.notStarted && (!d.pausedBy || d.pausedBy === 'user')) return held(queueCopy.rowStatus, 'muted');
-      return held(reasonFor(displayHold(d.pausedBy, ctx.blocks), ctx)?.short ?? 'Paused', 'muted');
+      return held(reasonFor(displayHold(d.pausedBy, ctx.blocks), ctx)?.short ?? downloadCopy.paused, 'muted');
     }
     case 'verifying': {
       // A conversion (MP3 or Opus) says so for its whole length. The percent shows once the conversion has reported one; before
@@ -394,12 +562,12 @@ export function downloadStatus(
         const converting = audioConvertFraction(d);
         return mk(makingLead(d), 'muted', converting === null ? null : Math.floor(Math.round(converting * 1000) / 10), size, 'size');
       }
-      return mk('Finishing', 'muted', null, size, 'size');
+      return mk(downloadCopy.finishing, 'muted', null, size, 'size');
     }
     case 'finished':
       if (d.copyFailed) return mk(COPY_FAILED_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, copyFailedText(d));
       // Still in app storage: the move into the folder is running and may yet fail, so it is not Done.
-      if (d.copyPending) return mk('Finishing', 'muted', typeof d.copyProgress === 'number' ? Math.round(d.copyProgress * 100) : null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined);
+      if (d.copyPending) return mk(downloadCopy.finishing, 'muted', typeof d.copyProgress === 'number' ? Math.round(d.copyProgress * 100) : null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined);
       if (d.fileMissing) return mk(FILE_MISSING_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, FILE_MISSING_TEXT);
       if (d.sortFallback) {
         const rootLeaf = opts.rootName || (d.folder.split(/[\\/]/).filter(Boolean).pop() || 'Maglev');
@@ -410,17 +578,17 @@ export function downloadStatus(
     case 'needs_link':
       // A debrid link is renewed by its job, so there is never a link to paste: the job's own words, or the job's stop.
       if (d.debridJobId) return held(opts.debrid?.stoppedTitle || debridRowCopy.freshLink(opts.debrid?.service ?? null), opts.debrid?.stoppedTitle ? 'danger' : 'muted');
-      if (waitsPaused(d)) return held('Paused', 'muted');
+      if (waitsPaused(d)) return held(downloadCopy.paused, 'muted');
       if (sessionOpen(d)) return held(sessionWords(d).lead, ['page', 'refused'].includes(sessionWhy(d)) && refusedByCode(d) ? 'danger' : 'warning');
-      if (offersFreshLink(d)) return held(d.error?.code === 'LINK_REFUSED' ? VIDEO_SITES_UPDATE_LEAD : 'Link expired · Update', 'danger');
+      if (offersFreshLink(d)) return held(d.error?.code === 'LINK_REFUSED' ? VIDEO_SITES_UPDATE_LEAD : downloadCopy.expiredUpdate, 'danger');
       // A link whose only secret was its token, which the restart couldn't give back: nobody has to sign in.
       if (d.linkNotKept === true) return held(keptLinkCopy.lead, 'danger');
       return held(
         d.error?.code === 'AUTH_REQUIRED'
-          ? opts.signsInHere ? sessionCopy.signin.lead : 'Needs sign-in · Paste new link'
+          ? opts.signsInHere ? sessionCopy.signin.lead : downloadCopy.signInPaste
           : refusedByCode(d) || sessionOver(d)
-            ? 'Site refused · Paste new link'
-            : 'Link expired · Paste new link',
+            ? downloadCopy.refusedPaste
+            : downloadCopy.expiredPaste,
         'danger',
       );
     case 'error':
@@ -429,7 +597,7 @@ export function downloadStatus(
       if (errorKind(d.error?.code, d.error?.httpStatus) === 'permission') return held(PERMISSION_CARD, 'danger', PERMISSION_TEXT);
       return held(errorLine(d), 'danger');
     default:
-      return mk('Getting info', 'muted', null, '—', 'size');
+      return mk(downloadCopy.gettingInfo, 'muted', null, '—', 'size');
   }
 }
 
@@ -459,13 +627,13 @@ export function smoothDownloadsSpeed(
 function errorLine(d: DownloadSnapshot): string {
   switch (errorKind(d.error?.code, d.error?.httpStatus)) {
     case 'fileChanged':
-      return 'That link points to a different file · Start over';
+      return downloadCopy.otherFile;
     case 'changedWhileDownloading':
-      return 'The file changed on the server while downloading · Download again';
+      return downloadCopy.changedFile;
     case 'notAFile':
-      return 'This link opens a web page, not a file';
+      return downloadCopy.pageNotFile;
     case 'checksum':
-      return "File doesn't match the checksum";
+      return downloadCopy.checksum;
     case 'permission':
       return PERMISSION_TEXT;
     case 'folderGone':
@@ -485,7 +653,7 @@ function errorLine(d: DownloadSnapshot): string {
     case 'stalled':
       return STALLED_ERROR_TEXT;
     default:
-      return d.error?.message || 'Something went wrong';
+      return engineText(d.error, downloadCopy.unexpectedStatus);
   }
 }
 
@@ -515,8 +683,10 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
   if (d.state === 'downloading' && d.stalled) {
     if (!isOffline(ctx)) return STALLED_TEXT;
     const r = reasonFor('offline')!;
-    return `${r.title}. ${r.body}`;
+    return downloadCopy.detailPair({ first: r.title, second: r.body });
   }
+  // The row's words say it all, and the button is under them.
+  if (heldForAccess(d)) return null;
   if (d.state === 'paused' && d.pausedBy === 'storage_unavailable') return FOLDER_GONE_TEXT;
   if (d.state === 'finished' && d.copyFailed) return copyFailedText(d);
   if (d.state === 'finished' && d.fileMissing) return FILE_MISSING_TEXT;
@@ -538,38 +708,42 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
   return null;
 }
 
-export const ALLOW_DEVICE_LABEL = 'Allow this device';
+export const ALLOW_DEVICE_LABEL = downloadCopy.allowDevice;
+/** A message of that question, for the words shown beside it (`inLanguageOf`). */
+export const ALLOW_DEVICE_QUESTION = 'download.allowDevice'; // i18n-ok: message key
 /** The question for one device named by its host (and port), when several files were added at once. */
-export const allowDeviceText = (device: string): string => `${device} is a device on your network. ${LAN_ADDRESS_BODY}`;
+export const allowDeviceText = (device: string): string => inLanguageOf(ALLOW_DEVICE_QUESTION, downloadCopy.deviceBlocked)({ device, body: LAN_ADDRESS_BODY });
 
-export const PASTE_NEW_LINK_LABEL = 'Paste new link';
+export const PASTE_NEW_LINK_LABEL = downloadCopy.pasteNew;
 
 const A = {
-  pause: { kind: 'pause', icon: 'pause', label: 'Pause' },
-  resume: { kind: 'resume', icon: 'play', label: 'Resume' },
-  resumeAnyway: { kind: 'resumeAnyway', icon: 'play', label: 'Resume anyway' },
-  resumeMobile: { kind: 'resumeAnyway', icon: 'play', label: 'Download now on mobile data' },
-  retry: { kind: 'retry', icon: 'retry', label: 'Retry' },
-  restart: { kind: 'restart', icon: 'retry', label: 'Start over' },
-  downloadAgain: { kind: 'downloadAgain', icon: 'retry', label: 'Download again' },
-  removeFromList: { kind: 'remove', icon: 'trash', label: 'Remove from list' },
+  pause: { kind: 'pause', icon: 'pause', label: downloadCopy.actions.pause },
+  resume: { kind: 'resume', icon: 'play', label: downloadCopy.actions.resume },
+  resumeAnyway: { kind: 'resumeAnyway', icon: 'play', label: downloadCopy.actions.resumeAnyway },
+  resumeMobile: { kind: 'resumeAnyway', icon: 'play', label: downloadCopy.actions.resumeMobile },
+  retry: { kind: 'retry', icon: 'retry', label: downloadCopy.actions.retry },
+  restart: { kind: 'restart', icon: 'retry', label: downloadCopy.actions.restart },
+  downloadAgain: { kind: 'downloadAgain', icon: 'retry', label: downloadCopy.actions.downloadAgain },
+  removeFromList: { kind: 'remove', icon: 'trash', label: downloadCopy.removeFromList },
   allowDevice: { kind: 'allowDevice', icon: 'link', label: ALLOW_DEVICE_LABEL },
-  open: { kind: 'open', icon: 'external', label: 'Open' },
-  install: { kind: 'open', icon: 'file-app', label: 'Install' },
+  open: { kind: 'open', icon: 'external', label: downloadCopy.actions.open },
+  install: { kind: 'open', icon: 'file-app', label: downloadCopy.actions.install },
   newLink: { kind: 'newLink', icon: 'link', label: PASTE_NEW_LINK_LABEL },
   openSite: { kind: 'openSite', icon: 'external', label: sessionCopy.openPage },
   signInSite: { kind: 'openSite', icon: 'external', label: sessionCopy.signIn },
   // A share link with no file behind it can't take a new link (that keeps the bytes of the same file): Add a link opens.
-  pasteAnother: { kind: 'pasteAnother', icon: 'link', label: 'Paste another link' },
-  freshLink: { kind: 'freshLink', icon: 'retry', label: 'Update' },
-  debridFresh: { kind: 'freshLink', icon: 'retry', label: 'Get a fresh link' },
-  remove: { kind: 'remove', icon: 'trash', label: 'Remove' },
-  pickFolder: { kind: 'pickFolder', icon: 'folder', label: 'Pick folder again' },
-  openSettings: { kind: 'openNetworkSettings', icon: 'settings', label: 'Open settings' },
-  freeSpace: { kind: 'freeSpace', icon: 'trash', label: 'Free up space' },
+  pasteAnother: { kind: 'pasteAnother', icon: 'link', label: downloadCopy.actions.pasteAnother },
+  freshLink: { kind: 'freshLink', icon: 'retry', label: downloadCopy.actions.freshLink },
+  debridFresh: { kind: 'freshLink', icon: 'retry', label: downloadCopy.actions.debridFresh },
+  remove: { kind: 'remove', icon: 'trash', label: downloadCopy.actions.remove },
+  removeUnallowed: { kind: 'remove', icon: 'trash', label: inLanguageOf(ALLOW_DEVICE_QUESTION, downloadCopy.actions).remove },
+  pickFolder: { kind: 'pickFolder', icon: 'folder', label: downloadCopy.actions.pickFolder },
+  openSettings: { kind: 'openNetworkSettings', icon: 'settings', label: downloadCopy.actions.openSettings },
+  allFiles: { kind: 'allFilesSettings', icon: 'settings', label: allFilesAccessCopy.open },
+  freeSpace: { kind: 'freeSpace', icon: 'trash', label: downloadCopy.actions.freeSpace },
   chooseExisting: { kind: 'chooseExisting', icon: 'folder', label: existingFile.choose },
   // A copy too big for the card's format: the file leaves app storage for Download/Maglev, where file managers see it.
-  moveToPhone: { kind: 'moveToPhone', icon: 'folder', label: 'Move to phone storage' },
+  moveToPhone: { kind: 'moveToPhone', icon: 'folder', label: downloadCopy.actions.moveToPhone },
 } as const satisfies Record<string, DownloadAction>;
 
 /**
@@ -586,6 +760,7 @@ function waitsPaused(d: DownloadSnapshot): boolean {
 export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): DownloadAction[] {
   // A debrid file never takes a pasted link: its job gets a fresh one from the service.
   if (d.debridJobId && needsFreshDebridLink(d)) return [A.debridFresh];
+  if (heldForAccess(d)) return [A.allFiles];
   switch (d.state) {
     case 'downloading':
     case 'queued':
@@ -601,7 +776,7 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
         const reason = reasonFor(d.pausedBy, ctx);
         const out: DownloadAction[] = [];
         if (reason?.override && (d.pausedBy !== 'wifi_only' || wifiOverrideAllowed(ctx?.blocks))) out.push(d.pausedBy === 'wifi_only' ? A.resumeMobile : A.resumeAnyway);
-        if (reason?.setting) out.push({ kind: 'openNetworkSettings', icon: 'settings', label: 'Change in Settings', route: reason.setting.route });
+        if (reason?.setting) out.push({ kind: 'openNetworkSettings', icon: 'settings', label: downloadCopy.actions.changeSettings, route: reason.setting.route });
         return out;
       }
       return [A.resume];
@@ -648,7 +823,7 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
         case 'linkRefused':
           return [A.newLink];
         case 'lanAddress':
-          return [A.allowDevice, A.remove];
+          return [A.allowDevice, A.removeUnallowed];
         case 'permission':
           return [A.pickFolder, A.retry];
         // Storage that failed once often works again, and the engine goes on from the last saved position.
@@ -690,9 +865,9 @@ export function waitsForSignIn(d: Pick<DownloadSnapshot, 'state' | 'error' | 'st
 /** What to tell the user when "Allow this device" fails. */
 export function allowDeviceFailureText(code: string | undefined, message?: string): string {
   const c = (code ?? '').toUpperCase();
-  if (c === 'NETWORK') return "Couldn't find that device. Check the address and your connection.";
-  if (c === 'INVALID_STATE') return "This download doesn't need that anymore.";
-  return message || "Couldn't allow that device.";
+  if (c === 'NETWORK') return downloadCopy.notFoundDevice;
+  if (c === 'INVALID_STATE') return downloadCopy.noLongerNeeds;
+  return message || downloadCopy.allowDeviceFailed;
 }
 
 /** What to tell the user when Open fails. The engine's own text never reaches the screen: an unknown code gets the plain line. */
@@ -700,8 +875,8 @@ export function openFailureText(code: string | undefined): string {
   const c = (code ?? '').toUpperCase();
   if (c === 'NO_APP') return NO_APP_TEXT;
   if (c === 'PERMISSION') return FOLDER_UNREADABLE_TEXT;
-  if (c === 'NOT_FOUND') return "That file isn't there any more.";
-  return "Couldn't open that file.";
+  if (c === 'NOT_FOUND') return downloadCopy.fileNotThere;
+  return downloadCopy.cannotOpenFile;
 }
 
 /** The card's one button, or null when nothing can be done now. */
@@ -710,16 +885,18 @@ export function downloadAction(d: DownloadSnapshot, ctx: BlockContext = {}): Dow
 }
 
 /** Where the settings-style actions go. Null for the ones the engine or the sheet handles. */
+// i18n-ok: Returned paths are route identifiers used for navigation, not visible text.
 export function actionRoute(kind: DownloadActionKind, route?: string | null): string | null {
-  if (kind === 'pickFolder') return '/settings/storage';
-  if (kind === 'openNetworkSettings') return route || '/settings/network';
-  if (kind === 'freeSpace') return '/free-space';
-  if (kind === 'pasteAnother') return '/add-download';
+  // i18n-ok: Route names are stable navigation identifiers, not visible copy.
+  if (kind === 'pickFolder') return '/settings/storage'; // i18n-ok: Route ID, not visible copy.
+  if (kind === 'openNetworkSettings') return route || '/settings/network'; // i18n-ok: Route ID, not visible copy.
+  if (kind === 'freeSpace') return '/free-space'; // i18n-ok: Route ID, not visible copy.
+  if (kind === 'pasteAnother') return '/add-download'; // i18n-ok: Route ID, not visible copy.
   return null;
 }
 
-const NO_CONNECTION_TITLE = 'No connection';
-const NO_CONNECTION_BODY = 'Check your connection, then try again.';
+const NO_CONNECTION_TITLE = downloadCopy.noConnection;
+const NO_CONNECTION_BODY = downloadCopy.connectionRetry;
 
 /** What the add screen says when checking a link fails, and what its main button does. */
 export function probeErrorView(
@@ -736,8 +913,8 @@ export function probeErrorView(
   if (k === 'NETWORK') return { title: NO_CONNECTION_TITLE, body: NO_CONNECTION_BODY, primary: 'retry' };
   if (where !== 'add') {
     if (k === 'SITE_CHECK') return { body: sessionCopy.beforeStart, primary: 'retry' };
-    if (k === 'NOT_A_FILE') return { body: 'This is a web page, not a file. Open the page and use its own download button.', primary: 'pasteAnother' };
-    if (k === 'AUTH_REQUIRED') return { body: 'This site wants you to sign in. Sign in on the site, then use its download button again.', primary: 'pasteAnother' };
+    if (k === 'NOT_A_FILE') return { body: downloadCopy.webPageNotFile, primary: 'pasteAnother' };
+    if (k === 'AUTH_REQUIRED') return { body: downloadCopy.signInOnSite, primary: 'pasteAnother' };
     if (k === 'LINK_REFUSED') return { body: where === 'file' ? BROWSER_FILE_REFUSED : BROWSER_LINK_REFUSED, primary: 'pasteAnother' };
   }
   // Only once the server refused: the phone's clock may be wrong, so the date in the link explains a refusal and never makes one.
@@ -752,9 +929,9 @@ export function probeErrorView(
   if (k === 'NOT_A_FILE') return { body: NOT_A_FILE_BODY, primary: 'pasteAnother' };
   if (k === 'AUTH_REQUIRED') return { body: AUTH_BODY, primary: 'pasteAnother' };
   if (k === 'LINK_REFUSED') return { body: LINK_REFUSED_PROBE_BODY, primary: 'pasteAnother' };
-  const body = message || 'Something went wrong.';
   // A share link the engine read and found no file behind: its own words, and Retry only where waiting can help.
-  if (k === 'SHARE_PRIVATE' || k === 'SHARE_NOT_A_FILE' || k === 'SHARE_FOLDER' || k === 'SHARE_GONE') return { body, primary: 'pasteAnother' };
+  if (k === 'SHARE_PRIVATE' || k === 'SHARE_NOT_A_FILE' || k === 'SHARE_FOLDER' || k === 'SHARE_GONE') return { body: engineText({ code: k, message }, message || downloadCopy.unexpectedProblem), primary: 'pasteAnother' };
+  const body = engineText({ code: k, message, httpStatus }, downloadCopy.unexpectedProblem);
   // A missing file will not appear on a second try; a network drop or a busy server might.
   if (k === 'HTTP_STATUS' && isFinal4xx(httpStatus)) return { body, primary: 'pasteAnother' };
   return { body, primary: 'retry' };
@@ -765,40 +942,40 @@ export function removeCopy(d: DownloadSnapshot): { keepLabel: string; deleteLabe
   // The file is already gone, so there is nothing to keep or delete: the row just leaves the list.
   if (d.state === 'finished' && d.fileMissing) {
     return {
-      keepLabel: 'Remove from list',
-      deleteLabel: 'Remove from list',
-      subtitle: 'The file is already gone from your device.',
+      keepLabel: downloadCopy.removeFromList,
+      deleteLabel: downloadCopy.removeFromList,
+      subtitle: downloadCopy.fileGone,
       canDelete: false,
     };
   }
   if (d.state === 'finished') {
     return {
-      keepLabel: 'Remove (keep file)',
-      deleteLabel: 'Remove and delete file',
-      subtitle: 'The file can stay on your device or be deleted too.',
+      keepLabel: downloadCopy.removeKeepFile,
+      deleteLabel: downloadCopy.removeDeleteFile,
+      subtitle: downloadCopy.fileMayStay,
       canDelete: true,
     };
   }
   return {
-    keepLabel: 'Remove (keep partial file)',
-    deleteLabel: 'Remove and delete partial file',
-    subtitle: 'The part that was downloaded can stay on your device or be deleted too.',
+    keepLabel: downloadCopy.removeKeepPartial,
+    deleteLabel: downloadCopy.removeDeletePartial,
+    subtitle: downloadCopy.partMayStay,
     canDelete: true,
   };
 }
 
 /** What to tell the user when no file manager opens the folder. */
-export const OPEN_FOLDER_FAILED_TEXT = "Couldn't open the folder.";
+export const OPEN_FOLDER_FAILED_TEXT = downloadCopy.folderOpenFailed;
 
 /** What to tell the user when the share sheet can't open for a finished download. */
-export const SHARE_FAILED_TEXT = "Couldn't share this file.";
+export const SHARE_FAILED_TEXT = downloadCopy.shareFailed;
 
 /** What the page says when a tap copies the link. */
-export const LINK_COPIED_TEXT = 'Link copied';
+export const LINK_COPIED_TEXT = downloadCopy.linkCopied;
 /** A debrid link belongs to the user's account and expires, so Source has nothing to copy. */
-export const LINK_PRIVATE_TEXT = 'This link is private to your account';
+export const LINK_PRIVATE_TEXT = downloadCopy.privateLink;
 /** The one-line hint under the progress card while a download that can't resume is running. */
-export const CANT_RESUME_HINT = "This server can't resume. Pausing starts over.";
+export const CANT_RESUME_HINT = downloadCopy.noResume;
 
 /**
  * The "Why it stopped" block of a download that needs a new link. The title is short; the text is the
@@ -808,11 +985,11 @@ export function linkProblem(d: DownloadSnapshot): { title: string; body: string 
   if (d.linkNotKept === true) return { title: keptLinkCopy.title, body: keptLinkCopy.body };
   if (sessionOpen(d)) return { title: sessionWords(d).title, body: sessionWords(d).body };
   if (sessionOver(d)) return { title: d.error?.code === 'AUTH_REQUIRED' ? sessionCopy.signin.lead : sessionCopy.refused.title, body: sessionCopy.over };
-  if (d.error?.code === 'AUTH_REQUIRED') return { title: 'Needs sign-in', body: AUTH_BODY };
-  if (d.error?.code === 'LINK_REFUSED') return { title: 'Site refused', body: LINK_REFUSED_TEXT };
-  if (d.error?.code === 'SITE_CHECK') return { title: 'Site refused', body: sessionCopy.checkOnly };
-  if (d.error?.code === 'PAGE_INSTEAD') return { title: 'Site refused', body: sessionCopy.pageInstead.body };
-  return { title: 'Link expired', body: d.error?.message || 'The server no longer accepts this link.' };
+  if (d.error?.code === 'AUTH_REQUIRED') return { title: downloadCopy.needsSignin, body: AUTH_BODY };
+  if (d.error?.code === 'LINK_REFUSED') return { title: downloadCopy.siteRefused, body: LINK_REFUSED_TEXT };
+  if (d.error?.code === 'SITE_CHECK') return { title: downloadCopy.siteRefused, body: sessionCopy.checkOnly };
+  if (d.error?.code === 'PAGE_INSTEAD') return { title: downloadCopy.siteRefused, body: sessionCopy.pageInstead.body };
+  return { title: downloadCopy.linkExpired, body: engineText(d.error, downloadCopy.serverNoLongerAccepts) };
 }
 
 /**
@@ -835,32 +1012,41 @@ export function sourceHost(urlDisplay: string): string {
 
 // ---- "Why it hasn't started" and "Why it stopped" ----
 
-export const whyCopy = {
-  connectingTitle: "Why it hasn't started",
-  waitingTitle: 'Why it stopped',
-  torrentConnecting: 'Maglev knows who has this and is connecting to them. Popular torrents usually start within a minute.',
-  torrentNoPeers: 'No one sharing this has been found yet. Maglev keeps asking trackers and other peers.',
-  torrentNoPeersPrivate: 'No one sharing this has been found yet. Maglev keeps asking its tracker.',
-  /** Peers are known but none has answered yet. */
-  torrentNoneReached: (found: number) =>
-    `Maglev found ${found.toLocaleString('en-US')} ${found === 1 ? 'peer' : 'peers'} but none has answered yet. Many are behind home or mobile networks that can't take a connection. Maglev keeps trying the rest.`,
-  /** Peers are connected but none has sent anything yet. */
-  torrentConnectedNoData: (n: number) =>
-    `Connected to ${n} ${n === 1 ? 'peer' : 'peers'}, waiting for one to send data. Peers often make a newcomer wait a little.`,
-  torrentWaiting: (quiet: string) => `No data for ${quiet}. The peers it had stopped sending. Maglev keeps looking.`,
-  stopsWaiting: (limit: string) => ` After ${limit} with no one sharing, it stops waiting.`,
-  /** A torrent that has no file list yet. */
-  resolvingSentence: "Maglev needs this torrent's file list from someone who has it.",
-  resolvingNoPeers: ' No one sharing it has been found yet.',
-  // Addresses the network returned: nothing says they have this torrent, so they are not called peers.
-  resolvingAsking: (n: number) => ` Trying ${n.toLocaleString('en-US')} ${n === 1 ? 'address' : 'addresses'} the network returned.`,
-  askTrackers: 'Ask trackers again',
-  askedWait: (secs: number) => `Asked · try again in ${secs} s`,
-  linkConnecting: (host: string) => `Waiting for ${host} to send the file.`,
-  linkWaiting: (host: string) => `${host} stopped sending. Maglev retries by itself.`,
-  none: ', none sending',
-  labels: { found: 'Peers found', addresses: 'Addresses found', connected: 'Connected', trackers: 'Trackers replied', trying: 'Trying for', lastData: 'Last data', server: 'Server' },
+const whyCopyTree = {
+  connectingTitle: downloadCopy.whyConnecting,
+  waitingTitle: downloadCopy.whyStopped,
+  torrentConnecting: downloadCopy.torrentConnecting,
+  torrentNoPeers: downloadCopy.torrentNoPeers,
+  torrentNoPeersPrivate: downloadCopy.torrentNoPeersPrivate,
+  resolvingSentence: downloadCopy.resolvingSentence,
+  resolvingNoPeers: downloadCopy.resolvingNoPeers,
+  askTrackers: downloadCopy.askTrackers,
+  none: downloadCopy.none,
+  labels: {
+    found: downloadCopy.peersFound,
+    addresses: downloadCopy.addressesFound,
+    connected: downloadCopy.connected,
+    trackers: downloadCopy.trackersReplied,
+    trying: downloadCopy.tryingFor,
+    lastData: downloadCopy.lastData,
+    server: downloadCopy.server,
+  },
 } as const;
+
+export const whyCopy = {
+  ...whyCopyTree,
+  /** Peers are known but none has answered yet. */
+  torrentNoneReached: (found: number) => downloadCopy.torrentNoneReached(found, { count: formatGroupedNumber(found) }),
+  /** Peers are connected but none has sent anything yet. */
+  torrentConnectedNoData: (n: number) => downloadCopy.torrentConnectedNoData(n),
+  torrentWaiting: (quiet: string) => downloadCopy.torrentWaiting({ quiet }),
+  stopsWaiting: (limit: string) => downloadCopy.stopsWaiting({ limit }),
+  /** Addresses from the network, never counted as peers. */
+  resolvingAsking: (n: number) => downloadCopy.resolvingAsking(n, { count: formatGroupedNumber(n) }),
+  askedWait: (secs: number) => downloadCopy.askedWait({ secs }),
+  linkConnecting: (host: string) => downloadCopy.linkConnecting({ host }),
+  linkWaiting: (host: string) => downloadCopy.linkWaiting({ host }),
+};
 
 /** The block's content. The screen draws it; `askTrackers` says whether the "Ask trackers again" button belongs. */
 export interface WhyModel {
@@ -876,11 +1062,14 @@ export interface WhyModel {
 /** "12 s", "4 min", "1 h 5 min": a span in plain words. */
 export function formatSpan(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 60) return `${s} s`;
+  if (s < 60) return downloadCopy.spanSeconds({ seconds: s });
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m} min`;
+  if (m < 60) return downloadCopy.spanMinutes({ minutes: m });
   const rest = m % 60;
-  return rest ? `${Math.floor(m / 60)} h ${rest} min` : `${Math.floor(m / 60)} h`;
+  const hours = Math.floor(m / 60);
+  return rest
+    ? downloadCopy.spanHours({ hours, rest: downloadCopy.spanMinutes({ minutes: rest }) })
+    : downloadCopy.onlyHours({ hours });
 }
 
 /** "m:ss". */
@@ -892,9 +1081,9 @@ export function formatClock(ms: number): string {
 /** The "Stop waiting for peers after" setting as words ("10 min", "1 hour"), or null when it is Never. */
 export function peerLimitText(mins: number): string | null {
   if (!(mins > 0)) return null;
-  if (mins < 60) return `${mins} min`;
+  if (mins < 60) return downloadCopy.spanMinutes({ minutes: mins });
   const h = mins / 60;
-  return `${h} ${h === 1 ? 'hour' : 'hours'}`;
+  return downloadCopy.hourCount(h);
 }
 
 /** The "found" row, or nothing when no count was measured. */
@@ -908,7 +1097,7 @@ function foundRow(peersTotal: number | null): { label: string; value: string }[]
  */
 function trackersRow(trackers: readonly { status: string }[]): { label: string; value: string }[] {
   if (trackers.every((t) => t.status === 'unknown')) return [];
-  return [{ label: whyCopy.labels.trackers, value: `${trackers.filter((t) => t.status === 'working').length} of ${trackers.length}` }];
+  return [{ label: whyCopy.labels.trackers, value: downloadCopy.trackerCount({ working: trackers.filter((t) => t.status === 'working').length, total: trackers.length }) }];
 }
 
 export interface TorrentWhyInput {
@@ -967,7 +1156,7 @@ export function torrentWhy(i: TorrentWhyInput): WhyModel {
     stats: [
       ...foundRow(i.peersTotal),
       { label: L.connected, value: `${i.peersConnected}${sending ? '' : whyCopy.none}` },
-      { label: L.lastData, value: i.lastDataAgoMs == null ? '—' : `${formatSpan(i.lastDataAgoMs)} ago` },
+      { label: L.lastData, value: i.lastDataAgoMs == null ? '—' : downloadCopy.dataAgo({ span: formatSpan(i.lastDataAgoMs) }) },
     ],
     askTrackers: true,
   };
@@ -1022,7 +1211,7 @@ export function linkWhy(i: LinkWhyInput): WhyModel {
     title: whyCopy.waitingTitle,
     sentence: whyCopy.linkWaiting(i.host),
     note: i.resumable ? undefined : CANT_RESUME_HINT,
-    stats: [{ label: L.server, value: i.host }, { label: L.lastData, value: i.lastDataAgoMs == null ? '—' : `${formatSpan(i.lastDataAgoMs)} ago` }],
+    stats: [{ label: L.server, value: i.host }, { label: L.lastData, value: i.lastDataAgoMs == null ? '—' : downloadCopy.dataAgo({ span: formatSpan(i.lastDataAgoMs) }) }],
     askTrackers: false,
   };
 }

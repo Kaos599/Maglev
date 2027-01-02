@@ -35,9 +35,22 @@ assert(applyKeepRules('').includes('com.maglev.engine'));
   const ext = dataExtractionXml();
   const cloud = /<cloud-backup>([\s\S]*?)<\/cloud-backup>/.exec(ext)[1];
   const transfer = /<device-transfer>([\s\S]*?)<\/device-transfer>/.exec(ext)[1];
+  const read = (file) => require('fs').readFileSync(require('path').join(__dirname, '..', file), 'utf8');
+  assert(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/StorageManager.kt')
+    .includes('File(context.filesDir, "session")'), 'Android roots the engine session under filesDir');
+  assert(read('native/maglev-core/src/engine.rs').includes('DebridJobs::load(\n            &session_dir,'),
+    'Rust loads Debrid jobs under the engine session');
+  assert(read('native/maglev-core/src/debrid/jobs.rs').includes('self.dir.join("debrid-sources")'),
+    'local Debrid-Link torrent source spool remains under that session');
   for (const part of [cloud, transfer]) assert(part.includes('path="session/"'), 'data extraction excludes session/ in both sections');
-  for (const part of [full, cloud, transfer]) {
+  for (const [rules, part] of Object.entries({ full, cloud, transfer })) {
+    const fileExcludes = [...part.matchAll(/<exclude domain="file" path="([^"]+)"\/>/g)].map((match) => match[1]);
+    assert(fileExcludes.some((excluded) => 'session/debrid-sources/'.startsWith(excluded)),
+      `${rules} backup excludes the session's Debrid-Link torrent source spool`);
     assert(part.includes('<exclude domain="sharedpref" path="SecureStore.xml"/>'), 'keep SecureStore on this device');
+    assert(part.includes('<exclude domain="sharedpref" path="maglev_held_links.xml"/>'), 'links that wait for the access stay on this device');
+    assert(part.includes('<exclude domain="sharedpref" path="maglev_share_handoff.xml"/>'), `${rules} backup excludes pending shares`);
+    assert(part.includes('<exclude domain="file" path="link-share/"/>'), `${rules} backup excludes combined link lists`);
   }
   // The preference files of the site icons name sites the user opened, so no rule set may let them into a backup. The
   // names come from the Kotlin that writes the files, so a rename there fails here.
@@ -77,6 +90,22 @@ let gwpAsanCheck; // runs the real manifest step, which is async, so the last li
   })();
 }
 
+// --- language changes ---
+{
+  const { applyLanguageChanges, trackLanguageInputs } = require('../plugins/withLanguageChanges');
+  const inputs = trackLanguageInputs('android {}');
+  assert.strictEqual(trackLanguageInputs(inputs), inputs);
+  assert.match(inputs, /release-languages/);
+  assert.match(inputs, /locales/);
+  const main = { $: { 'android:name': '.MainActivity', 'android:configChanges': 'keyboard|orientation|uiMode' } };
+  const appManifest = { manifest: { application: [{ activity: [main] }] } };
+  applyLanguageChanges(applyLanguageChanges(appManifest));
+  assert.strictEqual(appManifest.manifest.application[0].$?.['android:localeConfig'], '@xml/maglev_locales');
+  assert.strictEqual(main.$['android:configChanges'], 'keyboard|orientation|uiMode|locale|layoutDirection', 'a language change must not rebuild the main screen');
+  assert.throws(() => applyLanguageChanges({ manifest: { application: [{}] } }), /MainActivity not found/);
+  assert.ok(require('../app.json').expo.plugins.includes('./plugins/withLanguageChanges.js'));
+}
+
 // --- share intents (ACTION_SEND / SEND_MULTIPLE) ---
 {
   const { applyMainActivity, KOTLIN } = require('../plugins/withShareIntents');
@@ -84,7 +113,22 @@ let gwpAsanCheck; // runs the real manifest step, which is async, so the last li
     'package com.maglev\n\nimport android.os.Bundle\n\nclass MainActivity : ReactActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    setTheme(R.style.AppTheme);\n    super.onCreate(null)\n  }\n}\n';
   const out = applyMainActivity(tpl);
   assert(out.includes('import android.content.Intent'));
-  assert(out.includes('override fun onNewIntent(intent: Intent) {\n    MaglevShareIntent.rewrite(intent)\n    super.onNewIntent(intent)'));
+  // React Native and Expo drop an intent that reaches an activity before it was ever in front, so its link goes to the
+  // one-shot store. One that arrives later goes on as usual.
+  assert(out.includes('override fun onNewIntent(intent: Intent) {\n    MaglevShareIntent.rewrite(intent)\n    if (!shown && MaglevShareIntent.keepEarly(this, intent)) return\n    super.onNewIntent(intent)'));
+  assert(/override fun onResume\(\) \{\s*super\.onResume\(\)\s*shown = true/.test(out), 'an activity in front no longer counts as new');
+  // A restored task receives the new intent before React listens. Updates must replace the old
+  // launch link before the held-share queue is consulted, even if that queue already has a download.
+  const update = KOTLIN.match(/val UPDATE_NOTICE = Regex\("([^"]+)"\)/);
+  assert(update, 'the timestamped update route has a distinct early-intent path');
+  const matchesUpdate = new RegExp('^' + update[1] + '$');
+  assert(matchesUpdate.test('maglev://settings/updates?at=1798890000000'));
+  for (const other of ['maglev://settings/updates', 'maglev://settings/updates?at=1&url=x',
+    'maglev://settings/updates?at=bad', 'maglev://settings/browser?at=1', 'https://example.org/file']) {
+    assert(!matchesUpdate.test(other), other);
+  }
+  assert(/fun keepEarly[\s\S]*?intent\.action != Intent\.ACTION_VIEW\) return false[\s\S]*?if \(UPDATE_NOTICE\.matches\(link\)\) \{\s*activity\.setIntent\(intent\)\s*return true\s*\}\s*return ShareHandoff\.put\(activity, link\)/.test(KOTLIN),
+    'a recreated activity adopts Updates as its launch intent and queues only ordinary links');
   assert(/onCreate\(savedInstanceState: Bundle\?\) \{\n    MaglevShareIntent\.rewrite\(intent\)\n    setTheme/.test(out), 'rewrite runs before super.onCreate');
   assert.strictEqual(applyMainActivity(out), out, 'MainActivity patch not idempotent');
   assert.throws(() => applyMainActivity('class X'), /onCreate not found/);

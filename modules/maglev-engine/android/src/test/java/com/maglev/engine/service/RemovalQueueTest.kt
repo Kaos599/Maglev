@@ -2,6 +2,7 @@ package com.maglev.engine.service
 
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RemovalQueueTest {
+    @Test fun fullCopySlotsKeepUnstartedRowsAvailableToRemove() {
+        val copies = CopyOwners(maxActive = 2)
+        val poll = copies.snapshot()
+        val torrent = checkNotNull(copies.start(poll, "torrent", null))
+        val download = checkNotNull(copies.start(poll, "download:link", null))
+        assertNull(copies.start(poll, "waiting", null))
+        assertFalse("no reservation while the slot is full", "waiting" in copies)
+        copies.retire("waiting", false) {}
+        copies.finish(torrent)
+        assertNull("the old observation cannot start a removed row", copies.start(poll, "waiting", null))
+        assertNotNull(copies.start(copies.snapshot(), "replacement", null))
+        copies.finish(download)
+    }
+
     private val owners = CopyOwners()
     private val shared = setOf("file:/shared")
     private val other = setOf("file:/other")
@@ -123,6 +138,33 @@ class RemovalQueueTest {
         observer.cancel()
         observer.join()
         assertFalse(owners.removeWhenAvailable(request) { request.admit("row") })
+    }
+
+    @Test fun readingTheFilesFirstDoesNotUseUpTheWait() = runBlocking {
+        val request = owners.registerRemoval("row", waitMs = 700)
+        val worker = async(Dispatchers.IO) {
+            owners.removeWhenAvailable(request) {
+                request.proving { Thread.sleep(1_500) }
+                request.admit("row")
+            }
+        }
+        assertTrue(withTimeout(10_000) { request.awaitResult(worker) { false } })
+    }
+
+    @Test fun waitingForTheReadRestsWhenNoTimeIsLeft() = runBlocking {
+        val looks = AtomicInteger()
+        val request = owners.registerRemoval("row", waitMs = 0) { looks.incrementAndGet(); System.nanoTime() }
+        val reading = CompletableDeferred<Unit>()
+        val worker = async(Dispatchers.IO) {
+            request.proving {
+                reading.complete(Unit)
+                Thread.sleep(500)
+            }
+            true
+        }
+        reading.await()
+        withTimeout(10_000) { request.awaitResult(worker) { false } }
+        assertTrue("looked ${looks.get()} times", looks.get() < 50)
     }
 
     @Test fun aNativeFailureCannotArmAnotherAttempt() = runBlocking {

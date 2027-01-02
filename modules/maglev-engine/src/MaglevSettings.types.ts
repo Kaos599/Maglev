@@ -20,6 +20,9 @@ export type ThemeMode = 'TACTICAL_DARK' | 'PURE_OLED';
 export type TelemetryDensity = 'COMPACT' | 'VERBOSE';
 /** UI font style. Never sent to the engine. */
 export type FontStyle = 'clean' | 'retro' | 'mono';
+/** The languages Maglev has. Keep AppLanguage.kt and maglev_locales.xml the same. */
+export const APP_LANGUAGES = ['en', 'es', 'ko', 'zh-Hans', 'zh-Hant', 'ja'] as const;
+export type AppLanguage = 'system' | (typeof APP_LANGUAGES)[number];
 export type AppearanceMode = 'oled' | 'dim' | 'light' | 'system';
 export type AccentName = 'lime' | 'cyan' | 'pink' | 'orange' | 'violet' | 'blue' | 'amber' | 'mint';
 export type StorageMode = 'POSIX' | 'SAF';
@@ -160,6 +163,8 @@ export interface AppearanceSettings {
   accent: AccentName;
   telemetryDensity: TelemetryDensity;
   fontStyle: FontStyle;
+  /** Follow the phone or keep one language whatever the phone uses. */
+  appLanguage: AppLanguage;
   /** Transfers screen: show the total speeds strip with Pause all / Resume all. Off by default. */
   showSpeedTotals: boolean;
   /** Transfers screen: swipe a row right to Pause or Resume, left to Remove from the list. UI only. On by default. */
@@ -191,7 +196,7 @@ export interface SubtitleSettings {
 export type DebridNotCached = 'ask' | 'fetch' | 'maglev';
 
 /** The "Default for new torrents" setting. `maglev` is the stored word for Direct: it is also what Kotlin and old backups hold. */
-export type DebridDownloadWith = 'maglev' | 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud' | 'premiumize';
+export type DebridDownloadWith = 'maglev' | 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud' | 'premiumize' | 'debridlink';
 
 /** Debrid services. Both fields reach Rust through `toNativeConfig`; the accounts live in Kotlin's key store, never here. */
 export interface DebridSettings {
@@ -227,7 +232,11 @@ export interface NotificationSettings {
   bigOwn: boolean;
 }
 
-/** Bump when the persisted shape changes; the store migrates older payloads with defaults. */
+/**
+ * Keep legacy fields and defaults for round trips with schema 5 readers. Simulator readings are
+ * local to the mock engine. Their stored counterparts must never drive live transfer decisions.
+ * Bump when the persisted shape changes and migrate older payloads in the store.
+ */
 export const SETTINGS_SCHEMA_VERSION = 5;
 
 /**
@@ -272,6 +281,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     accent: 'lime',
     telemetryDensity: 'COMPACT',
     fontStyle: 'clean',
+    appLanguage: 'system',
     showSpeedTotals: false,
     swipeActions: true,
     showFileIcons: true,

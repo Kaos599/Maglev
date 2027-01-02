@@ -180,6 +180,15 @@ pub fn preprocess<'a>(text: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
         return text;
     }
     let mut out = String::with_capacity(text.len());
+    for_each_line(&text, |line| {
+        out.push_str(line);
+        out.push('\n');
+    });
+    Cow::Owned(out)
+}
+
+/// Visits the original lines that survive preprocessing without copying their text.
+pub(super) fn for_each_line<'a>(text: &'a str, mut visit: impl FnMut(&'a str)) {
     // Each open block: (its own condition after `!#else` flips, whether its parent is on).
     let mut stack: Vec<(bool, bool)> = Vec::new();
     let mut on = true;
@@ -208,11 +217,9 @@ pub fn preprocess<'a>(text: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
             continue;
         }
         if on {
-            out.push_str(line);
-            out.push('\n');
+            visit(line);
         }
     }
-    Cow::Owned(out)
 }
 
 #[cfg(test)]

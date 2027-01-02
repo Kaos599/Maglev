@@ -38,7 +38,12 @@ object SignInGrants {
         return (0 until a.length()).map { a.getJSONObject(it) }.toMutableList()
     }
 
+    // Display only, guarded by SignInFiles.lock. The cookie writer always checks actual consent on disk.
+    private class Presentation(val file: File, val modified: Long, val size: Long, val rows: List<Pair<String, String>>)
+    private var presentation: Presentation? = null
+
     private fun write(c: Context, items: List<JSONObject>) {
+        presentation = null
         SignInFiles.writeAtomic(file(c), JSONArray(items).toString().toByteArray(Charsets.UTF_8))
     }
 
@@ -54,6 +59,7 @@ object SignInGrants {
         is Need.Handoff -> need.postGeneration == generation &&
             (need.readGeneration == null || need.readGeneration == SignInFiles.readCacheGeneration())
         Need.Listed -> SignInStore.isListedLocked(c, site)
+        Need.PlaylistFirst -> SignInStore.playlistFirstLocked(c, site)
         is Need.Grant -> (!need.grantOnly && SignInStore.isListedLocked(c, site)) || hasGrantLocked(c, need.queueId, site)
     }
 
@@ -63,9 +69,7 @@ object SignInGrants {
     }
 
     private fun forQueue(c: Context, queueId: String, items: List<JSONObject>, states: Set<String>): List<JSONObject> {
-        val queue = VideoWork.load(c, queueId) ?: return emptyList()
-        if (queue.optString("kind") != "queue" || queue.optString("state") !in states) return emptyList()
-        val run = queue.optString("accountGrantRun")
+        val run = VideoWork.accountRun(c, queueId, states) ?: return emptyList()
         return items.filter { it.optString("queue") == queueId && admitted(it, run) }
     }
 
@@ -79,6 +83,21 @@ object SignInGrants {
     /** Active consent the running or network-waiting queue can still revoke. */
     fun sitesOf(c: Context, queueId: String): List<String> = synchronized(SignInFiles.lock) {
         forQueue(c, queueId, read(c), LIVE).filter { it.optBoolean("active", true) }.map { it.optString("site") }.distinct()
+    }
+
+    /** Only the grant display is reused. A queue's admitted run is checked on every Transfers poll. */
+    internal fun activeQueues(c: Context, queueIds: Set<String>): Set<String> = synchronized(SignInFiles.lock) {
+        val target = file(c)
+        val modified = target.lastModified()
+        val size = target.length()
+        val snapshot = presentation?.takeIf { it.file == target && it.modified == modified && it.size == size }
+            ?: Presentation(target, modified, size, read(c).filter { it.optBoolean("active", true) }
+                .map { it.optString("queue") to it.optString("preparedRun") }).also { presentation = it }
+        val runs = VideoWork.liveAccountRuns(c, queueIds)
+        snapshot.rows.mapNotNullTo(HashSet()) { (id, prepared) ->
+            val run = runs[id]
+            id.takeIf { run != null && (prepared.isEmpty() || prepared == run) }
+        }
     }
 
     /** Prepare the entire retry in one write. Only the queue save can admit this run's grants. */

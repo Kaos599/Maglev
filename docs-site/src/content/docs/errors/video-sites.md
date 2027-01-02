@@ -133,22 +133,6 @@ Maglev does not fetch video pages from addresses on your home network.
 
 <p class="maglev-err-code">Code: <code>LAN_ADDRESS</code></p>
 
-<h3 id="site-snapchat-down">Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later.</h3>
-
-Snapchat changed its site and the reader cannot read it right now.
-
-**What to do:** Wait for Maglev's automatic video-support update, then try again later.
-
-<p class="maglev-err-code">Code: <code>SITE_SNAPCHAT_DOWN</code></p>
-
-<h3 id="site-snapchat-story">Snapchat stories and profiles can't be saved.</h3>
-
-Snapchat stories and profiles are not supported.
-
-**What to do:** Try a direct Spotlight video link instead.
-
-<p class="maglev-err-code">Code: <code>SITE_SNAPCHAT_STORY</code></p>
-
 <h3 id="site-sign-in-refused">Your account can't watch this video. It may be for members only or private.</h3>
 
 Your signed-in account does not have permission to view this video.
@@ -256,3 +240,19 @@ X gives the video of a post but does not let Maglev read its photos.
 **What to do:** Open the post in Maglev's **Browser** tab to see the photos.
 
 <p class="maglev-err-code">Code: <code>SITE_PHOTOS_REFUSED</code></p>
+
+<h3 id="site-snapchat-down">Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later.</h3>
+
+Snapchat changed its site and the reader cannot read it right now.
+
+**What to do:** Wait for Maglev's automatic video-support update, then try again later.
+
+<p class="maglev-err-code">Code: <code>SITE_SNAPCHAT_DOWN</code></p>
+
+<h3 id="site-snapchat-story">Snapchat stories and profiles can't be saved.</h3>
+
+Snapchat stories and profiles are not supported.
+
+**What to do:** Try a direct Spotlight video link instead.
+
+<p class="maglev-err-code">Code: <code>SITE_SNAPCHAT_STORY</code></p>

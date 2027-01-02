@@ -10,11 +10,46 @@ process.removeAllListeners("warning");
 const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
+const ts = require("typescript");
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const { registerHooks } = require("node:module");
 const root = path.join(__dirname, "..");
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
+const usingTestCatalog = process.argv.includes("--localised");
+
+// A few distinct values exercise actual module wiring without enabling a shipping locale.
+if (usingTestCatalog) {
+  const fixture = {
+    "settingsB.settings.sections.general": "通用",
+    "appLanguage.label": "语言",
+    "appLanguage.options.system.label": "手机语言",
+    "subtitleSettings.languages.title": "语言",
+    "settingsA.interface.appearance": "Pruebas de apariencia",
+    "settingsIndex.keywords.appearance-language": "preferencia lingüística | localización",
+    "settingsIndex.lead.subtitles-languages": "语言 | 英语 | 手机语言",
+    "settingsIndex.lead.appearance-language": "idioma experimental",
+  };
+  const catalogUrl = pathToFileURL(path.join(root, "utils/i18n/catalogs.ts")).href;
+  registerHooks({
+    load(url, context, nextLoad) {
+      if (url !== catalogUrl) return nextLoad(url, context);
+      const source = read("utils/i18n/catalogs.ts");
+      assert.ok(source.includes("return null;"), "update the in-memory catalog fixture when the resolver changes");
+      const offered = JSON.stringify(JSON.parse(read("release-languages/languages.json")).offered);
+      return {
+        format: "module-typescript",
+        shortCircuit: true,
+        // Node has no Metro require, so give the picker the languages a build offers.
+        source: source.replace("return null;", `return ${JSON.stringify(fixture)};`).replace("readLanguages('offered')", offered),
+      };
+    },
+  });
+}
 
 // Rows that are not settings. Keyed "page: title". Keep short, one reason each.
 const ALLOW = {
+  "language: label": "each language is an option of the single indexed Language setting, checked by test-app-language",
   // Read-only values, not controls.
   "feeds: Last checked": "feed status, read-only",
   "feeds: Added so far": "feed status, read-only",
@@ -40,8 +75,9 @@ const ALLOW = {
   "subtitle-languages: phoneLanguageLabel()": "the phone's own language, a fixed first row of the list",
   "subtitle-languages: l.name": "one row per language in the add list, indexed as 'All languages'",
   "browser-blocklists: c.regions.count(regions.length)": "the Regions row that opens the regional lists, indexed as 'Regions'",
-  "scheduling: `${r.start}–${r.end} · ${actionLabel(r)}`": "one row per schedule rule",
-  "feeds: r.name || 'Untitled rule'": "one row per feed rule",
+  "scheduling: settingsBCopy.scheduling.ruleTitle({ start: r.start, end: r.end, action: actionLabel(r) })": "one row per schedule rule",
+  "feeds: r.name || settingsACopy.feeds.untitledRule": "one row per feed rule",
+  "browser-site-list: Add": "adds a new site to the already indexed site settings list",
   "watch: w.paused ? `${w.query} · ${watchCopy.paused}` : w.query": "one row per watched title",
   // Shown only while Download right away is on and notifications are off; search lands on When you share a link.
   "video-sites: Turn on notifications": "a fix-it row under the share setting's caption, found through When you share a link",
@@ -49,6 +85,7 @@ const ALLOW = {
   "video-sites-sign-in: Cookies file": "only after an import; search lands on Other ways to sign in",
   // Fixed choice lists whose options are each indexed (the stale check keeps them honest).
   "backup: copy.parts[part]": "restore parts, indexed as 'What to restore' entries",
+  "search-providers: CATEGORY_LABEL[c]": "category choices indexed through Show sources for",
   "browser-blocking: c.title": "pop-up choices, indexed as Ask, Block, Allow",
   "browser-site-rules: to": "a destination entered by the user",
   "browser-site-rules: Add destination": "per-site action, indexed through the shared site manager",
@@ -130,18 +167,24 @@ async function main() {
       } catch {} // not a copy module (for example haptics)
     }
   }
-  const IMPORT_RE = /import\s*\{([^}]*)\}\s*from\s*['"][^'"]*constants\/(\w+)['"]/g;
-  /** Exported value `name` that `src` imports from constants/*, by local identifier. */
-  const imported = (src, id) => {
+  mods["subtitles/copy"] = await import(pathToFileURL(path.join(root, "utils/subtitles/copy.ts")).href);
+  const IMPORT_RE = /import\s*\{([^}]+)\}\s*from\s*['"][^'"]*(?:constants\/(\w+)|utils\/(subtitles\/copy))(?:\.ts)?['"]/g;
+  const importedBindings = (src) => {
+    const values = new Map();
     for (const im of src.matchAll(IMPORT_RE)) {
       for (const part of im[1].split(",")) {
         const [name, alias] = part.trim().split(/\s+as\s+/);
-        if (name && (alias || name) === id) return mods[im[2]]?.[name];
+        if (name && mods[im[2] ?? im[3]]?.[name] !== undefined) values.set(alias || name, mods[im[2] ?? im[3]][name]);
       }
     }
-    return undefined;
+    return values;
   };
-  const { SETTINGS_INDEX } = await import(pathToFileURL(path.join(root, "utils/settingsIndex.ts")).href);
+  const { SETTINGS_INDEX, searchSettings } = await import(pathToFileURL(path.join(root, "utils/settingsIndex.ts")).href);
+  const { pickAnchor, rowKey } = await import(pathToFileURL(path.join(root, "components/settings/settingsFocusMatch.ts")).href);
+  assert.equal(new Set(SETTINGS_INDEX.map(({ id }) => id)).size, SETTINGS_INDEX.length, "Settings search IDs must be unique");
+  for (const entry of SETTINGS_INDEX) {
+    assert.ok(entry.title?.length && entry.pageTitle?.length, `Settings search entry '${entry.id}' needs resolved labels`);
+  }
 
   const pages = fs.readdirSync(path.join(root, "app/settings")).filter((f) => f.endsWith(".tsx")).map((f) => f.replace(/\.tsx$/, ""));
   const errors = [];
@@ -167,30 +210,55 @@ async function main() {
     return files;
   };
 
-  /** Resolves a title expression to a string, or null when it is dynamic. */
-  const resolve = (val, src) => {
-    if (!val) return null;
-    if (val.kind === "str") return val.text;
-    let t = val.text;
-    let m = /^(["'])(.*)\1$/.exec(t) || /^`([^`$]*)`$/.exec(t);
-    if (m) return m[m.length - 1];
-    if (/^[A-Za-z_][\w.]*$/.test(t)) {
-      const [rootId, ...rest] = t.split(".");
-      let cur = imported(src, rootId);
-      for (const k of rest) cur = cur == null ? cur : cur[k];
-      if (typeof cur === "string") return cur;
-      // A copy object defined in the same file or aliased from a sub-object: find the last key's string literal.
-      const key = rest[rest.length - 1];
-      if (key) {
-        const srcs = [src, ...[...src.matchAll(IMPORT_RE)].map((im) => read(`constants/${im[2]}.ts`))];
-        for (const text of srcs) {
-          const hits = new Set([...text.matchAll(new RegExp(`\\b${key}:\\s*(['"])(.*?)\\1`, "g"))].map((h) => h[2]));
-          if (hits.size === 1) return [...hits][0];
-          if (hits.size > 1) break;
+  /** Resolve imported copy and local aliases without running the React Native screen. */
+  const scope = (file, src) => {
+    const values = importedBindings(src);
+    const ast = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const evalCopy = (expr) => {
+      if (!expr) return undefined;
+      if (ts.isStringLiteralLike(expr)) return expr.text;
+      if (ts.isIdentifier(expr)) return values.get(expr.text);
+      if (ts.isAsExpression(expr) || ts.isParenthesizedExpression(expr) || ts.isSatisfiesExpression(expr)) {
+        return evalCopy(expr.expression);
+      }
+      if (ts.isPropertyAccessExpression(expr)) return evalCopy(expr.expression)?.[expr.name.text];
+      if (ts.isElementAccessExpression(expr) && ts.isStringLiteralLike(expr.argumentExpression)) {
+        return evalCopy(expr.expression)?.[expr.argumentExpression.text];
+      }
+      if (ts.isObjectLiteralExpression(expr)) {
+        return Object.fromEntries(expr.properties.flatMap((prop) => {
+          if (ts.isPropertyAssignment(prop)) return [[prop.name.getText(ast).replace(/^['"]|['"]$/g, ""), evalCopy(prop.initializer)]];
+          if (ts.isShorthandPropertyAssignment(prop)) return [[prop.name.text, values.get(prop.name.text)]];
+          return [];
+        }));
+      }
+      return undefined;
+    };
+
+    const visit = (node) => {
+      if (ts.isVariableDeclaration(node) && node.initializer) {
+        const value = evalCopy(node.initializer);
+        if (value !== undefined && ts.isIdentifier(node.name)) values.set(node.name.text, value);
+        if (value && ts.isObjectBindingPattern(node.name)) {
+          for (const name of node.name.elements) {
+            if (ts.isIdentifier(name.name)) values.set(name.name.text, value[name.propertyName?.getText(ast) ?? name.name.text]);
+          }
         }
       }
-    }
-    return null;
+      ts.forEachChild(node, visit);
+    };
+    visit(ast);
+
+    return {
+      values,
+      string(val) {
+        if (!val) return null;
+        if (val.kind === "str") return val.text;
+        const expression = ts.createSourceFile("expression.tsx", val.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX).statements[0];
+        const value = expression && ts.isExpressionStatement(expression) ? evalCopy(expression.expression) : undefined;
+        return typeof value === "string" ? value : null;
+      },
+    };
   };
 
   for (const page of pages) {
@@ -200,19 +268,26 @@ async function main() {
     const anchored = new Set(); // titles a search result can scroll to: a wrapped row, a section header, or an explicit FocusAnchor
     for (const file of filesFor(page)) {
       const src = read(file);
-      // An explicit <FocusAnchor anchorKey={rowKey(X)}> around a group that is not a ListRow: X is a literal or a same-file constant.
-      for (const m of src.matchAll(/(?:rowKey|sectionKey)\(\s*(?:(['"`])([^'"`$]*)\1|([A-Za-z_]\w*))\s*\)/g)) {
-        const lit = m[2] ?? new RegExp(`const\\s+${m[3]}\\s*=\\s*(['"])(.*?)\\1`).exec(src)?.[2];
-        if (lit) anchored.add(norm(lit));
+      const copy = scope(file, src);
+      // An explicit FocusAnchor around a group without a ListRow.
+      for (const m of src.matchAll(/(?:rowKey|sectionKey)\(\s*([^()]+?)\s*\)/g)) {
+        const label = copy.string({ kind: "expr", text: m[1] });
+        if (label) {
+          known.add(norm(label));
+          anchored.add(norm(label));
+        }
       }
       for (const m of src.matchAll(/<SectionHeader\b/g)) {
-        const t = resolve(attrValue(elementProps(src, m.index), "title"), src);
-        if (t) anchored.add(norm(t));
+        const t = copy.string(attrValue(elementProps(src, m.index), "title"));
+        if (t) {
+          known.add(norm(t));
+          anchored.add(norm(t));
+        }
       }
       for (const m of src.matchAll(/<(ListRow|ChipGroup|SliderSetting)\b/g)) {
         const props = elementProps(src, m.index);
         const val = attrValue(props, LABEL_PROP[m[1]]);
-        const title = resolve(val, src);
+        const title = copy.string(val);
         if (title == null) {
           const key = `${page}: ${val ? val.text : "(no title)"}`;
           if (!ALLOW[key]) errors.push(`Row with a dynamic title '${val ? val.text : "?"}' in ${file} cannot be checked. Use a literal or a copy constant, or add "${key}" to ALLOW in scripts/test-settings-coverage.js with a reason.`);
@@ -220,10 +295,33 @@ async function main() {
         }
         known.add(norm(title));
         anchored.add(norm(title));
-        if (have.has(norm(title)) || ALLOW[`${page}: ${title}`]) continue;
+        if (have.has(norm(title)) || ALLOW[`${page}: ${title}`] || ALLOW[`${page}: ${val.text}`]) continue;
         errors.push(`Setting '${title}' on app/settings/${page}.tsx has no entry in utils/settingsIndex.ts. Add one (with keywords) and wrap the row in FocusAnchor.`);
       }
     }
+    if (usingTestCatalog && page === "language") {
+      const language = SETTINGS_INDEX.find(({ id }) => id === "appearance-language");
+      assert.equal(language.title, "语言");
+      assert.equal(language.page, "language");
+      assert.equal(language.pageTitle, "语言");
+      for (const query of ["语言", "通用 语言", "手机语言", "preferencia lingüística", "idioma experimental", "App language"]) {
+        const first = searchSettings(query)[0];
+        assert.equal(first?.id, language.id, `Language must rank first for '${query}'`);
+        assert.equal(first.page, "language");
+      }
+      for (const name of ["English", "Español", "日本語"]) assert.ok(searchSettings(name).some(({ id }) => id === language.id), "every language is found by its own name");
+      assert.ok(searchSettings("phone language").some(({ id }) => id === language.id), "The picker remains discoverable by phone language");
+      const font = SETTINGS_INDEX.find(({ id }) => id === "appearance-font");
+      assert.equal(font.pageTitle, "Pruebas de apariencia");
+      assert.deepEqual(searchSettings("Appearance", [font]).map(({ id }) => id), [font.id], "English page aliases remain searchable");
+      const other = { ...language, id: "other", title: "Reference", keywords: ["localizacion"] };
+      const rankings = (query) => searchSettings(query, [language, other]).map(({ id }) => id);
+      assert.deepEqual(rankings("localización"), [language.id, other.id]);
+      assert.deepEqual(rankings("localizacion"), rankings("localización"), "Latin accents must not change rank");
+      const keys = [...anchored].map(rowKey);
+      assert.equal(pickAnchor(language, keys), rowKey(language.title), "The localized search result must highlight the actual row");
+    }
+
     // Stale entries: the title must still be a string somewhere in the page's files or in the copy they import.
     const text = filesFor(page).map(read).join("\n");
     const copyText = [];
@@ -231,12 +329,12 @@ async function main() {
     for (const im of text.matchAll(IMPORT_RE)) {
       for (const part of im[1].split(",")) {
         const name = part.trim().split(/\s+as\s+/)[0];
-        if (name && typeof mods[im[2]]?.[name] !== "function") walk(mods[im[2]]?.[name]);
+        if (name && typeof mods[im[2] ?? im[3]]?.[name] !== "function") walk(mods[im[2] ?? im[3]]?.[name]);
       }
     }
     const hay = norm(text + "\n" + copyText.join("\n"));
     for (const e of entries) {
-      if (!hay.includes(norm(e.title))) {
+      if (!known.has(norm(e.title)) && !hay.includes(norm(e.title))) {
         errors.push(`Index entry '${e.id}' (title '${e.title}') on ${page} points at no row: the text is not in app/settings/${page}.tsx or the components it renders. Update or remove the entry in utils/settingsIndex.ts.`);
       } else if (!anchored.has(norm(e.title))) {
         // A title kept in a plain constant is drawn by a <Text>, which is no anchor: the result would land on the page
@@ -254,6 +352,13 @@ async function main() {
     process.exit(1);
   }
   console.log(`  ok   every setting row on ${pages.length} pages has an index entry, and every entry has a row`);
+  if (!usingTestCatalog) {
+    const localized = spawnSync(process.execPath, [__filename, "--localised"], { stdio: "inherit" });
+    if (localized.error) throw localized.error;
+    if (localized.status !== 0) process.exit(localized.status ?? 1);
+  } else {
+    console.log("  ok   localized labels, query phrases and English aliases keep the same search ID and row anchor");
+  }
 }
 
 main().catch((err) => {

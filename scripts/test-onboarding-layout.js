@@ -13,6 +13,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const assert = require('node:assert/strict');
 
 const file = path.join(__dirname, '..', 'components', 'onboarding', 'StepLayout.tsx');
 const src = fs.readFileSync(file, 'utf8');
@@ -48,3 +49,80 @@ if (failed) {
   process.exit(1);
 }
 console.log('\nOnboarding layout: all checks pass');
+
+async function checkReminderRecovery() {
+  const { createApp } = require('./lib/render-screen');
+  const sourceCopy = require('../constants/copy.ts');
+  const { commonCopy } = require('../constants/commonCopy.ts');
+  const { localise } = require('../utils/i18n/defineCopy.ts');
+  const text = 'Vuelve a intentarlo.';
+  const remindersCopy = localise('reminders', sourceCopy.remindersCopy, {
+    'reminders.unavailable': text,
+    'reminders.failed': text,
+  }, [], 'es');
+  const labels = commonCopy.onboarding;
+
+  // Use the actual screen and providers so each test can press the recovery buttons and check persisted settings.
+  for (const problem of ['load', 'save']) {
+    const writes = [];
+    const app = createApp({
+      sheets: ['StepLayout', 'BrandMark', 'ProgressSquares'],
+      extraSlots: ['extra', 'actions'],
+      stubs: {
+        'constants/copy': { ...sourceCopy, remindersCopy },
+        'components/onboarding/StepSlide': { StepSlide: ({ children }) => children },
+      },
+      engine: {
+        async newsState() {
+          if (problem === 'load') throw new Error('Read failed');
+          return { enabled: true, locked: false };
+        },
+        async setNewsEnabled(enabled) {
+          writes.push(enabled);
+          if (writes.length === 1) throw new Error('Write failed');
+          return { enabled, locked: false };
+        },
+      },
+    });
+    const { settingsStore } = app.use('modules/maglev-engine/src/MaglevSettingsStore');
+    const Screen = app.use('app/onboarding').default;
+    const button = (label) => app.find('Button', (props) => props.label === label);
+    const press = async (label) => {
+      const control = button(label);
+      assert.ok(control && !control.disabled, label + ' can be pressed');
+      await app.run(control.onPress);
+    };
+    const reminderToggle = () => app.find('Toggle', (props) => props.accessibilityLabel === remindersCopy.choose);
+    try {
+      await app.mount(app.React.createElement(Screen));
+      for (const label of [labels.getStarted, labels.notNow, labels.skip, labels.skip, labels.continue]) {
+        await press(label);
+      }
+      if (problem === 'load') {
+        assert.ok(app.text.includes(text), 'the load error is shown');
+        assert.equal(reminderToggle().disabled, true, 'an unread choice cannot be edited');
+        assert.equal(button(labels.retry), undefined, 'a read failure does not offer a save retry');
+        await press(labels.finishSetup);
+        assert.deepEqual(writes, [], 'finishing setup after a read failure does not write the reminder choice');
+      } else {
+        await app.run(() => reminderToggle().onValueChange(false));
+        await press(labels.finishSetup);
+        assert.ok(app.text.includes(text), 'the save error is shown');
+        assert.equal(settingsStore.getSettings().onboarded, false, 'a save failure stays on the reminder step');
+        assert.equal(reminderToggle().disabled, false, 'the user can still edit the choice after a save failure');
+        assert.ok(button(labels.continueWithoutSaving), 'the user can finish without retrying');
+        await press(labels.retry);
+        assert.deepEqual(writes, [false, false], 'retry saves the choice that originally failed');
+      }
+      assert.equal(settingsStore.getSettings().onboarded, true, 'finish saves the onboarding settings');
+      console.log('PASS reminder ' + problem + ' recovery with identical translated messages');
+    } finally {
+      await app.unmount();
+    }
+  }
+}
+
+checkReminderRecovery().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

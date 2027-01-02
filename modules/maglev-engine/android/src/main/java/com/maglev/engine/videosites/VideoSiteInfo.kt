@@ -1,6 +1,9 @@
 package com.maglev.engine.videosites
 
+import com.maglev.engine.R
 import com.maglev.engine.storage.StreamMuxer
+import com.maglev.engine.text
+import com.maglev.engine.textLocale
 import org.json.JSONObject
 import kotlin.math.ln
 import kotlin.math.pow
@@ -18,9 +21,13 @@ object VideoSiteInfo {
         val size: Long?,
         val streamSoundConflict: StreamSoundConflict? = null,
         val language: String? = null,
+        val streamPicture: StreamPicture? = null,
     )
 
-    /** Two identified languages share the reader's HLS URL and height. The selected row can itself be unlabelled. */
+    /** Match the original picture dimensions, even when the picker shows a portrait video's short edge. */
+    data class StreamPicture(val kind: String, val codec: String, val height: Int?, val width: Int?, val bandwidth: Long?)
+
+    /** Two identified languages share the reader's playlist URL and height. The selected row can itself be unlabelled. */
     data class StreamSoundConflict(val selectedLanguage: String?)
 
     data class Option(
@@ -164,7 +171,35 @@ object VideoSiteInfo {
     private val instagramPreview = Regex("""https://(?:[\w-]+\.)*(?:cdninstagram\.com|fbcdn\.net)/[^\\\s]+""", RegexOption.IGNORE_CASE)
     private val instagramImage = Regex("""https://(?:[\w-]+\.)*cdninstagram\.com/.+\.(?:jpe?g|webp|png|avif)""", RegexOption.IGNORE_CASE)
 
-    private class PhotoSize(val url: String, val w: Int, val h: Int) {
+    /** Only Instagram CDN addresses can supply a carousel photo or video preview. */
+    internal fun isInstagramPreview(url: String): Boolean = instagramPreview.matches(url)
+
+    private val instagramResize = Regex("""(?:^|&)stp=[^&?]*_s([1-9]\d{0,4})x([1-9]\d{0,4})(?=[_&]|$)""")
+
+    private fun instagramResizeOf(url: String): Pair<Int, Int>? {
+        val query = url.substringBefore('#').substringAfter('?', "")
+        val (w, h) = instagramResize.find(query)?.destructured ?: return null
+        return w.toInt() to h.toInt()
+    }
+
+    /** A resize can supply missing comparison dimensions while the chosen download keeps its measured size. */
+    private fun previewReference(best: PhotoSize, resize: Pair<Int, Int>?): PhotoSize {
+        val (w, h) = resize ?: return best
+        if ((best.w != 0 && best.w != w) || (best.h != 0 && best.h != h)) return best
+        return best.copy(w = w, h = h)
+    }
+
+    /** Only a smaller explicit resize on the same file can stand in for a size the thumbnail omits. */
+    private fun resizedInstagramPhoto(candidate: PhotoSize, reference: PhotoSize, full: Pair<Int, Int>?): PhotoSize {
+        val link = candidate.url.substringBefore('#').substringBefore('?')
+        val original = reference.url.substringBefore('#').substringBefore('?')
+        if (link != original) return candidate
+        val (w, h) = instagramResizeOf(candidate.url) ?: return candidate
+        if (full != null && (w >= full.first || h >= full.second)) return candidate
+        return if (w < reference.w && h < reference.h) candidate.copy(w = w, h = h) else candidate
+    }
+
+    private data class PhotoSize(val source: JSONObject, val url: String, val w: Int, val h: Int) {
         val side: Int get() = maxOf(w, h)
     }
 
@@ -181,15 +216,19 @@ object VideoSiteInfo {
      * largest: a tall picture is shown as wide as the screen, and a long side says least about that. Not simply the largest,
      * which as a PNG can be too heavy to load. A size with a side missing never counts.
      */
-    private fun wholeOf(best: PhotoSize, smaller: List<PhotoSize>): String? {
-        val known = smaller.filter { it.w > 0 && it.h > 0 && best.w > 0 && best.h > 0 }
-        val near = known.minByOrNull { stretch(it, best) } ?: return null
+    private fun wholeOf(best: PhotoSize, smaller: List<PhotoSize>): PhotoSize? {
+        val near = nearestShape(best, smaller) ?: return null
         if (!sameShape(near, best)) {
-            val cut = known.filter { sameShape(it, near) }.sortedBy { it.side }
-            return (cut.firstOrNull { minOf(it.w, it.h) >= CUT_WIDTH } ?: cut.last()).url
+            val cut = smaller.filter { sameShape(it, near) }.sortedBy { it.side }
+            return cut.firstOrNull { minOf(it.w, it.h) >= CUT_WIDTH } ?: cut.last()
         }
-        val uncut = known.filter { sameShape(it, best) }.sortedBy { it.side }
-        return (uncut.firstOrNull { it.side >= WHOLE_SIDE } ?: uncut.lastOrNull())?.url
+        val uncut = smaller.filter { sameShape(it, best) }.sortedBy { it.side }
+        return uncut.firstOrNull { it.side >= WHOLE_SIDE } ?: uncut.lastOrNull()
+    }
+
+    private fun nearestShape(best: PhotoSize, smaller: List<PhotoSize>): PhotoSize? {
+        if (best.w == 0 || best.h == 0) return null
+        return smaller.filter { it.w > 0 && it.h > 0 }.minByOrNull { stretch(it, best) }
     }
 
     /** How far apart two shapes are: 1 for the same one. Every side is known. */
@@ -218,6 +257,67 @@ object VideoSiteInfo {
         return if (ext == "jpeg") "jpg" else ext
     }
 
+    /** Preserve the download chosen from the same bounded tail as before, but search every size for previews. */
+    internal fun instagramCandidates(sizes: List<JSONObject>, limit: Int): List<JSONObject> {
+        val list = sizes.map { photoSize(it) }
+        val best = originalOf(list.takeLast(limit))
+        // An incomplete original can lose a width tie to a size outside the old window.
+        val eligible = if (best.w == 0 || best.h == 0) list.filter { originalOf(listOf(it, best)) === best } else list
+        val resize = instagramResizeOf(best.url)
+        val reference = previewReference(best, resize)
+        val smaller = smallerSizes(eligible, best, "Instagram", reference, resize)
+        // The closest shape can determine which larger cut-out is picked even when it isn't shown itself.
+        val kept = setOf(previewOf(smaller)?.source, nearestShape(reference, smaller)?.source, wholeOf(reference, smaller)?.source)
+        return smaller.map { it.source }.filter { it in kept }.distinct() + best.source
+    }
+
+    private fun photoSize(c: JSONObject) = PhotoSize(
+        c, c.optString("url", "").trim(), c.optInt("width", 0).coerceAtLeast(0), c.optInt("height", 0).coerceAtLeast(0),
+    )
+
+    private fun originalOf(list: List<PhotoSize>): PhotoSize {
+        var best = list.last()
+        for (c in list) {
+            val area = c.w.toLong() * c.h
+            val top = best.w.toLong() * best.h
+            if (area > top || (area == top && area > 0 && photoExtOf(c.url) == "jpg" && photoExtOf(best.url) != "jpg")) best = c
+        }
+        // Renditions of one photo can omit an axis. Compare only a known dimension, never the URL order.
+        val widest = list.maxBy { it.w }
+        val tallest = list.maxBy { it.h }
+        return when {
+            // With no complete sizes, follow yt-dlp's width then height priority.
+            best.w == 0 || best.h == 0 -> when {
+                widest.w > 0 -> widest
+                tallest.h > 0 -> tallest
+                else -> best
+            }
+            widest.h == 0 && widest.w > best.w -> widest
+            tallest.w == 0 && tallest.h > best.h -> tallest
+            else -> best
+        }
+    }
+
+    private fun smallerSizes(
+        list: List<PhotoSize>, best: PhotoSize, site: String, reference: PhotoSize, resize: Pair<Int, Int>?,
+    ): List<PhotoSize> {
+        // Keep query-only size variants. Only the fragment is absent from an HTTP request.
+        val instagram = site.startsWith("Instagram", ignoreCase = true)
+        return list.mapNotNull { candidate ->
+            if (site == "Bluesky" || candidate.url.substringBefore('#') == best.url.substringBefore('#') ||
+                (instagram && !isInstagramPreview(candidate.url))) return@mapNotNull null
+            val infer = instagram && candidate.w == 0 && candidate.h == 0
+            val c = if (infer) resizedInstagramPhoto(candidate, reference, resize) else candidate
+            val top = if (infer) reference else best
+            c.takeIf {
+                (c.w in 1 until top.w && (top.h == 0 || c.h <= top.h)) ||
+                    (c.h in 1 until top.h && (top.w == 0 || c.w <= top.w))
+            }
+        }.sortedBy { it.w }
+    }
+
+    private fun previewOf(smaller: List<PhotoSize>) = smaller.firstOrNull { it.w >= 150 } ?: smaller.lastOrNull()
+
     /**
      * The post's photos from the trimmed read's `images`: per photo the largest size (width × height; a jpg wins a tie,
      * since every gallery shows it; with no sizes at all, the last link as a fallback). As `photosOf` in
@@ -235,53 +335,33 @@ object VideoSiteInfo {
             val list = ArrayList<PhotoSize>()
             for (j in 0 until cands.length()) {
                 val c = cands.optJSONObject(j) ?: continue
-                val u = if (c.isNull("url")) "" else c.optString("url", "").trim()
-                if (!u.startsWith("https://", ignoreCase = true)) continue
-                list += PhotoSize(u, c.optInt("width", 0).coerceAtLeast(0), c.optInt("height", 0).coerceAtLeast(0))
+                val size = photoSize(c)
+                if (size.url.startsWith("https://", ignoreCase = true)) list += size
             }
             if (list.isEmpty()) continue
-            var best = list.last()
-            for (c in list) {
-                val area = c.w.toLong() * c.h
-                val top = best.w.toLong() * best.h
-                if (area > top || (area == top && area > 0 && photoExtOf(c.url) == "jpg" && photoExtOf(best.url) != "jpg")) best = c
-            }
-            // Renditions of one photo can omit an axis. Compare only a known dimension, never the URL order.
-            val widest = list.maxBy { it.w }
-            val tallest = list.maxBy { it.h }
-            best = when {
-                // With no complete sizes, follow yt-dlp's width then height priority.
-                best.w == 0 || best.h == 0 -> when {
-                    widest.w > 0 -> widest
-                    tallest.h > 0 -> tallest
-                    else -> best
-                }
-                widest.h == 0 && widest.w > best.w -> widest
-                tallest.w == 0 && tallest.h > best.h -> tallest
-                else -> best
-            }
-            // Keep query-only size variants. Only the fragment is absent from an HTTP request.
             val site = r.optString("extractor_key")
-            val smaller = list.filter { c ->
-                site != "Bluesky" && c.url.substringBefore('#') != best.url.substringBefore('#') &&
-                    (!site.startsWith("Instagram", ignoreCase = true) || instagramPreview.matches(c.url)) &&
-                    ((c.w in 1 until best.w && (best.h == 0 || c.h <= best.h)) ||
-                        (c.h in 1 until best.h && (best.w == 0 || c.w <= best.w)))
-            }.sortedBy { it.w }
+            val best = originalOf(list)
+            val resize = if (site.startsWith("Instagram", ignoreCase = true)) instagramResizeOf(best.url) else null
+            val reference = previewReference(best, resize)
+            val smaller = smallerSizes(list, best, site, reference, resize)
             val mediaId = (img.opt("media_id") as? String)?.trim()
-            val preview = smaller.firstOrNull { it.w >= 150 }?.url ?: smaller.lastOrNull()?.url
+            val preview = previewOf(smaller)?.url
                 ?: providerPreview(site, best.url, img.opt("preview") as? String, mediaId)
             // X lists the original alone. Its small rendition is 680 pixels long at most, its medium one 1200. Both are uncut.
-            val whole = wholeOf(best, smaller) ?: if (xOriginal.matches(best.url)) best.url.removeSuffix("orig") + "medium" else preview
+            val whole = wholeOf(reference, smaller)?.url ?: if (xOriginal.matches(best.url)) best.url.removeSuffix("orig") + "medium" else preview
             out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview, mediaId, whole)
         }
         return out.sortedBy { it.position }
     }
 
+    // The names of files whose site gave neither a title nor its own name. They are the same in every language.
+    const val VIDEO_NAME = "Video" // i18n-ok: a file name
+    const val PHOTO_NAME = "Photo" // i18n-ok: a file name
+
     /** "Title.jpg" for a post with one photo, "Title 3.jpg" (its place in the post) when it has more. As `photoFileName`. */
     fun photoFileName(info: Info, p: Photo): String {
         val title = cleanTitle(info.title)
-        val fallback = cleanTitle(info.site.ifEmpty { "Photo" }).ifEmpty { "Photo" }
+        val fallback = cleanTitle(info.site).ifEmpty { PHOTO_NAME }
         val base = if (title.isNotEmpty()) title else fallback
         return (if (info.photos.size > 1) "$base ${p.position}" else base) + "." + p.ext
     }
@@ -364,29 +444,31 @@ object VideoSiteInfo {
 
     private val unknownLanguage = setOf("und", "mul", "zxx", "unknown")
 
-    /** Reader and HLS probe labels must agree exactly after case and separator normalization. */
+    private fun languageTag(value: Any?): String = (value as? String)?.trim()?.lowercase()?.replace('_', '-').orEmpty()
+
+    /** Reader and probe labels must agree exactly after case and separator normalization. */
     internal fun identifiedLanguage(value: Any?): String? {
-        val tag = (value as? String)?.trim()?.lowercase()?.replace('_', '-') ?: return null
+        val tag = languageTag(value)
         return tag.takeIf { it.isNotEmpty() && it.substringBefore('-') !in unknownLanguage }
     }
 
-    private data class HlsSoundTarget(val url: String, val audioOnly: Boolean, val height: Double?)
+    private data class StreamSoundTarget(val url: String, val audioOnly: Boolean, val height: Double?)
 
-    private fun hlsSoundTarget(f: JSONObject): HlsSoundTarget? {
-        if (streamKindOf(f) != "hls") return null
+    private fun streamSoundTarget(f: JSONObject): StreamSoundTarget? {
+        if (streamKindOf(f) == null) return null
         val url = streamUrlOf(f) ?: return null
         val kind = kindOf(f)
         if (kind == Kind.VIDEO) return null
         val audioOnly = kind == Kind.AUDIO
-        return HlsSoundTarget(url, audioOnly, if (audioOnly) null else num(f, "height"))
+        return StreamSoundTarget(url, audioOnly, if (audioOnly) null else num(f, "height"))
     }
 
     /** Find language conflicts before the reader filters formats to the chosen sound. */
-    private fun streamSoundConflicts(streams: List<Cand>): Set<HlsSoundTarget> {
-        val languages = mutableMapOf<HlsSoundTarget, String>()
-        val conflicts = mutableSetOf<HlsSoundTarget>()
+    private fun streamSoundConflicts(streams: List<Cand>): Set<StreamSoundTarget> {
+        val languages = mutableMapOf<StreamSoundTarget, String>()
+        val conflicts = mutableSetOf<StreamSoundTarget>()
         for (candidate in streams) {
-            val target = hlsSoundTarget(candidate.f) ?: continue
+            val target = streamSoundTarget(candidate.f) ?: continue
             val language = identifiedLanguage(candidate.f.opt("language")) ?: continue
             val first = languages.putIfAbsent(target, language)
             if (first != null && first != language) conflicts += target
@@ -394,12 +476,16 @@ object VideoSiteInfo {
         return conflicts
     }
 
-    private fun streamPart(f: JSONObject, soundConflicts: Set<HlsSoundTarget>): Part {
+    private fun streamPart(f: JSONObject, soundConflicts: Set<StreamSoundTarget>): Part {
         val headers = LinkedHashMap<String, String>()
         f.optJSONObject("http_headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.optString(k) } }
-        val conflict = if (hlsSoundTarget(f) in soundConflicts) StreamSoundConflict(identifiedLanguage(f.opt("language"))) else null
+        val conflict = if (streamSoundTarget(f) in soundConflicts) StreamSoundConflict(identifiedLanguage(f.opt("language"))) else null
         val language = if (conflict == null) identifiedLanguage(f.opt("language")) else null
-        return Part(streamUrlOf(f) ?: "", headers, null, conflict, language)
+        val picture = if (kindOf(f) == Kind.SINGLE) StreamPicture(
+            requireNotNull(streamKindOf(f)), (f.opt("vcodec") as? String)?.trim()?.lowercase().orEmpty(),
+            num(f, "height")?.toInt(), num(f, "width")?.toInt(), num(f, "tbr")?.let { Math.round(it * 1000) },
+        ) else null
+        return Part(streamUrlOf(f) ?: "", headers, null, conflict, language, picture)
     }
 
     /** A stream's size is never stated: the bitrate (audio gives `abr`) times the length, or null when either is unknown. */
@@ -579,7 +665,7 @@ object VideoSiteInfo {
     /**
      * The ladder's already-matched sources: plain files of the selected track, or its AAC playlists, preferring stereo.
      */
-    private fun audioSourcesOf(all: List<Cand>, streams: List<Cand>, duration: Double?, soundConflicts: Set<HlsSoundTarget>): List<AudioLadder.Source> {
+    private fun audioSourcesOf(all: List<Cand>, streams: List<Cand>, duration: Double?, soundConflicts: Set<StreamSoundTarget>): List<AudioLadder.Source> {
         val plain = all.filter {
             kindOf(it.f) == Kind.AUDIO && !(str(it.f, "format_id") ?: "").endsWith("-drc") && !it.f.optBoolean("has_drm", false) && audioCodecOf(it.f) != null
         }
@@ -632,8 +718,8 @@ object VideoSiteInfo {
             ?: referenceAudio.firstOrNull { isTop(it, topRank) }
         fun sameSound(a: Cand, b: Cand): Boolean {
             if (description(a) != description(b)) return false
-            val aLang = (str(a.f, "language") ?: "").trim().lowercase()
-            val bLang = (str(b.f, "language") ?: "").trim().lowercase()
+            val aLang = languageTag(a.f.opt("language"))
+            val bLang = languageTag(b.f.opt("language"))
             if (aLang.isNotEmpty() || bLang.isNotEmpty()) return aLang.isNotEmpty() && aLang == bLang
             return rankOf(a) == rankOf(b)
         }
@@ -646,8 +732,8 @@ object VideoSiteInfo {
             kindOf(it.f) == Kind.VIDEO && pictureJoins(str(it.f, "vcodec"), str(it.f, "dynamic_range")) && shortEdge(it.f) != null
         }
         val phone = phoneLanguage?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-        fun baseLang(c: Cand) = (str(c.f, "language") ?: "").trim().lowercase().substringBefore('-')
-        val groupCount = referenceAudio.map { (str(it.f, "language") ?: "").trim().lowercase() to description(it) }.distinct().size
+        fun baseLang(c: Cand) = languageTag(c.f.opt("language")).substringBefore('-')
+        val groupCount = referenceAudio.map { languageTag(it.f.opt("language")) to description(it) }.distinct().size
         val defaultLead = if (originalLead != null && originalLead in all &&
             savableAudio.none { sameSound(it, originalLead) } && streams.none { sameSound(it, originalLead) }) {
             savableAudio.filter { description(it) == description(originalLead) }
@@ -674,11 +760,11 @@ object VideoSiteInfo {
         val audio = best(audioPool)
         val lowest = smallest(audioPool)
         val smallAudio = if (audio != null && lowest != null && quality(lowest) <= quality(audio) * 0.75) lowest else audio
-        val selectedLanguage = (str(selectedLead?.f ?: JSONObject(), "language") ?: "").trim().lowercase()
+        val selectedLanguage = languageTag(selectedLead?.f?.opt("language"))
         val selectedRank = selectedLead?.let(::rankOf)
         val selectedDescription = selectedLead?.let(description) ?: false
         fun matchesSound(c: Cand): Boolean {
-            val language = (str(c.f, "language") ?: "").trim().lowercase()
+            val language = languageTag(c.f.opt("language"))
             val rank = rankOf(c)
             if (description(c) != selectedDescription) return false
             if (selectedLanguage.isNotEmpty() && language.isNotEmpty()) return language == selectedLanguage
@@ -688,7 +774,7 @@ object VideoSiteInfo {
             return phoneLead == null
         }
         fun knownMatch(c: Cand): Boolean {
-            val language = (str(c.f, "language") ?: "").trim().lowercase()
+            val language = languageTag(c.f.opt("language"))
             return if (selectedLanguage.isNotEmpty()) language == selectedLanguage else selectedRank != null && rankOf(c) == selectedRank
         }
         val singles = singleFiles.filter(::matchesSound)
@@ -760,8 +846,11 @@ object VideoSiteInfo {
                 .mapNotNull { h ->
                     val atHeight = pictures.filter { shortEdge(it.f) == h }
                     val known = atHeight.filter(::knownMatch)
-                    val c = best(known.ifEmpty { atHeight }) ?: return@mapNotNull null
-                    Option(str(c.f, "format_id") ?: "stream-${c.index}", h, false, false, "mp4", streamSizeOf(c.f, duration), streamPart(c.f, soundConflicts), null, false, streamKindOf(c.f))
+                    // With no separate audio rows the bitrate winner still determines which dub this row represents.
+                    val pool = known.ifEmpty { atHeight }
+                    val lead = best(pool) ?: return@mapNotNull null
+                    val c = best(bestPlaying(pool.filter { sameSound(it, lead) })) ?: lead
+                    Option(str(c.f, "format_id") ?: "stream-${c.index}", h, false, false, "mp4", streamSizeOf(c.f, duration), streamPart(c.f, soundConflicts), null, false, streamKindOf(c.f), wontPlay = !plays(c))
                 }
             options.addAll(0, rows)
         }
@@ -786,7 +875,7 @@ object VideoSiteInfo {
         // The sound track the rows use, named when the video has more than one (the same rule as `showSoundLanguage` on the
         // Download options screen). A track is a language, with audio description as its own.
         fun trackKey(c: Cand): String {
-            val lang = (str(c.f, "language") ?: "").trim().lowercase()
+            val lang = languageTag(c.f.opt("language"))
             val base = lang.ifEmpty { rankOf(c)?.let { "rank$it" } ?: "default" }
             return if (description(c)) "$base#ad" else base
         }
@@ -794,7 +883,7 @@ object VideoSiteInfo {
         val chosenLead = selectedLead?.let { lead -> savableAudio.firstOrNull { sameSound(it, lead) } }
         val soundName = if (trackGroups.size > 1 && chosenLead != null) {
             val first = trackGroups[trackKey(chosenLead)]?.minByOrNull { it.index }
-            first?.let { languageName(str(it.f, "language")?.trim()).ifEmpty { "Track ${it.index + 1}" } }
+            first?.let { languageName(str(it.f, "language")?.trim()).ifEmpty { text(R.string.maglev_video_sound_track, it.index + 1) } }
         } else {
             null
         }
@@ -986,14 +1075,15 @@ object VideoSiteInfo {
     /** The file name, as `suggestedBaseName` builds it, plus the extension. */
     fun fileName(info: Info, o: Option, named: String? = null): String {
         val site = cleanTitle(info.site)
-        val fallback = cleanTitle(if (site.isNotEmpty() && info.id.isNotEmpty()) "$site ${info.id}" else site.ifEmpty { info.id }).ifEmpty { "Video" }
+        val fallback = cleanTitle(if (site.isNotEmpty() && info.id.isNotEmpty()) "$site ${info.id}" else site.ifEmpty { info.id })
+            .ifEmpty { VIDEO_NAME }
         val title = cleanTitle(named ?: info.title)
         val base = if (title.isNotEmpty() && !title.contains('/') && !title.contains('\\')) title else fallback
         return (if (o.height != null) "$base ${o.height}p" else base) + "." + o.ext
     }
 
     /** The headers the engine understands, from a part's own (as `engineHeaders`). */
-    private fun engineHeaders(p: Part): Map<String, String> {
+    internal fun engineHeaders(p: Part): Map<String, String> {
         val out = LinkedHashMap<String, String>()
         for ((k, v) in p.headers) {
             when (k.lowercase()) {
@@ -1075,39 +1165,61 @@ object VideoSiteInfo {
     /** "1080p · 240 MB" (exact), "1080p · ~240 MB" (estimate), "1080p · —" when the size is unknown, "Audio only · downloads ~4.8 MB" when taken out of a video: the Quick card's quality line. */
     fun line(o: Option): String {
         val prefix = when {
-            o.audioOnly -> "Audio only"
+            o.audioOnly -> text(R.string.maglev_video_option_audio)
             o.height != null -> "${o.height}p"
-            else -> "Video"
+            else -> text(R.string.maglev_video_option_video)
         }
         return when {
-            o.estBytes == null -> "$prefix · —"
+            o.estBytes == null -> text(R.string.maglev_video_option_size_unknown, prefix)
             // Taken out of a video: the number is what is downloaded, the m4a that comes out is smaller.
-            o.extractAudio -> "$prefix · downloads ${sizeLabel(o.estBytes, false)}"
-            else -> "$prefix · ${sizeLabel(o.estBytes, o.sizeExact)}"
+            o.extractAudio -> text(R.string.maglev_video_option_download_size, prefix, sizeLabel(o.estBytes, false))
+            else -> text(R.string.maglev_video_option_size, prefix, sizeLabel(o.estBytes, o.sizeExact))
         }
     }
 
     /** As `sizeLabel` in constants/format.ts: "82 MB" for an exact size, "~82 MB" for an estimate. */
-    fun sizeLabel(n: Long, exact: Boolean): String = (if (exact) "" else "~") + bytes(n)
+    fun sizeLabel(n: Long, exact: Boolean): String {
+        val formatted = bytes(n)
+        return if (exact) formatted else text(R.string.maglev_video_size_estimate, formatted)
+    }
+
+    private val SIZE_UNITS = intArrayOf(
+        R.string.maglev_video_size_b, R.string.maglev_video_size_kb, R.string.maglev_video_size_mb,
+        R.string.maglev_video_size_gb, R.string.maglev_video_size_tb,
+    )
 
     /** As `formatBytes` in constants/format.ts. */
     fun bytes(n: Long): String {
-        if (n < 1) return "0 B"
-        val units = arrayOf("B", "KB", "MB", "GB", "TB")
-        var i = (ln(n.toDouble()) / ln(1024.0)).toInt().coerceIn(0, units.size - 1)
+        if (n < 1) return text(R.string.maglev_video_size_b, "0")
+        var i = (ln(n.toDouble()) / ln(1024.0)).toInt().coerceIn(0, SIZE_UNITS.size - 1)
         var v = n / 1024.0.pow(i)
-        if (v >= 1023.5 && i < units.size - 1) { i += 1; v /= 1024 }
-        return "${if (i == 0 || v >= 99.95) String.format(java.util.Locale.US, "%.0f", v) else String.format(java.util.Locale.US, "%.1f", v)} ${units[i]}"
+        if (v >= 1023.5 && i < SIZE_UNITS.size - 1) { i += 1; v /= 1024 }
+        val format = if (i == 0 || v >= 99.95) "%.0f" else "%.1f"
+        return text(SIZE_UNITS[i], String.format(textLocale(), format, v))
     }
 
     /** Names for the codes sites use, as `LANGUAGE_NAMES` in utils/videoSites.ts (the app has no Intl.DisplayNames). */
     private val LANGUAGE_NAMES = mapOf(
-        "ar" to "Arabic", "bn" to "Bengali", "cs" to "Czech", "da" to "Danish", "de" to "German", "el" to "Greek", "en" to "English", "es" to "Spanish",
-        "fa" to "Persian", "fi" to "Finnish", "fil" to "Filipino", "fr" to "French", "he" to "Hebrew", "hi" to "Hindi", "hu" to "Hungarian",
-        "id" to "Indonesian", "it" to "Italian", "ja" to "Japanese", "kn" to "Kannada", "ko" to "Korean", "ml" to "Malayalam", "mr" to "Marathi",
-        "ms" to "Malay", "nl" to "Dutch", "no" to "Norwegian", "pa" to "Punjabi", "pl" to "Polish", "pt" to "Portuguese", "ro" to "Romanian",
-        "ru" to "Russian", "sv" to "Swedish", "ta" to "Tamil", "te" to "Telugu", "th" to "Thai", "tr" to "Turkish", "uk" to "Ukrainian", "ur" to "Urdu",
-        "vi" to "Vietnamese", "zh" to "Chinese",
+        "ar" to R.string.maglev_video_language_ar, "bn" to R.string.maglev_video_language_bn,
+        "cs" to R.string.maglev_video_language_cs, "da" to R.string.maglev_video_language_da,
+        "de" to R.string.maglev_video_language_de, "el" to R.string.maglev_video_language_el,
+        "en" to R.string.maglev_video_language_en, "es" to R.string.maglev_video_language_es,
+        "fa" to R.string.maglev_video_language_fa, "fi" to R.string.maglev_video_language_fi,
+        "fil" to R.string.maglev_video_language_fil, "fr" to R.string.maglev_video_language_fr,
+        "he" to R.string.maglev_video_language_he, "hi" to R.string.maglev_video_language_hi,
+        "hu" to R.string.maglev_video_language_hu, "id" to R.string.maglev_video_language_id,
+        "it" to R.string.maglev_video_language_it, "ja" to R.string.maglev_video_language_ja,
+        "kn" to R.string.maglev_video_language_kn, "ko" to R.string.maglev_video_language_ko,
+        "ml" to R.string.maglev_video_language_ml, "mr" to R.string.maglev_video_language_mr,
+        "ms" to R.string.maglev_video_language_ms, "nl" to R.string.maglev_video_language_nl,
+        "no" to R.string.maglev_video_language_no, "pa" to R.string.maglev_video_language_pa,
+        "pl" to R.string.maglev_video_language_pl, "pt" to R.string.maglev_video_language_pt,
+        "ro" to R.string.maglev_video_language_ro, "ru" to R.string.maglev_video_language_ru,
+        "sv" to R.string.maglev_video_language_sv, "ta" to R.string.maglev_video_language_ta,
+        "te" to R.string.maglev_video_language_te, "th" to R.string.maglev_video_language_th,
+        "tr" to R.string.maglev_video_language_tr, "uk" to R.string.maglev_video_language_uk,
+        "ur" to R.string.maglev_video_language_ur, "vi" to R.string.maglev_video_language_vi,
+        "zh" to R.string.maglev_video_language_zh,
     )
 
     /** As `languageName` in utils/videoSites.ts: "es-419" is "Spanish (Latin America)", an unknown code stays as it is, nothing is "". */
@@ -1117,14 +1229,14 @@ object VideoSiteInfo {
         val parts = c.lowercase().replace('_', '-').split('-')
         val rest = parts.drop(1)
         val regional = when {
-            parts[0] == "zh" && (rest.contains("hant") || rest.any { it == "tw" || it == "hk" || it == "mo" }) -> "Chinese (Traditional)"
-            parts[0] == "zh" && (rest.contains("hans") || rest.any { it == "cn" || it == "sg" }) -> "Chinese (Simplified)"
-            parts[0] == "pt" && rest.contains("br") -> "Portuguese (Brazil)"
-            parts[0] == "pt" && rest.contains("pt") -> "Portuguese (Portugal)"
-            parts[0] == "es" && rest.contains("419") -> "Spanish (Latin America)"
-            parts[0] == "es" && rest.contains("es") -> "Spanish (Spain)"
+            parts[0] == "zh" && (rest.contains("hant") || rest.any { it == "tw" || it == "hk" || it == "mo" }) -> R.string.maglev_video_language_zh_hant
+            parts[0] == "zh" && (rest.contains("hans") || rest.any { it == "cn" || it == "sg" }) -> R.string.maglev_video_language_zh_hans
+            parts[0] == "pt" && rest.contains("br") -> R.string.maglev_video_language_pt_br
+            parts[0] == "pt" && rest.contains("pt") -> R.string.maglev_video_language_pt_pt
+            parts[0] == "es" && rest.contains("419") -> R.string.maglev_video_language_es_419
+            parts[0] == "es" && rest.contains("es") -> R.string.maglev_video_language_es_es
             else -> null
         }
-        return regional ?: LANGUAGE_NAMES[c.lowercase().split('-')[0]] ?: c
+        return (regional ?: LANGUAGE_NAMES[c.lowercase().split('-')[0]])?.let { text(it) } ?: c
     }
 }

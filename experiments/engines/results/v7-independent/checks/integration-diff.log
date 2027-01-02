@@ -1,0 +1,9 @@
+ experiments/engines/results/v7/README.md                 |  2 +-
+ experiments/engines/results/v7/campaign.sha256           |  8 +++++++-
+ experiments/engines/results/v7/integration/README.md     | 16 ++++++++++++++++
+ .../engines/results/v7/integration/binaries.sha256       |  2 ++
+ experiments/engines/results/v7/integration/http.jsonl    |  4 ++++
+ .../engines/results/v7/integration/integrity.jsonl       | 10 ++++++++++
+ experiments/engines/results/v7/integration/private.jsonl |  3 +++
+ experiments/engines/results/v7/integration/revision.txt  |  1 +
+ 8 files changed, 44 insertions(+), 2 deletions(-)

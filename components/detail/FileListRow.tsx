@@ -9,7 +9,7 @@ import { fileGlyph } from '../../utils/fileKind';
 import { fileNameTextProps, useFileNameLines } from '../../utils/prefs/transfers';
 import { PixelIcon } from '../PixelIcon';
 import { PressableScale, ProgressBar } from '../ui';
-import { Checkbox } from './Checkbox';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 interface Props {
   file: DetailFile;
@@ -46,70 +46,72 @@ function FileListRowBase({ file, label = file.path, selecting, selected, hasActi
   const pct = Math.floor(frac * 100);
   const size = formatBytes(file.length);
   const iconColor = skipped ? colors.textFaint : done ? colors.success : paused ? colors.paused : colors.download;
-  const tapHint = done && !skipped && !missing ? 'Show file options' : 'Change priority';
-  const priorityWord = file.priority === 'first' ? 'download first' : skipped ? 'skipped' : 'normal priority';
+  const tapHint = done && !skipped && !missing ? transfersCopy.detailRows.showOptions : transfersCopy.detailRows.changePriority;
+  const priorityWord = file.priority === 'first' ? transfersCopy.detailRows.downloadFirst : skipped ? transfersCopy.detailRows.skippedWord : transfersCopy.detailRows.normalPriority;
 
   return (
-    <PressableScale
-      onPress={() => onPress(file)}
-      onLongPress={() => onLongPress(file)}
-      accessibilityRole={selecting ? 'checkbox' : 'button'}
-      accessibilityLabel={`${label}, ${formatBytes(file.length)}, ${skipped ? 'skipped' : missing ? 'missing' : `${pct} percent`}, ${priorityWord}`}
-      accessibilityHint={selecting ? undefined : `${tapHint}. Use the Select file action to start selecting.`}
-      accessibilityActions={selecting ? undefined : [{ name: 'selectFile', label: 'Select file' }]}
-      onAccessibilityAction={selecting ? undefined : (event) => {
-        if (event.nativeEvent.actionName === 'selectFile') onLongPress(file);
-      }}
-      accessibilityState={selecting ? { checked: selected } : undefined}
-      scaleTo={0.99}
-      style={[styles.card, skipped && styles.cardSkipped, selected && styles.cardSelected]}
-    >
+    <View style={[styles.card, skipped && styles.cardSkipped, selected && styles.cardSelected]}>
       <View style={styles.top}>
-        {selecting ? (
-          <Checkbox checked={selected} onChange={() => onPress(file)} accessibilityLabel={`Select ${label}`} />
-        ) : (
-          <View style={styles.glyph}>
-            <PixelIcon name={done && !skipped ? 'check' : fileGlyph(file.path)} size={20} color={iconColor} />
-          </View>
-        )}
-        <View style={styles.main}>
-          <Text style={[styles.name, skipped && styles.nameSkipped]} {...fileNameTextProps(nameLines)}>
-            {label}
-          </Text>
-          <View style={styles.metaRow}>
-            {file.priority === 'first' ? (
-              <View style={styles.chipFirst}>
-                <PixelIcon name="priority-first" size={16} color={colors.firstFg} />
-                <Text style={styles.chipFirstText}>First</Text>
-              </View>
-            ) : null}
-            <Text style={styles.meta} numberOfLines={largeText ? undefined : 1}>
-              {skipped ? (
-                `Skipped · ${size}`
-              ) : missing ? (
-                `Missing · ${size}`
-              ) : done ? (
-                <>
-                  <Text style={styles.metaDone}>Done</Text>
-                  {` · ${size}`}
-                </>
-              ) : paused ? (
-                <>
-                  {`${pct}% · `}
-                  <Text style={styles.metaPaused}>Paused</Text>
-                  {` · ${size}`}
-                </>
-              ) : (
-                `${pct}% · ${size}`
-              )}
+        <PressableScale
+          onPress={() => onPress(file)}
+          onLongPress={() => onLongPress(file)}
+          accessibilityRole={selecting ? 'checkbox' : 'button'}
+          accessibilityLabel={transfersCopy.detailRows.fileA11y({ label, size: formatBytes(file.length), state: skipped ? transfersCopy.detailRows.skippedWord : missing ? transfersCopy.detailRows.missingWord : transfersCopy.detailRows.percent({ percent: pct }), priority: priorityWord })}
+          accessibilityHint={selecting ? undefined : transfersCopy.detailRows.selectHint({ name: tapHint })}
+          accessibilityActions={selecting ? undefined : [{ name: 'selectFile', label: transfersCopy.detailRows.selectFile }]}
+          onAccessibilityAction={selecting ? undefined : (event) => {
+            if (event.nativeEvent.actionName === 'selectFile') onLongPress(file);
+          }}
+          accessibilityState={selecting ? { checked: selected } : undefined}
+          scaleTo={0.99}
+          style={styles.rowTarget}
+        >
+          {selecting ? (
+            <View style={styles.glyph}><PixelIcon name={selected ? "check" : "checkbox-empty"} size={20} color={selected ? colors.accentText : colors.textMuted} /></View>
+          ) : (
+            <View style={styles.glyph}>
+              <PixelIcon name={done && !skipped ? 'check' : fileGlyph(file.path)} size={20} color={iconColor} />
+            </View>
+          )}
+          <View style={styles.main}>
+            <Text style={[styles.name, skipped && styles.nameSkipped]} {...fileNameTextProps(nameLines)}>
+              {label}
             </Text>
+            <View style={styles.metaRow}>
+              {file.priority === 'first' ? (
+                <View style={styles.chipFirst}>
+                  <PixelIcon name="priority-first" size={16} color={colors.firstFg} />
+                  <Text style={styles.chipFirstText}>{transfersCopy.detailRows.first}</Text>
+                </View>
+              ) : null}
+              <Text style={styles.meta} numberOfLines={largeText ? undefined : 1}>
+                {skipped ? (
+                  transfersCopy.detailRows.skipped({ size })
+                ) : missing ? (
+                  transfersCopy.detailRows.missing({ size })
+                ) : done ? (
+                  <>
+                    <Text style={styles.metaDone}>{transfersCopy.detailRows.done}</Text>
+                    {` · ${size}`}
+                  </>
+                ) : paused ? (
+                  <>
+                    {`${pct}% · `}
+                    <Text style={styles.metaPaused}>{transfersCopy.detailRows.paused}</Text>
+                    {` · ${size}`}
+                  </>
+                ) : (
+                  `${pct}% · ${size}`
+                )}
+              </Text>
+            </View>
           </View>
-        </View>
+        </PressableScale>
         {hasActions && !selecting && !skipped ? (
           <PressableScale
             onPress={() => onOpenActions(file)}
             accessibilityRole="button"
-            accessibilityLabel={`File options for ${label}`}
+            accessibilityLabel={transfersCopy.detailRows.fileOptions({ name: label })}
             style={styles.kebab}
           >
             <PixelIcon name="more" size={20} color={colors.textMuted} />
@@ -118,10 +120,10 @@ function FileListRowBase({ file, label = file.path, selecting, selected, hasActi
       </View>
       {!skipped && !done && !missing ? (
         <View style={styles.bar}>
-          <ProgressBar progress={frac} tone={paused ? 'paused' : 'download'} resetKey={`${file.index}:${file.path}`} accessibilityLabel={`${pct} percent`} />
+          <ProgressBar progress={frac} tone={paused ? 'paused' : 'download'} resetKey={`${file.index}:${file.path}`} accessibilityLabel={transfersCopy.detailRows.percent({ percent: pct })} decorative />
         </View>
       ) : null}
-    </PressableScale>
+    </View>
   );
 }
 
@@ -139,9 +141,10 @@ const makeStyles = perTheme((c: ThemeColors) =>
       paddingTop: spacing.xs,
       paddingBottom: spacing.sm,
     },
-    cardSkipped: { backgroundColor: 'transparent', borderStyle: 'dashed', opacity: 0.6 },
+    cardSkipped: { backgroundColor: 'transparent', borderStyle: 'dashed' },
     cardSelected: { borderColor: c.accent },
     top: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.min },
+    rowTarget: { flex: 1, minWidth: 0, minHeight: touch.min, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     glyph: { width: 28, alignItems: 'center', justifyContent: 'center' },
     main: { flex: 1, minWidth: 0 },
     name: { ...type.mono, fontSize: type.size.md, color: c.text },

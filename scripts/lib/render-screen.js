@@ -4,10 +4,36 @@
 const fs = require('fs');
 const path = require('path');
 const ts = require('typescript');
+const { createHash } = require('node:crypto');
 
 const root = path.join(__dirname, '..', '..');
 // What each file became, so a check that opens many fresh apps turns every file into plain JS once.
 const compiled = new Map();
+
+// CI runs each check in its own process. Share only the generated source for
+// this run. Each app still evaluates it with its own stubs and module cache.
+const renderCache = process.env.MAGLEV_RENDER_CACHE;
+if (renderCache) fs.mkdirSync(renderCache, { recursive: true });
+
+function compile(file, realUi) {
+  const source = fs.readFileSync(file, 'utf8');
+  const options = {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: realUi ? ts.JsxEmit.ReactJSX : ts.JsxEmit.React, esModuleInterop: true },
+    fileName: file,
+  };
+  if (!renderCache) return ts.transpileModule(source, options).outputText;
+
+  const key = createHash('sha256').update(JSON.stringify([ts.version, options])).update(source).digest('hex');
+  const output = path.join(renderCache, key);
+  if (fs.existsSync(output)) return fs.readFileSync(output, 'utf8');
+
+  const js = ts.transpileModule(source, options).outputText;
+  // Two checks can compile the same file. Publish only complete files.
+  const temp = output + '.' + process.pid;
+  fs.writeFileSync(temp, js);
+  fs.renameSync(temp, output);
+  return js;
+}
 
 // ---- The few DOM calls react-dom makes. Every primitive draws text only, so no real elements are needed.
 function makeContainer() {
@@ -159,13 +185,13 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
       StyleSheet: { create: (s) => { if (realUi) sheetsBuilt.push(/app:\/\/([^)\s]+)/.exec(new Error().stack)?.[1]); return s; }, flatten: (s) => (realUi && Array.isArray(s) ? Object.assign({}, ...s.flat(9).filter(Boolean)) : s), hairlineWidth: 1, absoluteFill: {}, absoluteFillObject: {} },
       AppState: { get currentState() { return appState.currentState; }, addEventListener: (_e, fn) => { appState.listeners.add(fn); return { remove: () => appState.listeners.delete(fn) }; } },
       AccessibilityInfo: { getRecommendedTimeoutMillis: async (ms) => ms, isScreenReaderEnabled: async () => { asked.push('isScreenReaderEnabled'); return false; }, isReduceMotionEnabled: async () => { asked.push('isReduceMotionEnabled'); return false; }, addEventListener: (event) => { asked.push(event); return subscription(); }, announceForAccessibility: (text) => asides.push(['said', text]), setAccessibilityFocus: (handle) => asides.push(['focus', handle]) },
-      BackHandler: { addEventListener: subscription }, Keyboard: { addListener: subscription, dismiss: noop }, Linking: { addEventListener: subscription, getInitialURL: async () => null },
+      BackHandler: { addEventListener: subscription }, Keyboard: { addListener: subscription, dismiss: noop, isVisible: () => false }, Linking: { addEventListener: subscription, getInitialURL: async () => null },
       Dimensions: { get: () => ({ width: 400, height: 800, scale: 2, fontScale }), addEventListener: subscription },
       useWindowDimensions: () => ({ width: 400, height: 800, scale: 2, fontScale }), PixelRatio: { getFontScale: () => fontScale, get: () => 2, roundToNearestPixel: (n) => n },
       findNodeHandle: (node) => node?.nativeHandle, NativeModules: {}, InteractionManager: { runAfterInteractions: (fn) => { fn?.(); return { cancel: noop }; } },
     }),
     'expo-router': loose({
-      router, useRouter: () => router, useLocalSearchParams: () => params, useGlobalSearchParams: () => params, useRoute: () => route, useNavigation: () => navigation,
+      router, useRouter: () => router, useRootNavigationState: () => ({ key: "root" }), useLocalSearchParams: () => params, useGlobalSearchParams: () => params, useRoute: () => route, useNavigation: () => navigation,
       useIsFocused: useFront, useFocusEffect, usePathname: () => { const open = usePages(); return open.length > 1 ? `/${open[open.length - 1]}` : '/'; }, useSegments: () => { const open = usePages(); return (open[open.length - 1] ?? '').split('/'); },
       SplashScreen: { preventAutoHideAsync: async () => {}, hideAsync: async () => {} },
       Stack: Object.assign(Stack, { Screen: () => null, Protected: () => null }), Tabs: Object.assign(primitive('Tabs'), { Screen: () => null }),
@@ -200,9 +226,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
     cache.set(file, module);
     if (file.endsWith('.json')) return (module.exports = JSON.parse(fs.readFileSync(file, 'utf8')));
     const made = `${realUi}|${file}`;
-    if (!compiled.has(made)) compiled.set(made, ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: realUi ? ts.JsxEmit.ReactJSX : ts.JsxEmit.React, esModuleInterop: true }, fileName: file,
-    }).outputText);
+    if (!compiled.has(made)) compiled.set(made, compile(file, realUi));
     const js = compiled.get(made);
     const req = (name) => {
       if (name in stubs) return stubs[name];
@@ -228,10 +252,10 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
   const fake = {
     engineStatus: { kind: 'ready' }, defaultStoragePath: '/storage/emulated/0/Download/Maglev', restartRequired: false, configWarning: null, isNativeMode: () => true,
     start: async () => ({ kind: 'ready' }), getPermissionStatus: async () => null, getStorageStatus: async () => null,
-    listTorrents: async () => ({ ok: true, torrents: rows.torrents, downloads: rows.downloads, debridJobs: [] }),
+    listTorrents: async () => ({ ok: true, torrents: rows.torrents, downloads: rows.downloads, debridJobs: rows.debridJobs }),
     ...engine,
   };
-  const rows = { torrents: [], downloads: [] };
+  const rows = { torrents: [], downloads: [], debridJobs: [] };
   const calls = [];
   const maglevEngine = new Proxy(fake, {
     get(t, k) {
@@ -305,7 +329,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
     async tick(next) {
       Object.assign(rows, next);
       await act(async () => {
-        heard.onTelemetry?.forEach((fn) => fn({ torrents: rows.torrents, downloads: rows.downloads, debridJobs: [] }));
+        heard.onTelemetry?.forEach((fn) => fn({ torrents: rows.torrents, downloads: rows.downloads, debridJobs: rows.debridJobs }));
       });
     },
     /** The router brings the screen to the front, or puts another one over it. */

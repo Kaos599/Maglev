@@ -84,6 +84,8 @@ jobs:
       # Kotlin, Gradle files or plugins/ changed (the Android Lint job's trigger). True whenever everything runs.
       native: ${{ steps.diff.outputs.native }}
       ui_only: ${{ steps.scope.outputs.ui_only }}
+      # Assembly, Kotlin tests and the required Build APK check share this decision.
+      build_apk: ${{ steps.diff.outputs.code != 'false' && ((github.event_name == 'workflow_dispatch' && inputs.apk) || (github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.base_ref == 'main' || contains(github.event.pull_request.labels.*.name, 'build-apk')))) }}
     steps:
       - name: Checkout repository
         id: source
@@ -170,25 +172,44 @@ jobs:
 
       # Plan once. Choosing partitions from each runner's local timings could leave
       # holes when a different cache becomes available between two restores.
-      - name: Restore model timings
-        if: env.FULL_MODELS == 'true'
+      - name: Restore model timings and pass markers
+        if: steps.diff.outputs.code != 'false'
         uses: actions/cache/restore@v6
         with:
           path: .cache/models
           key: models-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: models-
 
+      # Compare fingerprints with the same tools as the worker. On a cold
+      # cache or a toolchain change, split the work across all five runners.
+      - name: Setup Java for incremental planning
+        if: env.FULL_MODELS != 'true' && steps.diff.outputs.code != 'false'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Node.js for incremental planning
+        if: env.FULL_MODELS != 'true' && steps.diff.outputs.code != 'false'
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22.18'
+
       - name: Plan model checks
         id: partition
+        env:
+          CODE: ${{ steps.diff.outputs.code }}
         run: |
           node scripts/ci/model-shards.test.js
           if [ "$FULL_MODELS" = true ]; then
             matrix=$(node scripts/ci/model-shards.js --plan)
-          else
+          elif [ "$CODE" = false ]; then
             matrix='[{"shard":0}]'
+          else
+            matrix=$(node scripts/ci/model-shards.js --plan --incremental)
           fi
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "full=$FULL_MODELS" >> "$GITHUB_OUTPUT"
+          echo "full=$(jq -r '.[0].shard != 0' <<< "$matrix")" >> "$GITHUB_OUTPUT"
 
   model-checks:
     name: ${{ matrix.shard == 0 && 'Changed models' || format('Full models {0}', matrix.shard) }}
@@ -389,7 +410,9 @@ jobs:
         env:
           MAGLEV_FILTER_LISTS: ${{ runner.temp }}/filter-lists
           MAGLEV_FILTER_RESOURCES: ${{ runner.temp }}/filter-resources.json
-        run: cargo test --manifest-path native/maglev-core/Cargo.toml --no-default-features
+        run: |
+          bash scripts/ci/rust-tests.test.sh
+          bash scripts/ci/rust-tests.sh
 
       - name: Test torrent file writes and deletion
         shell: bash
@@ -400,11 +423,16 @@ jobs:
           # Seed the independent test graph without changing the engine lock.
           if [[ ! -e "$vendor/Cargo.lock" ]]; then cp "$core/Cargo.lock" "$vendor/Cargo.lock"; fi
           log="$RUNNER_TEMP/torrent-storage-tests.log"
-          cargo test --manifest-path "$vendor/Cargo.toml" --lib --target-dir "$core/target" \
-            --no-default-features --features rust-tls \
-            --config 'patch.crates-io.librqbit-core.path="native/maglev-core/vendor/librqbit-core"' \
-            --config 'patch.crates-io.rustls-platform-verifier.path="native/maglev-core/vendor/rustls-platform-verifier"' \
-            -- storage::filesystem:: torrent_state::whole_delete_after_fatal_write --test-threads=1 | tee "$log"
+          vendor_tests() {
+            cargo test --manifest-path "$vendor/Cargo.toml" --lib --target-dir "$core/target" \
+              --no-default-features --features rust-tls \
+              --config 'patch.crates-io.librqbit-core.path="native/maglev-core/vendor/librqbit-core"' \
+              --config 'patch.crates-io.rustls-platform-verifier.path="native/maglev-core/vendor/rustls-platform-verifier"' \
+              -- "$@" --test-threads=1
+          }
+          # On its own: some of the other tests turn logging on, which breaks up the lines the checks below look for.
+          vendor_tests torrent_state:: piece_tracker:: chunk_tracker:: read_buf::
+          vendor_tests storage::filesystem:: torrent_state::whole_delete_after_fatal_write | tee "$log"
           grep -Fx 'test storage::filesystem::opened_file::short_write_then_disk_full_preserves_only_verified_deletion ... ok' "$log"
           grep -Fx 'test torrent_state::whole_delete_after_fatal_write_checks_original_included_files ... ok' "$log"
 
@@ -472,8 +500,10 @@ jobs:
           key: ${{ steps.npm-cache.outputs.cache-primary-key }}
 
       - name: Typecheck, unit, contract, search and assistant tests
-        # One runner, four checks at a time, and it reads the output as well as the exit code. The models have their own
-        # job above.
+        # Per-job only. Checks keep their own process, app state and mocks.
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile
+          MAGLEV_RENDER_CACHE: ${{ runner.temp }}/screen-js
         run: node scripts/run-checks.js --no-models --quiet
 
       - name: Native bridge names agree (Kotlin, Rust, TypeScript)
@@ -590,10 +620,10 @@ jobs:
     # Runs whenever reuse didn't happen (reuse is skipped off main, or found nothing), side by side with Models, unless
     # the pull request changed only docs, or nobody asked for an APK (a pull request into dev without the label
     # `build-apk`; a run by hand with apk off). Skipping it skips Build APK too. The Accrescent trial needs the libraries.
-    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' && ((github.event_name == 'workflow_dispatch' && inputs.apk) || (github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.base_ref == 'main' || contains(github.event.pull_request.labels.*.name, 'build-apk'))) || (github.event_name == 'workflow_dispatch' && inputs.accrescent)) }}
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.code != 'false' && (needs.changes.outputs.build_apk == 'true' || (github.event_name == 'workflow_dispatch' && inputs.accrescent)) }}
     uses: ./.github/workflows/_rust-android.yml
     with:
-      ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+      ref: ${{ needs.changes.outputs.model_ref }}
       # Reuse a library built from exactly these sources (each ABI's .so, by a hash of native/ and the build workflow).
       cache-so: true
       # The Cargo caches: pushes to dev and main only, as in Rust tests (the 10 GB cap).
@@ -604,13 +634,13 @@ jobs:
       abis: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || github.base_ref == 'main') && 'arm64-v8a,armeabi-v7a,x86_64' || github.event_name == 'workflow_dispatch' && 'arm64-v8a,x86_64' || 'arm64-v8a' }}
 
   apk:
-    name: Build APK
-    needs: rust-android
+    name: Assemble APKs
+    needs: [changes, rust-android]
     # Explicit: rust-android's own `needs` (reuse) is skipped off main, which would otherwise skip this job too. Skips
     # with the label rule above (a run by hand with only accrescent builds the libraries but no APK).
-    if: ${{ !cancelled() && needs.rust-android.result == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.apk) || (github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.base_ref == 'main' || contains(github.event.pull_request.labels.*.name, 'build-apk')))) }}
+    if: ${{ !cancelled() && needs.rust-android.result == 'success' && needs.changes.outputs.build_apk == 'true' }}
     runs-on: ubuntu-latest
-    env:
+    env: &android-build
       ANDROID_HOME: /usr/local/lib/android/sdk
       GRADLE_OPTS: "-Xmx4g -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false -Dorg.gradle.caching=true"
       # com.maglev.pr builds (pull requests into dev and other branches; runs by hand add x86_64) build arm64 only, with no
@@ -636,22 +666,12 @@ jobs:
       MAGLEV_KEYSTORE_PASSWORD: maglev-test
       MAGLEV_KEY_ALIAS: maglev-test
       MAGLEV_KEY_PASSWORD: maglev-test
-      # ccache for the C++ in React Native libraries (gesture-handler, reanimated, worklets, expo-modules-core, the app).
-      # NDK r27 reads NDK_CCACHE only as a CMake variable, not from the environment; CMake (3.17+) reads these two
-      # environment variables for every module, including third-party ones.
-      CMAKE_C_COMPILER_LAUNCHER: ccache
-      CMAKE_CXX_COMPILER_LAUNCHER: ccache
-      # The NDK is installed fresh each run, so the default mtime check would miss every time.
-      CCACHE_COMPILERCHECK: "string:ndk-27.1.12297006"
-      CCACHE_BASEDIR: ${{ github.workspace }}
-      # Codegen and prefab headers are regenerated each run with new mtimes but the same contents.
-      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,time_macros
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: ${{ env.SOURCE_REF }}
+          ref: ${{ needs.changes.outputs.model_ref }}
 
       - name: Setup Java 17
         uses: actions/setup-java@v6
@@ -790,6 +810,17 @@ jobs:
           JS
 
       - name: Build release APKs
+        env:
+          # ccache for the C++ in React Native libraries (gesture-handler, reanimated, worklets, expo-modules-core, the app).
+          # NDK r27 reads NDK_CCACHE only as a CMake variable, not from the environment; CMake (3.17+) reads these two
+          # environment variables for every module, including third-party ones.
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          # The NDK is installed fresh each run, so the default mtime check would miss every time.
+          CCACHE_COMPILERCHECK: "string:ndk-27.1.12297006"
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          # Codegen and prefab headers are regenerated each run with new mtimes but the same contents.
+          CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,time_macros
         # Signed with the test key (job env, plugins/withReleaseSigning.js).
         run: |
           cd android
@@ -966,58 +997,20 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # After the upload, so a test failure never costs us the APK. AGP 9 creates host tests for debug only.
-      # One Gradle call for the unit tests and the lint (one startup). Lint is only NewApi (plugins/withNewApiLint.js),
-      # switched on by -PmaglevNewApiLint: a call newer than minSdk 24 with no Build.VERSION.SDK_INT guard fails here
-      # instead of crashing an Android 7 to 10 phone. A pull request into dev lints in the job `lint` instead.
-      - name: Kotlin unit tests and Android Lint (calls newer than minSdk 24)
-        run: |
-          cd android
-          LINT=""
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] || [ "$GITHUB_BASE_REF" = main ]; then LINT=":maglev-engine:lintRelease :app:lintRelease -PmaglevNewApiLint"; fi
-          bash ../scripts/ci/gradle-retry.sh --continue :maglev-engine:testDebugUnitTest $LINT --stacktrace
-
-      - name: Print the lint findings
-        if: failure()
-        run: |
-          for f in android/app/build/reports/lint-results-release.txt modules/maglev-engine/android/build/reports/lint-results-release.txt; do
-            echo "::group::$f"; cat "$f" || true; echo "::endgroup::"
-          done
-
-      - name: Upload lint reports
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: lint-reports
-          path: |
-            android/app/build/reports/lint-results-*
-            modules/maglev-engine/android/build/reports/lint-results-*
-          if-no-files-found: ignore
-          retention-days: 7
-
-  # Android Lint for NewApi on a pull request into dev (or another branch) that touched Kotlin, Gradle files or plugins/.
-  # Not gated on the label `build-apk`: the lint needs the prebuilt android/ project but not the Rust library, so it
-  # costs a few minutes, not a full APK build. Pushes, the nightly run, runs by hand and pull requests into main lint
-  # inside Build APK instead.
+  # Host tests and NewApi lint need the generated Android project, but neither
+  # consumes the Rust libraries or the APK. Start while Rust Android runs.
   lint:
-    name: Android Lint (NewApi)
-    needs: changes
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref != 'main' && needs.changes.outputs.native == 'true' && needs.changes.outputs.code != 'false' }}
+    name: ${{ needs.changes.outputs.build_apk == 'true' && 'Android checks (Kotlin tests and applicable lint)' || 'Android Lint (NewApi)' }}
+    needs: [changes, reuse]
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && (needs.changes.outputs.build_apk == 'true' || (github.event_name == 'pull_request' && github.base_ref != 'main' && needs.changes.outputs.native == 'true' && needs.changes.outputs.code != 'false')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      GRADLE_OPTS: "-Xmx4g -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false -Dorg.gradle.caching=true"
-      MAGLEV_ABIS: arm64-v8a
-      MAGLEV_APP_VARIANT: pr
-      MAGLEV_DEBUG_LEVEL: 'on'
-      MAGLEV_KEYSTORE_PATH: ${{ github.workspace }}/android-test-key/maglev-test.jks
-      MAGLEV_KEYSTORE_PASSWORD: maglev-test
-      MAGLEV_KEY_ALIAS: maglev-test
-      MAGLEV_KEY_PASSWORD: maglev-test
+    env: *android-build
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.changes.outputs.model_ref }}
 
       - name: Setup Java 17
         uses: actions/setup-java@v6
@@ -1039,17 +1032,34 @@ jobs:
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses 2>/dev/null || true
 
+      - name: Restore npm cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+
       - name: Install dependencies
-        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+        run: npm ci --legacy-peer-deps || npm ci --legacy-peer-deps
 
       - name: Prebuild Android project
-        run: npx expo prebuild --platform android --clean
+        run: npx expo prebuild --platform android --clean --no-install
 
-      - name: Android Lint (calls newer than minSdk 24)
+      - name: Run Android checks
+        shell: bash
+        env:
+          BUILD_APK: ${{ needs.changes.outputs.build_apk }}
+          RUN_LINT: ${{ github.event_name != 'pull_request' || github.base_ref == 'main' || needs.changes.outputs.native == 'true' }}
         run: |
           cd android
           chmod +x gradlew
-          bash ../scripts/ci/gradle-retry.sh :maglev-engine:lintRelease :app:lintRelease -PmaglevNewApiLint --stacktrace
+          tasks=()
+          # AGP 9 creates host tests for debug only. Keep NewApi separate from
+          # assembly so lintVitalRelease retains all its default fatal checks.
+          if [[ "$BUILD_APK" == true ]]; then tasks+=(:maglev-engine:testDebugUnitTest); fi
+          if [[ "$RUN_LINT" == true ]]; then tasks+=(:maglev-engine:lintRelease :app:lintRelease -PmaglevNewApiLint); fi
+          (( ${#tasks[@]} > 0 )) || exit 1
+          bash ../scripts/ci/gradle-retry.sh --continue "${tasks[@]}" --stacktrace
 
       - name: Print the lint findings
         if: failure()
@@ -1068,6 +1078,23 @@ jobs:
             modules/maglev-engine/android/build/reports/lint-results-*
           if-no-files-found: ignore
           retention-days: 7
+
+  # Preserve the branch protection check and the signing dependency even when
+  # one of the two parallel jobs fails or unexpectedly skips.
+  apk-check:
+    name: Build APK
+    needs: [changes, reuse, apk, lint]
+    if: ${{ !cancelled() && needs.reuse.outputs.found != 'true' && needs.changes.outputs.build_apk == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require assembly and Android checks
+        env:
+          ASSEMBLY: ${{ needs.apk.result }}
+          CHECKS: ${{ needs.lint.result }}
+        run: |
+          echo "Assembly $ASSEMBLY, Android checks $CHECKS"
+          [[ "$ASSEMBLY" == success && "$CHECKS" == success ]]
 
   # The Accrescent APK set is off: Accrescent isn't accepting new developers, and its rules forbid an app that updates
   # itself. This job runs only when CI is started by hand with `accrescent: true`. It builds the app bundle (a separate
@@ -1212,10 +1239,10 @@ jobs:
   # and v3 signatures and keeps native libraries 16 KB aligned, exactly as Gradle signs them.
   sign:
     name: Sign with the release key
-    needs: [models, reuse, apk]
+    needs: [models, reuse, apk-check]
     # models is listed so a failing model blocks signing even if the other jobs' conditions change. It is skipped only
     # when reuse found the pull request's run, whose Models passed on this same tree.
-    if: ${{ !cancelled() && (needs.models.result == 'success' || (needs.models.result == 'skipped' && needs.reuse.outputs.found == 'true')) && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && (needs.reuse.outputs.found == 'true' || needs.apk.result == 'success') }}
+    if: ${{ !cancelled() && (needs.models.result == 'success' || (needs.models.result == 'skipped' && needs.reuse.outputs.found == 'true')) && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && (needs.reuse.outputs.found == 'true' || needs.apk-check.result == 'success') }}
     runs-on: ubuntu-latest
     environment: release-signing
     permissions:
@@ -1465,7 +1492,7 @@ jobs:
   # signature must also have happened: those runs exist to produce the signed `apks`.
   ci-result:
     name: CI result
-    needs: [changes, models, rust-test, js, docs, reuse, rust-android, apk, lint, apk-set, sign, updater-reach, cache-prune]
+    needs: [changes, models, rust-test, js, docs, reuse, rust-android, apk, lint, apk-check, apk-set, sign, updater-reach, cache-prune]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1480,13 +1507,15 @@ jobs:
           echo "$LINES"
           { echo '```'; echo "$LINES"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           BAD=$(echo "$NEEDS" | jq -r '
-            def model_skip_allowed:
-              .changes.outputs.code == "false" or
-              (.reuse.result == "success" and .reuse.outputs.found == "true");
+            def reused: .reuse.result == "success" and .reuse.outputs.found == "true";
+            def check($job; $allow_skip):
+              .[$job].result as $result |
+              select($result != "success" and ($result != "skipped" or ($allow_skip | not))) | $job;
             [
-              (to_entries[] | select(.key != "models" and .value.result != "success" and .value.result != "skipped") | .key),
-              (select(.models.result != "success" and
-                (.models.result != "skipped" or (model_skip_allowed | not))) | "models")
+              (to_entries[] | select(.key != "models" and .key != "apk-check" and
+                .value.result != "success" and .value.result != "skipped") | .key),
+              check("models"; .changes.outputs.code == "false" or reused),
+              check("apk-check"; .changes.outputs.build_apk != "true" or reused)
             ] | join(" ")
           ')
           if [ "$MUST_SIGN" = true ] && [ "$(echo "$NEEDS" | jq -r '.sign.result')" != success ]; then BAD="$BAD sign (no release signature)"; fi

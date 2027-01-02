@@ -111,6 +111,7 @@ function fixture(t) {
     '../prefs/kv.ts': kv, '../prefs/kv': kv, './kv.ts': kv, './kv': kv,
     '../history/db': { openHistoryDb: async () => history }, './history': H,
     '../prefs/assistant': A, '../prefs/assistantApp': { assistantPrefs: assistant },
+    '../../constants/settingsBCopy.ts': require('../constants/settingsBCopy.ts'),
     react: { useSyncExternalStore: (_, get) => get() },
     './feedsBadge': { countNewFromStored: () => 0, setFeedsNewCount() {} },
     '../search/aggregate.ts': { PROVIDERS: [] },
@@ -1258,6 +1259,7 @@ test('R3.7 a running feed worker must not automatically poll an imported endpoin
 function ordinary(f) {
   const m = f.mocks;
   m['../prefs/update'] = compile('utils/prefs/update.ts')(m);
+  m['./autoPartsUpgrade.ts'] = compile('utils/prefs/autoPartsUpgrade.ts')(m);
   m['../prefs/linkDownloads'] = compile('utils/prefs/linkDownloads.ts')(m);
   m['../prefs/transfers'] = compile('utils/prefs/transfers.ts')(m);
   m['../prefs/lists'] = compile('utils/prefs/lists.ts')({...m,'./browser.ts':{DEFAULT_BLOCKLIST_URL:'https://list.invalid'}});
@@ -1271,6 +1273,28 @@ function ordinary(f) {
   m['../subtitles/opensubtitlesApp']={openSubtitlesPrefs:subs.createOpenSubtitlesPrefsStore({getItem:kv.kvGet,setItem:kv.kvSet},{})};
   return prefs => ioModule(m).applyBackup({prefs,settings:null,torrents:[],downloads:[]},new Set(['settings']));
 }
+test('restoring Auto applies the explicit choice and rejects a stored wire value', async t => {
+  const f = fixture(t);
+  f.seed(K.linkDownloads, { downloadParts: 16, streamChunks: 9 });
+  const restore = ordinary(f);
+  const prefs = f.mocks['../prefs/linkDownloads'];
+  const changes = [];
+  prefs.subscribeLinkDownloadPrefs(() => changes.push(prefs.partsSegments().segments));
+  const put = downloadParts => restore({ [K.linkDownloads]: { downloadParts } });
+  assert.deepEqual((await put('auto')).prefsApplied, [K.linkDownloads]);
+  assert.deepEqual(f.read(K.linkDownloads), { downloadParts: 'auto', streamChunks: 9 });
+  assert.deepEqual((await put(0)).prefsApplied, []);
+  assert.deepEqual(f.read(K.linkDownloads), { downloadParts: 'auto', streamChunks: 9 });
+  assert.deepEqual((await put(4)).prefsApplied, [K.linkDownloads]);
+  assert.deepEqual(f.read(K.linkDownloads), { downloadParts: 4, streamChunks: 9 });
+  for (const count of [64, 128, 256]) {
+    assert.deepEqual((await put(count)).prefsApplied, [K.linkDownloads]);
+    assert.deepEqual(f.read(K.linkDownloads), { downloadParts: 32, streamChunks: 9 });
+    assert.deepEqual((await put(4)).prefsApplied, [K.linkDownloads]);
+  }
+  assert.deepEqual(changes, [0, 4, 32, 4, 32, 4, 32, 4]);
+});
+
 test('restoring a sort updates the mounted Transfers preference', async t => {
   const f = fixture(t);
   const restore = ordinary(f);
@@ -1479,6 +1503,60 @@ test('discarded bookmark writes roll back both lists without publishing', async 
   }
 });
 
+test('schema 5 preserves legacy portable preferences and keeps device readings local', async t => {
+  const { parseBackup } = require('../utils/backup/migrate.ts');
+  const { serializeBackup } = require('../utils/backup/export.ts');
+  const f = fixture(t);
+  const local = f.loadSettings().defaultSettings();
+  local.network.ipFilterPath = '/keep/blocklist';
+  local.network.ipFilterEnabled = true;
+  local.network.listeningPort = 7123;
+  Object.assign(local.network.proxy, { scope: 'PEERS_ONLY', remoteDns: false });
+  Object.assign(local.network, { networkType: 'CELLULAR', mappedPort: 7123, portForwardingStatus: 'MAPPED', ipFilterRulesCount: 12 });
+  Object.assign(local.storage, { autoMoveCompleted: true, autoMoveDestinationPath: '/old/local', preAllocateDisk: true });
+  Object.assign(local.power, { isCharging: false, batteryPercentage: 42 });
+  local.bandwidth.globalPeerCeiling = 333;
+  f.seed('maglev_settings', { version: 5, settings: local });
+  f.reboot();
+  const io = ioModule({ ...f.mocks, 'expo-modules-core': { requireOptionalNativeModule: () => f.engine } });
+  const exported = serializeBackup(await io.collectBackup({ parts: ['settings'], scheduled: true }));
+  const envelope = JSON.parse(exported);
+  assert.equal(envelope.settings.version, 5);
+  const incoming = parseBackup(exported).backup;
+  assert.equal(incoming.settings.network.proxy.scope, 'PEERS_ONLY');
+  assert.equal(incoming.settings.network.proxy.remoteDns, false);
+  assert.equal(incoming.settings.bandwidth.globalPeerCeiling, 333);
+  assert.equal(incoming.settings.storage.autoMoveDestinationPath, '/old/local');
+  const target = f.loadSettings().defaultSettings();
+  target.network.ipFilterPath = '/keep/blocklist';
+  target.network.ipFilterEnabled = true;
+  f.seed('maglev_settings', { version: 5, settings: target });
+  f.reboot();
+  assert.equal((await f.io.applyBackup(incoming, new Set(['settings']))).settingsApplied, true);
+  const stored = f.read('maglev_settings');
+  assert.equal(stored.version, 5);
+  assert.equal(stored.settings.network.listeningPort, 7123);
+  assert.equal(stored.settings.network.ipFilterPath, '/keep/blocklist');
+  assert.equal(stored.settings.network.ipFilterEnabled, true);
+  assert.deepEqual(stored.settings.power, target.power);
+  assert.equal(stored.settings.network.networkType, target.network.networkType);
+  assert.equal(stored.settings.network.mappedPort, target.network.mappedPort);
+  assert.equal(stored.settings.network.ipFilterRulesCount, target.network.ipFilterRulesCount);
+  assert.equal(stored.settings.network.proxy.scope, 'PEERS_ONLY');
+  assert.equal(stored.settings.network.proxy.remoteDns, false);
+  assert.equal(stored.settings.bandwidth.globalPeerCeiling, 333);
+  assert.equal(stored.settings.storage.autoMoveDestinationPath, '/old/local');
+  for (const [version, field] of [[5, 'futureProxyChoice'], [6, 'remoteDns']]) {
+    const extra = structuredClone(stored);
+    extra.version = version;
+    extra.settings.network.proxy[field] = true;
+    f.seed('maglev_settings', extra);
+    f.reboot();
+    assert.equal((await f.io.applyBackup(incoming, new Set(['settings']))).settingsApplied, false);
+    assert.deepEqual(f.read('maglev_settings'), extra);
+  }
+});
+
 test('empty and future settings envelopes cannot reset the phone', async t => {
   const {parseBackup} = require('../utils/backup/migrate.ts');
   const f = fixture(t);
@@ -1681,19 +1759,24 @@ test('missing or unreadable download snapshot does not prevent independent brows
   }
 });
 
-test('a backup refuses ambiguous or unproved ordinary download addresses', async t => {
+test('a backup saves a repeated link once, and counts an unproved address without writing it', async t => {
   const plain = {id: 'a', name: 'File', state: 'paused', urlDisplay: 'https://example.invalid/file', backupLinkWhole: true};
-  for (const downloads of [
-    [plain, {...plain, id: 'b', name: 'Another file'}],
-    [{...plain, backupLinkWhole: undefined}],
-    [{...plain, backupLinkWhole: false}],
+  for (const [downloads, count, omitted] of [
+    [[plain, {...plain, id: 'b', name: 'Another file'}], 1, undefined],
+    [[{...plain, backupLinkWhole: undefined}], 0, 1],
+    [[{...plain, backupLinkWhole: false}], 0, 1],
   ]) {
     const f = fixture(t);
     f.seed(K.browser, {desktopMode: true});
     f.engine.listTorrents = async () => ({ok: true, torrents: [], downloads});
-    assert.deepEqual(await f.io.exportBackup({parts: ['browser', 'downloads']}), {ok: false, folder: false, reason: 'transfers'});
-    assert.equal(f.files.length, 0);
-    assert.equal((await f.io.exportBackup({parts: ['browser']})).ok, true);
+    const receipt = await f.io.exportBackup({parts: ['browser', 'downloads']});
+    assert.equal(receipt.ok, true);
+    assert.equal(receipt.count, count);
+    assert.equal(receipt.omittedDownloadLinks, omitted);
+    const {written} = f.files.at(-1);
+    assert.equal(JSON.parse(written).omittedDownloadLinks, omitted);
+    assert.equal(written.split('example.invalid').length - 1, count);
+    assert.doesNotMatch(written, /savedLinkUnsure|"ids"/);
   }
   const f = fixture(t);
   f.engine.listTorrents = async () => ({ok: true, torrents: [], downloads: [
@@ -1843,6 +1926,14 @@ test('browser restore accepts an explicit portable default on a new phone', asyn
   const result = await f.restore('browser', { [K.browser]: { desktopMode: false } });
   assert.deepEqual(result.prefsApplied, [K.browser]);
   assert.equal(f.read(K.browser).desktopMode, false);
+});
+
+test('browser toolbar choices survive backup restore', async t => {
+  const f = fixture(t);
+  const result = await f.restore('browser', { [K.browser]: { toolbarPosition: 'bottom', toolbarShortcut: 'found' } });
+  assert.deepEqual(result.prefsApplied, [K.browser]);
+  assert.equal(f.read(K.browser).toolbarPosition, 'bottom');
+  assert.equal(f.read(K.browser).toolbarShortcut, 'found');
 });
 
 test('browser restore refuses malformed values across the portable schema', async t => {
@@ -2236,4 +2327,95 @@ test('legacy icon normalization still compares the raw SQLite row before writing
   assert.deepEqual(result.prefsApplied, []);
   assert.deepEqual(f.read(K.browser), { showSiteIcons: false });
   assert.equal(f.browser.getBrowserPrefs().desktopMode, false);
+});
+
+test('a cold settings wake reads account names without starting the downloader and fails closed on read errors', async t => {
+  const f = fixture(t);
+  localSettings(f);
+  f.reboot();
+  f.engine.debridAccounts = async () => ({ ok: false, code: 'NOT_INITIALIZED' });
+  const native = { debridAccounts: async () => ({ ok: true, accounts: [
+    { service: 'torbox', connected: true }, { service: 'alldebrid', connected: false },
+  ] }) };
+  const io = ioModule({ ...f.mocks, 'expo-modules-core': {
+    requireOptionalNativeModule: name => name === 'MaglevEngine' ? native : null,
+  } });
+  const collect = () => io.collectBackup({ parts: ['settings'], scheduled: true });
+  const result = await collect();
+  assert.deepEqual(result.debridServices, ['torbox']);
+  assert.equal(result.settings.network.wifiOnly, true);
+  native.debridAccounts = async () => ({ ok: false });
+  await assert.rejects(collect, /Accounts unavailable/);
+});
+
+test('cold scheduled settings never retire a backup using silent loader defaults', async t => {
+  const { publishPeriodicBackup } = require('../utils/backup/rotation.ts');
+  for (const mode of ['missing row', 'bad group', 'invalid font', 'invalid folder']) {
+    const f = fixture(t);
+    if (mode !== 'missing row') {
+      const settings = localSettings(f);
+      if (mode === 'bad group') settings.appearance = null;
+      if (mode === 'invalid font') settings.appearance.fontStyle = 'broken';
+      if (mode === 'invalid folder') settings.storage.savedFolders = ['/valid', null];
+      f.seed(settingsKey, { version: types.SETTINGS_SCHEMA_VERSION, settings });
+    }
+    f.reboot();
+    const io = ioModule({ ...f.mocks, 'expo-modules-core': { requireOptionalNativeModule: () => f.engine } });
+    const store = {
+      load: async () => ({ enabled: true, revision: 1, current: { id: 'good' } }),
+      create: async () => assert.fail('Created a replacement for ' + mode),
+    };
+    await assert.rejects(publishPeriodicBackup(store, {
+      revision: 1, collect: io.collectBackup, options: { parts: ['settings'], includeStats: false },
+    }), /local settings/, mode);
+    assert.ok((await io.collectBackup({ parts: ['settings'] })).settings);
+  }
+});
+
+test('scheduled settings keep valid legacy migrations and omit device-only proxy credentials', async t => {
+  const { collectScheduledBackup } = require('../utils/backup/scheduled.ts');
+  const f = fixture(t);
+  const settings = localSettings(f);
+  settings.bandwidth.maxConnectionsPerTorrent = 40;
+  settings.network.proxy.password = '';
+  delete settings.storage.sortByType;
+  f.mocks['expo-constants'].default.expoConfig.extra = { defaultListenPort: 6882 };
+  f.seed(settingsKey, { version: 3, settings });
+  f.reboot();
+  const io = ioModule({ ...f.mocks, 'expo-modules-core': { requireOptionalNativeModule: () => f.engine } });
+  const { serialized: text } = await collectScheduledBackup(io.collectBackup, { parts: ['settings'], includeStats: false });
+  const saved = JSON.parse(text).settings.settings;
+  assert.equal(saved.bandwidth.maxConnectionsPerTorrent, 60);
+  assert.equal(saved.network.listeningPort, 6882);
+  assert.equal(saved.appearance.fontStyle, 'mono');
+  assert.equal(saved.storage.sortByType.enabled, false);
+  assert.equal(saved.network.proxy.username, undefined);
+  assert.equal(saved.network.proxy.password, undefined);
+});
+
+test('scheduled settings compare nested proxy choices by value and still detect changed credentials', async t => {
+  const f = fixture(t);
+  const { settingsStore } = f.reboot();
+  settingsStore.updateSettings({ network: { proxy: { password: 'local-only' } } });
+  settingsStore.updateSettings({ network: { proxy: { username: 'synthetic' } } });
+  const stored = f.read(settingsKey);
+  assert.notEqual(JSON.stringify(stored.settings.network.proxy), JSON.stringify(f.loadSettings().settingsStore.getSettings().network.proxy));
+  const io = ioModule({ ...f.mocks, 'expo-modules-core': { requireOptionalNativeModule: () => f.engine } });
+  const collect = () => io.collectBackup({ parts: ['settings'], scheduled: true });
+  const backup = await collect();
+  assert.equal(backup.settings.network.proxy.password, undefined);
+  stored.settings.network.proxy.password = 'changed';
+  f.seed(settingsKey, stored);
+  await assert.rejects(collect, /Settings changed/);
+});
+
+test('cleared proxy credentials are absent from storage and allow scheduled backup', async t => {
+  const f = fixture(t);
+  localSettings(f);
+  const { settingsStore } = f.reboot();
+  settingsStore.updateSettings({ network: { proxy: { username: undefined, password: undefined } } });
+  assert.equal(Object.hasOwn(f.read(settingsKey).settings.network.proxy, 'username'), false);
+  const io = ioModule({ ...f.mocks, 'expo-modules-core': { requireOptionalNativeModule: () => f.engine } });
+  const backup = await io.collectBackup({ parts: ['settings'], scheduled: true });
+  assert.equal(backup.settings.network.proxy.username, undefined);
 });

@@ -62,7 +62,7 @@ async function main() {
   check('only the error state', /"error"/.test(w) && !/"needs_link"\s*->/.test(w));
   const host = read(KT + 'EngineHost.kt');
   check('waits while a Wi-Fi or VPN rule blocks',
-    /lastAllowed\.values\.any \{ it != true \} \|\|\s*!retryInputsCurrent\(inputs, epoch\) \|\| !releaseInputsCurrent\(inputs\)/.test(host) &&
+    /NetworkRules\.holdsLinks\(lastAllowed\) \|\|\s*!retryInputsCurrent\(inputs, epoch\) \|\| !releaseInputsCurrent\(inputs\)/.test(host) &&
     /if \(governanceBlocked\(inputs, epoch\)\) return null\s*val chargeIfAllowed = \{\s*if \(governanceBlocked\(inputs, epoch\)\) false else \{\s*AutoRetry\.countRound\(c, id\)\s*true\s*\}\s*\}\s*val res = copying\.startRows\(targets\) \{\s*chargeIfAllowed\.admitIfReady \{ NativeCore\.nativeRetryDownload\(id, true\) \}\s*\} \?: return null/.test(host));
   check('cancels when the download is gone or the setting is off', /cancelUniqueWork\(/.test(w));
   check('telemetry feeds the scheduler', /AutoRetry\.onDownloads\(/.test(host));
@@ -70,10 +70,16 @@ async function main() {
 
   console.log('UI');
   const sec = read('components/settings/RetrySection.tsx');
-  check('title', /Retry failed downloads/.test(sec));
-  check('slider with Off and the stops, plus Custom typing', /<SliderSetting/.test(sec) && /return 'Off'/.test(sec) && /AUTO_RETRY_DELAYS/.test(sec) && /customLabel/.test(sec) && /\[1, 5, 15, 30, 60\]/.test(read('modules/maglev-engine/src/MaglevSettings.types.ts')));
+  const { settingsBCopy } = await import('../constants/settingsBCopy.ts');
+  check('slider title uses the Retry failed downloads copy', settingsBCopy.retry.title === 'Retry failed downloads' &&
+    sec.includes('const retryCopy = settingsBCopy.retry;') && sec.includes('label={retryCopy.title}'));
+  check('slider with Off and the stops, plus Custom typing', /<SliderSetting/.test(sec) && settingsBCopy.states.off === 'Off' &&
+    sec.includes('if (min === 0) return settingsBCopy.states.off;') && /\[0, \.\.\.AUTO_RETRY_DELAYS\]/.test(sec) &&
+    sec.includes('customLabel={retryCopy.customDelay}') && settingsBCopy.retry.customDelay === 'Custom' && /\[1, 5, 15, 30, 60\]/.test(read('modules/maglev-engine/src/MaglevSettings.types.ts')));
   check('Kotlin takes any whole minute up to a day', /DELAYS = 1\.\.1440/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/AutoRetryWorker.kt')));
-  check('Retry with no limit toggle', /Retry with no limit/.test(sec) && /Off: stops after 3 tries\./.test(sec));
+  check('Retry with no limit toggle', settingsBCopy.retry.unlimitedTitle === 'Retry with no limit' &&
+    settingsBCopy.retry.unlimitedCaption === 'Off: stops after 3 tries.' && sec.includes('title={retryCopy.unlimitedTitle}') &&
+    sec.includes('subtitle={retryCopy.unlimitedCaption}') && sec.includes('value={b.autoRetryAlways}'));
   const downloads = read('app/settings/downloads.tsx');
   check('rendered on the downloads page', /<RetrySection \/>/.test(downloads) && /<PartsSection \/>/.test(downloads));
 

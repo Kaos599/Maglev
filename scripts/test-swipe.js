@@ -82,7 +82,11 @@ function check(name, cond, extra) {
   check('UI only: toNativeConfig never reads it', !/swipeActions/.test(nativeCfg));
 
   const ui = read('app/settings/interface.tsx');
-  check('Interface has the switch with the agreed copy', /Swipe to pause or remove/.test(ui) && /In Transfers\. Files are kept\./.test(ui) && /swipeActions/.test(ui));
+  const { settingsACopy } = await import('../constants/settingsACopy.ts');
+  check('Interface has the switch with the agreed copy',
+    settingsACopy.interface.swipeToPauseOrRemove === 'Swipe to pause or remove' &&
+    settingsACopy.interface.swipeActionsHint === 'In Transfers. Files are kept.' &&
+    /title=\{settingsACopy\.interface\.swipeToPauseOrRemove\}\s+subtitle=\{settingsACopy\.interface\.swipeActionsHint\}[^]*?<Toggle\s+value=\{a\.swipeActions\}/.test(ui));
 
   console.log('[wiring]');
   const row = read('components/transfers/SwipeRow.tsx');
@@ -109,6 +113,43 @@ function check(name, cond, extra) {
     /function keyOfItem[\s\S]*?transferSelectionKey\('t', item\.torrent\.id, item\.torrent\.transferInstance\)[\s\S]*?transferSelectionKey\('d', item\.download\.id, item\.download\.transferInstance\)/.test(screen) &&
     /keyExtractor=\{keyOfItem\}/.test(screen));
   check('a debrid swipe remove asks first: the screen opens its sheet, never removeTransfers', /onRemove=\{onSwipeRemoveDebrid\}/.test(screen) && /onSwipeRemoveDebrid\s*=\s*useCallback\([^)]*\)\s*=>\s*\{[\s\S]{0,120}haptic\('warn'\)[\s\S]{0,120}setRemoveRow\(row\)/.test(screen));
+
+  const { createApp } = require('./lib/render-screen');
+  const app = createApp({
+    stubs: {
+      'react-native-gesture-handler/ReanimatedSwipeable': {
+        __esModule: true,
+        default: (props) => app.React.createElement(app.primitive('Swipeable'), props),
+        SwipeDirection: { LEFT: 'left', RIGHT: 'right' },
+      },
+    },
+  });
+  const { SwipeRow } = app.use('components/transfers/SwipeRow');
+  const actions = [];
+  const show = (id, version, right) => app.React.createElement(SwipeRow, {
+    id, right, left: true, enabled: true,
+    onRight: (kind) => actions.push([version, kind]),
+    onLeft: () => actions.push([version, 'remove']),
+  }, `row ${version}`);
+  await app.mount(show('one', 1, pause));
+  const firstSwipe = app.find('Swipeable');
+  await app.show(show('one', 2, { ...pause }));
+  const updatedSwipe = app.find('Swipeable');
+  check('changing the row keeps gesture callbacks when the offered actions are unchanged',
+    firstSwipe.renderLeftActions === updatedSwipe.renderLeftActions &&
+    firstSwipe.renderRightActions === updatedSwipe.renderRightActions &&
+    firstSwipe.onSwipeableWillOpen === updatedSwipe.onSwipeableWillOpen);
+  await app.run(() => {
+    firstSwipe.onSwipeableWillOpen('right');
+    firstSwipe.onSwipeableWillOpen('left');
+  });
+  check('swipes act on the latest committed row', JSON.stringify(actions) === '[[2,"pause"],[2,"remove"]]');
+  await app.show(show('one', 3, resume));
+  await app.run(() => firstSwipe.onSwipeableWillOpen('right'));
+  await app.show(show('two', 4, pause));
+  await app.run(() => firstSwipe.onSwipeableWillOpen('left'));
+  check('a stale handler cannot run a changed action or act on a recycled row', actions.length === 2);
+  await app.unmount();
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

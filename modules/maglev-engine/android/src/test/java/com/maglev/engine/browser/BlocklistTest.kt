@@ -19,6 +19,7 @@ class BlocklistTest {
     @Test fun hostsLineWithLoopbackAddress() = assertEquals(listOf("track.example.net"), line("127.0.0.1   track.example.net"))
     @Test fun hostsLineWithTrailingComment() = assertEquals(listOf("ads.example.com"), line("0.0.0.0 ads.example.com # tracker"))
     @Test fun hostsLineWithSeveralNames() = assertEquals(listOf("a.example.com", "b.example.com"), line("0.0.0.0 a.example.com b.example.com"))
+    @Test fun hostsLineWithMixedWhitespaceAndInvalidNames() = assertEquals(listOf("a.example.com", "b.example.net"), line("127.0.0.1\tA.example.com   localhost \t b.example.net # ignored.example"))
     @Test fun hostsLineWithOtherAddressIsIgnored() = assertEquals(emptyList<String>(), line("192.168.1.1 router.example.com"))
     @Test fun hostsLineIsLowercased() = assertEquals(listOf("ads.example.com"), line("0.0.0.0 ADS.Example.COM"))
 
@@ -194,6 +195,24 @@ class BlocklistTest {
         assertEquals(emptyList<String>(), DnsAnswer.cnameChain(msg, "metrics.example.com")!!.chain)
     }
 
+    @Test fun directAddressFinishesWithoutWaitingForASecondFamily() {
+        for ((type, size) in listOf(1 to 4, 28 to 16)) {
+            val future = CompletableFuture<List<String>?>()
+            val pending = Pending("metrics.example.com", future) { _, _ -> }
+            pending.answer(type == 1, DnsAnswer.cnameChain(message(listOf(record(ptr, type, 60, ByteArray(size)))), pending.key))
+            assertTrue(future.isDone)
+            assertEquals(emptyList<String>(), future.get())
+            assertFalse(pending.setCancel(type != 1) {})
+        }
+    }
+
+    @Test fun unrelatedOrMalformedAddressesDoNotSuppressTheFallback() {
+        val host = "metrics.example.com"
+        for (rr in listOf(record(name("other", "com"), 1, 60, ByteArray(4)), record(ptr, 28, 60, ByteArray(4)))) {
+            assertFalse(DnsAnswer.cnameChain(message(listOf(rr)), host)!!.directAddress)
+        }
+    }
+
     @Test fun cnameChainStopsAtLoop() {
         val msg = message(listOf(
             record(byteArrayOf(0xc0.toByte(), 12), 5, 60, name("a", "tracker", "net")),
@@ -260,6 +279,23 @@ class BlocklistTest {
     }
 
     // ---- non-blocking cache, short-circuit Pending, prefetch, bounded eviction ----
+
+    @Test fun cnamePrefetchCompletingBetweenMissAndRegistrationUsesItsResult() {
+        var reads = 0
+        var started = 0
+        val host = "metrics.example.com"
+        lateinit var cache: CnameCache
+        cache = CnameCache(nowMs = {
+            if (++reads == 2) cache.remember(host, listOf("tracker.example.org"), 600)
+            1_000L
+        }, missWaitMs = 150L, canWaitOnMiss = { true }) { _, pending ->
+            started++
+            pending.fail()
+        }
+        assertEquals(listOf("tracker.example.org"), cache.targetsFor(host))
+        assertEquals(0, started)
+        assertEquals(0, cache.inFlightSize())
+    }
 
     @Test fun cnameTargetsForMissWaitsOffMainThreadSoATrackerIsBlocked() {
         val executor = Executors.newSingleThreadScheduledExecutor()
@@ -664,6 +700,62 @@ class BlocklistTest {
         assertTrue(cache.hasCached("c.example.com"))
         assertTrue(cache.hasCached("d.example.com"))
         assertTrue(cache.hasCached("e.example.com"))
+    }
+
+    @Test fun cnameProductionCachesFreeRoomAndKeepRecentNames() {
+        val max = 128
+        val cache = CnameCache(maxHosts = max, maxSites = max) { _, _ -> }
+        repeat(max) { i ->
+            cache.remember("h$i.example.com", listOf("tracker.net"), 300)
+            cache.noteHost("cdn.s$i.com", "www.s$i.com")
+        }
+        cache.targetsFor("h0.example.com")
+        cache.noteHost("cdn.s0.com", "www.s0.com")
+        cache.remember("new.example.com", emptyList(), 300)
+        cache.noteHost("cdn.new.com", "www.new.com")
+        assertEquals(max - max / 16, cache.cacheSize())
+        assertEquals(max - max / 16, cache.seenSize())
+        assertTrue(cache.hasCached("h0.example.com"))
+        assertTrue(cache.hasSite("s0.com"))
+        assertFalse(cache.hasCached("h1.example.com"))
+        assertFalse(cache.hasSite("s1.com"))
+        assertTrue(cache.hasCached("new.example.com"))
+        assertTrue(cache.hasSite("new.com"))
+    }
+
+    @Test fun cnameConcurrentInsertsStayBoundedAfterEviction() {
+        val max = 128
+        val cache = CnameCache(maxHosts = max, maxSites = max) { _, _ -> }
+        val workers = Executors.newFixedThreadPool(4)
+        try {
+            val tasks = (0 until 4).map { worker ->
+                workers.submit {
+                    repeat(200) { i ->
+                        val site = "site-$worker-$i.com"
+                        cache.remember("cdn.$site", emptyList(), 300)
+                        cache.noteHost("cdn.$site", "www.$site")
+                    }
+                }
+            }
+            tasks.forEach { it.get(5, TimeUnit.SECONDS) }
+        } finally {
+            workers.shutdownNow()
+        }
+        assertTrue(cache.cacheSize() in 1..max)
+        assertTrue(cache.seenSize() in 1..max)
+    }
+
+    @Test fun cnameRequestRecordsOnlyEligibleSubdomainsForPrefetch() {
+        val started = mutableListOf<String>()
+        val cache = CnameCache(missWaitMs = 150, canWaitOnMiss = { true }) { key, pending ->
+            started += key
+            pending.answer(true, CnameAnswer(listOf("tracker.net"), 300))
+        }
+        assertEquals(listOf("tracker.net"), cache.targetsForRequest(" Metrics.Example.COM. ", "www.example.com"))
+        assertEquals(listOf("tracker.net"), cache.targetsForRequest("WWW.EXAMPLE.COM", "www.example.com"))
+        assertTrue(cache.targetsForRequest("ads.other.net", "www.example.com").isEmpty())
+        assertEquals(listOf("metrics.example.com", "www.example.com"), started)
+        assertEquals(listOf("metrics.example.com"), cache.hostsForSite("example.com"))
     }
 
     @Test fun cnameSeenEvictsLeastRecentlyUsedSitesAndHostsAtBound() {

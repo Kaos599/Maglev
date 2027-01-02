@@ -36,6 +36,6 @@ Copie um link em qualquer lugar e abra o Maglev. Transfers o mostra em uma barra
 
 ## O que o cartão significa
 
-O cartão nomeia o que encontrou, ou diz o que não conseguiu ler. **This is a web page, not a file** significa que o Maglev vai abri-lo como página em vez de baixá-lo. **Download anyway** é oferecido quando o Maglev ainda consegue salvar algo do endereço.
+O cartão nomeia o que encontrou, ou diz o que não conseguiu ler. **This is a web page, not a file** significa que o Maglev vai abri-lo como página em vez de baixá-lo. **Add anyway** adiciona o link mesmo com pouco espaço. O download pode aguardar até haver espaço livre suficiente.
 
 O Maglev nunca fecha em silêncio o que outro app envia. Se um link não puder ser lido, o cartão explica o motivo e oferece os detalhes para você copiá-los em um relato de bug.

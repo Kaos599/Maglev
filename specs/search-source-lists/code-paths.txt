@@ -1,0 +1,5 @@
+app/(tabs)/search.tsx
+components/search/SourceLists.tsx
+utils/prefs/sourceLists.ts
+utils/search/sourceLists.ts
+utils/watch/task.ts

@@ -38,6 +38,62 @@ async function main() {
   const Src = await import('../utils/stats/source.ts');
   const Bk = await import('../utils/stats/backup.ts');
 
+  {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const { createRequire } = require('node:module');
+    const ts = require('typescript');
+    const file = path.join(__dirname, '../constants/copy.ts');
+    const load = createRequire(file);
+    const source = load('./coreMessagesCopy.ts');
+    const { localise } = load('../utils/i18n/defineCopy.ts');
+    const statsMessages = localise('statsMessages', source.statsMessages, {
+      'statsMessages.cargo.items_many': 'Artículos: {{count}}',
+      'statsMessages.saved.albums_many': 'Álbumes: {{count}}',
+      'statsMessages.quality.picked4k_many': 'Selecciones 4K: {{count}}',
+      'statsMessages.quality.videos_many': 'Vídeos: {{count}}',
+      'statsMessages.quality.tracks_many': 'Pistas: {{count}}',
+      'statsMessages.quality.photosUnit_many': 'Fotos: {{count}}',
+      'statsMessages.speed.boosted_many': 'Descargas aceleradas: {{count}}',
+      'statsMessages.speed.histRead_many': 'Descargas: {{count}} · {{k}} MB/s',
+      'statsMessages.year.downloadsUnit_many': '{{count}} descargas acumuladas',
+      'statsMessages.year.story.withCount.afterDark_many': '{{count}} descargas, sobre todo de noche.',
+      'statsMessages.year.story.withCount.anyTime_many': '{{count}} descargas en el año.',
+    }, [], 'es');
+    const { outputText } = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    });
+    const localized = {};
+    new Function('require', 'exports', outputText)((name) =>
+      name === './coreMessagesCopy.ts' ? { ...source, statsMessages } : load(name), localized);
+
+    const count = 1_000_000;
+    const shown = '1.000.000';
+    const copy = localized.statsCopy;
+    check('Stats copy uses the target plural and displays the caller-formatted count', eq([
+      copy.cargo.items(count, shown),
+      copy.saved.albums(shown, count),
+      copy.quality.picked4k(count, shown),
+      copy.speed.histRead('25–30', count, shown),
+    ], [
+      'Artículos: 1.000.000',
+      'Álbumes: 1.000.000',
+      'Selecciones 4K: 1.000.000',
+      'Descargas: 1.000.000 · 25–30 MB/s',
+    ]));
+    check('Stats formats quality and Boost totals in the target language', eq([
+      copy.quality.videos(count, shown),
+      copy.quality.tracks(count, shown),
+      copy.quality.photosUnit(count, shown),
+      copy.speed.boosted(count, shown),
+    ], ['Vídeos: 1.000.000', 'Pistas: 1.000.000', 'Fotos: 1.000.000', 'Descargas aceleradas: 1.000.000']));
+    check('Year ticket uses the target plural for its total and both story captions', eq([
+      copy.year.downloadsUnit(count),
+      copy.year.story(shown, count, true),
+      copy.year.story(shown, count, false),
+    ], ['descargas acumuladas', '1.000.000 descargas, sobre todo de noche.', '1.000.000 descargas en el año.']));
+  }
+
   // ---- schema / migrations
   const db = fakeDb();
   await Schema.migrate(db);
@@ -214,6 +270,28 @@ async function main() {
   check('flush: after a minute', Rec.shouldFlush(T0, T0 + 60000, false) === true);
   check('flush: events are immediate', Rec.shouldFlush(T0, T0 + 1, true) === true);
   check('flush: first ever', Rec.shouldFlush(0, T0, false) === true);
+
+  {
+    let at = T0, writes = 0;
+    const store = {
+      gen: () => 0, getBaseline: async () => null, setBaseline: async () => {},
+      commitPlan: async () => { writes++; return true; },
+    };
+    const r = Rec.createRecorder({ store, prefs: () => ({ keepStats: true }), now: () => at, tz: () => 0, origin: () => ({ source: null, category: null }) });
+    const paused = lsnap({ state: 'paused', sessionBytes: 12 });
+    await r.onSnapshot([], [paused]);
+    for (let i = 0; i < 60; i++) {
+      at += 60000;
+      await r.onSnapshot([], [paused]);
+    }
+    check('an idle hour does not rewrite an unchanged paused baseline', writes === 0, writes);
+    await r.onSnapshot([], [paused, lsnap({ id: 'd2', state: 'paused' })]);
+    await r.flush();
+    check('a new zero-byte paused item still persists on explicit flush', writes === 1, writes);
+    at += 60000;
+    await r.onSnapshot([], [lsnap({ state: 'downloading', sessionBytes: 12 }), lsnap({ id: 'd2', state: 'paused' })]);
+    check('time spent downloading persists even when no bytes moved', writes === 2, writes);
+  }
 
   // The app goes to the background between a removal and the next snapshot: the write in between must not forget it.
   for (const flushBetween of [false, true]) {
@@ -652,6 +730,38 @@ async function main() {
     const local = fakeDb();
     await Schema.migrate(local);
     const restoreStore = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
+    const records = Array.from({ length: 100 }, (_, i) => ({ ...rec, id: 'batched-' + i }));
+    const days = Array.from({ length: 90 }, (_, i) => ({
+      day: new Date(T0 - i * DAYMS).toISOString().slice(0, 10), downloaded: 200, uploaded: 0, mobile: 0,
+      wifi: 0, finished: 0, failed: 0, cancelled: 0,
+    }));
+    const section = Bk.buildStatsSection({ records, daily: days, monthly: [] });
+    let writes = 0, binds = 0;
+    const run = local.run;
+    local.run = (sql, params = []) => {
+      if (/^INSERT (?:OR IGNORE )?INTO stats(?:_daily)? \(/.test(sql)) {
+        writes++;
+        binds = Math.max(binds, params.length);
+      }
+      return run(sql, params);
+    };
+    local.raw.exec("CREATE TRIGGER ignore_mid_batch BEFORE INSERT ON stats WHEN new.id = 'batched-51' BEGIN SELECT RAISE(IGNORE); END");
+    let rejected = false;
+    try { await restoreStore.importSection(section, { now: T0, tz: 0 }); } catch { rejected = true; }
+    check('an ignored detail inside a batch rolls back earlier batches', rejected && (await restoreStore.listRecords()).length === 0);
+    local.raw.exec('DROP TRIGGER ignore_mid_batch');
+    writes = binds = 0;
+    const result = await restoreStore.importSection(section, { now: T0, tz: 0 });
+    check('detail and daily restore batch writes under the SQLite bind limit',
+      result.records === 100 && result.daily === 90 && writes <= 5 && binds <= 999, JSON.stringify({ writes, binds }));
+    const replay = await restoreStore.importSection(section, { now: T0, tz: 0 });
+    check('batched detail and daily replay adds nothing', replay.records === 0 && replay.daily === 0);
+    local.raw.close();
+  }
+  {
+    const local = fakeDb();
+    await Schema.migrate(local);
+    const restoreStore = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
     const day = '2026-11-16';
     await restoreStore.addDaily(day, { downloaded: 900 });
     const restore = (days, months = []) => restoreStore.importSection(
@@ -740,7 +850,7 @@ async function main() {
       (await retentionStore.listRecords()).length === 0 && (await retentionStore.listMonthly())[0].finished === 1);
     local.raw.close();
   }
-  for (const mode of ['incoming month', 'two details', 'local detail', 'local month plus late detail']) {
+  for (const mode of ['two details', 'local detail', 'local month plus late detail']) {
     const local = fakeDb();
     await Schema.migrate(local);
     const restoreStore = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
@@ -760,7 +870,7 @@ async function main() {
       mode === 'two details' ? [detail('incoming', Number.MAX_SAFE_INTEGER), detail('another', 1)] : [detail('incoming', 1)];
     let rejected = false;
     try {
-      await restoreStore.importSection(section(incoming, mode === 'incoming month' ? [monthly] : []), { now: T0, tz: 0 });
+      await restoreStore.importSection(section(incoming), { now: T0, tz: 0 });
     } catch { rejected = true; }
     check('unsafe Stats monthly sum rolls back before commit: ' + mode,
       rejected && eq(await restoreStore.exportSection(), before));
@@ -1007,6 +1117,23 @@ async function main() {
     check('restored old rows fold at once', (await B.s.listRecords()).every((r) => r.id !== 'late') && (await B.s.listMonthly()).some((m) => m.month === '2025-05'));
     await B.s.importSection(old, { now: NOW, tz: 0 });
     check('a folded month is closed to rows', (await B.s.listRecords()).every((r) => r.id !== 'late') && (await B.s.listMonthly()).find((m) => m.month === '2025-05').finished === 1);
+    const shifted = await mkS();
+    const boundary = Bk.parseStatsSection({
+      v: 2,
+      records: [row('boundary', at(2025, 10, 1, 0), { sessionBytes: 8 })],
+      daily: [{ day: '2025-09-08', downloaded: 30, finished: 2 }],
+      monthly: [{ month: '2025-09', downloaded: 30, finished: 2 }, { month: '2025-08', downloaded: 2, finished: 1 }],
+      parts: [{ month: '2025-09', dim: 'via', key: 'video', count: 2 }],
+    });
+    const shiftedResult = await shifted.s.importSection(boundary, { now: NOW, tz: -120 });
+    const shiftedStats = await shifted.s.exportSection();
+    check('restore uses detail from the same import to arbitrate a folded month across timezones',
+      shiftedResult.records === 1 && shiftedResult.monthly === 1 && shiftedResult.parts === 0 &&
+      shiftedStats.monthly.find(m => m.month === '2025-09')?.downloaded === 8 &&
+      shiftedStats.monthly.find(m => m.month === '2025-08')?.downloaded === 2 &&
+      shiftedStats.daily.find(d => d.day === '2025-09-08')?.downloaded === 30);
+    await shifted.s.importSection(boundary, { now: NOW, tz: -120 });
+    check('repeating a timezone-shifted restore keeps the same totals', eq(await shifted.s.exportSection(), shiftedStats));
     // days: larger value per column; milestones: earlier date; blocked_since: earlier
     const C = await mkS();
     await C.s.addDaily('2026-11-09', { downloaded: 9999, blocked: 3, finished: 1 });
@@ -1039,6 +1166,22 @@ async function main() {
     const T = DN(2026, 11, 28);
     const all = await st.slice(Sl.allRange(T), 0);
     const c = Sl.cardsOf(all, { today: T, tz: 0 });
+    let detailReads = 0;
+    const observed = { ...all, rows: new Proxy(all.rows, {
+      get(target, key) {
+        if (/^\d+$/.test(String(key))) detailReads++;
+        return Reflect.get(target, key);
+      },
+    }) };
+    const cardsForLive = Sl.prepareCards(observed, 0);
+    detailReads = 0;
+    const todayLive = { days: { '2026-11-28': { downloaded: 51, activeSecs: 8 } } };
+    const beforeLive = cardsForLive({ today: T });
+    const afterLive = cardsForLive({ today: T, live: todayLive });
+    check('live stats update without rescanning finished transfers',
+      detailReads === 0 && beforeLive.cargoSize === afterLive.cargoSize && beforeLive.heat === afterLive.heat &&
+      afterLive.downloaded === c.downloaded + 51 && afterLive.activeSecs === c.activeSecs + 8 &&
+      afterLive.board.downloadingSecs === afterLive.activeSecs);
     check('slice all: rows plus folded months', all.rows.length === 2 && all.monthly.length === 1 && all.parts.via.video.count === 1 && all.parts.via.torrent.count === 1);
     check('slice all: cargo has an unknown row', c.cargoCount.rows.some((r) => r.via === '') && c.cargoCount.rows.reduce((a, r) => a + r.pct, 0) === 100);
     const month = await st.slice({ kind: 'month', start: DN(2026, 11, 1), end: DN(2026, 11, 30) }, 0);
@@ -1080,6 +1223,29 @@ async function main() {
     const rc = Sl.recordsOf(all, T);
     check('records: tickets in order, locked ones have progress', rc.tickets.map((t) => t.key).join() === Ms.MILESTONE_KEYS.join() && rc.tickets.find((t) => t.key === 'tb1').progress.target === 1024 ** 4);
     check('all buckets: one per month', Sl.allBuckets(all, T).length >= 1);
+    const foldedOnly = await mkS();
+    await foldedOnly.s.importSection(Bk.parseStatsSection({ v: 2, monthly: [
+      { month: '2025-06', downloaded: 50, finished: 2 },
+    ] }), { now: NOW, tz: 0 });
+    const foldedSlice = await foldedOnly.s.slice(Sl.allRange(T), 0);
+    const foldedBucket = Sl.allBuckets(foldedSlice, T)[0];
+    check('All chart starts at folded-only history', foldedSlice.firstDay === DN(2025, 6, 1) &&
+      foldedBucket?.downloaded === 50 && foldedBucket?.finished === 2);
+    await foldedOnly.s.addDaily('2025-06-11', { downloaded: 60, finished: 1, failed: 1 });
+    const overlapSlice = await foldedOnly.s.slice(Sl.allRange(T), 0);
+    const overlapBucket = Sl.allBuckets(overlapSlice, T)[0];
+    check('All chart merges overlapping daily and monthly totals without adding them',
+      overlapBucket?.downloaded === 60 && overlapBucket?.finished === 2 && overlapBucket?.failed === 1);
+    const live = { days: { '2026-11-28': { downloaded: 12, finished: 1 } } };
+    const liveOnly = await (await mkS()).s.slice(Sl.allRange(T), 0);
+    const foldedWithLive = Sl.cardsOf(foldedSlice, { today: T, live, tz: 0 });
+    const overlappingCards = Sl.cardsOf(overlapSlice, { today: T, live, tz: 0 });
+    check('All download and finish totals include folded history and live counts',
+      foldedWithLive.downloaded === 62 && foldedWithLive.finished === 3 &&
+      overlappingCards.downloaded === 72 && overlappingCards.finished === 3);
+    const liveBucket = Sl.allBuckets(liveOnly, T, live)[0];
+    check('All chart shows live-only activity on the first day',
+      liveBucket?.downloaded === 12 && liveBucket?.finished === 1);
     const Dl = await import('../utils/stats/delight.ts');
     const dmonth = Dl.vsPrevious(all.dailyAll, { kind: 'month', start: DN(2026, 11, 1), end: DN(2026, 11, 30) }, T);
     check('vs month: open range says so far', dmonth === null || /so far/.test(dmonth.text));

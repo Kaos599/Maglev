@@ -1,3 +1,4 @@
+import { commonCopy } from '../../constants/commonCopy.ts';
 import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, TextInputProps, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
@@ -59,7 +60,7 @@ export const TextField = forwardRef<TextFieldRef, TextFieldProps>(function TextF
     error,
     leadingIcon,
     clearable = false,
-    clearLabel = 'Clear',
+    clearLabel = commonCopy.actions.clear,
     onSurface = false,
     mono = false,
     size = 'md',
@@ -137,7 +138,7 @@ export const TextField = forwardRef<TextFieldRef, TextFieldProps>(function TextF
         editable={editable}
         multiline={multiline}
         placeholder={placeholder}
-        placeholderTextColor={colors.textFaint}
+        placeholderTextColor={colors.textMuted}
         // A see-through highlight, so selected text stays readable; the handles and cursor stay solid.
         selectionColor={selectionColor(colors)}
         selectionHandleColor={colors.accent}
@@ -154,7 +155,7 @@ export const TextField = forwardRef<TextFieldRef, TextFieldProps>(function TextF
     );
   }
 
-  const hint = invalid ? `Error: ${error}` : help ? help : undefined;
+  const hint = error ? commonCopy.fieldError({ error }) : help || undefined;
   const a11yLabel = accessibilityLabel ?? label ?? placeholder;
 
   return (
@@ -175,7 +176,7 @@ export const TextField = forwardRef<TextFieldRef, TextFieldProps>(function TextF
           editable={editable}
           multiline={multiline}
           placeholder={placeholder}
-          placeholderTextColor={colors.textFaint}
+          placeholderTextColor={colors.textMuted}
           // A see-through highlight, so selected text stays readable; the handles and cursor stay solid.
           selectionColor={selectionColor(colors)}
           selectionHandleColor={colors.accent}

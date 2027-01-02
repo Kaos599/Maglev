@@ -161,6 +161,7 @@ struct AddArgs {
     only_files: Option<Vec<String>>,
     folder: Option<String>,
     approved: bool,
+    expected_torrent_file_digest: Option<String>,
 }
 
 fn service_of(s: &str) -> Result<Service, EngineError> {
@@ -254,12 +255,13 @@ impl MaglevEngine {
     pub fn debrid_add(&self, source: &str, options_json: &str) -> Result<Value, EngineError> {
         let a: AddArgs = serde_json::from_str(options_json).map_err(|_| EngineError::new(ErrorCode::InvalidArgument, "Those options aren't valid"))?;
         let svc = service_of(&a.service)?;
-        refuse_if_in_maglev(source, |id| Self::parse_id(id).map(|(_, h)| self.is_known(id, h)).unwrap_or(false))?;
-        let id = self.debrid.add(
+        let id = self.debrid.add_checked(
             source,
             svc,
             AddOptions { only_files: a.only_files, folder: a.folder, approved: a.approved },
             now_ms() / 1000,
+            a.expected_torrent_file_digest.as_deref(),
+            |id| Self::parse_id(id).map(|(_, h)| self.is_known(id, h)).unwrap_or(false),
         )?;
         Ok(json!({ "job_id": id }))
     }

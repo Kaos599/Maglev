@@ -21,7 +21,9 @@ const gradle = read('modules/maglev-engine/android/build.gradle');
 const prefs = read('utils/prefs/browser.ts');
 const settings = read('app/settings/browser-general.tsx');
 const index = read('utils/settingsIndex.ts');
-const copy = read('constants/copy.ts');
+const { browserTabs } = require('../constants/copy.ts');
+const { browserCopy } = require('../constants/browserCopy.ts');
+const { decisionCopy } = require('../constants/decisionCopy.ts');
 
 // ---- start page and bookmarks ----
 check('a blank tab mounts StartPage', /<StartPage[\s\S]{0,300}privateMode=\{prefs\.privateBrowsing\}/.test(scr) && /\{!hasPage \? \(\s*<StartPage/.test(scr));
@@ -33,14 +35,14 @@ check('the bookmark action sits in the icon row, before the page-only rows', /ke
 // ---- media long press ----
 check('TS: onMediaHit is a wrapper prop and a native event', /onMediaHit\?: \(e: BrowserMediaHitEvent\) => void;/.test(wrap) && /onMediaHit\?: \(e: NativeEvent<BrowserMediaHitEvent>\) => void;/.test(wrap) && /onMediaHit=\{onMediaHit \? \(e\) => onMediaHit\(e\.nativeEvent\)/.test(wrap));
 check('TS: the view gets mediaHitScript(\'\') (no nonce is needed)', /mediaHitScript\(''\)/.test(tab) && /mediaHitScript=\{MEDIA_HIT_SCRIPT\}/.test(tab) && /onMediaHit:\s*\(e[^)]*\)\s*=>\s*h\.onMediaHit\(id, e\)/.test(tab) && /\{\.\.\.boundHandlers\}/.test(tab));
-check('screen: only a video hit for the active tab opens the media menu', /onMediaHit: \(id, e\) => \{\s*if \(id !== activeIdRef\.current\) return;\s*const hit = parseMediaHit\(e\.json\);\s*if \(hit && hit\.kind === 'video' && hasMenu\(buildMediaMenu\(hit\)\)\) setMediaHit\(hit\);/.test(scr));
-check('screen: MediaMenu is wired to save, stream, tab, copy, share, files and link options', /<MediaMenu[\s\S]*?onSave=[\s\S]*?onStream=\{streamFromHit\}[\s\S]*?onOpenNewTab=[\s\S]*?onCopy=[\s\S]*?onShare=[\s\S]*?Share\.share[\s\S]*?onShowFound=\{\(\) => setTrayOpen\(true\)\}[\s\S]*?onLinkOptions=/.test(scr));
+check('screen: only video and audio hits for the active tab open the media menu', /onMediaHit: \(id, e\) => \{\s*if \(id !== activeIdRef\.current\) return;\s*const hit = parseMediaHit\(e\.json\);\s*if \(hit && hit\.kind !== 'image' && hasMenu\(buildMediaMenu\(hit\)\)\) setMediaHit\(hit\);/.test(scr));
+check('screen: MediaMenu is wired to save, stream, tab, copy, share, files and link options', /<MediaMenu[\s\S]*?onSave=[\s\S]*?onStream=\{\(hit, url, kind\) => afterDownloadSheet\(\(\) => streamFromHit\(hit, url, kind\)\)\}[\s\S]*?onOpenNewTab=[\s\S]*?onCopy=[\s\S]*?onShare=[\s\S]*?Share\.share[\s\S]*?onShowFound=\{\(\) => afterDownloadSheet\(\(\) => setTrayOpen\(true\)\)\}[\s\S]*?onLinkOptions=/.test(scr));
 check('screen: Back closes the media menu', /if \(mediaHit\) \{\s*setMediaHit\(null\);\s*return true;/.test(scr));
 check('Kotlin: onMediaHit is registered in the view events and as a dispatcher', /"onFindResult", "onMediaHit",\s*"onReloadState"(, "onBlockedPage")?(, "onLoadError")?(, "onNoWebView")?\)/.test(mod) && /private val onMediaHit by EventDispatcher/.test(kt));
 check('Kotlin: the long press asks the page for __maglevMediaHit and emits the decoded payload', /evaluateJavascript\("window\.__maglevMediaHit && window\.__maglevMediaHit\(\)"\)/.test(kt) && /JSONTokener\(value\)\.nextValue\(\) as\? String/.test(kt) && /optString\("type"\) != "maglev-media-hit"/.test(kt) && /onMediaHit\(mapOf\("json" to payload\)\)/.test(kt));
 check('Kotlin: text selection is kept (the listener returns false for a non-image, non-link hit)', /askMediaHit\(w\)\s*return false/.test(kt));
 check('Kotlin: the media script is injected at both PageScan call sites', (kt.match(/if \(mediaHitJs\.isNotEmpty\(\)\) (?:webView|view)\.evaluateJavascript\(mediaHitJs, null\)/g) || []).length === 2 && /Prop\("mediaHitScript"/.test(mod));
-check('images stay on the link menu', /kind: 'link', url: href/.test(scr) && /hit\.kind === 'video'/.test(scr));
+check('images stay on the link menu', /kind: 'link', url: href/.test(scr) && /hit\.kind !== 'image'/.test(scr));
 
 // ---- pull to reload ----
 check('Kotlin: the WebView sits in a SwipeRefreshLayout', /import androidx\.swiperefreshlayout\.widget\.SwipeRefreshLayout/.test(kt) && /private val refresh = SwipeRefreshLayout\(context\)/.test(kt) && /refresh\.addView\(webHolder/.test(kt) && (kt.match(/webHolder\.addView\(webView/g) || []).length === 2);
@@ -55,7 +57,7 @@ check('Kotlin: algorithmic darkening only when the feature is supported', /WebVi
 check('gradle: androidx.webkit dependency', /androidx\.webkit:webkit:/.test(gradle));
 check('pref: darkPages defaults on and only false turns it off', /darkPages: boolean;/.test(prefs) && /darkPages: true,/.test(prefs) && /darkPages: o\.darkPages !== false,/.test(prefs));
 check('screen: darkPages is the pref and the app being dark', /darkPages=\{prefs\.darkPages && dark\}/.test(scr) && /const \{ colors, dark \} = useTheme\(\)/.test(scr));
-check('settings: a Dark pages row with a caption', /browserTabs\.settings\.darkPages\}\s+subtitle=\{browserTabs\.settings\.darkPagesSubtitle\}/.test(settings) && /darkPages: 'Dark pages'/.test(copy) && /Darken pages that only have a light look, when Maglev is dark\./.test(copy));
+check('settings: a Dark pages row with a caption', /browserTabs\.settings\.darkPages\}\s+subtitle=\{browserTabs\.settings\.darkPagesSubtitle\}/.test(settings) && browserTabs.settings.darkPages === 'Dark pages' && browserTabs.settings.darkPagesSubtitle === 'Darken pages that only have a light look, when Maglev is dark.');
 check('settings index: Dark pages with keywords', /"browser-dark-pages",\s*"Dark pages",\s*"browser-general",\s*"Browser · General",\s*\[[^\]]*"dark"[^\]]*"night"[^\]]*"pages"[^\]]*"websites"[^\]]*"theme"/.test(index));
 
 const backupBrowser = read('utils/backup/io.ts').split('case PREF_KEYS.browser: {')[1]?.split('case PREF_KEYS.update:')[0] ?? '';
@@ -69,9 +71,11 @@ check('the site clear keeps saved sign-ins and says so', !/savedSignIns/.test(sc
 check('Kotlin: clearSiteStorage clears local and session storage and is a view command', /localStorage\.clear\(\);sessionStorage\.clear\(\)/.test(kt) && /AsyncFunction\("clearSiteStorage"/.test(mod));
 check('TS: clearSiteStorage is on the ref', /clearSiteStorage\(\): Promise<void>;/.test(wrap) && /clearSiteStorage: \(\) => nativeRef\.current\?\.clearSiteStorage\(\)/.test(wrap));
 check('screen: cookies of the host and parents, minus Search hosts, then storage, then reload, then the notice, which says cleared only when it is', /clearNormalSite\(url, \{ clearCookies, keepHosts, cookiesLeft \}\)[\s\S]*?clearSiteStorage\(\)[\s\S]*?\.reload\(\)[\s\S]*?done !== 'cleared'[\s\S]*?clearSiteFailed[\s\S]*?clearSiteDone/.test(scr) && /hostsToClear\(url, keep\)/.test(read('utils/browser/privateHosts.ts')) && /export function keepHosts/.test(read('utils/browser/privateSession.ts')));
-check('screen: the row asks first, in a Dialog, with a danger Clear and Cancel', /<Dialog\s+visible=\{clearSiteOpen\}[\s\S]*?clearSiteTitle[\s\S]*?clearSiteAction\}\s+variant="dangerFilled"[\s\S]*?Cancel/.test(scr) && /clearSiteBody\(pageHost\)/.test(scr));
+check('screen: the row asks first, in a Dialog, with a danger Clear and Cancel', /<Dialog\s+visible=\{clearSiteOpen\}[\s\S]*?clearSiteTitle[\s\S]*?clearSiteAction\}\s+variant="dangerFilled"[\s\S]*?label=\{decisionCopy\.cancel\.clearSite\}[^>]*onPress=\{\(\) => setClearSiteOpen\(false\)\}/.test(scr) && decisionCopy.cancel.clearSite === 'Cancel' && /clearSiteBody\(pageHost\)/.test(scr));
 check('screen: Clear data is for http(s) pages and opens the Dialog, not the action', /isWebPage = \/\^https\?:\\\/\\\//.test(scr) && /onClear=\{\s*isWebPage[\s\S]{0,200}setClearSiteOpen\(true\)/.test(scr));
-check('copy follows the agreed copy', /clearSiteRow: "Clear this site's data"/.test(copy) && /clearSiteDone: "Cleared this site's data"/.test(copy) && /clearSiteBody: \(host: string\) => `You'll be signed out of \$\{host\}\.`/.test(copy));
+check('copy follows the agreed copy', browserTabs.thisPage.clearSiteRow === "Clear this site's data" &&
+  browserTabs.thisPage.clearSiteDone === "Cleared this site's data" &&
+  browserTabs.thisPage.clearSiteBody('maglev.test') === "You'll be signed out of maglev.test.");
 
 // ---- motion and accessibility ----
 const swipeTabs = read('components/browser/AddressSwipe.tsx');

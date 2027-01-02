@@ -6,6 +6,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useSettings } from '../context/SettingsContext';
 import { ThemeColors, motion, radius, spacing, type } from '../constants/theme';
 import { highlightCopy } from '../constants/copy';
+import { commonCopy } from '../constants/commonCopy.ts';
 import { HIGHLIGHTS, type Highlight } from '../constants/highlights';
 import Animated from 'react-native-reanimated';
 import { Button, ButtonPair, Dialog, ExperimentalTag } from './ui';
@@ -212,7 +213,7 @@ export function HighlightPreview({ version = '1.0' }: { version?: string }) {
     <Body key={run} highlight={highlight} version={version} open={open} onExited={exited} onTry={close} onNotNow={close} onNotes={close} />
   ) : (
     <View style={{ padding: spacing.lg, backgroundColor: colors.bg }}>
-      <Button label="Show again" onPress={() => { setRun((n) => n + 1); setOpen(true); setGone(false); }} />
+      <Button label={commonCopy.actions.showAgain} onPress={() => { setRun((n) => n + 1); setOpen(true); setGone(false); }} />
     </View>
   );
 }

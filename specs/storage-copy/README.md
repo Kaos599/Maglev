@@ -1,5 +1,17 @@
 # Copy to a picked folder
 
+`CopyTurns` models five finished transfers competing for two slots. A round
+lasts 65 seconds. The first four destinations fail on each attempt and become
+eligible again after 60 seconds. `CopyOwners.turns` keeps waiting keys ahead
+of returning retries across both lists in `EngineHost.pollLocked`. Each
+successful claim consumes its turn. A conflicting cleanup skips that key
+for this poll, and retirement drops it. A new process rebuilds the order
+from eligible rows. `CopyTurns-fixed` starves the fifth transfer and
+`CopyTurns-timeout` reports a failure solely from waiting.
+A separate staged row may lack its delivery generation. After 45 seconds
+without that history the row offers recovery. Eligibility clears the timer
+even when no slot is free. `CopyTurns-ignore` misses this recovery.
+
 CancelledDocument models a link copy finishing after its row is removed. Keep
 leaves the document. Delete retains an unresolved record after failure or
 restart. Either can lose ownership proof; a provider may then reassign the URI
@@ -260,7 +272,7 @@ be shown to be disjoint. An opaque SAF target can overlap a public filesystem ta
 | Model action | Code |
 |---|---|
 | `RemovalIdentity.Init`, `Begin`, `Replace` | `EngineHost.removeFromList` registers with `CopyOwners` before dispatching the worker. `CopyOwners.retire` invalidates pending requests for that row while retirement excludes native admission. |
-| `RemovalIdentity.Expire`, `Cancel`, `Admit` | `RemovalRequest.admit` checks the deadline and worker cancellation at the final guard in `deleteTorrent` and `removeDownload`. It also rejects a retired request. |
+| `RemovalIdentity.Expire`, `Cancel`, `Admit` | `RemovalRequest.admit` checks the deadline and worker cancellation at the final guard in `deleteTorrent` and `removeDownload`. It also rejects a retired request. Time spent in `RemovalRequest.proving`, where Rust reads files before their removal, moves the deadline back by as much. |
 | `RemovalConflict.Try`, `Release`, `Wake` | `reserveRemoval` and `beginFileChange` attach the overlapping operation's release signal when they refuse a request. `startRows` and `endFileChange` signal after the operation leaves. `removeWhenAvailable` waits outside the host locks, then reads the current row and targets again. |
 | `BulkRemoval.OwnerWait`, `OwnerResult`, `RefuseCleanup` | `RemovalRequest.awaitResult` settles the caller separately from the IO worker. On timeout it closes native admission for a worker still waiting to start and reports a partial result if the row already left Transfers. The worker answers that file removal is unconfirmed if a provider leaves files behind or a retired copy may still publish a document. |
 | `RemovalReplay.Restart`, `SettleBridge` | `MaglevNativeBridge` rejects delete confirmations during startup or restart and never restarts on their `NOT_INITIALIZED` reply. |

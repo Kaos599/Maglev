@@ -34,6 +34,12 @@
 
 </div>
 
+## Run Maglev in your terminal: Windows, Mac, or Linux&nbsp;<a href="https://github.com/Kaos599/mgl-engine#install-maglev"><img src="assets/readme/cli-beta.svg" alt="Beta" height="22"></a>
+
+<p align="center">
+  <a href="https://github.com/Kaos599/mgl-engine#install-maglev"><img src="assets/readme/cli-badge.svg" alt="Get the Maglev CLI for Windows, macOS or Linux" height="68"></a>
+</p>
+
 ## Screenshots
 
 <div align="center">
@@ -118,7 +124,7 @@ The full user guide, every setting and every error message are in [Maglev Docs](
 - Download only on Wi-Fi or while charging, set speed limits and schedules.
 - Keeps downloading with the screen off.
 - Back up your settings and downloads to one file.
-- Optional: send torrents to your own debrid account (experimental), or ask the assistant with your own AI key.
+- Optional: send torrents to your own debrid account, or ask the assistant with your own AI key.
 - Dark, dim and light themes, with three font styles.
 
 Want the details? Read [How Maglev works](handbook/README.md).

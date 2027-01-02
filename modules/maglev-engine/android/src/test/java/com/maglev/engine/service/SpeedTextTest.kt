@@ -1,11 +1,12 @@
 package com.maglev.engine.service
 
+import com.maglev.engine.WithEnglishTexts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Same cases as scripts/test-format.js, so the notification and the app agree. */
-class SpeedTextTest {
+class SpeedTextTest : WithEnglishTexts() {
     private val k = 1024L
     private val m = 1024L * 1024L
 

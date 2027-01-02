@@ -81,6 +81,11 @@ function docsTarget(r) {
 
 /** Every internal href/src/srcset is root-absolute under /maglev and points at a real file. Nothing is relative. */
 function checkLinks(name, html) {
+  for (const [, attrs, inner] of html.matchAll(/<a\b([^>]*data-dl="(?:link|main)"[^>]*)>([\s\S]*?)<\/a>/g)) {
+    const visible = norm(decode(inner));
+    const spoken = norm(decode(attrs.match(/aria-label="([^"]*)"/)?.[1] ?? visible));
+    if (visible && !spoken.toLowerCase().includes(visible.toLowerCase())) fail(`${name}: download name must contain ${visible}`);
+  }
   const refs = [...html.matchAll(/\s(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
   for (const m of html.matchAll(/\ssrcset="([^"]+)"/g)) refs.push(...m[1].split(',').map((c) => c.trim().split(/\s+/)[0]));
   for (const r of refs) {
@@ -119,6 +124,128 @@ function guideList() {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).guides : [];
 }
 
+const discovery = [
+  ...['discovery', 'social', 'social-more', 'social-sites'].flatMap(file => readJson(path.join(HERE, `${file}.json`)).guides),
+  readJson(path.join(HERE, 'speed.json')),
+];
+const englishGuides = [...guideList(), ...discovery];
+
+/** New English pages should stay reachable even before translations are available. */
+function checkDiscovery() {
+  const home = fs.readFileSync(path.join(SITE, 'index.html'), 'utf8');
+  const summaries = ['llms.txt', 'llms-full.txt'].map(f => fs.readFileSync(path.join(SITE, f), 'utf8'));
+  for (const { slug } of discovery) {
+    if (!home.includes(`href="/maglev/${slug}"`)) fail(`Missing homepage link to ${slug}`);
+    if (!summaries.every(text => text.includes(`https://harshdayal.dev/maglev/${slug}`))) fail(`Missing assistant link to ${slug}`);
+    const file = path.join(SITE, slug, 'index.html');
+    if (!fs.existsSync(file)) { fail(`Missing page ${slug}`); continue; }
+    const html = fs.readFileSync(file, 'utf8');
+    if (!html.includes(`rel="canonical" href="https://harshdayal.dev/maglev/${slug}"`)) fail(`Wrong canonical for ${slug}`);
+    if (/<link rel="alternate" hreflang=/.test(html)) fail(`Unexpected translations for ${slug}`);
+    if (['download-speed-benchmarks', 'social-media-downloader-android', 'universal-downloader-android'].includes(slug) &&
+        !html.match(/<section class="page-head"[^]*?<a class="btn" href="#guide-details">[^<]+<\/a>[^]*?<section class="prose-sec" id="guide-details"/))
+      fail(`Missing jump to the decision table in ${slug}`);
+    if (slug === 'download-speed-benchmarks') {
+      const speed = readJson(path.join(HERE, 'speed.json'));
+      const url = 'https://harshdayal.dev/maglev/' + slug;
+      if (!speed.title.includes('Android download speed') || !speed.title.includes('1DM') ||
+          !speed.description.includes('32 MiB') || !speed.description.includes('default settings'))
+        fail('Describe the Android comparison and default settings in search results');
+      for (const field of ['title','description']) {
+        if (!html.includes(`property="og:${field}" content="${speed[field]}"`) ||
+            !html.includes(`name="twitter:${field}" content="${speed[field]}"`))
+          fail('The benchmark social previews should match the page ' + field);
+      }
+      if (!summaries[1].includes(speed.description) || !summaries[1].includes(url + '#app-http'))
+        fail('Include the measured comparison and its anchor in llms-full.txt');
+      if (html.includes('View results as a table') || (html.match(/<div class="explorer"[^>]*>\s*<div class="table-scroll"/g) || []).length !== 3)
+        fail('Render the three source tables directly for browsers without JavaScript');
+      const motion = html.match(/<button [^>]*id="speed-motion"[^]*?<\/button>/)?.[0] || '';
+      if (!motion.includes('aria-label="Pause animation"') || !motion.includes('aria-controls="speed-scene"') ||
+          (motion.match(/<svg /g) || []).length !== 2 || motion.replace(/<[^>]*>/g,'').trim())
+        fail('Use one accessible, icon-only play/pause control');
+      const panels = [
+        ['app-http', '23% faster', '7% faster', '6.36', '5.95', '5.18', '5.03', '5.38', '6.18', '4 MiB/s', 'default settings',
+          'href="/maglev/1dm-alternative">1DM+</a>', 'href="/maglev/adm-alternative">ADM</a>', 'href="/maglev/compare">All apps</a>'],
+        ['auto-max', '128 MiB', '46% faster', '58.33', '49.94', '40.07', '15.81', '2 MiB/s', 'Android emulator', '32 parts'],
+        ['phone-apps', '5 of 6', '29.67', '26.78', '20.17', '4 MiB/s', '32 parts', 'default settings'],
+        ['phone-memory', '38% less peak memory', '13.05 MiB', '21.01 MiB', 'eight parts'],
+        ['recovery', 'Linux', '16 MiB', '234 ms', '254.0 ms', '332.4 ms', '1,403.7 ms']
+      ];
+      const report = html.replace(/href="[^"]*"/g, '');
+      if (/Prior Auto|Dev Auto|Maglev PR\b|Maglev v?\d+\.|softwareVersion|APK hash|first_arrival|app codes|HowTo|FAQPage|More guides|buffer budget|rotation|[0-9]+\.[0-9]+\.[0-9]+/i.test(report))
+        fail('Keep build versions, internal controls and guide boilerplate out of the benchmark page');
+      if (!html.includes('<summary>Test details and data</summary>')) fail('Keep the measurements in one disclosure');
+      const highlights = html.split('<div class="bench-highlights">')[1]?.split('</div>')[0] || '';
+      for (const [target, value] of [['app-http','23% faster'],['auto-max','46% faster'],['phone-apps','5 of 6']])
+        if (!highlights.includes(`href="#${target}"><strong>${value}</strong>`)) fail('Check the highlight for ' + target);
+      if (!/href="#app-http"[^]*?1DM[^]*?7% faster than ADM/.test(highlights))
+        fail('Lead with the default comparison against 1DM and ADM');
+      const actual = [...html.matchAll(/<section class="bench" id="([^"]+)">/g)].map(m => m[1]);
+      if (actual.join() !== panels.map(p => p[0]).join()) fail('Show only the five selected benchmark panels');
+      for (const [id,...expected] of panels) {
+        const block = html.split('<section class="bench" id="'+id+'">')[1]?.split('</section>')[0] || '';
+        for (const text of expected) if (!block.includes(text)) fail('Missing ' + id + ' result ' + text);
+        if (!html.includes('href="#'+id+'"')) fail('Missing benchmark jump ' + id);
+      }
+      for (const [id, count] of [['app-http',3],['auto-max',4],['phone-apps',3]]) {
+        const panel = html.split('id="'+id+'"')[1]?.split('</section>')[0] || '';
+        const names = [...panel.matchAll(/<th scope="row">([^<]+)<\/th>/g)].map(m => m[1]);
+        const expected = id === 'app-http' ? ['Maglev','ADM','1DM'] : id === 'auto-max' ? ['Maglev Max','Maglev Auto','FluxDown','MDM'] : ['Maglev','MDM','FluxDown'];
+        if (names.join() !== expected.join() || !panel.includes('Time (s)')) fail('Wrong app or mode in ' + id);
+        if ((panel.match(/data-benchmark-case/g) || []).length !== 1 ||
+            (panel.match(/<th scope="row">/g) || []).length !== count ||
+            (panel.match(/data-spread=/g) || []).length !== count*2)
+          fail('Show the complete speed and elapsed comparison for ' + id);
+      }
+      for (const text of ['What makes Maglev so', 'blazingly fast?', 'Selected results', 'class="bench-highlights"',
+          'speed-explorer.js', 'assets/speed.css', 'benchmark-train.webp', 'speed-scene.js', 'Pause animation'])
+        if (!html.includes(text)) fail('Missing benchmark detail ' + text);
+      if (/Motorola|Edge 60|Axel|Ghost Downloader|BitTorrent 8\.4\.6|As installed · first rotation|64 MiB · 48 MiB\/s shared|23 workloads|All seven metrics/i.test(html))
+        fail('Unselected benchmark in the highlights, FAQ or metadata');
+      const ids = [...html.matchAll(/ id="([^"]+)"/g)].map(m => m[1]);
+      if (new Set(ids).size !== ids.length) fail('Duplicate benchmark page IDs');
+      for (const [,anchor] of html.matchAll(/href="#([^"]+)"/g))
+        if (!ids.includes(anchor)) fail('Broken benchmark link ' + anchor);
+      const graph = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
+        .flatMap(m => JSON.parse(m[1])['@graph'] || []);
+      const page = graph.find(n => n['@type'] === 'WebPage');
+      const datasets = graph.filter(n => n['@type'] === 'Dataset');
+      if (page?.mainEntity?.['@id'] !== url+'#data-apps-http' ||
+          page.name !== speed.title || page.description !== speed.description ||
+          page.dateModified !== speed.updated ||
+          !fs.readFileSync(path.join(SITE,'sitemap.xml'),'utf8').includes(`<loc>${url}</loc>\n    <lastmod>${speed.updated}</lastmod>`) ||
+          !datasets.every(d => page.hasPart?.some(ref => ref['@id'] === d['@id'])))
+        fail('Link the benchmark page to the featured comparison and all source datasets');
+      const files = ['auto-max','phone-apps','phone-parts','phone-confirm','apps-http','engine-android','engine-linux-arm64'];
+      if (datasets.length !== files.length) fail('Dataset count should match the downloadable studies');
+      for (const file of files) {
+        const csv = '/maglev/assets/' + file + '.csv';
+        const dataset = datasets.find(n => n.distribution?.contentUrl === 'https://harshdayal.dev'+csv);
+        if (!html.includes('href="'+csv+'"') || !dataset?.name || !dataset.description ||
+            !actual.includes(dataset.url.split('#').at(-1))) fail('Missing benchmark source ' + file);
+      }
+    }
+  }
+  const comparison = readJson(path.join(HERE, 'compare.json'));
+  for (const row of comparison.rows) {
+    if (row.id === 'batch-links' && row.values.maglev !== 'Yes') fail('Maglev can import a text file of links');
+    for (const [id, value] of Object.entries(row.values)) {
+      if (id !== 'maglev' && value === 'No' && !row.notes?.[id] && row.id !== 'no-iap')
+        fail(`Comparison needs evidence for a negative claim about ${id} / ${row.id}`);
+    }
+  }
+  for (const { code } of i18nList()) {
+    const html = fs.readFileSync(path.join(SITE, code, 'compare/index.html'), 'utf8');
+    const unlisted = readJson(path.join(HERE, 'i18n', 'more', `${code}.json`))['apps.notListed'];
+    if (html.includes('>Not listed<') || !html.includes(`>${unlisted}<`)) fail(`${code}: unknown comparison values need a local label`);
+  }
+  const cmp = fs.readFileSync(path.join(SITE, 'compare/index.html'), 'utf8');
+  const subtitleRow = cmp.match(/<tr><th scope="row"><span class="rl">Finds subtitles[^\n]+/i)?.[0];
+  if (!subtitleRow?.includes('>Not listed<') || !summaries[1].split('\n').some(line => line.startsWith('- Finds subtitles for saved videos:') && line.includes('1DM+ Not listed')))
+    fail('An undocumented subtitle feature must stay unlisted in the comparison and assistant summary');
+}
+
 /** The language menu and localized landing pages (i18n.json). */
 function i18nList() {
   const file = path.join(HERE, 'i18n.json');
@@ -133,6 +260,25 @@ const landingFaqCount = readJson(path.join(HERE, 'content.json')).faq.length + f
 function checkLanding(name, html, locale) {
   const source = readLocale(locale);
   const strings = source.strings || source;
+  const install = html.match(/<section id="install"[^>]*>([\s\S]*?)<\/section>/)?.[1] || '';
+  const cli = install.match(/<a [^>]*href="https:\/\/github\.com\/Kaos599\/mgl-engine#install-maglev"[^>]*>[\s\S]*?<\/a>/)?.[0];
+  if (!cli || cli.includes('data-dl') || !cli.includes('BETA') ||
+      !['title', 'platforms', 'action'].every(key => decode(cli).includes(strings['home.cli.' + key])))
+    fail(name + ': Install needs a localized CLI beta link separate from the Android download');
+  if (!/<span class="download-total" title="[^"]+"><svg [^>]*aria-hidden="true"/.test(html))
+    fail(`${name}: missing decorative download icon beside the milestone`);
+  const press = html.match(/<div class="press">([\s\S]*?)<\/div>/)?.[1] || '';
+  const badges = [...press.matchAll(/<a href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+  if (badges.length !== 2) fail(`${name}: expected two press links`);
+  for (const [link, publisher, caption] of [
+    ['https://www.youtube.com/watch?v=fGkEOOmwYto&t=607s', 'HowToMen', 'home.hero.topApps'],
+    ['https://www.androidpolice.com/maglev-downloader-open-source/', 'Android Police', 'home.hero.featured'],
+  ]) {
+    const badge = badges.find(([, href]) => decode(href) === link)?.[2];
+    if (!badge?.includes(publisher) || !badge.includes(strings[caption]) ||
+        !badge.includes('<time datetime="2026-12">'))
+      fail(`${name}: missing dated, localized ${publisher} coverage`);
+  }
   const faq = html.match(/<section id="faq"[^>]*>([\s\S]*?)<\/section>/)?.[1] || '';
   const more = decode(faq.match(/<details class="faq-more">\s*<summary><span class="q">([^<]+)<\/span>/)?.[1] || '');
   if (!more || more === strings['home.faq.title'] || more !== strings['home.faq.more'])
@@ -184,7 +330,7 @@ function checkLandingGuides(name, html, locale, strings) {
   if (!heading || norm(decode(heading)) !== strings['home.features.guides'])
     fail(`${name}: expected the localized guide section heading`);
   const links = [...group.matchAll(/<a href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
-  const guides = guideList();
+  const guides = locale === 'en' ? englishGuides : guideList();
   if (links.length !== guides.length) fail(`${name}: expected ${guides.length} guide links, found ${links.length}`);
   const prefix = locale === 'en' ? BASE_PATH : `${BASE_PATH}/${locale}`;
   const pages = locale === 'en' ? null : readJson(path.join(HERE, 'i18n', 'pages', `${locale}.json`)).strings;
@@ -260,7 +406,7 @@ function checkAlternates(l, name, html, canon, slug = '') {
   if (alts.get(l.hreflang) !== canon) fail(`${name}: its own hreflang does not point at its canonical`);
 }
 
-/** Title at most 60 characters, description at most 155, a direct answer of 40 to 60 words, HowTo and FAQ JSON-LD, no absolute claims. */
+/** Check the shared metadata and the distinct page structures for guides and benchmarks. */
 function checkGuide(g) {
   const name = `${g.slug}/index.html`;
   const html = fs.readFileSync(path.join(SITE, name), 'utf8');
@@ -268,17 +414,21 @@ function checkGuide(g) {
   const desc = decode((html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || '');
   if (title.length > 60) fail(`${name}: title is ${title.length} characters (max 60)`);
   if (desc.length > 155) fail(`${name}: description is ${desc.length} characters (max 155)`);
-  const lede = decode((html.match(/<p class="lede">([\s\S]*?)<\/p>/) || [])[1] || '');
-  const words = lede.trim().split(/\s+/).length;
-  if (words < 40 || words > 60) fail(`${name}: direct answer is ${words} words (want 40 to 60)`);
   const types = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => { try { return JSON.parse(m[1]); } catch { return {}; } });
-  const howTo = types.find((o) => o['@type'] === 'HowTo');
-  if (!howTo || howTo.step.length < 3 || howTo.step.length > 5) fail(`${name}: HowTo with 3 to 5 steps missing`);
-  const faq = types.find((o) => o['@type'] === 'FAQPage');
-  if (!faq || faq.mainEntity.length < 4 || faq.mainEntity.length > 6) fail(`${name}: FAQPage needs 4 to 6 questions`);
+  if (g.slug === 'download-speed-benchmarks') {
+    if (!html.includes('<p class="bench-scope">'+g.answer+'</p>')) fail('Missing the benchmark introduction');
+  } else {
+    const lede = decode((html.match(/<p class="lede">([\s\S]*?)<\/p>/) || [])[1] || '');
+    const words = lede.trim().split(/\s+/).length;
+    if (words < 40 || words > 60) fail(`${name}: direct answer is ${words} words (want 40 to 60)`);
+    const howTo = types.find((o) => o['@type'] === 'HowTo');
+    if (!howTo || howTo.step.length < 3 || howTo.step.length > 5) fail(`${name}: HowTo with 3 to 5 steps missing`);
+    const faq = types.find((o) => o['@type'] === 'FAQPage');
+    if (!faq || faq.mainEntity.length < 4 || faq.mainEntity.length > 6) fail(`${name}: FAQPage needs 4 to 6 questions`);
+    for (const other of englishGuides) if (other.slug !== g.slug && !html.includes(`href="/maglev/${other.slug}"`)) fail(`${name}: no link to ${other.slug}`);
+  }
   if (!types.some((o) => (o['@graph'] || []).some((n) => [].concat(n['@type']).includes('SoftwareApplication')))) fail(`${name}: no SoftwareApplication JSON-LD`);
   if (/\balways\b|\b100%|\bbest\b|\b#1\b/i.test(decode(html.replace(/<script[\s\S]*?<\/script>/g, '')))) fail(`${name}: absolute or superlative claim`);
-  for (const other of guideList()) if (other.slug !== g.slug && !html.includes(`href="/maglev/${other.slug}"`)) fail(`${name}: no link to ${other.slug}`);
   if (!html.includes('href="/maglev/compare"')) fail(`${name}: no link to the compare page`);
 }
 
@@ -346,9 +496,17 @@ function checkCopyButton() {
 }
 
 function staticChecks() {
+  const css = fs.readFileSync(path.join(SITE, 'assets/site.css'), 'utf8');
+  if (!/\.menu nav \{[^}]*border: 1px solid var\(--hairline-ui\)/.test(css)) fail('Mobile menu needs the control border');
+  const durations = [...css.matchAll(/animation: current-trail ([.\d]+)s linear (\d+)/g)];
+  const overrides = [...css.matchAll(/strong::after\s*\{[^}]*animation-duration: ([.\d]+)s/g)];
+  for (const [, duration, count] of durations) {
+    if (Math.max(+duration, ...overrides.map((match) => +match[1])) * +count > 5) fail('Hero motion exceeds five seconds');
+  }
+  checkDiscovery();
   checkCopyButton();
   checkLanding('index.html', fs.readFileSync(path.join(SITE, 'index.html'), 'utf8'), 'en');
-  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`), ...i18nList().map((l) => `${l.code}/index.html`), ...i18nList().flatMap((l) => ['compare', ...guideList().map((g) => g.slug), ...moreSlugs()].map((slug) => `${l.code}/${slug}/index.html`))].filter((p) => fs.existsSync(path.join(SITE, p)));
+  const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...englishGuides.map((g) => `${g.slug}/index.html`), ...i18nList().map((l) => `${l.code}/index.html`), ...i18nList().flatMap((l) => ['compare', ...guideList().map((g) => g.slug), ...moreSlugs()].map((slug) => `${l.code}/${slug}/index.html`))].filter((p) => fs.existsSync(path.join(SITE, p)));
   if (!pages.includes('compare/index.html')) fail('compare/index.html missing (is site/build/compare.json there?)');
   if (!pages.includes('privacy/index.html')) fail('privacy/index.html missing (content.json needs a privacy section)');
   if (!pages.includes('sponsor/index.html')) fail('sponsor/index.html missing (content.json needs a sponsor section)');
@@ -364,7 +522,7 @@ function staticChecks() {
     if (panels.length === 2 && (!panels[0] || panels[0] !== panels[1])) fail(`${name}: opening one header panel must close the other (same name on both)`);
     console.log(`static: ${name}: ${f.blocks} JSON-LD blocks, ${f.faq} FAQ items, ${n} links and sources`);
   }
-  for (const g of guideList()) { if (pages.includes(`${g.slug}/index.html`)) checkGuide(g); else fail(`${g.slug}/index.html missing`); }
+  for (const g of englishGuides) { if (pages.includes(`${g.slug}/index.html`)) checkGuide(g); else fail(`${g.slug}/index.html missing`); }
   for (const l of i18nList()) { if (pages.includes(`${l.code}/index.html`)) checkLocale(l); else fail(`${l.code}/index.html missing`); }
   checkLinks('404.html', fs.readFileSync(path.join(SITE, '404.html'), 'utf8'));
   // One h1 each, and every <img> has alt, width and height.
@@ -387,7 +545,7 @@ function staticChecks() {
   if (fs.existsSync(path.join(SITE, 'robots.txt'))) fail('site/robots.txt exists: robots.txt is only read at the domain root, so none is built here');
   checkBrand();
   for (const s of altSlugs()) if (pages.includes(`${s}/index.html`) && !sm.includes(`/maglev/${s}</loc>`)) fail(`sitemap.xml lacks /maglev/${s}`);
-  for (const g of guideList()) if (!sm.includes(`/maglev/${g.slug}</loc>`)) fail(`sitemap.xml lacks /maglev/${g.slug}`);
+  for (const g of englishGuides) if (!sm.includes(`/maglev/${g.slug}</loc>`)) fail(`sitemap.xml lacks /maglev/${g.slug}`);
   for (const l of i18nList()) if (!sm.includes(`/maglev/${l.code}</loc>`)) fail(`sitemap.xml lacks /maglev/${l.code}`);
   for (const l of i18nList()) for (const slug of ['compare', ...guideList().map((g) => g.slug), ...moreSlugs()]) if (!sm.includes(`/maglev/${l.code}/${slug}</loc>`)) fail(`sitemap.xml lacks /maglev/${l.code}/${slug}`);
   if (/<loc>[^<]*\/<\/loc>/.test(sm)) fail('sitemap.xml has a URL with a trailing slash');
@@ -436,7 +594,7 @@ async function browserChecks(outDir) {
   const srv = await serve();
   const base = `http://localhost:${srv.address().port}${BASE_PATH}`;
 
-  const targets = [['index', base], ['compare', `${base}/compare`], ['privacy', `${base}/privacy`], ['sponsor', `${base}/sponsor`], ['brand', `${base}/brand`], ...altSlugs().map((s) => [s, `${base}/${s}`]), ...guideList().map((g) => [g.slug, `${base}/${g.slug}`]), ...i18nList().map((l) => [`lang-${l.code}`, `${base}/${l.code}`]), ['404', `${base}/no/such/page`]];
+  const targets = [['index', base], ['compare', `${base}/compare`], ['privacy', `${base}/privacy`], ['sponsor', `${base}/sponsor`], ['brand', `${base}/brand`], ...altSlugs().map((s) => [s, `${base}/${s}`]), ...englishGuides.map((g) => [g.slug, `${base}/${g.slug}`]), ...i18nList().map((l) => [`lang-${l.code}`, `${base}/${l.code}`]), ['404', `${base}/no/such/page`]];
   // Browse as one visitor per viewport. The download dialog caches the release
   // list per tab. A fresh tab per URL can exhaust GitHub's anonymous quota.
   for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
@@ -506,8 +664,8 @@ async function checkGuideLinks(page, tag) {
       underlined && width >= 44 && height >= 44;
   }));
   if (expand) await group.evaluate(el => el.querySelector('summary').click());
-  if (links.length !== 4 || !links.every(Boolean))
-    fail(tag + ': expected four guide links with icons, persistent underlines and 44px targets');
+  if (links.length !== englishGuides.length || !links.every(Boolean))
+    fail(tag + ': expected guide links with icons, persistent underlines and 44px targets');
 }
 
 async function checkHeadlineCurrent(page, tag, expected) {
@@ -526,6 +684,11 @@ async function checkHeadlineCurrent(page, tag, expected) {
 }
 
 async function checkHeroProof(page, tag, strings, downloads) {
+  const press = page.locator('.hero .press a:visible');
+  if (await press.count() !== 2 || !await press.evaluateAll(links => links.every(link =>
+    link.offsetHeight >= 44 && link.offsetWidth >= 44 && link.scrollWidth <= link.clientWidth)))
+    fail(tag + ': press links must fit and be easy to tap');
+
   const facts = page.locator('.hero .facts');
   const labels = Array.from({ length: 4 }, (_, i) => strings[`home.hero.facts.${i}`]);
   if (await facts.getAttribute('aria-label') !== strings['home.hero.factsLabel'] ||
@@ -534,21 +697,13 @@ async function checkHeroProof(page, tag, strings, downloads) {
 
   const lang = await page.locator('html').getAttribute('lang');
   const full = new Intl.NumberFormat(lang);
-  const compact = new Intl.NumberFormat(lang, { notation: 'compact', maximumFractionDigits: 0 });
-  const label = (key, count) => strings[`home.hero.${key}`].replace('{{COUNT}}', count);
-  const total = page.locator('.hero details.download-total');
-  const summary = total.locator('summary');
-  const breakdown = total.locator('p');
-  if (await summary.textContent() !== label('downloads', compact.format(downloads.total)) ||
-      await breakdown.isVisible())
-    fail(tag + ': expected localized aggregate and a closed breakdown');
-  await summary.press('Enter');
-  const releases = breakdown.locator('a[href$="/releases"]');
-  if (!await breakdown.isVisible() || await releases.textContent() !== label('downloads', full.format(downloads.total)) ||
-      !(await breakdown.textContent()).includes(label('apks', full.format(downloads.apk))) ||
-      await breakdown.locator('time').getAttribute('datetime') !== downloads.date)
-    fail(tag + ': expected exact totals, APK breakdown and snapshot date after opening');
-  await summary.press('Enter');
+  const total = page.locator('.hero .download-total');
+  const exact = strings['home.hero.downloads'].replace('{{COUNT}}', full.format(downloads.total));
+  if (await total.getAttribute('title') !== exact ||
+      await total.textContent() !== strings['home.hero.milestone'].replace('{{COUNT}}', new Intl.NumberFormat(lang, {
+        notation: 'compact', compactDisplay: 'long', maximumFractionDigits: 1, roundingMode: 'floor',
+      }).format(downloads.total)))
+    fail(tag + ': expected a localized download milestone with the exact release-asset count');
 }
 
 async function checkTrainRide(page, tag, strings) {
@@ -985,6 +1140,7 @@ async function phoneChecks(outDir) {
       await page.locator('.menu summary').click();
       await page.locator('.menu a[href$="#install"]').click();
       if (!await page.locator('#install .steps').isVisible()) fail(tag + ': hidden install steps');
+      if (!await page.locator('#install a[href$="#install-maglev"]').isVisible()) fail(tag + ': hidden CLI link');
       const sticky = page.locator('.top .dl');
       if (!await sticky.evaluate(a => a.getBoundingClientRect().top >= 0 && a.getBoundingClientRect().bottom <= 76 && a.href.includes('.apk'))) fail(tag + ': Download did not stay in reach');
       const install = page.locator('#install [data-dl]').first();

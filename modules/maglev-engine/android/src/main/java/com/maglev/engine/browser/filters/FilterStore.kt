@@ -125,10 +125,10 @@ object FilterStore {
     private val lock = java.lang.Object()
     private var app: Context? = null
     private var started = false
-    /** The first engine's load or compile has been started (see [warmAtStart]). */
-    private var loadStarted = false
+    /** The first engine's load or compile has been started (see [prepare]). */
+    @Volatile private var loadStarted = false
     private var epoch = 0L
-    private var active: Gen? = null
+    @Volatile private var active: Gen? = null
 
     /** Moves each time an engine goes live, so what was worked out from the old one (the cosmetic cache) is dropped. */
     @Volatile var engineSerial = 0L
@@ -216,13 +216,8 @@ object FilterStore {
         if (blocking) quickFixesSoon()
     }
 
-    /**
-     * What the app's start and its status calls use: reads the switches, and starts the engine as [warm] does except on
-     * a phone with no working WebView (there is no browser to block for) or with little memory
-     * (`WebViewSupport.lowMemory`). There the engine, with every list it holds, comes into memory only when the browser
-     * first opens ([warm] from the browser view and [awaitPage]), not at every start.
-     */
-    fun warmAtStart(context: Context) {
+    /** Settings shows live rule counts. On low-memory phones leave the engine for the browser or a manual update. */
+    fun warmForSettings(context: Context) {
         val c = context.applicationContext
         val load = com.maglev.engine.browser.WebViewSupport.available(c) && !com.maglev.engine.browser.WebViewSupport.lowMemory(c)
         prepare(context, load, deferred = true)
@@ -230,6 +225,8 @@ object FilterStore {
 
     /** [deferred] is false when [update] itself asked for the load: that run is the update, so none is added to it. */
     private fun prepare(context: Context, load: Boolean, deferred: Boolean) {
+        // A low-memory warm-up can also arrive while a browser-triggered load owns the swap lock.
+        if (loadStarted) return
         synchronized(lock) {
             if (!started) {
                 started = true
@@ -451,6 +448,7 @@ object FilterStore {
     /** True when [awaitPage] would return at once: an engine built from the lists switched on now is in use. */
     fun ready(): Boolean {
         if (!NativeCore.loaded) return true
+        if (active == null) return false
         return synchronized(lock) { pendingNext == null && canOpenLocked() }
     }
 
@@ -458,6 +456,19 @@ object FilterStore {
     fun check(url: String, sourceUrl: String, type: String, method: String): Int {
         val result = verdict(url, sourceUrl, type, method)
         return if (result == FilterVerdict.REDIRECT) FilterVerdict.BLOCK else result
+    }
+
+    /** Both ambiguous types must see the same engine, including when an update goes live. */
+    internal fun candidates(url: String, sourceUrl: String, types: List<String>, method: String): FilterVerdict.Match {
+        val pair = when {
+            types.size != 2 -> null
+            types[0] == "media" && types[1] == "xmlhttprequest" -> "media,xmlhttprequest"
+            types[0] == "other" && types[1] == "xmlhttprequest" -> "other,xmlhttprequest"
+            types[0] == "xmlhttprequest" && types[1] == "other" -> "xmlhttprequest,other"
+            else -> null
+        }
+        return if (pair != null) FilterVerdict.paired(types, verdict(url, sourceUrl, pair, method))
+            else FilterVerdict.candidates(types) { verdict(url, sourceUrl, it, method) }
     }
 
     internal fun verdict(url: String, sourceUrl: String, type: String, method: String): Int {
@@ -476,9 +487,23 @@ object FilterStore {
      */
     private fun loadResources(c: Context) {
         try {
-            val dest = File(root(c), "filter-resources.json")
-            c.assets.open(RESOURCES_ASSET).use { input -> dest.outputStream().use { input.copyTo(it) } }
-            val r = JSONObject(NativeCore.nativeFiltersResources(dest.path))
+            // Keep APK assets out of backups. Re-extract after an install or if the cached copy is unreadable.
+            val dest = File(c.noBackupFilesDir, "filter-resources.json")
+            val apk = File(c.applicationInfo.sourceDir)
+            val stamp = "${apk.path}:${apk.length()}:${apk.lastModified()}"
+            val prefs = c.getSharedPreferences("browser_filter_assets", Context.MODE_PRIVATE)
+            fun load() = JSONObject(NativeCore.nativeFiltersResources(dest.path))
+            if (dest.isFile && apk.lastModified() > 0 && prefs.getString("apk", null) == stamp &&
+                runCatching { load().optBoolean("ok") }.getOrDefault(false)) return
+            val temp = File(c.noBackupFilesDir, "filter-resources.tmp")
+            try {
+                c.assets.open(RESOURCES_ASSET).use { input -> temp.outputStream().use { input.copyTo(it) } }
+                check(temp.renameTo(dest))
+            } finally {
+                temp.delete()
+            }
+            val r = load()
+            if (r.optBoolean("ok")) prefs.edit().putString("apk", stamp).apply()
             if (r.optBoolean("ok")) Log.i(TAG, "filter resources: ${r.optInt("count")}") else Log.w(TAG, "filter resources not usable: ${r.optString("code")}")
         } catch (_: java.io.FileNotFoundException) {
             Log.i(TAG, "no filter resources in this build")
@@ -544,7 +569,8 @@ object FilterStore {
         catalogLists: Map<String, Pair<String, String>> = emptyMap(),
         quietIds: Collection<String> = emptyList(),
     ) {
-        warmAtStart(context)
+        // JS sends the switches at every launch, including a session spent entirely in Downloads.
+        prepare(context, load = false, deferred = false)
         synchronized(lock) {
             custom = customLists.filter { (_, u) -> u.startsWith("https://", ignoreCase = true) }
             // Only an entry that FilterCatalog accepts (its id of the catalog's shape, https, a known format) counts.
@@ -1481,125 +1507,156 @@ object FilterStore {
         val allowed = {
             synchronized(lock) { e == epoch } && !downloadHeld(byHand) && (byHand || !metered(c))
         }
-        for (id in ids) {
-            val current = synchronized(lock) {
-                if (e == epoch) fetching = left + staged.keys
-                e == epoch
-            }
-            if (!current) {
-                o.stale = true
-                staging.deleteRecursively()
-                return o
-            }
-            left.remove(id)
-            val list = listDef(id) ?: continue
-            val old = base?.lists?.get(id)
-            val oldFile = base?.text(id)?.takeIf { old != null && it.isFile }
-            val aside = if (old == null && kind == "download") synchronized(lock) { kept[id] } else null
-            if (aside != null) {
-                val text = File(keptDir(c), "$id.txt")
-                val whole = try {
-                    text.inputStream().use { sha256(it) } == aside.sha
-                } catch (_: Exception) {
-                    false
+        val ordered = ids.toList()
+        var pending: Pair<FilterList, FilterFetch.Prefetch>? = null
+        try {
+            for ((index, id) in ordered.withIndex()) {
+                val current = synchronized(lock) {
+                    if (e == epoch) fetching = left + staged.keys
+                    e == epoch
                 }
-                if (whole) {
-                    // It passed its checks when it was downloaded, and nothing newer came: its "Updated" time stays.
-                    val target = File(File(staging, "lists"), "$id.txt")
-                    try {
-                        linkOrCopy(text, target)
-                        staged[id] = Staged(aside, at = aside.updatedAt)
-                    } catch (t: Throwable) {
-                        // The phone's storage is full, say. The text is fine, so it stays for the next try.
-                        Log.w(TAG, "$id: the text set aside can't be staged (${t.message}); tried again later")
-                        target.delete()
-                        synchronized(lock) { if (id in kept) waiting = waiting + id }
+                if (!current) {
+                    o.stale = true
+                    staging.deleteRecursively()
+                    return o
+                }
+                left.remove(id)
+                val list = listDef(id) ?: continue
+                val old = base?.lists?.get(id)
+                val oldFile = base?.text(id)?.takeIf { old != null && it.isFile }
+                val aside = if (old == null && kind == "download") synchronized(lock) { kept[id] } else null
+                if (aside != null) {
+                    val text = File(keptDir(c), "$id.txt")
+                    val whole = try {
+                        text.inputStream().use { sha256(it) } == aside.sha
+                    } catch (_: Exception) {
+                        false
                     }
+                    if (whole) {
+                        // It passed its checks when it was downloaded, and nothing newer came: its "Updated" time stays.
+                        val target = File(File(staging, "lists"), "$id.txt")
+                        try {
+                            linkOrCopy(text, target)
+                            staged[id] = Staged(aside, at = aside.updatedAt)
+                        } catch (t: Throwable) {
+                            // The phone's storage is full, say. The text is fine, so it stays for the next try.
+                            Log.w(TAG, "$id: the text set aside can't be staged (${t.message}); tried again later")
+                            target.delete()
+                            synchronized(lock) { if (id in kept) waiting = waiting + id }
+                        }
+                        continue
+                    }
+                    Log.w(TAG, "$id: the text set aside is damaged; it needs a download")
+                    synchronized(lock) { loseTextLocked(id) }
+                    if (!mayDownloadAside(byHand)) {
+                        synchronized(lock) { if (id in kept) waiting = waiting + id }
+                        continue
+                    }
+                }
+                if (fromApk(list, old)) {
+                    // The APK's copy, which CI compiled and ran the canaries on: no network, no download error, no checks.
+                    val target = File(File(staging, "lists"), "$id.txt")
+                    val m = copyAsset(c, id, target)
+                    if (m == null || (old != null && m.sha == old.sha)) {
+                        target.delete()
+                        if (m == null) Log.w(TAG, "$id: the APK has no readable copy")
+                        continue
+                    }
+                    staged[id] = Staged(m)
                     continue
                 }
-                Log.w(TAG, "$id: the text set aside is damaged; it needs a download")
-                synchronized(lock) { loseTextLocked(id) }
-                if (!mayDownloadAside(byHand)) {
-                    synchronized(lock) { if (id in kept) waiting = waiting + id }
-                    continue
-                }
-            }
-            if (fromApk(list, old)) {
-                // The APK's copy, which CI compiled and ran the canaries on: no network, no download error, no checks.
-                val target = File(File(staging, "lists"), "$id.txt")
-                val m = copyAsset(c, id, target)
-                if (m == null || (old != null && m.sha == old.sha)) {
-                    target.delete()
-                    if (m == null) Log.w(TAG, "$id: the APK has no readable copy")
-                    continue
-                }
-                staged[id] = Staged(m)
-                continue
-            }
-            try {
-                val hasIncludes = oldFile != null && oldFile.useLines { lines -> lines.any { it.startsWith(FilterFetch.INCLUDE_MARK) } }
-                val v = if (old != null && !hasIncludes) Validators(old.etag, old.lastModified) else null
-                val f = FilterFetch.fetch(list, v, haveCopy = old != null, user = user, fallback = kind != "quickFix", allowed = allowed)
-                o.reached = true
-                val now = System.currentTimeMillis()
-                // The copy from jsDelivr that stands in for the list's own host, not a list whose route it is.
-                val fallback = f.mirror && !list.pinnedFirst
-                if (!fallback) {
-                    noteAnswered(c, list)
-                    o.answered.add(id)
-                }
-                // It is one to two days old, so what went live since then is newer.
-                if (fallback && !ListChange.fallbackFits(now, old?.updatedAt)) {
-                    // The copy in use stays, but nobody said it is current, so Update now can't say "Up to date".
+                try {
+                    val ready = pending
+                    pending = null
+                    val f = ready?.second.use { response ->
+                        val prefetch = response.takeIf { ready?.first == list }
+                        val hasIncludes = prefetch == null && oldFile != null && oldFile.useLines { lines -> lines.any { it.startsWith(FilterFetch.INCLUDE_MARK) } }
+                        val v = if (prefetch != null) prefetch.validators
+                            else if (old != null && !hasIncludes) Validators(old.etag, old.lastModified) else null
+                        val next = ordered.getOrNull(index + 1)
+                        // The current response is consumed in order, whether staged or still arriving.
+                        // Allow only one successor on another host. No speculative APK, aside or pinned fetches.
+                        if ((response == null || prefetch != null) && kind == "update" && old != null && !list.pinnedFirst && next != null && allowed()) {
+                            val nextList = listDef(next)
+                            val nextOld = base?.lists?.get(next)
+                            if (nextList != null && nextOld != null && !nextList.pinnedFirst &&
+                                !fromApk(nextList, nextOld) && FilterFetch.hostOf(list.url) != FilterFetch.hostOf(nextList.url)) {
+                                try {
+                                    val nextFile = base?.text(next)?.takeIf { it.isFile }
+                                    val includes = nextFile?.useLines { lines -> lines.any { it.startsWith(FilterFetch.INCLUDE_MARK) } } == true
+                                    val nextValidators = if (includes) null else Validators(nextOld.etag, nextOld.lastModified)
+                                    pending = nextList to FilterFetch.prefetch(pool, staging, nextList, nextValidators, allowed)
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "$next: could not stage the next response")
+                                }
+                            }
+                        }
+                        FilterFetch.fetch(list, v, haveCopy = old != null, user = user, fallback = kind != "quickFix", prefetched = prefetch, allowed = allowed)
+                    }
+                    o.reached = true
+                    val now = System.currentTimeMillis()
+                    // The copy from jsDelivr that stands in for the list's own host, not a list whose route it is.
+                    val fallback = f.mirror && !list.pinnedFirst
+                    if (!fallback) {
+                        noteAnswered(c, list)
+                        o.answered.add(id)
+                    }
+                    // It is one to two days old, so what went live since then is newer.
+                    if (fallback && !ListChange.fallbackFits(now, old?.updatedAt)) {
+                        // The copy in use stays, but nobody said it is current, so Update now can't say "Up to date".
+                        o.failed.add(id)
+                        FilterFetch.hostOf(list.url)?.let { o.failedHosts.add(it) }
+                        continue
+                    }
+                    if (f.text == null) noLongerHeld(c, list, f) // 304: the copy in use is what the host serves
+                    val text = f.text ?: continue
+                    val target = File(File(staging, "lists"), "$id.txt")
+                    val sha = FilterFetch.writeHashed(target) { output ->
+                        output.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
+                    }
+                    if (old != null && sha == old.sha) {
+                        noLongerHeld(c, list, f)
+                        target.delete()
+                        continue
+                    }
+                    val checked = checkList(c, list, target, oldFile, old, f.mirror)
+                    if (checked !is Checked.Ok) {
+                        if (checked is Checked.Refused) o.refused.add(id)
+                        target.delete()
+                        continue
+                    }
+                    // Not worth building every list again for: the daily update takes the new text along.
+                    if (kind == "quickFix" && !checked.changed) {
+                        target.delete()
+                        continue
+                    }
+                    staged[id] = Staged(
+                        Meta(null, f.validators?.etag, f.validators?.lastModified, checked.rules, checked.bad, sha),
+                        at = if (fallback) now - ListChange.FALLBACK_AGE_MS else null,
+                    )
+                } catch (_: FilterFetch.PolicyBlocked) {
+                    if (kind == "download") {
+                        synchronized(lock) { if (e == epoch) waiting = waiting + id }
+                        continue
+                    }
+                    o.blocked = true
+                    break
+                } catch (x: FetchException) {
+                    Log.w(TAG, "$id: ${x.code} ${x.message}")
+                    if (x.code == "NETWORK" || x.code == "HTTP_STATUS") {
+                        o.failed.add(id)
+                        x.host?.let { o.failedHosts.add(it) }
+                    } else {
+                        noteAnswered(c, list)
+                        o.refused.add(id)
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "$id: ${t.message}")
                     o.failed.add(id)
-                    FilterFetch.hostOf(list.url)?.let { o.failedHosts.add(it) }
-                    continue
                 }
-                if (f.text == null) noLongerHeld(c, list, f) // 304: the copy in use is what the host serves
-                val text = f.text ?: continue
-                val target = File(File(staging, "lists"), "$id.txt")
-                target.writeText(text)
-                val sha = target.inputStream().use { sha256(it) }
-                if (old != null && sha == old.sha) {
-                    noLongerHeld(c, list, f)
-                    target.delete()
-                    continue
-                }
-                val checked = checkList(c, list, target, oldFile, old, f.mirror)
-                if (checked !is Checked.Ok) {
-                    if (checked is Checked.Refused) o.refused.add(id)
-                    target.delete()
-                    continue
-                }
-                // Not worth building every list again for: the daily update takes the new text along.
-                if (kind == "quickFix" && !checked.changed) {
-                    target.delete()
-                    continue
-                }
-                staged[id] = Staged(
-                    Meta(null, f.validators?.etag, f.validators?.lastModified, checked.rules, checked.bad, sha),
-                    at = if (fallback) now - ListChange.FALLBACK_AGE_MS else null,
-                )
-            } catch (_: FilterFetch.PolicyBlocked) {
-                if (kind == "download") {
-                    synchronized(lock) { if (e == epoch) waiting = waiting + id }
-                    continue
-                }
-                o.blocked = true
-                break
-            } catch (x: FetchException) {
-                Log.w(TAG, "$id: ${x.code} ${x.message}")
-                if (x.code == "NETWORK" || x.code == "HTTP_STATUS") {
-                    o.failed.add(id)
-                    x.host?.let { o.failedHosts.add(it) }
-                } else {
-                    noteAnswered(c, list)
-                    o.refused.add(id)
-                }
-            } catch (t: Throwable) {
-                Log.w(TAG, "$id: ${t.message}")
-                o.failed.add(id)
             }
+        } finally {
+            pending?.second?.close()
         }
         o.staged = staged.size
         val runCompileHere: Boolean
@@ -1892,8 +1949,7 @@ object FilterStore {
             "reverted" to reverted,
             "revertCount" to revertCount,
             "lastUpdate" to lastUpdate,
-            // No engine was started: on a phone without a working WebView or with little memory it loads when the
-            // browser first opens (warmAtStart).
+            // The switches are known but the browser, Settings and updates have yet to request the engine.
             "loadsWithBrowser" to (a == null && started && !loadStarted),
         )
     }
@@ -2009,11 +2065,13 @@ object FilterStore {
 
     /** The APK's copy of a list into [dest], with its "Updated" time from its first line. Null when the APK has none. */
     private fun copyAsset(c: Context, id: String, dest: File): Meta? = try {
-        c.assets.open("$ASSETS/$id.txt").use { input -> FileOutputStream(dest).use { input.copyTo(it) } }
+        val sha = c.assets.open("$ASSETS/$id.txt").use { input ->
+            FilterFetch.writeHashed(dest) { input.copyTo(it) }
+        }
         val first = dest.bufferedReader().use { it.readLine() } ?: ""
         val at = first.removePrefix("! maglev-updated-at:").trim().toLongOrNull()?.takeIf { first.startsWith("! maglev-updated-at:") }
         val r = JSONObject(NativeCore.nativeFiltersInspect(dest.path, formatOf(id), ""))
-        Meta(at, null, null, r.optInt("rules"), r.optInt("bad_lines"), dest.inputStream().use { sha256(it) }, apk = true)
+        Meta(at, null, null, r.optInt("rules"), r.optInt("bad_lines"), sha, apk = true)
     } catch (_: Exception) {
         null
     }

@@ -44,6 +44,11 @@ pub trait PeerConnectionHandler {
     fn maglev_upload_allowed(&self) -> bool {
         true
     }
+    /// MAGLEV PATCH (hunk 40): whether a peer that said nothing for the read timeout, `answer_within`, may stay.
+    /// The default keeps the short read timeout for every silence (the metadata reader wants that).
+    fn maglev_may_stay_silent(&self, _answer_within: Duration) -> bool {
+        false
+    }
     fn should_send_bitfield(&self) -> bool;
     fn serialize_bitfield_message_to_buf(&self, buf: &mut [u8]) -> anyhow::Result<usize>;
     fn on_handshake(&self, handshake: Handshake, ckind: ConnectionKind) -> anyhow::Result<()>;
@@ -73,6 +78,57 @@ pub enum WriterRequest {
     UtPex(UtPex<ByteBufOwned>),
     ReadChunkRequest(ChunkInfo),
     Disconnect(anyhow::Result<()>),
+}
+
+/// MAGLEV PATCH (hunk 40): how long a peer that owes us nothing may stay silent. Peers send a keep-alive about every two
+/// minutes (BEP 3), so a limit under that drops healthy peers that only keep us choked for now.
+pub const PEER_IDLE_LIMIT: Duration = Duration::from_secs(150);
+
+// MAGLEV PATCH: coalesce only ready block requests. Never wait for a batch to
+// fill, and leave the first control or upload command for the ordinary writer.
+fn request_batch(
+    first: peer_binary_protocol::Request,
+    queue: &mut tokio::sync::mpsc::UnboundedReceiver<WriterRequest>,
+    out: &mut [u8; MAX_MSG_LEN],
+) -> Result<(usize, Option<WriterRequest>)> {
+    let mut len = Message::Request(first).serialize(out, &Default::default)?;
+    for _ in 1..16 {
+        match queue.try_recv() {
+            Ok(WriterRequest::Message(Message::Request(next))) => {
+                len += Message::Request(next).serialize(&mut out[len..], &Default::default)?;
+            }
+            Ok(other) => return Ok((len, Some(other))),
+            Err(_) => break,
+        }
+    }
+    Ok((len, None))
+}
+
+#[test]
+fn request_batch_stops_at_controls_and_never_waits_for_more() {
+    use peer_binary_protocol::Request;
+    let (tx, mut queue) = tokio::sync::mpsc::unbounded_channel();
+    let mut out = [0; MAX_MSG_LEN];
+    let request = |n| Request::new(3, n * 16384, 16384);
+    for n in 1..18 {
+        tx.send(WriterRequest::Message(Message::Request(request(n)))).unwrap();
+    }
+    tx.send(WriterRequest::Message(Message::Interested)).unwrap();
+    tx.send(WriterRequest::Disconnect(Ok(()))).unwrap();
+    let (len, next) = request_batch(request(0), &mut queue, &mut out).unwrap();
+    assert_eq!(len, 16 * 17);
+    assert!(next.is_none());
+    for n in 0..16u32 {
+        let mut expected = [0; 17];
+        Message::Request(request(n)).serialize(&mut expected, &Default::default).unwrap();
+        assert_eq!(&out[n as usize * 17..][..17], &expected);
+    }
+    let WriterRequest::Message(Message::Request(first)) = queue.try_recv().unwrap() else { panic!() };
+    let (len, next) = request_batch(first, &mut queue, &mut out).unwrap();
+    assert_eq!(len, 34);
+    assert!(matches!(next, Some(WriterRequest::Message(Message::Interested))));
+    assert!(matches!(queue.try_recv(), Ok(WriterRequest::Disconnect(_))));
+    assert_eq!(request_batch(request(0), &mut queue, &mut out).unwrap().0, 17);
 }
 
 #[serde_as]
@@ -389,9 +445,13 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
             }
 
             let mut broadcast_closed = false;
+            let mut pending = None;
 
             loop {
                 let req = loop {
+                    if let Some(command) = pending.take() {
+                        break command;
+                    }
                     break tokio::select! {
                         r = have_broadcast.recv(), if !broadcast_closed => match r {
                             Ok(id) => {
@@ -418,7 +478,8 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                     };
                 };
 
-                tokio::task::yield_now().await;
+                // A buffered message still consumes budget, but needn't reschedule the peer by itself.
+                tokio::task::coop::consume_budget().await;
 
                 let mut uploaded_add = None;
 
@@ -432,6 +493,11 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
                 };
 
                 let len = match req {
+                    WriterRequest::Message(Message::Request(first)) => {
+                        let (len, next) = request_batch(first, &mut outgoing_chan, &mut write_buf)?;
+                        pending = next;
+                        len
+                    }
                     WriterRequest::Message(msg) => msg.serialize(&mut *write_buf, ext_msg_ids)?,
                     WriterRequest::UtMetadata(utm) => {
                         Message::Extended(ExtendedMessage::UtMetadata(utm.as_borrowed()))
@@ -522,10 +588,16 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
 
         let reader = async move {
             loop {
-                let message = read_buf.read_message(&mut read, rwtimeout).await?;
+                // MAGLEV PATCH (hunk 40): `rwtimeout` is for a peer that owes us a block or stopped inside a message.
+                let message = read_buf
+                    .read_message_or_wait(&mut read, rwtimeout, |waited| {
+                        waited < PEER_IDLE_LIMIT && self.handler.maglev_may_stay_silent(rwtimeout)
+                    })
+                    .await?;
                 trace!("received: {:?}", &message);
 
-                tokio::task::yield_now().await;
+                // A buffered message still consumes budget, but needn't reschedule the peer by itself.
+                tokio::task::coop::consume_budget().await;
 
                 if let Message::Extended(ExtendedMessage::Handshake(h)) = &message {
                     *extended_handshake_ref.write() = Some(h.peer_extended_messages());

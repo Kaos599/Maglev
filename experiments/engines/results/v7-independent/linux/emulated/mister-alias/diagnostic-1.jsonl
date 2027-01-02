@@ -1,0 +1,5 @@
+{"seconds": 5.2545, "rss_kib": 40480, "cpu_s": 0.6059, "exit": 0, "timeout": false, "publication": "exact", "ok": true, "size": 16777216, "connections": 2, "engine": "mister", "case": "bt-medium", "iteration": 0}
+{"seconds": 5.1669, "rss_kib": 40096, "cpu_s": 0.4923, "exit": 0, "timeout": false, "publication": "exact", "ok": true, "size": 16777216, "connections": 2, "engine": "mister", "case": "bt-medium", "iteration": 1}
+{"seconds": 5.4088, "rss_kib": 40040, "cpu_s": 0.661, "exit": 0, "timeout": false, "publication": "exact", "ok": true, "size": 16777216, "connections": 2, "engine": "mister", "case": "bt-medium", "iteration": 2}
+{"seconds": 6.7504, "rss_kib": 40236, "cpu_s": 1.2341, "exit": 0, "timeout": false, "publication": "exact", "ok": true, "size": 16777216, "connections": 2, "engine": "mister", "case": "bt-medium", "iteration": 3}
+{"seconds": 6.2587, "rss_kib": 40100, "cpu_s": 0.7269, "exit": 0, "timeout": false, "publication": "exact", "ok": true, "size": 16777216, "connections": 2, "engine": "mister", "case": "bt-medium", "iteration": 4}

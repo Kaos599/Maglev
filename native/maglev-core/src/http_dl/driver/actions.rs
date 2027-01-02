@@ -156,6 +156,7 @@ impl Downloads {
                 sort_folders,
                 video: opts.video.clone().filter(|v| !v.origin.is_empty()),
                 added_at: now_secs(),
+                seen_size: opts.shown_before(),
                 down_limit_bps: opts.down_limit_bps.unwrap_or(0),
                 segments: opts.segments.unwrap_or(1),
                 start_paused: opts.paused && reason.is_none(),
@@ -165,6 +166,14 @@ impl Downloads {
                 // Only meaningful with a page to read again; without one there is nothing to mark.
                 from_read,
                 photo_suffix: opts.photo_suffix && from_read,
+                // A numeric IPv4 host already gives the exact pin. Persist it with the add,
+                // leaving hostnames to the resolver after governance permits the probe.
+                lan_pinned: if opts.allow_lan {
+                    clean.host_str().and_then(|h| h.parse::<std::net::Ipv4Addr>().ok())
+                        .map(|ip| vec![ip.to_string()]).unwrap_or_default()
+                } else {
+                    Vec::new()
+                },
                 backup_page_whole,
                 private_tab: opts.private_tab,
                 origin: Some(clip_text(opts.origin.as_deref(), 200)).filter(|o| !o.is_empty()),
@@ -404,7 +413,13 @@ impl Downloads {
         if matches!(self.state_of(id), Some(State::Paused(_))) {
             // With the card out nothing can be said about the files: it stays paused, and Resume works once the card is back.
             // Before the room is asked for: a part that is gone holds nothing.
-            self.claim_part(id).map_err(|ev| storage_error(&ev))?;
+            if let Err(ev) = self.claim_part(id) {
+                // You asked for it, so it goes on by itself once the folder opens.
+                if ev == Event::AccessOff {
+                    self.dispatch(id, Event::UserResumeBlocked(PauseReason::Storage));
+                }
+                return Err(storage_error(&ev));
+            }
             let room = self.resume_admission(id);
             if !room.held {
                 let started = self.dispatch_if(id, None, None, |r, _| {
@@ -455,6 +470,14 @@ impl Downloads {
         let State::Error(e) = s else {
             return Err(EngineError::new(ErrorCode::InvalidState, "Only a failed download can be retried"));
         };
+        // A failed transfer needs Retry's fresh link check. Turning it into an ordinary
+        // storage pause while its card is out would later resume with a stale validator.
+        if e == DlError::StorageUnavailable {
+            let folder = self.update(id, |r, _| r.folder.clone()).ok_or_else(EngineError::not_found)?;
+            if folder_closed(Path::new(&folder)) == Some(Event::StorageGone) {
+                return Err(storage_error(&Event::StorageGone));
+            }
+        }
         if !auto {
             self.started_by_hand(id);
         }
@@ -519,7 +542,10 @@ impl Downloads {
             s.segments_done = 0;
             s.segments_total = 0;
             rec.verify_stream_prefix = false;
+            rec.clear_stream_media = false;
             delete_partial(rec);
+            rec.relinked_checkpoint = None;
+            rec.verified_stream_parts.clear();
         } else if !rec.keep_pending && !rec.name.is_empty() {
             let folder = Path::new(&rec.folder);
             let (part, side) = (part_path(folder, &rec.name), sidecar_path(folder, &rec.name));
@@ -541,6 +567,8 @@ impl Downloads {
         rec.part_identity = None;
         rec.part_created = false;
         rec.part_migrated = false;
+        rec.ts_fallback = None;
+        rec.ts_fallback_identity = None;
         publication::forget_older(rec);
         rec.tail = None;
         Self::retire_checkpoint(rec);
@@ -596,7 +624,7 @@ impl Downloads {
             None => Event::UserRedownload,
         };
         let (state, effects) = step(next.state, event);
-        self.set_record_state(&mut next, state, tag.as_deref());
+        self.set_record_state(&mut next, state, tag.as_deref(), false);
         self.commit_redownload(&mut inner, next)?;
         let live = inner.live.entry(id.to_string()).or_default();
         live.sidecar_changed();
@@ -631,6 +659,22 @@ impl Downloads {
         self: &Arc<Self>, inner: &mut Inner, id: &str, delete_files: bool, direct: bool,
     ) -> Result<bool, EngineError> {
         let rec = inner.records.get(id).ok_or_else(EngineError::not_found)?;
+        if delete_files && !rec.keep_pending && !rec.name.is_empty() {
+            let folder = Path::new(&rec.folder);
+            if crate::folder_access::must_wait(folder) {
+                let finished = rec.state == State::Finished;
+                let suffixes: &[&str] = if finished { &[""] } else { &[".part", ".video.part", ".audio.part", ".mux.tmp"] };
+                if suffixes.iter().any(|suffix| {
+                    !folder.join(format!("{}{suffix}", rec.name)).symlink_metadata()
+                        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                }) {
+                    return Err(EngineError::new(
+                        ErrorCode::AllFilesAccessOff,
+                        "Maglev needs access to your files to delete this one. Allow it, then try again.",
+                    ));
+                }
+            }
+        }
         let mut news = inner.news.clone();
         news.remove(id);
         let records = inner.records.values().filter(|row| row.id != id).map(persisted).collect();
@@ -730,7 +774,7 @@ impl Downloads {
                 },
                 size: r.info.size,
                 resumable: r.info.resumable,
-                splittable: r.ranges_ok && r.info.resumable && r.info.validator.as_deref().is_some_and(|v| !v.trim().is_empty()),
+                splittable: r.ranges_ok && r.info.resumable && r.info.validator.as_deref().is_some_and(crate::http_dl::rules::strong_etag),
                 url_display: display_url(&r.final_url),
             }),
             Err(f) => Err(probe_error(f)),
@@ -773,8 +817,8 @@ impl Downloads {
         if decision.is_some() && !valid(&self.inner.lock()) {
             return Err(EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG));
         }
-        let (state, size, validator, is_stream, old_url, old_lan, old_pinned, other_video, unproven) = self
-            .update(id, |r, _| {
+        let (state, size, validator, is_stream, old_url, old_lan, old_pinned, other_video, unproven, epoch) = self
+            .update(id, |r, live| {
                 let other = r.held > 0 && another_video(r, &opts);
                 (
                     r.state,
@@ -786,6 +830,7 @@ impl Downloads {
                     r.lan_pinned.clone(),
                     other,
                     r.unproven_whole,
+                    live.side_epoch,
                 )
             })
             .ok_or_else(EngineError::not_found)?;
@@ -815,8 +860,8 @@ impl Downloads {
         // looked at before the link is sent: one that is good for a few requests only would be used up without it.
         if opts.kept_link {
             let folder = self.update(id, |r, _| (!r.name.is_empty()).then(|| r.folder.clone())).flatten();
-            if folder.is_some_and(|folder| card_is_out(Path::new(&folder))) {
-                return Err(storage_error(&Event::StorageGone));
+            if let Some(why) = folder.and_then(|folder| folder_closed(Path::new(&folder))) {
+                return Err(storage_error(&why));
             }
         }
         if opts.restart && is_stream {
@@ -827,11 +872,12 @@ impl Downloads {
             return Err(EngineError::new(ErrorCode::Blocked, BLOCKED_MSG));
         }
         if is_stream {
-            // A stream's segment list can't be compared while paused; it takes a new link when it needs one.
-            if paused {
-                return Err(EngineError::new(ErrorCode::InvalidState, "A video stream takes a new link only when it needs one"));
+            // A background renewal or a stale add must never take over a user's pause.
+            if paused && (state != State::Paused(PauseReason::User) || !opts.paused || opts.start
+                || opts.confirmed_stream.is_none() || opts.duplicate_ticket.is_some()) {
+                return Err(EngineError::new(ErrorCode::InvalidState, "Choose the same stream and keep it paused to update its link"));
             }
-            return self.refresh_stream_url(id, clean, auth, opts, current).await;
+            return self.refresh_stream_url(id, clean, auth, opts, current, (state, &old_url, epoch)).await;
         }
         if opts.start {
             self.started_by_hand(id);
@@ -874,7 +920,7 @@ impl Downloads {
             Some(d) => (d.url.clone(), LinkHeaders::from_options(&h).for_direct(d)),
             None => (clean.to_string(), LinkHeaders::from_options(&h)),
         };
-        let bind = NewLinkBind { clean: &clean, final_url: &reply.final_url, auth, opts: &opts, allow_lan, pinned };
+        let bind = NewLinkBind { clean: &clean, final_url: &reply.final_url, target: reply.target, auth, opts: &opts, allow_lan, pinned };
 
         // A pause just before this may still be saving where it stopped. Everything below goes by that record.
         let (me, of) = (self.clone(), id.to_string());
@@ -1074,6 +1120,7 @@ impl Downloads {
             bind.apply(rec, live);
             // The file's facts as this link states them: the same size and ETag, and its own resume support.
             rec.size = reply.info.size;
+            rec.date_strong &= rec.validator == reply.info.validator;
             rec.validator = reply.info.validator.clone();
             // Equal bytes vouch for a link with no ETag or date: it resumes with a plain Range (no validator).
             rec.resumable = reply.info.resumable || (overlap == Some(true) && link_can_continue(&reply.info));
@@ -1182,6 +1229,7 @@ impl Downloads {
                     bind.apply(rec, live);
                     rec.size = reply.info.size;
                     rec.validator = reply.info.validator.clone();
+                    rec.date_strong = reply.date_strong;
                     rec.resumable = reply.info.resumable;
                     rec.parts_ok = reply.ranges_ok;
                 }
@@ -1235,6 +1283,11 @@ impl Downloads {
     pub fn network_changed(self: &Arc<Self>) {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
+        // A governance pause can arrive just before the handoff. Retire old-address
+        // delays for every row, but only restart tasks which are still active.
+        for live in inner.live.values_mut() {
+            live.split_deadline = None;
+        }
         for (id, rec) in inner.records.iter() {
             let resolving = match rec.state {
                 State::Downloading => false,
@@ -1260,7 +1313,10 @@ impl Downloads {
             let mut guard = self.inner.lock();
             let inner = &mut *guard;
             for (id, rec) in inner.records.iter_mut() {
-                let live = inner.live.entry(id.clone()).or_default();
+                let live = match inner.live.get_mut(id) {
+                    Some(live) => live,
+                    None => inner.live.entry(id.clone()).or_default(),
+                };
                 any |= account_one(rec, live, elapsed, metered);
             }
         }
@@ -1270,13 +1326,32 @@ impl Downloads {
     }
 
     pub fn snapshots(&self) -> Vec<Value> {
-        let inner = self.inner.lock();
-        let mut recs: Vec<&DlRecord> = inner.records.values().collect();
-        recs.sort_by(|a, b| a.added_at.cmp(&b.added_at).then_with(|| a.id.cmp(&b.id)));
+        // Capture a consistent frame. URL parsing, sorting and JSON allocation
+        // can then run without holding up progress reports or user actions.
+        let mut recs = {
+            let inner = self.inner.lock();
+            inner.records.values().map(|r| {
+                let live = inner.live.get(&r.id);
+                let downloading = r.state == State::Downloading;
+                let parts = live.and_then(|l| l.parts.as_ref());
+                // A replacement can be waiting on the previous split before it opens a connection.
+                let waiting = downloading && parts.is_none() && live.and_then(|l| l.split_deadline.as_ref())
+                    .is_some_and(|(source, deadline)| deadline.pending() && *source == target_key(&r.url));
+                let running = downloading && !waiting;
+                let active = if running { parts.map_or(1, |p| p.active()) } else { 0 };
+                let mobile = if running {
+                    live.map_or(0, |l| parts.map_or(l.stream_mobile, |p| p.mobile_active()))
+                } else { 0 };
+                let stalled = waiting || (downloading && live.is_some_and(|l| l.stalled));
+                let bps = if waiting { 0 } else { live.map_or(0, |l| l.bps) };
+                (r.clone(), bps, stalled,
+                    active, mobile, live.is_some_and(boost_session))
+            }).collect::<Vec<_>>()
+        };
+        recs.sort_unstable_by(|a, b| a.0.added_at.cmp(&b.0.added_at).then_with(|| a.0.id.cmp(&b.0.id)));
         recs.into_iter()
-            .map(|r| {
-                let bps = inner.live.get(&r.id).map(|l| l.bps).unwrap_or(0);
-                let stalled = r.state == State::Downloading && inner.live.get(&r.id).map(|l| l.stalled).unwrap_or(false);
+            .map(|(record, bps, stalled, active, mobile, session)| {
+                let r = &record;
                 let eta: i64 = match (r.size, r.state) {
                     (Some(total), State::Downloading) if bps > 0 => (total.saturating_sub(r.held) / bps) as i64,
                     _ => -1,
@@ -1317,20 +1392,17 @@ impl Downloads {
                     "added_queued": r.queued,
                     "sound": r.sound,
                     "stats": r.stats,
-                    "size": r.size,
+                    "size": r.size.or(r.seen_size),
                     "downloaded": r.held,
                     "down_bps": bps,
                     "stalled": stalled,
                     "eta": eta,
-                    "segments_active": if r.state == State::Downloading {
-                        inner.live.get(&r.id).and_then(|l| l.parts.as_ref()).map(|p| p.active()).unwrap_or(1)
-                    } else {
-                        0
-                    },
+                    "segments_active": active,
                     "down_limit_bps": r.down_limit_bps,
                     "resumable": r.resumable || r.stream.is_some(),
                     "stream": r.stream.as_ref().map(|s| json!({
                         "kind": s.kind,
+                        "can_verify_partial": r.clear_stream_media && r.held > 0 && s.has_master_choice(),
                         "segments_done": s.segments_done,
                         "segments_total": s.segments_total,
                     })),
@@ -1369,12 +1441,8 @@ impl Downloads {
                     "bytes_wifi": r.timing.bytes_wifi,
                     "bytes_mobile": r.timing.bytes_mobile,
                     "boost_mobile_bytes": r.timing.boost_mobile_bytes,
-                    "segments_mobile": if r.state == State::Downloading {
-                        inner.live.get(&r.id).map(|l| l.parts.as_ref().map(|p| p.mobile_active()).unwrap_or(l.stream_mobile)).unwrap_or(0)
-                    } else {
-                        0
-                    },
-                    "boost_off": r.boost_off || inner.live.get(&r.id).map(|l| boost_skips(r, l)).unwrap_or_else(|| boost_skips(r, &Live::default())),
+                    "segments_mobile": mobile,
+                    "boost_off": r.boost_off || session || boost_link(r),
                 });
                 if r.mux_needed && r.state == State::Verifying {
                     if let Some(language) = &r.mux_language {
@@ -1440,10 +1508,10 @@ impl Downloads {
 
 /// What a tap says while storage keeps a cut-off finish where it is.
 pub(super) fn storage_error(ev: &Event) -> EngineError {
-    let (code, e) = if *ev == Event::StorageGone {
-        (ErrorCode::StorageUnavailable, DlError::StorageUnavailable)
-    } else {
-        (ErrorCode::Permission, DlError::Permission)
+    let (code, e) = match ev {
+        Event::StorageGone => (ErrorCode::StorageUnavailable, DlError::StorageUnavailable),
+        Event::AccessOff => (ErrorCode::AllFilesAccessOff, DlError::AllFilesAccessOff),
+        _ => (ErrorCode::Permission, DlError::Permission),
     };
     EngineError::new(code, error_message(e, None))
 }

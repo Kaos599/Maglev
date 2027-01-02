@@ -5,7 +5,7 @@
 
 import { chatCompletionsUrl, type AssistantPair, type PresetId } from '../prefs/assistant.ts';
 import { attributionHeaders } from '../assistant/models.ts';
-import { MAX_DETAIL_CHARS, STREAM_COPY, createStreamParser, requestExtras, sanitizeSnippet } from '../assistant/sse.ts';
+import { type StreamEvent, MAX_DETAIL_CHARS, STREAM_COPY, createStreamParser, requestExtras, sanitizeSnippet } from '../assistant/sse.ts';
 import type { RequestEffect, TurnEvent } from '../assistant/turnMachine.ts';
 
 /** The small part of the WinterCG fetch this client uses. expo/fetch fits it. */
@@ -136,6 +136,29 @@ async function readSnippet(res: FetchLikeResponse, signal: AbortSignal): Promise
   return sanitizeSnippet(raw, MAX_DETAIL_CHARS);
 }
 
+// A native stream can stop delivering bytes and never acknowledge cancellation.
+function cancelReader(reader: { cancel?(): Promise<void> | void }) {
+  try {
+    void Promise.resolve(reader.cancel?.()).catch(() => {});
+  } catch {
+    // Cleanup cannot hold the conversation open.
+  }
+}
+
+async function readText(res: FetchLikeResponse, signal: AbortSignal) {
+  if (signal.aborted) throw new Error('aborted');
+  let stop!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    stop = () => reject(new Error('aborted'));
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  try {
+    return await Promise.race([res.text!(), aborted]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
+
 async function readBody(res: FetchLikeResponse, signal: AbortSignal): Promise<string> {
   try {
     if (res.body) {
@@ -151,17 +174,14 @@ async function readBody(res: FetchLikeResponse, signal: AbortSignal): Promise<st
         const r = await Promise.race([reader.read(), aborted]);
         if (r === null || r.done) break;
         if (!r.value) continue;
-        bytes += r.value.byteLength;
-        out += decoder.decode(r.value, { stream: true });
+        const chunk = r.value.subarray(0, ERROR_BODY_MAX_BYTES - bytes);
+        bytes += chunk.byteLength;
+        out += decoder.decode(chunk, { stream: true });
       }
-      try {
-        await reader.cancel?.();
-      } catch {
-        // Nothing more is needed from the body.
-      }
+      cancelReader(reader);
       return out;
     }
-    if (res.text) return (await res.text()).slice(0, ERROR_BODY_MAX_BYTES);
+    if (res.text) return (await readText(res, signal)).slice(0, ERROR_BODY_MAX_BYTES);
   } catch {
     // An unreadable body is the same as no body.
   }
@@ -199,7 +219,6 @@ export function createStreamFn(
     if (signal.aborted) return;
     const inner = new AbortController();
     let timedOut = false;
-    let idled = false;
     const onOuterAbort = () => inner.abort();
     signal.addEventListener('abort', onOuterAbort);
     let timer: unknown;
@@ -207,11 +226,11 @@ export function createStreamFn(
       if (timer !== undefined) timers.clearTimeout(timer);
       timer = undefined;
     };
-    /** One watchdog: the first-byte limit until a byte arrives, then the idle limit, restarted on every chunk. */
-    const arm = (ms: number, onFire: () => void) => {
+    /** One watchdog: the first-byte limit until a byte arrives, then the idle limit, restarted as the reply advances. */
+    const arm = (ms: number, onFire?: () => void) => {
       stopTimer();
       timer = timers.setTimeout(() => {
-        onFire();
+        onFire?.();
         inner.abort();
       }, ms);
     };
@@ -271,7 +290,7 @@ export function createStreamFn(
       if (contentType.includes('text/html')) {
         stopTimer();
         try {
-          await res.body?.getReader().cancel?.();
+          if (res.body) cancelReader(res.body.getReader());
         } catch {
           // The page is not needed.
         }
@@ -289,17 +308,14 @@ export function createStreamFn(
 
       const parser = createStreamParser();
       const decoder = new TextDecoder();
-      const feed = (chunk: string) => {
-        for (const ev of parser.push(chunk)) {
-          if (ev.type === 'text') emit({ type: 'TextDelta', text: ev.delta });
-          else if (ev.type === 'usage') {
-            emit({ type: 'Usage', input: ev.input, output: ev.output });
-          }
-          // 'tool' progress and 'error' events are not needed here: finish() reports both.
-        }
+      const emitParsed = (ev: StreamEvent) => {
+        if (ev.type === 'text') emit({ type: 'TextDelta', text: ev.delta });
+        else if (ev.type === 'usage') emit({ type: 'Usage', input: ev.input, output: ev.output });
       };
-      const onIdle = () => {
-        idled = true;
+      const feed = (chunk: string) => {
+        const events = parser.push(chunk);
+        events.forEach(emitParsed);
+        return events.some((event) => event.type === 'text' || event.type === 'tool' || event.type === 'reasoning');
       };
       const firstByte = () => {
         if (gotFirstByte) return;
@@ -318,40 +334,46 @@ export function createStreamFn(
           while (true) {
             const r = await Promise.race([reader.read(), aborted]);
             if (r === null) {
-              try {
-                await reader.cancel?.();
-              } catch {
-                // Already closed.
-              }
+              cancelReader(reader);
               throw new Error('aborted');
             }
             if (r.done) break;
             const value = r.value;
             if (!value || value.byteLength === 0) continue;
+            const hadFirstByte = gotFirstByte;
+            const hadFinishReason = parser.hasFinishReason;
             firstByte();
-            arm(idleMs, onIdle);
-            feed(decoder.decode(value, { stream: true }));
+            const progressed = feed(decoder.decode(value, { stream: true }));
+            // Heartbeats do not buy another idle period. Allow time for usage after the finish reason.
+            if (!hadFirstByte || (!hadFinishReason && (progressed || parser.hasFinishReason))) arm(idleMs);
+            // A provider may keep the connection open after an error or [DONE].
+            if (parser.terminal) {
+              cancelReader(reader);
+              inner.abort();
+              break;
+            }
           }
           stopTimer();
           feed(decoder.decode());
         } else if (res.text) {
-          const all = await res.text();
+          const all = await readText(res, inner.signal);
           stopTimer();
           if (all.length > 0) firstByte();
           feed(all);
         }
       } catch {
         if (signal.aborted) return;
-        // Quiet for too long after the stream started: a cut-off answer, which the turn retries once.
-        if (idled) emit({ type: 'StreamFailed', error: { code: 'incomplete', message: STREAM_COPY.cutOff } });
-        else netFailure();
-        return;
+        // A finished reply can outlive its connection while the provider sends usage.
+        if (!parser.hasFinishReason) {
+          netFailure();
+          return;
+        }
       }
       if (signal.aborted) return;
       // An empty body: the stream never started. Count it as first byte so the turn can hear the failure.
       firstByte();
 
-      const out = parser.finish();
+      const out = parser.finish(emitParsed);
       if (!out.ok) {
         emit({ type: 'StreamFailed', error: out.error, truncated: out.truncated });
         return;

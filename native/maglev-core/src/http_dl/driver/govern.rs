@@ -78,10 +78,12 @@ impl Downloads {
             dead: bool,
             added_at: i64,
             folder: String,
+            name: String,
             delivery_tree: Option<String>,
             size: Option<u64>,
             held: u64,
             allowed: bool,
+            no_access: bool,
         }
         let facts: Vec<Fact> = {
             let inner = self.inner.lock();
@@ -93,7 +95,8 @@ impl Downloads {
             inner
                 .records
                 .values()
-                .map(|r| Fact {
+                .map(|r| (r, inner.write_budget(r)))
+                .map(|(r, (size, held))| Fact {
                     id: r.id.clone(),
                     state: r.state,
                     tag: r.paused_tag.clone(),
@@ -104,11 +107,17 @@ impl Downloads {
                             .map(|l| l.task.as_ref().map(|t| t.is_finished()).unwrap_or(true))
                             .unwrap_or(true),
                     added_at: r.added_at,
-                    folder: r.folder.clone(),
-                    delivery_tree: r.delivery_tree.clone(),
-                    size: r.size,
-                    held: r.held,
+                    // Admission reads paused destinations, and storage errors check whether the card was removed.
+                    folder: match r.state {
+                        State::Paused(_) | State::Error(DlError::StorageUnavailable | DlError::Permission) => r.folder.clone(),
+                        _ => String::new(),
+                    },
+                    name: if r.state == State::Paused(PauseReason::Storage) { r.name.clone() } else { String::new() },
+                    delivery_tree: if matches!(r.state, State::Paused(_)) { r.delivery_tree.clone() } else { None },
+                    size,
+                    held,
                     allowed: r.allowed_anyway,
+                    no_access: waits_for_access(r),
                 })
                 .collect()
         };
@@ -122,6 +131,10 @@ impl Downloads {
                         // The task ended without a state change (a panic). Do not leave the download spinning.
                         pass.step(&f.id, None, |_| Some(Event::Transient { attempts: MAX_ATTEMPTS }));
                     }
+                }
+                // It failed while the card was going. It waits for the card like the others.
+                State::Error(DlError::StorageUnavailable | DlError::Permission) if card_is_out(Path::new(&f.folder)) => {
+                    pass.step(&f.id, None, |_| Some(Event::CardOut));
                 }
                 State::Paused(r) if r != PauseReason::User && r != PauseReason::Storage => {
                     let mine = effective_blocked(f.allowed, &blocked);
@@ -205,7 +218,11 @@ impl Downloads {
                 let folder = Path::new(&f.folder);
                 let target = self.download_target(f.delivery_tree.as_deref());
                 let others = self.bound_debt(folder, writers.iter(), target.as_ref());
+                let closed = f.no_access && (crate::folder_access::must_wait_lately(folder) || own_part_refused(folder, &f.name));
+                // Without the card the figures are those of the drive that its folder's name is on.
                 if self.state_of(&f.id) == Some(State::Paused(PauseReason::Storage))
+                    && !closed
+                    && !card_is_out(folder)
                     && !self.resume_bound(folder, f.size, f.held, others, false, target.as_ref()).held
                 {
                     pass.step(&f.id, None, |_| Some(Event::GovClear(PauseReason::Storage)));
@@ -213,7 +230,7 @@ impl Downloads {
                 } else {
                     // Still held, perhaps for the other reason by now: the card is back but full, or it was taken out.
                     self.update(&f.id, |r, _| {
-                        if r.state == State::Paused(PauseReason::Storage) { r.paused_tag = Some(self.storage_tag(r, None)); }
+                        if r.state == State::Paused(PauseReason::Storage) { self.note_storage_hold(r, None, closed); }
                     });
                 }
             }
@@ -231,10 +248,10 @@ impl Downloads {
         // Queued downloads start in `added_at` order while slots are free and nothing blocks.
         {
             let mut queued: Vec<(i64, String)> = facts
-                .iter()
+                .into_iter()
                 .filter(|f| matches!(f.state, State::Queued) || self.state_of(&f.id) == Some(State::Queued))
                 .filter(|f| self.gov_allows_for(&f.id))
-                .map(|f| (f.added_at, f.id.clone()))
+                .map(|f| (f.added_at, f.id))
                 .collect();
             queued.sort();
             queued.dedup();
@@ -248,7 +265,7 @@ impl Downloads {
                 if self.state_of(&id) != Some(State::Queued) || !self.gov_allows_for(&id) {
                     continue;
                 }
-                let event = if self.copy_start_blocked(&id) {
+                let event = if self.resume_admission(&id).held {
                     Event::GovBlock(PauseReason::Storage)
                 } else {
                     Event::SlotFree { gov_allows: true }

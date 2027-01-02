@@ -44,7 +44,7 @@ Maglev-এর **Settings** ট্যাবের উপরের সার্চ
 | <span id="setting-downloads-resume-restart">Resume after restart</span> | When downloads finish | ফোন রিস্টার্ট বা Maglev আপডেটের পর ডাউনলোড চালিয়ে যায়। ডিফল্ট: On। |
 | <span id="setting-downloads-add-without-asking">Start shared links right away</span> | Adding downloads | শেয়ার করা ম্যাগনেট, টরেন্ট ফাইল আর ফাইল লিঙ্ক কার্ড ছাড়াই সব ফাইলসহ সঙ্গে সঙ্গে শুরু করে। ডিফল্ট: Off। ফাইল ম্যানেজার থেকে আসা টরেন্ট ফাইল তবু কোন ফাইল তা জিজ্ঞেস করে, আর ওয়েব পেজ কার্ডই দেখায়। |
 | <span id="setting-downloads-offer-links">Ask about copied links</span> | Adding downloads | Maglev খুললে আপনার ক্লিপবোর্ডে থাকা লিঙ্ক ডাউনলোড করবেন কি না জিজ্ঞেস করে। ডিফল্ট: On। Maglev ক্লিপবোর্ড পড়লে Android একটি নোটিশ দেখায়। |
-| <span id="setting-downloads-parts">Parts per download</span> | Link downloads | একটি লিঙ্ক ডাউনলোড কতগুলো সংযোগ ব্যবহার করবে তা ঠিক করে। ডিফল্ট: 8। বেশি অংশ দ্রুত হতে পারে; কিছু সার্ভার একসঙ্গে অনেকগুলো নাকচ করে আর তখন Maglev একটি ব্যবহার করে। |
+| <span id="setting-downloads-parts">Parts per download</span> | Link downloads | নতুন ইনস্টলে Auto নিজেই সংযোগের সংখ্যা ঠিক করে। আপনি সর্বোচ্চ 32টি অংশ বেছে নিতে পারেন। আপডেটের পর আগের পছন্দ সর্বোচ্চ 32 পর্যন্ত থাকে। আগে কিছু না বেছে থাকলে 8 থাকে। |
 | <span id="setting-downloads-stream-chunks">Video stream parts at once</span> | Link downloads | একটি ভিডিও স্ট্রিমের কতগুলো টুকরো একসঙ্গে আনা হবে তা ঠিক করে। ডিফল্ট: 6। দ্রুত সংযোগে বেশি দ্রুত হতে পারে আর বেশি মেমরি খরচ করে। |
 | <span id="setting-downloads-retry">Retry failed downloads</span> | Link downloads | ব্যর্থ লিঙ্ক ডাউনলোড নিজে থেকে আবার চেষ্টা করার আগে কত অপেক্ষা করবে, 1 থেকে 1440 মিনিট, বা Off। ডিফল্ট: 5 min। কেবল খারাপ সংযোগ বা ব্যস্ত সার্ভারে ব্যর্থ ডাউনলোড আবার চেষ্টা করে। |
 | <span id="setting-downloads-keep-trying">Retry with no limit</span> | Link downloads | তিনবারের পর থেমে না গিয়ে একই অপেক্ষায় ব্যর্থ ডাউনলোড আবার চেষ্টা করতে থাকে। ডিফল্ট: Off। Retry failed downloads Off না থাকলেই কেবল দেখায়। |
@@ -272,9 +272,9 @@ Maglev-এর **Settings** ট্যাবের উপরের সার্চ
 | <span id="setting-debrid-services">Debrid services</span> | General | একটি পেইড debrid সেবা যুক্ত করে, যা তার সার্ভারে টরেন্ট ডাউনলোড করে আপনাকে সরাসরি লিঙ্কে ফাইল দেয়। এটি ছাড়া Maglev একইভাবে কাজ করে। |
 | <span id="setting-debrid-use">Use debrid</span> | General | টরেন্ট যোগ করলে Direct বা Debrid বাছাই দেখায়। ডিফল্ট: Off। |
 | <span id="setting-debrid-torbox">TorBox</span> | Services | TorBox-এর শিট খোলে: কোড দিয়ে সাইন ইন বা API key পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। Free প্ল্যান অ্যাপ থেকে ব্যবহার করা যায় না, তাই পেইড প্ল্যান লাগে। |
-| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | AllDebrid-এর শিট খোলে: PIN দিয়ে সাইন ইন বা API key পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। এটি পরীক্ষামূলক আর পেইড প্ল্যান লাগে। |
-| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | Real-Debrid-এর শিট খোলে: কোড দিয়ে সাইন ইন বা API টোকেন পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। এটি পরীক্ষামূলক আর পেইড প্ল্যান লাগে। |
-| <span id="setting-debrid-offcloud">Offcloud</span> | Services | Offcloud-এর শিট খোলে: API key পেস্ট করুন আর সংযোগ বিচ্ছিন্ন করুন। এটি পরীক্ষামূলক আর পেইড প্ল্যান লাগে। |
+| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | AllDebrid-এর শিট খোলে: PIN দিয়ে সাইন ইন বা API key পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। একটি পেইড প্ল্যান লাগে। |
+| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | Real-Debrid-এর শিট খোলে: কোড দিয়ে সাইন ইন বা API টোকেন পেস্ট করুন, আর সংযোগ বিচ্ছিন্ন করুন। একটি পেইড প্ল্যান লাগে। |
+| <span id="setting-debrid-offcloud">Offcloud</span> | Services | Offcloud-এর শিট খোলে: API key পেস্ট করুন আর সংযোগ বিচ্ছিন্ন করুন। একটি পেইড প্ল্যান লাগে। |
 | <span id="setting-debrid-default">Default for new torrents</span> | Adding torrents | Add torrent যে বাছাই দিয়ে শুরু করবে তা ঠিক করে: Direct বা যুক্ত কোনো সেবা। ডিফল্ট: Direct। |
 | <span id="setting-debrid-not-cached">If the service doesn't have it</span> | Adding torrents | সেবার কাছে টরেন্ট ক্যাশে না থাকলে কী হবে তা বাছে: জিজ্ঞেস করা, সেখানে আনানো, বা সরাসরি ডাউনলোড। ডিফল্ট: Ask। |
 | <span id="setting-debrid-remove-done">Remove from the service after download</span> | Adding torrents | ফাইলগুলো আপনার ফোনে এলে আপনার debrid অ্যাকাউন্ট থেকে টরেন্টটি সরায়, যা জায়গা খালি করে। ডিফল্ট: On। |

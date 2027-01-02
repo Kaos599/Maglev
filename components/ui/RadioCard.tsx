@@ -62,7 +62,7 @@ export function RadioCard({
         <View style={styles.iconBox}>
           <PixelIcon name={icon} size={20} color={iconColor ?? colors.textMuted} />
         </View>
-        <View style={[styles.main, !description && styles.nameOnly, dashed && !selected && styles.faded]}>
+        <View style={[styles.main, !description && styles.nameOnly]}>
           <View style={styles.titleRow}>
             <Text style={styles.title}>{title}</Text>
             {titleAccessory}
@@ -85,7 +85,7 @@ const makeStyles = perTheme((c: ThemeColors) =>
       paddingVertical: spacing.md,
       paddingHorizontal: spacing.md,
       borderWidth: 1,
-      borderColor: c.border,
+      borderColor: c.borderStrong,
       borderRadius: radius.md,
       backgroundColor: c.bg,
     },
@@ -105,7 +105,6 @@ const makeStyles = perTheme((c: ThemeColors) =>
     main: { flex: 1, minWidth: touch.min, minHeight: touch.min - 20 },
     // The name stays level with the icon.
     nameOnly: { justifyContent: 'center' },
-    faded: { opacity: 0.7 },
     titleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
     title: { ...type.monoBold, fontSize: type.size.md, color: c.text },
     desc: { ...type.body, fontSize: type.size.sm, lineHeight: 17, color: c.textMuted, marginTop: spacing.xs },

@@ -315,6 +315,10 @@ pub struct AddTorrentOptions {
     /// only its supplied tracker, and the restriction is saved with the torrent.
     #[serde(default)]
     pub private_discovery: bool,
+    /// MAGLEV PATCH (hunk 35): the files are shared as they are and never made, written, cut or deleted, also not when the
+    /// torrent is removed with its files. Saved with the torrent.
+    #[serde(default)]
+    pub read_only_files: bool,
     /// The output folder for the torrent. If not set, the session's default one will be used.
     pub output_folder: Option<String>,
     /// Sub-folder within session's default output folder. Will error if "output_folder" if also set.
@@ -1799,6 +1803,7 @@ impl Session {
                     allow_overwrite: opts.overwrite,
                     keep_missing_files: opts.keep_missing_files, // MAGLEV PATCH (hunk 27)
                     private_discovery: opts.private_discovery, // MAGLEV PATCH
+                    read_only_files: opts.read_only_files, // MAGLEV PATCH (hunk 35)
                     output_folder,
                     ratelimits: opts.ratelimits,
                     initial_peers: opts.initial_peers.clone().unwrap_or_default(),
@@ -1886,7 +1891,7 @@ impl Session {
     }
 
     pub async fn delete(&self, id: TorrentIdOrHash, delete_files: bool) -> anyhow::Result<()> {
-        self.delete_with(id, delete_files, false, false, || Ok(())).await
+        self.delete_with(id, delete_files, false, false, &HashSet::new(), || Ok(())).await
     }
 
     // MAGLEV PATCH (hunk 34): the person removes the torrent, which also works on a full phone. `delete` keeps it when
@@ -1895,17 +1900,24 @@ impl Session {
         &self, id: TorrentIdOrHash, delete_files: bool,
         before_delete: impl FnOnce() -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        self.delete_with(id, delete_files, true, false, before_delete).await
+        self.delete_with(id, delete_files, true, false, &HashSet::new(), before_delete).await
     }
 
     pub async fn remove_unfinished(
         &self, id: TorrentIdOrHash, before_delete: impl FnOnce() -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        self.delete_with(id, false, true, true, before_delete).await
+        self.delete_with(id, false, true, true, &HashSet::new(), before_delete).await
+    }
+
+    /// Keep shared members out of both validation and unlinking without bypassing the normal removal transaction.
+    pub async fn remove_except(
+        &self, id: TorrentIdOrHash, keep: &HashSet<usize>, before_delete: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.delete_with(id, true, true, false, keep, before_delete).await
     }
 
     async fn delete_with(
-        &self, id: TorrentIdOrHash, delete_files: bool, when_full: bool, only_unfinished: bool,
+        &self, id: TorrentIdOrHash, delete_files: bool, when_full: bool, only_unfinished: bool, keep: &HashSet<usize>,
         before_delete: impl FnOnce() -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let _membership = self.membership_changes.write().await;
@@ -1916,7 +1928,7 @@ impl Session {
         } else {
             None
         };
-        let checked = delete_files.then(|| torrent.freeze_file_removal()).transpose()?;
+        let checked = delete_files.then(|| torrent.freeze_file_removal(keep)).transpose()?;
         before_delete()?;
         if let Some(store) = self.persistence.as_ref() {
             // Keep the live handle and its files when persistence fails. The
@@ -2191,6 +2203,10 @@ pub(crate) struct ResolveMagnetResult {
     pub seen_peers: Vec<SocketAddr>,
 }
 
+/// MAGLEV PATCH (hunk 39): the `left` sent to trackers before the size is known. 0 means "I am a seeder", and a tracker
+/// need not send a seeder any seeders, the very peers a magnet needs. libtorrent sends the same 16 KiB.
+const UNKNOWN_LEFT: u64 = 16 * 1024;
+
 // Ad adapter for converting stats into the format that tracker_comms accepts.
 struct PeerRxTorrentInfo {
     info_hash: Id20,
@@ -2210,8 +2226,12 @@ impl tracker_comms::TorrentStatsProvider for PeerRxTorrentInfo {
         let mt = match mt {
             Some(mt) => mt,
             None => {
-                trace!(info_hash=?self.info_hash, "can't find torrent in the session, using default stats");
-                return Default::default();
+                // MAGLEV PATCH (hunk 39): the torrent is not in the session while a magnet's metadata is looked up.
+                trace!(info_hash=?self.info_hash, "can't find torrent in the session, size not known yet");
+                return tracker_comms::TrackerCommsStats {
+                    total_bytes: UNKNOWN_LEFT,
+                    ..Default::default()
+                };
             }
         };
         let stats = mt.stats();
@@ -2220,7 +2240,12 @@ impl tracker_comms::TorrentStatsProvider for PeerRxTorrentInfo {
         use tracker_comms::TrackerCommsStatsState as S;
 
         tracker_comms::TrackerCommsStats {
-            downloaded_bytes: stats.progress_bytes,
+            // MAGLEV PATCH (hunk 39): while the files are checked, `progress_bytes` counts the bytes looked at, not
+            // the bytes we have. Near the end of the check that read as "nothing left", a seeder.
+            downloaded_bytes: match stats.state {
+                TS::Initializing { .. } => 0,
+                _ => stats.progress_bytes,
+            },
             total_bytes: stats.total_bytes,
             uploaded_bytes: stats.uploaded_bytes,
             torrent_state: match stats.state {

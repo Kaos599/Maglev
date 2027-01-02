@@ -3,6 +3,7 @@ import { I18nManager, Platform, ScrollView, StyleSheet, Text, View, type LayoutC
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, contrast, radius, spacing, touch, type } from '../../constants/theme';
+import { browserCopy as bc } from '../../constants/browserCopy.ts';
 import { browserTabs } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
 import { hostOf } from '../../utils/browserUrl';
@@ -24,6 +25,7 @@ const FADE_STOPS = [1, 0.8, 0.45, 0.12, 0];
 
 export interface GroupStripProps {
   group: TabGroup;
+  seamless?: boolean;
   /** The group's tabs, in group order. */
   tabs: Tab[];
   activeId: string;
@@ -50,7 +52,7 @@ const chipText = (t: Tab): string => {
  * so it is gone the moment the tab on screen is not in a group.
  */
 export function GroupStrip({
-  group, tabs, activeId, icons, showIcons, activeButtonRef, onClose, onSelect, onOpenGroup, onNewTab,
+  group, tabs, activeId, icons, showIcons, seamless, activeButtonRef, onClose, onSelect, onOpenGroup, onNewTab,
 }: GroupStripProps) {
   const { colors } = useTheme();
   const groupColor = colors.groups[group.color];
@@ -124,7 +126,7 @@ export function GroupStrip({
   }
 
   return (
-    <View ref={showIcons ? bar : undefined} collapsable={false} style={[s.bar, showIcons && s.iconBar]} testID="group-strip">
+    <View ref={showIcons ? bar : undefined} collapsable={false} style={[s.bar, showIcons && s.iconBar, seamless && s.seamless]} testID="group-strip">
       <PressableScale
         onPress={() => {
           haptic('select');
@@ -179,9 +181,9 @@ export function GroupStrip({
           const active = t.id === activeId;
           const host = isBlank(t) ? '' : hostOf(t.url);
           const title = titleOf(t);
-          const label = host && host !== title ? `${title}, ${host}` : title;
+          const label = host && host !== title ? bc.itemWithDetails({ title, details: host }) : title;
           const canClose = showIcons && active && !!onClose;
-          const name = showIcons ? `${label}, ${index + 1} of ${tabs.length}` : label;
+          const name = showIcons ? bc.tabs.position({ title: label, position: index + 1, count: tabs.length }) : label;
           return (
             <PressableScale
               key={t.id}
@@ -269,7 +271,7 @@ export function GroupStrip({
           </View>
         );
       })}
-      <IconButton icon="plus" color={colors.textFaint} accessibilityLabel={G.newTabInLabel(group.name)} onPress={onNewTab} />
+      <IconButton icon="plus" accessibilityLabel={G.newTabInLabel(group.name)} onPress={onNewTab} />
     </View>
   );
 }
@@ -286,6 +288,7 @@ const makeStyles = (c: ThemeColors) =>
       borderTopColor: c.border,
       paddingLeft: spacing.xs,
     },
+    seamless: { borderTopWidth: 0 },
     iconBar: { height: ICON_TARGET + spacing.sm, paddingLeft: 0, paddingEnd: spacing.xs },
     overview: { width: ICON_TARGET, height: ICON_TARGET, alignItems: 'center', justifyContent: 'center' },
     up: { transform: [{ rotate: '180deg' }] },
@@ -301,10 +304,10 @@ const makeStyles = (c: ThemeColors) =>
     end: { end: touch.min + spacing.xs },
     tile: {
       width: spacing.huge, height: spacing.huge, alignItems: 'center', justifyContent: 'center',
-      borderWidth: 1, borderRadius: radius.md, borderColor: c.border, backgroundColor: c.surface,
+      borderWidth: 1, borderRadius: radius.md, borderColor: c.borderStrong, backgroundColor: c.surface,
     },
     // Grey, not the accent: the tab bar right below already uses that for where you are.
-    selected: { borderWidth: 1.5, borderColor: c.borderStrong },
+    selected: { borderWidth: 1.5, borderColor: c.text },
     close: {
       position: 'absolute', top: 0, end: 0, width: 18, height: 18, borderRadius: radius.sm,
       alignItems: 'center', justifyContent: 'center', backgroundColor: c.border,
@@ -315,7 +318,7 @@ const makeStyles = (c: ThemeColors) =>
     scroll: { flex: 1 },
     chips: { alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.xs },
     chipTarget: { minWidth: touch.min, minHeight: touch.min, alignItems: 'center', justifyContent: 'center' },
-    chip: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm, borderWidth: 1, borderColor: c.border },
-    chipActive: { borderColor: c.borderStrong },
+    chip: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm, borderWidth: 1, borderColor: c.borderStrong },
+    chipActive: { borderColor: c.text },
     chipText: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
   });

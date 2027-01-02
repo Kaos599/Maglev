@@ -1,6 +1,8 @@
 package com.maglev.engine.videosites.signin
 
 import android.content.Context
+import android.util.Log
+import com.maglev.engine.browser.BrowserData
 import com.maglev.engine.videosites.VideoSites
 import org.json.JSONObject
 import java.io.File
@@ -25,6 +27,9 @@ object PrivateMarker {
 
     /** How many private views are open now (fallback only). Guarded by [SignInFiles.lock]. */
     private var count = 0
+
+    /** Guarded by [SignInFiles.lock]. Overlapping deletions could wipe restored regular tabs. */
+    private var cleanupInFlight = false
 
     /** Starts the name of a private session on a phone without profiles; the rest is the epoch it began with. */
     private const val SESSION = "marker-"
@@ -66,6 +71,8 @@ object PrivateMarker {
      */
     fun mark(c: Context): String = synchronized(SignInFiles.lock) {
         val s = stateLocked(c)
+        // A late callback from the previous session must never clear the next one's shared jar.
+        check(!cleanupInFlight && (count > 0 || !s.dirty))
         save(c, State(s.epoch + 1, true))
         count++
         session ?: "$SESSION${s.epoch + 1}".also { session = it }
@@ -94,32 +101,49 @@ object PrivateMarker {
      * `WipeBegin`, at count 0 with the marker set and at `EngineHost`'s start with it set. Returns a token (the epoch)
      * only when no private view is open, else null. The caller then removes every cookie on the main thread and calls [clear].
      */
-    fun beginCleanup(c: Context): Long? = synchronized(SignInFiles.lock) {
+    private fun beginCleanup(c: Context): Long? = synchronized(SignInFiles.lock) {
         val s = stateLocked(c)
-        if (s.dirty && count == 0) s.epoch else null
-    }
-
-    /**
-     * `WipeClear`, in the removal's callback after `flush`: clears the marker only with a [token], a count of 0, and the
-     * epoch still equal to the token (no private view opened since). Returns whether it cleared.
-     */
-    fun clear(c: Context, token: Long?): Boolean = synchronized(SignInFiles.lock) {
-        val s = stateLocked(c)
-        if (token != null && count == 0 && s.epoch == token) {
-            save(c, State(s.epoch, false))
-            true
+        if (s.dirty && count == 0 && !cleanupInFlight) {
+            cleanupInFlight = true
+            s.epoch
         } else {
-            false
+            null
         }
     }
 
+    /** Clears the marker after a successful wipe if no other private session has opened. Call under [SignInFiles.lock]. */
+    private fun clearLocked(c: Context, token: Long): Boolean {
+        val s = stateLocked(c)
+        if (count != 0 || s.epoch != token) return false
+        save(c, State(s.epoch, false))
+        return true
+    }
+
     /**
-     * Begin, remove, clear, in order. [remove] must remove every cookie (and flush) on the main thread, holding no lock,
-     * and call its `done` argument from the removal's callback, which is what `BrowserData.clear(cookies = true, …)` does.
-     * Does nothing when the marker is clear or a private view is open.
+     * The marker clears only after the shared cookie jar is flushed. A failure leaves it dirty so the browser can retry.
+     * An accepted deletion keeps its guard until the callback arrives, so it cannot later wipe restored regular tabs.
      */
-    fun runCleanup(c: Context, remove: (done: () -> Unit) -> Unit) {
+    fun runCleanup(c: Context) {
         val token = beginCleanup(c) ?: return
-        remove { clear(c, token) }
+        fun finish(success: Boolean) {
+            val sessionChanged = synchronized(SignInFiles.lock) {
+                try {
+                    success && !clearLocked(c, token)
+                } catch (t: Throwable) {
+                    Log.w("MaglevPrivateMarker", "private marker not cleared: ${t.javaClass.simpleName}")
+                    false
+                } finally {
+                    cleanupInFlight = false
+                }
+            }
+            // A newer session may have closed while this deletion was in flight. Its own marker still needs a wipe.
+            if (sessionChanged) runCleanup(c)
+        }
+        try {
+            BrowserData.clear(c, null, cookies = true, cache = true, onCookieFailure = { finish(false) }) { finish(true) }
+        } catch (t: Throwable) {
+            finish(false)
+            throw t
+        }
     }
 }

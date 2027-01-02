@@ -1,3 +1,4 @@
+import { afterSheetCloses } from '../browser/FloatingSheet';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { TorrentLimits } from 'maglev-engine';
 import { SPEED_PRESET_MAP } from 'maglev-engine';
@@ -6,6 +7,7 @@ import { Caption, InputSheet } from '../settings/SettingsParts';
 import { SliderSetting } from '../settings/SliderSetting';
 import { SPEED_STOPS, bpsToMb, formatLimitMb, mbToBps, parseMb } from '../../utils/speedLimits';
 import { Sheet } from '../ui';
+import { transfersCopy } from '../../constants/transfersCopy';
 
 type Dir = 'down' | 'up';
 
@@ -43,6 +45,27 @@ const same = (a: TorrentLimits, b: TorrentLimits) => a.downBps === b.downBps && 
  */
 export function SpeedLimitSheet({ visible, onClose, limits, onChange, mode = 'both' }: Props) {
   const [custom, setCustom] = useState<Dir | null>(null);
+  const [moving, setMoving] = useState(false);
+  const handoff = useRef<object | null>(null);
+  useEffect(() => {
+    if (!visible) {
+      setCustom(null);
+      setMoving(false);
+    }
+    return () => { handoff.current = null; };
+  }, [visible]);
+  const moveTo = (next: Dir | null) => {
+    if (!visible || handoff.current) return;
+    const ticket = {};
+    handoff.current = ticket;
+    setMoving(true);
+    afterSheetCloses(() => {
+      if (handoff.current !== ticket) return;
+      handoff.current = null;
+      setCustom(next);
+      setMoving(false);
+    });
+  };
   const globalDown = useGlobalLimit('down');
   const globalUp = useGlobalLimit('up');
 
@@ -99,47 +122,48 @@ export function SpeedLimitSheet({ visible, onClose, limits, onChange, mode = 'bo
 
   return (
     <>
-      <Sheet visible={visible && custom === null} onClose={onClose} title="Speed limit" subtitle={mode === 'download' ? 'Only for this download' : 'Only for this torrent'}>
+      <Sheet visible={visible && !moving && custom === null} onClose={onClose} title={transfersCopy.detail.speedLimit.title} subtitle={mode === 'download' ? transfersCopy.detail.speedLimit.onlyDownload : transfersCopy.detail.speedLimit.onlyTorrent}>
         <SliderSetting
-          label="Download limit"
+          label={transfersCopy.detail.speedLimit.download}
           stops={SPEED_STOPS}
           value={bpsToMb(shown.downBps)}
           format={formatLimitMb}
           exactPosition
           onChange={(mb) => set('down', mbToBps(mb))}
-          customLabel="Custom"
-          onCustom={() => setCustom('down')}
+          customLabel={transfersCopy.actions.custom}
+          onCustom={() => moveTo('down')}
         />
         {mode !== 'download' ? (
           <SliderSetting
-            label="Upload limit"
+            label={transfersCopy.detail.speedLimit.upload}
             stops={SPEED_STOPS}
             value={bpsToMb(shown.upBps)}
             format={formatLimitMb}
             exactPosition
             onChange={(mb) => set('up', mbToBps(mb))}
-            customLabel="Custom"
-            onCustom={() => setCustom('up')}
+            customLabel={transfersCopy.actions.custom}
+            onCustom={() => moveTo('up')}
           />
         ) : null}
         {(mode === 'download' ? globalDown > 0 : globalDown > 0 || globalUp > 0) ? (
-          <Caption>The overall limit in Settings still applies. The lower of the two wins.</Caption>
+          <Caption>{transfersCopy.detail.speedLimit.overallNote}</Caption>
         ) : null}
       </Sheet>
       <InputSheet
-        visible={visible && custom !== null}
-        title={custom === 'up' ? 'Custom upload limit' : 'Custom download limit'}
-        subtitle="Enter a speed from 0.1 to 1000 MB/s. Drag the slider to the right end for No limit."
+        visible={visible && !moving && custom !== null}
+        title={custom === 'up' ? transfersCopy.detail.speedLimit.customUpload : transfersCopy.detail.speedLimit.customDownload}
+        subtitle={transfersCopy.detail.speedLimit.customSubtitle}
         initial={custom && bps(custom) > 0 ? String(parseFloat(bpsToMb(bps(custom)).toFixed(2))) : ''}
         unit="MB/s"
         numeric
         decimal
-        validate={(raw) => (parseMb(raw) === null ? 'Enter a number from 0.1 to 1000.' : null)}
-        onClose={() => setCustom(null)}
+        validate={(raw) => (parseMb(raw) === null ? transfersCopy.limits.invalid : null)}
+        onClose={() => moveTo(null)}
         onSubmit={(raw) => {
+          if (handoff.current) return;
           const mb = parseMb(raw);
           if (custom && mb !== null) set(custom, mbToBps(mb), true);
-          setCustom(null);
+          moveTo(null);
         }}
       />
     </>

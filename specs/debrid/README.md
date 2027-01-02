@@ -1,6 +1,6 @@
 # Debrid: download a torrent through your own account
 
-A debrid service (TorBox, AllDebrid, Real-Debrid, Offcloud or Premiumize) downloads a torrent on its own servers, then gives you a direct link, so the file arrives at full speed even when the torrent has few peers (issue #286). Debrid is optional and off by default. The account is yours: you connect it in Settings, and Maglev stays free and works the same without one. The full design is [handbook/designs/debrid.md](../../handbook/designs/debrid.md).
+A debrid service (TorBox, AllDebrid, Real-Debrid, Offcloud, Premiumize or Debrid-Link) downloads a torrent on its own servers, then gives you a direct link, so the file arrives at full speed even when the torrent has few peers (issue #286). Debrid is optional and off by default. The account is yours: you connect it in Settings, and Maglev stays free and works the same without one. The full design is [handbook/designs/debrid.md](../../handbook/designs/debrid.md).
 
 Eight things can go wrong, and the model checks each:
 
@@ -928,3 +928,19 @@ Offline regressions are only_explicit_busy_create_errors_prove_no_transfer,
 premiumize_explicit_busy_create_retries_only_after_saved_deadline,
 premiumize_ambiguous_or_stale_busy_create_cannot_replay and
 premiumize_lost_create_never_adds_again_after_restart.
+
+
+## Debrid-Link
+
+[DebridLink.tla](DebridLink.tla) checks explicit selection for magnets and
+.torrent files, an authenticated account for active jobs, approval before a
+new seedbox transfer, ready files before downloading, and retention of any
+remote copy on cancel, finish, or disconnect. The setting for automatic
+removal can change at any time and never grants deletion authority.
+
+| Model action | Code path |
+|---|---|
+| Connect | The existing credential transaction validates the pasted API key against Debrid-Link's authenticated account response before committing it. |
+| Select, List, Approve, Create | The existing Add torrent picker and uncached preference choose Debrid-Link, and the job checks the account's transfers before an approved create. |
+| Poll, Download | The job polls the transfer by ID and passes selected files to the existing private link downloader. |
+| Finish, Cancel, Disconnect | Debrid-Link grants no creation receipt for deletion. The job ends locally and existing copies stay on Debrid-Link. |

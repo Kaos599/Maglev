@@ -31,7 +31,7 @@ Nutze das Suchfeld oben im Tab **Settings** in Maglev, um direkt zu einer Option
 | Resume after restart | When downloads finish | Setzt Downloads nach einem Neustart des Handys oder einem Maglev-Update fort. Standard: On. |
 | Start shared links right away | Adding downloads | Startet geteilte Magnets, Torrent-Dateien und Dateilinks sofort mit allen ihren Dateien, ohne Karte. Standard: Off. Eine Torrent-Datei aus einem Dateimanager fragt trotzdem nach den Dateien, und Webseiten zeigen weiterhin die Karte. |
 | Ask about copied links | Adding downloads | Fragt, ob du einen Link in deiner Zwischenablage herunterladen willst, wenn du Maglev öffnest. Standard: On. Android zeigt einen Hinweis, wenn Maglev die Zwischenablage liest. |
-| Parts per download | Link downloads | Legt fest, wie viele Verbindungen ein Link-Download nutzt. Standard: 8. Mehr Teile können schneller sein; manche Server lehnen viele gleichzeitig ab, und Maglev nutzt dann eine. |
+| Parts per download | Link downloads | Bei einer Neuinstallation wählt Auto die Zahl der Verbindungen. Manuell sind bis zu 32 Teile möglich. Nach einem Update gilt die bisherige Auswahl bis maximal 32, ohne gespeicherte Auswahl weiterhin 8. |
 | Video stream parts at once | Link downloads | Legt fest, wie viele Stücke eines Videostreams gleichzeitig geholt werden. Standard: 6. Mehr kann bei einer schnellen Verbindung schneller sein und braucht mehr Speicher. |
 | Retry failed downloads | Link downloads | Legt die Wartezeit fest, bevor ein fehlgeschlagener Link-Download es von selbst erneut versucht, von 1 bis 1440 Minuten oder Off. Standard: 5 Min. Nur Downloads, die an einer schlechten Verbindung oder einem überlasteten Server fehlgeschlagen sind, versuchen es erneut. |
 | Retry with no limit | Link downloads | Versucht einen fehlgeschlagenen Download mit derselben Wartezeit immer wieder, statt nach drei Versuchen aufzuhören. Standard: Off. Wird nur angezeigt, wenn Retry failed downloads nicht auf Off steht. |
@@ -233,9 +233,9 @@ Nutze das Suchfeld oben im Tab **Settings** in Maglev, um direkt zu einer Option
 | Debrid services | General | Verbindet einen kostenpflichtigen Debrid-Dienst, der Torrents auf seinen Servern herunterlädt und dir die Dateien über einen Direktlink schickt. Maglev funktioniert ohne ihn genauso. |
 | Use debrid | General | Zeigt eine Auswahl Direct oder Debrid, wenn du einen Torrent hinzufügst. Standard: Off. |
 | TorBox | Services | Öffnet TorBoxs Blatt, um sich mit einem Code anzumelden oder einen API-Schlüssel einzufügen und zu trennen. Ein Free-Tarif kann nicht aus Apps genutzt werden, daher braucht es einen kostenpflichtigen Tarif. |
-| AllDebrid | Services | Öffnet AllDebrids Blatt, um sich mit einer PIN anzumelden oder einen API-Schlüssel einzufügen und zu trennen. Es ist experimentell und braucht einen kostenpflichtigen Tarif. |
-| Real-Debrid | Services | Öffnet Real-Debrids Blatt, um sich mit einem Code anzumelden oder ein API-Token einzufügen und zu trennen. Es ist experimentell und braucht einen kostenpflichtigen Tarif. |
-| Offcloud | Services | Öffnet Offclouds Blatt, um einen API-Schlüssel einzufügen und zu trennen. Es ist experimentell und braucht einen kostenpflichtigen Tarif. |
+| AllDebrid | Services | Öffnet AllDebrids Blatt, um sich mit einer PIN anzumelden oder einen API-Schlüssel einzufügen und zu trennen. Ein kostenpflichtiger Tarif ist nötig. |
+| Real-Debrid | Services | Öffnet Real-Debrids Blatt, um sich mit einem Code anzumelden oder ein API-Token einzufügen und zu trennen. Ein kostenpflichtiger Tarif ist nötig. |
+| Offcloud | Services | Öffnet Offclouds Blatt, um einen API-Schlüssel einzufügen und zu trennen. Ein kostenpflichtiger Tarif ist nötig. |
 | Default for new torrents | Adding torrents | Legt fest, womit Add torrent beginnt, Direct oder ein verbundener Dienst. Standard: Direct. |
 | If the service doesn't have it | Adding torrents | Wählt, was passiert, wenn der Dienst einen Torrent nicht zwischengespeichert hat: fragen, dort holen oder direkt herunterladen. Standard: Ask. |
 | Remove from the service after download | Adding torrents | Entfernt den Torrent aus deinem Debrid-Konto, sobald die Dateien auf deinem Handy sind, was Speicherplatz freigibt. Standard: On. |

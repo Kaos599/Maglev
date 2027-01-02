@@ -22,13 +22,14 @@ check('link grouping goes directly from LinkMenu to the tab store without a setu
   scr.includes('const openLinkInGroup = useCallback(') && scr.includes('tabs.openInGroup(activeIdRef.current, url)') &&
   scr.includes('? openLinkInGroup : undefined') && !scr.includes('<GroupSheet'));
 check('the group strip uses the same plain plus as the group page',
-  read('components/browser/GroupStrip.tsx').includes('icon="plus" color={colors.textFaint} accessibilityLabel={G.newTabInLabel(group.name)}'));
+  read('components/browser/GroupStrip.tsx').includes('icon="plus" accessibilityLabel={G.newTabInLabel(group.name)}'));
 const preview = read('components/browser/TabPreviewCard.tsx');
 const menu = read('components/browser/LinkMenu.tsx');
 const card = read('components/browser/PopupCard.tsx');
 const set = read('app/settings/browser-blocking.tsx');
 const popupSites = read('app/settings/browser-popup-sites.tsx');
-const copy = read('constants/copy.ts');
+const { browserTabs, historyCopy } = require('../constants/copy.ts');
+const { browserCopy } = require('../constants/browserCopy.ts');
 const pkg = read('package.json');
 
 const retryBridge = read('modules/maglev-engine/src/MaglevBrowser.tsx');
@@ -110,7 +111,7 @@ check('newest first, a group as one card, through switcherEntries', /entries=\{s
 check('rows show title (host or New tab fallback), host and a close X', /browserTabs\.switcher\.blankTitle/.test(preview) && /hostOf\(tab\.url\)/.test(preview) && /icon="close"/.test(preview));
 check('the X says Close {title}', /browserTabs\.switcher\.closeTabLabel\(title\)/.test(preview) && /<TabPreviewCard/.test(sw));
 check('the active row is highlighted', /rowActive/.test(sw) && /item\.id === activeId/.test(sw));
-check('the header has New tab and a menu with Close all tabs', /browserTabs\.switcher\.newTab/.test(sw) && /browserTabs\.switcher\.menuLabel/.test(sw) && /browserTabs\.switcher\.closeAll/.test(sw));
+check('the switcher has a New tab button and a menu with Close all tabs', /<FloatingActionButton[\s\S]{0,130}S\.newTab/.test(sw) && /browserTabs\.switcher\.menuLabel/.test(sw) && /browserTabs\.switcher\.closeAll/.test(sw));
 check('closing one or all offers Undo for 5 s', /UNDO_MS = 5000/.test(scr) && /browserTabs\.closedTab/.test(scr) && /browserTabs\.closedAll/.test(scr) && /actionLabel: browserTabs\.undo/.test(scr) && /tabs\.undo\(u\)/.test(scr));
 check('the X and menu targets are IconButtons (44 px)', /<IconButton[\s\S]{0,60}icon="close"/.test(sw) && /<IconButton icon="more"/.test(sw));
 
@@ -123,7 +124,7 @@ check('magnet: Add torrent and Copy link only', /startsWith\('magnet:'\)[\s\S]{0
 check('copy uses expo-clipboard, share uses Share', /Clipboard\.setStringAsync/.test(menu) && /Share\.share/.test(menu));
 check('Download goes through the found-file download card', /downloadLink/.test(scr) && /openTarget\(\{\s*url,\s*name: nameFromUrl\(url\)/.test(scr) && /<FoundDownloadSheet target=\{target\}/.test(scr));
 check('Open in background tab opens asleep and offers Switch', /background/.test(scr) && /browserTabs\.openedInNewTab/.test(scr) && /actionLabel: browserTabs\.switchTo/.test(scr));
-check('a magnet goes to the add-torrent route', /addTorrent=\{toAddTorrent\}/.test(scr));
+check('a magnet goes to the add-torrent route', /addTorrent=\{\(uri\) => afterDownloadSheet\(\(\) => toAddTorrent\(uri\)\)\}/.test(scr));
 check('a tab switch closes the menu', /setLinkTarget\(null\);\s*setUndo\(null\);\s*\}, \[activeId\]\)/.test(scr));
 check('only the active tab opens the menu', /if \(id === activeIdRef\.current\) setLinkTarget\(e\)/.test(scr));
 
@@ -144,6 +145,8 @@ const back = scr.slice(scr.indexOf('const handleBack'), scr.indexOf('useFocusEff
 check('goBack, close-and-switch to the opener, or leave', /next === 'goBack'/.test(back) && /next === 'leave'\) \{[\s\S]*?return false/.test(back) && /tabs\.close\(activeId, \{ offerUndo: false \}\)/.test(back));
 check('order: address bar, switcher, menu, pop-up card, then the tab', ['editing', 'switcherOpen', 'linkTarget', 'prompt', 'backTarget'].map((k) => back.indexOf(k)).every((v, i, a) => v >= 0 && (i === 0 || v > a[i - 1])));
 
+check('menu groups secondary actions and handles Back', /menuSection === 'root'/.test(scr) && /setMenuSection\('tools'\)/.test(scr) && /setMenuSection\('site'\)/.test(scr) && /setMenuSection\('library'\)/.test(scr) && /onBack=\{\(\) => \{[\s\S]*?setMenuSection\('root'\)/.test(scr) && /menuSection === 'root'[\s\S]*?findCopy\.menuRow[\s\S]*?pageMenuCopy\.desktopSite/.test(scr));
+
 console.log('This page menu');
 const site = read('components/browser/SiteSettingsSheet.tsx');
 check('Site settings sheet: Pop-ups and redirects sits under the Ads toggle', site.indexOf('c.adsToggle') > 0 && site.indexOf('c.popupsSection') > site.indexOf('c.adsToggle') && /onToggleAds=\{toggleAds\}/.test(scr));
@@ -157,7 +160,8 @@ check('configured sites share one manager with independent controls', /copy\.sit
   /popupOverridePatch/.test(read('app/settings/browser-site-rules.tsx')) && /redirectBlockHosts/.test(read('app/settings/browser-site-rules.tsx')));
 
 console.log('copy and style');
-check('copy keys exist', ['tabButtonMany', 'capNotice', 'openedInNewTab', 'switchTo', 'closedTab', 'closedAll', 'popupsRow', 'blockedOnPage'].every((k) => copy.includes(k)));
+check('copy keys exist', ['tabButtonMany', 'capNotice', 'openedInNewTab', 'switchTo', 'closedTab', 'closedAll'].every((k) =>
+  Object.hasOwn(browserTabs, k)) && Object.hasOwn(browserTabs.thisPage, 'popupsRow') && typeof browserTabs.thisPage.blockedOnPage === 'function');
 check('no hex colours and no system monospace in the new files', [view, hook, sw, menu, card, set, scr].every((s) => !HEX.test(s) && !/fontFamily: 'monospace'/.test(s)));
 check('icons come from PixelIcon only', [sw, menu, card].every((s) => !/@expo\/vector-icons/.test(s)));
 check('the test is chained after test-browser-tabs.js', /node scripts\/test-browser-tabs\.js && node scripts\/test-browser-tabs-ui\.js/.test(pkg));
@@ -167,9 +171,10 @@ check('in the tab bar the screen skips the bottom inset (the tab bar already pad
 
 // History from a blank tab
 const recent = read('components/browser/StartPage.tsx'); // the Recent list now lives in StartPage (RecentHistory.tsx is gone)
-check('⋮ is enabled on a blank tab (gated on ready, not on a page)', /accessibilityLabel="More"[\s\S]{0,40}disabled=\{!ready\}/.test(scr) && !/accessibilityLabel="More"[\s\S]{0,40}disabled=\{!hasPage\}/.test(scr));
-check('with no page the sheet is titled Browser', /title=\{hasPage \? historyCopy\.menuTitlePage : historyCopy\.menuTitleBlank\}/.test(scr) && /menuTitleBlank: 'Browser'/.test(read('constants/copy.ts')));
-check('page-only rows sit behind hasPage; Bookmarks, History and Browser settings do not', /\{hasPage \? \(\s*<>[\s\S]*?findCopy\.menuRow[\s\S]*?pageMenuCopy\.desktopSite[\s\S]*?pageMenuCopy\.siteSettings[\s\S]*?<\/>\s*\) : null\}\s*<ListRow\s+icon="bookmark"[\s\S]*?<ListRow\s+icon="clock"/.test(scr));
+check('⋮ is enabled on a blank tab (gated on ready, not on a page)', browserCopy.address.more === 'More' &&
+  /accessibilityLabel=\{bc\.address\.more\}[\s\S]{0,40}disabled=\{!ready\}/.test(scr) && !/accessibilityLabel=\{bc\.address\.more\}[\s\S]{0,40}disabled=\{!hasPage\}/.test(scr));
+check('with no page the sheet is titled Browser', /hasPage \? historyCopy\.menuTitlePage : historyCopy\.menuTitleBlank/.test(scr) && historyCopy.menuTitleBlank === 'Browser');
+check('page tools and site controls require a page; library remains available on a blank tab', browserCopy.menu.tools === 'Page tools' && browserCopy.menu.site === 'Site controls' && browserCopy.menu.library === 'Library' && /hasPage \? <ListRow icon="file-doc" title=\{bc\.menu\.tools\}/.test(scr) && /hasPage \? <ListRow icon="shield" title=\{bc\.menu\.site\}/.test(scr) && /<ListRow icon="bookmark" title=\{bc\.menu\.library\}/.test(scr) && /menuSection === 'library'[\s\S]*?bookmarkCopy\.menuRow[\s\S]*?historyCopy\.menuRow[\s\S]*?pageMenuCopy\.browserSettings/.test(scr));
 check('a blank tab shows the start page (Recent folded in, with its own empty state)', /<StartPage[\s\S]{0,200}onOpen=/.test(scr) && /<EmptyBlock icon="bookmark"/.test(recent));
 check('Recent lists 6 from history, refreshes on change, and links to the History screen', /listHistory\(\{ limit: HISTORY_SAMPLE \}\)/.test(recent) && /START_RECENT_LIMIT = 6/.test(recent) && /useHistoryVersion\(\)/.test(recent) && /\/browser-history/.test(recent) && /bookmarkCopy\.seeAll/.test(recent));
 check('Recent shows nothing when Save history is off or the store fails', /saveHistory/.test(recent) && /\(\) => live && setRows\(\[\]\)/.test(recent));

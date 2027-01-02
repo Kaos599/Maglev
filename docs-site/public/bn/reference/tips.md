@@ -354,7 +354,7 @@ Files ট্যাবে নাম দিয়ে ফিল্টার কর�
 
 ### debrid সেবার মাধ্যমে ডাউনলোড
 
-TorBox, AllDebrid, Real-Debrid বা Offcloud যুক্ত করুন, তারপর টরেন্ট যোগ করার সময় Direct বা Debrid বেছে নিন। এর জন্য ওই সেবার একটি পেইড প্ল্যান লাগে। পরীক্ষামূলক।
+TorBox, AllDebrid, Real-Debrid বা Offcloud যুক্ত করুন, তারপর টরেন্ট যোগ করার সময় Direct বা Debrid বেছে নিন। এর জন্য ওই সেবার একটি পেইড প্ল্যান লাগে।
 
 **কোথায়:** Settings › Debrid services
 

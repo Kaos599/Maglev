@@ -2,14 +2,15 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { commonCopy } from '../../constants/commonCopy.ts';
 
-/** Small text badge for a feature that is experimental (the Assistant, a debrid service). Plain, no icon. */
+/** Small text badge for a feature that is experimental (for example, the Assistant). Plain, no icon. */
 export function ExperimentalTag() {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   return (
-    <View style={s.tag} accessible accessibilityLabel="Experimental">
-      <Text style={s.text}>Experimental</Text>
+    <View style={s.tag} accessible accessibilityLabel={commonCopy.experimental}>
+      <Text style={s.text}>{commonCopy.experimental}</Text>
     </View>
   );
 }

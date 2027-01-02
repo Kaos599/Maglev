@@ -4,6 +4,8 @@
  */
 import { dayKey, dayNumber, dayOfDate, localParts, mondayOf, monthOfDay, partsOf, weekdayOf } from './time.ts';
 import type { DailyRow, MonthlyRow, StatsKind, StatsRecord } from './types.ts';
+import { commonCopy } from '../../constants/commonCopy.ts';
+import { readoutCopy } from '../../constants/readoutCopy.ts';
 
 /** Items shorter than this are left out of speeds: a 1 second burst says nothing about speed. */
 const MIN_SPEED_SECS = 3;
@@ -352,24 +354,29 @@ export interface Bucket {
   label: string;
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const calendar = readoutCopy.calendar;
+const shortMonths = Object.values(calendar.shortMonth);
+const shortWeekdays = Object.values(calendar.shortDay);
+const fullMonths = Object.values(commonCopy.stats.month);
+
+/** Full name of a zero-based calendar month. */
+export const fullMonthName = (month: number): string => fullMonths[month];
 
 /** "Nov 16". */
 export function shortDateOf(n: number): string {
   const p = partsOf(n);
-  return `${MONTHS[p.m]} ${p.d}`;
+  return calendar.shortDate({ month: shortMonths[p.m], day: p.d });
 }
 /** "Mon, Nov 16". */
-export const dayLabelOf = (n: number): string => `${WEEKDAYS[weekdayOf(n)]}, ${shortDateOf(n)}`;
+export const dayLabelOf = (n: number): string => calendar.withWeekday({ weekday: shortWeekdays[weekdayOf(n)], date: shortDateOf(n) });
 /** "Nov 2–8", or "Oct 26–Nov 1" across a month. */
 export function spanLabelOf(a: number, b: number): string {
   const x = partsOf(a);
   const z = partsOf(b);
-  return `${MONTHS[x.m]} ${x.d}–${x.m === z.m ? '' : `${MONTHS[z.m]} `}${z.d}`;
+  return x.m === z.m
+    ? calendar.daysInMonth({ month: shortMonths[x.m], from: x.d, to: z.d })
+    : calendar.dayRange({ first: shortDateOf(a), last: shortDateOf(b) });
 }
-
-const MONTHS_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 /**
  * An All-time building, from its first day [a] to its last [b]: one month reads "December" in this year and "December 2025"
@@ -378,8 +385,15 @@ const MONTHS_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
 export function monthSpanLabelOf(a: number, b: number, today: number): string {
   const x = partsOf(a);
   const z = partsOf(b);
-  if (x.y === z.y && x.m === z.m) return x.y === partsOf(today).y ? MONTHS_FULL[x.m] : `${MONTHS_FULL[x.m]} ${x.y}`;
-  return x.y === z.y ? `${MONTHS[x.m]}–${MONTHS[z.m]} ${z.y}` : `${MONTHS[x.m]} ${x.y}–${MONTHS[z.m]} ${z.y}`;
+  if (x.y === z.y && x.m === z.m) {
+    const month = fullMonthName(x.m);
+    return x.y === partsOf(today).y ? month : commonCopy.stats.monthTitle({ month, year: x.y });
+  }
+  const first = shortMonths[x.m];
+  const last = shortMonths[z.m];
+  return x.y === z.y
+    ? calendar.monthsInYear({ first, last, year: z.y })
+    : calendar.monthRange({ first, firstYear: x.y, last, lastYear: z.y });
 }
 
 function dailyIndex(daily: readonly DailyRow[]): Map<number, DailyRow> {
@@ -415,8 +429,8 @@ export function bucketsFor(r: StatsRange, daily: readonly DailyRow[], today: num
     b.weekend = b.noun === 'day' && (wd === 0 || wd === 6);
     if (b.noun === 'week') {
       const mon = mondayOf(start);
-      b.label = mon === thisMon ? 'This week' : mon === thisMon - 7 ? 'Last week' : spanLabelOf(start, end);
-    } else b.label = b.current ? 'Today' : dayLabelOf(start);
+      b.label = mon === thisMon ? commonCopy.stats.thisWeek : mon === thisMon - 7 ? commonCopy.stats.lastWeek : spanLabelOf(start, end);
+    } else b.label = b.current ? calendar.today : dayLabelOf(start);
     return b;
   });
 }
@@ -466,41 +480,20 @@ const recordsIn = (records: readonly StatsRecord[], r: StatsRange, tz?: number) 
  * before 0.27). No backfill beyond that.
  */
 function activeSecsIn(daily: readonly DailyRow[], records: readonly StatsRecord[], r: StatsRange, tz?: number): number {
-  const stored = new Map<number, number>();
-  for (const d of daily) {
-    const n = dayNumber(d.day);
-    const v = Number(d.activeSecs);
-    if (rangeHolds(r, n) && Number.isFinite(v) && v > 0) stored.set(n, (stored.get(n) ?? 0) + v);
-  }
-  // Per day, the larger of the live count and the finished items' own time: the live count can miss time while the app was
-  // in the background, and a finished item's time is measured by the engine, so the larger is the honest floor.
-  const finished = new Map<number, number>();
-  for (const x of recordsIn(records, r, tz)) {
-    const n = finishDay(x, tz);
-    finished.set(n, (finished.get(n) ?? 0) + (Number.isFinite(x.activeSecs) && x.activeSecs > 0 ? x.activeSecs : 0));
-  }
-  let total = 0;
-  for (const n of new Set([...stored.keys(), ...finished.keys()])) total += Math.max(stored.get(n) ?? 0, finished.get(n) ?? 0);
-  return total;
+  return activeSecsOf(daily, records, r, [], tz);
 }
 
-/** Seconds spent downloading in a range, as `activeSecsIn`; folded months use the larger of the month's daily live seconds and the folded monthly total. */
+/** Folded months use the larger of the month's daily live seconds and the folded monthly total. */
 export function activeSecsOf(daily: readonly DailyRow[], records: readonly StatsRecord[], r: StatsRange, monthly: readonly MonthlyRow[] = [], tz?: number): number {
-  if (monthly.length === 0) return activeSecsIn(daily, records, r, tz);
+  return prepareActiveSecs(records, r, monthly, tz)(daily);
+}
+
+/** Finished transfers stay fixed while the recorder updates daily counters. */
+export function prepareActiveSecs(records: readonly StatsRecord[], r: StatsRange, monthly: readonly MonthlyRow[], tz?: number) {
   const foldedMonthly = new Map<string, number>();
   for (const m of monthly) {
     const v = Number(m.activeSecs);
     foldedMonthly.set(m.month, (foldedMonthly.get(m.month) ?? 0) + (Number.isFinite(v) && v > 0 ? v : 0));
-  }
-  const stored = new Map<number, number>();
-  const foldedDaily = new Map<string, number>();
-  for (const d of daily) {
-    const n = dayNumber(d.day);
-    const v = Number(d.activeSecs);
-    if (!rangeHolds(r, n) || !Number.isFinite(v) || v <= 0) continue;
-    const month = monthOfDay(d.day);
-    if (foldedMonthly.has(month)) foldedDaily.set(month, (foldedDaily.get(month) ?? 0) + v);
-    else stored.set(n, (stored.get(n) ?? 0) + v);
   }
   const finished = new Map<number, number>();
   const foldedFinished = new Map<string, number>();
@@ -515,12 +508,24 @@ export function activeSecsOf(daily: readonly DailyRow[], records: readonly Stats
       finished.set(n, (finished.get(n) ?? 0) + v);
     }
   }
-  let total = 0;
-  for (const n of new Set([...stored.keys(), ...finished.keys()])) total += Math.max(stored.get(n) ?? 0, finished.get(n) ?? 0);
-  for (const [month, monthlySecs] of foldedMonthly) {
-    total += Math.max(foldedDaily.get(month) ?? 0, monthlySecs + (foldedFinished.get(month) ?? 0));
-  }
-  return total;
+  return (daily: readonly DailyRow[]) => {
+    const stored = new Map<number, number>();
+    const foldedDaily = new Map<string, number>();
+    for (const d of daily) {
+      const n = dayNumber(d.day);
+      const v = Number(d.activeSecs);
+      if (!rangeHolds(r, n) || !Number.isFinite(v) || v <= 0) continue;
+      const month = monthOfDay(d.day);
+      if (foldedMonthly.has(month)) foldedDaily.set(month, (foldedDaily.get(month) ?? 0) + v);
+      else stored.set(n, (stored.get(n) ?? 0) + v);
+    }
+    let total = 0;
+    for (const n of new Set([...stored.keys(), ...finished.keys()])) total += Math.max(stored.get(n) ?? 0, finished.get(n) ?? 0);
+    for (const [month, monthlySecs] of foldedMonthly) {
+      total += Math.max(foldedDaily.get(month) ?? 0, monthlySecs + (foldedFinished.get(month) ?? 0));
+    }
+    return total;
+  };
 }
 
 /** Finished items per local hour inside the range, and the hour most finished in (null with none). */
@@ -556,9 +561,7 @@ export interface CategorySlice {
 }
 
 /** Search categories with a name of their own. Anything else ('other', 'all', none) is Unsorted. */
-export const CATEGORY_LABELS: Record<string, string> = {
-  movies: 'Movies', tv: 'TV', anime: 'Anime', music: 'Music', apps: 'Apps', games: 'Games', books: 'Books', adult: 'Adult',
-};
+export const CATEGORY_LABELS: Record<string, string> = readoutCopy.stats.category;
 const UNSORTED = 'unsorted';
 
 /**
@@ -578,11 +581,11 @@ export function categoryRollup(records: readonly StatsRecord[]): { top: Category
   const top = named.slice(0, 3);
   const otherBytes = named.slice(3).reduce((a, [, b]) => a + b, 0) + unsorted;
   const rows = [...top.map(([k, b]) => ({ key: k, label: CATEGORY_LABELS[k], bytes: b }))];
-  if (otherBytes > 0) rows.push({ key: 'other', label: 'Other', bytes: otherBytes });
+  if (otherBytes > 0) rows.push({ key: 'other', label: commonCopy.stats.other, bytes: otherBytes });
   const pcts = largestRemainder(rows.map((x) => x.bytes), 100);
   const slices = rows.map((x, i) => ({ ...x, pct: pcts[i] }));
   const allRows = [...named.map(([k, b]) => ({ key: k, label: CATEGORY_LABELS[k], bytes: b }))];
-  if (unsorted > 0) allRows.push({ key: UNSORTED, label: 'Unsorted', bytes: unsorted });
+  if (unsorted > 0) allRows.push({ key: UNSORTED, label: commonCopy.stats.unsorted, bytes: unsorted });
   const allPcts = largestRemainder(allRows.map((x) => x.bytes), 100);
   return {
     top: slices.filter((x) => x.key !== 'other'),

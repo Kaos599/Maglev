@@ -1,0 +1,5 @@
+app/onboarding.tsx
+app/add-download.tsx
+components/add/AutoPartsDialog.tsx
+utils/prefs/autoPartsUpgrade.ts
+utils/prefs/linkDownloads.ts

@@ -186,11 +186,15 @@ const madeFor = (route) => route.params?.url ?? route.params?.source ?? route.pa
 
 module.exports = { open, engine, FIRST, LINK_A, LINK_B, magnet };
 if (require.main === module) (async () => {
+  // With no flag, npm test and direct invocations still exercise every case.
+  const part = process.argv[2];
   // The stand-in answers for any name, so a name the installed router lacks would only show on a phone.
   const routerNames = fs.readFileSync(path.join(__dirname, '..', 'node_modules/expo-router/build/exports.js'), 'utf8');
   const asked = /import \{(.*)\} from 'expo-router'/.exec(fs.readFileSync(path.join(__dirname, '..', 'utils/useLeaveScreen.ts'), 'utf8'))[1].split(',').map((n) => n.trim().split(' ')[0]);
-  for (const name of asked) check(`the router has ${name}`, routerNames.includes(`get ${name} ()`));
+  if (part !== '--other') for (const name of asked) check(`the router has ${name}`, routerNames.includes(`get ${name} ()`));
   for (const [what, first] of Object.entries(FIRST)) {
+    const download = first.name === 'add-download';
+    if ((part === '--downloads' && !download) || (part === '--other' && download)) continue;
     const torrent = first.name === 'add-torrent';
     const own = madeFor(first);
     const end = ENDS_ON[what] ?? '(tabs)';
@@ -418,6 +422,7 @@ if (require.main === module) (async () => {
     check('the same link shared again just before the screen closes does not hold it open', s.nav.top.name === end, s.nav.state.routes);
     await s.app.unmount();
   }
+  if (part === '--downloads') process.exit(failed ? 1 : 0);
   console.log('Two links in one breath');
   {
     const s = await open(FIRST['a file'], engine);

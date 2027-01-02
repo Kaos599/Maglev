@@ -1,270 +1,308 @@
 package com.maglev.engine.share
 
+import com.maglev.engine.R
+import com.maglev.engine.quantity
+import com.maglev.engine.text
+import com.maglev.engine.textLocale
+
 /** Card copy. Mirrors `quickShareCopy` in constants/copy.ts; scripts/test-quick-share.js keeps the two equal. */
 object QuickShareText {
-    const val GETTING_DETAILS = "Getting details…"
-    const val MAGNET_NAME = "Magnet link"
-    const val TORRENT_NAME = "Torrent file"
-    const val ADDING = "Adding…"
-    const val SIZE_UNKNOWN = "Size unknown"
-    const val SAVES_TO = "Saves to"
-    const val DOWNLOAD = "Download"
-    const val DOWNLOAD_ANYWAY = "Download anyway"
-    const val OPEN_IN_MAGLEV = "Open in Maglev"
-    const val FREE_UP_SPACE = "Free up space"
-    const val FIND_VIDEOS = "Find media on this page"
-    const val CLOSE = "Close"
-    const val WEB_PAGE = "This is a web page, not a file"
-    const val CHECKING = "Checking the link…"
-    const val SERVER_BUSY = "The server is busy"
-    const val COULD_NOT_CHECK = "Couldn't check this link"
-    const val TRY_AGAIN = "Try again"
-    const val PASTE_ANOTHER = "Paste another link"
-    const val LINK_EXPIRED = "Link expired"
-    const val LINK_EXPIRED_BODY = "This link has stopped working. Open the page it came from and copy a new link."
+    val GETTING_DETAILS get() = text(R.string.maglev_quick_getting_details)
+    val MAGNET_NAME get() = text(R.string.maglev_quick_magnet_name)
+    val TORRENT_NAME get() = text(R.string.maglev_quick_torrent_name)
+    val LOCAL_TORRENT get() = text(R.string.maglev_quick_local_torrent)
+    val ADDING get() = text(R.string.maglev_quick_adding)
+    val SIZE_UNKNOWN get() = text(R.string.maglev_quick_size_unknown)
+    val DOWNLOAD get() = text(R.string.maglev_quick_download)
+    val DOWNLOAD_ANYWAY get() = text(R.string.maglev_quick_download_anyway)
+    val OPEN_IN_MAGLEV get() = text(R.string.maglev_quick_open_in_maglev)
+    val FREE_UP_SPACE get() = text(R.string.maglev_quick_free_up_space)
+    val FIND_VIDEOS get() = text(R.string.maglev_quick_find_videos)
+    val CLOSE get() = text(R.string.maglev_quick_close)
+    val WEB_PAGE get() = text(R.string.maglev_quick_web_page)
+    val CHECKING get() = text(R.string.maglev_quick_checking)
+    val SERVER_BUSY get() = text(R.string.maglev_quick_server_busy)
+    val COULD_NOT_CHECK get() = text(R.string.maglev_quick_could_not_check)
+    val TRY_AGAIN get() = text(R.string.maglev_quick_try_again)
+    val PASTE_ANOTHER get() = text(R.string.maglev_quick_paste_another)
+    val LINK_EXPIRED get() = text(R.string.maglev_quick_link_expired)
+    val LINK_EXPIRED_BODY get() = text(R.string.maglev_quick_link_expired_body)
 
     /** The card's title over a share link's own words (`SHARE_*`, http_dl/share_link.rs), short enough for one line. */
     fun shareTitle(code: String): String = when (code) {
-        "SHARE_PRIVATE" -> "Private file"
-        "SHARE_QUOTA" -> "Too many downloads today"
-        "SHARE_NOT_A_FILE" -> "Not a download"
-        "SHARE_FOLDER" -> "A folder, not a file"
-        "SHARE_GONE" -> "Couldn't find the file"
-        else -> "Couldn't find the file"
+        "SHARE_PRIVATE" -> text(R.string.maglev_quick_share_private)
+        "SHARE_QUOTA" -> text(R.string.maglev_quick_share_quota)
+        "SHARE_NOT_A_FILE" -> text(R.string.maglev_quick_share_not_a_file)
+        "SHARE_FOLDER" -> text(R.string.maglev_quick_share_folder)
+        "SHARE_GONE" -> text(R.string.maglev_quick_share_gone)
+        else -> text(R.string.maglev_quick_share_gone)
     }
-    const val NO_LINK = "No link in what you shared"
-    const val COPY_DETAILS = "Copy details"
-    const val DETAILS_COPIED = "Copied. Paste it into your bug report."
-    const val ALREADY_IN = "Already in Maglev"
-    const val ADD_TO_QUEUE = "Add to queue"
-    const val ADDED_TO_QUEUE = "Added to queue"
-    const val ADDING_TO_QUEUE = "Adding to queue"
-    const val ADDED = "Added to Maglev"
-    const val REPAIR = "Restore torrent details"
-    const val REPAIR_NOTE = "Your folder and file choices stay the same."
-    const val REPAIRED = "Torrent details restored."
-    const val ADDED_SERVICE_LATER = "Added to Maglev. It starts when you open the app."
-    const val COULD_NOT_ADD = "Couldn't add that. Try again."
-    const val ENGINE_FAILED = "Maglev couldn't start. Open the app and try again."
+
+    /**
+     * What a `SHARE_*` card says under its title. The engine writes English only and names the kind of file, so English
+     * keeps its words. Another language gets the text for the code, as `engineText` does in the app.
+     */
+    fun shareBody(code: String, message: String?): String {
+        val own = if (textLocale().language == "en") null else when (code) {
+            "SHARE_PRIVATE" -> R.string.maglev_quick_share_private_body
+            "SHARE_QUOTA" -> R.string.maglev_quick_share_quota_body
+            "SHARE_NOT_A_FILE" -> R.string.maglev_quick_share_not_a_file_body
+            "SHARE_FOLDER" -> R.string.maglev_quick_share_folder_body
+            "SHARE_GONE" -> R.string.maglev_quick_share_gone_body
+            "SHARE_CHANGED" -> R.string.maglev_quick_share_changed_body
+            else -> null
+        }
+        return own?.let { text(it) } ?: message?.ifEmpty { null } ?: COULD_NOT_CHECK
+    }
+    val ALREADY_IN get() = text(R.string.maglev_quick_already_in)
+    val NO_LINK get() = text(R.string.maglev_quick_no_link)
+    val COPY_DETAILS get() = text(R.string.maglev_quick_copy_details)
+    val DETAILS_COPIED get() = text(R.string.maglev_quick_details_copied)
+    val ADD_TO_QUEUE get() = text(R.string.maglev_quick_add_to_queue)
+    val ADDED_TO_QUEUE get() = text(R.string.maglev_quick_added_to_queue)
+    val ADDING_TO_QUEUE get() = text(R.string.maglev_quick_adding_to_queue)
+    val ADDED get() = text(R.string.maglev_quick_added)
+    val REPAIR get() = text(R.string.maglev_quick_repair)
+    val REPAIR_NOTE get() = text(R.string.maglev_quick_repair_note)
+    val REPAIRED get() = text(R.string.maglev_quick_repaired)
+    val ADDED_SERVICE_LATER get() = text(R.string.maglev_quick_added_service_later)
+    val COULD_NOT_ADD get() = text(R.string.maglev_quick_could_not_add)
+    /** The queue that waits for the access to all files has no room left ([AccessHold.MAX]). */
+    val HELD_FULL get() = text(R.string.maglev_quick_held_full, AccessHold.MAX)
+    val ENGINE_FAILED get() = text(R.string.maglev_quick_engine_failed)
+
+    /** A file over 4 GB for a folder on a FAT32 SD card. Same words as the engine's FILE_TOO_LARGE and the app's sheets (CARD_TOO_BIG_TEXT in utils/downloadCopy.ts). */
+    val TOO_BIG_FOR_CARD get() = text(R.string.maglev_quick_too_big_for_card)
 
     /** The low-space line: the space to free, as formatted by the card. Mirrors `quickShareCopy.notEnoughSpace`. */
-    /** A file over 4 GB for a folder on a FAT32 SD card. Same words as the engine's FILE_TOO_LARGE and the app's sheets (CARD_TOO_BIG_TEXT in utils/downloadCopy.ts). */
-    const val TOO_BIG_FOR_CARD = "This file is bigger than the card's format allows (4 GB). Use phone storage."
-
     fun notEnoughSpace(shortfall: String, othersPending: Boolean) =
-        "Not enough space. Free up $shortfall to download this." + if (othersPending) " Your other downloads are using the rest." else ""
+        if (othersPending) text(R.string.maglev_quick_not_enough_space_pending, shortfall)
+        else text(R.string.maglev_quick_not_enough_space, shortfall)
 
     /** A magnet sent to the default debrid service; it reaches the service a few seconds later. Mirrors `quickShareCopy.sendingTo`. */
-    fun sendingTo(service: String) = "Sending to $service"
+    fun sendingTo(service: String) = text(R.string.maglev_quick_sending_to, service)
 
     /** Some files of a share were skipped. [total] is how many the user shared. Mirrors `quickShareCopy.someKept`. */
-    fun someKept(kept: Int, total: Int) = "Added $kept of $total files. The rest couldn't be read."
+    fun someKept(kept: Int, total: Int) = quantity(R.plurals.maglev_quick_some_kept, total, total, kept)
 
     // The Quick card for a video link. Mirrors `quickShareCopy.video`.
-    const val EXPERIMENTAL = "Experimental"
-    const val READING_SONG = "Reading the song…"
-    const val READING_VIDEO = "Reading the video…"
-    const val LOOKING_FOR_VIDEO = "Looking for a video on this page…"
+    val EXPERIMENTAL get() = text(R.string.maglev_quick_experimental)
+    val READING_SONG get() = text(R.string.maglev_quick_reading_song)
+    val READING_VIDEO get() = text(R.string.maglev_quick_reading_video)
+    val LOOKING_FOR_VIDEO get() = text(R.string.maglev_quick_looking_for_video)
     /** Before the read of a post or an unknown page, which can hold photos, a video or sound. */
-    const val READING_MEDIA = "Reading the media…"
-    const val LOOKING_FOR_MEDIA = "Looking for media on this page…"
-    const val READING_PLAYLIST = "Reading the playlist…"
-    const val STILL_READING = "Still reading. Some sites take a while."
-    const val DOWNLOAD_AFTER_READ = "Download saves it as soon as it's read."
-    const val GETTING_READY = "Getting video support ready…"
-    const val MORE_OPTIONS = "More options"
-    const val PICK_QUALITY = "Pick a quality"
-    const val READ_THIS_VIDEO = "Read this video"
-    const val PAGE_LINK_TITLE = "A link to a video page"
-    const val LOOK_FOR_MEDIA = "Look for media"
-    const val PAGE_MEDIA_TITLE = "A page that may have media"
-    const val PART_OF_PLAYLIST = "Part of a playlist"
-    const val GET_PLAYLIST = "Get the playlist"
-    const val CHOOSE_VIDEOS = "Choose videos"
-    const val CHOOSE_SONGS = "Choose songs"
-    const val OPEN_IN_BROWSER = "Browser"
-    const val COMPACT_SIGN_IN = "Sign in"
-    const val MAY_NEED_ACCOUNT_BODY = "This post may need a sign-in, or it may have been removed."
+    val READING_MEDIA get() = text(R.string.maglev_quick_reading_media)
+    val LOOKING_FOR_MEDIA get() = text(R.string.maglev_quick_looking_for_media)
+    val READING_PLAYLIST get() = text(R.string.maglev_quick_reading_playlist)
+    val STILL_READING get() = text(R.string.maglev_quick_still_reading)
+    val DOWNLOAD_AFTER_READ get() = text(R.string.maglev_quick_download_after_read)
+    val GETTING_READY get() = text(R.string.maglev_quick_getting_ready)
+    val MORE_OPTIONS get() = text(R.string.maglev_quick_more_options)
+    val PICK_QUALITY get() = text(R.string.maglev_quick_pick_quality)
+    val READ_THIS_VIDEO get() = text(R.string.maglev_quick_read_this_video)
+    val PAGE_LINK_TITLE get() = text(R.string.maglev_quick_page_link_title)
+    val LOOK_FOR_MEDIA get() = text(R.string.maglev_quick_look_for_media)
+    val PAGE_MEDIA_TITLE get() = text(R.string.maglev_quick_page_media_title)
+    val PART_OF_PLAYLIST get() = text(R.string.maglev_quick_part_of_playlist)
+    val GET_PLAYLIST get() = text(R.string.maglev_quick_get_playlist)
+    val CHOOSE_VIDEOS get() = text(R.string.maglev_quick_choose_videos)
+    val CHOOSE_SONGS get() = text(R.string.maglev_quick_choose_songs)
+    val OPEN_IN_BROWSER get() = text(R.string.maglev_quick_open_in_browser)
+    val COMPACT_SIGN_IN get() = text(R.string.maglev_quick_compact_sign_in)
+    val MAY_NEED_ACCOUNT_BODY get() = text(R.string.maglev_quick_may_need_account_body)
 
     /** Only a complete existing action set can use the compact presentation. */
     fun compactAccountActions(code: String?, main: String, other: String?, browser: Boolean): Boolean =
         code == "SITE_MAY_NEED_LOGIN" && browser &&
             ((main == "SIGN_IN" && other == "TRY_ACCOUNT") || (main == "TRY_ACCOUNT" && other == "SIGN_IN"))
-    const val UPDATE_NOW = "Update now"
-    const val ADDING_TO_MAGLEV = "Adding to Maglev"
-    const val SLOW_TITLE = "This site is taking too long"
-    const val SLOW_BODY = "Maglev keeps trying for a little longer. You can also open it in Maglev's browser."
-    const val PLAYLIST_TITLE = "This link is a playlist"
-    const val PLAYLIST_BODY = "Choose which videos to download."
-    const val TOO_LONG_BODY = "Try again, or open it in Maglev's browser."
-    const val NO_SPACE_TITLE = "Not enough space for this download"
-    const val ALREADY_BODY = "It's in Transfers."
-    const val SHOW = "Show"
+    val UPDATE_NOW get() = text(R.string.maglev_quick_update_now)
+    val ADDING_TO_MAGLEV get() = text(R.string.maglev_quick_adding_to_maglev)
+    val SLOW_TITLE get() = text(R.string.maglev_quick_slow_title)
+    val SLOW_BODY get() = text(R.string.maglev_quick_slow_body)
+    val PLAYLIST_TITLE get() = text(R.string.maglev_quick_playlist_title)
+    val PLAYLIST_BODY get() = text(R.string.maglev_quick_playlist_body)
+    val TOO_LONG_BODY get() = text(R.string.maglev_quick_too_long_body)
+    val NO_SPACE_TITLE get() = text(R.string.maglev_quick_no_space_title)
+    val ALREADY_BODY get() = text(R.string.maglev_quick_already_body)
+    val SHOW get() = text(R.string.maglev_quick_show)
     // Download right away: the bar, and the lines a card shows when the share opened it anyway. Mirrors
     // `quickShareCopy.bar` and `quickShareCopy.video` in constants/copy.ts.
-    const val BAR_STARTS_LATER = "It starts when you open the app."
-    const val BAR_ALREADY = "Already adding this link"
-    const val BAR_CANCELLED = "Canceled"
-    const val BAR_UNDO_PENDING = "Removing…"
-    const val BAR_UNDO_FAILED = "Couldn't finish Undo"
-    const val UNDO = "Undo"
-    const val ASK_HINT = "You chose Ask each time for video quality. To download without this card, pick a quality in Settings › Video sites."
-    const val CHANGE = "Change"
-    const val NEEDS_NOTIFICATIONS = "Download right away needs notifications. Turn them on in Settings."
+    val BAR_STARTS_LATER get() = text(R.string.maglev_quick_bar_starts_later)
+    val BAR_ALREADY get() = text(R.string.maglev_quick_bar_already)
+    val BAR_CANCELLED get() = text(R.string.maglev_quick_bar_cancelled)
+    val BAR_UNDO_PENDING get() = text(R.string.maglev_quick_bar_undo_pending)
+    val BAR_UNDO_FAILED get() = text(R.string.maglev_quick_bar_undo_failed)
+    val UNDO get() = text(R.string.maglev_quick_undo)
+    val ASK_HINT get() = text(R.string.maglev_quick_ask_hint)
+    val CHANGE get() = text(R.string.maglev_quick_change)
+    val NEEDS_NOTIFICATIONS get() = text(R.string.maglev_quick_needs_notifications)
     /** The bar's muted line before anything is read: the site and what will be saved, never a claim about the video. */
-    fun barLine(site: String, what: String) = "$site · $what"
-    const val STORAGE_TITLE = "Maglev can't save to your download folder"
-    const val STORAGE_BODY = "Pick the folder again in Storage settings."
-    const val OPEN_STORAGE = "Storage settings"
+    fun barLine(site: String, what: String) = text(R.string.maglev_quick_bar_line, site, what)
+    val STORAGE_TITLE get() = text(R.string.maglev_quick_storage_title)
+    val STORAGE_BODY get() = text(R.string.maglev_quick_storage_body)
+    val ACCESS_TITLE get() = text(R.string.maglev_quick_access_title)
+    val ACCESS_BODY get() = text(R.string.maglev_quick_access_body)
+    /** Its own text: a card about a permission stays in one language down to its last button. */
+    val ACCESS_TRY_AGAIN get() = text(R.string.maglev_quick_access_try_again)
+    val OPEN_STORAGE get() = text(R.string.maglev_quick_open_storage)
 
     // Sign-in for video sites. Mirrors `signInCopy` in constants/copy.ts (the card's words).
-    const val NEEDS_TITLE_SHORT = "Needs your account"
-    const val SIGN_IN_CAPTION = "Opens Maglev's browser. Come back here when you're done."
-    const val TRY_WITH_ACCOUNT = "Try again with my account"
-    const val ANOTHER_ACCOUNT = "Sign in with another account"
-    const val OTHER_WAYS = "Use a cookies file"
-    const val OPEN_COOKIES_FILE = "Open cookies file"
-    const val OPEN_SETTINGS = "Open settings"
-    const val OPEN = "Open"
+    val NEEDS_TITLE_SHORT get() = text(R.string.maglev_quick_needs_title_short)
+    val SIGN_IN_CAPTION get() = text(R.string.maglev_quick_sign_in_caption)
+    val TRY_WITH_ACCOUNT get() = text(R.string.maglev_quick_try_with_account)
+    val ANOTHER_ACCOUNT get() = text(R.string.maglev_quick_another_account)
+    val OTHER_WAYS get() = text(R.string.maglev_quick_other_ways)
+    val OPEN_COOKIES_FILE get() = text(R.string.maglev_quick_open_cookies_file)
+    val OPEN_SETTINGS get() = text(R.string.maglev_quick_open_settings)
+    val OPEN get() = text(R.string.maglev_quick_open)
     /** Under the account switch: what turning it on means from now on. */
-    const val ACCOUNT_NOTE = "When a video needs it, without asking."
-    const val YT_RISK = "Using your account for lots of downloads can get it limited or banned by YouTube."
-    const val PRIVATE_SIGN_IN_TITLE = "Private browsing is on"
-    const val PRIVATE_SIGN_IN_BODY = "On this phone, signing in only lasts until you leave the browser."
-    fun signInTo(site: String) = "Sign in to $site"
-    fun signedInTo(site: String) = "Signed in to $site"
-    fun useMyAccount(site: String) = "Use my ${if (site == "youtube.com") "YouTube" else site} account"
-
-    /** The site's name in a sentence, or "This site" when the read didn't name one. */
-    private fun siteOr(site: String?) = site?.takeIf { it.isNotEmpty() } ?: "This site"
+    val ACCOUNT_NOTE get() = text(R.string.maglev_quick_account_note)
+    val YT_RISK get() = text(R.string.maglev_quick_yt_risk)
+    val PRIVATE_SIGN_IN_TITLE get() = text(R.string.maglev_quick_private_sign_in_title)
+    val PRIVATE_SIGN_IN_BODY get() = text(R.string.maglev_quick_private_sign_in_body)
+    fun signInTo(site: String) = text(R.string.maglev_quick_sign_in_to, site)
+    fun signedInTo(site: String) = text(R.string.maglev_quick_signed_in_to, site)
+    fun useMyAccount(site: String) =
+        if (site == "youtube.com") text(R.string.maglev_quick_use_my_youtube_account)
+        else text(R.string.maglev_quick_use_my_account, site)
 
     /** The quality line before the read: the setting, never a claim about the video. */
-    fun upTo(quality: String) = "Up to $quality"
-    fun videosAndPhotos(quality: String) = "Videos up to $quality, photos full size"
+    fun upTo(quality: String) = text(R.string.maglev_quick_up_to, quality)
+    fun videosAndPhotos(quality: String) = text(R.string.maglev_quick_videos_and_photos, quality)
 
     /** The Video | Audio switch. */
-    const val SWITCH_LABEL = "Save as"
-    const val VIDEO = "Video"
+    val SWITCH_LABEL get() = text(R.string.maglev_quick_switch_label)
+    val VIDEO get() = text(R.string.maglev_quick_video)
     /** The left half of the switch while a post or an unknown page is read. */
-    const val MEDIA = "Media"
-    const val AUDIO = "Audio"
-    const val PHOTO = "Photo"
+    val MEDIA get() = text(R.string.maglev_quick_media)
+    val AUDIO get() = text(R.string.maglev_quick_audio)
+    val PHOTO get() = text(R.string.maglev_quick_photo)
     /** On Photo: a single photo with its size, or a count for the selected items. As `photoCopy` in constants/copy.ts. */
-    fun youllGetPhoto(width: Int?, height: Int?) = if (width != null && height != null) "You'll get the photo · $width × $height" else "You'll get the photo"
-    const val SELECT_ALL = "Select all"
-    const val CLEAR_ALL = "Clear all"
+    fun youllGetPhoto(width: Int?, height: Int?) =
+        if (width != null && height != null) text(R.string.maglev_quick_youll_get_photo_with_size, width, height)
+        else text(R.string.maglev_quick_youll_get_photo)
+    val SELECT_ALL get() = text(R.string.maglev_quick_select_all)
+    val CLEAR_ALL get() = text(R.string.maglev_quick_clear_all)
     /** The button beside Select all: what it changes the pictures to. */
-    const val SHOW_ALBUM = "Show as an album"
-    const val SHOW_ONE_BY_ONE = "Show one at a time"
+    val SHOW_ALBUM get() = text(R.string.maglev_quick_show_album)
+    val SHOW_ONE_BY_ONE get() = text(R.string.maglev_quick_show_one_by_one)
     /** The one button under a picture on the whole screen. */
-    const val DONT_SAVE_THIS = "Don't save this one"
-    const val PICK_THIS = "Pick this one"
-    const val NO_PREVIEW = "No preview"
-    const val UNKNOWN_VIDEO = "This video is unavailable."
-    fun picked(n: Int, total: Int) = "$n of $total picked"
-    const val ENLARGE = "Enlarge"
+    val DONT_SAVE_THIS get() = text(R.string.maglev_quick_dont_save_this)
+    val PICK_THIS get() = text(R.string.maglev_quick_pick_this)
+    val NO_PREVIEW get() = text(R.string.maglev_quick_no_preview)
+    val UNKNOWN_VIDEO get() = text(R.string.maglev_quick_unknown_video)
+    fun picked(n: Int, total: Int) = text(R.string.maglev_quick_picked, n, total)
+    val ENLARGE get() = text(R.string.maglev_quick_enlarge)
     /** What a screen reader says for a picture: "Photo 2 of 4, picked". */
-    fun pictureState(name: String, picked: Boolean) = "$name, ${if (picked) "picked" else "not picked"}"
+    fun pictureState(name: String, picked: Boolean) =
+        if (picked) text(R.string.maglev_quick_picture_picked, name)
+        else text(R.string.maglev_quick_picture_not_picked, name)
     /** On the picture itself: its place among everything in the post. */
-    fun place(n: Int, total: Int) = "$n / $total"
-    fun showItem(name: String) = "$SHOW $name"
-    fun tileName(photo: Boolean, index: Int, total: Int) = "${if (photo) PHOTO else VIDEO} $index of $total"
-    const val PHOTOS_ONE_BY_ONE = "Full size, saved one after another."
+    fun place(n: Int, total: Int) = text(R.string.maglev_quick_place, n, total)
+    fun showItem(name: String) = text(R.string.maglev_quick_show_item, name)
+    fun tileName(photo: Boolean, index: Int, total: Int) =
+        if (photo) text(R.string.maglev_quick_photo_tile_name, index, total)
+        else text(R.string.maglev_quick_video_tile_name, index, total)
+    val PHOTOS_ONE_BY_ONE get() = text(R.string.maglev_quick_photos_one_by_one)
     /** All, for a post of photos and videos: every item, photos as photos and videos as video. As `photoCopy` in constants/copy.ts. */
-    const val ALL = "All"
+    val ALL get() = text(R.string.maglev_quick_all)
     fun allOneByOne(quality: String) =
-        if (quality == "best") "Photos full size, videos at their best, saved one after another." else "Photos full size, videos up to $quality, saved one after another."
+        if (quality == "best") text(R.string.maglev_quick_all_one_by_one_best)
+        else text(R.string.maglev_quick_all_one_by_one, quality)
 
     /** The quality line before the read, in Audio: the format, never a claim about the video. */
-    const val M4A_AUDIO = "M4A audio"
-    const val MP3_AUDIO = "MP3 audio"
+    val M4A_AUDIO get() = text(R.string.maglev_quick_m4a_audio)
+    val MP3_AUDIO get() = text(R.string.maglev_quick_mp3_audio)
 
     /** The Audio format setting as the line before the read says it: what will be saved, not a claim about the video. */
     fun audioBeforeRead(format: String) = when (format) {
-        "best" -> "Best quality audio"
-        "original" -> "Original audio"
-        "opus" -> "Opus audio"
+        "best" -> text(R.string.maglev_quick_audio_before_read_best)
+        "original" -> text(R.string.maglev_quick_audio_before_read_original)
+        "opus" -> text(R.string.maglev_quick_audio_before_read_opus)
         "mp3" -> MP3_AUDIO
         else -> M4A_AUDIO
     }
-    const val NO_SAVEABLE_VIDEO = "Maglev couldn't find a video it can save here."
-    const val NO_AUDIO = "This video has no sound Maglev can save."
+    val NO_SAVEABLE_VIDEO get() = text(R.string.maglev_quick_no_saveable_video)
+    val NO_AUDIO get() = text(R.string.maglev_quick_no_audio)
     /** Video or Audio was tapped while the link was read, and it turned out to be photos. */
-    const val ONLY_PHOTOS = "This post has only photos."
-    const val PHOTO_HAS_NO_SOUND = "A photo has no sound to save."
-    const val TALLEST = "The tallest this video has"
+    val ONLY_PHOTOS get() = text(R.string.maglev_quick_only_photos)
+    val PHOTO_HAS_NO_SOUND get() = text(R.string.maglev_quick_photo_has_no_sound)
+    val TALLEST get() = text(R.string.maglev_quick_tallest)
     /** The picked height has no decoder on this phone (every other height is the same, or it was picked by hand). */
-    const val WONT_PLAY = "This phone's player can't play this format."
+    val WONT_PLAY get() = text(R.string.maglev_quick_wont_play)
     /** The Video quality setting reaches a taller height, but this phone can't play it, so a shorter one is picked. */
-    const val TALLER_WONT_PLAY = "Taller sizes won't play on this phone"
+    val TALLER_WONT_PLAY get() = text(R.string.maglev_quick_taller_wont_play)
 
-    /** "You'll get 1080p video · 252 MB", "You'll get 1080p video · ~252 MB", "You'll get M4A audio · size unknown": what the read says the file will be. */
-    /** [size] is already a size label from `VideoSiteInfo.sizeLabel`, null when the site gave none. */
-    fun youllGet(what: String, size: String?, joined: Boolean = false): String {
-        if (!joined) return "You'll get $what · ${size ?: "size unknown"}"
-        val total = if (size == null) "total size unknown" else "$size total"
-        return "You'll get $what\nVideo + audio · $total"
+    /** For joined tracks [size] already includes the selected audio. Preserve the estimate marker. */
+    fun youllGet(what: String, size: String?, joined: Boolean = false): String = when {
+        joined && size != null -> text(R.string.maglev_quick_youll_get_joined, what, size)
+        joined -> text(R.string.maglev_quick_youll_get_joined_size_unknown, what)
+        size != null -> text(R.string.maglev_quick_youll_get, what, size)
+        else -> text(R.string.maglev_quick_youll_get_size_unknown, what)
     }
     /** [line] is the Audio plan's own line ("Opus audio, 160 kbps · ~4.1 MB"): the kind, the bitrate and the size in one. */
-    fun youllGetLine(line: String) = "You'll get $line"
-    fun postVideos(n: Int) = "This post has $n videos. Maglev saves the first."
+    fun youllGetLine(line: String) = text(R.string.maglev_quick_youll_get_line, line)
+    fun postVideos(n: Int) = quantity(R.plurals.maglev_quick_post_videos, n, n)
     fun playlistMeta(n: Int, music: Boolean = false) =
-        if (music) (if (n == 1) "Playlist · 1 song" else "Playlist · $n songs")
-        else if (n == 1) "Playlist · 1 video" else "Playlist · $n videos"
-    fun firstOf(shown: Int, total: Int) = "Showing the first $shown of $total"
-    fun unavailableLine(n: Int, songs: Boolean = false): String {
-        val one = if (songs) "song" else "video"
-        return if (n == 1) "1 $one can't be downloaded. It's private or removed." else "$n ${one}s can't be downloaded. They're private or removed."
-    }
+        quantity(if (music) R.plurals.maglev_quick_playlist_songs else R.plurals.maglev_quick_playlist_videos, n, n)
+    fun firstOf(shown: Int, total: Int) = text(R.string.maglev_quick_first_of, shown, total)
+    fun unavailableLine(n: Int, songs: Boolean = false): String =
+        quantity(if (songs) R.plurals.maglev_quick_unavailable_songs else R.plurals.maglev_quick_unavailable_videos, n, n)
     /** List entries the site gave no address for. The same words as Choose videos (`noLink` in constants/copy.ts). */
-    fun noLinkLine(n: Int, songs: Boolean = false): String {
-        val one = if (songs) "song" else "video"
-        return if (n == 1) "1 $one left out. The site gave no link to it." else "$n ${one}s left out. The site gave no links to them."
-    }
-    fun tooLong(host: String) = "$host took too long to answer"
-    fun freeUp(size: String) = "Free up $size to download it."
+    fun noLinkLine(n: Int, songs: Boolean = false): String =
+        quantity(if (songs) R.plurals.maglev_quick_no_link_songs else R.plurals.maglev_quick_no_link_videos, n, n)
+    fun tooLong(host: String) = text(R.string.maglev_quick_too_long, host)
+    fun freeUp(size: String) = text(R.string.maglev_quick_free_up, size)
 
     /**
      * Error titles (banner style) per read error code. An unknown code is "Couldn't read this video". [source] only
      * matters for a missing sign-in: the cookies file has nothing for the site, or the browser isn't signed in.
      */
     fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false, page: Boolean = false): String = when (code) {
-        "SITE_NOT_SUPPORTED" -> "No media Maglev can save here"
-        "SITE_STREAM_ONLY" -> "Save this one from Maglev's browser"
-        "SITE_NO_FORMAT" -> "Maglev can't save this video"
-        "SITE_PROTECTED" -> "This video is locked"
-        "SITE_UNAVAILABLE" -> if (post) "This post isn't available" else "This video isn't available"
-        "SITE_NEEDS_LOGIN" -> "Needs your account"
-        "SITE_SIGN_IN_REFUSED" -> if (post) "Your account can't see this" else "Your account can't watch this"
-        "SITE_MAY_NEED_LOGIN" -> "May need your account"
-        "SITE_BLOCKED_WITH_SIGN_IN" -> "YouTube blocked it"
-        "SITE_RATE_LIMITED" -> "Too many downloads for now"
-        "SIGN_IN_PRIVATE" -> "Private browsing is on"
-        "SIGN_IN_BROWSER_UNSUPPORTED" -> "Can't use Maglev's browser"
-        "SIGN_IN_MISSING" -> if (source == "file") "Not in your cookies file" else "Needs your account"
-        "SIGN_IN_FILE_UNREADABLE" -> "Import your cookies file again"
-        "SIGN_IN_UNAVAILABLE" -> "Couldn't use your account"
-        "SITE_NO_VIDEO" -> if (post) "Couldn't read this post" else "No media here"
-        "SITE_SNAPCHAT_DOWN" -> "Try Snapchat again later"
-        "SITE_SNAPCHAT_STORY" -> "Maglev can't save this from Snapchat"
-        "STREAM_LIVE" -> "This is a live stream"
-        "SITE_UPCOMING" -> "This video hasn't started yet"
-        "NETWORK" -> "You're offline"
-        "READ_TIMEOUT" -> "The site took too long"
-        "VIDEO_SITES_OUTDATED" -> "Video support needs an update"
-        "SITE_RESTORE_PENDING" -> "Restart Maglev"
-        "SITE_READER_FAILED" -> "Video reader couldn't start"
-        "SITE_JS_ENGINE_FAILED" -> "Can't read YouTube on this phone"
-        "SITE_BLOCKS_READER" -> "This site is blocking Maglev"
-        "VIDEO_SITES_UNAVAILABLE" -> "Video sites aren't available"
-        "PLAYLIST_EMPTY" -> "Nothing to download in this playlist"
-        "LAN_ADDRESS" -> "This address is on your own network"
+        "SITE_NOT_SUPPORTED" -> text(R.string.maglev_quick_error_title_site_not_supported)
+        "SITE_STREAM_ONLY" -> text(R.string.maglev_quick_error_title_site_stream_only)
+        "SITE_NO_FORMAT" -> text(R.string.maglev_quick_error_title_site_no_format)
+        "SITE_PROTECTED" -> text(R.string.maglev_quick_error_title_site_protected)
+        "SITE_UNAVAILABLE" ->
+            if (post) text(R.string.maglev_quick_error_title_site_unavailable_post)
+            else text(R.string.maglev_quick_error_title_site_unavailable_video)
+        "SITE_NEEDS_LOGIN" -> NEEDS_TITLE_SHORT
+        "SITE_SIGN_IN_REFUSED" ->
+            if (post) text(R.string.maglev_quick_error_title_site_sign_in_refused_post)
+            else text(R.string.maglev_quick_error_title_site_sign_in_refused_video)
+        "SITE_MAY_NEED_LOGIN" -> text(R.string.maglev_quick_error_title_site_may_need_login)
+        "SITE_BLOCKED_WITH_SIGN_IN" -> text(R.string.maglev_quick_error_title_site_blocked_with_sign_in)
+        "SITE_RATE_LIMITED" -> text(R.string.maglev_quick_error_title_site_rate_limited)
+        "SIGN_IN_PRIVATE" -> PRIVATE_SIGN_IN_TITLE
+        "SIGN_IN_BROWSER_UNSUPPORTED" -> text(R.string.maglev_quick_error_title_sign_in_browser_unsupported)
+        "SIGN_IN_MISSING" ->
+            if (source == "file") text(R.string.maglev_quick_error_title_sign_in_missing_file)
+            else NEEDS_TITLE_SHORT
+        "SIGN_IN_FILE_UNREADABLE" -> text(R.string.maglev_quick_error_title_sign_in_file_unreadable)
+        "SIGN_IN_UNAVAILABLE" -> text(R.string.maglev_quick_error_title_sign_in_unavailable)
+        "SITE_NO_VIDEO" ->
+            if (post) text(R.string.maglev_quick_error_title_failed_post)
+            else text(R.string.maglev_quick_error_title_site_no_video)
+        "SITE_SNAPCHAT_DOWN" -> text(R.string.maglev_quick_error_title_site_snapchat_down)
+        "SITE_SNAPCHAT_STORY" -> text(R.string.maglev_quick_error_title_site_snapchat_story)
+        "STREAM_LIVE" -> text(R.string.maglev_quick_error_title_stream_live)
+        "SITE_UPCOMING" -> text(R.string.maglev_quick_error_title_site_upcoming)
+        "NETWORK" -> text(R.string.maglev_quick_error_title_network)
+        "READ_TIMEOUT" -> text(R.string.maglev_quick_error_title_read_timeout)
+        "VIDEO_SITES_OUTDATED" -> text(R.string.maglev_quick_error_title_video_sites_outdated)
+        "SITE_RESTORE_PENDING" -> text(R.string.maglev_quick_error_title_site_restore_pending)
+        "SITE_READER_FAILED" -> text(R.string.maglev_quick_error_title_site_reader_failed)
+        "SITE_JS_ENGINE_FAILED" -> text(R.string.maglev_quick_error_title_site_js_engine_failed)
+        "SITE_BLOCKS_READER" -> text(R.string.maglev_quick_error_title_site_blocks_reader)
+        "VIDEO_SITES_UNAVAILABLE" -> text(R.string.maglev_quick_error_title_video_sites_unavailable)
+        "PLAYLIST_EMPTY" -> text(R.string.maglev_quick_error_title_playlist_empty)
+        "LAN_ADDRESS" -> text(R.string.maglev_quick_error_title_lan_address)
         // A photo post is not a video: the general title names the post instead. As `videoReadErrorTitle` in constants/copy.ts.
         else -> when {
-            page -> "Couldn't read this link"
-            song -> "Couldn't read this song"
-            post -> "Couldn't read this post"
-            else -> "Couldn't read this video"
+            page -> text(R.string.maglev_quick_error_title_failed_page)
+            song -> text(R.string.maglev_quick_error_title_failed_song)
+            post -> text(R.string.maglev_quick_error_title_failed_post)
+            else -> text(R.string.maglev_quick_error_title_failed_video)
         }
     }
 
@@ -274,46 +312,66 @@ object QuickShareText {
      */
     fun errorBody(code: String?, site: String? = null, source: String? = null, post: Boolean = false): String = when (code) {
         // [post] is a link to a post site (`VideoHosts.isPostLink`): its words say "post", as `videoSiteErrorMessage` does.
-        "SITE_NOT_SUPPORTED" -> "Open it in Maglev's browser to look there."
-        "SITE_MAY_NEED_LOGIN" -> "${siteOr(site)} didn't show this post. It may need an account, or it was removed."
-        "SITE_PHOTOS_REFUSED" -> "There's no video in this post. If it has photos, X doesn't let Maglev read them. Open it in Maglev's browser to see them."
-        "SITE_STREAM_ONLY" -> "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Found."
-        "SITE_NO_FORMAT" -> "The site offers it in a way Maglev can't save yet. Open it in Maglev's browser to look for another copy."
-        "SITE_PROTECTED" -> "The site locks this video, so Maglev can't save it."
-        "SITE_UNAVAILABLE" -> "It may be private, removed or blocked where you are."
-        "SITE_NEEDS_LOGIN" -> "${siteOr(site)} only shows this ${if (post) "post" else "video"} to people who are signed in."
+        "SITE_NOT_SUPPORTED" -> text(R.string.maglev_quick_error_body_site_not_supported)
+        "SITE_MAY_NEED_LOGIN" ->
+            if (site.isNullOrEmpty()) text(R.string.maglev_quick_error_body_may_need_login_unknown_site)
+            else text(R.string.maglev_quick_error_body_may_need_login, site)
+        "SITE_PHOTOS_REFUSED" -> text(R.string.maglev_quick_error_body_site_photos_refused)
+        "SITE_STREAM_ONLY" -> text(R.string.maglev_quick_error_body_site_stream_only)
+        "SITE_NO_FORMAT" -> text(R.string.maglev_quick_error_body_site_no_format)
+        "SITE_PROTECTED" -> text(R.string.maglev_quick_error_body_site_protected)
+        "SITE_UNAVAILABLE" -> text(R.string.maglev_quick_error_body_site_unavailable)
+        "SITE_NEEDS_LOGIN" -> needsLoginBody(site, post)
         "SITE_SIGN_IN_REFUSED" ->
-            if (post) "Your ${if (site != null) "$site " else ""}account can't see this post. It may be for members only or private."
-            else "Your ${if (site != null) "$site " else ""}account can't watch this video. It may be for members only or private."
-        "SITE_BLOCKED_WITH_SIGN_IN" -> "YouTube blocked this video even with your account. Signing in again won't help. Try again later."
+            when {
+                post && site != null -> text(R.string.maglev_quick_error_body_sign_in_refused_post_named_site, site)
+                post -> text(R.string.maglev_quick_error_body_sign_in_refused_post)
+                site != null -> text(R.string.maglev_quick_error_body_sign_in_refused_video_named_site, site)
+                else -> text(R.string.maglev_quick_error_body_sign_in_refused_video)
+            }
+        "SITE_BLOCKED_WITH_SIGN_IN" -> text(R.string.maglev_quick_error_body_site_blocked_with_sign_in)
         "SITE_RATE_LIMITED" -> {
             val s = site?.trim()?.ifEmpty { null }
-            if (s != null && s != "youtube.com") "$s is limiting your account or connection for now. Try again later."
-            else "YouTube is limiting your account or connection for up to an hour. Try again later."
+            if (s != null && s != "youtube.com") text(R.string.maglev_quick_error_body_site_rate_limited, s)
+            else text(R.string.maglev_quick_error_body_youtube_rate_limited)
         }
-        "SIGN_IN_PRIVATE" -> "Turn off private browsing to use your account. On this phone, turning it off also signs you out of every site in Maglev's browser."
-        "SIGN_IN_BROWSER_UNSUPPORTED" -> "Maglev's browser can't share its sign-in on this phone."
+        "SIGN_IN_PRIVATE" -> text(R.string.maglev_quick_error_body_sign_in_private)
+        "SIGN_IN_BROWSER_UNSUPPORTED" -> text(R.string.maglev_quick_error_body_sign_in_browser_unsupported)
         "SIGN_IN_MISSING" ->
-            if (source == "file") "The cookies file you imported has nothing for ${site ?: "this site"}." else "${siteOr(site)} only shows this ${if (post) "post" else "video"} to people who are signed in."
-        "SIGN_IN_FILE_UNREADABLE" -> "Maglev can't open the cookies file you imported any more."
-        "SIGN_IN_UNAVAILABLE" -> "Maglev couldn't use your account just now. Try again."
-        "SITE_NO_VIDEO" -> if (post) "Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser."
-            else "There's no media Maglev can save here. Open it in Maglev's browser to see it."
-        "SITE_SNAPCHAT_DOWN" -> "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later."
-        "SITE_SNAPCHAT_STORY" -> "Snapchat stories and profiles can't be saved."
-        "STREAM_LIVE" -> "Maglev can save it once the stream has ended."
-        "SITE_UPCOMING" -> "Try again once it's out."
-        "READ_TIMEOUT" -> "The site didn't answer in time. Try again."
-        "NETWORK" -> "Connect to the internet, then try again."
-        "VIDEO_SITES_OUTDATED" -> "Video support still runs the version that came with the app, and sites refuse it. Maglev gets the new one by itself on Wi-Fi, or tap Update now."
-        "SITE_RESTORE_PENDING" -> "Restart Maglev to restore the previous video reader. Then open the link again."
-        "SITE_READER_FAILED" -> "The video reader couldn't start. In Android Settings, open Apps → Maglev → Storage. If Maglev is on an SD card, move the app to internal storage. Leave your download folder as it is. Then try again."
-        "SITE_JS_ENGINE_FAILED" -> "The YouTube helper failed its check. If Maglev is on an SD card, move the app to internal storage and try again. Leave your download folder as it is."
-        "SITE_BLOCKS_READER" -> "This site isn't letting Maglev read this page right now. Open it in Maglev's browser instead."
-        "VIDEO_SITES_UNAVAILABLE" -> "Video sites aren't available in this build."
-        "PLAYLIST_EMPTY" -> "It's empty, or every video in it is private or removed."
-        "LAN_ADDRESS" -> "Maglev doesn't read media from addresses on your own network."
-        else -> if (post) "Couldn't read this post. Try again." else "Something went wrong on the site's side. Try again."
+            when {
+                source != "file" -> needsLoginBody(site, post)
+                site == null -> text(R.string.maglev_quick_error_body_sign_in_missing_file_unknown_site)
+                else -> text(R.string.maglev_quick_error_body_sign_in_missing_file, site)
+            }
+        "SIGN_IN_FILE_UNREADABLE" -> text(R.string.maglev_quick_error_body_sign_in_file_unreadable)
+        "SIGN_IN_UNAVAILABLE" -> text(R.string.maglev_quick_error_body_sign_in_unavailable)
+        "SITE_NO_VIDEO" ->
+            if (post) text(R.string.maglev_quick_error_body_site_no_video_post)
+            else text(R.string.maglev_quick_error_body_site_no_video)
+        "SITE_SNAPCHAT_DOWN" -> text(R.string.maglev_quick_error_body_site_snapchat_down)
+        "SITE_SNAPCHAT_STORY" -> text(R.string.maglev_quick_error_body_site_snapchat_story)
+        "STREAM_LIVE" -> text(R.string.maglev_quick_error_body_stream_live)
+        "SITE_UPCOMING" -> text(R.string.maglev_quick_error_body_site_upcoming)
+        "READ_TIMEOUT" -> text(R.string.maglev_quick_error_body_read_timeout)
+        "NETWORK" -> text(R.string.maglev_quick_error_body_network)
+        "VIDEO_SITES_OUTDATED" -> text(R.string.maglev_quick_error_body_video_sites_outdated)
+        "SITE_RESTORE_PENDING" -> text(R.string.maglev_quick_error_body_site_restore_pending)
+        "SITE_READER_FAILED" -> text(R.string.maglev_quick_error_body_site_reader_failed)
+        "SITE_JS_ENGINE_FAILED" -> text(R.string.maglev_quick_error_body_site_js_engine_failed)
+        "SITE_BLOCKS_READER" -> text(R.string.maglev_quick_error_body_site_blocks_reader)
+        "VIDEO_SITES_UNAVAILABLE" -> text(R.string.maglev_quick_error_body_video_sites_unavailable)
+        "PLAYLIST_EMPTY" -> text(R.string.maglev_quick_error_body_playlist_empty)
+        "LAN_ADDRESS" -> text(R.string.maglev_quick_error_body_lan_address)
+        else ->
+            if (post) text(R.string.maglev_quick_error_body_failed_post)
+            else text(R.string.maglev_quick_error_body_failed_video)
+    }
+
+    private fun needsLoginBody(site: String?, post: Boolean): String = when {
+        post && !site.isNullOrEmpty() -> text(R.string.maglev_quick_error_body_needs_login_post, site)
+        post -> text(R.string.maglev_quick_error_body_needs_login_post_unknown_site)
+        !site.isNullOrEmpty() -> text(R.string.maglev_quick_error_body_needs_login_video, site)
+        else -> text(R.string.maglev_quick_error_body_needs_login_video_unknown_site)
     }
 }
 

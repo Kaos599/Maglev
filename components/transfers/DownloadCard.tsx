@@ -1,7 +1,9 @@
 import React, { memo, useMemo, useRef } from 'react';
+import { transfersCopy } from '../../constants/transfersCopy.ts';
 import { StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import type { DownloadSnapshot } from 'maglev-engine';
+import { perTheme } from '../../constants/perTheme';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, touch, type } from '../../constants/theme';
 import { formatEta } from '../../utils/rates';
@@ -76,7 +78,7 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
     else if (a.kind === 'remove') onPress(dl.id, dl);
     else onActionProp(dl, a);
   };
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const styles = makeStyles(colors);
   const etaRef = useRef<string | null>(null);
   const etaLabel = formatEta(d.state === 'downloading' ? d.eta : -1, etaRef.current);
   etaRef.current = etaLabel === '—' ? null : etaLabel;
@@ -109,6 +111,9 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
   const onSwipeRight = () => {
     if (action) onAction(d, action);
   };
+  const words = transfersCopy.transferLabels;
+  const spokenStatus = words.withStatus({ name: d.name, status: status.text });
+  const summary = d.copyFailed ? spokenStatus : words.withProgress({ summary: spokenStatus, progress: downloadProgressLabel(d) });
   const card = (
     <View style={[styles.card, { minHeight: heights.card }, selected && styles.cardSelected]}>
       <PressableScale
@@ -117,11 +122,11 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
         delayLongPress={SELECT_HOLD_MS}
         scaleTo={0.99}
         accessibilityRole="button"
-        accessibilityLabel={`${d.name}, ${status.text}${d.copyFailed ? '' : `, ${downloadProgressLabel(d)}`}${selectionMode && selected ? ', selected' : ''}`}
+        accessibilityLabel={selectionMode && selected ? words.selected({ summary }) : summary}
         accessibilityActions={[
-          { name: 'activate', label: selectionMode ? (selected ? 'Deselect' : 'Select') : 'Open' },
+          { name: 'activate', label: selectionMode ? (selected ? transfersCopy.actions.deselect : transfersCopy.actions.select) : transfersCopy.actions.open },
           ...(action && !selectionMode ? [{ name: action.kind, label: action.label }] : []),
-          ...(onRemove && !selectionMode ? [{ name: 'remove', label: 'Remove' }] : []),
+          ...(onRemove && !selectionMode ? [{ name: 'remove', label: transfersCopy.actions.remove }] : []),
         ]}
         accessibilityState={{ selected: selectionMode ? selected : undefined }}
         onAccessibilityAction={(e) => {
@@ -153,7 +158,7 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
           {hasSub && subtitle && onSubtitles ? <SubtitleCardIcon model={subtitle} onPress={() => onSubtitles(d.id)} /> : null}
           {hasAct ? (
             <View style={styles.actionSlot}>
-              {action ? <IconButton icon={action.icon} accessibilityLabel={`${action.label} ${d.name}`} onPress={() => onAction(d, action)} /> : null}
+              {action ? <IconButton icon={action.icon} accessibilityLabel={transfersCopy.transferLabels.namedAction({ action: action.label, name: d.name })} onPress={() => onAction(d, action)} /> : null}
               {finishing ? <FinishFlip key={d.id} color={colors.accentText} cover={colors.surface} onDone={endFinish} /> : null}
             </View>
           ) : null}
@@ -229,7 +234,7 @@ function same(a: DownloadCardProps, b: DownloadCardProps): boolean {
 
 export const DownloadCard = memo(DownloadCardImpl, same);
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: {
       minHeight: CARD_HEIGHT,
@@ -258,4 +263,4 @@ const makeStyles = (c: ThemeColors) =>
     actionSlot: { width: touch.min, height: touch.min },
     cardSelected: { borderColor: c.accent, backgroundColor: alpha(c.accent, 0.08) },
     name: { ...type.mono, fontSize: type.size.md, lineHeight: NAME_LINE, color: c.text, flex: 1 },
-  });
+  }));

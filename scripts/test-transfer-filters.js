@@ -4,6 +4,7 @@
 
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
+const { readAndroidStrings } = require('./lib/android-strings');
 
 process.removeAllListeners('warning');
 
@@ -239,7 +240,9 @@ async function main() {
     /try/.test(dc.debridRemoveNote({ service: 'premiumize', phase: 'cloud', addedByMaglev: true })) &&
     /may/.test(dc.debridDetailCopy.stillOnService('premiumize')) &&
     /check/i.test(dc.debridRemoveNote({ service: 'premiumize', phase: 'failed', addedByMaglev: false })));
-  check('Settings explains that Premiumize retains files and folders', /Premiumize keeps cloud files and folders/.test(debridSettingsCopy.removeDoneSubtitle));
+  check('Settings explains that Premiumize and Debrid-Link retain remote copies',
+    /doesn't apply to Premiumize or Debrid-Link/.test(debridSettingsCopy.removeDoneSubtitle) &&
+    /Copies stay in those accounts/.test(debridSettingsCopy.removeDoneSubtitle));
   check('Settings describes best-effort cleanup of owned transfers', /tries.*Maglev added/i.test(debridSettingsCopy.removeDoneSubtitle));
   check('Premiumize shows known limits including zero and omits missing values',
     debridSheetCopy.limits?.(0.42, 0) === 'Fair use 42% used · 0 booster points' &&
@@ -257,7 +260,7 @@ async function main() {
       check('the VPN only words for an account do not offer a download', vpn.every((b) => b && !/download it|directly/i.test(b)));
     }
     // The words for a torrent ("remove it here and add it again") make no sense for an account.
-    check('any other answer about a saved key offers another check and a new sign-in', ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'].every((s) =>
+    check('any other answer about a saved key offers another check and a new sign-in', ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize', 'debridlink'].every((s) =>
       ['DEBRID_UNKNOWN', 'DEBRID_PLAN', 'SOMETHING_NEW'].every((code) => /account/.test(say(code, s).title) && /check again/i.test(say(code, s).body) && /sign in again/i.test(say(code, s).body) && !/torrent/i.test(say(code, s).body))));
   }
   check('Premiumize limits do not assume a full download queue', /fair-use/.test(dc.debridErrorCopy('DEBRID_LIMIT', 'premiumize').body));
@@ -267,13 +270,19 @@ async function main() {
   check('the warning includes possible copies from earlier accounts', dc.debridDetailCopy.stillOnService('torbox') === 'A copy may still be on TorBox. Check the account you used.');
   check('a retained Premiumize selection never offers remote cleanup',
     dc.debridRemoveNote({ service: 'premiumize', phase: 'downloading', addedByMaglev: true, retainedSelection: true }) === 'The copy stays on Premiumize.');
+  check('Debrid-Link Remove note depends on evidence of a remote copy',
+    dc.debridRemoveNote({ service: 'debridlink', phase: 'checking', addedByMaglev: true, onService: false }) === null &&
+    dc.debridRemoveNote({ service: 'debridlink', phase: 'downloading', addedByMaglev: true, onService: true }) === 'A copy may still be on Debrid-Link. Check the account you used.' &&
+    dc.debridRemoveNote({ service: 'debridlink', phase: 'done', retainedSelection: true }) === 'The copy stays on Debrid-Link.');
   const uncertain = dc.debridErrorCopy('DEBRID_UNKNOWN', 'premiumize', { allowDirect: false });
   check('an uncertain Premiumize selection cannot resubmit or start a second download',
     uncertain.actions.length === 1 && uncertain.actions[0] === 'remove' && /account/.test(uncertain.body));
   check('no debrid word says Maglev for the phone path', !/Download with Maglev|Use Maglev|This phone/.test(JSON.stringify([dc.debridErrorCopy('DEBRID_PLAN', 'torbox'), dc.debridActionLabel('maglev', 'torbox'), dc.debridDetailCopy.askBody('torbox')])));
   check('the 10 GB cap is named only for a Free plan', /10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox', { freePlan: true }).body) && !/10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox').body) && !/10 GB/.test(dc.debridErrorCopy('DEBRID_TOO_LARGE', 'torbox', { freePlan: false }).body));
   check('the no-apps body says what to do', /directly/.test(dc.debridErrorCopy('DEBRID_PLAN_NO_APPS', 'torbox').body) && /paid/.test(dc.debridErrorCopy('DEBRID_PLAN_NO_APPS', 'torbox').body));
-  check('every debrid service is marked Experimental', ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'].every((s) => dc.isExperimentalService(s)));
+  check('debrid service names do not carry Experimental tags',
+    ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize', 'debridlink'].every((s) =>
+      !!dc.DEBRID_NAMES[s] && !/Experimental/.test(dc.DEBRID_NAMES[s])));
   for (const [svc, name] of [['alldebrid', 'AllDebrid'], ['offcloud', 'Offcloud']]) {
     const sent = job('x', 'ask', { service: svc, onService: true, addedByMaglev: false });
     const body = dc.debridDetailCopy.askBody(svc, true, true);
@@ -291,8 +300,9 @@ async function main() {
     /doesn't apply to Premiumize/.test(debridSettingsCopy.removeDoneSubtitle) && !/AllDebrid|Offcloud/.test(debridSettingsCopy.removeDoneSubtitle));
   check('a create without an answer says when Maglev checks',
     st(job('x', 'adding', { addCheckAtMs: 60_000, retryAtMs: 5_000, error: { code: 'DEBRID_UNAVAILABLE', message: '' } })).lead === 'Waiting to hear from TorBox. Checking in 1 min.');
+  const quota = job('x', 'limit', { error: { code: 'DEBRID_QUOTA', message: '' } });
   check('a used allowance has its own words on the row, a full account keeps its own',
-    st(job('x', 'limit', { error: { code: 'DEBRID_QUOTA', message: '' } })).lead === "You've used today's TorBox download allowance" &&
+    st(quota).lead === "You've used today's TorBox download allowance" &&
     st(job('x', 'limit', { error: { code: 'DEBRID_LIMIT', message: '' } })).lead === 'Your TorBox account is full');
   check('a cancel that waits says for what', st(job('x', 'removing', { waitingForAnswer: true })).lead === 'Waiting for TorBox to answer before removing');
   check('an uncertain Premiumize send names steps the screen has',
@@ -300,7 +310,27 @@ async function main() {
   const ownerless = job('x', 'failed', { error: { code: 'DEBRID_ACCOUNT_UNKNOWN', message: '' } });
   check('a job from an older version admits its account is unknown and can be sent again',
     st(ownerless).lead === "Maglev can't tell which TorBox account this was sent with" && acts(ownerless) === 'resend,remove');
-  check('notifications use the same words as the row', ["isn't ready yet", "can't tell which", "You've used today's $n download allowance"].every((s) => kotlin('debrid/DebridAlerts').includes(s)));
+  const alerts = kotlin('debrid/DebridAlerts');
+  const strings = await readAndroidStrings();
+  const notificationCopies = [
+    [
+      /"ask" -> if \(onService\) text\(R\.string\.maglev_debrid_alert_not_ready, n\)/,
+      strings.maglev_debrid_alert_not_ready,
+      st(job('x', 'ask', { onService: true })).lead,
+    ],
+    [
+      /"DEBRID_ACCOUNT_UNKNOWN" -> text\(R\.string\.maglev_debrid_alert_account_unknown, n\)/,
+      strings.maglev_debrid_alert_account_unknown,
+      st(ownerless).lead,
+    ],
+    [
+      /"limit" -> if \(code == "DEBRID_QUOTA"\) text\(R\.string\.maglev_debrid_alert_quota, n\)/,
+      strings.maglev_debrid_alert_quota,
+      st(quota).lead,
+    ],
+  ];
+  check('notifications use the same words as the row', notificationCopies.every(([usage, template, row]) =>
+    usage.test(alerts) && template?.replace('%1$s', 'TorBox') === row));
   check('removing offers nothing', acts(job('x', 'removing')) === '');
   check('archives are named when a job holds them', m.debridArchiveLine(job('x', 'done', { files: [file('a.rar', 1), file('b.rar', 1), file('c.rar', 1)] })) === 'Saved as they came: 3 .rar files.');
 

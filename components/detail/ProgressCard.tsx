@@ -29,7 +29,7 @@ export interface ProgressCardProps {
   /** Set only while bytes arrive through Boost or a debrid service: the bar wears the same flow as the list card. */
   flow?: BarFlow | null;
   barLabel: string;
-  /** When set, the whole card reads as this one label. */
+  /** When set, the progress summary reads as this label. */
   accessibilityLabel?: string;
   /** Under the bar: the Compact line, or the torrent's limit row. */
   children?: React.ReactNode;
@@ -43,8 +43,8 @@ export function ProgressCard({ badge, percent, percentLabel, progress, indetermi
   const stack = fontScale >= 1.29;
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
-    <View style={styles.summary} accessible={accessibilityLabel ? true : undefined} accessibilityLabel={accessibilityLabel}>
-      <View style={[styles.summaryTop, stack && styles.summaryTopStacked]}>
+    <View style={styles.summary}>
+      <View style={[styles.summaryTop, stack && styles.summaryTopStacked]} accessible={accessibilityLabel ? true : undefined} accessibilityLabel={accessibilityLabel}>
         {badge}
         <Text style={styles.percent} accessibilityLabel={percentLabel}>
           {percent}

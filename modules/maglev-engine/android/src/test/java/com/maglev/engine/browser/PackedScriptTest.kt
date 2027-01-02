@@ -20,6 +20,26 @@ class PackedScriptTest {
         )
     }
 
+    @Test fun eachLiteralCanUseEitherQuote() {
+        for (payload in listOf('\'', '"')) {
+            for (dictionary in listOf('\'', '"')) {
+                for (delimiter in listOf('\'', '"')) {
+                    val text = "}(${payload}0 ${payload},36,1,${dictionary}word${dictionary}.split(${delimiter}|${delimiter})"
+                    assertEquals(text, listOf("word "), PackedScript.unpackAll(text))
+                }
+            }
+        }
+    }
+
+    @Test fun escapedQuotesAndPipeSeparatorsAreRecognized() {
+        for (pipe in listOf("\\|", "\\x7C", "\\u007c")) {
+            val text = """}("0 \"1\"",36,2,'a\'b|value'.split("$pipe")"""
+            assertEquals(listOf("""a'b "value""""), PackedScript.unpackAll(text))
+        }
+        assertEquals(emptyList<String>(), PackedScript.unpackAll("""}("0",36,1,'word'.split("|')"""))
+        assertEquals(emptyList<String>(), PackedScript.unpackAll("""}("0",36,1,'word'.split("||")"""))
+    }
+
     @Test fun anotherQueryDoesNotProveTheSelectedStream() {
         val selected = "https://cdn.test/manifest?channel=one"
         assertNull(StreamLinkRefresh.findFresh(selected, "https://cdn.test/manifest?channel=two"))
@@ -46,6 +66,13 @@ class PackedScriptTest {
             assertEquals(start, emptyList<String>(), PackedScript.unpackAll(text))
             assertTrue("$start read ${text.reads} characters of ${text.length}", text.reads <= 10L * text.length)
         }
+    }
+
+    @Test fun mixedMalformedCandidatesAreReadAFixedNumberOfTimes() {
+        val malformed = "}(\"a\",36,1,'x\\'y" + "}('a',36,1,\"x\\\"y"
+        val text = Counted(malformed.repeat(10_000))
+        assertEquals(emptyList<String>(), PackedScript.unpackAll(text))
+        assertTrue("read ${text.reads} characters of ${text.length}", text.reads <= 12L * text.length)
     }
 
     @Test fun spacesBetweenTheArgumentsAreAllowed() {

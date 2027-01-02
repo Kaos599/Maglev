@@ -24,6 +24,8 @@ import type {
 import { STREAM_COPY } from '../assistant/sse.ts';
 import { buildSystemPrompt } from '../assistant/systemPrompt.ts';
 import { modelDisplayName } from '../assistant/models.ts';
+import { commonCopy } from '../../constants/commonCopy.ts';
+import { phoneLanguage } from '../i18n/locale.ts';
 import {
   COPY,
   turnInitial,
@@ -50,13 +52,13 @@ const REVALIDATE_TIMEOUT_MS = 20_000;
 const EXECUTE_TIMEOUT_MS = 60_000;
 
 /** Shown when a saved chat was mid-turn and the process ended. Offers Retry, which asks the last question again. */
-export const INTERRUPTED = 'Interrupted. Tap Retry to ask again.';
+export const INTERRUPTED = commonCopy.assistantController.interrupted;
 /** Debounce for saving the chat while it changes. A turn start and a turn end save at once. */
 export const SAVE_DEBOUNCE_MS = 500;
 
 const SLOW_PREP = 'That took too long. Ask me again.';
-const SLOW_CHECK = 'That took too long to check. Try again.';
-const SLOW_RUN = "That is taking too long. Check your downloads before you try again.";
+const SLOW_CHECK = commonCopy.assistantController.slowCheck;
+const SLOW_RUN = commonCopy.assistantController.slowRun;
 
 export interface ChatTimers {
   setTimeout(fn: () => void, ms: number): unknown;
@@ -154,10 +156,11 @@ function withStop(text: string): string {
 
 /** "Step 2 of 3 stopped: It no longer fits. Step 3 did not run." */
 function planStopMessage(step: number, total: number, reason: string, notRun: readonly number[]): string {
-  let out = `Step ${step + 1} of ${total} stopped: ${withStop(bareReason(reason))}`;
-  if (notRun.length === 1) out += ` Step ${notRun[0] + 1} did not run.`;
-  else if (notRun.length > 1) out += ` Steps ${notRun[0] + 1} to ${notRun[notRun.length - 1] + 1} did not run.`;
-  return out;
+  const copy = commonCopy.assistantController;
+  const stopped = copy.planStepStopped({ step: step + 1, total, reason: withStop(bareReason(reason)) });
+  if (notRun.length === 1) return copy.planNextStepSkipped({ stopped, step: notRun[0] + 1 });
+  if (notRun.length > 1) return copy.planStepsSkipped({ stopped, from: notRun[0] + 1, to: notRun[notRun.length - 1] + 1 });
+  return stopped;
 }
 
 interface ToolBatch {
@@ -204,10 +207,10 @@ export function goneTargets(
  */
 function nonEnglishLanguage(locale?: string): string | undefined {
   try {
-    const tag = locale ?? Intl.DateTimeFormat().resolvedOptions().locale;
+    const tag = locale ?? phoneLanguage();
     if (!tag || /^en(?:[-_]|$)/i.test(tag)) return undefined;
     const lang = tag.split(/[-_]/)[0];
-    const name = new Intl.DisplayNames(['en'], { type: 'language' }).of(lang);
+    const name = new Intl.DisplayNames(['en'], { type: 'language' }).of(lang); // i18n-ok: the system prompt names the device language in English
     return name && name !== lang ? name : undefined;
   } catch {
     return undefined;
@@ -325,7 +328,9 @@ export function createChatController(deps: ChatDeps): ChatController {
       const restoredItems = restoreItems(saved.items);
       let maxId = 0;
       for (const i of restoredItems) {
-        const n = Number(i.id.replace(/^[a-z]+/, ''));
+        if (i.kind === 'card') runner.registry.reserve(i.id);
+        if (i.kind === 'results') for (const result of i.results) runner.registry.reserve(result.handle);
+        const n = /^[a-z][1-9][0-9]{0,8}$/.test(i.id) ? Number(i.id.slice(1)) : 0;
         if (Number.isFinite(n) && n > maxId) maxId = n;
       }
       nextId = maxId + 1;
@@ -514,7 +519,7 @@ export function createChatController(deps: ChatDeps): ChatController {
         preps.clear();
         // Leaving the app is not the user's choice, so it offers Retry. The Stop button keeps the plain note.
         if (e.background) pushError(COPY.stoppedAway);
-        else pushNote('Stopped.');
+        else pushNote(commonCopy.assistantController.stoppedByUser);
         break;
       case 'appendText':
         appendText(e.text);
@@ -739,10 +744,10 @@ export function createChatController(deps: ChatDeps): ChatController {
     void run
       .catch((): ToolRunOutput => ({ content: toolErrorContent('tool_failed', 'That did not work.') }))
       .then((out) => {
+        // Abandoned by Stop, Clear, timeout or a newer batch: the call ID may already belong to a new tool.
+        if (batch !== mine || ac.signal.aborted || !mine || !mine.pending.has(callId)) return;
         toolAborts.delete(callId);
         clearToolTimer(callId);
-        // Abandoned by Stop, Clear, timeout or a newer batch: the machine already has its answer.
-        if (batch !== mine || ac.signal.aborted || !mine || !mine.pending.has(callId)) return;
         settleProgress(callId, contentFailed(out.content), out.detail);
         if (out.results && out.results.length > 0) push({ kind: 'results', id: newId('s'), results: out.results as ResultCardView[] });
         if (out.question) push({ kind: 'question', id: newId('q'), question: out.question.question, options: out.question.options });
@@ -897,7 +902,7 @@ export function createChatController(deps: ChatDeps): ChatController {
         const ac = new AbortController();
         void timed(
           runner.revalidate(cardId, ac.signal).catch(
-            (): RevalidateResult => ({ ok: false, reason: 'Could not check this right now. Try again.' }),
+            (): RevalidateResult => ({ ok: false, reason: commonCopy.assistantController.checkFailed }),
           ),
           REVALIDATE_TIMEOUT_MS,
           { ok: false, reason: SLOW_CHECK } as RevalidateResult,
@@ -909,12 +914,12 @@ export function createChatController(deps: ChatDeps): ChatController {
         void (planSizes.has(cardId)
           ? runPlan(cardId, planSizes.get(cardId) as number)
           : timed(
-              runner.execute(cardId).catch((): ExecuteResult => ({ ok: false, code: 'failed', message: 'That did not work. Try again.' })),
+              runner.execute(cardId).catch((): ExecuteResult => ({ ok: false, code: 'failed', message: commonCopy.assistantController.failed })),
               EXECUTE_TIMEOUT_MS,
               { ok: false, code: 'timeout', message: SLOW_RUN } as ExecuteResult,
             )
         )
-          .catch((): ExecuteResult => ({ ok: false, code: 'failed', message: 'That did not work. Try again.' }))
+          .catch((): ExecuteResult => ({ ok: false, code: 'failed', message: commonCopy.assistantController.failed }))
           .then((r) => cardEvent(cardId, r.ok ? { type: 'EXEC_OK', summary: r.summary } : { type: 'EXEC_ERR', code: r.code, message: r.message }));
         break;
       case 'appendToolNote': {
@@ -951,7 +956,7 @@ export function createChatController(deps: ChatDeps): ChatController {
       switch (eff.type) {
         case 'revalidate': {
           const r: RevalidateResult = await timed(
-            runner.revalidate(stepId(cardId, eff.step)).catch((): RevalidateResult => ({ ok: false, reason: 'Could not check this right now. Try again.' })),
+            runner.revalidate(stepId(cardId, eff.step)).catch((): RevalidateResult => ({ ok: false, reason: commonCopy.assistantController.checkFailed })),
             REVALIDATE_TIMEOUT_MS,
             { ok: false, reason: SLOW_CHECK } as RevalidateResult,
           );
@@ -960,7 +965,7 @@ export function createChatController(deps: ChatDeps): ChatController {
         }
         case 'execute': {
           const r: ExecuteResult = await timed(
-            runner.execute(stepId(cardId, eff.step)).catch((): ExecuteResult => ({ ok: false, code: 'failed', message: 'That did not work. Try again.' })),
+            runner.execute(stepId(cardId, eff.step)).catch((): ExecuteResult => ({ ok: false, code: 'failed', message: commonCopy.assistantController.failed })),
             EXECUTE_TIMEOUT_MS,
             { ok: false, code: 'timeout', message: SLOW_RUN } as ExecuteResult,
           );
@@ -978,7 +983,7 @@ export function createChatController(deps: ChatDeps): ChatController {
           break;
       }
     }
-    return { ok: false, code: 'plan_halted', message: 'The plan stopped. Try again.' };
+    return { ok: false, code: 'plan_halted', message: commonCopy.assistantController.stopped };
   }
 
   // ---- public actions -------------------------------------------------------------------------------
@@ -1007,12 +1012,15 @@ export function createChatController(deps: ChatDeps): ChatController {
   function dismiss(cardId: string): void {
     dispatch({ type: 'Dismiss', cardId });
   }
-  function retryLast(): void {
+  function retryLast(errorId: string): void {
     // Only a turn that ended in an error with Retry can be re-run.
     const tail = items[items.length - 1];
-    if (!tail || tail.kind !== 'error' || tail.action !== 'retry') return;
+    if (!tail || tail.kind !== 'error' || tail.action !== 'retry' || tail.id !== errorId) return;
     const p = getPrefs();
-    dispatch({ type: 'Retry', enabled: p.enabled, warningAccepted: p.warningAcceptedAt !== null, hasKey: hasKey() });
+    const keyReady = hasKey();
+    // A cold start may restore the chat before secure storage returns its saved key.
+    if (!keyReady && p.keyRef !== null) return;
+    dispatch({ type: 'Retry', enabled: p.enabled, warningAccepted: p.warningAcceptedAt !== null, hasKey: keyReady });
   }
   /** One function for the life of the chat, like the others here: a handler made per snapshot would redraw every card. */
   function sourceFor(handle: string): string | undefined {
@@ -1035,7 +1043,7 @@ export function createChatController(deps: ChatDeps): ChatController {
     dispatch({
       type: 'Send',
       text: `Tell me more about ${handle}. Is it a good pick?`,
-      display: title ? `Tell me about ${title}` : 'Tell me more about this one. Is it a good pick?',
+      display: title ? commonCopy.assistantController.askAboutTitle({ title }) : commonCopy.assistantController.askAboutResult,
       enabled: p.enabled,
       warningAccepted: p.warningAcceptedAt !== null,
       hasKey: hasKey(),

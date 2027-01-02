@@ -1,3 +1,4 @@
+import { afterSheetCloses } from '../browser/FloatingSheet';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -9,11 +10,12 @@ import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
 import { debridSettingsCopy as settingsCopy, debridSheetCopy as copy } from '../../constants/debridSettingsCopy';
-import { accountCheckCopy, DEBRID_NAMES, debridErrorCopy, isExperimentalService } from '../../utils/debridCopy';
+import { accountCheckCopy, DEBRID_NAMES, debridErrorCopy } from '../../utils/debridCopy';
 import { activeJobCount, isFreeTorBox, planText } from '../../utils/debridAccounts';
 import { Button, ButtonPair, Sheet, TextField } from '../ui';
 import { useCopied } from '../motion';
 import { copiedCopy } from '../../constants/copy';
+import { decisionCopy } from '../../constants/decisionCopy';
 
 type View_ = 'start' | 'code' | 'key' | 'connected';
 type SignInAttempt = { service: DebridService; id: DebridSignInId };
@@ -24,9 +26,9 @@ const DEFAULT_POLL_SEC = 5;
 
 /**
  * Services with no sign-in to offer from here, only a pasted API key: Offcloud has none on its website for apps, and
- * Premiumize's OAuth device code needs a registered client id Maglev doesn't have yet.
+ * Premiumize's OAuth device code needs a registered client id, and Debrid-Link uses a personal API key.
  */
-const KEY_ONLY: ReadonlySet<DebridService> = new Set<DebridService>(['offcloud', 'premiumize']);
+const KEY_ONLY: ReadonlySet<DebridService> = new Set<DebridService>(['offcloud', 'premiumize', 'debridlink']);
 
 /**
  * One debrid account: connect (sign in on the service's site with a short code or PIN, or paste a key), see the account,
@@ -82,6 +84,8 @@ export function DebridAccountSheet({
     keyDraft.current = value;
     setRenderedKey(value);
   }, []);
+  const [moving, setMoving] = useState(false);
+  const handoff = useRef<object | null>(null);
   const [confirm, setConfirm] = useState<{ jobs: number } | null>(null);
   const disconnectInFlight = useRef(false);
   // A sign-in that is open. Closing the sheet, or a new start, ends the previous one.
@@ -90,7 +94,7 @@ export function DebridAccountSheet({
   const opening = useMemo(() => ({ visible, confirm, service, attempt, view, connected }),
     [visible, confirm, service, attempt, view, connected]);
   const committedOpening = useRef<typeof opening | null>(null);
-  const ownsOpening = () => committedOpening.current === opening;
+  const ownsOpening = () => committedOpening.current === opening && !handoff.current;
 
   const cancelSession = useCallback(() => {
     const current = live.current;
@@ -106,6 +110,23 @@ export function DebridAccountSheet({
     committedOpening.current = opening;
     return () => { committedOpening.current = null; };
   }, [opening]);
+
+  useLayoutEffect(() => {
+    setMoving(false);
+    return () => { handoff.current = null; };
+  }, [visible, service]);
+  const moveToConfirm = (next: typeof confirm) => {
+    if (!ownsOpening() || handoff.current) return;
+    const ticket = {};
+    handoff.current = ticket;
+    setMoving(true);
+    afterSheetCloses(() => {
+      if (handoff.current !== ticket) return;
+      handoff.current = null;
+      if (ownsOpening()) setConfirm(next);
+      setMoving(false);
+    });
+  };
 
   const close = () => {
     if (!ownsOpening() || confirm) return;
@@ -290,7 +311,7 @@ export function DebridAccountSheet({
     haptic('warn');
     const ticket = generation.current;
     const jobs = await activeJobCount(service);
-    if (ownsOpening() && ticket === generation.current) setConfirm({ jobs });
+    if (ownsOpening() && ticket === generation.current) moveToConfirm({ jobs });
   };
   const disconnect = async () => {
     if (!ownsOpening() || !confirm || busy || disconnectInFlight.current) return;
@@ -335,8 +356,7 @@ export function DebridAccountSheet({
 
   const closeConfirm = () => {
     if (!ownsOpening() || !confirm || busy || disconnectInFlight.current) return;
-    committedOpening.current = null;
-    setConfirm(null);
+    moveToConfirm(null);
   };
 
   const problemLine =
@@ -355,14 +375,13 @@ export function DebridAccountSheet({
 
   return (
     <>
-      <Sheet visible={visible && !confirm} onClose={close} title={title}>
+      <Sheet visible={visible && !moving && !confirm} onClose={close} title={title}>
         <View style={s.body}>
           {view === 'start' ? (
             <>
               <Text style={s.text}>
                 {signedOut ? copy.signedOutBody(name) : KEY_ONLY.has(service) ? copy.connectBodyKeyOnly(name) : copy.connectBody(name)}
               </Text>
-              {isExperimentalService(service) ? <Text style={s.muted}>{copy.experimental(name)}</Text> : null}
               {problemLine ? <Text style={s.problem} accessibilityLiveRegion="polite">{problemLine}</Text> : null}
               {signedOut ? <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} /> : null}
               {KEY_ONLY.has(service) ? (
@@ -453,7 +472,6 @@ export function DebridAccountSheet({
                 {planText(account) ? <Text style={s.text}>{planText(account)}</Text> : null}
               </View>
               {isFreeTorBox(account) ? <Text style={s.text}>{settingsCopy.torboxFreeNote}</Text> : null}
-              {isExperimentalService(service) ? <Text style={s.muted}>{copy.experimental(name)}</Text> : null}
               <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} />
               {checking ? (
                 <>
@@ -469,13 +487,13 @@ export function DebridAccountSheet({
         </View>
       </Sheet>
 
-      <Sheet visible={visible && !!confirm} onClose={closeConfirm} title={copy.disconnectTitle(name)}>
+      <Sheet visible={visible && !moving && !!confirm} onClose={closeConfirm} title={copy.disconnectTitle(name)}>
         <View style={s.body}>
           <Text style={s.text}>{copy.disconnectBody(name)}</Text>
           {confirm && confirm.jobs > 0 ? <Text style={s.text}>{copy.disconnectJobs(confirm.jobs, name)}</Text> : null}
           <ButtonPair>
-            <Button label={copy.disconnect} variant="dangerFilled" fullWidth onPress={() => void disconnect()} loading={busy} />
-            <Button label={copy.cancel} variant="secondary" fullWidth onPress={closeConfirm} disabled={busy} />
+            <Button label={decisionCopy.confirm.debridAccount} variant="dangerFilled" fullWidth onPress={() => void disconnect()} loading={busy} />
+            <Button label={decisionCopy.cancel.debridAccount} variant="secondary" fullWidth onPress={closeConfirm} disabled={busy} />
           </ButtonPair>
         </View>
       </Sheet>

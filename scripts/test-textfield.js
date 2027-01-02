@@ -2,6 +2,7 @@
 // Source-level contract for components/ui/TextField.tsx, the one text input.
 const fs = require('fs');
 const path = require('path');
+const { commonCopy } = require('../constants/commonCopy.ts');
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 let failed = 0;
 function check(name, cond) {
@@ -28,7 +29,7 @@ check('has trailing and bare props', /\btrailing\?:/.test(code) && /\bbare\?:/.t
 check('trailing renders inside the box before the clear button', /\{trailing\b[^\n]*\{trailing\}[^\n]*\n\s*\{showClear/.test(code));
 check(
   'bare returns only the TextInput, with theme placeholder and selection colours, and passes selection through',
-  /if \(bare\) \{\s*return \(\s*<TextInput[\s\S]*?placeholderTextColor=\{colors\.textFaint\}[\s\S]*?selectionColor=\{selectionColor\(colors\)\}[\s\S]*?\{\.\.\.rest\}[\s\S]*?\/>\s*\);\s*\}/.test(code),
+  /if \(bare\) \{\s*return \(\s*<TextInput[\s\S]*?placeholderTextColor=\{colors\.textMuted\}[\s\S]*?selectionColor=\{selectionColor\(colors\)\}[\s\S]*?\{\.\.\.rest\}[\s\S]*?\/>\s*\);\s*\}/.test(code),
 );
 check('no hex or rgba literals', !/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(code));
 check('no raw spacing, radius or size numbers in styles', !/(padding\w*|margin\w*|gap|borderRadius|fontSize|minHeight|height|width):\s*\d{2,}/.test(styles));
@@ -37,7 +38,7 @@ check('surface fill and 1 px hairline', /backgroundColor: c\.surface/.test(style
 check('focus border is colors.accent, error border colors.danger', /focused && !disabled \? colors\.accent/.test(code) && /invalid \? colors\.danger/.test(code));
 check(
   'placeholder, selection and text colours come from the theme',
-  /placeholderTextColor=\{colors\.textFaint\}/.test(code) &&
+  /placeholderTextColor=\{colors\.textMuted\}/.test(code) &&
     /selectionColor=\{selectionColor\(colors\)\}/.test(code) &&
     /color: c\.text/.test(styles) &&
     /inputDisabled: \{ color: c\.textFaint/.test(styles),
@@ -51,14 +52,18 @@ check(
 );
 check(
   'clear button is an IconButton labelled "Clear", shown only with text',
-  /<IconButton[^>]*accessibilityLabel=\{clearLabel\}/.test(code) && /clearLabel = 'Clear'/.test(code) && /showClear = clearable && editable && typeof value === 'string' && value\.length > 0/.test(code),
+  commonCopy.actions.clear === 'Clear'
+  && /<IconButton[^>]*accessibilityLabel=\{clearLabel\}/.test(code) && /clearLabel = commonCopy\.actions\.clear/.test(code)
+  && /showClear = clearable && editable && typeof value === 'string' && value\.length > 0/.test(code),
 );
 check('clear button keeps a 44x44 target (IconButton box)', /box: \{ width: (44|touch\.min), height: (44|touch\.min)/.test(read('components/ui/IconButton.tsx')));
 check(
   'error renders an icon and text, as an alert',
   /<PixelIcon name="warning"[\s\S]{0,120}<Text style=\{styles\.error\}>\{error\}/.test(code) && /accessibilityRole="alert"/.test(code),
 );
-check('help and error are announced via accessibilityHint', /accessibilityHint=\{accessibilityHint \?\? hint\}/.test(code) && /Error: \$\{error\}/.test(code));
+check('help and error are announced via accessibilityHint', commonCopy.fieldError({ error: 'Example' }) === 'Error: Example'
+  && /accessibilityHint=\{accessibilityHint \?\? hint\}/.test(code)
+  && /const hint = error \? commonCopy\.fieldError\(\{ error \}\) : help \|\| undefined/.test(code));
 check('label feeds accessibilityLabel', /accessibilityLabel \?\? label \?\? placeholder/.test(code));
 check('visible label uses type.bodyStrong', /label: \{ \.\.\.type\.bodyStrong/.test(styles));
 check('disabled has no focus ring', /focused && !disabled/.test(code));

@@ -1,7 +1,35 @@
 //! Interactive adds reserve their proposed name under the same lock as insertion.
 use super::*;
 use crate::http_dl::sidecar::{PART_SUFFIX, SIDECAR_SUFFIX};
-use std::{collections::hash_map::RandomState, hash::BuildHasher, sync::OnceLock};
+use std::collections::{hash_map::RandomState, HashSet};
+use std::hash::BuildHasher;
+use std::sync::OnceLock;
+
+const COMPANIONS: &[&str] = &[PART_SUFFIX, SIDECAR_SUFFIX, ".video.part", ".audio.part", ".mux.tmp", ".tag.mux.tmp"];
+
+pub(super) type ReservedNames = HashSet<String>;
+
+/// A new name needs free work paths. A row finishing at its original name
+/// already owns the part and checkpoint there.
+pub(super) fn name_taken(dir: &Path, name: &str, reserved: &ReservedNames, own_name: Option<&str>) -> bool {
+    if reserved_name(reserved, name) || !absent(&dir.join(name)) {
+        return true;
+    }
+    COMPANIONS.iter().any(|suffix| {
+        let owned = own_name == Some(name) && [PART_SUFFIX, SIDECAR_SUFFIX].contains(suffix);
+        !owned && !absent(&dir.join(format!("{name}{suffix}")))
+    })
+}
+
+pub(super) fn reserved_name(reserved: &ReservedNames, name: &str) -> bool {
+    let held = |path: &str| reserved.contains(&path.to_lowercase());
+    held(name) || COMPANIONS.iter().any(|suffix| held(&format!("{name}{suffix}")))
+}
+
+pub(super) fn available_name(name: &str, taken: impl Fn(&str) -> bool) -> Option<String> {
+    let free = unique_name(name, &taken);
+    (!taken(&free)).then_some(free)
+}
 
 fn name_of(r: &DlRecord) -> &str {
     if r.name.is_empty() { r.requested_name.as_deref().unwrap_or("") } else { &r.name }
@@ -97,6 +125,10 @@ impl Downloads {
     ) -> Result<(PathBuf, Option<String>, bool), EngineError> {
         let sub = self.duplicate_type_folder(opts, frozen);
         let expected = Self::predicted_dir(base, &sub);
+        // Nothing can be tried on a card that is out. The download takes its folder there and waits for the card.
+        if card_is_out(base) {
+            return Ok((expected, (!sub.is_empty()).then_some(sub), false));
+        }
         let resolved = crate::relocate::resolve_type_subfolder(base, &sub)
             .map_err(|_| EngineError::new(ErrorCode::DiskFull, "Free up some space and try again"))?;
         if resolved.0 != expected {
@@ -111,18 +143,59 @@ impl Downloads {
 
     fn holds_name(&self, r: &DlRecord, dir: &Path, name: &str) -> bool {
         if r.state == State::Gone || name.is_empty() || !name_of(r).eq_ignore_ascii_case(name) { return false; }
+        self.predicted_folder(r) == dir
+    }
+
+    fn predicted_folder(&self, r: &DlRecord) -> PathBuf {
         let mut folder = PathBuf::from(&r.folder);
         if r.sort_pending {
             if let Some(sub) = self.resolve_sort_folder_name(r.sort_folders.as_ref(), r.sort_category.as_deref(), Some(name_of(r)), None, false, false) {
                 folder.push(sub);
             }
         }
-        folder == dir
+        folder
+    }
+
+    /// Snapshot the work paths that a torrent must preserve during file removal.
+    pub(crate) fn reservation_paths(&self, skip: &str) -> Vec<(String, Vec<PathBuf>)> {
+        let inner = self.inner.lock();
+        inner.records.values().filter(|r| r.state != State::Gone && r.id != skip).map(|r| {
+            let mut paths = Vec::new();
+            let predicted = self.predicted_folder(r);
+            let base = Path::new(&r.folder);
+            for folder in std::iter::once(base).chain((predicted != base).then_some(predicted.as_path())) {
+                for name in [Some(name_of(r)), r.ts_fallback.as_deref()].into_iter().flatten().filter(|n| !n.is_empty()) {
+                    paths.push(folder.join(name));
+                    if r.state != State::Finished || r.mux_needed || r.ts_fallback.is_some() {
+                        paths.extend(COMPANIONS.iter().map(|suffix| folder.join(format!("{name}{suffix}"))));
+                    }
+                }
+            }
+            (r.id.clone(), paths)
+        }).collect()
+    }
+
+    /// Build this index under the same lock that assigns the new name. A fallback
+    /// stored before publication also reserves its target across a restart.
+    pub(super) fn reserved_names(&self, inner: &Inner, dir: &Path, skip: Option<&str>) -> ReservedNames {
+        let mut names = ReservedNames::new();
+        for r in inner.records.values().filter(|r| r.state != State::Gone && Some(r.id.as_str()) != skip) {
+            let name = name_of(r);
+            let in_folder = Path::new(&r.folder) == dir || self.holds_name(r, dir, name);
+            if !in_folder {
+                continue;
+            }
+            for name in [Some(name), r.ts_fallback.as_deref()].into_iter().flatten().filter(|n| !n.is_empty()) {
+                names.insert(name.to_lowercase());
+                names.extend(COMPANIONS.iter().map(|suffix| format!("{name}{suffix}").to_lowercase()));
+            }
+        }
+        names
     }
 
     /// A second transfer may reserve a work path as its own final name before writing anything.
     fn work_names_free(&self, inner: &Inner, dir: &Path, name: &str) -> bool {
-        [PART_SUFFIX, SIDECAR_SUFFIX].iter().all(|suffix| {
+        COMPANIONS.iter().all(|suffix| {
             let work = format!("{name}{suffix}");
             absent(&dir.join(&work)) && !inner.records.values().any(|r| self.holds_name(r, dir, &work))
         })
@@ -203,16 +276,21 @@ impl Downloads {
     /// its record, under the link the person gave, which no redirect changes. For another file the download starts over.
     /// False when the row must keep the facts it has: the whole file is already there, or storage can't tell or save the
     /// record. The transfer asks again before it touches anything, and ends on the storage's own error.
-    pub(super) fn before_new_facts(r: &mut DlRecord, live: &mut Live, size: Option<u64>, validator: Option<&str>, final_url: &str) -> bool {
+    pub(super) fn before_new_facts(r: &mut DlRecord, live: &mut Live, reply: &ProbeReply) -> bool {
+        // The server has answered: what it says counts from here, also when it gives no size.
+        r.seen_size = None;
         if r.stream.is_some() || r.keep_pending || r.name.is_empty() { return true; }
         match publication::find(r) {
             Ok(Found::Part(part)) if !part.whole => {}
             Err(_) | Ok(Found::Whole | Found::Part(_)) => return false,
             Ok(_) => return true,
         }
-        if r.size == size && r.validator.as_deref() == validator {
-            let link = if r.secret_link { origin_only(final_url) } else { r.url.clone() };
-            return Self::follow_link(r, live, &link).is_ok();
+        if r.size == reply.info.size && r.validator == reply.info.validator {
+            let link = if r.secret_link { origin_only(&reply.final_url) } else { r.url.clone() };
+            if Self::follow_link(r, live, &link).is_err() { return false; }
+            // Another target of the same link proves nothing either way. The record keeps the one its bytes belong to, and
+            // the transfer compares them before it goes on.
+            return true;
         }
         live.sidecar_changed();
         live.stopped = None;
@@ -224,20 +302,16 @@ impl Downloads {
         let dir = Path::new(&r.folder);
         if r.held == 0 { return self.work_names_free(inner, dir, name_of(r)); }
         !r.name.is_empty() && regular(&part_path(dir, &r.name))
-            && [PART_SUFFIX, SIDECAR_SUFFIX].iter().all(|suffix| {
+            && COMPANIONS.iter().all(|suffix| {
                 let work = format!("{}{suffix}", r.name);
                 !inner.records.values().any(|other| self.holds_name(other, dir, &work))
             }) && Self::sidecar_matches(r)
     }
 
-    /// Reuse the same three-path check after a queued copy's first probe and at writer admission.
+    /// Recheck the name and its companion files after probing and at writer admission.
     pub(super) fn keep_name(&self, inner: &Inner, dir: &Path, name: &str, skip: Option<&str>) -> Option<String> {
-        let taken = |n: &str| {
-            !absent(&dir.join(n)) || inner.records.values().any(|r| Some(r.id.as_str()) != skip && self.holds_name(r, dir, n))
-                || !self.work_names_free(inner, dir, n)
-        };
-        let free = unique_name(name, taken);
-        (!taken(&free)).then_some(free)
+        let reserved = self.reserved_names(inner, dir, skip);
+        available_name(name, |n| name_taken(dir, n, &reserved, None))
     }
 
     /// A URL match loses priority if a file or another transfer claims the requested name.

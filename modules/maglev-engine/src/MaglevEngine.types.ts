@@ -302,6 +302,11 @@ export type EngineErrorCode =
   | 'STALLED'
   /** The folder or drive a download writes to is gone. */
   | 'STORAGE_UNAVAILABLE'
+  /**
+   * Android refuses new files in the folder until the person allows access to all files. The download waits and goes on by
+   * itself; the code comes beside `storage_unavailable`.
+   */
+  | 'ALL_FILES_ACCESS_OFF'
   /** The file is bigger than the folder's file system allows. */
   | 'FILE_TOO_LARGE'
   /** Saving a file into the chosen folder didn't finish (for example the .torrent export). Retry is safe. */
@@ -476,6 +481,10 @@ export type EngineResult<T = object> =
       mergedTrackers?: number;
       /** Set with `HTTP_STATUS` (and `AUTH_REQUIRED`, `LINK_REFUSED`): the status the server answered. */
       httpStatus?: number;
+      /** Optional stream probe context. No request data or server text. */
+      liveHls?: boolean;
+      mediaStage?: 'root' | 'quality';
+      mediaReason?: 'empty' | 'nested' | 'changed_init' | 'page' | 'live' | 'protected' | 'unsupported' | 'http' | 'network' | 'too_large';
       /** Set by a failed update check or install: epoch ms when GitHub's wait ends, when known. */
       retryAt?: number;
       /** Set by a refused update download or install: the check that turned the file away, in the engine's own words. */
@@ -545,13 +554,15 @@ export interface Metadata {
   /** Matching local metadata can restore an existing deferred torrent. */
   canRepair?: true;
   infoHash: string;
+  /** SHA-256 of the exact local torrent file previewed, when available. */
+  torrentFileDigest?: string;
   name: string;
   totalBytes: number;
   files: MetadataFile[];
 }
 
 export interface SnapshotError {
-  code: 'DISK_FULL' | 'PERMISSION' | 'MEMBER_ACCESS_DENIED' | 'METADATA_TIMEOUT' | 'FILES_MISSING' | 'TRACKER' | 'INTERNAL';
+  code: 'DISK_FULL' | 'PERMISSION' | 'MEMBER_ACCESS_DENIED' | 'METADATA_TIMEOUT' | 'FILES_MISSING' | 'TRACKER' | 'INTERNAL' | 'ALL_FILES_ACCESS_OFF';
   message: string;
 }
 
@@ -914,7 +925,7 @@ export interface GovernanceConfig {
    * it when a download with `videoTags` is added and when its video is joined.
    */
   embedInVideo?: boolean;
-  /** Parts setting (1 to 32): the connection count for a download added with no `segments`. Saved for Kotlin. */
+  /** Parts setting (0 for Auto or 1 to 32): the range count for a download added with no `segments`. Saved for Kotlin. */
   downloadParts?: number;
   /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */
   streamChunks?: number;
@@ -949,7 +960,7 @@ export type DownloadState =
 export interface DownloadError {
   code: Extract<
     EngineErrorCode,
-    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'SITE_CHECK' | 'PAGE_INSTEAD' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED' | 'SHARE_PRIVATE' | 'SHARE_QUOTA' | 'SHARE_NOT_A_FILE' | 'SHARE_FOLDER' | 'SHARE_GONE' | 'SHARE_CHANGED'
+    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'SITE_CHECK' | 'PAGE_INSTEAD' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'ALL_FILES_ACCESS_OFF' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED' | 'SHARE_PRIVATE' | 'SHARE_QUOTA' | 'SHARE_NOT_A_FILE' | 'SHARE_FOLDER' | 'SHARE_GONE' | 'SHARE_CHANGED'
   >;
   message: string;
   httpStatus?: number | null;
@@ -1011,7 +1022,7 @@ export interface DownloadSnapshot {
   fromRead?: boolean;
   /** Saves sound only (set by the video-site screens and jobs). Absent on downloads from before the field. */
   sound?: boolean;
-  /** Bytes, or null while the server has not said. */
+  /** Bytes, or null while the server has not said. Until it does, the `seenSize` the add carried. */
   size: number | null;
   downloaded: number;
   downBps: number;
@@ -1118,11 +1129,11 @@ export interface DownloadSnapshot {
 }
 
 // ---------------------------------------------------------------------------
-// Debrid services (TorBox, AllDebrid, Real-Debrid, Offcloud). Contract: handbook/engine-boundary.md "Debrid services".
+// Debrid services. Contract: handbook/engine-boundary.md "Debrid services".
 // ---------------------------------------------------------------------------
 
-/** All five are labelled Experimental in the app, and each needs a paid plan with that service. */
-export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud' | 'premiumize';
+/** Each service needs a paid plan. */
+export type DebridService = 'torbox' | 'alldebrid' | 'realdebrid' | 'offcloud' | 'premiumize' | 'debridlink';
 
 /**
  * `sign_in`: the service refused the saved key, so the account needs "Sign in again". `checking`: an older version saved
@@ -1256,6 +1267,8 @@ export type DebridJobAction = 'fetch' | 'retry' | 'cancel' | 'resend' | 'forget'
 
 export interface AddDebridOptions {
   service: DebridService;
+  /** Digest returned by the preview, required when sending a local torrent file. */
+  expectedTorrentFileDigest?: string;
   /** Keys of the files to take; omitted means all of them (or a choice later when there are several). */
   onlyFiles?: string[];
   folder?: string;
@@ -1264,10 +1277,11 @@ export interface AddDebridOptions {
 }
 
 /** The adaptive stream format of a saved link. */
-export type StreamKind = 'hls' | 'dash';
+export type StreamKind = 'hls' | 'dash' | 'smooth';
 
 export interface DownloadStream {
   kind: StreamKind | 'parts';
+  canVerifyPartial?: boolean;
   segmentsDone: number;
   segmentsTotal: number;
 }
@@ -1296,6 +1310,7 @@ export interface StreamVariant {
 }
 
 export interface StreamAudioTrack {
+  codecs?: string | null;
   id: string;
   lang: string | null;
   name: string | null;
@@ -1309,6 +1324,7 @@ export interface StreamProbe {
   durationSec: number;
   variants: StreamVariant[];
   audioTracks: StreamAudioTrack[];
+  subtitleTracks?: { id: string; name: string; lang: string | null; format: 'vtt' | 'ttml' }[];
 }
 
 /**
@@ -1348,13 +1364,18 @@ export interface DownloadOptions {
   /** Automatic probes must leave a stopped engine stopped until the restart button is pressed. */
   passiveProbe?: boolean;
   duplicateMime?: string | null;
+  /**
+   * The size in bytes the screen showed before the add. The engine only shows it, as `size`, until the server first answers
+   * the download, and never treats it as a fact about the file. Anything but a whole number above 0 is ignored.
+   */
+  seenSize?: number | null;
   openTicket?: string;
   name?: string | null;
   folder?: string | null;
   paused?: boolean;
   /** Add to queue: adds it paused and marks it `notStarted` until it is started. Kotlin reads it, Rust never sees it. */
   queued?: boolean;
-  /** 1 to 32 connections. Left out, the engine uses the Parts setting Kotlin was last given (8 before the first push). */
+  /** 0 for Auto or 1 to 32 ranges, with up to 32 primary requests and 4 Boost requests at once. Left out, the engine uses the Parts setting Kotlin was last given (Auto on a fresh install). */
   segments?: number;
   headers?: {
     Cookie?: string;
@@ -1479,6 +1500,8 @@ export interface DownloadOptions {
   lyricsPrivate?: boolean;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
   audioCoverPath?: string;
+  /** Non-private audio only. The native add consumes this thumbnail URL in memory and never saves it in a job. */
+  audioCoverUrl?: string;
   /**
    * What a video from a video site carries inside its MP4 once its video and sound are joined (or its stream rewrapped):
    * Kotlin keeps it and fetches the thumbnail when the download is added; the engine never sees it. Ignored while
@@ -1519,6 +1542,9 @@ export interface TypeFolderHealth {
 
 export interface StorageStatus {
   path: string;
+  /** The current destination for new downloads. Older snapshots can omit both fields. */
+  mode?: DownloadFolder['mode'] | 'default';
+  uri?: string | null;
   fallback: boolean;
   /** The chosen folder can't be reached: its permission is gone or the folder itself was deleted. */
   safLost: boolean;
@@ -1537,6 +1563,8 @@ export interface NativePermissionStatus {
   notifications: NotificationPermission;
   batteryUnrestricted: boolean;
   legacyStorage: 'granted' | 'denied' | 'n/a';
+  /** Android's access to all files. 'unavailable' where nobody can give it (Android 10 and older, a build without the permission). */
+  allFiles?: 'unavailable' | 'off' | 'on';
   /** Times Android killed Maglev while transfers were running (headless restarts after an unclean stop). */
   backgroundKills?: number;
   /** Manufacturer known for aggressive background killing (link to dontkillmyapp.com), else null. */
@@ -1903,7 +1931,7 @@ export interface MaglevEngineApi {
     userAgent: string,
     options: { cookie?: string | null; referer?: string | null },
     timeoutMs: number,
-  ): Promise<EngineResult<{ url: string; userAgent: string }>>;
+  ): Promise<EngineResult<{ url: string; userAgent: string; referer?: string }>>;
   /**
    * The page's files as trimmed yt-dlp JSON text. Never throws. With a `readId`, `videoSitesCancel(readId)` kills the
    * read, which then resolves `CANCELLED`. A fresh cached read of the link, or one still running, is reused; `fresh`
@@ -2012,7 +2040,9 @@ export interface MaglevEngineApi {
   signInStatus(siteOrUrl: string): Promise<EngineResult<SignInStatus>>;
   signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>>;
   /** Adds the site (or gives it a new `addedAt` when listed) and takes it off the declined list. */
-  signInAddSite(siteOrUrl: string): Promise<EngineResult<{ site: string }>>;
+  signInAddSite(siteOrUrl: string, playlistFirst?: boolean): Promise<EngineResult<{ site: string }>>;
+  /** Change sign-in order for playlists from an existing listed site. */
+  signInPlaylistFirst(site: string, enabled: boolean): Promise<EngineResult<{ playlistFirst: boolean }>>;
   /** The next-time question's No: the question never shows for the site again. */
   signInDeclineSite(site: string): Promise<EngineResult<{}>>;
   /** The sign-in tab's first page has loaded: Kotlin notes the cookies the jar holds for the site. */
@@ -2026,8 +2056,8 @@ export interface MaglevEngineApi {
   /** Imports a Netscape cookies.txt (a content URI), replacing any earlier file. Errors are `COOKIES_FILE_*`. */
   signInImportCookies(contentUri: string): Promise<EngineResult<{ sites: string[]; cookies: number; skipped: number }>>;
   signInRemoveCookies(): Promise<EngineResult<{}>>;
-  /** True when private browser views get their own profile (private cookies never reach the normal jar). */
-  browserPrivateIsolation(): Promise<EngineResult<{ profiles: boolean }>>;
+  /** Reports profile support and whether private views have closed and the shared cookie jar is clean. */
+  browserPrivateIsolation(retryCleanup?: boolean): Promise<EngineResult<{ profiles: boolean; ready: boolean }>>;
   /** The yt-dlp version the app downloaded itself, or null while the bundled one is in use. */
   videoSitesVersion(): Promise<string | null>;
   /** The yt-dlp version in use (null while the bundled one is) and when it was last checked (epoch ms, null if never). */
@@ -2080,7 +2110,7 @@ export interface MaglevEngineApi {
   // Debrid services. Without the native module these answer `UNSUPPORTED` (web) or the dev mock's pretend accounts (dev only).
   /** Every service, connected or not. */
   debridAccounts(): Promise<EngineResult<{ accounts: DebridAccount[] }>>;
-  /** Sign-in by device code (TorBox, Real-Debrid) or PIN (AllDebrid). Offcloud has none: its key is pasted. Errors: DEBRID_UNAVAILABLE, DEBRID_NETWORK_REFUSED, NETWORK. */
+  /** Sign-in by device code (TorBox, Real-Debrid) or PIN (AllDebrid). Offcloud, Premiumize and Debrid-Link use pasted keys. Errors: DEBRID_UNAVAILABLE, DEBRID_NETWORK_REFUSED, NETWORK. */
   debridConnectStart(service: DebridService, attemptId: DebridSignInId): Promise<EngineResult<DebridConnectStart>>;
   /** Kotlin saves the key when the user approved; the answer never holds it. */
   debridConnectPoll(service: DebridService, attemptId: DebridSignInId): Promise<EngineResult<{ state: DebridConnectState; name?: string | null }>>;
@@ -2433,6 +2463,7 @@ export interface SignInUse {
 export type SignInStatusWord = 'signedIn' | 'notSignedIn' | 'signedInHere' | 'notSignedInYet' | 'file' | 'private';
 
 export interface SignInStatus {
+  playlistFirst?: boolean;
   site: string;
   listed: boolean;
   /** You answered No to the next-time question. */

@@ -9,3 +9,7 @@ An inspection chooses one video and one audio rendition. The master may reorder 
 `DefaultSelection` additionally records the automatic audio identity and held bytes across a reread and stop. A removed or ambiguous automatic track is refused without dropping saved bytes; `DefaultFallback.cfg` rejects silently switching to another track. Legacy positional IDs cannot establish a master identity and are refused on resolve. The UI recovery action is outside the model.
 
 `SiteAudioGuard` models starting a video-site row when the reader identifies different audio languages for the same HLS master at the target height. The selected variant must advertise separate audio and scope the unique exact match for the selected language. `SiteAudioGuardIgnored.cfg` rejects ignoring the language conflict. `SiteAudioGuardGlobal.cfg` rejects choosing from all probe tracks. The model takes normalized language tags and master identity as inputs. Its ordinary result delegates to existing selection rules.
+
+### Signed track renewal
+
+`SignedRenewal` models the decision to append to a retained renewable HLS download. Each track may be unchanged or carry a new signature on a unique stable ID within the same presentation and child resource. Unscoped rotation, duplicated IDs, and different programs or paths stop the download. The prefix represents the result of comparing previously written bytes. The negative bandwidth model accepts a substitution with the same advertised bitrate. Rust tests cover the concrete URI comparisons, uniqueness before filtering and prefix checks.

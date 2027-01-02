@@ -6,11 +6,14 @@
  * needs a choice there (Needs your choice), not Resume. Resume is not offered for it, "Resume all" and bulk Resume
  * skip it, and a Resume that reaches the engine anyway explains itself.
  */
-import { notices } from '../../constants/copy.ts';
+import { engineText } from '../../utils/engineText.ts';
+import { engineActionMessages } from '../../constants/coreMessagesCopy.ts';
+import { allFilesAccessCopy, notices } from '../../constants/copy.ts';
+import { transfersCopy } from '../../constants/transfersCopy.ts';
 import { isHeldByFiles, needsChoice } from './model.ts';
 
 /** The toast action that goes to the torrent's page, where the Recheck banner or the folder choice is. */
-export const OPEN_TORRENT_LABEL = 'Open';
+export const OPEN_TORRENT_LABEL = transfersCopy.actions.open;
 
 export interface ResumeNotice {
   message: string;
@@ -25,13 +28,15 @@ export interface ResumeNotice {
 export function resumeFailureNotice(
   res: { code?: string; debugMessage?: string },
   torrent: { pausedBy?: string | null; health?: string | null } | undefined,
-  label: string,
+  label: string | undefined,
 ): ResumeNotice {
+  const message = label === undefined ? engineActionMessages.torrent.resumeUnnamed : notices.engine.resumeFailed(label);
   // FILES_MISSING always leads to the page: the engine tags the torrent in the same call, so the row may not show
   // the tag yet when the toast appears.
-  if (res.code === 'FILES_MISSING' && res.debugMessage) return { message: res.debugMessage, openTorrent: true };
-  if (res.code === 'UNSUPPORTED' && torrent && isHeldByFiles(torrent) && res.debugMessage) return { message: res.debugMessage, openTorrent: true };
-  return { message: notices.engine.resumeFailed(label), openTorrent: false };
+  if (res.code === 'FILES_MISSING' && res.debugMessage) return { message: engineText(res, message), openTorrent: true };
+  if (res.code === 'UNSUPPORTED' && torrent && isHeldByFiles(torrent) && res.debugMessage) return { message: engineText(res, message), openTorrent: true };
+  if (res.code === 'ALL_FILES_ACCESS_OFF') return { message: allFilesAccessCopy.heldSentence, openTorrent: true };
+  return { message, openTorrent: false };
 }
 
 /**

@@ -31,6 +31,26 @@ function check(name, cond, extra) {
   const search = read('components/settings/SettingsSearch.tsx');
   check('SettingsSearch passes the entry id as focus', /params:\s*\{[^}]*focus:\s*entry\.id\s*\}/.test(search));
 
+  const { searchSettings } = await import(path.join(root, 'utils/settingsIndex.ts'));
+  const { languageCopy } = await import(path.join(root, 'constants/languageCopy.ts'));
+  const tabs = read('app/(tabs)/settings.tsx');
+  const languagePath = path.join(root, 'app/settings/language.tsx');
+  const languagePage = fs.existsSync(languagePath) ? fs.readFileSync(languagePath, 'utf8') : '';
+  const generalRows = tabs.match(/const generalRows: RowSpec\[\] = \[([\s\S]*?)\];/)?.[1] ?? '';
+  check('General opens Language directly below Appearance',
+    /title: settingsACopy\.interface\.appearance[^}]*route: 'interface'[^}]*\},\s*\{[^}]*title: languageCopy\.label[^}]*route: 'language'/.test(generalRows));
+  const appearance = read('app/settings/interface.tsx');
+  check('Appearance no longer renders the Language picker', !/languageCopy|appearance\.appLanguage/.test(appearance));
+  const languageEntry = searchSettings('App language')[0];
+  check('Language search retains its stable focus ID on the dedicated page',
+    languageEntry?.id === 'appearance-language' && languageEntry.page === 'language' &&
+    !languageEntry.route && languageEntry.title === languageCopy.label && languageEntry.pageTitle === languageCopy.label &&
+    languageCopy.label === 'Language');
+  check('The Language page registers the same title as its search target',
+    /<SettingsPage title=\{languageCopy\.label\}/.test(languagePage) &&
+    /<FocusAnchor anchorKey=\{rowKey\(languageCopy\.label\)\}/.test(languagePage) &&
+    !!m && m(languageEntry, [f.rowKey(languageCopy.label)]) === f.rowKey(languageCopy.label));
+
   const parts = read('components/settings/SettingsParts.tsx');
   check('SettingsPage reads focus param', /useLocalSearchParams/.test(parts) && /focus/.test(parts));
   check('SettingsPage scrolls', /scrollTo\(/.test(parts) && /measureLayout/.test(read('components/settings/settingsFocus.tsx')));

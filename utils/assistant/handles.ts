@@ -29,6 +29,7 @@ const HANDLE_RE = /^([rtfc])([1-9][0-9]{0,8})$/;
 
 export class HandleRegistry {
   private readonly byHandle = new Map<string, { kind: HandleKind; value: HandleValue }>();
+  private readonly reserved = new Set<string>();
   private readonly byReal = new Map<string, string>();
   private readonly counters: Record<HandleKind, number> = { result: 0, transfer: 0, file: 0, card: 0 };
 
@@ -44,11 +45,30 @@ export class HandleRegistry {
     const key = realKey(kind, value);
     const existing = this.byReal.get(key);
     if (existing) return existing;
-    this.counters[kind] += 1;
-    const handle = `${PREFIX[kind]}${this.counters[kind]}`;
+    const handle = this.nextHandle(kind);
     this.byHandle.set(handle, { kind, value });
     this.byReal.set(key, handle);
     return handle;
+  }
+
+  private nextHandle(kind: HandleKind): string {
+    let handle: string;
+    do {
+      handle = `${PREFIX[kind]}${++this.counters[kind]}`;
+    } while (this.reserved.has(handle));
+    return handle;
+  }
+
+  /** Every proposal is a new action, even when Retry repeats a provider call id and history position. */
+  issueCard(): string {
+    const handle = this.nextHandle('card');
+    this.byHandle.set(handle, { kind: 'card', value: handle });
+    return handle;
+  }
+
+  /** Keep a restored row's identity out of circulation without reviving its old action or result. */
+  reserve(handle: string): void {
+    if (HandleRegistry.isHandle(handle)) this.reserved.add(handle);
   }
 
   /**
@@ -98,6 +118,7 @@ export class HandleRegistry {
   clear(): void {
     this.byHandle.clear();
     this.byReal.clear();
+    this.reserved.clear();
   }
 
   get size(): number {

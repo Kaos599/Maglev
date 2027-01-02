@@ -1,8 +1,8 @@
 //! The pure decisions of the URL download driver: how to read a probe answer, what a resume answer means,
-//! retry timing and pacing. No IO, no clock, no randomness (the caller passes the jitter).
+//! retry timing and pacing. The caller passes the jitter. HTTP dates are relative to the wall clock.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::machine::Event;
 use super::sidecar::safe_url;
@@ -16,6 +16,8 @@ pub struct Headers {
     pub accept_ranges: Option<String>,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
+    /// When the server sent the answer.
+    pub date: Option<String>,
     pub content_disposition: Option<String>,
     pub retry_after: Option<String>,
     /// The answer is clearly a check that a person is there. It only picks the words and the button.
@@ -52,14 +54,41 @@ pub enum ProbeVerdict {
     Stream,
 }
 
-/// A strong ETag wins; a weak one (`W/"..."`) is not a byte-exact validator, so Last-Modified is used instead.
+/// Restrict range stitching to RFC 9110 opaque tags that round-trip through HeaderValue.
+/// Dates can coincide across revisions. Weak tags and lossy, unquoted or combined fields
+/// cannot establish byte identity either.
+pub(super) fn strong_etag(value: &str) -> bool {
+    value.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+        .is_some_and(|s| s.bytes().all(|b| b == b'!' || (b'#'..=b'~').contains(&b)))
+}
+
+/// A file can change twice within the second its date names. The date stands for one version only when the answer was sent
+/// well after that second (RFC 9110, 8.8.2.2).
+pub(super) fn date_is_strong(h: &Headers) -> bool {
+    let at = |v: &Option<String>| v.as_deref().and_then(|v| httpdate::parse_http_date(v.trim()).ok());
+    matches!((at(&h.date), at(&h.last_modified)), (Some(sent), Some(changed))
+        if sent.duration_since(changed).is_ok_and(|age| age >= Duration::from_secs(60)))
+}
+
+/// Does this 206 carry the size and the very date (or unquoted tag) the record holds? Its start is checked by
+/// `judge_response`.
+pub(super) fn dated_range_holds(h: &Headers, total: Option<u64>, stored: &str) -> bool {
+    bare_resume_holds(h, total) && validator_matches(h, stored) == Some(true)
+}
+
+pub(super) fn range_matches(h: &Headers, stored: &str) -> bool {
+    strong_etag(stored) && h.etag.as_deref().map(str::trim) == Some(stored)
+}
+
+/// A date or an unquoted tag joins ranges only after the bytes on disk were compared with the link (`dated_resume` in the
+/// driver says when that is enough).
 pub fn pick_validator(etag: Option<&str>, last_modified: Option<&str>) -> Option<String> {
     if let Some(e) = etag.map(str::trim) {
         if !e.is_empty() && !e.starts_with("W/") && !e.starts_with("w/") {
             return Some(e.to_string());
         }
     }
-    last_modified.map(str::trim).filter(|l| !l.is_empty()).map(str::to_string)
+    last_modified.map(str::trim).filter(|l| !l.is_empty() && !strong_etag(l)).map(str::to_string)
 }
 
 /// `bytes 0-0/12345` gives `(Some(0), Some(0), Some(12345))`; `bytes */12345` gives `(None, None, Some(12345))`;
@@ -152,11 +181,11 @@ pub fn not_a_file(content_type: Option<&str>) -> bool {
 /// An HLS or DASH playlist, by its type or by the end of the link's path.
 fn is_playlist(content_type: Option<&str>, url: &str) -> bool {
     let ct = content_type.map(|c| c.split(';').next().unwrap_or("").trim().to_ascii_lowercase()).unwrap_or_default();
-    if matches!(ct.as_str(), "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "audio/mpegurl" | "audio/x-mpegurl" | "application/dash+xml") {
+    if matches!(ct.as_str(), "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "audio/mpegurl" | "audio/x-mpegurl" | "application/dash+xml" | "application/vnd.ms-sstr+xml") {
         return true;
     }
     let path = url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
-    path.ends_with(".m3u8") || path.ends_with(".mpd")
+    path.ends_with(".m3u8") || path.ends_with(".mpd") || path.ends_with(".ism/manifest") || path.ends_with(".isml/manifest")
 }
 
 /// Reads the answer to the `Range: bytes=0-0` probe.
@@ -256,8 +285,13 @@ pub fn judge_response(status: u16, h: &Headers, held: u64, total: Option<u64>, r
         206 => {
             let cr = h.content_range.as_deref();
             if is_whole_body_206(cr, h.content_length) {
-                let total = cr.and_then(parse_content_range).and_then(|(_, _, t)| t).or(h.content_length);
-                Reply::Body { offset: 0, total }
+                let learned = cr.and_then(parse_content_range).and_then(|(_, _, t)| t).or(h.content_length);
+                if total.zip(learned).is_some_and(|(expected, got)| expected != got)
+                    || h.content_length.zip(learned).is_some_and(|(len, got)| len != got)
+                {
+                    return Reply::Event(Event::ValidatorChanged);
+                }
+                Reply::Body { offset: 0, total: learned }
             } else {
                 Reply::Event(Event::ValidatorChanged)
             }
@@ -279,7 +313,7 @@ pub fn judge_response(status: u16, h: &Headers, held: u64, total: Option<u64>, r
 
 /// Judges the response to a GET against what the probe taught us (`total` and `validator` as stored).
 /// A page instead of the file is `NotAFile`; a fresh 200 whose length or validator differs from the probe is a
-/// changed file. A header the GET does not send cannot be compared and is let through.
+/// changed file. A strong ETag must also accompany the body that could become a resumable prefix.
 ///
 /// A 200 to a resume empties the part file and starts over, so it is taken only when it can still be the same file:
 /// a length or validator that differs from the stored one is a changed file instead, and the bytes held stay until
@@ -293,10 +327,22 @@ pub fn judge_get(
     validator: Option<&str>,
     ranged: bool,
 ) -> Reply {
+    // A full GET for an untrusted checkpoint cannot finish it via a range error.
+    if status == 416 && !ranged {
+        return Reply::Event(Event::ValidatorChanged);
+    }
     let reply = judge_response(status, h, held, total, ranged);
     // Writing from 0 over bytes already held needs proof that it is the same file; with nothing held, only a header
     // that disagrees stops it.
     let same_file = || if held > 0 { proves_same_file(h, total, validator) } else { may_be_same_file(h, total, validator) };
+    // Even a whole GET may break and be resumed. Never checkpoint an unverified prefix
+    // under the strong tag from the probe. This includes an ignored range on restart.
+    if matches!(reply, Reply::Body { .. } | Reply::Event(Event::Got200OnResume))
+        && !is_page(h.content_type.as_deref())
+        && validator.is_some_and(|v| strong_etag(v) && !range_matches(h, v))
+    {
+        return Reply::Event(Event::ValidatorChanged);
+    }
     let offset = match &reply {
         Reply::Body { offset, .. } => *offset,
         Reply::Event(Event::Got200OnResume) if !same_file() => return Reply::Event(Event::ValidatorChanged),
@@ -304,6 +350,9 @@ pub fn judge_get(
     };
     if is_page(h.content_type.as_deref()) {
         return Reply::Event(Event::NotAFile);
+    }
+    if status == 206 && ranged && validator.is_some_and(|v| !strong_etag(v)) {
+        return Reply::Event(Event::ValidatorChanged);
     }
     if offset == 0 && !same_file() {
         return Reply::Event(Event::ValidatorChanged);
@@ -367,7 +416,7 @@ pub(crate) fn validator_matches(h: &Headers, stored: &str) -> Option<bool> {
 
 /// Text that reads as a date rather than a tag: an HTTP date in any of its forms, or anything with a space and a
 /// clock time (`08:49:37`), which a server's own date format always has and an ETag never does.
-fn looks_like_date(s: &str) -> bool {
+pub(super) fn looks_like_date(s: &str) -> bool {
     is_http_date(s)
         || (s.contains(' ')
             && s.split_whitespace().any(|t| {
@@ -466,26 +515,38 @@ pub const RESERVE_BYTES: u64 = 200 * 1024 * 1024;
 /// ahead. FAT32's 4 GB limit then shows at the first write past it (EFBIG), with the same "bigger than the card's
 /// format allows" message.
 pub fn on_removable_card(folder: &std::path::Path) -> bool {
+    card_mount(folder).is_some()
+}
+
+/// Volume name and number of path components through its mount point, including the root.
+/// Android can expose one card through several FUSE views of the same volume.
+fn card_mount(folder: &std::path::Path) -> Option<(&str, usize)> {
     use std::path::Component;
     let mut parts = folder.components();
     if parts.next() != Some(Component::RootDir) {
-        return false;
+        return None;
     }
     let mut next = || match parts.next() {
         Some(Component::Normal(s)) => s.to_str(),
         _ => None,
     };
-    match (next(), next(), next()) {
-        (Some("storage"), Some(volume), _) => volume != "emulated" && volume != "self",
-        (Some("mnt"), Some("media_rw"), Some(_)) => true,
-        _ => false,
-    }
+    let (volume, depth) = match (next()?, next()?) {
+        ("storage", volume) => (volume, 3),
+        ("mnt", "media_rw") => (next()?, 4),
+        ("mnt", "runtime") if matches!(next()?, "default" | "read" | "write" | "full") => (next()?, 5),
+        ("mnt", "user" | "pass_through") if next()?.parse::<u32>().is_ok() => (next()?, 5),
+        _ => return None,
+    };
+    (!matches!(volume, "emulated" | "self" | "primary")).then_some((volume, depth))
 }
 
 /// Is `folder` on a removable card that isn't there now? Android takes the card's own folder away with it.
 pub fn card_is_out(folder: &std::path::Path) -> bool {
-    let depth = if folder.starts_with("/mnt/media_rw") { 4 } else { 3 };
-    on_removable_card(folder) && !folder.components().take(depth).collect::<std::path::PathBuf>().is_dir()
+    #[cfg(test)]
+    if let Some(root) = crate::folder_access::tests::card_root(folder) {
+        return !root.is_dir();
+    }
+    card_mount(folder).is_some_and(|(_, depth)| !folder.components().take(depth).collect::<std::path::PathBuf>().is_dir())
 }
 
 /// The biggest file FAT32 can hold: 4 GiB less one byte.
@@ -513,19 +574,7 @@ pub fn is_known_card_type(kind: &str) -> bool {
 /// `/mnt/media_rw/<id>` line (or a `/storage/<id>` line that is not the FUSE view). None when not on a card or
 /// not found.
 pub fn card_fs_type<'a>(folder: &std::path::Path, mounts: &'a str) -> Option<&'a str> {
-    use std::path::Component;
-    if !on_removable_card(folder) {
-        return None;
-    }
-    let mut parts = folder.components().skip(1).filter_map(|c| match c {
-        Component::Normal(s) => s.to_str(),
-        _ => None,
-    });
-    let volume = match (parts.next(), parts.next(), parts.next()) {
-        (Some("storage"), Some(v), _) => v,
-        (Some("mnt"), Some("media_rw"), Some(v)) => v,
-        _ => return None,
-    };
+    let (volume, _) = card_mount(folder)?;
     let real = format!("/mnt/media_rw/{volume}");
     let shown = format!("/storage/{volume}");
     mounts.lines().find_map(|line| {
@@ -736,10 +785,18 @@ impl LanScope {
     }
 }
 
-/// `Retry-After` in seconds. The HTTP-date form is not parsed; the normal backoff covers it.
+/// `Retry-After` as a delay in seconds or an HTTP date, capped at ten minutes.
 pub fn parse_retry_after(v: Option<&str>) -> Option<Duration> {
-    let secs: u64 = v?.trim().parse().ok()?;
-    Some(Duration::from_secs(secs.min(600)))
+    parse_retry_after_at(v, SystemTime::now())
+}
+
+fn parse_retry_after_at(v: Option<&str>, now: SystemTime) -> Option<Duration> {
+    let value = v?.trim();
+    let delay = match value.parse() {
+        Ok(secs) => Duration::from_secs(secs),
+        Err(_) => httpdate::parse_http_date(value).ok()?.duration_since(now).ok()?,
+    };
+    Some(delay.min(Duration::from_secs(600)))
 }
 
 /// Exponential backoff: 1 s, 2 s, 4 s ... capped at 60 s, plus up to 25 % jitter (`jitter` is 0.0 to 1.0).
@@ -957,6 +1014,14 @@ impl StallClock {
     }
 }
 
+/// How long one of several connections may say nothing while the others bring bytes: four times what the server took to
+/// answer, within limits. Mobile data pauses for longer by itself, and every new connection costs there.
+pub(super) fn silence_patience(answer: Option<Duration>, metered: bool) -> Duration {
+    let (least, most) = if metered { (6, 15) } else { (3, 8) };
+    let (least, most) = (Duration::from_secs(least), Duration::from_secs(most));
+    answer.map_or(most, |a| a.saturating_mul(4).clamp(least, most))
+}
+
 /// The names of the backups to delete so that only the newest `keep` stay. `corrupt-<secs>` names sort by time.
 pub fn backups_to_delete(names: &[String], keep: usize) -> Vec<String> {
     let mut stamped: Vec<(i64, &String)> = names
@@ -1102,10 +1167,32 @@ fn is_fresh_key(key: &str) -> bool {
         || matches!(k.as_str(), "token" | "access_token" | "auth_token" | "sig" | "hm" | "jwt" | "expires" | "expire" | "expiry" | "exp")
 }
 
-/// Times and rules that a signed link renews with its signature (Discord's `ex` and `is`, Azure's `st` and `se`), but that
-/// say which file it is on another site: the start of a recording, or an episode.
+/// Times and rules that a signed link renews with its signature (Discord's `ex` and `is`, Azure's `st`, `se`, `skt` and
+/// `ske`), but that say which file it is on another site: the start of a recording, or an episode.
 fn may_name_the_file(key: &str) -> bool {
-    matches!(key.to_ascii_lowercase().as_str(), "ts" | "timestamp" | "st" | "se" | "is" | "ex" | "policy")
+    matches!(key.to_ascii_lowercase().as_str(), "ts" | "timestamp" | "st" | "se" | "skt" | "ske" | "is" | "ex" | "policy")
+}
+
+/// The address without what a fresh signature changes: the values of its tokens, signatures and expiry times. Times and
+/// rules that could also name a file count only beside a signature. Scheme, host, port, path and every other key stay as they
+/// are, so an address that differs in an `id` stays another address. So does one where such a value is blank: it lost its secret.
+pub(super) fn unsigned(uri: &str) -> String {
+    let Some((address, query)) = uri.split_once('?') else {
+        return uri.to_string();
+    };
+    let pair = |p: &str| p.split_once('=').map(|(k, v)| (k.to_ascii_lowercase(), !v.is_empty())).unwrap_or_default();
+    let signed = query.split('&').map(pair)
+        .any(|(k, filled)| filled && (k.ends_with("signature") || matches!(k.as_str(), "sig" | "hm")));
+    let query: Vec<String> = query
+        .split('&')
+        .map(|p| {
+            let (k, filled) = pair(p);
+            let renewed = filled && (is_fresh_key(&k) || (signed && may_name_the_file(&k)));
+            // The name stays, with its `=`.
+            if renewed { format!("{}*", &p[..=k.len()]) } else { p.to_string() }
+        })
+        .collect();
+    format!("{address}?{}", query.join("&"))
 }
 
 /// Is `b` the same link as `a`, maybe with a fresh token, signature or time?
@@ -1239,6 +1326,19 @@ mod tests {
     }
 
     // ---- validators and parsing ----
+
+    #[test]
+    fn a_date_names_one_version_only_a_minute_after_it() {
+        let sent = |date: Option<&str>| Headers {
+            last_modified: Some("Mon, 01 Jan 2024 00:00:00 GMT".into()),
+            date: date.map(Into::into),
+            ..h()
+        };
+        assert!(date_is_strong(&sent(Some("Mon, 01 Jan 2024 00:01:00 GMT"))));
+        for date in [None, Some("Mon, 01 Jan 2024 00:00:59 GMT"), Some("Sun, 31 Dec 2023 00:00:00 GMT"), Some("soon")] {
+            assert!(!date_is_strong(&sent(date)), "{date:?}");
+        }
+    }
 
     #[test]
     fn strong_etag_is_preferred_and_weak_is_not_used() {
@@ -1379,6 +1479,9 @@ mod tests {
             assert_eq!(classify_probe(200, &hd, "https://x.test/a"), ProbeVerdict::Stream, "{ct}");
         }
         let plain = Headers { content_type: Some("text/plain".into()), ..h() };
+        assert_eq!(classify_probe(206, &plain, "https://x.test/v.isml/Manifest?t=1"), ProbeVerdict::Stream);
+        assert!(!is_playlist(None, "https://x.test/Manifest"));
+        assert!(is_playlist(Some("application/vnd.ms-sstr+xml"), "https://x.test/watch"));
         assert_eq!(classify_probe(206, &plain, "https://x.test/hls/master.m3u8?t=1"), ProbeVerdict::Stream);
         assert_eq!(classify_probe(200, &plain, "https://x.test/v/manifest.mpd"), ProbeVerdict::Stream);
         assert!(matches!(classify_probe(200, &plain, "https://x.test/notes.txt"), ProbeVerdict::Ok(_)));
@@ -1433,9 +1536,33 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_206_cannot_replace_the_expected_length() {
+        let mut body = Headers { content_range: Some("bytes 0-7/8".into()), ..h() };
+        assert_eq!(judge_get(206, &body, 0, Some(16), None, false), Reply::Event(Event::ValidatorChanged));
+        assert_eq!(judge_get(206, &body, 0, Some(8), None, false), Reply::Body { offset: 0, total: Some(8) });
+        body.content_length = Some(16);
+        assert_eq!(judge_get(206, &body, 0, None, None, false), Reply::Event(Event::ValidatorChanged));
+    }
+
+    #[test]
+    fn appending_requires_the_same_strong_etag() {
+        let unsatisfied = Headers { content_range: Some("bytes */1000".into()), ..h() };
+        assert_eq!(judge_get(416, &unsatisfied, 1000, Some(1000), Some("date"), false), Reply::Event(Event::ValidatorChanged));
+        for tag in [None, Some("W/\"v\""), Some("\"other\""), Some("v")] {
+            let whole = Headers { etag: tag.map(str::to_owned), content_length: Some(5000), ..h() };
+            for (held, ranged) in [(0, false), (1000, true)] {
+                assert_eq!(judge_get(200, &whole, held, Some(5000), Some("\"v\""), ranged), Reply::Event(Event::ValidatorChanged));
+            }
+            let part = Headers { etag: tag.map(str::to_owned), ..ranged_206(1000, 5000) };
+            assert_eq!(judge_get(206, &part, 1000, Some(5000), Some("\"v\""), true), Reply::Event(Event::ValidatorChanged));
+        }
+        assert_eq!(pick_validator(None, Some("\"looks-like-a-tag\"")), None);
+    }
+
+    #[test]
     fn get_resume_replies_pass_through() {
         assert_eq!(
-            judge_get(206, &ranged_206(1000, 5000), 1000, Some(5000), Some("\"v\""), true),
+            judge_get(206, &Headers { etag: Some("\"v\"".into()), ..ranged_206(1000, 5000) }, 1000, Some(5000), Some("\"v\""), true),
             Reply::Body { offset: 1000, total: Some(5000) }
         );
         let same = Headers { content_length: Some(5000), etag: Some("\"v\"".into()), ..h() };
@@ -1497,7 +1624,7 @@ mod tests {
         let bare = Headers { etag: Some("abc, 123".into()), last_modified: Some(date.into()), ..h() };
         assert_eq!(validator_matches(&bare, "abc, 123"), Some(true));
         let same = Headers { content_length: Some(5000), etag: Some("W/\"v\"".into()), ..h() };
-        assert_eq!(judge_get(200, &same, 1000, Some(5000), Some("\"v\""), true), Reply::Event(Event::Got200OnResume));
+        assert_eq!(judge_get(200, &same, 1000, Some(5000), Some("\"v\""), true), Reply::Event(Event::ValidatorChanged));
     }
 
     #[test]
@@ -1513,7 +1640,7 @@ mod tests {
             let etag_only = Headers { etag: Some("W/\"weak\"".into()), ..h() };
             assert_eq!(validator_matches(&etag_only, d), None, "{d}");
             assert_eq!(validator_matches(&h(), d), None, "{d}");
-            // A fresh download from 0, and a resume answered with its 206, both go on.
+            // The date can corroborate a whole response but cannot authorize an append.
             let whole = Headers { content_length: Some(5000), content_type: Some("application/octet-stream".into()), ..same.clone() };
             assert_eq!(judge_get(200, &whole, 0, Some(5000), Some(d), false), Reply::Body { offset: 0, total: Some(5000) }, "{d}");
             let part = Headers {
@@ -1522,7 +1649,7 @@ mod tests {
                 content_type: Some("application/octet-stream".into()),
                 ..same.clone()
             };
-            assert!(matches!(judge_get(206, &part, 1000, Some(5000), Some(d), true), Reply::Body { offset: 1000, .. }), "{d}");
+            assert_eq!(judge_get(206, &part, 1000, Some(5000), Some(d), true), Reply::Event(Event::ValidatorChanged), "{d}");
             assert!(!resume_met_a_page(206, &part, 1000, Some(5000), Some(d)), "{d}");
         }
         // A bare tag sent without quotes is still held to the ETag.
@@ -1572,6 +1699,17 @@ mod tests {
     #[test]
     fn removable_cards_are_told_from_phone_storage() {
         use std::path::Path;
+        for view in ["runtime/default", "runtime/read", "runtime/write", "runtime/full", "user/10", "pass_through/0"] {
+            let folder = format!("/mnt/{view}/1234-ABCD/Download");
+            let path = Path::new(&folder);
+            assert!(on_removable_card(path));
+            assert_eq!(card_mount(path), Some(("1234-ABCD", 5)));
+            assert_eq!(card_fs_type(path, "/dev/block/x /mnt/media_rw/1234-ABCD exfat rw 0 0"), Some("exfat"));
+            assert!(!on_removable_card(Path::new(&format!("/mnt/{view}/emulated/0/Download"))));
+            assert!(!on_removable_card(Path::new(&format!("/mnt/{view}/primary/Download"))));
+        }
+        assert!(!on_removable_card(Path::new("/mnt/runtime/other/1234-ABCD")));
+        assert!(!on_removable_card(Path::new("/mnt/user/other/1234-ABCD")));
         assert!(on_removable_card(Path::new("/storage/1234-ABCD/Download/Maglev")));
         assert!(on_removable_card(Path::new("/storage/1234-ABCD")));
         assert!(on_removable_card(Path::new("/mnt/media_rw/1234-ABCD/Movies")));
@@ -1796,9 +1934,14 @@ mod tests {
             judge_response(429, &hd, 0, None, false),
             Reply::Retry { retry_after: Some(Duration::from_secs(30)) }
         );
-        assert_eq!(parse_retry_after(Some("99999")), Some(Duration::from_secs(600)));
-        assert_eq!(parse_retry_after(Some("Wed, 21 Oct 2026 07:28:00 GMT")), None);
-        assert_eq!(parse_retry_after(None), None);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(784_111_777);
+        assert_eq!(parse_retry_after_at(Some(" 30 "), now), Some(Duration::from_secs(30)));
+        assert_eq!(parse_retry_after_at(Some("99999"), now), Some(Duration::from_secs(600)));
+        assert_eq!(parse_retry_after_at(Some("Sun, 06 Nov 1994 08:50:00 GMT"), now), Some(Duration::from_secs(23)));
+        assert_eq!(parse_retry_after_at(Some("Sun, 06 Nov 1994 09:00:00 GMT"), now), Some(Duration::from_secs(600)));
+        assert_eq!(parse_retry_after_at(Some("Sun, 06 Nov 1994 08:49:36 GMT"), now), None);
+        assert_eq!(parse_retry_after_at(Some("soon"), now), None);
+        assert_eq!(parse_retry_after_at(None, now), None);
     }
 
     // ---- backoff and pacing ----
@@ -2214,6 +2357,37 @@ mod tests {
         }
         assert!(!same_but_fresh("https://x.test/f?token=a", "https://x.test/g?token=a"));
         assert!(!same_but_fresh("https://x.test/f?token=a", "http://x.test/f?token=a"));
+    }
+
+    #[test]
+    fn only_what_a_signature_renews_is_left_out_of_an_address() {
+        let same = |a: &str, b: &str| unsigned(&format!("https://x.test/f?{a}")) == unsigned(&format!("https://x.test/f?{b}"));
+        for (a, b) in [
+            // Hugging Face, GitHub, Amazon and Google.
+            ("id=1&Expires=1&Policy=a&Signature=a&Key-Pair-Id=K", "id=1&Expires=2&Policy=b&Signature=b&Key-Pair-Id=K"),
+            ("skt=1&ske=1&se=1&sig=a&jwt=a", "skt=2&ske=2&se=2&sig=b&jwt=b"),
+            ("X-Amz-Date=1&X-Amz-Signature=a", "X-Amz-Date=2&X-Amz-Signature=b"),
+            ("X-Goog-Date=1&X-Goog-Signature=a", "X-Goog-Date=2&X-Goog-Signature=b"),
+        ] {
+            assert!(same(a, b), "{b}");
+        }
+        for (a, b) in [
+            ("id=1&Signature=a", "id=2&Signature=b"),
+            // Without a signature these can name the file.
+            ("st=1", "st=2"),
+            ("se=1&token=a", "se=2&token=b"),
+            ("policy=1&sig=", "policy=2&sig="),
+            ("token=a", "token="),
+            ("token=a", "token=a&part=2"),
+            ("key=a&sig=a", "key=b&sig=b"),
+        ] {
+            assert!(!same(a, b), "{b}");
+        }
+        for url in ["https://x.test/f", "https://x.test/f?id=1&x", "https://x.test/f?"] {
+            assert_eq!(unsigned(url), url);
+        }
+        assert_ne!(unsigned("https://x.test/f?sig=a"), unsigned("https://x.test/g?sig=a"));
+        assert_ne!(unsigned("https://x.test/f?sig=a"), unsigned("https://y.test/f?sig=a"));
     }
 
     #[test]

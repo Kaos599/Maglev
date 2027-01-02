@@ -1,3 +1,4 @@
+import { engineText } from '../../utils/engineText';
 import { removalSummary, type RemovalTarget } from '../../utils/transferRemoval';
 import { useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'expo-router';
@@ -15,6 +16,7 @@ import {
   allowDeviceFailureText,
   type DownloadAction,
 } from '../../utils/downloadCopy';
+import { openAllFilesSettings } from '../../modules/maglev-engine/src/MaglevAllFiles';
 import { openWithHelp } from '../../utils/openFile';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import { sessionPage, sessionWhy } from '../../utils/browser/sessionHandOff';
@@ -69,7 +71,7 @@ export function useDownloadActions(): DownloadActions {
   const openFolder = useCallback(
     (id: string) => {
       void maglevEngine.openDownloadFolder(id).then((res) => {
-        if (!res.ok) showNotice({ message: res.debugMessage || OPEN_FOLDER_FAILED_TEXT });
+        if (!res.ok) showNotice({ message: engineText(res, OPEN_FOLDER_FAILED_TEXT) });
       });
     },
     [showNotice],
@@ -77,7 +79,7 @@ export function useDownloadActions(): DownloadActions {
   const share = useCallback(
     (id: string) => {
       void maglevEngine.shareDownload(id).then((res) => {
-        if (!res.ok) showNotice({ message: res.debugMessage || SHARE_FAILED_TEXT });
+        if (!res.ok) showNotice({ message: engineText(res, SHARE_FAILED_TEXT) });
       });
     },
     [showNotice],
@@ -86,7 +88,7 @@ export function useDownloadActions(): DownloadActions {
   const allowDevice = useCallback(
     (id: string) => {
       void maglevEngine.allowLanHost(id).then((res) => {
-        if (!res.ok) showNotice({ message: allowDeviceFailureText(res.code, res.debugMessage) });
+        if (!res.ok) showNotice({ message: allowDeviceFailureText(res.code, engineText(res, '')) });
         else retry(id);
       });
     },
@@ -95,7 +97,7 @@ export function useDownloadActions(): DownloadActions {
   const resumeAnyway = useCallback(
     (id: string) => {
       void maglevEngine.resumeDownloadAnyway(id).then((res) => {
-        if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
+        if (!res.ok) showNotice({ message: engineText(res, notices.common.retryFailed) });
         else if (res.held) resumeHeldNotice(res.forOthers);
       });
     },
@@ -155,7 +157,7 @@ export function useDownloadActions(): DownloadActions {
             void maglevEngine
               .debridRefreshLink(d.debridJobId)
               .then((res) => {
-                if (!res.ok) showNotice({ message: res.debugMessage || FRESH_LINK_FAILED_TEXT });
+                if (!res.ok) showNotice({ message: engineText(res, FRESH_LINK_FAILED_TEXT) });
               })
               .finally(() => {
                 inFlightRef.current.delete(d.id);
@@ -188,11 +190,14 @@ export function useDownloadActions(): DownloadActions {
           showNotice({ message: MOVING_TO_PHONE_TEXT });
           void maglevEngine
             .moveToPhoneStorage(d.id)
-            .then((res) => showNotice({ message: res.ok ? MOVED_TO_PHONE_TEXT(res.folder) : res.debugMessage || MOVE_TO_PHONE_FAILED_TEXT }))
+            .then((res) => showNotice({ message: res.ok ? MOVED_TO_PHONE_TEXT(res.folder) : engineText(res, MOVE_TO_PHONE_FAILED_TEXT) }))
             .catch(() => showNotice({ message: MOVE_TO_PHONE_FAILED_TEXT }))
             .finally(() => {
               inFlightRef.current.delete(d.id);
             });
+          break;
+        case 'allFilesSettings':
+          void openAllFilesSettings();
           break;
         // 'remove' is the card's own sheet step (it calls onPress); the page has Remove in its menu.
       }

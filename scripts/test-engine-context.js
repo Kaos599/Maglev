@@ -56,12 +56,17 @@ for (const [name, src] of [['Search', search], ['Feeds', feeds]]) {
 check('Search asks the network rule as one yes or no', /useEngineFact\(\s*useCallback\([\s\S]{0,120}prefetchAllowed\(/.test(search));
 // A hidden Feeds tab is unsubscribed (React Activity) and React does not compare again when it subscribes on return.
 check('a returning subscriber is told to look at once', /listeners\.add\(fn\);\s*(?:\/\/[^\n]*\s*)*fn\(\);/.test(ctx));
+check('inactive facts unsubscribe from the live telemetry store',
+  /useSyncExternalStore\(active \? telemetryStore.subscribe : [a-zA-Z]+, get, get\)/.test(ctx));
 check('the fact store follows the same value the context gives', /telemetryStore\.publish\(telemetryValue\), \[telemetryValue\]/.test(ctx));
 
 // ---- a caller that is not showing the rows is not redrawn by them
 const whileHook = /export function useEngineTelemetryWhile\(active: boolean\)[\s\S]*?\n\}/.exec(ctx)?.[0] ?? '';
 check('rows are read from the context only while asked for', /if \(active \|\| !held\.current\) held\.current = use\(EngineTelemetryContext\)/.test(whileHook) && !/useContext|useRequired/.test(whileHook));
 const transfers = read('app/(tabs)/index.tsx');
+check('Transfers passes stable bulk action IDs regardless of translation',
+  /onPause=\{\(\) => void bulk\('pause', pauseTorrent, pauseDownload/.test(transfers) &&
+  /void bulk\('resume', resumeTorrent, resumeDownload/.test(transfers));
 check('Transfers behind another tab or screen does not redraw on a tick', /useEngineTelemetryWhile\(focused\)/.test(transfers) && !/useEngineTelemetry\(\)|useMaglevEngine/.test(transfers));
 
 // ---- actions context holds only stable functions: no state in its useMemo deps
@@ -136,6 +141,96 @@ const checkbox = () => {
   return { drawn, stub: { 'components/detail/Checkbox': { Checkbox: (p) => { drawn.push(p.accessibilityLabel); return null; } } } };
 };
 const SCREENS = {
+  'ProgressBar': async () => {
+    const app = createApp();
+    const { ProgressBar } = app.use('components/ui/ProgressBar');
+    const bar = (progress, resetKey) =>
+      app.React.createElement(ProgressBar, { progress, resetKey, testID: 'test-progress' });
+    const track = () => app.find('View', p => p.testID === 'test-progress');
+    await app.mount(bar(0.25, 'one'));
+    await app.run(() => track().onLayout({ nativeEvent: { layout: { width: 160 } } }));
+    const before = app.draws.View;
+    await app.show(bar(0.25, 'one'));
+    check('an unchanged progress bar does not draw on a card update', app.draws.View === before);
+    await app.show(bar(0.75, 'one'));
+    check('actual progress changes still update the bar', track().accessibilityValue.now === 75);
+    const updated = app.draws.View;
+    await app.show(bar(0.75, 'two'));
+    check('changing the transfer identity still redraws the bar', app.draws.View > updated);
+    await app.unmount();
+  },
+  'app/settings/debrid': async () => {
+    const app = createApp({
+      engine: { debridJobAction: async () => ({ ok: true }) },
+      sheets: ['DebridAccountSheet'],
+    });
+    const warning = service => app.find('Banner', p => p.title?.includes(`may still be on ${service}`));
+    const cancelled = (id, service = 'torbox') => ({
+      id, service, phase: 'cancelled', privateDiscovery: true, stillOnService: true, files: [],
+    });
+    await app.mount(app.React.createElement(app.use('app/settings/debrid').default));
+    await app.tick({ downloads: [link('one')], debridJobs: [cancelled('one'), cancelled('two')] });
+    check('Debrid settings warns about cancelled private copies on the service',
+      !!warning('TorBox') && !warning('Real-Debrid'));
+    const before = app.draws.Banner;
+    await app.tick({ debridJobs: [cancelled('one'), cancelled('two'), { ...cancelled('public'), privateDiscovery: false }] });
+    check('Debrid warnings stay stable when irrelevant jobs arrive', app.draws.Banner === before);
+    check('Debrid warnings do not draw on ordinary transfer ticks', await drawnWhileDownloading(app, 'Banner') === 0);
+    await app.tick({ debridJobs: [cancelled('new-2'), cancelled('rd', 'realdebrid'), cancelled('new-1')] });
+    check('Debrid settings groups pending copies by service', !!warning('Real-Debrid'));
+    await app.run(() => warning('TorBox').onDismiss());
+    check('dismissing a warning forgets current copies on that service in order',
+      JSON.stringify(app.calls.filter(([call]) => call === 'debridJobAction')) === '[["debridJobAction","new-2","forget"],["debridJobAction","new-1","forget"]]');
+    await app.tick({ debridJobs: [] });
+    check('the warning goes away when the copies are no longer listed', !warning('TorBox'));
+    await app.unmount();
+  },
+  'app/download/[id]': async () => {
+    const app = createApp({ params: { id: 'one' }, sheets: ['SubtitleSheet', 'DownloadLimitSheet', 'DeleteSheet'] });
+    app.rows.downloads = [link('one')];
+    await app.mount(app.React.createElement(app.use('app/download/[id]').default));
+    const name = () => app.find('LongName', p => p.testID === 'detail-name')?.name;
+    check('Download details open for the selected download', name() === 'one.zip');
+    await app.setFront(false);
+    check('the covered download detail does not draw on live telemetry', await drawnWhileDownloading(app) === 0);
+    await app.tick({ downloads: [link('one', { name: 'Fresh.zip' })] });
+    check('the covered download detail retains the last visible snapshot', name() === 'one.zip');
+    await app.setFront(true);
+    check('the download detail catches up when it returns to the front', name() === 'Fresh.zip');
+    await app.unmount();
+  },
+  'app/torrent/[id] sheet handoffs': async () => {
+    const id = hash('a');
+    const snap = torrent(id, { eta: -1, progress: 0, savePath: PHONE, trackers: [] });
+    const waiting = [];
+    const app = createApp({
+      params: { id },
+      engine: { getDetail: async () => ({ ok: true, snapshot: snap, files: [], trackers: [], peers: [] }) },
+      sheets: ['SpeedLimitSheet', 'DeleteSheet', 'MoveSheet', 'SubtitleSheet', 'MultiSubtitleSheet'],
+      stubs: {
+        'components/browser/FloatingSheet': { afterSheetCloses: open => waiting.push(open) },
+        'components/detail/TorrentMoreSheet': {
+          TorrentMoreSheet: props => app.React.createElement(app.primitive('TorrentMoreSheet'), props),
+          FixProblemsSheet: () => null,
+        },
+      },
+    });
+    app.rows.torrents = [snap];
+    await app.mount(app.React.createElement(app.use('app/torrent/[id]').default));
+    const more = () => app.find('TorrentMoreSheet');
+    const openLimit = () => app.run(() => more().onSpeedLimit());
+    const speed = () => app.find('SpeedLimitSheet');
+    await openLimit();
+    check('a torrent follow-up waits for its opening sheet to close', waiting.length === 1 && !speed().visible);
+    await app.setFront(false);
+    await app.run(() => waiting.shift()());
+    check('covering torrent detail cancels its pending follow-up', !speed().visible);
+    await app.setFront(true);
+    await openLimit();
+    await app.run(() => waiting.shift()());
+    check('the torrent follow-up opens after the delay while detail remains in front', speed().visible);
+    await app.unmount();
+  },
   'app/free-space': async () => {
     const app = createApp({ engine: { getFreeSpace: space() }, sheets: ['DeleteSheet'] });
     Object.assign(app.rows, { torrents: [torrent(hash('a')), torrent(hash('b'), { state: 'SEEDING', finished: true, downloadedBytes: 5 * GB })], downloads: [link('one')] });
@@ -161,6 +256,102 @@ const SCREENS = {
     await app.run(() => app.find('IconButton', (p) => /one\.zip/.test(p.accessibilityLabel)).onPress());
     await app.run(() => app.find('DeleteSheet')?.onConfirm(true));
     check('removing one removes that download with its file', JSON.stringify(app.calls.filter(([c]) => /^(remove|delete)/.test(c))) === '[["removeDownload","one",true,"instance-one"]]');
+  },
+  'localized download and bulk action wording': async () => {
+    const catalog = {
+      'engineActions.download.pause': 'Pause unavailable.',
+      'engineActions.download.resume': 'Resume unavailable.',
+      'engineActions.download.retry': 'Retry unavailable.',
+      'engineActions.download.setLimits': 'Speed limit unavailable.',
+      'engineActions.torrent.pauseUnnamed': 'Could not pause the missing torrent.',
+      'engineActions.torrent.resumeUnnamed': 'Could not resume the missing torrent.',
+      'engineActions.bulk.pause.partial': 'Pause: {{failed}} failed, {{done}} done.',
+      'engineActions.bulk.resume.none': 'Resume: {{failed}} failed.',
+      'engineActions.bulk.delete.partial': 'Delete: {{failed}} failed, {{done}} done.',
+      'engineActions.bulk.remove.none': 'Remove: {{failed}} failed.',
+      'engineActions.bulk.remove.partial': 'Remove: {{failed}} failed, {{done}} done.',
+      'messageBar.undo': 'Reverse action',
+    };
+    let result = { ok: false };
+    const reply = async () => result;
+    const app = createApp({
+      stubs: { './catalogs.ts': { ...require('../utils/i18n/catalogs.ts'), catalogFor: () => catalog } },
+      engine: { pauseDownload: reply, resumeDownload: reply, retryDownload: reply, setDownloadLimits: reply, pause: reply, resume: reply },
+    });
+    const ctx = app.use('context/EngineContext');
+    const { bulkSummary } = app.use('utils/bulkSummary');
+    const { removalSummary } = app.use('utils/transferRemoval');
+    let actions;
+    let notice;
+    const readActions = () => {
+      actions = ctx.useEngineActions();
+      notice = ctx.useEngineNotice().notice;
+      return null;
+    };
+    await app.mount(app.React.createElement(readActions));
+    for (const [name, expected, extra] of [
+      ['pauseDownload', 'Pause unavailable.'],
+      ['resumeDownload', 'Resume unavailable.'],
+      ['retryDownload', 'Retry unavailable.'],
+      ['setDownloadLimits', 'Speed limit unavailable.', 2048],
+      ['pauseTorrent', 'Could not pause the missing torrent.'],
+      ['resumeTorrent', 'Could not resume the missing torrent.'],
+    ]) {
+      await app.run(() => actions[name]('one', extra));
+      check(`${name} selects its complete localized fallback`, notice?.message === expected, notice?.message);
+      await app.run(() => actions.dismissNotice(notice?.id));
+    }
+    check('speed limit forwards the same ID and limit', app.calls.some((c) =>
+      c[0] === 'setDownloadLimits' && c[1] === 'one' && c[2]?.downLimitBps === 2048));
+    result = { ok: false, debugMessage: 'Engine reason.' };
+    await app.run(() => actions.pauseDownload('one'));
+    check('download failures keep an engine reason when supplied', notice?.message === 'Engine reason.', notice?.message);
+    await app.run(() => actions.dismissNotice(notice?.id));
+    result = { ok: true, held: true };
+    await app.run(() => actions.resumeDownload('one'));
+    check('held resume keeps its storage notice', notice?.message === 'Not enough space to resume. Free up space.', notice?.message);
+    await app.run(() => actions.retryDownload('one'));
+    check('held retry keeps its distinct storage notice', notice?.message === 'Not enough space to retry. Free up space.', notice?.message);
+
+    check('bulk actions select complete localized sentences',
+      bulkSummary('pause', [true, true, false]) === 'Pause: 1 failed, 2 done.' &&
+      bulkSummary('resume', [false, false]) === 'Resume: 2 failed.' &&
+      bulkSummary('delete', [true, false, false]) === 'Delete: 2 failed, 1 done.');
+    check('retirement failures also use complete localized removal sentences',
+      removalSummary(['removed', 'failed']) === 'Remove: 1 failed, 1 done.' &&
+      removalSummary(['failed']) === 'Remove: 1 failed.');
+    await app.run(() => actions.dismissNotice(notice?.id));
+    const current = { ...link('one'), kind: 'download' };
+    const stale = { ...current, transferInstance: 'stale' };
+    await app.tick({ downloads: [current] });
+    await app.run(() => actions.removeTransfers([stale]));
+    check('stale bulk removal uses the localized complete failure message', notice?.message === 'Remove: 1 failed.', notice?.message);
+    await app.run(() => actions.dismissNotice(notice?.id));
+    await app.run(() => actions.removeTransfers([current, stale]));
+    check('partly removed transfers show the full localized summary and Undo label',
+      notice?.message === 'Remove: 1 failed, 1 done.' && notice?.actionLabel === 'Reverse action', notice?.message);
+    await app.run(() => notice?.onAction?.());
+    await app.unmount();
+  },
+  'removal before a language reload': async () => {
+    const app = createApp({ engine: { removeDownload: async () => ({ ok: true }) } });
+    const ctx = app.use('context/EngineContext');
+    let actions;
+    const ReadActions = () => {
+      actions = ctx.useEngineActions();
+      return null;
+    };
+    const row = { ...link('leaving'), kind: 'download' };
+    await app.mount(app.React.createElement(ReadActions));
+    await app.tick({ downloads: [row] });
+    await app.run(() => actions.removeTransfers([row]));
+    const removals = () => app.calls.filter(([call]) => call === 'removeDownload').length;
+    const { settingsStore } = app.use('modules/maglev-engine/src/MaglevSettingsStore');
+    const save = (appLanguage) => settingsStore.updateSettings((prev) => ({ appearance: { ...prev.appearance, appLanguage } }));
+    const waiting = removals();
+    await app.run(() => app.use('utils/i18n/switchLanguage').chooseLanguage('es', save));
+    check('a removal in its Undo window is done before the screens reload in another language', waiting === 0 && removals() === 1);
+    await app.unmount();
   },
   'removal identity': async () => {
     let actions;
@@ -364,6 +555,35 @@ const SCREENS = {
     await late.run(() => answer(meta));
     check('a torrent added while its files were read is told as already there', late.find('EmptyBlock')?.primary?.label === 'Open it');
     await late.unmount();
+    for (const [suffix, dht, hint, code = 'METADATA_TIMEOUT', lsd = true] of [
+      ['&dn=Pack', false, true], ['', true, false], ['&tr=https%3A%2F%2Ft.example%2Fa', false, false],
+      ['&xs=https%3A%2F%2Fexample.org%2Ffile.torrent', false, false],
+      ['&x.maglev.private=unknown', false, false], ['&x.maglev.private=1', false, false],
+      ['', false, true, 'NETWORK', false], ['', false, false, 'NETWORK', true],
+      ['&x.maglev.private=unknown', false, false, 'NETWORK', false],
+      ['&tr=https%3A%2F%2Ft.example%2Fa', false, false, 'NETWORK', false],
+      ['', false, false, 'INTERNAL', false],
+    ]) {
+      const source = `magnet:?xt=urn:btih:${hash('d')}${suffix}`;
+      const stalled = createApp({ params: { source }, engine: {
+        resolveMetadata: () => new Promise(resolve => { answer = resolve; }),
+        getResolveActivity: async () => ({ ok: true, dht, peersFound: 0 }),
+      } });
+      const settings = stalled.use('modules/maglev-engine/src/MaglevSettingsStore').settingsStore.getSettings();
+      settings.network.dhtEnabled = dht;
+      settings.network.lsdEnabled = lsd;
+      await stalled.mount(stalled.React.createElement(stalled.use('app/add-torrent').default));
+      await stalled.run(() => {});
+      if (hint) check('a hash without a tracker offers recovery while waiting', stalled.text.includes('DHT') && !stalled.text.includes('Asking trackers'));
+      await stalled.run(() => answer({ ok: false, code, debugMessage: 'Original failure.' }));
+      const block = stalled.find('EmptyBlock');
+      const timeout = code === 'METADATA_TIMEOUT';
+      check(`${code} discovery advice for DHT ${dht}, local discovery ${lsd} ${suffix}`,
+        block?.primary?.label === 'Retry' && block.secondary.label === (timeout ? 'Add anyway' : 'Back') &&
+        (hint || timeout || block.body === 'Original failure.') &&
+        (block.body.includes('DHT') && block.body.includes('.torrent')) === hint && settings.network.dhtEnabled === dht);
+      await stalled.unmount();
+    }
   },
   'useSeasonBulk': async () => {
     const app = createApp();

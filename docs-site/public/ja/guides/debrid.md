@@ -13,7 +13,7 @@ _自分のTorBox、AllDebrid、Real-Debrid、Offcloudアカウントを接続し
 3. **Services**の下でサービスをタップします：**TorBox**、**AllDebrid**、**Real-Debrid**、**Offcloud**。
 4. Maglevが表示するコードまたはPINでサービスのWebサイトにサインインするか、APIキーを貼り付けます。
 
-MaglevのDebridサービスはすべて試験的と表示されます。それぞれ、アプリからのアクセスを許可する有料プランが必要で、すべてのアカウントで動作するとは限りません。TorBoxの無料アカウントはTorBoxのWebサイトで使えますが、Maglevで使うにはTorBoxの有料プランが必要です。
+それぞれ、アプリからのアクセスを許可する有料プランが必要で、すべてのアカウントで動作するとは限りません。TorBoxの無料アカウントはTorBoxのWebサイトで使えますが、Maglevで使うにはTorBoxの有料プランが必要です。
 
 ## Debridでトレントを追加する
 

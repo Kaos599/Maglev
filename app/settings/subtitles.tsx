@@ -1,4 +1,5 @@
 import React from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { StyleSheet, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { spacing } from '../../constants/theme';
@@ -41,7 +42,7 @@ export default function SubtitlesSettings() {
       <Stack.Screen options={{ headerShown: false }} />
       <Card>
         <ListRow
-          title="Subtitles"
+          title={SETTINGS_TITLE}
           subtitle={SETTINGS_SWITCH_SUBTITLE}
           accessory={<Toggle value={sub.enabled} onValueChange={(enabled) => patch({ enabled })} accessibilityLabel={SETTINGS_TITLE} />}
         />
@@ -52,19 +53,19 @@ export default function SubtitlesSettings() {
         <View style={[styles.group, styles.below]}>
           <Card>
             <ListRow
-              title="Get subtitles for new videos"
+              title={settingsBCopy.subtitles.autoDownload}
               subtitle={AUTO_NEW_VIDEOS_SUBTITLE}
               accessory={<Toggle value={sub.autoNewVideos} onValueChange={(autoNewVideos) => {
                   // The switch stays off until Turn on; the sheet always shows.
                   if (autoNewVideos) consent.require(() => patch({ autoNewVideos: true }), { autoNewVideos: true }, { confirm: true });
                   else patch({ autoNewVideos: false });
-                }} accessibilityLabel="Get subtitles for new videos" />}
+                }} accessibilityLabel={settingsBCopy.subtitles.autoDownload} />}
             />
           </Card>
         </View>
 
         <View style={styles.group}>
-          <SectionHeader title="Looking for" />
+          <SectionHeader title={settingsBCopy.subtitles.matchingSection} />
           <Card>
             <ListRow
               icon="peers"
@@ -84,10 +85,10 @@ export default function SubtitlesSettings() {
         </View>
 
         <View style={[styles.group, styles.gap]}>
-          <SectionHeader title="Where from" />
+          <SectionHeader title={settingsBCopy.subtitles.sourcesSection} />
           <Card>
             <ListRow icon="network" title={copy.sources.title} value={sources} disabled={off} onPress={() => router.push('/settings/subtitle-sources' as never)} />
-            <FocusAnchor anchorKey={rowKey('OpenSubtitles')}>
+            <FocusAnchor anchorKey={rowKey(copy.opensubtitles.title)}>
               <ListRow
                 icon="lock"
                 title={osStatus.title}
@@ -106,7 +107,7 @@ export default function SubtitlesSettings() {
       <Caption>{SAF_UNAVAILABLE}.</Caption>
 
       {/* The privacy line is searchable as "Subtitle privacy". */}
-      <FocusAnchor anchorKey={rowKey('Subtitle privacy')}>
+      <FocusAnchor anchorKey={rowKey(settingsBCopy.subtitles.privacyTitle)}>
         <Caption>{PRIVACY_LINE}</Caption>
       </FocusAnchor>
     </SettingsPage>

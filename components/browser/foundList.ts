@@ -2,8 +2,10 @@
  * The Files list's rules: types, order, filters, search, Select all, late sizes and which sizes to look up.
  * Pure: no React, no native modules.
  */
+import { SUBTITLE_EXT, ARCHIVE_EXT } from '../../constants/fileRegistry.ts';
 import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { foundTray } from '../../constants/copy.ts';
+import { joinList, joinOr } from '../../constants/joinedListCopy.ts';
 import { hasSizeFilter, sizeLabel, type SizeFilter } from '../search/sizeRange.ts';
 import { stableOrder } from '../search/stableOrder.ts';
 import { formatBytes } from '../../constants/format.ts';
@@ -13,9 +15,7 @@ import { foundFormat, isInstaller, MAX_FOUND } from './foundFilter.ts';
 export type FileType = 'video' | 'audio' | 'image' | 'subtitle' | 'document' | 'archive' | 'app' | 'other';
 export const TYPE_ORDER: readonly FileType[] = ['video', 'audio', 'image', 'subtitle', 'document', 'archive', 'app', 'other'];
 
-const SUBTITLE_EXT = new Set(['srt', 'vtt', 'ass', 'sub']);
-const SUBTITLE_MIME = new Set(['text/vtt', 'application/x-subrip', 'text/srt', 'text/x-ssa', 'text/x-ass']);
-const ARCHIVE_EXT = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'tbz2', 'xz', 'txz', 'zst', 'lz', 'lz4', 'cab']);
+const SUBTITLE_MIME = new Set(['text/vtt', 'application/ttml+xml', 'application/dfxp+xml', 'application/x-subrip', 'text/srt', 'text/x-ssa', 'text/x-ass']);
 const ARCHIVE_MIME = new Set([
   'application/zip', 'application/x-zip-compressed', 'application/x-rar-compressed', 'application/vnd.rar', 'application/x-7z-compressed',
   'application/x-tar', 'application/gzip', 'application/x-gzip', 'application/x-bzip2', 'application/x-xz', 'application/zstd',
@@ -50,17 +50,20 @@ type SizeOf = (item: FoundItem) => number | null | undefined;
 export type Lookup = 'done' | 'asking' | 'later';
 type LookupOf = (item: FoundItem) => Lookup;
 
-/** Places under "Largest", first to last. */
+/** Places under "Largest", first to last, before `sortFiles` moves the unknown videos below the largest known one. */
 const PLACE = { unknownVideo: 0, known: 1, asking: 2, later: 3, unknown: 4 } as const;
 
 /**
- * `items` in the order they were found. Largest: streams without a size and videos whose size nobody would tell, or
- * nobody will ask for (on mobile data), first: the video wanted is often one of them. Then known sizes, then the files
- * whose size is on its way in page order, then the other files. "On its way" is not "unknown": put on top, those files
- * would push the measured ones off the screen while the answers come in. Ties: newest found first.
+ * `items` in the order they were found. Largest: known sizes first, then the files whose size is on its way in page
+ * order, then the other files. Streams without a size and videos whose size nobody would tell, or nobody will ask for
+ * (on mobile data), go right after the largest known video, and first when there is none: the video wanted is often one
+ * of them, but not knowing a size is no reason to beat a video that is known to be large. "On its way" is not
+ * "unknown": put that high, those files would push the measured ones off the screen while the answers come in. Ties:
+ * newest found first.
  */
 export function sortFiles(items: readonly FoundItem[], sort: FileSort, sizeOf: SizeOf, nameOf: (item: FoundItem) => string, lookup: LookupOf = () => 'done'): FoundItem[] {
   if (sort === 'found') return [...items];
+  const isVideo = (item: FoundItem): boolean => !!item.stream || item.kind === 'video';
   const placeOf = (item: FoundItem, size: number): number => {
     if (size > 0) return PLACE.known;
     const state = lookup(item);
@@ -76,6 +79,11 @@ export function sortFiles(items: readonly FoundItem[], sort: FileSort, sizeOf: S
     const by = sort === 'largest' ? a.place - b.place || b.size - a.size : sort === 'name' ? a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) : 0;
     return by || b.index - a.index;
   });
+  if (sort === 'largest') {
+    const unknown = rows.filter((r) => r.place === PLACE.unknownVideo).length;
+    const main = rows.findIndex((r) => r.place === PLACE.known && isVideo(r.item));
+    if (main > 0) rows.splice(main + 1 - unknown, 0, ...rows.splice(0, unknown));
+  }
   return rows.map((r) => r.item);
 }
 
@@ -172,12 +180,15 @@ export function afterBatch(view: FilesView, items: readonly FoundItem[], failed:
 
 /**
  * The files to list. A page that goes on finding files pushes the oldest out once its list is full, and a ticked file
- * must not be taken out of a selection without a word: it stays, in its place, until it is no longer ticked.
+ * must not be taken out of a selection without a word: it stays, in its place, until it is no longer ticked. A ticked
+ * file can turn out to be a stream, and a page with many streams gives up its oldest long before the list is full, so a
+ * ticked stream stays however short the list is.
  */
 export function keepTicked(before: readonly FoundItem[], live: readonly FoundItem[], picked: ReadonlySet<string> | null): readonly FoundItem[] {
-  if (!picked?.size || Math.max(before.length, live.length) < MAX_FOUND) return live;
+  if (!picked?.size) return live;
+  const full = Math.max(before.length, live.length) >= MAX_FOUND;
   const listed = new Set(live.map((i) => i.id));
-  const kept = before.filter((i) => picked.has(i.id) && !listed.has(i.id));
+  const kept = before.filter((i) => (full || i.stream) && picked.has(i.id) && !listed.has(i.id));
   return kept.length > 0 ? [...kept, ...live] : live;
 }
 
@@ -217,7 +228,7 @@ export function noMatchText(f: FileFilters, hiddenNamed = 0): string {
   if (f.query.trim()) return hiddenNamed > 0 ? foundTray.hiddenName(hiddenNamed, f.query.trim()) : foundTray.noName(f.query.trim());
   const types = TYPE_ORDER.filter((t) => f.types.has(t)).map((t) => foundTray.typePlural[t]);
   const size = hasSizeFilter(f.size) ? sizeLabel(f.size).replace(/^[OU]/, (c) => c.toLowerCase()) : '';
-  return foundTray.noneOf(types.join(' or '), size, [...f.formats].join(' or '));
+  return foundTray.noneOf(joinOr(types), size, joinOr([...f.formats]));
 }
 
 /** The line under "Select files": how many are ticked, how many of them the filters hide, and their size. */
@@ -225,7 +236,7 @@ export function selectedText(picked: readonly FoundItem[], hidden: number, sizeO
   const n = picked.length;
   if (n === 0) return foundTray.tapToSelect;
   const t = batchTotals(picked, sizeOf);
-  const count = [foundTray.selectedLabel(n), hidden > 0 ? foundTray.selectedHidden(hidden) : ''].filter(Boolean).join(', ');
+  const count = joinList([foundTray.selectedLabel(n), ...(hidden > 0 ? [foundTray.selectedHidden(hidden)] : [])]);
   if (t.knownCount === 0) return `${count} · ${foundTray.sizeUnknown}`;
   const size = formatBytes(t.knownBytes);
   return `${count} · ${t.unknownCount > 0 ? foundTray.overSize(size) : size}`;
@@ -234,7 +245,7 @@ export function selectedText(picked: readonly FoundItem[], hidden: number, sizeO
 /** The line under the chips while no other message needs it: the order, then the filters. */
 export function orderText(sort: FileSort, f: FileFilters): string {
   const size = hasSizeFilter(f.size) ? sizeLabel(f.size).replace(/^[OU]/, (c) => c.toLowerCase()) : '';
-  return [foundTray.sortLines[sort], size, [...f.formats].join(', '), f.hideInTransfers ? foundTray.notInTransfers : ''].filter(Boolean).join(' · ');
+  return [foundTray.sortLines[sort], size, joinList([...f.formats]), f.hideInTransfers ? foundTray.notInTransfers : ''].filter(Boolean).join(' · ');
 }
 
 export type LeftOut = 'stream' | 'app' | 'transfers' | 'unknown' | 'outside' | 'small';
@@ -302,20 +313,40 @@ function heldFor(held: HeldOrder | null, ids: ReadonlySet<string>): { before: He
   return { before: held, emptied: old };
 }
 
+const NO_LEAD: ReadonlySet<string> = new Set();
+
+/** `ids` with those of `lead` first, otherwise as they were. */
+function leadFirst(ids: readonly string[], lead: ReadonlySet<string>): readonly string[] {
+  return ids.some((id) => lead.has(id)) ? [...ids.filter((id) => lead.has(id)), ...ids.filter((id) => !lead.has(id))] : ids;
+}
+
+/**
+ * The rows to put first: what plays, when the list opens (`lead` null) and when something else starts. A pause moves
+ * nothing, and neither does anything while the rows have to keep `still`.
+ */
+export function nextLead(lead: ReadonlySet<string> | null, playing: ReadonlySet<string>, still: boolean): ReadonlySet<string> {
+  if (!lead) return playing;
+  return still || !playing.size || sameIds(lead, playing) ? lead : playing;
+}
+
 /**
  * Keeps rows where the person last saw them. `ranked` is the list as it would be sorted now; `held` null sorts
- * afresh. A late size moves nothing, and a new file goes after the rows already there, never above them.
+ * afresh. A late size moves nothing, and a new file goes after the rows already there, never above them. Only the rows
+ * of `lead` go to the top.
  */
-export function holdOrder(held: HeldOrder | null, ranked: readonly string[]): HeldOrder {
-  if (!held) return { order: ranked, sorted: new Set(ranked), view: ranked, stale: false };
-  const view = stableOrder(held.order, ranked, held.order.length, (id) => id);
+export function holdOrder(held: HeldOrder | null, ranked: readonly string[], lead: ReadonlySet<string> = NO_LEAD): HeldOrder {
+  if (!held) {
+    const order = leadFirst(ranked, lead);
+    return { order, sorted: new Set(ranked), view: order, stale: false };
+  }
+  const view = leadFirst(stableOrder(held.order, ranked, held.order.length, (id) => id), lead);
   const placed = new Set(held.order);
   const added = view.filter((id) => !placed.has(id));
   return {
-    order: added.length ? [...held.order, ...added] : held.order,
+    order: leadFirst(added.length ? [...held.order, ...added] : held.order, lead),
     sorted: held.sorted,
     view,
-    stale: view.some((id, i) => ranked[i] !== id),
+    stale: leadFirst(ranked, lead).some((id, i) => view[i] !== id),
   };
 }
 
@@ -353,6 +384,8 @@ export function listFiles(o: {
   showSmall: boolean;
   ctx: FilterContext;
   held: HeldOrder | null;
+  /** What plays, from `nextLead`: it goes first in every order. */
+  lead?: ReadonlySet<string>;
 }): FileList {
   const { items, filters, ctx } = o;
   const { before, emptied } = heldFor(o.held, new Set(items.map((i) => i.id)));
@@ -361,7 +394,7 @@ export function listFiles(o: {
   const hidden = (i: FoundItem) => o.hideSmall && !o.showSmall && small.has(i.id) && !placed.has(i.id);
   const base = items.filter((i) => !hidden(i));
   const rows = base.filter((i) => placed.has(i.id) || passes(i, filters, ctx));
-  const held = { ...holdOrder(before, sortFiles(rows, o.sort, ctx.sizeOf, ctx.nameOf, ctx.lookup).map((i) => i.id)), emptied };
+  const held = { ...holdOrder(before, sortFiles(rows, o.sort, ctx.sizeOf, ctx.nameOf, ctx.lookup).map((i) => i.id), o.lead), emptied };
   const byId = new Map(rows.map((i) => [i.id, i]));
   const counts = new Map<FileType, number>();
   let all = 0;
@@ -402,6 +435,12 @@ export function keepParts(before: FileList | null, next: FileList): FileList {
 
 /** How many sizes one page is asked for just to sort by size. */
 export const SORT_LOOKUP_CAP = 60;
+/**
+ * How many streams of one server are asked for that. Each costs a playlist or two, and a feed can list dozens. A row on
+ * screen still asks for its own.
+ */
+export const STREAM_LOOKUP_CAP = 8;
+const serverOf = (url: string): string => /^https?:\/\/([^/?#]+)/i.exec(url)?.[1].toLowerCase() ?? '';
 /** The likely largest first, so the order is right early. */
 const LOOKUP_TYPES: readonly FileType[] = ['video', 'audio', 'archive', 'app', 'document', 'other', 'image', 'subtitle'];
 const NOT_FOR_SORT: ReadonlySet<FileType> = new Set(['image', 'subtitle']);
@@ -425,7 +464,7 @@ export function lookupPlan(
 }
 
 /**
- * What is left of that plan, at most SORT_LOOKUP_CAP a page to sort by size. `asked` counts against the cap, but does
+ * What is left of that plan, at most SORT_LOOKUP_CAP a page and STREAM_LOOKUP_CAP a server to sort by size. `asked` counts against the cap, but does
  * not mean the size is known: an answer can be forgotten (other pages needed the room), and then the file is asked
  * about again.
  */
@@ -436,5 +475,20 @@ export function lookupsLeft(
   o: Parameters<typeof lookupPlan>[1],
 ): FoundItem[] {
   let room = o.sizeLimited ? Infinity : SORT_LOOKUP_CAP - asked.size;
-  return lookupPlan(items.filter((i) => !settled(i)), o).filter((i) => asked.has(i.id) || room-- > 0);
+  const streams = new Map<string, number>();
+  const count = (i: FoundItem): number => {
+    const server = serverOf(i.url), n = (streams.get(server) ?? 0) + 1;
+    streams.set(server, n);
+    return n;
+  };
+  if (asked.size) for (const i of items) if (i.stream && asked.has(i.id)) count(i);
+  return lookupPlan(items.filter((i) => !settled(i)), o).filter((i) =>
+    asked.has(i.id) || ((o.sizeLimited || !i.stream || count(i) <= STREAM_LOOKUP_CAP) && room-- > 0));
+}
+
+export interface FilesAnchor { id: string; order: object; alignTop: true }
+
+/** Restore the visible file only while the page and filter order stay the same. */
+export function filesReturnTarget(anchor: FilesAnchor | null, order: object): FilesAnchor | null {
+  return anchor?.order === order ? anchor : null;
 }

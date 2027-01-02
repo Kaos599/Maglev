@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, FlatList, Linking, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, FlatList, Linking, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { maglevEngine, type DebridJob, type DebridJobFile, type DownloadSnapshot } from 'maglev-engine';
@@ -19,6 +19,7 @@ import { UpRow } from '../../components/files/UpRow';
 import { useFileBrowser } from '../../components/files/useFileBrowser';
 import { dirName, tickState, tickTotals, toggleFiles, type FileRow, type TreeFile } from '../../utils/fileTree';
 import { addTorrentFilterCopy, addTorrentSpaceCopy, empty, folderViewCopy } from '../../constants/copy';
+import { transfersCopy } from '../../constants/transfersCopy';
 import { useArrival } from '../../components/ui/ArrivalSlide';
 import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { afterSheetCloses } from '../../components/browser/FloatingSheet';
@@ -83,6 +84,8 @@ export default function DebridScreen() {
   const [addingTo, setAddingTo] = useState<string | null>(null);
   const remaining = useMemo(() => (job ? remainingDebridFiles(job) : []), [job]);
   const adding = addingTo === job?.id && remaining.length > 0;
+  const { height, fontScale } = useWindowDimensions();
+  const shortScreen = height < 330 * Math.max(1, fontScale);
   const choosing = job?.phase === 'choose' || adding;
   const choices = useMemo(() => adding ? remaining : job?.files.map((f, index) => ({ ...f, index })), [adding, remaining, job]);
   const treeFiles = useMemo<TreeFile[]>(() => (choices ?? []).map((f) => ({ index: f.index, path: f.path, length: f.size ?? 0 })), [choices]);
@@ -191,7 +194,7 @@ export default function DebridScreen() {
   // A cold start from a notification lands here before the engine's first list: wait for it rather than say "gone".
   if (id && !job && !listsLive) {
     return (
-      <Screen title="Transfer" onBack={goBack}>
+      <Screen title={transfersCopy.debridPage.title} onBack={goBack}>
         <Text style={[styles.hint, styles.content]}>{copy.loading}</Text>
       </Screen>
     );
@@ -199,7 +202,7 @@ export default function DebridScreen() {
 
   if (!id || !job || !row) {
     return (
-      <Screen title="Transfer" onBack={goBack}>
+      <Screen title={transfersCopy.debridPage.title} onBack={goBack}>
         <EmptyBlock icon="warning" error title={copy.missingTitle} body={copy.missingBody} primary={{ label: copy.back, onPress: goBack }} />
       </Screen>
     );
@@ -224,7 +227,7 @@ export default function DebridScreen() {
   // A finished one-file job reads like the other pages: Open, then Share | Open folder side by side. Several files:
   // Open folder is the main button.
   const doneOne = job.phase === 'done' && row.children.length === 1 && row.children[0].state === 'finished' && !row.children[0].fileMissing;
-  const buttons = all.filter((a) => a.kind !== 'remove' && a.kind !== 'chooseFiles' && a.kind !== 'pause' && a.kind !== 'resume' && !(doneOne && a.kind === 'share'));
+  const buttons = all.filter((a) => a.kind !== 'remove' && a.kind !== 'chooseFiles' && (!choosing || shortScreen || a.kind !== 'downloadAll') && a.kind !== 'pause' && a.kind !== 'resume' && !(doneOne && a.kind === 'share'));
   const headerAction = all.find((a) => a.kind === 'pause' || a.kind === 'resume') ?? null;
   const archiveLine = job.phase === 'done' ? debridArchiveLine(job) : null;
   const childById = new Map<string, DownloadSnapshot>(row.children.map((d) => [d.id, d]));
@@ -238,9 +241,20 @@ export default function DebridScreen() {
       {headerAction ? (
         <IconButton icon={headerAction.icon} accessibilityLabel={headerAction.label} onPress={() => void run(headerAction.kind)} />
       ) : null}
-      <IconButton icon="more" accessibilityLabel="More options" pressableRef={moreRef} onPress={() => setMoreOpen(true)} />
+      <IconButton icon="more" accessibilityLabel={transfersCopy.debridPage.more} pressableRef={moreRef} onPress={() => setMoreOpen(true)} />
     </>
   );
+
+  const startSelection = choosing && job.files.length > 0 ? (
+    <Button
+      label={job.phase === 'choose' && picked.size === listed.length ? debridActionLabel('downloadAll', svc) : copy.chooseStart(picked.size, formatBytes(pickedBytes))}
+      size="lg"
+      fullWidth
+      loading={busy}
+      disabled={picked.size === 0}
+      onPress={() => void startChosen()}
+    />
+  ) : null;
 
   return (
     <Screen onBack={goBack} actions={headerActions} testID="debrid-page">
@@ -294,22 +308,11 @@ export default function DebridScreen() {
             <Text style={styles.hint}>{copy.noFiles}</Text>
           )
         }
-        ListFooterComponent={
-          choosing && job.files.length > 0 ? (
-            <Button
-              label={copy.chooseStart(picked.size, formatBytes(pickedBytes))}
-              size="lg"
-              fullWidth
-              loading={busy}
-              disabled={picked.size === 0}
-              onPress={() => void startChosen()}
-            />
-          ) : undefined
-        }
+        ListFooterComponent={shortScreen ? startSelection ?? undefined : undefined}
         ListHeaderComponent={
           <View>
             <View style={styles.nameRow}>
-              <LongName name={job.name || 'Torrent'} heading accessibilityLabel={`${job.name}, ${status.text}`} />
+              <LongName name={job.name || transfersCopy.debridPage.torrent} heading accessibilityLabel={`${job.name}, ${status.text}`} />
               <View style={styles.viaRow}>
                 <PixelIcon name="cloud" size={16} color={colors.textMuted} />
                 <Text style={styles.via}>{debridRowCopy.via(svc)}</Text>
@@ -323,8 +326,8 @@ export default function DebridScreen() {
               indeterminate={bar.indeterminate}
               tone={bar.tone}
               flow={job.phase === 'downloading' && totals.downBps > 0 ? 'debrid' : null}
-              barLabel="Transfer progress"
-              accessibilityLabel={`${status.lead}, ${bar.indeterminate ? 'in progress' : `${pct} percent`}`}
+              barLabel={transfersCopy.transferLabels.transferProgress}
+              accessibilityLabel={bar.indeterminate ? transfersCopy.transferLabels.running({ status: status.lead }) : transfersCopy.transferLabels.progress({ status: status.lead, percent: pct })}
             />
 
             {job.phase === 'ask' ? (
@@ -353,8 +356,8 @@ export default function DebridScreen() {
                 ))}
                 {doneOne ? (
                   <ButtonPair keepOrder>
-                    <Button label="Share" icon="share" variant="secondary" fullWidth disabled={busy} onPress={() => void run('share')} />
-                    <Button label="Open folder" icon="folder" variant="secondary" fullWidth disabled={busy} onPress={() => void run('openFolder')} />
+                    <Button label={transfersCopy.debridPage.share} icon="share" variant="secondary" fullWidth disabled={busy} onPress={() => void run('share')} />
+                    <Button label={transfersCopy.debridPage.openFolder} icon="folder" variant="secondary" fullWidth disabled={busy} onPress={() => void run('openFolder')} />
                   </ButtonPair>
                 ) : null}
               </View>
@@ -362,7 +365,7 @@ export default function DebridScreen() {
 
             {remaining.length > 0 ? (
               <View style={styles.block}>
-                <Button label={adding ? 'Cancel' : copy.moreFiles} variant="secondary" fullWidth disabled={busy} onPress={() => setAddingTo(adding ? null : job.id)} />
+                <Button label={adding ? transfersCopy.debridPage.cancel : copy.moreFiles} variant="secondary" fullWidth disabled={busy} onPress={() => setAddingTo(adding ? null : job.id)} />
               </View>
             ) : null}
             <SectionHeader title={adding ? copy.moreFiles : copy.filesHeading} />
@@ -383,7 +386,9 @@ export default function DebridScreen() {
         }
       />
 
-      <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title={job.name || 'Torrent'} returnFocusRef={moreRef}>
+      {!shortScreen && startSelection ? <View style={styles.selectionFooter}>{startSelection}</View> : null}
+
+      <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title={job.name || transfersCopy.debridPage.torrent} returnFocusRef={moreRef}>
         {job.phase === 'done' || job.retainedSelection ? (
           <ListRow title={copy.manageCopy(svc)} icon="cloud" onPress={() => {
             setMoreOpen(false);
@@ -444,6 +449,7 @@ const makeStyles = (c: ThemeColors) =>
     nameRow: { paddingTop: spacing.xs, marginBottom: spacing.md, gap: spacing.xs },
     viaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
     via: { ...type.body, fontSize: type.size.md, color: c.textMuted },
+    selectionFooter: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border, backgroundColor: c.bg },
     stack: { gap: spacing.sm },
     fileGap: { marginBottom: spacing.sm },
     hint: { ...type.body, fontSize: type.size.md, color: c.textMuted },

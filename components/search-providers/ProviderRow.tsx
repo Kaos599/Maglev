@@ -1,10 +1,12 @@
 import React, { useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type, touch } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { refusedSourceCopy } from '../../constants/copy';
 import { PixelIcon } from '../PixelIcon';
-import { PressableScale, Toggle } from '../ui';
+import { PressableScale, Toggle, useNarrowText } from '../ui';
 import type { ProviderInfo } from '../search/meta';
 
 export function Monogram({ abbr, dashed, tint }: { abbr: string; dashed?: boolean; tint?: boolean }) {
@@ -50,77 +52,72 @@ export function ProviderRow({ provider, enabled, position, note, noteTone = 'nor
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const noteColor = noteTone === 'accent' ? colors.accentText : noteTone === 'danger' ? colors.danger : noteTone === 'warning' ? colors.warning : colors.textMuted;
   const unsafe = !!provider.unsafeReason;
+  const { width } = useWindowDimensions();
+  const narrow = useNarrowText();
+  const stack = narrow || width < 360;
+  const { name } = provider;
+  const accessibilityLabel = position === undefined
+    ? (unsafe ? settingsBCopy.provider.rowUnsafe : settingsBCopy.provider.row)({ name, note })
+    : (unsafe ? settingsBCopy.provider.rowRankedUnsafe : settingsBCopy.provider.rowRanked)({ name, position, note });
   return (
-    <View style={[styles.row, !first && styles.divider]}>
-      {position !== undefined ? (
-        <Text style={styles.position} accessibilityElementsHidden importantForAccessibility="no">
-          {position}
-        </Text>
-      ) : null}
-      <PressableScale
-        pressableRef={rowRef}
-        onPress={onOpen}
-        containerStyle={styles.main}
-        style={styles.mainInner}
-        accessibilityRole="button"
-        accessibilityLabel={`${provider.name}${unsafe ? ', unsafe' : ''}${position !== undefined ? `, priority ${position}` : ''}, ${note}`}
-        accessibilityHint="Opens details"
-      >
-        <Monogram abbr={provider.abbr} dashed={!enabled} tint={enabled} />
-        <View style={styles.texts}>
-          <View style={styles.nameLine}>
-            <Text style={[styles.name, !enabled && { color: colors.textMuted }]} numberOfLines={1}>
-              {provider.name}
-            </Text>
-            {unsafe ? (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>Unsafe</Text>
-              </View>
-            ) : null}
+    <View style={[styles.row, stack && styles.stacked, !first && styles.divider]}>
+      <View style={styles.details}>
+        {position !== undefined ? (
+          <Text style={styles.position} accessibilityElementsHidden importantForAccessibility="no">{position}</Text>
+        ) : null}
+        <PressableScale
+          pressableRef={rowRef}
+          onPress={onOpen}
+          containerStyle={styles.main}
+          style={styles.mainInner}
+          accessibilityRole="button"
+          accessibilityLabel={accessibilityLabel}
+          accessibilityHint={settingsBCopy.provider.opensDetails}
+        >
+          <Monogram abbr={provider.abbr} dashed={!enabled} tint={enabled} />
+          <View style={styles.texts}>
+            <View style={[styles.nameLine, stack && styles.nameStack]}>
+              <Text style={[styles.name, !enabled && { color: colors.textMuted }]} numberOfLines={stack ? undefined : 1}>{provider.name}</Text>
+              {unsafe ? <View style={styles.badge}><Text style={styles.badgeText}>{settingsBCopy.provider.unsafe}</Text></View> : null}
+            </View>
+            <Text style={[styles.note, { color: noteColor }]} numberOfLines={stack || wholeNote ? undefined : 2}>{note}</Text>
           </View>
-          <Text style={[styles.note, { color: noteColor }]} numberOfLines={wholeNote ? undefined : 2}>
-            {note}
-          </Text>
-        </View>
-      </PressableScale>
-      {onCheck ? (
-        <PressableScale
-          pressableRef={checkRef}
-          onPress={onCheck}
-          style={styles.check}
-          accessibilityRole="button"
-          accessibilityLabel={`Open ${provider.name} once to pass its check`}
-        >
-          <Text style={styles.checkText}>?</Text>
         </PressableScale>
-      ) : null}
-      {onOpenSite ? (
-        <PressableScale
-          pressableRef={checkRef}
-          onPress={onOpenSite}
-          style={[styles.check, styles.openSite]}
-          accessibilityRole="button"
-          accessibilityLabel={refusedSourceCopy.open(provider.name)}
-        >
-          <PixelIcon name="network" size={20} color={colors.text} />
-        </PressableScale>
-      ) : null}
-      <Toggle value={enabled} onValueChange={onToggle} disabled={locked} accessibilityLabel={toggleLabel ?? `Use ${provider.name} for search`} />
+      </View>
+      <View style={styles.actions}>
+        {onCheck ? (
+          <PressableScale pressableRef={checkRef} onPress={onCheck} style={styles.check} accessibilityRole="button"
+            accessibilityLabel={settingsBCopy.provider.siteCheckHint({ name: provider.name })}>
+            <Text style={styles.checkText}>?</Text>
+          </PressableScale>
+        ) : null}
+        {onOpenSite ? (
+          <PressableScale pressableRef={checkRef} onPress={onOpenSite} style={[styles.check, styles.openSite]} accessibilityRole="button"
+            accessibilityLabel={refusedSourceCopy.open(provider.name)}>
+            <PixelIcon name="network" size={20} color={colors.text} />
+          </PressableScale>
+        ) : null}
+        <Toggle value={enabled} onValueChange={onToggle} disabled={locked} accessibilityLabel={toggleLabel ?? settingsBCopy.provider.enableAccessibility({ name: provider.name })} />
+      </View>
     </View>
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     row: { flexDirection: 'row', alignItems: 'center', minHeight: 64, paddingHorizontal: spacing.md, gap: spacing.sm },
     divider: { borderTopWidth: 1, borderTopColor: c.border },
-    position: { ...type.mono, width: 18, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
+    stacked: { flexDirection: 'column', alignItems: 'stretch', paddingVertical: spacing.sm },
+    details: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 1, flexGrow: 1 },
+    actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: spacing.sm },
+    nameStack: { flexDirection: 'column', alignItems: 'flex-start' },
+    position: { ...type.mono, minWidth: 18, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
     main: { flex: 1, minHeight: 56 },
     mainInner: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 56 },
     texts: { flex: 1, gap: spacing.xs },
     nameLine: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     name: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text, flexShrink: 1 },
-    note: { ...type.body, fontSize: type.size.sm, lineHeight: 16 },
+    note: { ...type.body, fontSize: type.size.sm },
     badge: {
       paddingHorizontal: spacing.sm - 2,
       paddingVertical: 1,
@@ -134,8 +131,8 @@ const makeStyles = (c: ThemeColors) =>
     openSite: { borderColor: c.borderStrong },
     checkText: { ...type.monoBold, fontSize: type.size.xl, color: c.accentText },
     mono: {
-      width: 36,
-      height: 36,
+      minWidth: 36,
+      minHeight: 36,
       alignItems: 'center',
       justifyContent: 'center',
       borderRadius: radius.sm + 2,
@@ -145,4 +142,4 @@ const makeStyles = (c: ThemeColors) =>
     },
     monoOff: { backgroundColor: 'transparent', borderColor: c.borderStrong, borderStyle: 'dashed' },
     monoText: { ...type.monoBold, fontSize: type.size.sm },
-  });
+  }));

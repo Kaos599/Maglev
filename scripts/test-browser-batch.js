@@ -120,6 +120,7 @@ async function main() {
 
   console.log('summary copy');
   const copy = await import('../constants/copy.ts');
+  const { commonCopy } = await import('../constants/commonCopy.ts');
   const s = copy.notices.browser.batchDone;
   check('all added', s(7, 0, 0) === 'Added 7.');
   check('some failed', s(7, 0, 1) === 'Added 7. 1 failed.');
@@ -475,8 +476,10 @@ async function main() {
     const src = read('app/browser.tsx');
     const body = src.slice(src.indexOf('  const runBatchFor = useCallback('), src.indexOf('  // Straight from the ticked rows to the queue'));
     const batchDeps = {
+      commonCopy,
       runAllowingDevice: b.runAllowingDevice, foundTray: copy.foundTray, endNote() {}, openTransfers() {}, setTrayOpen() {},
       batchJournal: { begin: () => ({ added() {}, end() {} }), wasPrivate: () => false },
+      downloadVisit: () => () => true, batchVisit: { current: null },
     };
     const tryBatch = async (code) => {
       const seen = { starts: 0, remembered: 0, sheet: null, names: null, notice: null };
@@ -484,7 +487,7 @@ async function main() {
         useCallback: (f) => f, page: null, downloadHeaders: null, probeUrl: null, startDownload: null, getBrowserPrefs: () => ({}), sanitizeFileName: clean,
         ...batchDeps, say: (n) => { seen.notice = n; }, startBatchFile: async () => { seen.starts++; return code ? { ok: false, code } : { ok: true }; },
         statsOption: () => ({}), browserTag: () => '', haptic() {}, notices: copy.notices, tabData: new Map(), activeId: 't', patch() {}, noteRefused: b.noteRefused,
-        allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow',
+        allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', ALLOW_DEVICE_QUESTION: 'download.allowDevice',
         screenUp: { current: true }, setRetryNames: (n) => { seen.names = n; }, setRetryAllowed: (a) => { seen.allowed = a; }, setBatchItems: (i) => { seen.sheet = i; },
       };
       const run = new Function(...Object.keys(deps), transpileModule(body, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText + '\nreturn runBatchFor;')(...Object.values(deps));
@@ -507,7 +510,7 @@ async function main() {
           return { ok: false, code: 'LAN_ADDRESS' };
         },
         tabData: new Map([['t', tab]]), activeId: 't', patch: (_, change) => change(tab), updateFilesView: (_, files) => { tab.files = files; },
-        noteRefused: b.noteRefused, afterBatch, allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow',
+        noteRefused: b.noteRefused, afterBatch, allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', ALLOW_DEVICE_QUESTION: 'download.allowDevice',
       };
       await new Function(...Object.keys(deps), transpileModule(body, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText + '\nreturn runBatchFor;')(...Object.values(deps))([nas], false, {}, {});
       return tab.refusedDevices;
@@ -524,13 +527,13 @@ async function main() {
         useCallback: (f) => f, page: null, downloadHeaders: null, probeUrl: null, startDownload: null, getBrowserPrefs: () => ({ privateBrowsing: privateOn }), sanitizeFileName: clean,
         ...batchDeps, batchJournal: createBatchJournal(store), say: (n) => { notice = n; }, startBatchFile: async (_d, plan) => { plans.push(plan.private); privateOn = false; return { ok: false, code: 'NETWORK' }; },
         statsOption: (tag) => ({ stats: tag }), browserTag: (on) => { tags.push(on); return {}; }, visitOf: () => 1, haptic() {}, notices: copy.notices, tabData: new Map(), activeId: 't', patch() {}, noteRefused: b.noteRefused,
-        allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', screenUp: { current: true }, setRetryNames() {}, setRetryAllowed() {}, setBatchItems() {},
+        allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', ALLOW_DEVICE_QUESTION: 'download.allowDevice', screenUp: { current: true }, setRetryNames() {}, setRetryAllowed() {}, setBatchItems() {},
       };
       const run = new Function(...Object.keys(deps), transpileModule(body, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText + '\nreturn runBatchFor;')(...Object.values(deps));
       await run(many(2), true, {}, {});
       notice.onAction();
       await new Promise((r) => setImmediate(r));
-      check('a private batch stays private when private browsing is turned off, and so does its Retry', plans.length === 4 && plans.every((p) => p === true) && tags.join() === 'true,true', JSON.stringify({ plans, tags }));
+      check('a private batch stays private when private browsing is turned off, and so does its Retry', notice.actionLabel === 'Retry' && plans.length === 4 && plans.every((p) => p === true) && tags.join() === 'true,true', JSON.stringify({ plans, tags }));
     }
     const good = await tryBatch(null);
     check('a folder is remembered once an add was accepted', good.remembered === 1, good);
@@ -640,16 +643,17 @@ async function main() {
   check('the batch sheet warns about installers', /banners\.browser\.installer/.test(sheet) && /warnsInstaller\(/.test(sheet));
   check('the installer warning in the sheet comes before the list, where Start can\'t hide it', sheet.indexOf("installers && pinned !== 'installer'") > 0 && sheet.indexOf("installers && pinned !== 'installer'") < sheet.indexOf('ListFooterComponent'));
   check('each item goes through probeUrl then addDownload', /startFound\(/.test(read('components/browser/startBatch.ts')) && /probeUrl/.test(read('components/browser/startFound.ts')) && /startDownload/.test(read('components/browser/startFound.ts')));
-  check('the summary notice offers Retry for failures', /batchDone\(/.test(scr) && /actionLabel:\s*['"]Retry['"]/.test(scr));
+  check('the summary notice offers Retry for failures', commonCopy.actions.retry === 'Retry' && /batchDone\(/.test(scr) &&
+    /result\.failed\.length > 0 \? \{ keep: true, actionLabel: commonCopy\.actions\.retry, onAction: retry \}/.test(scr));
   check('the batch sheet has a pencil rename button and inline TextField', /name="pencil"/.test(sheet) && /<TextField\b/.test(sheet) && /name="check"/.test(sheet));
   check('the list is the only scroller, and draws only the rows near the screen', /<FlatList/.test(sheet) && !/ScrollView/.test(sheet) && /scroll=\{false\}/.test(sheet));
   check('the card hands its pinned part to the sheet', /footer=\{footer\}/.test(read('components/browser/FloatingSheet.tsx')));
   check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames,\s*saveOptions\(save\.target\),\s*save\.remember\)/.test(sheet));
-  check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names,\s*to,\s*accepted\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names,\s*to,\s*retryAllowed,\s*accepted\)\}/.test(scr));
+  check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names,\s*to,\s*accepted\)\s*=>\s*\{\s*if \(batchVisit\.current\?\.\(\)\) afterDownloadSheet\(\(\) => void runBatchFor\(items,\s*queued,\s*names,\s*to,\s*retryAllowed,\s*accepted\)\)/.test(scr));
   check('the batch sheet shows the one Save to card', /useSaveTo\(\{ batch: true \}\)/.test(sheet) && /<SaveToCard save=\{save\}/.test(sheet));
   check('a pick is for one batch only', /saveRef\.current\.select\(null\)/.test(sheet));
   check('a folder that can\'t be written holds Start and Add to queue', (sheet.match(/disabled=\{[^}]*save\.blocked/g) ?? []).length === 2);
-  check('Start stays pinned under the card, reachable with large text', /<FloatingSheet[^\n]*footer=\{/.test(sheet));
+  check('Start stays reachable without crowding the edited row or a narrow sheet', /footer=\{pinActions \? actions : undefined\}/.test(sheet) && /\{pinActions \? null : actions\}/.test(sheet) && /onLayout=\{centerEditor\}/.test(sheet));
   check('each file of the batch goes where the card said', /\{ \.\.\.plan\.to, /.test(read('components/browser/startBatch.ts')) && /queued, names, to,/.test(scr));
   check('Retry keeps the names of the sheet', /runBatchFor\(result\.failed,\s*queued,\s*names,\s*to,\s*allowed,\s*accepted\)/.test(scr));
 }

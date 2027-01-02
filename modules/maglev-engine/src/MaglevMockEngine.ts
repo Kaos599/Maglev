@@ -103,7 +103,6 @@ import {
   type SortCategoryId,
   SPEED_PRESET_MAP,
 } from './MaglevSettings.types.ts';
-import { ipFilter } from './MaglevIpFilter.ts';
 import { settingsStore } from './MaglevSettingsStore.ts';
 import { parseSource, pseudoHash } from './magnet.ts';
 import { checkTrackerLines, trackerKey } from './trackerUrl.ts';
@@ -390,6 +389,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
   private torrents: Map<string, TorrentDetailData> = new Map();
   private pieceMatrices: Map<string, Uint8Array> = new Map();
   private listeners: Set<Listener> = new Set();
+  private networkType: 'WIFI' | 'CELLULAR' | 'NONE' = 'WIFI';
+  private isCharging = true;
+  private batteryPercentage = 85;
   private timer: any = null;
   private defaultStoragePath = '/storage/emulated/0/Android/data/com.maglev/files/Download';
 
@@ -400,15 +402,15 @@ export class MaglevMockEngine implements MaglevEngineApi {
     blockedReason: () => {
       if (this.socketsClamped) return 'wifi_only';
       const p = this.settings.power;
-      if (!p.isCharging) {
+      if (!this.isCharging) {
         if (p.downloadOnlyWhileCharging) return 'charging_only';
-        if (p.batteryCutoffThreshold > 0 && p.batteryPercentage < p.batteryCutoffThreshold) return 'battery';
+        if (p.batteryCutoffThreshold > 0 && this.batteryPercentage < p.batteryCutoffThreshold) return 'battery';
       }
       return null;
     },
     folder: () => this.getDefaultStoragePath(),
     changed: () => this.broadcast(),
-    metered: () => this.settings.network.networkType === 'CELLULAR',
+    metered: () => this.networkType === 'CELLULAR',
     boosting: () => this.boostState() === 'boosting',
     boostBytes: (n) => {
       this.boostUsed += n;
@@ -485,7 +487,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public updateNetworkState(state: {
     networkType: 'WIFI' | 'CELLULAR' | 'NONE';
   }): void {
-    this.settings.network.networkType = state.networkType;
+    this.networkType = state.networkType;
     this.recalculateGovernance();
     this.broadcast();
   }
@@ -494,8 +496,8 @@ export class MaglevMockEngine implements MaglevEngineApi {
     isCharging: boolean;
     batteryPercentage: number;
   }): void {
-    this.settings.power.isCharging = state.isCharging;
-    this.settings.power.batteryPercentage = state.batteryPercentage;
+    this.isCharging = state.isCharging;
+    this.batteryPercentage = state.batteryPercentage;
     this.recalculateGovernance();
     this.broadcast();
   }
@@ -510,20 +512,6 @@ export class MaglevMockEngine implements MaglevEngineApi {
 
   public isShutdownTriggered(): boolean {
     return this.shutdownTriggered;
-  }
-
-  public loadIpFilterDat(content: string): number {
-    const count = ipFilter.parseDatContent(content);
-    this.settings.network.ipFilterRulesCount = count;
-    this.settings.network.ipFilterEnabled = count > 0;
-    settingsStore.updateSettings({
-      network: {
-        ...this.settings.network,
-        ipFilterEnabled: count > 0,
-        ipFilterRulesCount: count,
-      },
-    });
-    return count;
   }
 
   public subscribe(listener: Listener): () => void {
@@ -924,7 +912,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     m.activeMs = (m.activeMs ?? 0) + ms;
     m.sessionBytes = (m.sessionBytes ?? 0) + downBytes;
     const moved = downBytes + upBytes;
-    if (this.settings.network.networkType === 'CELLULAR') {
+    if (this.networkType === 'CELLULAR') {
       m.bytesMobile = (m.bytesMobile ?? 0) + moved;
     } else if (downBytes > 0 && this.boostState() === 'boosting') {
       const boostMobile = Math.floor(downBytes * 0.3);
@@ -1060,6 +1048,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return {
       ok: true,
       infoHash: parsed.infoHash,
+      ...(parsed.kind === 'torrent' ? { torrentFileDigest: parsed.infoHash.padEnd(64, '0') } : {}),
       name,
       totalBytes: total,
       files: [
@@ -1264,7 +1253,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
-  public signInAddSite(_siteOrUrl: string): Promise<EngineResult<{ site: string }>> {
+  public signInAddSite(_siteOrUrl: string, _playlistFirst?: boolean): Promise<EngineResult<{ site: string }>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
+  public signInPlaylistFirst(_site: string, _enabled: boolean): Promise<EngineResult<{ playlistFirst: boolean }>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
   public signInDeclineSite(_site: string): Promise<EngineResult<{}>> {
@@ -1288,7 +1280,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public signInRemoveCookies(): Promise<EngineResult<{}>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
-  public browserPrivateIsolation(): Promise<EngineResult<{ profiles: boolean }>> {
+  public browserPrivateIsolation(_retryCleanup?: boolean): Promise<EngineResult<{ profiles: boolean; ready: boolean }>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
   public videoQueueRetryWithAccount(_id: string): Promise<EngineResult<{}>> {
@@ -1425,7 +1417,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     if (net.wifiOnly) return 'wifiOnly';
     if (net.vpnOnly) return 'vpnOnly';
     if (net.proxy.enabled) return 'proxy';
-    if (b.chargingOnly && !this.settings.power.isCharging) return 'charging';
+    if (b.chargingOnly && !this.isCharging) return 'charging';
     if (b.limitMb > 0 && this.boostUsed >= b.limitMb * 1_000_000) return 'limit';
     const torrentRunning = [...this.torrents.values()].some((t) => t.state === 'DOWNLOADING');
     if (!this.downloads.anyRunning() && !torrentRunning) {
@@ -1441,7 +1433,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     const running = this.downloads.snapshots().filter((d) => d.state === 'downloading');
     return {
       state,
-      downloading: running.length > 0 && this.settings.network.networkType === 'WIFI',
+      downloading: running.length > 0 && this.networkType === 'WIFI',
       mobileBps: boosting ? Math.floor(running.reduce((n, d) => n + d.downBps, 0) * 0.3) : 0,
       usedBytes: this.boostUsed,
       limitBytes: b.limitMb * 1_000_000,
@@ -1916,13 +1908,8 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public async getEffectiveConfig(): Promise<EngineResult<EffectiveConfig>> {
     const cfg = this.nativeConfig ?? toNativeConfig(this.settings);
     const restartPending = this.sessionConfig ? restartReasons(this.sessionConfig, cfg).length > 0 : false;
-    // The simulator has no file to read: a chosen list with no rules counts as unreadable.
-    const rules = this.settings.network.ipFilterRulesCount;
-    const blocklist: BlocklistStatus = !cfg.ip_filter_path
-      ? { state: 'off', rules: 0 }
-      : rules > 0
-        ? { state: 'on', rules }
-        : { state: 'unreadable', rules: 0 };
+    // Only the native engine can read the selected file and report a rule count.
+    const blocklist: BlocklistStatus = { state: cfg.ip_filter_path ? 'unreadable' : 'off', rules: 0 };
     return { ok: true, ...cfg, restartPending, blocklist };
   }
 
@@ -2099,7 +2086,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
 
   public async getPermissionStatus(): Promise<NativePermissionStatus> {
-    return { notifications: 'granted', batteryUnrestricted: true, legacyStorage: 'n/a', liveUpdates: 'n/a' };
+    return { notifications: 'granted', batteryUnrestricted: true, legacyStorage: 'n/a', allFiles: 'unavailable', liveUpdates: 'n/a' };
   }
 
   public async requestNotifications(): Promise<EngineResult> {
@@ -2294,15 +2281,15 @@ export class MaglevMockEngine implements MaglevEngineApi {
       const prev = this.activeBlocks.find((o) => o.tag === b.tag);
       next.push({ ...b, sinceMs: prev ? prev.sinceMs : now });
     };
-    if (net.networkType === 'NONE') add({ tag: 'offline' });
-    if (net.wifiOnly && net.networkType === 'CELLULAR') {
+    if (this.networkType === 'NONE') add({ tag: 'offline' });
+    if (net.wifiOnly && this.networkType === 'CELLULAR') {
       add({ tag: 'wifi_only', cause: 'metered' });
     }
-    if (!pwr.isCharging && pwr.downloadOnlyWhileCharging) add({ tag: 'charging_only' });
-    if (!pwr.isCharging && pwr.batteryCutoffThreshold > 0 && pwr.batteryPercentage < pwr.batteryCutoffThreshold) {
-      add({ tag: 'battery', thresholdPct: pwr.batteryCutoffThreshold, levelPct: pwr.batteryPercentage });
+    if (!this.isCharging && pwr.downloadOnlyWhileCharging) add({ tag: 'charging_only' });
+    if (!this.isCharging && pwr.batteryCutoffThreshold > 0 && this.batteryPercentage < pwr.batteryCutoffThreshold) {
+      add({ tag: 'battery', thresholdPct: pwr.batteryCutoffThreshold, levelPct: this.batteryPercentage });
     }
-    if (!net.seedOnMobileData && net.networkType === 'CELLULAR') add({ tag: 'seed_metered' });
+    if (!net.seedOnMobileData && this.networkType === 'CELLULAR') add({ tag: 'seed_metered' });
     const changed = blocksChanged(next, this.activeBlocks);
     this.activeBlocks = next;
     if (changed) {
@@ -2339,9 +2326,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
     // 1. Evaluate Network Safety
     let shouldClampNetwork = false;
 
-    if (net.networkType === 'NONE') {
+    if (this.networkType === 'NONE') {
       shouldClampNetwork = true;
-    } else if (net.wifiOnly && net.networkType === 'CELLULAR') {
+    } else if (net.wifiOnly && this.networkType === 'CELLULAR') {
       shouldClampNetwork = true;
     }
 
@@ -2350,11 +2337,11 @@ export class MaglevMockEngine implements MaglevEngineApi {
     // 2. Evaluate Battery & Power Governance
     let shouldPausePower = false;
 
-    if (!pwr.isCharging) {
+    if (!this.isCharging) {
       if (pwr.downloadOnlyWhileCharging) {
         shouldPausePower = true;
       }
-      if (pwr.batteryCutoffThreshold > 0 && pwr.batteryPercentage < pwr.batteryCutoffThreshold) {
+      if (pwr.batteryCutoffThreshold > 0 && this.batteryPercentage < pwr.batteryCutoffThreshold) {
         shouldPausePower = true;
       }
     }
@@ -2363,17 +2350,17 @@ export class MaglevMockEngine implements MaglevEngineApi {
     const govReason: PausedBy | null = shouldClampNetwork
       ? 'wifi_only'
       : shouldPausePower
-        ? pwr.downloadOnlyWhileCharging && !pwr.isCharging
+        ? pwr.downloadOnlyWhileCharging && !this.isCharging
           ? 'charging_only'
           : 'battery'
         : null;
-    const seedMetered = !net.seedOnMobileData && net.networkType === 'CELLULAR';
+    const seedMetered = !net.seedOnMobileData && this.networkType === 'CELLULAR';
     this.torrents.forEach((t) => {
       const m = this.metaOf(t.id);
       if (t.state === 'ERROR') return;
       // Seed_metered touches finished torrents only; an exempt torrent ignores the rule
       // tags (a missing network is not a rule).
-      const exempt = m.allowedAnyway === true && net.networkType !== 'NONE';
+      const exempt = m.allowedAnyway === true && this.networkType !== 'NONE';
       const own: PausedBy | null = exempt ? null : (govReason ?? (seedMetered && t.progressPercent >= 100 ? 'seed_metered' : null));
       if (own) {
         if (t.state !== 'PAUSED') {
@@ -2529,8 +2516,8 @@ export class MaglevMockEngine implements MaglevEngineApi {
       return;
     }
 
-    if (!pwr.isCharging) {
-      if (pwr.downloadOnlyWhileCharging || (pwr.batteryCutoffThreshold > 0 && pwr.batteryPercentage < pwr.batteryCutoffThreshold)) {
+    if (!this.isCharging) {
+      if (pwr.downloadOnlyWhileCharging || (pwr.batteryCutoffThreshold > 0 && this.batteryPercentage < pwr.batteryCutoffThreshold)) {
         this.torrents.forEach((t) => {
           t.downloadSpeedBytes = 0;
           t.uploadSpeedBytes = 0;
@@ -2609,11 +2596,6 @@ export class MaglevMockEngine implements MaglevEngineApi {
         if (!doneMeta.allowedSeeding) doneMeta.allowedAnyway = false;
         if (this.stopsWhenDone(t.id)) this.stopAsDone(t);
         this.completedListeners.forEach((l) => l({ id: t.id, name: t.name }));
-
-        // Auto-Move Completed Downloads (Task 2.11)
-        if (this.settings.storage.autoMoveCompleted && this.settings.storage.autoMoveDestinationPath) {
-          t.savePath = this.settings.storage.autoMoveDestinationPath;
-        }
       }
     });
 

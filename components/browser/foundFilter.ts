@@ -2,6 +2,7 @@
  * Pure logic for the found-files tray: merge, count, filter, sort.
  * Items arrive in the order they were found, so a higher index is newer.
  */
+import { INSTALLER_EXT } from '../../constants/fileRegistry.ts';
 import type { FoundItem, FoundKind } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { tokenVideoExtension } from './defaultName.ts';
 import { formatBytes } from '../../constants/format.ts';
@@ -10,7 +11,6 @@ import { foundStreamItemName, stripSiteSuffix, usablePageTitle, usablePlayerTitl
 
 /** The most files one page's list holds: the native tracker's limit too (FoundClassifier.MAX_ITEMS). */
 export const MAX_FOUND = 500;
-const INSTALLER_EXT = new Set(['apk', 'exe', 'msi', 'dmg', 'bat', 'cmd', 'scr']);
 
 /** The most User-Agent candidates one item keeps. Matches the native side. */
 export const MAX_USER_AGENTS = 3;
@@ -40,6 +40,25 @@ export type SelectedStream = FoundItem & {
   /** The user allowed this address on the save sheet, though it is a device on their own network. */
   allowLan?: boolean;
 };
+
+/**
+ * The browser can already know an extensionless link's type when the user asks to save it.
+ * Use the current document's exact request only. A different query may name a different file.
+ */
+export function foundPlaylist(items: readonly FoundItem[], page: LivePage | null | undefined, url: string): FoundItem | undefined {
+  if (!page?.url || !/^https?:\/\//i.test(url)) return;
+  const address = documentOf(url);
+  let match: FoundItem | undefined;
+  for (const item of items) {
+    if (documentOf(item.url) !== address || documentOf(item.pageUrl) !== documentOf(page.url)) continue;
+    if (!!item.private !== !!page.private || (item.session ?? null) !== (page.session ?? null)) continue;
+    if (isInstaller(item)) return;
+    if (!item.stream || item.provisional) continue;
+    if (match && match.stream !== item.stream) return;
+    match = item;
+  }
+  return match;
+}
 
 /**
  * Opens the quality sheet on a stream with its own copy of the page's details: an advert or a timed refresh can replace
@@ -117,20 +136,29 @@ export function mergeFound(
       const userAgent = userAgents[0] ?? prev.userAgent ?? item.userAgent;
       const sameUas = (userAgents.length === 0 && !prev.userAgents) || (prev.userAgents?.length === userAgents.length && userAgents.every((u, k) => u === prev.userAgents![k]));
       // The native side turns an entry into a stream once a response proves it is a playlist; take its new type.
-      const promote = !!item.stream && !prev.stream;
+      const promote = !!item.stream && (!prev.stream ||
+        prev.source === 'page' && (item.source === 'stream-sniff' || item.source === 'page' && item.stream !== prev.stream));
       // Confirmation survives later declarations until this row is withdrawn or the document changes.
       const confirm = prev.provisional && !item.provisional;
       // A picture that was only a background is now on the page itself, so it stays when Show all images goes off.
       const shown = isMore(prev) && !isMore(item);
       const playerTitle = usablePlayerTitle(prev.playerTitle) ? prev.playerTitle : item.playerTitle;
-      if (confirm || promote || shown || playerTitle !== prev.playerTitle || !!noReferer !== !!prev.noReferer || referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
+      const named = item.declaredName && (!prev.declaredName || item.name !== prev.name);
+      const newType = prev.kind === 'other' && prev.ext == null && item.ext != null;
+      const explicit = item.explicitDownload && !prev.explicitDownload;
+      const installer = item.installer && !prev.installer;
+      if (confirm || promote || shown || named || newType || explicit || installer || playerTitle !== prev.playerTitle || !!noReferer !== !!prev.noReferer || referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
         const base = promote
-          ? { ...prev, kind: item.kind, ext: item.ext, stream: item.stream, mime: item.mime ?? prev.mime, source: item.source, name: foundStreamItemName(item) }
+          ? { ...prev, url: item.url, kind: item.kind, ext: item.ext, stream: item.stream, size: null, mime: item.mime ?? prev.mime, source: item.source, name: foundStreamItemName(item) }
           : shown
             ? { ...prev, source: item.source, width: item.width ?? prev.width, height: item.height ?? prev.height }
             : prev;
         next[idx] = {
           ...base,
+          ...(named ? { declaredName: true, name: foundStreamItemName(item) } : {}),
+          ...(newType ? { kind: item.kind, ext: item.ext, mime: item.mime ?? prev.mime } : {}),
+          ...(explicit ? { explicitDownload: true, url: item.url } : {}),
+          ...(installer ? { installer: true } : {}),
           ...(confirm ? { provisional: false } : {}),
           ...(playerTitle ? { playerTitle } : {}),
           ...(noReferer ? { noReferer } : {}),
@@ -212,15 +240,17 @@ export function foundUrlKey(url: string, exactQuery = false): string {
 }
 
 /**
- * Lists each request once. Files may ignore sharing parameters; an HLS query is kept whole because any field may
+ * Lists each request once. Ordinary files may ignore sharing parameters. Stream and download queries stay whole because any field may
  * select or authorize the stream. Fragments do not go in requests.
  */
 export function dedupeByUrl(items: readonly FoundItem[]): FoundItem[] {
   const seen = new Set<string>();
   const out: FoundItem[] = [];
   for (const item of items) {
-    const hls = item.stream === 'hls';
-    const key = `${hls ? 'hls:' : 'file:'}${foundUrlKey(item.url, hls)}`;
+    const path = item.url.split(/[?#]/, 1)[0];
+    const encoded = path.lastIndexOf('%') > path.lastIndexOf('/');
+    const group = item.stream ?? (item.explicitDownload ? 'download' : encoded ? 'encoded' : 'file');
+    const key = `${group}:${foundUrlKey(item.url, group !== 'file')}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(item);
@@ -228,10 +258,11 @@ export function dedupeByUrl(items: readonly FoundItem[]): FoundItem[] {
   return out.length === items.length ? (items as FoundItem[]) : out;
 }
 
-export function isInstaller(item: Pick<FoundItem, 'ext' | 'name'> & { mime?: string | null }): boolean {
+export function isInstaller(item: Pick<FoundItem, 'ext' | 'name'> & { mime?: string | null; installer?: boolean }): boolean {
+  if (item.installer) return true;
   if ((item.mime ?? '').split(';')[0].trim().toLowerCase() === 'application/vnd.android.package-archive') return true;
-  const ext = (item.ext ?? /\.([A-Za-z0-9]+)$/.exec(item.name)?.[1] ?? '').toLowerCase();
-  return INSTALLER_EXT.has(ext);
+  const nameExt = /\.([A-Za-z0-9]+)$/.exec(item.name)?.[1] ?? '';
+  return INSTALLER_EXT.has((item.ext ?? '').toLowerCase()) || INSTALLER_EXT.has(nameExt.toLowerCase());
 }
 
 /**
@@ -242,8 +273,9 @@ export function warnsInstaller(known: boolean | null | undefined, names: readonl
   return known === true || names.some((name) => !!name && isInstaller({ ext: null, name }));
 }
 
-export function streamTag(item: Pick<FoundItem, 'stream'>): 'HLS' | 'DASH' | null {
-  return item.stream === 'hls' ? 'HLS' : item.stream === 'dash' ? 'DASH' : null;
+export function streamTag(item: Pick<FoundItem, 'stream'>): 'HLS' | 'DASH' | 'Smooth' | null {
+  const { stream } = item;
+  return stream === 'hls' ? 'HLS' : stream === 'dash' ? 'DASH' : stream === 'smooth' ? 'Smooth' : null;
 }
 
 export function hlsParts(url: string): HlsParts | null {

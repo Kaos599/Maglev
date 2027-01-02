@@ -44,7 +44,7 @@ head:
 | <span id="setting-downloads-resume-restart">Resume after restart</span> | When downloads finish | يستأنف التنزيلات بعد إعادة تشغيل الهاتف أو تحديث Maglev. الافتراضي: On. |
 | <span id="setting-downloads-add-without-asking">Start shared links right away</span> | Adding downloads | يبدأ روابط الماجنت وملفات التورنت وروابط الملفات المشاركة فورًا بكل ملفاتها، من دون بطاقة. الافتراضي: Off. ما زال ملف التورنت القادم من مدير ملفات يسأل عن الملفات، وما زالت صفحات الويب تعرض البطاقة. |
 | <span id="setting-downloads-offer-links">Ask about copied links</span> | Adding downloads | يسأل هل تريد تنزيل رابط في حافظتك عند فتح Maglev. الافتراضي: On. ويعرض Android إشعارًا عندما يقرأ Maglev الحافظة. |
-| <span id="setting-downloads-parts">Parts per download</span> | Link downloads | يحدّد عدد الاتصالات التي يستخدمها تنزيل الرابط. الافتراضي: 8. والأجزاء الأكثر قد تكون أسرع؛ وبعض الخوادم ترفض الكثير معًا فيستخدم Maglev واحدًا حينها. |
+| <span id="setting-downloads-parts">Parts per download</span> | Link downloads | يختار Auto عدد الاتصالات تلقائيًا في التثبيت الجديد. يمكنك تحديد ما يصل إلى 32 جزءًا يدويًا. بعد التحديث يبقى اختيارك بحد أقصى 32، أو 8 إذا لم تحفظ اختيارًا. |
 | <span id="setting-downloads-stream-chunks">Video stream parts at once</span> | Link downloads | يحدّد عدد قطع بث الفيديو التي تُجلب معًا. الافتراضي: 6. والمزيد قد يكون أسرع على اتصال سريع ويستخدم ذاكرة أكثر. |
 | <span id="setting-downloads-retry">Retry failed downloads</span> | Link downloads | يحدّد الانتظار قبل أن يعيد تنزيل الرابط الفاشل المحاولة بنفسه، من 1 إلى 1440 دقيقة، أو Off. الافتراضي: 5 min. ولا يعيد المحاولة إلا التنزيلات التي فشلت بسبب اتصال رديء أو خادم مزدحم. |
 | <span id="setting-downloads-keep-trying">Retry with no limit</span> | Link downloads | يواصل إعادة المحاولة للتنزيل الفاشل بالانتظار نفسه بدل التوقف بعد ثلاث محاولات. الافتراضي: Off. ولا يظهر إلا عندما لا يكون Retry failed downloads على Off. |
@@ -272,9 +272,9 @@ head:
 | <span id="setting-debrid-services">Debrid services</span> | General | يربط خدمة debrid مدفوعة تنزّل التورنتات على خوادمها وترسل إليك الملفات عبر رابط مباشر. ويعمل Maglev بالطريقة نفسها من دونها. |
 | <span id="setting-debrid-use">Use debrid</span> | General | يعرض خيار Direct أو Debrid عند إضافة تورنت. الافتراضي: Off. |
 | <span id="setting-debrid-torbox">TorBox</span> | Services | يفتح نافذة TorBox لتسجيل الدخول برمز أو لصق مفتاح API، ولقطع الاتصال. الخطة المجانية لا يمكن استخدامها من التطبيقات، لذا تحتاج خطة مدفوعة. |
-| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | يفتح نافذة AllDebrid لتسجيل الدخول بـPIN أو لصق مفتاح API، ولقطع الاتصال. وهو تجريبي ويحتاج خطة مدفوعة. |
-| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | يفتح نافذة Real-Debrid لتسجيل الدخول برمز أو لصق رمز API، ولقطع الاتصال. وهو تجريبي ويحتاج خطة مدفوعة. |
-| <span id="setting-debrid-offcloud">Offcloud</span> | Services | يفتح نافذة Offcloud للصق مفتاح API ولقطع الاتصال. وهو تجريبي ويحتاج خطة مدفوعة. |
+| <span id="setting-debrid-alldebrid">AllDebrid</span> | Services | يفتح نافذة AllDebrid لتسجيل الدخول بـPIN أو لصق مفتاح API، ولقطع الاتصال. تحتاج إلى خطة مدفوعة. |
+| <span id="setting-debrid-realdebrid">Real-Debrid</span> | Services | يفتح نافذة Real-Debrid لتسجيل الدخول برمز أو لصق رمز API، ولقطع الاتصال. تحتاج إلى خطة مدفوعة. |
+| <span id="setting-debrid-offcloud">Offcloud</span> | Services | يفتح نافذة Offcloud للصق مفتاح API ولقطع الاتصال. تحتاج إلى خطة مدفوعة. |
 | <span id="setting-debrid-default">Default for new torrents</span> | Adding torrents | يضبط ما يبدأ عليه Add torrent: Direct أو خدمة متصلة. الافتراضي: Direct. |
 | <span id="setting-debrid-not-cached">If the service doesn't have it</span> | Adding torrents | يختار ما يحدث عندما لا تكون الخدمة قد خزّنت تورنتًا: اسأل، أو اجلبه هناك، أو نزّل مباشرةً. الافتراضي: Ask. |
 | <span id="setting-debrid-remove-done">Remove from the service after download</span> | Adding torrents | يزيل التورنت من حساب debrid بمجرد وصول الملفات إلى هاتفك، فيحرّر مساحة. الافتراضي: On. |

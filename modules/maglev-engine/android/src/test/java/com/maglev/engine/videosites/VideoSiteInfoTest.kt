@@ -1,5 +1,8 @@
 package com.maglev.engine.videosites
 
+import com.maglev.engine.Texts
+import com.maglev.engine.WithEnglishTexts
+import com.maglev.engine.engineTexts
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,7 +10,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The Kotlin pick gives the rows scripts/test-video-sites.js expects from the TypeScript pick, on the same saved reads. */
-class VideoSiteInfoTest {
+class VideoSiteInfoTest : WithEnglishTexts() {
     @Test fun joinedSizeUsesBothRatesWhenLengthsAreMissing() {
         val read = JSONObject("""{"duration":80,"formats":[
           {"format_id":"v","url":"https://media.test/v.mp4","protocol":"https","ext":"mp4","height":720,"vcodec":"avc1.4d401f","acodec":"none","tbr":1000},
@@ -23,6 +26,23 @@ class VideoSiteInfoTest {
     }
 
     private fun fixture(name: String) = JSONObject(java.io.File("../../../scripts/fixtures/video-sites/$name.json").readText())
+
+    @Test fun fallbackFileNamesAreTheSameInEveryLanguage() {
+        val defaults = engineTexts
+        engineTexts = object : Texts by defaults {
+            override fun string(id: Int, args: Array<out Any>): String = "translated"
+        }
+        try {
+            val video = VideoSiteInfo.build(fixture("youtube")).copy(title = "", site = "", id = "")
+            val row = video.options.first { it.height == 720 }
+            val photo = VideoSiteInfo.Photo("https://media.test/cover.jpg", null, null, "jpg", 1, null)
+            val carousel = video.copy(photos = listOf(photo, photo.copy(position = 2)))
+            assertEquals("Video 720p.${row.ext}", VideoSiteInfo.fileName(video, row))
+            assertEquals("Photo 1.jpg", VideoSiteInfo.photoFileName(carousel, photo))
+        } finally {
+            engineTexts = defaults
+        }
+    }
 
     @Test fun formatSafetyMatchesTheApp() {
         val cases = fixture("format-safety")
@@ -443,6 +463,14 @@ class VideoSiteInfoTest {
             mapOf("avc" to "hardware", "hevc" to "hardware", "hevc10" to "none", "av1" to "none", "av1_10" to "none", "vp9" to "hardware", "vp9_10" to "none") + o
         fun ids(info: VideoSiteInfo.Info) = info.options.filter { !it.audioOnly }.joinToString(",") { "${it.height}:${it.id}${if (it.wontPlay) "!" else ""}" }
         // The same reads and answers as the "playable" checks in scripts/test-video-sites.js.
+        val streams = fixture("stream-playback")
+        val compatible = VideoSiteInfo.build(streams, null, phone())
+        assertEquals("1080:high!,720:compatible", ids(compatible))
+        assertEquals(720, VideoSiteInfo.pick(compatible, "1080p")?.height)
+        assertEquals("1080:high,720:fast", ids(VideoSiteInfo.build(streams)))
+        streams.getJSONArray("formats").getJSONObject(1).put("language", "en")
+        streams.getJSONArray("formats").getJSONObject(2).put("language", "de")
+        assertEquals("1080:high!,720:fast!", ids(VideoSiteInfo.build(streams, null, phone())))
         val old = VideoSiteInfo.build(fixture("youtube"), null, phone("vp9" to "none"))
         assertTrue(ids(old), ids(old).startsWith("2160:315+140!,1440:308+140!,1080:299+140,"))
         assertEquals(1080, VideoSiteInfo.pick(old, "2160p")?.height)

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
+const { commonCopy } = require('../constants/commonCopy.ts');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const file = 'components/search/CloudflareSolverSheet.tsx';
 const js = ts.transpileModule(read(file), {
@@ -39,7 +40,8 @@ function mount(available = true, passed = true) {
     useEffect: effect, useLayoutEffect: effect,
   };
   const deps = {
-    '../../constants/copy': { noWebView: { solver: 'Unavailable' }, sourceCheckCopy: { noCheck: s => 'No check at ' + s }, refusedSourceCopy: { open: s => 'Open ' + s } },
+    '../../constants/copy': require('../constants/copy.ts'),
+    '../../constants/discoveryCopy.ts': require('../constants/discoveryCopy.ts'),
     react, 'react-native': { StyleSheet: { create: x => x } },
     'react-native-webview': { WebView: 'web' },
     'maglev-engine': { useWebViewAvailable: () => available, getCookies: () => readResult() },
@@ -94,6 +96,7 @@ async function scenario(action) {
   if (action === 'hide' || action === 'reopen') ui.render(false);
   if (action === 'reopen') ui.render();
   if (action === 'replace') ui.render(true, 'second');
+  if (action === 'timeout') ui.timeout();
   if (action === 'retry') {
     ui.timeout();
     buttons(ui.render()).children[0].onPress();
@@ -126,6 +129,11 @@ async function outOfTime(shown) {
   assert.equal(ui.render().footer.children.filter(Boolean).length, 1, 'nothing to choose from before the minute is over');
   ui.timeout();
   const tree = ui.render();
+  assert.notEqual(web(tree)?.type, 'web', 'the timeout must remove the WebView');
+  return controls(ui, tree);
+}
+
+function controls(ui, tree) {
   const all = node => [node, ...(node?.children ?? []).flatMap(all)];
   const labels = all(tree.footer).filter(n => n?.label);
   return { ui, tree, labels: labels.map(n => n.label), tap: label => labels.find(n => n.label === label).onPress(), filled: labels.filter(n => (n.variant ?? 'primary') === 'primary').map(n => n.label) };
@@ -150,6 +158,36 @@ async function outOfTime(shown) {
     assert.deepEqual((await outOfTime(true)).labels, ['Try again', 'Close']);
     console.log('PASS out of time with and without a check on the page');
   }
+  {
+    const ui = mount(true, false);
+    ui.render();
+    await flush();
+    const first = web(ui.render());
+    const loadThree = () => {
+      for (let i = 0; i < 3; i++) web(ui.render()).onMessage(message);
+      assert.equal(web(ui.render()).type, 'web', 'allow two reloads');
+    };
+    loadThree();
+    first.onMessage(page(false));
+    loadThree();
+    first.onMessage(message);
+    const stopped = ui.render();
+    assert.notEqual(web(stopped)?.type, 'web', 'the fourth consecutive check stops reloading');
+    const actions = controls(ui, stopped);
+    assert.deepEqual(actions.labels, ['Try again', 'Open first', 'Close']);
+    ui.timeout();
+    assert.deepEqual(controls(ui, ui.render()).labels, actions.labels, 'timeout must not replace the loop message');
+    actions.tap('Try again');
+    ui.render();
+    await flush();
+    first.onMessage(message);
+    loadThree();
+    web(ui.render()).onMessage(message);
+    controls(ui, ui.render()).tap('Open first');
+    await flush();
+    assert.deepEqual(ui.calls, ['opened']);
+    console.log('PASS repeated checks stop, an ordinary page resets the count and retry starts fresh');
+  }
   const unavailable = mount(false);
   const fallback = unavailable.render();
   buttons(fallback).onPress();
@@ -163,7 +201,7 @@ async function outOfTime(shown) {
   assert.equal(web(opening.render()), null);
   assert.deepEqual(opening.calls, ['closed']);
   console.log('PASS close during setup and without a WebView');
-  for (const action of ['complete', 'close', 'dismiss', 'unmount', 'hide', 'reopen', 'replace', 'retry']) {
+  for (const action of ['complete', 'close', 'dismiss', 'unmount', 'hide', 'reopen', 'replace', 'retry', 'timeout']) {
     try { await scenario(action); console.log('PASS', action); }
     catch (error) { console.error('FAIL', error.message); process.exitCode = 1; }
   }
@@ -191,7 +229,11 @@ function sheet(variant, bottom, keyboard, reduce, order, props) {
     motion: { duration: {} },
   };
   const exports = {};
-  vm.runInNewContext(code, { exports, require: () => mock, setTimeout: noop });
+  vm.runInNewContext(code, {
+    exports,
+    require: (name) => name === '../../constants/commonCopy.ts' ? { commonCopy } : mock,
+    setTimeout: noop,
+  });
   let closes = 0, unmounted = 0, slot = 0;
   const shared = [], effects = [];
   Object.assign(mock, {
@@ -241,6 +283,12 @@ function sheet(variant, bottom, keyboard, reduce, order, props) {
   assert.equal(closes, 1);
   all.find(n => n?.type === 'modal').onRequestClose();
   assert.equal(closes, 2);
+  const backdrop = all.find(n => n?.accessibilityRole === 'button' && n.accessibilityLabel === 'Close');
+  if (variant === 'floating') {
+    assert.ok(backdrop, 'the floating sheet offers a labelled backdrop');
+    backdrop.onPress();
+    assert.equal(closes, 3, 'the accessible backdrop closes the sheet');
+  }
   const scroll = nodes(all.find(n => n?.type === 'scroll'));
   assert.ok(scroll.includes('body'));
   assert.equal(scroll.includes('actions'), variant === 'full');
@@ -273,6 +321,12 @@ console.log('PASS Back during header drag keeps the exit animation until unmount
   assert.deepEqual([long.title.numberOfLines, long.title.adjustsFontSizeToFit, long.subtitle.numberOfLines, long.subtitle.adjustsFontSizeToFit], [1, true, 2, true]);
   const other = header('2 selected', undefined);
   assert.deepEqual([other.room, other.title.numberOfLines, other.subtitle.numberOfLines, other.subtitle.adjustsFontSizeToFit], [undefined, undefined, undefined, undefined]);
+  const stacked = sheet('docked', 32, 0, false, undefined, { steadyHeader: true, fixedHeight: true, stackHeaderActions: true, headerActions: 'header-controls' });
+  const title = stacked.find(n => n?.children?.length === 1 && n.children[0] === 'Title');
+  assert.equal(title.accessibilityRole, 'header');
+  assert.equal(title.numberOfLines, undefined, 'stacked titles wrap without shrinking');
+  assert.equal(title.adjustsFontSizeToFit, undefined);
+  assert.ok(stacked.findIndex(n => n === title) < stacked.indexOf('header-controls'), 'header actions follow the title');
   // Little room: the sheet takes the height there is, and only the one-line title keeps its place above the content.
   const tightSheet = (tight, keyboard = 0) => {
     const all = sheet('docked', 32, keyboard, false, undefined, { steadyHeader: true, fixedHeight: true, tight });

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
@@ -46,8 +47,6 @@ import { adBusy, sourcesBusy, type AdState, type SourcesState } from '../../util
 import { relativeTime } from '../../utils/feeds';
 import type { PixelIconName } from '../../components/PixelIcon';
 
-const WHEN_FOUND = 'When an update is found';
-const LISTS_CAPTION = 'Ad block list, search sources and trackers.';
 
 const MODE_ICONS: Record<'ask' | 'download' | 'auto', PixelIconName> = { ask: 'bell', download: 'download', auto: 'retry' };
 
@@ -160,9 +159,10 @@ export default function UpdatesSettings() {
     : listPrefs.appliedSerial > 0 && sourcesStamp
       ? listsCopy.sources.updated(relativeTime(sourcesStamp))
       : listsCopy.sources.builtIn;
-  // A bare "Updated" result under a line that already starts with "Updated 3 h ago" says the same thing twice.
-  const lines = (...parts: (string | null)[]) =>
-    parts.filter((part, i) => part && !(i > 0 && part === listsCopy.values.updated && parts[0]?.startsWith(listsCopy.values.updated))).join('\n');
+  const sourcesLineIsUpdated = !listPrefs.lastSourcesOkAt && listPrefs.appliedSerial > 0 && !!sourcesStamp;
+  // A bare "Updated" result under a line that already says "Updated 3 h ago" says the same thing twice.
+  const lines = (line: string | null, result: string | null, lineIsUpdated: boolean) =>
+    [line, lineIsUpdated && result === listsCopy.values.updated ? null : result].filter(Boolean).join('\n');
 
   const checking = update.kind === 'checking' || managedCheck.status === 'checking';
 
@@ -203,12 +203,12 @@ export default function UpdatesSettings() {
   };
 
   return (
-    <SettingsPage title="Updates">
+    <SettingsPage title={settingsBCopy.updates.title}>
       <Stack.Screen options={{ headerShown: false }} />
-      <SectionHeader title="App" />
+      <SectionHeader title={settingsBCopy.updates.appSection} />
       <Card>
         <ListRow
-          title="App version"
+          title={settingsBCopy.updates.appVersion}
           value={hasUpdate ? undefined : appVersion}
           accessory={
             hasUpdate ? (
@@ -259,9 +259,9 @@ export default function UpdatesSettings() {
           </>
         ) : (
           <>
-            <FocusAnchor anchorKey={rowKey(WHEN_FOUND)}>
+            <FocusAnchor anchorKey={rowKey(settingsBCopy.updates.whenFound)}>
               <View style={s.block} accessibilityRole="radiogroup" accessibilityLabel={updateCopy.updatesRow.title}>
-                <Text style={s.label}>{WHEN_FOUND}</Text>
+                <Text style={s.label}>{settingsBCopy.updates.whenFound}</Text>
                 {updateCopy.modes.map((m) => (
                   <RadioCard
                     key={m.value}
@@ -307,8 +307,8 @@ export default function UpdatesSettings() {
           }
         />
       </Card>
-      <SectionHeader title="Lists" />
-      <Caption>{LISTS_CAPTION}</Caption>
+      <SectionHeader title={settingsBCopy.updates.listsSection} />
+      <Caption>{settingsBCopy.updates.listCaption}</Caption>
       <Card>
         <ListRow
           title={listsCopy.autoUpdate}
@@ -323,7 +323,7 @@ export default function UpdatesSettings() {
         />
         <ListRow
           title={listsCopy.adList.title}
-          subtitle={lines(adLine, adResult(lists.ad))}
+          subtitle={lines(adLine, adResult(lists.ad), adLine !== null)}
           accessory={
             <View style={s.checkNow}>
               <Button
@@ -340,7 +340,7 @@ export default function UpdatesSettings() {
         />
         <ListRow
           title={listsCopy.sources.title}
-          subtitle={lines(sourcesLine, sourcesResult(lists.sources))}
+          subtitle={lines(sourcesLine, sourcesResult(lists.sources), sourcesLineIsUpdated)}
           accessory={
             <View style={s.checkNow}>
               <Button
@@ -419,7 +419,7 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
     switch (state.kind) {
       case 'downloading': {
         const pct = state.total > 0 ? Math.min(100, Math.floor((state.bytes / state.total) * 100)) : null;
-        return pct === null ? c.downloading : `${c.downloading} ${pct}%`;
+        return pct === null ? c.downloading : settingsBCopy.updates.progress({ action: c.downloading, percent: pct });
       }
       case 'waitingForWifi':
         return waitingOnRule ? c.waitingForWifiRule : c.waitingForWifi;
