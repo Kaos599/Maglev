@@ -85,7 +85,7 @@ check('a filter list keeps ETag and Last-Modified and sends them back', () => {
 });
 check('a 304 keeps the list in use and writes nothing', () => {
   must(/code == 304/.test(fetcher), 'no 304 handling');
-  must(/val text = f\.text \?: continue/.test(store), 'a 304 must skip the list before anything is staged');
+  must(/if \(f\.text != null[\s\S]{0,300}FilterFetch\.writeHashed\(target\)/.test(store) && /val sha = item\.sha \?: continue/.test(store), 'a 304 must skip the list before anything is staged');
 });
 check('a list with includes is fetched whole: a 304 for it says nothing about the files it includes', () => {
   must(/INCLUDE_MARK/.test(store) && /hasIncludes/.test(store), 'includes not detected');

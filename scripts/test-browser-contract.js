@@ -488,7 +488,7 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/filterKeys \{ id -> FilterCatalog\.builtIn\(id\)\?\.fastRefresh != true \}/.test(store), 'deferredUpdate excludes fastRefresh lists');
   // A fallback copy, or an answer that changes nothing, leaves the lists' own times old: the last run has a time of its
   // own, or a 2 GB phone asks for every list again at each start.
-  assert(/if \(!outcome\.stale && outcome\.reached\)[^\n]*putLong\("checkedAt", System\.currentTimeMillis\(\)\)/.test(store) && /FilterFetch\.fetch\([^\n]*\n\s+\}\n\s+o\.reached = true/.test(store) && /listOfNotNull\(newest, checked\)\.any \{ it <= now && now - it < DAY_MS \}/.test(store), 'a run that got answers counts for a day');
+  assert(/if \(!outcome\.stale && outcome\.reached\)[^\n]*putLong\("checkedAt", System\.currentTimeMillis\(\)\)/.test(store) && /batch\.futures\[index\]\.get\(\)[\s\S]{0,800}o\.reached = true/.test(store) && /listOfNotNull\(newest, checked\)\.any \{ it <= now && now - it < DAY_MS \}/.test(store), 'a run that got answers counts for a day');
   assert(/jobKind = "quickFix"/.test(store), 'the quick-fix check is a job of its own kind');
   // After the APK's texts took over at start, the other lists that are on are fetched right away, as after any start:
   // the wait after two unfinished tries is what ends a loop of compiles that kill Maglev. Left out, their rows would say on, with nothing under it.
@@ -599,7 +599,7 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
   // answer now and another next week is not three days of the same answer.
   const fetchJob = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
-  assert((fetchJob.match(/noLongerHeld\(/g) || []).length === 2 && /if \(f\.text == null\) noLongerHeld\([^\n]*\n\s+val text = f\.text \?: continue/.test(fetchJob) && /sha == old\.sha\) \{\s+noLongerHeld\(/.test(fetchJob), 'a host that serves the copy in use again ends the wait of a held change');
+  assert((fetchJob.match(/noLongerHeld\(/g) || []).length === 2 && /if \(item\.sha == null\) noLongerHeld\([^\n]*\n\s+val sha = item\.sha \?: continue/.test(fetchJob) && /sha == old\.sha\) \{\s+noLongerHeld\(/.test(fetchJob), 'a host that serves the copy in use again ends the wait of a held change');
   assert(/putLong\("holdSeen\.\$id", hold\.seen\)/.test(fn('saveHold')) && /getLong\("holdSeen\.\$id"/.test(fn('readHold')), 'the last such answer is saved, so two of them a week apart are not three days in a row');
   const lists = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/ListChange.kt`);
   assert(/old\.fromApk && rules \* 4 < old\.rules \* 3/.test(lists), 'a first update of the quick fixes that drops over a quarter is held');
@@ -610,14 +610,15 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(read('.github/workflows/ci.yml').includes('node scripts/build-filter-lists.js'), 'CI fetches them');
 });
 
-check('filter prefetch is confined to adjacent installed direct updates', () => {
+check('filter fetch pool bounds concurrency globally and per host while keeping local entries separate', () => {
   const store = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt`);
+  const fetch = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterFetch.kt`);
   const run = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
-  assert(/\(response == null \|\| prefetch != null\) && kind == "update" && old != null && !list.pinnedFirst && next != null && allowed\(\)/.test(run), 'admit a single successor while consuming the matching direct response');
-  assert(/nextOld != null && !nextList.pinnedFirst[\s\S]{0,200}!fromApk\(nextList, nextOld\)[\s\S]{0,100}FilterFetch.hostOf\(list.url\) != FilterFetch.hostOf\(nextList.url\)/.test(run), 'no request for local, pinned or same-host lists');
-  assert(/val ready = pending\s+pending = null[\s\S]{0,180}val prefetch = response.takeIf \{ ready\?\.first == list \}/.test(run), 'consume only the matching response before opening the next slot');
-  assert(/pending = nextList to FilterFetch.prefetch\(pool, staging, nextList, nextValidators, allowed\)/.test(run), 'the staged response uses the same network and epoch gate');
-  assert(/finally \{\s+pending\?\.second\?\.close\(\)/.test(run), 'early exits discard prefetched responses');
+  assert(/MAX_CONCURRENT_LISTS = 4\b/.test(fetch) && /MAX_CONCURRENT_PER_HOST = 2\b/.test(fetch) && /MAX_INCLUDE_CONCURRENCY = 4\b/.test(fetch), 'global, per-host and include concurrency limits are bounded');
+  assert(/FilterFetch\.fetchAllBounded\([\s\S]{0,300}maxGlobal = FilterFetch\.MAX_CONCURRENT_LISTS[\s\S]{0,120}maxPerHost = FilterFetch\.MAX_CONCURRENT_PER_HOST/.test(run), 'network entries dispatch onto the bounded fetch pool');
+  assert(run.indexOf('fromApk(list, old)') < run.indexOf('networkEntries.add(') && run.indexOf('networkEntries.add(') < run.indexOf('FilterFetch.fetchAllBounded('), 'local aside and APK entries are separated before network dispatch');
+  assert(/batch\.use \{[\s\S]{0,300}for \(\(index, entry\) in networkEntries\.withIndex\(\)\)/.test(run), 'worker results are collected in deterministic order and cancelled on early exit');
+  assert(/FilterFetch\.fetch\(list,[^\n]*allowed = allowed\)/.test(run) && /if \(\(kind != "download" && policyBlocked\.get\(\)\) \|\| !allowed\(\)\) throw FilterFetch\.PolicyBlocked\(\)/.test(run), 'workers and coordinator enforce the same network and epoch gate with PolicyBlocked precedence');
 });
 
 check('the APK carries pinned scriptlet and redirect resources, and only uBO\'s own lists are trusted', () => {

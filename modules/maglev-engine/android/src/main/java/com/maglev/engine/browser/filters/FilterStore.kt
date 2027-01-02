@@ -18,10 +18,13 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The browser's filter engine on the Kotlin side: the lists switched on, the generations on disk, the epoch, the swap
@@ -1490,6 +1493,22 @@ object FilterStore {
         }
     }
 
+    /** One network list queued for bounded concurrent fetching in [runFetch]. */
+    private class NetworkEntry(
+        val id: String,
+        val list: FilterList,
+        val old: Meta?,
+        val oldFile: File?,
+        val validators: Validators?,
+    )
+
+    /** A worker's staged result: text is written and hashed to disk and the decoded String is released immediately. */
+    private class FetchedItem(
+        val meta: Fetched,
+        val sha: String?,
+        val now: Long,
+    )
+
     /**
      * Fetches [ids] into `staging-<e>`, checks each, and compiles them with the texts in use when any passed. Every
      * step first checks that [e] is still the current epoch: a switch gives the job up. [user]: these lists were just
@@ -1508,155 +1527,232 @@ object FilterStore {
             synchronized(lock) { e == epoch } && !downloadHeld(byHand) && (byHand || !metered(c))
         }
         val ordered = ids.toList()
-        var pending: Pair<FilterList, FilterFetch.Prefetch>? = null
-        try {
-            for ((index, id) in ordered.withIndex()) {
-                val current = synchronized(lock) {
-                    if (e == epoch) fetching = left + staged.keys
-                    e == epoch
-                }
-                if (!current) {
-                    o.stale = true
-                    staging.deleteRecursively()
-                    return o
-                }
+        val networkEntries = ArrayList<NetworkEntry>()
+
+        // Pass 1: handle local aside (kept) and APK entries without touching the network.
+        for (id in ordered) {
+            val current = synchronized(lock) {
+                if (e == epoch) fetching = left + staged.keys
+                e == epoch
+            }
+            if (!current) {
+                o.stale = true
+                staging.deleteRecursively()
+                return o
+            }
+            val list = listDef(id)
+            if (list == null) {
                 left.remove(id)
-                val list = listDef(id) ?: continue
-                val old = base?.lists?.get(id)
-                val oldFile = base?.text(id)?.takeIf { old != null && it.isFile }
-                val aside = if (old == null && kind == "download") synchronized(lock) { kept[id] } else null
-                if (aside != null) {
-                    val text = File(keptDir(c), "$id.txt")
-                    val whole = try {
-                        text.inputStream().use { sha256(it) } == aside.sha
-                    } catch (_: Exception) {
-                        false
-                    }
-                    if (whole) {
-                        // It passed its checks when it was downloaded, and nothing newer came: its "Updated" time stays.
-                        val target = File(File(staging, "lists"), "$id.txt")
-                        try {
-                            linkOrCopy(text, target)
-                            staged[id] = Staged(aside, at = aside.updatedAt)
-                        } catch (t: Throwable) {
-                            // The phone's storage is full, say. The text is fine, so it stays for the next try.
-                            Log.w(TAG, "$id: the text set aside can't be staged (${t.message}); tried again later")
-                            target.delete()
-                            synchronized(lock) { if (id in kept) waiting = waiting + id }
-                        }
-                        continue
-                    }
-                    Log.w(TAG, "$id: the text set aside is damaged; it needs a download")
-                    synchronized(lock) { loseTextLocked(id) }
-                    if (!mayDownloadAside(byHand)) {
-                        synchronized(lock) { if (id in kept) waiting = waiting + id }
-                        continue
-                    }
+                continue
+            }
+            val old = base?.lists?.get(id)
+            val oldFile = base?.text(id)?.takeIf { old != null && it.isFile }
+            val aside = if (old == null && kind == "download") synchronized(lock) { kept[id] } else null
+            if (aside != null) {
+                val text = File(keptDir(c), "$id.txt")
+                val whole = try {
+                    text.inputStream().use { sha256(it) } == aside.sha
+                } catch (_: Exception) {
+                    false
                 }
-                if (fromApk(list, old)) {
-                    // The APK's copy, which CI compiled and ran the canaries on: no network, no download error, no checks.
+                if (whole) {
+                    // It passed its checks when it was downloaded, and nothing newer came: its "Updated" time stays.
                     val target = File(File(staging, "lists"), "$id.txt")
-                    val m = copyAsset(c, id, target)
-                    if (m == null || (old != null && m.sha == old.sha)) {
+                    try {
+                        linkOrCopy(text, target)
+                        staged[id] = Staged(aside, at = aside.updatedAt)
+                    } catch (t: Throwable) {
+                        // The phone's storage is full, say. The text is fine, so it stays for the next try.
+                        Log.w(TAG, "$id: the text set aside can't be staged (${t.message}); tried again later")
                         target.delete()
-                        if (m == null) Log.w(TAG, "$id: the APK has no readable copy")
-                        continue
+                        synchronized(lock) { if (id in kept) waiting = waiting + id }
                     }
-                    staged[id] = Staged(m)
+                    left.remove(id)
                     continue
                 }
-                try {
-                    val ready = pending
-                    pending = null
-                    val f = ready?.second.use { response ->
-                        val prefetch = response.takeIf { ready?.first == list }
-                        val hasIncludes = prefetch == null && oldFile != null && oldFile.useLines { lines -> lines.any { it.startsWith(FilterFetch.INCLUDE_MARK) } }
-                        val v = if (prefetch != null) prefetch.validators
-                            else if (old != null && !hasIncludes) Validators(old.etag, old.lastModified) else null
-                        val next = ordered.getOrNull(index + 1)
-                        // The current response is consumed in order, whether staged or still arriving.
-                        // Allow only one successor on another host. No speculative APK, aside or pinned fetches.
-                        if ((response == null || prefetch != null) && kind == "update" && old != null && !list.pinnedFirst && next != null && allowed()) {
-                            val nextList = listDef(next)
-                            val nextOld = base?.lists?.get(next)
-                            if (nextList != null && nextOld != null && !nextList.pinnedFirst &&
-                                !fromApk(nextList, nextOld) && FilterFetch.hostOf(list.url) != FilterFetch.hostOf(nextList.url)) {
-                                try {
-                                    val nextFile = base?.text(next)?.takeIf { it.isFile }
-                                    val includes = nextFile?.useLines { lines -> lines.any { it.startsWith(FilterFetch.INCLUDE_MARK) } } == true
-                                    val nextValidators = if (includes) null else Validators(nextOld.etag, nextOld.lastModified)
-                                    pending = nextList to FilterFetch.prefetch(pool, staging, nextList, nextValidators, allowed)
-                                } catch (e: Exception) {
-                                    Log.w(TAG, "$next: could not stage the next response")
-                                }
-                            }
-                        }
-                        FilterFetch.fetch(list, v, haveCopy = old != null, user = user, fallback = kind != "quickFix", prefetched = prefetch, allowed = allowed)
-                    }
-                    o.reached = true
-                    val now = System.currentTimeMillis()
-                    // The copy from jsDelivr that stands in for the list's own host, not a list whose route it is.
-                    val fallback = f.mirror && !list.pinnedFirst
-                    if (!fallback) {
-                        noteAnswered(c, list)
-                        o.answered.add(id)
-                    }
-                    // It is one to two days old, so what went live since then is newer.
-                    if (fallback && !ListChange.fallbackFits(now, old?.updatedAt)) {
-                        // The copy in use stays, but nobody said it is current, so Update now can't say "Up to date".
-                        o.failed.add(id)
-                        FilterFetch.hostOf(list.url)?.let { o.failedHosts.add(it) }
-                        continue
-                    }
-                    if (f.text == null) noLongerHeld(c, list, f) // 304: the copy in use is what the host serves
-                    val text = f.text ?: continue
-                    val target = File(File(staging, "lists"), "$id.txt")
-                    val sha = FilterFetch.writeHashed(target) { output ->
-                        output.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
-                    }
-                    if (old != null && sha == old.sha) {
-                        noLongerHeld(c, list, f)
-                        target.delete()
-                        continue
-                    }
-                    val checked = checkList(c, list, target, oldFile, old, f.mirror)
-                    if (checked !is Checked.Ok) {
-                        if (checked is Checked.Refused) o.refused.add(id)
-                        target.delete()
-                        continue
-                    }
-                    // Not worth building every list again for: the daily update takes the new text along.
-                    if (kind == "quickFix" && !checked.changed) {
-                        target.delete()
-                        continue
-                    }
-                    staged[id] = Staged(
-                        Meta(null, f.validators?.etag, f.validators?.lastModified, checked.rules, checked.bad, sha),
-                        at = if (fallback) now - ListChange.FALLBACK_AGE_MS else null,
-                    )
-                } catch (_: FilterFetch.PolicyBlocked) {
-                    if (kind == "download") {
-                        synchronized(lock) { if (e == epoch) waiting = waiting + id }
-                        continue
-                    }
-                    o.blocked = true
-                    break
-                } catch (x: FetchException) {
-                    Log.w(TAG, "$id: ${x.code} ${x.message}")
-                    if (x.code == "NETWORK" || x.code == "HTTP_STATUS") {
-                        o.failed.add(id)
-                        x.host?.let { o.failedHosts.add(it) }
-                    } else {
-                        noteAnswered(c, list)
-                        o.refused.add(id)
-                    }
-                } catch (t: Throwable) {
-                    Log.w(TAG, "$id: ${t.message}")
-                    o.failed.add(id)
+                Log.w(TAG, "$id: the text set aside is damaged; it needs a download")
+                synchronized(lock) { loseTextLocked(id) }
+                if (!mayDownloadAside(byHand)) {
+                    synchronized(lock) { if (id in kept) waiting = waiting + id }
+                    left.remove(id)
+                    continue
                 }
             }
-        } finally {
-            pending?.second?.close()
+            if (fromApk(list, old)) {
+                // The APK's copy, which CI compiled and ran the canaries on: no network, no download error, no checks.
+                val target = File(File(staging, "lists"), "$id.txt")
+                val m = copyAsset(c, id, target)
+                if (m == null || (old != null && m.sha == old.sha)) {
+                    target.delete()
+                    if (m == null) Log.w(TAG, "$id: the APK has no readable copy")
+                    left.remove(id)
+                    continue
+                }
+                staged[id] = Staged(m)
+                left.remove(id)
+                continue
+            }
+            val hasIncludes = oldFile != null && oldFile.useLines { lines -> lines.any { it.startsWith(FilterFetch.INCLUDE_MARK) } }
+            val v = if (old != null && !hasIncludes) Validators(old.etag, old.lastModified) else null
+            networkEntries.add(NetworkEntry(id, list, old, oldFile, v))
+        }
+
+        // Pass 2: fetch network entries concurrently with bounded global (4) and per-host (2) limits,
+        // staging each text to disk and releasing its decoded String immediately, then admit in deterministic order.
+        if (networkEntries.isNotEmpty()) {
+            val cancelled = AtomicBoolean(false)
+            val policyBlocked = AtomicBoolean(false)
+            val batch = FilterFetch.fetchAllBounded(
+                items = networkEntries,
+                hostOf = { FilterFetch.hostOf(it.list.url) ?: "" },
+                executor = pool,
+                maxGlobal = FilterFetch.MAX_CONCURRENT_LISTS,
+                maxPerHost = FilterFetch.MAX_CONCURRENT_PER_HOST,
+                cancelled = cancelled,
+            ) { entry ->
+                val list = entry.list
+                try {
+                    if (cancelled.get()) throw FilterFetch.PolicyBlocked()
+                    val f = FilterFetch.fetch(list, entry.validators, haveCopy = entry.old != null, user = user, fallback = kind != "quickFix", allowed = allowed)
+                    val now = System.currentTimeMillis()
+                    val fallback = f.mirror && !list.pinnedFirst
+                    val sha = if (f.text != null && !(fallback && !ListChange.fallbackFits(now, entry.old?.updatedAt))) {
+                        val target = File(File(staging, "lists"), "${entry.id}.txt")
+                        val text = f.text
+                        FilterFetch.writeHashed(target) { output ->
+                            output.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
+                        }
+                    } else {
+                        null
+                    }
+                    FetchedItem(Fetched(null, f.validators, f.mirror), sha, now)
+                } catch (e: FilterFetch.PolicyBlocked) {
+                    policyBlocked.set(true)
+                    if (kind != "download") cancelled.set(true)
+                    throw e
+                }
+            }
+            batch.use {
+                for ((index, entry) in networkEntries.withIndex()) {
+                    val id = entry.id
+                    val list = entry.list
+                    val old = entry.old
+                    val oldFile = entry.oldFile
+                    val current = synchronized(lock) {
+                        if (e == epoch) fetching = left + staged.keys
+                        e == epoch
+                    }
+                    if (!current) {
+                        o.stale = true
+                        staging.deleteRecursively()
+                        return o
+                    }
+                    left.remove(id)
+                    try {
+                        if ((kind != "download" && policyBlocked.get()) || !allowed()) throw FilterFetch.PolicyBlocked()
+                        val item = try {
+                            batch.futures[index].get()
+                        } catch (ex: ExecutionException) {
+                            throw ex.cause ?: ex
+                        } catch (_: CancellationException) {
+                            throw FilterFetch.PolicyBlocked()
+                        }
+                        if (synchronized(lock) { e != epoch }) {
+                            o.stale = true
+                            staging.deleteRecursively()
+                            return o
+                        }
+                        if ((kind != "download" && policyBlocked.get()) || !allowed()) throw FilterFetch.PolicyBlocked()
+                        o.reached = true
+                        val f = item.meta
+                        val now = item.now
+                        // The copy from jsDelivr that stands in for the list's own host, not a list whose route it is.
+                        val fallback = f.mirror && !list.pinnedFirst
+                        if (!fallback) {
+                            noteAnswered(c, list)
+                            o.answered.add(id)
+                        }
+                        // It is one to two days old, so what went live since then is newer.
+                        if (fallback && !ListChange.fallbackFits(now, old?.updatedAt)) {
+                            // The copy in use stays, but nobody said it is current, so Update now can't say "Up to date".
+                            o.failed.add(id)
+                            FilterFetch.hostOf(list.url)?.let { o.failedHosts.add(it) }
+                            continue
+                        }
+                        if (item.sha == null) noLongerHeld(c, list, f) // 304: the copy in use is what the host serves
+                        val sha = item.sha ?: continue
+                        val target = File(File(staging, "lists"), "$id.txt")
+                        if (old != null && sha == old.sha) {
+                            noLongerHeld(c, list, f)
+                            target.delete()
+                            continue
+                        }
+                        val checked = checkList(c, list, target, oldFile, old, f.mirror)
+                        if (checked !is Checked.Ok) {
+                            if (checked is Checked.Refused) o.refused.add(id)
+                            target.delete()
+                            continue
+                        }
+                        // Not worth building every list again for: the daily update takes the new text along.
+                        if (kind == "quickFix" && !checked.changed) {
+                            target.delete()
+                            continue
+                        }
+                        staged[id] = Staged(
+                            Meta(null, f.validators?.etag, f.validators?.lastModified, checked.rules, checked.bad, sha),
+                            at = if (fallback) now - ListChange.FALLBACK_AGE_MS else null,
+                        )
+                    } catch (_: FilterFetch.PolicyBlocked) {
+                        if (kind == "download") {
+                            synchronized(lock) { if (e == epoch) waiting = waiting + id }
+                            continue
+                        }
+                        o.blocked = true
+                        cancelled.set(true)
+                        break
+                    } catch (x: FetchException) {
+                        if (synchronized(lock) { e != epoch }) {
+                            o.stale = true
+                            staging.deleteRecursively()
+                            return o
+                        }
+                        if ((kind != "download" && policyBlocked.get()) || !allowed()) {
+                            if (kind == "download") {
+                                synchronized(lock) { if (e == epoch) waiting = waiting + id }
+                                continue
+                            }
+                            o.blocked = true
+                            cancelled.set(true)
+                            break
+                        }
+                        Log.w(TAG, "$id: ${x.code} ${x.message}")
+                        if (x.code == "NETWORK" || x.code == "HTTP_STATUS") {
+                            o.failed.add(id)
+                            x.host?.let { o.failedHosts.add(it) }
+                        } else {
+                            noteAnswered(c, list)
+                            o.refused.add(id)
+                        }
+                    } catch (t: Throwable) {
+                        if (synchronized(lock) { e != epoch }) {
+                            o.stale = true
+                            staging.deleteRecursively()
+                            return o
+                        }
+                        if ((kind != "download" && policyBlocked.get()) || !allowed()) {
+                            if (kind == "download") {
+                                synchronized(lock) { if (e == epoch) waiting = waiting + id }
+                                continue
+                            }
+                            o.blocked = true
+                            cancelled.set(true)
+                            break
+                        }
+                        Log.w(TAG, "$id: ${t.message}")
+                        o.failed.add(id)
+                    }
+                }
+            }
         }
         o.staged = staged.size
         val runCompileHere: Boolean
