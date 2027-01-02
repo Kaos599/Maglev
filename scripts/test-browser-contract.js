@@ -975,7 +975,7 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   const start = read(`${BROWSER}/filters/CosmeticScripts.kt`).split('fun start(')[1].split('fun isolated()')[0];
   const gate = start.indexOf("typeof r.generichide !== 'boolean') return");
   assert(gate > 0 && gate < start.indexOf('append(SOCKETS)') && gate < start.indexOf('append(FRAMES)'), 'an answer with generichide is what gets sockets and frames wrapped');
-  assert(/answerUrl\(m\.optString\("url"\), isMainFrame, LookupBucket\.WORLD, question\.asker, question\.cache\)\s*val answer = worldInit\(a, startScriptActive, m\.optBoolean\("borrowed"\), question\.cache\)/.test(bridge), 'the isolated world has an allowance no page can spend');
+  assert(/answerUrl\(m\.optString\("url"\), isMainFrame, LookupBucket\.WORLD, question\.asker, question\.cache\)\s*val answer = worldInit\(a, startScriptActive, m\.optBoolean\("borrowed"\)\)/.test(bridge), 'the isolated world has an allowance no page can spend');
   const worldMessage = bridge.slice(bridge.indexOf('private fun onWorldMessage('), bridge.indexOf('private fun answerWorldMessage('));
   const enqueue = worldMessage.indexOf('worker.execute');
   assert(worldMessage.slice(0, enqueue).includes('val question = WorldQuestion(page(), caches)') &&
@@ -1510,7 +1510,7 @@ check('both worlds send that address, and Maglev takes the rules from it alone',
   const bridge = stripKotlinComments(read(`${BROWSER}/filters/CosmeticBridge.kt`));
   const answer = /fun answerUrl\([\s\S]*?\n    \}\n/.exec(bridge)[0];
   assert(/if \(scheme != "http" && scheme != "https"\) return noAddress\(asker, top\)/.test(answer), 'a frame with no web address is not looked up');
-  assert(/val on = isOn\(asker, top, /.test(answer) && /val reply = if \(on\) cache\.lookup\(serial, key\) \{\s+lookUp\([^\n]*\n\s+\} else if \(tooEarly\(asker, top, own\)\) null else EMPTY\n/.test(answer), 'nothing is looked up while blocking is off, or while the view holds no page');
+  assert(/val on = isOn\(asker, top, /.test(answer) && /val reply = if \(on\) cache\.lookup\(serial, key\) \{\s+lookUp\([^\n]*\n\s+\} else if \(tooEarly\(asker, top, own\)\) null else CosmeticFragments\.EMPTY\n/.test(answer), 'nothing is looked up while blocking is off, or while the view holds no page');
   assert(/lookUp\(address, uri\.host\.orEmpty\(\)/.test(answer) && /FilterStore\.cosmetic\(url\)/.test(bridge), 'the rules are those of the address that was sent');
   assert(!/asker\.host/.test(answer), 'the page the view shows says nothing about whose rules a frame gets');
   assert(/CHECKS_ONLY = """\{"css":\[\],"procedural":\[\],"exceptions":\[\],"generichide":true\}"""/.test(bridge), 'the safety-only reply has generichide true and no css or script');
