@@ -682,8 +682,14 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
     );
   };
 
+  const ownScroll =
+    state.phase !== 'notice' &&
+    state.phase !== 'name-taken' &&
+    !(state.phase === 'failed' && state.error) &&
+    (picker || (!state.editing && status === 'rows'));
+
   return (
-    <Sheet visible={visible} onClose={requestClose} title={state.phase === 'notice' ? NOTICE_TITLE : state.phase === 'name-taken' ? NAME_TAKEN_SHEET_TITLE : SHEET_TITLE} subtitle={target?.fileName} subtitleBreakAnywhere stableHeight scroll={false}>
+    <Sheet visible={visible} onClose={requestClose} title={state.phase === 'notice' ? NOTICE_TITLE : state.phase === 'name-taken' ? NAME_TAKEN_SHEET_TITLE : SHEET_TITLE} subtitle={target?.fileName} subtitleBreakAnywhere stableHeight scroll={!ownScroll}>
       {body()}
     </Sheet>
   );
