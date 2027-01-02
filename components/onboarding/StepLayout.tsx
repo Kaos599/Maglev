@@ -4,6 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useReduceMotion } from '../motion/useReduceMotion';
 import { ThemeColors, motion, spacing, type } from '../../constants/theme';
 import { MIN_PINNED_HEIGHT } from '../ui/Screen';
+import { useNarrowText } from '../ui/useNarrowText';
 
 export interface StepLayoutProps {
   /** Illustration slot (brand mark or icon tile). */
@@ -51,8 +52,9 @@ function Chunk({ delay, style, children }: { delay: number; style?: StyleProp<Vi
 export function StepLayout({ hero, title, body, detail, extra, actions }: StepLayoutProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  // A very low window (landscape) has no room for both, so there the buttons end the scrolling content.
-  const pinned = useWindowDimensions().height >= MIN_PINNED_HEIGHT;
+  // A very low window (landscape) or narrow large-text viewport has no room for both, so there the buttons end the scrolling content.
+  const narrow = useNarrowText();
+  const pinned = useWindowDimensions().height >= MIN_PINNED_HEIGHT && !narrow;
   const buttons = (
     <Chunk delay={extra ? 210 : 140}>
       <View style={[styles.actions, pinned && styles.pinned]}>{actions}</View>
@@ -60,7 +62,7 @@ export function StepLayout({ hero, title, body, detail, extra, actions }: StepLa
   );
   return (
     <View style={styles.fill}>
-    <ScrollView style={styles.fill} contentContainerStyle={styles.wrap}>
+    <ScrollView style={styles.fill} contentContainerStyle={[styles.wrap, narrow && styles.wrapNarrow]}>
       <View style={styles.main}>
         <Chunk delay={0}>
           <View style={styles.hero}>{hero}</View>
@@ -86,7 +88,8 @@ export function StepLayout({ hero, title, body, detail, extra, actions }: StepLa
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     fill: { flex: 1 },
-    wrap: { flexGrow: 1, justifyContent: 'space-between', paddingHorizontal: spacing.xxl, paddingBottom: spacing.xxl },
+    wrap: { flexGrow: 1, justifyContent: 'space-between', gap: spacing.xl, paddingHorizontal: spacing.xxl, paddingBottom: spacing.xxl },
+    wrapNarrow: { paddingHorizontal: spacing.lg },
     main: { flexGrow: 1, justifyContent: 'center', alignItems: 'center' },
     hero: { alignItems: 'center', justifyContent: 'center', marginBottom: spacing.xxl },
     extra: { alignSelf: 'stretch' },
