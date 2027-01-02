@@ -8,6 +8,10 @@ import java.net.InetAddress
 import java.net.MalformedURLException
 import java.net.Proxy
 import java.net.URL
+import java.net.UnknownHostException
+import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
 
 /**
  * Keeps an outside site from sending Maglev to the user's own network or to the phone itself. Where a request starts is
@@ -15,8 +19,11 @@ import java.net.URL
  * before. No outside host, the start or a later hop, may redirect to an own-network address.
  */
 object OwnNetwork {
+    /** Only a refused lookup of the supplied name can suggest a local address. */
+    class LocalAddress : UnknownHostException("local address for supplied name")
+
     /** An outside host redirected to an address on the own network or this phone. */
-    class Refused : IOException("redirect to own network")
+    class Refused : UnknownHostException("redirect to own network")
 
     // As many as Android's HttpURLConnection and most browsers follow, so a link that worked before still does.
     private const val MAX_HOPS = 20
@@ -60,6 +67,35 @@ object OwnNetwork {
         return ascii
     }
 
+    /** Only the checked answers reach the socket. Keep the original hostname for TLS and Host. */
+    internal fun publicAnswers(addresses: List<InetAddress>): List<InetAddress> {
+        if (addresses.isEmpty()) throw UnknownHostException("No address")
+        if (addresses.any { LocalHost.isLanHost(it.hostAddress) }) throw Refused()
+        return addresses
+    }
+
+    private val publicClient by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .dns(object : Dns {
+                override fun lookup(hostname: String) = publicAnswers(Dns.SYSTEM.lookup(hostname))
+            })
+            .build()
+    }
+
+    /** Local access is granted by the supplied address, never by an untrusted DNS answer. */
+    internal fun connection(url: URL, proxy: Proxy?, allowOwn: Boolean = false): HttpURLConnection {
+        val host = hostOf(url)
+        val target = url.toString().toHttpUrlOrNull() ?: throw MalformedURLException("Invalid web address")
+        val own = LocalHost.isLanHost(host)
+        if (own != LocalHost.isLanHost(target.host) || (own && !allowOwn)) throw Refused()
+        // SOCKS resolves names remotely. Do not perform a local lookup or change the configured route.
+        if (proxy != null) return url.openConnection(proxy) as HttpURLConnection
+        if (own) return url.openConnection() as HttpURLConnection
+        return PublicGet(url, target, publicClient)
+    }
+
     /** A web link whose own host is on the own network: what an outside feed must not hand to the downloader. An unclear host counts. */
     fun isOwnLink(link: String, resolve: Boolean): Boolean {
         if (!TorrentFetcher.isWeb(link)) return false
@@ -70,6 +106,14 @@ object OwnNetwork {
         }
     }
 
+    /** Only the first lookup concerns the name the user supplied. */
+    internal fun checkedStatus(conn: HttpURLConnection, hops: Int): Int = try {
+        conn.responseCode
+    } catch (e: Refused) {
+        if (hops == 0) throw LocalAddress()
+        throw e
+    }
+
     /**
      * Opens [start] and follows redirects by hand, so every hop can be judged. Returns the connection that holds the final
      * answer, which the caller reads and disconnects. Only the User-Agent goes out, so no cookie or login of one host ever
@@ -78,21 +122,20 @@ object OwnNetwork {
      */
     fun open(start: String, proxy: Proxy?, timeoutMs: Int): HttpURLConnection {
         var url = URL(start)
-        val resolve = proxy == null
-        var own = isOwn(hostOf(url), resolve)
+        var own = LocalHost.isLanHost(hostOf(url))
         var hops = 0
         while (true) {
-            val conn = (if (proxy != null) url.openConnection(proxy) else url.openConnection()) as HttpURLConnection
+            val conn = connection(url, proxy, allowOwn = own)
             try {
                 conn.connectTimeout = timeoutMs
                 conn.readTimeout = timeoutMs
                 conn.instanceFollowRedirects = false
                 conn.setRequestProperty("User-Agent", "Maglev")
-                if (conn.responseCode !in REDIRECTS) return conn
+                if (checkedStatus(conn, hops) !in REDIRECTS) return conn
                 val next = conn.getHeaderField("Location")?.let { URL(url, it) }
                 if (next == null || !next.protocol.equals(url.protocol, ignoreCase = true)) return conn
                 if (++hops > MAX_HOPS) throw IOException("too many redirects")
-                val nextOwn = isOwn(hostOf(next), resolve)
+                val nextOwn = LocalHost.isLanHost(hostOf(next))
                 if (!own && nextOwn) throw Refused()
                 own = nextOwn
                 conn.disconnect()

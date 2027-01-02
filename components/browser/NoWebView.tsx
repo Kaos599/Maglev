@@ -1,5 +1,5 @@
 import React from 'react';
-import { AppState, StyleSheet, View } from 'react-native';
+import { AppState, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { openWebViewSettings, restartMaglev, webViewRestartState, type WebViewRestartState } from 'maglev-engine';
 import { EmptyBlock, Screen } from '../ui';
@@ -44,18 +44,17 @@ export function NoWebView({ inTab = false }: { inTab?: boolean }) {
   const body =
     restart === 'ready' ? (failed ? noWebView.restartFailed : noWebView.restartBody) : restart === 'busy' ? noWebView.restartBusyBody : noWebView.body;
   return (
-    <Screen edges={inTab ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']} testID="browser-no-webview">
-      <View style={styles.center}>
-        <EmptyBlock
-          icon="warning"
-          title={noWebView.title}
-          body={body}
-          primary={restart === 'ready' && !failed ? { label: noWebView.restart, onPress: () => void onRestart() } : settings}
-          secondary={restart === 'ready' && !failed ? settings : goBack}
-        />
-      </View>
+    <Screen edges={inTab ? ['top', 'left', 'right'] : ['top', 'bottom', 'left', 'right']} testID="browser-no-webview"
+      scroll contentStyle={styles.center}>
+      <EmptyBlock error
+        icon="warning"
+        title={noWebView.title}
+        body={body}
+        primary={restart === 'ready' && !failed ? { label: noWebView.restart, onPress: () => void onRestart() } : settings}
+        secondary={restart === 'ready' && !failed ? settings : goBack}
+      />
     </Screen>
   );
 }
 
-const styles = StyleSheet.create({ center: { flex: 1, justifyContent: 'center' } });
+const styles = StyleSheet.create({ center: { flexGrow: 1, justifyContent: 'center' } });

@@ -543,6 +543,9 @@ contract('C-W3-1', 'P1', 'File priority, reannounce, free space, Live Updates', 
   const add = read('app/add-torrent.tsx') + read('components/add/SelectionCard.tsx');
   const detail = read('app/torrent/[id].tsx') + read('components/detail/TorrentMoreSheet.tsx') + read('components/detail/PrioritySheet.tsx');
   const iface = read('app/settings/notifications.tsx');
+  const { notices } = require('../constants/copy.ts');
+  const { transfersCopy } = require('../constants/transfersCopy.ts');
+  const { settingsACopy } = require('../constants/settingsACopy.ts');
   for (const m of ['setFilePriorities', 'reannounce', 'getFreeSpace', 'openLiveUpdateSettings']) {
     assert(new RegExp(`public (async )?${m}\\(`).test(bridge), `bridge exposes ${m}`);
   }
@@ -551,9 +554,13 @@ contract('C-W3-1', 'P1', 'File priority, reannounce, free space, Live Updates', 
   assert(/useFreeSpace\(/.test(add) && /getFreeSpace\(folder \?\? null\)/.test(read('utils/useDownloadAdmission.ts')), 'add-torrent reads getFreeSpace (through useFreeSpace)');
   assert(/admit\(/.test(add) && /'DoesntFit'/.test(add) && /doesntFit && !debridOn/.test(add) && /doAdd\(false, true\)/.test(add), 'add-torrent checks the free-space budget: Start is disabled when it does not fit, and Add to queue (paused) stays');
   assert(/file_priorities|filePriorities/.test(add), 'add-torrent sends file priorities');
-  assert(/reannounce/.test(detail) && /Find more peers/.test(detail), 'detail has Find more peers (reannounce)');
-  assert(/Download first/.test(detail) && /setFilePriorities/.test(detail) && /notices\.detail\.keepOneFile/.test(detail) && /keepOneFile: 'Keep at least one file\.'/.test(read('constants/copy.ts')), 'detail has the priority sheet and blocks all-skip');
-  assert(/Platform\.Version/.test(iface) && /Live progress in status bar/.test(iface), 'Notifications settings has the Live Updates row gated by API level');
+  assert(/reannounce/.test(detail) && /title=\{transfersCopy\.torrentMenu\.findPeers\}/.test(detail) &&
+    transfersCopy.torrentMenu.findPeers === 'Find more peers', 'detail has Find more peers (reannounce)');
+  assert(/title=\{transfersCopy\.detail\.priority\.downloadFirst\}/.test(detail) && transfersCopy.detail.priority.downloadFirst === 'Download first' &&
+    /setFilePriorities/.test(detail) && /notices\.detail\.keepOneFile/.test(detail) && notices.detail.keepOneFile === 'Keep at least one file.',
+    'detail has the priority sheet and blocks all-skip');
+  assert(/Platform\.Version/.test(iface) && /title=\{settingsACopy\.notifications\.liveProgressInStatusBar\}/.test(iface) &&
+    settingsACopy.notifications.liveProgressInStatusBar === 'Live progress in status bar', 'Notifications settings has the Live Updates row gated by API level');
 });
 
 // expo-router throws "Cannot use `href` and `tabBarButton` together" (TabsClient processScreens),

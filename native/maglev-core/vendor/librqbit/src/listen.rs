@@ -197,7 +197,7 @@ impl Accept for TcpListener {
                 tracing::debug!(?addr, "refused an incoming peer on mobile data");
                 continue;
             }
-            let (read, write) = stream.into_split();
+            let (read, write) = crate::stream_connect::split_peer(stream);
             return Ok((addr, (read, write)));
         }
     }

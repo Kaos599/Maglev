@@ -6,6 +6,7 @@ import { Button, ButtonPair, ListRow, Sheet, Toggle } from '../ui';
 import type { FollowTarget } from '../../utils/follow';
 import { getFeedAutomation } from '../../utils/prefs/feedAutomation';
 import { commitFollow } from './followAction';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 export interface FollowSheetProps {
   target: FollowTarget | null;
@@ -15,8 +16,8 @@ export interface FollowSheetProps {
 }
 
 const SOURCE_NOTE = {
-  anime: 'Maglev watches Nyaa for new episodes of this show.',
-  tv: "Maglev watches EZTV's latest releases. An episode posted during a very busy hour can be missed.",
+  anime: discoveryCopy.search.followAnimeNote,
+  tv: discoveryCopy.search.followTvNote,
 } as const;
 
 /** Confirm sheet for "Follow this". Automatic download starts off. */
@@ -46,14 +47,14 @@ export function FollowSheet({ target, onClose, onDone }: FollowSheetProps) {
   };
 
   return (
-    <Sheet visible={!!target} onClose={onClose} title={target ? `Follow ${target.title}?` : 'Follow'} subtitle="New episodes appear in Feeds.">
+    <Sheet visible={!!target} onClose={onClose} title={target ? discoveryCopy.search.followTitle({ title: target.title }) : discoveryCopy.search.follow} subtitle={discoveryCopy.search.newEpisodesInFeeds}>
       {target ? (
         <View style={styles.body}>
           <Text style={styles.note}>{SOURCE_NOTE[target.kind]}</Text>
           <ListRow
-            title="Download new episodes automatically"
-            subtitle={auto && globalOff ? 'This also turns on automatic downloads for feeds.' : undefined}
-            accessory={<Toggle value={auto} onValueChange={setAuto} accessibilityLabel="Download new episodes automatically" />}
+            title={discoveryCopy.search.downloadNewEpisodes}
+            subtitle={auto && globalOff ? discoveryCopy.search.autoFeedsSubtitle : undefined}
+            accessory={<Toggle value={auto} onValueChange={setAuto} accessibilityLabel={discoveryCopy.search.downloadNewEpisodes} />}
           />
           {error ? (
             <Text style={styles.error} accessibilityLiveRegion="assertive">
@@ -61,8 +62,8 @@ export function FollowSheet({ target, onClose, onDone }: FollowSheetProps) {
             </Text>
           ) : null}
           <ButtonPair>
-            <Button label={busy ? 'Following…' : 'Follow'} fullWidth onPress={submit} disabled={busy} />
-            <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+            <Button label={busy ? discoveryCopy.search.following : discoveryCopy.search.follow} fullWidth onPress={submit} disabled={busy} />
+            <Button label={discoveryCopy.search.cancel} variant="secondary" fullWidth onPress={onClose} />
           </ButtonPair>
         </View>
       ) : null}

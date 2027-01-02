@@ -4,6 +4,7 @@ import { useTheme } from '../context/ThemeContext';
 import { alpha, spacing } from '../constants/theme';
 import { Chip } from './ui';
 import { FILTERS, TransferFilter } from './transfers/model';
+import { transfersCopy } from '../constants/transfersCopy';
 
 export interface FilterPillsProps {
   value: TransferFilter;
@@ -27,7 +28,7 @@ export const FilterPills = memo(function FilterPills({ value, counts, onChange }
       <ScrollView
         horizontal
         accessibilityRole="radiogroup"
-        accessibilityLabel="Filter"
+        accessibilityLabel={transfersCopy.list.filter}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.row}
         style={styles.scroll}

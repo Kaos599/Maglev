@@ -6,6 +6,7 @@ process.removeAllListeners('warning');
 
 const fs = require('fs');
 const path = require('path');
+const { readAndroidStrings } = require('./lib/android-strings.js');
 const root = path.join(__dirname, '..');
 
 let failed = 0;
@@ -125,8 +126,18 @@ async function main() {
     const card = fs.readFileSync(path.join(__dirname, '..', 'components', 'TransferCard.tsx'), 'utf8');
     check('row Play uses the video icon, not the Resume triangle', /<IconButton icon="file-video"[^>]*playCopy\.a11y/.test(card) && !/<IconButton icon="play"[^>]*playCopy\.a11y/.test(card));
   }
-  const kt = fs.readFileSync(path.join(root, 'modules/maglev-engine/android/src/main/java/com/maglev/engine/service/StorageGuard.kt'), 'utf8');
-  check('Kotlin notification copy equals the app copy', kt.includes(`"${copy.storageCopy.pausedTitle}"`) && kt.includes(`"${copy.storageCopy.freeUp}"`));
+  const serviceDir = path.join(root, 'modules/maglev-engine/android/src/main/java/com/maglev/engine/service');
+  const kt = fs.readFileSync(path.join(serviceDir, 'StorageGuard.kt'), 'utf8');
+  const strings = await readAndroidStrings();
+  const titleId = kt.match(/val PAUSED_TITLE\s+get\(\)\s*=\s*text\(R\.string\.(\w+)\)/)?.[1];
+  const bodyId = kt.match(/val PAUSED_TEXT\s+get\(\)\s*=\s*text\(R\.string\.(\w+)\)/)?.[1];
+  check('Kotlin notification copy equals the app copy',
+    titleId && bodyId && strings[titleId] === copy.storageCopy.pausedTitle && strings[bodyId] === copy.storageCopy.freeUp);
+  const notice = fs.readFileSync(path.join(serviceDir, 'DownloadNoticeText.kt'), 'utf8');
+  const stateTextAt = notice.indexOf('fun stateText(');
+  check('storage pause wires the title and body to the notification',
+    /rulesOnly\(s\) && s\.ruleReason == "storage_full" -> StorageGuard\.PAUSED_TITLE/.test(notice.slice(notice.indexOf('fun stateTitle('), stateTextAt)) &&
+    /rulesOnly\(s\) && s\.ruleReason == "storage_full" -> StorageGuard\.PAUSED_TEXT/.test(notice.slice(stateTextAt)));
   const noBang = Object.values({ ...copy.storageCopy, ...copy.playCopy }).filter((v) => typeof v === 'string').every((s) => !/!|please|successfully/i.test(s));
   check('copy has no banned words', noBang);
 
@@ -253,7 +264,7 @@ async function main() {
     check('readers use the recorded path and no guess when one exists', /copiedFiles\(c, key\)\?\.let \{ return listOfNotNull\(it\[rel\]\) \}/.test(cand) && /copiedUri\(c, key\) != null\) return emptyList/.test(cand));
     const rm = host.slice(host.indexOf('fun removeFiles('), host.indexOf('fun reannounce('));
     check('Remove file only deletes selected documents with proof and never guesses a path',
-      /if \(!RemovalIdentity\.matches\(transferInstance, instance\)\) return@admitting before to staleTransfer\(\)\s+val result = call \{ NativeCore\.nativeRemoveFiles\(id, Json\.toJson\(files\), transferInstance\) \}/.test(rm) &&
+      /if \(!RemovalIdentity\.matches\(transferInstance, instance\)\) return@admitting before to staleTransfer\(\)\s+val result = call \{ NativeCore\.nativeRemoveFiles\(id, Json\.toJson\(files\), transferInstance, savedElsewhere\(id\)\) \}/.test(rm) &&
       rm.includes('val rels = files.mapNotNull { it["path"] as? String }') &&
       rm.includes('if (isOk(res) && c != null && folder != null && StorageManager.isStagingPath(c, folder))') &&
       rm.includes('.filterKeys { it.relativePath in rels }') &&
@@ -295,6 +306,13 @@ async function main() {
     check('a record counts for a folder only when it names it, or has no folder and a finished copy into it is on file', /recordedTree == tree/.test(inFn) && /wasCopiedIn\(context, id, tree\)/.test(inFn) && /else emptyMap\(\)/.test(inFn));
     check('wasCopiedIn matches the folder exactly', /fun wasCopiedIn\(/.test(sm) && /endsWith\("\|\$tree"\)/.test(sm));
     check('a redone copy ignores a record made for another folder', /val treeStr = tree\.toString\(\)/.test(copyOne) && /copiedFilesIn\(c, id, treeStr\)/.test(copyOne) && !/StorageManager\.copiedFiles\(c, id\)/.test(copyOne) && copyOne.includes('StorageManager.recordCopiedFile(c, id, rel, target, treeStr)') && copyOne.includes('val slot = TorrentPublicationKey(treeStr, rel)') && copyOne.includes('val previous = receipts[slot]') && /recordCopiedFile\(c, id, rel, written, treeStr\)/.test(copyOne));
+    const moveVerification = host.slice(host.indexOf('private fun moveOn(c:'), host.indexOf('fun pieceBitfield('));
+    check('verify the saved content once outside the cleanup reservation, then confirm the same files under it',
+      moveVerification.indexOf('nativeCheckSaved(') >= 0 &&
+      moveVerification.indexOf('nativeCheckSaved(') < moveVerification.indexOf('proofHolds(') &&
+      moveVerification.indexOf('proofHolds(') < moveVerification.indexOf('reserveCleanup(') &&
+      moveVerification.indexOf('reserveCleanup(') < moveVerification.indexOf('moveOnPlan(c, id, tree) != plan') &&
+      host.includes('proofs.all { SafStorageManager.metadataHolds(c, it) }'));
     check('freeing staged files only trusts the recorded copy', /written\[rel\]/.test(sm));
     check('Remove file reads only a record of the current folder', rm.includes('val tree = StorageManager.deliveryTree(c, id, folder)') &&
       rm.includes('if (tree != null && StorageManager.copiedFilesTree(c, id) == tree)') &&

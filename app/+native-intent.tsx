@@ -5,7 +5,9 @@
  * returns `string | Promise<string | null> | null`; a falsy value means no redirect).
  */
 
-import { isRepickHandoff, takeStartLink } from '../utils/shareHandoff';
+import { holdLink, isRepickHandoff, takeStartLink } from '../utils/shareHandoff';
+import { allFilesState } from '../modules/maglev-engine/src/MaglevAllFiles';
+import { opensWithoutAccess } from '../utils/accessRules';
 import { settingsStore } from '../modules/maglev-engine/src/MaglevSettingsStore';
 import { parsePackedShare, setShareQueue } from '../utils/shareQueue';
 import { browserIntentRoute, plainRoute } from '../utils/browserUrl';
@@ -19,6 +21,8 @@ import { linkFromApp } from '../modules/maglev-engine/src/linkText';
 import { noteLinkArrived } from '../utils/linkArrivals';
 
 const ADD_ROUTE = '/add-torrent';
+/** How long the link of a tapped update notice is followed. */
+const UPDATE_LINK_MS = 10 * 60 * 1000;
 
 function addRoute(source: string): string {
   // Everything routed here came in through Android's share or open-with, so Stats files it under "Shared to Maglev".
@@ -30,18 +34,48 @@ function isTorrentLocation(url: string): boolean {
   return /\.torrent$/i.test(pathPart);
 }
 
-export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string {
+/** An update notice's tap starts Maglev on its link, and Android repeats a start link whenever it rebuilds the task. */
+function longAgo(link: string): boolean {
+  const page = plainRoute(link);
+  if (!page || !opensWithoutAccess(page)) return false;
+  const at = Number(/[?&]at=(\d+)/.exec(page)?.[1] ?? NaN);
+  return Date.now() - at > UPDATE_LINK_MS;
+}
+
+/**
+ * Without Android's access to all files the app shows only the question, so a link waits in the native queue and
+ * Transfers opens it once the access is there (components/ShareHandoff.tsx `nextHeldRoute`), even in a new process. The start link of an app that is
+ * set up stays the route it was: the navigator keeps it behind the question, and Android repeats it after a kill.
+ * Undefined when the link goes on its way as usual.
+ */
+function waitForAccess(link: string, initial: boolean): string | null | undefined {
+  const page = plainRoute(link);
+  if (/^(maglev:)?\/*$/i.test(link)) return undefined;
+  if (page && opensWithoutAccess(page)) return undefined;
+  if (initial && settingsStore.getSettings().onboarded) return undefined;
+  if (!holdLink(link)) return undefined;
+  return initial ? '/' : null;
+}
+
+/** Null: nothing opens now, because the link waits (`waitForAccess`). */
+export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string | null {
   // Before the router hears of it, so a screen that is about to close knows a link is on its way.
   if (!initial) noteLinkArrived();
   try {
     // At start-up a link waiting in the store is routed as if it had come in as the start intent, and it wins over the
     // start URL: a restored task reports the intent it was first started with, which may be long stale. Before onboarding
     // is done the store is left alone; the main screens take it when they mount.
-    if (initial && settingsStore.getSettings().onboarded) {
+    const locked = allFilesState() === 'off';
+    if (locked) {
+      const wait = waitForAccess((path ?? '').trim(), initial);
+      if (wait !== undefined) return wait;
+    }
+    if (initial && !locked && settingsStore.getSettings().onboarded) {
       const shared = takeStartLink();
       if (shared) return isRepickHandoff(shared) ? shared : redirectSystemPath({ path: shared, initial: false });
     }
     const given = (path ?? '').trim();
+    if (initial && longAgo(given)) return '/';
     // A web link handed over as a link is one link, raw spaces and all ("...; filename=App.apk").
     const raw = /\s/.test(given) ? linkFromApp(given) ?? given : given;
     if (/^magnet:/i.test(raw)) return addRoute(raw);

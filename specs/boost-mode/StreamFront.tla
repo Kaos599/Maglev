@@ -33,7 +33,8 @@ CONSTANTS
   DESIGN       \* "shipped", or a rejected design named in its .cfg
 
 VARIABLES
-  seg,         \* per stream and segment: "waits" for a request, "asked", "memory" (answered,
+  seg,         \* per stream and segment: "waits" for a request, "again" (its request failed, and
+               \* it waits a moment before it is in line again), "asked", "memory" (answered,
                \* waits for memory), "body" (being read), "more" (being read, and the rest waits
                \* for memory), "big" (being read, with room for all of it), "in" (arrived),
                \* "written"
@@ -57,7 +58,7 @@ Waiting(t) == In(t, {"waits"})
 Done(t) == In(t, {"written"}) = Ids
 
 TypeOK ==
-  /\ seg \in [Names -> [Ids -> {"waits", "asked", "memory", "body", "more", "big", "in", "written"}]]
+  /\ seg \in [Names -> [Ids -> {"waits", "again", "asked", "memory", "body", "more", "big", "in", "written"}]]
   /\ begun \in [Names -> BOOLEAN]
   /\ room \in [Names -> 1..Slots]
   /\ heldBack \in [Names -> BOOLEAN] /\ resting \in [Names -> BOOLEAN]
@@ -107,7 +108,7 @@ Share ==
 \* The earlier segments a later one has to leave room for. The rejected design forgets
 \* one that was refused, so the next one is taken for the front one.
 Earlier(t, s) ==
-  {k \in Ids : k < s /\ seg[t][k] # "written" /\ (DESIGN = "refusedIsForgotten" => seg[t][k] # "waits")}
+  {k \in Ids : k < s /\ seg[t][k] # "written" /\ (DESIGN = "refusedIsForgotten" => seg[t][k] \notin {"waits", "again"})}
 
 \* A segment may hold n. The front one always may. A later one needs room in the
 \* memory of all, and in the share of its stream: there every earlier segment must
@@ -122,9 +123,12 @@ MayHold(t, s, n) ==
 
 Set(t, s, state) == seg' = [seg EXCEPT ![t][s] = state]
 
+\* The rejected design asks for nothing while a failed segment waits for its next try.
+CanAsk(t) == DESIGN # "stopsAtAFailure" \/ In(t, {"again"}) = {}
+
 \* A free request goes to the first segment that waits for one.
 SegmentAsked(t, s) ==
-  /\ ~resting[t] /\ Open(t) < room[t]
+  /\ ~resting[t] /\ Open(t) < room[t] /\ CanAsk(t)
   /\ s \in Waiting(t) /\ \A k \in Waiting(t) : s <= k
   /\ Set(t, s, "asked")
   /\ begun' = [begun EXCEPT ![t] = TRUE]
@@ -201,12 +205,18 @@ RestEnds(t) ==
   /\ resting[t] /\ resting' = [resting EXCEPT ![t] = FALSE]
   /\ UNCHANGED <<seg, begun, room, heldBack, trouble>>
 
-\* Nobody reads a request that waits for memory, so nobody sees that one break.
+\* Nobody reads a request that waits for memory, so nobody sees that one break. A
+\* server error and a segment that is missing for a moment go the same way.
 ConnectionBreaks(t, s) ==
   /\ seg[t][s] \in {"asked", "body", "big"} /\ trouble < MaxTrouble
-  /\ Set(t, s, "waits")
+  /\ Set(t, s, "again")
   /\ trouble' = trouble + 1
   /\ UNCHANGED others
+
+\* The moment is over.
+BackInLine(t, s) ==
+  /\ seg[t][s] = "again" /\ Set(t, s, "waits")
+  /\ UNCHANGED <<others, trouble>>
 
 AllDone == \A t \in Names : Done(t)
 Finished == AllDone /\ UNCHANGED vars
@@ -218,7 +228,7 @@ Next ==
        \/ \E s \in Ids :
             \/ SegmentAsked(t, s) \/ MakesWay(t, s) \/ MemoryComes(t, s) \/ FrontWritten(t, s)
             \/ ServerAnswers(t, s) \/ BodyIsBigger(t, s) \/ BodyEnds(t, s)
-            \/ ServerRefuses(t, s) \/ ConnectionBreaks(t, s)
+            \/ ServerRefuses(t, s) \/ ConnectionBreaks(t, s) \/ BackInLine(t, s)
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(Next)
 
@@ -237,6 +247,10 @@ FrontGoesOn ==
     \/ In(t, {"asked", "body", "big"}) # {}
     \/ \E s \in In(t, {"memory"}) : MayHold(t, s, 1)
     \/ \E s \in In(t, {"more"}) : MayHold(t, s, 2)
+
+\* A segment that waits for its next try never holds up the ones that could be asked for.
+FailureHoldsNobody ==
+  \A t \in Names : Waiting(t) # {} /\ ~resting[t] /\ Open(t) < room[t] => CanAsk(t)
 
 \* Never more requests than the setting, nor than the server took.
 UnderLimits == \A t \in Names : Open(t) <= room[t] /\ room[t] <= Slots

@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// Take the last poll for one torrent without visiting other torrents’ peers.
+fn replace_peer_samples(
+    cache: &mut HashMap<String, PeerSamples>,
+    id: &str,
+    current: PeerSamples,
+) -> PeerSamples {
+    if current.is_empty() {
+        cache.remove(id)
+    } else {
+        cache.insert(id.to_owned(), current)
+    }
+    .unwrap_or_default()
+}
+
 impl MaglevEngine {
     // ---- snapshots ------------------------------------------------------------------------------
 
@@ -10,8 +24,8 @@ impl MaglevEngine {
         let rq = rq_state(stats);
         let error = if let Some(e) = &m.last_error {
             Some(e.clone())
-        } else if rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL) {
-            // A full disk is a health state, not an error.
+        } else if rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL) && !waits_for_storage(m) {
+            // A full disk is a health state, not an error, and so is a folder that is closed for now.
             let (code, message) = classify_runtime_error(stats.error.as_deref().unwrap_or(""));
             Some(ErrorInfo { code, message })
         } else {
@@ -25,6 +39,13 @@ impl MaglevEngine {
             has_error: error.is_some(),
             resolving: false,
         });
+        // It waits, and is no failed torrent, so this comes after the state.
+        let error = if waits_for_access(m) {
+            let e = access_off_error();
+            Some(ErrorInfo { code: e.code, message: e.message })
+        } else {
+            error
+        };
         // Every file skipped: a plain pause that no Resume button can undo, so never Queued or Seeding.
         let all_skipped = nothing_selected(h);
         let state = if error.is_none() && all_skipped { TorrentState::Paused } else { state };
@@ -103,7 +124,7 @@ impl MaglevEngine {
             peers_seen: Some(peers_seen),
             seeds_live,
             peers_mobile,
-            web_seeds: u32::try_from(h.web_seeds().len()).unwrap_or(u32::MAX),
+            web_seeds: u32::try_from(h.web_seed_count()).unwrap_or(u32::MAX),
             eta_secs,
             ratio,
             seeding_secs: (m.seeding_ms / 1000) as i64,
@@ -224,25 +245,45 @@ impl MaglevEngine {
     }
 
     pub(super) fn pending_snapshot(&self, id: &str, m: &TorrentMeta, p: &PendingAdd) -> Snapshot {
-        self.inactive_snapshot(
+        let mut row = self.inactive_snapshot(
             id, m, p.name.clone().unwrap_or_else(|| "Getting torrent info".to_string()),
             p.output_folder.clone().unwrap_or_else(|| self.default_dir.to_string_lossy().into_owned()),
             p.total_bytes, p.error.clone(),
-        )
+        );
+        Self::show_storage_wait(&mut row, m);
+        row
+    }
+
+    /// A row outside the session that waits for its folder is stopped and says for what. It is no failed one.
+    fn show_storage_wait(row: &mut Snapshot, m: &TorrentMeta) {
+        if !waits_for_storage(m) {
+            return;
+        }
+        row.state = TorrentState::Paused;
+        row.paused_by = m.paused_by.clone().or_else(|| m.health.clone());
+        row.resolving_secs = None;
+        row.error = waits_for_access(m).then(|| {
+            let e = access_off_error();
+            ErrorInfo { code: e.code, message: e.message }
+        });
     }
 
     fn deferred_snapshot(&self, id: &str, m: Option<&TorrentMeta>, folder: &std::path::Path, member_denied: bool) -> Snapshot {
         let m = m.cloned().unwrap_or_default();
-        let name = m.pending.as_ref().and_then(|p| p.name.clone())
+        let name = m.saved_name.clone().filter(|n| !n.is_empty())
+            .or_else(|| m.pending.as_ref().and_then(|p| p.name.clone()))
             .or_else(|| folder.file_name().and_then(|s| s.to_str()).map(|s| format!("Torrent in {s}")))
             .unwrap_or_else(|| "Saved torrent".into());
-        let cause = super::control::saved_load_error(member_denied);
-        let error = ErrorInfo { code: cause.code, message: cause.message };
+        let error = m.restore_error.clone().unwrap_or_else(|| {
+            let cause = super::control::saved_load_error(member_denied);
+            ErrorInfo { code: cause.code, message: cause.message }
+        });
         let mut row = self.inactive_snapshot(id, &m, name, folder.to_string_lossy().into_owned(), 0, Some(error));
         row.state = TorrentState::Error;
         // Only a loaded torrent can say it may be shared.
         row.private_discovery = true;
         row.taking_over = false;
+        Self::show_storage_wait(&mut row, &m);
         row
     }
 
@@ -395,15 +436,21 @@ impl MaglevEngine {
             if seen.contains(&id) || meta.get(&id).is_some_and(|m| m.host_ticket.is_some()) {
                 continue;
             }
-            let mut m = meta
-                .get(&id)
-                .cloned()
-                .unwrap_or_else(|| default_meta(h, now));
-            if !self.owns_handle(h) || self.admitting.lock().contains_key(&id) {
-                m.backup_instance_id = None;
-                m.transfer_instance = None;
+            let fallback;
+            let m = match meta.get(&id) {
+                Some(m) => m,
+                None => {
+                    fallback = default_meta(h, now);
+                    &fallback
+                }
+            };
+            let provisional = !self.owns_handle(h) || self.admitting.lock().contains_key(&id);
+            let mut snapshot = self.snapshot(&id, h, m, stats);
+            if provisional {
+                snapshot.backup_instance_id = None;
+                snapshot.transfer_instance = None;
             }
-            out.push(self.snapshot(&id, h, &m, stats));
+            out.push(snapshot);
             seen.insert(id);
         }
         for (id, folder, _, member_denied) in deferred {
@@ -445,14 +492,16 @@ impl MaglevEngine {
         drop(meta);
         out.sort_by(|a, b| a.added_at.cmp(&b.added_at).then_with(|| a.id.cmp(&b.id)));
         let downloads = self.downloads.snapshots();
-        Ok(serde_json::json!({
+        // json! serializes its arguments by reference. Move already-built rows instead.
+        let mut payload = serde_json::json!({
             "torrents": out,
             "streaming": stream_active(),
-            "downloads": downloads,
-            "debrid_jobs": debrid_jobs,
             "debrid_jobs_unread": self.debrid.unread(),
-            "debrid_accounts": debrid_accounts,
-        }))
+        });
+        payload["downloads"] = serde_json::Value::Array(downloads);
+        payload["debrid_jobs"] = serde_json::Value::Array(debrid_jobs);
+        payload["debrid_accounts"] = serde_json::Value::Array(debrid_accounts);
+        Ok(payload)
     }
 
     pub fn detail(&self, id: &str) -> Result<Detail, EngineError> {
@@ -479,6 +528,7 @@ impl MaglevEngine {
                         trackers: vec![],
                         piece_count: 0,
                         piece_length: 0,
+                        keeps_files: false,
                     });
                 }
                 if !self.admitting.lock().contains_key(&id) {
@@ -494,6 +544,7 @@ impl MaglevEngine {
                         trackers: vec![],
                         piece_count: 0,
                         piece_length: 0,
+                        keeps_files: false,
                     });
                 }
                 let Some(p) = m.pending.as_ref() else {
@@ -523,6 +574,7 @@ impl MaglevEngine {
                     trackers: vec![],
                     piece_count: 0,
                     piece_length: 0,
+                    keeps_files: false,
                 });
             }
         };
@@ -534,12 +586,19 @@ impl MaglevEngine {
             }
             meta.assign_instances([id.clone()]);
         }
-        let mut m = meta.get(&id).cloned().unwrap_or_else(|| default_meta(&h, now_secs()));
+        let fallback;
+        let row = match meta.get(&id) {
+            Some(row) => row,
+            None => {
+                fallback = default_meta(&h, now_secs());
+                &fallback
+            }
+        };
+        let mut snapshot = self.snapshot(&id, &h, row, &stats);
         if !owned {
-            m.backup_instance_id = None;
-            m.transfer_instance = None;
+            snapshot.backup_instance_id = None;
+            snapshot.transfer_instance = None;
         }
-        let mut snapshot = self.snapshot(&id, &h, &m, &stats);
         drop(meta);
 
         let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
@@ -625,17 +684,19 @@ impl MaglevEngine {
             .api_peer_stats(TorrentIdOrHash::Hash(hash), Default::default())
         {
             let now = Instant::now();
-            let mut cache = self.peer_cache.lock();
-            let prefix = format!("{id}|");
-            let previous: HashMap<String, (u64, u64, Instant)> = cache
-                .extract_if(|k, _| k.starts_with(&prefix))
-                .collect();
+            let seeds = h.web_seeds();
+            let mut current = PeerSamples::with_capacity(ps.peers.len() + seeds.len());
+            for (addr, p) in &ps.peers {
+                current.insert(addr.clone(), (p.counters.fetched_bytes, p.counters.uploaded_bytes, now));
+            }
+            for w in &seeds {
+                current.insert(format!("ws|{}", w.url), (w.downloaded_bytes, 0, now));
+            }
+            let previous = replace_peer_samples(&mut self.peer_cache.lock(), &id, current);
             for (addr, p) in ps.peers {
-                let key = format!("{prefix}{addr}");
                 let fetched = p.counters.fetched_bytes;
                 let uploaded = p.counters.uploaded_bytes;
-                let (down_bps, up_bps) = rates_since(previous.get(&key), now, fetched, uploaded);
-                cache.insert(key, (fetched, uploaded, now));
+                let (down_bps, up_bps) = rates_since(previous.get(&addr), now, fetched, uploaded);
                 peers.push(PeerDetail {
                     addr,
                     client: p
@@ -648,11 +709,10 @@ impl MaglevEngine {
                 });
             }
             // Web seeds are not librqbit peers: one row per configured web seed.
-            for w in h.web_seeds() {
-                let key = format!("{prefix}ws|{}", w.url);
+            for w in seeds {
+                let key = format!("ws|{}", w.url);
                 let fetched = w.downloaded_bytes;
                 let (down_bps, _) = rates_since(previous.get(&key), now, fetched, 0);
-                cache.insert(key, (fetched, 0, now));
                 peers.push(PeerDetail {
                     addr: web_seed_host(&w.url),
                     client: "Web seed".to_string(),
@@ -661,7 +721,6 @@ impl MaglevEngine {
                     progress: 0.0,
                 });
             }
-            drop(cache);
             peers.sort_by(|a, b| b.down_bps.cmp(&a.down_bps).then_with(|| a.addr.cmp(&b.addr)));
             peers.truncate(100);
         }
@@ -681,6 +740,7 @@ impl MaglevEngine {
             trackers,
             piece_count,
             piece_length,
+            keeps_files: h.maglev_read_only(),
         })
     }
 
@@ -757,4 +817,30 @@ fn held_files(p: &PendingAdd) -> Vec<FileDetail> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod peer_sample_tests {
+    use super::*;
+
+    #[test]
+    fn samples_are_scoped_to_one_torrent_and_empty_snapshots_forget_peers() {
+        let t = Instant::now();
+        let mut cache = HashMap::new();
+        let mut a = PeerSamples::new();
+        a.insert("same-peer".to_owned(), (10, 20, t));
+        a.insert("ws|same-peer".to_owned(), (50, 0, t));
+        let mut b = PeerSamples::new();
+        b.insert("same-peer".to_owned(), (40, 30, t));
+        assert!(replace_peer_samples(&mut cache, "a", a).is_empty());
+        assert!(replace_peer_samples(&mut cache, "b", b).is_empty());
+
+        let previous = replace_peer_samples(&mut cache, "a", PeerSamples::new());
+        let now = t + std::time::Duration::from_secs(1);
+        assert_eq!(rates_since(previous.get("same-peer"), now, 25, 30), (15, 10));
+        assert_eq!(rates_since(previous.get("ws|same-peer"), now, 70, 0), (20, 0));
+        assert!(!cache.contains_key("a"));
+        assert_eq!(cache["b"]["same-peer"], (40, 30, t));
+        assert!(replace_peer_samples(&mut cache, "a", PeerSamples::new()).is_empty());
+    }
 }

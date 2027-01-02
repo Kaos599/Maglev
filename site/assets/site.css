@@ -72,7 +72,7 @@ code { font: 0.9em/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; colo
 .top summary > * { pointer-events: none; }
 .menu summary { font-weight: 700; color: var(--text); }
 .menu[open] summary { color: var(--text); background: var(--card); }
-.menu nav { position: absolute; right: var(--gutter); top: calc(100% + 8px); display: grid; min-width: 200px; max-width: calc(100vw - 2 * var(--gutter)); padding: 6px; background: var(--card); border: 1px solid var(--hairline); border-radius: 12px; }
+.menu nav { position: absolute; right: var(--gutter); top: calc(100% + 8px); display: grid; min-width: 200px; max-width: calc(100vw - 2 * var(--gutter)); padding: 6px; background: var(--card); border: 1px solid var(--hairline-ui); border-radius: 12px; }
 .menu nav a { justify-content: flex-start; }
 .lang-menu { position: static; flex-shrink: 0; }
 .lang-menu summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-wrap: nowrap; white-space: nowrap; gap: 4px; min-height: 44px; min-width: 44px; padding: 0 10px; color: var(--copy); font-size: 0.875rem; font-weight: 700; border-radius: 10px; }
@@ -895,9 +895,6 @@ details[open] > summary .chev { transform: rotate(180deg); }
   .hero .reel [aria-current] + a picture { transform: translateY(6%) rotate(6deg) scale(.94); }
   .hero .reel:dir(rtl) a:has(+ [aria-current]) picture { transform: translateY(6%) rotate(6deg) scale(.94); }
   .hero .reel:dir(rtl) [aria-current] + a picture { transform: translateY(6%) rotate(-6deg) scale(.94); }
-}
-@media (min-width: 720px) and (prefers-reduced-motion: no-preference) {
-  .hero .hero-copy h1 strong::after { animation-duration: .58s; }
 }
 .hero .ctas .btn:not(.primary) { display: none; }
 

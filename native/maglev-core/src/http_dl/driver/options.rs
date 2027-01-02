@@ -52,6 +52,9 @@ pub struct DownloadOptions {
     pub duplicate_tree: Option<String>,
     pub duplicate_ticket: Option<String>,
     pub duplicate_mime: Option<String>,
+    /// The size the app showed before the add. Taken as any JSON value: a bad one is ignored (`shown_before`) and never
+    /// refuses the add.
+    pub seen_size: Option<Value>,
     pub duplicate_staged: bool,
     pub name: Option<String>,
     pub folder: Option<String>,
@@ -158,6 +161,17 @@ pub struct DownloadOptions {
     pub stats: Option<StatsTag>,
     /// Which video this add is (a video-site read): its origin, quality, length and height.
     pub video: Option<crate::http_dl::existing::VideoMark>,
+}
+
+impl DownloadOptions {
+    /// `seen_size` when it can be a file's size: a whole number above 0 that JavaScript can hold exactly. A stream or a
+    /// joined pair has an estimate of its own.
+    pub(super) fn shown_before(&self) -> Option<u64> {
+        if self.stream.is_some() || self.parts.is_some() {
+            return None;
+        }
+        self.seen_size.as_ref().and_then(Value::as_u64).filter(|n| (1..=1 << 53).contains(n))
+    }
 }
 
 /// What the post-step makes of the sound. Saved with the record, so a restart converts the same way.

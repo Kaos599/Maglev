@@ -14,7 +14,7 @@ use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use parking_lot::Mutex;
 
-use crate::engine::{notify_torrent_pause_all, MaglevEngine, TorrentTicketFinish};
+use crate::engine::{notify_torrent_pause_all, parse_saved_elsewhere, MaglevEngine, TorrentTicketFinish};
 use crate::error::{ok_empty, ok_envelope, panic_envelope, result_envelope, EngineError};
 use crate::mp3::{Mp3Encoder, Mp3Error, Mp3Spec};
 use crate::mp4_tags::{Mp4TagError, Mp4Tags};
@@ -116,6 +116,20 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeInit(
         }),
         _ => bad_argument(),
     };
+    reply(&mut env, &out)
+}
+
+/// Whether access to all files can be given on this phone and is off. Process-wide.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetAllFilesAccessOff(
+    mut env: JNIEnv,
+    _class: JClass,
+    off: jni::sys::jboolean,
+) -> jstring {
+    let out = guarded(|| {
+        crate::folder_access::set_access_off(off != 0);
+        ok_empty()
+    });
     reply(&mut env, &out)
 }
 
@@ -439,7 +453,7 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeListTorrents(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    let out = guarded(|| with_engine(|e| result_envelope(e.list())));
+    let out = guarded(|| with_engine(|e| crate::error::owned_result_envelope(e.list())));
     reply(&mut env, &out)
 }
 
@@ -561,11 +575,21 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDeleteInstance(
     delete_files: jboolean,
     transfer_instance: JString,
     only_unfinished: jboolean,
+    saved_elsewhere: JString,
 ) -> jstring {
-    let out = match (read_str(&mut env, &id), read_str(&mut env, &transfer_instance)) {
-        (Some(id), Some(instance)) => guarded(|| with_engine(|e| {
-            result_envelope(e.delete_instance(&id, delete_files != 0, &instance, only_unfinished != 0))
-        })),
+    let args = (
+        read_str(&mut env, &id),
+        read_str(&mut env, &transfer_instance),
+        read_str(&mut env, &saved_elsewhere),
+    );
+    let out = match args {
+        (Some(id), Some(instance), Some(saved)) => guarded(|| {
+            with_engine(|e| {
+                result_envelope(parse_saved_elsewhere(&saved).and_then(|saved| {
+                    e.delete_instance(&id, delete_files != 0, &instance, only_unfinished != 0, &saved)
+                }))
+            })
+        }),
         _ => bad_argument(),
     };
     reply(&mut env, &out)
@@ -604,21 +628,55 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetFilePriorities
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeProveFiles(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    files_json: JString,
+    transfer_instance: JString,
+    saved_elsewhere: JString,
+) -> jstring {
+    let args = (
+        read_str(&mut env, &id),
+        read_str(&mut env, &files_json),
+        read_str(&mut env, &transfer_instance),
+        read_str(&mut env, &saved_elsewhere),
+    );
+    let out = match args {
+        (Some(id), Some(files), Some(instance), Some(saved)) => guarded(|| {
+            with_engine(|e| {
+                result_envelope(parse_saved_elsewhere(&saved).and_then(|saved| {
+                    e.prove_files(&id, &files, &instance, &saved)
+                }))
+            })
+        }),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRemoveFiles(
     mut env: JNIEnv,
     _class: JClass,
     id: JString,
     files_json: JString,
     transfer_instance: JString,
+    saved_elsewhere: JString,
 ) -> jstring {
     let args = (
         read_str(&mut env, &id),
         read_str(&mut env, &files_json),
         read_str(&mut env, &transfer_instance),
+        read_str(&mut env, &saved_elsewhere),
     );
     let out = match args {
-        (Some(id), Some(files), Some(instance)) => guarded(|| {
-            with_engine(|e| result_envelope(e.remove_files(&id, &files, &instance)))
+        (Some(id), Some(files), Some(instance), Some(saved)) => guarded(|| {
+            with_engine(|e| {
+                result_envelope(parse_saved_elsewhere(&saved).and_then(|saved| {
+                    e.remove_files(&id, &files, &instance, &saved)
+                }))
+            })
         }),
         _ => bad_argument(),
     };
@@ -663,10 +721,11 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMoveStorage(
     _class: JClass,
     id: JString,
     dest_dir: JString,
+    saved_elsewhere: JString,
 ) -> jstring {
-    let out = match (read_str(&mut env, &id), read_str(&mut env, &dest_dir)) {
-        (Some(id), Some(dest)) => guarded(|| {
-            with_engine(|e| result_envelope(e.move_storage(&id, &dest)))
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &dest_dir), read_str(&mut env, &saved_elsewhere)) {
+        (Some(id), Some(dest), Some(saved)) => guarded(|| {
+            with_engine(|e| result_envelope(parse_saved_elsewhere(&saved).and_then(|saved| e.move_unshared(&id, &dest, &saved))))
         }),
         _ => bad_argument(),
     };
@@ -805,7 +864,57 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeScanFileHealth(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    let out = guarded(|| with_engine(|e| result_envelope(e.scan_file_health_now())));
+    let out = guarded(|| with_engine(|e| {
+        e.settle_move_ons();
+        result_envelope(e.scan_file_health_now())
+    }));
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFilesInUse(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    paths_json: JString,
+    saved_elsewhere: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &paths_json), read_str(&mut env, &saved_elsewhere)) {
+        (Some(id), Some(paths), Some(saved)) => {
+            guarded(|| with_engine(|e| result_envelope(e.files_in_use(&id, &paths, &saved))))
+        }
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeCheckSaved(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    folder: JString,
+    unproven: jboolean,
+) -> jstring {
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &folder)) {
+        (Some(id), Some(folder)) => guarded(|| with_engine(|e| result_envelope(e.check_saved(&id, &folder, unproven != 0)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeShareFromSaved(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    folder: JString,
+    unproven: jboolean,
+) -> jstring {
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &folder)) {
+        (Some(id), Some(folder)) => guarded(|| with_engine(|e| result_envelope(e.share_from_saved(&id, &folder, unproven != 0)))),
+        _ => bad_argument(),
+    };
     reply(&mut env, &out)
 }
 
@@ -831,6 +940,7 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResolveFiles(
     indices_json: JString,
     dir: JString,
     selection_json: JString,
+    saved_elsewhere: JString,
 ) -> jstring {
     let args = (
         read_str(&mut env, &id),
@@ -838,10 +948,15 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResolveFiles(
         read_str(&mut env, &indices_json),
         read_str(&mut env, &dir),
         read_str(&mut env, &selection_json),
+        read_str(&mut env, &saved_elsewhere),
     );
     let out = match args {
-        (Some(id), Some(action), Some(ix), Some(dir), Some(selection)) => guarded(|| {
-            with_engine(|e| result_envelope(e.resolve_files_checked(&id, &action, &ix, &dir, &selection)))
+        (Some(id), Some(action), Some(ix), Some(dir), Some(selection), Some(saved)) => guarded(|| {
+            with_engine(|e| {
+                result_envelope(parse_saved_elsewhere(&saved).and_then(|saved| {
+                    e.resolve_files_checked(&id, &action, &ix, &dir, &selection, &saved)
+                }))
+            })
         }),
         _ => bad_argument(),
     };
@@ -1235,11 +1350,21 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRemoveDownloadIns
     transfer_instance: JString,
     only_unfinished: jboolean,
     delete_current_file: jboolean,
+    saved_elsewhere: JString,
 ) -> jstring {
-    let out = match (read_str(&mut env, &id), read_str(&mut env, &transfer_instance)) {
-        (Some(id), Some(instance)) => guarded(|| with_engine(|e| {
-            result_envelope(e.remove_download_instance(&id, delete_files != 0, &instance, only_unfinished != 0, delete_current_file != 0))
-        })),
+    let args = (
+        read_str(&mut env, &id),
+        read_str(&mut env, &transfer_instance),
+        read_str(&mut env, &saved_elsewhere),
+    );
+    let out = match args {
+        (Some(id), Some(instance), Some(saved)) => guarded(|| {
+            with_engine(|e| {
+                result_envelope(parse_saved_elsewhere(&saved).and_then(|saved| {
+                    e.remove_download_instance(&id, delete_files != 0, &instance, only_unfinished != 0, delete_current_file != 0, &saved)
+                }))
+            })
+        }),
         _ => bad_argument(),
     };
     reply(&mut env, &out)
@@ -1922,6 +2047,29 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeAddLyrics(
         }
     }))
     // A crash would crash again on the same file: never worth another try.
+    .unwrap_or(LYRICS_REFUSED)
+}
+
+/// Writes a tagged copy only. The caller checks file identity before publishing it.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeAddCover(
+    mut env: JNIEnv,
+    _class: JClass,
+    src: JString,
+    dst: JString,
+    cover: JByteArray,
+) -> jint {
+    let (Some(src), Some(dst), Ok(bytes)) = (read_str(&mut env, &src), read_str(&mut env, &dst), env.convert_byte_array(&cover)) else {
+        return LYRICS_REFUSED;
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        match crate::lyrics_tags::add_cover_file(std::path::Path::new(&src), std::path::Path::new(&dst), &bytes) {
+            Ok(()) => LYRICS_OK,
+            Err(crate::lyrics_tags::LyricsTagError::NoSpace) => LYRICS_NO_SPACE,
+            Err(crate::lyrics_tags::LyricsTagError::Io) => LYRICS_IO,
+            Err(_) => LYRICS_REFUSED,
+        }
+    }))
     .unwrap_or(LYRICS_REFUSED)
 }
 

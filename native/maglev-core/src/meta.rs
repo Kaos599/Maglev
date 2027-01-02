@@ -110,10 +110,27 @@ pub struct TorrentMeta {
     pub allowed_anyway_seeding: bool,
     pub sequential: bool,
     pub last_error: Option<ErrorInfo>,
+    /// A deferred session retry failed. Startup makes its own assessment of the files.
+    #[serde(skip)]
+    pub restore_error: Option<ErrorInfo>,
     pub pending: Option<PendingAdd>,
     /// Health tag: `files_missing`, `files_foreign`, `files_mismatch`, `files_changed`, `storage_full`,
     /// `storage_unavailable` or `no_peers`. While set the planner keeps the torrent paused.
     pub health: Option<String>,
+    /// With `storage_unavailable`: not a missing card, but Android refusing new files in the folder until the person
+    /// allows access to all files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub access_off: bool,
+    /// The included files that were there when `storage_unavailable` began, by size and time. Kept until the torrent goes
+    /// on, across restarts: a file that has turned up or changed by then is asked about before anything is written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_files: Option<std::collections::BTreeMap<u32, crate::file_health::FileStamp>>,
+    /// The torrent's name, for its row while Android refuses its files and it can't be loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_name: Option<String>,
+    /// The `ws` web seeds of the magnet that `pending` came from, while it waits as a saved `.torrent`, which has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub web_seeds: Vec<String>,
     /// Files whose verified data was found gone when the engine started (deleted while it was closed).
     /// librqbit's own count for them is lost once it checks the torrent again, so this keeps them
     /// missing until the user chooses. Only read while `health` is `files_missing`.

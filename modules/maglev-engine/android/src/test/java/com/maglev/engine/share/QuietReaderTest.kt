@@ -1,5 +1,6 @@
 package com.maglev.engine.share
 
+import com.maglev.engine.WithEnglishTexts
 import com.maglev.engine.videosites.VideoJobs
 import com.maglev.engine.videosites.VideoSites
 import com.maglev.engine.videosites.WorkStore
@@ -14,7 +15,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-class QuietReaderTest {
+class QuietReaderTest : WithEnglishTexts() {
     @get:Rule val disk = TemporaryFolder()
 
     private val probes = mapOf(

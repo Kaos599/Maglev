@@ -1,9 +1,10 @@
+import { resultsCopy } from '../../constants/resultsCopy.ts';
 import { directAddRoute } from '../../utils/search/aggregate.ts';
 import { FILE_RULES } from '../../constants/fileRegistry.ts';
 import { mediaKind, type MediaKind } from '../../utils/search/mediaType.ts';
 import type { SearchResult } from '../../utils/search/types';
 
-export const RESULT_LABEL = { all: 'All', file: 'Files', torrent: 'Torrents', video: 'Videos', page: 'With page' };
+export const RESULT_LABEL = resultsCopy.kinds;
 export type ResultKind = keyof typeof RESULT_LABEL;
 export const RESULT_KINDS = Object.keys(RESULT_LABEL) as ResultKind[];
 
@@ -15,12 +16,12 @@ export function fileLabel(row: SearchResult): string | null {
   if (!direct) return null;
   const path = direct.params.source.split(/[?#]/, 1)[0];
   const book = row.providerId === 'gutenberg' && /\/ebooks\/(\d+)\.epub3\.images$/i.exec(path);
-  if (book) return `EPUB · Book ${book[1]}`;
+  if (book) return resultsCopy.fileType.book({ number: book[1] });
   for (const filename of [row.name, path]) {
     const ext = /\.([a-z0-9]+)$/i.exec(filename)?.[1]?.toLowerCase();
     if (ext && extensions.has(ext)) return ext.toUpperCase();
   }
-  return 'File';
+  return resultsCopy.fileType.file;
 }
 
 /** Direct filenames can carry stronger evidence than a category or a word in the title. */

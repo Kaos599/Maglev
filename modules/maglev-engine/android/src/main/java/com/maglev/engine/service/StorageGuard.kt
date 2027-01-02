@@ -1,5 +1,8 @@
 package com.maglev.engine.service
 
+import com.maglev.engine.R
+import com.maglev.engine.text
+
 /**
  * Pure low-storage reserve math. No android.* imports.
  * Port of native/maglev-core/src/storage_guard.rs; both pass scripts/fixtures/storage-reserve-vectors.json.
@@ -38,6 +41,6 @@ object StorageGuard {
         (free - (reserve(total) - com.maglev.engine.storage.Admission.RESERVE_BYTES).coerceAtLeast(0L)).coerceAtLeast(0L)
 
     /** Notification title and text while storage pauses everything. */
-    const val PAUSED_TITLE = "Paused: phone storage is almost full"
-    const val PAUSED_TEXT = "Free up space"
+    val PAUSED_TITLE get() = text(R.string.maglev_storage_guard_paused_title)
+    val PAUSED_TEXT get() = text(R.string.maglev_storage_guard_paused_text)
 }

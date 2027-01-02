@@ -1,4 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
+import { settingsACopy } from '../../constants/settingsACopy.ts';
+import { languageCopy } from '../../constants/languageCopy';
+import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
+import { SETTINGS_TITLE as SUBTITLES_TITLE } from '../../utils/subtitles/copy';
 import { Keyboard, Linking, NativeScrollEvent, NativeSyntheticEvent, ScrollView, ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
@@ -16,7 +21,7 @@ import { useAssistantPrefs } from '../../utils/prefs/assistantApp';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { Card, formatLimit, friendlyPath } from '../../components/settings/SettingsParts';
 import { spacing } from '../../constants/theme';
-import { audioCopy, banners, watchCopy } from '../../constants/copy';
+import { audioCopy, backupCopy, banners, statsCopy, watchCopy } from '../../constants/copy';
 import { useWatches } from '../../utils/watch/store';
 import { useUpdatePrefs } from '../../utils/prefs/update';
 import { useStatsPrefs } from '../../utils/stats/prefs';
@@ -31,17 +36,9 @@ import { SETTINGS_INDEX } from '../../utils/settingsIndex';
 import { StopMaglevDialog, StopMaglevRow } from '../../components/settings/StopMaglev';
 import { SettingsSearchField, SettingsSearchResults } from '../../components/settings/SettingsSearch';
 
-const ACCENT_LABEL = {
-  lime: 'Lime',
-  cyan: 'Cyan',
-  pink: 'Pink',
-  orange: 'Orange',
-  violet: 'Violet',
-  blue: 'Blue',
-  amber: 'Amber',
-  mint: 'Mint',
-} as const;
-const MODE_LABEL = { oled: 'OLED', dim: 'Dim', light: 'Light', system: 'System' } as const;
+const ACCENT_LABEL = settingsACopy.interface.accents;
+const MODE_LABEL = settingsACopy.interface.modes;
+const summary = settingsBCopy.settings.summary;
 
 interface RowSpec {
   icon: PixelIconName;
@@ -62,7 +59,7 @@ function StatsRow() {
   const keep = useStatsPrefs().keepStats;
   const router = useRouter();
   const onPress = useCallback(() => router.push('/stats' as never), [router]);
-  return <ListRow icon="grid" title="Stats" value={keep ? 'Your downloads, by day' : 'Off'} onPress={onPress} />;
+  return <ListRow icon="grid" title={statsCopy.title} value={keep ? settingsBCopy.settings.statsCaption : settingsBCopy.states.off} onPress={onPress} />;
 }
 
 /** Debrid row: what Kotlin saved about the accounts, read again each time Settings comes into view. It makes no call to a service. */
@@ -82,7 +79,7 @@ function StorageRow() {
   const { settings } = useSettings();
   const { storageStatus, defaultStoragePath } = useEngineState();
   const folder = settings.downloadFolder?.displayName ?? friendlyPath(storageStatus?.path || defaultStoragePath);
-  return <SettingsRow icon="folder" title="Storage" value={folder} route="storage" />;
+  return <SettingsRow icon="folder" title={settingsBCopy.storage.title} value={folder} route="storage" />;
 }
 
 /** Warning banners. Reads engine state itself, so engine ticks re-render only this block. */
@@ -102,7 +99,7 @@ function NeedsAttention() {
           tone="warning"
           title={banners.settings.notificationsOff.title}
           body={banners.settings.notificationsOff.body}
-          actionLabel="Open settings"
+          actionLabel={settingsBCopy.settings.attention.openSettings}
           onAction={() => void Linking.openSettings()}
           actionBeside
         />,
@@ -114,7 +111,7 @@ function NeedsAttention() {
           key="battery"
           tone="warning"
           title={banners.settings.batteryRestricted.title}
-          actionLabel="Allow"
+          actionLabel={settingsBCopy.settings.attention.allowBattery}
           onAction={() => void maglevEngine.openBatterySettings().then(refreshPermissions)}
         />,
       );
@@ -126,7 +123,7 @@ function NeedsAttention() {
           tone="warning"
           title={banners.settings.legacyStorageDenied.title}
           body={banners.settings.legacyStorageDenied.body}
-          actionLabel="Grant access"
+          actionLabel={settingsBCopy.settings.attention.grantStorage}
           actionBeside
           onAction={() => void maglevEngine.requestLegacyStorage().then(refreshPermissions)}
         />,
@@ -139,7 +136,7 @@ function NeedsAttention() {
           tone="danger"
           title={banners.storage.folderAccessLost.title}
           body={banners.storage.folderAccessLost.body}
-          actionLabel="Pick again"
+          actionLabel={settingsBCopy.storage.pickAgain}
           actionBeside
           onAction={() => router.push('/settings/storage')}
         />,
@@ -151,7 +148,7 @@ function NeedsAttention() {
           tone="info"
           title={banners.storage.appStorageFallback.title}
           body={banners.storage.appStorageFallback.body}
-          actionLabel="Choose folder"
+          actionLabel={settingsBCopy.storage.chooseFolder}
           actionBeside
           onAction={() => router.push('/settings/storage')}
         />,
@@ -163,7 +160,7 @@ function NeedsAttention() {
   if (attention.length === 0) return null;
   return (
     <View style={styles.section}>
-      <SectionHeader title="Needs attention" />
+      <SectionHeader title={settingsBCopy.settings.attention.title} />
       {attention}
     </View>
   );
@@ -217,57 +214,59 @@ export default function SettingsIndex() {
   // Strings only, so the memoised rows below see equal props until a value really changes.
   const limits =
     b.downloadLimitBytesPerSec <= 0 && b.uploadLimitBytesPerSec <= 0
-      ? 'Unlimited'
-      : `↓ ${formatLimit(b.downloadLimitBytesPerSec)} · ↑ ${formatLimit(b.uploadLimitBytesPerSec)}`;
+      ? summary.unlimited
+      : summary.speedLimits({ download: formatLimit(b.downloadLimitBytesPerSec), upload: formatLimit(b.uploadLimitBytesPerSec) });
   const power =
     p.batteryCutoffThreshold > 0
-      ? `Pause below ${p.batteryCutoffThreshold}%`
+      ? summary.pauseBelow({ percent: p.batteryCutoffThreshold })
       : p.downloadOnlyWhileCharging
-        ? 'Charging only'
-        : 'Off';
-  const queue = `${b.maxActiveDownloads} at a time`;
-  const interfaceValue = `${MODE_LABEL[a.mode]} · ${ACCENT_LABEL[a.accent]}`;
-  const network = n.wifiOnly ? 'Wi-Fi only' : 'Any network';
+        ? settingsBCopy.power.chargingOnly
+        : settingsBCopy.states.off;
+  const queue = summary.activeDownloads({ count: b.maxActiveDownloads });
+  const interfaceValue = summary.appearance({ mode: MODE_LABEL[a.mode], accent: ACCENT_LABEL[a.accent] });
+  const language = languageCopy.options.find((option) => option.value === a.appLanguage)?.label ?? '';
+  const network = n.wifiOnly ? summary.wifiOnly : summary.anyNetwork;
   const scheduling = scheduleSummary(schedule);
-  const providers = `${searchPrefs.enabled.length} on`;
+  const providers = summary.sourcesOn({ count: searchPrefs.enabled.length });
   const auto = feedAutomationSummary(feedAuto);
 
-  const downloadsValue = linkPrefs.downloadParts === 'auto' ? 'Parts · Auto' : linkPrefs.downloadParts === 1 ? '1 part' : `${linkPrefs.downloadParts} parts`;
-  const alerts = permissionStatus?.notifications === 'granted' ? 'On' : 'Off';
+  const downloadsValue = linkPrefs.downloadParts === 'auto' ? summary.autoParts : summary.fileParts(linkPrefs.downloadParts);
+  const alerts = permissionStatus?.notifications === 'granted' ? settingsBCopy.states.on : settingsBCopy.states.off;
 
   const generalRows: RowSpec[] = [
-    { icon: 'interface', title: 'Appearance', value: interfaceValue, route: 'interface' },
-    { icon: 'assistant', title: 'Assistant', value: assistant.enabled ? 'Experimental · On' : 'Experimental · Off', route: 'assistant' },
-    { icon: 'browser', title: 'Browser', value: browserPrefs.adBlock ? 'Ad blocking on' : 'Ad blocking off', route: 'browser' },
-    { icon: 'bell', title: 'Notifications', value: alerts, route: 'notifications' },
-    { icon: 'upload', title: 'Backup and restore', value: 'Settings and downloads', route: 'backup' },
+    { icon: 'interface', title: settingsACopy.interface.appearance, value: interfaceValue, route: 'interface' },
+    { icon: 'language', title: languageCopy.label, value: language, route: 'language' },
+    { icon: 'assistant', title: settingsACopy.assistant.assistant, value: assistant.enabled ? summary.assistantOn : summary.assistantOff, route: 'assistant' },
+    { icon: 'browser', title: browserSettingsCopy.hubTitle, value: browserPrefs.adBlock ? summary.blockingOn : summary.blockingOff, route: 'browser' },
+    { icon: 'bell', title: settingsACopy.notifications.notifications, value: alerts, route: 'notifications' },
+    { icon: 'upload', title: backupCopy.title, value: summary.backup, route: 'backup' },
   ];
   const findRows: RowSpec[] = [
-    { icon: 'search', title: 'Search sources', value: providers, route: 'search-providers' },
-    { icon: 'feeds', title: 'Auto-download', value: auto, route: 'feeds' },
-    { icon: 'subtitles', title: 'Subtitles', value: subtitles.enabled ? 'On' : 'Off', route: 'subtitles' },
+    { icon: 'search', title: settingsBCopy.searchProviders.title, value: providers, route: 'search-providers' },
+    { icon: 'feeds', title: settingsACopy.feeds.autoDownload, value: auto, route: 'feeds' },
+    { icon: 'subtitles', title: SUBTITLES_TITLE, value: subtitles.enabled ? settingsBCopy.states.on : settingsBCopy.states.off, route: 'subtitles' },
   ];
-  const downloadsRow: RowSpec = { icon: 'arrow-down', title: 'Adding and finishing', value: downloadsValue, route: 'downloads' };
-  const speedRow: RowSpec = { icon: 'bandwidth', title: 'Speed and sharing', value: `${limits} · ${queue}`, route: 'speed' };
+  const downloadsRow: RowSpec = { icon: 'arrow-down', title: settingsACopy.downloads.addingAndFinishing, value: downloadsValue, route: 'downloads' };
+  const speedRow: RowSpec = { icon: 'bandwidth', title: settingsBCopy.speed.title, value: summary.speedAndQueue({ limits, queue }), route: 'speed' };
   const videoSitesRow: RowSpec = {
     icon: 'file-video',
-    title: 'Video sites',
+    title: settingsBCopy.videoSites.title,
     value:
       browserPrefs.videoType === 'audio'
-        ? `Audio · ${audioCopy.qualities[browserPrefs.audioQuality]} · ${audioCopy.formats[browserPrefs.audioFormat]}`
-        : `Video · ${browserPrefs.streamQuality === 'ask' ? 'Ask for quality' : `${browserPrefs.streamQuality}p`}`,
+        ? summary.audio({ quality: audioCopy.qualities[browserPrefs.audioQuality], format: audioCopy.formats[browserPrefs.audioFormat] })
+        : browserPrefs.streamQuality === 'ask' ? summary.videoAsk : summary.videoQuality({ height: browserPrefs.streamQuality }),
     route: 'video-sites',
   };
-  const scheduleRow: RowSpec = { icon: 'schedule', title: 'Scheduling', value: scheduling, route: 'scheduling' };
+  const scheduleRow: RowSpec = { icon: 'schedule', title: settingsBCopy.scheduling.title, value: scheduling, route: 'scheduling' };
   const watchRow: RowSpec = { icon: 'alarm', title: watchCopy.rowTitle, value: watchCopy.rowValue(watches.length), route: 'watch' };
   const networkRows: RowSpec[] = [
-    { icon: 'network', title: 'Network', value: network, route: 'network' },
-    { icon: 'power', title: 'Power', value: power, route: 'power' },
+    { icon: 'network', title: settingsACopy.network.network, value: network, route: 'network' },
+    { icon: 'power', title: settingsBCopy.power.title, value: power, route: 'power' },
   ];
   const tipsRow: RowSpec = { icon: 'card-text', title: tipsCopy.title, value: tipsCopy.rowValue, route: 'tips' };
   const appRows: RowSpec[] = [
-    { icon: 'about', title: 'About', value: APP_VERSION, route: 'about' },
-    { icon: 'download', title: 'Updates', value: updatePrefs.updateAutoCheck ? 'Checks daily' : 'Manual', route: 'updates' },
+    { icon: 'about', title: settingsACopy.about.about, value: APP_VERSION, route: 'about' },
+    { icon: 'download', title: settingsBCopy.updates.title, value: updatePrefs.updateAutoCheck ? summary.checksDaily : summary.checksManually, route: 'updates' },
   ];
 
   // "More below": a fade over the bottom edge until the end is near, and a pill that stays until the end has been reached once (or it is tapped).
@@ -302,7 +301,7 @@ export default function SettingsIndex() {
   }, [dismissHint]);
 
   return (
-    <Screen title="SETTINGS" edges={EDGES_NO_BOTTOM} contentStyle={styles.body}>
+    <Screen title={settingsBCopy.settings.title} edges={EDGES_NO_BOTTOM} contentStyle={styles.body}>
       <ScrollView
         ref={scrollRef}
         style={styles.body}
@@ -327,7 +326,7 @@ export default function SettingsIndex() {
           <>
             <NeedsAttention />
             <View style={styles.section}>
-              <SectionHeader title="App" />
+              <SectionHeader title={settingsBCopy.settings.sections.app} />
               <Card>
                 {appRows.map((r) => (
                   <SettingsRow key={r.route} {...r} />
@@ -337,7 +336,7 @@ export default function SettingsIndex() {
               </Card>
             </View>
             <View style={styles.section}>
-              <SectionHeader title="General" />
+              <SectionHeader title={settingsBCopy.settings.sections.general} />
               <Card>
                 {generalRows.map((r) => (
                   <SettingsRow key={r.route} {...r} />
@@ -345,7 +344,7 @@ export default function SettingsIndex() {
               </Card>
             </View>
             <View style={styles.section}>
-              <SectionHeader title="Finding things" />
+              <SectionHeader title={settingsBCopy.settings.sections.findingThings} />
               <Card>
                 {findRows.map((r) => (
                   <SettingsRow key={r.route} {...r} />
@@ -353,7 +352,7 @@ export default function SettingsIndex() {
               </Card>
             </View>
             <View style={styles.section}>
-              <SectionHeader title="Transfers" />
+              <SectionHeader title={settingsBCopy.settings.sections.transfers} />
               <Card>
                 <SettingsRow {...downloadsRow} />
                 <SettingsRow {...videoSitesRow} />
@@ -365,7 +364,7 @@ export default function SettingsIndex() {
               </Card>
             </View>
             <View style={styles.section}>
-              <SectionHeader title="Network and power" />
+              <SectionHeader title={settingsBCopy.settings.sections.networkAndPower} />
               <Card>
                 {networkRows.map((r) => (
                   <SettingsRow key={r.route} {...r} />

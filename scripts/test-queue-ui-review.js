@@ -87,7 +87,14 @@ async function checkQueueUi() {
   const screen = read('app/choose-videos.tsx');
   assert.match(screen, /const canStopAdding = queue.state === 'running' \|\| queue.state === 'waitingNetwork'/, 'Undo in progress cannot show a Stop adding control');
   assert.match(screen, /const canRetryStop = settled && \(cleanupPending \|\| stopFailed\)/, 'pending cleanup exposes a retry after Undo settles');
-  assert.match(screen, /<ButtonPair keepOrder>[\s\S]*?queueStopAccount[\s\S]*?C\.stopAdding[\s\S]*?<\/ButtonPair>/, 'running queue stops share an accessible pair');
+  const accountAction = screen.match(/const accountAction = ([^;]+);/)?.[1] ?? '';
+  const stopAction = screen.match(/const stopAction = ([^;]+);/)?.[1] ?? '';
+  assert.match(accountAction, /^accountStopFailed \|\| \(canStopAdding && queue\.usesAccount\) \? \(\s*<Button label=\{signInCopy\.queueStopAccount\}/);
+  assert.match(accountAction, /disabled=\{busy \|\| stopping\} onPress=\{\(\) => void stopAccount\(\)\}/);
+  assert.match(stopAction, /^canStopAdding \|\| canRetryStop \? \(\s*<Button label=\{stopping \? C\.stopping : canStopAdding \? C\.stopAdding : C\.tryAgain\}/);
+  assert.match(stopAction, /disabled=\{busy \|\| stopping\} onPress=\{\(\) => void stop\(\)\}/);
+  assert.match(screen, /accountAction && stopAction \? <ButtonPair keepOrder>\{accountAction\}\{stopAction\}<\/ButtonPair> : accountAction \?\? stopAction/,
+    'running queue stops share an accessible pair in account-first order, otherwise show only the available stop');
   assert.match(read('modules/maglev-engine/src/MaglevEngine.types.ts'), /cleanupPending\?: boolean/, 'cleanup is a typed queue bridge field');
   {
     const start = screen.indexOf('  useEffect(() => {\n    if (!focused) return;', screen.indexOf('function QueueView('));

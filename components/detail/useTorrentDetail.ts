@@ -1,3 +1,4 @@
+import { engineText } from '../../utils/engineText';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useIsFocused } from 'expo-router';
 import { maglevEngine, type Detail } from 'maglev-engine';
@@ -69,7 +70,7 @@ export function useTorrentDetail(id: string | undefined, wantPieces: boolean) {
       } else if (res.code === 'NOT_FOUND') {
         setStatus('missing');
       } else {
-        setError(res.debugMessage);
+        setError(engineText(res, notices.addError.tryAgain));
         if (!hasData.current) setStatus('error');
       }
     } catch (e) {

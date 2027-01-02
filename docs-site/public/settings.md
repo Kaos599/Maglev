@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 41 Settings screens and 277 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 42 Settings screens and 279 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 277 options across 41 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 279 options across 42 screens.
 
 ## About
 
@@ -277,6 +277,12 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Refresh every 24 hours | General | Check the imported list once a day. Android may delay background checks. Default: On. Requires a list imported from a URL. |
 | Refresh now | General | Fetch the list again now. If the update fails, Maglev keeps the previous list. |
 
+## Language
+
+| Option | Section | Notes |
+|---|---|---|
+| Language | General | Follow your phone's language or keep Maglev in English. Default: Phone's language. English is the only language available right now. |
+
 ## Languages
 
 | Option | Section | Notes |
@@ -368,6 +374,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
+| Sign in first for playlists | General | Off by default. Tap a saved site to use your account for playlists and their videos, even when public. Turn it off to sign in only when needed. |
 | Add a site | General | Adds a site whose sign-in Maglev can use for downloads; enter an address like youtube.com. |
 | Use a cookies file | General | Expands the cookies-file import: export cookies.txt on a computer, send it to your phone and import it here for sites that will not sign in in Maglev's browser. The file is kept encrypted on this phone and never backed up. |
 

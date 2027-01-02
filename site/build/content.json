@@ -373,7 +373,7 @@
     ],
     [
       "What permissions does Maglev need, and why?",
-      "Only what downloads need. Notifications show progress and finished downloads. A foreground service and wake lock keep downloads running with the screen off. Network state powers the Wi-Fi-only rule. Storage permission is asked only on Android 10 and older. Maglev can also ask to skip battery optimization and resume downloads after a restart."
+      "Only what downloads need. Notifications show progress and finished downloads. A foreground service and wake lock keep downloads running with the screen off. Network state powers the Wi-Fi-only rule. From version 1.9, the GitHub APK requires All files access on Android 11 and newer when the switch is available. This lets Maglev read and change files across shared storage and save downloads straight to more folders without making a second copy. On Android 10 and older it asks for storage permission. Maglev can also ask to skip battery optimization and resume downloads after a restart."
     ],
     [
       "Do I need root or a VPN to use Maglev?",

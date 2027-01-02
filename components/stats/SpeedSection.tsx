@@ -5,6 +5,7 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { empty, statsCopy as C } from '../../constants/copy';
+import { readoutCopy } from '../../constants/readoutCopy.ts';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { Card, EmptyCard, HBar, SecHead, type SectionProps, useStatsStyles } from './cards';
 import { Heatmap, Histogram, type HeatCell } from './charts';
@@ -13,8 +14,9 @@ import { SPEED_LABELS } from '../../utils/stats/slice';
 import { fmtCount, fmtHour, fmtSize, fmtSpeed, shortDate, sourceLabel } from '../../utils/stats/format';
 import { dayKey, dayNumber } from '../../utils/stats/time';
 
-const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const SHORT_DAYS = DAYS.map((d) => d.slice(0, 3));
+const { weekday, shortDay } = readoutCopy.calendar;
+const DAYS = [weekday.monday, weekday.tuesday, weekday.wednesday, weekday.thursday, weekday.friday, weekday.saturday, weekday.sunday];
+const SHORT_DAYS = [shortDay.monday, shortDay.tuesday, shortDay.wednesday, shortDay.thursday, shortDay.friday, shortDay.saturday, shortDay.sunday];
 const HOUR_LABELS = ['00', '06', '12', '18', '23'];
 const MB = 1024 * 1024;
 
@@ -69,7 +71,7 @@ export function SpeedSection({ cards }: SectionProps) {
 
       {boost ? (
         <Card gap>
-          <Text style={h.sub}>{`${C.speed.boost} · ${fmtCount(boost.downloads)} ${C.speed.boosted(boost.downloads)}`}</Text>
+          <Text style={h.sub}>{`${C.speed.boost} · ${C.speed.boosted(boost.downloads, fmtCount(boost.downloads))}`}</Text>
           <View style={h.boostBar} accessible accessibilityLabel={`${C.speed.wifi} ${fmtSize(boost.wifiBytes)}, ${C.speed.mobile} ${fmtSize(boost.mobileBytes)}`}>
             <View style={{ flex: Math.max(1, 100 - boost.mobilePct), backgroundColor: ink.data }} />
             <View style={{ flex: Math.max(1, boost.mobilePct), backgroundColor: ink.hi }} />

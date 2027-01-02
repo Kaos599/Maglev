@@ -5,7 +5,10 @@
 // Details. The same builders serve torrents, file links and videos.
 
 import type { DownloadSnapshot } from 'maglev-engine';
+import { transfersCopy } from '../../constants/transfersCopy.ts';
 import { existingFile as C, existingFilesCopy as copy } from '../../constants/copy.ts';
+import { inLanguageOf } from '../../utils/i18n/defineCopy.ts';
+import { joinList } from '../../constants/joinedListCopy.ts';
 import { formatBytes } from '../../constants/format.ts';
 
 /**
@@ -14,6 +17,9 @@ import { formatBytes } from '../../constants/format.ts';
  * leads nowhere.
  */
 export const TAKE_OVER_READY = true;
+
+/** A message of these questions, for the words shown inside them (`inLanguageOf`). */
+export const EXISTING_FILES_QUESTION = 'existingFiles.buttons.skip';
 
 export type SheetButtonId = 'continue' | 'newFolder' | 'notNow' | 'skip' | 'replace' | 'keep' | 'again' | 'startOver';
 
@@ -59,7 +65,7 @@ export function filesHereSheet(
 ): ExistingSheet {
   return {
     title: copy.filesHere.title(existing.files),
-    line: { icon: 'folder', text: `${formatBytes(existing.bytes)} of ${formatBytes(existing.ofBytes)}` },
+    line: { icon: 'folder', text: inLanguageOf(EXISTING_FILES_QUESTION, transfersCopy.amount.of)({ part: formatBytes(existing.bytes), total: formatBytes(existing.ofBytes) }) },
     details: canContinue ? copy.filesHere.detailsContinue : copy.filesHere.detailsNoAccess,
     buttons: canContinue
       ? [b('continue', 'primary'), b('newFolder', 'secondary'), b('notNow', 'ghost')]
@@ -76,7 +82,7 @@ export function differSheet(names: readonly string[], listed = 4, keptAside: rea
   return {
     title: copy.differ.title(names.length),
     // Another app made a file again where Maglev had just taken one over: Maglev's copy went beside it, and this says where.
-    line: keptAside.length > 0 ? { icon: 'info', text: copy.differ.keptAside(keptAside.join(', ')) } : undefined,
+    line: keptAside.length > 0 ? { icon: 'info', text: copy.differ.keptAside(joinList(keptAside)) } : undefined,
     rows,
     buttons: [b('skip', 'primary'), b('replace', 'danger'), b('newFolder', 'secondary')],
   };

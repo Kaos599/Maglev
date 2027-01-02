@@ -1,9 +1,10 @@
 package com.maglev.engine.service
 
+import com.maglev.engine.WithEnglishTexts
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-class TileModelTest {
+class TileModelTest : WithEnglishTexts() {
     private fun m(s: TransferSummary?) = TileModel.from(s)
 
     @Test fun engineNotRunning() =
@@ -39,6 +40,11 @@ class TileModelTest {
     @Test fun pausedByBatteryRule() = assertEquals(
         TileModel(TileUiState.INACTIVE, "Battery low", TileTap.RESUME_ALL),
         m(TransferSummary(pausedByRules = 1, ruleReason = "battery")),
+    )
+
+    @Test fun heldForAllFilesAccess() = assertEquals(
+        TileModel(TileUiState.INACTIVE, "Needs access to all files", TileTap.RESUME_ALL),
+        m(TransferSummary(pausedByRules = 1, ruleReason = StorageHealth.ACCESS_OFF)),
     )
 
     @Test fun userPauseBeatsRule() = assertEquals(

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { settingsACopy } from '../../constants/settingsACopy';
 import { Stack, useRouter } from 'expo-router';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { pageMenuCopy, siteSheetCopy } from '../../constants/copy';
@@ -44,8 +45,8 @@ export default function BrowserConfiguredSites() {
         title={copy.add}
         subtitle={copy.addHint}
         initial=""
-        placeholder="example.com"
-        submitLabel="Add"
+        placeholder="example.com" // i18n-ok: Reserved example domain
+        submitLabel={settingsACopy.browserSiteList.add}
         validate={(raw) => (hostFromAddress(raw) ? null : copy.invalidSite)}
         onClose={() => setAddOpen(false)}
         onSubmit={(raw) => {

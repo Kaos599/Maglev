@@ -172,7 +172,7 @@ pub(super) fn probe(text: &str, url: &str) -> Result<plan::StreamProbe, StreamEr
 
 fn track(r: &Rendition, role: TrackRole) -> TrackPlan {
     let items = r.times.iter().map(|time| Segment::plain(r.template.replace("__MGL_TIME__", &time.to_string()))).collect();
-    TrackPlan { role, items, init_items: 0, smooth: Some(r.init.clone()), fmp4: true }
+    TrackPlan { role, items, init_items: 0, smooth: Some(r.init.clone()), fmp4: true, last_optional: false, gaps: vec![] }
 }
 
 pub(super) fn resolve(text: &str, url: &str, spec: &StreamSpec) -> Result<Resolved, StreamError> {

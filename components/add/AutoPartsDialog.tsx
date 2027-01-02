@@ -6,6 +6,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { claimAutoPartsRecommendation } from '../../utils/prefs/autoPartsUpgrade';
 import { getLinkDownloadPrefs, updateLinkDownloadPrefs, type DownloadParts } from '../../utils/prefs/linkDownloads';
 import { Button, ButtonPair, Dialog } from '../ui';
+import { addCopy } from '../../constants/addCopy';
 
 /** Only a foreground Add screen owns this offer. A dismissed or superseded prompt cannot change the default. */
 export function AutoPartsDialog({ parts }: { parts: DownloadParts }) {
@@ -49,15 +50,15 @@ export function AutoPartsDialog({ parts }: { parts: DownloadParts }) {
 
   if (!focused || offered !== parts || parts === 'auto') return null;
   return (
-    <Dialog visible title="Try Auto for downloads?" onClose={close} returnFocusRef={null}
+    <Dialog visible title={addCopy.autoParts.title} onClose={close} returnFocusRef={null}
       actions={
         <ButtonPair>
-          <Button label="Use Auto" fullWidth onPress={accept} />
-          <Button label={parts === 1 ? 'Keep 1 part' : `Keep ${parts} parts`} variant="secondary" fullWidth onPress={close} />
+          <Button label={addCopy.autoParts.use} fullWidth onPress={accept} />
+          <Button label={addCopy.autoParts.keep(parts)} variant="secondary" fullWidth onPress={close} />
         </ButtonPair>
       }>
       <Text style={{ ...type.body, fontSize: type.size.md, color: colors.textMuted }}>
-        Auto adjusts how many connections it uses as your download runs. More parts don’t always mean faster downloads.
+        {addCopy.autoParts.body}
       </Text>
     </Dialog>
   );

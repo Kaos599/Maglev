@@ -1,5 +1,5 @@
 import React from 'react';
-import { useWindowDimensions } from 'react-native';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { Card } from './SettingsParts';
 import { SliderSetting } from './SliderSetting';
 import {
@@ -13,25 +13,23 @@ import {
 const partStops = DOWNLOAD_PART_CHOICES.map((_, index) => index);
 function partLabel(index: number) {
   const value = DOWNLOAD_PART_CHOICES[index];
-  return value === 'auto' ? 'Auto' : String(value);
+  return value === 'auto' ? settingsBCopy.parts.auto : String(value);
 }
 
 /** Parts per download: links, video sites, the browser and playlists, and the video stream parts fetched at once that go with it. Rendered on Settings > Downloads. */
 export function PartsSection() {
-  const { fontScale } = useWindowDimensions();
   const [prefs, update] = useLinkDownloadPrefs();
   return (
     <Card>
       <SliderSetting
-        label="Parts per download"
+        label={settingsBCopy.parts.fileParts}
         stops={partStops}
-        stopLabels={fontScale > 1.25 ? [] : undefined}
         value={DOWNLOAD_PART_CHOICES.indexOf(prefs.downloadParts)}
         format={partLabel}
         onChange={(index) => update({ downloadParts: DOWNLOAD_PART_CHOICES[index] })}
       />
       <SliderSetting
-        label="Video stream parts at once"
+        label={settingsBCopy.parts.videoParts}
         stops={STREAM_CHUNK_CHOICES}
         value={prefs.streamChunks}
         format={String}

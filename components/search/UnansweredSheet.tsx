@@ -4,6 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type, touch } from '../../constants/theme';
 import type { UnansweredSource } from '../../utils/search/answered';
 import { Button, Sheet } from '../ui';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 export interface UnansweredSheetProps {
   /** Sources that did not answer, or null when closed. */
@@ -17,15 +18,15 @@ export function UnansweredSheet({ sources, onClose, returnFocusRef }: Unanswered
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
-    <Sheet visible={!!sources} onClose={onClose} title="Didn't respond" subtitle="These sources gave no results this time." returnFocusRef={returnFocusRef}>
+    <Sheet visible={!!sources} onClose={onClose} title={discoveryCopy.search.didntRespondTitle} subtitle={discoveryCopy.search.didntRespondSubtitle} returnFocusRef={returnFocusRef}>
       <View style={styles.stack}>
         {(sources ?? []).map((s) => (
-          <View key={s.providerId} style={styles.row} accessible accessibilityLabel={`${s.name}: ${s.reason}`}>
+          <View key={s.providerId} style={styles.row} accessible accessibilityLabel={discoveryCopy.search.sourceReason({ name: s.name, reason: s.reason })}>
             <Text style={styles.name}>{s.name}</Text>
             <Text style={styles.reason}>{s.reason}</Text>
           </View>
         ))}
-        <Button label="Close" variant="secondary" fullWidth onPress={onClose} />
+        <Button label={discoveryCopy.search.close} variant="secondary" fullWidth onPress={onClose} />
       </View>
     </Sheet>
   );

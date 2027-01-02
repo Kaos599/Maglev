@@ -6,6 +6,7 @@ import android.util.Log
 import com.maglev.engine.CodecProbe
 import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
+import com.maglev.engine.R
 import com.maglev.engine.news.News
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
@@ -17,6 +18,8 @@ import com.maglev.engine.share.QuickShareText
 import com.maglev.engine.share.VideoErrorSteps
 import com.maglev.engine.share.backgroundPostSpec
 import com.maglev.engine.share.privatePostSpec
+import com.maglev.engine.storage.AllFilesAccess
+import com.maglev.engine.text
 import com.maglev.engine.util.Json
 import com.maglev.engine.videosites.signin.SignInCodes
 import com.maglev.engine.videosites.signin.SignInGrants
@@ -346,7 +349,8 @@ object VideoJobs {
                 // Something unexpected still ends on a notification, never on a silent stop.
                 // The class only: a read's own text can be yt-dlp's, which can hold the account's cookies.
                 Log.w(TAG, "job failed: ${(t as? VideoSites.VideoSitesException)?.code ?: t.javaClass.simpleName}")
-                fail(c, id, VideoSites.FAILED)
+                // Saving the failure can fail too, on full storage. The job stays on disk as it was and runs at the next start.
+                AllFilesAccess.catchingFileFailure { fail(c, id, VideoSites.FAILED) }
             } finally {
                 readSlots.release(id)
                 running.remove(id)
@@ -666,8 +670,15 @@ object VideoJobs {
         // video already in Transfers is found by its page link and kind instead.
         if (inTransfers(transfer, audio != null)) { alreadyIn(c, id, audio != null, transfer.ordinaryVideo); return false }
         // The picture is fetched before the lock, so a slow thumbnail never holds what the lock protects.
-        val cover = if (!hidden && audio?.wantsCover == true) CoverFetch.fetch(c, info.thumbnail) else null
+        val cover = if (!hidden && audio?.wantsCover == true) CoverFetch.pending(c, info.thumbnail, null, j.optString("answerRoute")) else null
         try {
+            val probe = VideoStreams.probe(audio, option) {
+                synchronized(VideoWork.lock) {
+                    val current = VideoWork.load(c, id) ?: return false
+                    if (current.optString("state") != "adding" || EngineHost.videoAddHeld(c, id)) return false
+                    if (!VideoSites.routeMatches(j.optString("answerRoute"))) return reread()
+                }
+            }
             synchronized(VideoWork.lock) {
                 val fresh = VideoWork.load(c, id) ?: return false
                 if (fresh.optString("state") != "adding") return false
@@ -678,13 +689,14 @@ object VideoJobs {
                 if (inTransfers(transfer, audio != null)) { alreadyIn(c, id, audio != null, transfer.ordinaryVideo); return false }
                 if (!VideoSites.routeMatches(j.optString("answerRoute"))) return reread()
                 val added = if (audio != null) {
-                    AudioAdd.add(info, audio, transfer.page, null, cover, extra = hold, noSite = hidden, account = account)
+                    AudioAdd.add(info, audio, transfer.page, null, cover?.path, extra = hold, noSite = hidden, account = account, probe = probe)
                 } else {
                     val row = option!!
                     val extra = hold + videoReceipt
-                    if (row.stream != null) VideoStreams.add(info, row, transfer.page, null, extra = extra, noSite = hidden, account = account)
+                    if (row.stream != null) VideoStreams.add(info, row, transfer.page, null, extra = extra, noSite = hidden, account = account, probe = probe)
                     else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, transfer.page, null, noSite = hidden, account = account) + extra)
                 }
+                cover?.added(c, added)
                 // A collision proves this item only by its mark, or by the same file link on a download saved before marks.
                 val res = if (added["code"] == DUPLICATE && audio == null && transfer.mixed) {
                     transfer.checkedAdd(added, transfers(), option!!.video.url)
@@ -707,7 +719,7 @@ object VideoJobs {
                 }
             }
         } finally {
-            CoverFetch.delete(c, cover)
+            cover?.close()
         }
         return false
     }
@@ -927,6 +939,8 @@ object VideoJobs {
     private const val DUPLICATE = "DUPLICATE"
     /** The engine's answers to an add when the download folder can't be written: the job says to pick it again. */
     private val STORAGE_CODES = setOf("PERMISSION", "DISK_FULL")
+    /** The add was refused for want of the access to all files: picking a folder would not help. */
+    private const val ACCESS_OFF = com.maglev.engine.service.StorageHealth.ACCESS_OFF
 
     private fun playlist(c: Context, id: String) = fail(c, id, PLAYLIST)
 
@@ -950,6 +964,7 @@ object VideoJobs {
         FILE_TOO_LARGE -> QuickShareText.STORAGE_TITLE
         DUPLICATE -> QuickShareText.ALREADY_IN
         "ENGINE_UNAVAILABLE" -> QuickShareText.ENGINE_FAILED
+        ACCESS_OFF -> QuickShareText.ACCESS_TITLE
         in STORAGE_CODES -> QuickShareText.STORAGE_TITLE
         VideoSites.READ_TIMEOUT -> QuickShareText.tooLong(VideoHosts.hostOf(url)?.removePrefix("www.") ?: url)
         else -> VideoHosts.kind(c, url).let { kind ->
@@ -959,10 +974,11 @@ object VideoJobs {
 
     private fun bodyOf(code: String, extra: String?, site: String?, source: String?, url: String?): String = when (code) {
         PLAYLIST -> QuickShareText.PLAYLIST_BODY
-        NO_SPACE -> QuickShareText.freeUp(extra ?: "some space")
+        NO_SPACE -> if (extra == null) text(R.string.maglev_video_free_up_unknown_size) else QuickShareText.freeUp(extra)
         FILE_TOO_LARGE -> QuickShareText.TOO_BIG_FOR_CARD
         DUPLICATE -> QuickShareText.ALREADY_BODY
         "ENGINE_UNAVAILABLE" -> ""
+        ACCESS_OFF -> QuickShareText.ACCESS_BODY
         in STORAGE_CODES -> QuickShareText.STORAGE_BODY
         VideoSites.READ_TIMEOUT -> QuickShareText.TOO_LONG_BODY
         else -> QuickShareText.errorBody(code, site, source, VideoHosts.isPostLink(url))
@@ -1011,12 +1027,12 @@ object VideoJobs {
             "free_space" -> QuickShareText.FREE_UP_SPACE to "free-space"
             "update" -> QuickShareText.UPDATE_NOW to "settings/updates"
             "open" -> QuickShareText.OPEN to "download-options?url=" + Uri.encode(url) + hidden
-            "try_again" -> QuickShareText.TRY_AGAIN to null
+            "try_again" -> (if (code == ACCESS_OFF) QuickShareText.ACCESS_TRY_AGAIN else QuickShareText.TRY_AGAIN) to null
             "storage" -> QuickShareText.OPEN_STORAGE to "settings/storage"
             else -> QuickShareText.SHOW to "from/notification"
         }
         val privateJob = j.optBoolean("noSession")
-        val title = if (privateJob && code == VideoSites.READ_TIMEOUT) QuickShareText.tooLong("The site") else titleOf(c, code, url, source)
+        val title = if (privateJob && code == VideoSites.READ_TIMEOUT) text(R.string.maglev_video_private_timeout) else titleOf(c, code, url, source)
         val body = bodyOf(code, extra, if (privateJob) null else site, source, url)
         VideoNotices.jobFailed(c, id, title, body.ifEmpty { if (privateJob) "" else url }, label, route, retry = step == "try_again")
     }

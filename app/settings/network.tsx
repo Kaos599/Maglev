@@ -1,4 +1,5 @@
 import React from 'react';
+import { settingsACopy } from '../../constants/settingsACopy';
 import { Stack, useRouter } from 'expo-router';
 import { useSettings } from '../../context/SettingsContext';
 import { ListRow, Toggle } from '../../components/ui';
@@ -23,25 +24,25 @@ export default function NetworkSettings() {
   );
 
   return (
-    <SettingsPage title="Network">
+    <SettingsPage title={settingsACopy.network.network}>
       <Stack.Screen options={{ headerShown: false }} />
       <Restart />
 
       <Card>
         <ListRow
-          title="Wi-Fi only"
-          subtitle="Pause downloads on mobile data."
-          accessory={sw('Wi-Fi only', n.wifiOnly, (v) => set({ wifiOnly: v }))}
+          title={settingsACopy.network.wiFiOnly}
+          subtitle={settingsACopy.network.wifiOnlyHint}
+          accessory={sw(settingsACopy.network.wiFiOnly, n.wifiOnly, (v) => set({ wifiOnly: v }))}
         />
         <ListRow
-          title="Share on mobile data"
-          subtitle="Off: finished torrents stop uploading until you're on Wi-Fi."
-          accessory={sw('Share on mobile data', n.seedOnMobileData, (v) => set({ seedOnMobileData: v }))}
+          title={settingsACopy.network.shareOnMobileData}
+          subtitle={settingsACopy.network.shareOnMobileDataHint}
+          accessory={sw(settingsACopy.network.shareOnMobileData, n.seedOnMobileData, (v) => set({ seedOnMobileData: v }))}
         />
         <ListRow
-          title="Only download over a VPN"
-          subtitle="Pauses when no VPN is connected."
-          accessory={sw('Only download over a VPN', n.vpnOnly, (v) => set({ vpnOnly: v }))}
+          title={settingsACopy.network.onlyDownloadOverAVPN}
+          subtitle={settingsACopy.network.vpnOnlyHint}
+          accessory={sw(settingsACopy.network.onlyDownloadOverAVPN, n.vpnOnly, (v) => set({ vpnOnly: v }))}
         />
       </Card>
 

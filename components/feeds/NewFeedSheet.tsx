@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing } from '../../constants/theme';
 import { Button, ButtonPair, Sheet, TextField } from '../ui';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 export interface NewFeedSheetProps {
   visible: boolean;
@@ -36,7 +37,7 @@ export function NewFeedSheet({ visible, onClose, onSubmit }: NewFeedSheetProps) 
   };
 
   return (
-    <Sheet visible={visible} onClose={onClose} title="New feed" subtitle="Paste the address of an RSS or Atom feed." testID="new-feed-sheet">
+    <Sheet visible={visible} onClose={onClose} title={discoveryCopy.feeds.newTitle} subtitle={discoveryCopy.feeds.newSubtitle} testID="new-feed-sheet">
       <TextField
         onSurface
         value={url}
@@ -44,7 +45,7 @@ export function NewFeedSheet({ visible, onClose, onSubmit }: NewFeedSheetProps) 
           setUrl(t);
           if (error) setError(null);
         }}
-        placeholder="https://example.com/feed.xml"
+        placeholder={"https://example.com/feed.xml" /* i18n-ok: example feed address */}
         mono
         size="lg"
         keyboardType="url"
@@ -52,13 +53,13 @@ export function NewFeedSheet({ visible, onClose, onSubmit }: NewFeedSheetProps) 
         onSubmitEditing={submit}
         editable={!busy}
         error={error ?? undefined}
-        accessibilityLabel="Feed address"
+        accessibilityLabel={discoveryCopy.feeds.addressLabel}
         autoFocus
       />
       <View style={styles.actions}>
         <ButtonPair>
-          <Button label={busy ? 'Checking' : 'Add feed'} fullWidth onPress={submit} loading={busy} disabled={url.trim().length === 0} />
-          <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+          <Button label={busy ? discoveryCopy.feeds.checking : discoveryCopy.feeds.addFeed} fullWidth onPress={submit} loading={busy} disabled={url.trim().length === 0} />
+          <Button label={discoveryCopy.feeds.cancel} variant="secondary" fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>

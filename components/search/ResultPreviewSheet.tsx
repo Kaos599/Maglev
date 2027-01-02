@@ -1,3 +1,4 @@
+import { resultsCopy } from '../../constants/resultsCopy.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Share, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -9,6 +10,7 @@ import { dismissClip } from '../../utils/prefs/clipboard';
 import { Button, ButtonPair, Sheet } from '../ui';
 import { useCopied } from '../motion';
 import { copiedCopy } from '../../constants/copy';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 import { sharingHint, sharingWords } from './sharing';
 
 export interface ResultPreview {
@@ -121,15 +123,15 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
   const kept = useRef({ result, linkKind });
   if (result) kept.current = { result, linkKind };
   const { result: shown, linkKind: shownKind } = kept.current;
-  const noun = shownKind === 'file' ? 'link' : 'magnet link';
+  const wording = shownKind === 'file' ? resultsCopy.preview.link : resultsCopy.preview.magnet;
   const hint = shown && !shown.fileType ? sharingHint(shown.seeders) : null;
   const lines: [string, string][] = shown
     ? [
-        ['Type', shown.fileType ?? 'Torrent'],
-        ['Size', shown.sizeBytes ? formatBytes(shown.sizeBytes) : 'Unknown'],
-        ...(!shown.fileType ? [['People', sharingWords(shown.seeders, shown.leechers)] as [string, string]] : []),
-        ['Source', shown.via],
-        ['Added', shown.age ? `${shown.age} ago` : 'Unknown'],
+        [resultsCopy.preview.type, shown.fileType ?? resultsCopy.preview.torrent],
+        [discoveryCopy.search.size, shown.sizeBytes ? formatBytes(shown.sizeBytes) : resultsCopy.preview.unknown],
+        ...(!shown.fileType ? [[resultsCopy.preview.people, sharingWords(shown.seeders, shown.leechers)] as [string, string]] : []),
+        [discoveryCopy.search.source, shown.via],
+        [resultsCopy.preview.added, shown.age ? resultsCopy.preview.addedAgo({ age: shown.age }) : resultsCopy.preview.unknown],
       ]
     : [];
   return (
@@ -147,25 +149,25 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
             {shownKind ? (
               <>
                 <View style={styles.cell}>
-                  <Button label="Share" icon="share" variant="secondary" fullWidth stacked loading={busy === 'share' && slow} disabled={!!busy && busy !== 'share'} accessibilityLabel={`Share ${noun}`} onPress={() => void run('share')} />
+                  <Button label={discoveryCopy.search.share} icon="share" variant="secondary" fullWidth stacked loading={busy === 'share' && slow} disabled={!!busy && busy !== 'share'} accessibilityLabel={wording.share} onPress={() => void run('share')} />
                 </View>
                 <View style={styles.cell}>
-                  <Button label="Copy" icon={copiedNow ? 'check' : 'copy'} variant="secondary" fullWidth stacked loading={busy === 'copy' && slow} disabled={!!busy && busy !== 'copy'} accessibilityLabel={`Copy ${noun}`} onPress={() => void run('copy')} />
+                  <Button label={discoveryCopy.search.copy} icon={copiedNow ? 'check' : 'copy'} variant="secondary" fullWidth stacked loading={busy === 'copy' && slow} disabled={!!busy && busy !== 'copy'} accessibilityLabel={wording.copy} onPress={() => void run('copy')} />
                 </View>
               </>
             ) : null}
             {shown?.detailUrl ? (
               <View style={styles.cell}>
-                <Button label="Open page" icon="network" variant="secondary" fullWidth stacked accessibilityLabel="Open source page in browser" onPress={onOpenInBrowser} />
+                <Button label={discoveryCopy.search.openPage} icon="network" variant="secondary" fullWidth stacked accessibilityLabel={discoveryCopy.search.openSourcePage} onPress={onOpenInBrowser} />
               </View>
             ) : null}
           </View>
         ) : null}
-        {busy && slow ? <Text style={styles.note}>Getting the {noun}…</Text> : failure && (!shownKind || failure === 'unavailable') ? <Text style={styles.fail}>This result has no public link to share.</Text>
-          : failure === 'retry' ? <Text style={styles.fail}>Couldn't get the {noun}. Try again.</Text> : null}
+        {busy && slow ? <Text style={styles.note}>{wording.getting}</Text> : failure && (!shownKind || failure === 'unavailable') ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.fail}>{discoveryCopy.search.noPublicLink}</Text>
+          : failure === 'retry' ? <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.fail}>{wording.retry}</Text> : null}
         <ButtonPair>
-          <Button label={shown?.added ? 'Already added' : 'Add'} icon="download" fullWidth disabled={shown?.added} onPress={onAdd} />
-          <Button label="Close" variant="secondary" fullWidth onPress={onClose} />
+          <Button label={shown?.added ? discoveryCopy.search.alreadyAdded : discoveryCopy.search.add} icon="download" fullWidth disabled={shown?.added} onPress={onAdd} />
+          <Button label={discoveryCopy.search.close} variant="secondary" fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>

@@ -17,15 +17,18 @@ pub struct PieceTracker {
 pub struct InflightPiece {
     pub peer: PeerHandle,     // Which peer "owns" this piece
     pub started: Instant,     // When download started (for steal threshold)
+    pub missing: usize,       // Chunks still missing when this peer took it
+    pub checking: bool,       // All chunks written, hash being checked: can't be stolen
 }
 ```
 
 Key methods that maintain invariants:
 - `acquire_piece()` - Reserve from queue or steal from slow peer
-- `take_inflight()` - Remove from inflight (before hash check)
+- `begin_check()` - Mark as being checked; it stays in inflight
+- `take_inflight()` - Remove from inflight (once the check has a result)
 - `mark_piece_hash_ok()` - Mark as completed after hash verification
 - `mark_piece_hash_failed()` - Requeue after hash failure
-- `release_pieces_owned_by()` - Release all pieces owned by a dead peer
+- `release_pieces_owned_by()` - Release all pieces owned by a dead peer, or one that choked us
 
 ### 2. `ChunkTracker` (in `chunk_tracker.rs`)
 
@@ -98,7 +101,8 @@ QUEUED → IN_FLIGHT → COMPLETED
    - If all chunks done → verify hash
 
 4. Piece completion:
-   - `PieceTracker::take_inflight(piece)` → removes from `inflight`
+   - `PieceTracker::begin_check(piece)` → the piece stays in `inflight`, and a pause still requeues it
+   - The check has a result: `PieceTracker::take_inflight(piece)`, and under the same lock one of:
    - Hash check passes: `PieceTracker::mark_piece_hash_ok(piece)` → sets `have[p] = true`
    - Hash check fails: `PieceTracker::mark_piece_hash_failed(piece)` → sets `queue_pieces[p] = true`
 
@@ -136,8 +140,8 @@ IN_FLIGHT → QUEUED (for pieces owned by dead peer)
 
 2. `release_pieces_owned_by()`:
    - Removes all entries from `inflight` where `peer == dead_peer_addr`
-   - For each removed piece, calls `chunks.mark_piece_broken_if_not_have(piece)`
-   - This sets `queue_pieces[p] = true` and clears `chunk_status` for piece
+   - For each removed piece, calls `chunks.maglev_requeue(piece)`
+   - This sets `queue_pieces[p] = true` when the piece is still selected, and keeps the chunks already written
    - Returns count of released pieces
 
 This maintains the invariant: pieces transition cleanly from IN_FLIGHT → QUEUED.
@@ -160,7 +164,7 @@ IN_FLIGHT → QUEUED (for all in-flight pieces)
 
 1. `pause()`:
    - Calls `PieceTracker::into_chunks()` which:
-     - For each piece in `inflight`, calls `mark_piece_broken_if_not_have(piece)`
+     - For each piece in `inflight`, calls `maglev_requeue(piece)`
      - Returns the inner `ChunkTracker`
    - Stores the `ChunkTracker` for resume
 

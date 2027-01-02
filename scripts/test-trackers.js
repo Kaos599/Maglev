@@ -29,8 +29,8 @@ async function main() {
   const control = require('node:fs').readFileSync(require.resolve('../native/maglev-core/src/engine/control.rs'), 'utf8');
   check('a recheck or a move adds the torrent back with its restriction',
     /fn readd_options\([^)]*\bprivate_discovery: bool,?\s*\) -> AddTorrentOptions \{\s*AddTorrentOptions \{\s*private_discovery,/.test(control) &&
-    /let private = self\.meta\.lock\(\)\.get\(id\)\.is_some_and\(\|m\| m\.private_discovery\);\s*let opts = Self::readd_options\([^;]*, private\);/.test(control) &&
-    /let private = self\.meta\.lock\(\)\.get\(id\)\.is_some_and\(\|m\| m\.private_discovery\);\s*let opts = AddTorrentOptions \{[^}]*\.\.Self::readd_options\([^;]*, private\)/.test(control));
+    /let private = self\.meta\.lock\(\)\.get\(id\)\.is_some_and\(\|m\| m\.private_discovery\);\s*let opts = AddTorrentOptions \{\s*read_only_files,\s*\.\.Self::readd_options\([^;]*, private\)/.test(control) &&
+    /let private = self\.meta\.lock\(\)\.get\(id\)\.is_some_and\(\|m\| m\.private_discovery\);\s*let opts = AddTorrentOptions \{\s*preferred_id: [^}]*read_only_files,\s*\.\.Self::readd_options\([^;]*, private\)/.test(control));
   check('a Restore adds the torrent back with its restriction and keeps it on the record',
     control.includes('m.private_discovery = m.private_discovery || private;'));
   const magnetDuplicate = /if self\.is_known\(&id, hash\) \{\s*if ([^\n{]+) \{\s*return Err\(EngineError::duplicate\(id\)\);\s*\}\s*let merged = self\.merge_duplicate_trackers\(&id, &m\.trackers\);\s*return Err\(EngineError::duplicate_merged\(id, merged\)\);/.exec(add);
@@ -52,15 +52,18 @@ async function main() {
     /if self.state.shared.is_private\(&self.state.metadata\) \{\s*handshake.m.ut_pex = Some\(0\)/.test(source('torrent_state/live/mod.rs')));
   const detail = require('node:fs').readFileSync(require.resolve('../app/torrent/[id].tsx'), 'utf8');
   const sheet = require('node:fs').readFileSync(require.resolve('../components/detail/TorrentMoreSheet.tsx'), 'utf8');
+  const { transfersCopy } = await import('../constants/transfersCopy.ts');
   check('restricted tracker hostnames are read-only',
     detail.includes('onRemove={moving || snap.privateDiscovery ? undefined') &&
-    detail.includes('!snap.privateDiscovery && (\n            <Button\n              label="Add tracker"'));
+    transfersCopy.torrentPage.addTracker === 'Add tracker' &&
+    /!snap\.privateDiscovery && \(\s*<Button\s+label=\{transfersCopy\.torrentPage\.addTracker\}/.test(detail));
   check('a restricted transfer cannot share, copy or retry through an earlier public source',
     ['handleCopyMagnet', 'handleShareMagnet', 'handleSaveTorrent', 'handleTryTorrent'].every(name =>
       detail.split('const ' + name + ' =')[1]?.split('}, [')[0].includes('snap.privateDiscovery')) &&
     detail.includes('const stuckFrom = !snap.privateDiscovery') &&
     detail.includes('privateDiscovery={snap.privateDiscovery}') &&
-    /privateDiscovery \? \[\] : \[[\s\S]{0,180}Share magnet/.test(sheet));
+    transfersCopy.torrentMenu.shareMagnet === 'Share magnet' && transfersCopy.torrentMenu.copyMagnet === 'Copy magnet' &&
+    /privateDiscovery \? \[\] : \[\s*\{ key: 'share', icon: 'share', label: transfersCopy\.torrentMenu\.shareMagnet, onPress: onShareMagnet \},\s*\{ key: 'copy', icon: 'magnet', label: transfersCopy\.torrentMenu\.copyMagnet, onPress: onCopyMagnet \}/.test(sheet));
   const exportTorrent = require('node:fs').readFileSync(require.resolve('../native/maglev-core/src/engine/trackers.rs'), 'utf8').split('pub fn export_torrent')[1];
   check('native export checks private metadata and saved restrictions before writing tracker URLs',
     exportTorrent.indexOf('Self::reject_if_private(&h)?') >= 0 &&
@@ -115,6 +118,15 @@ async function main() {
   check('one invalid address rejects the entire import', !t.parseTrackerImport('udp://ok.example:1234/a\n<html>failed'));
   check('oversized imports are refused', !t.parseTrackerImport('#'.repeat(524289) + '\nhttps://example.com/a'));
   const magnets = await import('../utils/search/magnet.ts');
+  const nativeDir = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+  const files = require('node:fs');
+  const cold = files.existsSync(nativeDir + 'TrackerDefaults.kt') ? files.readFileSync(nativeDir + 'TrackerDefaults.kt', 'utf8') : '';
+  check('Quick Share uses the same startup defaults as the settings screen before the first save',
+    JSON.stringify([...cold.matchAll(/"(udp:\/\/[^"]+)"/g)].map(match => match[1])) === JSON.stringify(magnets.DEFAULT_TRACKERS)
+    && files.readFileSync(nativeDir + 'EngineHost.kt', 'utf8').includes('TrackerDefaults.forAdd('));
+  const screen = files.readFileSync('app/settings/default-trackers.tsx', 'utf8');
+  check('tracker errors offer an actionable alert and tracker inputs use the address font',
+    /<Banner tone="danger"/.test(screen) && screen.includes('onAction=') && (screen.match(/<InputSheet inputKind=/g) || []).length === 2);
   check('a supplied tracker stays on the magnet',
     magnets.buildMagnet('a'.repeat(40), 'File', ['https://example.com/a']).split('&tr=').length === 2);
   const pasted = t.checkTrackerText('udp://a.example.com:1337/announce\r\n\r\nhttp://b.example.com/announce\n');
@@ -178,8 +190,17 @@ async function main() {
       await app.run(() => trackers.refreshTrackers(url, false));
       check('an automatic update refreshes the mounted count', /2 trackers\s+·\s+Updated/.test(app.text));
       response = 'bad';
+      const replacement = 'https://example.invalid/replacement';
+      const savedList = trackers.trackerSettings();
+      await app.run(() => assert.rejects(trackers.refreshTrackers(replacement)));
+      await app.show(app.React.createElement(app.use('app/settings/default-trackers').default, { key: 'reopened' }));
+      check('a failed replacement leaves the saved list intact without a misleading Retry on reopen',
+        app.text.includes('2 trackers') && !app.text.includes('Retry') && !app.text.includes('previous list'));
+      assert.deepEqual(trackers.trackerSettings(), savedList);
       await app.run(() => assert.rejects(trackers.refreshTrackers(url)));
-      check('a failed refresh shows the retained count and warning', app.text.includes('2 trackers') && app.text.includes('previous list'));
+      check('a failed refresh shows the retained count and warning', app.text.includes('2 trackers') && app.text.includes('previous list') && app.text.includes('Retry'));
+      await app.run(() => assert.rejects(trackers.refreshTrackers(replacement)));
+      check('a failed replacement preserves an earlier refresh warning', trackers.trackerSettings().failed);
     } finally {
       await app.unmount();
     }

@@ -1,6 +1,7 @@
 import { fetchFeed, hostOf, loadFeeds, saveFeeds } from '../../utils/feeds';
 import { getFeedAutomation, updateFeedAutomation } from '../../utils/prefs/feedAutomation';
 import { FollowTarget, planFollow } from '../../utils/follow';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 export type FollowOutcome = { ok: true; status: 'followed' | 'already' } | { ok: false; message: string };
 
@@ -16,7 +17,7 @@ export async function commitFollow(target: FollowTarget, autoDownload: boolean):
     try {
       await fetchFeed(plan.feed.url);
     } catch {
-      return { ok: false, message: `Maglev can't reach ${hostOf(plan.feed.url)} right now. Check your connection and try again.` };
+      return { ok: false, message: discoveryCopy.search.followFailed({ service: hostOf(plan.feed.url) }) };
     }
   }
   // Feeds first: updateFeedAutomation pushes both lists to the background checker.

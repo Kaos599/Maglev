@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { banners, storageCopy } from '../../constants/copy';
+import { transfersCopy } from '../../constants/transfersCopy';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
 import { useTheme } from '../../context/ThemeContext';
+import { inLanguageOf } from '../../utils/i18n/defineCopy';
 import { Banner, Button, ButtonPair, Sheet } from '../ui';
 
 export interface DeleteSheetProps {
@@ -50,29 +52,29 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, about, 
     if (visible) act();
   };
 
-  const noun = count === 1 ? '1 transfer' : `${count} transfers`;
+  const noun = transfersCopy.deletion.one(count);
   const size = bytes > 0 ? formatBytes(bytes) : null;
   const confirming = step === 'confirm' && !noFiles && !keepOnly;
 
-  const title = confirming ? `Delete ${noun} and files?` : `Remove ${noun}?`;
-  const first = about ?? (noFiles ? 'Nothing was downloaded, so there are no files to delete.' : 'Downloaded files can stay on your device or be deleted too.');
+  const title = confirming ? transfersCopy.deletion.titleDelete({ noun }) : transfersCopy.deletion.titleRemove({ noun });
+  const first = about ?? (noFiles ? transfersCopy.deletion.nothingDownloaded : transfersCopy.deletion.keepOrDelete);
   const subtitle = confirming
-    ? `${size ? `This permanently deletes up to ${size} from your device.` : 'This permanently deletes the downloaded files.'} ${storageCopy.someMayStay}`
+    ? `${size ? transfersCopy.deletion.permanentSized({ size }) : transfersCopy.deletion.permanent} ${storageCopy.someMayStay}`
     : note ? `${first} ${note}` : first;
 
   // Three different labels for the red button, so the second step never reads like the first.
-  const keepLabel = count === 1 ? 'Remove transfer, keep files' : 'Remove transfers, keep files';
+  const keepLabel = count === 1 ? transfersCopy.deletion.keepOne : transfersCopy.deletion.keepMany;
   const main = keepOnly || noFiles
-    ? { label: keepOnly ? keepLabel : 'Remove', act: () => onConfirm(false) }
+    ? { label: keepOnly ? keepLabel : transfersCopy.deletion.remove, act: () => onConfirm(false) }
     : confirming
-      ? { label: 'Delete files permanently', act: () => onConfirm(true) }
-      : { label: 'Delete files', act: () => { haptic('warn'); setStep('confirm'); } };
+      ? { label: transfersCopy.deletion.deletePermanent, act: () => onConfirm(true) }
+      : { label: transfersCopy.deletion.delete, act: () => { haptic('warn'); setStep('confirm'); } };
 
   return (
     <Sheet visible={visible} onClose={onClose} title={title} subtitle={keepOnly ? undefined : subtitle}>
-      {error ? <Banner tone="danger" title={banners.detail.deleteFailed.title} body={error} /> : null}
+      {error ? <Banner tone="danger" title={say(banners.detail.deleteFailed).title} body={say(error)} /> : null}
       <View style={styles.stack}>
-        {storageGone && !noFiles && !keepOnly ? <Text style={styles.hint}>The SD card isn't there.</Text> : null}
+        {storageGone && !noFiles && !keepOnly ? <Text style={styles.hint}>{transfersCopy.deletion.storageGone}</Text> : null}
         {noFiles || keepOnly || confirming ? null : (
           <Button label={keepLabel} variant="secondary" fullWidth loading={busy} onPress={whileOpen(() => onConfirm(false))} />
         )}
@@ -86,12 +88,15 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, about, 
             disabled={busy || (storageGone && !noFiles && !keepOnly)}
             onPress={whileOpen(main.act)}
           />
-          <Button label="Cancel" variant="secondary" fullWidth disabled={busy} onPress={whileOpen(onClose)} />
+          <Button label={transfersCopy.deletion.cancel} variant="secondary" fullWidth disabled={busy} onPress={whileOpen(onClose)} />
         </ButtonPair>
       </View>
     </Sheet>
   );
 }
+
+/** The reason comes from the page, in the language of its own copy. */
+const say = <T,>(words: T): T => inLanguageOf('transfers.deletion.cancel', words);
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({

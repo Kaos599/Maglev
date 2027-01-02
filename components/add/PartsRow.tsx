@@ -5,9 +5,10 @@ import { partsRow } from '../../constants/copy';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { DOWNLOAD_PART_CHOICES, type DownloadParts, type PartsDecided } from '../../utils/prefs/linkDownloads';
 import { Chip, PressableScale, useNarrowText } from '../ui';
+import { addCopy } from '../../constants/addCopy.ts';
 
 function partLabel(choice: DownloadParts) {
-  return choice === 'auto' ? 'Auto' : String(choice);
+  return choice === 'auto' ? addCopy.automatic : String(choice);
 }
 
 export interface PartsRowProps {

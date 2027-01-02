@@ -11,6 +11,7 @@ import { accountLine, hostText, searchRows, splitNames } from '../../utils/passw
 import type { FillEvent, PasswordRow } from '../../utils/passwords/types';
 import { usePasswordsList } from '../../utils/passwords/usePasswords';
 import { useTell } from './useTell';
+import { decisionCopy } from '../../constants/decisionCopy';
 
 export type Fill = Extract<FillEvent, { fillId: string }>;
 
@@ -84,7 +85,7 @@ export function FillRow({ fill, onHold }: {
             <Text style={styles.body}>{c.fill.otherBody(hostText(question.from), hostText(question.on))}</Text>
             <ButtonPair>
               <Button fullWidth label={c.fill.otherYes} loading={busy} disabled={busy} onPress={() => void use(question.entryId, true)} />
-              <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={close} />
+              <Button fullWidth label={decisionCopy.cancel.password} variant="secondary" disabled={busy} onPress={close} />
             </ButtonPair>
           </View>
         ) : sheet ? <AllPasswords onPick={(id) => void use(id)} /> : null}

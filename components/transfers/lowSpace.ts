@@ -6,6 +6,7 @@
  */
 import { ADMISSION_RESERVE_BYTES, pendingNeedOf, type PendingDownload, type PendingTorrent } from '../../utils/admission.ts';
 import { formatBytes } from '../../constants/format.ts';
+import { transfersCopy } from '../../constants/transfersCopy.ts';
 
 export interface FreeSpaceLike {
   freeBytes: number;
@@ -44,7 +45,7 @@ export function lowSpaceWarning(
   if (freeBytes - pendingNeed >= reserve) return null;
   const body =
     pendingNeed > freeBytes
-      ? `Unfinished downloads need ${formatBytes(pendingNeed - freeBytes)} more than the ${formatBytes(freeBytes)} free.`
-      : `Unfinished downloads need ${formatBytes(pendingNeed)} of the ${formatBytes(freeBytes)} free. That leaves less than the ${formatBytes(reserve)} kept free for your phone.`;
-  return { title: 'Not enough space for your downloads', body, freeBytes, pendingNeed };
+      ? transfersCopy.transferStats.lowSpaceOver({ more: formatBytes(pendingNeed - freeBytes), free: formatBytes(freeBytes) })
+      : transfersCopy.transferStats.lowSpaceReserve({ need: formatBytes(pendingNeed), free: formatBytes(freeBytes), reserve: formatBytes(reserve) });
+  return { title: transfersCopy.transferStats.lowSpaceTitle, body, freeBytes, pendingNeed };
 }

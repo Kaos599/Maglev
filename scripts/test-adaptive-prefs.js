@@ -130,7 +130,7 @@ async function main() {
   try {
     await large.mount(large.React.createElement(large.use('components/settings/PartsSection').PartsSection));
     const control = () => large.find('StepSlider', s => s.label === 'Parts per download');
-    assert.deepEqual(control().stopLabels, [], 'large text uses the current value without crowded labels');
+    assert.equal(control().valueText(control().index), control().index === 0 ? 'Auto' : String(manual[control().index - 1]), 'large text preserves the current value when the track hides crowded labels');
     for (const index of [0, 4, 5, 6]) {
       await large.run(() => control().onChange(index));
       assert.equal(control().index, index);

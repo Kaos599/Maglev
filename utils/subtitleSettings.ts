@@ -1,8 +1,10 @@
+import { resultsCopy } from '../constants/resultsCopy.ts';
+import { joinList } from '../constants/joinedListCopy.ts';
 /**
  * Pure helpers behind Settings > Subtitles. No React Native imports, so
  * scripts/test-subtitles-settings.js runs them in Node. The subtitle core itself lives in utils/subtitles/*.
  */
-import { LANGUAGES, defaultLanguages, languageName, phoneLocale, type LanguageInfo } from './subtitles/languages.ts';
+import { LANGUAGES, defaultLanguages, englishLanguageName, languageName, phoneLocale, type LanguageInfo } from './subtitles/languages.ts';
 import { effectiveLanguages, withLanguageAt } from './subtitles/prefs.ts';
 import { listTurnedOff, providerEnabled, type ListOverrides } from './subtitles/providers/index.ts';
 import { getRegisteredOpenSubtitlesStore } from './subtitles/providers/opensubtitles.ts';
@@ -20,14 +22,14 @@ export function hasOpenSubtitlesKey(): boolean {
 
 /** "Phone language (English)": what the empty list follows. */
 export function phoneLanguageLabel(locale: string | null | undefined = phoneLocale()): string {
-  return `Phone language (${languageName(defaultLanguages(locale)[0])})`;
+  return resultsCopy.subtitles.phoneLanguage({ language: languageName(defaultLanguages(locale)[0]) });
 }
 
 /** The value shown on the Languages row. */
 export function languagesValue(languages: readonly string[], locale?: string | null): string {
   if (languages.length === 0) return phoneLanguageLabel(locale);
   const names = languages.map(languageName);
-  return names.length <= 2 ? names.join(', ') : `${names.slice(0, 2).join(', ')} +${names.length - 2}`;
+  return names.length <= 2 ? joinList(names) : resultsCopy.subtitles.languageCount({ languages: joinList(names.slice(0, 2)), extra: names.length - 2 });
 }
 
 /** A new order with `code` moved one place up (-1) or down (1). Out-of-range moves return the same order. */
@@ -47,7 +49,7 @@ export function toggleLanguage(list: readonly string[], code: string): string[] 
 export function pickableLanguages(chosen: readonly string[], query: string): LanguageInfo[] {
   const q = query.trim().toLowerCase();
   return LANGUAGES.filter((l) => !chosen.includes(l.code)).filter(
-    (l) => !q || l.name.toLowerCase().includes(q) || l.native.toLowerCase().includes(q) || l.code.toLowerCase() === q,
+    (l) => !q || l.name.toLowerCase().includes(q) || englishLanguageName(l.code).toLowerCase().includes(q) || l.native.toLowerCase().includes(q) || l.code.toLowerCase() === q,
   );
 }
 
@@ -58,22 +60,22 @@ export function languageOrder(s: Pick<SubtitleSettings, 'languages'>, locale?: s
 
 // ---------------------------------------------------------------- sources
 
-const MATCH_LABEL = { hash: 'fingerprint', name: 'name', imdb: 'IMDb' } as const;
+const MATCH_LABEL = resultsCopy.subtitles.match;
 
 /** "By fingerprint and name". */
 function matchesLine(matches: SubtitleProvider['matches']): string {
   const parts = matches.map((m) => MATCH_LABEL[m]);
-  if (parts.length === 0) return 'By name';
-  if (parts.length === 1) return `By ${parts[0]}`;
-  return `By ${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+  if (parts.length === 0) return resultsCopy.subtitles.byMatch({ match: MATCH_LABEL.name });
+  if (parts.length === 1) return resultsCopy.subtitles.byMatch({ match: parts[0] });
+  return resultsCopy.subtitles.byMatches({ first: joinList(parts.slice(0, -1)), last: parts[parts.length - 1] });
 }
 
 /** "Many languages", or up to three names and a count. */
 function languagesLine(languages: SubtitleProvider['languages']): string {
-  if (languages === 'many') return 'Many languages';
-  if (languages.length === 0) return 'Few languages';
+  if (languages === 'many') return resultsCopy.subtitles.manyLanguages;
+  if (languages.length === 0) return resultsCopy.subtitles.fewLanguages;
   const names = languages.map(languageName);
-  return names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`;
+  return names.length <= 3 ? joinList(names) : resultsCopy.subtitles.moreLanguages({ languages: joinList(names.slice(0, 3)), extra: names.length - 3 });
 }
 
 export interface SourceRow {
@@ -119,6 +121,6 @@ export function sourceRows(
 
 /** The row value on the Settings > Subtitles page: "3 on", or "None yet" with an empty registry. */
 export function sourcesValue(rows: readonly SourceRow[]): string {
-  if (rows.length === 0) return 'None yet';
-  return `${rows.filter((r) => r.on).length} on`;
+  if (rows.length === 0) return resultsCopy.subtitles.noSources;
+  return resultsCopy.subtitles.activeSources({ count: rows.filter((r) => r.on).length });
 }

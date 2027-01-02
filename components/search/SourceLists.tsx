@@ -7,8 +7,11 @@ import { deleteList, LIST_NAME_LIMIT, saveList, type SourceList } from '../../ut
 import { Card } from '../settings/SettingsParts';
 import { NamedChoices } from './NamedChoices';
 import { notifyListEdit } from './listEdits';
-import { Button, ButtonPair, Chip, ListRow, Sheet, TextField } from '../ui';
+import { haptic } from '../../constants/haptics';
+import { sourceEditErrors } from '../../constants/copy';
+import { Banner, Button, ButtonPair, Chip, ListRow, Sheet, TextField } from '../ui';
 import type { ProviderInfo } from './meta';
+import { discoveryCopy } from '../../constants/discoveryCopy.ts';
 
 interface Props {
   title: string;
@@ -69,8 +72,8 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
     <>
       <Card>
         <ListRow
-          title="Source lists"
-          subtitle="Group sources to use in Search filters"
+          title={discoveryCopy.sourceLists.title}
+          subtitle={discoveryCopy.sourceLists.subtitle}
           pressableRef={trigger}
           onPress={() => {
             setLists(readLists());
@@ -92,52 +95,52 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
         variant={draft && !deleting ? 'full' : 'docked'}
         footer={draft && !deleting ? (
           <View style={styles.stack}>
-            {failed ? <Text accessibilityRole="alert" style={styles.error}>Couldn't save the list. Check your storage and try again.</Text> : null}
+            {failed ? <Banner tone="danger" title={sourceEditErrors.save} /> : null}
             <ButtonPair>
-              <Button label="Save" disabled={!next} onPress={save} />
-              <Button label="Cancel" variant="secondary" onPress={() => {
+              <Button label={discoveryCopy.sourceLists.save} disabled={!next} onPress={save} />
+              <Button label={discoveryCopy.sourceLists.cancel} variant="secondary" onPress={() => {
                 setDraft(null);
                 setFailed(false);
               }} />
             </ButtonPair>
           </View>
         ) : undefined}
-        title={deleting ? 'Delete list?' : draft ? draft.previous ? 'Edit list' : 'New list' : title}
-        subtitle={deleting ? draft?.previous ?? '' : "Only sources that are on can answer. Lists don't change your watches."}
+        title={deleting ? discoveryCopy.sourceLists.deleteTitle : draft ? draft.previous ? discoveryCopy.sourceLists.editTitle : discoveryCopy.sourceLists.newList : title}
+        subtitle={deleting ? draft?.previous ?? '' : discoveryCopy.sourceLists.note}
       >
         {!lists ? (
           <View style={styles.stack}>
-            <Text accessibilityRole="alert" style={styles.error}>Couldn't read your lists. Try opening them again.</Text>
-            <Button label="Close" variant="secondary" onPress={close} />
+            <Banner tone="danger" title={sourceEditErrors.read} />
+            <Button label={discoveryCopy.sourceLists.close} variant="secondary" onPress={close} />
           </View>
         ) : deleting ? (
           <View style={styles.stack}>
-            {failed ? <Text accessibilityRole="alert" style={styles.error}>Couldn't delete the list. Try again.</Text> : null}
+            {failed ? <Banner tone="danger" title={sourceEditErrors.remove} /> : null}
             <ButtonPair>
-              <Button label="Delete list" variant="dangerFilled" guardKey="delete-list" onPress={remove} />
-              <Button label="Cancel" variant="secondary" onPress={() => { setDeleting(false); setFailed(false); }} />
+              <Button label={discoveryCopy.sourceLists.deleteList} variant="dangerFilled" guardKey="delete-list" onPress={remove} />
+              <Button label={discoveryCopy.sourceLists.cancel} variant="secondary" onPress={() => { setDeleting(false); setFailed(false); }} />
             </ButtonPair>
           </View>
         ) : draft ? (
           <View style={styles.stack}>
             <TextField
-              label="List name"
+              label={discoveryCopy.sourceLists.name}
               onSurface
               maxLength={LIST_NAME_LIMIT}
               value={draft.name}
               onChangeText={name => setDraft({ ...draft, name })}
-              error={draft.name.trim() && draft.ids.length && !next ? 'Choose a different name.' : undefined}
+              error={draft.name.trim() && draft.ids.length && !next ? discoveryCopy.sourceLists.nameTaken : undefined}
             />
-            <Text style={styles.help}>Choose at least one source. Only sources that are on will be searched.</Text>
+            <Text style={styles.help}>{discoveryCopy.sourceLists.chooseSources}</Text>
             {hidden.length ? (
-              <Button label={`Remove unavailable sources (${hidden.length})`} variant="ghost" onPress={() => setDraft({ ...draft, ids: draft.ids.filter(id => !hidden.includes(id)) })} />
+              <Button label={discoveryCopy.sourceLists.removeUnavailable({ count: hidden.length })} variant="ghost" onPress={() => setDraft({ ...draft, ids: draft.ids.filter(id => !hidden.includes(id)) })} />
             ) : null}
-            <NamedChoices items={choices} placeholder="Filter sources">
+            <NamedChoices items={choices} placeholder={discoveryCopy.sourceLists.filterSources}>
               {rows => (
                 <View style={styles.wrap}>
                   {rows.map(p => {
                     const checked = checkedIds.has(p.id);
-                    const label = on.has(p.id) && !p.turnedOff ? p.name : `${p.name} (off)`;
+                    const label = on.has(p.id) && !p.turnedOff ? p.name : discoveryCopy.sourceLists.offName({ name: p.name });
                     return (
                       <Chip
                         key={p.id}
@@ -151,25 +154,25 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
                 </View>
               )}
             </NamedChoices>
-            {draft.previous ? <Button label="Delete list" variant="ghostDanger" onPress={() => { setFailed(false); setDeleting(true); }} /> : null}
+            {draft.previous ? <Button label={discoveryCopy.sourceLists.deleteList} variant="ghostDanger" onPress={() => { haptic('warn'); setFailed(false); setDeleting(true); }} /> : null}
           </View>
         ) : (
           <View style={styles.stack}>
-            <NamedChoices items={lists} placeholder="Find a list">
+            <NamedChoices items={lists} placeholder={discoveryCopy.sourceLists.findList}>
               {rows => rows.map(list => (
                 <Button
                   key={list.name}
                   icon="pencil"
                   label={list.name}
-                  accessibilityLabel={`Edit ${list.name}`}
+                  accessibilityLabel={discoveryCopy.sourceLists.editNamed({ name: list.name })}
                   variant="secondary"
                   onPress={() => setDraft({ ...list, previous: list.name })}
                 />
               ))}
             </NamedChoices>
             <ButtonPair>
-              <Button label="New list" onPress={() => setDraft({ name: '', previous: null, ids: [] })} />
-              <Button label="Close" variant="secondary" onPress={close} />
+              <Button label={discoveryCopy.sourceLists.newList} onPress={() => setDraft({ name: '', previous: null, ids: [] })} />
+              <Button label={discoveryCopy.sourceLists.close} variant="secondary" onPress={close} />
             </ButtonPair>
           </View>
         )}
@@ -180,7 +183,6 @@ export function SourceLists({ title, providers, enabled, adult }: Props) {
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    error: { ...type.body, fontSize: type.size.base, color: c.danger },
     help: { ...type.body, fontSize: type.size.base, color: c.textMuted },
     stack: { gap: spacing.md, paddingHorizontal: spacing.sm },
     wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },

@@ -7,6 +7,7 @@
 import { Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { connectionTest as copy } from '../../constants/copy';
+import { joinList } from '../../constants/joinedListCopy';
 import { formatBytes } from '../../constants/format';
 
 export type ConnClient = keyof typeof copy.clients;
@@ -76,7 +77,7 @@ export function answerLine(a: ConnAnswer): string {
     a.locationHost ? copy.redirect(a.locationHost) : null,
     a.blockPage ? copy.blockPage : null,
     a.refused ? copy.refused : null,
-    a.unsent?.length ? copy.unsent(a.unsent.join(', ')) : null,
+    a.unsent?.length ? copy.unsent(joinList(a.unsent)) : null,
     formatBytes(a.bytes),
     `${a.ms} ms`,
     a.error,

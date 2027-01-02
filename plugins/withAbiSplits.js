@@ -20,6 +20,8 @@ function resolveAbis(value) {
 // so a one-ABI build makes just the split APK.
 const splitsBlock = (abis) => `
     // ${MARKER}
+    // The app picks its own language, so an app bundle must not leave the others for a store to add later.
+    bundle { language { enableSplit = false } }
     splits {
         abi {
             reset()

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { TelemetryDensity } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -8,14 +9,14 @@ import { PressableScale, SegmentedControl, Sheet } from '../ui';
 import { DensityPreview, type PreviewKind } from './DensityPreview';
 
 const KINDS = [
-  { value: 'link', label: 'Link' },
-  { value: 'torrent', label: 'Torrent' },
+  { value: 'link', label: settingsBCopy.density.link },
+  { value: 'torrent', label: settingsBCopy.density.torrent },
 ] as const;
 
 // The two names, their icons and their one line each.
-const OPTIONS: { value: TelemetryDensity; name: string; text: string; spoken: string; icon: PixelIconName }[] = [
-  { value: 'COMPACT', name: 'Compact', text: 'Speed and time left', spoken: 'Compact, speed and time left', icon: 'card-text' },
-  { value: 'VERBOSE', name: 'Detailed', text: 'Adds amounts, connections and timing', spoken: 'Detailed, adds amounts, connections and timing', icon: 'grid-3x2' },
+const OPTIONS: { value: TelemetryDensity; words: { title: string; caption: string; accessibilityLabel: string }; icon: PixelIconName }[] = [
+  { value: 'COMPACT', words: settingsBCopy.density.compact, icon: 'card-text' },
+  { value: 'VERBOSE', words: settingsBCopy.density.detailed, icon: 'grid-3x2' },
 ];
 
 export interface DensitySheetProps {
@@ -38,19 +39,19 @@ export function DensitySheet({ visible, onClose, value, onChange }: DensitySheet
     <Sheet
       visible={visible}
       onClose={onClose}
-      title="Download page look"
-      subtitle="How much a download's page shows."
+      title={settingsBCopy.density.title}
+      subtitle={settingsBCopy.density.caption}
       testID="density-sheet"
       scroll={false}
     >
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.content}>
         <View style={s.previewRow}>
-          <Text style={s.previewLabel}>Preview</Text>
+          <Text style={s.previewLabel}>{settingsBCopy.density.preview}</Text>
           <View style={s.kindSwitch}>
-            <SegmentedControl<PreviewKind> options={KINDS} value={kind} onChange={setKind} accessibilityLabel="Preview" />
+            <SegmentedControl<PreviewKind> options={KINDS} value={kind} onChange={setKind} accessibilityLabel={settingsBCopy.density.preview} />
           </View>
         </View>
-        <View style={s.cards} accessibilityRole="radiogroup" accessibilityLabel="Download page look">
+        <View style={s.cards} accessibilityRole="radiogroup" accessibilityLabel={settingsBCopy.density.title}>
           {OPTIONS.map((o) => {
             const selected = value === o.value;
             return (
@@ -60,9 +61,9 @@ export function DensitySheet({ visible, onClose, value, onChange }: DensitySheet
                 haptic={selected ? false : 'select'}
                 onPress={() => !selected && onChange(o.value)}
                 accessibilityRole="radio"
-                accessibilityLabel={selected ? `${o.spoken}, selected` : o.spoken}
+                accessibilityLabel={selected ? settingsBCopy.density.selectedAccessibility({ label: o.words.accessibilityLabel }) : o.words.accessibilityLabel}
                 accessibilityState={{ selected, checked: selected }}
-                style={[s.card, { borderColor: selected ? colors.accent : colors.border }]}
+                style={[s.card, { borderColor: selected ? colors.accent : colors.borderStrong }]}
                 containerStyle={s.cardOuter}
                 testID={`density-card-${o.value}`}
               >
@@ -70,11 +71,11 @@ export function DensitySheet({ visible, onClose, value, onChange }: DensitySheet
                 <View style={s.titleRow}>
                   <PixelIcon name={o.icon} size={16} color={selected ? colors.accentText : colors.textMuted} />
                   <Text style={s.name} numberOfLines={1}>
-                    {o.name}
+                    {o.words.title}
                   </Text>
                   {selected ? <PixelIcon name="check" size={16} color={colors.accentText} /> : null}
                 </View>
-                <Text style={s.desc}>{o.text}</Text>
+                <Text style={s.desc}>{o.words.caption}</Text>
               </PressableScale>
             );
           })}
@@ -85,8 +86,7 @@ export function DensitySheet({ visible, onClose, value, onChange }: DensitySheet
           accessibilityElementsHidden={kind === 'link'}
           importantForAccessibility={kind === 'link' ? 'no-hide-descendants' : 'auto'}
         >
-          Detailed torrents also show upload and ratio.
-        </Text>
+          {settingsBCopy.density.detailedCaption}</Text>
       </ScrollView>
     </Sheet>
   );

@@ -2,8 +2,13 @@
  * Words and numbers for the Stats screen. Pure. Sizes are binary (1 GB = 1024 MB),
  * the same as the rest of the app. Unknown stays unknown: callers show "—" for null.
  */
-import { CATEGORY_LABELS, dayLabelOf, rangeHolds, shortDateOf, spanLabelOf, type Bucket, type StatsRange } from './insights.ts';
+import { readoutCopy } from '../../constants/readoutCopy.ts';
+import { unitsCopy } from '../../constants/unitsCopy.ts';
+import { CATEGORY_LABELS, dayLabelOf, fullMonthName, rangeHolds, shortDateOf, spanLabelOf, type Bucket, type StatsRange } from './insights.ts';
 import { mondayOf, partsOf } from './time.ts';
+import { commonCopy } from '../../constants/commonCopy.ts';
+import { formatDateTime, formatGroupedNumber, formatLocale, formatTime } from '../i18n/locale.ts';
+export { fullMonthName } from './insights.ts';
 
 const KB = 1024;
 const MB = KB * 1024;
@@ -12,75 +17,117 @@ const TB = GB * 1024;
 
 export interface Parts {
   n: string;
-  unit: string;
+  before: string;
+  after: string;
+}
+
+const numberFormat = new Intl.NumberFormat(formatLocale(), { useGrouping: false }); // i18n-ok: reads numeric symbols from the app locale
+const decimal = numberFormat.formatToParts?.(1.1).find((part) => part.type === 'decimal')?.value ?? '.';
+const digits = Array.from({ length: 10 }, (_, digit) => numberFormat.format(digit));
+
+/** Localize already rounded digits so the precision and unit thresholds stay independent of the locale. */
+function showNumber(rounded: string): string {
+  return rounded.replace(/[.0-9]/g, (symbol) => symbol === '.' ? decimal : digits[Number(symbol)]);
+}
+
+const FIRST_NUMBER = '\uE000';
+const SECOND_NUMBER = '\uE001';
+
+/** Keep translated surrounding text apart from the number so the UI can give them different sizes. */
+export function numberParts(n: string, message: (number: string) => string): Parts {
+  const [before, ...after] = message(FIRST_NUMBER).split(FIRST_NUMBER);
+  return { n, before, after: after.join(n) };
+}
+
+export const partsText = ({ n, before, after }: Parts): string => before + n + after;
+
+type Measure = (values: { n: string }) => string;
+
+function measure(amount: string, message: Measure): Parts {
+  return numberParts(showNumber(amount), (n) => message({ n }));
 }
 
 /** "212 MB", "1.8 GB", "412 GB", "1.77 TB". */
 export function sizeParts(bytes: number): Parts {
   const b = typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
-  if (b >= TB) return { n: (b / TB).toFixed(2), unit: 'TB' };
-  if (b >= 10 * GB) return { n: String(Math.round(b / GB)), unit: 'GB' };
-  if (b >= GB) return { n: (b / GB).toFixed(1), unit: 'GB' };
-  if (b >= MB) return { n: String(Math.round(b / MB)), unit: 'MB' };
-  if (b >= KB) return { n: String(Math.round(b / KB)), unit: 'KB' };
-  return { n: String(Math.round(b)), unit: 'B' };
+  const units = unitsCopy.bytes;
+  if (b >= TB) return measure((b / TB).toFixed(2), units.terabytes);
+  if (b >= 10 * GB) return measure(String(Math.round(b / GB)), units.gigabytes);
+  if (b >= GB) return measure((b / GB).toFixed(1), units.gigabytes);
+  if (b >= MB) return measure(String(Math.round(b / MB)), units.megabytes);
+  if (b >= KB) return measure(String(Math.round(b / KB)), units.kilobytes);
+  return measure(String(Math.round(b)), units.bytes);
 }
-export const fmtSize = (bytes: number): string => {
-  const p = sizeParts(bytes);
-  return `${p.n} ${p.unit}`;
-};
+export const fmtSize = (bytes: number): string => partsText(sizeParts(bytes));
+
+const duration = readoutCopy.stats;
+
+function wholeHours(hours: number): Parts {
+  return numberParts(showNumber(String(hours)), (n) => duration.hour({ hours: n }));
+}
+
+function wholeMinutes(minutes: number): Parts {
+  return numberParts(showNumber(String(minutes)), (n) => duration.minute({ minutes: n }));
+}
 
 /** Coarse time for totals: "42 s", "3 min", "2 h 5 min", "37 h". */
 export function durationParts(secs: number): Parts[] {
   const s = Number.isFinite(secs) && secs > 0 ? secs : 0;
-  if (s <= 0) return [{ n: '0', unit: 'min' }];
-  if (s >= 36000) return [{ n: String(Math.round(s / 3600)), unit: 'h' }];
+  if (s <= 0) return [wholeMinutes(0)];
+  if (s >= 36000) return [wholeHours(Math.round(s / 3600))];
   if (s >= 3600) {
     const h = Math.floor(s / 3600);
     const m = Math.round((s % 3600) / 60);
-    return m ? [{ n: String(h), unit: 'h' }, { n: String(m), unit: 'min' }] : [{ n: String(h), unit: 'h' }];
+    if (!m) return [wholeHours(h)];
+    const text = duration.hourMinute({ hour: FIRST_NUMBER, minute: SECOND_NUMBER });
+    const [before, ...parts] = text.split(/([\uE000\uE001])/);
+    const result: Parts[] = [];
+    for (let i = 0; i < parts.length; i += 2) {
+      result.push({
+        n: showNumber(String(parts[i] === FIRST_NUMBER ? h : m)),
+        before: i === 0 ? before : '',
+        after: parts[i + 1],
+      });
+    }
+    return result;
   }
-  if (s >= 60) return [{ n: String(Math.round(s / 60)), unit: 'min' }];
-  return [{ n: String(Math.round(s)), unit: 's' }];
+  if (s >= 60) return [wholeMinutes(Math.round(s / 60))];
+  return [numberParts(showNumber(String(Math.round(s))), (n) => duration.second({ seconds: n }))];
 }
-export const fmtDuration = (secs: number): string => durationParts(secs).map((p) => `${p.n} ${p.unit}`).join(' ');
+export const fmtDuration = (secs: number): string => durationParts(secs).map(partsText).join('');
 
 /** One download's time: "9 s", "2 min 41 s", "3 h 7 min". */
 export function fmtTook(secs: number): string {
   const s = Math.max(0, Math.round(Number.isFinite(secs) ? secs : 0));
-  if (s < 60) return `${s} s`;
+  if (s < 60) return duration.second({ seconds: showNumber(String(s)) });
   if (s < 3600) {
-    const m = Math.floor(s / 60);
-    const r = s % 60;
-    return r ? `${m} min ${r} s` : `${m} min`;
+    const minute = showNumber(String(Math.floor(s / 60)));
+    return s % 60 ? duration.minuteSecond({ minute, second: showNumber(String(s % 60)) }) : duration.minute({ minutes: minute });
   }
-  const h = Math.floor(s / 3600);
+  const hour = showNumber(String(Math.floor(s / 3600)));
   const m = Math.floor((s % 3600) / 60);
-  return m ? `${h} h ${m} min` : `${h} h`;
+  return m ? duration.hourMinute({ hour, minute: showNumber(String(m)) }) : duration.hour({ hours: hour });
 }
 
 /** "13.9 MB/s"; under 1 MB/s, "412 KB/s". */
 export function speedParts(bps: number): Parts {
   const b = Number.isFinite(bps) && bps > 0 ? bps : 0;
-  if (b >= MB) return { n: (b / MB).toFixed(1), unit: 'MB/s' };
-  return { n: String(Math.round(b / KB)), unit: 'KB/s' };
+  return b >= MB ? measure((b / MB).toFixed(1), unitsCopy.speed.megabytes)
+    : measure(String(Math.round(b / KB)), unitsCopy.speed.kilobytes);
 }
-export const fmtSpeed = (bps: number): string => {
-  const p = speedParts(bps);
-  return `${p.n} ${p.unit}`;
-};
+export const fmtSpeed = (bps: number): string => partsText(speedParts(bps));
 
 /** The top of an hour in the device's own clock style, formatted like the browser history times (12-hour or 24-hour by locale). */
 export const fmtHour = (h: number): string => {
   const hour = ((Math.floor(h) % 24) + 24) % 24;
   try {
-    return new Date(2000, 0, 1, hour, 0).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return formatTime(new Date(2000, 0, 1, hour, 0), { hour: 'numeric', minute: '2-digit' });
   } catch {
     return `${String(hour).padStart(2, '0')}:00`;
   }
 };
-export const fmtDays = (n: number): string => `${n} ${n === 1 ? 'day' : 'days'}`;
-export const fmtCount = (n: number): string => Math.round(n).toLocaleString('en-US');
+export const fmtDays = (n: number): string => commonCopy.stats.days(n);
+export const fmtCount = (n: number): string => formatGroupedNumber(Math.round(n));
 export const dayLabel = dayLabelOf;
 export const shortDate = shortDateOf;
 export const spanLabel = spanLabelOf;
@@ -95,12 +142,10 @@ export function gaugeMax(mbps: number): number {
   return [5, 10, 20, 40, 60, 100, 200].find((n) => mbps <= n) ?? 400;
 }
 
-const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-
 const weekName = (r: StatsRange, today: number): string => {
   const mon = mondayOf(today);
-  if (r.start === mon) return 'This week';
-  if (r.start === mon - 7) return 'Last week';
+  if (r.start === mon) return commonCopy.stats.thisWeek;
+  if (r.start === mon - 7) return commonCopy.stats.lastWeek;
   return spanLabelOf(r.start, r.end);
 };
 
@@ -108,7 +153,7 @@ const weekName = (r: StatsRange, today: number): string => {
 export function rangeTitle(r: StatsRange, today: number): string {
   const p = partsOf(r.start);
   if (r.kind === 'year') return String(p.y);
-  if (r.kind === 'month') return `${MONTH_FULL[p.m]} ${p.y}`;
+  if (r.kind === 'month') return commonCopy.stats.monthTitle({ month: fullMonthName(p.m), year: p.y });
   return weekName(r, today);
 }
 
@@ -116,37 +161,42 @@ export function rangeTitle(r: StatsRange, today: number): string {
 export function periodPhrase(r: StatsRange, today: number): string {
   const now = rangeHolds(r, today);
   const p = partsOf(r.start);
-  if (r.kind === 'year') return now ? 'this year' : `in ${p.y}`;
-  if (r.kind === 'month') return now ? 'this month' : `in ${MONTH_FULL[p.m]}${p.y === partsOf(today).y ? '' : ` ${p.y}`}`;
-  if (now) return 'this week';
-  return r.start === mondayOf(today) - 7 ? 'last week' : 'that week';
+  if (r.kind === 'year') return now ? commonCopy.stats.thisYear : commonCopy.stats.inYear({ year: p.y });
+  if (r.kind === 'month') {
+    if (now) return commonCopy.stats.thisMonth;
+    const month = fullMonthName(p.m);
+    return p.y === partsOf(today).y ? commonCopy.stats.inMonth({ month }) : commonCopy.stats.inMonthOfYear({ month, year: p.y });
+  }
+  if (now) return commonCopy.stats.thisWeekPhrase;
+  return r.start === mondayOf(today) - 7 ? commonCopy.stats.lastWeekPhrase : commonCopy.stats.thatWeek;
 }
 
 /** The line under the big total. */
 export function rangeCaption(r: StatsRange, today: number): string {
-  const p = periodPhrase(r, today);
-  return r.kind === 'week' && p === 'this week' ? 'downloaded this week so far' : `downloaded ${p}`;
+  return r.kind === 'week' && rangeHolds(r, today)
+    ? commonCopy.stats.downloadedThisWeek
+    : commonCopy.stats.downloaded({ period: periodPhrase(r, today) });
 }
 
-export const categoryLabel = (key: string): string => CATEGORY_LABELS[key] ?? (key === 'other' ? 'Other' : 'Unsorted');
+export const categoryLabel = (key: string): string => CATEGORY_LABELS[key] ?? (key === 'other' ? commonCopy.stats.other : commonCopy.stats.unsorted);
 
-const SOURCE_WORDS: Record<string, string> = { link: 'links', share: 'shared to Maglev', torrent: 'torrents', video: 'video sites', browser: 'browser', debrid: 'debrid', feed: 'feeds', watch: 'watched pages', search: 'search' };
+const SOURCE_WORDS: Readonly<Record<string, string>> = commonCopy.stats.source;
 /** Where an item came from, in plain words. Every search provider reads "search". */
-export const sourceLabel = (s: string): string => SOURCE_WORDS[s] ?? 'search';
+export const sourceLabel = (s: string): string => SOURCE_WORDS[s] ?? commonCopy.stats.source.search;
 
 /** The second line of the city readout. */
 export function bucketReadout(b: Pick<Bucket, 'downloaded' | 'finished' | 'failed' | 'cancelled' | 'future'>): string {
-  if (b.future) return 'Not here yet';
-  if (!(b.downloaded > 0) && !(b.finished > 0)) return 'Nothing downloaded';
-  const parts = [fmtSize(b.downloaded), `${b.finished} finished`];
-  if (b.failed) parts.push(`${b.failed} failed`);
-  if (b.cancelled) parts.push(`${b.cancelled} canceled`);
+  if (b.future) return commonCopy.stats.notHereYet;
+  if (!(b.downloaded > 0) && !(b.finished > 0)) return commonCopy.stats.nothingDownloaded;
+  const parts = [fmtSize(b.downloaded), commonCopy.stats.finished(b.finished)];
+  if (b.failed) parts.push(commonCopy.stats.failed(b.failed));
+  if (b.cancelled) parts.push(commonCopy.stats.canceled(b.cancelled));
   return parts.join(' · ');
 }
 
 /** A finished row's status lead: "Done in 2 min 41 s" (or "Done in under 1 s") when the engine timed it, else "Done". */
 export const doneLead = (activeSecs?: number, finishedAt?: number): string =>
-  (finishedAt ?? 0) > 0 ? `Done in ${(activeSecs ?? 0) > 0 ? fmtTook(activeSecs!) : 'under 1 s'}` : 'Done';
+  (finishedAt ?? 0) > 0 ? commonCopy.stats.doneIn({ took: (activeSecs ?? 0) > 0 ? fmtTook(activeSecs!) : commonCopy.stats.underOneSecond }) : commonCopy.stats.done;
 
 /** "Today 14:05", "Yesterday 22:03", "Nov 14 22:03". `tz` minutes east of UTC; omitted means the phone's zone. */
 export function whenLabel(unixSecs: number, nowMs: number, tz?: number): string {
@@ -156,8 +206,8 @@ export function whenLabel(unixSecs: number, nowMs: number, tz?: number): string 
   const day = Math.floor((ms + off(ms)) / 86_400_000);
   const today = Math.floor((nowMs + off(nowMs)) / 86_400_000);
   const hm = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
-  if (day === today) return `Today ${hm}`;
-  if (day === today - 1) return `Yesterday ${hm}`;
+  if (day === today) return commonCopy.stats.today({ time: hm });
+  if (day === today - 1) return commonCopy.stats.yesterday({ time: hm });
   return `${shortDateOf(day)} ${hm}`;
 }
 
@@ -185,12 +235,12 @@ export function timingView(t: TimingInput, nowMs: number, tz?: number) {
   const span = wall != null ? Math.max(active, wall) : null;
   const avgSecs = active > 0 ? active : wall != null && wall > 0 ? wall : 0;
   const avg = avgSecs > 0 && (t.sessionBytes ?? 0) > 0 ? (t.sessionBytes ?? 0) / avgSecs : null;
-  const took = active > 0 ? fmtTook(active) : done ? 'under 1 s' : null;
+  const took = active > 0 ? fmtTook(active) : done ? commonCopy.stats.underOneSecond : null;
   const wifi = t.bytesWifi ?? 0;
   const mobile = t.bytesMobile ?? 0;
   return {
     known,
-    tookLabel: done ? 'Took' : 'Downloading for',
+    tookLabel: done ? commonCopy.stats.took : commonCopy.stats.downloadingFor,
     took,
     avg: avg != null ? fmtSpeed(avg) : null,
     added: (t.addedAt ?? 0) > 0 ? whenLabel(t.addedAt!, nowMs, tz) : null,
@@ -201,8 +251,8 @@ export function timingView(t: TimingInput, nowMs: number, tz?: number) {
             total: span,
             downloading: active,
             waiting: Math.max(0, span - active),
-            totalLabel: span > 0 ? fmtTook(span) : 'under 1 s',
-            downloadingLabel: active > 0 ? fmtTook(active) : 'under 1 s',
+            totalLabel: span > 0 ? fmtTook(span) : commonCopy.stats.underOneSecond,
+            downloadingLabel: active > 0 ? fmtTook(active) : commonCopy.stats.underOneSecond,
             waitingLabel: fmtTook(Math.max(0, span - active)),
           }
         : null,
@@ -215,5 +265,5 @@ export function timingView(t: TimingInput, nowMs: number, tz?: number) {
 /** "26 Nov 2026, 14:05" in the phone's language and zone. Empty when the time is unknown (0 or less). */
 export function fullWhen(unixSecs: number | undefined): string {
   if (!(unixSecs != null && unixSecs > 0)) return '';
-  return new Date(unixSecs * 1000).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return formatDateTime(new Date(unixSecs * 1000), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }

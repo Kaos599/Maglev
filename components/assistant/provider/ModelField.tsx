@@ -1,3 +1,4 @@
+import { commonCopy } from '../../../constants/commonCopy.ts';
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../../context/ThemeContext';
@@ -7,6 +8,9 @@ import type { ProviderPreset } from '../../../utils/prefs/assistant';
 import { modelDisplayName } from '../../../utils/assistant/models';
 import { Field } from './Field';
 import { ModelPicker } from './ModelPicker';
+
+const C = commonCopy.assistantUi.provider;
+const MODEL_EXAMPLE = 'llama3.1';
 
 /**
  * The model: a short list per provider (marked Free or Paid) plus "Other…" for a typed name.
@@ -47,12 +51,12 @@ export function ModelField({
   if (preset.models.length === 0) {
     return (
       <Field
-        label="Model"
+        label={C.model}
         value={value}
         onChangeText={onChange}
         editable={editable}
-        placeholder="llama3.1"
-        caption="The model name from your server, like llama3.1"
+        placeholder={MODEL_EXAMPLE}
+        caption={C.exampleModel}
         testID="assistant-model"
       />
     );
@@ -60,13 +64,13 @@ export function ModelField({
 
   return (
     <View style={s.wrap}>
-      <Text style={s.label}>Model</Text>
-      <View style={s.chips} accessibilityRole="radiogroup" accessibilityLabel="Model">
+      <Text style={s.label}>{C.model}</Text>
+      <View style={s.chips} accessibilityRole="radiogroup" accessibilityLabel={C.model}>
         {preset.models.map((m) => (
           <Chip
             key={m.id}
             role="radio"
-            label={`${m.label} · ${m.free ? 'Free' : 'Paid'}`}
+            label={C.modelPrice({ model: m.label, price: m.free ? C.free : C.paid })}
             selected={!other && m.id === value}
             disabled={!editable}
             onPress={() => {
@@ -76,12 +80,12 @@ export function ModelField({
             testID={`assistant-model-${m.id}`}
           />
         ))}
-        <Chip role="radio" label="Other…" selected={other} disabled={!editable} onPress={() => setOtherOpen(true)} testID="assistant-model-other" />
+        <Chip role="radio" label={C.otherModel} selected={other} disabled={!editable} onPress={() => setOtherOpen(true)} testID="assistant-model-other" />
       </View>
       {other ? (
-        <Field label="Model name" value={value} onChangeText={onChange} editable={editable} placeholder="Model name" testID="assistant-model" />
+        <Field label={C.modelName} value={value} onChangeText={onChange} editable={editable} placeholder={C.modelName} testID="assistant-model" />
       ) : null}
-      <Text style={s.caption}>Not sure? Pick the first one.</Text>
+      <Text style={s.caption}>{C.pickFirst}</Text>
     </View>
   );
 }

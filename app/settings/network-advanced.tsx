@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { settingsACopy } from '../../constants/settingsACopy';
 import { Stack } from 'expo-router';
 import * as FileSystem from 'expo-file-system/legacy';
 import { blocklistName, storeBlocklist } from '../../utils/ipBlocklist';
@@ -10,6 +11,7 @@ import type { PixelIconName } from '../../components/PixelIcon';
 import { Caption, Card, InputSheet, SettingsPage, parseIntIn } from '../../components/settings/SettingsParts';
 import { NetworkRestartBanner, useNetworkStatus } from '../../components/settings/NetworkRestartBanner';
 import { networkAdvancedCopy as copy, notices } from '../../constants/copy';
+import { validProxyHost } from '../../modules/maglev-engine/src/toNativeConfig';
 import { blocklistSubtitle } from '../../utils/networkStatus';
 
 type Field = 'port' | 'proxyHost' | 'proxyPort' | 'proxyUser' | 'proxyPass';
@@ -64,45 +66,45 @@ export default function NetworkAdvancedSettings() {
       <Stack.Screen options={{ headerShown: false }} />
       <NetworkRestartBanner restartPending={restartPending} busy={busy} onRestart={() => void restart()} />
 
-      <SectionHeader title="Connection" />
+      <SectionHeader title={settingsACopy.networkAdvanced.connection} />
       <Card>
-        <ListRow title="Incoming port" value={String(n.listeningPort)} onPress={() => setField('port')} />
-        <ListRow title="UPnP" subtitle="Open the port on your router." accessory={sw('UPnP', n.upnpEnabled, (v) => set({ upnpEnabled: v }))} />
-        <ListRow title="DHT" subtitle="Find peers without a tracker." accessory={sw('DHT', n.dhtEnabled, (v) => set({ dhtEnabled: v }))} />
-        <ListRow title="Local peer discovery" subtitle="Find peers on your Wi-Fi." accessory={sw('Local peer discovery', n.lsdEnabled, (v) => set({ lsdEnabled: v }))} />
+        <ListRow title={settingsACopy.networkAdvanced.incomingPort} value={String(n.listeningPort)} onPress={() => setField('port')} />
+        <ListRow title={settingsACopy.networkAdvanced.upnp} subtitle={settingsACopy.networkAdvanced.upnpHint} accessory={sw(settingsACopy.networkAdvanced.upnp, n.upnpEnabled, (v) => set({ upnpEnabled: v }))} />
+        <ListRow title={settingsACopy.networkAdvanced.dht} subtitle={settingsACopy.networkAdvanced.dhtHint} accessory={sw(settingsACopy.networkAdvanced.dht, n.dhtEnabled, (v) => set({ dhtEnabled: v }))} />
+        <ListRow title={settingsACopy.networkAdvanced.localPeerDiscovery} subtitle={settingsACopy.networkAdvanced.localPeerDiscoveryHint} accessory={sw(settingsACopy.networkAdvanced.localPeerDiscovery, n.lsdEnabled, (v) => set({ lsdEnabled: v }))} />
       </Card>
 
-      <SectionHeader title="Proxy" />
+      <SectionHeader title={settingsACopy.networkAdvanced.proxy} />
       <Card>
-        <ListRow title="SOCKS5 proxy" accessory={sw('SOCKS5 proxy', n.proxy.enabled, (v) => setProxy({ enabled: v, type: 'SOCKS5' }))} />
+        <ListRow title={settingsACopy.networkAdvanced.socks5Proxy} accessory={sw(settingsACopy.networkAdvanced.socks5Proxy, n.proxy.enabled, (v) => setProxy({ enabled: v, type: 'SOCKS5' }))} />
         {n.proxy.enabled ? (
           <>
-            <ListRow title="Host" value={proxyHostValue} onPress={() => setField('proxyHost')} />
-            <ListRow title="Port" value={String(n.proxy.port)} onPress={() => setField('proxyPort')} />
-            <ListRow title="Username" value={n.proxy.username || 'None'} onPress={() => setField('proxyUser')} />
-            <ListRow title="Password" value={n.proxy.password ? '••••••' : 'None'} onPress={() => setField('proxyPass')} />
+            <ListRow title={settingsACopy.networkAdvanced.host} value={proxyHostValue} onPress={() => setField('proxyHost')} />
+            <ListRow title={settingsACopy.networkAdvanced.port} value={String(n.proxy.port)} onPress={() => setField('proxyPort')} />
+            <ListRow title={settingsACopy.networkAdvanced.username} value={n.proxy.username || settingsACopy.networkAdvanced.none} onPress={() => setField('proxyUser')} />
+            <ListRow title={settingsACopy.networkAdvanced.password} value={n.proxy.password ? '••••••' : settingsACopy.networkAdvanced.none} onPress={() => setField('proxyPass')} />
           </>
         ) : null}
       </Card>
-      <Caption>Video pages use this proxy. The browser needs Android WebView with proxy support and a proxy without a login.</Caption>
+      <Caption>{settingsACopy.networkAdvanced.proxyHint}</Caption>
 
-      <SectionHeader title="Encryption" />
+      <SectionHeader title={settingsACopy.networkAdvanced.encryption} />
       <Card>
         <ListRow title={copy.encryptionTitle} subtitle={encryption.title} pressableRef={encryptionRowRef} onPress={() => setEncryptionOpen(true)} />
       </Card>
       <Caption>{copy.encryptionCaption}</Caption>
 
-      <SectionHeader title="IP blocklist" />
+      <SectionHeader title={settingsACopy.networkAdvanced.ipBlocklist} />
       <Card>
         <ListRow
-          title="Block bad addresses"
+          title={settingsACopy.networkAdvanced.blockBadAddresses}
           subtitle={blocklistLine.text}
           subtitleTone={blocklistLine.danger ? 'danger' : undefined}
-          accessory={sw('Block bad addresses', n.ipFilterEnabled && !!n.ipFilterPath, (v) => set({ ipFilterEnabled: v && !!n.ipFilterPath }))}
+          accessory={sw(settingsACopy.networkAdvanced.blockBadAddresses, n.ipFilterEnabled && !!n.ipFilterPath, (v) => set({ ipFilterEnabled: v && !!n.ipFilterPath }))}
         />
       </Card>
-      {fileError ? <Banner tone="danger" title={fileError} actionLabel="Retry" onAction={pickBlocklist} /> : null}
-      <Button label={n.ipFilterPath ? 'Choose another file' : 'Choose blocklist file'} variant="secondary" onPress={pickBlocklist} />
+      {fileError ? <Banner tone="danger" title={fileError} actionLabel={settingsACopy.networkAdvanced.retry} onAction={pickBlocklist} /> : null}
+      <Button label={n.ipFilterPath ? settingsACopy.networkAdvanced.chooseAnotherFile : settingsACopy.networkAdvanced.chooseBlocklistFile} variant="secondary" onPress={pickBlocklist} />
 
       <Sheet visible={encryptionOpen} onClose={() => setEncryptionOpen(false)} title={copy.encryptionTitle} returnFocusRef={encryptionRowRef} testID="encryption-sheet">
         {ENCRYPTION_CHOICES.map((o) => (
@@ -112,7 +114,7 @@ export default function NetworkAdvancedSettings() {
             description={o.detail}
             icon={o.icon}
             selected={encryption.value === o.value}
-            accessibilityLabel={`${o.title}. ${o.detail}`}
+            accessibilityLabel={settingsACopy.networkAdvanced.encryptionChoiceAnnouncement({ title: o.title, detail: o.detail })}
             onPress={() => {
               if (encryption.value !== o.value) set({ encryption: o.value });
               setEncryptionOpen(false);
@@ -124,11 +126,11 @@ export default function NetworkAdvancedSettings() {
       </Sheet>
       <InputSheet
         visible={field === 'port'}
-        title="Incoming port"
-        subtitle="Enter a port from 1024 to 65535."
+        title={settingsACopy.networkAdvanced.incomingPort}
+        subtitle={settingsACopy.networkAdvanced.incomingPortHint}
         initial={String(n.listeningPort)}
         numeric
-        validate={(r) => (parseIntIn(r, 1024, 65535) === null ? 'Enter a whole number from 1024 to 65535.' : null)}
+        validate={(r) => (parseIntIn(r, 1024, 65535) === null ? settingsACopy.networkAdvanced.invalidIncomingPort : null)}
         onClose={() => setField(null)}
         onSubmit={(r) => {
           const v = parseIntIn(r, 1024, 65535);
@@ -138,10 +140,11 @@ export default function NetworkAdvancedSettings() {
       />
       <InputSheet
         visible={field === 'proxyHost'}
-        title="Proxy host"
+        title={settingsACopy.networkAdvanced.proxyHost}
+        inputKind="host"
         initial={n.proxy.host}
         placeholder="127.0.0.1"
-        validate={(r) => (/^[A-Za-z0-9.\-]+$/.test(r) ? null : 'Enter a host name or IP address.')}
+        validate={(r) => (validProxyHost(r) ? null : settingsACopy.networkAdvanced.invalidProxyHost)}
         onClose={() => setField(null)}
         onSubmit={(r) => {
           setProxy({ host: r });
@@ -150,11 +153,11 @@ export default function NetworkAdvancedSettings() {
       />
       <InputSheet
         visible={field === 'proxyPort'}
-        title="Proxy port"
-        subtitle="Enter a port from 1 to 65535."
+        title={settingsACopy.networkAdvanced.proxyPort}
+        subtitle={settingsACopy.networkAdvanced.proxyPortHint}
         initial={String(n.proxy.port)}
         numeric
-        validate={(r) => (parseIntIn(r, 1, 65535) === null ? 'Enter a whole number from 1 to 65535.' : null)}
+        validate={(r) => (parseIntIn(r, 1, 65535) === null ? settingsACopy.networkAdvanced.invalidProxyPort : null)}
         onClose={() => setField(null)}
         onSubmit={(r) => {
           const v = parseIntIn(r, 1, 65535);
@@ -164,8 +167,8 @@ export default function NetworkAdvancedSettings() {
       />
       <InputSheet
         visible={field === 'proxyUser'}
-        title="Proxy username"
-        subtitle="Leave empty for none."
+        title={settingsACopy.networkAdvanced.proxyUsername}
+        subtitle={settingsACopy.networkAdvanced.proxyLoginHint}
         initial={n.proxy.username ?? ''}
         validate={() => null}
         onClose={() => setField(null)}
@@ -176,8 +179,8 @@ export default function NetworkAdvancedSettings() {
       />
       <InputSheet
         visible={field === 'proxyPass'}
-        title="Proxy password"
-        subtitle="Leave empty for none."
+        title={settingsACopy.networkAdvanced.proxyPassword}
+        subtitle={settingsACopy.networkAdvanced.proxyLoginHint}
         initial={n.proxy.password ?? ''}
         secure
         validate={() => null}

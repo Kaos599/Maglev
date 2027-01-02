@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { browserCopy as bc } from '../../constants/browserCopy.ts';
 import { bookmarkCopy } from '../../constants/bookmarkCopy';
 import { useBookmarks, useFolders, findBookmark, folderOf, moveToFolder, renameBookmark } from '../../utils/browser/bookmarks';
 import { Button, ButtonPair, ListRow, Sheet, TextField } from '../ui';
@@ -65,7 +66,7 @@ export function BookmarkSheet({ visible, onClose, url, title }: BookmarkSheetPro
           onSubmitEditing={save}
           returnKeyType="done"
           clearable
-          clearLabel="Clear name"
+          clearLabel={bc.filter.clearName}
           onSurface
           autoCapitalize="sentences"
         />

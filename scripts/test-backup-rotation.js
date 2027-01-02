@@ -372,7 +372,7 @@ const listed = {
   metadataKnown: true, privateDiscovery: false, name: 'Public', state: 'PAUSED',
 };
 const video = {
-  fromRead: true, privateTab: false, name: 'video.mp4', addedAt: 10, state: 'paused',
+  id: 'dl_video', fromRead: true, privateTab: false, name: 'video.mp4', addedAt: 10, state: 'paused',
   urlDisplay: 'https://example.com/video.mp4', backupLinkWhole: true,
 };
 
@@ -390,10 +390,6 @@ for (const [label, rows, checkManual] of [
     torrents: [listed],
     torrentData: async () => ({ ...listed, privateDiscovery: undefined, trackers: [], files: [] }),
   }, b => assert.equal(b.torrents.length, 0)],
-  ['unverified media page', {
-    downloads: [{ ...video, pageUrl: 'https://example.com/watch', backupPageWhole: false }],
-  }, b => assert.equal(b.omittedDownloadLinks, 1)],
-  ['video with no restorable page', { downloads: [video] }, b => assert.equal(b.downloads[0].video.page, null)],
 ]) {
   test('manual export stays readable but scheduled rotation refuses ' + label, async () => {
     const read = opts => buildBackup({ ...source, ...rows }, opts);
@@ -472,13 +468,201 @@ test('a collector cannot silently add an unselected preference or transfer', asy
   }
 });
 
-test('scheduled collection always requests complete transfer evidence', async () => {
+const link = {
+  id: 'dl_link', privateTab: false, name: 'file', addedAt: 10, state: 'paused',
+  urlDisplay: 'https://example.com/whole', backupLinkWhole: true,
+};
+const savedCopy = f => parseBackup(f.documents.get(f.state.current.id)).backup;
+const bytesWith = async downloads => serializeBackup(await buildBackup({ ...source, downloads }, { ...options, scheduled: true }));
+
+test('a scheduled copy leaves out and counts a link it cannot restore, and never writes its address', async () => {
+  for (const [label, row] of [
+    ['cut address', { ...link, urlDisplay: 'https://example.com/unproved', backupLinkWhole: false }],
+    ['no proof of a whole address', { ...link, urlDisplay: 'https://example.com/unproved', backupLinkWhole: undefined }],
+    ['link that needs a new address', { ...link, urlDisplay: 'https://example.com/unproved', state: 'needs_link' }],
+    ['unverified media page', { ...video, pageUrl: 'https://example.com/unproved', backupPageWhole: false }],
+    ['video with no restorable page', { ...video, urlDisplay: 'https://example.com/unproved' }],
+  ]) {
+    const f = fixture();
+    f.documents.set(previous.id, await bytesWith([link]));
+    // The collector's own setting can't loosen what a scheduled copy asks for.
+    assert.equal(await f.publish(opts => buildBackup({
+      ...source, requireWholeDownloadLinks: false, downloads: [link, { ...row, id: 'dl_row', addedAt: 20 }],
+    }, opts)), 'saved', label);
+    const text = f.documents.get(f.state.current.id);
+    assert.doesNotMatch(text, /unproved|savedLinkUnsure/, label);
+    assert.equal(savedCopy(f).omittedDownloadLinks, 1, label);
+    assert.deepEqual(savedCopy(f).downloads.map(d => d.url), [link.urlDisplay], label);
+    assert.equal(f.documents.has(previous.id), false, label);
+  }
+});
+
+test('the same link or the same video listed twice is saved once in a scheduled copy', async () => {
+  const page = { ...video, pageUrl: 'https://example.com/watch?v=1', backupPageWhole: true };
+  const f = fixture();
+  assert.equal(await f.publish(opts => buildBackup({ ...source, downloads: [
+    link, { ...link, id: 'dl_link2', addedAt: 20, name: 'again' }, page, { ...page, id: 'dl_video2', addedAt: 30, name: 'again.mp4' },
+  ] }, opts)), 'saved');
+  assert.deepEqual(savedCopy(f).downloads.map(d => d.url), [link.urlDisplay, page.pageUrl]);
+  assert.equal(savedCopy(f).omittedDownloadLinks, undefined);
+});
+
+const cut = { ...link, urlDisplay: 'https://example.com/unproved', backupLinkWhole: false };
+const other = { ...link, id: 'dl_other', urlDisplay: 'https://example.com/other', addedAt: 20 };
+const listing = downloads => opts => buildBackup({ ...source, downloads }, opts);
+const urls = f => savedCopy(f).downloads.map(d => d.url).sort();
+/** A copy as it was written before links kept the ids of their downloads. */
+const withoutIds = text => {
+  const copy = JSON.parse(text);
+  for (const row of copy.downloads) delete row.ids;
+  return JSON.stringify(copy);
+};
+
+test('a saved link stays in every later copy while its download is listed, even when the list only has a cut one', async () => {
+  const f = fixture();
+  f.documents.set(previous.id, await bytesWith([link, other]));
+  for (const change of [{ name: 'renamed' }, { state: 'needs_link' }, { pausedBy: 'user', folder: '/sdcard/New' }]) {
+    const older = f.state.current.id;
+    assert.equal(await f.publish(listing([{ ...cut, ...change }, other])), 'saved');
+    assert.equal(f.documents.has(older), false);
+    assert.doesNotMatch(f.documents.get(f.state.current.id), /unproved/);
+    assert.deepEqual(urls(f), [other.urlDisplay, link.urlDisplay]);
+    assert.equal(savedCopy(f).omittedDownloadLinks, undefined);
+    // Only the address is the earlier one.
+    const row = savedCopy(f).downloads.find(d => d.url === link.urlDisplay);
+    assert.equal(row.name, change.name ?? link.name);
+    assert.equal(row.folder, change.folder ?? null);
+  }
+  // A new whole link takes its place.
+  assert.equal(await f.publish(listing([{ ...link, urlDisplay: 'https://example.com/new' }, other])), 'saved');
+  assert.deepEqual(urls(f), ['https://example.com/new', other.urlDisplay]);
+});
+
+test('a download you removed never comes back, even through one added in the same second with the same name', async () => {
+  const f = fixture();
+  f.documents.set(previous.id, await bytesWith([link, other]));
+  assert.equal(await f.publish(listing([{ ...cut, id: 'dl_later' }, other])), 'saved');
+  assert.deepEqual(urls(f), [other.urlDisplay]);
+  assert.equal(savedCopy(f).omittedDownloadLinks, 1);
+  assert.equal(f.documents.has(previous.id), false);
+});
+
+test('a download that is private or secret now takes no earlier link along', async () => {
+  const page = { ...video, pageUrl: 'https://example.com/watch?v=1', backupPageWhole: true };
+  for (const [row, change, omitted] of [
+    [link, { privateTab: true }], [link, { secretLink: true }], [link, { debridJobId: 'job' }], [link, { stats: { noSite: true } }],
+    [page, { privateTab: true }], [page, { pageUrl: page.pageUrl + '&token=private', backupPageWhole: false }, 1],
+  ]) {
+    const f = fixture();
+    f.documents.set(previous.id, await bytesWith([row, other]));
+    assert.equal(await f.publish(listing([{ ...row, backupLinkWhole: false, ...change }, other])), 'saved');
+    assert.deepEqual(urls(f), [other.urlDisplay], JSON.stringify(change));
+    assert.equal(savedCopy(f).omittedDownloadLinks, omitted);
+  }
+});
+
+test('a saved page link and its sound choice are carried, and never replace a whole link', async () => {
+  const page = { ...video, name: 'song.mp3', pageUrl: 'https://example.com/watch?v=1', backupPageWhole: true };
+  for (const change of [{ backupPageWhole: false, pageUrl: 'https://example.com/unproved' }, { name: 'song', sound: true }, { fromRead: false, state: 'needs_link' }]) {
+    const f = fixture();
+    f.documents.set(previous.id, await bytesWith([page]));
+    assert.equal(await f.publish(listing([{ ...page, ...change }])), 'saved');
+    assert.deepEqual(savedCopy(f).downloads.map(d => d.video), [{ page: page.pageUrl, kind: 'audio', audio: { format: 'mp3', mp3Bitrate: 0 } }]);
+    assert.equal(savedCopy(f).omittedDownloadLinks, undefined);
+  }
+  // The page is listed again, whole and as another sound format. The file has room for one, and the whole one wins.
+  const f = fixture();
+  f.documents.set(previous.id, await bytesWith([page]));
+  assert.equal(await f.publish(listing([{ ...page, backupPageWhole: false }, { ...page, id: 'dl_opus', name: 'song.opus' }])), 'saved');
+  assert.deepEqual(savedCopy(f).downloads.map(d => d.video.audio.format), ['opus']);
+  assert.equal(savedCopy(f).omittedDownloadLinks, 1);
+});
+
+test('a link saved once for two downloads outlives the removal of either', async () => {
+  const again = { ...link, id: 'dl_again', addedAt: 30, name: 'again' };
+  for (const left of [link, again]) {
+    const f = fixture();
+    f.documents.set(previous.id, await bytesWith([link, again]));
+    assert.equal(await f.publish(listing([{ ...left, backupLinkWhole: false }])), 'saved');
+    assert.deepEqual(savedCopy(f).downloads.map(d => [d.url, d.name, d.ids]), [[link.urlDisplay, left.name, [left.id]]]);
+  }
+});
+
+test('the current copy is only read when a listed download has no whole link', async () => {
+  const f = fixture();
+  assert.equal(await f.publish(listing([link, other])), 'saved');
+  assert.equal(f.calls[0], 'create');
+});
+
+test('a current copy that may hold a missing link and cannot be read or checked is kept', async () => {
+  const held = await bytesWith([link, other]);
+  for (const fault of ['invalidRead', 'wrongRead', 'emptyRead', 'wrongContent', 'changed bytes']) {
+    const f = fixture();
+    f.documents.set(previous.id, held);
+    if (fault === 'changed bytes') f.faults.changedAfterCommit = true;
+    else f.faults[fault] = previous.id;
+    assert.equal(await f.publish(listing([cut, other])), 'kept', fault);
+    assert.deepEqual(f.calls, ['read:previous'], fault);
+    assert.deepEqual(f.state.current, previous, fault);
+    assert.equal(f.documents.get(previous.id), held, fault);
+    // Nothing is missing from a copy with every link, so it still takes over.
+    if (fault !== 'changed bytes') assert.equal(await f.publish(listing([link, other])), 'saved', fault);
+  }
+  const gone = fixture();
+  gone.documents.delete(previous.id);
+  assert.equal(await gone.publish(listing([cut, other])), 'saved');
+  assert.equal(savedCopy(gone).omittedDownloadLinks, 1);
+
+  // The safeguard is never deleted, so both copies stay without growing the set.
+  const first = fixture({ current: null });
+  assert.equal(await first.publish(listing([link, other])), 'saved');
+  const pin = first.state.safeguard;
+  first.faults.invalidRead = pin.id;
+  assert.equal(await first.publish(listing([cut, other])), 'saved');
+  assert.match(first.documents.get(pin.id), /example\.com\/whole/);
+  assert.equal(first.documents.size, 3);
+});
+
+test('links in copies from before ids are matched by time, then name, and never guessed', async () => {
+  const batch = { ...link, id: 'dl_batch', name: 'batch', urlDisplay: 'https://example.com/batch' };
+  const publish = async (saved, listed) => {
+    const f = fixture();
+    f.documents.set(previous.id, withoutIds(await bytesWith(saved)));
+    return [await f.publish(listing(listed)), f];
+  };
+  let [result, f] = await publish([link, other], [{ ...cut, name: 'renamed' }, other]);
+  assert.equal(result, 'saved');
+  assert.deepEqual(urls(f), [other.urlDisplay, link.urlDisplay]);
+
+  // Two added in one second: the one still listed gets its own link, and the removed one stays out.
+  [result, f] = await publish([batch, link], [cut, other]);
+  assert.equal(result, 'saved');
+  assert.deepEqual(urls(f), [other.urlDisplay, link.urlDisplay]);
+
+  [result, f] = await publish([batch, link], [{ ...cut, name: 'renamed' }, other]);
+  assert.equal(result, 'kept');
+  assert.deepEqual(f.state.current, previous);
+});
+
+test('an interrupted rotation to a copy with links left out finishes its cleanup', async () => {
+  const f = fixture();
+  f.documents.set(previous.id, await bytesWith([{ ...link, id: 'dl_removed', addedAt: 5 }]));
+  f.faults.interrupt = 'commit-after';
+  await assert.rejects(f.publish(opts => buildBackup({
+    ...source, downloads: [{ ...link, backupLinkWhole: false }],
+  }, opts)), Interrupted);
+  f.faults.interrupt = null;
+  assert.equal(await f.recover(), true);
+  assert.equal(f.documents.has(previous.id), false);
+  assert.equal(savedCopy(f).omittedDownloadLinks, 1);
+});
+
+test('a scheduled copy with nothing but left out links is not written', async () => {
   const f = fixture();
   await assert.rejects(f.publish(opts => buildBackup({
-    ...source, requireWholeDownloadLinks: false,
-    downloads: [{ privateTab: false, urlDisplay: 'https://example.com/file', name: 'file' }],
-  }, opts)));
-  assert.deepEqual(f.calls, []);
+    ...source, downloads: [{ ...link, backupLinkWhole: false }],
+  }, opts), { parts: ['downloads'], includeStats: false }), /incomplete scheduled backup/i);
+  assert.deepEqual(f.calls, ['read:previous']);
   assertPrevious(f);
 });
 
@@ -698,6 +882,7 @@ test('recovery and migration refuse empty or rejected archives even if manual sa
     { parts: ['browser'], prefs: {} },
     { parts: ['feeds'] },
     { parts: ['browser', 'history'] },
+    { omittedDownloadLinks: 1 },
   ]) {
     const bytes = JSON.stringify({ ...base, ...patch });
     assert.equal(parseBackup(bytes).ok, true);

@@ -55,6 +55,10 @@ pub struct Sidecar {
     /// Set by stream downloads only (`segments` then holds one placeholder range).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream: Option<StreamSide>,
+    /// Part names and open-file identities. Old checkpoints remain resumable,
+    /// but do not grant permission to remove a part solely by its name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stream_files: Vec<(String, (u64, u64))>,
     /// Which video this partial file is: the site and video id from the read, then the quality (`youtube:abc|1080|mp4`).
     /// The media links of a site are signed and change on every read, so `url` can't tell a later add of the same video
     /// from another one; this can. Left out for a plain link download.
@@ -92,6 +96,7 @@ impl Sidecar {
             validator,
             segments: vec![Segment { start: 0, end, pos: 0 }],
             stream: None,
+            stream_files: Vec::new(),
             origin: None,
             tail: None,
         }

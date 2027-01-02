@@ -1,5 +1,9 @@
 package com.maglev.engine.browser.passwords
 
+import androidx.annotation.StringRes
+import com.maglev.engine.R
+import com.maglev.engine.text
+
 /**
  * Maglev's own fingerprint or screen-lock prompt. Returns after a yes and throws [PasswordException] otherwise.
  *
@@ -11,25 +15,25 @@ internal fun interface Unlock {
 }
 
 /** What the prompt says, so that nobody unlocks for one thing and gets another. The list is in handbook/engine-boundary.md. */
-internal enum class UnlockFor(does: String) {
-    SHOW("show this password"),
-    SHOW_TYPED("show the password you typed"),
-    COPY("copy this password"),
-    EDIT("edit this password"),
-    RESTORE("bring back the previous password"),
-    DELETE("delete this password"),
-    DELETE_ALL("delete all your passwords"),
-    CHANGE("change a saved password"),
-    FILL("fill in a saved password"),
-    FILL_ELSEWHERE("fill in this password on another address"),
-    SIGN_IN("sign in with a saved password"),
-    SIGN_IN_DOWNLOAD("sign in to go on with this download"),
-    REPLACE("replace saved passwords with the file's"),
-    UNDO_IMPORT("undo the last import"),
-    EXPORT("export your passwords"),
+internal enum class UnlockFor(@param:StringRes private val reason: Int) {
+    SHOW(R.string.maglev_password_unlock_show),
+    SHOW_TYPED(R.string.maglev_password_unlock_show_typed),
+    COPY(R.string.maglev_password_unlock_copy),
+    EDIT(R.string.maglev_password_unlock_edit),
+    RESTORE(R.string.maglev_password_unlock_restore),
+    DELETE(R.string.maglev_password_unlock_delete),
+    DELETE_ALL(R.string.maglev_password_unlock_delete_all),
+    CHANGE(R.string.maglev_password_unlock_change),
+    FILL(R.string.maglev_password_unlock_fill),
+    FILL_ELSEWHERE(R.string.maglev_password_unlock_fill_elsewhere),
+    SIGN_IN(R.string.maglev_password_unlock_sign_in),
+    SIGN_IN_DOWNLOAD(R.string.maglev_password_unlock_sign_in_download),
+    REPLACE(R.string.maglev_password_unlock_replace),
+    UNDO_IMPORT(R.string.maglev_password_unlock_undo_import),
+    EXPORT(R.string.maglev_password_unlock_export),
     ;
 
-    val text = "Maglev needs this to $does."
+    val text: String get() = text(reason)
 }
 
 /**

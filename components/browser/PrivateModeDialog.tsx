@@ -2,15 +2,18 @@ import React, { useEffect, useSyncExternalStore } from 'react';
 import { useIsFocused, useRouter } from 'expo-router';
 import { Text } from 'react-native';
 import { maglevEngine } from 'maglev-engine';
+import { privateModeCopy as c } from '../../constants/copy';
+import { haptic } from '../../constants/haptics';
 import { type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { getBrowserPrefs, updateBrowserPrefs } from '../../utils/prefs/browser';
 import { createModeChange } from '../../utils/browser/modeChange';
 import { endPrivateSiteChoices } from '../../utils/browser/privateSession';
 import { prepareTabSwitch } from './useTabs';
-import { Button, ButtonPair, Dialog } from '../ui';
+import { Banner, Button, ButtonPair, Dialog, LoadingDots } from '../ui';
 
 export const modeChange = createModeChange({
+  warnBeforeEnd: () => haptic('warn'),
   current: () => getBrowserPrefs().privateBrowsing,
   ready: async retry => {
     const result = await maglevEngine.browserPrivateIsolation(retry);
@@ -44,28 +47,29 @@ export function PrivateModeDialog() {
   const blocked = phase === 'blocked';
   const failed = phase === 'failed' || blocked;
   const busy = phase === 'reset' || phase === 'ready';
-  const title = blocked ? 'Couldn’t reopen tabs' : failed ? 'Couldn’t switch tabs' : busy ? 'Switching tabs…'
-    : leaving ? 'End private browsing?' : 'Start private browsing?';
-  const body = failed ? 'Your tabs are hidden until cleanup finishes. Retry, or restart Maglev if the browser stops responding.'
-    : busy ? 'Waiting for the browser to finish.'
-    : leaving ? 'This closes all private tabs and groups. On some phones this signs you out of all sites. Downloaded files stay on this device.'
-    : 'New tabs will be private. Regular tabs stay in memory until Maglev restarts or you clear history. Sign-in tabs close. Some phones share site cookies.';
+  const title = blocked ? c.blocked : failed ? c.failed : busy ? c.switching : leaving ? c.end : c.start;
+  const body = busy ? c.waiting : leaving ? c.endBody : c.startBody;
   if (!focused || phase === 'restore' || phase === 'recovering') return null;
   return (
-    <Dialog visible={phase !== 'open'} title={title} onClose={failed ? leave : modeChange.cancel}
+    <Dialog visible={phase !== 'open'} title={title} phaseKey={busy ? 'busy' : phase} onClose={failed ? leave : modeChange.cancel}
       actions={busy ? null : failed ? (
         <ButtonPair>
-          <Button label="Retry" fullWidth onPress={() => void (blocked ? modeChange.restore() : modeChange.confirm())} />
-          <Button label="Transfers" fullWidth variant="secondary" onPress={leave} />
+          <Button label={c.retry} fullWidth onPress={() => void (blocked ? modeChange.restore() : modeChange.confirm())} />
+          <Button label={c.transfers} fullWidth variant="secondary" onPress={leave} />
         </ButtonPair>
       ) : (
         <ButtonPair>
-          <Button label={leaving ? 'End session' : 'Start'}
+          <Button label={leaving ? c.endAction : c.startAction} guardKey={leaving ? 'end' : undefined}
             variant={leaving ? 'dangerFilled' : 'primary'} fullWidth onPress={() => void modeChange.confirm()} />
-          <Button label="Cancel" variant="secondary" fullWidth onPress={modeChange.cancel} />
+          <Button label={c.cancel} variant="secondary" fullWidth onPress={modeChange.cancel} />
         </ButtonPair>
       )}>
-      <Text style={{ ...type.body, fontSize: type.size.md, color: colors.textMuted }}>{body}</Text>
+      {failed ? <Banner tone="danger" title={c.recovery} /> : (
+        <>
+          {busy ? <LoadingDots color={colors.download} /> : null}
+          <Text accessibilityLiveRegion={busy ? 'polite' : 'none'} style={{ ...type.body, fontSize: type.size.md, color: colors.textMuted }}>{body}</Text>
+        </>
+      )}
     </Dialog>
   );
 }

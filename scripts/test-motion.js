@@ -113,6 +113,8 @@ async function main() {
   check('touches: count-up is fast at first', K.countUpShare(1) > 1 / K.COUNT_UP_STEPS * 2);
   check('touches: count-up keeps decimals and units', K.countUpText('48.2 GB', 0) === '0.0 GB' && K.countUpText('213', 0.5) === '107' && K.countUpText('2 h 5 min', 0) === '0 h 0 min');
   check('touches: count-up with commas', K.countUpText('1,204', 0.5) === '602');
+  check('touches: count-up keeps localized numbers readable', K.countUpText('1,3 Go', 0.5, 'fr-CA') === '1,3 Go');
+  check('touches: count-up never treats a decimal comma as grouping', K.countUpText('1,3 GB', 0.5) === '1,3 GB');
   check('touches: count-up at 1 leaves the text alone', K.countUpText('48.2 GB', 1) === '48.2 GB' && K.countUpText('—', 0) === '—');
   const hap = srcOf('constants/haptics.ts');
   check('finish tick: light tap, gated by app state, screen focus and a 3 s gap', /FINISH_TICK_GAP_MS = 3000/.test(hap) && /haptic\('tap'\)/.test(hap) && /AppState\.currentState/.test(hap) && !/FINISH_TICK_ENABLED/.test(hap));

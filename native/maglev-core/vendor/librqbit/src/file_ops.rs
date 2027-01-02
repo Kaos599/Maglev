@@ -6,7 +6,7 @@ use std::{
 use anyhow::{Context, bail};
 use buffers::{ByteBuf, ByteBufOwned};
 use librqbit_core::{
-    lengths::{ChunkInfo, ValidPieceIndex},
+    lengths::{ChunkInfo, Lengths, ValidPieceIndex},
     torrent_metainfo::ValidatedTorrentMetaV1Info,
 };
 use peer_binary_protocol::{DoubleBufHelper, Piece};
@@ -25,6 +25,17 @@ fn files_from(files: &[FileInfo], offset: u64) -> impl Iterator<Item = (usize, &
     let first = files.partition_point(|f| f.offset_in_torrent + f.len <= offset);
     files.iter().enumerate().skip(first).filter(|(_, f)| f.len != 0)
         .map(move |(i, f)| (i, f, offset.saturating_sub(f.offset_in_torrent)))
+}
+
+/// MAGLEV PATCH (hunk 24): the storage indices of the files with bytes in this piece. Padding has no file.
+pub(crate) fn files_in_piece(files: &[FileInfo], lengths: &Lengths, piece: ValidPieceIndex) -> Vec<usize> {
+    let start = lengths.piece_offset(piece);
+    let end = start + u64::from(lengths.piece_length(piece));
+    files_from(files, start)
+        .take_while(|(_, f, _)| f.offset_in_torrent < end)
+        .filter(|(_, f, _)| !f.attrs.padding)
+        .map(|(i, _, _)| i)
+        .collect()
 }
 
 #[test]

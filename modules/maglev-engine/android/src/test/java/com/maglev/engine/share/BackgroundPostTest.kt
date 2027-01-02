@@ -1,5 +1,6 @@
 package com.maglev.engine.share
 
+import com.maglev.engine.WithEnglishTexts
 import com.maglev.engine.videosites.PostMediaAdmission
 import com.maglev.engine.videosites.QueueText
 import com.maglev.engine.videosites.VideoSiteInfo
@@ -12,7 +13,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-class BackgroundPostTest {
+class BackgroundPostTest : WithEnglishTexts() {
     @Test fun rawPostKeepsMissingFormatsVisibleAndOutOfTheQueue() {
         val raw = JSONObject("""{"extractor_key":"Instagram","title":"Trip","entries":[
             {"id":"one","duration":9,"thumbnails":[{"url":"https://example.test/cover.jpg"}]},

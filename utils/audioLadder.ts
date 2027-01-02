@@ -1,6 +1,8 @@
 // The sound ladder: the sound-only files a video page offers, as a few bitrate rungs the person picks from, and what
 // each pick saves. Pure; plain node can import this file. Kotlin's `AudioLadder` (videosites/AudioLadder.kt) follows it
 // rule for rule, so the Quick card and the queue pick the same file the Download options screen does.
+import { audioCopy } from '../constants/copy.ts';
+import { transfersCopy } from '../constants/transfersCopy.ts';
 import { sizeLabel } from '../constants/format.ts';
 import type { VideoSiteInfo, VideoSiteOption, VideoSitePart } from './videoSites.ts';
 
@@ -53,14 +55,14 @@ export interface AudioSave {
 }
 
 /** Cars and old players: shown beside Opus. */
-export const OPUS_NOTE = "Some car stereos and older players can't play Opus.";
+export const OPUS_NOTE = transfersCopy.audio.compatibility;
 
-const FORMAT_NAME: Record<AudioFormatPref, string> = { best: 'Best quality', original: 'Original', opus: 'Opus', m4a: 'M4A', mp3: 'MP3' };
+const FORMAT_NAME: Record<AudioFormatPref, string> = audioCopy.formats;
 
 /** Why the format picked in Settings isn't the one used: "No Opus sound here, so M4A is picked." Null when it is used. */
 export function fallbackNote(pref: AudioFormatPref, used: AudioFormatPref): string | null {
   if (pref === used || (pref !== 'opus' && pref !== 'm4a')) return null;
-  return `No ${FORMAT_NAME[pref]} sound here, so ${FORMAT_NAME[used]} is picked.`;
+  return transfersCopy.audio.fallback({ preferred: FORMAT_NAME[pref], chosen: FORMAT_NAME[used] });
 }
 
 const CODEC_ORDER: readonly AudioCodec[] = ['flac', 'wav', 'opus', 'aac', 'mp3'];
@@ -201,11 +203,14 @@ export function rungLabel(rung: AudioRung, format: AudioFormatPref, mp3: Mp3Bitr
   const source = sourceFor(rung);
   const rate = source?.kbps ?? rung.kbps;
   const codec = source?.codec === 'opus' ? 'Opus' : source?.codec.toUpperCase();
-  const head = rung.lossless ? `Lossless (${codec ?? 'FLAC'})` : rate !== null ? `${codec ? codec + ' · ' : ''}${rate} kbps` : codec ?? 'Audio';
+  const words = transfersCopy.audio;
+  const head = rung.lossless ? words.lossless({ codec: codec ?? 'FLAC' })
+    : rate === null ? codec ?? words.audio
+    : codec ? words.rateWithCodec({ codec, rate }) : words.rate({ rate });
   const est = rungEstimate(rung, format, mp3, durationSec);
   const parts = [head];
-  if (rung.best) parts.push('Best');
-  if (rung.smallest) parts.push('Smallest');
+  if (rung.best) parts.push(words.best);
+  if (rung.smallest) parts.push(words.smallest);
   parts.push(est.bytes ? sizeLabel(est.bytes, est.exact) : '—');
   return parts.join(' · ');
 }
@@ -219,7 +224,7 @@ export function mp3AboveSource(rung: AudioRung, mp3: Mp3BitratePref): number | n
 
 /** The note under the MP3 bitrate chips. */
 export function mp3AboveSourceNote(kbps: number): string {
-  return `Higher than the source (${kbps} kbps): bigger, not better`;
+  return transfersCopy.audio.aboveSource({ rate: kbps });
 }
 
 /** The Audio only row for a picked source: the sound's own part, extension, size and playlist kind, and `extractAudio` when a playlist is copied out. */

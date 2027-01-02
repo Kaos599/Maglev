@@ -3,7 +3,10 @@
 //! What it refuses:
 //! - `STREAM_PROTECTED`: any `#EXT-X-KEY` that is not `METHOD=NONE` or plain `METHOD=AES-128` (`SAMPLE-AES`,
 //!   `SAMPLE-AES-CTR`, a `KEYFORMAT` other than `identity`, a key link that is not http(s)).
-//! - `STREAM_LIVE`: a media playlist without `#EXT-X-ENDLIST`.
+//! - `STREAM_LIVE`: a media playlist with neither `#EXT-X-ENDLIST` nor `#EXT-X-PLAYLIST-TYPE:VOD`, which says as well that
+//!   nothing is added to it any more.
+//!
+//! A segment under `#EXT-X-GAP` has no media and is left out. It still counts for the numbers of the ones behind it.
 //! - `STREAM_UNSUPPORTED`: more than 20,000 segments, no segments, an invalid `IV`, `#EXT-X-I-FRAMES-ONLY`, a
 //!   `#EXT-X-BYTERANGE` with no offset and nothing before it.
 //!
@@ -295,6 +298,10 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
     let mut endlist = false;
     let mut duration = 0.0_f64;
     let mut segments: Vec<Segment> = Vec::new();
+    // Every segment listed so far, the left out ones too: the media sequence numbers, and so the IVs, count them.
+    let mut listed = 0usize;
+    let mut gap = false;
+    let mut gaps = Vec::new();
     let mut later_maps = Vec::new();
     // Each distinct address/range adds a bounded network read during verification.
     const MAX_LATER_MAPS: usize = 64;
@@ -341,17 +348,22 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
             last_range_end = None;
         } else if l.starts_with("#EXT-X-ENDLIST") {
             endlist = true;
+        } else if let Some(kind) = l.strip_prefix("#EXT-X-PLAYLIST-TYPE:") {
+            endlist |= kind.trim() == "VOD";
+        } else if *l == "#EXT-X-GAP" {
+            gap = true;
         } else if l.starts_with("#EXT-X-I-FRAMES-ONLY") {
             return Err(StreamError::Unsupported);
         } else if l.starts_with('#') {
             // #EXT-X-TARGETDURATION, #EXT-X-VERSION, comments: nothing to do.
             // TS segments are simply concatenated across a discontinuity.
         } else {
-            if segments.len() >= MAX_SEGMENTS {
+            if listed >= MAX_SEGMENTS {
                 return Err(StreamError::Unsupported);
             }
             let url = resolve_url(base, l).ok_or(StreamError::Unsupported)?;
-            let seq = media_seq.checked_add(segments.len() as u64).ok_or(StreamError::Unsupported)?;
+            let seq = media_seq.checked_add(listed as u64).ok_or(StreamError::Unsupported)?;
+            listed += 1;
             let range = match pending_range.take() {
                 Some((len, Some(off))) => Some((off, len)),
                 Some((len, None)) => match &last_range_end {
@@ -365,6 +377,11 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
             if let Some((off, len)) = range {
                 let end = off.checked_add(len - 1).ok_or(StreamError::Unsupported)?;
                 last_range_end = Some((url.clone(), end));
+            }
+            if std::mem::take(&mut gap) {
+                gaps.push(listed - 1);
+                pending_dur = 0.0;
+                continue;
             }
             let seg_key = key.as_ref().map(|k| SegKey { uri: k.uri.clone(), iv: k.iv.unwrap_or_else(|| iv_from_sequence(seq)) });
             segments.push(Segment { url, range, key: seg_key, whole_file: false });
@@ -391,7 +408,7 @@ fn parse_media(lines: &[&str], base: &str) -> Result<MediaPlan, StreamError> {
         None => None,
     };
     let fmp4 = init.is_some() || segments.first().map(|s| is_fmp4_name(&s.url)).unwrap_or(false);
-    Ok(MediaPlan { init, later_maps, segments, duration_sec: duration, fmp4 })
+    Ok(MediaPlan { init, later_maps, segments, duration_sec: duration, fmp4, last_optional: false, gaps })
 }
 
 #[cfg(test)]
@@ -415,6 +432,26 @@ mod tests {
         assert_eq!(attr(&a, "RESOLUTION"), Some("640x360"));
         assert_eq!(attr(&a, "AUDIO"), Some("aud"));
         assert_eq!(a.len(), 4);
+    }
+
+    #[test]
+    fn a_video_on_demand_playlist_needs_no_end_tag() {
+        let text = |kind: &str| format!("#EXTM3U\n{kind}#EXTINF:4,\na.ts\n#EXTINF:4,\nb.ts\n");
+        assert_eq!(media(&text("#EXT-X-PLAYLIST-TYPE:VOD\n")).unwrap().segments.len(), 2);
+        for live in ["", "#EXT-X-PLAYLIST-TYPE:EVENT\n"] {
+            assert_eq!(media(&text(live)), Err(StreamError::Live), "{live}");
+        }
+    }
+
+    #[test]
+    fn a_gap_is_left_out_and_the_segments_behind_it_keep_their_numbers() {
+        let text = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:4,\n#EXT-X-BYTERANGE:10@0\na.ts\n\
+#EXTINF:4,\n#EXT-X-GAP\n#EXT-X-BYTERANGE:5\na.ts\n#EXTINF:4,\n#EXT-X-BYTERANGE:20\na.ts\n#EXT-X-ENDLIST\n";
+        let m = media(text).unwrap();
+        assert_eq!(m.segments.iter().map(|s| s.range).collect::<Vec<_>>(), [Some((0, 10)), Some((15, 20))]);
+        assert_eq!(m.segments[1].key.as_ref().unwrap().iv, iv_from_sequence(9));
+        assert_eq!((m.duration_sec, m.gaps), (8.0, vec![1]));
+        assert_eq!(media("#EXTM3U\n#EXTINF:4,\n#EXT-X-GAP\na.ts\n#EXT-X-ENDLIST\n"), Err(StreamError::Empty));
     }
 
     #[test]

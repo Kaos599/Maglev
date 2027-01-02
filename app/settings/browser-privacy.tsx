@@ -84,7 +84,7 @@ export default function BrowserPrivacySettings() {
           />
           <ListRow
             icon="trash"
-            title="Clear browsing data"
+            title={historyCopy.sheet.dataTitle}
             destructive
             onPress={() => {
               haptic('warn');

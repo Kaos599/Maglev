@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { settingsBCopy } from '../../constants/settingsBCopy.ts';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
@@ -80,7 +81,7 @@ export function SliderSetting({
               style={s.valueButton}
               onPress={() => (onCustom ? onCustom() : setOpen(true))}
               accessibilityRole="button"
-              accessibilityLabel={`${customLabel} ${label.toLowerCase()}`}
+              accessibilityLabel={settingsBCopy.slider.customAccessibility({ action: customLabel, setting: label.toLowerCase() })}
               accessibilityValue={{ text }}
               hitSlop={{ top: spacing.md, bottom: spacing.md, left: spacing.sm, right: spacing.lg }}
             >
@@ -95,8 +96,8 @@ export function SliderSetting({
               style={s.valueButton}
               onPress={() => setOpen(true)}
               accessibilityRole="button"
-              accessibilityLabel={`${label}: ${text}`}
-              accessibilityHint="Opens a field to type a value"
+              accessibilityLabel={settingsBCopy.slider.valueAccessibility({ label, value: text })}
+              accessibilityHint={settingsBCopy.slider.typeValueHint}
               hitSlop={{ top: spacing.md, bottom: spacing.md, left: spacing.md, right: spacing.lg }}
             >
               <Text style={[s.valueText, s.valueTap]}>{text}</Text>

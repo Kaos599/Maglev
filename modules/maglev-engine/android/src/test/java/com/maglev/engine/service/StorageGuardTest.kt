@@ -1,5 +1,6 @@
 package com.maglev.engine.service
 
+import com.maglev.engine.WithEnglishTexts
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -7,7 +8,7 @@ import org.junit.Test
 import java.io.File
 
 /** Runs every vector in scripts/fixtures/storage-reserve-vectors.json, the same file the Rust tests read. */
-class StorageGuardTest {
+class StorageGuardTest : WithEnglishTexts() {
     private fun fixture(): File {
         var dir: File? = File(System.getProperty("user.dir")).absoluteFile
         while (dir != null) {
