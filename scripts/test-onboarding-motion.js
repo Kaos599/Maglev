@@ -119,6 +119,7 @@ function restsAfterReduceMotion(file, pick, props) {
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
     'react-native': { Animated: { Value, timing, View: 'Animated.View' }, Easing: { linear: 0, bezier: () => 0 }, StyleSheet: { create: (s) => s }, ScrollView: 'ScrollView', Text: 'Text', View: 'View', useWindowDimensions: () => ({ height: 800 }) },
     '../ui/Screen': { MIN_PINNED_HEIGHT: 480 },
+    '../ui/useNarrowText': { useNarrowText: () => false },
     '../motion/useReduceMotion': { useReduceMotion: () => reduce },
     '../../context/ThemeContext': { useTheme: () => ({ colors: {} }) },
     '../../constants/theme': { motion: { duration: tokenMs }, spacing: {}, type: { size: {} } },

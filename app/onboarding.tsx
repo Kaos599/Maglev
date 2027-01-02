@@ -276,7 +276,7 @@ export default function OnboardingScreen() {
           <View style={styles.folderWrap}>
             <View style={styles.folderRow} accessible accessibilityLabel={commonCopy.onboarding.currentFolder({ folder: folderLabel })}>
               <PixelIcon name="folder" size={20} color={colors.textMuted} />
-              <Text style={styles.folderText} numberOfLines={1} ellipsizeMode="middle">
+              <Text style={styles.folderText}>
                 {folderLabel}
               </Text>
             </View>
@@ -396,6 +396,7 @@ const makeStyles = (c: ThemeColors) =>
       alignItems: 'center',
       gap: spacing.md,
       paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.md,
       borderRadius: radius.md,
       borderWidth: 1,
       borderColor: c.border,
